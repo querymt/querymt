@@ -1,195 +1,132 @@
-# QueryMaTe
-[![Discord](https://img.shields.io/badge/Chat-Join%20Discord-7289da?logo=discord&logoColor=white)](https://discord.gg/vArq2xssXt)
-[![Codecov](https://img.shields.io/codecov/c/github/querymt/querymt)](https://app.codecov.io/gh/querymt/querymt)
-[![GitHub contributors](https://img.shields.io/github/contributors/querymt/querymt)](https://github.com/querymt/querymt/graphs/contributors)
-[![Visual Studio Marketplace Version](https://img.shields.io/visual-studio-marketplace/v/querymt.vscode-querymt?label=VS%20Marketplace)](https://marketplace.visualstudio.com/items?itemName=querymt.vscode-querymt)
+<h1 align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="crates/querymt-gpui/assets/brand/querymt-stencil-dark.svg">
+    <img alt="" src="crates/querymt-gpui/assets/brand/querymt-stencil.svg" width="56" height="56">
+  </picture><br>
+  QueryMT
+</h1>
 
-A unified interface for Large Language Models (LLMs) with support for various providers via a plugin-based architecture.
+<p align="center">
+  <strong>Your agents. Your models. Your machines.</strong>
+</p>
+<p align="center">
+  <a href="https://github.com/querymt/querymt/releases/latest"><strong>Download Desktop</strong></a> &nbsp;&middot;&nbsp;
+  <a href="https://docs.query.mt">Documentation</a> &nbsp;&middot;&nbsp;
+  <a href="https://query.mt">Website</a> &nbsp;&middot;&nbsp;
+  <a href="https://discord.gg/vArq2xssXt">Discord</a>
+</p>
 
-## Installation
+QueryMT is an open-source workspace for coding agents. Ask an agent to trace a bug,
+watch it run tests, and review the diff before you accept a change.
+Switch between local and cloud models in the same session,
+or give a coding agent and a reviewer different models for the same task.
 
-Install the `qmt` and `qmtcode` binaries:
+## Start a session
 
-```bash
-curl -sSf https://query.mt/install.sh | sh
+Choose how to open QueryMT:
+
+- **Desktop:** [Download QueryMT Desktop](https://github.com/querymt/querymt/releases/latest) for macOS, Windows or Linux. The app includes `qmtcode`, so you can get started without a terminal.
+- **Browser:** [Download `qmtcode`](https://github.com/querymt/querymt/releases/latest), run `qmtcode --dashboard` and open the local address it prints.
+
+In either interface, sign in during setup or go to **Settings > Providers**.
+You can use Codex, Claude Code (Anthropic), xAI or Kimi Code, add an API key
+for another [provider](docs/docs/core/available-providers.md), or run a local
+model with Ollama or llama.cpp.
+For an OpenAI-compatible endpoint, reuse the `openai` plugin under a custom
+name in `providers.toml` and set `base_url` to the provider's API URL.
+
+Choose a model and a project folder, then try a question you can check against the code:
+
+> Pick a test that covers a user-facing feature. Trace it to the implementation,
+> show me the files involved, and tell me how to run just that test.
+
+## Go further
+
+**Give the next task to a team.** The [Coder Team profile](crates/agent/examples/confs/coder_team.toml)
+lets an explorer read the code while a coder works in a separate [Git worktree](docs/docs/agent/worktrees.md).
+A reviewer takes over that checkout, runs the checks and reports back. You decide
+whether to bring the changes into your branch.
+
+**Use the GPU on another machine.** Run a model on your workstation and use it
+from your laptop. With [QueryMT Mesh](docs/docs/agent/mesh.md), a trusted peer can
+share a model provider without moving the project off your laptop.
+
+**Reuse your setup.** Save the model, tools and instructions for a task in
+a [TOML profile](docs/docs/agent/profiles.md). For example, give a reviewer read-only
+tools and a coding agent the tools it needs to edit files and run tests.
+
+## From the terminal
+
+Install the command-line tools on Linux or macOS:
+
+```sh
+curl -fsSL https://query.mt/install.sh | sh
 ```
 
-Nightly channel:
+On Windows, run `irm https://query.mt/install.ps1 | iex` in PowerShell.
+On Linux with Nix, try `nix run github:querymt/querymt#qmtcode -- --help`
+or use the [NixOS and Home Manager module](nix/modules/qmtcode.nix).
 
-```bash
-curl -sSf https://query.mt/install.sh | sh -s -- --nightly
-```
+Use `qmt auth login <provider>` to sign in from the CLI.
+For example, `qmt auth login anthropic` signs you in to Claude. The
+[release downloads](https://github.com/querymt/querymt/releases/latest) include
+these standalone tools:
 
-Windows PowerShell:
+| Task | Tool |
+| --- | --- |
+| Send a prompt directly to a model | [`qmt`](docs/docs/cli/index.md) |
+| Run an agent for a browser or editor | [`qmtcode`](crates/agent/examples/qmtcode.rs) |
+| Script agent sessions over the Agent Client Protocol (ACP) | [`qmacp`](crates/qmacp/README.md) |
+| Let an MCP client control a running QueryMT agent | [`qmcp`](crates/qmcp/README.md) |
 
-```powershell
-irm https://query.mt/install.ps1 | iex
-```
+You can also use `qmacp` with other agents, such as Claude Code or Codex CLI,
+through their ACP adapters.
 
-Windows nightly channel:
+## Build with QueryMT
 
-```powershell
-$env:QMT_CHANNEL='nightly'; irm https://query.mt/install.ps1 | iex
-```
+<details>
+<summary>Rust quick start: send a prompt with the OpenAI plugin</summary>
 
-Add `querymt` to your `Cargo.toml` with the `extism_host` feature:
+Add these dependencies to `Cargo.toml`:
 
 ```toml
 [dependencies]
-querymt = { version = "0.2", features = ["extism_host"] }
+querymt = { git = "https://github.com/querymt/querymt", tag = "v1.0.0" }
+tokio = { version = "1", features = ["macros", "rt-multi-thread"] }
 ```
 
-## Basic Usage
-
-```rust
-use querymt::builder::LLMBuilder;
-use querymt::chat::ChatMessage;
-use querymt::plugin::{extism_impl::host::ExtismLoader, host::PluginRegistry};
-
-#[tokio::main]
-async fn main() -> Result<(), Box<dyn std::error::Error>> {
-    // 1. Initialize registry and register the Wasm loader
-    let mut registry = PluginRegistry::from_path("providers.toml")?;
-    registry.register_loader(Box::new(ExtismLoader));
-
-    // 2. Build the LLM provider
-    let llm = LLMBuilder::new()
-        .provider("openai")
-        .model("gpt-5-mini")
-        .api_key("your-api-key")
-        .build(&registry)
-        .await?;
-
-    // 3. Send a message
-    let response = llm.chat(&[
-        ChatMessage::user().content("Hello!").build()
-    ]).await?;
-
-    println!("{}", response);
-    Ok(())
-}
-```
-
-### Configuration (`providers.toml`)
+Set `OPENAI_API_KEY` and create `providers.toml` in your project root:
 
 ```toml
 [[providers]]
 name = "openai"
-path = "oci://ghcr.io/querymt/openai:latest"
+path = "oci://ghcr.io/querymt/openai:stable"
 ```
 
-For a full examples-oriented setup (GHCR providers, local wasm provider builds, and run commands), see `crates/querymt/examples/README.md`.
+Use the plugin in `src/main.rs` and run `cargo run`:
 
-## Agent
+```rust
+use querymt::chat::{ChatCall, ChatMessage};
+use querymt::dynamic::PluginRegistryDynamicExt;
+use querymt::plugin::host::PluginRegistry;
 
-The `querymt-agent` crate (in `crates/agent`) is the high-level agent runtime for QueryMaTe.
-
-If you're new, the easiest way to try it is the `qmtcode` example at `crates/agent/examples/qmtcode.rs`.
-It loads an agent from a TOML config file and supports several transports:
-
-- `--acp`: runs as an ACP stdio server for integrations and tooling
-- `--acp-ws`: runs a standalone ACP WebSocket server at `/acp/ws`
-- `--api`: exposes ACP at `/acp/ws` and SFT export at `/api/export/sft`
-- `--dashboard`: serves the embedded Svelte dashboard over same-origin `/acp/ws`
-
-The transport flags are mutually exclusive.
-
-### Quick start
-
-Run these commands from the workspace root. The `dashboard` feature embeds QueryMT Desktop web, the wasm build of `crates/querymt-gpui`, and serves it over same-origin ACP. The first build compiles it for `wasm32-unknown-unknown` (a few minutes; the target is listed in `rust-toolchain.toml`) into `target/querymt-gpui-web`. Later builds reuse it and rebuild only when the app or the crates it uses change. `wasm-opt` (binaryen) shrinks the wasm when it is on `PATH`.
-
-```bash
-# ACP stdio mode
-cargo run --example qmtcode -- --acp
-
-# Dashboard mode (default http://127.0.0.1:3000)
-cargo run --example qmtcode --features dashboard -- --dashboard
-
-# Dashboard mode on a custom address
-cargo run --example qmtcode --features dashboard -- --dashboard=127.0.0.1:31337
-```
-
-The assets are embedded gzipped (about 7 MiB) and served with `ETag` revalidation, so the dashboard also loads reasonably over the LAN (`--dashboard=0.0.0.0:<port>`; there is no access control yet, so only do this on a trusted network).
-
-`QMT_UI_DIST` names a prebuilt UI directory to embed instead (for example the output of `crates/querymt-gpui/web/build.sh --release`). For backend work, the `dashboard-server` feature builds the same server code with a placeholder page and no wasm build; `cargo t-agent` and `cargo cl-agent` use it.
-
-By default it reads config from `examples/confs/coder_agent.toml`.
-You can also pass your own config path before the mode flag.
-
-### Nix
-
-The flake provides `qmt`, `qmtcode`, `qmacp`, `qmcp`, and `querymt-gpui` packages (`nix run github:querymt/querymt#qmtcode -- --help`). It also provides `nixosModules.qmtcode` and `homeManagerModules.qmtcode`, which run `qmtcode` as a systemd user service:
-
-```nix
-{
-  imports = [ inputs.querymt.nixosModules.qmtcode ];
-  services.qmtcode = {
-    enable = true;
-    user = "alice";               # NixOS only: the unit runs for this user, with lingering
-    bind = "0.0.0.0:42069";       # --dashboard=0.0.0.0:42069
-    mesh.enable = true;
-    mesh.bind = "/ip4/0.0.0.0/tcp/9001";
-    openFirewall = true;          # NixOS only: opens 42069 and 9001/tcp
-    secretStore = "systemd";      # persistent credentials without a desktop keyring
-  };
+#[tokio::main]
+async fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let registry = PluginRegistry::from_path("providers.toml")? // or PluginRegistry::from_config(config)?
+        .with_dynamic_loaders();
+    let model = registry.builder("openai")
+        .api_key(std::env::var("OPENAI_API_KEY")?)
+        .model("gpt-6-luna")
+        .build().await?;
+    let messages = [ChatMessage::user().text("What is a Git worktree?").build()];
+    println!("{}", model.chat(&ChatCall::new(&messages)).await?);
+    Ok(())
 }
 ```
 
-The service uses the user's `~/.qmt`. Store API keys with `qmt secrets set` using the same credential store (`QMT_SECRET_STORE=systemd qmt secrets set ...`, or put `systemd` in `~/.qmt/secret-store`). See `nix/modules/qmtcode.nix` for all options.
+</details>
 
-### macOS Silicon releases
+Explore the [Rust examples](crates/querymt/examples/README.md), write an agent with
+[Python](crates/py/querymt-agent-py/README.md), or [build Desktop from source](crates/querymt-gpui/README.md).
 
-macOS Silicon users who download the `qmtcode` release binary need to clear the quarantine flag before running it:
-
-```bash
-xattr -dr com.apple.quarantine qmtcode
-```
-
-## QueryMT Desktop
-
-`crates/querymt-gpui` is QueryMT Desktop, a native (macOS, Windows, Linux) and web client for
-QueryMT agents built with GPUI. It connects to `qmtcode` over ACP, locally or over WebSocket.
-
-```bash
-nix develop -c cargo run -p querymt-gpui
-```
-
-Every release ships it as `QueryMT-Desktop-<version>-<platform>` installers and a
-`querymt-desktop-web-<version>.tar.gz` web build. Each installer bundles the `qmtcode` built by the
-same release, so the app works without a separate qmtcode install (a bare `qmtcode` command runs the
-bundled copy first, then `PATH`):
-
-| Platform | Installed as | Bundled qmtcode |
-|---|---|---|
-| macOS | `QueryMT Desktop.app` (`mt.query.desktop`) | `Contents/MacOS/qmtcode` |
-| Windows | `%LOCALAPPDATA%\Programs\QueryMT Desktop` | `qmtcode.exe` next to the app |
-| Linux | deb `querymt-desktop`, or the AppImage | `usr/lib/querymt-gpui/qmtcode` |
-
-Earlier GPUI test builds: the deb and the Windows installer replace them, and on macOS the old
-`QueryMT.app` is deleted by hand. App settings carry over. See
-[its README](crates/querymt-gpui/README.md).
-
-## Release channels
-
-| Channel | Release | `--version` |
-|---------|---------|-------------|
-| stable  | `vX.Y.Z` tag | `X.Y.Z` |
-| nightly | rolling `nightly` prerelease | `<base>-nightly.<UTC YYYYMMDDHHMMSS>` |
-
-`<base>` is the workspace version, or the next patch if `v<workspace version>` is already tagged. A nightly sorts above the stable it follows and below the next one.
-
-Every release also publishes a `release.json` (`version`, `channel`, `commit`, `published_at`).
-
-Every file in a release (stable and nightly) also has a signed [build provenance attestation](https://docs.github.com/en/actions/security-for-github-actions/using-artifact-attestations/using-artifact-attestations-to-establish-provenance-for-builds). To check a download was built by this repository's release workflow:
-
-```sh
-gh attestation verify <downloaded-file> --repo querymt/querymt
-```
-
-A `vX.Y.Z` tag must match the workspace version. If it is not below the published nightly, its commit must also contain the nightly's commit, otherwise the release fails.
-
-Helper scripts and their tests are in `scripts/release/`.
-
-## Documentation
-
-For everything else, refer to [docs.query.mt](https://docs.query.mt).
+[MIT license](LICENSE) &middot; [Changelog](CHANGELOG.md) &middot; [Nightly builds](https://github.com/querymt/querymt/releases/tag/nightly)
