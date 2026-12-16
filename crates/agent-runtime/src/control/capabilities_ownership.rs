@@ -88,6 +88,22 @@ pub const EXTRACTED: &[Extracted] = &[
         parts: &["elicitation_recovery"],
         conditional: false,
     },
+    // The root's profiles extension (task 9.6, deviations.md DEV-199 Q5):
+    // listed only with profiles or a mesh, so conditional. `querymt/updatePlugins`
+    // is not in the row: no baseline lists it.
+    Extracted {
+        package: "querymt-agent (profiles)",
+        method_prefixes: &[
+            "querymt/profiles",
+            "querymt/profile/",
+            "querymt/session/setDelegateModel",
+            "querymt/session/delegateModels",
+        ],
+        notification_prefixes: &["querymt/session/delegateModelsChanged"],
+        flags: &["profiles"],
+        parts: &[],
+        conditional: true,
+    },
 ];
 
 fn owns(prefixes: &[&str], name: &Value) -> bool {

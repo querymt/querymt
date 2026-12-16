@@ -55,19 +55,16 @@ impl Models {
 /// The models extension's answer to the [`LocalModels`] port: the inventory
 /// and the account service of the node.
 pub struct LocalModelsPort {
-    config: Arc<querymt_agent_runtime::agent::agent_config::KernelContext>,
     inventory: crate::model_inventory::ModelInventory,
     accounts: crate::auth::service::OAuthService,
 }
 
 impl LocalModelsPort {
     pub fn new(
-        config: Arc<querymt_agent_runtime::agent::agent_config::KernelContext>,
         inventory: crate::model_inventory::ModelInventory,
         accounts: crate::auth::service::OAuthService,
     ) -> Self {
         Self {
-            config,
             inventory,
             accounts,
         }
@@ -78,14 +75,6 @@ impl LocalModelsPort {
 impl querymt_agent_runtime::extension::LocalModels for LocalModelsPort {
     fn local_snapshot_entries_blocking(&self) -> Vec<crate::model_registry::ModelEntry> {
         self.inventory.local_snapshot_entries_blocking()
-    }
-
-    async fn models_or_refresh(&self) -> Vec<crate::model_registry::ModelEntry> {
-        let models = self.inventory.models_or_refresh().await;
-        if models.is_empty() {
-            return crate::model_registry::enumerate_local_models(&self.config).await;
-        }
-        models
     }
 
     async fn ensure_local_refresh(&self) {
@@ -444,31 +433,20 @@ mod tests {
     }
 
     /// DEV-133 point 2: when the inventory has no models even after its
-    /// waited refresh, `models_or_refresh` enumerates the local models of the
-    /// port's configuration. The inventory here lists over a provider with
+    /// waited refresh, `models_or_enumerate_local` enumerates the local models of the
+    /// configuration. The inventory here lists over a provider with
     /// an empty catalog, so only the enumeration finds `fixture/listed`.
     #[tokio::test]
     async fn models_or_refresh_enumerates_the_local_models_when_the_inventory_is_empty() {
         use crate::model_inventory::{ModelInventory, catalog_fixture::CatalogFixture};
-        use querymt_agent_runtime::extension::LocalModels;
 
         let (empty, empty_catalog, _empty_dir) = CatalogFixture::config().await;
         empty_catalog.set_models(&[]);
         let (config, catalog, _dir) = CatalogFixture::config().await;
         catalog.set_models(&["listed"]);
         let inventory = ModelInventory::new(empty);
-        let port = super::LocalModelsPort::new(
-            config.clone(),
-            inventory.clone(),
-            crate::auth::service::OAuthService::new(
-                config,
-                inventory.clone(),
-                Default::default(),
-                Default::default(),
-            ),
-        );
 
-        let models = port.models_or_refresh().await;
+        let models = crate::models_or_enumerate_local(&config, Some(&inventory)).await;
 
         assert!(
             inventory.get_all_models().await.is_empty(),

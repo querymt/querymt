@@ -1930,9 +1930,12 @@ async fn with_slash_command_registry(
 ) -> crate::test_utils::TestAgent {
     crate::test_utils::TestAgent::new()
         .await
-        .with_extensions(vec![crate::skills::extension::factory(
-            crate::skills::extension::SkillsSetup::with_registry(registry),
-        )])
+        .with_extensions(vec![
+            crate::profile_methods::Profiles::factory(),
+            crate::skills::extension::factory(
+                crate::skills::extension::SkillsSetup::with_registry(registry),
+            ),
+        ])
 }
 
 fn test_slash_command(name: &str, description: &str) -> crate::slash_commands::SlashCommand {

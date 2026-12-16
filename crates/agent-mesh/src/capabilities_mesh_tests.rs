@@ -12,8 +12,8 @@ use std::sync::Arc;
 
 use querymt_agent_core::protocol::ExtRequest;
 use querymt_agent_runtime::control::capabilities_fixtures::{
-    Case, PROFILE_METHODS, State, assert_case_report_is_otherwise_unchanged,
-    assert_every_listed_method_is_served, names, write,
+    Case, State, assert_case_report_is_otherwise_unchanged, assert_every_listed_method_is_served,
+    names, write,
 };
 use querymt_agent_runtime::send_agent::SendAgent as _;
 
@@ -68,24 +68,6 @@ const NO_FEATURES: State = State {
     workspace: false,
     profiles: false,
 };
-
-/// The profile methods are listed when a mesh runs, without profiles.
-#[tokio::test]
-async fn profile_methods_with_a_mesh() {
-    let case = mesh_case(NO_FEATURES).await;
-    let (case, mesh) = with_lan_mesh(case).await;
-    let report = case.report().await;
-    let methods = names(&report, "methods");
-    for method in PROFILE_METHODS {
-        assert!(methods.iter().any(|m| m == method), "{method} with a mesh");
-    }
-    assert!(
-        names(&report, "notifications")
-            .iter()
-            .any(|n| n == "querymt/session/delegateModelsChanged")
-    );
-    mesh.as_mesh_handle().shutdown().await;
-}
 
 /// Covers agent-extensions / Mesh access methods follow the access store.
 #[tokio::test]

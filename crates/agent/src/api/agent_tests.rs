@@ -685,6 +685,45 @@ async fn delete_loaded_idle_session_does_not_wait_for_stop_grace() -> Result<()>
     Ok(())
 }
 
+/// `AgentSession::steer` needs a run in progress, so an idle local session
+/// refuses it; `AgentSession::queue` hands the prompt to the session, whose
+/// event stream shows it.
+#[tokio::test]
+async fn agent_session_steer_on_an_idle_session_is_refused_and_queue_delivers_the_prompt()
+-> Result<()> {
+    let agent = test_agent().await?;
+    let session = agent.sessions().create(None).await?;
+    let session_id = session.id().to_string();
+    let mut events = agent.handle().subscribe_events();
+
+    let error = session
+        .steer("no-such-run", "steer me")
+        .await
+        .expect_err("an idle session refuses to steer");
+    assert!(
+        !error.to_string().is_empty(),
+        "the refusal carries its reason"
+    );
+
+    session.queue("queued through the api").await?;
+    let saw_prompt = tokio::time::timeout(std::time::Duration::from_secs(10), async {
+        loop {
+            let event = events.recv().await.expect("event stream");
+            if event.session_id() != session_id {
+                continue;
+            }
+            if let crate::events::AgentEventKind::PromptReceived { content, .. } = event.kind()
+                && content.contains("queued through the api")
+            {
+                return;
+            }
+        }
+    })
+    .await;
+    assert!(saw_prompt.is_ok(), "the session received the queued prompt");
+    Ok(())
+}
+
 #[tokio::test]
 async fn acp_list_sessions_orders_by_updated_at_and_paginates() -> Result<()> {
     let agent = test_agent().await?;
@@ -5940,13 +5979,9 @@ model = "gpt-4"
             }
             // The root's explicit `tools = ["delegate"]` stays authoritative; unrestricted
             // delegates follow the host setting.
-            assert!(!crate::agent::repository_delivery::policy_applies(
-                &agent.handle().config
-            ));
+            assert!(!crate::delivery::policy_applies(&agent.handle().config));
             assert_eq!(
-                crate::agent::repository_delivery::policy_applies(
-                    &local(agent.delegate("coder").unwrap()).config
-                ),
+                crate::delivery::policy_applies(&local(agent.delegate("coder").unwrap()).config),
                 enabled
             );
             agent.shutdown().await;

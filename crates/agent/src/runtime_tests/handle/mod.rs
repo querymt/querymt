@@ -753,6 +753,7 @@ mod core_a;
 mod core_b;
 mod ext_auth;
 mod ext_session_history;
+mod member_delivery;
 mod mesh;
 mod remote;
 mod remote_ext;

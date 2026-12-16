@@ -19,6 +19,25 @@
 
 ### Changed
 
+- **BREAKING (Rust API, `querymt-agent-runtime`): the API, the profile
+  catalog, the plugins and the knowledge host are the composition root's
+  (task 9.6).** Removed from `querymt_agent_runtime`: the module `api`
+  (`AgentSession`, `AgentSessions`, the callbacks and the session list types are
+  at `querymt_agent::api` and `querymt_agent::api::sessions`, as before; the
+  ACP listing code, `SessionMeta` and `ACP_GLOBAL_PAGE_SIZE` are in
+  `querymt_agent_runtime::session::acp_listing`, and
+  `AgentSessions::{list_for_acp_with_runtime, list_for_acp_from_view_store}`
+  stay at their path as thin wrappers); `knowledge::host`
+  (`querymt_agent::knowledge::host` keeps `default_config_dir` and
+  `registry_from_settings`); the catalog types `ProfileCatalog`,
+  `ProfileDocument`, `ProfileProviderMode` and `ProfileProviderRequirement`
+  from `profile_host` (`querymt_agent::profile_host` shows them with the rest
+  of its names); the module `plugin_update` (`querymt_agent::plugin_update`
+  under `plugin-loaders`); `LocalModels::models_or_refresh` (the delegate-model
+  check calls `querymt_agent_providers::models_or_enumerate_local`). New and
+  `#[doc(hidden)] pub` in the kernel: `AgentRuntime::delete_session_owned` and
+  `agent::handle::utils::error_message_of`. The log target of "repository
+  knowledge delivery skipped" is now `querymt_agent_knowledge::delivery`.
 - **BREAKING (log targets): the configuration logs under
   `querymt_agent_config`.** The quorum deprecation notice, the dotagents tool
   warning and the template warning moved from `querymt_agent_runtime::config`

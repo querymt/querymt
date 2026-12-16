@@ -311,7 +311,7 @@ impl RemoteDelegation {
 /// session listing may offer it as a user session.
 #[tokio::test]
 async fn delegated_remote_session_is_not_listed_as_a_user_session() {
-    use querymt_agent_runtime::api::{AgentSessions, ListSessionsOptions, RemoteSessionMode};
+    use querymt_agent::api::{AgentSessions, ListSessionsOptions, RemoteSessionMode};
 
     let (remotes, peers, node_id) = gpu_config(*get_test_mesh().await.peer_id());
     let members = remote_members_from_config(&remotes, &peers).expect("remote members");

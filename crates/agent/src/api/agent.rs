@@ -1,5 +1,7 @@
 //! Single agent implementation
 
+use super::AgentSession;
+use super::callbacks::EventCallbacksState;
 #[cfg(feature = "remote")]
 use super::mesh::{AgentMesh, Mesh, MeshSpec};
 use super::profiles::{AgentProfiles, ProfileRuntimeHandle};
@@ -34,8 +36,6 @@ use querymt::LLMParams;
 use querymt_agent_delegation::RosterHandle as _;
 #[cfg(feature = "remote")]
 use querymt_agent_mesh::RemoteMeshExt as _;
-use querymt_agent_runtime::api::AgentSession;
-use querymt_agent_runtime::api::callbacks::EventCallbacksState;
 use serde_json::Value;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
@@ -1226,7 +1226,12 @@ impl AgentBuilder {
         // extension, ahead of everything the root lists (deviations.md
         // DEV-185): it goes in `leading`, which `build_root` lists ahead of
         // the delegation extension (DEV-187).
-        let leading = vec![querymt_agent_acp::extension::factory()];
+        let leading = vec![
+            crate::delivery::Delivery::factory(),
+            crate::profile_methods::Profiles::factory(),
+            crate::plugins::Plugins::factory(),
+            querymt_agent_acp::extension::factory(),
+        ];
         // The mesh's part of delegation: the routing of delegates that run on
         // a peer (built only when delegation is on). The members join the
         // mesh through the mesh's member installer, when the root joins it.

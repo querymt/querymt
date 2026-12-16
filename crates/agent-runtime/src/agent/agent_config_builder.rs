@@ -720,8 +720,10 @@ mod tests {
             assert!(!default_names.contains(&name.to_string()), "{name}");
         }
 
-        let registry =
-            crate::knowledge::host::registry_from_settings(&RepositoryKnowledgeSettings::enabled());
+        let registry = crate::knowledge::repository::RepositoryKnowledgeRegistry::from_settings_in(
+            &RepositoryKnowledgeSettings::enabled(),
+            std::env::temp_dir(),
+        );
         assert!(registry.is_some());
         let (builder, _td) = make_builder().await;
         let enabled = builder.with_repository_knowledge(registry);
@@ -732,8 +734,10 @@ mod tests {
 
         // Disabling again removes them; disabled settings yield no registry.
         let (builder, _td) = make_builder().await;
-        let registry =
-            crate::knowledge::host::registry_from_settings(&RepositoryKnowledgeSettings::enabled());
+        let registry = crate::knowledge::repository::RepositoryKnowledgeRegistry::from_settings_in(
+            &RepositoryKnowledgeSettings::enabled(),
+            std::env::temp_dir(),
+        );
         let off = builder
             .with_repository_knowledge(registry)
             .with_repository_knowledge(None);
@@ -753,9 +757,12 @@ mod tests {
 
         let (builder, _td) = make_builder().await;
         let config = builder
-            .with_repository_knowledge(crate::knowledge::host::registry_from_settings(
-                &RepositoryKnowledgeSettings::enabled(),
-            ))
+            .with_repository_knowledge(
+                crate::knowledge::repository::RepositoryKnowledgeRegistry::from_settings_in(
+                    &RepositoryKnowledgeSettings::enabled(),
+                    std::env::temp_dir(),
+                ),
+            )
             .with_allowed_tools(
                 REPOSITORY_TOOL_NAMES
                     .iter()
@@ -785,7 +792,7 @@ mod tests {
                 "{name} must stay unavailable"
             );
         }
-        assert!(crate::agent::repository_delivery::policy_applies(&config));
+        assert!(config.counted_in_retrieval_usable);
     }
 
     // ── Builder setters ─────────────────────────────────────────────────────

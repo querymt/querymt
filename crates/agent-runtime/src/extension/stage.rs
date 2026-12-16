@@ -198,12 +198,12 @@ impl<'a> StageCx<'a> {
     }
 
     /// The config that raised the stage, when a config did.
-    pub(crate) fn kernel(&self) -> Option<&'a crate::agent::agent_config::KernelContext> {
+    pub fn kernel(&self) -> Option<&'a crate::agent::agent_config::KernelContext> {
         self.kernel
     }
 
     /// The turn's view of its session, for a stage a turn raised.
-    pub(crate) fn tools(&self) -> Option<&'a super::SessionToolsCx<'a>> {
+    pub fn tools(&self) -> Option<&'a super::SessionToolsCx<'a>> {
         self.tools
     }
 }

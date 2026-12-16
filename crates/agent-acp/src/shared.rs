@@ -4807,9 +4807,8 @@ mod tests {
                 .handle
                 .extension_method_scope(normalize_querymt_ext_method(method), &raw)
         };
+        // `querymt/session/delegateModels` and `setDelegateModel` are the root's since 9.6: `delegate_assignment_methods_of_the_root_register_session_ownership` (querymt-agent, tests/it) covers them.
         for method in [
-            "querymt/session/delegateModels",
-            "_querymt/session/setDelegateModel",
             "querymt/session/steer",
             "_querymt/session/queue",
             "querymt/session/discardQueuedInput",
@@ -4832,8 +4831,6 @@ mod tests {
             ("querymt/session/discardQueuedInput", true),
             ("querymt/session/runtimeState", false),
             ("querymt/session/tools", false),
-            ("querymt/session/setDelegateModel", false),
-            ("querymt/session/delegateModels", false),
         ] {
             assert_eq!(
                 scope(method, serde_json::json!({"session_id": "s"}))

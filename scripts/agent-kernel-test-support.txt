@@ -105,6 +105,7 @@ gated test files | agent/execution/output_limit_fixtures_tests.rs: fn store_pend
 gated test files | agent/execution/output_limit_fixtures_tests.rs: fn timed_fixture
 gated test files | agent/execution/output_limit_fixtures_tests.rs: struct TimedFactory
 gated test files | agent/execution/output_limit_fixtures_tests.rs: type TimedChunks
+gated test files | agent/execution/turn_harness_tests.rs: fn expect_tool_batch_then_done
 gated test files | agent/execution/turn_harness_tests.rs: fn impl TestHarness::config
 gated test files | agent/execution/turn_harness_tests.rs: fn impl TestHarness::new
 gated test files | agent/execution/turn_harness_tests.rs: fn impl TestHarness::provider_mut

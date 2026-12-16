@@ -408,7 +408,7 @@ impl KernelContext {
 
     /// Whether an agent of this runtime other than this one can use both
     /// retrieval tools.
-    pub(crate) fn another_agent_has_retrieval_tools(&self) -> bool {
+    pub fn another_agent_has_retrieval_tools(&self) -> bool {
         let count = self
             .repository_retrieval_usable
             .load(std::sync::atomic::Ordering::Relaxed);

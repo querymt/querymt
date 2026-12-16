@@ -3028,7 +3028,7 @@ mod peer_delegate_models {
     }
 
     /// DEV-133 point 2: with an empty inventory the check enumerates the
-    /// local models (`models_or_refresh`): a local model that is not the
+    /// local models (`models_or_enumerate_local`): a local model that is not the
     /// delegate's configured one is accepted, an unlisted one is refused.
     /// Here the inventory's waited refresh and the port's enumerate fallback
     /// list the same models, so this fails only when both are broken; the

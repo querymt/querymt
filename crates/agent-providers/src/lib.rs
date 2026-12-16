@@ -108,6 +108,23 @@ impl ModelInventory {
     }
 }
 
+/// The inventory's models (the node's and the peers'), after a waited refresh
+/// when there are none, and the local models enumerated from config when that
+/// is still empty; `None` gives an empty list.
+pub async fn models_or_enumerate_local(
+    config: &querymt_agent_runtime::agent::agent_config::KernelContext,
+    inventory: Option<&ModelInventory>,
+) -> Vec<crate::model_registry::ModelEntry> {
+    let Some(inventory) = inventory else {
+        return Vec::new();
+    };
+    let models = inventory.models_or_refresh().await;
+    if models.is_empty() {
+        return crate::model_registry::enumerate_local_models(config).await;
+    }
+    models
+}
+
 fn auth_factory() -> ExtensionFactory {
     Box::new(|env| Arc::new(Auth::new(ProvidersState::of(env).oauth.clone())))
 }
@@ -118,7 +135,6 @@ fn models_factory() -> ExtensionFactory {
         // What the kernel's `AgentRuntime::local_models` hands the mesh.
         env.state.get_or_init::<Arc<dyn LocalModels>>(|| {
             Arc::new(LocalModelsPort::new(
-                env.config.clone(),
                 state.inventory.clone(),
                 state.oauth.clone(),
             ))

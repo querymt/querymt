@@ -3666,24 +3666,40 @@ mod tests {
     }
 
     /// The owner receives input queued through the Rust API: its event
-    /// stream shows the prompt, which only the owner can emit.
+    /// stream shows the prompt, which only the owner can emit. The Rust API's
+    /// `AgentSession::steer` and `queue` (the root's) call
+    /// `execute_session_operation(.., SubmitInput { has_key: false }, ..)`
+    /// on the viewer; this test makes those calls itself.
     #[tokio::test]
     async fn steering_through_the_agent_api_on_an_unattached_session() {
         use querymt_agent_core::events::AgentEventKind;
+        use querymt_agent_runtime::agent::handle::session_operation::SessionOperation;
 
         let fixture = RestartingOwner::attached().await;
         fixture.detach_viewer().await;
         let mut owner_events = fixture.owner.config.subscribe_events();
-        let session = querymt_agent_runtime::api::AgentSession::new(
-            fixture.viewer.clone(),
-            fixture.session_id.clone(),
-        );
 
         // Steering needs a run in progress; the owner answers that itself,
         // which proves the call reached it.
-        let error = session
-            .steer("no-such-run", "steer me")
+        let error = fixture
+            .viewer
+            .execute_session_operation(
+                &fixture.session_id,
+                SessionOperation::SubmitInput { has_key: false },
+                |session| {
+                    let session_id = fixture.session_id.clone();
+                    let prompt = vec![querymt_agent_runtime::acp::protocol::ContentBlock::Text(
+                        querymt_agent_runtime::acp::protocol::TextContent::new("steer me"),
+                    )];
+                    Box::pin(async move {
+                        session
+                            .steer(session_id, "no-such-run".to_string(), prompt)
+                            .await
+                    })
+                },
+            )
             .await
+            .map_err(|error| anyhow::anyhow!(error.into_acp_error().to_string()))
             .expect_err("the idle owner refuses to steer");
         assert!(
             !error.to_string().contains("unknown session"),
@@ -3692,7 +3708,24 @@ mod tests {
         fixture.installed().await;
 
         fixture.detach_viewer().await;
-        session.queue("queued through the api").await.unwrap();
+        fixture
+            .viewer
+            .execute_session_operation(
+                &fixture.session_id,
+                SessionOperation::SubmitInput { has_key: false },
+                |session| {
+                    let session_id = fixture.session_id.clone();
+                    let prompt = vec![querymt_agent_runtime::acp::protocol::ContentBlock::Text(
+                        querymt_agent_runtime::acp::protocol::TextContent::new(
+                            "queued through the api",
+                        ),
+                    )];
+                    Box::pin(async move { session.queue(session_id, prompt).await })
+                },
+            )
+            .await
+            .map_err(|error| anyhow::anyhow!(error.into_acp_error().to_string()))
+            .unwrap();
         let saw_prompt = tokio::time::timeout(Duration::from_secs(10), async {
             loop {
                 let envelope = owner_events.recv().await.expect("owner event stream");

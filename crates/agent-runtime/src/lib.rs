@@ -11,7 +11,6 @@
 
 pub mod acp;
 pub mod agent;
-pub mod api;
 pub mod chat_session;
 pub use querymt_agent_config::{config, template};
 pub mod control;
@@ -21,8 +20,6 @@ pub mod extension;
 pub mod knowledge;
 pub mod mcp_auth;
 pub mod middleware;
-#[cfg(feature = "plugin-loaders")]
-pub mod plugin_update;
 pub mod profile_host;
 pub mod send_agent;
 pub mod session;

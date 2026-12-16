@@ -78,12 +78,12 @@ impl StageOutcome for SessionStartResult {}
 
 /// A session was created and stored; no runtime exists for it yet. Raised
 /// where a new session or a handoff successor is prepared.
-pub(crate) struct SessionPrepared {
-    pub(crate) session_id: String,
+pub struct SessionPrepared {
+    pub session_id: String,
 }
 
 #[derive(Default)]
-pub(crate) struct SessionPreparedOutcome;
+pub struct SessionPreparedOutcome;
 
 impl Stage for SessionPrepared {
     type Outcome = SessionPreparedOutcome;

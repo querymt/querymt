@@ -17,7 +17,6 @@ async fn every_served_method_is_registered() {
     let agent = TestAgent::new().await.with_extensions(crate::extensions());
     for name in [
         "querymt/capabilities",
-        "querymt/updatePlugins",
         "querymt/auth/account",
         "querymt/recipes/trustProvider",
         "querymt/session/undoStack",

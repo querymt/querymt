@@ -399,3 +399,100 @@ async fn lan_mesh_reports_lan_transport_and_rejects_invites() {
     );
     mesh.shutdown().await;
 }
+
+/// Joins a LAN mesh with an access store to `case`'s handle (the fixture the
+/// mesh's `capabilities_mesh_tests.rs` has).
+async fn with_lan_mesh(
+    case: querymt_agent_runtime::control::capabilities_fixtures::Case,
+) -> (
+    querymt_agent_runtime::control::capabilities_fixtures::Case,
+    querymt_remote::MeshRuntimeHandle,
+) {
+    use querymt_agent::agent::remote::handle::remote_mesh::RemoteMeshExt as _;
+    use querymt_remote::{LanDiscovery, LanMeshConfig, MeshRuntimeConfig};
+    let deadline = std::time::Duration::from_secs(5);
+    let runtime = querymt_remote::bootstrap_mesh_runtime_with_policy(
+        &MeshRuntimeConfig {
+            enabled: true,
+            lan: Some(LanMeshConfig {
+                listen: Some("/ip4/127.0.0.1/tcp/0".into()),
+                discovery: LanDiscovery::None,
+                directory: querymt_remote::DirectoryMode::Cached,
+            }),
+            iroh_enabled: false,
+            iroh_gso: false,
+            iroh_dns: None,
+            iroh_scopes: vec![],
+            identity_file: Some(case.dir().join("identity.key")),
+            request_timeout: deadline,
+            stream_reconnect_grace: deadline,
+            node_name: Some("fixture-host".into()),
+            peers: vec![],
+            auto_fallback: false,
+            access: Default::default(),
+        },
+        Arc::new(querymt_remote::MeshAccessStore::new(
+            querymt_remote::MeshStateStore::in_memory(),
+        )),
+    )
+    .await
+    .expect("LAN mesh");
+    case.handle.set_mesh(runtime.as_mesh_handle().clone());
+    (case, runtime)
+}
+
+/// The owned slice of the profiles row, with a LAN mesh running (the fixture is
+/// `with_lan_mesh` above, a copy of the one in `capabilities_mesh_tests.rs` of
+/// `querymt-agent-mesh`), equals the baseline of build "b" in the plain state.
+/// Runs under `remote` only: build "b" is the build with a running mesh.
+#[tokio::test]
+async fn profiles_row_of_a_running_mesh_equals_the_baseline_of_build_b() {
+    use querymt_agent_runtime::control::capabilities_fixtures::{Case, State};
+    let case = Case::new_with(
+        State {
+            workspace: false,
+            profiles: false,
+        },
+        |config, _| querymt_agent::local_handle(config),
+    )
+    .await;
+    let (case, mesh) = with_lan_mesh(case).await;
+    let report = case.report().await;
+    let row = crate::capabilities_golden::profiles_row();
+    assert_eq!(
+        row.owned(&report),
+        row.owned(&crate::capabilities_golden::baseline("b", "plain")),
+        "the profiles row differs from baseline b-plain"
+    );
+    mesh.as_mesh_handle().shutdown().await;
+}
+
+/// The profile methods are listed when a mesh runs, without profiles (moved
+/// from the mesh's `capabilities_mesh_tests.rs`, task 9.6: the profile
+/// methods are the root's).
+#[tokio::test]
+async fn profile_methods_with_a_mesh() {
+    use querymt_agent_runtime::control::capabilities_fixtures::{
+        Case, PROFILE_METHODS, State, names,
+    };
+    let case = Case::new_with(
+        State {
+            workspace: false,
+            profiles: false,
+        },
+        |config, _| querymt_agent::local_handle(config),
+    )
+    .await;
+    let (case, mesh) = with_lan_mesh(case).await;
+    let report = case.report().await;
+    let methods = names(&report, "methods");
+    for method in PROFILE_METHODS {
+        assert!(methods.iter().any(|m| m == method), "{method} with a mesh");
+    }
+    assert!(
+        names(&report, "notifications")
+            .iter()
+            .any(|n| n == "querymt/session/delegateModelsChanged")
+    );
+    mesh.as_mesh_handle().shutdown().await;
+}

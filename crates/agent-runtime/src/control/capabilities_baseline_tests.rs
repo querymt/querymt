@@ -6,46 +6,6 @@ use crate::acp::protocol::ExtRequest;
 use crate::send_agent::SendAgent;
 use std::sync::Arc;
 
-/// Covers agent-extensions / Profile methods with profiles or a mesh.
-#[tokio::test]
-async fn profile_methods_with_profiles_or_a_mesh() {
-    let case = Case::new(State {
-        workspace: false,
-        profiles: true,
-    })
-    .await;
-    let report = case.report().await;
-    let methods = names(&report, "methods");
-    for method in PROFILE_METHODS {
-        assert!(methods.iter().any(|m| m == method), "{method}");
-    }
-    assert!(
-        names(&report, "notifications")
-            .iter()
-            .any(|n| n == "querymt/session/delegateModelsChanged")
-    );
-}
-
-/// Covers agent-extensions / Profile methods without profiles and without a mesh.
-#[tokio::test]
-async fn profile_methods_without_profiles_and_without_a_mesh() {
-    let case = Case::new(State {
-        workspace: false,
-        profiles: false,
-    })
-    .await;
-    let report = case.report().await;
-    let methods = names(&report, "methods");
-    for method in PROFILE_METHODS {
-        assert!(!methods.iter().any(|m| m == method), "{method}");
-    }
-    assert!(
-        !names(&report, "notifications")
-            .iter()
-            .any(|n| n == "querymt/session/delegateModelsChanged")
-    );
-}
-
 /// Covers agent-extensions / Listed method is served: every method the report
 /// lists is called with the parameters of `fixture_params`, and the handler
 /// registered for it was reached. An error code other than `-32601` would not

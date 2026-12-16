@@ -76,6 +76,8 @@ log.workspace = true
 tracing = { version = "0.1", features = ["attributes", "release_max_level_debug"] }
 serde.workspace = true
 serde_json.workspace = true
+# `PluginUpdateResult` (plugin_update.rs) is a #[typeshare] type.
+typeshare.workspace = true
 tokio = { version = "1.0", features = ["full"] }
 time.workspace = true
 uuid.workspace = true
@@ -147,6 +149,10 @@ querymt-agent-services = { path = "../agent-services", features = ["test-support
 env_logger = "0.11"
 # `genai_skill_identity_is_verified_after_hooks_on_the_existing_tool_span` (tests/it) reads span attributes.
 opentelemetry = "0.33"
+# `runtime_tests/repository_delivery.rs` uses `mockall::Sequence` in the provider-retry test.
+mockall.workspace = true
+# `delivery.rs` tests capture the "repository knowledge delivery skipped" log lines with a tracing writer.
+tracing-subscriber = { version = "0.3", features = ["env-filter"] }
 clap = { version = "4.5", features = ["derive", "env"] }
 criterion = { version = "0.8", features = ["async_tokio"] }
 tower = { version = "0.5", features = ["util"] }

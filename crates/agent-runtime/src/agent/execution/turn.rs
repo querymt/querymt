@@ -192,7 +192,7 @@ impl TurnEnv {
     }
 
     /// The session's working directory.
-    pub(crate) fn cwd(&self) -> Option<&Path> {
+    pub fn cwd(&self) -> Option<&Path> {
         self.runtime.cwd.as_deref()
     }
 
@@ -720,8 +720,9 @@ mod tests {
                 "absent unless host-enabled"
             );
 
-            let enabled = crate::knowledge::host::registry_from_settings(
+            let enabled = crate::knowledge::repository::RepositoryKnowledgeRegistry::from_settings_in(
                 &RepositoryKnowledgeSettings::enabled(),
+                std::env::temp_dir(),
             );
             env.repository_knowledge = enabled.clone();
             assert!(Arc::ptr_eq(

@@ -136,16 +136,16 @@ impl AgentRuntime {
             .storage
             .view_store()
             .ok_or_else(|| Error::internal_error().data("view store unavailable"))?;
-        let page = crate::api::AgentSessions::list_for_acp_with_runtime(self, view_store, req)
+        let page = crate::session::acp_listing::list_for_acp_with_runtime(self, view_store, req)
             .await
             .map_err(|error| match error {
-                crate::api::AcpSessionListError::InvalidCursor => {
+                crate::session::acp_listing::AcpSessionListError::InvalidCursor => {
                     Error::invalid_params().data("invalid session list cursor")
                 }
-                crate::api::AcpSessionListError::MeshAccessDenied => {
+                crate::session::acp_listing::AcpSessionListError::MeshAccessDenied => {
                     crate::error::AgentError::MeshAccessDenied.into()
                 }
-                crate::api::AcpSessionListError::Backend(error) => {
+                crate::session::acp_listing::AcpSessionListError::Backend(error) => {
                     Error::internal_error().data(error.to_string())
                 }
             })?;
@@ -455,7 +455,8 @@ impl AgentRuntime {
     /// cleared then too. A storage failure leaves everything in place.
     ///
     /// [`remove_stored_copy`]: crate::session::local_copy::remove_stored_copy
-    pub(crate) async fn delete_session_owned(
+    #[doc(hidden)]
+    pub async fn delete_session_owned(
         &self,
         store: Arc<dyn crate::session::store::SessionStore>,
         session_id: &str,

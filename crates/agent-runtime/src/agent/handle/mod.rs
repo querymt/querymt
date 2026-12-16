@@ -6,8 +6,6 @@ pub(crate) mod agent_handle_impl;
 pub(crate) mod core;
 pub(crate) mod ext;
 pub mod ext_methods;
-pub(crate) mod ext_plugins;
-pub(crate) mod ext_profiles;
 pub mod ext_session_history;
 pub use ext_session_history::HistorySource;
 pub(crate) mod ext_session_ops;

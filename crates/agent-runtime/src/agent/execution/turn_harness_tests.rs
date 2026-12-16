@@ -32,17 +32,44 @@ use crate::tools::{Tool as AgentTool, ToolRegistry};
 
 /// A turn over a mocked store and provider.
 pub struct TestHarness {
-    pub(crate) config: Arc<KernelContext>,
-    pub(crate) env: TurnEnv,
-    pub(crate) turn: Turn,
+    pub config: Arc<KernelContext>,
+    pub env: TurnEnv,
+    pub turn: Turn,
     /// The config `env`'s tool set and accounting were built from.
     pub(crate) env_config: Arc<KernelContext>,
     pub(crate) provider: Arc<Mutex<MockLlmProvider>>,
-    pub(crate) stored_messages: Arc<StdMutex<Vec<querymt_agent_core::model::AgentMessage>>>,
+    pub stored_messages: Arc<StdMutex<Vec<querymt_agent_core::model::AgentMessage>>>,
     pub(crate) history_writes: Arc<AtomicUsize>,
     /// While set, the store rejects the write of an assistant message.
     pub(crate) fail_assistant_writes: Arc<AtomicBool>,
     pub(crate) _temp_dir: TempDir,
+}
+
+/// Queue one provider response carrying `calls`, then a final text response.
+pub async fn expect_tool_batch_then_done(
+    harness: &TestHarness,
+    calls: Vec<querymt::ToolCall>,
+    final_expected: bool,
+) {
+    let mut seq = mockall::Sequence::new();
+    harness
+        .provider_mut()
+        .await
+        .expect_chat_with_tools()
+        .times(1)
+        .in_sequence(&mut seq)
+        .returning(move |_, _| {
+            Ok(crate::test_utils::MockChatResponse::with_tools("", calls.clone()).into())
+        });
+    if final_expected {
+        harness
+            .provider_mut()
+            .await
+            .expect_chat_with_tools()
+            .times(1)
+            .in_sequence(&mut seq)
+            .returning(|_, _| Ok(crate::test_utils::MockChatResponse::text_only("done").into()));
+    }
 }
 
 /// `(call_id, is_error)` of every stored tool result, in storage order.

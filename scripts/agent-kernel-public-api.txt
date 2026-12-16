@@ -63,6 +63,7 @@ agent/agent_config.rs: field struct OfferedTool::tool
 agent/agent_config.rs: field struct SessionBridgeRoute::bridge
 agent/agent_config.rs: field struct ToolInventory::left_out
 agent/agent_config.rs: field struct ToolInventory::offered
+agent/agent_config.rs: fn impl KernelContext::another_agent_has_retrieval_tools
 agent/agent_config.rs: fn impl KernelContext::budget_cap_usd
 agent/agent_config.rs: fn impl KernelContext::budget_pricing
 agent/agent_config.rs: fn impl KernelContext::collect_tools
@@ -316,6 +317,7 @@ agent/execution/turn.rs: fn impl History::as_slice
 agent/execution/turn.rs: fn impl History::load
 agent/execution/turn.rs: fn impl Turn::new
 agent/execution/turn.rs: fn impl TurnEnv::build_tool_set
+agent/execution/turn.rs: fn impl TurnEnv::cwd
 agent/execution/turn.rs: fn impl TurnEnv::tool_set
 agent/execution/turn.rs: fn impl TurnEnv::turn_authority
 agent/execution/turn.rs: struct History
@@ -418,6 +420,7 @@ agent/handle/runtime_observation.rs: fn pause_next_probe
 agent/handle/runtime_observation.rs: struct ProbePause
 agent/handle/send_agent_config.rs: fn impl AgentRuntime::set_session_title
 agent/handle/send_agent_lifecycle.rs: fn impl AgentRuntime::clear_delegate_model_overrides
+agent/handle/send_agent_lifecycle.rs: fn impl AgentRuntime::delete_session_owned
 agent/handle/session_config.rs: fn impl AgentRuntime::create_driver
 agent/handle/session_config.rs: fn impl AgentRuntime::get_llm_config
 agent/handle/session_config.rs: fn impl AgentRuntime::get_session_limits
@@ -461,6 +464,7 @@ agent/handle/session_operation.rs: fn impl AgentRuntime::with_remote_attachment
 agent/handle/session_operation.rs: fn impl AgentRuntime::with_remote_attachment_until
 agent/handle/session_operation.rs: fn impl SessionOperationError::into_acp_error
 agent/handle/session_operation.rs: struct ResolvedSession
+agent/handle/utils.rs: fn error_message_of
 agent/handle/utils.rs: fn ext_json_response
 agent/handle/utils.rs: fn format_error_chain
 agent/handle/utils.rs: fn format_prefixed_error_chain
@@ -544,6 +548,7 @@ agent/mcp_skills.rs: fn impl McpSkill::name
 agent/mcp_skills.rs: fn is_skill_server
 agent/mcp_skills.rs: fn sanitize_description
 agent/mcp_skills.rs: struct McpSkill
+agent/member_installers.rs: type SharedRepositoryKnowledge
 agent/messages.rs: const Cancel
 agent/messages.rs: const GetRuntimeStatus
 agent/messages.rs: const MAX_EVENT_STREAM_CHUNK_BYTES
@@ -738,6 +743,7 @@ agent/objective.rs: struct RunObjective
 agent/objective.rs: struct TaskCommitment
 agent/objective.rs: type ObjectiveRevision
 agent/protocol.rs: fn merge_connected_mcp_peers_for_tests
+agent/repository_delivery.rs: fn raise_prompt_submit
 agent/session_actor.rs: enum RunSlot
 agent/session_actor.rs: enum TurnAuthority
 agent/session_actor.rs: field struct PeerInteraction::message
@@ -1311,6 +1317,7 @@ extension/hook_stages.rs: field struct SessionEndRequest::permission_mode
 extension/hook_stages.rs: field struct SessionEndRequest::reason
 extension/hook_stages.rs: field struct SessionEndRequest::session_id
 extension/hook_stages.rs: field struct SessionEndResult::notices
+extension/hook_stages.rs: field struct SessionPrepared::session_id
 extension/hook_stages.rs: field struct SessionStartRequest::cwd
 extension/hook_stages.rs: field struct SessionStartRequest::model
 extension/hook_stages.rs: field struct SessionStartRequest::permission_mode
@@ -1357,6 +1364,8 @@ extension/hook_stages.rs: struct PreToolUseRequest
 extension/hook_stages.rs: struct PreToolUseResult
 extension/hook_stages.rs: struct SessionEndRequest
 extension/hook_stages.rs: struct SessionEndResult
+extension/hook_stages.rs: struct SessionPrepared
+extension/hook_stages.rs: struct SessionPreparedOutcome
 extension/hook_stages.rs: struct SessionStartRequest
 extension/hook_stages.rs: struct SessionStartResult
 extension/hook_stages.rs: struct StopRequest
@@ -1378,7 +1387,6 @@ extension/installed.rs: struct InstalledExtensions
 extension/local_models.rs: fn trait LocalModels::ensure_local_refresh
 extension/local_models.rs: fn trait LocalModels::invalidate_remote
 extension/local_models.rs: fn trait LocalModels::local_snapshot_entries_blocking
-extension/local_models.rs: fn trait LocalModels::models_or_refresh
 extension/local_models.rs: fn trait LocalModels::provider_accounts
 extension/local_models.rs: fn trait LocalModels::subscribe_updates
 extension/local_models.rs: trait LocalModels
@@ -1770,8 +1778,10 @@ extension/session_tools.rs: struct SessionToolsCx
 extension/session_tools.rs: trait SessionTools
 extension/stage.rs: enum Phase
 extension/stage.rs: fn handler_cause
+extension/stage.rs: fn impl  StageCx<'a>::kernel
 extension/stage.rs: fn impl  StageCx<'a>::new
 extension/stage.rs: fn impl  StageCx<'a>::session
+extension/stage.rs: fn impl  StageCx<'a>::tools
 extension/stage.rs: fn impl  StageCx<'a>::with_session
 extension/stage.rs: fn impl StageSlot::load
 extension/stage.rs: fn impl StageTable::handles
@@ -1822,9 +1832,12 @@ extension/turn_principal.rs: struct PrincipalReach
 extension/turn_principal.rs: trait InteractionCheck
 extension/turn_principal.rs: trait TurnPrincipal
 extension/turn_principal.rs: use querymt_agent_core::{OriginId, TurnPolicy}
+knowledge/mod.rs: use querymt_agent_core::knowledge::*
+knowledge/mod.rs: use querymt_agent_core::knowledge::text_processing
+knowledge/mod.rs: use querymt_agent_knowledge as repository
+knowledge/mod.rs: use querymt_agent_sqlite::knowledge::sqlite
 lib.rs: mod acp
 lib.rs: mod agent
-lib.rs: mod api
 lib.rs: mod chat_session
 lib.rs: mod control
 lib.rs: mod elicitation
@@ -1834,7 +1847,6 @@ lib.rs: mod knowledge
 lib.rs: mod mcp_auth
 lib.rs: mod middleware
 lib.rs: mod mod tools::builtins
-lib.rs: mod plugin_update
 lib.rs: mod profile_host
 lib.rs: mod send_agent
 lib.rs: mod session
@@ -2052,6 +2064,24 @@ middleware/state.rs: struct PreparedModelRequest
 middleware/state.rs: struct ToolCall
 middleware/state.rs: struct ToolFunction
 middleware/state.rs: struct ToolResult
+profile_host.rs: fn impl ProfileRuntimeView::delegate
+profile_host.rs: fn trait ProfileRuntimeHost::active_profile_id
+profile_host.rs: fn trait ProfileRuntimeHost::active_runtime
+profile_host.rs: fn trait ProfileRuntimeHost::adopt_unbound_session
+profile_host.rs: fn trait ProfileRuntimeHost::bind_session_to_runtime
+profile_host.rs: fn trait ProfileRuntimeHost::forget_session_binding
+profile_host.rs: fn trait ProfileRuntimeHost::list_profiles
+profile_host.rs: fn trait ProfileRuntimeHost::materialized_runtimes
+profile_host.rs: fn trait ProfileRuntimeHost::mcp_servers
+profile_host.rs: fn trait ProfileRuntimeHost::runtime_for_profile
+profile_host.rs: fn trait ProfileRuntimeHost::session_binding
+profile_host.rs: fn trait ProfileRuntimeHost::set_active_profile
+profile_host.rs: fn trait ProfileRuntimeHost::set_session_binding
+profile_host.rs: fn trait ProfileRuntimeHost::shutdown
+profile_host.rs: fn trait ProfileRuntimeHost::workspace_profiles
+profile_host.rs: trait ProfileRuntimeHost
+profile_host.rs: type ProfileRuntimeHandle
+profile_host.rs: use crate::extension::profile_binding::{
 send_agent.rs: fn trait SendAgent::authenticate
 send_agent.rs: fn trait SendAgent::available_slash_commands
 send_agent.rs: fn trait SendAgent::cancel
@@ -2072,14 +2102,22 @@ send_agent.rs: fn trait SendAgent::set_session_config_option
 send_agent.rs: fn trait SendAgent::set_session_mode
 send_agent.rs: fn trait SendAgent::set_session_model
 send_agent.rs: trait SendAgent
+session/acp_listing.rs: const ACP_GLOBAL_PAGE_SIZE
 session/acp_listing.rs: enum AcpSessionListError
 session/acp_listing.rs: enum AcpSessionSource
 session/acp_listing.rs: field struct AcpSessionListPage::next_cursor
 session/acp_listing.rs: field struct AcpSessionListPage::sessions
 session/acp_listing.rs: field struct AcpSessionListPage::total_count
+session/acp_listing.rs: field struct SessionMeta::has_errors
+session/acp_listing.rs: field struct SessionMeta::message_count
+session/acp_listing.rs: field struct SessionMeta::runtime_status
+session/acp_listing.rs: field struct SessionMeta::user_message_count
 session/acp_listing.rs: fn insert_acp_lifecycle_meta
+session/acp_listing.rs: fn list_for_acp_from_view_store
+session/acp_listing.rs: fn list_for_acp_with_runtime
 session/acp_listing.rs: fn normalize_group_cwd
 session/acp_listing.rs: struct AcpSessionListPage
+session/acp_listing.rs: struct SessionMeta
 session/backend/db_path.rs: const QMT_SESSIONS_DB_ENV
 session/backend/db_path.rs: fn default_agent_db_path
 session/backend/db_path.rs: fn resolve_agent_db_path

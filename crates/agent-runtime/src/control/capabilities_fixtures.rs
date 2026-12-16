@@ -353,8 +353,9 @@ pub async fn assert_every_listed_method_is_served(case: &Case) {
     // seven schedule methods left with the scheduler package (task 3.11) and
     // the ten worktree methods with the worktree package (task 8.1); 24 since
     // the auth, models and recipes methods left with the providers package
-    // (task 8.7).
-    assert!(listed.len() > 20, "{} methods listed", listed.len());
+    // (task 8.7); 16 kernel methods since the profile methods and
+    // `querymt/updatePlugins` left with the root's extensions (task 9.6).
+    assert!(listed.len() > 12, "{} methods listed", listed.len());
     // Leaving the mesh goes last: the other methods are asked while it is up.
     listed.sort_by_key(|name| *name == "querymt/mesh/leave");
     let empty = querymt_agent_core::type_map::TypeMap::new();
@@ -388,10 +389,9 @@ pub async fn assert_every_listed_method_is_served(case: &Case) {
 ///
 /// Every field but the two lists is equal. The lists are compared as sets
 /// (the report lists in registration order since task 3.4) and differ only
-/// as the spec accepts: `querymt/updatePlugins` (with the plugin loaders),
-/// and, in build "c", the `querymt/mesh/` notifications that a build without
-/// the mesh feature does not list (task 3.6). The `querymt/worktree/`
-/// methods are the worktree package's row of the table below.
+/// as the spec accepts: in build "c", the `querymt/mesh/` notifications that a build without
+/// the mesh feature does not list (task 3.6). `querymt/updatePlugins` is the root's (task 9.6).
+/// The `querymt/worktree/` methods are the worktree package's row of the table below.
 ///
 /// The kernel's composition holds no extracted package: the items of each row
 /// of `capabilities_ownership::EXTRACTED` (the scheduler, delegation, worktree) are taken out of
@@ -426,10 +426,7 @@ pub async fn assert_case_report_is_otherwise_unchanged(
 
     // The worktree methods are the worktree package's: its composition test
     // lists them (`crates/agent/tests/it/capabilities_golden.rs`).
-    let mut accepted_methods: BTreeSet<String> = BTreeSet::new();
-    if cfg!(feature = "plugin-loaders") {
-        accepted_methods.insert("querymt/updatePlugins".to_owned());
-    }
+    let accepted_methods: BTreeSet<String> = BTreeSet::new();
 
     for list in ["methods", "notifications"] {
         let listed = names(&report, list);

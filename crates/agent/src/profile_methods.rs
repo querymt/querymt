@@ -1,6 +1,205 @@
-use super::ext_methods::Profiles;
-use super::utils::{ext_json_response, format_prefixed_error_chain};
-use super::*;
+//! The profiles extension of the composition root: the profile methods
+//! (`querymt/profiles`, `querymt/profile/*`, `querymt/session/setDelegateModel`,
+//! `querymt/session/delegateModels`) and the notification
+//! `querymt/session/delegateModelsChanged`.
+//!
+//! The profile host itself (`ProfileSessionHost`, the `SessionHost` and
+//! `ProfileHost` ports) stays in the kernel and is registered by its `Core`
+//! extension; this extension reads it through `runtime.ports().profile_host()`.
+
+use crate::acp::protocol::{Error, ExtRequest, ExtResponse};
+use querymt_agent_core::events::AgentEventKind;
+use querymt_agent_runtime::AgentRuntime;
+use querymt_agent_runtime::agent::handle::utils::{ext_json_response, format_prefixed_error_chain};
+use querymt_agent_runtime::config::MemberBuildSpec;
+use querymt_agent_runtime::extension::{
+    AgentRuntimeBuilder, CallCx, Extension, ExtensionFactory, ExtensionId, InstallError,
+    MemberBuilder, MemberInstaller, Method, NoForward, RawParams, RawReply,
+};
+use querymt_agent_runtime::profile_host::ProfileRuntimeHandle as ProfileRuntime;
+use std::sync::Arc;
+
+/// A [`Method`] type and the function that serves it.
+macro_rules! served {
+    ($ext:ty, $method:ident, $name:expr, $serve:ident, |$h:ident, $req:ident, $cx:ident| $call:expr) => {
+        pub(crate) struct $method;
+
+        impl Method for $method {
+            const NAME: &'static str = $name;
+            type Params = RawParams;
+            type Reply = RawReply;
+        }
+
+        async fn $serve(_: &$ext, cx: CallCx<'_>, params: RawParams) -> Result<RawReply, Error> {
+            let $h = cx.runtime();
+            let $cx = cx;
+            #[allow(unused_variables)]
+            let $req = params.into_request($name);
+            $call.await.map(RawReply::from)
+        }
+    };
+    ($ext:ty, $method:ident, $name:expr, $serve:ident, |$h:ident, $req:ident| $call:expr) => {
+        pub(crate) struct $method;
+
+        impl Method for $method {
+            const NAME: &'static str = $name;
+            type Params = RawParams;
+            type Reply = RawReply;
+        }
+
+        async fn $serve(_: &$ext, cx: CallCx<'_>, params: RawParams) -> Result<RawReply, Error> {
+            let $h = cx.runtime();
+            #[allow(unused_variables)]
+            let $req = params.into_request($name);
+            $call.await.map(RawReply::from)
+        }
+    };
+}
+
+/// The notification `querymt/session/delegateModelsChanged`. The payload is
+/// open: senders go through `notify_all_clients`, and registering the type is
+/// what lists it.
+pub(crate) struct DelegateModelsChanged;
+
+impl querymt_agent_runtime::extension::Notification for DelegateModelsChanged {
+    const NAME: &'static str =
+        querymt_agent_protocol_types::names::QMT_NOTIFICATION_DELEGATE_MODELS_CHANGED;
+    type Payload = serde_json::Value;
+}
+
+fn with_profiles(h: &AgentRuntime) -> bool {
+    h.profiles().is_some()
+}
+
+fn with_profiles_or_mesh(h: &AgentRuntime) -> bool {
+    h.profiles().is_some() || mesh_running(h)
+}
+
+/// Whether a mesh is running: an `EndpointResolver` is present and active
+/// (design D4).
+fn mesh_running(h: &AgentRuntime) -> bool {
+    h.ports()
+        .endpoint_resolver()
+        .is_some_and(|endpoints| endpoints.mesh_active())
+}
+
+/// The profile methods.
+pub(crate) struct Profiles {
+    /// What a member of this runtime gets of it; `None` for a member.
+    member_installer: Option<Arc<dyn MemberInstaller>>,
+}
+
+/// The profile methods a member of the runtime gets: its session-scoped
+/// methods are part of what a member has of its parent.
+struct ProfilesMember;
+
+impl MemberInstaller for ProfilesMember {
+    fn install_member(
+        &self,
+        _member: &MemberBuildSpec,
+        builder: &mut MemberBuilder,
+    ) -> Result<(), InstallError> {
+        builder.extension(Profiles::member_factory());
+        Ok(())
+    }
+}
+
+impl Profiles {
+    const ID: ExtensionId = ExtensionId::new("profiles");
+
+    /// The factory the composition root lists: the extension of a root, which
+    /// gives its members the profile methods too.
+    pub(crate) fn factory() -> ExtensionFactory {
+        Box::new(|_| {
+            Arc::new(Self {
+                member_installer: Some(Arc::new(ProfilesMember)),
+            })
+        })
+    }
+
+    /// The extension of a member: the methods, and no member installer.
+    fn member_factory() -> ExtensionFactory {
+        Box::new(|_| {
+            Arc::new(Self {
+                member_installer: None,
+            })
+        })
+    }
+}
+
+served!(
+    Profiles,
+    ProfilesList,
+    "querymt/profiles",
+    serve_profiles,
+    |h, req| Profiles::handle_ext_profiles(h, req)
+);
+served!(
+    Profiles,
+    ProfileAgents,
+    "querymt/profile/agents",
+    serve_profile_agents,
+    |h, req| Profiles::handle_ext_profile_agents(h, req)
+);
+served!(
+    Profiles,
+    ProfileSetActive,
+    "querymt/profile/setActive",
+    serve_profile_set_active,
+    |h, req| Profiles::handle_ext_set_active_profile(h, req)
+);
+served!(
+    Profiles,
+    SetDelegateModel,
+    "querymt/session/setDelegateModel",
+    serve_set_delegate_model,
+    |h, req, cx| Profiles::handle_ext_set_delegate_model(
+        h,
+        req,
+        cx.extras().get::<NoForward>().is_some()
+    )
+);
+served!(
+    Profiles,
+    DelegateModels,
+    "querymt/session/delegateModels",
+    serve_delegate_models,
+    |h, req, cx| Profiles::handle_ext_delegate_models(
+        h,
+        req,
+        cx.extras().get::<NoForward>().is_some()
+    )
+);
+
+impl Extension for Profiles {
+    fn id(&self) -> ExtensionId {
+        Self::ID
+    }
+
+    fn install(self: Arc<Self>, b: &mut AgentRuntimeBuilder) -> Result<(), InstallError> {
+        if let Some(installer) = &self.member_installer {
+            b.ports().member_installer(installer.clone());
+        }
+        b.method::<ProfilesList, _, _>(&self, serve_profiles)
+            .when(with_profiles_or_mesh);
+        b.method::<ProfileAgents, _, _>(&self, serve_profile_agents)
+            .when(with_profiles);
+        b.method::<ProfileSetActive, _, _>(&self, serve_profile_set_active)
+            .when(with_profiles);
+        // The two delegate-model handlers read the profile host of the
+        // connection's runtime (`Profiles::owner_delegate_models(runtime.profiles(), …)`),
+        // which a profile's own runtime does not have.
+        b.method::<SetDelegateModel, _, _>(&self, serve_set_delegate_model)
+            .when(with_profiles_or_mesh)
+            .session_scoped(|p| p.session_id());
+        b.method::<DelegateModels, _, _>(&self, serve_delegate_models)
+            .when(with_profiles_or_mesh)
+            .session_scoped(|p| p.session_id());
+        let _ = b.notification_when::<DelegateModelsChanged>(with_profiles_or_mesh);
+        b.report(|parts, rt| parts.features.profiles = rt.profiles().is_some());
+        Ok(())
+    }
+}
 
 impl Profiles {
     pub(super) async fn handle_ext_profiles(
@@ -439,7 +638,12 @@ impl Profiles {
                     })));
                 }
 
-                let models = profile_handle.local_models().models_or_refresh().await;
+                let models = querymt_agent_providers::models_or_enumerate_local(
+                    &profile_handle.config,
+                    querymt_agent_providers::model_inventory::ModelInventory::of(&profile_handle)
+                        .as_ref(),
+                )
+                .await;
                 let model_exists = models
                     .iter()
                     .any(|entry| entry.id == model_id && entry.node_id == node_id);
@@ -574,46 +778,14 @@ impl Profiles {
             .and_then(|endpoints| endpoints.local_node_id())
     }
 
+    /// The answer of `querymt/profiles` on this runtime: the profile host's
+    /// own, as a peer's `ListRemoteProfiles` gets it.
     async fn profiles_response(runtime: &AgentRuntime) -> Result<serde_json::Value, Error> {
-        Self::owner_profiles(runtime.profiles().as_ref()).await
-    }
-
-    pub async fn owner_profiles(
-        profiles: Option<&ProfileRuntime>,
-    ) -> Result<serde_json::Value, Error> {
-        let Some(profiles) = profiles else {
-            return Ok(serde_json::json!({
-                "profiles": [],
-                "active_profile_id": serde_json::Value::Null,
-            }));
-        };
-
-        let profile_infos: Vec<serde_json::Value> = profiles
-            .list_profiles()
-            .await
-            .map_err(|err| {
-                Error::internal_error().data(serde_json::json!({
-                    "message": format_prefixed_error_chain("Failed to list profiles", &err),
-                }))
-            })?
-            .into_iter()
-            .map(|metadata| {
-                serde_json::json!({
-                    "id": metadata.id,
-                    "name": metadata.name,
-                    "description": metadata.description,
-                    "tags": metadata.tags,
-                    "config_kind": metadata.config_kind.map(|kind| kind.storage_label()),
-                    "source": metadata.source.storage_label(),
-                    "fingerprint": metadata.fingerprint,
-                })
-            })
-            .collect();
-        let active_profile_id = profiles.active_profile_id().await;
-
-        Ok(serde_json::json!({
-            "profiles": profile_infos,
-            "active_profile_id": active_profile_id,
-        }))
+        match runtime.ports().profile_host() {
+            Some(host) => host.owner_profiles().await,
+            None => Err(Error::internal_error().data(serde_json::json!({
+                "message": "the profile host is not available",
+            }))),
+        }
     }
 }

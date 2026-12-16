@@ -1,7 +1,11 @@
 //! The plugin-update extension: `querymt/updatePlugins`.
 
-use super::*;
-use crate::extension::{AgentRuntimeBuilder, CallCx, Extension, ExtensionId, InstallError, Method};
+use crate::acp::protocol::Error;
+use querymt_agent_runtime::AgentRuntime;
+use querymt_agent_runtime::extension::{
+    AgentRuntimeBuilder, CallCx, Extension, ExtensionFactory, ExtensionId, InstallError, Method,
+};
+use std::sync::Arc;
 
 /// The plugin-update extension. It keeps no state: an update works on the
 /// plugin registry of the connection's runtime.
@@ -9,6 +13,11 @@ pub(crate) struct Plugins;
 
 impl Plugins {
     pub(crate) const ID: ExtensionId = ExtensionId::new("plugins");
+
+    /// The factory the composition root lists.
+    pub(crate) fn factory() -> ExtensionFactory {
+        Box::new(|_| Arc::new(Self))
+    }
 }
 
 fn can_update_plugins(_: &AgentRuntime) -> bool {
@@ -24,6 +33,16 @@ impl Method for UpdatePlugins {
     type Reply = serde_json::Value;
 }
 
+/// The reply as a value, with the serialization error the wire has.
+#[cfg(feature = "plugin-loaders")]
+fn reply_value<T: serde::Serialize>(value: &T) -> Result<serde_json::Value, Error> {
+    serde_json::to_value(value).map_err(|e| {
+        Error::from(querymt_agent_runtime::error::AgentError::Serialization(
+            e.to_string(),
+        ))
+    })
+}
+
 async fn serve_update_plugins(
     _: &Plugins,
     cx: CallCx<'_>,
@@ -33,7 +52,7 @@ async fn serve_update_plugins(
     {
         let registry = cx.runtime().config.provider.plugin_registry();
         let results = crate::plugin_update::update_all_plugins(&registry, None).await;
-        super::utils::reply_value(&serde_json::json!({ "results": results }))
+        reply_value(&serde_json::json!({ "results": results }))
     }
 
     #[cfg(not(feature = "plugin-loaders"))]

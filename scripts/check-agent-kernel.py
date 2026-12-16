@@ -74,7 +74,8 @@ KERNEL_INCLUDE = [
             "agent_config_builder turn_control tools utils objective event_chunk mcp mcp_skills "
             "mcp_server_set mcp_server_change session_mcp session_tool_inventory "
             "load_telemetry protocol undo snapshots undo_tests undo_integration_tests mod "
-            "local_session local_endpoint derive_member file_proxy"
+            "local_session local_endpoint derive_member file_proxy repository_delivery "
+            "member_installers"
         ).split()
     ],
     "agent/builtin_tools/",
@@ -84,6 +85,8 @@ KERNEL_INCLUDE = [
         for name in "middleware_driver driver factory state assembly error flow mod".split()
     ],
     "lib.rs",
+    "profile_host.rs",
+    "knowledge/mod.rs",
     "mcp_auth.rs",
     "elicitation.rs",
     "error.rs",
@@ -142,23 +145,10 @@ STAYS_GATE = 'any(test, feature = "test-support")'
 # never matched. The check fails on a non-test file of KERNEL_SRC that is on
 # neither list, and on an entry that matches no such file: remove an entry when
 # its task has moved the files.
-DESTINATIONS = [
-    # `KnowledgeMember` with `knowledge/` (deviations.md DEV-94 ruling)
-    ("agent/member_installers.rs", "querymt-agent", "9.6"),
-    # querymt-agent, the composition root (task 9.6)
-    *[
-        (pattern, "querymt-agent", "9.6")
-        for pattern in (
-            "api/",
-            "profile_host.rs",
-            "agent/handle/ext_plugins.rs",
-            "agent/handle/ext_profiles.rs",
-            "plugin_update.rs",
-            "knowledge/",
-            "agent/repository_delivery.rs",
-        )
-    ],
-]
+# Empty since task 9.6 (deviations.md DEV-199 Q1 point 4): the files that stay in
+# the kernel (`agent/repository_delivery.rs`, `agent/member_installers.rs`,
+# `profile_host.rs`, `knowledge/mod.rs`) are on the kernel list and counted.
+DESTINATIONS: list[tuple[str, str, str]] = []
 
 # Feature packages of design D1. The kernel may depend on none of them.
 FEATURE_PACKAGES = [

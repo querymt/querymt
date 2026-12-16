@@ -136,6 +136,7 @@ async fn lifecycle_order_of_the_default_composition() {
             "core",
             "sessions",
             "member knowledge delivery",
+            "knowledge delivery",
             "profiles",
             "plugins",
             "acp",

@@ -17,7 +17,7 @@ use std::sync::Arc;
 
 const STATES: [&str; 4] = ["plain", "workspace", "profiles", "workspace-profiles"];
 
-fn baseline(build: &str, state: &str) -> Value {
+pub(crate) fn baseline(build: &str, state: &str) -> Value {
     let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
         .join(
             "../../openspec/changes/split-runtime-into-kernel-and-extensions/baseline/capabilities",
@@ -135,6 +135,144 @@ async fn runtime_without_worktree_management() {
     assert!(worktree_methods_of(&report).is_empty());
 }
 
+/// A runtime composed as the root composes it (`local_handle`), in `state`.
+async fn root_case(
+    state: querymt_agent_runtime::control::capabilities_fixtures::State,
+) -> querymt_agent_runtime::control::capabilities_fixtures::Case {
+    querymt_agent_runtime::control::capabilities_fixtures::Case::new_with(state, |config, _| {
+        querymt_agent::local_handle(config)
+    })
+    .await
+}
+
+/// The session scope of the two delegate-assignment methods, which the root's
+/// profiles extension registers (the other methods of the ACP transport's
+/// scope test, `delegate_assignment_ext_requests_register_session_ownership`
+/// in `querymt-agent-acp`, are registered without the root).
+#[tokio::test]
+async fn delegate_assignment_methods_of_the_root_register_session_ownership() {
+    use querymt_agent_runtime::control::capabilities_fixtures::State;
+    let case = root_case(State {
+        workspace: false,
+        profiles: false,
+    })
+    .await;
+    let scope = |method: &str, params: serde_json::Value| {
+        let raw = serde_json::value::RawValue::from_string(params.to_string()).unwrap();
+        case.handle.extension_method_scope(method, &raw)
+    };
+    for method in [
+        "querymt/session/delegateModels",
+        "querymt/session/setDelegateModel",
+    ] {
+        assert_eq!(
+            scope(method, serde_json::json!({"sessionId": "parent"})).map(|scope| scope.session_id),
+            Some("parent".into()),
+            "{method}"
+        );
+        assert_eq!(
+            scope(method, serde_json::json!({"session_id": "s"})).map(|scope| scope.attach_first),
+            Some(false),
+            "{method}"
+        );
+    }
+}
+
+/// Covers agent-extensions / Plugin update method is listed (moved from the
+/// kernel's `ext_methods` tests, task 9.6: the plugins extension is the root's).
+#[tokio::test]
+async fn plugin_update_method_is_listed() {
+    use querymt_agent_runtime::control::capabilities_fixtures::State;
+    let agent = root_case(State {
+        workspace: false,
+        profiles: false,
+    })
+    .await;
+    let listed = agent.handle.listed_extension_methods();
+    let report = querymt_agent_runtime::control::capabilities::get_capabilities(&agent.handle);
+    let expected = cfg!(feature = "plugin-loaders");
+    assert_eq!(listed.contains(&"querymt/updatePlugins"), expected);
+    assert_eq!(
+        report.methods.iter().any(|m| m == "querymt/updatePlugins"),
+        expected
+    );
+}
+
+/// `querymt/updatePlugins` is listed and served by the root's plugins
+/// extension with the plugin loaders; without them it is not listed and the
+/// call answers method-not-found, the handler's own answer (task 9.6).
+#[tokio::test]
+async fn update_plugins_is_listed_and_served_only_with_plugin_loaders() {
+    use querymt_agent_runtime::control::capabilities_fixtures::State;
+    let case = root_case(State {
+        workspace: false,
+        profiles: false,
+    })
+    .await;
+    let listed = case
+        .handle
+        .listed_extension_methods()
+        .contains(&"querymt/updatePlugins");
+    let params = serde_json::value::RawValue::from_string("{}".into()).unwrap();
+    let answer = case
+        .handle
+        .ext_method(ExtRequest::new("querymt/updatePlugins", Arc::from(params)))
+        .await;
+    if cfg!(feature = "plugin-loaders") {
+        assert!(listed);
+        if let Err(error) = &answer {
+            assert_ne!(i32::from(error.code), -32601, "{error:?}");
+        }
+    } else {
+        assert!(!listed);
+        assert_eq!(i32::from(answer.unwrap_err().code), -32601);
+    }
+}
+
+/// Covers agent-extensions / Profile methods with profiles or a mesh (moved
+/// from the kernel's `capabilities_baseline_tests`, task 9.6: the profile
+/// methods are the root's).
+#[tokio::test]
+async fn profile_methods_with_profiles_or_a_mesh() {
+    use querymt_agent_runtime::control::capabilities_fixtures::{PROFILE_METHODS, State, names};
+    let case = root_case(State {
+        workspace: false,
+        profiles: true,
+    })
+    .await;
+    let report = case.report().await;
+    let methods = names(&report, "methods");
+    for method in PROFILE_METHODS {
+        assert!(methods.iter().any(|m| m == method), "{method}");
+    }
+    assert!(
+        names(&report, "notifications")
+            .iter()
+            .any(|n| n == "querymt/session/delegateModelsChanged")
+    );
+}
+
+/// Covers agent-extensions / Profile methods without profiles and without a mesh.
+#[tokio::test]
+async fn profile_methods_without_profiles_and_without_a_mesh() {
+    use querymt_agent_runtime::control::capabilities_fixtures::{PROFILE_METHODS, State, names};
+    let case = root_case(State {
+        workspace: false,
+        profiles: false,
+    })
+    .await;
+    let report = case.report().await;
+    let methods = names(&report, "methods");
+    for method in PROFILE_METHODS {
+        assert!(!methods.iter().any(|m| m == method), "{method}");
+    }
+    assert!(
+        !names(&report, "notifications")
+            .iter()
+            .any(|n| n == "querymt/session/delegateModelsChanged")
+    );
+}
+
 /// A runtime composed with the worktree extension only, in `state`: what
 /// the kernel's `Case` was before the extension left it (task 8.1).
 async fn worktree_case(
@@ -204,6 +342,72 @@ async fn every_listed_method_is_served_with_the_acp_extension() {
         ] {
             assert!(listed.contains(&name), "{name}");
         }
+        assert_every_listed_method_is_served(&case).await;
+    }
+}
+
+/// The row of the root's profile items (`querymt-agent (profiles)`, conditional,
+/// so the test above leaves it out).
+pub(crate) fn profiles_row()
+-> &'static querymt_agent_runtime::control::capabilities_ownership::Extracted {
+    EXTRACTED
+        .iter()
+        .find(|extracted| extracted.package == "querymt-agent (profiles)")
+        .expect("the profiles row")
+}
+
+/// The owned slice of the profiles row, over the root's composition, equals
+/// the baseline: in the state with profiles and in the plain state of build
+/// "a" (mesh feature, no mesh running) or of build "c" (no mesh feature). A
+/// running mesh (build "b") is
+/// `profiles_row_of_a_running_mesh_equals_the_baseline_of_build_b`. Runs in
+/// both builds: the build is the package's `remote` feature.
+#[tokio::test]
+async fn profiles_row_of_the_composition_equals_the_baseline_in_the_profiles_and_plain_states_of_builds_a_and_c()
+ {
+    use querymt_agent_runtime::control::capabilities_fixtures::State;
+    let build = if cfg!(feature = "remote") { "a" } else { "c" };
+    for (name, profiles) in [("plain", false), ("profiles", true)] {
+        let case = root_case(State {
+            workspace: false,
+            profiles,
+        })
+        .await;
+        let report = case.report().await;
+        assert_eq!(
+            profiles_row().owned(&report),
+            profiles_row().owned(&baseline(build, name)),
+            "the profiles row differs from baseline {build}-{name}"
+        );
+    }
+    // A row that owns nothing in the profiles state is a wrong row.
+    let with_profiles = profiles_row().owned(&baseline(build, "profiles"));
+    assert!(!with_profiles["methods"].as_array().unwrap().is_empty());
+}
+
+/// Every method of a root composed as `local_handle` composes it, with its
+/// profiles and plugins extensions (the profile methods, and `querymt/updatePlugins`
+/// under `plugin-loaders`), is served by its handler: the check of the
+/// kernel's `listed_method_is_served` for the methods that left with task 9.6.
+#[tokio::test]
+async fn every_listed_method_is_served_over_the_profiles_and_plugins_extensions() {
+    use querymt_agent_runtime::control::capabilities_fixtures::{
+        PROFILE_METHODS, State, assert_every_listed_method_is_served,
+    };
+    for workspace in [false, true] {
+        let case = root_case(State {
+            workspace,
+            profiles: true,
+        })
+        .await;
+        let listed = case.handle.listed_extension_methods();
+        for name in PROFILE_METHODS {
+            assert!(listed.contains(&name), "{name}");
+        }
+        assert_eq!(
+            listed.contains(&"querymt/updatePlugins"),
+            cfg!(feature = "plugin-loaders")
+        );
         assert_every_listed_method_is_served(&case).await;
     }
 }

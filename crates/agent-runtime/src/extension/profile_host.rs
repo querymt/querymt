@@ -4,7 +4,7 @@ use async_trait::async_trait;
 use std::sync::Arc;
 
 /// What the kernel and the mesh ask of the profiles of a runtime (design D2,
-/// D3). A single port: the profiles extension provides it.
+/// D3). A single port: the kernel's `ProfileSessionHost`, which `Core` registers, provides it.
 ///
 /// It is not a question of who owns a session (that is
 /// [`SessionHost`](super::SessionHost)): it lists profiles, builds their

@@ -95,31 +95,6 @@ pub(crate) async fn root_over_with_vars(
     .await
 }
 
-/// [`root_over`] for a runtime whose repository knowledge is `knowledge`.
-pub(crate) async fn root_over_knowledge(
-    mock: MockLlmProvider,
-    tools: &[&str],
-    protocol_plans: Option<querymt_agent_runtime::config::DotagentsSubAgentPlans>,
-    preregistered: Vec<super::roster::Member>,
-    helper: bool,
-    knowledge: Option<
-        Arc<querymt_agent_runtime::knowledge::repository::RepositoryKnowledgeRegistry>,
-    >,
-    middleware: MiddlewareParts,
-) -> (Arc<AgentRuntime>, tempfile::TempDir, Arc<SqliteStorage>) {
-    root_over_parts(
-        mock,
-        tools,
-        protocol_plans,
-        preregistered,
-        helper,
-        querymt_agent_runtime::template::TemplateVars::default(),
-        knowledge,
-        middleware,
-    )
-    .await
-}
-
 /// [`root_over`] with the root's template `vars` and repository `knowledge`.
 #[allow(clippy::too_many_arguments)]
 pub(crate) async fn root_over_parts(
@@ -173,8 +148,9 @@ pub async fn root_over_with_extensions(
     .await
 }
 
+/// [`root_over_parts`] with `extensions`: the factories the root is composed with, besides its middleware.
 #[allow(clippy::too_many_arguments)]
-pub(crate) async fn root_over_parts_with(
+pub async fn root_over_parts_with(
     mock: MockLlmProvider,
     tools: &[&str],
     protocol_plans: Option<querymt_agent_runtime::config::DotagentsSubAgentPlans>,

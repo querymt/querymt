@@ -29,7 +29,10 @@ use super::manifest::{ManifestOutcome, SourceSelection, load_manifest};
 use super::orientation::SummarySource;
 use super::service::RepositoryService;
 use super::signals::EvidenceState;
+use querymt_agent_core::HookContextContribution;
 use std::collections::BTreeMap;
+use std::sync::Mutex;
+use std::time::{Duration, Instant};
 
 /// Whether a document with this `status` label may become an automatic card.
 pub fn eligible(status: Option<&str>) -> bool {
@@ -104,9 +107,103 @@ impl EvidenceLookup {
     }
 }
 
+/// Longest automatic delivery may delay a prompt or a tool result. Selection is
+/// local and normally takes milliseconds; a cold index or a busy refresh that
+/// exceeds this skips the context instead of delaying the turn. Abandoned
+/// blocking work finishes in the background and never touches the result.
+pub const DELIVERY_TIMEOUT: Duration = Duration::from_millis(1500);
+/// Minimum spacing between host diagnostics about skipped delivery.
+const DIAGNOSTIC_INTERVAL: Duration = Duration::from_secs(30);
+
+static LAST_DIAGNOSTIC: Mutex<Option<Instant>> = Mutex::new(None);
+
+/// Log a skipped delivery at most once per interval so a persistently
+/// unavailable index cannot flood the log on every tool call.
+fn diagnose(reason: &str) {
+    let mut last = LAST_DIAGNOSTIC
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let now = Instant::now();
+    if last.is_some_and(|at| now.duration_since(at) < DIAGNOSTIC_INTERVAL) {
+        tracing::debug!("repository knowledge delivery skipped: {reason}");
+        return;
+    }
+    *last = Some(now);
+    tracing::warn!("repository knowledge delivery skipped: {reason}");
+}
+
+/// Run selection off the executor and give up at `deadline`. A selection that
+/// finds a refresh already running waits for it only until the same deadline
+/// (a parallel call's warm reconcile ends in milliseconds); a cold index
+/// still being built by an earlier, abandoned pass makes it yield nothing instead of
+/// queueing behind it, so abandoned work cannot pile up. Every failure
+/// mode (unbound or unavailable checkout, selector error, panic, timeout)
+/// yields no contribution; none can fail the turn or the tool call.
+pub async fn run_bounded<F>(deadline: tokio::time::Instant, work: F) -> Vec<HookContextContribution>
+where
+    F: FnOnce() -> Option<Vec<HookContextContribution>> + Send + 'static,
+{
+    let task = tokio::task::spawn_blocking(work);
+    match tokio::time::timeout_at(deadline, task).await {
+        Ok(Ok(Some(contributions))) => contributions,
+        Ok(Ok(None)) => {
+            diagnose("repository knowledge is unavailable for this checkout");
+            Vec::new()
+        }
+        Ok(Err(error)) => {
+            diagnose(&format!("task failed: {error}"));
+            Vec::new()
+        }
+        Err(_) => {
+            diagnose("timed out");
+            Vec::new()
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn card() -> HookContextContribution {
+        HookContextContribution {
+            event_name: "post_tool_use".into(),
+            handler_id: "h".into(),
+            tool_use_id: None,
+            content: "c".into(),
+        }
+    }
+
+    #[tokio::test]
+    async fn slow_selection_is_abandoned_at_the_deadline() {
+        let started = Instant::now();
+        let deadline = tokio::time::Instant::now() + Duration::from_millis(30);
+        let out = run_bounded(deadline, || {
+            std::thread::sleep(Duration::from_millis(400));
+            Some(vec![card()])
+        })
+        .await;
+        assert!(out.is_empty(), "late work must not contribute");
+        assert!(
+            started.elapsed() < Duration::from_millis(300),
+            "the caller must not wait for the slow work"
+        );
+    }
+
+    #[tokio::test]
+    async fn timely_selection_is_delivered_and_failures_yield_nothing() {
+        let deadline = || tokio::time::Instant::now() + Duration::from_secs(5);
+        assert_eq!(
+            run_bounded(deadline(), || Some(vec![card()])).await.len(),
+            1
+        );
+        assert!(run_bounded(deadline(), || None).await.is_empty());
+        assert!(
+            run_bounded(deadline(), || -> Option<Vec<_>> { panic!("selector bug") })
+                .await
+                .is_empty()
+        );
+    }
 
     #[test]
     fn only_draft_and_deprecated_are_ineligible_whatever_their_case() {

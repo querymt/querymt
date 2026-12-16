@@ -13,10 +13,11 @@
 //! `control/capabilities.rs` `get_capabilities`, which now lists what the
 //! router lists.
 
+use super::utils::format_prefixed_error_chain;
 use super::*;
 use crate::extension::{
     AgentRuntimeBuilder, CallCx, Extension, ExtensionId, HostedSession, InstallError,
-    InstalledExtensions, Method, NoForward, RawParams, RawReply, RuntimeState, SessionHost,
+    InstalledExtensions, Method, RawParams, RawReply, RuntimeState, SessionHost,
 };
 
 /// The state of the extensions that own some (see
@@ -79,22 +80,6 @@ pub(super) fn always(_: &AgentRuntime) -> bool {
     true
 }
 
-pub(super) fn with_profiles(h: &AgentRuntime) -> bool {
-    h.profiles().is_some()
-}
-
-pub(super) fn with_profiles_or_mesh(h: &AgentRuntime) -> bool {
-    h.profiles().is_some() || mesh_running(h)
-}
-
-/// Whether a mesh is running: an `EndpointResolver` is present and active
-/// (design D4).
-fn mesh_running(h: &AgentRuntime) -> bool {
-    h.ports()
-        .endpoint_resolver()
-        .is_some_and(|endpoints| endpoints.mesh_active())
-}
-
 pub(super) fn with_session_lifecycle(h: &AgentRuntime) -> bool {
     h.supports_session_lifecycle_contract()
 }
@@ -154,14 +139,17 @@ announced!(
     SessionPinsChanged,
     querymt_agent_protocol_types::names::QMT_NOTIFICATION_SESSION_PINS_CHANGED
 );
-announced!(
-    DelegateModelsChanged,
-    querymt_agent_protocol_types::names::QMT_NOTIFICATION_DELEGATE_MODELS_CHANGED
-);
 
 // ── core ──────────────────────────────────────────────────────────────────
 
-extension_value!(Core, "core");
+/// The core methods, and the profile host's `SessionHost` and `ProfileHost`.
+pub(crate) struct Core {
+    session_host: Arc<ProfileSessionHost>,
+}
+
+impl Core {
+    const ID: ExtensionId = ExtensionId::new("core");
+}
 
 served!(
     Core,
@@ -179,10 +167,8 @@ impl Extension for Core {
     fn install(self: Arc<Self>, b: &mut AgentRuntimeBuilder) -> Result<(), InstallError> {
         b.method::<Capabilities, _, _>(&self, serve_capabilities)
             .when(always);
-        // Repository knowledge delivery answers three stages of every runtime,
-        // a member's included (this extension is in every in-place
-        // composition); it answers nothing without repository knowledge.
-        crate::agent::repository_delivery::register(b);
+        b.ports().session_host(self.session_host.clone());
+        b.ports().profile_host(self.session_host.clone())?;
         Ok(())
     }
 }
@@ -389,91 +375,6 @@ impl Extension for Sessions {
     }
 }
 
-// ── profiles ──────────────────────────────────────────────────────────────
-
-/// The profile methods, and the `SessionHost` of the profile host.
-pub(crate) struct Profiles {
-    session_host: Arc<ProfileSessionHost>,
-}
-
-impl Profiles {
-    const ID: ExtensionId = ExtensionId::new("profiles");
-}
-
-served!(
-    Profiles,
-    ProfilesList,
-    "querymt/profiles",
-    serve_profiles,
-    |h, req| Profiles::handle_ext_profiles(h, req)
-);
-served!(
-    Profiles,
-    ProfileAgents,
-    "querymt/profile/agents",
-    serve_profile_agents,
-    |h, req| Profiles::handle_ext_profile_agents(h, req)
-);
-served!(
-    Profiles,
-    ProfileSetActive,
-    "querymt/profile/setActive",
-    serve_profile_set_active,
-    |h, req| Profiles::handle_ext_set_active_profile(h, req)
-);
-served!(
-    Profiles,
-    SetDelegateModel,
-    "querymt/session/setDelegateModel",
-    serve_set_delegate_model,
-    |h, req, cx| Profiles::handle_ext_set_delegate_model(
-        h,
-        req,
-        cx.extras().get::<NoForward>().is_some()
-    )
-);
-served!(
-    Profiles,
-    DelegateModels,
-    "querymt/session/delegateModels",
-    serve_delegate_models,
-    |h, req, cx| Profiles::handle_ext_delegate_models(
-        h,
-        req,
-        cx.extras().get::<NoForward>().is_some()
-    )
-);
-
-impl Extension for Profiles {
-    fn id(&self) -> ExtensionId {
-        Self::ID
-    }
-
-    fn install(self: Arc<Self>, b: &mut AgentRuntimeBuilder) -> Result<(), InstallError> {
-        b.method::<ProfilesList, _, _>(&self, serve_profiles)
-            .when(with_profiles_or_mesh);
-        b.method::<ProfileAgents, _, _>(&self, serve_profile_agents)
-            .when(with_profiles);
-        b.method::<ProfileSetActive, _, _>(&self, serve_profile_set_active)
-            .when(with_profiles);
-        // The two delegate-model handlers read the profile host of the
-        // connection's runtime (`Profiles::owner_delegate_models(runtime.profiles(), …)`),
-        // which a profile's own runtime does not have.
-        b.method::<SetDelegateModel, _, _>(&self, serve_set_delegate_model)
-            .when(with_profiles_or_mesh)
-            .session_scoped(|p| p.session_id());
-        b.method::<DelegateModels, _, _>(&self, serve_delegate_models)
-            .when(with_profiles_or_mesh)
-            .session_scoped(|p| p.session_id());
-        // The `SessionHost` of the profile host (design D3).
-        let _ = b.notification_when::<DelegateModelsChanged>(with_profiles_or_mesh);
-        b.report(|parts, rt| parts.features.profiles = rt.profiles().is_some());
-        b.ports().session_host(self.session_host.clone());
-        b.ports().profile_host(self.session_host.clone())?;
-        Ok(())
-    }
-}
-
 // ── session hosts ─────────────────────────────────────────────────────────
 
 /// Resolves a session through the profile host: the runtime of the profile
@@ -642,7 +543,7 @@ impl crate::extension::ProfileHost for ProfileSessionHost {
     }
 
     async fn owner_profiles(&self) -> Result<serde_json::Value, Error> {
-        Profiles::owner_profiles(self.host().as_ref()).await
+        Self::owner_profiles(self.host().as_ref()).await
     }
 }
 
@@ -654,6 +555,43 @@ impl ProfileSessionHost {
     fn require(&self) -> anyhow::Result<ProfileRuntime> {
         self.host()
             .ok_or_else(|| anyhow::anyhow!("profiles are not configured"))
+    }
+
+    async fn owner_profiles(profiles: Option<&ProfileRuntime>) -> Result<serde_json::Value, Error> {
+        let Some(profiles) = profiles else {
+            return Ok(serde_json::json!({
+                "profiles": [],
+                "active_profile_id": serde_json::Value::Null,
+            }));
+        };
+
+        let profile_infos: Vec<serde_json::Value> = profiles
+            .list_profiles()
+            .await
+            .map_err(|err| {
+                Error::internal_error().data(serde_json::json!({
+                    "message": format_prefixed_error_chain("Failed to list profiles", &err),
+                }))
+            })?
+            .into_iter()
+            .map(|metadata| {
+                serde_json::json!({
+                    "id": metadata.id,
+                    "name": metadata.name,
+                    "description": metadata.description,
+                    "tags": metadata.tags,
+                    "config_kind": metadata.config_kind.map(|kind| kind.storage_label()),
+                    "source": metadata.source.storage_label(),
+                    "fingerprint": metadata.fingerprint,
+                })
+            })
+            .collect();
+        let active_profile_id = profiles.active_profile_id().await;
+
+        Ok(serde_json::json!({
+            "profiles": profile_infos,
+            "active_profile_id": active_profile_id,
+        }))
     }
 }
 
@@ -682,14 +620,13 @@ impl Core {
         // the tool registry, and `build` rebinds every driver to the final one.
         use crate::agent::member_installers as members;
         let derives = members::derives_members(&extras);
-        let mut installs: Vec<Arc<dyn Extension>> = vec![Arc::new(Core), Arc::new(Sessions)];
-        installs.extend(members::knowledge_installs(derives, config));
-        installs.extend([
-            Arc::new(Profiles {
+        let mut installs: Vec<Arc<dyn Extension>> = vec![
+            Arc::new(Core {
                 session_host: profile_host,
-            }) as Arc<dyn Extension>,
-            Arc::new(super::ext_plugins::Plugins),
-        ]);
+            }),
+            Arc::new(Sessions),
+        ];
+        installs.extend(members::knowledge_installs(derives, config));
         // What the composition root adds: the features that are not part of
         // the kernel (design D14).
         installs.extend(extras);
@@ -723,19 +660,5 @@ mod tests {
             assert_eq!(i32::from(error.code), -32601, "{method}");
             assert!(!agent.handle.listed_extension_methods().contains(&method));
         }
-    }
-
-    /// Covers agent-extensions / Plugin update method is listed.
-    #[tokio::test]
-    async fn plugin_update_method_is_listed() {
-        let agent = TestAgent::new().await;
-        let listed = agent.handle.listed_extension_methods();
-        let report = crate::control::capabilities::get_capabilities(&agent.handle);
-        let expected = cfg!(feature = "plugin-loaders");
-        assert_eq!(listed.contains(&"querymt/updatePlugins"), expected);
-        assert_eq!(
-            report.methods.iter().any(|m| m == "querymt/updatePlugins"),
-            expected
-        );
     }
 }

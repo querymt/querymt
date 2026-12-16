@@ -91,19 +91,11 @@ DEFAULT_INDEXES = {
 # (paths relative to it; "x/" is a directory, a glob has `*`). The first match
 # wins; what matches nothing is the kernel (see --show-map).
 PACKAGE_RULES = [
+    # No runtime file maps to the root since task 9.6: `api/`, the catalog types of
+    # `profile_host.rs`, the profiles and plugins extensions, `plugin_update.rs`,
+    # `knowledge/host.rs` and the selecting part of `repository_delivery.rs` are
+    # `crates/agent/src` files; what is left of those files is the kernel's.
     ("testkit", ["test_utils/"]),
-    (
-        "root",
-        [
-            "api/",
-            "profile_host.rs",
-            "agent/handle/ext_profiles.rs",
-            "agent/handle/ext_plugins.rs",
-            "plugin_update.rs",
-            "knowledge/",
-            "agent/repository_delivery.rs",
-        ],
-    ),
 ]
 
 # D1 edges. Every package may use the kernel and config; testkit is used from
@@ -122,19 +114,10 @@ DEFAULT_ALLOWED = {"kernel", "config"}
 # source file into a set of definition files, pinned at a total that may only go
 # down: a total above the pin, or a reference from any other file, is a
 # violation. The mesh -> profile-host exception (deviations.md DEV-59 (f), tasks
-# 11.6 and 7.9) was removed when 7.9 cut those calls. The providers -> profile-host
-# exception (deviations.md DEV-145) is temporary: task 9.6 removes it.
-EXCEPTIONS = [
-    {
-        "name": "providers auth/service/mcp.rs -> profile host (DEV-145, until 9.6)",
-        "edge": ("providers", "root"),
-        "src": "crates/agent-providers/src/auth/service/mcp.rs",
-        "dst": [
-            "crates/agent-runtime/src/profile_host.rs",
-        ],
-        "pinned": 1,
-    },
-]
+# 11.6 and 7.9) was removed when 7.9 cut those calls, and the providers ->
+# profile-host exception (deviations.md DEV-145) when 9.6 left `ProfileRuntimeHost`
+# in the kernel (the OAuth service calls the kernel trait; DEV-199 Q4 point 3).
+EXCEPTIONS: list[dict] = []
 
 
 def load_kernel_lists():

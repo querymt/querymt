@@ -8,9 +8,13 @@
 
 pub mod acp;
 pub mod api;
+mod delivery;
 #[cfg(feature = "remote")]
 pub mod mesh_access;
+mod plugins;
 pub mod prelude;
+pub mod profile_host;
+mod profile_methods;
 pub mod profiles;
 pub mod runner;
 #[cfg(feature = "api")]
@@ -31,10 +35,8 @@ pub use querymt_agent_dotagents as dotagents;
 /// had before the split.
 pub use querymt_agent_hooks as hooks;
 #[cfg(feature = "plugin-loaders")]
-pub use querymt_agent_runtime::plugin_update;
-pub use querymt_agent_runtime::{
-    chat_session, elicitation, error, mcp_auth, profile_host, send_agent,
-};
+pub mod plugin_update;
+pub use querymt_agent_runtime::{chat_session, elicitation, error, mcp_auth, send_agent};
 /// The middleware: the trait, driver and state of the kernel
 /// (`querymt_agent_runtime::middleware`) and the built-in middleware of
 /// `querymt-agent-middleware` (limits, context management, output-limit
@@ -155,8 +157,12 @@ pub fn local_handle_with_workspace(
 ) {
     let (mut extensions, schedules) = extensions_with_workspace(service);
     extensions.splice(0..0, first);
-    // The ACP extension is first of the root's list: directly after `plugins`.
+    // The delivery extension is first of the root's list, the ACP extension
+    // directly after it (and after the in-place `plugins`).
     extensions.insert(0, querymt_agent_acp::extension::factory());
+    extensions.insert(0, plugins::Plugins::factory());
+    extensions.insert(0, profile_methods::Profiles::factory());
+    extensions.insert(0, delivery::Delivery::factory());
     let handle = querymt_agent_runtime::AgentRuntime::from_config_with(config, extensions);
     let schedules = schedules
         .get()
@@ -188,6 +194,7 @@ pub use querymt_utils::secret_store::SecretStore;
 
 /// Knowledge: contract and host from the runtime, plus the SQLite store.
 pub mod knowledge {
+    pub mod host;
     pub use querymt_agent_runtime::knowledge::*;
     pub use querymt_agent_sqlite::knowledge::sqlite;
 }
