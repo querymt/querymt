@@ -23,7 +23,8 @@ use crate::session::config_projection::SessionConfigProjection;
 use crate::session::domain::ForkOrigin;
 use querymt_agent_core::events::{AgentEvent, AgentEventKind, EventEnvelope};
 use querymt_agent_core::replay::{
-    CompactionIds, is_todo_write_tool, stored_summary_updates, todo_plan_of,
+    CompactionIds, delegation_stage_update, is_todo_write_tool, pending_delegation_stage,
+    stored_summary_updates, subagent_update_from_snapshot, todo_plan_of,
 };
 use querymt_agent_protocol_types::session::state_update::stop_reason_for_outcome;
 pub use querymt_agent_protocol_types::session::state_update::{
@@ -816,7 +817,7 @@ pub fn mesh_nodes_changed_notification(peer_id: &str, change: &str) -> serde_jso
     ext_notification(
         QMT_NOTIFICATION_MESH_NODES_CHANGED,
         serde_json::to_value(
-            crate::control::notifications::MeshNodesChangedNotification {
+            querymt_agent_protocol_types::mesh_notifications::MeshNodesChangedNotification {
                 peer_id: peer_id.to_string(),
                 change: change.to_string(),
             },
@@ -828,10 +829,12 @@ pub fn mesh_nodes_changed_notification(peer_id: &str, change: &str) -> serde_jso
 pub fn mesh_joined_notification(peer_id: &str, transport: &str) -> serde_json::Value {
     ext_notification(
         QMT_NOTIFICATION_MESH_JOINED,
-        serde_json::to_value(crate::control::notifications::MeshJoinedNotification {
-            peer_id: peer_id.to_string(),
-            transport: transport.to_string(),
-        })
+        serde_json::to_value(
+            querymt_agent_protocol_types::mesh_notifications::MeshJoinedNotification {
+                peer_id: peer_id.to_string(),
+                transport: transport.to_string(),
+            },
+        )
         .expect("serialize mesh joined notification"),
     )
 }
@@ -839,9 +842,11 @@ pub fn mesh_joined_notification(peer_id: &str, transport: &str) -> serde_json::V
 pub fn mesh_peer_expired_notification(peer_id: &str) -> serde_json::Value {
     ext_notification(
         QMT_NOTIFICATION_MESH_PEER_EXPIRED,
-        serde_json::to_value(crate::control::notifications::MeshPeerExpiredNotification {
-            peer_id: peer_id.to_string(),
-        })
+        serde_json::to_value(
+            querymt_agent_protocol_types::mesh_notifications::MeshPeerExpiredNotification {
+                peer_id: peer_id.to_string(),
+            },
+        )
         .expect("serialize mesh peer expired notification"),
     )
 }
@@ -1690,7 +1695,7 @@ struct MaterializedReplayState {
 /// Deterministic plan identity for QueryMT's todo list within a session.
 pub use querymt_agent_core::replay::QUERYMT_TODO_PLAN_ID;
 
-pub use querymt_agent_core::meta::QUERYMT_META_NAMESPACE;
+use querymt_agent_core::meta::QUERYMT_META_NAMESPACE;
 
 /// `_meta.querymt.sessionLoadSnapshot` key. A client that advertises a
 /// supported version promises it can hydrate session history directly from the
@@ -2255,79 +2260,6 @@ pub struct TranslatedEvent {
     pub updates: Vec<(String, SessionUpdate)>,
 }
 
-/// The `_meta.querymt` key on `subagent_update` holding the delegation stage
-/// (`verifying`, `finalizing`, `cancel_requested`) while one is in progress.
-pub const SUBAGENT_STAGE_META_KEY: &str = "stage";
-
-/// The ACP `subagent_update` for a delegation snapshot, `None` while the
-/// delegation has no child session yet.
-///
-/// Running states (forked, executing, verifying, finalizing, cancel
-/// requested) report `running` with the cancel capability; the stage of the
-/// last three goes in `_meta.querymt.stage`. A completed, failed or cancelled
-/// delegation reports `idle`, withdraws cancel and carries no stage. The
-/// confirmed model, provider node, delegation id and timestamps are always in
-/// `_meta.querymt`.
-pub fn subagent_update_from_snapshot(
-    snapshot: &querymt_agent_services::control::delegation_notifications::SubagentSnapshot,
-) -> Option<crate::acp::protocol::SubagentUpdate> {
-    use crate::acp::protocol::{
-        IdleStateUpdate, RunningStateUpdate, SessionCancelCapabilities, StateUpdate,
-        SubagentSessionCapabilities, SubagentUpdate,
-    };
-    use querymt_agent_core::delegation_update::DelegationStage;
-
-    let child = snapshot.child_session_id.as_deref()?;
-    let running = !snapshot.state.is_terminal();
-
-    let mut namespace = serde_json::Map::new();
-    namespace.insert("delegationId".into(), snapshot.delegation_id.clone().into());
-    if let Some(model) = &snapshot.selected_model_id {
-        namespace.insert("modelId".into(), model.clone().into());
-    }
-    if let Some(node) = &snapshot.selected_provider_node_id {
-        namespace.insert("providerNodeId".into(), node.clone().into());
-    }
-    namespace.insert("requestedAt".into(), snapshot.requested_at.into());
-    if let Some(forked_at) = snapshot.forked_at {
-        namespace.insert("forkedAt".into(), forked_at.into());
-    }
-    if let Some(finished_at) = snapshot.finished_at {
-        namespace.insert("finishedAt".into(), finished_at.into());
-    }
-    namespace.insert("updatedAt".into(), snapshot.updated_at.into());
-    if running
-        && let Some(
-            stage @ (DelegationStage::Verifying
-            | DelegationStage::Finalizing
-            | DelegationStage::CancelRequested),
-        ) = snapshot.stage
-        && let Ok(stage) = serde_json::to_value(stage)
-    {
-        namespace.insert(SUBAGENT_STAGE_META_KEY.into(), stage);
-    }
-    let mut meta = crate::acp::protocol::Meta::new();
-    meta.insert(
-        QUERYMT_META_NAMESPACE.to_owned(),
-        serde_json::Value::Object(namespace),
-    );
-
-    let mut update = SubagentUpdate::new(SessionId::from(child.to_owned()));
-    update.title = MaybeUndefined::Value(snapshot.target_agent_id.clone());
-    update.description = MaybeUndefined::Value(snapshot.objective.clone());
-    update.meta = MaybeUndefined::Value(meta);
-    if running {
-        update.state = MaybeUndefined::Value(StateUpdate::Running(RunningStateUpdate::new()));
-        update.capabilities = MaybeUndefined::Value(
-            SubagentSessionCapabilities::new().cancel(SessionCancelCapabilities::new()),
-        );
-    } else {
-        update.state = MaybeUndefined::Value(StateUpdate::Idle(IdleStateUpdate::new()));
-        update.capabilities = MaybeUndefined::Null;
-    }
-    Some(update)
-}
-
 /// The delegate tool call update that points at its child session.
 fn session_reference_update(tool_call_id: &str, child_session_id: &str) -> SessionUpdate {
     SessionUpdate::ToolCallUpdate(ToolCallUpdate::new(
@@ -2337,80 +2269,6 @@ fn session_reference_update(tool_call_id: &str, child_session_id: &str) -> Sessi
                 child_session_id.to_owned(),
             )),
         )]),
-    ))
-}
-
-/// The stage of a delegation that has no child session yet and has not ended,
-/// when its delegate tool call is known and the stage is one a client is told
-/// about: `queued` (waiting for a delegation slot) or `executing` (holds one,
-/// child not created yet).
-fn pending_delegation_stage(
-    snapshot: &querymt_agent_services::control::delegation_notifications::SubagentSnapshot,
-) -> Option<querymt_agent_core::delegation_update::DelegationStage> {
-    use querymt_agent_core::delegation_update::DelegationStage;
-    if snapshot.child_session_id.is_some()
-        || snapshot.finished_at.is_some()
-        || snapshot.state.is_terminal()
-        || snapshot.tool_call_id.is_none()
-    {
-        return None;
-    }
-    match snapshot.stage? {
-        stage @ (DelegationStage::Queued | DelegationStage::Executing) => Some(stage),
-        // Stages after the fork travel in `subagent_update`; a cancel
-        // requested before the child exists ends the pending state.
-        DelegationStage::Verifying
-        | DelegationStage::Finalizing
-        | DelegationStage::CancelRequested => None,
-    }
-}
-
-/// The `tool_call_update` carrying only `_meta.querymt.delegation {
-/// delegationId, stage }` for a delegation without a child session, so the
-/// tool call's status and content stay as they are. `stage` `None` (sent as
-/// `null`) says the delegation ended without a child.
-fn delegation_stage_update(
-    tool_call_id: &str,
-    delegation_id: &str,
-    stage: Option<querymt_agent_core::delegation_update::DelegationStage>,
-) -> SessionUpdate {
-    use querymt_agent_core::replay::{
-        DELEGATION_ID_META_KEY, DELEGATION_META_KEY, DELEGATION_STAGE_META_KEY,
-    };
-    let stage = stage.map_or(serde_json::Value::Null, |stage| {
-        serde_json::to_value(stage).expect("a delegation stage serializes to a string")
-    });
-    let mut meta = crate::acp::protocol::Meta::new();
-    meta.insert(
-        QUERYMT_META_NAMESPACE.to_owned(),
-        serde_json::json!({
-            DELEGATION_META_KEY: {
-                DELEGATION_ID_META_KEY: delegation_id,
-                DELEGATION_STAGE_META_KEY: stage,
-            }
-        }),
-    );
-    SessionUpdate::ToolCallUpdate(
-        ToolCallUpdate::new(
-            ToolCallId::from(tool_call_id.to_owned()),
-            ToolCallUpdateFields::new(),
-        )
-        .meta(meta),
-    )
-}
-
-/// The `tool_call_update` that tells a client what a delegation without a
-/// child session yet is doing ([`delegation_stage_update`]). `None` unless
-/// [`pending_delegation_stage`] has a stage.
-pub(crate) fn delegate_tool_call_update(
-    snapshot: &querymt_agent_services::control::delegation_notifications::SubagentSnapshot,
-) -> Option<SessionUpdate> {
-    let stage = pending_delegation_stage(snapshot)?;
-    let tool_call_id = snapshot.tool_call_id.as_deref()?;
-    Some(delegation_stage_update(
-        tool_call_id,
-        &snapshot.delegation_id,
-        Some(stage),
     ))
 }
 

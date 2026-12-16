@@ -19,7 +19,7 @@ fn subagent_updates(
 ) -> Vec<crate::acp::protocol::SubagentUpdate> {
     delegation_updates
         .iter()
-        .filter_map(crate::acp::shared::subagent_update_from_snapshot)
+        .filter_map(querymt_agent_core::replay::subagent_update_from_snapshot)
         .collect()
 }
 
@@ -30,7 +30,7 @@ fn delegate_tool_call_updates(
 ) -> Vec<crate::acp::protocol::SessionUpdate> {
     delegation_updates
         .iter()
-        .filter_map(crate::acp::shared::delegate_tool_call_update)
+        .filter_map(querymt_agent_core::replay::delegate_tool_call_update)
         .collect()
 }
 
@@ -384,6 +384,7 @@ mod tests {
     };
     use crate::session::provider::SessionProvider;
     use crate::session::store::{RemoteSessionBookmark, SessionStore};
+    use crate::test_utils::load_snapshot_rig::{session_with_runs, windowed};
     use crate::test_utils::{MockSessionStore, empty_plugin_registry};
 
     #[tokio::test]
@@ -761,94 +762,6 @@ mod tests {
         assert_eq!(seqs, (1..=10).collect::<Vec<_>>(), "owner order, no gaps");
     }
 
-    /// A local session with `runs` runs. Each run journals RunStarted,
-    /// PromptReceived (with the prompt's message id) and RunCompleted, and
-    /// stores the prompt message `prompt-{i}`. All journal events and messages
-    /// share `timestamp` when given.
-    async fn session_with_runs(
-        f: &crate::session::run_reconcile::fixtures::Fixture,
-        runs: usize,
-        timestamp: Option<i64>,
-    ) -> String {
-        use crate::session::run_reconcile::fixtures::seed;
-        use querymt::chat::ChatRole;
-        use querymt_agent_core::events::AgentEventKind;
-        use querymt_agent_core::model::{AgentMessage, MessagePart};
-
-        let sid = f
-            .storage
-            .create_session(None, None, None, None)
-            .await
-            .unwrap()
-            .public_id;
-        for i in 0..runs {
-            let run_id = format!("run-{i}");
-            let message_id = format!("prompt-{i}");
-            seed(
-                &f.storage,
-                &sid,
-                AgentEventKind::RunStarted {
-                    run_id: run_id.clone(),
-                    origin: "interactive".into(),
-                },
-            )
-            .await;
-            seed(
-                &f.storage,
-                &sid,
-                AgentEventKind::PromptReceived {
-                    slash_command: None,
-                    content: format!("prompt {i}"),
-                    message_id: Some(message_id.clone()),
-                },
-            )
-            .await;
-            seed(
-                &f.storage,
-                &sid,
-                AgentEventKind::RunCompleted {
-                    run_id,
-                    outcome: "completed".into(),
-                    stop_type: None,
-                    reason: None,
-                },
-            )
-            .await;
-            f.storage
-                .add_message(
-                    &sid,
-                    AgentMessage {
-                        id: message_id,
-                        session_id: sid.clone(),
-                        role: ChatRole::User,
-                        parts: vec![MessagePart::Prompt {
-                            blocks: vec![crate::acp::protocol::ContentBlock::Text(
-                                crate::acp::protocol::TextContent::new(format!("prompt {i}")),
-                            )],
-                        }],
-                        created_at: timestamp.unwrap_or(1_000 + i as i64),
-                        parent_message_id: None,
-                        source_provider: None,
-                        source_model: None,
-                    },
-                )
-                .await
-                .unwrap();
-        }
-        if let Some(timestamp) = timestamp {
-            f.storage
-                .conn_for_test()
-                .lock()
-                .execute(
-                    "UPDATE event_journal SET timestamp = ?1 \
-                     WHERE session_ref = (SELECT id FROM journal_sessions WHERE public_id = ?2)",
-                    rusqlite::params![timestamp, sid],
-                )
-                .unwrap();
-        }
-        sid
-    }
-
     /// The record of a prompt command survives the journal and reaches the
     /// snapshot's `prompt_received` event, next to the prompt record that
     /// holds the expansion.
@@ -931,25 +844,6 @@ mod tests {
             .collect()
     }
 
-    async fn windowed(
-        f: &crate::session::run_reconcile::fixtures::Fixture,
-        sid: &str,
-        max_turns: usize,
-    ) -> SessionLoadSnapshot {
-        let agent = crate::agent::AgentRuntime::from_config(f.config.clone());
-        super::load_session_snapshot_windowed(
-            &agent,
-            f.storage.view_store().unwrap(),
-            sid,
-            Some(crate::session::history_window::LoadWindow {
-                max_turns,
-                ..Default::default()
-            }),
-        )
-        .await
-        .unwrap()
-    }
-
     #[tokio::test]
     async fn full_load_includes_every_prompt() {
         let f = crate::session::run_reconcile::fixtures::fixture().await;
@@ -960,73 +854,6 @@ mod tests {
             .unwrap();
         let expected: Vec<String> = (0..30).map(|i| format!("prompt-{i}")).collect();
         assert_eq!(prompt_ids(&snapshot), expected);
-    }
-
-    fn cursor_ids(snapshot: &SessionLoadSnapshot) -> Vec<String> {
-        snapshot
-            .cursor_updates
-            .iter()
-            .map(|update| update.cursor_id.to_string())
-            .collect()
-    }
-
-    /// The cursor ids history replay announces for `events`.
-    fn replayed_cursor_ids(events: &[querymt_agent_core::events::AgentEvent]) -> Vec<String> {
-        let capabilities = crate::acp::shared::AcpSessionUpdateCapabilities {
-            cursors: true,
-            compaction: true,
-            ..Default::default()
-        };
-        crate::acp::shared::replay_agent_events_materialized(
-            "s",
-            events.to_vec(),
-            &Default::default(),
-            &capabilities,
-        )
-        .into_iter()
-        .filter_map(|notification| match notification.update {
-            crate::acp::protocol::SessionUpdate::CursorUpdate(update) => {
-                Some(update.cursor_id.to_string())
-            }
-            _ => None,
-        })
-        .collect()
-    }
-
-    #[tokio::test]
-    async fn full_snapshot_carries_the_cursors_history_replay_announces() {
-        let f = crate::session::run_reconcile::fixtures::fixture().await;
-        let sid = session_with_runs(&f, 5, None).await;
-        let agent = crate::agent::AgentRuntime::from_config(f.config.clone());
-        let snapshot = load_session_snapshot(&agent, f.storage.view_store().unwrap(), &sid)
-            .await
-            .unwrap();
-        let expected: Vec<String> = (0..5).map(|i| format!("m:prompt-{i}")).collect();
-        assert_eq!(cursor_ids(&snapshot), expected);
-        assert_eq!(
-            cursor_ids(&snapshot),
-            replayed_cursor_ids(&snapshot.audit.events)
-        );
-        let value = serde_json::to_value(&snapshot).unwrap();
-        assert_eq!(value["cursorUpdates"][0]["cursorId"], "m:prompt-0");
-        assert!(value["cursorUpdates"][0].get("sessionUpdate").is_none());
-    }
-
-    #[tokio::test]
-    async fn snapshot_carries_the_windows_cursors() {
-        let f = crate::session::run_reconcile::fixtures::fixture().await;
-        let sid = session_with_runs(&f, 30, None).await;
-        let snapshot = windowed(&f, &sid, 3).await;
-        let in_window: Vec<String> = super::prompt_message_ids(&snapshot.audit.events)
-            .into_iter()
-            .map(|id| format!("m:{id}"))
-            .collect();
-        assert!(!in_window.is_empty() && in_window.len() < 30);
-        assert_eq!(cursor_ids(&snapshot), in_window);
-        assert_eq!(
-            cursor_ids(&snapshot),
-            replayed_cursor_ids(&snapshot.audit.events)
-        );
     }
 
     #[tokio::test]

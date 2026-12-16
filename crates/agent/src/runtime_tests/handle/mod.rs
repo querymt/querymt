@@ -747,6 +747,7 @@ async fn remote_schedule_host_helper() {
 
 // ── Tests ─────────────────────────────────────────────────────────────────
 
+mod acp_position;
 mod capabilities;
 mod core_a;
 mod core_b;

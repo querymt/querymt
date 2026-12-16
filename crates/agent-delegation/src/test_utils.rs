@@ -295,7 +295,7 @@ pub struct TestHarness {
     pub config: Arc<KernelContext>,
     /// The root handle the orchestrator is weakly bound to.
     pub delegator: Arc<querymt_agent_runtime::agent::AgentRuntime>,
-    pub(crate) env: TurnEnv,
+    pub env: TurnEnv,
     pub(crate) turn: Turn,
     pub provider: Arc<Mutex<MockLlmProvider>>,
     pub orchestrator_handle: Option<tokio::task::JoinHandle<()>>,

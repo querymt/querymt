@@ -371,7 +371,7 @@ pub async fn join(agent: &AgentRuntime, request: MeshJoinRequest) -> Result<Mesh
         agent
             .notify_all_clients(
                 querymt_agent_protocol_types::names::QMT_NOTIFICATION_MESH_JOINED,
-                &querymt_agent_runtime::control::notifications::MeshJoinedNotification {
+                &querymt_agent_protocol_types::mesh_notifications::MeshJoinedNotification {
                     peer_id: response.peer_id.clone(),
                     transport: "iroh".to_string(),
                 },
@@ -444,7 +444,7 @@ pub async fn leave(agent: &AgentRuntime, request: LeaveMeshRequest) -> Result<Me
             agent
                 .notify_all_clients(
                     querymt_agent_protocol_types::names::QMT_NOTIFICATION_MESH_LEFT,
-                    &querymt_agent_runtime::control::notifications::MeshLeftNotification {
+                    &querymt_agent_protocol_types::mesh_notifications::MeshLeftNotification {
                         peer_id,
                         mesh_id: request.mesh_id.clone(),
                     },

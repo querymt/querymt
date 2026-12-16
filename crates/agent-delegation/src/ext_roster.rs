@@ -229,7 +229,7 @@ served!(
 struct AgentsChanged;
 
 impl Notification for AgentsChanged {
-    const NAME: &'static str = querymt_agent_runtime::acp::shared::QMT_NOTIFICATION_AGENTS_CHANGED;
+    const NAME: &'static str = querymt_agent_protocol_types::names::QMT_NOTIFICATION_AGENTS_CHANGED;
     type Payload = serde_json::Value;
 }
 
@@ -237,7 +237,7 @@ struct DelegationUpdate;
 
 impl Notification for DelegationUpdate {
     const NAME: &'static str =
-        querymt_agent_runtime::acp::shared::QMT_NOTIFICATION_DELEGATION_UPDATE;
+        querymt_agent_protocol_types::names::QMT_NOTIFICATION_DELEGATION_UPDATE;
     type Payload = serde_json::Value;
 }
 

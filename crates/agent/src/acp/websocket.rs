@@ -1585,8 +1585,8 @@ fn spawn_global_notification_forwarders(state: WsServerState, connection: Connec
                         // A skipped `querymt/models/changed` would leave this
                         // client's catalog stale for good: announce it again
                         // (a spurious one only costs the client a re-read).
-                        let params = crate::control::notifications::ModelsChangedNotification {
-                            reason: crate::control::notifications::MODELS_CHANGED_REASON_REFRESH_COMPLETED
+                        let params = querymt_agent_providers::ModelsChangedNotification {
+                            reason: querymt_agent_providers::MODELS_CHANGED_REASON_REFRESH_COMPLETED
                                 .to_string(),
                         };
                         if send_websocket_notification(
@@ -1615,21 +1615,19 @@ fn spawn_global_notification_forwarders(state: WsServerState, connection: Connec
 
     // Plan changes of sessions this connection does not follow (session list).
     let plans_tx = connection.tx.clone();
-    tokio::spawn(
-        querymt_agent_runtime::control::notifications::announce_session_plans(
-            state.agent.config.event_sink.fanout().subscribe(),
-            connection.connection_cancel.clone(),
-            state.agent.config.storage.view_store(),
-            move |notification| {
-                let tx = plans_tx.clone();
-                async move {
-                    send_websocket_ext_notification(&tx, notification)
-                        .await
-                        .is_ok()
-                }
-            },
-        ),
-    );
+    tokio::spawn(querymt_agent_runtime::acp::plans::announce_session_plans(
+        state.agent.config.event_sink.fanout().subscribe(),
+        connection.connection_cancel.clone(),
+        state.agent.config.storage.view_store(),
+        move |notification| {
+            let tx = plans_tx.clone();
+            async move {
+                send_websocket_ext_notification(&tx, notification)
+                    .await
+                    .is_ok()
+            }
+        },
+    ));
 
     // `querymt/models/changed` reaches this connection through the broadcast
     // above: the agent announces catalog refreshes once for every transport,
@@ -1652,7 +1650,7 @@ fn spawn_global_notification_forwarders(state: WsServerState, connection: Connec
                 };
                 let result = match event {
                     crate::agent::remote::mesh::PeerEvent::Discovered(peer_id) => {
-                        let params = crate::control::notifications::MeshNodesChangedNotification {
+                        let params = querymt_agent_protocol_types::mesh_notifications::MeshNodesChangedNotification {
                             peer_id: peer_id.to_string(),
                             change: "discovered".to_string(),
                         };
@@ -1664,7 +1662,7 @@ fn spawn_global_notification_forwarders(state: WsServerState, connection: Connec
                         .await
                     }
                     crate::agent::remote::mesh::PeerEvent::Expired(peer_id) => {
-                        let params = crate::control::notifications::MeshPeerExpiredNotification {
+                        let params = querymt_agent_protocol_types::mesh_notifications::MeshPeerExpiredNotification {
                             peer_id: peer_id.to_string(),
                         };
                         send_websocket_notification(

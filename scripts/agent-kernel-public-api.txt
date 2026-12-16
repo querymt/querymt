@@ -17,6 +17,20 @@ acp/client_bridge.rs: struct ClientBridgeSender
 acp/cwd.rs: fn acp_cwd_to_optional
 acp/cwd.rs: fn is_no_cwd_path
 acp/cwd.rs: fn no_cwd_path
+acp/mod.rs: mod client_bridge
+acp/mod.rs: mod cwd
+acp/mod.rs: mod delivery
+acp/mod.rs: mod extension
+acp/mod.rs: mod plans
+acp/mod.rs: mod shared
+acp/mod.rs: mod shutdown
+acp/mod.rs: mod stdio
+acp/mod.rs: mod trace_context
+acp/mod.rs: mod transport
+acp/mod.rs: use querymt_agent_core::protocol
+acp/mod.rs: use server::AcpServer
+acp/mod.rs: use stdio::{AcpSessionLoadOutcome, load_session_with_replay, serve_stdio}
+acp/mod.rs: use transport::AcpTransport
 acp/trace_context.rs: fn extract_acp_trace_context
 acp/trace_context.rs: fn extract_acp_trace_context_from_meta
 acp/trace_context.rs: fn inject_current_acp_trace_context
@@ -961,39 +975,21 @@ control/mod.rs: mod notifications
 control/mod.rs: mod tool_inventory
 control/mod.rs: use querymt_agent_services::control::delegation_notifications
 control/notifications.rs: const MCP_AUTH_REQUIRED_VERSION
-control/notifications.rs: const MODELS_CHANGED_REASON_REFRESH_COMPLETED
 control/notifications.rs: field struct McpAuthRequiredNotification::error
 control/notifications.rs: field struct McpAuthRequiredNotification::kind
 control/notifications.rs: field struct McpAuthRequiredNotification::provider_id
 control/notifications.rs: field struct McpAuthRequiredNotification::server_name
 control/notifications.rs: field struct McpAuthRequiredNotification::session_id
 control/notifications.rs: field struct McpAuthRequiredNotification::version
-control/notifications.rs: field struct MeshJoinedNotification::peer_id
-control/notifications.rs: field struct MeshJoinedNotification::transport
-control/notifications.rs: field struct MeshLeftNotification::mesh_id
-control/notifications.rs: field struct MeshLeftNotification::peer_id
-control/notifications.rs: field struct MeshNodesChangedNotification::change
-control/notifications.rs: field struct MeshNodesChangedNotification::peer_id
-control/notifications.rs: field struct MeshPeerExpiredNotification::peer_id
-control/notifications.rs: field struct ModelsChangedNotification::reason
-control/notifications.rs: field struct SessionPlansChangedNotification::plans
-control/notifications.rs: field struct SessionPlansChangedNotification::session_id
 control/notifications.rs: field struct SkippedMcpServer::error
 control/notifications.rs: field struct SkippedMcpServer::kind
 control/notifications.rs: field struct SkippedMcpServer::provider_id
 control/notifications.rs: field struct SkippedMcpServer::server_name
-control/notifications.rs: fn announce_session_plans
 control/notifications.rs: fn impl SkippedMcpServer::auth_required
 control/notifications.rs: fn impl SkippedMcpServer::auth_unavailable
 control/notifications.rs: fn impl SkippedMcpServer::connect_failed
 control/notifications.rs: fn impl SkippedMcpServer::unsupported_remote
 control/notifications.rs: struct McpAuthRequiredNotification
-control/notifications.rs: struct MeshJoinedNotification
-control/notifications.rs: struct MeshLeftNotification
-control/notifications.rs: struct MeshNodesChangedNotification
-control/notifications.rs: struct MeshPeerExpiredNotification
-control/notifications.rs: struct ModelsChangedNotification
-control/notifications.rs: struct SessionPlansChangedNotification
 control/notifications.rs: struct SkippedMcpServer
 control/notifications.rs: use querymt_agent_protocol_types::session::input_state::{
 control/tool_inventory.rs: enum LeftOutReason

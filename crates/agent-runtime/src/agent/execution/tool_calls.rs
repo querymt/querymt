@@ -4719,54 +4719,13 @@ mod prepared_call_tests {
 #[cfg(test)]
 mod mcp_tool_tests {
     use super::*;
-    use crate::acp::protocol::{SessionUpdate, ToolCallStatus};
     use crate::test_utils::mcp_harness::{HarnessOptions, McpHarness};
+    use crate::test_utils::mcp_tool_rig::*;
     use crate::test_utils::{MockLlmProvider, SharedLlmProvider, TestAgent, mock_tool_call};
     use querymt_agent_core::events::EventEnvelope;
     use serde_json::json;
     use std::time::Duration;
     use tokio::sync::broadcast;
-
-    struct Fixture {
-        agent: TestAgent,
-        harness: McpHarness,
-        exec: TurnEnv,
-        turn: Turn,
-        events: broadcast::Receiver<std::sync::Arc<EventEnvelope>>,
-    }
-
-    async fn fixture() -> Fixture {
-        let agent =
-            TestAgent::with_mock_provider(SharedLlmProvider::new(MockLlmProvider::new(), vec![]))
-                .await;
-        let harness = McpHarness::start(HarnessOptions::default()).await;
-        let (exec, turn) = agent.turn_with_mcp(harness.tool_state.clone()).await;
-        let events = agent.config.event_sink.fanout().subscribe();
-        Fixture {
-            agent,
-            harness,
-            exec,
-            turn,
-            events,
-        }
-    }
-
-    /// Everything published within `window`, in order.
-    async fn collect(
-        rx: &mut broadcast::Receiver<std::sync::Arc<EventEnvelope>>,
-        window: Duration,
-    ) -> Vec<EventEnvelope> {
-        let deadline = tokio::time::Instant::now() + window;
-        let mut out = Vec::new();
-        while let Ok(received) = tokio::time::timeout_at(deadline, rx.recv()).await {
-            match received {
-                Ok(envelope) => out.push(std::sync::Arc::unwrap_or_clone(envelope)),
-                Err(broadcast::error::RecvError::Lagged(_)) => {}
-                Err(broadcast::error::RecvError::Closed) => break,
-            }
-        }
-        out
-    }
 
     fn progress_values(events: &[EventEnvelope]) -> Vec<Option<f64>> {
         events
@@ -5184,39 +5143,6 @@ mod mcp_tool_tests {
         let result = result.unwrap();
         assert!(!result.is_error, "{:?}", result.content);
         assert_eq!(f.harness.log.calls.lock().len(), 1);
-    }
-
-    #[tokio::test]
-    async fn is_error_result_is_a_failed_tool_call_with_server_text() {
-        let mut f = fixture().await;
-        let call = mock_tool_call("c1", "error", "{}");
-
-        let result = execute_tool_call(&f.agent.config, &call, &f.exec, &f.turn)
-            .await
-            .unwrap();
-
-        assert!(
-            result.is_error && result.execution_is_error,
-            "outcome is `error`"
-        );
-        let texts: Vec<_> = result.content.iter().filter_map(|b| b.as_text()).collect();
-        assert_eq!(texts, ["quota exceeded"], "server text is used verbatim");
-
-        let events = collect(&mut f.events, Duration::from_millis(300)).await;
-        let end = events
-            .iter()
-            .find(|e| matches!(e.kind(), AgentEventKind::ToolCallEnd { .. }))
-            .expect("ToolCallEnd emitted");
-        assert!(matches!(
-            end.kind(),
-            AgentEventKind::ToolCallEnd { is_error: true, result, .. } if result == "quota exceeded"
-        ));
-        let Some(SessionUpdate::ToolCallUpdate(update)) =
-            crate::acp::shared::translate_replay_event_to_update(end)
-        else {
-            panic!("expected tool call update");
-        };
-        assert_eq!(update.fields.status, Some(ToolCallStatus::Failed));
     }
 
     #[tokio::test]

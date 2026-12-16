@@ -13,14 +13,28 @@ use querymt_agent_runtime::extension::{
     AgentRuntimeBuilder, CallCx, Extension, ExtensionError, ExtensionId, InstallError, Method,
     Notification, WeakAgentRuntime,
 };
+use serde::{Deserialize, Serialize};
 use std::sync::Arc;
+use typeshare::typeshare;
+
+// Params of the `querymt/models/changed` notification. A plain comment: a doc
+// comment would change the generated TypeScript.
+#[typeshare]
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ModelsChangedNotification {
+    pub reason: String,
+}
+
+/// `reason` of the `querymt/models/changed` notification sent after a model
+/// catalog refresh cycle completed.
+pub const MODELS_CHANGED_REASON_REFRESH_COMPLETED: &str = "refresh_completed";
 
 /// The notification type of `querymt/models/changed`: the payload is open, and
 /// registering the type is what lists it.
 pub(crate) struct ModelsChanged;
 
 impl Notification for ModelsChanged {
-    const NAME: &'static str = querymt_agent_runtime::acp::shared::QMT_NOTIFICATION_MODELS_CHANGED;
+    const NAME: &'static str = querymt_agent_protocol_types::names::QMT_NOTIFICATION_MODELS_CHANGED;
     type Payload = serde_json::Value;
 }
 
@@ -291,10 +305,8 @@ async fn announce_model_catalog_updates(
 ) {
     use tokio::sync::broadcast::error::{RecvError, TryRecvError};
 
-    let params = querymt_agent_runtime::control::notifications::ModelsChangedNotification {
-        reason:
-            querymt_agent_runtime::control::notifications::MODELS_CHANGED_REASON_REFRESH_COMPLETED
-                .to_string(),
+    let params = ModelsChangedNotification {
+        reason: MODELS_CHANGED_REASON_REFRESH_COMPLETED.to_string(),
     };
     let announce = |runtime: WeakAgentRuntime| {
         let params = &params;
@@ -413,7 +425,7 @@ mod tests {
             .expect("broadcast open");
         assert_eq!(
             global.method.as_ref(),
-            querymt_agent_runtime::acp::shared::QMT_NOTIFICATION_MODELS_CHANGED
+            querymt_agent_protocol_types::names::QMT_NOTIFICATION_MODELS_CHANGED
         );
         assert_eq!(global.params.get(), r#"{"reason":"refresh_completed"}"#);
         match tokio::time::timeout(timeout, bridge.recv())
@@ -423,7 +435,7 @@ mod tests {
         {
             ClientBridgeMessage::ExtNotification(notification) => assert_eq!(
                 notification.method.as_ref(),
-                querymt_agent_runtime::acp::shared::QMT_NOTIFICATION_MODELS_CHANGED
+                querymt_agent_protocol_types::names::QMT_NOTIFICATION_MODELS_CHANGED
             ),
             other => panic!("expected an extension notification, got {other:?}"),
         }

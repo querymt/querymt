@@ -2373,7 +2373,9 @@ async fn websocket_bridge_forwards_notifications_elicitations_and_control_messag
 
 #[tokio::test]
 async fn authorized_recovery_rpc_discovers_and_attaches_pending_session() {
-    let fixture = crate::test_utils::TestAgent::new().await;
+    let fixture = crate::test_utils::TestAgent::new()
+        .await
+        .with_extensions(vec![crate::acp::extension::factory()]);
     let state = WsServerState::new(fixture.handle.clone());
     let session_id = fixture
         .handle

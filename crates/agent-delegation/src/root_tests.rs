@@ -34,129 +34,6 @@ async fn every_member_shares_the_runtime_event_stream() {
 }
 
 #[tokio::test]
-async fn protocol_target_activity_reaches_the_parents_client() {
-    use querymt_agent_core::events::{AgentEventKind, EventEnvelope};
-    use querymt_agent_runtime::acp::shared::{SessionOwnerMap, is_event_owned};
-    use querymt_agent_runtime::session::domain::ForkOrigin;
-
-    let (root, _dir) = root_with_member_and_plans(&[], Some(protocol_plans("writer"))).await;
-
-    // Subscribe the way every ACP transport does: the root's fanout only.
-    let mut events = root.config.event_sink.fanout().subscribe();
-
-    // The protocol target is built after the client subscribed.
-    let roster = crate::members::roster_of(&root).expect("root has a roster");
-    let member = roster.snapshot().get("writer").cloned().expect("listed");
-    let member = roster.resolve(&member).expect("writer builds");
-    let member = member.as_local().expect("local member").clone();
-
-    let store = root.config.provider.history_store();
-    let parent = store
-        .create_session(None, None, None, None)
-        .await
-        .unwrap()
-        .public_id;
-    let child = store
-        .create_session(
-            None,
-            None,
-            Some(parent.clone()),
-            Some(ForkOrigin::Delegation),
-        )
-        .await
-        .unwrap()
-        .public_id;
-
-    // The client owns the parent session only.
-    let owners = SessionOwnerMap::default();
-    owners
-        .lock()
-        .await
-        .entry(parent.clone())
-        .or_default()
-        .insert("conn-1".to_string());
-
-    root.config
-        .event_sink
-        .emit_durable(
-            &parent,
-            AgentEventKind::SessionForked {
-                parent_session_id: parent.clone(),
-                child_session_id: child.clone(),
-                target_agent_id: "writer".into(),
-                origin: ForkOrigin::Delegation,
-                fork_point_type:
-                    querymt_agent_runtime::session::domain::ForkPointType::ProgressEntry,
-                fork_point_ref: "1".into(),
-                instructions: None,
-                selected_model_id: None,
-                selected_provider_node_id: None,
-            },
-        )
-        .await
-        .unwrap();
-    // The child's activity goes through the member's own sink.
-    member
-        .config
-        .event_sink
-        .emit_durable(
-            &child,
-            AgentEventKind::ToolCallStart {
-                tool_call_id: "call-1".into(),
-                tool_name: "read_tool".into(),
-                arguments: "{}".into(),
-            },
-        )
-        .await
-        .unwrap();
-    member
-        .config
-        .event_sink
-        .emit_durable(
-            &child,
-            AgentEventKind::AssistantMessageStored {
-                content: "done".into(),
-                thinking: None,
-                reasoning_parts: vec![],
-                message_id: None,
-            },
-        )
-        .await
-        .unwrap();
-
-    let mut delivered = Vec::new();
-    while delivered.len() < 3 {
-        let event = tokio::time::timeout(std::time::Duration::from_secs(5), events.recv())
-            .await
-            .expect("event arrives on the root's fanout")
-            .expect("fanout open");
-        if is_event_owned(&owners, "conn-1", &event).await {
-            delivered.push(std::sync::Arc::unwrap_or_clone(event));
-        }
-    }
-    let child_kinds: Vec<&AgentEventKind> = delivered
-        .iter()
-        .filter(|e| e.session_id() == child)
-        .map(EventEnvelope::kind)
-        .collect();
-    assert!(
-        child_kinds
-            .iter()
-            .any(|k| matches!(k, AgentEventKind::ToolCallStart { tool_name, .. } if tool_name == "read_tool")),
-        "tool event of the child reached the parent's client"
-    );
-    assert!(
-        child_kinds
-            .iter()
-            .any(|k| matches!(k, AgentEventKind::AssistantMessageStored { content, .. } if content == "done")),
-        "message event of the child reached the parent's client"
-    );
-    // A connection that does not own the parent gets nothing.
-    assert!(!is_event_owned(&owners, "conn-2", &delivered[1]).await);
-    root.shutdown().await;
-}
-
-#[tokio::test]
 async fn member_agents_are_not_offered_the_delegate_tool() {
     // `helper` has no `tools` restriction, so it gets every built-in that a
     // member may have; `delegate` is not one of them.
@@ -320,18 +197,13 @@ mod roster_changes {
     use crate::member::MemberSpec;
     use crate::roster::{MemberOrigin, RosterError};
     use async_trait::async_trait;
-    use querymt::chat::Tool;
     use querymt_agent_core::events::AgentEventKind;
     use querymt_agent_runtime::acp::protocol::{
         ContentBlock, NewSessionRequest, PromptRequest, TextContent,
     };
     use querymt_agent_runtime::send_agent::SendAgent as _;
     use querymt_agent_runtime::session::domain::{Delegation, DelegationStatus};
-    use querymt_agent_runtime::test_utils::MockChatResponse;
     use querymt_agent_runtime::tools::{ToolContext, ToolError};
-    use std::sync::Mutex;
-
-    type Seen = Arc<Mutex<Vec<Vec<Tool>>>>;
 
     struct NoContext;
 
@@ -353,63 +225,8 @@ mod roster_changes {
         }
     }
 
-    fn spec(id: &str) -> MemberSpec {
-        serde_json::from_value(serde_json::json!({
-            "kind": "local", "id": id, "provider": "mock", "model": "mock-model",
-            "description": format!("{id} description")
-        }))
-        .expect("member spec")
-    }
-
-    /// A mock that answers every call with plain text and records the tools of
-    /// every request. `gate` makes each answer wait for a release.
-    fn scripted(
-        seen: &Seen,
-        gate: Option<(Arc<tokio::sync::Notify>, std::sync::mpsc::Receiver<()>)>,
-    ) -> MockLlmProvider {
-        let mut mock = MockLlmProvider::new();
-        let gate = gate.map(|(entered, release)| (entered, Mutex::new(release)));
-        let gate = Arc::new(gate);
-        let wait = move || {
-            if let Some((entered, release)) = gate.as_ref() {
-                entered.notify_one();
-                let _ = release
-                    .lock()
-                    .unwrap()
-                    .recv_timeout(std::time::Duration::from_secs(10));
-            }
-        };
-        let wait = Arc::new(wait);
-        let on_chat = wait.clone();
-        mock.expect_chat().returning(move |_| {
-            on_chat();
-            Ok(MockChatResponse::text_only("Task complete").into())
-        });
-        let record = seen.clone();
-        mock.expect_chat_with_tools().returning(move |_, tools| {
-            record
-                .lock()
-                .unwrap()
-                .push(tools.map(<[Tool]>::to_vec).unwrap_or_default());
-            wait();
-            Ok(MockChatResponse::text_only("Task complete").into())
-        });
-        mock.expect_tools().return_const(None).times(0..);
-        mock
-    }
-
     async fn plain_root() -> (Arc<AgentRuntime>, tempfile::TempDir, Seen) {
-        let seen = Seen::default();
-        let (root, dir, _) = root_over(
-            scripted(&seen, None),
-            &[],
-            None,
-            vec![],
-            false,
-            real_middleware(),
-        )
-        .await;
-        (root, dir, seen)
+        plain_root_over(real_middleware()).await
     }
 
     async fn new_session(root: &AgentRuntime) -> String {
@@ -635,92 +452,6 @@ mod roster_changes {
         run_turn(&root, &session).await;
 
         assert_eq!(offered_targets(&seen), ["writer"]);
-        root.shutdown().await;
-    }
-
-    #[tokio::test]
-    async fn activity_of_a_member_added_after_connect_reaches_the_client() {
-        use querymt_agent_runtime::acp::shared::{SessionOwnerMap, is_event_owned};
-        use querymt_agent_runtime::session::domain::{ForkOrigin, ForkPointType};
-
-        let (root, _dir, _seen) = plain_root().await;
-        // The client subscribes first, the way every ACP transport does.
-        let mut events = root.config.event_sink.fanout().subscribe();
-
-        root.add_roster_member(spec("reviewer")).await.unwrap();
-        let roster = crate::members::roster_of(&root).unwrap().clone();
-        let member = roster.snapshot().get("reviewer").cloned().unwrap();
-        let member = roster.resolve(&member).unwrap().as_local().unwrap().clone();
-
-        let store = root.config.provider.history_store();
-        let parent = store
-            .create_session(None, None, None, None)
-            .await
-            .unwrap()
-            .public_id;
-        let child = store
-            .create_session(
-                None,
-                None,
-                Some(parent.clone()),
-                Some(ForkOrigin::Delegation),
-            )
-            .await
-            .unwrap()
-            .public_id;
-        let owners = SessionOwnerMap::default();
-        owners
-            .lock()
-            .await
-            .entry(parent.clone())
-            .or_default()
-            .insert("conn-1".to_string());
-
-        root.config
-            .event_sink
-            .emit_durable(
-                &parent,
-                AgentEventKind::SessionForked {
-                    parent_session_id: parent.clone(),
-                    child_session_id: child.clone(),
-                    target_agent_id: "reviewer".into(),
-                    origin: ForkOrigin::Delegation,
-                    fork_point_type: ForkPointType::ProgressEntry,
-                    fork_point_ref: "1".into(),
-                    instructions: None,
-                    selected_model_id: None,
-                    selected_provider_node_id: None,
-                },
-            )
-            .await
-            .unwrap();
-        member
-            .config
-            .event_sink
-            .emit_durable(
-                &child,
-                AgentEventKind::ToolCallStart {
-                    tool_call_id: "call-1".into(),
-                    tool_name: "read_tool".into(),
-                    arguments: "{}".into(),
-                },
-            )
-            .await
-            .unwrap();
-
-        let mut reached = false;
-        while !reached {
-            let event = tokio::time::timeout(std::time::Duration::from_secs(5), events.recv())
-                .await
-                .expect("event arrives on the root's fanout")
-                .expect("fanout open");
-            // Every event goes through the ownership check, as in a
-            // transport: the fork event is what gives the client the child.
-            let owned = is_event_owned(&owners, "conn-1", &event).await;
-            reached = owned
-                && event.session_id() == child
-                && matches!(event.kind(), AgentEventKind::ToolCallStart { .. });
-        }
         root.shutdown().await;
     }
 

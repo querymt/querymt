@@ -211,14 +211,14 @@ pub mod fixtures {
     use crate::session::store::SessionStore as _;
     use std::sync::Arc;
 
-    pub(crate) struct Fixture {
+    pub struct Fixture {
         pub config: Arc<KernelContext>,
         pub storage: Arc<SqliteStorage>,
         pub lease_root: RunLeaseRoot,
         pub _dirs: (tempfile::TempDir, tempfile::TempDir),
     }
 
-    pub(crate) async fn fixture() -> Fixture {
+    pub async fn fixture() -> Fixture {
         fixture_at(None).await
     }
 

@@ -60,6 +60,9 @@ pub struct RootParts {
     /// (the members get the same value through its member installer). An
     /// empty table gives no default and fails every entry as unknown.
     pub middleware_table: Arc<MiddlewareRegistry>,
+    /// The root's extensions listed ahead of the delegation extension: they
+    /// start before it and stop after it.
+    pub leading: Vec<querymt_agent_runtime::extension::ExtensionFactory>,
     /// The extensions the composition root adds to the root's runtime.
     pub extensions: Vec<querymt_agent_runtime::extension::ExtensionFactory>,
     /// The routing of delegates that run on a peer: its table and tools. Used
@@ -209,6 +212,9 @@ pub async fn build_root(
         );
     }
     let config = Arc::new(config);
+    // The list the handle installs is `leading`, the delegation extension
+    // (when enabled), `extensions`, the members' extension.
+    let leading = delegation.leading;
     let mut extensions = delegation.extensions;
     // The member-runtimes port and the members' `SessionHost`, for every root
     // (a root with delegation disabled still has members to shut down). It
@@ -225,9 +231,9 @@ pub async fn build_root(
     }));
     // (`members::members_factory` is the same factory for fixtures.)
     if enabled {
-        // First among the composition root's extensions, so it stops after
-        // the others (the scheduler) and before the in-place ones, as the
-        // service stopped after the extensions before.
+        // First after `leading`, so it stops after the extensions that follow
+        // it (the scheduler) and before the ones in `leading`, as the service
+        // stopped after the extensions before.
         let params = ServiceParams {
             config: config.clone(),
             roster: roster.clone(),
@@ -250,6 +256,7 @@ pub async fn build_root(
             }),
         );
     }
+    extensions.splice(0..0, leading);
     let handle = Arc::new(AgentRuntime::from_config_with(config.clone(), extensions));
 
     // The configured delegates are built now that the root's port exists, and

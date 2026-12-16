@@ -3,6 +3,8 @@
 
 mod capabilities_golden;
 mod config_baseline;
+mod delegation_acp_tests;
+mod delegation_fixtures;
 #[cfg(feature = "remote")]
 mod delegation_loop_mesh_tests;
 #[cfg(feature = "remote")]

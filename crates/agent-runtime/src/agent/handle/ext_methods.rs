@@ -130,30 +130,33 @@ macro_rules! announced {
     };
 }
 
-announced!(InputState, crate::acp::shared::QMT_NOTIFICATION_INPUT_STATE);
+announced!(
+    InputState,
+    querymt_agent_protocol_types::names::QMT_NOTIFICATION_INPUT_STATE
+);
 announced!(
     RuntimeChanged,
-    crate::acp::shared::QMT_NOTIFICATION_RUNTIME_CHANGED
+    querymt_agent_protocol_types::names::QMT_NOTIFICATION_RUNTIME_CHANGED
 );
 announced!(
     SessionPlansChanged,
-    crate::acp::shared::QMT_NOTIFICATION_SESSION_PLANS_CHANGED
+    querymt_agent_protocol_types::names::QMT_NOTIFICATION_SESSION_PLANS_CHANGED
 );
 announced!(
     McpAuthRequired,
-    crate::acp::shared::QMT_NOTIFICATION_MCP_AUTH_REQUIRED
+    querymt_agent_protocol_types::names::QMT_NOTIFICATION_MCP_AUTH_REQUIRED
 );
 announced!(
     ToolsChanged,
-    crate::acp::shared::QMT_NOTIFICATION_TOOLS_CHANGED
+    querymt_agent_protocol_types::names::QMT_NOTIFICATION_TOOLS_CHANGED
 );
 announced!(
     SessionPinsChanged,
-    crate::acp::shared::QMT_NOTIFICATION_SESSION_PINS_CHANGED
+    querymt_agent_protocol_types::names::QMT_NOTIFICATION_SESSION_PINS_CHANGED
 );
 announced!(
     DelegateModelsChanged,
-    crate::acp::shared::QMT_NOTIFICATION_DELEGATE_MODELS_CHANGED
+    querymt_agent_protocol_types::names::QMT_NOTIFICATION_DELEGATE_MODELS_CHANGED
 );
 
 // ── core ──────────────────────────────────────────────────────────────────
@@ -687,7 +690,6 @@ impl Core {
                 session_host: profile_host,
             }) as Arc<dyn Extension>,
             Arc::new(super::ext_plugins::Plugins),
-            Arc::new(crate::acp::extension::Acp),
         ]);
         // What the composition root adds: the features that are not part of
         // the kernel (design D14).
@@ -748,34 +750,5 @@ mod tests {
             report.methods.iter().any(|m| m == "querymt/updatePlugins"),
             expected
         );
-    }
-
-    /// Covers agent-extensions / Recovery method called outside a client
-    /// connection: through the Rust API, without connection state, the two
-    /// methods answer the denial of a connection without recovery support and
-    /// not method-not-found.
-    #[tokio::test]
-    async fn recovery_method_called_outside_a_client_connection() {
-        use crate::control::elicitation_recovery::{
-            ELICITATION_RECOVERY_ATTACH_METHOD, ELICITATION_RECOVERY_DENIED_CODE,
-            ELICITATION_RECOVERY_LIST_PENDING_METHOD, ElicitationRecoveryDenialReason,
-            elicitation_recovery_denied,
-        };
-        let agent = TestAgent::new().await;
-        let denied =
-            elicitation_recovery_denied(ElicitationRecoveryDenialReason::InsecureTransport);
-        for method in [
-            ELICITATION_RECOVERY_LIST_PENDING_METHOD,
-            ELICITATION_RECOVERY_ATTACH_METHOD,
-        ] {
-            let error = call(&agent, method).await.expect_err(method);
-            assert_eq!(
-                i32::from(error.code),
-                ELICITATION_RECOVERY_DENIED_CODE,
-                "{method}"
-            );
-            assert_ne!(error.code, Error::method_not_found().code, "{method}");
-            assert_eq!(error.data, denied.data, "{method}");
-        }
     }
 }

@@ -836,6 +836,7 @@ async fn a_blocking_hook_blocks_a_member_built_by_build_local_member() {
             middleware_factories: vec![],
             middleware_entries: vec![],
             middleware_table: table.clone(),
+            leading: vec![],
             extensions: vec![
                 querymt_agent_middleware::member_factory(table),
                 members_get_hooks,

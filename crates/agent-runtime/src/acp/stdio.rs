@@ -1349,7 +1349,7 @@ pub async fn serve_stdio(agent: Arc<crate::agent::AgentRuntime>) -> anyhow::Resu
         bridge_sender.clone(),
     ));
     // Plan changes of sessions this client does not follow (session list).
-    let plans_announcer = tokio::spawn(crate::control::notifications::announce_session_plans(
+    let plans_announcer = tokio::spawn(crate::acp::plans::announce_session_plans(
         agent.config.event_sink.fanout().subscribe(),
         tokio_util::sync::CancellationToken::new(),
         agent.config.storage.view_store(),

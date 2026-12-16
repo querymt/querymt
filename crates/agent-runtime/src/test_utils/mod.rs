@@ -6,9 +6,14 @@
 pub mod drivers;
 pub mod fixtures;
 pub mod helpers;
+pub mod history_rig;
 pub mod hook_rig;
+pub mod load_snapshot_rig;
 pub mod mcp_harness;
+pub mod mcp_resume_rig;
+pub mod mcp_tool_rig;
 pub mod mocks;
+pub mod prompt_usage_rig;
 pub mod stand_ins;
 #[cfg(any(test, feature = "test-support"))]
 pub mod warn_capture;

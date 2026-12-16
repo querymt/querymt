@@ -15,6 +15,28 @@ pub fn client_prompt_id_from_meta(meta: Option<&crate::protocol::Meta>) -> Optio
         .map(ToOwned::to_owned)
 }
 
+/// `_meta.querymt.messageId` key: the id of the user message a prompt inserted.
+/// Unlike the event tip it stays on the response the client receives.
+pub const MESSAGE_ID_META_KEY: &str = "messageId";
+
+/// Attach the id of the user message the prompt inserted to a prompt reply.
+pub fn with_message_id(
+    mut response: crate::protocol::PromptResponse,
+    message_id: &str,
+) -> crate::protocol::PromptResponse {
+    let meta = response.meta.get_or_insert_with(crate::protocol::Meta::new);
+    let namespace = meta
+        .entry(QUERYMT_META_NAMESPACE.to_string())
+        .or_insert_with(|| serde_json::Value::Object(serde_json::Map::new()));
+    if let Some(namespace) = namespace.as_object_mut() {
+        namespace.insert(
+            MESSAGE_ID_META_KEY.to_string(),
+            serde_json::Value::String(message_id.to_owned()),
+        );
+    }
+    response
+}
+
 /// `_meta.querymt.eventTip` key: the last `session_seq` a prompt run produced.
 /// It travels in the prompt reply between nodes and is consumed (removed) by
 /// the transport before the response reaches the client.

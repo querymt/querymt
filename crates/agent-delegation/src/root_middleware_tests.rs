@@ -103,6 +103,7 @@ async fn build_with(
             middleware_factories: vec![],
             middleware_entries: root_entries,
             middleware_table: table.clone(),
+            leading: vec![],
             extensions: vec![member_factory(table)],
             peer_routing: None,
         },

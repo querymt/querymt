@@ -4,15 +4,17 @@
 use super::member::{DelegateBuildParams, MemberBuildSpec};
 use super::root::{RootParts, build_root};
 use querymt::LLMParams;
+use querymt::chat::Tool;
 use querymt_agent_runtime::agent::AgentRuntime;
 use querymt_agent_runtime::agent::agent_config_builder::AgentConfigBuilder;
 use querymt_agent_runtime::agent::core::SnapshotPolicy;
 use querymt_agent_runtime::config::ToolSpec;
 use querymt_agent_runtime::session::sqlite_storage::SqliteStorage;
+use querymt_agent_runtime::test_utils::MockChatResponse;
 use querymt_agent_runtime::test_utils::{
     MockLlmProvider, SharedLlmProvider, TestProviderFactory, mock_plugin_registry,
 };
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 
 /// What a root of these fixtures is built with from the middleware package
 /// (deviations.md DEV-160): the table of the built-in middleware, and the
@@ -43,38 +45,7 @@ pub(crate) async fn root_with_member_and_plans(
     tools: &[&str],
     protocol_plans: Option<querymt_agent_runtime::config::DotagentsSubAgentPlans>,
 ) -> (Arc<AgentRuntime>, tempfile::TempDir) {
-    root_with_members(tools, protocol_plans, vec![]).await
-}
-
-/// Like [`root_with_member_and_plans`], with members that already exist
-/// (remote agents) registered first.
-#[cfg(test)]
-pub(crate) async fn root_with_members(
-    tools: &[&str],
-    protocol_plans: Option<querymt_agent_runtime::config::DotagentsSubAgentPlans>,
-    preregistered: Vec<super::roster::Member>,
-) -> (Arc<AgentRuntime>, tempfile::TempDir) {
-    let (root, dir, _storage) =
-        root_with_members_and_storage(tools, protocol_plans, preregistered).await;
-    (root, dir)
-}
-
-/// Like [`root_with_members`], also returning the root's storage.
-#[cfg(test)]
-pub(crate) async fn root_with_members_and_storage(
-    tools: &[&str],
-    protocol_plans: Option<querymt_agent_runtime::config::DotagentsSubAgentPlans>,
-    preregistered: Vec<super::roster::Member>,
-) -> (Arc<AgentRuntime>, tempfile::TempDir, Arc<SqliteStorage>) {
-    root_over(
-        MockLlmProvider::new(),
-        tools,
-        protocol_plans,
-        preregistered,
-        true,
-        real_middleware(),
-    )
-    .await
+    root_with_member_and_plans_over(tools, protocol_plans, real_middleware()).await
 }
 
 /// A root whose members and root share `mock`; `helper` adds the configured
@@ -337,6 +308,7 @@ pub(crate) async fn unstarted_root_over_parts_with_stages(
             middleware_factories: vec![],
             middleware_entries: vec![],
             middleware_table: table,
+            leading: vec![],
             extensions,
             peer_routing: None,
         },
@@ -389,4 +361,83 @@ pub(crate) fn protocol_plans_with_body(
     let mut plans = querymt_agent_runtime::config::DotagentsSubAgentPlans::default();
     plans.plans.insert(plan.id.clone(), plan);
     plans
+}
+
+/// What [`scripted`] records: the tools of every request.
+pub type Seen = Arc<Mutex<Vec<Vec<Tool>>>>;
+
+/// A configured local member `id`, with a description.
+pub fn spec(id: &str) -> crate::member::MemberSpec {
+    serde_json::from_value(serde_json::json!({
+        "kind": "local", "id": id, "provider": "mock", "model": "mock-model",
+        "description": format!("{id} description")
+    }))
+    .expect("member spec")
+}
+
+/// A mock that answers every call with plain text and records the tools of
+/// every request. `gate` makes each answer wait for a release.
+pub fn scripted(
+    seen: &Seen,
+    gate: Option<(Arc<tokio::sync::Notify>, std::sync::mpsc::Receiver<()>)>,
+) -> MockLlmProvider {
+    let mut mock = MockLlmProvider::new();
+    let gate = gate.map(|(entered, release)| (entered, Mutex::new(release)));
+    let gate = Arc::new(gate);
+    let wait = move || {
+        if let Some((entered, release)) = gate.as_ref() {
+            entered.notify_one();
+            let _ = release
+                .lock()
+                .unwrap()
+                .recv_timeout(std::time::Duration::from_secs(10));
+        }
+    };
+    let wait = Arc::new(wait);
+    let on_chat = wait.clone();
+    mock.expect_chat().returning(move |_| {
+        on_chat();
+        Ok(MockChatResponse::text_only("Task complete").into())
+    });
+    let record = seen.clone();
+    mock.expect_chat_with_tools().returning(move |_, tools| {
+        record
+            .lock()
+            .unwrap()
+            .push(tools.map(<[Tool]>::to_vec).unwrap_or_default());
+        wait();
+        Ok(MockChatResponse::text_only("Task complete").into())
+    });
+    mock.expect_tools().return_const(None).times(0..);
+    mock
+}
+
+/// A root without a configured member over [`scripted`], with the middleware the
+/// caller passes (`real_middleware()` in delegation's own tests, `middleware_parts()` in
+/// `crates/agent`).
+pub async fn plain_root_over(
+    middleware: MiddlewareParts,
+) -> (Arc<AgentRuntime>, tempfile::TempDir, Seen) {
+    let seen = Seen::default();
+    let (root, dir, _) =
+        root_over(scripted(&seen, None), &[], None, vec![], false, middleware).await;
+    (root, dir, seen)
+}
+
+/// [`root_with_member_and_plans`] with the middleware the caller passes.
+pub async fn root_with_member_and_plans_over(
+    tools: &[&str],
+    protocol_plans: Option<querymt_agent_runtime::config::DotagentsSubAgentPlans>,
+    middleware: MiddlewareParts,
+) -> (Arc<AgentRuntime>, tempfile::TempDir) {
+    let (root, dir, _storage) = root_over(
+        MockLlmProvider::new(),
+        tools,
+        protocol_plans,
+        vec![],
+        true,
+        middleware,
+    )
+    .await;
+    (root, dir)
 }

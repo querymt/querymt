@@ -26,6 +26,9 @@ pub struct Extracted {
     pub notification_prefixes: &'static [&'static str],
     /// Keys of `features` the package sets.
     pub flags: &'static [&'static str],
+    /// Top-level keys of the report (outside `methods`, `notifications` and
+    /// `features`) the package sets: the ACP extension's `elicitation_recovery`.
+    pub parts: &'static [&'static str],
     /// The package lists its items only in some states of the runtime (the
     /// worktree methods need a workspace service), so the golden test of the
     /// plain composition does not compare them against every baseline state;
@@ -41,6 +44,7 @@ pub const EXTRACTED: &[Extracted] = &[
         method_prefixes: &["querymt/schedules/"],
         notification_prefixes: &["querymt/schedules/"],
         flags: &["schedules", "remote_schedules"],
+        parts: &[],
         conditional: false,
     },
     Extracted {
@@ -48,6 +52,7 @@ pub const EXTRACTED: &[Extracted] = &[
         method_prefixes: &["querymt/agents/"],
         notification_prefixes: &["querymt/agents/", "querymt/session/delegationUpdate"],
         flags: &[],
+        parts: &[],
         conditional: false,
     },
     Extracted {
@@ -61,6 +66,7 @@ pub const EXTRACTED: &[Extracted] = &[
         ],
         notification_prefixes: &["querymt/models/changed", "querymt/recipes/"],
         flags: &["auth", "auth_account", "models"],
+        parts: &[],
         conditional: false,
     },
     Extracted {
@@ -68,7 +74,19 @@ pub const EXTRACTED: &[Extracted] = &[
         method_prefixes: &["querymt/worktree/"],
         notification_prefixes: &[],
         flags: &[],
+        parts: &[],
         conditional: true,
+    },
+    // The ACP extension (task 9.2, deviations.md DEV-185): the two recovery
+    // methods, the three recovery notifications and the report's top-level
+    // `elicitation_recovery`.
+    Extracted {
+        package: "querymt-agent-acp",
+        method_prefixes: &["querymt/elicitation/"],
+        notification_prefixes: &["querymt/elicitation/"],
+        flags: &[],
+        parts: &["elicitation_recovery"],
+        conditional: false,
     },
 ];
 
@@ -100,10 +118,16 @@ impl Extracted {
             .iter()
             .map(|flag| ((*flag).to_owned(), report["features"][*flag].clone()))
             .collect();
+        let parts: Map<String, Value> = self
+            .parts
+            .iter()
+            .map(|part| ((*part).to_owned(), report[*part].clone()))
+            .collect();
         serde_json::json!({
             "methods": slice("methods", self.method_prefixes),
             "notifications": slice("notifications", self.notification_prefixes),
             "features": flags,
+            "parts": parts,
         })
     }
 }
@@ -123,6 +147,11 @@ pub fn without_extracted(baseline: &mut Value) {
         if let Some(features) = baseline.get_mut("features").and_then(Value::as_object_mut) {
             for flag in extracted.flags {
                 features.insert((*flag).to_owned(), false.into());
+            }
+        }
+        if let Some(report) = baseline.as_object_mut() {
+            for part in extracted.parts {
+                report.remove(*part);
             }
         }
     }

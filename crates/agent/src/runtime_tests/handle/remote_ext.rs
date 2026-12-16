@@ -2116,7 +2116,7 @@ async fn load_session_with_unreachable_owner_serves_the_local_window_as_stale() 
     let (viewer, _) = viewer_with_synced_history("rs-5", "node-v", 4).await;
     let mut meta = serde_json::Map::new();
     meta.insert(
-        crate::acp::shared::QUERYMT_META_NAMESPACE.into(),
+        querymt_agent_core::meta::QUERYMT_META_NAMESPACE.into(),
         serde_json::json!({ "loadWindow": {} }),
     );
     let request = crate::acp::protocol::LoadSessionRequest::new(
@@ -2340,7 +2340,7 @@ async fn unreachable_owner_loads_with_text_only_prompts() {
     // local window is served as stale.
     let mut meta = serde_json::Map::new();
     meta.insert(
-        crate::acp::shared::QUERYMT_META_NAMESPACE.into(),
+        querymt_agent_core::meta::QUERYMT_META_NAMESPACE.into(),
         serde_json::json!({ "loadWindow": {} }),
     );
     let response = viewer

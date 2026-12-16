@@ -6,9 +6,8 @@ use std::sync::Arc;
 use querymt_agent_runtime::send_agent::SendAgent as _;
 
 use querymt_agent_core::protocol::ResumeSessionResponse;
-use querymt_agent_runtime::agent::handle::mcp_resume_tests::{
-    Rig, pids, skipped, stdio, tools_request,
-};
+use querymt_agent_runtime::agent::handle::mcp_resume_tests::{skipped, tools_request};
+use querymt_agent_runtime::test_utils::mcp_resume_rig::{Rig, pids, stdio};
 
 use crate::RemoteNodeManager;
 use crate::handle::remote_mesh::RemoteMeshExt as _;

@@ -85,6 +85,10 @@ KERNEL_INCLUDE = [
     "error.rs",
     "send_agent.rs",
     "chat_session.rs",
+    # The slim `acp/mod.rs` (deviations.md DEV-185, Q1): the kernel's ACP vocabulary
+    # is `ACP_KEPT`; until task 9.3 the file also declares and re-exports the
+    # modules that move to the ACP package (`acp_mod_exception`).
+    "acp/mod.rs",
     "acp/client_bridge.rs",
     "acp/cwd.rs",
     "acp/trace_context.rs",
@@ -249,6 +253,9 @@ GENERIC_TYPES = {
     "querymt-agent-delegation": {
         # `MeshLocalRole::Member` of the mesh is a variant, not the roster's type
         "Member",
+        # the alias of `root_fixtures` (task 9.2, what `scripted` records); the
+        # middleware's own mode tests define a struct of the same name
+        "Seen",
     },
     "querymt-agent-skills": {
         # the kernel's `mcp_skills.rs` names rmcp's `Skill`, and the kernel
@@ -305,6 +312,19 @@ MESH_FILES = [
     "api/mesh.rs",
     "api/mesh/**",
 ]
+
+# The four names of `crate::acp` that stay in the kernel (deviations.md DEV-185,
+# Q1: the final home, "the ACP vocabulary the kernel speaks"). `crate::acp::`
+# followed by any other name is a reference into the ACP package, and so is
+# `control::elicitation_recovery` (it goes with the package); the production
+# code of the kernel list has none. A fifth name needs the user's word.
+ACP_KEPT = ("protocol", "client_bridge", "cwd", "trace_context")
+ELICITATION_PATH = re.compile(r"\b(?:control|crate|super)::elicitation_recovery\b")
+# The one exception until task 9.3: `acp/mod.rs` declares and re-exports the
+# modules that move (`mod shared;`, `pub use stdio::{..};`); 9.3's Verify says
+# these lines are gone.
+ACP_MOD_DECL = re.compile(r"^\s*(?:pub(?:\([^)]*\))?\s+)?mod\s+(?P<name>\w+)\s*;")
+ACP_MOD_USE = re.compile(r"^\s*pub\s+use\s+(?P<name>\w+)::")
 
 TEST_FILE = re.compile(r"(^|/)(tests|[^/]*_tests?)\.rs$")
 CFG_TEST = re.compile(
@@ -945,6 +965,73 @@ def reference_scan(root: Path, allowance):
     return errors, found
 
 
+def _group_children(text: str, start: int):
+    """The immediate children of the `{...}` use group that opens at `text[start]`
+    (nested groups are skipped: `client_bridge::{A, B}` gives `client_bridge`)."""
+    names, depth, current = [], 0, ""
+    for char in text[start:]:
+        if char == "{":
+            depth += 1
+            if depth == 1:
+                continue
+        elif char == "}":
+            depth -= 1
+            if depth == 0:
+                break
+        if depth == 1 and char == ",":
+            names.append(current)
+            current = ""
+        elif depth >= 1:
+            current += char
+    names.append(current)
+    return [name.strip().split("::")[0].split(" ")[0].strip() for name in names if name.strip()]
+
+
+def _use_statement(lines, index: int) -> str:
+    """The line at `index`, joined with the lines that follow while a use group it
+    opens is not closed (rustfmt writes long groups over several lines)."""
+    text = lines[index]
+    if not re.search(r"\b(?:acp|control)::\{", text):
+        return text
+    following = index + 1
+    while text.count("{") > text.count("}") and following < len(lines):
+        text += " " + lines[following].strip()
+        following += 1
+    return text
+
+
+def acp_references(root: Path):
+    """(references, exception lines): production lines of the kernel list that name the
+    ACP package (`crate::acp::` followed by a name outside `ACP_KEPT`, or
+    `control::elicitation_recovery`, single or in a use group, also over several
+    lines), and the lines of `acp/mod.rs` that declare or re-export a module that
+    moves (the exception until task 9.3)."""
+    found, exception = [], []
+    for rel, path in kernel_files(root):
+        lines = production_code_lines(rel, path)
+        for number, line in enumerate(lines, 1):
+            statement = _use_statement(lines, number - 1)
+            names = []
+            for match in re.finditer(r"\bacp::(?:(\{)|(\w+))", statement):
+                names += _group_children(statement, match.start(1)) if match.group(1) else [match.group(2)]
+            grouped = [
+                child
+                for match in re.finditer(r"\bcontrol::\{", statement)
+                for child in _group_children(statement, match.end() - 1)
+            ]
+            if any(name and name not in ACP_KEPT for name in names) or (
+                ELICITATION_PATH.search(statement) or "elicitation_recovery" in grouped
+            ):
+                found.append((rel, number, line.strip()))
+            if rel == "acp/mod.rs":
+                for pattern in (ACP_MOD_DECL, ACP_MOD_USE):
+                    match = pattern.match(line)
+                    kept = re.search(r"::(?:%s)\s*;" % "|".join(ACP_KEPT), line)
+                    if match and match.group("name") not in ACP_KEPT and not kept:
+                        exception.append((number, line.strip()))
+    return found, exception
+
+
 def mesh_references(root: Path):
     """Every production line of a kernel file that names the mesh in place."""
     found = []
@@ -1053,6 +1140,22 @@ def main():
     if args.verbose:
         for rel, number, text in mesh_refs:
             print(f"mesh reference: {KERNEL_SRC}/{rel}:{number}: {text}", file=sys.stderr)
+    acp_refs, acp_exception = acp_references(root)
+    acp_limit = allowance.get("references", {}).get("acp")
+    if acp_limit is None:
+        errors.append("the allowance file has no `references.acp`")
+    elif len(acp_refs) > acp_limit:
+        for rel, number, text in acp_refs:
+            errors.append(
+                f"kernel file {KERNEL_SRC}/{rel}:{number} names the ACP package (only "
+                f"{', '.join(ACP_KEPT)} stay in `crate::acp`): {text}"
+            )
+        errors.append(f"kernel-to-ACP references: {len(acp_refs)} exceed the allowance {acp_limit}")
+    elif len(acp_refs) < acp_limit:
+        print(f"note: lower the allowance of `references.acp` from {acp_limit} to {len(acp_refs)}")
+    if args.verbose:
+        for number, text in acp_exception:
+            print(f"acp/mod.rs exception: {KERNEL_SRC}/acp/mod.rs:{number}: {text}", file=sys.stderr)
     scan_errors, scan_found = reference_scan(root, allowance)
     errors.extend(scan_errors)
     if args.verbose:
@@ -1085,6 +1188,10 @@ def main():
         f"agent kernel check passed: {measured['files']} files, "
         f"{measured['production_lines']} production lines (budget {budget}), "
         f"{len(api)} public items"
+    )
+    print(
+        f"references from the kernel list into the ACP package: {len(acp_refs)}; "
+        f"acp/mod.rs exception (declarations and re-exports of moving modules, gone in 9.3): {len(acp_exception)} lines"
     )
     counts = ", ".join(f"{group} {len(support[group])}" for group in TEST_SUPPORT_GROUPS)
     print(f"test-support items (list {support_file.name}): {counts}; total {support_total} (allowance {support_limit})")

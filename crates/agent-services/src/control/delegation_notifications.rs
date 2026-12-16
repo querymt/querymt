@@ -8,8 +8,9 @@ use std::collections::HashMap;
 /// The projector's folded view of one delegation: lifecycle state, stage,
 /// child session, confirmed model and node, and timestamps.
 ///
-/// This is the internal source of the ACP `subagent_update` (the mapping lives
-/// next to the ACP translator). Until the extension notification is removed
+/// This is the internal source of the ACP `subagent_update` (the mapping,
+/// `querymt_agent_core::replay::subagent_update_from_snapshot`, is pure and
+/// lives with the shared replay projection, below the kernel). Until the extension notification is removed
 /// it is also the payload of that notification, so both are built from the
 /// same folded state.
 pub type SubagentSnapshot = DelegationUpdateNotification;

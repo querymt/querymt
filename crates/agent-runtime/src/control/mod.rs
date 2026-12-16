@@ -8,8 +8,6 @@ pub mod capabilities_fixtures;
 pub mod capabilities_ownership;
 pub mod delegate_models;
 pub use querymt_agent_services::control::delegation_notifications;
-#[cfg(test)]
-mod delegation_notifications_load_tests;
 pub mod elicitation_recovery;
 pub mod notifications;
 pub mod tool_inventory;

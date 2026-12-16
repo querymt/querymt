@@ -15,6 +15,7 @@ pub(crate) mod ext_recipes;
 pub mod model_inventory;
 pub mod model_registry;
 pub(crate) mod recipe_downloads;
+pub use ext_models::{MODELS_CHANGED_REASON_REFRESH_COMPLETED, ModelsChangedNotification};
 pub mod recipes;
 #[cfg(test)]
 mod served_tests;

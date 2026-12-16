@@ -9,193 +9,21 @@
 
 use super::AgentRuntime;
 use crate::acp::protocol::{
-    CloseSessionRequest, ContentBlock, EnvVariable, Error, HttpHeader, LoadSessionRequest,
-    McpServer, McpServerHttp, McpServerStdio, NewSessionRequest, PromptRequest,
-    ResumeSessionRequest, ResumeSessionResponse, TextContent,
+    CloseSessionRequest, EnvVariable, Error, HttpHeader, LoadSessionRequest, McpServer,
+    McpServerHttp, McpServerStdio, ResumeSessionResponse,
 };
-use crate::agent::agent_config::KernelContext;
 use crate::agent::agent_config_builder::AgentConfigBuilder;
-use crate::agent::core::SessionRuntime;
 use crate::config::McpServerConfig;
 use crate::extension::SessionEndpoint;
 use crate::send_agent::SendAgent;
+use crate::test_utils::mcp_resume_rig::*;
 use async_trait::async_trait;
 use parking_lot::Mutex;
-use querymt::LLMParams;
-use querymt::LLMProvider;
-use querymt::chat::{ChatCall, ChatCapabilities, ChatOutput, FinishReason, Tool};
-use querymt::error::LLMError;
-use querymt::plugin::{Fut, LLMProviderFactory};
 use querymt_agent_core::events::AgentEventKind;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
-use tokio::sync::Notify;
-
-// ── Mock provider ───────────────────────────────────────────────────────
-
-/// One model request: the tools it offered and the size of its history.
-#[derive(Clone, Debug)]
-struct Request {
-    tools: Vec<String>,
-    messages: usize,
-}
-
-#[derive(Clone, Default)]
-struct Provider {
-    seen: Arc<Mutex<Vec<Request>>>,
-    /// Tool calls to answer the next requests with, one per request
-    /// (`id`, tool name, arguments); an empty queue answers with text.
-    calls: Arc<Mutex<std::collections::VecDeque<(String, String, serde_json::Value)>>>,
-    /// While set, the next request waits for `release` (after `started`).
-    block_next: Arc<AtomicBool>,
-    started: Arc<Notify>,
-    release: Arc<Notify>,
-}
-
-impl Provider {
-    /// The tools of the last request that offered any.
-    fn last_tools(&self) -> Vec<String> {
-        let seen = self.seen.lock();
-        let mut tools = seen
-            .iter()
-            .rev()
-            .find(|request| !request.tools.is_empty())
-            .expect("a model request")
-            .tools
-            .clone();
-        tools.sort();
-        tools
-    }
-
-    fn requests(&self) -> usize {
-        self.seen.lock().len()
-    }
-
-    /// Answer the next request with a call `id` of `tool` with `args`.
-    fn call_next(&self, id: &str, tool: &str, args: serde_json::Value) {
-        self.calls
-            .lock()
-            .push_back((id.to_string(), tool.to_string(), args));
-    }
-}
-
-#[async_trait]
-impl querymt::chat::ChatProvider for Provider {
-    fn capabilities(&self) -> ChatCapabilities {
-        ChatCapabilities::NONE
-    }
-
-    async fn chat(&self, call: &ChatCall<'_>) -> Result<ChatOutput, LLMError> {
-        self.seen.lock().push(Request {
-            tools: call
-                .tools
-                .unwrap_or_default()
-                .iter()
-                .map(|tool| tool.function.name.clone())
-                .collect(),
-            messages: call.messages.len(),
-        });
-        if self.block_next.swap(false, Ordering::SeqCst) {
-            self.started.notify_one();
-            self.release.notified().await;
-        }
-        let call = self.calls.lock().pop_front();
-        if let Some((id, name, args)) = call {
-            return Ok(ChatOutput::from_projections(
-                None,
-                None,
-                Some(vec![querymt::ToolCall {
-                    id,
-                    call_type: "function".into(),
-                    function: querymt::FunctionCall {
-                        name,
-                        arguments: args.to_string(),
-                    },
-                }]),
-                None,
-                Some(FinishReason::ToolCalls),
-            ));
-        }
-        Ok(ChatOutput::from_projections(
-            None,
-            Some("done".into()),
-            None,
-            None,
-            Some(FinishReason::Stop),
-        ))
-    }
-}
-
-#[async_trait]
-impl querymt::completion::CompletionProvider for Provider {
-    async fn complete(
-        &self,
-        _: &querymt::completion::CompletionRequest,
-    ) -> Result<querymt::completion::CompletionResponse, LLMError> {
-        Err(LLMError::NotImplemented("mock".into()))
-    }
-}
-
-#[async_trait]
-impl querymt::embedding::EmbeddingProvider for Provider {
-    async fn embed(&self, _: Vec<String>) -> Result<Vec<Vec<f32>>, LLMError> {
-        Err(LLMError::NotImplemented("mock".into()))
-    }
-}
-
-impl LLMProvider for Provider {
-    fn tools(&self) -> Option<&[Tool]> {
-        None
-    }
-}
-
-struct Factory(Provider);
-
-impl LLMProviderFactory for Factory {
-    fn name(&self) -> &str {
-        "mock"
-    }
-
-    fn config_schema(&self) -> String {
-        "{}".to_string()
-    }
-
-    fn from_config(&self, _cfg: &str) -> Result<Box<dyn LLMProvider>, LLMError> {
-        Ok(Box::new(self.0.clone()))
-    }
-
-    fn list_models<'a>(&'a self, _cfg: &str) -> Fut<'a, Result<Vec<String>, LLMError>> {
-        Box::pin(async { Ok(vec!["mock-model".to_string()]) })
-    }
-}
-
-// ── MCP server fixtures ─────────────────────────────────────────────────
-
-/// A stdio MCP server in POSIX shell: it appends its process id to
-/// `$PIDFILE`, optionally sleeps `$STARTUP_DELAY` seconds, answers
-/// `initialize` and `tools/list` (one tool named `$TOOL`) and ends with its
-/// standard input.
-const STDIO_SERVER: &str = r#"
-echo $$ >> "$PIDFILE"
-if [ -n "$STARTUP_DELAY" ]; then sleep "$STARTUP_DELAY"; fi
-while IFS= read -r line; do
-  id=$(printf '%s' "$line" | sed -n 's/.*"id":\([0-9][0-9]*\).*/\1/p')
-  case "$line" in
-    *'"method":"initialize"'*)
-      version=$(printf '%s' "$line" | sed -n 's/.*"protocolVersion":"\([^"]*\)".*/\1/p')
-      printf '{"jsonrpc":"2.0","id":%s,"result":{"protocolVersion":"%s","capabilities":{"tools":{}},"serverInfo":{"name":"fixture","version":"0"}}}\n' "$id" "$version"
-      ;;
-    *'"method":"tools/list"'*)
-      printf '{"jsonrpc":"2.0","id":%s,"result":{"tools":[{"name":"%s","description":"fixture","inputSchema":{"type":"object"}}]}}\n' "$id" "$TOOL"
-      ;;
-    *'"method":"tools/call"'*)
-      printf '{"jsonrpc":"2.0","id":%s,"result":{"content":[{"type":"text","text":"ran on %s"}]}}\n' "$id" "$(basename "$PIDFILE" .pids)"
-      ;;
-  esac
-done
-"#;
 
 /// Like [`STDIO_SERVER`], and it announces `notifications/tools/list_changed`
 /// once `$TRIGGER` exists; from then on `tools/list` answers with the tool
@@ -221,39 +49,6 @@ while IFS= read -r line; do
   esac
 done
 "#;
-
-fn pid_file(dir: &Path, name: &str) -> PathBuf {
-    dir.join(format!("{name}.pids"))
-}
-
-/// The processes the fixture `name` started, oldest first.
-pub fn pids(dir: &Path, name: &str) -> Vec<u32> {
-    std::fs::read_to_string(pid_file(dir, name))
-        .unwrap_or_default()
-        .lines()
-        .filter_map(|line| line.trim().parse().ok())
-        .collect()
-}
-
-fn stdio_env(dir: &Path, name: &str, tool: &str, delay: &str) -> Vec<EnvVariable> {
-    let mut env = vec![
-        EnvVariable::new("PIDFILE", pid_file(dir, name).display().to_string()),
-        EnvVariable::new("TOOL", tool),
-    ];
-    if !delay.is_empty() {
-        env.push(EnvVariable::new("STARTUP_DELAY", delay));
-    }
-    env
-}
-
-/// A stdio server named `name` offering the tool `tool`.
-pub fn stdio(dir: &Path, name: &str, tool: &str) -> McpServer {
-    McpServer::Stdio(
-        McpServerStdio::new(name, "sh")
-            .args(vec!["-c".to_string(), STDIO_SERVER.to_string()])
-            .env(stdio_env(dir, name, tool, "")),
-    )
-}
 
 /// Like [`stdio`], answering the handshake only after `delay` seconds.
 fn slow_stdio(dir: &Path, name: &str, tool: &str, delay: &str) -> McpServer {
@@ -369,153 +164,6 @@ impl HttpFixture {
     }
 }
 
-// ── Rig ─────────────────────────────────────────────────────────────────
-
-pub struct Rig {
-    pub handle: Arc<AgentRuntime>,
-    pub config: Arc<KernelContext>,
-    provider: Provider,
-    dir: tempfile::TempDir,
-    _plugins: tempfile::TempDir,
-}
-
-impl Rig {
-    /// An agent whose configuration provides `agent_servers`.
-    pub async fn new(agent_servers: &[McpServer]) -> Self {
-        Self::build(agent_servers, |builder| builder).await
-    }
-
-    /// Like [`Self::new`], with the handle built by `make` from the
-    /// configuration (a composition with extensions).
-    pub async fn new_with_handle(
-        agent_servers: &[McpServer],
-        make: impl FnOnce(Arc<KernelContext>) -> AgentRuntime,
-    ) -> Self {
-        Self::build_with(agent_servers, |builder| builder, make).await
-    }
-
-    /// Like [`Self::new`], with more agent configuration from `customize`.
-    async fn build(
-        agent_servers: &[McpServer],
-        customize: impl FnOnce(AgentConfigBuilder) -> AgentConfigBuilder,
-    ) -> Self {
-        Self::build_with(agent_servers, customize, AgentRuntime::from_config).await
-    }
-
-    async fn build_with(
-        agent_servers: &[McpServer],
-        customize: impl FnOnce(AgentConfigBuilder) -> AgentConfigBuilder,
-        make: impl FnOnce(Arc<KernelContext>) -> AgentRuntime,
-    ) -> Self {
-        let provider = Provider::default();
-        let plugins = tempfile::tempdir().unwrap();
-        let registry = crate::test_utils::mock_plugin_registry_for(
-            plugins.path(),
-            Arc::new(Factory(provider.clone())),
-        )
-        .unwrap();
-        let storage = Arc::new(
-            crate::session::sqlite_storage::SqliteStorage::connect(":memory:".into())
-                .await
-                .unwrap(),
-        );
-        let builder = AgentConfigBuilder::new(
-            Arc::new(registry),
-            storage,
-            LLMParams::new().provider("mock").model("mock-model"),
-        )
-        .with_mcp_servers(
-            agent_servers
-                .iter()
-                .map(|server| McpServerConfig::from_acp(server).unwrap())
-                .collect(),
-        );
-        let config = Arc::new(customize(builder).build());
-        let handle = make(config.clone());
-        Self {
-            handle: Arc::new(handle),
-            config,
-            provider,
-            dir: tempfile::tempdir().unwrap(),
-            _plugins: plugins,
-        }
-    }
-
-    pub fn dir(&self) -> &Path {
-        self.dir.path()
-    }
-
-    async fn new_session(&self, servers: Vec<McpServer>) -> String {
-        self.handle
-            .new_session(NewSessionRequest::new(self.dir()).mcp_servers(servers))
-            .await
-            .expect("new session")
-            .session_id
-            .to_string()
-    }
-
-    pub async fn resume(
-        &self,
-        session: &str,
-        servers: Vec<McpServer>,
-    ) -> Result<ResumeSessionResponse, Error> {
-        self.handle
-            .resume_session(
-                ResumeSessionRequest::new(session.to_string(), self.dir()).mcp_servers(servers),
-            )
-            .await
-    }
-
-    async fn session_ref(&self, session: &str) -> Arc<dyn SessionEndpoint> {
-        crate::agent::session_registry::live_session(&self.handle.registry, session)
-            .await
-            .expect("the session runs")
-    }
-
-    async fn runtime(&self, session: &str) -> Arc<SessionRuntime> {
-        self.session_ref(session)
-            .await
-            .local()
-            .expect("a local session")
-            .runtime()
-            .await
-            .expect("runtime")
-    }
-
-    async fn prompt(&self, session: &str, text: &str) {
-        let request = PromptRequest::new(
-            session.to_string(),
-            vec![ContentBlock::Text(TextContent::new(text))],
-        );
-        tokio::time::timeout(Duration::from_secs(20), self.handle.prompt(request))
-            .await
-            .expect("the prompt finishes")
-            .expect("prompt");
-    }
-
-    /// The tools the model is offered on the next turn, sorted.
-    async fn offered(&self, session: &str) -> Vec<String> {
-        self.prompt(session, "which tools?").await;
-        self.provider.last_tools()
-    }
-}
-
-/// The `querymt/session/toolsChanged` notifications of `session` that the
-/// connection of `events` would send, among the events received so far.
-fn tools_changed_for(
-    events: &mut tokio::sync::broadcast::Receiver<Arc<querymt_agent_core::events::EventEnvelope>>,
-    session: &str,
-) -> Vec<serde_json::Value> {
-    let mut translator = crate::acp::shared::AcpLiveEventTranslator::new();
-    let mut notifications = Vec::new();
-    while let Ok(event) = events.try_recv() {
-        if event.session_id() == session && matches!(event.kind(), AgentEventKind::ToolsChanged) {
-            notifications.extend(translator.translate_notifications(&event));
-        }
-    }
-    notifications
-}
-
 /// Wait until a `ToolsChanged` of `session` arrives.
 async fn next_tools_changed(
     events: &mut tokio::sync::broadcast::Receiver<Arc<querymt_agent_core::events::EventEnvelope>>,
@@ -532,10 +180,6 @@ async fn next_tools_changed(
     })
     .await
     .expect("a ToolsChanged event arrives");
-}
-
-fn has(tools: &[String], name: &str) -> bool {
-    tools.iter().any(|tool| tool == name)
 }
 
 /// `(server, kind)` of `_meta.querymt.skippedMcpServers`.
@@ -1155,30 +799,6 @@ async fn prompt_during_a_server_change() {
     assert!(has(&rig.provider.last_tools(), "docs_tool"));
 }
 
-/// Second client replaces the list: one list per session, and client A (a
-/// subscriber of the session's events, mapped as its connection does)
-/// receives `querymt/session/toolsChanged`.
-#[cfg(unix)]
-#[tokio::test]
-async fn second_client_replaces_the_list() {
-    let rig = Rig::new(&[]).await;
-    let session = rig
-        .new_session(vec![stdio(rig.dir(), "docs", "docs_tool")])
-        .await;
-    let mut client_a = rig.config.subscribe_events();
-
-    rig.resume(&session, vec![stdio(rig.dir(), "search", "search_tool")])
-        .await
-        .expect("resume");
-
-    let tools = rig.offered(&session).await;
-    assert!(has(&tools, "search_tool") && !has(&tools, "docs_tool"));
-    let notifications = tools_changed_for(&mut client_a, &session);
-    assert!(!notifications.is_empty(), "client A is told");
-    assert_eq!(notifications[0]["method"], "querymt/session/toolsChanged");
-    assert_eq!(notifications[0]["params"]["session_id"], session.as_str());
-}
-
 /// Invalid server on resume: an HTTP server with an empty socket path.
 #[cfg(unix)]
 #[tokio::test]
@@ -1555,91 +1175,6 @@ mod tools_changed {
         assert_eq!(rig.provider.requests(), 0, "no prompt was sent");
         let tools = runtime.mcp_tool_state.load();
         assert!(tools.tools.contains_key("new_tool") && !tools.tools.contains_key("old_tool"));
-    }
-
-    /// Servers replaced through resume.
-    #[cfg(unix)]
-    #[tokio::test]
-    async fn servers_replaced_through_resume() {
-        let rig = Rig::new(&[]).await;
-        let session = rig.new_session(vec![]).await;
-        let mut client = rig.config.subscribe_events();
-
-        rig.resume(&session, vec![stdio(rig.dir(), "docs", "docs_tool")])
-            .await
-            .expect("resume");
-
-        let notifications = tools_changed_for(&mut client, &session);
-        assert_eq!(notifications.len(), 1, "{notifications:?}");
-        assert_eq!(notifications[0]["method"], "querymt/session/toolsChanged");
-        assert_eq!(notifications[0]["params"]["session_id"], session.as_str());
-    }
-
-    /// Resume without a server change: nothing is reconnected, nothing is sent.
-    #[cfg(unix)]
-    #[tokio::test]
-    async fn resume_without_a_server_change() {
-        let rig = Rig::new(&[]).await;
-        let session = rig
-            .new_session(vec![stdio(rig.dir(), "docs", "docs_tool")])
-            .await;
-        let mut client = rig.config.subscribe_events();
-
-        rig.resume(&session, vec![stdio(rig.dir(), "docs", "docs_tool")])
-            .await
-            .expect("resume");
-
-        assert_eq!(pids(rig.dir(), "docs").len(), 1, "nothing was reconnected");
-        assert!(tools_changed_for(&mut client, &session).is_empty());
-    }
-
-    /// Tool settings changed between turns: the deny list changes so the
-    /// second turn offers fewer tools.
-    #[tokio::test]
-    async fn tool_settings_changed_between_turns() {
-        let rig = Rig::new(&[]).await;
-        let session = rig.new_session(vec![]).await;
-        let mut client = rig.config.subscribe_events();
-        rig.prompt(&session, "first").await;
-        assert!(
-            tools_changed_for(&mut client, &session).is_empty(),
-            "the first turn has no previous set"
-        );
-        let Some(actor) = rig
-            .session_ref(&session)
-            .await
-            .local()
-            .map(|local| local.actor().clone())
-        else {
-            panic!("a local session");
-        };
-        actor
-            .ask(crate::agent::messages::SetDeniedTools {
-                tools: vec!["shell".parse().unwrap()],
-            })
-            .await
-            .expect("set the deny list");
-
-        rig.prompt(&session, "second").await;
-
-        assert_eq!(tools_changed_for(&mut client, &session).len(), 1);
-        assert!(!has(&rig.provider.last_tools(), "shell"));
-    }
-
-    /// No change, no notification: two consecutive turns offer the same tools.
-    #[cfg(unix)]
-    #[tokio::test]
-    async fn no_change_no_notification() {
-        let rig = Rig::new(&[]).await;
-        let session = rig
-            .new_session(vec![stdio(rig.dir(), "docs", "docs_tool")])
-            .await;
-        let mut client = rig.config.subscribe_events();
-
-        rig.prompt(&session, "first").await;
-        rig.prompt(&session, "second").await;
-
-        assert!(tools_changed_for(&mut client, &session).is_empty());
     }
 }
 

@@ -174,6 +174,40 @@ async fn every_listed_method_is_served_with_the_worktree_extension() {
     assert_every_listed_method_is_served(&case).await;
 }
 
+/// Every method of a runtime composed with the ACP extension, the two
+/// elicitation-recovery methods among them, is served by its handler: the
+/// check of the kernel's `listed_method_is_served` for the methods that left
+/// the kernel's own composition with task 9.2 (deviations.md DEV-185).
+#[tokio::test]
+async fn every_listed_method_is_served_with_the_acp_extension() {
+    use querymt_agent_runtime::control::capabilities_fixtures::{
+        Case, State, assert_every_listed_method_is_served,
+    };
+    for workspace in [false, true] {
+        let case = Case::new_with(
+            State {
+                workspace,
+                profiles: true,
+            },
+            |config, _service| {
+                querymt_agent_runtime::AgentRuntime::from_config_with(
+                    config,
+                    vec![querymt_agent_runtime::acp::extension::factory()],
+                )
+            },
+        )
+        .await;
+        let listed = case.handle.listed_extension_methods();
+        for name in [
+            "querymt/elicitation/listPendingSessions",
+            "querymt/elicitation/attachSession",
+        ] {
+            assert!(listed.contains(&name), "{name}");
+        }
+        assert_every_listed_method_is_served(&case).await;
+    }
+}
+
 /// The worktree methods are registered while they are not listed (a
 /// runtime without a workspace service): the call reaches a handler, never
 /// method-not-found. These are the samples the kernel's

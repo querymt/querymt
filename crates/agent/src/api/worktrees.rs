@@ -146,7 +146,7 @@ impl SessionOptions {
         );
         let mut meta = serde_json::Map::new();
         meta.insert(
-            crate::acp::shared::QUERYMT_META_NAMESPACE.to_string(),
+            querymt_agent_core::meta::QUERYMT_META_NAMESPACE.to_string(),
             querymt.into(),
         );
         Some(meta)
@@ -158,7 +158,7 @@ pub(crate) fn disclosed_workspace(
     meta: Option<&serde_json::Map<String, serde_json::Value>>,
 ) -> Option<serde_json::Value> {
     meta?
-        .get(crate::acp::shared::QUERYMT_META_NAMESPACE)?
+        .get(querymt_agent_core::meta::QUERYMT_META_NAMESPACE)?
         .get(crate::worktree::SESSION_WORKSPACE_META_KEY)
         .cloned()
 }

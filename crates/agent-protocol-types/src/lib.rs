@@ -13,6 +13,7 @@ pub mod delegation_update;
 pub mod elicitation;
 pub mod events;
 pub mod hash;
+pub mod mesh_notifications;
 pub mod models;
 pub mod names;
 pub mod protocol;

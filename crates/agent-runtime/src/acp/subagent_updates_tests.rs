@@ -1090,7 +1090,7 @@ fn queued_load_meta(events: Option<Vec<Value>>) -> serde_json::Map<String, Value
     let mut snapshot = json!({
         "history": { "complete": false },
         "delegateToolCallUpdates": [
-            crate::acp::shared::delegate_tool_call_update(&observation).expect("a queued stage")
+            querymt_agent_core::replay::delegate_tool_call_update(&observation).expect("a queued stage")
         ],
         "delegationUpdates": [observation],
     });

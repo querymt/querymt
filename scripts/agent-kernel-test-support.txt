@@ -95,8 +95,10 @@ fixture modules | session/provider.rs: fn test_access::impl SessionHandle::outpu
 fixture modules | session/provider.rs: fn test_access::impl SessionHandle::resolve_model_for_tests
 fixture modules | session/provider.rs: struct mod fixtures::InvalidConfigFactory
 fixture modules | session/provider.rs: struct mod fixtures::MockProvider
+fixture modules | session/run_reconcile.rs: fn mod fixtures::fixture
 fixture modules | session/run_reconcile.rs: fn mod fixtures::seed
 fixture modules | session/run_reconcile.rs: fn mod fixtures::started
+fixture modules | session/run_reconcile.rs: struct mod fixtures::Fixture
 gated test files | agent/execution/output_limit_fixtures_tests.rs: fn after_llm
 gated test files | agent/execution/output_limit_fixtures_tests.rs: fn before_llm_call
 gated test files | agent/execution/output_limit_fixtures_tests.rs: fn call_llm
@@ -116,15 +118,8 @@ gated test files | agent/execution/turn_harness_tests.rs: fn impl TestHarness::w
 gated test files | agent/execution/turn_harness_tests.rs: fn impl TestHarness::with_builtin_tools_and_hooks
 gated test files | agent/execution/turn_harness_tests.rs: fn stored_tool_results
 gated test files | agent/execution/turn_harness_tests.rs: struct TestHarness
-gated test files | agent/handle/mcp_resume_tests.rs: fn impl Rig::dir
-gated test files | agent/handle/mcp_resume_tests.rs: fn impl Rig::new
-gated test files | agent/handle/mcp_resume_tests.rs: fn impl Rig::new_with_handle
-gated test files | agent/handle/mcp_resume_tests.rs: fn impl Rig::resume
-gated test files | agent/handle/mcp_resume_tests.rs: fn pids
 gated test files | agent/handle/mcp_resume_tests.rs: fn skipped
-gated test files | agent/handle/mcp_resume_tests.rs: fn stdio
 gated test files | agent/handle/mcp_resume_tests.rs: fn tools_request
-gated test files | agent/handle/mcp_resume_tests.rs: struct Rig
 gated test files | extension/scripted_commands_tests.rs: fn impl ScriptedCommands::from_source
 gated test files | extension/scripted_commands_tests.rs: fn impl ScriptedCommands::install_on
 gated test files | extension/scripted_commands_tests.rs: fn impl ScriptedCommands::new

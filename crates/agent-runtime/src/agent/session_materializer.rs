@@ -1353,7 +1353,7 @@ impl SessionMaterializer {
 
         let meta = placement.meta.clone().map(|namespace| {
             serde_json::Map::from_iter([(
-                crate::acp::shared::QUERYMT_META_NAMESPACE.to_string(),
+                querymt_agent_core::meta::QUERYMT_META_NAMESPACE.to_string(),
                 serde_json::Value::Object(namespace),
             )])
         });

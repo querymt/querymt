@@ -18,7 +18,9 @@ use crate::control::elicitation_recovery::{
     ElicitationRecoveryRegistry, ListPendingElicitationSessionsRequest,
     elicitation_recovery_denied,
 };
-use crate::extension::{AgentRuntimeBuilder, CallCx, Extension, ExtensionId, InstallError, Method};
+use crate::extension::{
+    AgentRuntimeBuilder, CallCx, Extension, ExtensionFactory, ExtensionId, InstallError, Method,
+};
 use querymt_agent_core::type_map::TypeMap;
 use std::sync::Arc;
 
@@ -31,6 +33,14 @@ pub(crate) struct Acp;
 
 impl Acp {
     pub(crate) const ID: ExtensionId = ExtensionId::new("acp");
+}
+
+/// The ACP extension for a composition root's list (design D14): installed
+/// directly after the in-place `plugins` extension, ahead of the root's other
+/// extensions. A runtime built without it answers method-not-found for the two
+/// recovery methods and reports no `elicitation_recovery`.
+pub fn factory() -> ExtensionFactory {
+    Box::new(|_| Arc::new(Acp) as Arc<dyn Extension>)
 }
 
 macro_rules! recovery_notification {

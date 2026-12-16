@@ -3,22 +3,10 @@
 
 use std::sync::Arc;
 
-use querymt_agent_delegation::root_fixtures::{
-    MiddlewareParts, protocol_plans, root_over_with_extensions,
-};
+use crate::delegation_fixtures::middleware_parts;
+use querymt_agent_delegation::root_fixtures::{protocol_plans, root_over_with_extensions};
 use querymt_agent_runtime::agent::AgentRuntime;
 use querymt_agent_runtime::test_utils::MockLlmProvider;
-
-/// The built-in middleware's table and member installer for the roots of
-/// these fixtures (the package is `querymt-agent`'s dependency, delegation's
-/// fixtures take both as a parameter, DEV-160).
-pub(crate) fn middleware_parts() -> MiddlewareParts {
-    let table = Arc::new(querymt_agent_middleware::middleware_table());
-    MiddlewareParts {
-        member_installer: querymt_agent_middleware::member_factory(table.clone()),
-        table,
-    }
-}
 
 async fn root_with_members(
     tools: &[&str],

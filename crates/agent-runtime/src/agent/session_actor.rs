@@ -3004,7 +3004,9 @@ impl PromptRun {
     /// message id in `_meta.querymt.messageId`.
     fn into_reply(self) -> PromptResponse {
         match self.message_id {
-            Some(message_id) => crate::acp::delivery::with_message_id(self.response, &message_id),
+            Some(message_id) => {
+                querymt_agent_core::meta::with_message_id(self.response, &message_id)
+            }
             None => self.response,
         }
     }

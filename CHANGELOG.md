@@ -4,6 +4,12 @@
 
 ### Added
 
+- **`querymt_agent::acp::extension` (and `querymt_agent_runtime::acp::extension`)
+  is a public path** (the module was crate-private). Its `factory()` builds the
+  ACP extension that a composition root lists in `RootParts::leading` of
+  `querymt-agent-delegation` (`RootParts` is `#[doc(hidden)]`; `leading` lists
+  extensions ahead of the delegation extension: they start before it and stop
+  after it).
 - **`shell` has a timeout and reports progress.** The optional `timeout_secs`
   argument (default 1800) kills a command that runs too long, with its child
   processes, and returns the output so far with `"timed_out": true`. A running
@@ -13,6 +19,26 @@
 
 ### Changed
 
+- **BREAKING (Rust API, `querymt-agent-runtime` and below): the ACP boundary is
+  prepared (task 9.2).** The `MESSAGE_ID_META_KEY` path
+  `acp::delivery::MESSAGE_ID_META_KEY` and `acp::delivery::with_message_id` are
+  removed; both are in `querymt_agent_core::meta`, with
+  `QUERYMT_META_NAMESPACE` (the `pub use` in `acp::shared` is gone). The four
+  `Mesh*Notification` payloads are in `querymt_agent_protocol_types` (module
+  `mesh_notifications`); `ModelsChangedNotification` and
+  `MODELS_CHANGED_REASON_REFRESH_COMPLETED` are in `querymt_agent_providers`;
+  `SessionPlansChangedNotification` and `announce_session_plans` are in
+  `acp::plans`. `subagent_update_from_snapshot`, `delegate_tool_call_update`,
+  `pending_delegation_stage`, `delegation_stage_update` and
+  `SUBAGENT_STAGE_META_KEY` are in `querymt_agent_core::replay`.
+- **The ACP extension is installed by the composition root.** A runtime built
+  without the root's extension list (for example a bare `TestAgent`) answers
+  method-not-found for `querymt/elicitation/listPendingSessions` and
+  `querymt/elicitation/attachSession` and reports no `elicitation_recovery`; the listed
+  and the served methods stay in step. A member no longer lists the two
+  methods, the three recovery notifications or `elicitation_recovery`:
+  the dispatcher calls the connection's own runtime, never a member. The wire
+  answers of a root are unchanged.
 - **`load_session` reports the workspace of a session hosted by a profile
   runtime** (Rust API `Agent::load_session` and `AgentSessions::{load,
   load_with_snapshot}`, and the Python `load_session`), as session creation
