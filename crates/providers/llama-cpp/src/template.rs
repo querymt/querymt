@@ -1,5 +1,5 @@
 use crate::chat_format::ToolFormat;
-use crate::common_chat::{ChatTemplateResult, ReasoningFormat, prompt_starts_in_thinking};
+use crate::common_chat::{ChatTemplateResult, ReasoningFormat, inkling, prompt_starts_in_thinking};
 use crate::config::LlamaCppConfig;
 use crate::messages;
 use llama_cpp_2::model::LlamaModel;
@@ -297,8 +297,13 @@ fn render_template(
         .is_some();
     let enable_thinking = !has_schema && cfg.enable_thinking.unwrap_or(true);
     let reasoning_levels = detect_reasoning_levels(&template);
-    let reasoning_effort =
-        resolve_reasoning_effort(cfg.reasoning_effort, enable_thinking, reasoning_levels);
+    // The Inkling template always asks for some reasoning (default effort 0.9) unless the effort
+    // is `none`, so turning thinking off must say so.
+    let reasoning_effort = if !enable_thinking && inkling::is_inkling(&template) {
+        Some("none")
+    } else {
+        resolve_reasoning_effort(cfg.reasoning_effort, enable_thinking, reasoning_levels)
+    };
     if let Some(configured) = cfg.reasoning_effort.filter(|_| enable_thinking) {
         match reasoning_effort {
             None => log::warn!(
@@ -476,6 +481,11 @@ fn known_preserved_tokens() -> Vec<String> {
         "<channel|>",
         "<|think|>",
         "<|\"|>",
+        inkling::HEADER,
+        inkling::THINK,
+        inkling::TEXT,
+        inkling::TOOL_JSON,
+        inkling::END,
     ]
     .into_iter()
     .map(str::to_string)
@@ -773,5 +783,80 @@ mod tests {
         if token_in_vocab(eos, n) {
             assert!(!token_piece(&model, eos).is_empty());
         }
+    }
+    /// #1385 with the real template of Inkling 2 (its pinned vocabulary file holds the template).
+    #[test]
+    fn the_inkling_template_declares_tools_and_turns_thinking_off() {
+        let Some(model) = crate::test_vocab::vocab_model(crate::test_vocab::Vocab::Inkling) else {
+            return;
+        };
+        let messages = [ChatMessage::user().text("List /tmp").build()];
+        let tools = [Tool {
+            tool_type: "function".to_string(),
+            function: querymt::chat::FunctionTool {
+                name: "shell".to_string(),
+                description: "Run a command".to_string(),
+                parameters: serde_json::json!({
+                    "type": "object",
+                    "properties": {"command": {"type": "string"}},
+                    "required": ["command"]
+                }),
+                strict: None,
+            },
+        }];
+        let config = |extra: serde_json::Value| -> LlamaCppConfig {
+            let mut value = serde_json::json!({ "model": "vocab-only" });
+            value
+                .as_object_mut()
+                .unwrap()
+                .extend(extra.as_object().unwrap().clone());
+            serde_json::from_value(value).unwrap()
+        };
+
+        let result = apply_template_with_tools(
+            &model,
+            &config(serde_json::json!({})),
+            &messages,
+            &tools,
+            None,
+        )
+        .expect("renders");
+        assert!(
+            result
+                .prompt
+                .contains("<|message_system|>tool_declare<|content_xml|>"),
+            "{}",
+            result.prompt
+        );
+        assert!(result.prompt.contains("Thinking effort level: 0.9"));
+        assert_eq!(result.reasoning_format, ReasoningFormat::Inkling);
+        assert!(!result.starts_in_thinking);
+        let grammar = result.grammar.expect("a tool grammar");
+        assert_eq!(grammar.format, ToolFormat::Inkling);
+        for token in [
+            "<|message_model|>",
+            "<|content_invoke_tool_json|>",
+            "<|end_message|>",
+        ] {
+            assert!(
+                result.preserved_tokens.iter().any(|t| t == token),
+                "{token}"
+            );
+        }
+
+        let off = apply_template_with_tools(
+            &model,
+            &config(serde_json::json!({ "enable_thinking": false })),
+            &messages,
+            &tools,
+            None,
+        )
+        .expect("renders");
+        assert!(
+            off.prompt
+                .contains("Thinking effort level: 0<|end_message|>"),
+            "{}",
+            off.prompt
+        );
     }
 }

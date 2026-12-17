@@ -1,4 +1,4 @@
-use crate::backend::{install_abort_callback, llama_backend};
+use crate::backend::{apply_log_mode, install_abort_callback, llama_backend};
 use crate::config::{
     CpuExperts, DEFAULT_MAX_TOKENS, LazyMode, LlamaCppConfig, LlamaCppLogMode, LoadMode,
     SpeculativeConfig, parse_override_tensor,
@@ -23,7 +23,6 @@ use async_trait::async_trait;
 use futures::channel::mpsc;
 use llama_cpp_2::model::LlamaModel;
 use llama_cpp_2::model::params::LlamaModelParams;
-use llama_cpp_2::{LogOptions, send_logs_to_tracing};
 use querymt::LLMProvider;
 use querymt::chat::{ChatCall, ChatCapabilities, ChatOutput, ChatProvider, ChatStream};
 use querymt::completion::{CompletionProvider, CompletionRequest, CompletionResponse};
@@ -1227,11 +1226,7 @@ impl LlamaCppProvider {
         install_abort_callback();
 
         let mut backend = llama_backend()?;
-        match cfg.log.unwrap_or(LlamaCppLogMode::Off) {
-            LlamaCppLogMode::Stderr => {}
-            LlamaCppLogMode::Tracing => send_logs_to_tracing(LogOptions::default()),
-            LlamaCppLogMode::Off => backend.void_logs(),
-        }
+        apply_log_mode(&mut backend, cfg.log.unwrap_or(LlamaCppLogMode::Off));
         let model_path = Self::resolve_target_path(&cfg, &Self::fetch_hf_model)?;
         let mtp_model_path =
             Self::resolve_sidecar_path(&cfg, &|model| Self::fetch_hf_model(model, false))?;

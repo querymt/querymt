@@ -784,6 +784,54 @@ mod grammar_tests {
         test_vocab::vocab_model(Vocab::Qwen35)
     }
 
+    /// #1385 on the real tokenizer: every marker is one token, both backends let a call, a
+    /// second call (with and without the name after the header) and the end of the turn through,
+    /// and refuse a tool that was not offered.
+    #[test]
+    fn inkling_grammar_follows_calls_on_the_real_tokenizer() {
+        use crate::common_chat::inkling;
+        let Some(model) = test_vocab::vocab_model(Vocab::Inkling) else {
+            return;
+        };
+        for marker in [
+            inkling::HEADER,
+            inkling::THINK,
+            inkling::TEXT,
+            inkling::TOOL_JSON,
+            inkling::END,
+            inkling::STOP,
+        ] {
+            token(&model, marker);
+        }
+
+        let call = format!(
+            "{}{{\"name\":\"write_file\",\"args\":{{\"path\":\"a.py\",\"content\":\"x\"}}}}{}",
+            inkling::TOOL_JSON,
+            inkling::END
+        );
+        let named = format!("{call}{}write_file{call}", inkling::HEADER);
+        let unnamed = format!("{call}{}{call}", inkling::HEADER);
+        let unknown = call.replace("write_file", "no_such_tool");
+        let stop = token(&model, inkling::STOP);
+        for backend in BACKENDS {
+            let mut after_one = replay(&model, ToolFormat::Inkling, backend, &call)
+                .unwrap_or_else(|(i, piece)| panic!("{backend:?} rejects token {i} {piece:?}"));
+            assert!(
+                after_one.allows(stop) || end_of_turn_allowed(&model, &mut after_one),
+                "{backend:?}: no way to end the turn after a call"
+            );
+            for text in [&named, &unnamed] {
+                replay(&model, ToolFormat::Inkling, backend, text).unwrap_or_else(|(i, piece)| {
+                    panic!("{backend:?} rejects token {i} {piece:?} of {text}")
+                });
+            }
+            assert!(
+                replay(&model, ToolFormat::Inkling, backend, &unknown).is_err(),
+                "{backend:?}: a tool that was not offered went through"
+            );
+        }
+    }
+
     const CONTENT_PREFIX: &str = "<tool_call>\n<function=write_file>\n<parameter=path>\na.py\n</parameter>\n<parameter=content>\nif row[j]";
 
     /// The llguidance port must keep the `<` fix and still close parameters.
@@ -925,16 +973,18 @@ mod grammar_tests {
             ToolFormat::Gemma4 => Vocab::Gemma4,
             ToolFormat::Lfm2 => Vocab::Lfm2,
             ToolFormat::FunctionGemma => Vocab::FunctionGemma,
+            ToolFormat::Inkling => Vocab::Inkling,
         }
     }
 
-    const ALL_FORMATS: [ToolFormat; 6] = [
+    const ALL_FORMATS: [ToolFormat; 7] = [
         ToolFormat::Qwen3,
         ToolFormat::QwenFunction,
         ToolFormat::Ministral3,
         ToolFormat::Lfm2,
         ToolFormat::FunctionGemma,
         ToolFormat::Gemma4,
+        ToolFormat::Inkling,
     ];
 
     /// Llguidance sampler for `format`'s grammar over `tools`.
@@ -1021,7 +1071,7 @@ mod grammar_tests {
     /// Positions (text fed after the start of the call) where GBNF and the
     /// generic grammar are compared, per format: right after the trigger,
     /// inside the call head, and inside a value.
-    const PARITY: [(ToolFormat, &[&str]); 6] = [
+    const PARITY: [(ToolFormat, &[&str]); 7] = [
         (
             ToolFormat::Qwen3,
             &[
@@ -1071,6 +1121,15 @@ mod grammar_tests {
                 "<|tool_call>call:write_file{path:<|\"|>a<|\"|>,content:<|\"|>x < y",
             ],
         ),
+        (
+            ToolFormat::Inkling,
+            &[
+                "<|content_invoke_tool_json|>",
+                "<|content_invoke_tool_json|>{\"name\":\"write_file\",\"args\":",
+                "<|content_invoke_tool_json|>{\"name\":\"write_file\",\"args\":{\"path\":\"a.py\",\"content\":\"x < y",
+                "<|content_invoke_tool_json|>{\"name\":\"write_file\",\"args\":{\"path\":\"a\",\"content\":\"x\"}}<|end_message|>",
+            ],
+        ),
     ];
 
     #[test]
@@ -1113,6 +1172,7 @@ mod grammar_tests {
                 ToolFormat::Gemma4 => Vocab::Gemma4,
                 ToolFormat::Lfm2 => Vocab::Lfm2,
                 ToolFormat::FunctionGemma => Vocab::FunctionGemma,
+                ToolFormat::Inkling => Vocab::Inkling,
             };
             assert_eq!(vocab_for(format), expected, "{format:?}");
         }
@@ -1137,6 +1197,7 @@ mod grammar_tests {
             (ToolFormat::Gemma4, "<|tool_call>"),
             (ToolFormat::Lfm2, "<|tool_call_start|>"),
             (ToolFormat::FunctionGemma, "<start_function_call>"),
+            (ToolFormat::Inkling, "<|content_invoke_tool_json|>"),
         ] {
             let Some(model) = test_vocab::vocab_model(vocab_for(format)) else {
                 continue;
@@ -1145,10 +1206,10 @@ mod grammar_tests {
             // Every format starts its call with a fixed character, so a
             // letter that is not that character must be rejected.
             let (bad, good) = (token(&model, "x"), token(&model, "c"));
-            let (bad, good) = if format == ToolFormat::Lfm2 {
-                (bad, token(&model, "["))
-            } else {
-                (bad, good)
+            let (bad, good) = match format {
+                ToolFormat::Lfm2 => (bad, token(&model, "[")),
+                ToolFormat::Inkling => (bad, token(&model, "{")),
+                _ => (bad, good),
             };
             token(&model, trigger);
             for backend in BACKENDS {
@@ -1233,7 +1294,7 @@ mod grammar_tests {
     }
 
     /// One complete call per format, starting with the trigger.
-    const COMPLETE_CALLS: [(ToolFormat, &str); 6] = [
+    const COMPLETE_CALLS: [(ToolFormat, &str); 7] = [
         (
             ToolFormat::Qwen3,
             "<tool_call>\n{\"name\": \"write_file\", \"arguments\": {\"path\": \"a.py\", \"content\": \"x\"}}\n</tool_call>",
@@ -1257,6 +1318,10 @@ mod grammar_tests {
         (
             ToolFormat::Gemma4,
             "<|tool_call>call:write_file{path:<|\"|>a<|\"|>,content:<|\"|>x<|\"|>}<tool_call|>",
+        ),
+        (
+            ToolFormat::Inkling,
+            "<|content_invoke_tool_json|>{\"name\":\"write_file\",\"args\":{\"path\":\"a\",\"content\":\"x\"}}<|end_message|>",
         ),
     ];
 

@@ -9,6 +9,7 @@ use crate::slot::ContextKey;
 use crate::text_context::{PairKept, TargetSlot, caps_of, next_task_id};
 use crate::tools::sampler::{ConstrainedSampler, SamplingParams, build_standard_sampler};
 use llama_cpp_2::context::LlamaContext;
+use llama_cpp_2::context::linked::LinkedContexts;
 use llama_cpp_2::llama_batch::LlamaBatch;
 use llama_cpp_2::model::LlamaModel;
 use llama_cpp_2::speculative::MtpSpeculative;
@@ -164,12 +165,17 @@ pub(crate) fn run_mtp<'m>(
             )?;
         // The draft context intentionally gets no LoRA adapter: the draft head was
         // not trained with it, and the target verifies every draft token.
-        let draft_ctx = draft_model
-            .new_context(&backend, draft_params.clone())
+        //
+        // The draft is linked to the target, so llama.cpp lets it allocate its graphs in the
+        // target's compute buffers (the two never compute at the same time) instead of its own.
+        // That is only valid while the draft is freed first, which `LinkedContexts` and
+        // `MtpSpeculative` guarantee. llama.cpp falls back to separate buffers by itself when
+        // the two contexts use other devices.
+        let linked = LinkedContexts::new(target_ctx, &backend, draft_model, draft_params.clone())
             .map_err(|e| {
-                LLMError::ProviderError(format!("Failed to create MTP draft context: {e}"))
-            })?;
-        let mut spec = MtpSpeculative::new(target_ctx, draft_ctx, spec_params)
+            LLMError::ProviderError(format!("Failed to create MTP draft context: {e}"))
+        })?;
+        let mut spec = MtpSpeculative::from_linked(linked, spec_params)
             .map_err(|e| LLMError::ProviderError(format!("Failed to initialize MTP: {e}")))?;
         let caps = caps_of(models, cfg, spec.target_context_mut());
         let (n_ctx, n_batch, n_ubatch) = {

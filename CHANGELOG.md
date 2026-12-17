@@ -27,6 +27,33 @@
     the line.
   - Markdown gains footnotes, `<sup>`, `<sub>` and more inline HTML tags.
 
+### Fixed
+
+- **llama.cpp: Inkling 2 tool calls and reasoning (#1385).** The `llama_cpp` provider
+  now reads Inkling's reply format: a tool call comes back as a tool call (the
+  model's `<|message_model|>NAME<|content_invoke_tool_json|>{...}` block was
+  printed as text before), reasoning is separated from the answer, both when
+  streaming and when not, and a grammar (llguidance by default, GBNF as the
+  fallback) keeps the call's JSON valid and, with llguidance, checks its
+  arguments against the tool's schema. A model that writes no tool name before
+  a further call is accepted. With thinking off the template's effort is set
+  to `none`.
+- **llama.cpp: CUDA aborts on Jetson (#1384, #1386).** The arm64 `cuda12.9` plugin
+  build now includes SM 87 (Jetson Orin), which could not run the code of
+  another architecture; a new arm64 `cuda13.0` build adds SM 110 (Jetson AGX
+  Thor). The fatal-abort message no longer blames memory for every error: with
+  `log = "off"` (the default) the plugin keeps ggml's last error lines and prints
+  them with the abort, and says when the cause is a missing GPU architecture or
+  an old driver. Running the provider in a supervised subprocess, so an abort
+  becomes a request error, is not part of this change.
+- **llama.cpp: crash while models load at the same time.** The log mode is set
+  once per process and no longer on every provider build, which could swap the
+  logger while another model was generating. The fit's logger swap in
+  `llama-cpp-2` is serialized (see its `lock_logger`).
+- **llama.cpp: memory fit for linked MTP pairs.** Documented that the fit counts
+  the draft context's compute buffers in full although a linked draft shares
+  the target's, so its estimate is slightly high.
+
 ### Added
 
 - **A UI driver for QueryMT Desktop developers.** A `driver` cargo feature and
