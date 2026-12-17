@@ -278,7 +278,7 @@ in `src/ui/session_view/render_ctx/tests.rs` (the old `compact_tests`), `overlay
 | File | Purpose |
 |------|---------|
 | `../src/quick/mod.rs` | `QuickHost`, `QuickState`, `Picks` (no model), show/hide/toggle with the asynchronous panel and main-window openings (`PanelOpening`, `with_main`), release timer, enable/disable. |
-| `../src/quick/panel.rs` | The panel window: bar, conversation, session/model/folder pickers (sheets, `set_sheet`), the session list's keys (Cmd/Ctrl+P, Cmd/Ctrl+1…8), `swap_model`, sizing, `open_window` (a task) and `first_to_open`. |
+| `../src/quick/panel.rs` | The panel window: bar, conversation, the sessions' progress bars (`live_bar_element`, drawn with `ui::segment_bar`), session/model/folder pickers (sheets, `set_sheet`), the session list's keys (Cmd/Ctrl+P, Cmd/Ctrl+1…8), `swap_model`, sizing, `open_window` (a task) and `first_to_open`. |
 | `../src/quick/hotkey.rs` | Global shortcut backends, shortcut recording, and recognizing the held shortcut (`is_shortcut`, `held_shortcut`). |
 | `../src/quick/instance.rs` | Single instance socket, `--quick` and `qmt://` link forwarding. |
 | `../src/quick/links.rs` | Links held until the host exists or while the signal queue is full, delivery as `Signal::Join`, token-free logging. |
