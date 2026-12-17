@@ -21,14 +21,31 @@
   - `querymt-agent-index`, `querymt-agent-knowledge`: code index and repository knowledge.
   - `querymt-agent-sqlite`: SQLite session and knowledge storage (the only `rusqlite` user).
   - `querymt-agent-services`: accounting, worktrees, snapshots, export, built-in tools.
-  - `querymt-agent-kernel`: agent handle, session actors, ACP, mesh, auth, config, hooks.
-    Features: `remote`, `oauth`, `plugin-loaders`, `api`, `test-support`.
-  - `querymt-agent`: facade that re-exports the old `querymt_agent::…` paths, plus the
-    runner, quorum, profiles, WebSocket server, examples and the embedded dashboard. Its
-    features forward to the runtime.
-- Test the package you changed. For facade or downstream changes (`querymt-agent-py`,
-  `querymt-mobile-ffi`, examples) also test `querymt-agent`. Log targets carry the crate
-  prefix (`querymt_agent_kernel::…`); `RUST_LOG=querymt_agent=debug` covers every agent crate.
+  - `querymt-agent-config` (`crates/agent-config`): configuration (every section type,
+    loading, validation, the JSON schema) and session templates. Depends on core,
+    knowledge and services; the kernel depends on it.
+  - `querymt-agent-kernel` (`crates/agent-kernel`): agent handle, session actors, the
+    extension contract and ports, the turn loop, MCP connections, compaction, snapshots and
+    undo. Feature: `test-support`.
+  - Feature packages, `crates/agent-<name>`: `querymt-agent-mesh`, `-worktree`,
+    `-delegation`, `-skills`, `-dotagents`, `-hooks`, `-scheduler`, `-providers`,
+    `-middleware`, `-acp`. Each depends on the kernel and the packages below it; the one
+    edge between two is dotagents -> skills; the allowed edges are in
+    `scripts/agent-kernel-allowance.json`.
+  - `querymt-agent`: the composition root and the consumers' one path (`querymt_agent::…`),
+    plus the runner, quorum, profiles, WebSocket server, examples and the embedded
+    dashboard. `remote` adds the mesh package; `oauth` and `plugin-loaders` forward to the
+    providers package.
+- Applications, the Python and mobile bindings, the examples and the user pages under
+  `docs/` name `querymt_agent::` only; packages below the root name an item's home package.
+- Test the package you changed with its alias. For a change in the kernel, config or a
+  package below them, also run the feature packages that use what you changed, and
+  `cargo t-agent --no-run`; CI runs every package above the change. For facade or
+  downstream changes (`querymt-agent-py`, `querymt-mobile-ffi`, examples) also test
+  `querymt-agent`. `python3 scripts/check-agent-kernel.py` checks the kernel boundary; adding
+  a feature package is described in `docs/docs/agent/extensions.md`. Log targets carry the
+  crate prefix (`querymt_agent_kernel::…`); `RUST_LOG=querymt_agent=debug` covers every agent
+  crate.
 - `querymt-remote`: shared mesh and remote-provider primitives.
 - `querymt-service-client`: service OAuth and API client primitives, not a server.
 - Provider crates live under `crates/providers/`.
@@ -59,11 +76,11 @@
   changing dependencies or features, run `cargo hakari generate` and
   `cargo hakari manage-deps` (`cargo install cargo-hakari --locked`); the `Lint`
   workflow runs `cargo hakari verify` on every pull request. Provider crates and `querymt` must not depend on it (wasm32).
-- `querymt-agent` has a dev-dependency on `querymt-agent-kernel` with `test-support`
-  (122 references in 22 facade files, mostly `runtime_tests/` and `acp/websocket_tests.rs`,
-  which sit in the facade because they need top-layer types). That is why the runtime is
-  built in a second variant (with `test-support`) for facade tests; removing it means
-  moving those tests or their helpers.
+- `querymt-agent` has dev-dependencies on `querymt-agent-kernel` and the packages below and
+  beside it with `test-support` (its tests in `src/runtime_tests/`,
+  `src/acp/websocket_tests.rs` and `tests/` need their fixtures). That is why those
+  packages are built in a second variant for the root's tests; removing a `test-support`
+  edge means moving those tests or their helpers.
 - Run the commands below from the repository root inside the selected environment.
 
 ## Validation
@@ -91,13 +108,16 @@
   not installed, say so and fall back to `cargo test` with the same scope.
 - Agent packages have aliases in `.cargo/config.toml` that use the CI feature sets, so
   runs share build artifacts: `cargo t-<pkg> [filter args]` (nextest) and
-  `cargo cl-<pkg>` (clippy, `-D warnings`) for `agent`, `runtime`, `services`, `sqlite`,
-  `knowledge`, `index` and `core`; for example `cargo t-kernel -E 'test(/compaction/)'`.
+  `cargo cl-<pkg>` (clippy, `-D warnings`), where `<pkg>` is the package name without
+  `querymt-agent-`: `t-kernel`, `t-mesh`, `t-config`. Three differ: `agent` is
+  `querymt-agent`, `protocol` is `querymt-agent-protocol-types`, and
+  `querymt-agent-session-core` has none. The list is the `[alias]` table of
+  `.cargo/config.toml`. For example `cargo t-kernel -E 'test(/compaction/)'`.
   `agent` uses `dashboard-server` (dashboard code, placeholder page), so it never builds
   the wasm UI and needs no `QMT_UI_DIST` (see Dashboard Boundary).
   Loop: test the package you changed with its `t-<pkg>` alias, and build the facade
   (`cargo t-agent --no-run`) before pushing. Measured edit cost with incremental on:
-  runtime/sqlite/services/facade edits 5-16 s and core edits 15-19 s (everything above
+  kernel/sqlite/services/facade edits 5-16 s and core edits 15-19 s (everything above
   core rebuilds); use `scripts/measure-agent-edit-loop.sh` to reproduce the numbers.
 - A trait that another crate uses as `dyn` (`SessionStore`, `EventJournal`, `Tool`,
   `AgentHandle`, `TokenEstimator`, ...) lives in its own file, re-exported from the old
@@ -107,7 +127,7 @@
   editing the trait itself still rebuilds everything above it.
 - CI (`.github/workflows/test-agent.yml`) tests only the agent packages a change
   reaches: `scripts/ci-agent-affected.sh` maps changed paths to packages through the
-  dependency edges (sqlite is a dev-dependency of services and runtime, so a sqlite
+  dependency edges (sqlite is a dev-dependency of services and the kernel, so a sqlite
   change retests both). Mirror that locally. Standalone builds run with the
   workspace-hack disabled (`cargo hakari disable`, never commit the result) so a
   package that forgets a feature it needs fails. `querymt-mobile-ffi` is not built

@@ -19,13 +19,84 @@
 
 ### Changed
 
+- **BREAKING (log targets): the kernel logs under `querymt_agent_kernel`.** The
+  package `querymt-agent-runtime` is `querymt-agent-kernel` (lib
+  `querymt_agent_kernel`), so the log and tracing targets of the code that stays
+  in it start with `querymt_agent_kernel::` and not `querymt_agent_runtime::`
+  (for example `querymt_agent_kernel::agent::session_actor`). A bare
+  `querymt_agent=debug` filter still matches them; a filter written against
+  `querymt_agent_runtime` no longer does.
+- **BREAKING (builds without `oauth`): every build uses stored OAuth
+  credentials; `oauth` on `querymt-agent` selects the login flows of the
+  providers package (task 9.7).** The kernel's `oauth` feature is removed. A
+  build without `oauth` now uses and refreshes a stored OAuth token for a
+  provider (a stored but broken login fails the session with
+  `CredentialRefresh` instead of falling back to the API key), and uses stored
+  credentials for an OAuth HTTP MCP server; a server without stored credentials
+  is skipped and reported as needing login, where the whole MCP state of the
+  session failed. Logging in is the providers package's: without its `oauth`
+  feature it answers "OAuth support is not enabled in this build". The
+  `anthropic-auth`, `openai-auth` and `kimi-auth` crates are now in every build,
+  `querymt-agent-py` and `querymt-mobile-ffi` included.
+- **A composition without the composition root reports `transport.websocket`
+  false in `querymt/capabilities`,** where it used to follow the kernel's `api`
+  feature. A root built by `querymt-agent` reports true with its `api` feature
+  and false without, as before (the wire answer of every runtime a root build
+  composes is unchanged).
+- **BREAKING (Cargo feature): `querymt-agent-kernel` has only `test-support`.**
+  `oauth`, `plugin-loaders` and `api` are removed (`remote` was removed with the
+  mesh). A dependency on the kernel drops these features from its line. OAuth
+  credential use is always on (see the `oauth` entry). `plugin-loaders` only
+  forwarded `querymt/dynamic-plugins`; name that, or
+  `querymt-agent/plugin-loaders`. `api` only set the `websocket` flag, which the
+  composition root sets now. `plugin-loaders` had no `cfg` site in the kernel: no
+  code changes with its removal.
+- **BREAKING (Rust API): the package `querymt-agent-runtime` is
+  `querymt-agent-kernel`.** `querymt_agent_runtime::` is removed.
+  `querymt_agent::` is the one path for consumers and keeps its module layout;
+  packages below the composition root name `querymt_agent_kernel::` for kernel
+  items and the home package for an item that moved (`querymt_agent_config`,
+  `querymt_agent_core`, `querymt_agent_services`, `querymt_agent_knowledge`, the
+  feature packages).
+- **BREAKING (Rust API, `querymt-agent-kernel`): the kernel no longer
+  re-exports the config, template, tools, worktree and knowledge modules.** Use
+  the home package:
+  `config` and `template` are `querymt_agent_config::{config, template}`;
+  `tools` and `worktree` (with the `tools::builtins` glob) are
+  `querymt_agent_services::{tools, worktree}`, except that
+  `tools::builtins::builtin_tool_names` is
+  `querymt_agent_config::config::builtin_tool_names` and
+  `tools::builtins::all_builtin_tools` is not in the services package: it is
+  `querymt_agent_kernel::agent::builtin_tools::all_builtin_tools`;
+  `knowledge` is `querymt_agent_core::knowledge` (with
+  `querymt_agent_core::knowledge::text_processing`) and `querymt_agent_knowledge`
+  (as `repository`); `knowledge::sqlite` (it existed only under `test-support`)
+  is `querymt_agent_sqlite::knowledge::sqlite`; the test-support re-exports
+  `worktree::test_support` and `worktree::repo_workspace` (they existed only
+  under `test-support`) are `querymt_agent_services::worktree::test_support` and
+  `querymt_agent_sqlite::repo_workspace`. The kernel's `agent::SnapshotPolicy`
+  and `agent::core::SnapshotPolicy` are removed: use
+  `querymt_agent_core::config::execution::SnapshotPolicy`;
+  `agent::mcp::validate_mcp_server` is
+  `querymt_agent_core::config::mcp::validate_mcp_server`; and
+  `agent::builtin_tools::builtin_tool_names` is
+  `querymt_agent_config::config::builtin_tool_names`. Three `querymt_agent::`
+  paths went with them: `agent::core::SnapshotPolicy` (use
+  `querymt_agent::agent::SnapshotPolicy`), `agent::mcp::validate_mcp_server`
+  (use `querymt_agent::config::validate_mcp_server`) and
+  `agent::builtin_tools::builtin_tool_names` (use
+  `querymt_agent::tools::builtins::builtin_tool_names`). Every other
+  `querymt_agent::` path is unchanged apart from `simple`.
+- **BREAKING (Rust API, `querymt-agent`): `querymt_agent::simple` is removed**
+  (it was a `#[doc(hidden)]` alias of `querymt_agent::api`; use
+  `querymt_agent::api`).
 - **BREAKING (Rust API, `querymt-agent-runtime`): the API, the profile
   catalog, the plugins and the knowledge host are the composition root's
   (task 9.6).** Removed from `querymt_agent_runtime`: the module `api`
   (`AgentSession`, `AgentSessions`, the callbacks and the session list types are
   at `querymt_agent::api` and `querymt_agent::api::sessions`, as before; the
   ACP listing code, `SessionMeta` and `ACP_GLOBAL_PAGE_SIZE` are in
-  `querymt_agent_runtime::session::acp_listing`, and
+  `querymt_agent_kernel::session::acp_listing`, and
   `AgentSessions::{list_for_acp_with_runtime, list_for_acp_from_view_store}`
   stay at their path as thin wrappers); `knowledge::host`
   (`querymt_agent::knowledge::host` keeps `default_config_dir` and
@@ -47,11 +118,11 @@
   longer does.
 - **BREAKING (Rust API, `querymt-agent-runtime`): the configuration is the
   package `querymt-agent-config` (task 9.4).** `config/` and `template.rs` moved
-  to `querymt_agent_config::{config, template}`; `querymt_agent_runtime::{config,
-  template}` and `querymt_agent::{config, template}` re-export them (provisional
-  paths). `SnapshotPolicy` and `validate_mcp_server` are defined in
-  `querymt_agent_core::config` and `builtin_tool_names` in
-  `querymt_agent_config::config`; the old paths re-export them.
+  to `querymt_agent_config::{config, template}`; only `querymt_agent::{config,
+  template}` re-export them, and the kernel paths are gone (see the entry on the
+  kernel's removed re-exports). `SnapshotPolicy` and `validate_mcp_server` are
+  defined in `querymt_agent_core::config` and `builtin_tool_names` in
+  `querymt_agent_config::config`; the kernel paths of the three are gone too.
   `Permissions::unmatched` is removed (it had no caller outside the runtime).
 - **BREAKING (Rust API, `querymt-agent-runtime`): the ACP package is
   `querymt-agent-acp` (task 9.3).** `querymt_agent_runtime::acp::{shared,
@@ -59,7 +130,7 @@
   `AcpTransport`, `AcpSessionLoadOutcome`, `load_session_with_replay`,
   `serve_stdio` and `querymt_agent_runtime::control::elicitation_recovery`
   are in `querymt_agent_acp` (`elicitation_recovery` at its root). The kernel
-  keeps `querymt_agent_runtime::acp::{protocol, client_bridge, cwd,
+  keeps `querymt_agent_kernel::acp::{protocol, client_bridge, cwd,
   trace_context}`. `querymt_agent::acp` paths are unchanged (the façade
   re-exports both), as is `querymt_agent::control::elicitation_recovery`. The
   log target of the moved code starts with `querymt_agent_acp`, so a
@@ -105,8 +176,9 @@
   `DuplicateWarning`, `FunctionLocation`, `SimilarMatch`, `ParallelEditGuard`,
   `ParallelEditGuardFactory`, `ParallelEditMode`, and the modules `builtin`,
   `dedup_check` and `output_limit`; they are at the root of
-  `querymt_agent_middleware`. The trait, driver, state, factory and assembly
-  types stay in `querymt_agent_runtime::middleware`. The `querymt-agent`
+  `querymt_agent_middleware` (`builtin` is private there; its `member_factory`
+  and `middleware_table` are public at the root). The trait, driver, state, factory and assembly
+  types stay in `querymt_agent_kernel::middleware`. The `querymt-agent`
   crate keeps one `querymt_agent::middleware` path with both (and
   `querymt_agent::prelude::{ContextConfig, LimitsConfig, MiddlewarePresets}`).
   The helpers `AgentConfigBuilder::{with_limits, with_context_management,
@@ -203,6 +275,15 @@
   closure runs while the runtime is assembled, before any handle exists, so a
   closure that ignores its argument (`|_agent| ..`) compiles as before, and one
   that read the handle (`agent.event_sink()`) reads `cx.event_sink()`.
+- **BREAKING (Rust API): `MiddlewareFactory::create` takes a `&FactoryCx`, not
+  the agent configuration.** The second parameter of
+  `querymt_agent::middleware::MiddlewareFactory::create` was `&AgentConfig`
+  (the type that is `KernelContext` now); it is `cx: &FactoryCx<'_>`, which
+  gives `event_sink()`, `tool_registry()` and `execution_policy()` of the
+  agent being built, as for the closure of `AgentBuilder::middleware`. Code
+  that calls `create` itself passes `&FactoryCx::of(&config)`. A factory that
+  read another field of the configuration is given that value when it is
+  constructed.
 - **What a finished tool call sets off is asked of the tool, not matched by
   name.** A tool named `apply_patch` that is not a built-in (an MCP or
   provider tool) no longer records a file artifact (`ArtifactRecorded`); no
@@ -232,22 +313,85 @@
   and `SubscribeEvents`/`UnsubscribeEvents`/`VerifyAttachment`;
   `SessionActorRef::subscribe_events` (by relay name) is removed.
 - **BREAKING (Rust API): `LocalAgentHandle` is renamed `AgentRuntime`.** The
-  type of `querymt_agent_runtime::agent::handle` (and its re-exports) keeps its
-  methods and behaviour; only the path changes. Entries of this changelog that
-  name `LocalAgentHandle` refer to the same type under its old name.
+  type that was at `querymt_agent_runtime::agent::handle` is at
+  `querymt_agent_kernel::agent::handle` (and its re-exports); the rename
+  itself changes only the name and the path; other entries of this release
+  list the other changes to the type's methods (mesh traits, `from_config`,
+  `schedules()`). Entries of this changelog that name `LocalAgentHandle` refer
+  to the same type under its old name.
+- **BREAKING (Rust API): `AgentConfig` is renamed `KernelContext`.**
+  `querymt_agent::AgentConfig` and `querymt_agent::agent::AgentConfig` are
+  `querymt_agent::KernelContext` and `querymt_agent::agent::KernelContext`
+  (the module `agent::agent_config` keeps its name). `AgentConfigBuilder`
+  keeps its name and its place in the prelude; `build()` returns the
+  renamed type. Entries of this changelog that name `AgentConfig` refer to
+  the same type under its old name.
+- **BREAKING (Rust API): `AgentRuntime::from_config` builds the kernel alone;
+  `querymt_agent::local_handle` builds the runtime with this build's
+  features.** Code that called `LocalAgentHandle::from_config` compiles after
+  the rename and gets a runtime without these features; nothing fails at build
+  time. Use `querymt_agent::local_handle` or `AgentBuilder`.
+  `AgentRuntime::from_config(config)` (it was `LocalAgentHandle::from_config`,
+  whose runtime had its features built in) installs only the kernel's own
+  extensions, and `from_config_with(config, extensions)` adds the listed ones.
+  Such a runtime has no worktree, providers (auth, models, recipes), mesh,
+  skills, scheduler, hooks, delegation or ACP extension; the entries of each
+  feature say what it does without it. It has none of the composition root's
+  own extensions either: repository knowledge delivery, the profile methods
+  (`querymt/profiles` and the delegate-model methods) and
+  `querymt/updatePlugins`. `querymt_agent::local_handle(config)` gives the
+  runtime composed with this build's extensions (`querymt_agent::extensions()`
+  and the composition root's own), installed and not started. Call
+  `start_extensions()` on the `Arc<AgentRuntime>` to start them; `shutdown`
+  stops them. Until then the models list has no model of a registered model
+  source (such as the mesh's peers) and no catalog-change notification is sent,
+  the worktree tools are not bound to the runtime, and the mesh always answers
+  peers' delegate-model requests with an error (for
+  `querymt/session/setDelegateModel`, 'profiles are not configured', even when
+  they are). Without the start, the scheduler starts on its first request. It
+  has no hooks, no skills extension and no delegation. The hooks
+  extension (`querymt_agent::hooks::extension::factory`) and the skills
+  extension (`querymt_agent::skills::extension::factory`) are given as `first`
+  to `local_handle_with_extensions(config, first)`. A runtime with delegation
+  is built only with `AgentBuilder::build`, which composes the whole root:
+  hooks, delegation, and the skills when configured.
+  `local_handle_with_schedules` and `local_handle_with_workspace` are the other
+  variants.
+- **BREAKING (Rust API, feature `remote`): the mesh methods of `AgentRuntime`
+  and `SessionProvider` are methods of traits of the mesh package; import the
+  trait to call them.** `mesh`, `set_mesh`, `clear_mesh`,
+  `set_mesh_fallback`, `ensure_mesh_published`, `publish_mesh_scope`,
+  `set_mesh_identity_file`, `join_mesh_invite`, `leave_mesh_scope`,
+  `mark_cached_remote_node_unreachable`, `get_cached_remote_node`,
+  `is_remote_node_temporarily_unreachable` and the associated functions
+  `remote_node_info_timeout`, `remote_node_lookup_parallelism`,
+  `remote_node_cache_ttl`, `should_skip_stale_dht_record` and
+  `stale_lan_probe_ttl` are in `querymt_agent::agent::remote::RemoteMeshExt`,
+  and the public field `remote_node_cache` is its method
+  `remote_node_cache()`. `list_remote_nodes` is in `RemoteNodesExt`;
+  `find_node_manager`, `list_remote_sessions`, `create_remote_session`,
+  `create_remote_session_with_profile`, `fork_remote_session`,
+  `attach_remote_session`, `resume_remote_session`, `create_remote_schedule`,
+  `list_remote_schedules`, `pause_remote_schedule`, `resume_remote_schedule`,
+  `trigger_remote_schedule` and `delete_remote_schedule` are in
+  `RemoteSessionsExt`;
+  `SessionProvider::{with_mesh, set_mesh, set_mesh_fallback, with_mesh_fallback}`
+  are in `SessionProviderMeshExt` (all in the same module). Add
+  `use querymt_agent::agent::remote::RemoteMeshExt as _;` (and the others you
+  call).
 - **BREAKING (Rust API): `SendAgent::as_any` is replaced by
   `SendAgent::local`.** It answers `Option<&AgentRuntime>` (`None` by default);
   callers that downcast `as_any()` to the handle call `local()` instead. The
   trait no longer requires `Any`.
 - **BREAKING (Rust API): methods of `AgentRuntime` that belong to a feature are
   removed or moved.** `AgentRuntime::invalidate_model_cache` is removed (it had
-  no caller; call `model_inventory().invalidate_all().await`).
+  no caller; call `invalidate_all().await` on `ModelInventory::of(&runtime)`).
   `AgentRuntime::handle_ext_method` is no longer public: send the request
   through `SendAgent::ext_method` (the same router call).
   `AgentRuntime::history_epoch_of(session_id, source)` is
   `HistorySource::epoch_of(&source, session_id)`.
   `AgentRuntime::create_worktree_session(request)` is
-  `querymt_agent_runtime::agent::handle::ext_methods::Worktree::create_worktree_session(&runtime, request)`.
+  `querymt_agent_worktree::WorktreeExtension::create_worktree_session(&runtime, request)`.
   `AgentRuntime::owner_profiles`, `owner_delegate_models`,
   `owner_set_delegate_model` and `handle_ext_session_runtime_state` are no
   longer public (the router serves them: `querymt/session/runtimeState`,
@@ -301,7 +445,7 @@
   against `querymt_agent_runtime::agent::remote` (or the `control::mesh`,
   `control::remote` and `api::mesh` paths) no longer does. The `querymt-agent`
   crate keeps the re-exports `querymt_agent::agent::remote` and
-  `querymt_agent::mesh`.
+  `querymt_agent::control::{mesh, remote}` (feature `remote`).
 - **BREAKING (Cargo feature): `querymt-agent-runtime` has no `remote` feature.**
   The mesh is the extension package `querymt-agent-mesh`, which `querymt-agent`
   adds with its own `remote` feature (and `remote-metrics`); the runtime no
@@ -328,7 +472,7 @@
   composition root lists first among the extensions of a handle
   (`querymt_agent::local_handle_with_extensions(config, [factory])`,
   `LocalAgentHandle::from_config_with`); `AgentBuilder::hooks` does it.
-  `AgentConfig::{has_owner_rules, may_modify_workspace_in_tool_segment}` are
+  `KernelContext::{has_owner_rules, may_modify_workspace_in_tool_segment}` are
   public. A handle built without the extension runs no hook.
 - **BREAKING (log targets): delegation logs under `querymt_agent_delegation`.**
   Delegation moved to the package `querymt-agent-delegation`, so its log and
@@ -342,9 +486,9 @@
   roster, `build_root`, `RosterHandle`, `DelegationHandle`), the `delegate`
   tool (`agent::builtin_tools::DelegateTool`) and the `querymt/agents/*`
   methods are the package `querymt-agent-delegation`; `AgentBuilder::build`
-  installs them. A handle built with `querymt_agent::local_handle*` serves
-  `querymt/agents/*` only when its composition lists
-  `querymt_agent_delegation::members::members_factory`. `AgentConfig` has no
+  installs them. A handle built with `querymt_agent::local_handle*` has no
+  delegation and does not serve `querymt/agents/*`; a runtime with delegation
+  is built with `AgentBuilder::build`. `KernelContext` has no
   `roster` or `delegate_model_overrides`. `querymt_agent::tools::builtins::DelegateTool`
   and `querymt_agent::delegation` keep their paths.
 - **BREAKING (Rust API, `querymt-agent-runtime`): `dotagents` no longer
@@ -360,7 +504,7 @@
   `dotagents`.** `querymt_agent_runtime::dotagents` is the package
   `querymt-agent-dotagents`; `querymt_agent::dotagents` keeps its path.
   `DotagentsSettings`, `DotagentsStrictness` and `DotagentsTaskTrustPolicy` are
-  plain configuration data in `querymt_agent_runtime::config` (re-exported from
+  plain configuration data in `querymt_agent_config::config` (re-exported from
   `dotagents`), and `DotagentsSettings::load_options()` is the function
   `dotagents::load_options(&settings)`.
 - **BREAKING (log targets): the skills and the slash commands log under
@@ -375,7 +519,7 @@
   `querymt-agent-skills`; `querymt_agent::skills` and
   `querymt_agent::slash_commands` keep their paths. `querymt-agent-dotagents`
   depends on the package instead of the runtime's `skills` paths. The
-  `AgentConfig::project_root` field, `config::default_script_timeout_ms`,
+  `KernelContext::project_root` field, `config::default_script_timeout_ms`,
   `agent::tools::is_mcp_server_visible` and `agent::utils::genai::skill_name`
   are `pub` for the package. A runtime composed without the composition root's
   `extensions()` has no skills installer: its members get no skill catalog of
@@ -400,7 +544,9 @@
   roster data types (`AgentId`, `AgentInfo`, `RemoteMember`, `MemberOrigin`,
   `MemberLocation`, `RosterError`) and `CapabilityRequirement` are defined in
   `querymt-agent-core` (`delegation::roster`, `delegation::capability`); their
-  `querymt_agent::delegation` paths are unchanged. The built-in commands
+  `querymt_agent::delegation::roster` paths are unchanged (`AgentInfo` is also at
+  `querymt_agent::delegation`), and `CapabilityRequirement` stays at
+  `querymt_agent::tools`. The built-in commands
   (`/compact`, `/worktree`) and the catalog descriptor (`AcceptedSubmission`,
   `Subcommand`, `descriptor_meta`, `ArgumentsNeed`) are defined in
   `querymt-agent-core` (`slash::builtin`, `slash::descriptor`); their

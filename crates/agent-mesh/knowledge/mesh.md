@@ -3,7 +3,7 @@ id: agent-mesh
 title: The mesh package (querymt-agent-mesh)
 description: How the mesh plugs into the agent runtime as extension factories, what the package owns (remote sessions, peers, node manager, access, invites, mesh control methods) and where its tests and fixtures come from.
 tags: mesh, remote, peers, extension, libp2p, kameo
-knowledge_paths: ["crates/agent-mesh/src/*.rs", "crates/agent-mesh/src/handle/*.rs", "crates/agent-mesh/src/control/*.rs", "crates/agent-mesh/src/api/*.rs"]
+knowledge_paths: ["crates/agent-mesh/src/*.rs"]
 knowledge_sources: ["crates/agent-mesh/src/lib.rs", "crates/agent-mesh/src/extension.rs", "crates/agent-mesh/src/node_manager.rs", "crates/agent-mesh/src/endpoints.rs", "crates/agent-mesh/src/peer_turn.rs", "crates/agent-mesh/src/mesh_provider.rs", "crates/agent-mesh/src/session_gateway.rs"]
 ---
 

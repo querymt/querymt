@@ -1,13 +1,12 @@
 #![recursion_limit = "256"]
 // Test helpers take owned arguments for ergonomic call sites.
 #![cfg_attr(test, allow(clippy::needless_pass_by_value))]
-//! Runtime layer of the querymt agent.
+//! Kernel of the querymt agent.
 //!
-//! The agent handle and session actors, ACP (except the WebSocket server),
-//! mesh and remote sessions, auth, configuration, hooks, middleware and the
-//! profile host contract. Depends on the services, knowledge, index and core
-//! crates (design D1); the SQLite implementation is a dev-dependency used by
-//! tests and by the `test-support` feature.
+//! The agent handle, session actors, the extension contract and ports, the
+//! turn loop, MCP connections, compaction, snapshots and undo. Depends on the
+//! config, core, index, knowledge and services packages and on the protocol
+//! types; the SQLite implementation only under `test-support` and in tests.
 
 pub mod acp;
 pub mod agent;

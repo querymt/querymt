@@ -45,7 +45,7 @@
 #   mesh      <- agent
 #   scheduler <- agent
 #   hooks     <- agent
-#   worktree  <- agent
+#   worktree  <- delegation (dev), agent
 #   middleware <- delegation (dev), agent
 #   acp       <- agent
 #   delegation <- agent
@@ -87,17 +87,17 @@ if [[ $everything == true ]]; then
   # shellcheck disable=SC2086
   mark $PKGS
 fi
-if flag INDEX; then mark index knowledge services config kernel acp providers middleware mesh scheduler hooks worktree skills dotagents agent; fi
-if flag KNOWLEDGE; then mark knowledge services config kernel acp providers middleware mesh scheduler hooks worktree skills dotagents agent; fi
-if flag SQLITE; then mark sqlite services config kernel acp providers middleware mesh scheduler hooks worktree skills dotagents agent; fi
-if flag SERVICES; then mark services config kernel acp providers middleware mesh scheduler hooks worktree skills dotagents agent; fi
-if flag CONFIG; then mark config kernel acp providers middleware mesh scheduler hooks worktree skills dotagents agent; fi
-if flag KERNEL; then mark kernel acp providers middleware mesh scheduler hooks worktree skills dotagents agent; fi
+if flag INDEX; then mark index knowledge services config kernel acp providers middleware mesh scheduler hooks worktree delegation skills dotagents agent; fi
+if flag KNOWLEDGE; then mark knowledge services config kernel acp providers middleware mesh scheduler hooks worktree delegation skills dotagents agent; fi
+if flag SQLITE; then mark sqlite services config kernel acp providers middleware mesh scheduler hooks worktree delegation skills dotagents agent; fi
+if flag SERVICES; then mark services config kernel acp providers middleware mesh scheduler hooks worktree delegation skills dotagents agent; fi
+if flag CONFIG; then mark config kernel acp providers middleware mesh scheduler hooks worktree delegation skills dotagents agent; fi
+if flag KERNEL; then mark kernel acp providers middleware mesh scheduler hooks worktree delegation skills dotagents agent; fi
 if flag PROVIDERS; then mark providers mesh agent; fi
 if flag MESH; then mark mesh agent; fi
 if flag SCHEDULER; then mark scheduler agent; fi
 if flag HOOKS; then mark hooks agent; fi
-if flag WORKTREE; then mark worktree agent; fi
+if flag WORKTREE; then mark worktree delegation agent; fi
 if flag DELEGATION; then mark delegation agent; fi
 if flag ACP; then mark acp agent; fi
 if flag MIDDLEWARE; then mark middleware delegation agent; fi

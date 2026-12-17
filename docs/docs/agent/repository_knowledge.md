@@ -322,10 +322,10 @@ Rollback: set the stage flags (or `enabled`) to `false`.
 The shipped `coder-team` profile (`crates/agent/examples/confs/coder_team.toml`, also embedded in `qmtcode`) enables repository knowledge with no profile-level delivery, gives its explorer the four tools and turns orientation on for the explorer only (`[delegates.repository_knowledge.delivery] orientation = true`). The explorer runs in the root's checkout; its coder and reviewer, which run in fresh worktrees, get neither cards nor a warm-up. In a checkout without `.qmt/knowledge.toml` nothing is read or built.
 
 ```bash
-cargo run -p querymt-agent --features oauth --example from_config -- crates/agent/examples/confs/repository_knowledge_coder.toml
+cargo run -p querymt-agent --example from_config -- crates/agent/examples/confs/repository_knowledge_coder.toml
 ```
 
-`--features oauth` is what lets the example use a stored OAuth login (`qmt auth login anthropic`). Without it the example is built with no OAuth support and falls back to a stored key or `ANTHROPIC_API_KEY`, which bills the API account. To compare the feature on and off, `scripts/kb-measure.sh` runs a prompt list in both arms and reports requests, tool calls and tokens; it builds with OAuth and runs without `ANTHROPIC_API_KEY`.
+The example uses a stored OAuth login (`qmt auth login anthropic`) in every build. With no stored login it falls back to a stored key or `ANTHROPIC_API_KEY`, which bills the API account; a stored login that can no longer be refreshed fails the session instead of falling back. To compare the feature on and off, `scripts/kb-measure.sh` runs a prompt list in both arms and reports requests, tool calls and tokens; it builds with OAuth and runs without `ANTHROPIC_API_KEY`.
 
 **Rollback.** Set `[agent.repository_knowledge] enabled = false` (or remove the table). Delivery flags never enable the feature on their own, so both stages stop with it, the repository is no longer read, and prompts of new sessions return to their previous form (guidance and cards already stored in existing sessions stay in their history). To also discard the disposable index, delete only `<config_dir>/cache/knowledge/<checkout-key>/`. Committed Markdown, `.qmt/` files, `.agents/`, legacy knowledge and session history are unaffected. If a delegate lists a `repo_knowledge_*` tool, loading now fails while `enabled` is `false`: remove the tools from those delegates in the same change (for `coder-team`, the explorer's four tools and its `[delegates.repository_knowledge.delivery]` table, or simply keep the feature enabled).
 

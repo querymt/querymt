@@ -3,7 +3,7 @@ id: agent-providers
 title: The providers package (querymt-agent-providers)
 description: How the providers package plugs into the agent runtime as three extensions (auth, models, recipes), what it owns (provider accounts and OAuth, the model inventory and catalog, model recipes and their downloads) and which kernel items it calls.
 tags: providers, oauth, models, recipes, extension
-knowledge_paths: ["crates/agent-providers/src/*.rs", "crates/agent-providers/src/auth/*.rs", "crates/agent-providers/src/auth/service/*.rs", "crates/agent-providers/src/recipes/*.rs"]
+knowledge_paths: ["crates/agent-providers/src/*.rs"]
 knowledge_sources: ["crates/agent-providers/src/lib.rs", "crates/agent-providers/src/ext_auth.rs", "crates/agent-providers/src/ext_models.rs", "crates/agent-providers/src/ext_recipes.rs", "crates/agent-providers/src/model_inventory.rs", "crates/agent-providers/src/recipes.rs", "crates/agent-providers/src/recipe_downloads.rs"]
 ---
 

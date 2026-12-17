@@ -1,7 +1,7 @@
 version = 1
 
 # Reviewed concept notes kept next to the crate they describe (execution, tools,
-# sessions, repository knowledge, profiles, config, delegation), plus the source
+# sessions, repository knowledge, profiles, config, delegation, mesh, providers), plus the source
 # files those notes explain. No exhaustive per-file inventory is
 # selected here; that is an optional comparison arm (see
 # crates/agent-knowledge/pilot/README.md).
@@ -49,6 +49,14 @@ include = [
   "crates/agent-mesh/src/peer_turn.rs",
   "crates/agent-mesh/src/mesh_provider.rs",
   "crates/agent-mesh/src/session_gateway.rs",
+  # The providers package: the seven files its note (providers.md) names as sources.
+  "crates/agent-providers/src/lib.rs",
+  "crates/agent-providers/src/ext_auth.rs",
+  "crates/agent-providers/src/ext_models.rs",
+  "crates/agent-providers/src/ext_recipes.rs",
+  "crates/agent-providers/src/model_inventory.rs",
+  "crates/agent-providers/src/recipes.rs",
+  "crates/agent-providers/src/recipe_downloads.rs",
   # querymt-gpui (the desktop app). src/ui alone is ~40k lines, so only the files
   # its notes explain are selected.
   "crates/querymt-gpui/Cargo.toml",

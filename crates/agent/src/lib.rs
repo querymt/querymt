@@ -1,9 +1,12 @@
 #![recursion_limit = "256"]
-//! `querymt-agent`: the public facade of the agent.
+//! `querymt-agent`: the composition root of the agent.
 //!
-//! The implementation lives in the layered crates `querymt-agent-core`,
-//! `-index`, `-knowledge`, `-sqlite`, `-services` and `-kernel`; this crate
-//! adds the high-level `api`, the WebSocket/dashboard `server`, `quorum` and
+//! The implementation lives in the packages below this crate: the layered
+//! `querymt-agent-core`, `-index`, `-knowledge`, `-sqlite`, `-services`,
+//! `-config` and `-kernel`, and the feature packages (`-mesh`, `-worktree`,
+//! `-delegation`, `-skills`, `-dotagents`, `-hooks`, `-scheduler`,
+//! `-providers`, `-middleware`, `-acp`). This crate composes them and adds the
+//! high-level `api`, the WebSocket/dashboard `server`, `quorum` and
 //! `profiles`. `querymt_agent::` is the one path for consumers and keeps its
 //! module layout; the packages below it name each other directly.
 

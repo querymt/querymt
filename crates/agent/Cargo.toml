@@ -32,7 +32,7 @@ dashboard-server = ["api", "plugin-loaders", "dep:flate2"]
 # target/querymt-gpui-web; QMT_UI_DIST names a prebuilt UI directory instead
 # (release artifact).
 dashboard = ["dashboard-server", "dep:wasm-bindgen-cli-support"]
-# Enables OAuth token support for authentication (reads tokens from system keyring)
+# Selects the login flows of the providers package; every build reads stored OAuth tokens
 oauth = ["querymt-utils/oauth", "querymt-agent-providers/oauth"]
 
 zbus-secret-service = ["querymt-utils/zbus-secret-service"]
