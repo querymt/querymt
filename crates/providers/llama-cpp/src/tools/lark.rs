@@ -958,6 +958,7 @@ mod tests {
                 ToolFormat::FunctionGemma => function_gemma_lark(tools, &tag, tier),
                 ToolFormat::Gemma4 => gemma4_lark(tools, &tag, tier),
                 ToolFormat::Inkling => inkling_lark(tools, &tag, tier),
+                ToolFormat::Flint => None,
             };
             lark.expect("grammar")
         }
@@ -1012,6 +1013,7 @@ mod tests {
                         ","
                     )
                 ),
+                ToolFormat::Flint => unreachable!("Flint uses GBNF"),
             }
         }
 

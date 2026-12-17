@@ -42,6 +42,10 @@
 
 ### Fixed
 
+- **llama.cpp: Flint 1.1 tool calls (#1390).** The `llama_cpp` provider now recognises Flint's
+  `<tool_call>NAME<arg_key>…</arg_key><arg_value>…</arg_value></tool_call>` format (it used to
+  pick Qwen3 JSON because the template also says `arguments`). Calls are parsed with schema-typed
+  values, including across stream chunks, several calls, and empty arguments.
 - **llama.cpp: Inkling 2 tool calls and reasoning (#1385).** With the update to
   llama.cpp 1.2.0 (#1387), the `llama_cpp` provider now reads Inkling's reply
   format: a tool call comes back as a tool call (the model's `<|message_model|>NAME<|content_invoke_tool_json|>{...}` block was

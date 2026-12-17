@@ -367,10 +367,15 @@ fn render_template(
         prompt_tail
     );
 
+    let mut preserved_tokens = known_preserved_tokens();
+    if tool_format == Some(ToolFormat::Flint) {
+        use crate::chat_format::flint::*;
+        preserved_tokens.extend([KEY_OPEN, KEY_CLOSE, VALUE_OPEN, VALUE_CLOSE].map(str::to_string));
+    }
     Ok(ChatTemplateResult {
         prompt,
         grammar,
-        preserved_tokens: known_preserved_tokens(),
+        preserved_tokens,
         additional_stops: known_stop_sequences(),
         starts_in_thinking,
         reasoning_format,

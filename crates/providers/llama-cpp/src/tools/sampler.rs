@@ -993,6 +993,7 @@ mod grammar_tests {
             ToolFormat::Lfm2 => Vocab::Lfm2,
             ToolFormat::FunctionGemma => Vocab::FunctionGemma,
             ToolFormat::Inkling => Vocab::Inkling,
+            ToolFormat::Flint => unreachable!("Flint has no checked-in tokenizer fixture"),
         }
     }
 
@@ -1192,6 +1193,7 @@ mod grammar_tests {
                 ToolFormat::Lfm2 => Vocab::Lfm2,
                 ToolFormat::FunctionGemma => Vocab::FunctionGemma,
                 ToolFormat::Inkling => Vocab::Inkling,
+                ToolFormat::Flint => unreachable!("Flint has no checked-in tokenizer fixture"),
             };
             assert_eq!(vocab_for(format), expected, "{format:?}");
         }
