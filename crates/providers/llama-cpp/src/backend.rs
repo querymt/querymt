@@ -240,8 +240,9 @@ fn fatal_hint(message: &str, recent: &[String]) -> String {
         FatalKind::UnsupportedGpu => "This is not a memory error: this build of the plugin has no \
              code this GPU and driver can run (a missing GPU architecture, or PTX the driver is too \
              old to compile). Use a plugin build made for this GPU: for example a Jetson Orin \
-             (sm_87) needs the arm64 cuda12.9 build, a Jetson Thor (sm_110) the cuda13.0 build. \
-             Updating the GPU driver can also help."
+             (sm_87) needs the cuda12.6 build, other arm64 NVIDIA GPUs (Jetson Thor, GB200, DGX \
+             Spark) the cuda13.0 build, which needs a driver 580 or newer. Updating the GPU \
+             driver can also help."
             .to_owned(),
         FatalKind::Unknown => "The cause is not clear from this message. GPU out-of-memory is one \
              possible cause, so is a plugin build with no code for this GPU's architecture or \

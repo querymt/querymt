@@ -51,10 +51,16 @@
   arguments against the tool's schema. A model that writes no tool name before
   a further call is accepted. With thinking off the template's effort is set
   to `none`.
-- **llama.cpp: CUDA aborts on Jetson (#1384, #1386).** The arm64 `cuda12.9` plugin
-  build now includes SM 87 (Jetson Orin), which could not run the code of
-  another architecture; a new arm64 `cuda13.0` build adds SM 110 (Jetson AGX
-  Thor). The fatal-abort message no longer blames memory for every error: with
+- **llama.cpp: CUDA aborts on Jetson (#1384, #1386).** Linux arm64 now has two
+  CUDA plugin builds, and the arm64 `cuda12.9` build is gone, so `stable-cuda12.9`
+  no longer resolves on arm64: switch to `stable-cuda12.6` (Jetson Orin) or
+  `stable-cuda13.0`. `cuda12.6` is built with the Jetson CUDA 12.6 toolkit for
+  SM 87 only, which is what JetPack 6 runs (a Jetson cannot run the code of
+  another architecture, and its driver cannot compile the PTX of a newer
+  toolkit). `cuda13.0` covers Jetson AGX Thor (SM 110), GH200, GB200 (SM 100),
+  GB300, DGX Spark and Graviton GPUs; it needs a driver 580 or newer. Both are
+  built on Ubuntu 22.04, so they need glibc 2.35 or newer. The fatal-abort
+  message no longer blames memory for every error: with
   `log = "off"` (the default) the plugin keeps ggml's last error lines and prints
   them with the abort, and says when the cause is a missing GPU architecture or
   an old driver. Running the provider in a supervised subprocess, so an abort

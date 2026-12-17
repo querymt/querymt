@@ -24,6 +24,14 @@ inputs:
   feature_tag:
     description: OCI tag suffix (e.g. default, metal, cuda12.9-sm80)
     required: true
+  max_glibc:
+    description: >
+      Highest glibc symbol version the built Linux library may require (e.g.
+      2.35). The build fails when the library needs a newer glibc, which would
+      keep the plugin from loading on the older distributions it targets.
+      Empty disables the check.
+    required: false
+    default: ""
   github_token:
     description: GitHub token for GHCR authentication
     required: true
@@ -124,6 +132,30 @@ runs:
         done
         if grep -q 'not found' "$RUNNER_TEMP/rocm-ldd.txt"; then
           echo "ROCm runtime dependencies could not be resolved" >&2
+          exit 1
+        fi
+
+    - name: Verify the glibc floor (Linux)
+      if: inputs.os == 'linux' && inputs.max_glibc != ''
+      shell: bash
+      env:
+        MAX_GLIBC: ${{ inputs.max_glibc }}
+      run: |
+        set -euo pipefail
+        library="target/${{ inputs.target }}/release/libqmt_$(echo '${{ inputs.crate }}' | tr '-' '_').so"
+        needed=$(objdump -T "$library" | grep -o 'GLIBC_[0-9][0-9.]*' | sed 's/^GLIBC_//' | sort -uV | tail -1)
+        echo "Highest glibc symbol version required: ${needed:-none} (limit ${MAX_GLIBC})"
+        if [[ -n "$needed" && "$(printf '%s\n%s\n' "$needed" "$MAX_GLIBC" | sort -V | tail -1)" != "$MAX_GLIBC" ]]; then
+          echo "::error::${library} requires glibc ${needed}, newer than the ${MAX_GLIBC} this build must run on" >&2
+          echo "Symbols at or above ${needed}:" >&2
+          objdump -T "$library" | grep "GLIBC_${needed}" >&2 || true
+          exit 1
+        fi
+        # CUDA, cuBLAS and cudart are linked statically; only the driver and
+        # NVML come from the host.
+        readelf -d "$library" | grep NEEDED
+        if readelf -d "$library" | grep NEEDED | grep -Eq 'lib(cudart|cublas|cublasLt)\.so'; then
+          echo "::error::${library} links the CUDA runtime dynamically; it must be self-contained" >&2
           exit 1
         fi
 

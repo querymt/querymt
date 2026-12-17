@@ -32,6 +32,14 @@ inputs:
     description: CUDA toolkit version (e.g. 12.9)
     required: false
     default: "12.9"
+  cuda_flavor:
+    description: >
+      Where the Linux CUDA toolkit comes from: "sbsa" (the server toolkit,
+      installed by setup-cuda) or "jetson" (the Jetson/Tegra toolkit from
+      NVIDIA's ubuntu2204/arm64 apt repository, as JetPack 6 ships it; needs an
+      Ubuntu 22.04 arm64 runner and a cuda_version that repository carries).
+    required: false
+    default: "sbsa"
   extra_env:
     description: >
       JSON object of additional environment variables to export
@@ -99,10 +107,51 @@ runs:
     # ── CUDA steps (conditional) ──────────────────────────────────────────
 
     - name: Set up CUDA toolkit
-      if: inputs.needs_cuda == 'true'
+      if: inputs.needs_cuda == 'true' && inputs.cuda_flavor != 'jetson'
       uses: mjun0812/setup-cuda@v1
       with:
         version: ${{ inputs.cuda_version }}
+
+    # The Jetson toolkit is the one JetPack 6 builds against: its cuBLAS is the
+    # Tegra flavour, and the plugin links cudart and cuBLAS statically, so that
+    # flavour is what ends up inside the artifact. Only what the llama.cpp CUDA
+    # build needs is installed (compiler, cudart, cuBLAS with its static
+    # archives, the libcuda and NVML stubs), not the multi-GB toolkit.
+    - name: Set up CUDA toolkit (Jetson)
+      if: inputs.needs_cuda == 'true' && inputs.cuda_flavor == 'jetson'
+      shell: bash
+      env:
+        CUDA_VERSION: ${{ inputs.cuda_version }}
+      run: |
+        set -euo pipefail
+        if [[ "$(uname -m)" != "aarch64" || "$(lsb_release -rs)" != "22.04" ]]; then
+          echo "::error::the jetson CUDA flavor needs an Ubuntu 22.04 arm64 runner (got $(uname -m), $(lsb_release -rs))" >&2
+          exit 1
+        fi
+        pkg_ver="${CUDA_VERSION/./-}"
+        cuda_home="/usr/local/cuda-${CUDA_VERSION}"
+
+        curl -fsSLO https://developer.download.nvidia.com/compute/cuda/repos/ubuntu2204/arm64/cuda-keyring_1.1-1_all.deb
+        sudo dpkg -i cuda-keyring_1.1-1_all.deb
+        sudo apt-get update
+        sudo apt-get install -y --no-install-recommends \
+          "cuda-nvcc-${pkg_ver}" \
+          "cuda-cudart-dev-${pkg_ver}" \
+          "libcublas-dev-${pkg_ver}" \
+          "cuda-nvml-dev-${pkg_ver}"
+
+        if [[ ! -x "$cuda_home/bin/nvcc" ]]; then
+          echo "::error::$cuda_home/bin/nvcc is missing after the install" >&2
+          exit 1
+        fi
+        {
+          echo "CUDA_PATH=$cuda_home"
+          echo "CUDA_HOME=$cuda_home"
+          echo "CUDA_TOOLKIT_ROOT_DIR=$cuda_home"
+          echo "LD_LIBRARY_PATH=$cuda_home/lib64:${LD_LIBRARY_PATH:-}"
+        } >> "$GITHUB_ENV"
+        echo "$cuda_home/bin" >> "$GITHUB_PATH"
+        "$cuda_home/bin/nvcc" --version
 
     - name: Add swap (Linux CUDA)
       # Hosted runners have 16GB RAM and only a small swapfile. Parallel nvcc

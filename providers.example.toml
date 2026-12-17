@@ -69,7 +69,8 @@ path = "oci://ghcr.io/querymt/xai:stable"
 [[providers]]
 name = "llama-cpp"
 path = "oci://ghcr.io/querymt/llama-cpp:stable"
-# GPU variants: stable-metal  stable-vulkan  stable-cuda12.9
+# GPU variants: stable-metal  stable-vulkan  stable-cuda12.9 (x86_64)
+#               stable-cuda12.6 (Jetson Orin)  stable-cuda13.0 (other arm64 NVIDIA)
 [providers.config]
 model = "/path/to/model.gguf"
 

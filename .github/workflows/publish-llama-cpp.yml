@@ -105,37 +105,46 @@ jobs:
             cuda_version: "12.9"
             extra_env: '{"CMAKE_POSITION_INDEPENDENT_CODE":"ON"}'
 
-          # ggml's default architecture list for CUDA 12.9 plus 87-real. Jetson Orin (sm_87) runs
-          # the cubin of its own architecture only: Tegra does not run the sm_86 cubin, and
-          # a JetPack 6 driver (CUDA 12.6) cannot JIT the PTX this toolkit emits (PTX ISA 8.8), so
-          # without 87-real the first kernel fails with cudaErrorUnsupportedPtxVersion (#1384).
-          # Keep the rest of the list in step with ggml/src/ggml-cuda/CMakeLists.txt.
+          # Linux arm64 CUDA has two builds, one per toolkit generation:
+          #
+          # cuda12.6 is for Jetson Orin (sm_87) on JetPack 6 (CUDA 12.6 driver, Ubuntu 22.04). It
+          # is built with the Jetson toolkit from NVIDIA's ubuntu2204/arm64 repository, so the
+          # cuBLAS linked into the plugin is the Tegra flavour, on an Ubuntu 22.04 runner so the
+          # glibc floor is JetPack's 2.35. Orin runs the cubin of its own architecture only: Tegra
+          # does not run the sm_86 cubin, so 87-real is the only target (#1384). CUDA 12.6 is
+          # older than the 12.8 that Blackwell needs, so this build is not for other arm64 GPUs.
           - os: linux
             arch: arm64
             target: aarch64-unknown-linux-gnu
-            runner: ubuntu-24.04-arm
+            runner: ubuntu-22.04-arm
             features: cuda
-            feature_tag: cuda12.9
+            feature_tag: cuda12.6
             needs_cuda: "true"
-            cuda_version: "12.9"
+            cuda_version: "12.6"
+            cuda_flavor: jetson
+            max_glibc: "2.35"
             extra_env: >-
-              {"CMAKE_CUDA_ARCHITECTURES":"50-virtual;61-virtual;70-virtual;75-virtual;80-virtual;86-real;87-real;89-real;90-virtual;120a-real;103-real;121a-real",
+              {"CMAKE_CUDA_ARCHITECTURES":"87-real",
                "CMAKE_POSITION_INDEPENDENT_CODE":"ON"}
 
-          # Jetson AGX Thor (sm_110, JetPack 7, CUDA 13 driver). CUDA 12.9 has no sm_110 (its
-          # Thor target was sm_101, renamed in CUDA 13), so Thor needs a CUDA 13 build with
-          # 110-real (#1386). ggml's CUDA 13 default list has no 110 and drops the pre-Turing
-          # architectures, which CUDA 13 no longer supports.
+          # cuda13.0 is for every other arm64 NVIDIA GPU: Jetson AGX Thor (sm_110, JetPack 7), the
+          # Grace Hopper and Grace Blackwell servers (GH200, GB200 sm_100, GB300 sm_103), DGX Spark
+          # (sm_121) and Graviton with a T4G (sm_75). It needs a driver >= 580 (CUDA 13); the CUDA
+          # runtime is linked statically, so an older driver cannot run it. CUDA 12.9 has no
+          # sm_110 (its Thor target was sm_101, renamed in CUDA 13), hence 110-real (#1386). The
+          # list is ggml's CUDA 13 default plus 100-real (GB200), 110-real and 87-real; CUDA 13
+          # drops the pre-Turing architectures. Ubuntu 22.04 keeps the glibc floor at 2.35.
           - os: linux
             arch: arm64
             target: aarch64-unknown-linux-gnu
-            runner: ubuntu-24.04-arm
+            runner: ubuntu-22.04-arm
             features: cuda
             feature_tag: cuda13.0
             needs_cuda: "true"
             cuda_version: "13.0"
+            max_glibc: "2.35"
             extra_env: >-
-              {"CMAKE_CUDA_ARCHITECTURES":"75-virtual;80-virtual;86-real;87-real;89-real;90-virtual;103-real;110-real;120a-real;121a-real",
+              {"CMAKE_CUDA_ARCHITECTURES":"75-virtual;80-virtual;86-real;87-real;89-real;90-virtual;100-real;103-real;110-real;120a-real;121a-real",
                "CMAKE_POSITION_INDEPENDENT_CODE":"ON"}
 
           # Linux ROCm: match llama.cpp's Linux Docker SDK and fat-build targets.
@@ -228,6 +237,7 @@ jobs:
           feature_tag: ${{ matrix.feature_tag }}
           needs_cuda: ${{ matrix.needs_cuda }}
           cuda_version: ${{ matrix.cuda_version || '12.9' }}
+          cuda_flavor: ${{ matrix.cuda_flavor || 'sbsa' }}
           extra_env: ${{ matrix.extra_env || '{}' }}
 
       # ── llama-cpp-specific build dependencies ───────────────────────────
@@ -310,6 +320,7 @@ jobs:
           target: ${{ matrix.target }}
           features: ${{ matrix.features }}
           feature_tag: ${{ matrix.feature_tag }}
+          max_glibc: ${{ matrix.max_glibc || '' }}
           github_token: ${{ secrets.GITHUB_TOKEN }}
           github_actor: ${{ github.actor }}
           repository_owner: ${{ github.repository_owner }}

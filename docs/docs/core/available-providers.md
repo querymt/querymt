@@ -186,8 +186,9 @@ Each native provider is published with multiple OCI tags corresponding to differ
 | `stable-metal` | macOS Metal GPU | macOS (x86_64, arm64) |
 | `stable-accelerate` | macOS Accelerate framework | macOS (x86_64, arm64) — izwi, mrs only |
 | `stable-vulkan` | Vulkan GPU | Linux (x86_64, arm64), Windows (x86_64) — llama-cpp only |
-| `stable-cuda12.9` | NVIDIA CUDA 12.9 | Linux (x86_64, arm64), Windows (x86_64) — llama-cpp only |
-| `stable-cuda13.0` | NVIDIA CUDA 13.0 (Jetson AGX Thor) | Linux arm64 — llama-cpp only |
+| `stable-cuda12.9` | NVIDIA CUDA 12.9 | Linux x86_64, Windows x86_64 — llama-cpp only |
+| `stable-cuda12.6` | NVIDIA CUDA 12.6 (Jetson Orin, JetPack 6) | Linux arm64 — llama-cpp only |
+| `stable-cuda13.0` | NVIDIA CUDA 13.0 (Jetson AGX Thor, GH200, GB200, GB300, DGX Spark, Graviton) | Linux arm64 — llama-cpp only |
 | `stable-rocm7.2` | AMD ROCm 7.2 | Linux x86_64 only - llama-cpp only; GPU runtime validation pending |
 | `stable-cuda12.9-sm80` | NVIDIA CUDA SM 80 | Linux x86_64 — izwi, mrs only |
 | `stable-cuda12.9-sm86` | NVIDIA CUDA SM 86 | Linux x86_64 — izwi, mrs only |
@@ -198,7 +199,7 @@ Each native provider is published with multiple OCI tags corresponding to differ
 Version-pinned variants follow the same pattern with the crate version prepended: `0.1.0-metal`, `0.1.0-cuda12.9-sm89`, etc.
 
 !!! note "llama-cpp CUDA vs. izwi/mrs CUDA"
-    `llama-cpp` uses a single combined `cuda12.9` build that covers the NVIDIA desktop and data-center GPUs (compiled code for the common architectures, PTX for JIT compilation on the others) — no SM selection needed. The arm64 build also carries SM 87 code for Jetson Orin: a Jetson cannot run the code of another architecture, and a JetPack 6 driver cannot JIT the build's PTX. Jetson AGX Thor (SM 110) needs the separate `cuda13.0` build, which has SM 110 code and needs a CUDA 13 driver (JetPack 7). `izwi` and `mrs` compile Flash Attention kernels ahead of time, which requires a specific SM architecture to be selected at build time.
+    `llama-cpp` uses a single combined `cuda12.9` build that covers the NVIDIA desktop and data-center GPUs (compiled code for the common architectures, PTX for JIT compilation on the others) — no SM selection needed. On Linux arm64 there are two CUDA builds instead. `cuda12.6` is for Jetson Orin (SM 87) on JetPack 6: it is built with the Jetson CUDA 12.6 toolkit and contains SM 87 code only, because a Jetson cannot run the code of another architecture and a JetPack 6 driver cannot JIT the PTX of a newer toolkit. `cuda13.0` is for every other arm64 NVIDIA GPU: Jetson AGX Thor (SM 110, JetPack 7), GH200, GB200 (SM 100), GB300, DGX Spark and Graviton instances with a T4G. It needs a driver 580 or newer (CUDA 13); on an older driver use the `vulkan` build. Both arm64 builds need glibc 2.35 or newer (Ubuntu 22.04, JetPack 6, Debian 12; not Amazon Linux 2023). `izwi` and `mrs` compile Flash Attention kernels ahead of time, which requires a specific SM architecture to be selected at build time.
 
     A fatal ggml error aborts the whole process. With `log = "off"` (the default) the plugin keeps ggml's last error lines and prints them with the abort message, together with advice that fits the error; a GPU architecture or driver mismatch is reported as such and not as out-of-memory.
 
@@ -217,8 +218,13 @@ Use this table to find the correct `cuda12.9-smXX` suffix for your GPU.
 | L4 / L40 / L40S | Ada Lovelace | 89 | `cuda12.9-sm89` |
 | RTX 5070 / 5070 Ti / 5080 / 5090 | Blackwell | 120 | `cuda12.9-sm120` |
 | B100 / B200 / GB200 | Blackwell | 120 | `cuda12.9-sm120` |
-| Jetson AGX Orin / Orin NX / Orin Nano | Ampere (aarch64) | 87 | `cuda12.9-sm87` (izwi, mrs); the llama-cpp arm64 `cuda12.9` build includes SM 87 |
+| Jetson AGX Orin / Orin NX / Orin Nano | Ampere (aarch64) | 87 | `cuda12.9-sm87` (izwi, mrs); llama-cpp: `cuda12.6` (arm64) |
 | Jetson AGX Thor | Blackwell (aarch64) | 110 | llama-cpp: `cuda13.0` (arm64) |
+| GH200 | Hopper (aarch64) | 90 | llama-cpp: `cuda13.0` (arm64) |
+| GB200 | Blackwell (aarch64) | 100 | llama-cpp: `cuda13.0` (arm64) |
+| GB300 | Blackwell Ultra (aarch64) | 103 | llama-cpp: `cuda13.0` (arm64) |
+| DGX Spark (GB10) | Blackwell (aarch64) | 121 | llama-cpp: `cuda13.0` (arm64) |
+| Graviton G5g (T4G) | Turing (aarch64) | 75 | llama-cpp: `cuda13.0` (arm64) |
 
 !!! tip "Not sure which SM your GPU is?"
     Run `nvidia-smi --query-gpu=compute_cap --format=csv,noheader` to print your GPU's compute capability (e.g. `8.9` = SM 89).
@@ -260,8 +266,9 @@ flowchart TD
     linux --> l_rocm["AMD GPU + ROCm 7.2 (x86_64)"]
     linux --> l_other["Other AMD / Intel GPU"]
     linux --> l_cpu["CPU only"]
-    l_nv -->|llama-cpp, Jetson AGX Thor| t_cuda13["stable-cuda13.0 (arm64)"]
-    l_nv -->|llama-cpp, other NVIDIA GPUs| t_cuda["stable-cuda12.9"]
+    l_nv -->|llama-cpp, Jetson Orin| t_cuda126["stable-cuda12.6 (arm64)"]
+    l_nv -->|llama-cpp, other arm64 NVIDIA GPUs| t_cuda13["stable-cuda13.0 (arm64, driver 580+)"]
+    l_nv -->|llama-cpp, x86_64 NVIDIA GPUs| t_cuda["stable-cuda12.9"]
     l_nv -->|izwi / mrs| t_sm["stable-cuda12.9-sm{XX} (see table above)"]
     l_rocm --> t_rocm["stable-rocm7.2 (llama-cpp; validation pending)"]
     l_other --> t_vulkan["stable-vulkan (llama-cpp only)"]
