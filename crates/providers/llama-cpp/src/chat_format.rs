@@ -346,7 +346,8 @@ fn flint_tool_rules(tools: &[Tool]) -> Option<ToolRuleSet> {
         let call_rule = format!("{prefix}-call");
         let schema = &tool.function.parameters;
         let required = required_params(schema);
-        let mut parameter_refs = Vec::new();
+        let mut required_refs = Vec::new();
+        let mut optional_refs = Vec::new();
         if let Some(props) = schema.get("properties").and_then(|v| v.as_object()) {
             for (param_name, param_schema) in props {
                 let param_rule = format!("{prefix}-{}-param", sanitize_rule_name(param_name));
@@ -356,17 +357,26 @@ fn flint_tool_rules(tools: &[Tool]) -> Option<ToolRuleSet> {
                     "{value_rule} ::= {value_expr}\n{param_rule} ::= \"{KEY_OPEN}{param_name}{KEY_CLOSE}\" ws \"{VALUE_OPEN}\" {value_rule} \"{VALUE_CLOSE}\" ws"
                 ));
                 if required.contains(param_name.as_str()) {
-                    parameter_refs.push(param_rule);
+                    required_refs.push(param_rule);
                 } else {
-                    parameter_refs.push(format!("({param_rule})?"));
+                    optional_refs.push(param_rule);
                 }
             }
         }
-        let params = if parameter_refs.is_empty() {
-            String::new()
-        } else {
-            format!(" {}", parameter_refs.join(" "))
-        };
+        // Required parameters stay in schema order (llama.cpp's tagged autoparser).
+        // Optional parameters may appear in any order and number, including repeats.
+        let mut params = String::new();
+        if !required_refs.is_empty() {
+            params.push(' ');
+            params.push_str(&required_refs.join(" "));
+        }
+        if !optional_refs.is_empty() {
+            let opt_rule = format!("{prefix}-opt");
+            rule_blocks.push(format!("{opt_rule} ::= {}", optional_refs.join(" | ")));
+            params.push(' ');
+            params.push_str(&opt_rule);
+            params.push('*');
+        }
         rule_blocks.push(format!(
             "{call_rule} ::= \"{}\"{params}",
             tool.function.name
@@ -1457,6 +1467,11 @@ mod tests {
         assert!(grammar.grammar.contains("<arg_key>pattern</arg_key>"));
         assert!(grammar.grammar.contains("json-number"));
         assert!(grammar.grammar.contains("\"true\" | \"false\""));
+        assert!(
+            grammar.grammar.contains("flint-0-opt*"),
+            "optional arguments may appear in any order: {}",
+            grammar.grammar
+        );
         assert!(ToolFormat::Flint.grammar(&[]).is_none());
     }
 
