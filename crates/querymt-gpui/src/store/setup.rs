@@ -118,10 +118,11 @@ impl Readiness {
     }
 }
 
-/// Providers that run locally and take no credentials at all. Only these
-/// count as ready without a sign-in or a key: any other provider reporting
-/// neither (e.g. a configured plugin that failed to load) still needs setup.
-const CREDENTIAL_FREE_PROVIDERS: &[&str] = &["llama_cpp"];
+/// Native local providers (llama.cpp, mistral.rs, izwi; by factory name)
+/// that take no credentials at all. Only these count as ready without a
+/// sign-in or a key: any other provider reporting neither (e.g. a configured
+/// plugin that failed to load) still needs setup.
+const CREDENTIAL_FREE_PROVIDERS: &[&str] = &["llama_cpp", "mistralrs", "izwi"];
 
 impl ProviderAuth {
     /// A local provider that needs no sign-in or API key.
@@ -455,7 +456,7 @@ mod tests {
     }
 
     #[test]
-    fn only_llama_cpp_is_usable_without_credentials() {
+    fn local_providers_are_usable_without_credentials() {
         // What the agent reports for a provider with no sign-in and no key.
         let providers = |id: &str| -> Check {
             let mut rt = auth_agent();
@@ -470,7 +471,9 @@ mod tests {
                 .check(CheckId::Providers)
                 .clone()
         };
-        assert_eq!(providers("llama_cpp").status, CheckStatus::Ok);
+        for local in ["llama_cpp", "mistralrs", "izwi"] {
+            assert_eq!(providers(local).status, CheckStatus::Ok, "{local}");
+        }
         assert_eq!(providers("openai").status, CheckStatus::Blocked);
     }
 
