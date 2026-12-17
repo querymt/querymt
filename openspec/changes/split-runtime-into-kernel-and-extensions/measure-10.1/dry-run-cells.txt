@@ -1,9 +1,9 @@
-# cell-driver.sh; dry-run=1; worktree /Users/wiking/.qmt/worktrees/f75e5920a7749002/01a28369-5e25-7333-a41f-c4e21f759d45; log /Users/wiking/.qmt/worktrees/f75e5920a7749002/01a28369-5e25-7333-a41f-c4e21f759d45/openspec/changes/split-runtime-into-kernel-and-extensions/measure-10.1/raw-cells.tsv; keep directory /Users/wiking/m10-keep
+# cell-driver.sh; dry-run=1; worktree /Users/wiking/.qmt/worktrees/f75e5920a7749002/01a283a8-b7df-7189-ac8a-ac78e66c629c; log /Users/wiking/.qmt/worktrees/f75e5920a7749002/01a283a8-b7df-7189-ac8a-ac78e66c629c/openspec/changes/split-runtime-into-kernel-and-extensions/measure-10.1/raw-cells.tsv; keep directory /Users/wiking/m10-keep
 # RUSTC_WRAPPER=sccache
 # each run: the warm-up (the command on the unmodified file), the load wait, then one call of scripts/measure-agent-edit-loop.sh with MEASURE_WARM=0: the probe edit (shift mode, one line inserted after PROBE_LINE), the command, the restore of the file; its result line is logged
 # CARGO_TARGET_DIR is unset: the edit loop uses this worktree's own target/
 # PYO3_PYTHON=/opt/homebrew/bin/python3.15 (as in 8.10)
-# commit 0ede6adf9; git worktree list | wc -l = 39 (must be the same at the end)
+# commit 18b1e8b36; git worktree list | wc -l = 39 (must be the same at the end)
 + rustc -V
 + cargo nextest --version
 + mkdir -p /Users/wiking/m10-keep
@@ -13,170 +13,184 @@ probe kernel: crates/agent-kernel/src/agent/session_actor.rs:53: fn parse_transp
   single-line fn ... {: True; names 'fn parse_transport_model_id(': True; inside a cfg(test)/test-support item (heuristic): no; file has 8129 lines
 # group kernel
 # cell kernel/t-kernel (probe kernel, crates/agent-kernel/src/agent/session_actor.rs:53)
-+ df -h /Users/wiking/.qmt/worktrees/f75e5920a7749002/01a28369-5e25-7333-a41f-c4e21f759d45
++ df -h /Users/wiking/.qmt/worktrees/f75e5920a7749002/01a283a8-b7df-7189-ac8a-ac78e66c629c
 # stop (exit 6) if the Avail column of df -k of the worktree is below 60 GiB (62914560 KiB)
 + git status --short -- . :\(exclude,glob\)openspec/changes/split-runtime-into-kernel-and-extensions/measure-10.1/raw-\*
 # stop (exit 5) if that output is not empty
 + cargo t-kernel --no-run
 # the warm-up above: unmodified file, output discarded, failure ignored
-# wait_idle: uptime 1-minute load < 3 and no cargo/rustc/rustdoc/cargo-nextest in ps; poll 15 s, cap 900 s, then exit 4, nothing measured
+# wait_idle: uptime 1-minute load < 3 and no cargo/rustc/rustdoc/cargo-nextest in ps; poll 15 s, cap 900 s, then exit 4, nothing measured; each poll that waits prints one progress line (time, load, the blocking processes, seconds waited) to stdout, not to the log
+# kernel/t-kernel/run1 (output captured) starts <HH:MM:SS>
 + env MEASURE_WARM=0 PROBE_LINE=53 scripts/measure-agent-edit-loop.sh crates/agent-kernel/src/agent/session_actor.rs shift kernel/t-kernel/run1 cargo t-kernel --no-run
-+ append to openspec/changes/split-runtime-into-kernel-and-extensions/measure-10.1/raw-cells.tsv: <date>	<rustc -V>	<load>	0ede6adf9	kernel/t-kernel/run1	<result line of the measure script>
++ append to openspec/changes/split-runtime-into-kernel-and-extensions/measure-10.1/raw-cells.tsv: <date>	<rustc -V>	<load>	18b1e8b36	kernel/t-kernel/run1	<result line of the measure script>
 + git status --short -- . :\(exclude,glob\)openspec/changes/split-runtime-into-kernel-and-extensions/measure-10.1/raw-\*
 # stop (exit 5) if that output is not empty
-+ df -h /Users/wiking/.qmt/worktrees/f75e5920a7749002/01a28369-5e25-7333-a41f-c4e21f759d45
++ df -h /Users/wiking/.qmt/worktrees/f75e5920a7749002/01a283a8-b7df-7189-ac8a-ac78e66c629c
 # stop (exit 6) if the Avail column of df -k of the worktree is below 60 GiB (62914560 KiB)
 + git status --short -- . :\(exclude,glob\)openspec/changes/split-runtime-into-kernel-and-extensions/measure-10.1/raw-\*
 # stop (exit 5) if that output is not empty
 + cargo t-kernel --no-run
 # the warm-up above: unmodified file, output discarded, failure ignored
-# wait_idle: uptime 1-minute load < 3 and no cargo/rustc/rustdoc/cargo-nextest in ps; poll 15 s, cap 900 s, then exit 4, nothing measured
+# wait_idle: uptime 1-minute load < 3 and no cargo/rustc/rustdoc/cargo-nextest in ps; poll 15 s, cap 900 s, then exit 4, nothing measured; each poll that waits prints one progress line (time, load, the blocking processes, seconds waited) to stdout, not to the log
+# kernel/t-kernel/run2 (output captured) starts <HH:MM:SS>
 + env MEASURE_WARM=0 PROBE_LINE=53 scripts/measure-agent-edit-loop.sh crates/agent-kernel/src/agent/session_actor.rs shift kernel/t-kernel/run2 cargo t-kernel --no-run
-+ append to openspec/changes/split-runtime-into-kernel-and-extensions/measure-10.1/raw-cells.tsv: <date>	<rustc -V>	<load>	0ede6adf9	kernel/t-kernel/run2	<result line of the measure script>
++ append to openspec/changes/split-runtime-into-kernel-and-extensions/measure-10.1/raw-cells.tsv: <date>	<rustc -V>	<load>	18b1e8b36	kernel/t-kernel/run2	<result line of the measure script>
 + git status --short -- . :\(exclude,glob\)openspec/changes/split-runtime-into-kernel-and-extensions/measure-10.1/raw-\*
 # stop (exit 5) if that output is not empty
 # if wall(run1) and wall(run2) differ by more than 10% (of the smaller) and by more than 1 s: run 3 with the same command, all three logged
 # cell kernel/cl-kernel (probe kernel, crates/agent-kernel/src/agent/session_actor.rs:53)
-+ df -h /Users/wiking/.qmt/worktrees/f75e5920a7749002/01a28369-5e25-7333-a41f-c4e21f759d45
++ df -h /Users/wiking/.qmt/worktrees/f75e5920a7749002/01a283a8-b7df-7189-ac8a-ac78e66c629c
 # stop (exit 6) if the Avail column of df -k of the worktree is below 60 GiB (62914560 KiB)
 + git status --short -- . :\(exclude,glob\)openspec/changes/split-runtime-into-kernel-and-extensions/measure-10.1/raw-\*
 # stop (exit 5) if that output is not empty
 + cargo cl-kernel
 # the warm-up above: unmodified file, output discarded, failure ignored
-# wait_idle: uptime 1-minute load < 3 and no cargo/rustc/rustdoc/cargo-nextest in ps; poll 15 s, cap 900 s, then exit 4, nothing measured
+# wait_idle: uptime 1-minute load < 3 and no cargo/rustc/rustdoc/cargo-nextest in ps; poll 15 s, cap 900 s, then exit 4, nothing measured; each poll that waits prints one progress line (time, load, the blocking processes, seconds waited) to stdout, not to the log
+# kernel/cl-kernel/run1 (output captured) starts <HH:MM:SS>
 + env MEASURE_WARM=0 PROBE_LINE=53 scripts/measure-agent-edit-loop.sh crates/agent-kernel/src/agent/session_actor.rs shift kernel/cl-kernel/run1 cargo cl-kernel
-+ append to openspec/changes/split-runtime-into-kernel-and-extensions/measure-10.1/raw-cells.tsv: <date>	<rustc -V>	<load>	0ede6adf9	kernel/cl-kernel/run1	<result line of the measure script>
++ append to openspec/changes/split-runtime-into-kernel-and-extensions/measure-10.1/raw-cells.tsv: <date>	<rustc -V>	<load>	18b1e8b36	kernel/cl-kernel/run1	<result line of the measure script>
 + git status --short -- . :\(exclude,glob\)openspec/changes/split-runtime-into-kernel-and-extensions/measure-10.1/raw-\*
 # stop (exit 5) if that output is not empty
-+ df -h /Users/wiking/.qmt/worktrees/f75e5920a7749002/01a28369-5e25-7333-a41f-c4e21f759d45
++ df -h /Users/wiking/.qmt/worktrees/f75e5920a7749002/01a283a8-b7df-7189-ac8a-ac78e66c629c
 # stop (exit 6) if the Avail column of df -k of the worktree is below 60 GiB (62914560 KiB)
 + git status --short -- . :\(exclude,glob\)openspec/changes/split-runtime-into-kernel-and-extensions/measure-10.1/raw-\*
 # stop (exit 5) if that output is not empty
 + cargo cl-kernel
 # the warm-up above: unmodified file, output discarded, failure ignored
-# wait_idle: uptime 1-minute load < 3 and no cargo/rustc/rustdoc/cargo-nextest in ps; poll 15 s, cap 900 s, then exit 4, nothing measured
+# wait_idle: uptime 1-minute load < 3 and no cargo/rustc/rustdoc/cargo-nextest in ps; poll 15 s, cap 900 s, then exit 4, nothing measured; each poll that waits prints one progress line (time, load, the blocking processes, seconds waited) to stdout, not to the log
+# kernel/cl-kernel/run2 (output captured) starts <HH:MM:SS>
 + env MEASURE_WARM=0 PROBE_LINE=53 scripts/measure-agent-edit-loop.sh crates/agent-kernel/src/agent/session_actor.rs shift kernel/cl-kernel/run2 cargo cl-kernel
-+ append to openspec/changes/split-runtime-into-kernel-and-extensions/measure-10.1/raw-cells.tsv: <date>	<rustc -V>	<load>	0ede6adf9	kernel/cl-kernel/run2	<result line of the measure script>
++ append to openspec/changes/split-runtime-into-kernel-and-extensions/measure-10.1/raw-cells.tsv: <date>	<rustc -V>	<load>	18b1e8b36	kernel/cl-kernel/run2	<result line of the measure script>
 + git status --short -- . :\(exclude,glob\)openspec/changes/split-runtime-into-kernel-and-extensions/measure-10.1/raw-\*
 # stop (exit 5) if that output is not empty
 # if wall(run1) and wall(run2) differ by more than 10% (of the smaller) and by more than 1 s: run 3 with the same command, all three logged
 # cell kernel/t-agent (probe kernel, crates/agent-kernel/src/agent/session_actor.rs:53)
-+ df -h /Users/wiking/.qmt/worktrees/f75e5920a7749002/01a28369-5e25-7333-a41f-c4e21f759d45
++ df -h /Users/wiking/.qmt/worktrees/f75e5920a7749002/01a283a8-b7df-7189-ac8a-ac78e66c629c
 # stop (exit 6) if the Avail column of df -k of the worktree is below 60 GiB (62914560 KiB)
 + git status --short -- . :\(exclude,glob\)openspec/changes/split-runtime-into-kernel-and-extensions/measure-10.1/raw-\*
 # stop (exit 5) if that output is not empty
 + cargo t-agent --no-run
 # the warm-up above: unmodified file, output discarded, failure ignored
-# wait_idle: uptime 1-minute load < 3 and no cargo/rustc/rustdoc/cargo-nextest in ps; poll 15 s, cap 900 s, then exit 4, nothing measured
+# wait_idle: uptime 1-minute load < 3 and no cargo/rustc/rustdoc/cargo-nextest in ps; poll 15 s, cap 900 s, then exit 4, nothing measured; each poll that waits prints one progress line (time, load, the blocking processes, seconds waited) to stdout, not to the log
+# kernel/t-agent/run1 (output captured) starts <HH:MM:SS>
 + env MEASURE_WARM=0 PROBE_LINE=53 scripts/measure-agent-edit-loop.sh crates/agent-kernel/src/agent/session_actor.rs shift kernel/t-agent/run1 cargo t-agent --no-run
-+ append to openspec/changes/split-runtime-into-kernel-and-extensions/measure-10.1/raw-cells.tsv: <date>	<rustc -V>	<load>	0ede6adf9	kernel/t-agent/run1	<result line of the measure script>
++ append to openspec/changes/split-runtime-into-kernel-and-extensions/measure-10.1/raw-cells.tsv: <date>	<rustc -V>	<load>	18b1e8b36	kernel/t-agent/run1	<result line of the measure script>
 + git status --short -- . :\(exclude,glob\)openspec/changes/split-runtime-into-kernel-and-extensions/measure-10.1/raw-\*
 # stop (exit 5) if that output is not empty
-+ df -h /Users/wiking/.qmt/worktrees/f75e5920a7749002/01a28369-5e25-7333-a41f-c4e21f759d45
++ df -h /Users/wiking/.qmt/worktrees/f75e5920a7749002/01a283a8-b7df-7189-ac8a-ac78e66c629c
 # stop (exit 6) if the Avail column of df -k of the worktree is below 60 GiB (62914560 KiB)
 + git status --short -- . :\(exclude,glob\)openspec/changes/split-runtime-into-kernel-and-extensions/measure-10.1/raw-\*
 # stop (exit 5) if that output is not empty
 + cargo t-agent --no-run
 # the warm-up above: unmodified file, output discarded, failure ignored
-# wait_idle: uptime 1-minute load < 3 and no cargo/rustc/rustdoc/cargo-nextest in ps; poll 15 s, cap 900 s, then exit 4, nothing measured
+# wait_idle: uptime 1-minute load < 3 and no cargo/rustc/rustdoc/cargo-nextest in ps; poll 15 s, cap 900 s, then exit 4, nothing measured; each poll that waits prints one progress line (time, load, the blocking processes, seconds waited) to stdout, not to the log
+# kernel/t-agent/run2 (output captured) starts <HH:MM:SS>
 + env MEASURE_WARM=0 PROBE_LINE=53 scripts/measure-agent-edit-loop.sh crates/agent-kernel/src/agent/session_actor.rs shift kernel/t-agent/run2 cargo t-agent --no-run
-+ append to openspec/changes/split-runtime-into-kernel-and-extensions/measure-10.1/raw-cells.tsv: <date>	<rustc -V>	<load>	0ede6adf9	kernel/t-agent/run2	<result line of the measure script>
++ append to openspec/changes/split-runtime-into-kernel-and-extensions/measure-10.1/raw-cells.tsv: <date>	<rustc -V>	<load>	18b1e8b36	kernel/t-agent/run2	<result line of the measure script>
 + git status --short -- . :\(exclude,glob\)openspec/changes/split-runtime-into-kernel-and-extensions/measure-10.1/raw-\*
 # stop (exit 5) if that output is not empty
 # if wall(run1) and wall(run2) differ by more than 10% (of the smaller) and by more than 1 s: run 3 with the same command, all three logged
 # cell kernel/t-mesh (probe kernel, crates/agent-kernel/src/agent/session_actor.rs:53)
-+ df -h /Users/wiking/.qmt/worktrees/f75e5920a7749002/01a28369-5e25-7333-a41f-c4e21f759d45
++ df -h /Users/wiking/.qmt/worktrees/f75e5920a7749002/01a283a8-b7df-7189-ac8a-ac78e66c629c
 # stop (exit 6) if the Avail column of df -k of the worktree is below 60 GiB (62914560 KiB)
 + git status --short -- . :\(exclude,glob\)openspec/changes/split-runtime-into-kernel-and-extensions/measure-10.1/raw-\*
 # stop (exit 5) if that output is not empty
 + cargo t-mesh --no-run
 # the warm-up above: unmodified file, output discarded, failure ignored
-# wait_idle: uptime 1-minute load < 3 and no cargo/rustc/rustdoc/cargo-nextest in ps; poll 15 s, cap 900 s, then exit 4, nothing measured
+# wait_idle: uptime 1-minute load < 3 and no cargo/rustc/rustdoc/cargo-nextest in ps; poll 15 s, cap 900 s, then exit 4, nothing measured; each poll that waits prints one progress line (time, load, the blocking processes, seconds waited) to stdout, not to the log
+# kernel/t-mesh/run1 (output captured) starts <HH:MM:SS>
 + env MEASURE_WARM=0 PROBE_LINE=53 scripts/measure-agent-edit-loop.sh crates/agent-kernel/src/agent/session_actor.rs shift kernel/t-mesh/run1 cargo t-mesh --no-run
-+ append to openspec/changes/split-runtime-into-kernel-and-extensions/measure-10.1/raw-cells.tsv: <date>	<rustc -V>	<load>	0ede6adf9	kernel/t-mesh/run1	<result line of the measure script>
++ append to openspec/changes/split-runtime-into-kernel-and-extensions/measure-10.1/raw-cells.tsv: <date>	<rustc -V>	<load>	18b1e8b36	kernel/t-mesh/run1	<result line of the measure script>
 + git status --short -- . :\(exclude,glob\)openspec/changes/split-runtime-into-kernel-and-extensions/measure-10.1/raw-\*
 # stop (exit 5) if that output is not empty
-+ df -h /Users/wiking/.qmt/worktrees/f75e5920a7749002/01a28369-5e25-7333-a41f-c4e21f759d45
++ df -h /Users/wiking/.qmt/worktrees/f75e5920a7749002/01a283a8-b7df-7189-ac8a-ac78e66c629c
 # stop (exit 6) if the Avail column of df -k of the worktree is below 60 GiB (62914560 KiB)
 + git status --short -- . :\(exclude,glob\)openspec/changes/split-runtime-into-kernel-and-extensions/measure-10.1/raw-\*
 # stop (exit 5) if that output is not empty
 + cargo t-mesh --no-run
 # the warm-up above: unmodified file, output discarded, failure ignored
-# wait_idle: uptime 1-minute load < 3 and no cargo/rustc/rustdoc/cargo-nextest in ps; poll 15 s, cap 900 s, then exit 4, nothing measured
+# wait_idle: uptime 1-minute load < 3 and no cargo/rustc/rustdoc/cargo-nextest in ps; poll 15 s, cap 900 s, then exit 4, nothing measured; each poll that waits prints one progress line (time, load, the blocking processes, seconds waited) to stdout, not to the log
+# kernel/t-mesh/run2 (output captured) starts <HH:MM:SS>
 + env MEASURE_WARM=0 PROBE_LINE=53 scripts/measure-agent-edit-loop.sh crates/agent-kernel/src/agent/session_actor.rs shift kernel/t-mesh/run2 cargo t-mesh --no-run
-+ append to openspec/changes/split-runtime-into-kernel-and-extensions/measure-10.1/raw-cells.tsv: <date>	<rustc -V>	<load>	0ede6adf9	kernel/t-mesh/run2	<result line of the measure script>
++ append to openspec/changes/split-runtime-into-kernel-and-extensions/measure-10.1/raw-cells.tsv: <date>	<rustc -V>	<load>	18b1e8b36	kernel/t-mesh/run2	<result line of the measure script>
 + git status --short -- . :\(exclude,glob\)openspec/changes/split-runtime-into-kernel-and-extensions/measure-10.1/raw-\*
 # stop (exit 5) if that output is not empty
 # if wall(run1) and wall(run2) differ by more than 10% (of the smaller) and by more than 1 s: run 3 with the same command, all three logged
 # cell kernel/t-delegation (probe kernel, crates/agent-kernel/src/agent/session_actor.rs:53)
-+ df -h /Users/wiking/.qmt/worktrees/f75e5920a7749002/01a28369-5e25-7333-a41f-c4e21f759d45
++ df -h /Users/wiking/.qmt/worktrees/f75e5920a7749002/01a283a8-b7df-7189-ac8a-ac78e66c629c
 # stop (exit 6) if the Avail column of df -k of the worktree is below 60 GiB (62914560 KiB)
 + git status --short -- . :\(exclude,glob\)openspec/changes/split-runtime-into-kernel-and-extensions/measure-10.1/raw-\*
 # stop (exit 5) if that output is not empty
 + cargo t-delegation --no-run
 # the warm-up above: unmodified file, output discarded, failure ignored
-# wait_idle: uptime 1-minute load < 3 and no cargo/rustc/rustdoc/cargo-nextest in ps; poll 15 s, cap 900 s, then exit 4, nothing measured
+# wait_idle: uptime 1-minute load < 3 and no cargo/rustc/rustdoc/cargo-nextest in ps; poll 15 s, cap 900 s, then exit 4, nothing measured; each poll that waits prints one progress line (time, load, the blocking processes, seconds waited) to stdout, not to the log
+# kernel/t-delegation/run1 (output captured) starts <HH:MM:SS>
 + env MEASURE_WARM=0 PROBE_LINE=53 scripts/measure-agent-edit-loop.sh crates/agent-kernel/src/agent/session_actor.rs shift kernel/t-delegation/run1 cargo t-delegation --no-run
-+ append to openspec/changes/split-runtime-into-kernel-and-extensions/measure-10.1/raw-cells.tsv: <date>	<rustc -V>	<load>	0ede6adf9	kernel/t-delegation/run1	<result line of the measure script>
++ append to openspec/changes/split-runtime-into-kernel-and-extensions/measure-10.1/raw-cells.tsv: <date>	<rustc -V>	<load>	18b1e8b36	kernel/t-delegation/run1	<result line of the measure script>
 + git status --short -- . :\(exclude,glob\)openspec/changes/split-runtime-into-kernel-and-extensions/measure-10.1/raw-\*
 # stop (exit 5) if that output is not empty
-+ df -h /Users/wiking/.qmt/worktrees/f75e5920a7749002/01a28369-5e25-7333-a41f-c4e21f759d45
++ df -h /Users/wiking/.qmt/worktrees/f75e5920a7749002/01a283a8-b7df-7189-ac8a-ac78e66c629c
 # stop (exit 6) if the Avail column of df -k of the worktree is below 60 GiB (62914560 KiB)
 + git status --short -- . :\(exclude,glob\)openspec/changes/split-runtime-into-kernel-and-extensions/measure-10.1/raw-\*
 # stop (exit 5) if that output is not empty
 + cargo t-delegation --no-run
 # the warm-up above: unmodified file, output discarded, failure ignored
-# wait_idle: uptime 1-minute load < 3 and no cargo/rustc/rustdoc/cargo-nextest in ps; poll 15 s, cap 900 s, then exit 4, nothing measured
+# wait_idle: uptime 1-minute load < 3 and no cargo/rustc/rustdoc/cargo-nextest in ps; poll 15 s, cap 900 s, then exit 4, nothing measured; each poll that waits prints one progress line (time, load, the blocking processes, seconds waited) to stdout, not to the log
+# kernel/t-delegation/run2 (output captured) starts <HH:MM:SS>
 + env MEASURE_WARM=0 PROBE_LINE=53 scripts/measure-agent-edit-loop.sh crates/agent-kernel/src/agent/session_actor.rs shift kernel/t-delegation/run2 cargo t-delegation --no-run
-+ append to openspec/changes/split-runtime-into-kernel-and-extensions/measure-10.1/raw-cells.tsv: <date>	<rustc -V>	<load>	0ede6adf9	kernel/t-delegation/run2	<result line of the measure script>
++ append to openspec/changes/split-runtime-into-kernel-and-extensions/measure-10.1/raw-cells.tsv: <date>	<rustc -V>	<load>	18b1e8b36	kernel/t-delegation/run2	<result line of the measure script>
 + git status --short -- . :\(exclude,glob\)openspec/changes/split-runtime-into-kernel-and-extensions/measure-10.1/raw-\*
 # stop (exit 5) if that output is not empty
 # if wall(run1) and wall(run2) differ by more than 10% (of the smaller) and by more than 1 s: run 3 with the same command, all three logged
 # cell kernel/t-skills (probe kernel, crates/agent-kernel/src/agent/session_actor.rs:53)
-+ df -h /Users/wiking/.qmt/worktrees/f75e5920a7749002/01a28369-5e25-7333-a41f-c4e21f759d45
++ df -h /Users/wiking/.qmt/worktrees/f75e5920a7749002/01a283a8-b7df-7189-ac8a-ac78e66c629c
 # stop (exit 6) if the Avail column of df -k of the worktree is below 60 GiB (62914560 KiB)
 + git status --short -- . :\(exclude,glob\)openspec/changes/split-runtime-into-kernel-and-extensions/measure-10.1/raw-\*
 # stop (exit 5) if that output is not empty
 + cargo t-skills --no-run
 # the warm-up above: unmodified file, output discarded, failure ignored
-# wait_idle: uptime 1-minute load < 3 and no cargo/rustc/rustdoc/cargo-nextest in ps; poll 15 s, cap 900 s, then exit 4, nothing measured
+# wait_idle: uptime 1-minute load < 3 and no cargo/rustc/rustdoc/cargo-nextest in ps; poll 15 s, cap 900 s, then exit 4, nothing measured; each poll that waits prints one progress line (time, load, the blocking processes, seconds waited) to stdout, not to the log
+# kernel/t-skills/run1 (output captured) starts <HH:MM:SS>
 + env MEASURE_WARM=0 PROBE_LINE=53 scripts/measure-agent-edit-loop.sh crates/agent-kernel/src/agent/session_actor.rs shift kernel/t-skills/run1 cargo t-skills --no-run
-+ append to openspec/changes/split-runtime-into-kernel-and-extensions/measure-10.1/raw-cells.tsv: <date>	<rustc -V>	<load>	0ede6adf9	kernel/t-skills/run1	<result line of the measure script>
++ append to openspec/changes/split-runtime-into-kernel-and-extensions/measure-10.1/raw-cells.tsv: <date>	<rustc -V>	<load>	18b1e8b36	kernel/t-skills/run1	<result line of the measure script>
 + git status --short -- . :\(exclude,glob\)openspec/changes/split-runtime-into-kernel-and-extensions/measure-10.1/raw-\*
 # stop (exit 5) if that output is not empty
-+ df -h /Users/wiking/.qmt/worktrees/f75e5920a7749002/01a28369-5e25-7333-a41f-c4e21f759d45
++ df -h /Users/wiking/.qmt/worktrees/f75e5920a7749002/01a283a8-b7df-7189-ac8a-ac78e66c629c
 # stop (exit 6) if the Avail column of df -k of the worktree is below 60 GiB (62914560 KiB)
 + git status --short -- . :\(exclude,glob\)openspec/changes/split-runtime-into-kernel-and-extensions/measure-10.1/raw-\*
 # stop (exit 5) if that output is not empty
 + cargo t-skills --no-run
 # the warm-up above: unmodified file, output discarded, failure ignored
-# wait_idle: uptime 1-minute load < 3 and no cargo/rustc/rustdoc/cargo-nextest in ps; poll 15 s, cap 900 s, then exit 4, nothing measured
+# wait_idle: uptime 1-minute load < 3 and no cargo/rustc/rustdoc/cargo-nextest in ps; poll 15 s, cap 900 s, then exit 4, nothing measured; each poll that waits prints one progress line (time, load, the blocking processes, seconds waited) to stdout, not to the log
+# kernel/t-skills/run2 (output captured) starts <HH:MM:SS>
 + env MEASURE_WARM=0 PROBE_LINE=53 scripts/measure-agent-edit-loop.sh crates/agent-kernel/src/agent/session_actor.rs shift kernel/t-skills/run2 cargo t-skills --no-run
-+ append to openspec/changes/split-runtime-into-kernel-and-extensions/measure-10.1/raw-cells.tsv: <date>	<rustc -V>	<load>	0ede6adf9	kernel/t-skills/run2	<result line of the measure script>
++ append to openspec/changes/split-runtime-into-kernel-and-extensions/measure-10.1/raw-cells.tsv: <date>	<rustc -V>	<load>	18b1e8b36	kernel/t-skills/run2	<result line of the measure script>
 + git status --short -- . :\(exclude,glob\)openspec/changes/split-runtime-into-kernel-and-extensions/measure-10.1/raw-\*
 # stop (exit 5) if that output is not empty
 # if wall(run1) and wall(run2) differ by more than 10% (of the smaller) and by more than 1 s: run 3 with the same command, all three logged
 # cell kernel/t-acp (probe kernel, crates/agent-kernel/src/agent/session_actor.rs:53)
-+ df -h /Users/wiking/.qmt/worktrees/f75e5920a7749002/01a28369-5e25-7333-a41f-c4e21f759d45
++ df -h /Users/wiking/.qmt/worktrees/f75e5920a7749002/01a283a8-b7df-7189-ac8a-ac78e66c629c
 # stop (exit 6) if the Avail column of df -k of the worktree is below 60 GiB (62914560 KiB)
 + git status --short -- . :\(exclude,glob\)openspec/changes/split-runtime-into-kernel-and-extensions/measure-10.1/raw-\*
 # stop (exit 5) if that output is not empty
 + cargo t-acp --no-run
 # the warm-up above: unmodified file, output discarded, failure ignored
-# wait_idle: uptime 1-minute load < 3 and no cargo/rustc/rustdoc/cargo-nextest in ps; poll 15 s, cap 900 s, then exit 4, nothing measured
+# wait_idle: uptime 1-minute load < 3 and no cargo/rustc/rustdoc/cargo-nextest in ps; poll 15 s, cap 900 s, then exit 4, nothing measured; each poll that waits prints one progress line (time, load, the blocking processes, seconds waited) to stdout, not to the log
+# kernel/t-acp/run1 (output captured) starts <HH:MM:SS>
 + env MEASURE_WARM=0 PROBE_LINE=53 scripts/measure-agent-edit-loop.sh crates/agent-kernel/src/agent/session_actor.rs shift kernel/t-acp/run1 cargo t-acp --no-run
-+ append to openspec/changes/split-runtime-into-kernel-and-extensions/measure-10.1/raw-cells.tsv: <date>	<rustc -V>	<load>	0ede6adf9	kernel/t-acp/run1	<result line of the measure script>
++ append to openspec/changes/split-runtime-into-kernel-and-extensions/measure-10.1/raw-cells.tsv: <date>	<rustc -V>	<load>	18b1e8b36	kernel/t-acp/run1	<result line of the measure script>
 + git status --short -- . :\(exclude,glob\)openspec/changes/split-runtime-into-kernel-and-extensions/measure-10.1/raw-\*
 # stop (exit 5) if that output is not empty
-+ df -h /Users/wiking/.qmt/worktrees/f75e5920a7749002/01a28369-5e25-7333-a41f-c4e21f759d45
++ df -h /Users/wiking/.qmt/worktrees/f75e5920a7749002/01a283a8-b7df-7189-ac8a-ac78e66c629c
 # stop (exit 6) if the Avail column of df -k of the worktree is below 60 GiB (62914560 KiB)
 + git status --short -- . :\(exclude,glob\)openspec/changes/split-runtime-into-kernel-and-extensions/measure-10.1/raw-\*
 # stop (exit 5) if that output is not empty
 + cargo t-acp --no-run
 # the warm-up above: unmodified file, output discarded, failure ignored
-# wait_idle: uptime 1-minute load < 3 and no cargo/rustc/rustdoc/cargo-nextest in ps; poll 15 s, cap 900 s, then exit 4, nothing measured
+# wait_idle: uptime 1-minute load < 3 and no cargo/rustc/rustdoc/cargo-nextest in ps; poll 15 s, cap 900 s, then exit 4, nothing measured; each poll that waits prints one progress line (time, load, the blocking processes, seconds waited) to stdout, not to the log
+# kernel/t-acp/run2 (output captured) starts <HH:MM:SS>
 + env MEASURE_WARM=0 PROBE_LINE=53 scripts/measure-agent-edit-loop.sh crates/agent-kernel/src/agent/session_actor.rs shift kernel/t-acp/run2 cargo t-acp --no-run
-+ append to openspec/changes/split-runtime-into-kernel-and-extensions/measure-10.1/raw-cells.tsv: <date>	<rustc -V>	<load>	0ede6adf9	kernel/t-acp/run2	<result line of the measure script>
++ append to openspec/changes/split-runtime-into-kernel-and-extensions/measure-10.1/raw-cells.tsv: <date>	<rustc -V>	<load>	18b1e8b36	kernel/t-acp/run2	<result line of the measure script>
 + git status --short -- . :\(exclude,glob\)openspec/changes/split-runtime-into-kernel-and-extensions/measure-10.1/raw-\*
 # stop (exit 5) if that output is not empty
 # if wall(run1) and wall(run2) differ by more than 10% (of the smaller) and by more than 1 s: run 3 with the same command, all three logged
@@ -184,98 +198,106 @@ probe mesh: crates/agent-mesh/src/node_manager.rs:159:         pub(crate) const 
   single-line fn ... {: True; names 'fn as_str(': True; inside a cfg(test)/test-support item (heuristic): no; file has 3199 lines
 # group mesh
 # cell mesh/t-mesh (probe mesh, crates/agent-mesh/src/node_manager.rs:159)
-+ df -h /Users/wiking/.qmt/worktrees/f75e5920a7749002/01a28369-5e25-7333-a41f-c4e21f759d45
++ df -h /Users/wiking/.qmt/worktrees/f75e5920a7749002/01a283a8-b7df-7189-ac8a-ac78e66c629c
 # stop (exit 6) if the Avail column of df -k of the worktree is below 60 GiB (62914560 KiB)
 + git status --short -- . :\(exclude,glob\)openspec/changes/split-runtime-into-kernel-and-extensions/measure-10.1/raw-\*
 # stop (exit 5) if that output is not empty
 + cargo t-mesh --no-run
 # the warm-up above: unmodified file, output discarded, failure ignored
-# wait_idle: uptime 1-minute load < 3 and no cargo/rustc/rustdoc/cargo-nextest in ps; poll 15 s, cap 900 s, then exit 4, nothing measured
+# wait_idle: uptime 1-minute load < 3 and no cargo/rustc/rustdoc/cargo-nextest in ps; poll 15 s, cap 900 s, then exit 4, nothing measured; each poll that waits prints one progress line (time, load, the blocking processes, seconds waited) to stdout, not to the log
+# mesh/t-mesh/run1 (output captured) starts <HH:MM:SS>
 + env MEASURE_WARM=0 PROBE_LINE=159 scripts/measure-agent-edit-loop.sh crates/agent-mesh/src/node_manager.rs shift mesh/t-mesh/run1 cargo t-mesh --no-run
-+ append to openspec/changes/split-runtime-into-kernel-and-extensions/measure-10.1/raw-cells.tsv: <date>	<rustc -V>	<load>	0ede6adf9	mesh/t-mesh/run1	<result line of the measure script>
++ append to openspec/changes/split-runtime-into-kernel-and-extensions/measure-10.1/raw-cells.tsv: <date>	<rustc -V>	<load>	18b1e8b36	mesh/t-mesh/run1	<result line of the measure script>
 + git status --short -- . :\(exclude,glob\)openspec/changes/split-runtime-into-kernel-and-extensions/measure-10.1/raw-\*
 # stop (exit 5) if that output is not empty
-+ df -h /Users/wiking/.qmt/worktrees/f75e5920a7749002/01a28369-5e25-7333-a41f-c4e21f759d45
++ df -h /Users/wiking/.qmt/worktrees/f75e5920a7749002/01a283a8-b7df-7189-ac8a-ac78e66c629c
 # stop (exit 6) if the Avail column of df -k of the worktree is below 60 GiB (62914560 KiB)
 + git status --short -- . :\(exclude,glob\)openspec/changes/split-runtime-into-kernel-and-extensions/measure-10.1/raw-\*
 # stop (exit 5) if that output is not empty
 + cargo t-mesh --no-run
 # the warm-up above: unmodified file, output discarded, failure ignored
-# wait_idle: uptime 1-minute load < 3 and no cargo/rustc/rustdoc/cargo-nextest in ps; poll 15 s, cap 900 s, then exit 4, nothing measured
+# wait_idle: uptime 1-minute load < 3 and no cargo/rustc/rustdoc/cargo-nextest in ps; poll 15 s, cap 900 s, then exit 4, nothing measured; each poll that waits prints one progress line (time, load, the blocking processes, seconds waited) to stdout, not to the log
+# mesh/t-mesh/run2 (output captured) starts <HH:MM:SS>
 + env MEASURE_WARM=0 PROBE_LINE=159 scripts/measure-agent-edit-loop.sh crates/agent-mesh/src/node_manager.rs shift mesh/t-mesh/run2 cargo t-mesh --no-run
-+ append to openspec/changes/split-runtime-into-kernel-and-extensions/measure-10.1/raw-cells.tsv: <date>	<rustc -V>	<load>	0ede6adf9	mesh/t-mesh/run2	<result line of the measure script>
++ append to openspec/changes/split-runtime-into-kernel-and-extensions/measure-10.1/raw-cells.tsv: <date>	<rustc -V>	<load>	18b1e8b36	mesh/t-mesh/run2	<result line of the measure script>
 + git status --short -- . :\(exclude,glob\)openspec/changes/split-runtime-into-kernel-and-extensions/measure-10.1/raw-\*
 # stop (exit 5) if that output is not empty
 # if wall(run1) and wall(run2) differ by more than 10% (of the smaller) and by more than 1 s: run 3 with the same command, all three logged
 # cell mesh/cl-mesh (probe mesh, crates/agent-mesh/src/node_manager.rs:159)
-+ df -h /Users/wiking/.qmt/worktrees/f75e5920a7749002/01a28369-5e25-7333-a41f-c4e21f759d45
++ df -h /Users/wiking/.qmt/worktrees/f75e5920a7749002/01a283a8-b7df-7189-ac8a-ac78e66c629c
 # stop (exit 6) if the Avail column of df -k of the worktree is below 60 GiB (62914560 KiB)
 + git status --short -- . :\(exclude,glob\)openspec/changes/split-runtime-into-kernel-and-extensions/measure-10.1/raw-\*
 # stop (exit 5) if that output is not empty
 + cargo cl-mesh
 # the warm-up above: unmodified file, output discarded, failure ignored
-# wait_idle: uptime 1-minute load < 3 and no cargo/rustc/rustdoc/cargo-nextest in ps; poll 15 s, cap 900 s, then exit 4, nothing measured
+# wait_idle: uptime 1-minute load < 3 and no cargo/rustc/rustdoc/cargo-nextest in ps; poll 15 s, cap 900 s, then exit 4, nothing measured; each poll that waits prints one progress line (time, load, the blocking processes, seconds waited) to stdout, not to the log
+# mesh/cl-mesh/run1 (output captured) starts <HH:MM:SS>
 + env MEASURE_WARM=0 PROBE_LINE=159 scripts/measure-agent-edit-loop.sh crates/agent-mesh/src/node_manager.rs shift mesh/cl-mesh/run1 cargo cl-mesh
-+ append to openspec/changes/split-runtime-into-kernel-and-extensions/measure-10.1/raw-cells.tsv: <date>	<rustc -V>	<load>	0ede6adf9	mesh/cl-mesh/run1	<result line of the measure script>
++ append to openspec/changes/split-runtime-into-kernel-and-extensions/measure-10.1/raw-cells.tsv: <date>	<rustc -V>	<load>	18b1e8b36	mesh/cl-mesh/run1	<result line of the measure script>
 + git status --short -- . :\(exclude,glob\)openspec/changes/split-runtime-into-kernel-and-extensions/measure-10.1/raw-\*
 # stop (exit 5) if that output is not empty
-+ df -h /Users/wiking/.qmt/worktrees/f75e5920a7749002/01a28369-5e25-7333-a41f-c4e21f759d45
++ df -h /Users/wiking/.qmt/worktrees/f75e5920a7749002/01a283a8-b7df-7189-ac8a-ac78e66c629c
 # stop (exit 6) if the Avail column of df -k of the worktree is below 60 GiB (62914560 KiB)
 + git status --short -- . :\(exclude,glob\)openspec/changes/split-runtime-into-kernel-and-extensions/measure-10.1/raw-\*
 # stop (exit 5) if that output is not empty
 + cargo cl-mesh
 # the warm-up above: unmodified file, output discarded, failure ignored
-# wait_idle: uptime 1-minute load < 3 and no cargo/rustc/rustdoc/cargo-nextest in ps; poll 15 s, cap 900 s, then exit 4, nothing measured
+# wait_idle: uptime 1-minute load < 3 and no cargo/rustc/rustdoc/cargo-nextest in ps; poll 15 s, cap 900 s, then exit 4, nothing measured; each poll that waits prints one progress line (time, load, the blocking processes, seconds waited) to stdout, not to the log
+# mesh/cl-mesh/run2 (output captured) starts <HH:MM:SS>
 + env MEASURE_WARM=0 PROBE_LINE=159 scripts/measure-agent-edit-loop.sh crates/agent-mesh/src/node_manager.rs shift mesh/cl-mesh/run2 cargo cl-mesh
-+ append to openspec/changes/split-runtime-into-kernel-and-extensions/measure-10.1/raw-cells.tsv: <date>	<rustc -V>	<load>	0ede6adf9	mesh/cl-mesh/run2	<result line of the measure script>
++ append to openspec/changes/split-runtime-into-kernel-and-extensions/measure-10.1/raw-cells.tsv: <date>	<rustc -V>	<load>	18b1e8b36	mesh/cl-mesh/run2	<result line of the measure script>
 + git status --short -- . :\(exclude,glob\)openspec/changes/split-runtime-into-kernel-and-extensions/measure-10.1/raw-\*
 # stop (exit 5) if that output is not empty
 # if wall(run1) and wall(run2) differ by more than 10% (of the smaller) and by more than 1 s: run 3 with the same command, all three logged
 # cell mesh/t-agent (probe mesh, crates/agent-mesh/src/node_manager.rs:159)
-+ df -h /Users/wiking/.qmt/worktrees/f75e5920a7749002/01a28369-5e25-7333-a41f-c4e21f759d45
++ df -h /Users/wiking/.qmt/worktrees/f75e5920a7749002/01a283a8-b7df-7189-ac8a-ac78e66c629c
 # stop (exit 6) if the Avail column of df -k of the worktree is below 60 GiB (62914560 KiB)
 + git status --short -- . :\(exclude,glob\)openspec/changes/split-runtime-into-kernel-and-extensions/measure-10.1/raw-\*
 # stop (exit 5) if that output is not empty
 + cargo t-agent --no-run
 # the warm-up above: unmodified file, output discarded, failure ignored
-# wait_idle: uptime 1-minute load < 3 and no cargo/rustc/rustdoc/cargo-nextest in ps; poll 15 s, cap 900 s, then exit 4, nothing measured
+# wait_idle: uptime 1-minute load < 3 and no cargo/rustc/rustdoc/cargo-nextest in ps; poll 15 s, cap 900 s, then exit 4, nothing measured; each poll that waits prints one progress line (time, load, the blocking processes, seconds waited) to stdout, not to the log
+# mesh/t-agent/run1 (output captured) starts <HH:MM:SS>
 + env MEASURE_WARM=0 PROBE_LINE=159 scripts/measure-agent-edit-loop.sh crates/agent-mesh/src/node_manager.rs shift mesh/t-agent/run1 cargo t-agent --no-run
-+ append to openspec/changes/split-runtime-into-kernel-and-extensions/measure-10.1/raw-cells.tsv: <date>	<rustc -V>	<load>	0ede6adf9	mesh/t-agent/run1	<result line of the measure script>
++ append to openspec/changes/split-runtime-into-kernel-and-extensions/measure-10.1/raw-cells.tsv: <date>	<rustc -V>	<load>	18b1e8b36	mesh/t-agent/run1	<result line of the measure script>
 + git status --short -- . :\(exclude,glob\)openspec/changes/split-runtime-into-kernel-and-extensions/measure-10.1/raw-\*
 # stop (exit 5) if that output is not empty
-+ df -h /Users/wiking/.qmt/worktrees/f75e5920a7749002/01a28369-5e25-7333-a41f-c4e21f759d45
++ df -h /Users/wiking/.qmt/worktrees/f75e5920a7749002/01a283a8-b7df-7189-ac8a-ac78e66c629c
 # stop (exit 6) if the Avail column of df -k of the worktree is below 60 GiB (62914560 KiB)
 + git status --short -- . :\(exclude,glob\)openspec/changes/split-runtime-into-kernel-and-extensions/measure-10.1/raw-\*
 # stop (exit 5) if that output is not empty
 + cargo t-agent --no-run
 # the warm-up above: unmodified file, output discarded, failure ignored
-# wait_idle: uptime 1-minute load < 3 and no cargo/rustc/rustdoc/cargo-nextest in ps; poll 15 s, cap 900 s, then exit 4, nothing measured
+# wait_idle: uptime 1-minute load < 3 and no cargo/rustc/rustdoc/cargo-nextest in ps; poll 15 s, cap 900 s, then exit 4, nothing measured; each poll that waits prints one progress line (time, load, the blocking processes, seconds waited) to stdout, not to the log
+# mesh/t-agent/run2 (output captured) starts <HH:MM:SS>
 + env MEASURE_WARM=0 PROBE_LINE=159 scripts/measure-agent-edit-loop.sh crates/agent-mesh/src/node_manager.rs shift mesh/t-agent/run2 cargo t-agent --no-run
-+ append to openspec/changes/split-runtime-into-kernel-and-extensions/measure-10.1/raw-cells.tsv: <date>	<rustc -V>	<load>	0ede6adf9	mesh/t-agent/run2	<result line of the measure script>
++ append to openspec/changes/split-runtime-into-kernel-and-extensions/measure-10.1/raw-cells.tsv: <date>	<rustc -V>	<load>	18b1e8b36	mesh/t-agent/run2	<result line of the measure script>
 + git status --short -- . :\(exclude,glob\)openspec/changes/split-runtime-into-kernel-and-extensions/measure-10.1/raw-\*
 # stop (exit 5) if that output is not empty
 # if wall(run1) and wall(run2) differ by more than 10% (of the smaller) and by more than 1 s: run 3 with the same command, all three logged
 # cell mesh/t-kernel (probe mesh, crates/agent-mesh/src/node_manager.rs:159)
-+ df -h /Users/wiking/.qmt/worktrees/f75e5920a7749002/01a28369-5e25-7333-a41f-c4e21f759d45
++ df -h /Users/wiking/.qmt/worktrees/f75e5920a7749002/01a283a8-b7df-7189-ac8a-ac78e66c629c
 # stop (exit 6) if the Avail column of df -k of the worktree is below 60 GiB (62914560 KiB)
 + git status --short -- . :\(exclude,glob\)openspec/changes/split-runtime-into-kernel-and-extensions/measure-10.1/raw-\*
 # stop (exit 5) if that output is not empty
 + cargo t-kernel --no-run
 # the warm-up above: unmodified file, output discarded, failure ignored
-# wait_idle: uptime 1-minute load < 3 and no cargo/rustc/rustdoc/cargo-nextest in ps; poll 15 s, cap 900 s, then exit 4, nothing measured
+# wait_idle: uptime 1-minute load < 3 and no cargo/rustc/rustdoc/cargo-nextest in ps; poll 15 s, cap 900 s, then exit 4, nothing measured; each poll that waits prints one progress line (time, load, the blocking processes, seconds waited) to stdout, not to the log
+# mesh/t-kernel/run1 (output captured) starts <HH:MM:SS>
 + env MEASURE_WARM=0 PROBE_LINE=159 scripts/measure-agent-edit-loop.sh crates/agent-mesh/src/node_manager.rs shift mesh/t-kernel/run1 cargo t-kernel --no-run
-+ append to openspec/changes/split-runtime-into-kernel-and-extensions/measure-10.1/raw-cells.tsv: <date>	<rustc -V>	<load>	0ede6adf9	mesh/t-kernel/run1	<result line of the measure script>
++ append to openspec/changes/split-runtime-into-kernel-and-extensions/measure-10.1/raw-cells.tsv: <date>	<rustc -V>	<load>	18b1e8b36	mesh/t-kernel/run1	<result line of the measure script>
 + git status --short -- . :\(exclude,glob\)openspec/changes/split-runtime-into-kernel-and-extensions/measure-10.1/raw-\*
 # stop (exit 5) if that output is not empty
-+ df -h /Users/wiking/.qmt/worktrees/f75e5920a7749002/01a28369-5e25-7333-a41f-c4e21f759d45
++ df -h /Users/wiking/.qmt/worktrees/f75e5920a7749002/01a283a8-b7df-7189-ac8a-ac78e66c629c
 # stop (exit 6) if the Avail column of df -k of the worktree is below 60 GiB (62914560 KiB)
 + git status --short -- . :\(exclude,glob\)openspec/changes/split-runtime-into-kernel-and-extensions/measure-10.1/raw-\*
 # stop (exit 5) if that output is not empty
 + cargo t-kernel --no-run
 # the warm-up above: unmodified file, output discarded, failure ignored
-# wait_idle: uptime 1-minute load < 3 and no cargo/rustc/rustdoc/cargo-nextest in ps; poll 15 s, cap 900 s, then exit 4, nothing measured
+# wait_idle: uptime 1-minute load < 3 and no cargo/rustc/rustdoc/cargo-nextest in ps; poll 15 s, cap 900 s, then exit 4, nothing measured; each poll that waits prints one progress line (time, load, the blocking processes, seconds waited) to stdout, not to the log
+# mesh/t-kernel/run2 (output captured) starts <HH:MM:SS>
 + env MEASURE_WARM=0 PROBE_LINE=159 scripts/measure-agent-edit-loop.sh crates/agent-mesh/src/node_manager.rs shift mesh/t-kernel/run2 cargo t-kernel --no-run
-+ append to openspec/changes/split-runtime-into-kernel-and-extensions/measure-10.1/raw-cells.tsv: <date>	<rustc -V>	<load>	0ede6adf9	mesh/t-kernel/run2	<result line of the measure script>
++ append to openspec/changes/split-runtime-into-kernel-and-extensions/measure-10.1/raw-cells.tsv: <date>	<rustc -V>	<load>	18b1e8b36	mesh/t-kernel/run2	<result line of the measure script>
 + git status --short -- . :\(exclude,glob\)openspec/changes/split-runtime-into-kernel-and-extensions/measure-10.1/raw-\*
 # stop (exit 5) if that output is not empty
 # if wall(run1) and wall(run2) differ by more than 10% (of the smaller) and by more than 1 s: run 3 with the same command, all three logged
@@ -283,98 +305,106 @@ probe delegation: crates/agent-delegation/src/core.rs:114:     fn linked(link: F
   single-line fn ... {: True; names 'fn linked(': True; inside a cfg(test)/test-support item (heuristic): no; file has 5482 lines
 # group delegation
 # cell delegation/t-delegation (probe delegation, crates/agent-delegation/src/core.rs:114)
-+ df -h /Users/wiking/.qmt/worktrees/f75e5920a7749002/01a28369-5e25-7333-a41f-c4e21f759d45
++ df -h /Users/wiking/.qmt/worktrees/f75e5920a7749002/01a283a8-b7df-7189-ac8a-ac78e66c629c
 # stop (exit 6) if the Avail column of df -k of the worktree is below 60 GiB (62914560 KiB)
 + git status --short -- . :\(exclude,glob\)openspec/changes/split-runtime-into-kernel-and-extensions/measure-10.1/raw-\*
 # stop (exit 5) if that output is not empty
 + cargo t-delegation --no-run
 # the warm-up above: unmodified file, output discarded, failure ignored
-# wait_idle: uptime 1-minute load < 3 and no cargo/rustc/rustdoc/cargo-nextest in ps; poll 15 s, cap 900 s, then exit 4, nothing measured
+# wait_idle: uptime 1-minute load < 3 and no cargo/rustc/rustdoc/cargo-nextest in ps; poll 15 s, cap 900 s, then exit 4, nothing measured; each poll that waits prints one progress line (time, load, the blocking processes, seconds waited) to stdout, not to the log
+# delegation/t-delegation/run1 (output captured) starts <HH:MM:SS>
 + env MEASURE_WARM=0 PROBE_LINE=114 scripts/measure-agent-edit-loop.sh crates/agent-delegation/src/core.rs shift delegation/t-delegation/run1 cargo t-delegation --no-run
-+ append to openspec/changes/split-runtime-into-kernel-and-extensions/measure-10.1/raw-cells.tsv: <date>	<rustc -V>	<load>	0ede6adf9	delegation/t-delegation/run1	<result line of the measure script>
++ append to openspec/changes/split-runtime-into-kernel-and-extensions/measure-10.1/raw-cells.tsv: <date>	<rustc -V>	<load>	18b1e8b36	delegation/t-delegation/run1	<result line of the measure script>
 + git status --short -- . :\(exclude,glob\)openspec/changes/split-runtime-into-kernel-and-extensions/measure-10.1/raw-\*
 # stop (exit 5) if that output is not empty
-+ df -h /Users/wiking/.qmt/worktrees/f75e5920a7749002/01a28369-5e25-7333-a41f-c4e21f759d45
++ df -h /Users/wiking/.qmt/worktrees/f75e5920a7749002/01a283a8-b7df-7189-ac8a-ac78e66c629c
 # stop (exit 6) if the Avail column of df -k of the worktree is below 60 GiB (62914560 KiB)
 + git status --short -- . :\(exclude,glob\)openspec/changes/split-runtime-into-kernel-and-extensions/measure-10.1/raw-\*
 # stop (exit 5) if that output is not empty
 + cargo t-delegation --no-run
 # the warm-up above: unmodified file, output discarded, failure ignored
-# wait_idle: uptime 1-minute load < 3 and no cargo/rustc/rustdoc/cargo-nextest in ps; poll 15 s, cap 900 s, then exit 4, nothing measured
+# wait_idle: uptime 1-minute load < 3 and no cargo/rustc/rustdoc/cargo-nextest in ps; poll 15 s, cap 900 s, then exit 4, nothing measured; each poll that waits prints one progress line (time, load, the blocking processes, seconds waited) to stdout, not to the log
+# delegation/t-delegation/run2 (output captured) starts <HH:MM:SS>
 + env MEASURE_WARM=0 PROBE_LINE=114 scripts/measure-agent-edit-loop.sh crates/agent-delegation/src/core.rs shift delegation/t-delegation/run2 cargo t-delegation --no-run
-+ append to openspec/changes/split-runtime-into-kernel-and-extensions/measure-10.1/raw-cells.tsv: <date>	<rustc -V>	<load>	0ede6adf9	delegation/t-delegation/run2	<result line of the measure script>
++ append to openspec/changes/split-runtime-into-kernel-and-extensions/measure-10.1/raw-cells.tsv: <date>	<rustc -V>	<load>	18b1e8b36	delegation/t-delegation/run2	<result line of the measure script>
 + git status --short -- . :\(exclude,glob\)openspec/changes/split-runtime-into-kernel-and-extensions/measure-10.1/raw-\*
 # stop (exit 5) if that output is not empty
 # if wall(run1) and wall(run2) differ by more than 10% (of the smaller) and by more than 1 s: run 3 with the same command, all three logged
 # cell delegation/cl-delegation (probe delegation, crates/agent-delegation/src/core.rs:114)
-+ df -h /Users/wiking/.qmt/worktrees/f75e5920a7749002/01a28369-5e25-7333-a41f-c4e21f759d45
++ df -h /Users/wiking/.qmt/worktrees/f75e5920a7749002/01a283a8-b7df-7189-ac8a-ac78e66c629c
 # stop (exit 6) if the Avail column of df -k of the worktree is below 60 GiB (62914560 KiB)
 + git status --short -- . :\(exclude,glob\)openspec/changes/split-runtime-into-kernel-and-extensions/measure-10.1/raw-\*
 # stop (exit 5) if that output is not empty
 + cargo cl-delegation
 # the warm-up above: unmodified file, output discarded, failure ignored
-# wait_idle: uptime 1-minute load < 3 and no cargo/rustc/rustdoc/cargo-nextest in ps; poll 15 s, cap 900 s, then exit 4, nothing measured
+# wait_idle: uptime 1-minute load < 3 and no cargo/rustc/rustdoc/cargo-nextest in ps; poll 15 s, cap 900 s, then exit 4, nothing measured; each poll that waits prints one progress line (time, load, the blocking processes, seconds waited) to stdout, not to the log
+# delegation/cl-delegation/run1 (output captured) starts <HH:MM:SS>
 + env MEASURE_WARM=0 PROBE_LINE=114 scripts/measure-agent-edit-loop.sh crates/agent-delegation/src/core.rs shift delegation/cl-delegation/run1 cargo cl-delegation
-+ append to openspec/changes/split-runtime-into-kernel-and-extensions/measure-10.1/raw-cells.tsv: <date>	<rustc -V>	<load>	0ede6adf9	delegation/cl-delegation/run1	<result line of the measure script>
++ append to openspec/changes/split-runtime-into-kernel-and-extensions/measure-10.1/raw-cells.tsv: <date>	<rustc -V>	<load>	18b1e8b36	delegation/cl-delegation/run1	<result line of the measure script>
 + git status --short -- . :\(exclude,glob\)openspec/changes/split-runtime-into-kernel-and-extensions/measure-10.1/raw-\*
 # stop (exit 5) if that output is not empty
-+ df -h /Users/wiking/.qmt/worktrees/f75e5920a7749002/01a28369-5e25-7333-a41f-c4e21f759d45
++ df -h /Users/wiking/.qmt/worktrees/f75e5920a7749002/01a283a8-b7df-7189-ac8a-ac78e66c629c
 # stop (exit 6) if the Avail column of df -k of the worktree is below 60 GiB (62914560 KiB)
 + git status --short -- . :\(exclude,glob\)openspec/changes/split-runtime-into-kernel-and-extensions/measure-10.1/raw-\*
 # stop (exit 5) if that output is not empty
 + cargo cl-delegation
 # the warm-up above: unmodified file, output discarded, failure ignored
-# wait_idle: uptime 1-minute load < 3 and no cargo/rustc/rustdoc/cargo-nextest in ps; poll 15 s, cap 900 s, then exit 4, nothing measured
+# wait_idle: uptime 1-minute load < 3 and no cargo/rustc/rustdoc/cargo-nextest in ps; poll 15 s, cap 900 s, then exit 4, nothing measured; each poll that waits prints one progress line (time, load, the blocking processes, seconds waited) to stdout, not to the log
+# delegation/cl-delegation/run2 (output captured) starts <HH:MM:SS>
 + env MEASURE_WARM=0 PROBE_LINE=114 scripts/measure-agent-edit-loop.sh crates/agent-delegation/src/core.rs shift delegation/cl-delegation/run2 cargo cl-delegation
-+ append to openspec/changes/split-runtime-into-kernel-and-extensions/measure-10.1/raw-cells.tsv: <date>	<rustc -V>	<load>	0ede6adf9	delegation/cl-delegation/run2	<result line of the measure script>
++ append to openspec/changes/split-runtime-into-kernel-and-extensions/measure-10.1/raw-cells.tsv: <date>	<rustc -V>	<load>	18b1e8b36	delegation/cl-delegation/run2	<result line of the measure script>
 + git status --short -- . :\(exclude,glob\)openspec/changes/split-runtime-into-kernel-and-extensions/measure-10.1/raw-\*
 # stop (exit 5) if that output is not empty
 # if wall(run1) and wall(run2) differ by more than 10% (of the smaller) and by more than 1 s: run 3 with the same command, all three logged
 # cell delegation/t-agent (probe delegation, crates/agent-delegation/src/core.rs:114)
-+ df -h /Users/wiking/.qmt/worktrees/f75e5920a7749002/01a28369-5e25-7333-a41f-c4e21f759d45
++ df -h /Users/wiking/.qmt/worktrees/f75e5920a7749002/01a283a8-b7df-7189-ac8a-ac78e66c629c
 # stop (exit 6) if the Avail column of df -k of the worktree is below 60 GiB (62914560 KiB)
 + git status --short -- . :\(exclude,glob\)openspec/changes/split-runtime-into-kernel-and-extensions/measure-10.1/raw-\*
 # stop (exit 5) if that output is not empty
 + cargo t-agent --no-run
 # the warm-up above: unmodified file, output discarded, failure ignored
-# wait_idle: uptime 1-minute load < 3 and no cargo/rustc/rustdoc/cargo-nextest in ps; poll 15 s, cap 900 s, then exit 4, nothing measured
+# wait_idle: uptime 1-minute load < 3 and no cargo/rustc/rustdoc/cargo-nextest in ps; poll 15 s, cap 900 s, then exit 4, nothing measured; each poll that waits prints one progress line (time, load, the blocking processes, seconds waited) to stdout, not to the log
+# delegation/t-agent/run1 (output captured) starts <HH:MM:SS>
 + env MEASURE_WARM=0 PROBE_LINE=114 scripts/measure-agent-edit-loop.sh crates/agent-delegation/src/core.rs shift delegation/t-agent/run1 cargo t-agent --no-run
-+ append to openspec/changes/split-runtime-into-kernel-and-extensions/measure-10.1/raw-cells.tsv: <date>	<rustc -V>	<load>	0ede6adf9	delegation/t-agent/run1	<result line of the measure script>
++ append to openspec/changes/split-runtime-into-kernel-and-extensions/measure-10.1/raw-cells.tsv: <date>	<rustc -V>	<load>	18b1e8b36	delegation/t-agent/run1	<result line of the measure script>
 + git status --short -- . :\(exclude,glob\)openspec/changes/split-runtime-into-kernel-and-extensions/measure-10.1/raw-\*
 # stop (exit 5) if that output is not empty
-+ df -h /Users/wiking/.qmt/worktrees/f75e5920a7749002/01a28369-5e25-7333-a41f-c4e21f759d45
++ df -h /Users/wiking/.qmt/worktrees/f75e5920a7749002/01a283a8-b7df-7189-ac8a-ac78e66c629c
 # stop (exit 6) if the Avail column of df -k of the worktree is below 60 GiB (62914560 KiB)
 + git status --short -- . :\(exclude,glob\)openspec/changes/split-runtime-into-kernel-and-extensions/measure-10.1/raw-\*
 # stop (exit 5) if that output is not empty
 + cargo t-agent --no-run
 # the warm-up above: unmodified file, output discarded, failure ignored
-# wait_idle: uptime 1-minute load < 3 and no cargo/rustc/rustdoc/cargo-nextest in ps; poll 15 s, cap 900 s, then exit 4, nothing measured
+# wait_idle: uptime 1-minute load < 3 and no cargo/rustc/rustdoc/cargo-nextest in ps; poll 15 s, cap 900 s, then exit 4, nothing measured; each poll that waits prints one progress line (time, load, the blocking processes, seconds waited) to stdout, not to the log
+# delegation/t-agent/run2 (output captured) starts <HH:MM:SS>
 + env MEASURE_WARM=0 PROBE_LINE=114 scripts/measure-agent-edit-loop.sh crates/agent-delegation/src/core.rs shift delegation/t-agent/run2 cargo t-agent --no-run
-+ append to openspec/changes/split-runtime-into-kernel-and-extensions/measure-10.1/raw-cells.tsv: <date>	<rustc -V>	<load>	0ede6adf9	delegation/t-agent/run2	<result line of the measure script>
++ append to openspec/changes/split-runtime-into-kernel-and-extensions/measure-10.1/raw-cells.tsv: <date>	<rustc -V>	<load>	18b1e8b36	delegation/t-agent/run2	<result line of the measure script>
 + git status --short -- . :\(exclude,glob\)openspec/changes/split-runtime-into-kernel-and-extensions/measure-10.1/raw-\*
 # stop (exit 5) if that output is not empty
 # if wall(run1) and wall(run2) differ by more than 10% (of the smaller) and by more than 1 s: run 3 with the same command, all three logged
 # cell delegation/t-kernel (probe delegation, crates/agent-delegation/src/core.rs:114)
-+ df -h /Users/wiking/.qmt/worktrees/f75e5920a7749002/01a28369-5e25-7333-a41f-c4e21f759d45
++ df -h /Users/wiking/.qmt/worktrees/f75e5920a7749002/01a283a8-b7df-7189-ac8a-ac78e66c629c
 # stop (exit 6) if the Avail column of df -k of the worktree is below 60 GiB (62914560 KiB)
 + git status --short -- . :\(exclude,glob\)openspec/changes/split-runtime-into-kernel-and-extensions/measure-10.1/raw-\*
 # stop (exit 5) if that output is not empty
 + cargo t-kernel --no-run
 # the warm-up above: unmodified file, output discarded, failure ignored
-# wait_idle: uptime 1-minute load < 3 and no cargo/rustc/rustdoc/cargo-nextest in ps; poll 15 s, cap 900 s, then exit 4, nothing measured
+# wait_idle: uptime 1-minute load < 3 and no cargo/rustc/rustdoc/cargo-nextest in ps; poll 15 s, cap 900 s, then exit 4, nothing measured; each poll that waits prints one progress line (time, load, the blocking processes, seconds waited) to stdout, not to the log
+# delegation/t-kernel/run1 (output captured) starts <HH:MM:SS>
 + env MEASURE_WARM=0 PROBE_LINE=114 scripts/measure-agent-edit-loop.sh crates/agent-delegation/src/core.rs shift delegation/t-kernel/run1 cargo t-kernel --no-run
-+ append to openspec/changes/split-runtime-into-kernel-and-extensions/measure-10.1/raw-cells.tsv: <date>	<rustc -V>	<load>	0ede6adf9	delegation/t-kernel/run1	<result line of the measure script>
++ append to openspec/changes/split-runtime-into-kernel-and-extensions/measure-10.1/raw-cells.tsv: <date>	<rustc -V>	<load>	18b1e8b36	delegation/t-kernel/run1	<result line of the measure script>
 + git status --short -- . :\(exclude,glob\)openspec/changes/split-runtime-into-kernel-and-extensions/measure-10.1/raw-\*
 # stop (exit 5) if that output is not empty
-+ df -h /Users/wiking/.qmt/worktrees/f75e5920a7749002/01a28369-5e25-7333-a41f-c4e21f759d45
++ df -h /Users/wiking/.qmt/worktrees/f75e5920a7749002/01a283a8-b7df-7189-ac8a-ac78e66c629c
 # stop (exit 6) if the Avail column of df -k of the worktree is below 60 GiB (62914560 KiB)
 + git status --short -- . :\(exclude,glob\)openspec/changes/split-runtime-into-kernel-and-extensions/measure-10.1/raw-\*
 # stop (exit 5) if that output is not empty
 + cargo t-kernel --no-run
 # the warm-up above: unmodified file, output discarded, failure ignored
-# wait_idle: uptime 1-minute load < 3 and no cargo/rustc/rustdoc/cargo-nextest in ps; poll 15 s, cap 900 s, then exit 4, nothing measured
+# wait_idle: uptime 1-minute load < 3 and no cargo/rustc/rustdoc/cargo-nextest in ps; poll 15 s, cap 900 s, then exit 4, nothing measured; each poll that waits prints one progress line (time, load, the blocking processes, seconds waited) to stdout, not to the log
+# delegation/t-kernel/run2 (output captured) starts <HH:MM:SS>
 + env MEASURE_WARM=0 PROBE_LINE=114 scripts/measure-agent-edit-loop.sh crates/agent-delegation/src/core.rs shift delegation/t-kernel/run2 cargo t-kernel --no-run
-+ append to openspec/changes/split-runtime-into-kernel-and-extensions/measure-10.1/raw-cells.tsv: <date>	<rustc -V>	<load>	0ede6adf9	delegation/t-kernel/run2	<result line of the measure script>
++ append to openspec/changes/split-runtime-into-kernel-and-extensions/measure-10.1/raw-cells.tsv: <date>	<rustc -V>	<load>	18b1e8b36	delegation/t-kernel/run2	<result line of the measure script>
 + git status --short -- . :\(exclude,glob\)openspec/changes/split-runtime-into-kernel-and-extensions/measure-10.1/raw-\*
 # stop (exit 5) if that output is not empty
 # if wall(run1) and wall(run2) differ by more than 10% (of the smaller) and by more than 1 s: run 3 with the same command, all three logged
@@ -382,98 +412,106 @@ probe acp: crates/agent-acp/src/shared.rs:55:     pub async fn lock(&self) -> to
   single-line fn ... {: True; names 'fn lock(': True; inside a cfg(test)/test-support item (heuristic): no; file has 12526 lines
 # group acp
 # cell acp/t-acp (probe acp, crates/agent-acp/src/shared.rs:55)
-+ df -h /Users/wiking/.qmt/worktrees/f75e5920a7749002/01a28369-5e25-7333-a41f-c4e21f759d45
++ df -h /Users/wiking/.qmt/worktrees/f75e5920a7749002/01a283a8-b7df-7189-ac8a-ac78e66c629c
 # stop (exit 6) if the Avail column of df -k of the worktree is below 60 GiB (62914560 KiB)
 + git status --short -- . :\(exclude,glob\)openspec/changes/split-runtime-into-kernel-and-extensions/measure-10.1/raw-\*
 # stop (exit 5) if that output is not empty
 + cargo t-acp --no-run
 # the warm-up above: unmodified file, output discarded, failure ignored
-# wait_idle: uptime 1-minute load < 3 and no cargo/rustc/rustdoc/cargo-nextest in ps; poll 15 s, cap 900 s, then exit 4, nothing measured
+# wait_idle: uptime 1-minute load < 3 and no cargo/rustc/rustdoc/cargo-nextest in ps; poll 15 s, cap 900 s, then exit 4, nothing measured; each poll that waits prints one progress line (time, load, the blocking processes, seconds waited) to stdout, not to the log
+# acp/t-acp/run1 (output captured) starts <HH:MM:SS>
 + env MEASURE_WARM=0 PROBE_LINE=55 scripts/measure-agent-edit-loop.sh crates/agent-acp/src/shared.rs shift acp/t-acp/run1 cargo t-acp --no-run
-+ append to openspec/changes/split-runtime-into-kernel-and-extensions/measure-10.1/raw-cells.tsv: <date>	<rustc -V>	<load>	0ede6adf9	acp/t-acp/run1	<result line of the measure script>
++ append to openspec/changes/split-runtime-into-kernel-and-extensions/measure-10.1/raw-cells.tsv: <date>	<rustc -V>	<load>	18b1e8b36	acp/t-acp/run1	<result line of the measure script>
 + git status --short -- . :\(exclude,glob\)openspec/changes/split-runtime-into-kernel-and-extensions/measure-10.1/raw-\*
 # stop (exit 5) if that output is not empty
-+ df -h /Users/wiking/.qmt/worktrees/f75e5920a7749002/01a28369-5e25-7333-a41f-c4e21f759d45
++ df -h /Users/wiking/.qmt/worktrees/f75e5920a7749002/01a283a8-b7df-7189-ac8a-ac78e66c629c
 # stop (exit 6) if the Avail column of df -k of the worktree is below 60 GiB (62914560 KiB)
 + git status --short -- . :\(exclude,glob\)openspec/changes/split-runtime-into-kernel-and-extensions/measure-10.1/raw-\*
 # stop (exit 5) if that output is not empty
 + cargo t-acp --no-run
 # the warm-up above: unmodified file, output discarded, failure ignored
-# wait_idle: uptime 1-minute load < 3 and no cargo/rustc/rustdoc/cargo-nextest in ps; poll 15 s, cap 900 s, then exit 4, nothing measured
+# wait_idle: uptime 1-minute load < 3 and no cargo/rustc/rustdoc/cargo-nextest in ps; poll 15 s, cap 900 s, then exit 4, nothing measured; each poll that waits prints one progress line (time, load, the blocking processes, seconds waited) to stdout, not to the log
+# acp/t-acp/run2 (output captured) starts <HH:MM:SS>
 + env MEASURE_WARM=0 PROBE_LINE=55 scripts/measure-agent-edit-loop.sh crates/agent-acp/src/shared.rs shift acp/t-acp/run2 cargo t-acp --no-run
-+ append to openspec/changes/split-runtime-into-kernel-and-extensions/measure-10.1/raw-cells.tsv: <date>	<rustc -V>	<load>	0ede6adf9	acp/t-acp/run2	<result line of the measure script>
++ append to openspec/changes/split-runtime-into-kernel-and-extensions/measure-10.1/raw-cells.tsv: <date>	<rustc -V>	<load>	18b1e8b36	acp/t-acp/run2	<result line of the measure script>
 + git status --short -- . :\(exclude,glob\)openspec/changes/split-runtime-into-kernel-and-extensions/measure-10.1/raw-\*
 # stop (exit 5) if that output is not empty
 # if wall(run1) and wall(run2) differ by more than 10% (of the smaller) and by more than 1 s: run 3 with the same command, all three logged
 # cell acp/cl-acp (probe acp, crates/agent-acp/src/shared.rs:55)
-+ df -h /Users/wiking/.qmt/worktrees/f75e5920a7749002/01a28369-5e25-7333-a41f-c4e21f759d45
++ df -h /Users/wiking/.qmt/worktrees/f75e5920a7749002/01a283a8-b7df-7189-ac8a-ac78e66c629c
 # stop (exit 6) if the Avail column of df -k of the worktree is below 60 GiB (62914560 KiB)
 + git status --short -- . :\(exclude,glob\)openspec/changes/split-runtime-into-kernel-and-extensions/measure-10.1/raw-\*
 # stop (exit 5) if that output is not empty
 + cargo cl-acp
 # the warm-up above: unmodified file, output discarded, failure ignored
-# wait_idle: uptime 1-minute load < 3 and no cargo/rustc/rustdoc/cargo-nextest in ps; poll 15 s, cap 900 s, then exit 4, nothing measured
+# wait_idle: uptime 1-minute load < 3 and no cargo/rustc/rustdoc/cargo-nextest in ps; poll 15 s, cap 900 s, then exit 4, nothing measured; each poll that waits prints one progress line (time, load, the blocking processes, seconds waited) to stdout, not to the log
+# acp/cl-acp/run1 (output captured) starts <HH:MM:SS>
 + env MEASURE_WARM=0 PROBE_LINE=55 scripts/measure-agent-edit-loop.sh crates/agent-acp/src/shared.rs shift acp/cl-acp/run1 cargo cl-acp
-+ append to openspec/changes/split-runtime-into-kernel-and-extensions/measure-10.1/raw-cells.tsv: <date>	<rustc -V>	<load>	0ede6adf9	acp/cl-acp/run1	<result line of the measure script>
++ append to openspec/changes/split-runtime-into-kernel-and-extensions/measure-10.1/raw-cells.tsv: <date>	<rustc -V>	<load>	18b1e8b36	acp/cl-acp/run1	<result line of the measure script>
 + git status --short -- . :\(exclude,glob\)openspec/changes/split-runtime-into-kernel-and-extensions/measure-10.1/raw-\*
 # stop (exit 5) if that output is not empty
-+ df -h /Users/wiking/.qmt/worktrees/f75e5920a7749002/01a28369-5e25-7333-a41f-c4e21f759d45
++ df -h /Users/wiking/.qmt/worktrees/f75e5920a7749002/01a283a8-b7df-7189-ac8a-ac78e66c629c
 # stop (exit 6) if the Avail column of df -k of the worktree is below 60 GiB (62914560 KiB)
 + git status --short -- . :\(exclude,glob\)openspec/changes/split-runtime-into-kernel-and-extensions/measure-10.1/raw-\*
 # stop (exit 5) if that output is not empty
 + cargo cl-acp
 # the warm-up above: unmodified file, output discarded, failure ignored
-# wait_idle: uptime 1-minute load < 3 and no cargo/rustc/rustdoc/cargo-nextest in ps; poll 15 s, cap 900 s, then exit 4, nothing measured
+# wait_idle: uptime 1-minute load < 3 and no cargo/rustc/rustdoc/cargo-nextest in ps; poll 15 s, cap 900 s, then exit 4, nothing measured; each poll that waits prints one progress line (time, load, the blocking processes, seconds waited) to stdout, not to the log
+# acp/cl-acp/run2 (output captured) starts <HH:MM:SS>
 + env MEASURE_WARM=0 PROBE_LINE=55 scripts/measure-agent-edit-loop.sh crates/agent-acp/src/shared.rs shift acp/cl-acp/run2 cargo cl-acp
-+ append to openspec/changes/split-runtime-into-kernel-and-extensions/measure-10.1/raw-cells.tsv: <date>	<rustc -V>	<load>	0ede6adf9	acp/cl-acp/run2	<result line of the measure script>
++ append to openspec/changes/split-runtime-into-kernel-and-extensions/measure-10.1/raw-cells.tsv: <date>	<rustc -V>	<load>	18b1e8b36	acp/cl-acp/run2	<result line of the measure script>
 + git status --short -- . :\(exclude,glob\)openspec/changes/split-runtime-into-kernel-and-extensions/measure-10.1/raw-\*
 # stop (exit 5) if that output is not empty
 # if wall(run1) and wall(run2) differ by more than 10% (of the smaller) and by more than 1 s: run 3 with the same command, all three logged
 # cell acp/t-agent (probe acp, crates/agent-acp/src/shared.rs:55)
-+ df -h /Users/wiking/.qmt/worktrees/f75e5920a7749002/01a28369-5e25-7333-a41f-c4e21f759d45
++ df -h /Users/wiking/.qmt/worktrees/f75e5920a7749002/01a283a8-b7df-7189-ac8a-ac78e66c629c
 # stop (exit 6) if the Avail column of df -k of the worktree is below 60 GiB (62914560 KiB)
 + git status --short -- . :\(exclude,glob\)openspec/changes/split-runtime-into-kernel-and-extensions/measure-10.1/raw-\*
 # stop (exit 5) if that output is not empty
 + cargo t-agent --no-run
 # the warm-up above: unmodified file, output discarded, failure ignored
-# wait_idle: uptime 1-minute load < 3 and no cargo/rustc/rustdoc/cargo-nextest in ps; poll 15 s, cap 900 s, then exit 4, nothing measured
+# wait_idle: uptime 1-minute load < 3 and no cargo/rustc/rustdoc/cargo-nextest in ps; poll 15 s, cap 900 s, then exit 4, nothing measured; each poll that waits prints one progress line (time, load, the blocking processes, seconds waited) to stdout, not to the log
+# acp/t-agent/run1 (output captured) starts <HH:MM:SS>
 + env MEASURE_WARM=0 PROBE_LINE=55 scripts/measure-agent-edit-loop.sh crates/agent-acp/src/shared.rs shift acp/t-agent/run1 cargo t-agent --no-run
-+ append to openspec/changes/split-runtime-into-kernel-and-extensions/measure-10.1/raw-cells.tsv: <date>	<rustc -V>	<load>	0ede6adf9	acp/t-agent/run1	<result line of the measure script>
++ append to openspec/changes/split-runtime-into-kernel-and-extensions/measure-10.1/raw-cells.tsv: <date>	<rustc -V>	<load>	18b1e8b36	acp/t-agent/run1	<result line of the measure script>
 + git status --short -- . :\(exclude,glob\)openspec/changes/split-runtime-into-kernel-and-extensions/measure-10.1/raw-\*
 # stop (exit 5) if that output is not empty
-+ df -h /Users/wiking/.qmt/worktrees/f75e5920a7749002/01a28369-5e25-7333-a41f-c4e21f759d45
++ df -h /Users/wiking/.qmt/worktrees/f75e5920a7749002/01a283a8-b7df-7189-ac8a-ac78e66c629c
 # stop (exit 6) if the Avail column of df -k of the worktree is below 60 GiB (62914560 KiB)
 + git status --short -- . :\(exclude,glob\)openspec/changes/split-runtime-into-kernel-and-extensions/measure-10.1/raw-\*
 # stop (exit 5) if that output is not empty
 + cargo t-agent --no-run
 # the warm-up above: unmodified file, output discarded, failure ignored
-# wait_idle: uptime 1-minute load < 3 and no cargo/rustc/rustdoc/cargo-nextest in ps; poll 15 s, cap 900 s, then exit 4, nothing measured
+# wait_idle: uptime 1-minute load < 3 and no cargo/rustc/rustdoc/cargo-nextest in ps; poll 15 s, cap 900 s, then exit 4, nothing measured; each poll that waits prints one progress line (time, load, the blocking processes, seconds waited) to stdout, not to the log
+# acp/t-agent/run2 (output captured) starts <HH:MM:SS>
 + env MEASURE_WARM=0 PROBE_LINE=55 scripts/measure-agent-edit-loop.sh crates/agent-acp/src/shared.rs shift acp/t-agent/run2 cargo t-agent --no-run
-+ append to openspec/changes/split-runtime-into-kernel-and-extensions/measure-10.1/raw-cells.tsv: <date>	<rustc -V>	<load>	0ede6adf9	acp/t-agent/run2	<result line of the measure script>
++ append to openspec/changes/split-runtime-into-kernel-and-extensions/measure-10.1/raw-cells.tsv: <date>	<rustc -V>	<load>	18b1e8b36	acp/t-agent/run2	<result line of the measure script>
 + git status --short -- . :\(exclude,glob\)openspec/changes/split-runtime-into-kernel-and-extensions/measure-10.1/raw-\*
 # stop (exit 5) if that output is not empty
 # if wall(run1) and wall(run2) differ by more than 10% (of the smaller) and by more than 1 s: run 3 with the same command, all three logged
 # cell acp/t-kernel (probe acp, crates/agent-acp/src/shared.rs:55)
-+ df -h /Users/wiking/.qmt/worktrees/f75e5920a7749002/01a28369-5e25-7333-a41f-c4e21f759d45
++ df -h /Users/wiking/.qmt/worktrees/f75e5920a7749002/01a283a8-b7df-7189-ac8a-ac78e66c629c
 # stop (exit 6) if the Avail column of df -k of the worktree is below 60 GiB (62914560 KiB)
 + git status --short -- . :\(exclude,glob\)openspec/changes/split-runtime-into-kernel-and-extensions/measure-10.1/raw-\*
 # stop (exit 5) if that output is not empty
 + cargo t-kernel --no-run
 # the warm-up above: unmodified file, output discarded, failure ignored
-# wait_idle: uptime 1-minute load < 3 and no cargo/rustc/rustdoc/cargo-nextest in ps; poll 15 s, cap 900 s, then exit 4, nothing measured
+# wait_idle: uptime 1-minute load < 3 and no cargo/rustc/rustdoc/cargo-nextest in ps; poll 15 s, cap 900 s, then exit 4, nothing measured; each poll that waits prints one progress line (time, load, the blocking processes, seconds waited) to stdout, not to the log
+# acp/t-kernel/run1 (output captured) starts <HH:MM:SS>
 + env MEASURE_WARM=0 PROBE_LINE=55 scripts/measure-agent-edit-loop.sh crates/agent-acp/src/shared.rs shift acp/t-kernel/run1 cargo t-kernel --no-run
-+ append to openspec/changes/split-runtime-into-kernel-and-extensions/measure-10.1/raw-cells.tsv: <date>	<rustc -V>	<load>	0ede6adf9	acp/t-kernel/run1	<result line of the measure script>
++ append to openspec/changes/split-runtime-into-kernel-and-extensions/measure-10.1/raw-cells.tsv: <date>	<rustc -V>	<load>	18b1e8b36	acp/t-kernel/run1	<result line of the measure script>
 + git status --short -- . :\(exclude,glob\)openspec/changes/split-runtime-into-kernel-and-extensions/measure-10.1/raw-\*
 # stop (exit 5) if that output is not empty
-+ df -h /Users/wiking/.qmt/worktrees/f75e5920a7749002/01a28369-5e25-7333-a41f-c4e21f759d45
++ df -h /Users/wiking/.qmt/worktrees/f75e5920a7749002/01a283a8-b7df-7189-ac8a-ac78e66c629c
 # stop (exit 6) if the Avail column of df -k of the worktree is below 60 GiB (62914560 KiB)
 + git status --short -- . :\(exclude,glob\)openspec/changes/split-runtime-into-kernel-and-extensions/measure-10.1/raw-\*
 # stop (exit 5) if that output is not empty
 + cargo t-kernel --no-run
 # the warm-up above: unmodified file, output discarded, failure ignored
-# wait_idle: uptime 1-minute load < 3 and no cargo/rustc/rustdoc/cargo-nextest in ps; poll 15 s, cap 900 s, then exit 4, nothing measured
+# wait_idle: uptime 1-minute load < 3 and no cargo/rustc/rustdoc/cargo-nextest in ps; poll 15 s, cap 900 s, then exit 4, nothing measured; each poll that waits prints one progress line (time, load, the blocking processes, seconds waited) to stdout, not to the log
+# acp/t-kernel/run2 (output captured) starts <HH:MM:SS>
 + env MEASURE_WARM=0 PROBE_LINE=55 scripts/measure-agent-edit-loop.sh crates/agent-acp/src/shared.rs shift acp/t-kernel/run2 cargo t-kernel --no-run
-+ append to openspec/changes/split-runtime-into-kernel-and-extensions/measure-10.1/raw-cells.tsv: <date>	<rustc -V>	<load>	0ede6adf9	acp/t-kernel/run2	<result line of the measure script>
++ append to openspec/changes/split-runtime-into-kernel-and-extensions/measure-10.1/raw-cells.tsv: <date>	<rustc -V>	<load>	18b1e8b36	acp/t-kernel/run2	<result line of the measure script>
 + git status --short -- . :\(exclude,glob\)openspec/changes/split-runtime-into-kernel-and-extensions/measure-10.1/raw-\*
 # stop (exit 5) if that output is not empty
 # if wall(run1) and wall(run2) differ by more than 10% (of the smaller) and by more than 1 s: run 3 with the same command, all three logged
@@ -481,26 +519,28 @@ probe core: crates/agent-core/src/model.rs:149: pub fn validate_prompt_blocks(bl
   single-line fn ... {: True; names 'fn validate_prompt_blocks(': True; inside a cfg(test)/test-support item (heuristic): no; file has 2696 lines
 # group core
 # cell core/t-agent (probe core, crates/agent-core/src/model.rs:149)
-+ df -h /Users/wiking/.qmt/worktrees/f75e5920a7749002/01a28369-5e25-7333-a41f-c4e21f759d45
++ df -h /Users/wiking/.qmt/worktrees/f75e5920a7749002/01a283a8-b7df-7189-ac8a-ac78e66c629c
 # stop (exit 6) if the Avail column of df -k of the worktree is below 60 GiB (62914560 KiB)
 + git status --short -- . :\(exclude,glob\)openspec/changes/split-runtime-into-kernel-and-extensions/measure-10.1/raw-\*
 # stop (exit 5) if that output is not empty
 + cargo t-agent --no-run
 # the warm-up above: unmodified file, output discarded, failure ignored
-# wait_idle: uptime 1-minute load < 3 and no cargo/rustc/rustdoc/cargo-nextest in ps; poll 15 s, cap 900 s, then exit 4, nothing measured
+# wait_idle: uptime 1-minute load < 3 and no cargo/rustc/rustdoc/cargo-nextest in ps; poll 15 s, cap 900 s, then exit 4, nothing measured; each poll that waits prints one progress line (time, load, the blocking processes, seconds waited) to stdout, not to the log
+# core/t-agent/run1 (output captured) starts <HH:MM:SS>
 + env MEASURE_WARM=0 PROBE_LINE=149 scripts/measure-agent-edit-loop.sh crates/agent-core/src/model.rs shift core/t-agent/run1 cargo t-agent --no-run
-+ append to openspec/changes/split-runtime-into-kernel-and-extensions/measure-10.1/raw-cells.tsv: <date>	<rustc -V>	<load>	0ede6adf9	core/t-agent/run1	<result line of the measure script>
++ append to openspec/changes/split-runtime-into-kernel-and-extensions/measure-10.1/raw-cells.tsv: <date>	<rustc -V>	<load>	18b1e8b36	core/t-agent/run1	<result line of the measure script>
 + git status --short -- . :\(exclude,glob\)openspec/changes/split-runtime-into-kernel-and-extensions/measure-10.1/raw-\*
 # stop (exit 5) if that output is not empty
-+ df -h /Users/wiking/.qmt/worktrees/f75e5920a7749002/01a28369-5e25-7333-a41f-c4e21f759d45
++ df -h /Users/wiking/.qmt/worktrees/f75e5920a7749002/01a283a8-b7df-7189-ac8a-ac78e66c629c
 # stop (exit 6) if the Avail column of df -k of the worktree is below 60 GiB (62914560 KiB)
 + git status --short -- . :\(exclude,glob\)openspec/changes/split-runtime-into-kernel-and-extensions/measure-10.1/raw-\*
 # stop (exit 5) if that output is not empty
 + cargo t-agent --no-run
 # the warm-up above: unmodified file, output discarded, failure ignored
-# wait_idle: uptime 1-minute load < 3 and no cargo/rustc/rustdoc/cargo-nextest in ps; poll 15 s, cap 900 s, then exit 4, nothing measured
+# wait_idle: uptime 1-minute load < 3 and no cargo/rustc/rustdoc/cargo-nextest in ps; poll 15 s, cap 900 s, then exit 4, nothing measured; each poll that waits prints one progress line (time, load, the blocking processes, seconds waited) to stdout, not to the log
+# core/t-agent/run2 (output captured) starts <HH:MM:SS>
 + env MEASURE_WARM=0 PROBE_LINE=149 scripts/measure-agent-edit-loop.sh crates/agent-core/src/model.rs shift core/t-agent/run2 cargo t-agent --no-run
-+ append to openspec/changes/split-runtime-into-kernel-and-extensions/measure-10.1/raw-cells.tsv: <date>	<rustc -V>	<load>	0ede6adf9	core/t-agent/run2	<result line of the measure script>
++ append to openspec/changes/split-runtime-into-kernel-and-extensions/measure-10.1/raw-cells.tsv: <date>	<rustc -V>	<load>	18b1e8b36	core/t-agent/run2	<result line of the measure script>
 + git status --short -- . :\(exclude,glob\)openspec/changes/split-runtime-into-kernel-and-extensions/measure-10.1/raw-\*
 # stop (exit 5) if that output is not empty
 # if wall(run1) and wall(run2) differ by more than 10% (of the smaller) and by more than 1 s: run 3 with the same command, all three logged
@@ -508,26 +548,28 @@ probe sqlite: crates/agent-sqlite/src/session/sqlite_storage/session_store.rs:25
   single-line fn ... {: True; names 'fn map_task_lifecycle_error(': True; inside a cfg(test)/test-support item (heuristic): no; file has 3170 lines
 # group sqlite
 # cell sqlite/t-agent (probe sqlite, crates/agent-sqlite/src/session/sqlite_storage/session_store.rs:258)
-+ df -h /Users/wiking/.qmt/worktrees/f75e5920a7749002/01a28369-5e25-7333-a41f-c4e21f759d45
++ df -h /Users/wiking/.qmt/worktrees/f75e5920a7749002/01a283a8-b7df-7189-ac8a-ac78e66c629c
 # stop (exit 6) if the Avail column of df -k of the worktree is below 60 GiB (62914560 KiB)
 + git status --short -- . :\(exclude,glob\)openspec/changes/split-runtime-into-kernel-and-extensions/measure-10.1/raw-\*
 # stop (exit 5) if that output is not empty
 + cargo t-agent --no-run
 # the warm-up above: unmodified file, output discarded, failure ignored
-# wait_idle: uptime 1-minute load < 3 and no cargo/rustc/rustdoc/cargo-nextest in ps; poll 15 s, cap 900 s, then exit 4, nothing measured
+# wait_idle: uptime 1-minute load < 3 and no cargo/rustc/rustdoc/cargo-nextest in ps; poll 15 s, cap 900 s, then exit 4, nothing measured; each poll that waits prints one progress line (time, load, the blocking processes, seconds waited) to stdout, not to the log
+# sqlite/t-agent/run1 (output captured) starts <HH:MM:SS>
 + env MEASURE_WARM=0 PROBE_LINE=258 scripts/measure-agent-edit-loop.sh crates/agent-sqlite/src/session/sqlite_storage/session_store.rs shift sqlite/t-agent/run1 cargo t-agent --no-run
-+ append to openspec/changes/split-runtime-into-kernel-and-extensions/measure-10.1/raw-cells.tsv: <date>	<rustc -V>	<load>	0ede6adf9	sqlite/t-agent/run1	<result line of the measure script>
++ append to openspec/changes/split-runtime-into-kernel-and-extensions/measure-10.1/raw-cells.tsv: <date>	<rustc -V>	<load>	18b1e8b36	sqlite/t-agent/run1	<result line of the measure script>
 + git status --short -- . :\(exclude,glob\)openspec/changes/split-runtime-into-kernel-and-extensions/measure-10.1/raw-\*
 # stop (exit 5) if that output is not empty
-+ df -h /Users/wiking/.qmt/worktrees/f75e5920a7749002/01a28369-5e25-7333-a41f-c4e21f759d45
++ df -h /Users/wiking/.qmt/worktrees/f75e5920a7749002/01a283a8-b7df-7189-ac8a-ac78e66c629c
 # stop (exit 6) if the Avail column of df -k of the worktree is below 60 GiB (62914560 KiB)
 + git status --short -- . :\(exclude,glob\)openspec/changes/split-runtime-into-kernel-and-extensions/measure-10.1/raw-\*
 # stop (exit 5) if that output is not empty
 + cargo t-agent --no-run
 # the warm-up above: unmodified file, output discarded, failure ignored
-# wait_idle: uptime 1-minute load < 3 and no cargo/rustc/rustdoc/cargo-nextest in ps; poll 15 s, cap 900 s, then exit 4, nothing measured
+# wait_idle: uptime 1-minute load < 3 and no cargo/rustc/rustdoc/cargo-nextest in ps; poll 15 s, cap 900 s, then exit 4, nothing measured; each poll that waits prints one progress line (time, load, the blocking processes, seconds waited) to stdout, not to the log
+# sqlite/t-agent/run2 (output captured) starts <HH:MM:SS>
 + env MEASURE_WARM=0 PROBE_LINE=258 scripts/measure-agent-edit-loop.sh crates/agent-sqlite/src/session/sqlite_storage/session_store.rs shift sqlite/t-agent/run2 cargo t-agent --no-run
-+ append to openspec/changes/split-runtime-into-kernel-and-extensions/measure-10.1/raw-cells.tsv: <date>	<rustc -V>	<load>	0ede6adf9	sqlite/t-agent/run2	<result line of the measure script>
++ append to openspec/changes/split-runtime-into-kernel-and-extensions/measure-10.1/raw-cells.tsv: <date>	<rustc -V>	<load>	18b1e8b36	sqlite/t-agent/run2	<result line of the measure script>
 + git status --short -- . :\(exclude,glob\)openspec/changes/split-runtime-into-kernel-and-extensions/measure-10.1/raw-\*
 # stop (exit 5) if that output is not empty
 # if wall(run1) and wall(run2) differ by more than 10% (of the smaller) and by more than 1 s: run 3 with the same command, all three logged
@@ -535,26 +577,28 @@ probe services: crates/agent-services/src/worktree/service.rs:103:     pub fn fr
   single-line fn ... {: True; names 'fn fresh(': True; inside a cfg(test)/test-support item (heuristic): no; file has 4065 lines
 # group services
 # cell services/t-agent (probe services, crates/agent-services/src/worktree/service.rs:103)
-+ df -h /Users/wiking/.qmt/worktrees/f75e5920a7749002/01a28369-5e25-7333-a41f-c4e21f759d45
++ df -h /Users/wiking/.qmt/worktrees/f75e5920a7749002/01a283a8-b7df-7189-ac8a-ac78e66c629c
 # stop (exit 6) if the Avail column of df -k of the worktree is below 60 GiB (62914560 KiB)
 + git status --short -- . :\(exclude,glob\)openspec/changes/split-runtime-into-kernel-and-extensions/measure-10.1/raw-\*
 # stop (exit 5) if that output is not empty
 + cargo t-agent --no-run
 # the warm-up above: unmodified file, output discarded, failure ignored
-# wait_idle: uptime 1-minute load < 3 and no cargo/rustc/rustdoc/cargo-nextest in ps; poll 15 s, cap 900 s, then exit 4, nothing measured
+# wait_idle: uptime 1-minute load < 3 and no cargo/rustc/rustdoc/cargo-nextest in ps; poll 15 s, cap 900 s, then exit 4, nothing measured; each poll that waits prints one progress line (time, load, the blocking processes, seconds waited) to stdout, not to the log
+# services/t-agent/run1 (output captured) starts <HH:MM:SS>
 + env MEASURE_WARM=0 PROBE_LINE=103 scripts/measure-agent-edit-loop.sh crates/agent-services/src/worktree/service.rs shift services/t-agent/run1 cargo t-agent --no-run
-+ append to openspec/changes/split-runtime-into-kernel-and-extensions/measure-10.1/raw-cells.tsv: <date>	<rustc -V>	<load>	0ede6adf9	services/t-agent/run1	<result line of the measure script>
++ append to openspec/changes/split-runtime-into-kernel-and-extensions/measure-10.1/raw-cells.tsv: <date>	<rustc -V>	<load>	18b1e8b36	services/t-agent/run1	<result line of the measure script>
 + git status --short -- . :\(exclude,glob\)openspec/changes/split-runtime-into-kernel-and-extensions/measure-10.1/raw-\*
 # stop (exit 5) if that output is not empty
-+ df -h /Users/wiking/.qmt/worktrees/f75e5920a7749002/01a28369-5e25-7333-a41f-c4e21f759d45
++ df -h /Users/wiking/.qmt/worktrees/f75e5920a7749002/01a283a8-b7df-7189-ac8a-ac78e66c629c
 # stop (exit 6) if the Avail column of df -k of the worktree is below 60 GiB (62914560 KiB)
 + git status --short -- . :\(exclude,glob\)openspec/changes/split-runtime-into-kernel-and-extensions/measure-10.1/raw-\*
 # stop (exit 5) if that output is not empty
 + cargo t-agent --no-run
 # the warm-up above: unmodified file, output discarded, failure ignored
-# wait_idle: uptime 1-minute load < 3 and no cargo/rustc/rustdoc/cargo-nextest in ps; poll 15 s, cap 900 s, then exit 4, nothing measured
+# wait_idle: uptime 1-minute load < 3 and no cargo/rustc/rustdoc/cargo-nextest in ps; poll 15 s, cap 900 s, then exit 4, nothing measured; each poll that waits prints one progress line (time, load, the blocking processes, seconds waited) to stdout, not to the log
+# services/t-agent/run2 (output captured) starts <HH:MM:SS>
 + env MEASURE_WARM=0 PROBE_LINE=103 scripts/measure-agent-edit-loop.sh crates/agent-services/src/worktree/service.rs shift services/t-agent/run2 cargo t-agent --no-run
-+ append to openspec/changes/split-runtime-into-kernel-and-extensions/measure-10.1/raw-cells.tsv: <date>	<rustc -V>	<load>	0ede6adf9	services/t-agent/run2	<result line of the measure script>
++ append to openspec/changes/split-runtime-into-kernel-and-extensions/measure-10.1/raw-cells.tsv: <date>	<rustc -V>	<load>	18b1e8b36	services/t-agent/run2	<result line of the measure script>
 + git status --short -- . :\(exclude,glob\)openspec/changes/split-runtime-into-kernel-and-extensions/measure-10.1/raw-\*
 # stop (exit 5) if that output is not empty
 # if wall(run1) and wall(run2) differ by more than 10% (of the smaller) and by more than 1 s: run 3 with the same command, all three logged
@@ -562,90 +606,97 @@ probe agent: crates/agent/src/profiles.rs:160: pub fn embedded_coder_team_profil
   single-line fn ... {: True; names 'fn embedded_coder_team_profile_toml(': True; inside a cfg(test)/test-support item (heuristic): no; file has 4187 lines
 # group agent
 # cell agent/t-agent (probe agent, crates/agent/src/profiles.rs:160)
-+ df -h /Users/wiking/.qmt/worktrees/f75e5920a7749002/01a28369-5e25-7333-a41f-c4e21f759d45
++ df -h /Users/wiking/.qmt/worktrees/f75e5920a7749002/01a283a8-b7df-7189-ac8a-ac78e66c629c
 # stop (exit 6) if the Avail column of df -k of the worktree is below 60 GiB (62914560 KiB)
 + git status --short -- . :\(exclude,glob\)openspec/changes/split-runtime-into-kernel-and-extensions/measure-10.1/raw-\*
 # stop (exit 5) if that output is not empty
 + cargo t-agent --no-run
 # the warm-up above: unmodified file, output discarded, failure ignored
-# wait_idle: uptime 1-minute load < 3 and no cargo/rustc/rustdoc/cargo-nextest in ps; poll 15 s, cap 900 s, then exit 4, nothing measured
+# wait_idle: uptime 1-minute load < 3 and no cargo/rustc/rustdoc/cargo-nextest in ps; poll 15 s, cap 900 s, then exit 4, nothing measured; each poll that waits prints one progress line (time, load, the blocking processes, seconds waited) to stdout, not to the log
+# agent/t-agent/run1 (output captured) starts <HH:MM:SS>
 + env MEASURE_WARM=0 PROBE_LINE=160 scripts/measure-agent-edit-loop.sh crates/agent/src/profiles.rs shift agent/t-agent/run1 cargo t-agent --no-run
-+ append to openspec/changes/split-runtime-into-kernel-and-extensions/measure-10.1/raw-cells.tsv: <date>	<rustc -V>	<load>	0ede6adf9	agent/t-agent/run1	<result line of the measure script>
++ append to openspec/changes/split-runtime-into-kernel-and-extensions/measure-10.1/raw-cells.tsv: <date>	<rustc -V>	<load>	18b1e8b36	agent/t-agent/run1	<result line of the measure script>
 + git status --short -- . :\(exclude,glob\)openspec/changes/split-runtime-into-kernel-and-extensions/measure-10.1/raw-\*
 # stop (exit 5) if that output is not empty
-+ df -h /Users/wiking/.qmt/worktrees/f75e5920a7749002/01a28369-5e25-7333-a41f-c4e21f759d45
++ df -h /Users/wiking/.qmt/worktrees/f75e5920a7749002/01a283a8-b7df-7189-ac8a-ac78e66c629c
 # stop (exit 6) if the Avail column of df -k of the worktree is below 60 GiB (62914560 KiB)
 + git status --short -- . :\(exclude,glob\)openspec/changes/split-runtime-into-kernel-and-extensions/measure-10.1/raw-\*
 # stop (exit 5) if that output is not empty
 + cargo t-agent --no-run
 # the warm-up above: unmodified file, output discarded, failure ignored
-# wait_idle: uptime 1-minute load < 3 and no cargo/rustc/rustdoc/cargo-nextest in ps; poll 15 s, cap 900 s, then exit 4, nothing measured
+# wait_idle: uptime 1-minute load < 3 and no cargo/rustc/rustdoc/cargo-nextest in ps; poll 15 s, cap 900 s, then exit 4, nothing measured; each poll that waits prints one progress line (time, load, the blocking processes, seconds waited) to stdout, not to the log
+# agent/t-agent/run2 (output captured) starts <HH:MM:SS>
 + env MEASURE_WARM=0 PROBE_LINE=160 scripts/measure-agent-edit-loop.sh crates/agent/src/profiles.rs shift agent/t-agent/run2 cargo t-agent --no-run
-+ append to openspec/changes/split-runtime-into-kernel-and-extensions/measure-10.1/raw-cells.tsv: <date>	<rustc -V>	<load>	0ede6adf9	agent/t-agent/run2	<result line of the measure script>
++ append to openspec/changes/split-runtime-into-kernel-and-extensions/measure-10.1/raw-cells.tsv: <date>	<rustc -V>	<load>	18b1e8b36	agent/t-agent/run2	<result line of the measure script>
 + git status --short -- . :\(exclude,glob\)openspec/changes/split-runtime-into-kernel-and-extensions/measure-10.1/raw-\*
 # stop (exit 5) if that output is not empty
 # if wall(run1) and wall(run2) differ by more than 10% (of the smaller) and by more than 1 s: run 3 with the same command, all three logged
 # Q10: once, no edit: does the cargo test form build nothing after cargo t-kernel --no-run
-# wait_idle: uptime 1-minute load < 3 and no cargo/rustc/rustdoc/cargo-nextest in ps; poll 15 s, cap 900 s, then exit 4, nothing measured
+# wait_idle: uptime 1-minute load < 3 and no cargo/rustc/rustdoc/cargo-nextest in ps; poll 15 s, cap 900 s, then exit 4, nothing measured; each poll that waits prints one progress line (time, load, the blocking processes, seconds waited) to stdout, not to the log
 + git status --short -- . :\(exclude,glob\)openspec/changes/split-runtime-into-kernel-and-extensions/measure-10.1/raw-\*
 # stop (exit 5) if that output is not empty
+# the Q10 form check starts <HH:MM:SS>
 + cargo t-kernel --no-run
 + cargo test -p querymt-agent-kernel --lib --tests --no-run
 # stop (exit 9, nothing more measured) if the output of the second command contains 'Compiling '; else log 'builds nothing'
-+ append to openspec/changes/split-runtime-into-kernel-and-extensions/measure-10.1/raw-cells.tsv: <date>	<rustc -V>	<load>	0ede6adf9	timings-check/cargo-test-after-t-kernel	<builds nothing | REBUILDS>
++ append to openspec/changes/split-runtime-into-kernel-and-extensions/measure-10.1/raw-cells.tsv: <date>	<rustc -V>	<load>	18b1e8b36	timings-check/cargo-test-after-t-kernel	<builds nothing | REBUILDS>
 + git status --short -- . :\(exclude,glob\)openspec/changes/split-runtime-into-kernel-and-extensions/measure-10.1/raw-\*
 # stop (exit 5) if that output is not empty
 probe kernel: crates/agent-kernel/src/agent/session_actor.rs:53: fn parse_transport_model_id(model_id: &str, fallback_provider: &str) -> (String, String) {
   single-line fn ... {: True; names 'fn parse_transport_model_id(': True; inside a cfg(test)/test-support item (heuristic): no; file has 8129 lines
 # group timings (kernel probe)
 # cell timings/cargo-test-kernel (probe kernel, crates/agent-kernel/src/agent/session_actor.rs:53)
-+ df -h /Users/wiking/.qmt/worktrees/f75e5920a7749002/01a28369-5e25-7333-a41f-c4e21f759d45
++ df -h /Users/wiking/.qmt/worktrees/f75e5920a7749002/01a283a8-b7df-7189-ac8a-ac78e66c629c
 # stop (exit 6) if the Avail column of df -k of the worktree is below 60 GiB (62914560 KiB)
 + git status --short -- . :\(exclude,glob\)openspec/changes/split-runtime-into-kernel-and-extensions/measure-10.1/raw-\*
 # stop (exit 5) if that output is not empty
 + cargo test -p querymt-agent-kernel --lib --tests --no-run --timings
 # the warm-up above: unmodified file, output discarded, failure ignored
-# wait_idle: uptime 1-minute load < 3 and no cargo/rustc/rustdoc/cargo-nextest in ps; poll 15 s, cap 900 s, then exit 4, nothing measured
+# wait_idle: uptime 1-minute load < 3 and no cargo/rustc/rustdoc/cargo-nextest in ps; poll 15 s, cap 900 s, then exit 4, nothing measured; each poll that waits prints one progress line (time, load, the blocking processes, seconds waited) to stdout, not to the log
+# timings/cargo-test-kernel/run1 (output captured) starts <HH:MM:SS>
 + env MEASURE_WARM=0 PROBE_LINE=53 scripts/measure-agent-edit-loop.sh crates/agent-kernel/src/agent/session_actor.rs shift timings/cargo-test-kernel/run1 cargo test -p querymt-agent-kernel --lib --tests --no-run --timings
-+ append to openspec/changes/split-runtime-into-kernel-and-extensions/measure-10.1/raw-cells.tsv: <date>	<rustc -V>	<load>	0ede6adf9	timings/cargo-test-kernel/run1	<result line of the measure script>
++ append to openspec/changes/split-runtime-into-kernel-and-extensions/measure-10.1/raw-cells.tsv: <date>	<rustc -V>	<load>	18b1e8b36	timings/cargo-test-kernel/run1	<result line of the measure script>
 + cp target/cargo-timings/cargo-timing.html /Users/wiking/m10-keep/edit-loop-timings_cargo-test-kernel-run1.html
 + git status --short -- . :\(exclude,glob\)openspec/changes/split-runtime-into-kernel-and-extensions/measure-10.1/raw-\*
 # stop (exit 5) if that output is not empty
-+ df -h /Users/wiking/.qmt/worktrees/f75e5920a7749002/01a28369-5e25-7333-a41f-c4e21f759d45
++ df -h /Users/wiking/.qmt/worktrees/f75e5920a7749002/01a283a8-b7df-7189-ac8a-ac78e66c629c
 # stop (exit 6) if the Avail column of df -k of the worktree is below 60 GiB (62914560 KiB)
 + git status --short -- . :\(exclude,glob\)openspec/changes/split-runtime-into-kernel-and-extensions/measure-10.1/raw-\*
 # stop (exit 5) if that output is not empty
 + cargo test -p querymt-agent-kernel --lib --tests --no-run --timings
 # the warm-up above: unmodified file, output discarded, failure ignored
-# wait_idle: uptime 1-minute load < 3 and no cargo/rustc/rustdoc/cargo-nextest in ps; poll 15 s, cap 900 s, then exit 4, nothing measured
+# wait_idle: uptime 1-minute load < 3 and no cargo/rustc/rustdoc/cargo-nextest in ps; poll 15 s, cap 900 s, then exit 4, nothing measured; each poll that waits prints one progress line (time, load, the blocking processes, seconds waited) to stdout, not to the log
+# timings/cargo-test-kernel/run2 (output captured) starts <HH:MM:SS>
 + env MEASURE_WARM=0 PROBE_LINE=53 scripts/measure-agent-edit-loop.sh crates/agent-kernel/src/agent/session_actor.rs shift timings/cargo-test-kernel/run2 cargo test -p querymt-agent-kernel --lib --tests --no-run --timings
-+ append to openspec/changes/split-runtime-into-kernel-and-extensions/measure-10.1/raw-cells.tsv: <date>	<rustc -V>	<load>	0ede6adf9	timings/cargo-test-kernel/run2	<result line of the measure script>
++ append to openspec/changes/split-runtime-into-kernel-and-extensions/measure-10.1/raw-cells.tsv: <date>	<rustc -V>	<load>	18b1e8b36	timings/cargo-test-kernel/run2	<result line of the measure script>
 + cp target/cargo-timings/cargo-timing.html /Users/wiking/m10-keep/edit-loop-timings_cargo-test-kernel-run2.html
 + git status --short -- . :\(exclude,glob\)openspec/changes/split-runtime-into-kernel-and-extensions/measure-10.1/raw-\*
 # stop (exit 5) if that output is not empty
 # if wall(run1) and wall(run2) differ by more than 10% (of the smaller) and by more than 1 s: run 3 with the same command, all three logged
 # cell timings/cargo-test-mesh (probe kernel, crates/agent-kernel/src/agent/session_actor.rs:53)
-+ df -h /Users/wiking/.qmt/worktrees/f75e5920a7749002/01a28369-5e25-7333-a41f-c4e21f759d45
++ df -h /Users/wiking/.qmt/worktrees/f75e5920a7749002/01a283a8-b7df-7189-ac8a-ac78e66c629c
 # stop (exit 6) if the Avail column of df -k of the worktree is below 60 GiB (62914560 KiB)
 + git status --short -- . :\(exclude,glob\)openspec/changes/split-runtime-into-kernel-and-extensions/measure-10.1/raw-\*
 # stop (exit 5) if that output is not empty
 + cargo test -p querymt-agent-mesh --lib --tests --no-run --timings
 # the warm-up above: unmodified file, output discarded, failure ignored
-# wait_idle: uptime 1-minute load < 3 and no cargo/rustc/rustdoc/cargo-nextest in ps; poll 15 s, cap 900 s, then exit 4, nothing measured
+# wait_idle: uptime 1-minute load < 3 and no cargo/rustc/rustdoc/cargo-nextest in ps; poll 15 s, cap 900 s, then exit 4, nothing measured; each poll that waits prints one progress line (time, load, the blocking processes, seconds waited) to stdout, not to the log
+# timings/cargo-test-mesh/run1 (output captured) starts <HH:MM:SS>
 + env MEASURE_WARM=0 PROBE_LINE=53 scripts/measure-agent-edit-loop.sh crates/agent-kernel/src/agent/session_actor.rs shift timings/cargo-test-mesh/run1 cargo test -p querymt-agent-mesh --lib --tests --no-run --timings
-+ append to openspec/changes/split-runtime-into-kernel-and-extensions/measure-10.1/raw-cells.tsv: <date>	<rustc -V>	<load>	0ede6adf9	timings/cargo-test-mesh/run1	<result line of the measure script>
++ append to openspec/changes/split-runtime-into-kernel-and-extensions/measure-10.1/raw-cells.tsv: <date>	<rustc -V>	<load>	18b1e8b36	timings/cargo-test-mesh/run1	<result line of the measure script>
 + cp target/cargo-timings/cargo-timing.html /Users/wiking/m10-keep/edit-loop-timings_cargo-test-mesh-run1.html
 + git status --short -- . :\(exclude,glob\)openspec/changes/split-runtime-into-kernel-and-extensions/measure-10.1/raw-\*
 # stop (exit 5) if that output is not empty
-+ df -h /Users/wiking/.qmt/worktrees/f75e5920a7749002/01a28369-5e25-7333-a41f-c4e21f759d45
++ df -h /Users/wiking/.qmt/worktrees/f75e5920a7749002/01a283a8-b7df-7189-ac8a-ac78e66c629c
 # stop (exit 6) if the Avail column of df -k of the worktree is below 60 GiB (62914560 KiB)
 + git status --short -- . :\(exclude,glob\)openspec/changes/split-runtime-into-kernel-and-extensions/measure-10.1/raw-\*
 # stop (exit 5) if that output is not empty
 + cargo test -p querymt-agent-mesh --lib --tests --no-run --timings
 # the warm-up above: unmodified file, output discarded, failure ignored
-# wait_idle: uptime 1-minute load < 3 and no cargo/rustc/rustdoc/cargo-nextest in ps; poll 15 s, cap 900 s, then exit 4, nothing measured
+# wait_idle: uptime 1-minute load < 3 and no cargo/rustc/rustdoc/cargo-nextest in ps; poll 15 s, cap 900 s, then exit 4, nothing measured; each poll that waits prints one progress line (time, load, the blocking processes, seconds waited) to stdout, not to the log
+# timings/cargo-test-mesh/run2 (output captured) starts <HH:MM:SS>
 + env MEASURE_WARM=0 PROBE_LINE=53 scripts/measure-agent-edit-loop.sh crates/agent-kernel/src/agent/session_actor.rs shift timings/cargo-test-mesh/run2 cargo test -p querymt-agent-mesh --lib --tests --no-run --timings
-+ append to openspec/changes/split-runtime-into-kernel-and-extensions/measure-10.1/raw-cells.tsv: <date>	<rustc -V>	<load>	0ede6adf9	timings/cargo-test-mesh/run2	<result line of the measure script>
++ append to openspec/changes/split-runtime-into-kernel-and-extensions/measure-10.1/raw-cells.tsv: <date>	<rustc -V>	<load>	18b1e8b36	timings/cargo-test-mesh/run2	<result line of the measure script>
 + cp target/cargo-timings/cargo-timing.html /Users/wiking/m10-keep/edit-loop-timings_cargo-test-mesh-run2.html
 + git status --short -- . :\(exclude,glob\)openspec/changes/split-runtime-into-kernel-and-extensions/measure-10.1/raw-\*
 # stop (exit 5) if that output is not empty

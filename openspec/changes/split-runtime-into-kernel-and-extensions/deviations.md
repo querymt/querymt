@@ -2,7 +2,7 @@
 
 ### Index of entries
 
-Entries that are open or decided and not built stay in this file, with DEV-145 (live until task 9.6); every closed entry is in deviations-archive.md, unchanged and in its original order (entries closed since the last archive commit, DEV-126, DEV-128, DEV-140, DEV-149, DEV-150 and DEV-160 onward, stay here until the next one). Highest id: DEV-221 (DEV-200 is taken by an archived entry; the highest sequential id is DEV-221; the next free id is DEV-222).
+Entries that are open or decided and not built stay in this file, with DEV-145 (live until task 9.6); every closed entry is in deviations-archive.md, unchanged and in its original order (entries closed since the last archive commit, DEV-126, DEV-128, DEV-140, DEV-149, DEV-150 and DEV-160 onward, stay here until the next one). Highest id: DEV-222 (DEV-200 is taken by an archived entry; the highest sequential id is DEV-222; the next free id is DEV-223).
 
 | DEV | Title | Status | File |
 |---|---|---|---|
@@ -225,7 +225,8 @@ Entries that are open or decided and not built stay in this file, with DEV-145 (
 | DEV-218 | 10.1 pre-build inventory and questions (head `52b6f4ca8`; records only, nothing measured or built; open for review): the measurement plan per item (command, alias, package, method, state, runs), the 1.1 / 6.8 / 8.10 values with blank "after" columns, the image-case A/B against `2f4898d83`, the `--timings` record, AGENTS.md timings, the order against 10.3 and 10.8, disk and time estimate, questions Q1 to Q12; accepted, answers quoted in DEV-219, corrections applied (Q8 ACP probe and `cfg` note, Q3 1.1 figures, Q7) | accepted | deviations.md |
 | DEV-219 | 10.1 decisions (quoted): the user's answers Q1 to Q12 on DEV-218, word for word (order of the measurement against 10.3 and 10.8, AGENTS.md sentence, runs and cache state, directories and cleanup, profiler, symbols, the three scripts, probe lines, the design Risks sentence, the `--timings` states, the image A/B rule, when the rule fires) | decided, not built | deviations.md |
 | DEV-220 | design.md Risks sentence on "how often the kernel was edited during phases 6 to 9" replaced (the user's 10.1 Q9 answer, (c)); the four git counts as evidence, no conclusion; follow-up outside the change added | decided, built (records only) | deviations.md |
-| DEV-221 | 10.1 scripts and dry run: the three scripts in `measure-10.1/` (cell driver, A/B runner, fresh-worktree wrapper with the empty-target `--timings` mode), their dry-run output, the eight probe lines with their text, the checks the scripts perform, the points not settled, a disclosed process error; reviewed (the user's Q7 reading before the first measured run): script fixes `0ede6adf9` (item 1 resolved: load check after the warm-up; plus the `powermode` key, the final rerun on the early side's spread, df and worktree count in the cell driver, EXIT-trap cleanup), dry runs regenerated, items 2 to 13 and the process error accepted | accepted (item 1 resolved) | deviations.md |
+| DEV-221 | 10.1 scripts and dry run: the three scripts in `measure-10.1/` (cell driver, A/B runner, fresh-worktree wrapper with the empty-target `--timings` mode), their dry-run output, the eight probe lines with their text, the checks the scripts perform, the points not settled, a disclosed process error; reviewed (the user's Q7 reading before the first measured run): script fixes `0ede6adf9` (item 1 resolved: load check after the warm-up; plus the `powermode` key, the final rerun on the early side's spread, df and worktree count in the cell driver, EXIT-trap cleanup), dry runs regenerated, items 2 to 13 and the process error accepted; after the early A/B, script commit `18b1e8b36` (progress lines on stdout, dry-run binary path placeholder; log unchanged; reviewed before the final run), dry runs regenerated | accepted (item 1 resolved) | deviations.md |
+| DEV-222 | 10.1 early image A/B (head `52b6f4ca8` against `2f4898d83`): six direct runs A B B A A B, head mean 44.656 ms (spread 2.15%), `2f4898d83` mean 49.724 ms (spread 2.87%), gap -10.19% = -5.068 ms per run = -0.845 ms per model request; no extra round, the >5% rule did not fire, no profile; the "before 10.3/10.8" row; 10.1 not ticked; reviewed: numbers, hashes and cleanup checked, built path ruled, progress output added by `18b1e8b36` | accepted | deviations.md, measure-10.1/raw-ab.tsv |
 | DEV-187 | 9.2 built: one more test-body line changed than the two the user named (`websocket_tests.rs`, `.with_extensions(...)`); `delegation` lists before `acp` in a root without the mesh | resolved | deviations.md |
 
 ## DEV-126: 7.12 is split: the port is wired, the recipe slot stays on `SessionProvider`
@@ -3101,3 +3102,84 @@ Not taken: CodeRabbit's finding on the 10.8 Verify clause (the "or" between "no 
 **Ruling on the process error:** accepted as disclosed. The current text of the three scripts was read in full; the helper blocks are identical across the scripts (checked again after the fixes), `show` only prints, `append_log` writes only to the log file named by `LOG`, and no line writes outside `measure-10.1/`, `~/m10-keep/` or the literal `/tmp/m10-*` paths. Nothing in the files points to an unintended change from the rewrite. The history cannot be corrected (no rewrite), and no measurement had been made.
 
 **Checks run by the review:** `bash -n` on the three scripts (pass, before and after the fixes); the five dry runs (exit 0, before and after); helper-block identity (python3 read-only: identical); `openspec validate split-runtime-into-kernel-and-extensions --strict` (valid); git reads (`rev-list --count`, `cat-file -e`, `log`, `worktree list`); CodeRabbit `--committed --base-commit 957da5d45` (4 findings: 3 valid, fixed; 1 out of scope) and `--uncommitted` on the fixes (1 finding, valid, fixed: track the worktree before the add).
+
+### Script change after the early A/B (`18b1e8b36`; the user's Q7: "A change to a script between the early A/B and the final run is its own commit, with the reason in the record.")
+- **Reason 1, progress output.** During the early A/B (DEV-222) the user observed that `ab-runner.sh` printed nothing for many minutes while `wait_idle` polled (the load was 5.29 at the start) and nothing while a build or a run ran, because their output is captured, not streamed; the user could not tell whether anything was running. Change: `wait_idle` (common helper block, the same text in the three scripts) prints one stdout line per poll that waits, `# wait_idle HH:MM:SS: load <l>, processes: <list or none>, waited <n> s of <cap> s`; a new common helper `started` prints `# <what> starts HH:MM:SS` after the load wait of each build and run (`ab-runner.sh`: each side's build, each direct run, each profile; `cell-driver.sh`: each cell run and the Q10 form check; `fresh-worktree.sh`: each fresh build and each `--timings` command). The dry run prints the same lines with `<HH:MM:SS>` and the wait note says what a real run prints. The log is unchanged: no `append_log` call or field changed, nothing new goes to the log, no check, order, rule or command changed.
+- **Reason 2, the dry-run binary path.** The dry run of `ab-runner.sh` showed `<target>/release/deps/turn_step-<hash>` for the built bench binary; the cargo of the early A/B printed `<target>/release/build/querymt-agent/<hash>/out/turn_step-<hash>` in its `Executable` line (DEV-222). The placeholder now names that layout and the note says where it came from. Dry run only; a real run still reads the path from the `Executable` line.
+- **Dry runs regenerated** at `18b1e8b36` with the commands of the "Dry runs" paragraph above and copied with `cp` from `/tmp`: `dry-run-cells.txt` 706 lines, `dry-run-ab-early.txt` 152, `dry-run-ab-final.txt` 214, `dry-run-fresh-session.txt` 120, `dry-run-fresh-timings.txt` 53; all exit 0. Against the files of `0ede6adf9` the only differences are the commit hash, the worktree path, the wait note, the start lines, the binary path placeholder, and in the two `ab-runner.sh` files the line `# /tmp/m10-ab/target-old exists (kept); it is not removed on a stop` (the target kept by the early A/B now exists). The orders of the runs are unchanged.
+- **Reviewed before the final run** by the reviewer of DEV-222 (that entry's "Review"): the scripts as of `18b1e8b36` are the ones to run.
+
+## DEV-222: 10.1 early image A/B (head 52b6f4ca8 against 2f4898d83)
+- Ref: tasks.md 10.1 (the "before 10.3/10.8" row); DEV-219 Q1, Q4, Q5, Q6, Q11, Q12; DEV-221 (the scripts as fixed by `0ede6adf9`).
+- Planned: one session of `measure-10.1/ab-runner.sh early --head 52b6f4ca8`: both sides built once with `cargo bench -p querymt-agent --bench turn_step --features dashboard-server,oauth,zbus-secret-service,systemd-credentials,remote --no-run`, six direct runs in the order A B B A A B, three more per side (B A A B B A) if a spread is above 3% or the gap is in [+3%, +7%], the profiles if the gap over all runs is above +5%.
+- Implemented: exactly that, once, nothing else measured (no edit-loop cell, no fresh-worktree build, no `--timings`, no other cargo or rustc by hand). The measuring worktree was at `8d710261b` (`git merge-base --is-ancestor 8d710261b HEAD` passed; head of this worktree `8d710261b`); `git status --short` was empty before the session. The dry run (`ab-runner.sh --dry-run early --head 52b6f4ca8`) was compared with `dry-run-ab-early.txt` before the run: equal once the commit hash (`0ede6adf9` there, `8d710261b` now) and the worktree path are normalised. The script exited 0 (the rule did not fire; no stop, no exit 3, no exit 7).
+- Why: the user's Q1 (the early A/B now, "before 10.3/10.8" row), Q11 (method), Q12 (no question when the rule does not fire). The user chose the option "On mains, start" (its description: "I've connected mains power (no low-power mode); start the early A/B now."; answer blob 1005039 of `~/.qmt/sessions.db` `content_blobs`, question blob 1005036).
+- Contradicts a requirement or design decision: no.
+- Ruling: accepted after review (see "Review" at the end of this entry). It is a measurement record that follows the plan; tasks.md 10.1 already holds the row. The built-binary path needs no record beyond this entry and the log (Q11's path and hash are in both); the dry-run placeholder is aligned by the script commit `18b1e8b36` (DEV-221).
+- Status: accepted.
+
+### Session
+| Item | Value |
+|---|---|
+| `rustc -V` | `rustc 1.100.1 (20ddd0171 2026-11-25)` (the same for both builds and every run; `RUSTC_WRAPPER=sccache`) |
+| 1-minute load at the session start (after the script's wait) | 2.97 (my read just before the start: 5.29, the script waited; per-run loads 2.55 to 2.96, see the table) |
+| `pmset -g batt` | `Now drawing from 'AC Power'`, `-InternalBattery-0 (id=23330915) 76%; charging; 0:53 remaining present: true` |
+| power mode | `pmset -g` prints `powermode 0` (no low power mode); no `lowpowermode` key |
+| disk before the builds | `df -h /tmp`: 132 Gi, then 131 Gi available |
+| date | 2026-12-17, session 12:01:59 to 12:32:56 (+0100) |
+
+### Binaries
+Each is also in `~/m10-keep/` (copy hashed equal to the built file by the script).
+
+| Side | Commit | Built path (the line `Executable benches/turn_step.rs (...)` of the build output) | Kept copy | `shasum -a 256` |
+|---|---|---|---|---|
+| A, head | `52b6f4ca8` | `/tmp/m10-ab/target-head/release/build/querymt-agent/b0225f2bd0dd5042/out/turn_step-b0225f2bd0dd5042` (removed with its target) | `~/m10-keep/turn_step-52b6f4ca8` | `06f442741441d8f8a5accdd0aee5ab9c506a5eb3b1950576c893d13724d7e208` |
+| B, old | `2f4898d83` | `/tmp/m10-ab/target-old/release/build/querymt-agent/8f740bed2621c547/out/turn_step-8f740bed2621c547` (target kept) | `~/m10-keep/turn_step-2f4898d83` | `c52751a2ed5cc591e1140529b3c960d6864712f45eeebcbb142ab69ec083c488` |
+
+The dry run guessed `release/deps/turn_step-<hash>` for the built path; the `Executable` line of this cargo names a file under `release/build/querymt-agent/<hash>/out/`. The script reads the path from that line, so the run used the printed path; both sides alike. The dry-run placeholder now names this layout (script commit `18b1e8b36`, DEV-221; the dry-run files are regenerated).
+
+### Runs (direct runs, `CRITERION_HOME=/tmp/m10-ab/criterion-<side>`, cwd `crates/agent`; low / mid / high in ms, the value of a run is the mid)
+| Run | Side | Load | low | mid | high |
+|---|---|---|---|---|---|
+| 1 | A head | 2.74 | 43.951 | 44.293 | 44.600 |
+| 2 | B old | 2.55 | 49.059 | 49.414 | 49.886 |
+| 3 | B old | 2.93 | 50.372 | 50.592 | 51.074 |
+| 4 | A head | 2.96 | 44.497 | 45.251 | 46.124 |
+| 5 | A head | 2.90 | 44.259 | 44.425 | 44.609 |
+| 6 | B old | 2.63 | 49.012 | 49.167 | 49.298 |
+
+### Result
+| Side | Runs | Mean of the mids | Spread (max - min) / mean |
+|---|---|---|---|
+| A, head `52b6f4ca8` | 3 | 44.656 ms | 2.15% |
+| B, `2f4898d83` | 3 | 49.724 ms | 2.87% |
+
+- Gap (A - B) / B = **-10.19%** = **-5.068 ms per run** = **-0.845 ms per model request** (6 per run). Negative: the head's mean is below `2f4898d83`'s.
+- Extra round (B A A B B A): **did not run** (both spreads at or below 3%, and the gap is outside [+3%, +7%]; script flags `RERUN=0 SPREAD=0`).
+- The >5% rule: **did not fire** (`FIRE=0`; the gap is not above +5%). No profile was taken, no question is put (Q12: "If the rule does not fire, record the numbers and the gap. No question on this item."). No sample files exist; `~/m10-keep/` holds the two binaries only. The Q6 copy of the binaries is therefore not required by the rule; they are kept anyway for the final A/B (the user's Q4, Q11).
+- No cause is stated for the sign or size of the gap; it was not investigated (Q12: nothing more on the image case).
+- The raw log is `measure-10.1/raw-ab.tsv` (commit `b0ea4a494`) and the script's stdout is `measure-10.1/raw-ab-early-stdout.txt`. 10.1 is not ticked: the user's Q1 ticks it on the final A/B.
+
+### Cleanup (Q4)
+- `git worktree list | wc -l`: **39 before, 39 after** (the script checks it and logged `session/end worktrees=39`).
+- Removed by the script with literal-path `git worktree remove --force` and `rm -rf`, sizes read before removal (log lines `size/...`): `/tmp/m10-ab/at-head` 58M, `/tmp/m10-ab/target-head` 4.1G, `/tmp/m10-ab/at-old` 56M, `/tmp/m10-ab/criterion-head` 596K, `/tmp/m10-ab/criterion-old` 620K.
+- Kept: `/tmp/m10-ab/target-old` (4.1G, `du -sh`; kept for the final run, as the user's Q1 says ("Keep the 2f4898d83 bench target directory between the two runs"; DEV-221 "Not settled" ruling 3); it is the only entry of `/tmp/m10-ab`, which is the only `/tmp/m10-*` path), and `~/m10-keep/` (371M: the two binaries above, no sample files).
+- `git status --short` was empty after the session apart from the new log file, which the script excludes.
+- Scratch files the coder left outside the repository and outside `/tmp/m10-*` (recorded, not deleted): `/tmp/dry-now.txt`, `/tmp/a.txt`, `/tmp/b.txt`, `/tmp/ab-early-stdout.txt`. The review left `/tmp/m10review-dry/` (its five regenerated dry runs).
+
+### Review (of `b0ea4a494` and `8a7734dd5` on `8d710261b`)
+Nothing was measured, built, benched or sampled by the review; no worktree was created or removed.
+
+**Numbers checked against `raw-ab.tsv` and `raw-ab-early-stdout.txt`.** The six run lines are in the order run1 head, run2 old, run3 old, run4 head, run5 head, run6 old (A B B A A B); low / mid / high of every run in the tables above equal the log. Recomputed (python3) from the mids: head mean 44.6563 ms, spread (45.251 - 44.293) / 44.656 = 2.145%; `2f4898d83` mean 49.7243 ms, spread (50.592 - 49.167) / 49.724 = 2.866%; gap -10.192%, -5.068 ms per run, -0.8447 ms per model request: equal to the log's `stats/early-6` line and to this entry and the tasks.md row after rounding. Q11's rules applied to these values: no spread above 3% and the gap is not in [+3%, +7%], so no extra round (`RERUN=0`, `SPREAD=0`); the gap is not above +5%, so the rule does not fire (`FIRE=0`), and Q12 asks for no question. The `session/pmset-batt`, `session/pmset-g` and `session/start` lines (12:01:59) precede the first build (12:08:14) and the first run (12:28:00); the script logs them after its load wait and before any build (`preflight`), so the load (2.97), `pmset -g batt` (AC Power) and the power mode (`powermode 0`) were taken before the session, as Q11 says.
+
+**Binaries.** `shasum -a 256 ~/m10-keep/*` now: `turn_step-52b6f4ca8` `06f442741441d8f8a5accdd0aee5ab9c506a5eb3b1950576c893d13724d7e208`, `turn_step-2f4898d83` `c52751a2ed5cc591e1140529b3c960d6864712f45eeebcbb142ab69ec083c488`, equal to the `build/...` log lines and the stdout file; the two files are 195,556,512 and 193,345,024 bytes (371 MiB together), no other file in `~/m10-keep/`. `ls /tmp/m10-ab` shows `target-old` only, and `/tmp/m10-ab` is the only `/tmp/m10-*` path. `git worktree list | wc -l` is 39.
+
+**Built-binary path (ruling).** Q11 asks for "each binary's path and shasum -a 256": the built path is in each `build/<commit>` log line (`built=` and `kept=`) and in the Binaries table above, so it needs no other record. The dry run's `release/deps/turn_step-<hash>` was a placeholder that this cargo does not use; the run did not depend on it (the script reads the path from the `Executable` line and stops with exit 8 without one). To keep the final dry run from showing a path that does not occur, the placeholder now reads `<target>/release/build/querymt-agent/<hash>/out/turn_step-<hash>` (script commit `18b1e8b36`, reason in DEV-221). `dry-run-ab-early.txt` is not rewritten to the old text: it is regenerated with the scripts as they now stand, and the comparison the coder made before the run stays valid for the scripts as they were then (`0ede6adf9`).
+
+**Progress output (ruling on the user's observation).** During this session the script printed nothing while `wait_idle` polled (the load was 5.29 at the start) and nothing while a build or run ran (their output is captured), so the user could not tell whether anything was running. Ruled: yes, the scripts print progress to stdout. Changed in the script commit `18b1e8b36` (its own commit, as the user's Q7 asks for a script change between the early A/B and the final run; reason in DEV-221): `wait_idle` prints one line per poll that waits (`# wait_idle HH:MM:SS: load <l>, processes: <list or none>, waited <n> s of <cap> s`), and a `# <what> starts HH:MM:SS` line is printed after the load wait of each build, measured run, profile, cell run, fresh build and `--timings` command. Nothing goes to the log; the log format is unchanged (`append_log` untouched; the `<date> rustc load commit label result` lines of the dry runs are equal apart from the binary path placeholder). The change is in the common helper block, identical in the three scripts (checked). The reviewer's reading of the change is this paragraph, done before the final run.
+
+**The user's quote.** "On mains, start" is the label of the option the user selected (blob 1005039), checked read-only with python3 sqlite3; the Why line now says so.
+
+**Fixed in the records.** The Cleanup line said `target-old` was kept "as the reviewer ruled"; the keep is the user's Q1, now quoted (the reviewer's ruling 3 of DEV-221 only accepted it).
+
+**Checks run by the review:** `bash -n` on the three scripts (pass); helper-block identity across the three scripts (`diff` of the block: identical); a scratch run of the new helpers from `/tmp` with a stubbed load (5.29) and process list (no `uptime`, `ps`, cargo or measurement): one progress line, then the cap stop with exit 4; the five dry runs at `18b1e8b36` (exit 0 each; differences to the previous files: the commit hash, the worktree path, the wait note, the start lines, the binary path placeholder, and one line `# /tmp/m10-ab/target-old exists (kept); it is not removed on a stop`, which reflects the kept target); `openspec validate split-runtime-into-kernel-and-extensions --strict` (valid); CodeRabbit `--committed --base-commit 8d710261b` (0 findings); git reads.

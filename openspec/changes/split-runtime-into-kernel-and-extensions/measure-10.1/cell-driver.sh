@@ -98,7 +98,7 @@ other_build_processes() {
 }
 wait_idle() { # 1-minute load below 3 and no other cargo or rustc process; cap LOAD_WAIT_CAP_SECS
     if [ "$DRY" = 1 ]; then
-        note "wait_idle: uptime 1-minute load < 3 and no cargo/rustc/rustdoc/cargo-nextest in ps; poll 15 s, cap ${LOAD_WAIT_CAP_SECS} s, then exit 4, nothing measured"
+        note "wait_idle: uptime 1-minute load < 3 and no cargo/rustc/rustdoc/cargo-nextest in ps; poll 15 s, cap ${LOAD_WAIT_CAP_SECS} s, then exit 4, nothing measured; each poll that waits prints one progress line (time, load, the blocking processes, seconds waited) to stdout, not to the log"
         return 0
     fi
     local waited=0 others
@@ -107,9 +107,13 @@ wait_idle() { # 1-minute load below 3 and no other cargo or rustc process; cap L
         others="$(other_build_processes)"
         if [ "${LOAD%%.*}" -lt 3 ] && [ -z "$others" ]; then return 0; fi
         [ "$waited" -lt "$LOAD_WAIT_CAP_SECS" ] || die 4 "wait cap reached (load $LOAD, processes:${others:- none}); not measured"
+        note "wait_idle $(date +%H:%M:%S): load $LOAD, processes:${others:- none}, waited $waited s of $LOAD_WAIT_CAP_SECS s"
         sleep 15
         waited=$((waited + 15))
     done
+}
+started() { # started <what>: one progress line to stdout when a build or a measured run begins (not in the log)
+    if [ "$DRY" = 1 ]; then note "$* starts <HH:MM:SS>"; else note "$* starts $(date +%H:%M:%S)"; fi
 }
 check_clean() {
     if [ "$DRY" = 1 ]; then
@@ -243,6 +247,7 @@ one_run() { # one_run <probe> <cell label> <run no> <cmd...>
         "$@" > /dev/null 2>&1 || true
     fi
     wait_idle
+    started "$label/run$n (output captured)"
     if [ "$DRY" = 1 ]; then
         show env MEASURE_WARM=0 "PROBE_LINE=$PL" scripts/measure-agent-edit-loop.sh "$PF" shift "$label/run$n" "$@"
         res="<result line of the measure script>"
@@ -295,6 +300,7 @@ timings_check() {
     note "Q10: once, no edit: does the cargo test form build nothing after cargo t-kernel --no-run"
     wait_idle
     check_clean
+    started "the Q10 form check"
     local out
     capture out cargo t-kernel --no-run || die 8 "cargo t-kernel --no-run failed: $out"
     capture out cargo test -p querymt-agent-kernel --lib --tests --no-run || die 8 "cargo test (kernel) failed: $out"

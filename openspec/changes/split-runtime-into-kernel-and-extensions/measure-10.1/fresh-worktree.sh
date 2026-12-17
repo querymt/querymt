@@ -105,7 +105,7 @@ other_build_processes() {
 }
 wait_idle() { # 1-minute load below 3 and no other cargo or rustc process; cap LOAD_WAIT_CAP_SECS
     if [ "$DRY" = 1 ]; then
-        note "wait_idle: uptime 1-minute load < 3 and no cargo/rustc/rustdoc/cargo-nextest in ps; poll 15 s, cap ${LOAD_WAIT_CAP_SECS} s, then exit 4, nothing measured"
+        note "wait_idle: uptime 1-minute load < 3 and no cargo/rustc/rustdoc/cargo-nextest in ps; poll 15 s, cap ${LOAD_WAIT_CAP_SECS} s, then exit 4, nothing measured; each poll that waits prints one progress line (time, load, the blocking processes, seconds waited) to stdout, not to the log"
         return 0
     fi
     local waited=0 others
@@ -114,9 +114,13 @@ wait_idle() { # 1-minute load below 3 and no other cargo or rustc process; cap L
         others="$(other_build_processes)"
         if [ "${LOAD%%.*}" -lt 3 ] && [ -z "$others" ]; then return 0; fi
         [ "$waited" -lt "$LOAD_WAIT_CAP_SECS" ] || die 4 "wait cap reached (load $LOAD, processes:${others:- none}); not measured"
+        note "wait_idle $(date +%H:%M:%S): load $LOAD, processes:${others:- none}, waited $waited s of $LOAD_WAIT_CAP_SECS s"
         sleep 15
         waited=$((waited + 15))
     done
+}
+started() { # started <what>: one progress line to stdout when a build or a measured run begins (not in the log)
+    if [ "$DRY" = 1 ]; then note "$* starts <HH:MM:SS>"; else note "$* starts $(date +%H:%M:%S)"; fi
 }
 check_clean() {
     if [ "$DRY" = 1 ]; then
@@ -250,6 +254,7 @@ build_one() { # build_one <tag> <commit>
     track "wt:$wt"
     run git worktree add --detach "$wt" "$commit"
     sccache_stats "$tag" before
+    started "fresh build $tag ($commit; output captured)"
     if [ "$DRY" = 1 ]; then
         show bash -c 'cd "$1" && CARGO_TARGET_DIR="$2" CARGO_NET_OFFLINE=true exec /usr/bin/time -l cargo t-agent --no-run' _ "$wt" "$tgt"
         out="<output of the build and of /usr/bin/time -l>"
@@ -305,6 +310,7 @@ timings_empty() { # Q10, empty-target state: one empty target directory, three c
         df_check
         wait_idle
         check_clean
+        started "timings command $n ($name; output captured)"
         if [ "$DRY" = 1 ]; then
             # shellcheck disable=SC2086
             show bash -c 'cd "$1" && export CARGO_TARGET_DIR="$2" && shift 2 && exec /usr/bin/time -l "$@"' _ "$REPO_ROOT" "$tgt" ${spec#*:}

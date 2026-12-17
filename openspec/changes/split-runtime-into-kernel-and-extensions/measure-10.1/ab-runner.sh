@@ -103,7 +103,7 @@ other_build_processes() {
 }
 wait_idle() { # 1-minute load below 3 and no other cargo or rustc process; cap LOAD_WAIT_CAP_SECS
     if [ "$DRY" = 1 ]; then
-        note "wait_idle: uptime 1-minute load < 3 and no cargo/rustc/rustdoc/cargo-nextest in ps; poll 15 s, cap ${LOAD_WAIT_CAP_SECS} s, then exit 4, nothing measured"
+        note "wait_idle: uptime 1-minute load < 3 and no cargo/rustc/rustdoc/cargo-nextest in ps; poll 15 s, cap ${LOAD_WAIT_CAP_SECS} s, then exit 4, nothing measured; each poll that waits prints one progress line (time, load, the blocking processes, seconds waited) to stdout, not to the log"
         return 0
     fi
     local waited=0 others
@@ -112,9 +112,13 @@ wait_idle() { # 1-minute load below 3 and no other cargo or rustc process; cap L
         others="$(other_build_processes)"
         if [ "${LOAD%%.*}" -lt 3 ] && [ -z "$others" ]; then return 0; fi
         [ "$waited" -lt "$LOAD_WAIT_CAP_SECS" ] || die 4 "wait cap reached (load $LOAD, processes:${others:- none}); not measured"
+        note "wait_idle $(date +%H:%M:%S): load $LOAD, processes:${others:- none}, waited $waited s of $LOAD_WAIT_CAP_SECS s"
         sleep 15
         waited=$((waited + 15))
     done
+}
+started() { # started <what>: one progress line to stdout when a build or a measured run begins (not in the log)
+    if [ "$DRY" = 1 ]; then note "$* starts <HH:MM:SS>"; else note "$* starts $(date +%H:%M:%S)"; fi
 }
 check_clean() {
     if [ "$DRY" = 1 ]; then
@@ -269,14 +273,15 @@ build_side() { # build_side <tag> <commit> [keep-target]: worktree, cargo bench 
     if [ -e "$tgt" ]; then note "$tgt exists (kept); it is not removed on a stop"; else track "$tgt"; fi
     track "wt:$wt"
     run git worktree add --detach "$wt" "$commit"
+    started "build of side $tag ($commit; output captured, shown only on a failure)"
     if ! capture out bash -c 'cd "$1" && CARGO_TARGET_DIR="$2" exec cargo bench -p querymt-agent --bench turn_step --features "$3" --no-run' _ "$wt" "$tgt" "$FEATURES"; then
         append_log "build/$commit" "BUILD-FAILED side=$tag: ${out//$'\n'/ / }"
         remove_worktree "$wt"
         die 8 "the bench build of $commit failed"
     fi
     if [ "$DRY" = 1 ]; then
-        bin="$tgt/release/deps/turn_step-<hash>"
-        note "the executable path is read from the line 'Executable benches/turn_step.rs (<path>)' of the build output"
+        bin="$tgt/release/build/querymt-agent/<hash>/out/turn_step-<hash>"
+        note "the executable path is read from the line 'Executable benches/turn_step.rs (<path>)' of the build output (the early A/B's cargo printed <target>/release/build/querymt-agent/<hash>/out/turn_step-<hash>, DEV-222)"
     else
         [[ "$out" =~ Executable\ benches/turn_step\.rs\ \(([^\)]+)\) ]] || die 8 "no 'Executable benches/turn_step.rs (...)' line in the build output"
         bin="${BASH_REMATCH[1]}"
@@ -327,6 +332,7 @@ do_run() { # do_run <tag> <commit>: one direct run
     local tag="$1" commit="$2" bin="$KEEP/turn_step-$2" out="" rc=0 vals
     RUN_NO=$((RUN_NO + 1))
     wait_idle
+    started "run $RUN_NO: side $tag ($commit; output captured)"
     if [ "$DRY" = 1 ]; then
         show env "CRITERION_HOME=$AB/criterion-$tag" "$bin" --bench "$FILTER"
         note "(cwd: crates/agent of the measuring worktree) the output must have a 'time: [low mid high]' line (else exit 8); the value of the run is the middle one"
@@ -399,6 +405,7 @@ profile() { # profile <tag> <commit>: <binary> --bench --profile-time 40 <filter
         append_log "profile/$tag" "NO --profile-time in --help; sampling the normal measurement"
     fi
     wait_idle
+    started "profile of side $tag ($commit)"
     if [ "$DRY" = 1 ]; then
         printf '+ env CRITERION_HOME=%s %s --bench --profile-time 40 %s &   # in the background, cwd crates/agent of the measuring worktree\n' "$AB/criterion-$tag" "$bin" "$FILTER"
         show sleep 5

@@ -1,0 +1,26 @@
+# ab-runner.sh early; dry-run=0; worktree /Users/wiking/.qmt/worktrees/f75e5920a7749002/01a283a8-b7df-7189-ac8a-ac78e66c629c; log /Users/wiking/.qmt/worktrees/f75e5920a7749002/01a283a8-b7df-7189-ac8a-ac78e66c629c/openspec/changes/split-runtime-into-kernel-and-extensions/measure-10.1/raw-ab.tsv; keep directory /Users/wiking/m10-keep
+# RUSTC_WRAPPER=sccache
+# no .cargo in /tmp/.cargo, /private/.cargo, /private/tmp/.cargo
+# measuring worktree commit 8d710261b; git worktree list | wc -l = 39 (must be the same at the end)
+# build side head at 52b6f4ca8 (worktree /tmp/m10-ab/at-head, target /tmp/m10-ab/target-head)
+Filesystem      Size    Used   Avail Capacity iused ifree %iused  Mounted on
+/dev/disk3s5   926Gi   767Gi   132Gi    86%    9.3M  1.4G    1%   /System/Volumes/Data
+Preparing worktree (detached HEAD 52b6f4ca8)
+HEAD is now at 52b6f4ca8 Update the docs, changelog and knowledge checks for the split (task 9.8)
+06f442741441d8f8a5accdd0aee5ab9c506a5eb3b1950576c893d13724d7e208  /tmp/m10-ab/target-head/release/build/querymt-agent/b0225f2bd0dd5042/out/turn_step-b0225f2bd0dd5042
+06f442741441d8f8a5accdd0aee5ab9c506a5eb3b1950576c893d13724d7e208  /Users/wiking/m10-keep/turn_step-52b6f4ca8
+# build side old at 2f4898d83 (worktree /tmp/m10-ab/at-old, target /tmp/m10-ab/target-old)
+Filesystem      Size    Used   Avail Capacity iused ifree %iused  Mounted on
+/dev/disk3s5   926Gi   767Gi   131Gi    86%    9.3M  1.4G    1%   /System/Volumes/Data
+Preparing worktree (detached HEAD 2f4898d83)
+HEAD is now at 2f4898d83 8.7: retarget querymt-agent (re-exports, profiles, tests) and the mesh tests to querymt-agent-providers; the three kernel tests that name ext_providers move to served_tests.rs; the runtime drops querymt-recipes and querymt-provider-common
+c52751a2ed5cc591e1140529b3c960d6864712f45eeebcbb142ab69ec083c488  /tmp/m10-ab/target-old/release/build/querymt-agent/8f740bed2621c547/out/turn_step-8f740bed2621c547
+c52751a2ed5cc591e1140529b3c960d6864712f45eeebcbb142ab69ec083c488  /Users/wiking/m10-keep/turn_step-2f4898d83
+# target /tmp/m10-ab/target-old is kept (the user's Q1: the 2f4898d83 target directory stays between the two runs)
+# first rounds, order A B B A A B (A = head 52b6f4ca8, B = 2f4898d83)
+side head: runs=3 mean=44.656 ms spread=2.15% runs(low/mid/high)=43.951/44.293/44.600; 44.497/45.251/46.124; 44.259/44.425/44.609
+side old: runs=3 mean=49.724 ms spread=2.87% runs(low/mid/high)=49.059/49.414/49.886; 50.372/50.592/51.074; 49.012/49.167/49.298
+gap (head - old) / old = -10.19% = -5.068 ms per run = -0.845 ms per model request
+RERUN=0
+SPREAD=0
+FIRE=0
