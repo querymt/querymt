@@ -147,92 +147,32 @@ pub trait ToolContext: Send + Sync {
         None
     }
 
-    /// Ask the user a structured question and wait for a response.
-    /// Returns the selected answer labels, or an error if the question cannot be delivered.
+    /// Ask the user one or more structured questions as a single form and wait
+    /// for the answers.
     ///
-    /// # Arguments
-    /// * `question_id` - Unique identifier for this question
-    /// * `question` - The question text to display
-    /// * `header` - Short header label (max 12 chars)
-    /// * `options` - Available choices
-    /// * `multiple` - Whether multiple selections are allowed
+    /// Returns exactly one entry per question, in the order of `questions`:
+    /// the chosen option labels (or the user's typed answer). Callers may
+    /// rely on that and treat a different count as an error.
     ///
-    /// # Returns
-    /// A vector of selected answer labels (option labels chosen by the user)
+    /// `form_id` identifies the form; it must be unique among pending forms.
     ///
-    /// # Default Implementation
-    /// Falls back to stdin/stdout for CLI mode when no question channel is available.
-    async fn ask_question(
+    /// # Errors
+    ///
+    /// Declining or cancelling the form is an error. The default
+    /// implementation has no way to reach a user and always fails: only
+    /// contexts with an interaction channel (the agent's) can ask.
+    async fn ask_questions(
         &self,
-        _question_id: &str,
-        question: &str,
-        header: &str,
-        options: &[QuestionOption],
-        multiple: bool,
-    ) -> Result<Vec<String>, ToolError> {
-        // Fallback to stdin/stdout for CLI mode
-        use std::io::{self, Write};
-
-        println!("\n{}", "=".repeat(60));
-        println!("{}", header);
-        println!("{}", "=".repeat(60));
-        println!("{}\n", question);
-
-        for (idx, option) in options.iter().enumerate() {
-            println!("{}. {} - {}", idx + 1, option.label, option.description);
-        }
-
-        if multiple {
-            println!(
-                "\nEnter your choices (comma-separated numbers, or 'other' for custom input): "
-            );
-        } else {
-            println!("\nEnter your choice (number, or 'other' for custom input): ");
-        }
-
-        print!("> ");
-        io::stdout()
-            .flush()
-            .map_err(|e| ToolError::Other(e.into()))?;
-
-        let mut input = String::new();
-        io::stdin()
-            .read_line(&mut input)
-            .map_err(|e| ToolError::Other(e.into()))?;
-        let input = input.trim();
-
-        if input.to_lowercase() == "other" {
-            println!("Enter your custom response: ");
-            print!("> ");
-            io::stdout()
-                .flush()
-                .map_err(|e| ToolError::Other(e.into()))?;
-
-            let mut custom = String::new();
-            io::stdin()
-                .read_line(&mut custom)
-                .map_err(|e| ToolError::Other(e.into()))?;
-            return Ok(vec![custom.trim().to_string()]);
-        }
-
-        let selections: Vec<usize> = input
-            .split(',')
-            .filter_map(|s| s.trim().parse::<usize>().ok())
-            .collect();
-
-        let mut answers = Vec::new();
-        for sel in selections {
-            if sel > 0 && sel <= options.len() {
-                answers.push(options[sel - 1].label.clone());
-            }
-        }
-
-        if answers.is_empty() {
-            Err(ToolError::InvalidRequest(
-                "No valid selections made".to_string(),
-            ))
-        } else {
-            Ok(answers)
-        }
+        _form_id: &str,
+        _questions: &[Question],
+    ) -> Result<Vec<Vec<String>>, ToolError> {
+        Err(no_question_channel())
     }
+}
+
+/// The error of a question asked where no user can answer it.
+pub(crate) fn no_question_channel() -> ToolError {
+    ToolError::SessionError(
+        "Cannot ask the user: this tool context has no channel for questions".into(),
+    )
 }

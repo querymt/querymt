@@ -5,18 +5,9 @@ use querymt::chat::{FunctionTool, Tool as ChatTool, ToolResultPart};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
-use crate::tools::{Tool, ToolContext, ToolError, ToolExecutionClass};
+use crate::tools::{Question, Tool, ToolContext, ToolError, ToolExecutionClass};
 
 pub use crate::tools::context::QuestionOption;
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-struct QuestionInfo {
-    question: String,
-    header: String,
-    options: Vec<QuestionOption>,
-    #[serde(default)]
-    multiple: bool,
-}
 
 #[derive(Debug, Serialize, Deserialize)]
 struct QuestionAnswer {
@@ -139,34 +130,36 @@ impl Tool for QuestionTool {
             .and_then(Value::as_array)
             .ok_or_else(|| ToolError::InvalidRequest("questions array is required".to_string()))?;
 
-        let questions: Vec<QuestionInfo> = questions_val
+        let mut questions: Vec<Question> = questions_val
             .iter()
-            .map(|v| serde_json::from_value(v.clone()))
+            .map(Question::deserialize)
             .collect::<Result<Vec<_>, _>>()
             .map_err(|e| ToolError::InvalidRequest(format!("Invalid question format: {}", e)))?;
-
-        let mut all_answers = Vec::new();
-
-        for (idx, question) in questions.into_iter().enumerate() {
-            // Create a unique question ID for this question
-            let question_id = format!("question_{}_{}", uuid::Uuid::new_v4(), idx);
-
-            // Use context.ask_question() which works across all transports
-            let answers = context
-                .ask_question(
-                    &question_id,
-                    &question.question,
-                    truncate_header(&question.header),
-                    &question.options,
-                    question.multiple,
-                )
-                .await?;
-
-            all_answers.push(QuestionAnswer {
-                question: question.question.clone(),
-                answers,
-            });
+        for question in &mut questions {
+            let len = truncate_header(&question.header).len();
+            question.header.truncate(len);
         }
+
+        // One form for all questions: the user answers (and may revise) every
+        // question before any answer reaches the agent.
+        let form_id = format!("question_{}", uuid::Uuid::new_v4());
+        let answers = context.ask_questions(&form_id, &questions).await?;
+        if answers.len() != questions.len() {
+            return Err(ToolError::ProviderError(format!(
+                "Invalid elicitation response: {} answers for {} questions",
+                answers.len(),
+                questions.len()
+            )));
+        }
+
+        let all_answers: Vec<QuestionAnswer> = questions
+            .into_iter()
+            .zip(answers)
+            .map(|(question, answers)| QuestionAnswer {
+                question: question.question,
+                answers,
+            })
+            .collect();
 
         let result = json!({
             "answers": all_answers,
@@ -185,26 +178,69 @@ mod tests {
     use querymt_agent_core::elicitation::{ElicitationAction, ElicitationResponse};
     use tokio::sync::mpsc;
 
-    /// Run the tool against a context that answers every elicitation, returning
-    /// the headers the user would have been shown.
-    async fn shown_headers(args: Value) -> Vec<String> {
+    /// What the user was shown: the requests' message, schema and source.
+    #[derive(Debug, Clone)]
+    struct Shown {
+        message: String,
+        schema: Value,
+        source: String,
+    }
+
+    /// Run the tool against a context that answers every elicitation with
+    /// `answer`, returning the tool result and every request it sent.
+    async fn run_with(
+        args: Value,
+        answer: ElicitationResponse,
+    ) -> (Result<Vec<ToolResultPart>, ToolError>, Vec<Shown>) {
         let (tx, mut rx) = mpsc::channel(4);
         let context = AgentToolContext::new("test".to_string(), None, Some(tx));
         let responder = tokio::spawn(async move {
-            let mut headers = Vec::new();
+            let mut shown = Vec::new();
             while let Some(request) = rx.recv().await {
-                let selection = &request.requested_schema["properties"]["selection"];
-                headers.push(selection["title"].as_str().unwrap().to_string());
-                let _ = request.response_tx.send(ElicitationResponse {
-                    action: ElicitationAction::Accept,
-                    content: Some(json!({"selection": "A"})),
+                shown.push(Shown {
+                    message: request.message.clone(),
+                    schema: request.requested_schema.clone(),
+                    source: request.source.clone(),
                 });
+                let _ = request.response_tx.send(answer.clone());
             }
-            headers
+            shown
         });
-        QuestionTool::new().call(args, &context).await.unwrap();
+        let result = QuestionTool::new().call(args, &context).await;
         drop(context);
-        responder.await.unwrap()
+        (result, responder.await.unwrap())
+    }
+
+    fn accept(content: Value) -> ElicitationResponse {
+        ElicitationResponse {
+            action: ElicitationAction::Accept,
+            content: Some(content),
+        }
+    }
+
+    fn result_json(result: Result<Vec<ToolResultPart>, ToolError>) -> Value {
+        let parts = result.expect("tool succeeds");
+        let text = match &parts[..] {
+            [ToolResultPart::Text { text, .. }] => text.clone(),
+            other => panic!("expected one text part, got {other:?}"),
+        };
+        serde_json::from_str(&text).unwrap()
+    }
+
+    /// Run the tool against a context that answers every elicitation, returning
+    /// the headers the user would have been shown.
+    async fn shown_headers(args: Value) -> Vec<String> {
+        let (result, shown) = run_with(args, accept(json!({"q0": "A"}))).await;
+        result.unwrap();
+        shown
+            .iter()
+            .map(|s| {
+                s.schema["properties"]["q0"]["title"]
+                    .as_str()
+                    .unwrap()
+                    .to_string()
+            })
+            .collect()
     }
 
     fn question_args(header: &str) -> Value {
@@ -213,6 +249,34 @@ mod tests {
             "header": header,
             "options": [{"label": "A", "description": "first"}],
         }]})
+    }
+
+    fn three_questions() -> Value {
+        json!({"questions": [
+            {
+                "question": "Which database?",
+                "header": "Database",
+                "options": [
+                    {"label": "Postgres", "description": "relational"},
+                    {"label": "SQLite", "description": "embedded"},
+                ],
+            },
+            {
+                "question": "Which targets?",
+                "header": "Targets",
+                "options": [
+                    {"label": "Linux", "description": "l"},
+                    {"label": "macOS", "description": "m"},
+                    {"label": "Windows", "description": "w"},
+                ],
+                "multiple": true,
+            },
+            {
+                "question": "Which licence?",
+                "header": "Licence",
+                "options": [{"label": "MIT", "description": "permissive"}],
+            },
+        ]})
     }
 
     #[test]
@@ -268,25 +332,170 @@ mod tests {
             "header": "Short",
             "options": [{"label": "A label that is quite long indeed", "description": "d"}],
         }]});
-        let (tx, mut rx) = mpsc::channel(1);
-        let context = AgentToolContext::new("test".to_string(), None, Some(tx));
-        let responder = tokio::spawn(async move {
-            let request = rx.recv().await.unwrap();
-            let seen = (
-                request.message.clone(),
-                request.requested_schema["properties"]["selection"]["title"].clone(),
-                request.requested_schema["properties"]["selection"]["oneOf"][0]["const"].clone(),
-            );
-            let _ = request.response_tx.send(ElicitationResponse {
-                action: ElicitationAction::Accept,
-                content: Some(json!({"selection": "x"})),
-            });
-            seen
-        });
-        QuestionTool::new().call(args, &context).await.unwrap();
-        let (message, title, label) = responder.await.unwrap();
-        assert_eq!(message.len(), 300);
-        assert_eq!(title, json!("Short"));
-        assert_eq!(label, json!("A label that is quite long indeed"));
+        let (result, shown) = run_with(args, accept(json!({"q0": "x"}))).await;
+        result.unwrap();
+        let q0 = &shown[0].schema["properties"]["q0"];
+        assert_eq!(shown[0].message.len(), 300);
+        assert_eq!(q0["title"], json!("Short"));
+        assert_eq!(
+            q0["oneOf"][0]["const"],
+            json!("A label that is quite long indeed")
+        );
+    }
+
+    #[tokio::test]
+    async fn several_questions_are_asked_as_one_form_with_ordered_properties() {
+        let (result, shown) = run_with(
+            three_questions(),
+            accept(json!({"q0": "SQLite", "q1": ["Linux", "Windows"], "q2": "Apache-2.0"})),
+        )
+        .await;
+        result.unwrap();
+        assert_eq!(shown.len(), 1, "one elicitation for all questions");
+        let form = &shown[0];
+        assert_eq!(form.source, "builtin:question");
+        let properties = form.schema["properties"].as_object().unwrap();
+        let keys: Vec<&String> = properties.keys().collect();
+        assert_eq!(keys, ["q0", "q1", "q2"]);
+        assert_eq!(form.schema["required"], json!(["q0", "q1", "q2"]));
+        let titles: Vec<&str> = properties
+            .values()
+            .map(|p| p["title"].as_str().unwrap())
+            .collect();
+        assert_eq!(titles, ["Database", "Targets", "Licence"]);
+        assert_eq!(properties["q0"]["type"], "string");
+        assert_eq!(properties["q0"]["description"], "Which database?");
+        assert_eq!(properties["q0"]["oneOf"][1]["const"], "SQLite");
+        assert_eq!(
+            properties["q0"]["oneOf"][1]["_meta"]["querymt"]["description"],
+            "embedded"
+        );
+        assert_eq!(properties["q1"]["type"], "array");
+        assert_eq!(properties["q1"]["items"]["anyOf"][2]["const"], "Windows");
+        assert_eq!(properties["q2"]["oneOf"][0]["const"], "MIT");
+    }
+
+    #[tokio::test]
+    async fn accepted_answers_map_to_the_result_in_question_order() {
+        // Single choice, multiple choice and a typed (custom) answer.
+        let (result, _) = run_with(
+            three_questions(),
+            accept(json!({"q2": "Apache-2.0", "q0": "SQLite", "q1": ["Linux", "Windows"]})),
+        )
+        .await;
+        assert_eq!(
+            result_json(result),
+            json!({"answers": [
+                {"question": "Which database?", "answers": ["SQLite"]},
+                {"question": "Which targets?", "answers": ["Linux", "Windows"]},
+                {"question": "Which licence?", "answers": ["Apache-2.0"]},
+            ]})
+        );
+    }
+
+    #[tokio::test]
+    async fn a_typed_answer_to_a_multiple_choice_question_is_kept() {
+        let (result, _) = run_with(
+            three_questions(),
+            accept(json!({"q0": "Postgres", "q1": ["FreeBSD"], "q2": "MIT"})),
+        )
+        .await;
+        assert_eq!(
+            result_json(result)["answers"][1],
+            json!({"question": "Which targets?", "answers": ["FreeBSD"]})
+        );
+    }
+
+    #[tokio::test]
+    async fn an_incomplete_accepted_form_is_an_error() {
+        let (result, _) = run_with(three_questions(), accept(json!({"q0": "SQLite"}))).await;
+        let error = result.unwrap_err();
+        assert!(error.to_string().contains("question 2"), "{error}");
+    }
+
+    #[tokio::test]
+    async fn declining_or_cancelling_the_form_fails_the_tool() {
+        for (action, expected) in [
+            (ElicitationAction::Decline, "User declined question"),
+            (ElicitationAction::Cancel, "User cancelled question"),
+        ] {
+            let (result, shown) = run_with(
+                three_questions(),
+                ElicitationResponse {
+                    action,
+                    content: None,
+                },
+            )
+            .await;
+            assert_eq!(shown.len(), 1);
+            let error = result.unwrap_err();
+            assert!(matches!(error, ToolError::ProviderError(_)), "{error:?}");
+            assert!(error.to_string().contains(expected), "{error}");
+        }
+    }
+
+    /// A context that answers every form with one list too few.
+    struct ShortAnswers;
+
+    #[async_trait]
+    impl ToolContext for ShortAnswers {
+        fn session_id(&self) -> &str {
+            "test"
+        }
+
+        fn cwd(&self) -> Option<&std::path::Path> {
+            None
+        }
+
+        fn as_any(&self) -> &dyn std::any::Any {
+            self
+        }
+
+        async fn record_progress(
+            &self,
+            _kind: &str,
+            _content: String,
+            _metadata: Option<Value>,
+        ) -> Result<String, ToolError> {
+            Ok(String::new())
+        }
+
+        async fn ask_questions(
+            &self,
+            _form_id: &str,
+            questions: &[Question],
+        ) -> Result<Vec<Vec<String>>, ToolError> {
+            Ok(vec![
+                vec!["A".to_string()];
+                questions.len().saturating_sub(1)
+            ])
+        }
+    }
+
+    #[tokio::test]
+    async fn too_few_answers_are_an_error_not_a_shorter_result() {
+        let error = QuestionTool::new()
+            .call(three_questions(), &ShortAnswers)
+            .await
+            .unwrap_err();
+        assert!(matches!(error, ToolError::ProviderError(_)), "{error:?}");
+        assert!(
+            error.to_string().contains("2 answers for 3 questions"),
+            "{error}"
+        );
+    }
+
+    #[tokio::test]
+    async fn without_a_question_channel_the_tool_fails_clearly() {
+        let context = AgentToolContext::basic("test".to_string(), None);
+        let error = QuestionTool::new()
+            .call(three_questions(), &context)
+            .await
+            .unwrap_err();
+        assert!(matches!(error, ToolError::SessionError(_)), "{error:?}");
+        assert!(
+            error.to_string().contains("no channel for questions"),
+            "{error}"
+        );
     }
 }

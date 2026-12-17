@@ -2347,22 +2347,22 @@ mod tests {
     fn single_choice_schema() -> serde_json::Value {
         serde_json::json!({
             "type": "object",
-            "properties": {"selection": {
+            "properties": {"q0": {
                 "type": "string",
                 "oneOf": [{"const": "A", "title": "A"}, {"const": "B", "title": "B"}]
             }},
-            "required": ["selection"]
+            "required": ["q0"]
         })
     }
 
     fn multi_choice_schema() -> serde_json::Value {
         serde_json::json!({
             "type": "object",
-            "properties": {"selection": {
+            "properties": {"q0": {
                 "type": "array",
                 "items": {"anyOf": [{"const": "A", "title": "A"}, {"const": "B", "title": "B"}]}
             }},
-            "required": ["selection"]
+            "required": ["q0"]
         })
     }
 
@@ -2370,13 +2370,12 @@ mod tests {
     fn builtin_question_accepts_custom_single_answer() {
         let entry = question_entry(single_choice_schema(), "builtin:question");
         assert!(
-            validate_elicitation_response(&entry, &accept(serde_json::json!({"selection": "A"})))
-                .is_ok()
+            validate_elicitation_response(&entry, &accept(serde_json::json!({"q0": "A"}))).is_ok()
         );
         assert!(
             validate_elicitation_response(
                 &entry,
-                &accept(serde_json::json!({"selection": "something else entirely"}))
+                &accept(serde_json::json!({"q0": "something else entirely"}))
             )
             .is_ok()
         );
@@ -2386,11 +2385,8 @@ mod tests {
     fn builtin_question_accepts_custom_multi_answer() {
         let entry = question_entry(multi_choice_schema(), "builtin:question");
         assert!(
-            validate_elicitation_response(
-                &entry,
-                &accept(serde_json::json!({"selection": ["custom"]}))
-            )
-            .is_ok()
+            validate_elicitation_response(&entry, &accept(serde_json::json!({"q0": ["custom"]})))
+                .is_ok()
         );
     }
 
@@ -2399,13 +2395,72 @@ mod tests {
         let entry = question_entry(single_choice_schema(), "builtin:question");
         assert!(validate_elicitation_response(&entry, &accept(serde_json::json!({}))).is_err());
         assert!(
-            validate_elicitation_response(&entry, &accept(serde_json::json!({"selection": 42})))
-                .is_err()
+            validate_elicitation_response(&entry, &accept(serde_json::json!({"q0": 42}))).is_err()
         );
         let multi = question_entry(multi_choice_schema(), "builtin:question");
         assert!(
-            validate_elicitation_response(&multi, &accept(serde_json::json!({"selection": "A"})))
-                .is_err()
+            validate_elicitation_response(&multi, &accept(serde_json::json!({"q0": "A"}))).is_err()
+        );
+    }
+
+    /// A question form of the built-in `question` tool with three questions:
+    /// single choice, multiple choice, single choice.
+    fn three_question_schema() -> serde_json::Value {
+        let choices =
+            serde_json::json!([{"const": "A", "title": "A"}, {"const": "B", "title": "B"}]);
+        serde_json::json!({
+            "type": "object",
+            "properties": {
+                "q0": {"type": "string", "title": "One", "oneOf": choices},
+                "q1": {"type": "array", "title": "Two", "items": {"anyOf": choices}},
+                "q2": {"type": "string", "title": "Three", "oneOf": choices}
+            },
+            "required": ["q0", "q1", "q2"]
+        })
+    }
+
+    #[test]
+    fn builtin_question_form_accepts_custom_answers_for_every_question() {
+        let entry = question_entry(three_question_schema(), "builtin:question");
+        let valid = |content: serde_json::Value| {
+            validate_elicitation_response(&entry, &accept(content)).is_ok()
+        };
+        // Listed options everywhere.
+        assert!(valid(
+            serde_json::json!({"q0": "A", "q1": ["A", "B"], "q2": "B"})
+        ));
+        // A typed answer to any one question, or to all of them.
+        assert!(valid(
+            serde_json::json!({"q0": "mine", "q1": ["A"], "q2": "B"})
+        ));
+        assert!(valid(
+            serde_json::json!({"q0": "A", "q1": ["mine"], "q2": "B"})
+        ));
+        assert!(valid(
+            serde_json::json!({"q0": "x", "q1": ["y", "A"], "q2": "z"})
+        ));
+        // Every question stays required and keeps its type.
+        assert!(!valid(serde_json::json!({"q0": "A", "q1": ["A"]})));
+        assert!(!valid(serde_json::json!({"q0": "A", "q1": "A", "q2": "B"})));
+        assert!(!valid(serde_json::json!({"q0": 1, "q1": ["A"], "q2": "B"})));
+    }
+
+    #[test]
+    fn multi_question_forms_of_other_sources_keep_strict_options() {
+        let entry = question_entry(three_question_schema(), "mcp:server");
+        assert!(
+            validate_elicitation_response(
+                &entry,
+                &accept(serde_json::json!({"q0": "A", "q1": ["B"], "q2": "B"}))
+            )
+            .is_ok()
+        );
+        assert!(
+            validate_elicitation_response(
+                &entry,
+                &accept(serde_json::json!({"q0": "A", "q1": ["B"], "q2": "mine"}))
+            )
+            .is_err()
         );
     }
 
@@ -2413,15 +2468,11 @@ mod tests {
     fn non_custom_forms_keep_strict_option_validation() {
         let entry = question_entry(single_choice_schema(), "mcp:server");
         assert!(
-            validate_elicitation_response(
-                &entry,
-                &accept(serde_json::json!({"selection": "free"}))
-            )
-            .is_err()
+            validate_elicitation_response(&entry, &accept(serde_json::json!({"q0": "free"})))
+                .is_err()
         );
         assert!(
-            validate_elicitation_response(&entry, &accept(serde_json::json!({"selection": "A"})))
-                .is_ok()
+            validate_elicitation_response(&entry, &accept(serde_json::json!({"q0": "A"}))).is_ok()
         );
     }
 
@@ -2462,14 +2513,14 @@ mod tests {
             "question-custom",
             "conn",
             claim.delivery_generation,
-            accept(serde_json::json!({"selection": "my own words"})),
+            accept(serde_json::json!({"q0": "my own words"})),
         )
         .await
         .expect("custom answer must not be rejected");
         assert_eq!(resolution, ElicitationResolution::Resolved);
         assert_eq!(
             rx.await.expect("tool is released").content,
-            Some(serde_json::json!({"selection": "my own words"}))
+            Some(serde_json::json!({"q0": "my own words"}))
         );
         assert!(map.lock().await.is_empty());
     }
@@ -2618,7 +2669,7 @@ mod tests {
                     "q-race",
                     "conn",
                     generation,
-                    accept(serde_json::json!({"selection": "A"})),
+                    accept(serde_json::json!({"q0": "A"})),
                 )
                 .await
                 .expect("valid answer")
@@ -2643,11 +2694,8 @@ mod tests {
         schema["_meta"] = serde_json::json!({"querymt": {"allow_custom": true}});
         let entry = question_entry(schema, "mcp:server");
         assert!(
-            validate_elicitation_response(
-                &entry,
-                &accept(serde_json::json!({"selection": "free"}))
-            )
-            .is_ok()
+            validate_elicitation_response(&entry, &accept(serde_json::json!({"q0": "free"})))
+                .is_ok()
         );
     }
 }

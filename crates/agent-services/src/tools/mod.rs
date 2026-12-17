@@ -21,10 +21,10 @@ pub use builtins::{
     WebFetchTool, WriteFileTool,
 };
 pub use context::{
-    AliasScope, ArgAlias, CapabilityRequirement, FileAccess, QuestionOption, Tool, ToolContext,
-    ToolError, ToolExecutionClass, WrapRule, run_under_mutation_gate,
+    AliasScope, ArgAlias, CapabilityRequirement, FileAccess, Question, QuestionOption, Tool,
+    ToolContext, ToolError, ToolExecutionClass, WrapRule, run_under_mutation_gate,
 };
-pub use context_impl::{AgentToolContext, ElicitationRequest};
+pub use context_impl::{AgentToolContext, ElicitationRequest, QUESTION_SOURCE, question_key};
 pub use path::{
     collect_read_paths, effective_root, expand_tilde_arg, normalize_tool_path,
     path_list_read_access, path_or_cwd_filtered_read_access, path_or_cwd_read_access,
