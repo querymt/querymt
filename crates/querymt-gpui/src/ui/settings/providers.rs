@@ -707,7 +707,9 @@ impl QmtApp {
                         .text_color(p.muted),
                 )
         };
-        let select = self.provider_method_select(v, pr, method_pending, cx);
+        // A provider without credentials has no method to choose.
+        let select = (!pr.needs_no_credentials())
+            .then(|| self.provider_method_select(v, pr, method_pending, cx));
         let actions = self.provider_actions(v, pr, pending, cx);
         let editor = self.provider_key_editor(v, pr, cx);
 
@@ -715,8 +717,9 @@ impl QmtApp {
                     .mt_1()
                     .rounded(px(8.))
                     .bg(subtle_surface)
-                    .child(
-                        detail_row(true)
+                    .child(match select {
+                        None => detail_row(true).child(label("Authentication", div().child("No credentials required"))),
+                        Some(select) => detail_row(true)
                             .child(label(
                                 "Authentication method",
                                 div().child(if can_set_method {
@@ -726,7 +729,7 @@ impl QmtApp {
                                 }),
                             ))
                             .child(select),
-                    )
+                    })
                     .child(detail_row(false).child(label("Provider ID", div().font_family(kit::mono_family(cx)).truncate().child(pr.provider.clone()))))
                     .when_some(pr.env_var_name.clone(), |el, env| {
                         el.child(
