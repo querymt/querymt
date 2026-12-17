@@ -2542,6 +2542,11 @@
 <td>Linux (x86_64, arm64), Windows (x86_64) — llama-cpp only</td>
 </tr>
 <tr>
+<td><code>stable-cuda13.0</code></td>
+<td>NVIDIA CUDA 13.0 (Jetson AGX Thor)</td>
+<td>Linux arm64 — llama-cpp only</td>
+</tr>
+<tr>
 <td><code>stable-rocm7.2</code></td>
 <td>AMD ROCm 7.2</td>
 <td>Linux x86_64 only - llama-cpp only; GPU runtime validation pending</td>
@@ -2576,7 +2581,8 @@
 <p>Version-pinned variants follow the same pattern with the crate version prepended: <code>0.1.0-metal</code>, <code>0.1.0-cuda12.9-sm89</code>, etc.</p>
 <div class="admonition note">
 <p class="admonition-title">llama-cpp CUDA vs. izwi/mrs CUDA</p>
-<p><code>llama-cpp</code> uses a single combined <code>cuda12.9</code> build that covers all NVIDIA GPUs via JIT compilation at runtime — no SM selection needed. <code>izwi</code> and <code>mrs</code> compile Flash Attention kernels ahead of time, which requires a specific SM architecture to be selected at build time.</p>
+<p><code>llama-cpp</code> uses a single combined <code>cuda12.9</code> build that covers the NVIDIA desktop and data-center GPUs (compiled code for the common architectures, PTX for JIT compilation on the others) — no SM selection needed. The arm64 build also carries SM 87 code for Jetson Orin: a Jetson cannot run the code of another architecture, and a JetPack 6 driver cannot JIT the build's PTX. Jetson AGX Thor (SM 110) needs the separate <code>cuda13.0</code> build, which has SM 110 code and needs a CUDA 13 driver (JetPack 7). <code>izwi</code> and <code>mrs</code> compile Flash Attention kernels ahead of time, which requires a specific SM architecture to be selected at build time.</p>
+<p>A fatal ggml error aborts the whole process. With <code>log = "off"</code> (the default) the plugin keeps ggml's last error lines and prints them with the abort message, together with advice that fits the error; a GPU architecture or driver mismatch is reported as such and not as out-of-memory.</p>
 </div>
 <h3 id="nvidia-gpu-to-sm-architecture">NVIDIA GPU to SM architecture</h3>
 <p>Use this table to find the correct <code>cuda12.9-smXX</code> suffix for your GPU.</p>
@@ -2648,7 +2654,13 @@
 <td>Jetson AGX Orin / Orin NX / Orin Nano</td>
 <td>Ampere (aarch64)</td>
 <td>87</td>
-<td><code>cuda12.9-sm87</code></td>
+<td><code>cuda12.9-sm87</code> (izwi, mrs); the llama-cpp arm64 <code>cuda12.9</code> build includes SM 87</td>
+</tr>
+<tr>
+<td>Jetson AGX Thor</td>
+<td>Blackwell (aarch64)</td>
+<td>110</td>
+<td>llama-cpp: <code>cuda13.0</code> (arm64)</td>
 </tr>
 </tbody>
 </table>
@@ -2710,7 +2722,8 @@
     linux --&gt; l_rocm["AMD GPU + ROCm 7.2 (x86_64)"]
     linux --&gt; l_other["Other AMD / Intel GPU"]
     linux --&gt; l_cpu["CPU only"]
-    l_nv --&gt;|llama-cpp| t_cuda["stable-cuda12.9"]
+    l_nv --&gt;|llama-cpp, Jetson AGX Thor| t_cuda13["stable-cuda13.0 (arm64)"]
+    l_nv --&gt;|llama-cpp, other NVIDIA GPUs| t_cuda["stable-cuda12.9"]
     l_nv --&gt;|izwi / mrs| t_sm["stable-cuda12.9-sm{XX} (see table above)"]
     l_rocm --&gt; t_rocm["stable-rocm7.2 (llama-cpp; validation pending)"]
     l_other --&gt; t_vulkan["stable-vulkan (llama-cpp only)"]
@@ -3108,7 +3121,7 @@
 <tr>
 <td><code>fit</code></td>
 <td>bool</td>
-<td>Fit the model to free device memory at load time, like <code>llama-server</code> and <code>llama-cli --fit</code> (default: on unless set to <code>false</code>). Always chooses <code>n_gpu_layers</code>, the tensor split and CPU-resident experts. Picks the context size only when <code>n_ctx</code> is unset; with <code>n_ctx</code> set it places the model so that context fits. Skipped when <code>n_gpu_layers</code>, a device placement option or a <code>speculative.model</code> sidecar model is set; <code>speculative</code> with bundled MTP tensors is fitted, and the fit counts the MTP draft context. The fit measures the model as configured (<code>shards</code>, <code>load_mode</code>, <code>lazy_mode</code>, <code>override_tensor</code>, <code>moe_cache_mib</code>) and keeps <code>override_tensor</code> entries: it may still reduce the context size, and when it would have to move layers it fails with a warning and the model loads with the overrides and llama.cpp's default offload. Loads take longer while the fit measures memory. Set <code>fit = false</code> for the previous behaviour (for bundled MTP models too)</td>
+<td>Fit the model to free device memory at load time, like <code>llama-server</code> and <code>llama-cli --fit</code> (default: on unless set to <code>false</code>). Always chooses <code>n_gpu_layers</code>, the tensor split and CPU-resident experts. Picks the context size only when <code>n_ctx</code> is unset; with <code>n_ctx</code> set it places the model so that context fits. Skipped when <code>n_gpu_layers</code>, a device placement option or a <code>speculative.model</code> sidecar model is set; <code>speculative</code> with bundled MTP tensors is fitted, and the fit counts the MTP draft context (its compute buffers in full, although the linked draft shares the target's, so the estimate for such a pair is slightly high). The fit measures the model as configured (<code>shards</code>, <code>load_mode</code>, <code>lazy_mode</code>, <code>override_tensor</code>, <code>moe_cache_mib</code>) and keeps <code>override_tensor</code> entries: it may still reduce the context size, and when it would have to move layers it fails with a warning and the model loads with the overrides and llama.cpp's default offload. Loads take longer while the fit measures memory. Set <code>fit = false</code> for the previous behaviour (for bundled MTP models too)</td>
 </tr>
 <tr>
 <td><code>fit_min_ctx</code></td>
@@ -3352,7 +3365,7 @@
 <li><strong>Models larger than RAM.</strong> With the MoE cache on, llama.cpp streams experts that do not fit in memory straight from the GGUF file with direct I/O (8 threads, pinned buffers), once the memory-mapped host experts exceed 1.2 times the available memory (free RAM, or the container limit if lower). There is no provider option for this. It is Linux and Windows only (macOS reads through mmap), wants a fast local NVMe disk, and falls back to mmap with a warning if a direct read fails. Experts pinned by <code>load_mode = "none"</code>, <code>"mlock"</code> or <code>"dio"</code> never go through it. Set <code>LLAMA_MOE_CACHE_DIRECT_IO=1</code> or <code>0</code> in the environment to force it on or off. The cache must hold at least the experts one batch selects in one layer, or llama.cpp stops with <code>the MoE cache is too small for the experts selected in layer N</code>; give it more MiB.</li>
 <li><strong><code>load_mode</code></strong> and <strong><code>no_host</code></strong> also apply to an MTP sidecar model; <code>lazy_mode</code>, <code>override_tensor</code>, <code>cpu_moe</code>, <code>n_cpu_moe</code> and <code>shards</code> describe the target's files and do not.</li>
 <li><strong>Reloads.</strong> <code>load_mode</code>, <code>lazy_mode</code>, <code>override_tensor</code>, <code>cpu_moe</code>, <code>n_cpu_moe</code>, <code>no_host</code> and <code>shards</code> are part of a loaded model's identity: a provider with a different value loads the model again instead of reusing the cached one. For a fitted model the MoE cache options are part of it too.</li>
-<li><strong>Speculative decoding.</strong> <code>speculative.type</code> also accepts llama.cpp's spelling <code>draft-mtp</code> for <code>mtp</code>; <code>--spec-draft-n-max</code> is <code>speculative.n_max</code>. A model with bundled MTP tensors is fitted to device memory like any other (the fit counts the MTP draft context); a <code>speculative.model</code> sidecar still skips the fit.</li>
+<li><strong>Speculative decoding.</strong> <code>speculative.type</code> also accepts llama.cpp's spelling <code>draft-mtp</code> for <code>mtp</code>; <code>--spec-draft-n-max</code> is <code>speculative.n_max</code>. A model with bundled MTP tensors is fitted to device memory like any other (the fit counts the MTP draft context, with its compute buffers in full, so the estimate is slightly above the memory the linked pair uses); a <code>speculative.model</code> sidecar still skips the fit.</li>
 </ul>
 <h4 id="multi-gpu-placement">Multi-GPU placement</h4>
 <p>Place a model deliberately across several GPUs, for example a small GPU beside a large one:</p>
