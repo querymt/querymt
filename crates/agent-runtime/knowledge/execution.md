@@ -280,6 +280,12 @@ Each call is prepared, then executed (`crates/agent-runtime/src/agent/execution/
 A result that a hook blocked, suppressed or redacted must never regain information
 through later enrichment.
 
+A tool that asks the user (an elicitation, e.g. the `question` tool or a skill approval) goes
+through the call's `ElicitationRelay`: it registers the form as pending, journals
+`ElicitationRequested`, forwards the answer to the tool and journals `ElicitationResolved`. That
+event's `selection` is set only for question forms (source `builtin:question`): every answer of
+the `q0`, `q1`, … keys in question order. Other forms' values are never recorded as a selection.
+
 ## Parallel waves
 
 All calls of one model response are planned by `plan_waves`

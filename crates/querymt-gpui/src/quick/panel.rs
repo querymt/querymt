@@ -33,7 +33,9 @@ use crate::ui::keys::{
 };
 use crate::ui::model_picker::{ModelPicker, ModelPickerEvent, PickerFrame, Target};
 use crate::ui::workspace_select::{WorkspaceEvent, WorkspaceField, home_dir};
-use crate::ui::{Density, RunLabels, SessionPane, SessionPaneEvent, SmoothScroll, kit};
+use crate::ui::{
+    Density, RunLabels, SessionPane, SessionPaneEvent, SmoothScroll, kit, segment_bar,
+};
 
 /// Width of the panel window.
 pub(crate) const WIDTH: f32 = 680.;
@@ -3665,11 +3667,8 @@ fn live_bar_element(bar: &LiveBar, ix: usize, look: RowLook, p: &Palette) -> Div
                 .bg(done),
         )
     } else {
-        let gap = if n <= 12 { 2. } else { 1. };
-        h_flex()
+        segment_bar::track(n)
             .h(px(BAR))
-            .w_full()
-            .gap(px(gap))
             .children(bar.sections.iter().enumerate().map(|(i, s)| {
                 let colour = match s {
                     BarSection::Done => done,
@@ -3684,13 +3683,15 @@ fn live_bar_element(bar: &LiveBar, ix: usize, look: RowLook, p: &Palette) -> Div
                     BarSection::Active => "active",
                     BarSection::Pending => "pending",
                 };
-                div()
-                    .debug_selector(move || format!("quick-pick-bar-section:{ix}:{i}:{state}"))
-                    .flex_1()
-                    .h_full()
-                    .bg(colour)
-                    .when(i == 0, |d| d.rounded_l_full())
-                    .when(i + 1 == n, |d| d.rounded_r_full())
+                segment_bar::round_ends(
+                    div()
+                        .debug_selector(move || format!("quick-pick-bar-section:{ix}:{i}:{state}"))
+                        .flex_1()
+                        .h_full()
+                        .bg(colour),
+                    i,
+                    n,
+                )
             }))
     };
     el.debug_selector(move || format!("quick-pick-bar:{ix}"))

@@ -67,4 +67,8 @@ writes it could actually observe. Scheduling itself is in
 `index` returns a structural outline of one file and refuses directories;
 `get_symbol` and `get_function` return a symbol body; `repo_knowledge_*` read repository
 documentation (see [repository-knowledge.md](../../agent-knowledge/knowledge/repository-knowledge.md)); the legacy
-`knowledge_*` tools work on session memory and are unrelated.
+`knowledge_*` tools work on session memory and are unrelated. `question` asks all its
+questions as one form through `ToolContext::ask_questions` (one required property per question,
+`q0`, `q1`, …, source `builtin:question`), so the user answers and can revise every question
+before any answer reaches the agent; the result lists the answers per question in order. Only a
+context with an elicitation channel can ask; without one the call fails.

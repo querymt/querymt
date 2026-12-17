@@ -613,12 +613,12 @@ fn elicitation_event(session_id: &str, elicitation_id: &str) -> EventEnvelope {
             requested_schema: serde_json::json!({
                 "type": "object",
                 "properties": {
-                    "selection": {
+                    "q0": {
                         "type": "string",
                         "oneOf": [{"const": "A", "title": "A"}]
                     }
                 },
-                "required": ["selection"]
+                "required": ["q0"]
             }),
             source: "builtin:question".to_string(),
         },
@@ -889,7 +889,7 @@ async fn observer_loaded_after_prompt_cannot_capture_the_question() {
         route_websocket_response(
             &controller.pending_requests,
             request["id"].clone(),
-            Some(serde_json::json!({"action": "accept", "content": {"selection": "A"}})),
+            Some(serde_json::json!({"action": "accept", "content": {"q0": "A"}})),
             None,
         )
         .await
@@ -1041,7 +1041,7 @@ async fn pending_question_follows_explicit_and_fallback_owner_changes() {
             route_websocket_response(
                 &connection.pending_requests,
                 request["id"].clone(),
-                Some(serde_json::json!({"action": "accept", "content": {"selection": "A"}})),
+                Some(serde_json::json!({"action": "accept", "content": {"q0": "A"}})),
                 None
             )
             .await
@@ -1124,7 +1124,7 @@ async fn websocket_event_forwarder_sends_native_elicitation_and_resolves_respons
         .response_tx
         .send(Ok(serde_json::json!({
             "action": "accept",
-            "content": {"selection": "A"}
+            "content": {"q0": "A"}
         })))
         .expect("response receiver should be active");
 
@@ -1133,10 +1133,7 @@ async fn websocket_event_forwarder_sends_native_elicitation_and_resolves_respons
         .expect("internal waiter should resolve")
         .expect("internal response channel should remain open");
     assert_eq!(response.action, ElicitationAction::Accept);
-    assert_eq!(
-        response.content,
-        Some(serde_json::json!({"selection": "A"}))
-    );
+    assert_eq!(response.content, Some(serde_json::json!({"q0": "A"})));
     cancel.cancel();
 }
 
@@ -2322,8 +2319,8 @@ async fn websocket_bridge_forwards_notifications_elicitations_and_control_messag
                     "Choose one".to_string(),
                     serde_json::json!({
                         "type": "object",
-                        "properties": {"selection": {"type": "string"}},
-                        "required": ["selection"]
+                        "properties": {"q0": {"type": "string"}},
+                        "required": ["q0"]
                     }),
                     "builtin:question".to_string(),
                 )
@@ -2342,7 +2339,7 @@ async fn websocket_bridge_forwards_notifications_elicitations_and_control_messag
             value["id"].clone(),
             Some(serde_json::json!({
                 "action": "accept",
-                "content": {"selection": "A"}
+                "content": {"q0": "A"}
             })),
             None,
         )
@@ -2353,10 +2350,7 @@ async fn websocket_bridge_forwards_notifications_elicitations_and_control_messag
         .expect("elicitation task should join")
         .expect("elicitation response should parse");
     assert_eq!(response.action, ElicitationAction::Accept);
-    assert_eq!(
-        response.content,
-        Some(serde_json::json!({"selection": "A"}))
-    );
+    assert_eq!(response.content, Some(serde_json::json!({"q0": "A"})));
 
     bridge_task.abort();
 }
@@ -4103,7 +4097,7 @@ async fn embedded_question_tool_round_trip_with_an_observer() {
         .receive_json(
             &serde_json::json!({
                 "jsonrpc": "2.0", "id": question["id"],
-                "result": {"action": "accept", "content": {"selection": "A"}}
+                "result": {"action": "accept", "content": {"q0": "A"}}
             })
             .to_string(),
         )
@@ -4192,7 +4186,7 @@ async fn embedded_connection_routes_permission_and_form_response_envelopes() {
         .receive_json(
             &serde_json::json!({
                 "jsonrpc": "2.0", "id": request["id"],
-                "result": {"action": "accept", "content": {"selection": "A"}}
+                "result": {"action": "accept", "content": {"q0": "A"}}
             })
             .to_string(),
         )
@@ -4203,7 +4197,7 @@ async fn embedded_connection_routes_permission_and_form_response_envelopes() {
         .unwrap()
         .unwrap();
     assert_eq!(answer.action, ElicitationAction::Accept);
-    assert_eq!(answer.content, Some(serde_json::json!({"selection": "A"})));
+    assert_eq!(answer.content, Some(serde_json::json!({"q0": "A"})));
     connection.close().await;
 }
 
