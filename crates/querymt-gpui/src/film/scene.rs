@@ -205,6 +205,31 @@ pub(super) struct SessionCfg {
     /// header and the composer show it.
     #[serde(default)]
     pub model: Option<String>,
+    /// The mesh peer that owns the session (a remote session): the app lists it
+    /// with that machine's name.
+    #[serde(default)]
+    pub node: Option<SessionNodeCfg>,
+    /// Seconds into the clip at which the agent starts listing the session
+    /// (another client started it). Omitted: listed from the first frame.
+    #[serde(default)]
+    pub appears: Option<f64>,
+    /// Seconds into the clip at which the session goes idle. Until then it is at
+    /// work: its `phase`, or `model` when that is left at `idle`.
+    #[serde(default)]
+    pub done: Option<f64>,
+    /// Seconds into the clip from which the agent lists the session as archived,
+    /// so it leaves the open sessions.
+    #[serde(default)]
+    pub archived: Option<f64>,
+}
+
+/// The machine a remote session runs on.
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct SessionNodeCfg {
+    pub id: String,
+    #[serde(default)]
+    pub label: Option<String>,
 }
 
 /// One earlier turn of a listed session.
@@ -857,6 +882,45 @@ fn action_of(index: usize, raw: &RawStep) -> Result<(&'static str, Action, f64),
     }
 }
 
+/// The times of a listed session are seconds of the clip, in the order the
+/// session lives through them: it appears, finishes, is archived.
+fn check_session_times(session: &SessionCfg, kind: WorldKind) -> Result<(), String> {
+    let err = |key: &str, message: &str| {
+        Err(format!(
+            "world: session `{}`: `{key}`: {message}",
+            session.id
+        ))
+    };
+    let times = [
+        ("appears", session.appears),
+        ("done", session.done),
+        ("archived", session.archived),
+    ];
+    let mut before: Option<(&str, f64)> = None;
+    for (key, time) in times {
+        let Some(time) = time else { continue };
+        if kind == WorldKind::Agent {
+            return err(
+                key,
+                "a seeded world (`kind = \"agent\"`) lists its own sessions",
+            );
+        }
+        if !time.is_finite() || time < 0.0 {
+            return err(key, "must be 0 or more seconds");
+        }
+        if let Some((earlier, at)) = before
+            && time < at
+        {
+            return err(key, &format!("is before `{earlier}`"));
+        }
+        before = Some((key, time));
+    }
+    if session.node.as_ref().is_some_and(|n| n.id.is_empty()) {
+        return err("node", "`id` is empty");
+    }
+    Ok(())
+}
+
 fn resolve(scene: Scene, agent_env: Option<&str>) -> Result<Resolved, String> {
     if scene.version != 1 {
         return Err(format!(
@@ -897,6 +961,9 @@ fn resolve(scene: Scene, agent_env: Option<&str>) -> Result<Resolved, String> {
         && (!mesh.restart_delay.is_finite() || mesh.restart_delay < 0.0)
     {
         return Err("world: `mesh.restart_delay` must be 0 or more seconds".into());
+    }
+    for session in &scene.world.sessions {
+        check_session_times(session, scene.world.kind)?;
     }
     if scene.step.is_empty() {
         return Err("scene file: there are no `[[step]]`; an `end` step is required".into());
@@ -1380,6 +1447,67 @@ end = true
     }
 
     #[test]
+    fn a_listed_session_can_appear_finish_and_be_archived() {
+        let world = |session: &str| {
+            format!(
+                "version = 1\nname = \"t\"\n[world]\nsessions = [{session}]\n\
+                 [[step]]\nat = 2.0\nend = true"
+            )
+        };
+        let r = parse(
+            &world(
+                r#"{ id = "w-1", title = "One", cwd = "/srv/wt/one", node = { id = "peer-a", label = "thor" }, appears = 1.0, done = 3.5, archived = 4.0 }"#,
+            ),
+            None,
+        )
+        .unwrap();
+        let session = &r.scene.world.sessions[0];
+        assert_eq!(
+            (session.appears, session.done, session.archived),
+            (Some(1.0), Some(3.5), Some(4.0))
+        );
+        assert_eq!(
+            session.node,
+            Some(SessionNodeCfg {
+                id: "peer-a".into(),
+                label: Some("thor".into()),
+            })
+        );
+
+        // The times are in the order the session lives through them.
+        let e = err(&world(
+            r#"{ id = "w-1", title = "One", appears = 3.0, done = 2.0 }"#,
+        ));
+        assert!(
+            e.contains("w-1") && e.contains("`done`") && e.contains("appears"),
+            "{e}"
+        );
+        let e = err(&world(
+            r#"{ id = "w-1", title = "One", done = 2.0, archived = 1.0 }"#,
+        ));
+        assert!(e.contains("`archived`") && e.contains("done"), "{e}");
+        let e = err(&world(r#"{ id = "w-1", title = "One", appears = -1.0 }"#));
+        assert!(e.contains("`appears`") && e.contains("0 or more"), "{e}");
+        let e = err(&world(
+            r#"{ id = "w-1", title = "One", node = { id = "" } }"#,
+        ));
+        assert!(e.contains("`node`"), "{e}");
+        let e = err(&world(
+            r#"{ id = "w-1", title = "One", node = { id = "p", host = "x" } }"#,
+        ));
+        assert!(e.contains("host"), "{e}");
+
+        // A real agent lists its own sessions.
+        let seeded = format!(
+            "version = 1\nname = \"t\"\n[world]\nkind = \"agent\"\naddress = \"127.0.0.1:1\"\n\
+             sessions = [{}]\n[[step]]\nat = 2.0\nend = true",
+            r#"{ id = "w-1", title = "One", appears = 1.0 }"#
+        );
+        let e = err(&seeded);
+        assert!(e.contains("`appears`") && e.contains("seeded"), "{e}");
+    }
+
+    #[test]
     fn a_click_can_opt_out_of_the_zoom() {
         let steps = |first: &str| {
             with_steps(&format!(
@@ -1481,6 +1609,8 @@ end = true
             "quick-chat",
             "quick-status",
             "readme-ask",
+            "swarm",
+            "adhoc-agents",
         ] {
             assert!(seen.iter().any(|n| n == expected), "{expected} is missing");
         }

@@ -16,7 +16,7 @@ pub(super) struct Reply {
 }
 
 impl Reply {
-    fn ok(value: Value) -> Option<Self> {
+    pub(super) fn ok(value: Value) -> Option<Self> {
         Some(Self {
             body: Ok(value),
             delay: 0.0,
@@ -746,6 +746,10 @@ mod tests {
             plan: Vec::new(),
             history: Vec::new(),
             model: None,
+            node: None,
+            appears: None,
+            done: None,
+            archived: None,
         }];
         let mut ask = |command: &str, method: &str| {
             process_answer(

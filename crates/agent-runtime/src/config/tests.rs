@@ -3433,3 +3433,21 @@ async fn quorum_delegate_lists_a_repository_tool_while_the_feature_is_disabled()
         .await
         .expect("loads once enabled");
 }
+
+/// The profile the `adhoc-agents` demo clip shows an agent writing
+/// (`demos/clips/adhoc-agents/venue-scout.toml`): a clip must not show a
+/// profile the agent would refuse to load.
+#[tokio::test]
+async fn the_demo_profile_loads() {
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../demos/clips/adhoc-agents/venue-scout.toml");
+    let config = load_config(path).await.expect("the demo profile loads");
+    let Config::Single(config) = config else {
+        panic!("a single-agent profile");
+    };
+    assert_eq!(config.agent.model, "claude-haiku-5-5");
+    assert_eq!(config.agent.system.len(), 1);
+    assert!(config.agent.vars.contains_key("event"));
+    assert_eq!(config.mcp.len(), 1, "the Playwright MCP server");
+    assert_eq!(config.agent.hooks.pre_tool_use.len(), 1, "the site guard");
+}

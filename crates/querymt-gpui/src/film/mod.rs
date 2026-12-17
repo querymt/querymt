@@ -9,6 +9,7 @@
 
 mod agent;
 mod scene;
+mod sessions;
 mod timing;
 mod track;
 
@@ -84,8 +85,11 @@ struct Film {
     link_on: bool,
     /// Answers that wait for their delay: a join the inviter takes time over.
     later: Vec<Later>,
-    /// The sessions a process lists.
+    /// The sessions the agent lists.
     sessions: Vec<scene::SessionCfg>,
+    /// What the agent says as its sessions start and finish, in time order;
+    /// the ones already sent are gone.
+    timeline: std::collections::VecDeque<(f64, Out)>,
     /// A prompt a scripted process received that is still open: the request
     /// id, and the process's way back. Its answer (`end_turn`) goes there,
     /// not to the connection the fixture agent was started with.
@@ -298,23 +302,36 @@ fn build_store(
                     rt.connection.capabilities = Some(merged);
                 }
                 let rt = store.runtime_mut_for_test(AGENT);
+                // A session that appears later comes with the agent's list.
                 rt.catalog.sessions = world
                     .sessions
                     .iter()
+                    .filter(|s| s.listed_at(0.0))
                     .map(|s| crate::store::SessionSummary {
                         agent_id: AGENT.into(),
                         id: s.id.clone(),
                         cwd: s.cwd.clone(),
                         title: s.title.clone(),
                         updated_at: s.updated.clone(),
-                        phase: s.phase.clone(),
+                        phase: s.phase_at(0.0).to_owned(),
                         plans: crate::session::ListedPlan::parse_all(Some(&s.plans_json())),
                         root: true,
                         open: true,
+                        remote: s.node.as_ref().map(|node| crate::store::RemoteOwner {
+                            node_id: node.id.clone(),
+                            label: node.label.clone(),
+                            connected: true,
+                        }),
                         ..Default::default()
                     })
                     .collect();
                 rt.catalog.sessions_loaded = true;
+                // The user chose to list the sessions of the scene's peers.
+                let peers = sessions::nodes(&world.sessions);
+                if !peers.is_empty() {
+                    store.prefs_mut().show_remote_sessions = true;
+                    store.prefs_mut().remote_session_peers = peers;
+                }
                 if !world.models.is_empty() {
                     let models: Vec<_> = world.models.iter().map(model_entry).collect();
                     crate::store::launch::add_models_for_test(
@@ -507,6 +524,7 @@ fn open(resolved: &Resolved) -> Film {
             .is_some_and(|c| c.split_whitespace().any(|w| w == "--mesh")),
         later: Vec::new(),
         sessions: scene.world.sessions.clone(),
+        timeline: sessions::timeline(&scene.world.sessions).into(),
         process_turn: None,
         clock: 0.0,
         replies: scene.world.reply.iter().cloned().map(|r| (r, 0)).collect(),
@@ -707,12 +725,15 @@ impl Film {
                     continue;
                 }
                 let mut world = self.world.as_ref().map(|w| w.borrow_mut());
-                let handled = agent::process_answer(
-                    &process.command,
-                    world.as_deref_mut(),
-                    &self.sessions,
-                    &request,
-                );
+                let handled = match sessions::answer(&self.sessions, &request, now) {
+                    Some(list) => Reply::ok(list),
+                    None => agent::process_answer(
+                        &process.command,
+                        world.as_deref_mut(),
+                        &self.sessions,
+                        &request,
+                    ),
+                };
                 drop(world);
                 let send = |id: &serde_json::Value, result: serde_json::Value| {
                     let reply = json!({ "jsonrpc": "2.0", "id": id, "result": result });
@@ -788,6 +809,17 @@ impl Film {
                 if self.scripted(&request) {
                     continue;
                 }
+                // Then the session list, when the scene scripts it.
+                if let Some(list) = sessions::answer(&self.sessions, &request, self.clock) {
+                    if let Some(link) = self.link.as_mut() {
+                        let method = request["method"].as_str().unwrap_or_default();
+                        link.agent
+                            .log
+                            .push((method.to_owned(), request["params"].clone()));
+                    }
+                    self.send_reply(None, &request["id"], &Ok(list));
+                    continue;
+                }
                 let out = self
                     .link
                     .as_mut()
@@ -852,6 +884,15 @@ impl Film {
         let to = (n + 1) * 1_000_000_000 / fps;
         self.cx.advance_clock(Duration::from_nanos(to - from));
         self.clock = (n + 1) as f64 / fps as f64;
+        // The agent's sessions start and finish on their own schedule.
+        while self
+            .timeline
+            .front()
+            .is_some_and(|(at, _)| *at <= self.clock + 1e-9)
+        {
+            let (_, out) = self.timeline.pop_front().expect("checked above");
+            self.deliver(out);
+        }
         self.answer_requests();
     }
 

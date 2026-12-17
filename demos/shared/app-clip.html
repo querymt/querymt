@@ -13,7 +13,8 @@
     {{END_AT}}      when the end card starts
     {{END_S}}       the end card's length in seconds
     {{PANEL_VIDEO}} the panel's <video> element, or nothing when the clip has no panel track
-    BACKDROP        the clip's backdrop.html (a desktop shown in place of the app window), or nothing
+    BACKDROP        the clip's backdrop.html (a desktop shown in place of the app window, or with
+                    the `desktop` variable behind it), or nothing
 
   Everything that moves is a paused GSAP timeline built from window.QMT_FILM
   (assets/film.js) and the clip's variables. No wall clock, no random, no
@@ -36,6 +37,9 @@
     {"id":"annotations","type":"boolean","label":"Spotlight and callout marks","default":true},
     {"id":"caption_position","type":"string","label":"Captions: bottom or top of the frame","default":"bottom"},
     {"id":"chrome","type":"boolean","label":"Window chrome: rounded corners, shadow and the three window buttons (false for a clip that is itself a screenshot of the page)","default":true},
+    {"id":"desktop","type":"boolean","label":"With a backdrop.html: keep the app window, as one window of that desktop (the clip opens framed on it; cam@1 shows the desktop)","default":false},
+    {"id":"window_x","type":"number","label":"Desktop: where the centre of the window sits across the stage (0 to 1)","default":0.5},
+    {"id":"window_y","type":"number","label":"Desktop: where the centre of the window sits down the stage (0 to 1)","default":0.5},
     {"id":"accent","type":"color","label":"Accent","default":"#f97316"}
   ]'
 >
@@ -480,7 +484,11 @@
       // (default 1 s); the text after the colon is only a note for the author.
       // "drift@1.7/5" is the same shot, marked as one the clip can do without:
       // `drift: false` skips it (the view holds), which an animated image needs.
+      // "show:<id>" brings in the backdrop's elements with data-show="<id>" (a
+      // window another app opens); it neither zooms nor annotates.
       function markKind(name) {
+        var sh = /^show:\s*(\S.*)$/.exec(name || "");
+        if (sh) return { kind: "show", label: sh[1].trim(), hold: 0 };
         var c = /^(cam|drift)@([0-9.]+)(?:\/([0-9.]+))?(?::.*)?$/.exec(name || "");
         if (c) {
           return {
@@ -571,6 +579,17 @@
         var q = function (id) {
           return document.getElementById(id);
         };
+        // A clip with a backdrop.html and `desktop` keeps the app window, as one of that
+        // desktop's windows: it sits where `window_x` and `window_y` put its centre.
+        var desktop = !!q("backdrop") && vars.desktop === true;
+        if (desktop) {
+          var at01 = function (v) {
+            var n = Number(v);
+            return isFinite(n) ? Math.min(1, Math.max(0, n)) : 0.5;
+          };
+          winL = Math.min(1920 - winW, Math.max(0, at01(vars.window_x) * 1920 - winW / 2));
+          winT = Math.min(1080 - winH, Math.max(0, at01(vars.window_y) * 1080 - winH / 2));
+        }
         var win = q("win");
         win.style.left = winL + "px";
         win.style.top = winT + "px";
@@ -601,8 +620,14 @@
         // A clip with a backdrop.html shows that desktop instead of the app window (the quick
         // panel floats over other apps). The footage stays in the tree, invisible, so its timing holds.
         if (q("backdrop")) {
-          win.style.opacity = "0";
           q("bg").style.display = "none";
+          if (desktop) {
+            // The desktop goes behind the window, inside the camera's world, so a
+            // shot moves over both.
+            q("world").insertBefore(q("backdrop"), q("world").firstChild);
+          } else {
+            win.style.opacity = "0";
+          }
         }
 
         var accent = vars.accent || "#f97316";
@@ -829,7 +854,8 @@
         // With `cam@` marks the scene directs the camera (shots); without them it
         // follows the zoom plan.
         var shots = spring ? camShots(film) : [];
-        var director = shots.length > 0;
+        // A desktop clip is always directed: it rests on the app window (below).
+        var director = shots.length > 0 || (spring && desktop);
         // Without drift the view holds where a `drift@` shot would have moved it:
         // every frame of a drift differs from the last, which an animated image pays for in size.
         if (vars.drift === false) {
@@ -919,21 +945,30 @@
           var M = 0;
           var hw = 960 / zz;
           var hh = 540 / zz;
-          var lox = winL - M + hw;
-          var hix = winL + winW + M - hw;
-          var loy = winT - M + hh;
-          var hiy = winT + winH + M - hh;
+          // On a desktop the view stays on the desktop: the window is one of several.
+          var lox = (desktop ? 0 : winL) - M + hw;
+          var hix = (desktop ? 1920 : winL + winW) + M - hw;
+          var loy = (desktop ? 0 : winT) - M + hh;
+          var hiy = (desktop ? 1080 : winT + winH) + M - hh;
           return {
             x: lox > hix ? 960 : Math.min(hix, Math.max(lox, f.x)),
             y: loy > hiy ? 540 : Math.min(hiy, Math.max(loy, f.y)),
           };
         }
-        var WIDE = { x: 960, y: 540, lz: 0 };
+        // Where the view rests before any shot: the whole stage. A desktop clip rests
+        // on the app window instead, framed as in any other clip (0.9 of the frame),
+        // and `cam@1` shows the whole desktop.
+        var REST = { x: 960, y: 540, lz: 0 };
+        if (desktop) {
+          var home = Math.max(1, Math.min((0.9 * 1920) / winW, (0.9 * 1080) / winH));
+          var homeAt = onWindow({ x: winL + winW / 2, y: winT + winH / 2 }, home);
+          REST = { x: homeAt.x, y: homeAt.y, lz: Math.log(home) };
+        }
         var chain = [];
         // Where the shots say to look at `t`: each eases from wherever the view was
         // aimed when it began (so a shot may interrupt the one before it).
         function shotAim(t) {
-          var a = WIDE;
+          var a = REST;
           chain.forEach(function (c) {
             if (t < c.t) return;
             var u = easeShot(Math.min(1, (t - c.t) / c.dur));
@@ -1098,6 +1133,28 @@
             }
             if (tag) tl.fromTo(tag, { opacity: 0, y: 8 }, { opacity: 1, y: 0, duration: 0.3, ease: "power2.out", immediateRender: false }, at + (halo ? 0.3 : 0));
             tl.to(note, { opacity: 0, duration: 0.35, ease: "power1.in" }, at + hold);
+          });
+        }
+
+        // ---- Backdrop reveals: a mark named "show:<id>" brings in the backdrop's
+        // elements with data-show="<id>" (a window another app opens, a page that
+        // loads). They are hidden until then.
+        var backdropEl = q("backdrop");
+        if (backdropEl) {
+          gsap.set(backdropEl.querySelectorAll("[data-show]"), { opacity: 0 });
+          (film.marks || []).forEach(function (m) {
+            var mk = markKind(m.name);
+            if (mk.kind !== "show") return;
+            var els = Array.prototype.filter.call(backdropEl.querySelectorAll("[data-show]"), function (el) {
+              return el.getAttribute("data-show") === mk.label;
+            });
+            if (!els.length) return;
+            tl.fromTo(
+              els,
+              { opacity: 0, scale: 0.96 },
+              { opacity: 1, scale: 1, duration: 0.28, ease: "power2.out", immediateRender: false },
+              T0 + m.frame / film.fps
+            );
           });
         }
 

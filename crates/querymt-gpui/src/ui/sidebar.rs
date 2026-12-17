@@ -570,7 +570,8 @@ impl QmtApp {
             SideItem::OpenHeader => self
                 .open_header(rows.catalog_loading, rows.open_total, &p, cx)
                 .into_any_element(),
-            SideItem::Open(i) => self.open_row(i, &rows, cx).into_any_element(),
+            // Found by `open-session|<id>` in test builds (the film harness).
+            SideItem::Open(i) => super::mesh::findable(self.open_row(i, &rows, cx)),
             SideItem::Tile(i) => self.rail_tile(i, &rows, cx).into_any_element(),
             SideItem::More => h_flex()
                 .justify_center()

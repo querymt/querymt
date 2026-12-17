@@ -1,0 +1,10 @@
+{
+  "title": "An agent that writes the agents it needs",
+  "subtitle": "QueryMT Desktop",
+  "frame": 0.6,
+  "zoom": 1.0,
+  "caption_position": "top",
+  "desktop": true,
+  "window_x": 0.3333,
+  "window_y": 0.516
+}

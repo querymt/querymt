@@ -304,3 +304,30 @@ test("camShots: the camera marks in order, and they are not zoom triggers", () =
   ]);
   assert.deepEqual(zoomTriggers(film), []);
 });
+
+test("markKind: show:<id> reveals a backdrop element, and neither zooms nor annotates", () => {
+  assert.deepEqual(markKind("show:win-1"), { kind: "show", label: "win-1", hold: 0 });
+  assert.deepEqual(markKind("show: page-2 "), { kind: "show", label: "page-2", hold: 0 });
+  assert.equal(markKind("show:").kind, "zoom", "a name is needed");
+  assert.equal(markKind("showcase").kind, "zoom");
+  const film = {
+    fps: 30,
+    canvas: { width: 1280, height: 800 },
+    tracks: [{ window: "main", file: "main.mp4", size: [1280, 800] }],
+    marks: [{ name: "show:win-1", frame: 30, window: "main", pct: [50, 50, 0, 0] }],
+    events: [],
+  };
+  assert.deepEqual(zoomTriggers(film), []);
+  assert.deepEqual(camShots(film), []);
+});
+
+test("the template declares its variables as JSON a single-quoted attribute can hold", () => {
+  const html = fs.readFileSync(path.join(here, "shared", "app-clip.html"), "utf8");
+  const declared = /data-composition-variables='([^']*)'/.exec(html);
+  assert.ok(declared, "the declaration is there");
+  const ids = JSON.parse(declared[1]).map((v) => v.id);
+  // An apostrophe in a label ends the attribute early: the list would stop short.
+  for (const id of ["title", "frame", "caption_position", "desktop", "window_x", "window_y", "accent"]) {
+    assert.ok(ids.includes(id), `declares ${id}`);
+  }
+});

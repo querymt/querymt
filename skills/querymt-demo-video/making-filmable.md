@@ -82,6 +82,9 @@ The world is built in `film/mod.rs` (`build_store`, `open`) from `WorldCfg` in
 `film/scene.rs`. Already available:
 
 - `session`, `sessions`, `models`, `agent_title`, `cwd`;
+- on a listed session, `appears`, `done`, `archived` (seconds of the clip) and `node = { id, label }`:
+  sessions another client starts, on this machine or a mesh peer, that finish and are archived
+  (`film/sessions.rs`; the app learns of them from the agent's `session/list`, as with a real agent);
 - `page = "start" | "sessions" | "agents" | "mesh" | "settings"`, through
   `QmtApp::show_page_for_test`;
 - `process = "qmtcode --acp"` plus `[world.mesh]`: the agent is the bundled local `qmtcode`
@@ -107,6 +110,10 @@ Scene steps (`stream`, `tool_call`, `state`, `notify`, `end_turn`) push notifica
 - **The feature reads a request result** (a list, status or capabilities): answer that method
   in `FakeAgent::answer`, fed from scene data. Add a unit test with the request and its
   expected wire shape.
+- **A list changes over time** (sessions that start and finish): put the times in the scene data and
+  answer the request from the data at the film's clock, as `film/sessions.rs` does for `session/list`.
+  Test the answer through the app's own parser (`SessionSummary::from_list_entry`), so the harness
+  and the app cannot drift apart: that test found `runtimeStatus` in the wrong place.
 - **The feature pushes server notifications:** a `notify` step with the raw JSON-RPC
   `{ method, params }` is often enough, with no code change.
 - **The feature restarts or reconnects the agent:** the app calls `transport::connect`. In test
@@ -131,3 +138,9 @@ like `no_zoom`), `marks`, `captions`. To add a directing control:
    is painted at time 0, so the clip opens zoomed.
 5. Re-render every clip (`demos/film.sh --no-film --all`) and look at them. The template is
    shared.
+
+A control that only the composition needs (it draws something, the app does nothing) can be a `mark`
+name instead of a scene key: `markKind` in the template reads the name (`cam@`, `call:`, `spot:`,
+`show:`), the harness records it as it is, and no Rust changes. Add the name to `markKind`, which is in
+the tested block, and a test. A label in `data-composition-variables` must not hold an apostrophe: the
+attribute is single-quoted, and the lint fails on the cut-off JSON.

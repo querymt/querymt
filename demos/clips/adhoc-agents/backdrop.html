@@ -1,0 +1,299 @@
+<!--
+  The desktop around the QueryMT window: three browser windows that the scout agents open
+  and drive (a headed browser each, through the Playwright MCP server of the profile the
+  lead wrote). Nothing here is QueryMT's UI, and the venues and their sites are invented
+  (`.example`). It is a presentation backdrop: build.mjs inlines this file, and with
+  `"desktop": true` in clip.json the template keeps the app window in front of it.
+
+  Elements with `data-show="<id>"` are hidden until the scene's mark `show:<id>`: a window
+  (`win-1`), its loaded page (`page-1`), the facts the agent read on it (`found-1`).
+  Everything is scoped under #backdrop.
+-->
+<style>
+  #backdrop {
+    position: absolute;
+    inset: 0;
+    overflow: hidden;
+    font-family: -apple-system, "SF Pro Text", "Inter", "Helvetica Neue", Arial, sans-serif;
+    color: #1f2328;
+    background: linear-gradient(135deg, #1d2b3a 0%, #2b3d4f 45%, #3c3550 100%);
+  }
+  #backdrop .bd-menubar {
+    position: absolute;
+    left: 0;
+    right: 0;
+    top: 0;
+    height: 34px;
+    display: flex;
+    align-items: center;
+    gap: 26px;
+    padding: 0 22px;
+    font-size: 17px;
+    color: #fff;
+    background: rgba(12, 14, 20, 0.4);
+  }
+  #backdrop .bd-menubar b {
+    font-weight: 700;
+  }
+  #backdrop .bd-menubar .bd-right {
+    margin-left: auto;
+    opacity: 0.9;
+  }
+  /* A browser window: 712 x 296, three in a column right of the app window, below
+     where a caption sits. */
+  #backdrop .bd-browser {
+    position: absolute;
+    left: 1184px;
+    width: 712px;
+    height: 296px;
+    border-radius: 12px;
+    overflow: hidden;
+    background: #fff;
+    transform-origin: 50% 40%;
+    box-shadow:
+      0 26px 60px rgba(0, 0, 0, 0.42),
+      0 0 0 1px rgba(0, 0, 0, 0.25);
+  }
+  #backdrop .bd-chrome {
+    height: 46px;
+    display: flex;
+    align-items: center;
+    gap: 9px;
+    padding: 0 14px;
+    background: #e9eaee;
+    border-bottom: 1px solid #d3d5db;
+  }
+  #backdrop .bd-dot {
+    width: 12px;
+    height: 12px;
+    border-radius: 50%;
+  }
+  #backdrop .bd-url {
+    flex: 1;
+    margin-left: 12px;
+    padding: 6px 14px;
+    border-radius: 8px;
+    background: #fff;
+    font-size: 15px;
+    color: #57606a;
+  }
+  #backdrop .bd-url b {
+    color: #1f2328;
+    font-weight: 500;
+  }
+  /* The agent drives this window: the strip a controlled browser shows. */
+  #backdrop .bd-driven {
+    height: 26px;
+    display: flex;
+    align-items: center;
+    padding: 0 14px;
+    font-size: 13px;
+    color: #57606a;
+    background: #f6f3e4;
+    border-bottom: 1px solid #e6dfc0;
+  }
+  #backdrop .bd-view {
+    position: relative;
+    height: 224px;
+  }
+  /* The page while it loads: grey bars. */
+  #backdrop .bd-loading {
+    position: absolute;
+    inset: 0;
+    padding: 20px 28px;
+    display: flex;
+    gap: 24px;
+  }
+  #backdrop .bd-bone {
+    border-radius: 8px;
+    background: #eceef1;
+  }
+  #backdrop .bd-loading .bd-lines {
+    flex: 1;
+    display: flex;
+    flex-direction: column;
+    gap: 14px;
+    padding-top: 6px;
+  }
+  /* The loaded page, over the bars. */
+  #backdrop .bd-page {
+    position: absolute;
+    inset: 0;
+    padding: 20px 28px;
+    display: flex;
+    gap: 24px;
+    background: #fff;
+  }
+  #backdrop .bd-photo {
+    width: 216px;
+    height: 184px;
+    flex: none;
+    border-radius: 10px;
+  }
+  #backdrop .bd-info {
+    flex: 1;
+    min-width: 0;
+  }
+  #backdrop .bd-name {
+    font-size: 28px;
+    font-weight: 650;
+    letter-spacing: -0.01em;
+  }
+  #backdrop .bd-where {
+    margin-top: 4px;
+    font-size: 16px;
+    color: #6e7781;
+  }
+  #backdrop .bd-facts {
+    position: relative;
+    display: flex;
+    gap: 26px;
+    margin-top: 16px;
+    padding: 11px 14px;
+    border-radius: 10px;
+  }
+  #backdrop .bd-fact span {
+    display: block;
+    font-size: 13px;
+    color: #6e7781;
+    text-transform: uppercase;
+    letter-spacing: 0.04em;
+  }
+  #backdrop .bd-fact b {
+    display: block;
+    margin-top: 3px;
+    font-size: 21px;
+    font-weight: 600;
+  }
+  /* What the agent read: a ring on the facts, and its verdict. */
+  #backdrop .bd-ring {
+    position: absolute;
+    inset: 0;
+    border-radius: 10px;
+    border: 2px solid #f97316;
+    background: rgba(249, 115, 22, 0.07);
+  }
+  #backdrop .bd-verdict {
+    display: inline-block;
+    margin-top: 12px;
+    padding: 5px 14px;
+    border-radius: 20px;
+    font-size: 15px;
+    font-weight: 600;
+    color: #fff;
+  }
+  #backdrop .bd-ok {
+    background: #1f883d;
+  }
+  #backdrop .bd-no {
+    background: #9a6700;
+  }
+</style>
+<div id="backdrop">
+  <div class="bd-menubar">
+    <b>QueryMT</b><span>File</span><span>Edit</span><span>View</span><span>Window</span>
+    <span class="bd-right">Thu 10:42</span>
+  </div>
+
+  <div class="bd-browser" data-show="win-1" style="top: 124px">
+    <div class="bd-chrome">
+      <span class="bd-dot" style="background: #ff5f57"></span>
+      <span class="bd-dot" style="background: #febc2e"></span>
+      <span class="bd-dot" style="background: #28c840"></span>
+      <div class="bd-url"><b>quintadovale.example</b>/groups</div>
+    </div>
+    <div class="bd-driven">This browser is being controlled by automated software.</div>
+    <div class="bd-view">
+      <div class="bd-loading">
+        <div class="bd-bone" style="width: 216px; height: 184px"></div>
+        <div class="bd-lines">
+          <div class="bd-bone" style="width: 62%; height: 26px"></div>
+          <div class="bd-bone" style="width: 40%; height: 16px"></div>
+          <div class="bd-bone" style="width: 88%; height: 58px; margin-top: 10px"></div>
+        </div>
+      </div>
+      <div class="bd-page" data-show="page-1">
+        <div class="bd-photo" style="background: linear-gradient(160deg, #9fc3a0 0%, #5f8f6c 55%, #33584a 100%)"></div>
+        <div class="bd-info">
+          <div class="bd-name">Quinta do Vale</div>
+          <div class="bd-where">Sintra, 35 min from Lisbon</div>
+          <div class="bd-facts">
+            <div class="bd-ring" data-show="found-1"></div>
+            <div class="bd-fact"><span>Guests</span><b>up to 60</b></div>
+            <div class="bd-fact"><span>12&ndash;14 March</span><b>Available</b></div>
+            <div class="bd-fact"><span>3 days</span><b>&euro;4,200</b></div>
+          </div>
+          <div class="bd-verdict bd-ok" data-show="found-1">Fits: 40 people, under &euro;5,000</div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <div class="bd-browser" data-show="win-2" style="top: 434px">
+    <div class="bd-chrome">
+      <span class="bd-dot" style="background: #ff5f57"></span>
+      <span class="bd-dot" style="background: #febc2e"></span>
+      <span class="bd-dot" style="background: #28c840"></span>
+      <div class="bd-url"><b>armazem16.example</b>/events</div>
+    </div>
+    <div class="bd-driven">This browser is being controlled by automated software.</div>
+    <div class="bd-view">
+      <div class="bd-loading">
+        <div class="bd-bone" style="width: 216px; height: 184px"></div>
+        <div class="bd-lines">
+          <div class="bd-bone" style="width: 54%; height: 26px"></div>
+          <div class="bd-bone" style="width: 46%; height: 16px"></div>
+          <div class="bd-bone" style="width: 88%; height: 58px; margin-top: 10px"></div>
+        </div>
+      </div>
+      <div class="bd-page" data-show="page-2">
+        <div class="bd-photo" style="background: linear-gradient(160deg, #e2b48c 0%, #b9744f 55%, #6b3f33 100%)"></div>
+        <div class="bd-info">
+          <div class="bd-name">Armaz&eacute;m 16</div>
+          <div class="bd-where">Marvila, Lisbon riverside</div>
+          <div class="bd-facts">
+            <div class="bd-ring" data-show="found-2"></div>
+            <div class="bd-fact"><span>Guests</span><b>up to 45</b></div>
+            <div class="bd-fact"><span>12&ndash;14 March</span><b>Available</b></div>
+            <div class="bd-fact"><span>3 days</span><b>&euro;4,800</b></div>
+          </div>
+          <div class="bd-verdict bd-ok" data-show="found-2">Fits: 40 people, under &euro;5,000</div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <div class="bd-browser" data-show="win-3" style="top: 744px">
+    <div class="bd-chrome">
+      <span class="bd-dot" style="background: #ff5f57"></span>
+      <span class="bd-dot" style="background: #febc2e"></span>
+      <span class="bd-dot" style="background: #28c840"></span>
+      <div class="bd-url"><b>casadaribeira.example</b>/book</div>
+    </div>
+    <div class="bd-driven">This browser is being controlled by automated software.</div>
+    <div class="bd-view">
+      <div class="bd-loading">
+        <div class="bd-bone" style="width: 216px; height: 184px"></div>
+        <div class="bd-lines">
+          <div class="bd-bone" style="width: 58%; height: 26px"></div>
+          <div class="bd-bone" style="width: 36%; height: 16px"></div>
+          <div class="bd-bone" style="width: 88%; height: 58px; margin-top: 10px"></div>
+        </div>
+      </div>
+      <div class="bd-page" data-show="page-3">
+        <div class="bd-photo" style="background: linear-gradient(160deg, #a9c4e2 0%, #5d86b5 55%, #2f4a75 100%)"></div>
+        <div class="bd-info">
+          <div class="bd-name">Casa da Ribeira</div>
+          <div class="bd-where">Cais do Sodr&eacute;, Lisbon</div>
+          <div class="bd-facts">
+            <div class="bd-ring" data-show="found-3"></div>
+            <div class="bd-fact"><span>Guests</span><b>up to 40</b></div>
+            <div class="bd-fact"><span>12&ndash;14 March</span><b>Available</b></div>
+            <div class="bd-fact"><span>3 days</span><b>&euro;5,600</b></div>
+          </div>
+          <div class="bd-verdict bd-no" data-show="found-3">Over budget by &euro;600</div>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>

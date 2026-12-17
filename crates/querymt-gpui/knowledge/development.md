@@ -386,6 +386,27 @@ method = "..."                     # delay, times, and `progress` notifications 
   `cam@` mark with `window = "panel"` and a point target frames the panel.
 - `plansChanged` notifications (`notify = { method = "_querymt/session/plansChanged", ... }`) advance a
   listed session's plan, which the quick panel's session list draws as a progress bar.
+- Sessions that come and go while the clip runs (`film/sessions.rs`): a listed session takes
+  `appears`, `done` and `archived` (seconds of the clip, in that order) and `node = { id, label }`
+  (the mesh peer that owns it). With any of these in the world, the fixture agent answers the
+  catalog's `session/list` (root scope, not the pinned list or a parent's children) from the
+  sessions at that moment, as a real agent's default list does: a session is listed from
+  `appears` on, at work until `done` (its `phase`, or `model` when that is left at `idle`), and
+  `archived: true` from `archived` on, which takes its row out of the open sessions. The harness
+  also sends `_querymt/session/runtimeChanged` when a session starts and when it finishes, so the
+  app re-reads the list through its own debounced refresh (1.2 s after a notification; rows arrive
+  in batches) and a spinner stops at once. A session with `appears` and no `updated` is listed
+  with the current time, so its row says `now`. A `node` turns the app's "show sessions of this
+  peer" preference on for it. A scene without these keys is as before: the list is seeded once
+  and `session/list` gets `{}`. The session a scene starts itself (`q1`) can be listed too, with
+  `appears` at its launch: that gives its row a title and stops its spinner at `done`.
+- A sidebar session row is a target: `open-session|<session id>` (test builds only). The list
+  keeps its place when rows arrive above it (GPUI's list anchors on what is in view), so a scene
+  that wants the newest rows in view scrolls the list after each batch
+  (`scroll = { target = { at = [120, 520] }, dx = 0.0, dy = 4000.0 }`), as `demos/clips/swarm` does.
+- A file an agent writes shows its path with `rawInput = { path = "..." }` on the `write_file`
+  row, and the turn's diff pill (`turn-diff-pill`) is there while the turn still runs: clicking
+  it opens the changes beside the chat, and Escape closes them (`demos/clips/adhoc-agents`).
 - The panel window gets `simulate_next_frame` after each frame (`Film::draw`): it asks for its height
   from a next-frame callback, which the headless platform otherwise never runs, so a sheet such as the
   session list (Cmd+P) would stay in the bar's height.
@@ -407,6 +428,9 @@ dims the window around the target and `call:<label>` puts a halo on it; neither 
 `spot@1.6:<label>` keeps the annotation for 1.6 s (default 2.2 s). `cam@<zoom>[/<seconds>]` is a camera
 shot (frame the target at that zoom, taking that long; default 1 s) and `drift@...` the same shot
 marked as optional; a scene with camera marks directs every shot itself and the zoom rules are off.
+`show:<id>` brings in the elements of the clip's `backdrop.html` that have `data-show="<id>"` (a window
+another app opens), for a clip with `"desktop": true` in its `clip.json`, where the app window stays
+in front of that desktop ("A desktop around the window" in `demos/README.md`).
 `demos/README.md` ("Effects") has the rules for composing shots; the main one is to use few. `press` steps need nothing: the
 composition shows their `key` as key caps.
 

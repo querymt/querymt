@@ -62,6 +62,8 @@ The scene's `name` must equal the clip's folder name.
 | `recipe-pick` | Cmd+M, pick a local model from the picker's Recipes group |
 | `mcp-attach` | attach a saved MCP server to the session from the composer, and its tools join the turn |
 | `team` | the Coder Team profile: explorer, coder (in its own git worktree) and reviewer, each routed to a different model; the delegates run and the lead answers |
+| `swarm` | one prompt, a swarm of agents: a lead session fans a triage out over the mesh with `qmacp` from its shell tool, 28 sessions on a second machine appear in the sidebar as they start (the camera goes in on the session list and the tool rows), finish in no particular order and are archived, and a writer turns their reports into one. The numbers are those of a real run; the sessions come and go through the scripted agent's `session/list` (`appears`, `done`, `archived`, `node`) |
+| `adhoc-agents` | an agent that writes the agents it needs: for a request that is not about code (a venue for an offsite) the lead writes a profile (a small model, the Playwright MCP server, a `pre_tool_use` hook that allows three sites), the turn's diff shows it, and three sessions start on it with `qmacp prompt --new --profile`. The camera pulls back to the desktop (`"desktop": true`), where each session's browser window opens and loads (`backdrop.html`, `show:` marks), and returns for the lead's answer |
 | `mesh-enable` | a chat, then Mesh from the sidebar (wide), a zoom in on "Start a mesh" and its restart confirmation, a zoom out while the agent restarts with `--mesh`, then this machine's mesh identity and its peers |
 | `mesh-join` | an invite link on the clipboard: Join a mesh, the preview, the restart confirmation, the steps (turning mesh on, connecting), then the inviter's machine dialog |
 | `mesh-invite` | Invite machine: create a single-use link, its QR code, Copy, and the pending invite |
@@ -251,6 +253,8 @@ A click that only navigates can say `zoom = false` to keep the view wide.
 
 A clip about something that floats over other apps (the quick panel) puts a `backdrop.html` next to its scene: `build.mjs` inlines it as the desktop, and the main window's footage is hidden, so only the panel track is shown over it. See `demos/clips/quick-chat/backdrop.html`; the backdrop is neutral presentation, not QueryMT's UI.
 
+A clip in which the agent acts on other apps (it opens browser windows) keeps the app window too: `"desktop": true` in `clip.json`. See "A desktop around the window" below and `demos/clips/adhoc-agents/`.
+
 ### House style
 
 Clips that follow `readme-ask`: `frame` 0.9 on the `dark` background, `zoom` 1.0 with a wide camera (the picker and the composer are further apart than a 1.55x view holds), `caption_position` `top`, at most four captions, a settled chat to start from (`runId = "r0"` for the scripted opener), and as few transitions as will do. Keep the title and end cards. Mesh sharing lists only local providers.
@@ -277,6 +281,8 @@ Set in `clip.json`; any left out use the default.
 | `annotations` | boolean | `true` | draw `spot` and `call` marks (below) |
 | `caption_position` | `bottom` or `top` | `bottom` | where captions sit; the house style is `top`, so a caption never covers the composer or the picker |
 | `chrome` | boolean | `true` | the window's rounded corners, shadow and macOS buttons; `false` draws a bare window (the hero clips, with `frame` 1) |
+| `desktop` | boolean | `false` | with a `backdrop.html`: keep the app window, as one window of that desktop (below). Needs `motion` `spring` |
+| `window_x`, `window_y` | number, 0 to 1 | `0.5` | with `desktop`: where the centre of the window sits across and down the stage |
 
 The title and end cards are 2.5 seconds each (`TITLE_S` and `END_S` in `build.mjs`), so the video is
 the footage plus 5 seconds.
@@ -338,6 +344,26 @@ Mac) and fades out when it has nothing to do. When it comes back it comes in fro
 Neither a halo nor a spotlight zooms. The target must be an element the harness can find; a point target
 gets a box of 120 by 44 logical pixels. Examples: `readme-ask` (camera shots and halos), `mesh-enable` (spotlight
 and a labelled halo), `quick-chat` (key caps).
+
+### A desktop around the window
+
+With `"desktop": true` and a `backdrop.html`, the app window is one window of that desktop: the backdrop
+sits behind it, inside the camera's view, and the window is placed by `window_x` and `window_y` at the size
+`frame` gives it. The camera then works on the desktop:
+
+- The clip opens framed on the app window, as any other clip (the window at 0.9 of the frame), with no
+  camera mark. That zoom is `0.9 / frame` for a 1280x800 scene (1.5 at `frame` 0.6).
+- `cam@1` shows the whole desktop; `cam@1.5` on the window's centre (`{ at = [640, 400] }`) returns to it.
+  A zoomed view stays on the desktop, so put the window where its home framing fits: with `frame` 0.6,
+  `window_x` 0.3333 centres it in the left two thirds, and the right third is free for other windows.
+- A `mark` named `show:<id>` brings in every element of the backdrop that has `data-show="<id>"`; they are
+  hidden until then. Use it for a window another app opens, a page that loads, a result that is found.
+  Nested elements work (a page inside its window). The mark needs a target like any other; a point will do.
+
+The rule that keeps it honest: a `show:` mark stands for something an agent in the scene does, so it goes
+where the app shows that work (a running session, a tool row), never before it. The backdrop shows other
+apps only, with no brand marks and nothing of QueryMT, and its sites and names are invented (`.example`).
+Leave room for the caption: at `caption_position` `top` it covers stage y 54 to 115 across the middle.
 
 Tried and left out: HyperFrames motion blur (`data-motion-blur="on"`). With 0.10.46 it breaks the spotlight's
 dim and smears the labels (the filter tier blurs the moving world and everything inside it), so it is not

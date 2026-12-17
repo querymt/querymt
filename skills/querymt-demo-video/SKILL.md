@@ -41,8 +41,9 @@ A demo video is two layers, and they must stay separate:
    ids or accessible names (a role and an `aria_label` on a row), harness world options,
    scripted agent answers.
 4. **Write the clip**: `demos/clips/<clip>/scene.toml` and `clip.json`. Copy the nearest
-   existing clip (`switch-model` for a chat, `quick-status` for the quick panel, `mesh-enable`). The scene's `name` must
-   equal the folder name.
+   existing clip (`switch-model` for a chat, `quick-status` for the quick panel, `mesh-enable`,
+   `swarm` for sessions that come and go in the sidebar, `adhoc-agents` for an agent that acts on
+   other apps). The scene's `name` must equal the folder name.
 5. **Film and render**: `demos/film.sh <clip>` (film, assemble, lint, render, about a minute).
    Use `demos/film.sh --no-film <clip>` when only `clip.json` or the template changed.
 6. **Check** (below), then adjust the timing and re-run. The scene file is read at run time,
@@ -122,6 +123,15 @@ only local providers. A clip about the quick panel floats over another app: give
 - **Halo and spotlight:** a `mark` named `call:<label>` puts a halo on the target; `spot:<label>` dims
   everything else. Neither zooms. `call@0.3:` sets how long it stays (seconds). Clear a halo before a
   click that reflows the page.
+- **Sessions other clients start:** give a listed session `appears`, `done` and `archived` (seconds)
+  and `node = { id, label }` for a mesh peer's; the scripted agent then lists them as a real one does
+  and the sidebar fills and empties through the app's own refresh, in batches about 1.2 s apart. The
+  list keeps its place when rows arrive above it, so scroll it after each batch (`demos/clips/swarm`).
+- **The agent acts on other apps** (it opens a browser window): the windows are a `backdrop.html`, and
+  `"desktop": true` in `clip.json` keeps the app window in front of that desktop. The clip opens framed
+  on the app, `cam@1` shows the desktop, and a `mark` named `show:<id>` brings in the backdrop's
+  `data-show="<id>"` elements. Put each `show:` where the app shows the work that causes it, never
+  before. Read "A desktop around the window" in `demos/README.md`; `demos/clips/adhoc-agents` is the model.
 - **Key caps** appear by themselves on `press` steps (`"keycaps": false` in `clip.json` turns them off).
 - **The cursor** hides while text is typed and when idle, by itself.
 - **Opening on the Start page:** leave `session` out of `[world]`, click `start-prompt`, type, then
