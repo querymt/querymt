@@ -118,10 +118,22 @@ impl Readiness {
     }
 }
 
+/// Providers that run locally and take no credentials at all. Only these
+/// count as ready without a sign-in or a key: any other provider reporting
+/// neither (e.g. a configured plugin that failed to load) still needs setup.
+const CREDENTIAL_FREE_PROVIDERS: &[&str] = &["llama_cpp"];
+
 impl ProviderAuth {
-    /// Signed in, or an API key is stored or in the environment.
+    /// A local provider that needs no sign-in or API key.
+    pub fn needs_no_credentials(&self) -> bool {
+        CREDENTIAL_FREE_PROVIDERS.contains(&self.provider.as_str())
+    }
+
+    /// Signed in, an API key is stored or in the environment, or the
+    /// provider needs no credentials.
     pub fn usable(&self) -> bool {
-        self.oauth_status.as_deref() == Some("connected")
+        self.needs_no_credentials()
+            || self.oauth_status.as_deref() == Some("connected")
             || self.has_stored_api_key
             || self.has_env_api_key
     }
@@ -440,6 +452,26 @@ mod tests {
         assert_eq!(rt.auth_state.mcp_servers[0].provider, "mcp:linear");
         let r = store(ConnState::Connected, rt).readiness();
         assert_eq!(r.check(CheckId::Providers).status, CheckStatus::Blocked);
+    }
+
+    #[test]
+    fn only_llama_cpp_is_usable_without_credentials() {
+        // What the agent reports for a provider with no sign-in and no key.
+        let providers = |id: &str| -> Check {
+            let mut rt = auth_agent();
+            let status = json!({ "providers": [
+                { "provider": id, "display_name": id, "oauth_status": null,
+                  "has_stored_api_key": false, "has_env_api_key": false,
+                  "env_var_name": null, "supports_oauth": false }
+            ]});
+            (rt.auth_state.providers, _) = super::super::parse_auth_status(&status);
+            store(ConnState::Connected, rt)
+                .readiness()
+                .check(CheckId::Providers)
+                .clone()
+        };
+        assert_eq!(providers("llama_cpp").status, CheckStatus::Ok);
+        assert_eq!(providers("openai").status, CheckStatus::Blocked);
     }
 
     #[test]
