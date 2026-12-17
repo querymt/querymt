@@ -1079,14 +1079,14 @@ impl RequestCards {
         let (pending, offline, flat) = (v.pending, v.offline, v.flat);
         let (summary, agent_name, show_agent) = (&v.summary, &v.agent_name, v.show_agent);
         let (p, t) = (v.p, v.t);
-        // A stepped card names the question on screen in its title and
-        // shows its progress bar in the end cluster, next to Copy.
-        let step = v.step.filter(|_| !collapsed);
-        let title: SharedString = match step {
-            Some(step) => format!("Question {} of {}", step + 1, req.fields().len()).into(),
-            None => req.title.clone().into(),
-        };
-        let bar = step.map(|step| Self::step_bar(req, step, &p, cx));
+        // A question card is headed by the question alone, without the
+        // request's title; a stepped one shows its progress bar in the end
+        // cluster, next to Copy.
+        let title = (!req.question).then(|| req.title.clone());
+        let bar = v
+            .step
+            .filter(|_| !collapsed)
+            .map(|step| Self::step_bar(req, step, &p, cx));
         let chevron = page.then(|| {
             let k = key.to_string();
             div()
@@ -1128,17 +1128,19 @@ impl RequestCards {
             v_flex()
                 .flex_1()
                 .min_w_0()
-                .child(
-                    div()
-                        .debug_selector(|| format!("request-title:{title}"))
-                        .text_sm()
-                        .font_semibold()
-                        .child(title.clone()),
-                )
+                .when_some(title.as_ref(), |el, title| {
+                    el.child(
+                        div()
+                            .debug_selector(|| "request-title".into())
+                            .text_sm()
+                            .font_semibold()
+                            .child(title.clone()),
+                    )
+                })
                 .child(
                     div()
                         .debug_selector(|| format!("request-detail:{}", v.detail))
-                        .mt_1()
+                        .when(title.is_some(), |el| el.mt_1())
                         .text_sm()
                         .text_color(p.muted)
                         .child(v.detail.clone()),
