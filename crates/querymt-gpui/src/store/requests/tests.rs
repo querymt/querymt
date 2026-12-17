@@ -12,7 +12,7 @@ fn question(multiple: bool) -> Value {
     };
     json!({
         "sessionId": "s1", "mode": "form", "message": "Which?",
-        "requestedSchema": { "type": "object", "properties": { "selection": selection }, "required": ["selection"] },
+        "requestedSchema": { "type": "object", "properties": { "q0": selection }, "required": ["q0"] },
         "_meta": { "querymt": { "elicitation_id": "q1", "source": "builtin:question" } }
     })
 }
@@ -64,7 +64,7 @@ fn multi_select_answers_are_arrays_and_custom_is_wrapped() {
     }];
     assert_eq!(
         elicitation_content(fields, &picked).unwrap(),
-        json!({ "selection": ["A", "B"] })
+        json!({ "q0": ["A", "B"] })
     );
     let custom = [FieldDraft {
         value: json!([]),
@@ -72,7 +72,7 @@ fn multi_select_answers_are_arrays_and_custom_is_wrapped() {
     }];
     assert_eq!(
         elicitation_content(fields, &custom).unwrap(),
-        json!({ "selection": ["mine"] })
+        json!({ "q0": ["mine"] })
     );
     let blank = [FieldDraft {
         value: json!([]),
@@ -90,7 +90,7 @@ fn multi_select_answers_are_arrays_and_custom_is_wrapped() {
     }];
     assert_eq!(
         elicitation_content(single.fields(), &custom).unwrap(),
-        json!({ "selection": "other" })
+        json!({ "q0": "other" })
     );
 }
 
@@ -301,4 +301,110 @@ fn reconcile_drops_elicitations_the_agent_no_longer_has() {
         RequestStatus::Resolved(RESOLVED_GONE.into())
     );
     assert!(card_of(&requests, "a:q3").is_pending());
+}
+
+/// A built-in question form of three questions: single choice, multiple
+/// choice, single choice (as the agent's `question` tool sends it).
+fn three_questions() -> Value {
+    let choices = |labels: &[&str]| -> Value {
+        labels
+            .iter()
+            .map(|l| json!({ "const": l, "title": l }))
+            .collect()
+    };
+    json!({
+        "sessionId": "s1", "mode": "form", "message": "Please answer 3 questions.",
+        "requestedSchema": {
+            "type": "object",
+            "properties": {
+                "q0": { "type": "string", "title": "Database", "description": "Which database?",
+                        "oneOf": choices(&["Postgres", "SQLite"]) },
+                "q1": { "type": "array", "title": "Targets", "description": "Which targets?",
+                        "items": { "anyOf": choices(&["Linux", "macOS"]) } },
+                "q2": { "type": "string", "title": "Licence", "description": "Which licence?",
+                        "oneOf": choices(&["MIT", "Apache-2.0"]) },
+            },
+            "required": ["q0", "q1", "q2"],
+        },
+        "_meta": { "querymt": { "elicitation_id": "form-1", "source": "builtin:question" } }
+    })
+}
+
+fn draft(value: Value) -> FieldDraft {
+    FieldDraft {
+        value,
+        custom: None,
+    }
+}
+
+#[test]
+fn a_question_form_of_several_questions_is_stepped() {
+    let r = parse_request("a", json!(1), "elicitation/create", &three_questions()).unwrap();
+    assert!(r.question && r.stepped());
+    let keys: Vec<_> = r.fields().iter().map(|f| f.key.as_str()).collect();
+    assert_eq!(keys, ["q0", "q1", "q2"]);
+    assert!(r.fields().iter().all(|f| f.allow_custom && f.required));
+
+    // One question, or another source, is not stepped.
+    let single = parse_request("a", json!(1), "elicitation/create", &question(false)).unwrap();
+    assert!(single.question && !single.stepped());
+    let mut other = three_questions();
+    other["_meta"]["querymt"]["source"] = json!("mcp:server");
+    let other = parse_request("a", json!(1), "elicitation/create", &other).unwrap();
+    assert!(!other.question && !other.stepped());
+    let labels = |actions: Vec<RequestAction>| -> Vec<String> {
+        actions.into_iter().map(|a| a.label).collect()
+    };
+    assert_eq!(labels(other.actions_at(0)), ["Submit", "Decline", "Cancel"]);
+    assert_eq!(
+        labels(single.actions_at(0)),
+        ["Submit", "Decline", "Cancel"]
+    );
+}
+
+#[test]
+fn stepped_actions_say_next_until_the_last_question() {
+    let r = parse_request("a", json!(1), "elicitation/create", &three_questions()).unwrap();
+    for step in [0, 1] {
+        let actions = r.actions_at(step);
+        assert_eq!(actions[0].id, ACTION_NEXT);
+        assert_eq!(actions[0].label, "Next");
+        assert!(actions[0].primary);
+        let rest: Vec<_> = actions[1..].iter().map(|a| a.label.as_str()).collect();
+        assert_eq!(rest, ["Decline", "Cancel"]);
+    }
+    let last = r.actions_at(2);
+    assert_eq!(
+        (last[0].id.as_str(), last[0].label.as_str()),
+        ("accept", "Submit")
+    );
+}
+
+#[test]
+fn step_states_follow_the_answers_and_the_question_on_screen() {
+    let mut r = parse_request("a", json!(1), "elicitation/create", &three_questions()).unwrap();
+    use StepState::*;
+    assert_eq!(r.step_states(0), [Current, Pending, Pending]);
+    assert_eq!(r.first_incomplete(), Some(0));
+    r.drafts[0] = draft(json!("SQLite"));
+    assert_eq!(r.step_states(1), [Done, Current, Pending]);
+    assert_eq!(r.first_incomplete(), Some(1));
+    // A typed answer counts; an empty one does not.
+    r.drafts[2] = FieldDraft {
+        value: json!(""),
+        custom: Some("BSD".into()),
+    };
+    assert_eq!(r.step_states(0), [Current, Pending, Done]);
+    r.drafts[1] = FieldDraft {
+        value: json!([]),
+        custom: Some(" ".into()),
+    };
+    assert!(!r.field_answered(1));
+    r.drafts[1] = draft(json!(["Linux"]));
+    assert_eq!(r.step_states(2), [Done, Done, Current]);
+    assert_eq!(r.first_incomplete(), None);
+    assert_eq!(
+        elicitation_content(r.fields(), &r.drafts).unwrap(),
+        json!({ "q0": "SQLite", "q1": ["Linux"], "q2": "BSD" })
+    );
 }

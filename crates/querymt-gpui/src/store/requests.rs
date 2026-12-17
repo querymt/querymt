@@ -97,6 +97,33 @@ pub struct RequestAction {
 
 pub const RESOLVED_SUBMITTED: &str = "Submitted";
 
+/// The primary action of a stepped question card before its last question.
+pub const ACTION_NEXT: &str = "next";
+
+/// `source` of the agent's built-in question forms.
+const QUESTION_SOURCE: &str = "builtin:question";
+
+/// How one question of a stepped card stands, as its progress bar shows it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum StepState {
+    /// Answered, and not on screen.
+    Done,
+    /// The question on screen.
+    Current,
+    /// Not answered yet.
+    Pending,
+}
+
+impl StepState {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Done => "done",
+            Self::Current => "current",
+            Self::Pending => "pending",
+        }
+    }
+}
+
 pub(super) const RESOLVED_GONE: &str = "No longer pending";
 
 /// Answered cards kept in the Inbox (the newest ones).
@@ -134,6 +161,8 @@ pub struct PendingRequest {
     /// One entry per form field: the user's answer so far. Kept across
     /// re-deliveries, so a reconnect or a rejected answer loses nothing.
     pub drafts: Vec<FieldDraft>,
+    /// A form of the agent's built-in `question` tool: one field per question.
+    pub question: bool,
 }
 
 impl PendingRequest {
@@ -159,6 +188,67 @@ impl PendingRequest {
             RequestKind::Elicitation { fields, .. } => fields,
             RequestKind::Permission { .. } => &[],
         }
+    }
+
+    /// Shown one question at a time: a question form of two or more questions.
+    pub fn stepped(&self) -> bool {
+        self.question
+            && matches!(
+                &self.kind,
+                RequestKind::Elicitation {
+                    fields,
+                    url: None,
+                    unsupported: false,
+                } if fields.len() >= 2
+            )
+    }
+
+    /// Whether field `fix` holds an answer that can be submitted.
+    pub fn field_answered(&self, fix: usize) -> bool {
+        let (Some(field), Some(draft)) = (self.fields().get(fix), self.drafts.get(fix)) else {
+            return false;
+        };
+        elicitation_content(std::slice::from_ref(field), std::slice::from_ref(draft))
+            .is_ok_and(|content| content.get(&field.key).is_some())
+    }
+
+    /// The first field whose draft keeps the form from being submitted.
+    pub fn first_incomplete(&self) -> Option<usize> {
+        self.fields()
+            .iter()
+            .zip(&self.drafts)
+            .position(|(field, draft)| {
+                elicitation_content(std::slice::from_ref(field), std::slice::from_ref(draft))
+                    .is_err()
+            })
+    }
+
+    /// The state of each question of a stepped card while `step` is on screen.
+    pub fn step_states(&self, step: usize) -> Vec<StepState> {
+        (0..self.fields().len())
+            .map(|fix| {
+                if fix == step {
+                    StepState::Current
+                } else if self.field_answered(fix) {
+                    StepState::Done
+                } else {
+                    StepState::Pending
+                }
+            })
+            .collect()
+    }
+
+    /// Buttons while question `step` is on screen: on a stepped card the
+    /// primary action is Next until the last question, then Submit.
+    pub fn actions_at(&self, step: usize) -> Vec<RequestAction> {
+        let mut actions = self.actions();
+        if self.stepped() && step + 1 < self.fields().len() {
+            for action in actions.iter_mut().filter(|a| a.id == "accept") {
+                action.id = ACTION_NEXT.into();
+                action.label = "Next".into();
+            }
+        }
+        actions
     }
 
     /// Buttons, as the desktop app: permission options, or Submit / Decline / Cancel.
@@ -401,7 +491,7 @@ pub(super) fn parse_request(
             .then(|| str_at(params, "url").map(str::to_owned))
             .flatten();
         let schema = params.get("requestedSchema");
-        let allow_custom = meta_str("source") == Some("builtin:question")
+        let allow_custom = meta_str("source") == Some(QUESTION_SOURCE)
             || [meta, schema.and_then(|s| s.pointer("/_meta/querymt"))]
                 .into_iter()
                 .flatten()
@@ -460,8 +550,11 @@ pub(super) fn parse_request(
             .collect(),
         RequestKind::Permission { .. } => Vec::new(),
     };
+    let question = matches!(kind, RequestKind::Elicitation { .. })
+        && meta_str("source") == Some(QUESTION_SOURCE);
     Some(PendingRequest {
         drafts,
+        question,
         key,
         agent_id: agent_id.to_string(),
         rpc_id: Some(rpc_id),
@@ -754,6 +847,7 @@ impl Requests {
             if existing.drafts.len() != request.drafts.len() {
                 existing.kind = request.kind;
                 existing.drafts = request.drafts;
+                existing.question = request.question;
             }
         } else {
             // Answered for good earlier: this is a new question with the same id.
@@ -1064,6 +1158,27 @@ impl AgentsStore {
     /// with a stable identity wait offline for a re-delivery; others retire.
     pub(super) fn retire_requests(&mut self, agent_id: &str) {
         self.requests.retire(agent_id);
+    }
+
+    /// [`Self::retire_requests`], as a dropped connection runs it.
+    #[cfg(test)]
+    pub(crate) fn retire_requests_for_test(&mut self, agent_id: &str, cx: &mut Context<Self>) {
+        self.retire_requests(agent_id);
+        cx.notify();
+    }
+
+    /// [`Self::on_elicitation_notification`], as the agent's connection
+    /// delivers it.
+    #[cfg(test)]
+    pub(crate) fn elicitation_notification_for_test(
+        &mut self,
+        agent_id: &str,
+        method: &str,
+        params: &Value,
+        cx: &mut Context<Self>,
+    ) {
+        self.on_elicitation_notification(agent_id, method, params);
+        cx.notify();
     }
 
     /// Retire question cards of `session_id` that the agent no longer reports
