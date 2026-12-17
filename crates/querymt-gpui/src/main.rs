@@ -212,7 +212,7 @@ pub fn provider_icon_path(provider: &str) -> Option<String> {
     let id = match key.as_str() {
         "kimi-code" => "kimi",
         "llama.cpp" | "llama_cpp" => "llama-cpp",
-        "mrs" | "mistral.rs" => "mistral-rs",
+        "mrs" | "mistral.rs" | "mistralrs" => "mistral-rs",
         "z.ai" => "zai",
         "vllm.cpp" => "vllm-cpp",
         other => other,
@@ -657,12 +657,17 @@ mod brand_asset_tests {
         assert!(text.trim_end().ends_with("</svg>"));
     }
 
-    /// The model picker names llama.cpp by its provider ID, `llama_cpp`.
+    /// The model picker names local providers by their provider IDs
+    /// (`llama_cpp`, `mistralrs`).
     #[test]
-    fn llama_cpp_provider_id_has_its_logo() {
+    fn local_provider_ids_have_their_logos() {
         assert_eq!(
             super::provider_icon_path("llama_cpp").as_deref(),
             Some("providers/llama-cpp.svg")
+        );
+        assert_eq!(
+            super::provider_icon_path("mistralrs").as_deref(),
+            Some("providers/mistral-rs.svg")
         );
     }
 }
