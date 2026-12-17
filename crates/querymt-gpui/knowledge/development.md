@@ -229,7 +229,7 @@ renders the real `QmtApp` offscreen, frame by frame, on GPUI's `HeadlessAppConte
 stepped fake clock, and pipes the frames to `ffmpeg`. A clip is a **scene file** (TOML) read
 at run time, so editing one needs no recompile. The film tests are `#[ignore]`d, so
 `cargo t-gpui` and CI never run them; only the scene, agent, timing and mask unit tests and
-the composer-id test run there. That test opens a real (headless) window, so on Linux it needs a
+the composer-id, selector and kit-button-id tests run there. Those tests open a real (headless) window, so on Linux they need a
 Vulkan or GL driver; on a machine without a GPU, install Mesa's software Vulkan driver
 (`mesa-vulkan-drivers`, lavapipe), as the CI `test` job does.
 
@@ -244,6 +244,9 @@ QMT_FILM_SCENE=crates/querymt-gpui/film/scenes/smoke.toml \
   fails with a message when unset), `QMT_FILM_OUT` (output base, default `target/film/`),
   `QMT_FILM_AGENT` (`host:port` of a seeded world; overrides the scene's `address`),
   `QMT_FILM_PANEL_CODEC=prores` (panel track as ProRes 4444 `panel.mov` instead of VP9 alpha).
+- The harness needs gpui-kit's `driver` feature, which `Cargo.toml` enables on the
+  **dev-dependency** only (selector targets, below); the driver never starts there, because that
+  takes `GPUI_KIT_DRIVER`, and a packaged build does not get the feature.
 - Harness scenes live in `crates/querymt-gpui/film/scenes/`: `smoke.toml` (the harness's own
   check, also `film::smoke_scene`) and `smoke-panel.toml` (the quick panel). Scenes for demo
   videos live with their clip, in `demos/clips/<clip>/scene.toml`, for example
@@ -260,7 +263,8 @@ smaller one); the `readme-ask` clip is made for it. A scene can click the turn's
 through the test-only id `turn-diff-pill`. A clip with a `backdrop.html` shows that desktop instead
 of the app window (the quick panel over another app).
 `film.sh`'s MP4 is a near-lossless master. `demos/web.sh <clip>` encodes it for streaming (AV1 and
-H.264 faststart MP4s, a poster), and `demos/publish.sh <clip>` uploads those and the WebP under
+H.264 faststart MP4s, a poster of the first frame of the footage after the title card, and in
+`web.json` the footage range and the scene's captions on the master's timeline), and `demos/publish.sh <clip>` uploads those and the WebP under
 content-hashed names to Cloudflare R2 (`https://store.query.mt/demos/`) and updates
 `demos/manifest.json` there, which the website reads; videos are never committed. Setup and details:
 "Serving on the web" and "Publishing" in `demos/README.md`.
@@ -472,11 +476,12 @@ providers = [{ id = "llama-cpp", models = ["a", "b"] }]
 
 With an `invite`, `nodes` are reported only after the join, so peers appear after it. `leave` removes a
 mesh from `scopes` and, once none is left, the peers. Click/zoom targets (test-only ids): `mesh-invite-open`,
-`mesh-join-open`, `invite-create-target`, `invite-copy`, `join-submit-target`, `join-next-access-target`,
-`join-next-sessions-target`, `join-show-mesh-target`, `join-restart-ok-target`, `mesh-action-ok-target`
-(revoke and leave confirmations), `machine-<name>` rows. Targets for the clicks: `mesh-enable`, `mesh-disable`, `mesh-confirm-ok-target`
-(a test-only wrapper, a kit button is not found by id); the restart confirmation appears only
-when the world has an open `session`. See `demos/clips/mesh-enable/`.
+`mesh-join-open`, `invite-create`, `invite-copy`, `join-submit`, `join-next-access`,
+`join-next-sessions`, `join-show-mesh`, `join-restart-ok`, `mesh-action-ok`
+(revoke and leave confirmations), `machine-<name>` rows. Targets for the clicks: `mesh-enable`, `mesh-disable`, `mesh-confirm-ok`.
+These are kit buttons, found by their own id (the old `*-target` wrapper divs and `findable_button`
+are gone); the restart confirmation appears only when the world has an open `session`.
+See `demos/clips/mesh-enable/`.
 
 ### Outputs
 

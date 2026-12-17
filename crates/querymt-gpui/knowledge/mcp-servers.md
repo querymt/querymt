@@ -299,8 +299,8 @@ servers only.
 | `../src/store/mcp_session.rs` | Attach state machine per open session, held changes, chips, availability, follow-up after load and reconnect. |
 | `../src/store/mcp_tools.rs` | `querymt/session/tools` inventory cache and the `toolsChanged` hint. |
 | `../src/store/mcp_notice.rs` | Servers a session had to skip, with the agent's `kind`. |
-| `../src/ui/mcp_composer.rs` | `McpHost`, the `+` menu's "MCP servers…" item and the composer's servers button and notice line with the held-change answer. |
-| `../src/ui/mcp_servers.rs` | "MCP servers" dialog (attach / detach, ⋮ edit and delete), add/edit form dialog, replace confirmation, saved-server rows. |
+| `../src/ui/mcp_composer.rs` | `McpHost`, the `+` menu's "MCP servers…" item and the composer's servers button (findable by id, for film scenes and tests) and notice line with the held-change answer. |
+| `../src/ui/mcp_servers.rs` | "MCP servers" dialog (attach / detach, ⋮ edit and delete; a row is a listbox option named by the server, so a scene or test finds it as `role:listboxoption label:<name>`), add/edit form dialog, replace confirmation, saved-server rows. |
 | `../src/ui/session_tools.rs` | The session's tools dialog and where it is offered. |
 | `../src/ui/connectors.rs` | Settings → Connectors: saved servers and OAuth connectors in one list. |
 
