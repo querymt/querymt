@@ -118,11 +118,13 @@ impl Readiness {
     }
 }
 
-/// Native local providers (llama.cpp, mistral.rs, izwi; by factory name)
-/// that take no credentials at all. Only these count as ready without a
-/// sign-in or a key: any other provider reporting neither (e.g. a configured
-/// plugin that failed to load) still needs setup.
-const CREDENTIAL_FREE_PROVIDERS: &[&str] = &["llama_cpp", "mistralrs", "izwi"];
+/// Native local providers (llama.cpp, mistral.rs, izwi) that take no
+/// credentials at all: their factory names, plus `mrs`, the name mistral.rs
+/// is commonly configured under (the agent reports configured names too).
+/// Only these count as ready without a sign-in or a key: any other provider
+/// reporting neither (e.g. a configured plugin that failed to load) still
+/// needs setup.
+const CREDENTIAL_FREE_PROVIDERS: &[&str] = &["llama_cpp", "mistralrs", "mrs", "izwi"];
 
 impl ProviderAuth {
     /// A local provider that needs no sign-in or API key.
@@ -471,7 +473,7 @@ mod tests {
                 .check(CheckId::Providers)
                 .clone()
         };
-        for local in ["llama_cpp", "mistralrs", "izwi"] {
+        for local in ["llama_cpp", "mistralrs", "mrs", "izwi"] {
             assert_eq!(providers(local).status, CheckStatus::Ok, "{local}");
         }
         assert_eq!(providers("openai").status, CheckStatus::Blocked);
