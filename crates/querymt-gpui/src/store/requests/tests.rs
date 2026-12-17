@@ -362,18 +362,33 @@ fn a_question_form_of_several_questions_is_stepped() {
 #[test]
 fn stepped_actions_say_next_until_the_last_question() {
     let r = parse_request("a", json!(1), "elicitation/create", &three_questions()).unwrap();
-    for step in [0, 1] {
-        let actions = r.actions_at(step);
-        assert_eq!(actions[0].id, ACTION_NEXT);
-        assert_eq!(actions[0].label, "Next");
-        assert!(actions[0].primary);
-        let rest: Vec<_> = actions[1..].iter().map(|a| a.label.as_str()).collect();
-        assert_eq!(rest, ["Decline"]);
-    }
-    let last = r.actions_at(2);
+    let buttons = |step: usize| -> Vec<(String, String, bool)> {
+        r.actions_at(step)
+            .into_iter()
+            .map(|a| (a.id, a.label, a.primary))
+            .collect()
+    };
+    let b = |id: &str, label: &str, primary: bool| (id.to_string(), label.to_string(), primary);
+    // No Back on the first question; Back before Next or Submit after it.
     assert_eq!(
-        (last[0].id.as_str(), last[0].label.as_str()),
-        ("accept", "Submit")
+        buttons(0),
+        [b(ACTION_NEXT, "Next", true), b("decline", "Decline", false)]
+    );
+    assert_eq!(
+        buttons(1),
+        [
+            b(ACTION_BACK, "Back", false),
+            b(ACTION_NEXT, "Next", true),
+            b("decline", "Decline", false),
+        ]
+    );
+    assert_eq!(
+        buttons(2),
+        [
+            b(ACTION_BACK, "Back", false),
+            b("accept", "Submit", true),
+            b("decline", "Decline", false),
+        ]
     );
 }
 

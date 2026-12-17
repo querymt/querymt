@@ -17,8 +17,8 @@ use super::mesh::panel;
 use super::{Page, QmtApp, kit, segment_bar};
 use crate::session::open::{SessionKey, SessionRef};
 use crate::store::requests::{
-    ACTION_NEXT, FieldDraft, FieldKind, FieldOption, FormField, PendingRequest, RequestKind,
-    RequestStatus, StepState,
+    ACTION_BACK, ACTION_NEXT, FieldDraft, FieldKind, FieldOption, FormField, PendingRequest,
+    RequestKind, RequestStatus, StepState,
 };
 use crate::store::{AgentsStore, SessionSummary};
 use crate::theme::{Palette, palette};
@@ -624,9 +624,14 @@ impl RequestCards {
             return;
         };
         if req.stepped() && req.answerable() {
-            if action == ACTION_NEXT {
-                let next = self.step(req) + 1;
-                self.go_to_step(key, next, cx);
+            if action == ACTION_NEXT || action == ACTION_BACK {
+                let step = self.step(req);
+                let to = if action == ACTION_NEXT {
+                    step + 1
+                } else {
+                    step.saturating_sub(1)
+                };
+                self.go_to_step(key, to, cx);
                 return;
             }
             // Submit with a question left open shows that question; the

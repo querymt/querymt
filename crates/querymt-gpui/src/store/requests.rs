@@ -100,6 +100,9 @@ pub const RESOLVED_SUBMITTED: &str = "Submitted";
 /// The primary action of a stepped question card before its last question.
 pub const ACTION_NEXT: &str = "next";
 
+/// The action of a stepped question card that shows the previous question.
+pub const ACTION_BACK: &str = "back";
+
 /// `source` of the agent's built-in question forms.
 const QUESTION_SOURCE: &str = "builtin:question";
 
@@ -239,14 +242,28 @@ impl PendingRequest {
     }
 
     /// Buttons while question `step` is on screen: on a stepped card the
-    /// primary action is Next until the last question, then Submit.
+    /// primary action is Next until the last question, then Submit, with
+    /// Back before it from the second question on.
     pub fn actions_at(&self, step: usize) -> Vec<RequestAction> {
         let mut actions = self.actions();
-        if self.stepped() && step + 1 < self.fields().len() {
+        if !self.stepped() {
+            return actions;
+        }
+        if step + 1 < self.fields().len() {
             for action in actions.iter_mut().filter(|a| a.id == "accept") {
                 action.id = ACTION_NEXT.into();
                 action.label = "Next".into();
             }
+        }
+        if step > 0 {
+            actions.insert(
+                0,
+                RequestAction {
+                    id: ACTION_BACK.into(),
+                    label: "Back".into(),
+                    primary: false,
+                },
+            );
         }
         actions
     }

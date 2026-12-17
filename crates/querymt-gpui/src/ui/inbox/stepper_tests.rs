@@ -379,6 +379,30 @@ fn the_question_on_screen_survives_a_redelivery_and_resets_for_a_new_request(
 }
 
 #[gpui_kit::test]
+fn back_shows_the_previous_question_with_its_answer(cx: &mut TestAppContext) {
+    let rig = rig(cx, false);
+    ask(cx, &rig, 1, three_questions("form-1"));
+    assert!(
+        !shown(cx, &rig, "request-action:back:Back"),
+        "none on the first"
+    );
+    click(cx, &rig, "request-option:0:SQLite:false");
+    click(cx, &rig, "request-action:next:Next");
+    click(cx, &rig, "request-option:1:Linux:false");
+    click(cx, &rig, "request-action:next:Next");
+    assert_eq!(fields_shown(cx, &rig, 3), [2]);
+
+    click(cx, &rig, "request-action:back:Back");
+    assert_eq!(fields_shown(cx, &rig, 3), [1]);
+    assert!(shown(cx, &rig, "request-option:1:Linux:true"));
+    click(cx, &rig, "request-action:back:Back");
+    assert_eq!(fields_shown(cx, &rig, 3), [0]);
+    assert!(shown(cx, &rig, "request-option:0:SQLite:true"));
+    assert!(!shown(cx, &rig, "request-action:back:Back"));
+    assert!(answers(&rig).is_empty(), "Back sends nothing");
+}
+
+#[gpui_kit::test]
 fn enter_in_a_typed_answer_goes_to_the_next_question(cx: &mut TestAppContext) {
     let rig = rig(cx, false);
     ask(cx, &rig, 1, three_questions("form-1"));
