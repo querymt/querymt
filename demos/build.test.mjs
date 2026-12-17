@@ -105,6 +105,22 @@ test("build leaves the panel video out when there is no panel track", (t) => {
   assert.doesNotMatch(fs.readFileSync(path.join(out, "index.html"), "utf8"), /<video id="panel-video"/);
 });
 
+test("build inlines the clip's backdrop.html once, and only when the clip has one", (t) => {
+  const { dir, film, out } = fixture(t);
+  const clipDir = path.join(dir, "clip");
+  fs.mkdirSync(clipDir);
+  build("demo", { filmDir: film, outDir: out, clipDir, stills: false });
+  assert.doesNotMatch(fs.readFileSync(path.join(out, "index.html"), "utf8"), /id="backdrop"/);
+
+  // The fragment opens with a comment, as the real ones do: it must not leak out of the
+  // template's own header comment (a placeholder named there would be filled too).
+  fs.writeFileSync(path.join(clipDir, "backdrop.html"), '<!-- a desktop -->\n<div id="backdrop">x</div>\n');
+  build("demo", { filmDir: film, outDir: out, clipDir, stills: false });
+  const html = fs.readFileSync(path.join(out, "index.html"), "utf8");
+  assert.equal(html.split('id="backdrop"').length - 1, 1);
+  assert.ok(html.indexOf('id="backdrop"') > html.indexOf("<html"));
+});
+
 test("build without a timing file says how to make one", (t) => {
   const { dir } = fixture(t);
   assert.throws(() => build("nope", { filmDir: path.join(dir, "film/nope"), outDir: path.join(dir, "o"), stills: false }), /film the clip first/);

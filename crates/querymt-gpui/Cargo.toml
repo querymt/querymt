@@ -188,7 +188,10 @@ web-sys = { version = "0.3", features = [
 ] }
 
 [dev-dependencies]
-gpui-kit = { version = "1.0", default-features = false, features = ["gpui-pre", "component", "assets", "x11", "test-support"] }
+# `driver` is for the film harness only: a scene names an element with the driver's selector
+# (`label:Save`, `role:text-input within=...`), resolved by `gpui_kit::driver::Session` (src/film).
+# It never starts here: that needs GPUI_KIT_DRIVER, which the harness does not set.
+gpui-kit = { version = "1.0", default-features = false, features = ["gpui-pre", "component", "assets", "x11", "test-support", "driver"] }
 # Tests replay the core's seeded golden cases (`testing::golden_cases()`)
 # instead of storing trace files.
 querymt-agent-session-core = { path = "../agent-session-core", features = ["test-support"] }

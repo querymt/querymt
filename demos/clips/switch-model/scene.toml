@@ -1,0 +1,124 @@
+# Switching the model in the middle of a chat: a cloud model has answered, the
+# user opens the model picker with Cmd+M, types "qwen", picks the local model
+# and asks the next question, which the local model answers. Only the agent's
+# side is scripted; the picker, the search and the pill are the app's own.
+version = 1
+name = "switch-model"
+fps = 30
+size = [1280, 800]
+theme = "dark"
+accent = "orange"
+stills = [10, 90, 150, 210, 330, 440]
+
+[world]
+kind = "fixture"
+agent_title = "qmtcode"
+cwd = "/workspace/demo"
+model = "anthropic:claude-sonnet-5-5"
+models = [
+  { id = "anthropic:claude-sonnet-5-5", label = "Claude Sonnet 5.5", provider = "anthropic", context = 1000000 },
+  { id = "anthropic:claude-haiku-5-5", label = "Claude Haiku 5.5", provider = "anthropic", context = 1000000 },
+  { id = "llama-cpp:qwen3-coder-30b-a3b", label = "Qwen3 Coder 30B A3B", provider = "llama-cpp" },
+  { id = "llama-cpp:gemma-3-27b-it", label = "Gemma 3 27B", provider = "llama-cpp" },
+]
+sessions = [
+  { id = "s-1", title = "Refactor the parser", cwd = "/workspace/demo", updated = "2026-11-20T10:00:00Z", phase = "idle" },
+  { id = "s-2", title = "Fix the flaky login test", cwd = "/workspace/demo", updated = "2026-11-19T16:30:00Z", phase = "idle" },
+]
+session = { id = "film", title = "Refactor the parser" }
+
+# A settled chat in the first frame.
+[[step]]
+at = 0.0
+notify = { method = "session/update", params = { sessionId = "film", update = { sessionUpdate = "user_message_chunk", messageId = "u0", content = { type = "text", text = "Can you split the tokenizer out of parser.rs? It has grown past 1,200 lines." } }, _meta = { querymt = { runId = "r0" } } } }
+
+[[step]]
+at = 0.0
+state = "running"
+
+[[step]]
+at = 0.0
+wps = 5000
+stream = '''## Splitting the tokenizer
+
+Yes. I would move it in three small steps:
+
+- extract `Token` and `Lexer` into `lexer.rs`
+- make `Parser` take a `Lexer` instead of a `&str`
+- keep the public `parse()` function as it is
+
+Nothing outside `parser.rs` has to change.'''
+
+[[step]]
+at = 0.04
+end_turn = "end_turn"
+
+# The camera stays wide (`zoom` is 1 in clip.json): the picker (about y 150-650)
+# and the model pill in the composer (y 743-775) are 630 logical px apart, more
+# than a 1.55x frame (573 px) holds. The captions go on top (`caption_position`),
+# over the app's header bar, so they never cover the pill.
+# Beat 1: open the picker.
+[[step]]
+at = 1.8
+press = "cmd-m"
+caption = "Change the model at any time"
+
+# Beat 2: find the local model.
+[[step]]
+at = 3.0
+type = "qwen"
+into = 'label:"Search models"'
+cps = 6
+
+[[step]]
+at = 4.6
+hover = 'role:listboxoption label:"Qwen3 Coder 30B A3B"'
+caption = "Pick one that runs on this machine"
+
+[[step]]
+at = 5.4
+click = 'role:listboxoption label:"Qwen3 Coder 30B A3B"'
+zoom = false
+
+# The pill now names the new model.
+[[step]]
+at = 6.0
+mark = { name = "call@1.4:", target = "s-model" }
+
+# Beat 3: ask again; the local model answers.
+[[step]]
+at = 7.0
+click = "composer-input"
+zoom = false
+
+[[step]]
+at = 7.4
+type = "Now do the same for the parser tests."
+cps = 22
+
+[[step]]
+at = 9.4
+hover = "composer-send"
+
+[[step]]
+at = 10.2
+click = "composer-send"
+zoom = false
+caption = "The next turn runs on the new model"
+
+[[step]]
+after = 0.3
+state = "running"
+
+[[step]]
+after = 0.4
+wps = 10
+stream = '''Same idea for the tests. I would give the lexer its own `lexer_tests.rs`, keep the parser tests where they are, and move only the helpers both files share into `tests/common.rs`.'''
+
+[[step]]
+after = 0.4
+end_turn = "end_turn"
+
+[[step]]
+at = 15.0
+end = true

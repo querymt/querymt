@@ -971,7 +971,7 @@ impl McpServerPicker {
         row: PickerRow,
         look: RowLook,
         cx: &mut Context<Self>,
-    ) -> Stateful<Div> {
+    ) -> AnyElement {
         let RowLook {
             highlighted,
             enabled,
@@ -1010,8 +1010,15 @@ impl McpServerPicker {
             .flex_none()
             .child(kit::icon(IconName::Check, 14., check_color))
             .when(!row.attached, |el| el.invisible());
+        let name = row.name.clone();
         kit::card_row(ix == 0, &p)
             .id(kit::keyed("mcp-pick", row.id.clone()))
+            // A film scene or a test finds the row by the server's name, `label:docs`
+            // (the row's own id carries a generated one). Inert in a release build.
+            .test_support()
+            .role(Role::ListBoxOption)
+            .aria_label(name)
+            .aria_selected(row.attached)
             .debug_selector(move || selector)
             .min_w_0()
             .when(highlighted, |el| el.bg(hover))
@@ -1059,6 +1066,7 @@ impl McpServerPicker {
             // A connector has no ⋮: an empty slot of its width keeps the
             // checks in one column.
             .child(h_flex().flex_none().w_6().justify_center().children(menu))
+            .into_any_element()
     }
 
     /// A saved server's ⋮ menu: Edit…, Delete…. Each opens its dialog on top
@@ -1233,6 +1241,7 @@ impl Render for McpServerPicker {
                     )
                     .child(
                         accent_btn("mcp-picker-done", true, false, &p)
+                            .test_support()
                             .debug_selector(|| "mcp-picker-done".to_string())
                             .child("Done")
                             .on_click(|_, window, cx| window.close_dialog(cx)),

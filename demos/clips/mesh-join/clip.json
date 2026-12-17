@@ -1,5 +1,7 @@
 {
-  "title": "Join a mesh",
+  "title": "Join a mesh from an invite",
   "subtitle": "QueryMT Desktop",
-  "background": "accent"
+  "frame": 0.9,
+  "zoom": 1.0,
+  "caption_position": "top"
 }

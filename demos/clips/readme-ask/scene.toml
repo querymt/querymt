@@ -24,8 +24,8 @@ stills = [0, 40, 100, 200, 300, 380, 450]
 kind = "fixture"
 agent_title = "qmtcode"
 cwd = "/workspace/demo"
-model = "anthropic:claude-sonnet-4-5"
-models = [{ id = "anthropic:claude-sonnet-4-5", label = "Claude Sonnet 4.5", provider = "anthropic" }]
+model = "anthropic:claude-sonnet-5-5"
+models = [{ id = "anthropic:claude-sonnet-5-5", label = "Claude Sonnet 5.5", provider = "anthropic" }]
 sessions = [
   { id = "s-1", title = "Refactor the parser", cwd = "/workspace/demo", updated = "2026-11-20T10:00:00Z", phase = "idle" },
   { id = "s-2", title = "Speed up the nightly build", cwd = "/workspace/demo", updated = "2026-11-21T09:00:00Z", phase = "idle" },

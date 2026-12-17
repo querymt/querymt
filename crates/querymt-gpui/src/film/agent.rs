@@ -372,7 +372,7 @@ pub(super) fn process_answer(
                 "_meta": { "querymt": {
                     "lifecycle": { "resolved": false, "archived": false },
                     "runtimeStatus": { "phase": s.phase },
-                } },
+                }, "querymt/plans": s.plans_json() },
             })).collect::<Vec<_>>(),
         })),
         method => match world {
@@ -390,9 +390,6 @@ pub(super) fn process_answer(
         },
     }
 }
-
-/// The run id every scripted notification carries (`_meta.querymt.runId`).
-const RUN: &str = "r1";
 
 /// A message for the app: a notification, or the response to a request.
 #[derive(Debug, Clone, PartialEq)]
@@ -416,20 +413,107 @@ pub(super) struct FakeAgent {
     default_session: String,
     turn: Option<Turn>,
     turns: u32,
+    /// The listed sessions, for what `session/load` replays.
+    sessions: Vec<SessionCfg>,
     /// Every request seen: `(method, params)`, in order.
     pub log: Vec<(String, Value)>,
 }
 
 impl FakeAgent {
-    pub(super) fn new(world_session: Option<&str>) -> Self {
+    /// `new_session`: what `session/new` answers, when the world has a session open
+    /// that a new chat must not take over (the quick panel's chat over a main chat).
+    pub(super) fn new(world_session: Option<&str>, new_session: Option<&str>) -> Self {
         let session = world_session.unwrap_or("q1").to_owned();
         FakeAgent {
-            new_session: session.clone(),
+            new_session: new_session.map_or_else(|| session.clone(), str::to_owned),
             default_session: session,
             turn: None,
             turns: 0,
+            sessions: Vec::new(),
             log: Vec::new(),
         }
+    }
+
+    /// The world's listed sessions: a `session/load` of one replays its history.
+    pub(super) fn with_sessions(mut self, sessions: &[SessionCfg]) -> Self {
+        self.sessions = sessions.to_vec();
+        self
+    }
+
+    /// The answer to `session/load` of `id`: the load snapshot of its history, or an
+    /// empty answer for a session the world gave none.
+    fn load_result(&self, id: &str) -> Value {
+        let Some(listed) = self
+            .sessions
+            .iter()
+            .find(|s| s.id == id && !s.history.is_empty())
+        else {
+            return json!({});
+        };
+        let mut seq = 0_i64;
+        let mut event = |kind: &str, data: Value| {
+            seq += 1;
+            json!({ "seq": seq, "session_seq": seq, "timestamp": 1000 + seq * 100,
+                "session_id": id, "origin": "local",
+                "kind": { "type": kind, "data": data } })
+        };
+        let mut events = Vec::new();
+        for (n, turn) in listed.history.iter().enumerate() {
+            events.push(event(
+                "prompt_received",
+                json!({ "message_id": format!("u{n}"), "content": turn.user }),
+            ));
+            if let Some(command) = &turn.command {
+                let call = format!("t{n}");
+                events.push(event(
+                    "tool_call_start",
+                    json!({ "tool_call_id": call, "tool_name": "shell",
+                        "arguments": json!({ "command": command }).to_string() }),
+                ));
+                if !turn.live {
+                    events.push(event(
+                        "tool_call_end",
+                        json!({ "tool_call_id": call, "tool_name": "shell",
+                            "is_error": false, "result": turn.output }),
+                    ));
+                }
+            }
+            if turn.live {
+                // Still streaming: the text so far is a delta, not a stored message.
+                if !turn.agent.is_empty() {
+                    events.push(event(
+                        "assistant_content_delta",
+                        json!({ "message_id": format!("a{n}"), "content": turn.agent }),
+                    ));
+                }
+            } else {
+                events.push(event(
+                    "assistant_message_stored",
+                    json!({ "message_id": format!("a{n}"), "content": turn.agent }),
+                ));
+            }
+        }
+        let totals = json!({ "knownSubtotalUsd": 0.0, "completeTotalUsd": 0.0,
+            "complete": true, "billing": "empty", "reasons": [], "pricedAttempts": 0,
+            "excludedAttempts": 0, "unresolvedAttempts": 0, "incompleteAttempts": 0,
+            "unaccountedGenerations": 0 });
+        json!({ "_meta": { "querymt/sessionLoadSnapshot.v1": {
+            "runtimeStatus": { "phase": listed.phase,
+                "active_run_id": (listed.phase != "idle").then_some("r-live"),
+                "steerable": false, "pending_steering_count": 0, "queued_input_count": 0,
+                "run_started_at_ms": null, "observation": { "availability": "live" } },
+            "audit": { "session_id": id, "events": events, "tasks": [], "intent_snapshots": [],
+                "decisions": [], "progress_entries": [], "artifacts": [], "delegations": [],
+                "generated_at": "2026-01-01T00:00:00Z" },
+            "cursor": { "local_seq": 0, "remote_seq_by_source": {} },
+            "accounting": { "version": 1, "session": totals, "cycle": null },
+            "subagentUpdates": [],
+        } },
+        // The model the session runs on: the header and the composer read it from here.
+        "configOptions": listed.model.iter().map(|model| json!({
+            "id": "model", "name": "Model", "type": "select", "currentValue": model,
+            "options": [{ "value": model, "name": model }],
+        })).collect::<Vec<_>>() })
     }
 
     /// What the agent sends back for `request`. A `session/prompt` is held
@@ -475,17 +559,28 @@ impl FakeAgent {
                             params: json!({
                                 "sessionId": self.session(),
                                 "update": update,
-                                "_meta": { "querymt": { "runId": RUN } },
+                                "_meta": { "querymt": { "runId": self.run() } },
                             }),
                         }
                     })
                     .collect();
             }
-            // `session/load`, `session/list` and the rest: the sessions come
-            // from the world, not from the agent.
+            "session/load" => {
+                let id = request["params"]["sessionId"].as_str().unwrap_or_default();
+                self.load_result(id)
+            }
+            // `session/list` and the rest: the sessions come from the world, not from
+            // the agent.
             _ => json!({}),
         };
         vec![Out::Reply { id, result }]
+    }
+
+    /// The run id the scripted notifications of the current turn carry
+    /// (`_meta.querymt.runId`): `r0` before any prompt (a scripted opening), then
+    /// one per prompt, so a second turn is not taken for the first.
+    fn run(&self) -> String {
+        format!("r{}", self.turns)
     }
 
     fn session(&self) -> &str {
@@ -506,7 +601,7 @@ impl FakeAgent {
             params: json!({
                 "sessionId": self.session(),
                 "update": update,
-                "_meta": { "querymt": { "runId": RUN } },
+                "_meta": { "querymt": { "runId": self.run() } },
             }),
         }
     }
@@ -543,7 +638,7 @@ impl FakeAgent {
             params: json!({
                 "sessionId": self.session(),
                 "state": state,
-                "runId": RUN,
+                "runId": self.run(),
                 "stopReason": "end_turn",
             }),
         }
@@ -586,8 +681,37 @@ mod tests {
     }
 
     #[test]
+    fn session_load_replays_the_history_of_a_listed_session() {
+        let listed: Vec<SessionCfg> = serde_json::from_value(json!([
+            { "id": "s-1", "title": "One", "phase": "tools", "model": "m", "history": [
+                { "user": "hi", "agent": "hello", "command": "ls", "output": "a" },
+                { "user": "more", "agent": "", "command": "make", "live": true } ] },
+            { "id": "s-2", "title": "Two" },
+        ]))
+        .unwrap();
+        let mut agent = FakeAgent::new(None, None).with_sessions(&listed);
+        let mut load = |id: &str| {
+            let out = agent.answer(&request(1, "session/load", json!({ "sessionId": id })));
+            let [Out::Reply { result, .. }] = out.as_slice() else {
+                panic!("one reply");
+            };
+            result.clone()
+        };
+        let one = load("s-1");
+        let snapshot = &one["_meta"]["querymt/sessionLoadSnapshot.v1"];
+        let events = snapshot["audit"]["events"].as_array().map(|e| e.len());
+        // Turn one: prompt, tool start, tool end, reply. The live turn: prompt, tool start.
+        assert_eq!(events, Some(6));
+        assert_eq!(snapshot["runtimeStatus"]["phase"], "tools");
+        assert_eq!(snapshot["runtimeStatus"]["active_run_id"], "r-live");
+        assert_eq!(one["configOptions"][0]["currentValue"], "m");
+        assert_eq!(load("s-2"), json!({}), "no history, nothing replayed");
+        assert_eq!(load("nope"), json!({}));
+    }
+
+    #[test]
     fn session_new_gets_the_world_session_or_q1() {
-        let mut agent = FakeAgent::new(Some("film"));
+        let mut agent = FakeAgent::new(Some("film"), None);
         assert_eq!(
             agent.answer(&request(1, "session/new", json!({ "cwd": "/w" }))),
             vec![Out::Reply {
@@ -595,7 +719,7 @@ mod tests {
                 result: json!({ "sessionId": "film" })
             }]
         );
-        let mut agent = FakeAgent::new(None);
+        let mut agent = FakeAgent::new(None, None);
         let out = agent.answer(&request(2, "session/new", json!({})));
         let [Out::Reply { result, .. }] = out.as_slice() else {
             panic!("session/new is answered");
@@ -619,6 +743,9 @@ mod tests {
             cwd: "/w".into(),
             updated: String::new(),
             phase: "idle".into(),
+            plan: Vec::new(),
+            history: Vec::new(),
+            model: None,
         }];
         let mut ask = |command: &str, method: &str| {
             process_answer(
@@ -805,7 +932,7 @@ mod tests {
 
     #[test]
     fn everything_else_gets_an_empty_result() {
-        let mut agent = FakeAgent::new(None);
+        let mut agent = FakeAgent::new(None, None);
         for method in ["session/load", "session/list", "_querymt/models", "x/y"] {
             assert_eq!(
                 agent.answer(&request(7, method, json!({}))),
@@ -822,7 +949,7 @@ mod tests {
 
     #[test]
     fn a_prompt_is_held_until_end_turn() {
-        let mut agent = FakeAgent::new(Some("film"));
+        let mut agent = FakeAgent::new(Some("film"), None);
         let sent = agent.answer(&request(
             5,
             "session/prompt",
@@ -889,7 +1016,7 @@ mod tests {
 
     #[test]
     fn without_a_turn_notifications_target_the_world_session() {
-        let mut agent = FakeAgent::new(Some("film"));
+        let mut agent = FakeAgent::new(Some("film"), None);
         let Out::Notify { params, .. } = agent.stream("hi") else {
             panic!("a notification");
         };
@@ -903,7 +1030,7 @@ mod tests {
 
     #[test]
     fn tool_calls_and_raw_notifications_have_their_wire_shape() {
-        let agent = FakeAgent::new(Some("film"));
+        let agent = FakeAgent::new(Some("film"), None);
         let call = ToolCall {
             id: "t1".into(),
             title: "Read src/lib.rs".into(),
@@ -947,5 +1074,40 @@ mod tests {
                 params: json!({ "a": 1 })
             }
         );
+    }
+
+    /// A second prompt is a second run, and a scripted opening (before any prompt) is run 0:
+    /// the app keeps a turn's rows apart by run id.
+    #[test]
+    fn each_turn_has_its_own_run_id() {
+        let mut agent = FakeAgent::new(Some("film"), None);
+        let run = |out: Out| match out {
+            Out::Notify { params, .. } => params["_meta"]["querymt"]["runId"].clone(),
+            other => panic!("a notification, got {other:?}"),
+        };
+        assert_eq!(run(agent.stream("opening")), "r0");
+        for (n, id) in [(1, 1), (2, 2)] {
+            let prompt = json!({ "id": id, "method": "session/prompt",
+                "params": { "sessionId": "film", "prompt": [{ "type": "text", "text": "q" }] } });
+            agent.answer(&prompt);
+            assert_eq!(run(agent.stream("a")), format!("r{n}"));
+            agent.end_turn("end_turn");
+        }
+    }
+
+    /// A chat the scene starts is not the chat already open in the window.
+    #[test]
+    fn a_new_session_can_differ_from_the_open_one() {
+        let mut agent = FakeAgent::new(Some("film"), Some("q1"));
+        let new = json!({ "id": 1, "method": "session/new", "params": {} });
+        let Out::Reply { result, .. } = &agent.answer(&new)[0] else {
+            panic!("a reply");
+        };
+        assert_eq!(result["sessionId"], "q1");
+        // Notifications outside a turn still go to the open session.
+        let Out::Notify { params, .. } = agent.stream("x") else {
+            panic!("a notification");
+        };
+        assert_eq!(params["sessionId"], "film");
     }
 }

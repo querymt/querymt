@@ -1,5 +1,7 @@
 {
   "title": "Choose what a machine may use",
   "subtitle": "QueryMT Desktop",
-  "background": "accent"
+  "frame": 0.9,
+  "zoom": 1.0,
+  "caption_position": "top"
 }

@@ -77,10 +77,12 @@ impl ModelPicker {
             .when(self.palette.is_some(), |el| {
                 el.child(kit::input_colours(&self.query, p))
             })
+            // The name lets a film scene or a test find the field: `label:"Search models"`.
             .child(
                 Input::new(&self.query)
                     .appearance(false)
                     .text_color(p.text)
+                    .aria_label("Search models")
                     .flex_1(),
             )
             .child(if refreshing {

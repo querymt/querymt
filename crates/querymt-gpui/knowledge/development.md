@@ -247,7 +247,7 @@ QMT_FILM_SCENE=crates/querymt-gpui/film/scenes/smoke.toml \
 - Harness scenes live in `crates/querymt-gpui/film/scenes/`: `smoke.toml` (the harness's own
   check, also `film::smoke_scene`) and `smoke-panel.toml` (the quick panel). Scenes for demo
   videos live with their clip, in `demos/clips/<clip>/scene.toml`, for example
-  `demos/clips/prompt-and-reply/scene.toml` (the spike's clip).
+  `demos/clips/switch-model/scene.toml`.
 
 ### Demo videos
 
@@ -257,7 +257,8 @@ title cards) with HyperFrames: `demos/film.sh <clip>` films, assembles and rende
 `demos/webp.sh <clip>` turns a rendered clip into an animated WebP for the GitHub README, which
 cannot play video from another host (cards cut, 960 px, 15 fps, quality 75; `--var drift=false` for a
 smaller one); the `readme-ask` clip is made for it. A scene can click the turn's diff pill
-through the test-only id `turn-diff-pill`.
+through the test-only id `turn-diff-pill`. A clip with a `backdrop.html` shows that desktop instead
+of the app window (the quick panel over another app).
 `film.sh`'s MP4 is a near-lossless master. `demos/web.sh <clip>` encodes it for streaming (AV1 and
 H.264 faststart MP4s, a poster), and `demos/publish.sh <clip>` uploads those and the WebP under
 content-hashed names to Cloudflare R2 (`https://store.query.mt/demos/`) and updates
@@ -268,7 +269,7 @@ content-hashed names to Cloudflare R2 (`https://store.query.mt/demos/`) and upda
 
 ```toml
 version = 1
-name = "prompt-and-reply"          # output folder and file stem
+name = "switch-model"              # output folder and file stem
 fps = 30
 size = [1280, 800]                 # logical; captured at the test window's 2x
 theme = "dark"                     # "dark" | "light"
@@ -281,8 +282,8 @@ stills = [0, 90]                   # frames also written as still-<frame>.png
 kind = "fixture"                   # "fixture" | "agent" (seeded from a running qmtcode)
 agent_title = "qmtcode"
 cwd = "/workspace/demo"
-model = "anthropic:claude-sonnet-4-5"
-models = [{ id = "anthropic:claude-sonnet-4-5", label = "Claude Sonnet 4.5", provider = "anthropic" }]
+model = "anthropic:claude-sonnet-5-5"
+models = [{ id = "anthropic:claude-sonnet-5-5", label = "Claude Sonnet 5.5", provider = "anthropic" }]
 sessions = [{ id = "s-1", title = "Refactor the parser", cwd = "/workspace/demo", updated = "2026-11-20T10:00:00Z", phase = "idle" }]
 session = { id = "film", title = "Streaming replies" }   # open in the main pane; omit for the Start page
 
@@ -315,10 +316,17 @@ end = true                         # the last frame; required, and last
   (`{ target, dx, dy }`), `quick_open`, `quick_close`, `stream`, `tool_call` (`{ id, title,
   kind, status, content }`), `state` (`"running"` or `"idle"`), `end_turn`, `notify` (`{ method,
   params }`, raw JSON), `mark` (`{ name, target }`) and `end`.
-- Targets (`click`, `hover`, `scroll`, `mark`): an element id (`"composer-input"`,
-  `"find-close"`), resolved with `TestWindowExt::find` in the step's window, or `{ at = [x, y] }`
-  in logical window pixels, sent as raw mouse events. Debug selectors cannot be targeted: on a
-  `HeadlessAppContext` window their bounds are private to GPUI.
+- Targets (`click`, `hover`, `scroll`, `mark`, and `type`'s `into`): an element id
+  (`"composer-input"`, `"find-close"`), resolved with `TestWindowExt::find` in the step's window;
+  a **driver selector**, a string that starts with `id:`, `label:` or `role:`, in the grammar of
+  the Kit driver below (`'label:"Search models"'`, `'role:listboxoption label:docs'`,
+  `'role:button label:Save within=dialog'`, `nth=1`; quote a label that has spaces, and use a TOML
+  literal string to keep the quotes); or `{ at = [x, y] }` in logical window pixels. A selector
+  is resolved by `gpui_kit::driver::Session` (the same code as the running app's driver, so a
+  selector can be tried there first with `find`): the one match, else the one visible match,
+  else the film stops and lists the paths; the click goes to the match's centre as raw mouse
+  events. Debug selectors cannot be targeted: on a `HeadlessAppContext` window their bounds are
+  private to GPUI.
 - Validation runs before frame 0, and errors name the step index and key: times may not go
   back, one action per step, `end` last, a seeded world takes no agent steps, `window =
   "panel"` needs an earlier `quick_open` and no `quick_close` since. A step overlapping a
@@ -337,6 +345,48 @@ turns the app's "Sending prompt…" row into the user's message; everything else
 `stream`, `tool_call`, `state` and `notify` target the open turn's session, else the world's.
 A prompt typed into the composer and sent with Enter therefore goes through the app's real send
 path. A seeded world (`kind = "agent"`) talks to the real agent instead and refuses agent steps.
+
+### Chat, models, MCP and replies in a scene
+
+More of the world is scripted for the clips of the picker, the recipes, MCP and the team:
+
+```toml
+type = "paste a link"             # a `type` step may say where: `into = "model-search"`
+[world]
+new_session = "q1"                 # what `session/new` answers when the world session must stay (the quick panel's chat)
+sessions = [{ id = "s-1", title = "Billing", phase = "tools",
+  plan = [{ content = "Port the tax rules", status = "completed" }],            # the todo list the session list reports
+  model = "anthropic:claude-sonnet-5-5",       # the model the load reports (the panel header and composer show it)
+  history = [{ user = "...", agent = "...", command = "cargo test", output = "ok" },
+             { user = "...", command = "make", live = true }] }]   # what `session/load` replays; `live` = still running
+models = [{ id = "...", label = "...", provider = "...", node_id = "n1", node = "odin-gpu", source = "...", recipe = "...",
+  context = 1000000 }]            # the picker's context size (`1M`); left out it shows `UNK`: right for a local model only
+[world.capabilities]               # merged into `_querymt/capabilities`
+[world.mcp]                        # saved MCP servers, with a mock credential store
+[[world.reply]]                    # answer a request: method, when (params subset), after (seconds), result or error,
+method = "..."                     # delay, times, and `progress` notifications every frame while it is held back
+```
+
+- A prompt's run id is per turn: `r0` before any prompt (a scripted opener), `r{n}` after the nth.
+- Keyed ids: a target written `name|key` is the element id `name` with that key:
+  `share-mode|<peer>-custom`, `save-grant|<peer>`. Rows of the pickers are found by their accessible
+  name, not an id: a model row is `role:listboxoption label:"<model label>"` (a recipe row, its
+  title), an MCP row `role:listboxoption label:<server name>`, the picker's search field
+  `label:"Search models"`. Button ids: `s-model`, `s-mcp`, `s-attach`, `composer-options-wrap`,
+  `open-delegates`, `mcp-picker-done`; mesh rows are `machine-<label>`. A kit `Button` registers
+  under its own id (`join-submit`, `mesh-confirm-ok`; pinned by
+  `a_kit_button_is_found_by_its_own_id`), but takes no `.test_support()` call: use its id as is.
+- A listed session whose `phase` is not `idle` loads as running (`runtimeStatus.phase`, run id `r-live`), so
+  the quick panel draws its edge light when it opens it; scripted notifies for it carry `runId = "r-live"`.
+  A `live` turn has a running command (no result) and its `agent` text as the streamed-so-far reply; a
+  `cam@` mark with `window = "panel"` and a point target frames the panel.
+- `plansChanged` notifications (`notify = { method = "_querymt/session/plansChanged", ... }`) advance a
+  listed session's plan, which the quick panel's session list draws as a progress bar.
+- The panel window gets `simulate_next_frame` after each frame (`Film::draw`): it asks for its height
+  from a next-frame callback, which the headless platform otherwise never runs, so a sheet such as the
+  session list (Cmd+P) would stay in the bar's height.
+- The film test needs more than nextest's 120 s for a long clip: `.config/nextest.toml` gives
+  `film::film_scene` 60 s periods x 10.
 
 ### Clicks that do not zoom
 

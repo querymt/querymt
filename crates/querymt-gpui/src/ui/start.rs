@@ -208,7 +208,8 @@ impl RenderOnce for AddTrigger {
             )
             .into_any_element()
         };
-        self.base.child(icon)
+        // Findable by a film scene or a test (inert in a release build).
+        self.base.child(icon).test_support()
     }
 }
 

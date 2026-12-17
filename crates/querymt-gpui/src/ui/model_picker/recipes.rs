@@ -1781,6 +1781,11 @@ impl ModelPicker {
 
         h_flex()
             .id(kit::keyed("model-row", row_key.clone()))
+            // Found like the plain row: `role:listboxoption label:"<title>"`.
+            .test_support()
+            .role(Role::ListBoxOption)
+            .aria_label(facts.title.clone())
+            .aria_selected(is_selected)
             .cursor_pointer()
             .gap_3()
             .px_2p5()

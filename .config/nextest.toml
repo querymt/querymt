@@ -10,6 +10,12 @@ slow-timeout = { period = "60s", terminate-after = 2 }
 filter = 'test(mesh) | test(remote) | test(relay) | test(forwarder)'
 slow-timeout = { period = "120s", terminate-after = 2 }
 
+# Filming a demo clip (`demos/film.sh`) renders about 130 ms per frame, so a 30 s
+# clip takes over two minutes. The test is ignored by default and runs only there.
+[[profile.default.overrides]]
+filter = 'test(=film::film_scene)'
+slow-timeout = { period = "60s", terminate-after = 10 }
+
 # Used by CI (`cargo nextest run --profile ci`): report every failure instead of
 # stopping at the first. Per-test overrides from the default profile still apply.
 [profile.ci]

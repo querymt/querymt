@@ -1,0 +1,106 @@
+# The landing page's hero: the Start page screenshot, playing. Same story as readme-ask (ask, send,
+# four tool rows, a reply, the turn's diff), filmed at 16:9 with the camera still, for the site's
+# hero stage (demos/clip.json: bare window, no cards). One cut per theme; the page picks by its own.
+# The whole frame shows: the page's hero stage is 16:9 too, nothing is cropped.
+version = 1
+name = "hero-dark"
+fps = 30
+size = [1280, 720]
+theme = "dark"
+accent = "orange"
+stills = [0, 40, 100, 200, 300, 380, 430]
+
+[world]
+kind = "fixture"
+agent_title = "qmtcode"
+cwd = "/workspace/demo"
+model = "anthropic:claude-sonnet-5-5"
+models = [{ id = "anthropic:claude-sonnet-5-5", label = "Claude Sonnet 5.5", provider = "anthropic" }]
+sessions = [
+  { id = "s-1", title = "Refactor the parser", cwd = "/workspace/demo", updated = "2026-11-20T10:00:00Z", phase = "idle" },
+  { id = "s-2", title = "Speed up the nightly build", cwd = "/workspace/demo", updated = "2026-11-21T09:00:00Z", phase = "idle" },
+]
+
+# Beat 1: ask.
+[[step]]
+at = 0.7
+click = "start-prompt"
+zoom = false
+
+[[step]]
+at = 0.9
+type = "Why does the login test fail? Fix it and run the test."
+cps = 28
+
+# Beat 2: send, with the button, so the cause of the page change is seen. The
+# halo is gone (its time plus a 0.35 s fade) by the click, when the page changes.
+[[step]]
+at = 3.0
+mark = { name = "call@0.45:", target = "start-launch" }
+
+[[step]]
+at = 3.1
+hover = "start-launch"
+
+[[step]]
+at = 3.8
+click = "start-launch"
+zoom = false
+
+[[step]]
+after = 0.2
+state = "running"
+
+# Beat 3: the agent works. Four real tool rows.
+[[step]]
+at = 4.8
+notify = { method = "session/update", params = { sessionId = "q1", update = { sessionUpdate = "tool_call", toolCallId = "t1", title = "search_text", kind = "search", status = "completed", rawInput = { pattern = "is_expired", path = "src" }, content = [{ type = "content", content = { type = "text", text = "src/auth.rs:12: fn is_expired(token: &Token, now: u64) -> bool {" } }] }, _meta = { querymt = { runId = "r1" } } } }
+
+[[step]]
+at = 5.4
+notify = { method = "session/update", params = { sessionId = "q1", update = { sessionUpdate = "tool_call", toolCallId = "t2", title = "read_tool", kind = "read", status = "completed", rawInput = { path = "tests/login.rs" }, content = [{ type = "content", content = { type = "text", text = "assert!(login(expired_token()).is_err());" } }] }, _meta = { querymt = { runId = "r1" } } } }
+
+[[step]]
+at = 6.0
+notify = { method = "session/update", params = { sessionId = "q1", update = { sessionUpdate = "tool_call", toolCallId = "t3", title = "edit", kind = "edit", status = "completed", content = [{ type = "diff", path = "src/auth.rs", oldText = "fn is_expired(token: &Token, now: u64) -> bool {\n    token.expires_at > now\n}\n", newText = "fn is_expired(token: &Token, now: u64) -> bool {\n    // Expired once `now` reaches the expiry time.\n    token.expires_at <= now\n}\n" }] }, _meta = { querymt = { runId = "r1" } } } }
+
+[[step]]
+at = 6.6
+notify = { method = "session/update", params = { sessionId = "q1", update = { sessionUpdate = "tool_call", toolCallId = "t4", title = "Run shell", kind = "execute", status = "completed", rawInput = { command = "cargo test login" }, rawOutput = "{\"exit_code\":0,\"stdout\":\"running 1 test\\ntest login_rejects_expired_token ... ok\\n\\ntest result: ok. 1 passed; 0 failed\",\"stderr\":\"\"}" }, _meta = { querymt = { runId = "r1" } } } }
+
+# Beat 4: the answer.
+[[step]]
+at = 7.1
+wps = 12
+stream = '''The test expects an expired token to be rejected, but `is_expired` compared the wrong way round:
+
+```rust
+token.expires_at <= now
+```
+
+Fixed in `src/auth.rs`, and `cargo test login` passes now.'''
+
+[[step]]
+at = 10.1
+end_turn = "end_turn"
+
+# Beat 5: review. A halo on the diff pill; it clears before the click, because
+# opening the diff reflows the chat and the pill moves. The diff opens beside
+# the chat, inside the same framing.
+[[step]]
+at = 10.5
+mark = { name = "call@1.0:", target = "turn-diff-pill" }
+
+[[step]]
+at = 11.0
+hover = "turn-diff-pill"
+
+[[step]]
+at = 11.9
+click = "turn-diff-pill"
+zoom = false
+
+[[step]]
+at = 14.5
+end = true
+

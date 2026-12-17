@@ -44,8 +44,12 @@ function panelVideo(timing, footage) {
   );
 }
 
-/** The placeholder values for a timing file. */
-export function placeholders(timing) {
+/**
+ * The placeholder values for a timing file. `backdrop` is the HTML of an optional
+ * `backdrop.html` in the clip's folder: a desktop shown instead of the app window, for a
+ * clip about something that floats over other apps (the quick panel).
+ */
+export function placeholders(timing, backdrop = "") {
   const footage = timing.frames / timing.fps;
   return {
     DURATION: sec(TITLE_S + footage + END_S),
@@ -57,6 +61,7 @@ export function placeholders(timing) {
     END_AT: sec(TITLE_S + footage),
     END_S,
     PANEL_VIDEO: panelVideo(timing, footage),
+    BACKDROP: backdrop,
   };
 }
 
@@ -87,7 +92,10 @@ function still(args, out) {
  * `stills: false` skips the two ffmpeg stills (the tests have no real footage).
  * Returns `{ outDir, duration }`.
  */
-export function build(clip, { filmDir, outDir, templateDir = path.join(here, "shared"), stills = true }) {
+export function build(
+  clip,
+  { filmDir, outDir, templateDir = path.join(here, "shared"), clipDir = path.join(here, "clips", clip), stills = true }
+) {
   const timingFile = path.join(filmDir, `${clip}.film.json`);
   if (!fs.existsSync(timingFile)) {
     throw new Error(`no timing file ${timingFile}; film the clip first (demos/film.sh ${clip})`);
@@ -104,7 +112,8 @@ export function build(clip, { filmDir, outDir, templateDir = path.join(here, "sh
   fs.copyFileSync(path.join(filmDir, "film.js"), path.join(assets, "film.js"));
   fs.copyFileSync(path.join(templateDir, "hyperframes.json"), path.join(outDir, "hyperframes.json"));
 
-  const values = placeholders(timing);
+  const backdropFile = path.join(clipDir, "backdrop.html");
+  const values = placeholders(timing, fs.existsSync(backdropFile) ? fs.readFileSync(backdropFile, "utf8") : "");
   const html = fill(fs.readFileSync(path.join(templateDir, "app-clip.html"), "utf8"), values);
   fs.writeFileSync(path.join(outDir, "index.html"), html);
 

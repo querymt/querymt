@@ -84,6 +84,102 @@ pub(super) struct ModelCfg {
     pub id: String,
     pub label: String,
     pub provider: String,
+    /// The mesh peer the model runs on (its node id), when it is not this machine's.
+    #[serde(default)]
+    pub node_id: Option<String>,
+    /// That peer's name, as the picker's group heading shows it.
+    #[serde(default)]
+    pub node: Option<String>,
+    /// `recipe` for a recipe row; the agent's `source` field.
+    #[serde(default)]
+    pub source: Option<String>,
+    /// The `recipe` object of a recipe row, as the agent lists it.
+    #[serde(default)]
+    pub recipe: Option<Value>,
+    /// Any other field of the agent's model entry, merged in as written.
+    #[serde(default)]
+    pub extra: Option<Value>,
+    /// The context window in tokens, as `_querymt/modelInfo` reports it; the picker shows it
+    /// as `1M` or `200K`. Left out, the picker shows `UNK`, which is right for a local
+    /// model (llama.cpp does not know its window ahead of loading).
+    #[serde(default)]
+    pub context: Option<u64>,
+}
+
+/// What the agent's `querymt/capabilities` says, besides what a mesh adds.
+#[derive(Debug, Clone, Default, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct CapabilitiesCfg {
+    #[serde(default)]
+    pub methods: Vec<String>,
+    /// `features`, merged key by key.
+    #[serde(default)]
+    pub features: Option<Value>,
+}
+
+/// The MCP servers the user has saved in the app (their secrets go to the mock
+/// credential store, so nothing touches the machine's keychain).
+#[derive(Debug, Clone, Default, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct McpCfg {
+    #[serde(default)]
+    pub servers: Vec<McpServerCfg>,
+}
+
+/// A saved stdio server.
+#[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct McpServerCfg {
+    pub name: String,
+    pub command: String,
+    #[serde(default)]
+    pub args: Vec<String>,
+}
+
+/// One scripted answer of the fixture agent, for the requests of `method` (with or
+/// without the leading `_`). The first reply whose `when` matches the request's
+/// params (every key it names is equal) and that has `times` left answers.
+#[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct ReplyCfg {
+    pub method: String,
+    /// A subset of the request's `params`.
+    #[serde(default)]
+    pub when: Option<Value>,
+    /// Only once the agent has answered a request of this method (the model list
+    /// after `recipes/add`).
+    #[serde(default)]
+    pub after: Option<String>,
+    #[serde(default = "empty_object")]
+    pub result: Value,
+    /// Answer with this error message instead.
+    #[serde(default)]
+    pub error: Option<String>,
+    /// Seconds the answer is held back (a download that takes a while).
+    #[serde(default)]
+    pub delay: f64,
+    /// How many requests this reply answers; omitted: all of them.
+    #[serde(default)]
+    pub times: Option<u32>,
+    /// A notification sent once per frame while the answer is held back.
+    #[serde(default)]
+    pub progress: Option<ProgressCfg>,
+}
+
+fn empty_object() -> Value {
+    serde_json::json!({})
+}
+
+/// The notification of a held-back answer: `params`, with `field` rising from 0 to
+/// `total` over the delay (a download's `bytes_done`).
+#[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct ProgressCfg {
+    pub method: String,
+    #[serde(default = "empty_object")]
+    pub params: Value,
+    pub field: String,
+    pub total: u64,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -97,6 +193,60 @@ pub(super) struct SessionCfg {
     pub updated: String,
     #[serde(default = "idle")]
     pub phase: String,
+    /// The session's todo list, as the session list reports it: the quick panel's list
+    /// draws it as a progress bar on a running session.
+    #[serde(default)]
+    pub plan: Vec<PlanEntryCfg>,
+    /// What `session/load` replays when the app opens this session (the quick panel's
+    /// Cmd+1..8, a click in the sidebar): earlier turns, oldest first.
+    #[serde(default)]
+    pub history: Vec<TurnCfg>,
+    /// The model the session runs on (a model's `id`), as the load answers it: the panel's
+    /// header and the composer show it.
+    #[serde(default)]
+    pub model: Option<String>,
+}
+
+/// One earlier turn of a listed session.
+#[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct TurnCfg {
+    pub user: String,
+    #[serde(default)]
+    pub agent: String,
+    /// A shell command the agent ran in the turn, with what it printed.
+    #[serde(default)]
+    pub command: Option<String>,
+    #[serde(default)]
+    pub output: String,
+    /// The turn is still running (the session's `phase` is not `idle`): its command has
+    /// no result yet and its reply is only the text streamed so far.
+    #[serde(default)]
+    pub live: bool,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct PlanEntryCfg {
+    pub content: String,
+    /// `pending`, `in_progress` or `completed`.
+    pub status: String,
+}
+
+impl SessionCfg {
+    /// `_meta["querymt/plans"]` of the session's list entry: one `items` plan, or none.
+    pub(super) fn plans_json(&self) -> serde_json::Value {
+        if self.plan.is_empty() {
+            return serde_json::json!([]);
+        }
+        serde_json::json!([{
+            "type": "items",
+            "planId": "querymt-todos",
+            "entries": self.plan.iter().map(|e| serde_json::json!({
+                "content": e.content, "priority": "medium", "status": e.status,
+            })).collect::<Vec<_>>(),
+        }])
+    }
 }
 
 fn idle() -> String {
@@ -280,24 +430,67 @@ pub(super) struct WorldCfg {
     pub session: Option<OpenSessionCfg>,
     /// Text on the clipboard when the clip starts (an invite link to join).
     pub clipboard: Option<String>,
+    /// Fixture only: methods and features the agent advertises (recipes, MCP...).
+    pub capabilities: Option<CapabilitiesCfg>,
+    /// Fixture only: answers to requests the fixture agent knows nothing about.
+    #[serde(default)]
+    pub reply: Vec<ReplyCfg>,
+    /// Fixture only: the user's saved MCP servers.
+    pub mcp: Option<McpCfg>,
+    /// What `session/new` answers: a session id other than the open one, so a chat the
+    /// scene starts (the quick panel's) is not the chat already open in the window.
+    pub new_session: Option<String>,
 }
 
-/// Something to point at: an element id, or a point in logical window pixels.
+/// Something to point at: an element id, a driver selector, or a point in logical window
+/// pixels.
+///
+/// A string that starts with `id:`, `label:` or `role:` is a selector in the grammar of
+/// GPUI Kit's driver (`label:Save`, `role:text-input within=model-picker`, `nth=1`), found
+/// by [`gpui_kit::driver::Session`] the way a person driving the app finds it. Any other
+/// string is an element id (`name|key` for a keyed one), looked up exactly.
 #[derive(Debug, Clone, PartialEq, Deserialize)]
-#[serde(untagged)]
+#[serde(from = "RawTarget")]
 pub(super) enum Target {
     Id(String),
+    Selector(String),
+    Point { point: [f32; 2] },
+}
+
+/// What a scene file holds for a [`Target`], before telling an id from a selector.
+#[derive(Deserialize)]
+#[serde(untagged)]
+enum RawTarget {
+    Name(String),
     Point {
         #[serde(rename = "at")]
         point: [f32; 2],
     },
 }
 
+impl From<RawTarget> for Target {
+    fn from(raw: RawTarget) -> Self {
+        match raw {
+            RawTarget::Name(name) if is_selector(&name) => Target::Selector(name),
+            RawTarget::Name(name) => Target::Id(name),
+            RawTarget::Point { point } => Target::Point { point },
+        }
+    }
+}
+
+/// Does `text` open with a driver selector term (`id:`, `label:` or `role:`)? Element ids
+/// may hold a colon (a model's key does), so only these three prefixes count.
+fn is_selector(text: &str) -> bool {
+    ["id:", "label:", "role:"]
+        .iter()
+        .any(|term| text.trim_start().starts_with(term))
+}
+
 impl Target {
     /// How the timing file names the target.
     pub(super) fn label(&self) -> String {
         match self {
-            Target::Id(id) => id.clone(),
+            Target::Id(name) | Target::Selector(name) => name.clone(),
             Target::Point { point } => format!("at[{},{}]", point[0], point[1]),
         }
     }
@@ -363,6 +556,9 @@ pub(super) struct RawStep {
     pub wait: Option<f64>,
     #[serde(rename = "type")]
     pub type_text: Option<String>,
+    /// Where `type` goes, when it is not the composer: an element id. The cursor
+    /// and the camera follow it.
+    pub into: Option<Target>,
     pub cps: Option<f64>,
     pub press: Option<String>,
     pub click: Option<Target>,
@@ -446,7 +642,7 @@ fn default_panel() -> PanelMode {
 #[derive(Debug, Clone, PartialEq)]
 pub(super) enum Action {
     Wait,
-    Type { text: String },
+    Type { text: String, into: Option<Target> },
     Press(String),
     Click(Target),
     Hover(Target),
@@ -585,9 +781,18 @@ fn action_of(index: usize, raw: &RawStep) -> Result<(&'static str, Action, f64),
     if let Some(text) = &raw.type_text {
         let cps = positive("cps", raw.cps.unwrap_or(DEFAULT_TYPE_CPS))?;
         let secs = text.chars().count() as f64 / cps;
-        found.push(("type", Action::Type { text: text.clone() }, secs));
+        found.push((
+            "type",
+            Action::Type {
+                text: text.clone(),
+                into: raw.into.clone(),
+            },
+            secs,
+        ));
     } else if raw.cps.is_some() {
         return Err(step_err(index, "cps", "only goes with `type`"));
+    } else if raw.into.is_some() {
+        return Err(step_err(index, "into", "only goes with `type`"));
     }
     if let Some(key) = &raw.press {
         found.push(("press", Action::Press(key.clone()), 0.0));
@@ -1190,31 +1395,94 @@ end = true
     }
 
     #[test]
-    fn the_demo_clip_scenes_parse() {
-        for (name, text) in [
-            (
-                "mesh-enable",
-                include_str!("../../../../demos/clips/mesh-enable/scene.toml"),
-            ),
-            (
-                "mesh-join",
-                include_str!("../../../../demos/clips/mesh-join/scene.toml"),
-            ),
-            (
-                "mesh-invite",
-                include_str!("../../../../demos/clips/mesh-invite/scene.toml"),
-            ),
-            (
-                "mesh-share",
-                include_str!("../../../../demos/clips/mesh-share/scene.toml"),
-            ),
-            (
-                "readme-ask",
-                include_str!("../../../../demos/clips/readme-ask/scene.toml"),
-            ),
+    fn a_target_is_an_id_a_selector_or_a_point() {
+        let target = |value: &str| {
+            let steps = with_steps(&format!(
+                "[[step]]\nat = 1.0\nclick = {value}\n[[step]]\nat = 2.0\nend = true"
+            ));
+            match parse(&steps, None).unwrap().steps[0].action.clone() {
+                Action::Click(target) => target,
+                other => panic!("not a click: {other:?}"),
+            }
+        };
+        assert_eq!(target("\"s-model\""), Target::Id("s-model".into()));
+        // A colon in an id (a model's key has some) does not make it a selector.
+        let keyed = "model-pick|querymt:model:[\"a\",\"b\"]";
+        assert_eq!(
+            target("'model-pick|querymt:model:[\"a\",\"b\"]'"),
+            Target::Id(keyed.into())
+        );
+        for selector in [
+            "label:docs",
+            "role:text-input within=model-picker",
+            "id:composer-send",
+            "label:\"Save as\" nth=1",
         ] {
-            let r = parse(text, None).unwrap_or_else(|e| panic!("{name}: {e}"));
-            assert_eq!(r.scene.name, name);
+            assert_eq!(
+                target(&format!("'{selector}'")),
+                Target::Selector(selector.into())
+            );
+        }
+        assert_eq!(
+            target("{ at = [1, 2] }"),
+            Target::Point { point: [1.0, 2.0] }
+        );
+    }
+
+    /// Every clip under `demos/clips/` has a scene that parses and a `clip.json` that is
+    /// an object, and the scene is named after its folder. The folder is read at run time,
+    /// so a new clip is covered without listing it here.
+    #[test]
+    fn the_demo_clip_scenes_parse() {
+        let clips = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../demos/clips");
+        let mut seen = Vec::new();
+        let mut bad = Vec::new();
+        for entry in std::fs::read_dir(&clips).expect("demos/clips") {
+            let dir = entry.expect("a clip folder").path();
+            if !dir.is_dir() {
+                continue;
+            }
+            let name = dir.file_name().unwrap().to_string_lossy().into_owned();
+            let check = || -> Result<(), String> {
+                let text = std::fs::read_to_string(dir.join("scene.toml"))
+                    .map_err(|e| format!("scene.toml: {e}"))?;
+                let r = parse(&text, None).map_err(|e| e.to_string())?;
+                if r.scene.name != name {
+                    return Err(format!("the scene is named {:?}", r.scene.name));
+                }
+                let vars: Value = serde_json::from_str(
+                    &std::fs::read_to_string(dir.join("clip.json"))
+                        .map_err(|e| format!("clip.json: {e}"))?,
+                )
+                .map_err(|e| format!("clip.json: {e}"))?;
+                if !vars.is_object() {
+                    return Err("clip.json is not an object".into());
+                }
+                Ok(())
+            };
+            if let Err(e) = check() {
+                bad.push(format!("{name}: {e}"));
+            }
+            seen.push(name);
+        }
+        // Every clip is checked, so one broken scene does not hide the others.
+        assert!(bad.is_empty(), "{}", bad.join("\n"));
+        for expected in [
+            "mesh-enable",
+            "mesh-join",
+            "mesh-invite",
+            "mesh-share",
+            "mesh-model",
+            "switch-model",
+            "recipe-paste",
+            "recipe-pick",
+            "mcp-attach",
+            "team",
+            "quick-chat",
+            "quick-status",
+            "readme-ask",
+        ] {
+            assert!(seen.iter().any(|n| n == expected), "{expected} is missing");
         }
     }
 

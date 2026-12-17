@@ -1,0 +1,113 @@
+# The quick panel as a status board: two sessions are working in the background. Cmd+P
+# lists them with their progress, Cmd+1 and Cmd+2 open them, over another app
+# (`backdrop.html`; no QueryMT window is shown). The plans advance by `plansChanged`
+# notifications, as an agent sends them while it works; `history` is what the panel
+# shows when it opens a session. Panel track, like quick-chat.
+version = 1
+name = "quick-status"
+fps = 30
+size = [1280, 800]
+theme = "dark"
+accent = "orange"
+panel = "track"
+stills = [10, 90, 190, 300, 450, 560, 700]
+
+[world]
+kind = "fixture"
+agent_title = "qmtcode"
+cwd = "/workspace/demo"
+model = "anthropic:claude-sonnet-5-5"
+models = [
+  { id = "anthropic:claude-sonnet-5-5", label = "Claude Sonnet 5.5", provider = "anthropic", context = 1000000 },
+  { id = "llama-cpp:Qwen4-35B-A3B:UD-IQ4_XS", label = "Qwen4-35B-A3B:UD-IQ4_XS", provider = "llama-cpp" },
+]
+new_session = "q1"
+sessions = [
+  { id = "s-1", title = "Migrate the billing service", cwd = "/workspace/billing", updated = "2026-11-20T10:00:00Z", phase = "tools", model = "anthropic:claude-sonnet-5-5", plan = [
+    { content = "Add the invoice endpoints", status = "completed" },
+    { content = "Port the tax rules", status = "completed" },
+    { content = "Backfill twelve months", status = "in_progress" },
+    { content = "Switch the traffic", status = "pending" },
+    { content = "Retire the old service", status = "pending" },
+  ], history = [
+    { user = "Move the invoice endpoints to the new billing service", command = "cargo test -p billing", output = "test result: ok. 42 passed; 0 failed", agent = "The endpoints are ported and the tests pass. I am backfilling twelve months of data now; the traffic switch comes next." },
+    { user = "Backfill the last twelve months of invoices", command = "cargo run --bin backfill -- --months 12", live = true, agent = "" },
+  ] },
+  { id = "s-2", title = "Upgrade the dependencies", cwd = "/workspace/demo", updated = "2026-11-20T09:40:00Z", phase = "model", model = "llama-cpp:Qwen4-35B-A3B:UD-IQ4_XS", plan = [
+    { content = "Bump the runtime", status = "in_progress" },
+    { content = "Replace the HTTP client", status = "pending" },
+    { content = "Drop unused crates", status = "pending" },
+    { content = "Run the benchmarks", status = "pending" },
+  ], history = [
+    { user = "Upgrade the runtime and the HTTP client", command = "cargo update -p tokio", output = "Updating tokio v1.38.0 -> v1.42.0", agent = "The runtime is bumped and the HTTP client replaced. Next I drop the unused crates, then run the benchmarks." },
+    { user = "Now drop the unused crates and run the benchmarks", live = true, agent = "Two crates were unused and are gone from the manifest. I am running the benchmarks now, and then I compare them with the numbers from before the upgrade" },
+  ] },
+  { id = "s-3", title = "Fix the flaky login test", cwd = "/workspace/demo", updated = "2026-11-19T16:30:00Z", phase = "idle" },
+  { id = "s-4", title = "Refactor the parser", cwd = "/workspace/demo", updated = "2026-11-18T11:00:00Z", phase = "idle" },
+]
+session = { id = "s-3", title = "Fix the flaky login test" }
+
+[[step]]
+at = 1.5
+quick_open = true
+caption = "Summon the quick panel"
+
+[[step]]
+at = 3.4
+window = "panel"
+press = "cmd-p"
+caption = "Cmd+P lists your sessions"
+
+[[step]]
+at = 6.5
+caption = "Running ones show their progress, live"
+notify = { method = "_querymt/session/plansChanged", params = { sessionId = "s-1", plans = [{ type = "items", planId = "querymt-todos", entries = [
+  { content = "Add the invoice endpoints", status = "completed" },
+  { content = "Port the tax rules", status = "completed" },
+  { content = "Backfill twelve months", status = "completed" },
+  { content = "Switch the traffic", status = "in_progress" },
+  { content = "Retire the old service", status = "pending" },
+] }] } }
+
+[[step]]
+at = 9.0
+notify = { method = "_querymt/session/plansChanged", params = { sessionId = "s-2", plans = [{ type = "items", planId = "querymt-todos", entries = [
+  { content = "Bump the runtime", status = "completed" },
+  { content = "Replace the HTTP client", status = "completed" },
+  { content = "Drop unused crates", status = "in_progress" },
+  { content = "Run the benchmarks", status = "pending" },
+] }] } }
+
+[[step]]
+at = 12.5
+window = "panel"
+press = "cmd-1"
+caption = "Open a running session: the edge lights up"
+
+[[step]]
+at = 17.0
+window = "panel"
+press = "cmd-2"
+caption = "Cmd+2: another one, on a local model"
+
+[[step]]
+at = 18.0
+notify = { method = "session/update", params = { sessionId = "s-2", update = { sessionUpdate = "agent_message_chunk", messageId = "a1", content = { type = "text", text = "Two crates were unused, both are gone. " } }, _meta = { querymt = { runId = "r-live" } } } }
+
+[[step]]
+at = 19.4
+notify = { method = "session/update", params = { sessionId = "s-2", update = { sessionUpdate = "agent_message_chunk", messageId = "a1", content = { type = "text", text = "Running the benchmarks " } }, _meta = { querymt = { runId = "r-live" } } } }
+
+[[step]]
+at = 20.8
+notify = { method = "session/update", params = { sessionId = "s-2", update = { sessionUpdate = "agent_message_chunk", messageId = "a1", content = { type = "text", text = "now." } }, _meta = { querymt = { runId = "r-live" } } } }
+
+[[step]]
+at = 22.5
+window = "panel"
+press = "escape"
+caption = "Escape and you are back in your app"
+
+[[step]]
+at = 24.5
+end = true

@@ -1,0 +1,207 @@
+# The Coder Team profile: a delegate per job, each on its own model. The user opens
+# Session options and "Configure" (delegate routing): the explorer runs on a small
+# cloud model, the coder on a local one, the reviewer on the strongest. Then a task
+# goes to the team: the explorer reads, the coder edits in its own git worktree, the
+# reviewer runs the tests. The dialog and the delegate rows (each with the pill of the
+# delegate that took it) are the app's own; the agent's side is scripted (the routes in
+# `[[world.reply]]`, the delegations as `notify` steps).
+version = 1
+name = "team"
+fps = 30
+size = [1280, 800]
+theme = "dark"
+accent = "orange"
+stills = [10, 90, 150, 260, 340, 420, 520, 640, 780]
+
+[world]
+kind = "fixture"
+agent_title = "qmtcode"
+cwd = "/workspace/demo"
+model = "anthropic:claude-sonnet-5-5"
+models = [
+  { id = "anthropic:claude-sonnet-5-5", label = "Claude Sonnet 5.5", provider = "anthropic", context = 1000000 },
+  { id = "anthropic:claude-haiku-5-5", label = "Claude Haiku 5.5", provider = "anthropic", context = 1000000 },
+  { id = "llama-cpp:qwen3-coder-30b-a3b", label = "Qwen3 Coder 30B A3B", provider = "llama-cpp" },
+]
+sessions = [
+  { id = "s-1", title = "Refactor the parser", cwd = "/workspace/demo", updated = "2026-11-20T10:00:00Z", phase = "idle" },
+  { id = "s-2", title = "Fix the flaky login test", cwd = "/workspace/demo", updated = "2026-11-19T16:30:00Z", phase = "idle" },
+]
+session = { id = "film", title = "Refactor the parser" }
+
+[world.capabilities]
+methods = ["querymt/session/delegateModels", "querymt/session/setDelegateModel"]
+
+# The delegates of the session's profile and the model each one runs on.
+[[world.reply]]
+method = "querymt/session/delegateModels"
+result = { session_id = "film", profile_id = "coder-team", revision = 1, durable = true, editable = true, reasoning_effort_supported = false, assignments = [
+  { agent_id = "explorer", name = "Explorer", description = "Reads the code and reports back", model = { model_id = "anthropic:claude-haiku-5-5" }, configured_default_model_id = "anthropic:claude-haiku-5-5" },
+  { agent_id = "coder", name = "Coder", description = "Edits in its own git worktree", model = { model_id = "llama-cpp:qwen3-coder-30b-a3b" }, configured_default_model_id = "llama-cpp:qwen3-coder-30b-a3b" },
+  { agent_id = "reviewer", name = "Reviewer", description = "Runs the checks and reports", model = { model_id = "anthropic:claude-sonnet-5-5" }, configured_default_model_id = "anthropic:claude-sonnet-5-5" },
+], orphaned_overrides = [] }
+
+# A settled chat in the first frame; the app is told the delegate routes changed.
+[[step]]
+at = 0
+notify = { method = "session/update", params = { sessionId = "film", update = { sessionUpdate = "user_message_chunk", messageId = "u0", content = { type = "text", text = "Can you split the tokenizer out of parser.rs? It has grown past 1,200 lines." } }, _meta = { querymt = { runId = "r0" } } } }
+
+[[step]]
+at = 0
+state = "running"
+
+[[step]]
+at = 0
+wps = 5000
+stream = '''## Splitting the tokenizer
+
+Yes. I would move it in three small steps:
+
+- extract `Token` and `Lexer` into `lexer.rs`
+- make `Parser` take a `Lexer` instead of a `&str`
+- keep the public `parse()` function as it is
+
+Nothing outside `parser.rs` has to change.'''
+
+[[step]]
+at = 0.04
+end_turn = "end_turn"
+
+[[step]]
+at = 0.1
+notify = { method = "_querymt/session/delegateModelsChanged", params = { sessionId = "film" } }
+
+# Beat 1: Session options, delegate routing.
+[[step]]
+at = 1.4
+hover = "composer-options-wrap"
+
+[[step]]
+at = 2.2
+click = "composer-options-wrap"
+zoom = false
+caption = "Each delegate of the team runs on its own model"
+
+[[step]]
+at = 3.8
+hover = "open-delegates"
+
+[[step]]
+at = 4.6
+click = "open-delegates"
+zoom = false
+
+[[step]]
+at = 8
+press = "escape"
+
+# Beat 2: give the team a task.
+[[step]]
+at = 9
+click = "composer-input"
+zoom = false
+
+[[step]]
+at = 9.4
+type = "Add rate limiting to the login endpoint."
+cps = 22
+
+[[step]]
+at = 11.4
+hover = "composer-send"
+
+[[step]]
+at = 12
+click = "composer-send"
+zoom = false
+caption = "Explorer reads, coder edits in its own worktree, reviewer checks"
+
+[[step]]
+at = 12.4
+state = "running"
+
+[[step]]
+at = 12.6
+wps = 9
+stream = "I will start with the explorer, which only reads."
+
+# Delegation 1: the explorer.
+[[step]]
+at = 14
+notify = { method = "session/update", params = { sessionId = "film", update = { sessionUpdate = "tool_call", toolCallId = "d1", title = "delegate", kind = "other", status = "in_progress", rawInput = { target_agent_id = "explorer", objective = "Find where login requests are handled and how requests are counted today. Read only, change nothing.", expected_output = "The files and functions involved, and where a limiter would fit." } }, _meta = { querymt = { runId = "r1" } } } }
+
+[[step]]
+at = 14.4
+notify = { method = "session/update", params = { sessionId = "film", update = { sessionUpdate = "subagent_update", sessionId = "child-explorer", title = "explorer", description = "Map the login code", state = { state = "running" }, _meta = { querymt = { delegationId = "del-1", stage = "executing" } } }, _meta = { querymt = { runId = "r1" } } } }
+
+[[step]]
+at = 14.8
+notify = { method = "session/update", params = { sessionId = "film", update = { sessionUpdate = "tool_call_update", toolCallId = "d1", content = [{ type = "session", sessionId = "child-explorer" }] }, _meta = { querymt = { runId = "r1" } } } }
+
+[[step]]
+at = 16.6
+notify = { method = "session/update", params = { sessionId = "film", update = { sessionUpdate = "subagent_update", sessionId = "child-explorer", title = "explorer", description = "Map the login code", state = { state = "idle" }, _meta = { querymt = { delegationId = "del-1" } } }, _meta = { querymt = { runId = "r1" } } } }
+
+[[step]]
+at = 16.8
+notify = { method = "session/update", params = { sessionId = "film", update = { sessionUpdate = "tool_call_update", toolCallId = "d1", status = "completed" }, _meta = { querymt = { runId = "r1" } } } }
+
+# Delegation 2: the coder.
+[[step]]
+at = 17
+notify = { method = "session/update", params = { sessionId = "film", update = { sessionUpdate = "tool_call", toolCallId = "d2", title = "delegate", kind = "other", status = "in_progress", rawInput = { target_agent_id = "coder", objective = "Add a per-client rate limit to the login endpoint. Work in your own git worktree and commit the result.", expected_output = "A commit with the limiter and its tests." } }, _meta = { querymt = { runId = "r1" } } } }
+
+[[step]]
+at = 17.4
+notify = { method = "session/update", params = { sessionId = "film", update = { sessionUpdate = "subagent_update", sessionId = "child-coder", title = "coder", description = "Add the rate limiter", state = { state = "running" }, _meta = { querymt = { delegationId = "del-2", stage = "executing" } } }, _meta = { querymt = { runId = "r1" } } } }
+
+[[step]]
+at = 17.8
+notify = { method = "session/update", params = { sessionId = "film", update = { sessionUpdate = "tool_call_update", toolCallId = "d2", content = [{ type = "session", sessionId = "child-coder" }] }, _meta = { querymt = { runId = "r1" } } } }
+
+[[step]]
+at = 20.6
+notify = { method = "session/update", params = { sessionId = "film", update = { sessionUpdate = "subagent_update", sessionId = "child-coder", title = "coder", description = "Add the rate limiter", state = { state = "idle" }, _meta = { querymt = { delegationId = "del-2" } } }, _meta = { querymt = { runId = "r1" } } } }
+
+[[step]]
+at = 20.8
+notify = { method = "session/update", params = { sessionId = "film", update = { sessionUpdate = "tool_call_update", toolCallId = "d2", status = "completed" }, _meta = { querymt = { runId = "r1" } } } }
+
+# Delegation 3: the reviewer.
+[[step]]
+at = 21
+notify = { method = "session/update", params = { sessionId = "film", update = { sessionUpdate = "tool_call", toolCallId = "d3", title = "delegate", kind = "other", status = "in_progress", rawInput = { target_agent_id = "reviewer", objective = "Review the coder's commit and run the tests. Report problems; do not edit files.", expected_output = "Whether the change is correct and the tests pass." } }, _meta = { querymt = { runId = "r1" } } } }
+
+[[step]]
+at = 21.4
+notify = { method = "session/update", params = { sessionId = "film", update = { sessionUpdate = "subagent_update", sessionId = "child-reviewer", title = "reviewer", description = "Review the change", state = { state = "running" }, _meta = { querymt = { delegationId = "del-3", stage = "executing" } } }, _meta = { querymt = { runId = "r1" } } } }
+
+[[step]]
+at = 21.8
+notify = { method = "session/update", params = { sessionId = "film", update = { sessionUpdate = "tool_call_update", toolCallId = "d3", content = [{ type = "session", sessionId = "child-reviewer" }] }, _meta = { querymt = { runId = "r1" } } } }
+
+[[step]]
+at = 23.8
+notify = { method = "session/update", params = { sessionId = "film", update = { sessionUpdate = "subagent_update", sessionId = "child-reviewer", title = "reviewer", description = "Review the change", state = { state = "idle" }, _meta = { querymt = { delegationId = "del-3" } } }, _meta = { querymt = { runId = "r1" } } } }
+
+[[step]]
+at = 24
+notify = { method = "session/update", params = { sessionId = "film", update = { sessionUpdate = "tool_call_update", toolCallId = "d3", status = "completed" }, _meta = { querymt = { runId = "r1" } } } }
+
+# Beat 3: the answer, as a message of its own (a new message id), below the delegate rows.
+[[step]]
+at = 24.4
+notify = { method = "session/update", params = { sessionId = "film", update = { sessionUpdate = "agent_message_chunk", messageId = "a1-final", content = { type = "text", text = "The explorer found the handler in `src/auth.rs`. The coder added a per-client limiter in its own worktree and committed it, and the reviewer ran `cargo test`: all green.\n\n" } }, _meta = { querymt = { runId = "r1" } } } }
+caption = "You decide whether to take the result"
+
+[[step]]
+at = 26.4
+notify = { method = "session/update", params = { sessionId = "film", update = { sessionUpdate = "agent_message_chunk", messageId = "a1-final", content = { type = "text", text = "You decide whether to bring the commit into your branch." } }, _meta = { querymt = { runId = "r1" } } } }
+
+[[step]]
+at = 28.0
+end_turn = "end_turn"
+
+[[step]]
+at = 30.1
+end = true

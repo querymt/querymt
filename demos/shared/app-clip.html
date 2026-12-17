@@ -13,6 +13,7 @@
     {{END_AT}}      when the end card starts
     {{END_S}}       the end card's length in seconds
     {{PANEL_VIDEO}} the panel's <video> element, or nothing when the clip has no panel track
+    BACKDROP        the clip's backdrop.html (a desktop shown in place of the app window), or nothing
 
   Everything that moves is a paused GSAP timeline built from window.QMT_FILM
   (assets/film.js) and the clip's variables. No wall clock, no random, no
@@ -33,6 +34,8 @@
     {"id":"drift","type":"boolean","label":"Play the drift@ camera shots (slow moves an animated image can do without)","default":true},
     {"id":"keycaps","type":"boolean","label":"Key caps on press steps","default":true},
     {"id":"annotations","type":"boolean","label":"Spotlight and callout marks","default":true},
+    {"id":"caption_position","type":"string","label":"Captions: bottom or top of the frame","default":"bottom"},
+    {"id":"chrome","type":"boolean","label":"Window chrome: rounded corners, shadow and the three window buttons (false for a clip that is itself a screenshot of the page)","default":true},
     {"id":"accent","type":"color","label":"Accent","default":"#f97316"}
   ]'
 >
@@ -296,6 +299,7 @@
       data-height="1080"
     >
       <div id="bg"></div>
+      {{BACKDROP}}
 
       <div id="world">
         <div id="win">
@@ -587,6 +591,19 @@
           dot.style.height = 12 * s + "px";
         });
         win.style.borderRadius = 10 * s + "px";
+        if (vars.chrome === false) {
+          // A bare window: the clip stands in for a screenshot on a page that frames it.
+          win.style.borderRadius = "0";
+          win.style.boxShadow = "none";
+          lights.style.display = "none";
+        }
+
+        // A clip with a backdrop.html shows that desktop instead of the app window (the quick
+        // panel floats over other apps). The footage stays in the tree, invisible, so its timing holds.
+        if (q("backdrop")) {
+          win.style.opacity = "0";
+          q("bg").style.display = "none";
+        }
 
         var accent = vars.accent || "#f97316";
         document.documentElement.style.setProperty("--accent", accent);
@@ -991,7 +1008,7 @@
         // ---- Key caps: a press step shows its keys in a glass tray, and they dip as they are pressed.
         if (vars.keycaps !== false) {
           var keysEl = q("keys");
-          if ((film.captions || []).length) keysEl.style.bottom = "152px";
+          if ((film.captions || []).length && vars.caption_position !== "top") keysEl.style.bottom = "152px";
           (film.events || []).forEach(function (e) {
             if (e.kind !== "press" || !e.key) return;
             var labels = keyLabels(e.key);
@@ -1087,6 +1104,11 @@
         // Captions: fade and lift in at `from`, out at `to`.
         var cap = q("caption");
         var capText = cap.querySelector("span");
+        // A clip whose action is at the foot of the window (a composer) keeps them on top.
+        if (vars.caption_position === "top") {
+          cap.style.bottom = "auto";
+          cap.style.top = "54px";
+        }
         (film.captions || []).forEach(function (c) {
           var from = T0 + c.from;
           var to = Math.min(END_AT, T0 + c.to);

@@ -35,6 +35,7 @@ impl QmtApp {
                 let (t_peer, t_pid, t_model) = (peer_id.clone(), pid.clone(), model.clone());
                 h_flex()
                     .id(kit::keyed("share-model", format!("{peer_id}/{pid}/{m}")))
+                    .test_support()
                     .gap_2p5()
                     .px_3()
                     .py_1p5()

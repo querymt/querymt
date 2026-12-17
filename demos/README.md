@@ -29,7 +29,7 @@ flowchart LR
 From the repository root:
 
 ```bash
-demos/film.sh prompt-and-reply        # one clip
+demos/film.sh switch-model           # one clip
 demos/film.sh --all                   # every clip under demos/clips/
 demos/film.sh --no-film quick-chat    # re-render from the footage already in target/film/
 ```
@@ -54,12 +54,19 @@ The scene's `name` must equal the clip's folder name.
 
 | Clip | Shows |
 |---|---|
-| `prompt-and-reply` | a prompt, and a Markdown reply streaming in |
-| `quick-chat` | the quick panel over a session, sent into the main window |
+| `quick-chat` | the quick panel over another app (a browser on a pull request, `backdrop.html`): summon it, ask a question the agent answers with a command, a follow-up in the same conversation, Esc |
+| `quick-status` | the quick panel as a status board over a notes app: Cmd+P lists the sessions, two running ones show their progress live, Cmd+1 and Cmd+2 open them |
+| `switch-model` | mid-chat, the model picker (Cmd+M): from a cloud model to a local one, and the next turn runs on it |
+| `mesh-model` | the mesh story's last step: pick a model that runs on another machine (odin-gpu) from the laptop's picker |
+| `recipe-paste` | Cmd+M, paste a `qmt://recipe/...` link into the search field: the preview, then the recipe is chosen and downloaded |
+| `recipe-pick` | Cmd+M, pick a local model from the picker's Recipes group |
+| `mcp-attach` | attach a saved MCP server to the session from the composer, and its tools join the turn |
+| `team` | the Coder Team profile: explorer, coder (in its own git worktree) and reviewer, each routed to a different model; the delegates run and the lead answers |
 | `mesh-enable` | a chat, then Mesh from the sidebar (wide), a zoom in on "Start a mesh" and its restart confirmation, a zoom out while the agent restarts with `--mesh`, then this machine's mesh identity and its peers |
 | `mesh-join` | an invite link on the clipboard: Join a mesh, the preview, the restart confirmation, the steps (turning mesh on, connecting), then the inviter's machine dialog |
 | `mesh-invite` | Invite machine: create a single-use link, its QR code, Copy, and the pending invite |
-| `mesh-share` | a machine opened in its dialog: Custom access, one provider added, saved |
+| `mesh-share` | a machine opened in its dialog: Custom access, one local provider added (cloud providers cannot be shared), saved |
+| `hero-dark`, `hero-light` | the landing page's hero: the `readme-ask` story at 16:9 with the camera still and a bare window (`chrome: false`, `frame: 1`), one cut per theme. The site plays it in place of its Start page screenshot, so its first frame is the screenshot. The page's hero stage is 16:9 as well, so the whole frame shows |
 | `readme-ask` | the README clip: it opens on the Start page, a prompt is typed there and sent with the Start button, the session opens, four tool rows land (search, read, edit, `cargo test`), a short reply streams in, then the turn's diff opens beside the chat. The camera moves twice: in, and out again; one framing holds for everything between. A halo lights the two controls the cursor presses. No cards, no captions; made into an animated WebP with `demos/webp.sh` |
 
 The mesh clips click through the app's real mesh code (`set_mesh_enabled`, the join flow, `createInvite`, `setPeerAccess`). Only the restarted `qmtcode` and the other machines are scripted
@@ -167,7 +174,9 @@ Per clip, `publish.sh`:
 3. replaces the clip's entry in `demos/manifest.json` (5 minutes' cache; a local copy is left in
    `target/demos/web/manifest.json`) and prints the `<video>` and Markdown snippets.
 
-`manifest.json` lists, per clip: `title`, `width`, `height`, `duration`, `poster`, `sources` (`src`,
+`manifest.json` lists, per clip: `title`, `width`, `height`, `duration`, `footage` (`start` and `end` in
+seconds: the film between the 2.5 s cards, which pages play alone), `captions` (`text`, `from`, `to`, on the
+master's timeline, from the scene's `caption` steps), `poster` (the first frame of the footage), `sources` (`src`,
 `type`, `bytes`, AV1 first), `webp` (`src`, `bytes`, or `null`), the `commit` it was made from (`-dirty` when `demos/` or
 `crates/querymt-gpui` had changes) and when it was `published`. The website reads it at build time.
 Two publishes at once can lose one's manifest entries; run it again.
@@ -239,6 +248,12 @@ Everything generated is under `target/` or in the store; nothing is committed ex
 For a click that gets a cursor, a click ring and a zoom, give the step a target (`click = "composer-input"`).
 Typing, hovering and scrolling get a cursor move; only clicks, typing with a known field and `mark` steps zoom.
 A click that only navigates can say `zoom = false` to keep the view wide.
+
+A clip about something that floats over other apps (the quick panel) puts a `backdrop.html` next to its scene: `build.mjs` inlines it as the desktop, and the main window's footage is hidden, so only the panel track is shown over it. See `demos/clips/quick-chat/backdrop.html`; the backdrop is neutral presentation, not QueryMT's UI.
+
+### House style
+
+Clips that follow `readme-ask`: `frame` 0.9 on the `dark` background, `zoom` 1.0 with a wide camera (the picker and the composer are further apart than a 1.55x view holds), `caption_position` `top`, at most four captions, a settled chat to start from (`runId = "r0"` for the scripted opener), and as few transitions as will do. Keep the title and end cards. Mesh sharing lists only local providers.
 Typing in the quick panel has no known position yet, so it moves no cursor.
 
 ## Composition variables
@@ -260,6 +275,8 @@ Set in `clip.json`; any left out use the default.
 | `drift` | boolean | `true` | play the `drift@` camera shots; `false` holds the view instead (for an animated image) |
 | `keycaps` | boolean | `true` | show the keys of a `press` step as key caps (`cmd-enter` is ⌘ ↵) in a tray at the bottom of the frame |
 | `annotations` | boolean | `true` | draw `spot` and `call` marks (below) |
+| `caption_position` | `bottom` or `top` | `bottom` | where captions sit; the house style is `top`, so a caption never covers the composer or the picker |
+| `chrome` | boolean | `true` | the window's rounded corners, shadow and macOS buttons; `false` draws a bare window (the hero clips, with `frame` 1) |
 
 The title and end cards are 2.5 seconds each (`TITLE_S` and `END_S` in `build.mjs`), so the video is
 the footage plus 5 seconds.

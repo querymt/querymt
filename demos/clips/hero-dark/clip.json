@@ -1,0 +1,11 @@
+{
+  "title": "QueryMT Desktop",
+  "subtitle": "",
+  "show_title_card": false,
+  "show_end_card": false,
+  "frame": 1.0,
+  "zoom": 1.0,
+  "chrome": false,
+  "drift": false,
+  "background": "dark"
+}
