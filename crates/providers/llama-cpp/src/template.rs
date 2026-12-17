@@ -345,7 +345,10 @@ fn render_template(
         ))
     })?;
 
-    let reasoning_format = ReasoningFormat::detect(&prompt);
+    let reasoning_format = ReasoningFormat::detect(
+        &prompt,
+        is_inkling_model(&template, architecture.as_deref(), model_name.as_deref()),
+    );
     let starts_in_thinking = prompt_starts_in_thinking(&prompt, reasoning_format);
 
     let prompt_tail = truncate_str_tail(&prompt, 1200);
@@ -368,6 +371,30 @@ fn render_template(
         reasoning_format,
         tools: tools.map(<[Tool]>::to_vec).unwrap_or_default(),
     })
+}
+
+/// Whether the model writes Inkling replies: the chat template is Inkling's, or it names no
+/// other format and the model's metadata says Inkling. The same selection picks the Inkling
+/// tool grammar ([`ToolFormat::detect`]); the rendered prompt has no say.
+fn is_inkling_model(template: &str, architecture: Option<&str>, model_name: Option<&str>) -> bool {
+    inkling::is_inkling(template)
+        || ToolFormat::detect(template, architecture, model_name) == Some(ToolFormat::Inkling)
+}
+
+/// The reply format of a prompt built for `model` without tools, from the same template
+/// [`apply_template_for_thinking`] would use.
+pub(crate) fn reasoning_format_for(
+    model: &Arc<LlamaModel>,
+    cfg: &LlamaCppConfig,
+    prompt: &str,
+) -> ReasoningFormat {
+    let architecture = model.meta_val_str("general.architecture").ok();
+    let model_name = model.meta_val_str("general.name").ok();
+    let template = select_template(model, cfg, false).unwrap_or_default();
+    ReasoningFormat::detect(
+        prompt,
+        is_inkling_model(&template, architecture.as_deref(), model_name.as_deref()),
+    )
 }
 
 /// Whether `token` is an id of a vocabulary with `n_tokens` entries.
@@ -465,7 +492,7 @@ fn rewrite_generation_tags(template: &str) -> String {
         .into_owned()
 }
 
-fn known_preserved_tokens() -> Vec<String> {
+pub(crate) fn known_preserved_tokens() -> Vec<String> {
     [
         "<tool_call>",
         "</tool_call>",

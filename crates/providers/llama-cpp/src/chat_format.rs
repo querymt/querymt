@@ -419,6 +419,8 @@ json-tool-name ::= {json_names}
 /// text when the reply was cut. Text before the first header is read as answer text.
 pub(crate) fn parse_inkling_blocks(text: &str) -> ParsedFormat {
     fn join(into: &mut String, piece: &str) {
+        let piece = piece.replace(inkling::STOP, "");
+        let piece = piece.trim();
         if piece.is_empty() {
             return;
         }
@@ -427,31 +429,59 @@ pub(crate) fn parse_inkling_blocks(text: &str) -> ParsedFormat {
         }
         into.push_str(piece);
     }
-    fn until_end(block: &str) -> &str {
-        block.find(inkling::END).map_or(block, |end| &block[..end])
+    /// The text after the next header in `text`, where the next block starts.
+    fn next_block(text: &str) -> Option<&str> {
+        text.find(inkling::HEADER)
+            .map(|pos| &text[pos + inkling::HEADER.len()..])
+    }
+    /// A text block's body up to `<|end_message|>`, and what follows the block.
+    fn until_end(block: &str) -> (&str, &str) {
+        match block.find(inkling::END) {
+            Some(end) => (&block[..end], &block[end + inkling::END.len()..]),
+            None => (block, ""),
+        }
     }
 
-    let text = text.replace(inkling::STOP, "");
-    let mut segments = text.split(inkling::HEADER);
     let mut content = String::new();
     let mut thinking = String::new();
     let mut calls = Vec::new();
 
     // What comes before the first header belongs to no block.
-    if let Some(first) = segments.next() {
-        join(&mut content, first.trim());
-    }
-    for segment in segments {
-        if let Some(rest) = segment.strip_prefix(inkling::THINK) {
-            join(&mut thinking, until_end(rest).trim());
-        } else if let Some(rest) = segment.strip_prefix(inkling::TEXT) {
-            join(&mut content, until_end(rest).trim());
-        } else if let Some((header_name, rest)) = segment.split_once(inkling::TOOL_JSON) {
-            // A call that was cut off before its JSON was complete is dropped.
-            if let Some(call) = parse_inkling_call(header_name.trim(), until_end(rest).trim()) {
-                calls.push(call);
+    let first_end = text.find(inkling::HEADER).unwrap_or(text.len());
+    join(&mut content, &text[..first_end]);
+    let mut block = next_block(text);
+    while let Some(rest) = block {
+        block = if let Some(body) = rest.strip_prefix(inkling::THINK) {
+            let (body, after) = until_end(body);
+            join(&mut thinking, body);
+            next_block(after)
+        } else if let Some(body) = rest.strip_prefix(inkling::TEXT) {
+            let (body, after) = until_end(body);
+            join(&mut content, body);
+            next_block(after)
+        } else if let Some((header_name, json)) = rest
+            .split_once(inkling::TOOL_JSON)
+            .filter(|(name, _)| !name.contains(inkling::END) && !name.contains(inkling::HEADER))
+        {
+            // The call's JSON is read as one value before any framing after it, so marker
+            // text inside its strings is argument data. A call that was cut off before its
+            // JSON was complete is dropped.
+            let mut values = serde_json::Deserializer::from_str(json).into_iter::<Value>();
+            match values.next() {
+                Some(Ok(value)) => {
+                    let end = values.byte_offset();
+                    if let Some(call) =
+                        parse_inkling_call(header_name.trim(), json[..end].trim(), &value)
+                    {
+                        calls.push(call);
+                    }
+                    next_block(&json[end..])
+                }
+                _ => next_block(until_end(json).1),
             }
-        }
+        } else {
+            next_block(rest)
+        };
     }
 
     ParsedFormat {
@@ -462,8 +492,7 @@ pub(crate) fn parse_inkling_blocks(text: &str) -> ParsedFormat {
 }
 
 /// One call: `{"name":"NAME","args":{…}}`. The name of the header is used when the JSON has none.
-fn parse_inkling_call(header_name: &str, raw: &str) -> Option<ToolCall> {
-    let value: Value = serde_json::from_str(raw).ok()?;
+fn parse_inkling_call(header_name: &str, raw: &str, value: &Value) -> Option<ToolCall> {
     let name = value
         .get("name")
         .and_then(Value::as_str)
@@ -1635,6 +1664,33 @@ mod inkling_tests {
         let args: Value = serde_json::from_str(&calls[0].function.arguments).unwrap();
         assert_eq!(args["command"], "echo '<tool_call>'");
         assert_eq!(args["env"]["A"], serde_json::json!([1, 2]));
+    }
+
+    /// The grammar lets a JSON string hold the block markers themselves (an edit to this very
+    /// file, say). They are argument data, not framing, and the call after it still counts.
+    #[test]
+    fn inkling_markers_inside_json_strings_are_argument_data() {
+        let command = "printf '<|message_model|>x<|content_invoke_tool_json|>{}<|end_message|><|content_model_end_sampling|>'";
+        let first = format!(
+            "<|message_model|>shell<|content_invoke_tool_json|>{}<|end_message|>",
+            serde_json::json!({"name": "shell", "args": {"command": command}})
+        );
+        let reply = format!(
+            "<|message_model|><|content_text|>Running.<|end_message|>{first}{CALL}<|content_model_end_sampling|>"
+        );
+        let parsed = parse_inkling_blocks(&reply);
+        assert_eq!(parsed.content, "Running.");
+        let calls = parsed.tool_calls.expect("two calls");
+        let commands: Vec<String> = calls
+            .iter()
+            .map(|call| {
+                serde_json::from_str::<Value>(&call.function.arguments).unwrap()["command"]
+                    .as_str()
+                    .unwrap()
+                    .to_string()
+            })
+            .collect();
+        assert_eq!(commands, [command, "ls -la /tmp"]);
     }
 
     #[test]

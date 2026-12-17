@@ -7,7 +7,7 @@ use crate::lora::{Models, new_target_context};
 use crate::messages;
 use crate::multimodal::MediaInputs;
 use crate::response::{GeneratedText, GenerationTermination};
-use crate::text_context::{Holder, TargetSlot, TextContext, TextRequest, acquire_text};
+use crate::text_context::{Holder, TargetKept, TargetSlot, TextContext, TextRequest, acquire_text};
 use crate::tools::prefill::prefill_bounds;
 use crate::tools::sampler::{SamplingParams, build_fallback_sampler, build_standard_sampler};
 use futures::channel::mpsc;
@@ -155,29 +155,33 @@ pub(crate) fn thinking_budget_for(
     ThinkingBudget::new(Some(capped), result)
 }
 
+/// Where the decode loop may go: the size of its batches and the position it stops at.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct DecodeBounds {
+    pub(crate) n_batch: usize,
+    pub(crate) n_len_total: i32,
+}
+
 /// Feed `text` into the context as if the model had generated it, so the next
 /// sampled token continues after it. Tokens are decoded in chunks of at most
 /// `n_batch`. Returns the number of tokens added, or `None` when they would
 /// not fit in the remaining output budget.
-#[allow(clippy::too_many_arguments)]
 pub(crate) fn force_text(
     model: &LlamaModel,
-    ctx: &mut llama_cpp_2::context::LlamaContext<'_>,
+    kept: &mut TargetKept<'_>,
     batch: &mut LlamaBatch,
-    n_batch: usize,
     sampler: &mut impl crate::tools::sampler::AcceptToken,
     text: &str,
     n_cur: &mut i32,
-    n_len_total: i32,
-    held: &mut Vec<llama_cpp_2::token::LlamaToken>,
+    bounds: DecodeBounds,
 ) -> Result<Option<u32>, LLMError> {
     let tokens = model.vocab().tokenize(text.as_bytes(), false, true);
-    if tokens.is_empty() || *n_cur + tokens.len() as i32 >= n_len_total {
+    if tokens.is_empty() || *n_cur + tokens.len() as i32 >= bounds.n_len_total {
         return Ok(None);
     }
     let last = tokens.len() - 1;
     let mut index = 0;
-    for chunk in tokens.chunks(n_batch.max(1)) {
+    for chunk in tokens.chunks(bounds.n_batch.max(1)) {
         batch.clear();
         for token in chunk {
             batch
@@ -187,8 +191,10 @@ pub(crate) fn force_text(
             index += 1;
             sampler.accept_token(*token);
         }
-        ctx.decode(batch).map_err(crate::context::decode_error)?;
-        held.extend_from_slice(chunk);
+        kept.ctx
+            .decode(batch)
+            .map_err(crate::context::decode_error)?;
+        kept.tokens.extend_from_slice(chunk);
     }
     log::debug!(
         "thinking_budget spent; forced end of reasoning ({} tokens)",
@@ -201,15 +207,13 @@ pub(crate) fn force_text(
 /// single token, so they are rendered even when they are special tokens.
 fn preserved_token_set(
     model: &Arc<LlamaModel>,
-    result: Option<&ChatTemplateResult>,
+    preserved_tokens: &[String],
 ) -> HashSet<llama_cpp_2::token::LlamaToken> {
     let mut preserved = HashSet::new();
-    if let Some(result) = result {
-        for token_str in &result.preserved_tokens {
-            let tokens = model.vocab().tokenize(token_str.as_bytes(), false, true);
-            if tokens.len() == 1 {
-                preserved.insert(tokens[0]);
-            }
+    for token_str in preserved_tokens {
+        let tokens = model.vocab().tokenize(token_str.as_bytes(), false, true);
+        if tokens.len() == 1 {
+            preserved.insert(tokens[0]);
         }
     }
     preserved
@@ -220,6 +224,10 @@ pub(crate) struct RequestContext {
     pub(crate) params: LlamaContextParams,
     pub(crate) n_ctx: u32,
     pub(crate) n_batch: u32,
+    /// The output budget the context was sized for.
+    pub(crate) max_tokens: u32,
+    /// The positions the request may fill: prompt plus `max_tokens`.
+    pub(crate) n_len_total: i32,
 }
 
 /// Size a context for a prompt of `input` tokens and `max_tokens`: the configured
@@ -234,7 +242,8 @@ pub(crate) fn request_context(
     max_tokens: u32,
     has_multimodal: bool,
 ) -> Result<RequestContext, LLMError> {
-    let (_, _, n_ctx) = prefill_bounds(input, max_tokens, cfg.n_ctx, model.n_ctx_train())?;
+    let (_, n_len_total, n_ctx) =
+        prefill_bounds(input, max_tokens, cfg.n_ctx, model.n_ctx_train())?;
     let n_batch = settings.n_batch(n_ctx.get());
     let n_ubatch = settings.n_ubatch(n_batch, has_multimodal);
     let mut params = LlamaContextParams::default()
@@ -251,6 +260,8 @@ pub(crate) fn request_context(
         params: settings.apply(params)?,
         n_ctx: n_ctx.get(),
         n_batch,
+        max_tokens,
+        n_len_total,
     })
 }
 
@@ -359,18 +370,21 @@ fn decode_prompt_tokens(
 /// Get a context that holds `tokens` for the text paths: the kept context prepared for
 /// them, or a context of their own when there is no `slot`. Errors are worded like the
 /// context creation and prompt decoding they replace.
-#[allow(clippy::too_many_arguments)]
 pub(crate) fn acquire_text_context<'a, 'm>(
     models: Models<'m>,
     cfg: &LlamaCppConfig,
     backend: &llama_cpp_2::llama_backend::LlamaBackend,
-    ctx_params: LlamaContextParams,
-    effective_n_ctx: u32,
+    context: RequestContext,
     tokens: &[llama_cpp_2::token::LlamaToken],
-    max_tokens: u32,
     slot: Option<&'a mut TargetSlot<'m>>,
     cancelled: &dyn Fn() -> bool,
 ) -> Result<TextContext<'a, 'm>, LLMError> {
+    let RequestContext {
+        params: ctx_params,
+        n_ctx: effective_n_ctx,
+        max_tokens,
+        ..
+    } = context;
     let model = models.target;
     let needed = u32::try_from(tokens.len())
         .ok()
@@ -423,14 +437,25 @@ pub(crate) fn acquire_text_context<'a, 'm>(
     })
 }
 
+/// How much a reply may hold and how it is sampled.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct OutputParams {
+    pub(crate) max_tokens: u32,
+    /// `None`: the configured temperature.
+    pub(crate) temperature: Option<f32>,
+}
+
 /// Generate a complete (non-streaming) completion for `prompt`, using MTP
 /// speculative decoding when configured and no images are attached.
+///
+/// `preserved_tokens` are special tokens written out as text, such as a chat
+/// format's markers the reply parser reads; a raw completion passes none.
 pub(crate) fn generate<'m>(
     models: Models<'m>,
     cfg: &LlamaCppConfig,
     prompt: &str,
-    max_tokens: u32,
-    temperature: Option<f32>,
+    preserved_tokens: &[String],
+    limits: OutputParams,
     media: MediaInputs<'_>,
     mut slot: Option<&mut TargetSlot<'m>>,
 ) -> Result<GeneratedText, LLMError> {
@@ -438,8 +463,8 @@ pub(crate) fn generate<'m>(
         models,
         cfg,
         prompt,
-        max_tokens,
-        temperature,
+        preserved_tokens,
+        limits,
         media,
         slot.as_deref_mut(),
     );
@@ -465,11 +490,15 @@ fn generate_inner<'a, 'm>(
     models: Models<'m>,
     cfg: &LlamaCppConfig,
     prompt: &str,
-    max_tokens: u32,
-    temperature: Option<f32>,
+    preserved_tokens: &[String],
+    limits: OutputParams,
     media: MediaInputs<'_>,
     slot: Option<&'a mut TargetSlot<'m>>,
 ) -> Result<GeneratedText, LLMError> {
+    let OutputParams {
+        max_tokens,
+        temperature,
+    } = limits;
     let model = models.target;
     let MediaInputs {
         ctx: mm_ctx,
@@ -478,14 +507,15 @@ fn generate_inner<'a, 'm>(
     if cfg.speculative.is_some() && bitmaps.is_empty() {
         let mut output = String::new();
         let mut decoder = encoding_rs::UTF_8.new_decoder();
-        let preserved = preserved_token_set(model, None);
+        let preserved = preserved_token_set(model, preserved_tokens);
         let stats = crate::mtp::run_mtp(
             models,
             cfg,
-            prompt,
-            max_tokens,
-            temperature,
-            None,
+            crate::mtp::MtpRequest {
+                prompt,
+                limits,
+                sampler: None,
+            },
             slot,
             &|| false,
             |token| {
@@ -631,17 +661,7 @@ fn generate_inner<'a, 'm>(
             max_tokens,
             mm_ctx.is_some(),
         )?;
-        let text = acquire_text_context(
-            models,
-            cfg,
-            &backend,
-            own.params,
-            own.n_ctx,
-            &tokens,
-            max_tokens,
-            slot,
-            &|| false,
-        )?;
+        let text = acquire_text_context(models, cfg, &backend, own, &tokens, slot, &|| false)?;
         n_batch = text.n_batch;
         n_past = tokens.len() as i32;
         input_tokens = text.prepared.processed;
@@ -664,7 +684,7 @@ fn generate_inner<'a, 'm>(
     let mut output = String::new();
     let mut termination = GenerationTermination::MaxTokens;
     let mut decoder = encoding_rs::UTF_8.new_decoder();
-    let preserved = preserved_token_set(model, None);
+    let preserved = preserved_token_set(model, preserved_tokens);
     while n_cur < n_len_total {
         let token = if backend_sampling {
             kept.ctx
@@ -726,42 +746,34 @@ fn generate_inner<'a, 'm>(
 /// evaluation so that image data is encoded into the KV-cache before generation begins.
 /// The prompt in `result` must already contain the media marker tokens at the correct
 /// positions (injected by `messages_to_json` → `apply_template_for_thinking`).
-#[allow(clippy::too_many_arguments)]
 pub(crate) fn generate_streaming_with_thinking<'m>(
     models: Models<'m>,
     cfg: &LlamaCppConfig,
     result: &ChatTemplateResult,
-    max_tokens: u32,
-    temperature: Option<f32>,
+    limits: OutputParams,
     tx: &mpsc::UnboundedSender<Result<querymt::chat::StreamChunk, LLMError>>,
     media: MediaInputs<'_>,
     mut slot: Option<&mut TargetSlot<'m>>,
 ) -> Result<(Usage, GenerationTermination), LLMError> {
-    let outcome = generate_streaming_inner(
-        models,
-        cfg,
-        result,
-        max_tokens,
-        temperature,
-        tx,
-        media,
-        slot.as_deref_mut(),
-    );
+    let outcome =
+        generate_streaming_inner(models, cfg, result, limits, tx, media, slot.as_deref_mut());
     release_after_failure(slot, &outcome);
     outcome
 }
 
-#[allow(clippy::too_many_arguments)]
 fn generate_streaming_inner<'a, 'm>(
     models: Models<'m>,
     cfg: &LlamaCppConfig,
     result: &ChatTemplateResult,
-    max_tokens: u32,
-    temperature: Option<f32>,
+    limits: OutputParams,
     tx: &mpsc::UnboundedSender<Result<querymt::chat::StreamChunk, LLMError>>,
     media: MediaInputs<'_>,
     slot: Option<&'a mut TargetSlot<'m>>,
 ) -> Result<(Usage, GenerationTermination), LLMError> {
+    let OutputParams {
+        max_tokens,
+        temperature,
+    } = limits;
     let model = models.target;
     let MediaInputs {
         ctx: mm_ctx,
@@ -771,14 +783,15 @@ fn generate_streaming_inner<'a, 'm>(
         let mut stream_state = result.streaming_state();
         let mut reasoning = result.reasoning_counter();
         let mut decoder = encoding_rs::UTF_8.new_decoder();
-        let preserved = preserved_token_set(model, Some(result));
+        let preserved = preserved_token_set(model, &result.preserved_tokens);
         let stats = crate::mtp::run_mtp(
             models,
             cfg,
-            &result.prompt,
-            max_tokens,
-            temperature,
-            None,
+            crate::mtp::MtpRequest {
+                prompt: &result.prompt,
+                limits,
+                sampler: None,
+            },
             slot,
             // The consumer is checked before each prompt batch.
             &|| tx.is_closed(),
@@ -913,9 +926,7 @@ fn generate_streaming_inner<'a, 'm>(
             max_tokens,
             mm_ctx.is_some(),
         )?;
-        let text = acquire_text_context(
-            models, cfg, &backend, own.params, own.n_ctx, &tokens, max_tokens, slot, &gone,
-        )?;
+        let text = acquire_text_context(models, cfg, &backend, own, &tokens, slot, &gone)?;
         n_batch = text.n_batch;
         n_past = tokens.len() as i32;
         input_tokens = text.prepared.processed;
@@ -954,7 +965,7 @@ fn generate_streaming_inner<'a, 'm>(
     let mut reasoning = result.reasoning_counter();
     let mut termination = GenerationTermination::MaxTokens;
     let mut decoder = encoding_rs::UTF_8.new_decoder();
-    let preserved = preserved_token_set(model, Some(result));
+    let preserved = preserved_token_set(model, &result.preserved_tokens);
     let mut thinking_budget =
         thinking_budget_for(model, cfg.effective_thinking_budget(), result, max_tokens);
 
@@ -1018,14 +1029,15 @@ fn generate_streaming_inner<'a, 'm>(
         if let Some(forced) = thinking_budget.as_mut().and_then(|b| b.observe(&chunk))
             && let Some(added) = force_text(
                 model,
-                &mut kept.ctx,
+                kept,
                 &mut batch,
-                n_batch,
                 &mut sampler,
                 forced,
                 &mut n_cur,
-                n_len_total,
-                &mut kept.tokens,
+                DecodeBounds {
+                    n_batch,
+                    n_len_total,
+                },
             )?
         {
             output_tokens += added;

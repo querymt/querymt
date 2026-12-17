@@ -1,6 +1,7 @@
 use crate::backend::llama_backend;
 use crate::config::LlamaCppConfig;
 use crate::context::ContextSettings;
+use crate::generation::OutputParams;
 use crate::lora::{Models, new_target_context};
 use crate::pair::{Pair, SpecPair, finish_run};
 use crate::response::GenerationTermination;
@@ -80,22 +81,34 @@ fn validate_models(target: &LlamaModel, draft: &LlamaModel) -> Result<(), LLMErr
     Ok(())
 }
 
+/// What an MTP run generates.
+pub(crate) struct MtpRequest<'a> {
+    pub(crate) prompt: &'a str,
+    pub(crate) limits: OutputParams,
+    /// `None`: the standard sampler of the config and `limits.temperature`.
+    pub(crate) sampler: Option<ConstrainedSampler>,
+}
+
 /// Run MTP decoding and deliver each target-approved, non-EOG token immediately.
 ///
 /// The callback returns `false` to stop generation, for example after a stop
 /// sequence or when a stream receiver has disconnected.
-#[allow(clippy::too_many_arguments)]
 pub(crate) fn run_mtp<'m>(
     models: Models<'m>,
     cfg: &LlamaCppConfig,
-    prompt: &str,
-    max_tokens: u32,
-    temperature: Option<f32>,
-    sampler: Option<ConstrainedSampler>,
+    request: MtpRequest<'_>,
     slot: Option<&mut TargetSlot<'m>>,
     cancelled: &dyn Fn() -> bool,
     mut on_token: impl FnMut(LlamaToken) -> Result<Option<GenerationTermination>, LLMError>,
 ) -> Result<MtpRunStats, LLMError> {
+    let MtpRequest {
+        prompt,
+        limits: OutputParams {
+            max_tokens,
+            temperature,
+        },
+        sampler,
+    } = request;
     let speculative_cfg = cfg
         .speculative
         .as_ref()

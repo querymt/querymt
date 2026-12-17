@@ -6,6 +6,7 @@ use std::collections::VecDeque;
 use std::os::raw::{c_char, c_int, c_void};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Mutex, OnceLock};
+use std::time::{Duration, Instant};
 
 /// Get the global llama backend instance.
 ///
@@ -34,7 +35,8 @@ pub(crate) fn llama_backend() -> Result<std::sync::MutexGuard<'static, LlamaBack
 /// llama.cpp's own default and is only applied when a different mode was set before.
 ///
 /// `Off` drops llama.cpp's logs but keeps the last error lines (see [`install_error_capture`]),
-/// so a fatal abort can show what ggml reported just before it.
+/// so a fatal abort can show what ggml reported just before it. Leaving `Off` drops the kept
+/// lines: they are no longer added to, so they would only describe older operations.
 ///
 /// Takes the backend guard so callers hold it, as for every other use of the backend.
 pub(crate) fn apply_log_mode(_backend: &mut LlamaBackend, mode: LlamaCppLogMode) {
@@ -55,7 +57,10 @@ pub(crate) fn apply_log_mode(_backend: &mut LlamaBackend, mode: LlamaCppLogMode)
             );
             return;
         }
-        LlamaCppLogMode::Tracing => send_logs_to_tracing(LogOptions::default()),
+        LlamaCppLogMode::Tracing => {
+            send_logs_to_tracing(LogOptions::default());
+            recent_errors_lock().clear();
+        }
         LlamaCppLogMode::Off => install_error_capture(),
     }
     *applied = Some(mode);
@@ -70,6 +75,10 @@ const GGML_LOG_LEVEL_ERROR: c_int = 4;
 /// How many error lines are kept, and how long each may be.
 const RECENT_ERRORS: usize = 16;
 const ERROR_LINE_BYTES: usize = 512;
+/// How old a kept error line may be and still be shown with an abort and used to explain it.
+/// The buffer is process-wide, so older lines most likely belong to another operation, such
+/// as an earlier failed model load.
+const RECENT_ERROR_WINDOW: Duration = Duration::from_secs(30);
 
 type GgmlLogCallbackT = Option<unsafe extern "C" fn(c_int, *const c_char, *mut c_void)>;
 
@@ -79,18 +88,19 @@ unsafe extern "C" {
     fn llama_log_set(callback: GgmlLogCallbackT, user_data: *mut c_void);
 }
 
-/// The last error lines llama.cpp and ggml logged, oldest first. Only filled in log mode `off`;
-/// in the other modes the lines already go to stderr or to tracing.
-static RECENT_ERROR_LINES: Mutex<VecDeque<String>> = Mutex::new(VecDeque::new());
+/// The last error lines llama.cpp and ggml logged, oldest first, with the time each was logged.
+/// Only filled in log mode `off`; in the other modes the lines already go to stderr or to
+/// tracing.
+static RECENT_ERROR_LINES: Mutex<VecDeque<(Instant, String)>> = Mutex::new(VecDeque::new());
 
-fn recent_errors_lock() -> std::sync::MutexGuard<'static, VecDeque<String>> {
+fn recent_errors_lock() -> std::sync::MutexGuard<'static, VecDeque<(Instant, String)>> {
     RECENT_ERROR_LINES
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner)
 }
 
-/// Keep `line`, dropping the oldest when the list is full.
-fn push_error_line(lines: &mut VecDeque<String>, line: &str) {
+/// Keep `line`, logged at `at`, dropping the oldest when the list is full.
+fn push_error_line(lines: &mut VecDeque<(Instant, String)>, at: Instant, line: &str) {
     let line = line.trim_end();
     if line.is_empty() {
         return;
@@ -102,7 +112,16 @@ fn push_error_line(lines: &mut VecDeque<String>, line: &str) {
     while !line.is_char_boundary(end) {
         end -= 1;
     }
-    lines.push_back(line[..end].to_owned());
+    lines.push_back((at, line[..end].to_owned()));
+}
+
+/// The kept lines logged within [`RECENT_ERROR_WINDOW`] before `now`, oldest first.
+fn lines_before(lines: &VecDeque<(Instant, String)>, now: Instant) -> Vec<String> {
+    lines
+        .iter()
+        .filter(|(at, _)| now.saturating_duration_since(*at) <= RECENT_ERROR_WINDOW)
+        .map(|(_, line)| line.clone())
+        .collect()
 }
 
 /// A log callback that drops everything but error lines, which it keeps for the abort
@@ -112,7 +131,7 @@ unsafe extern "C" fn capture_error_log(level: c_int, text: *const c_char, _user_
         return;
     }
     let text = unsafe { std::ffi::CStr::from_ptr(text) }.to_string_lossy();
-    push_error_line(&mut recent_errors_lock(), &text);
+    push_error_line(&mut recent_errors_lock(), Instant::now(), &text);
 }
 
 /// Replace llama.cpp's logger with [`capture_error_log`]. The caller holds the backend guard.
@@ -145,12 +164,16 @@ static ABORT_CALLBACK_INSTALLED: AtomicBool = AtomicBool::new(false);
 unsafe extern "C" fn ggml_fatal_error_callback(error_message: *const std::os::raw::c_char) {
     if !error_message.is_null() {
         let msg = unsafe { std::ffi::CStr::from_ptr(error_message) }.to_string_lossy();
-        let recent: Vec<String> = recent_errors_lock().iter().cloned().collect();
+        let recent = lines_before(&recent_errors_lock(), Instant::now());
         // Use eprintln! directly since we're about to abort — log infrastructure
         // may not flush in time.
         eprintln!("\n[qmt-llama-cpp] FATAL: ggml/llama.cpp abort: {}", msg);
         if !recent.is_empty() {
-            eprintln!("[qmt-llama-cpp] ggml reported just before the abort:");
+            eprintln!(
+                "[qmt-llama-cpp] ggml errors logged in the last {} s (this process; possibly \
+                 by another operation):",
+                RECENT_ERROR_WINDOW.as_secs()
+            );
             for line in &recent {
                 eprintln!("[qmt-llama-cpp]   {line}");
             }
@@ -317,7 +340,7 @@ mod tests {
         let result = crate::provider::LlamaCppProvider::new(cfg);
         let _ = std::fs::remove_file(&path);
         assert!(result.is_err(), "a text file is not a model");
-        let recent: Vec<String> = recent_errors_lock().iter().cloned().collect();
+        let recent = lines_before(&recent_errors_lock(), Instant::now());
         assert!(
             !recent.is_empty(),
             "llama.cpp logged an error for the failed load"
@@ -326,25 +349,52 @@ mod tests {
 
     #[test]
     fn the_error_buffer_keeps_the_newest_lines_and_cuts_long_ones() {
+        let now = Instant::now();
         let mut buffer = VecDeque::new();
         for i in 0..RECENT_ERRORS + 4 {
-            push_error_line(&mut buffer, &format!("error {i}\n"));
+            push_error_line(&mut buffer, now, &format!("error {i}\n"));
         }
         assert_eq!(buffer.len(), RECENT_ERRORS);
-        assert_eq!(buffer.front().map(String::as_str), Some("error 4"));
+        assert_eq!(buffer.front().map(|(_, l)| l.as_str()), Some("error 4"));
         assert_eq!(
-            buffer.back().map(String::as_str),
+            buffer.back().map(|(_, l)| l.as_str()),
             Some(format!("error {}", RECENT_ERRORS + 3).as_str())
         );
 
-        push_error_line(&mut buffer, "   \n");
+        push_error_line(&mut buffer, now, "   \n");
         assert_eq!(buffer.len(), RECENT_ERRORS, "a blank line is not kept");
 
         // A cut inside a multi-byte character moves back to the boundary.
         let long = "é".repeat(ERROR_LINE_BYTES);
-        push_error_line(&mut buffer, &long);
-        let kept = buffer.back().unwrap();
+        push_error_line(&mut buffer, now, &long);
+        let (_, kept) = buffer.back().unwrap();
         assert!(kept.len() <= ERROR_LINE_BYTES);
         assert!(kept.chars().all(|c| c == 'é'));
+    }
+
+    /// A line from an earlier operation, such as a failed load minutes ago, is neither shown
+    /// with a later abort nor used to explain it.
+    #[test]
+    fn old_error_lines_do_not_explain_a_later_abort() {
+        let start = Instant::now();
+        let mut buffer = VecDeque::new();
+        push_error_line(&mut buffer, start, "CUDA error: out of memory");
+        push_error_line(
+            &mut buffer,
+            start + RECENT_ERROR_WINDOW,
+            "CUDA error: no kernel image is available for execution on the device",
+        );
+        let abort_at = start + RECENT_ERROR_WINDOW + Duration::from_secs(1);
+        let recent = lines_before(&buffer, abort_at);
+        assert_eq!(
+            recent,
+            ["CUDA error: no kernel image is available for execution on the device"]
+        );
+        assert_eq!(
+            classify_fatal("ggml-cuda.cu:117: CUDA error", &recent),
+            FatalKind::UnsupportedGpu
+        );
+        let later = lines_before(&buffer, abort_at + RECENT_ERROR_WINDOW);
+        assert!(later.is_empty());
     }
 }

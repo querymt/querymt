@@ -5,7 +5,8 @@ use crate::config::{
 };
 use crate::context::{ContextSettings, estimate_context_memory};
 use crate::generation::{
-    build_prompt, build_prompt_with, build_raw_prompt, generate, generate_streaming_with_thinking,
+    OutputParams, build_prompt, build_prompt_with, build_raw_prompt, generate,
+    generate_streaming_with_thinking,
 };
 use crate::lora::{LoraSet, Models, locate_lora_adapters};
 use crate::memory::MemoryEstimate;
@@ -1442,8 +1443,10 @@ impl ChatProvider for LlamaCppProvider {
                             models,
                             &job_cfg,
                             &job_template,
-                            max_tokens,
-                            None,
+                            OutputParams {
+                                max_tokens,
+                                temperature: None,
+                            },
                             media,
                             slot,
                         )
@@ -1477,8 +1480,10 @@ impl ChatProvider for LlamaCppProvider {
                             models,
                             &job_cfg,
                             &job_template,
-                            max_tokens,
-                            None,
+                            OutputParams {
+                                max_tokens,
+                                temperature: None,
+                            },
                             media,
                             slot,
                         )
@@ -1501,10 +1506,24 @@ impl ChatProvider for LlamaCppProvider {
 
         // Call unified generate() with optional multimodal params
         let dispatcher = self.dispatcher();
+        // The chat format's markers come out as text, as on the streaming path, so the reply
+        // parser can read them (Inkling writes its blocks with control tokens).
+        let preserved_tokens = crate::template::known_preserved_tokens();
         let run = |prompt: String| {
-            let job_cfg = cfg.clone();
+            let (job_cfg, preserved_tokens) = (cfg.clone(), preserved_tokens.clone());
             dispatcher.dispatch(&cfg, media_inputs, move |models, slot, media| {
-                generate(models, &job_cfg, &prompt, max_tokens, None, media, slot)
+                generate(
+                    models,
+                    &job_cfg,
+                    &prompt,
+                    &preserved_tokens,
+                    OutputParams {
+                        max_tokens,
+                        temperature: None,
+                    },
+                    media,
+                    slot,
+                )
             })
         };
         let mut generated = run(prompt.clone())?;
@@ -1524,7 +1543,7 @@ impl ChatProvider for LlamaCppProvider {
             let raw_prompt = build_raw_prompt(&cfg, messages)?;
             generated = run(raw_prompt)?;
         }
-        let reasoning_format = crate::common_chat::ReasoningFormat::detect(&prompt);
+        let reasoning_format = crate::template::reasoning_format_for(&self.model, &cfg, &prompt);
         let parsed = crate::chat_format::parse_assistant_format_with_state(
             &generated.text,
             reasoning_format,
@@ -1611,8 +1630,10 @@ impl ChatProvider for LlamaCppProvider {
                             models,
                             &job_cfg,
                             &template_result,
-                            max_tokens,
-                            None,
+                            OutputParams {
+                                max_tokens,
+                                temperature: None,
+                            },
                             &job_tx,
                             media,
                             slot,
@@ -1667,8 +1688,10 @@ impl ChatProvider for LlamaCppProvider {
                         models,
                         &job_cfg,
                         &thinking_template,
-                        max_tokens,
-                        None,
+                        OutputParams {
+                            max_tokens,
+                            temperature: None,
+                        },
                         &job_tx,
                         media,
                         slot,
@@ -1716,8 +1739,11 @@ impl CompletionProvider for LlamaCppProvider {
                     models,
                     &job_cfg,
                     &prompt,
-                    max_tokens,
-                    temperature,
+                    &[],
+                    OutputParams {
+                        max_tokens,
+                        temperature,
+                    },
                     media,
                     slot,
                 )

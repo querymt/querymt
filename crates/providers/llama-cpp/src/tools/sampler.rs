@@ -1661,8 +1661,10 @@ mod grammar_tests {
                 provider.models(),
                 &cfg,
                 &result,
-                160,
-                None,
+                crate::generation::OutputParams {
+                    max_tokens: 160,
+                    temperature: None,
+                },
                 crate::multimodal::MediaInputs::default(),
                 None,
             )

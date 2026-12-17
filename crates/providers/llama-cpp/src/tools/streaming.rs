@@ -1,7 +1,7 @@
 use crate::chat_format::ParsedDelta;
 use crate::common_chat::ChatTemplateResult;
 use crate::config::LlamaCppConfig;
-use crate::generation::{decode_token_piece, release_after_failure};
+use crate::generation::{OutputParams, decode_token_piece, release_after_failure};
 use crate::lora::Models;
 use crate::multimodal::MediaInputs;
 use crate::response::GenerationTermination;
@@ -17,13 +17,11 @@ use std::collections::HashSet;
 
 /// Generate text with streaming and grammar-constrained sampling for tool calls.
 /// Returns usage, termination, and whether tool calls were made.
-#[allow(clippy::too_many_arguments)]
 pub(crate) fn generate_streaming_with_tools<'m>(
     models: Models<'m>,
     cfg: &LlamaCppConfig,
     result: &ChatTemplateResult,
-    max_tokens: u32,
-    temperature: Option<f32>,
+    limits: OutputParams,
     tx: &mpsc::UnboundedSender<Result<querymt::chat::StreamChunk, LLMError>>,
     media: MediaInputs<'_>,
     mut slot: Option<&mut TargetSlot<'m>>,
@@ -32,8 +30,7 @@ pub(crate) fn generate_streaming_with_tools<'m>(
         models,
         cfg,
         result,
-        max_tokens,
-        temperature,
+        limits,
         tx,
         media,
         slot.as_deref_mut(),
@@ -42,17 +39,19 @@ pub(crate) fn generate_streaming_with_tools<'m>(
     outcome
 }
 
-#[allow(clippy::too_many_arguments)]
 fn generate_streaming_with_tools_inner<'m>(
     models: Models<'m>,
     cfg: &LlamaCppConfig,
     result: &ChatTemplateResult,
-    max_tokens: u32,
-    temperature: Option<f32>,
+    limits: OutputParams,
     tx: &mpsc::UnboundedSender<Result<querymt::chat::StreamChunk, LLMError>>,
     media: MediaInputs<'_>,
     slot: Option<&mut TargetSlot<'m>>,
 ) -> Result<(Usage, GenerationTermination, bool), LLMError> {
+    let OutputParams {
+        max_tokens,
+        temperature,
+    } = limits;
     let model = models.target;
     let MediaInputs {
         ctx: mm_ctx,
@@ -84,10 +83,11 @@ fn generate_streaming_with_tools_inner<'m>(
         let stats = crate::mtp::run_mtp(
             models,
             cfg,
-            &result.prompt,
-            max_tokens,
-            temperature,
-            Some(sampler),
+            crate::mtp::MtpRequest {
+                prompt: &result.prompt,
+                limits,
+                sampler: Some(sampler),
+            },
             slot,
             &|| tx.is_closed(),
             |token| {
@@ -212,7 +212,7 @@ fn generate_streaming_with_tools_inner<'m>(
         ));
     }
 
-    let mut batch = LlamaBatch::new(state.n_batch, 1);
+    let mut batch = LlamaBatch::new(state.bounds.n_batch, 1);
 
     let mut preserved = HashSet::new();
     for token_str in &result.preserved_tokens {
@@ -247,7 +247,7 @@ fn generate_streaming_with_tools_inner<'m>(
     );
 
     let kept = state.holder.kept();
-    while state.n_cur < state.n_len_total {
+    while state.n_cur < state.bounds.n_len_total {
         if tx.is_closed() {
             let (output_tokens, reasoning_tokens) = reasoning.split(output_tokens);
             return Ok((
@@ -324,14 +324,12 @@ fn generate_streaming_with_tools_inner<'m>(
         if let Some(forced) = thinking_budget.as_mut().and_then(|b| b.observe(&chunk))
             && let Some(added) = crate::generation::force_text(
                 model,
-                &mut kept.ctx,
+                kept,
                 &mut batch,
-                state.n_batch,
                 &mut sampler,
                 forced,
                 &mut state.n_cur,
-                state.n_len_total,
-                &mut kept.tokens,
+                state.bounds,
             )?
         {
             generated_text.push_str(forced);
