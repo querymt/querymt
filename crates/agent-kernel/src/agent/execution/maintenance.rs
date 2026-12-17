@@ -2738,7 +2738,7 @@ mod tests {
             ..crate::config::RepositoryKnowledgeSettings::enabled()
         };
         config.repository_knowledge =
-            crate::knowledge::repository::RepositoryKnowledgeRegistry::from_settings_in(
+            querymt_agent_knowledge::RepositoryKnowledgeRegistry::from_settings_in(
                 &settings,
                 repo.cache.path().join("config"),
             );
@@ -2917,7 +2917,7 @@ mod tests {
 
     #[tokio::test]
     async fn restore_counts_only_native_cards_and_reads_history_once() {
-        use crate::knowledge::repository::budget::Refusal;
+        use querymt_agent_knowledge::budget::Refusal;
         let repo = repo();
         let (config, env, mut turn, _td) = knowledge_fixture(&repo).await;
         let card = |handler: &str, id: &str| querymt_agent_core::HookContextContribution {

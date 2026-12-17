@@ -16,7 +16,7 @@ use crate::extension::{
 use std::sync::Arc;
 
 /// The repository knowledge a runtime shares with its members.
-pub type SharedRepositoryKnowledge = Arc<crate::knowledge::repository::RepositoryKnowledgeRegistry>;
+pub type SharedRepositoryKnowledge = Arc<querymt_agent_knowledge::RepositoryKnowledgeRegistry>;
 
 /// The runtime's repository knowledge, shared with the member, and the
 /// member's own delivery override.

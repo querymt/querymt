@@ -64,7 +64,7 @@ async fn genai_delegation_concurrent_parent_prompts_reach_child_agents_without_p
                 LLMParams::new().provider("mock").model("summary-model"),
             );
             let summarizer = crate::DelegationSummarizer::from_config(
-                &querymt_agent_kernel::config::DelegationSummaryConfig {
+                &querymt_agent_config::config::DelegationSummaryConfig {
                     provider: "mock".into(),
                     model: "summary-model".into(),
                     min_history_tokens: 0,
@@ -794,7 +794,7 @@ mod watchdog {
     use super::*;
     use crate::handoff_tests::{Terminal, request, wait_terminal};
     use crate::test_utils::HarnessMember;
-    use querymt_agent_kernel::worktree::DelegationIsolation;
+    use querymt_agent_services::worktree::DelegationIsolation;
     use std::time::Duration;
 
     const LIMIT: Duration = Duration::from_millis(300);
@@ -833,8 +833,8 @@ mod watchdog {
         }
     }
 
-    fn settings(max_parallel: usize) -> querymt_agent_kernel::config::DelegationSettings {
-        querymt_agent_kernel::config::DelegationSettings {
+    fn settings(max_parallel: usize) -> querymt_agent_config::config::DelegationSettings {
+        querymt_agent_config::config::DelegationSettings {
             max_parallel: std::num::NonZeroUsize::new(max_parallel).unwrap(),
             ..Default::default()
         }
@@ -1313,14 +1313,14 @@ mod watchdog {
     /// A parent whose single delegation (`agent`) sits at its gate; returns once
     /// the child is created.
     async fn parent_run_with_gated_child(
-        wait_policy: querymt_agent_kernel::config::DelegationWaitPolicy,
+        wait_policy: querymt_agent_config::config::DelegationWaitPolicy,
         limit: Duration,
     ) -> (TestHarness, Gate) {
         let gate = Gate::new();
         let h = TestHarness::new_with_watchdog(
             vec![gate.member("agent")],
             false,
-            querymt_agent_kernel::config::DelegationSettings {
+            querymt_agent_config::config::DelegationSettings {
                 wait_policy,
                 ..settings(5)
             },
@@ -1345,7 +1345,7 @@ mod watchdog {
     #[tokio::test]
     async fn reason_names_the_limit_and_last_event() {
         let (mut h, gate) = parent_run_with_gated_child(
-            querymt_agent_kernel::config::DelegationWaitPolicy::All,
+            querymt_agent_config::config::DelegationWaitPolicy::All,
             LIMIT,
         )
         .await;
@@ -1400,7 +1400,7 @@ mod watchdog {
     #[tokio::test]
     async fn stalled_delegate_under_wait_policy_any() {
         let (mut h, gate) = parent_run_with_gated_child(
-            querymt_agent_kernel::config::DelegationWaitPolicy::Any,
+            querymt_agent_config::config::DelegationWaitPolicy::Any,
             LIMIT,
         )
         .await;
@@ -1433,7 +1433,7 @@ mod watchdog {
         // Ten times the limit, in sub-second units.
         let limit = Duration::from_millis(60);
         let (mut h, gate) = parent_run_with_gated_child(
-            querymt_agent_kernel::config::DelegationWaitPolicy::Any,
+            querymt_agent_config::config::DelegationWaitPolicy::Any,
             limit,
         )
         .await;
@@ -2001,8 +2001,8 @@ async fn watchdog_cancellation_resolves_child_and_preserves_reopen() {
             None,
         )],
         false,
-        querymt_agent_kernel::config::DelegationSettings {
-            wait_policy: querymt_agent_kernel::config::DelegationWaitPolicy::All,
+        querymt_agent_config::config::DelegationSettings {
+            wait_policy: querymt_agent_config::config::DelegationWaitPolicy::All,
             ..Default::default()
         },
         Some(std::time::Duration::from_millis(300)),
@@ -2266,11 +2266,11 @@ async fn a_run_cut_off_after_its_grace_period_is_still_reported_cancelled() {
         })
         .await
         .unwrap();
-    let mut verification_tools = querymt_agent_kernel::tools::ToolRegistry::new();
+    let mut verification_tools = querymt_agent_services::tools::ToolRegistry::new();
     verification_tools.add(Arc::new(
-        querymt_agent_kernel::tools::builtins::ShellTool::new(),
+        querymt_agent_services::tools::builtins::ShellTool::new(),
     ));
-    let settings = querymt_agent_kernel::config::DelegationSettings {
+    let settings = querymt_agent_config::config::DelegationSettings {
         verification: true,
         cancel_grace_secs: 1,
         ..Default::default()
@@ -2403,7 +2403,7 @@ async fn verification_failure_resolves_terminal_delegate_child() {
         })
         .await
         .expect("create verification delegation");
-    let settings = querymt_agent_kernel::config::DelegationSettings {
+    let settings = querymt_agent_config::config::DelegationSettings {
         verification: true,
         ..Default::default()
     };

@@ -237,8 +237,8 @@ mod tests {
     use super::*;
     use crate::acp::protocol::Error;
     use crate::extension::{AgentRuntimeBuilder, HostedSession, InstalledExtensions, SessionHost};
-    use crate::test_utils::warn_capture::WarnEvents;
     use async_trait::async_trait;
+    use querymt_agent_services::test_helpers::warn_capture::WarnEvents;
     use std::sync::Mutex;
     use std::sync::atomic::{AtomicBool, Ordering};
 

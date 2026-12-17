@@ -8,7 +8,7 @@ use crate::schema::{
     PreDelegationCommandOutputWire, PreToolUseCommandInput, StopCommandOutputWire,
 };
 use crate::{HookCommandConfig, HookEventConfig, HookMcpToolConfig};
-use querymt_agent_kernel::config::{HookHandlerConfig, HooksConfig, MatcherGroupConfig};
+use querymt_agent_config::config::{HookHandlerConfig, HooksConfig, MatcherGroupConfig};
 use schemars::JsonSchema;
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
@@ -46,7 +46,7 @@ async fn delegation_hooks_disclose_parent_and_execute_in_allocated_child() {
             context: None,
             constraints: None,
             expected_output: None,
-            isolation: querymt_agent_kernel::worktree::DelegationIsolation::Isolated,
+            isolation: querymt_agent_services::worktree::DelegationIsolation::Isolated,
             handoff_from: Some("earlier-delegation".into()),
         })
         .await

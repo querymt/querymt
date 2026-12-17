@@ -37,7 +37,7 @@ use querymt_agent_kernel::middleware::{
     HookCx, Middleware, PreparedBatch, PreparedCallVerdict, Result, ToolCall, ToolResult, TurnInfo,
     TurnMiddleware,
 };
-use querymt_agent_kernel::tools::{FileAccess, ToolRegistry};
+use querymt_agent_services::tools::{FileAccess, ToolRegistry};
 use serde_json::Value;
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
@@ -364,7 +364,7 @@ mod tests {
     use super::*;
     use querymt_agent_kernel::middleware::{ToolFunction, TurnInfo};
     use querymt_agent_kernel::test_utils::HookRig;
-    use querymt_agent_kernel::tools::builtins::{EditTool, MultiEditTool, ReadTool, ShellTool};
+    use querymt_agent_services::tools::builtins::{EditTool, MultiEditTool, ReadTool, ShellTool};
     use serde_json::json;
     use tempfile::TempDir;
 

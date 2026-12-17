@@ -15,6 +15,7 @@ path = "src/lib.rs"
 [dependencies]
 querymt-agent-kernel = { path = "../agent-kernel" }
 querymt-agent-core = { path = "../agent-core" }
+querymt-agent-config = { path = "../agent-config" }
 querymt-agent-services = { path = "../agent-services" }
 async-trait.workspace = true
 serde.workspace = true

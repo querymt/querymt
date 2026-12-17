@@ -28,7 +28,7 @@ pub use discovery::{
     SkillScanOptions, SkillScanReport, default_search_paths, discover, discover_from_source,
 };
 pub use parser::{PROTOCOL_SKILL_FILENAME, SKILL_FILENAME, parse_skill_file, parse_skill_file_ex};
-pub use querymt_agent_kernel::config::{PermissionLevel, SkillPermissions};
+pub use querymt_agent_config::config::{PermissionLevel, SkillPermissions};
 pub use registry::SkillRegistry;
 pub use tool::SkillTool;
 pub use types::{
@@ -39,7 +39,7 @@ pub use types::{
 #[cfg(test)]
 mod tests {
     use super::*;
-    use querymt_agent_kernel::config::SkillsConfig;
+    use querymt_agent_config::config::SkillsConfig;
     use std::fs;
     use std::sync::Arc;
     use tempfile::TempDir;
@@ -73,7 +73,7 @@ mod tests {
 
         let catalog = SkillCatalog::from_config(&config, project.path());
         let rebind = || {
-            let mut registry = querymt_agent_kernel::tools::ToolRegistry::new();
+            let mut registry = querymt_agent_services::tools::ToolRegistry::new();
             registry.add(Arc::new(catalog.bind(
                 Some(project.path()),
                 querymt_agent_kernel::agent::core::McpToolState::empty(),

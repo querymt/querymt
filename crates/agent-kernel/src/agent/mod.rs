@@ -52,7 +52,7 @@ pub mod utils;
 
 // Re-export main types for convenience
 pub use agent_config_builder::AgentConfigBuilder;
-pub use core::{ClientState, SessionRuntime, SnapshotPolicy, ToolConfig, ToolPolicy};
+pub use core::{ClientState, SessionRuntime, ToolConfig, ToolPolicy};
 pub use execution::CycleOutcome;
 pub use snapshots::SnapshotState;
 pub use turn_control::{InputDelivery, SubmitInput, SubmitInputResult, TurnControlError};

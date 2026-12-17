@@ -12,39 +12,25 @@
 pub mod acp;
 pub mod agent;
 pub mod chat_session;
-pub use querymt_agent_config::{config, template};
 pub mod control;
 pub mod elicitation;
 pub mod error;
 pub mod extension;
-pub mod knowledge;
 pub mod mcp_auth;
 pub mod middleware;
 pub mod profile_host;
 pub mod send_agent;
 pub mod session;
 
-/// Tools: the services-layer tools plus the agent-aware built-ins.
+// The lower packages' modules under the names the kernel's own lines use
+// (`crate::config::…`, `crate::template::…`, `crate::tools::…`,
+// `crate::worktree::…`). These are private names, not public items: the kernel
+// re-exports none of them (task 9.7, deviations.md DEV-212, "9.7 layout and
+// façade, one answer." point 2); users outside the kernel name the home package.
 #[allow(unused_imports)]
-pub mod tools {
-    pub use querymt_agent_services::tools::*;
-
-    pub mod builtins {
-        #[allow(unused_imports)]
-        pub use crate::agent::builtin_tools::{all_builtin_tools, builtin_tool_names};
-        pub use querymt_agent_services::tools::builtins::*;
-    }
-}
-
-/// Managed worktrees: the services layer (plus the SQLite registry in tests).
+use querymt_agent_config::{config, template};
 #[allow(unused_imports)]
-pub mod worktree {
-    #[cfg(any(test, feature = "test-support"))]
-    pub use querymt_agent_services::worktree::test_support;
-    pub use querymt_agent_services::worktree::*;
-    #[cfg(any(test, feature = "test-support"))]
-    pub use querymt_agent_sqlite::repo_workspace;
-}
+use querymt_agent_services::{tools, worktree};
 
 #[cfg(any(test, feature = "test-support"))]
 #[cfg_attr(not(test), allow(dead_code, unused_imports))]

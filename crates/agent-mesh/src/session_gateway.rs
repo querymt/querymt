@@ -771,7 +771,7 @@ async fn peer_file_index(
                 .as_deref()
                 .ok_or(LocalCallError::Handler(FileProxyError::NoWorkingDirectory))?;
             let files =
-                querymt_agent_kernel::tools::builtins::read_shared::list_confined_workspace(root)
+                querymt_agent_services::tools::builtins::read_shared::list_confined_workspace(root)
                     .await
                     .map_err(|error| LocalCallError::Handler(FileProxyError::ReadError(error)))?;
             Ok(GetFileIndexResponse {
@@ -808,7 +808,7 @@ async fn read_peer_file(
     request: messages::ReadRemoteFile,
     timeouts: CallTimeouts,
 ) -> Result<ReadRemoteFileResponse, LocalCallError<FileProxyError>> {
-    use querymt_agent_kernel::tools::builtins::read_shared::{
+    use querymt_agent_services::tools::builtins::read_shared::{
         DEFAULT_READ_LIMIT, render_confined_file,
     };
     use std::path::Path;

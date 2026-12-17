@@ -2,9 +2,10 @@
 //! `querymt-agent`: the public facade of the agent.
 //!
 //! The implementation lives in the layered crates `querymt-agent-core`,
-//! `-index`, `-knowledge`, `-sqlite`, `-services` and `-runtime`; this crate
-//! adds the high-level `api`, the WebSocket/dashboard `server`, `quorum`,
-//! `profiles` and re-exports every module at its historical path.
+//! `-index`, `-knowledge`, `-sqlite`, `-services` and `-kernel`; this crate
+//! adds the high-level `api`, the WebSocket/dashboard `server`, `quorum` and
+//! `profiles`. `querymt_agent::` is the one path for consumers and keeps its
+//! module layout; the packages below it name each other directly.
 
 pub mod acp;
 pub mod api;
@@ -20,19 +21,13 @@ pub mod runner;
 #[cfg(feature = "api")]
 pub mod server;
 
-/// Backward-compatible alias for the `api` module.
-#[doc(hidden)]
-pub use api as simple;
-
 // Runtime layer.
 pub use querymt_agent_config::{config, template};
-/// Delegation (`querymt-agent-delegation`), at the path it had before the split.
+/// Delegation (`querymt-agent-delegation`).
 pub use querymt_agent_delegation as delegation;
-/// The `.agents` Protocol (`querymt-agent-dotagents`), at the path it had before
-/// the split.
+/// The `.agents` Protocol (`querymt-agent-dotagents`).
 pub use querymt_agent_dotagents as dotagents;
-/// The hook engine and its extension (`querymt-agent-hooks`), at the path it
-/// had before the split.
+/// The hook engine and its extension (`querymt-agent-hooks`).
 pub use querymt_agent_hooks as hooks;
 #[cfg(feature = "plugin-loaders")]
 pub mod plugin_update;
@@ -41,14 +36,12 @@ pub use querymt_agent_kernel::{chat_session, elicitation, error, mcp_auth, send_
 /// (`querymt_agent_kernel::middleware`) and the built-in middleware of
 /// `querymt-agent-middleware` (limits, context management, output-limit
 /// recovery, the duplicate-call check, the parallel-edit guard, the agent
-/// modes, `middleware_table`, `member_factory` and `MiddlewareBuilderExt`), at
-/// the path they had before the split.
+/// modes, `middleware_table`, `member_factory` and `MiddlewareBuilderExt`).
 pub mod middleware {
     pub use querymt_agent_kernel::middleware::*;
     pub use querymt_agent_middleware::*;
 }
-/// The skills and the slash commands (`querymt-agent-skills`), at the path
-/// they had before the split.
+/// The skills and the slash commands (`querymt-agent-skills`).
 pub use querymt_agent_skills as skills;
 pub use querymt_agent_skills::slash_commands;
 /// Control requests: the runtime's, and with the mesh its `mesh` and `remote` modules.
@@ -170,9 +163,10 @@ pub fn local_handle_with_workspace(
     (handle, schedules)
 }
 
-/// The agent layer: the runtime's, and with the mesh its `remote` module
-/// (`querymt-agent-mesh`, at the path it had before the split).
+/// The agent layer: the kernel's, `SnapshotPolicy` of the core package, and
+/// with the mesh its `remote` module (`querymt-agent-mesh`).
 pub mod agent {
+    pub use querymt_agent_core::config::execution::SnapshotPolicy;
     pub use querymt_agent_kernel::agent::*;
     #[cfg(feature = "remote")]
     pub use querymt_agent_mesh as remote;
@@ -192,10 +186,13 @@ pub use querymt_agent_services::{
 // feature.  Dashboard and ACP builds use this for plain API-key storage.
 pub use querymt_utils::secret_store::SecretStore;
 
-/// Knowledge: contract and host from the runtime, plus the SQLite store.
+/// Knowledge: the contract and text processing of the core package, the
+/// repository service of `querymt-agent-knowledge`, the SQLite store and the host.
 pub mod knowledge {
     pub mod host;
-    pub use querymt_agent_kernel::knowledge::*;
+    pub use querymt_agent_core::knowledge::text_processing;
+    pub use querymt_agent_core::knowledge::*;
+    pub use querymt_agent_knowledge as repository;
     pub use querymt_agent_sqlite::knowledge::sqlite;
 }
 
@@ -224,10 +221,9 @@ pub mod tools {
 
     /// Built-in tools: the services-layer set with the runtime's additions.
     pub mod builtins {
+        pub use querymt_agent_config::config::builtin_tool_names;
         pub use querymt_agent_delegation::DelegateTool;
-        pub use querymt_agent_kernel::agent::builtin_tools::{
-            all_builtin_tools, builtin_tool_names,
-        };
+        pub use querymt_agent_kernel::agent::builtin_tools::all_builtin_tools;
         #[cfg(feature = "remote")]
         pub use querymt_agent_mesh::builtin_tools::{
             RouteDelegationToPeerTool, UseRemoteProviderTool,

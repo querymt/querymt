@@ -23,6 +23,7 @@ test-support = [
 querymt = { path = "../querymt", default-features = false, features = ["runtime"] }
 querymt-agent-kernel = { path = "../agent-kernel" }
 querymt-agent-core = { path = "../agent-core" }
+querymt-agent-config = { path = "../agent-config" }
 querymt-agent-services = { path = "../agent-services" }
 querymt-agent-index = { path = "../agent-index" }
 async-trait.workspace = true

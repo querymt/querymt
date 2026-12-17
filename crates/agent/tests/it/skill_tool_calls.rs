@@ -157,9 +157,9 @@ async fn session_allow_does_not_reach_another_session() {
 /// the turn's existing tool span, after the hooks.
 #[tokio::test]
 async fn genai_skill_identity_is_verified_after_hooks_on_the_existing_tool_span() {
-    use querymt_agent_kernel::config::{PermissionLevel, SkillPermissions};
-    use querymt_agent_kernel::tools::{Tool, ToolContext, ToolError, ToolRegistry};
+    use querymt_agent_config::config::{PermissionLevel, SkillPermissions};
     use querymt_agent_services::tools::trace_support::genai_trace::capture_info;
+    use querymt_agent_services::tools::{Tool, ToolContext, ToolError, ToolRegistry};
     use querymt_agent_skills::{SkillCatalog, registry::SkillRegistry, types::SkillSource};
 
     struct UnrelatedSkill;

@@ -184,7 +184,7 @@ impl Middleware for OutputLimitRecoveryMiddleware {
 
     fn bind_agent(
         &self,
-        _registry: &Arc<querymt_agent_kernel::tools::ToolRegistry>,
+        _registry: &Arc<querymt_agent_services::tools::ToolRegistry>,
         events: &Arc<EventSink>,
     ) {
         self.events.store(Some(Arc::clone(events)));

@@ -40,8 +40,8 @@ async fn root_with_members_and_storage(
 }
 
 use crate::remote_members::remote_members_from_config;
+use querymt_agent_config::config::{MeshPeerConfig, RemoteAgentConfig};
 use querymt_agent_core::delegation::roster::{MemberLocation, MemberOrigin};
-use querymt_agent_kernel::config::{MeshPeerConfig, RemoteAgentConfig};
 use querymt_agent_mesh::handle::remote_mesh::RemoteMeshExt as _;
 use querymt_agent_mesh::scope::{MeshScopeId, scoped_node_manager_for_peer};
 use querymt_agent_mesh::test_helpers::fixtures::{NodeManagerFixture, get_test_mesh};
@@ -598,9 +598,9 @@ async fn remote_member_interaction_reaches_the_user() {
 /// the mesh's installer, so it joins the mesh as it is built.
 #[tokio::test]
 async fn member_created_after_the_mesh_was_joined_joins_it() {
+    use querymt_agent_config::config::MemberBuildSpec;
     use querymt_agent_delegation::RosterHandle as _;
     use querymt_agent_delegation::roster::AgentId;
-    use querymt_agent_kernel::config::MemberBuildSpec;
 
     let (root, _dir) = root_with_members(&["delegate"], None, vec![]).await;
     root.set_mesh(get_test_mesh().await.clone());

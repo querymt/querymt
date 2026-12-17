@@ -8,7 +8,7 @@ use querymt_agent_kernel::agent::execution::harness::{Fixture, text};
 use querymt_agent_kernel::extension::hook_stages::PreToolUseResult;
 use querymt_agent_kernel::extension::scripted_stage_tests::Stages;
 use querymt_agent_kernel::test_utils::mock_tool_call;
-use querymt_agent_kernel::tools::ToolRegistry;
+use querymt_agent_services::tools::ToolRegistry;
 use querymt_remote::{
     NodeId,
     peer_access::{
@@ -75,7 +75,7 @@ async fn custom_read_uses_confined_path_and_never_reaches_general_tools() {
     let mut config = fx.config(Stages::none());
     let mut registry = ToolRegistry::new();
     registry.add(Arc::new(
-        querymt_agent_kernel::tools::builtins::ReadTool::new(),
+        querymt_agent_services::tools::builtins::ReadTool::new(),
     ));
     config.tool_registry = Arc::new(registry);
     let workspace = tempfile::tempdir().unwrap();
@@ -130,8 +130,8 @@ async fn custom_read_uses_confined_path_and_never_reaches_general_tools() {
 #[cfg(unix)]
 #[tokio::test]
 async fn custom_shell_offer_and_dispatch_follow_pinned_and_live_grants() {
-    use querymt_agent_kernel::tools::Tool as _;
-    use querymt_agent_kernel::tools::builtins::ShellTool;
+    use querymt_agent_services::tools::Tool as _;
+    use querymt_agent_services::tools::builtins::ShellTool;
 
     let fx = Fixture::new().await;
     let mut config = fx.config(Stages::none());
@@ -140,7 +140,7 @@ async fn custom_shell_offer_and_dispatch_follow_pinned_and_live_grants() {
     let shell_definition = shell.definition();
     registry.add(Arc::new(shell));
     registry.add(Arc::new(
-        querymt_agent_kernel::tools::builtins::WriteFileTool::new(),
+        querymt_agent_services::tools::builtins::WriteFileTool::new(),
     ));
     config.tool_registry = Arc::new(registry);
     let store = Arc::new(Store::default());

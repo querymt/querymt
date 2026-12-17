@@ -5,13 +5,13 @@ use super::member::{
     build_local_member,
 };
 use querymt::LLMParams;
+use querymt_agent_config::config::{Config, ConfigSource, SingleAgentConfig, load_config};
+use querymt_agent_config::template::TemplateVars;
 use querymt_agent_kernel::agent::AgentRuntime;
 use querymt_agent_kernel::agent::agent_config_builder::AgentConfigBuilder;
-use querymt_agent_kernel::config::{Config, ConfigSource, SingleAgentConfig, load_config};
 use querymt_agent_kernel::session::sqlite_storage::SqliteStorage;
-use querymt_agent_kernel::template::TemplateVars;
-use querymt_agent_kernel::test_utils::warn_capture::WarnEvents;
 use querymt_agent_kernel::test_utils::{MockLlmProvider, SharedLlmProvider, TestProviderFactory};
+use querymt_agent_services::test_helpers::warn_capture::WarnEvents;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{Duration, Instant};

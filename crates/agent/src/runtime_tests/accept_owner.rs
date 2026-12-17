@@ -94,10 +94,10 @@ fn approve_everything(agent: &Agent) -> tokio::task::JoinHandle<()> {
 /// `coder` in an isolated worktree, after one delegation of the root that
 /// wrote `coder.txt` there.
 async fn scene() -> Scene {
-    let repo = querymt_agent_kernel::worktree::test_support::init_repo();
+    let repo = querymt_agent_services::worktree::test_support::init_repo();
     let files = [("README.md", "hello\n")];
-    querymt_agent_kernel::worktree::test_support::commit_files(repo.path(), "initial", &files);
-    querymt_agent_kernel::worktree::test_support::materialize(repo.path(), &files);
+    querymt_agent_services::worktree::test_support::commit_files(repo.path(), "initial", &files);
+    querymt_agent_services::worktree::test_support::materialize(repo.path(), &files);
     git(repo.path(), &["reset", "-q"]);
 
     let script: Arc<Mutex<Script>> = Arc::default();
@@ -192,8 +192,8 @@ async fn scene() -> Scene {
     );
     let storage_root = tempfile::tempdir().unwrap();
     let service = Arc::new(
-        querymt_agent_kernel::worktree::WorkspaceService::new(
-            Arc::new(querymt_agent_kernel::worktree::GixRepoOps::new()),
+        querymt_agent_services::worktree::WorkspaceService::new(
+            Arc::new(querymt_agent_services::worktree::GixRepoOps::new()),
             storage
                 .workspace_repository()
                 .expect("sqlite storage exposes a workspace repository"),
@@ -318,7 +318,7 @@ async fn accept_retires_the_worktree_in_a_root() {
 #[tokio::test]
 async fn tools_look_up_the_configurations_service_and_their_own_runtime_as_owner() {
     use querymt_agent_kernel::extension::scripted_commands_tests::tool_state_for_tests;
-    use querymt_agent_kernel::worktree::{OwnerHostSlot, WorkspaceService};
+    use querymt_agent_services::worktree::{OwnerHostSlot, WorkspaceService};
     let scene = scene().await;
     let root = scene.agent.inner().clone();
     let member = scene

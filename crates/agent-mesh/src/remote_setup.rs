@@ -11,8 +11,8 @@ use crate::scope::{
     scoped_provider_host,
 };
 use anyhow::Result;
+use querymt_agent_config::config::RemoteAgentConfig;
 use querymt_agent_core::delegation::roster::{AgentId, AgentInfo, RemoteMember};
-use querymt_agent_kernel::config::RemoteAgentConfig;
 use querymt_remote::{MeshRuntimeHandle, ProviderShare};
 use std::sync::Arc;
 
@@ -154,7 +154,7 @@ pub(crate) async fn spawn_local_mesh_actors_with_name(
 /// MemberAgent::Remote(remote))`), in this order.
 pub fn remote_members_from_config(
     remotes: &[RemoteAgentConfig],
-    peers: &[querymt_agent_kernel::config::MeshPeerConfig],
+    peers: &[querymt_agent_config::config::MeshPeerConfig],
 ) -> Result<Vec<(AgentInfo, RemoteMember)>> {
     use libp2p::multiaddr::Protocol;
 

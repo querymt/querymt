@@ -264,7 +264,7 @@ pub fn register_mock_provider(registry: &PluginRegistry) {
     )));
 }
 
-pub use querymt_agent_services::test_helpers::toml_path_value;
+use querymt_agent_services::test_helpers::toml_path_value;
 
 /// Builds a [`PluginRegistry`] with a single `mock` provider backed by `factory`,
 /// writing its config into `dir`.

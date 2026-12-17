@@ -9,9 +9,9 @@ use crate::discovery::{self, SkillScanOptions, SkillScanReport};
 use crate::registry::SkillRegistry;
 use crate::tool::SkillTool;
 use crate::types::{Skill, SkillInventoryEntry, SkillProblem, SkillSource};
-use querymt_agent_kernel::config::SkillPermissions;
-use querymt_agent_kernel::config::{SkillsConfig, ToolSpec};
-use querymt_agent_kernel::tools::ToolError;
+use querymt_agent_config::config::SkillPermissions;
+use querymt_agent_config::config::{SkillsConfig, ToolSpec};
+use querymt_agent_services::tools::ToolError;
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -840,7 +840,7 @@ mod tests {
 
     #[test]
     fn configured_skill_folder_is_offered_in_any_workspace() {
-        use querymt_agent_kernel::config::SkillsConfig;
+        use querymt_agent_config::config::SkillsConfig;
 
         let temp = tempfile::TempDir::new().unwrap();
         let skill_dir = temp.path().join("scholarly-sources");
@@ -873,7 +873,7 @@ mod tests {
 
     #[test]
     fn for_agent_applies_one_rule_for_the_skill_tool() {
-        use querymt_agent_kernel::config::{SkillsConfig, ToolSpec};
+        use querymt_agent_config::config::{SkillsConfig, ToolSpec};
 
         let root = tempfile::TempDir::new().unwrap();
         let enabled = SkillsConfig {
@@ -884,9 +884,9 @@ mod tests {
             enabled: false,
             ..Default::default()
         };
-        let (specs, error) = querymt_agent_kernel::config::parse_tool_specs(["skill"]);
+        let (specs, error) = querymt_agent_config::config::parse_tool_specs(["skill"]);
         assert!(error.is_none());
-        let (other, error) = querymt_agent_kernel::config::parse_tool_specs(["shell"]);
+        let (other, error) = querymt_agent_config::config::parse_tool_specs(["shell"]);
         assert!(error.is_none());
         let none: Vec<ToolSpec> = Vec::new();
 

@@ -10,7 +10,7 @@
 //! them for sessions that connect afterwards.
 
 use super::*;
-use querymt_agent_kernel::config::{McpAuth, McpServerConfig};
+use querymt_agent_config::config::{McpAuth, McpServerConfig};
 use querymt_agent_kernel::mcp_auth::{self, SecretStoreCredentialStore};
 use rmcp::transport::{
     AuthError, AuthorizationManager, AuthorizationRequest, AuthorizationSession, CredentialStore,

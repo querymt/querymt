@@ -1,9 +1,9 @@
 use crate::remote_members::remote_members_from_config;
 use querymt::LLMParams;
+use querymt_agent_config::config::{MeshPeerConfig, RemoteAgentConfig};
 use querymt_agent_delegation::roster::MemberAgent;
 use querymt_agent_kernel::agent::AgentRuntime;
 use querymt_agent_kernel::agent::agent_config_builder::AgentConfigBuilder;
-use querymt_agent_kernel::config::{MeshPeerConfig, RemoteAgentConfig};
 use querymt_agent_kernel::test_utils::{
     SharedLlmProvider, TestProviderFactory, mock_plugin_registry,
 };

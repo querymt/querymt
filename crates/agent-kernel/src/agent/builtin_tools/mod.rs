@@ -19,7 +19,8 @@ pub fn all_builtin_tools() -> Vec<Arc<dyn Tool>> {
     crate::tools::builtins::base_builtin_tools()
 }
 
-pub use crate::config::builtin_tool_names;
+#[allow(unused_imports)]
+pub(crate) use crate::config::builtin_tool_names;
 
 /// The tool names baseline recorded before the crate split (task 0.1).
 #[cfg(test)]

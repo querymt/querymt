@@ -8,13 +8,13 @@
 
 use super::roster::{AgentId, RosterError};
 use querymt::plugin::host::PluginRegistry;
-use querymt_agent_kernel::agent::core::SnapshotPolicy;
-use querymt_agent_kernel::config::{
+use querymt_agent_config::config::{
     DelegateConfig, DelegationSettings, RemoteAgentConfig, ToolSpec,
 };
+use querymt_agent_core::config::execution::SnapshotPolicy;
 use querymt_agent_kernel::session::backend::StorageBackend;
-use querymt_agent_kernel::worktree::DelegationIsolation;
 use querymt_agent_services::event_fanout::EventFanout;
+use querymt_agent_services::worktree::DelegationIsolation;
 use std::sync::Arc;
 
 /// The description of a member, used by TOML, Rust and ACP alike.
@@ -63,7 +63,7 @@ impl MemberSpec {
         Ok(())
     }
 }
-pub use querymt_agent_kernel::config::{
+pub use querymt_agent_config::config::{
     MemberBuildSpec, RuntimeScope, available_local_tool_names, infer_required_capabilities,
     parse_tool_specs,
 };
@@ -85,7 +85,7 @@ pub(crate) fn check_member_against(
             .iter()
             .filter_map(ToolSpec::as_builtin)
             .find(|name| {
-                querymt_agent_kernel::tools::builtins::REPOSITORY_TOOL_NAMES.contains(name)
+                querymt_agent_services::tools::builtins::REPOSITORY_TOOL_NAMES.contains(name)
             })
     {
         return Err(RosterError::RepositoryKnowledgeDisabled {
@@ -106,7 +106,7 @@ pub(crate) fn check_member_against(
 pub struct DelegateBuildParams {
     pub plugin_registry: Arc<PluginRegistry>,
     pub snapshot_policy: SnapshotPolicy,
-    pub workspace_service: Option<Arc<querymt_agent_kernel::worktree::WorkspaceService>>,
+    pub workspace_service: Option<Arc<querymt_agent_services::worktree::WorkspaceService>>,
     pub repository_knowledge:
         Option<querymt_agent_kernel::agent::member_installers::SharedRepositoryKnowledge>,
 }

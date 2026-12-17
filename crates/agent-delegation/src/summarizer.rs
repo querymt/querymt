@@ -11,9 +11,9 @@ use querymt::chat::{
     ChatCall, ChatMessage, ChatOutput, ChatOutputStatus, ChatRole, ChatStreamAccumulator,
     FinishReason, StreamChunk,
 };
+use querymt_agent_config::config::DelegationSummaryConfig;
 use querymt_agent_core::model::{AgentMessage, MessagePart};
 use querymt_agent_kernel::agent::utils::{genai, render_prompt_for_display};
-use querymt_agent_kernel::config::DelegationSummaryConfig;
 use querymt_agent_kernel::session::error::{SessionError, SessionResult};
 use querymt_agent_kernel::session::provider::{ProviderRequest, SessionProvider};
 use querymt_agent_services::accounting::BillingBasis;

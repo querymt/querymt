@@ -4,8 +4,8 @@
 mod tests {
     use std::sync::Arc;
 
+    use querymt_agent_config::config::MiddlewareEntry;
     use querymt_agent_kernel::agent::agent_config::KernelContext;
-    use querymt_agent_kernel::config::MiddlewareEntry;
     use querymt_agent_kernel::middleware::{Middleware, MiddlewareRegistry};
     use serde_json::json;
 

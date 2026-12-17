@@ -16,9 +16,9 @@ use crate::knowledge::repository::adapters::{
 };
 use crate::knowledge::repository::delivery::{DELIVERY_TIMEOUT, run_bounded};
 use crate::knowledge::repository::policy::GET_TOOL;
+use querymt_agent_config::config::MemberBuildSpec;
 use querymt_agent_core::HookContextContribution;
 use querymt_agent_core::stage::StageError;
-use querymt_agent_kernel::config::MemberBuildSpec;
 use querymt_agent_kernel::extension::hook_stages::{
     PostToolUseRequest, PostToolUseResult, SessionPrepared, SessionPreparedOutcome,
     UserPromptSubmitRequest, UserPromptSubmitResult,

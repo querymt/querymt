@@ -6,10 +6,10 @@
 
 use crate::{DotagentsLoadOptions, DotagentsLoader};
 use querymt::chat::ToolResultPart;
-use querymt_agent_kernel::config::RepositoryKnowledgeSettings;
-use querymt_agent_kernel::tools::builtins::repo_knowledge::RepoKnowledgeQueryTool;
-use querymt_agent_kernel::tools::{AgentToolContext, Tool as ToolTrait, ToolError};
+use querymt_agent_config::config::RepositoryKnowledgeSettings;
 use querymt_agent_knowledge::RepositoryKnowledgeRegistry;
+use querymt_agent_services::tools::builtins::repo_knowledge::RepoKnowledgeQueryTool;
+use querymt_agent_services::tools::{AgentToolContext, Tool as ToolTrait, ToolError};
 use serde_json::{Value, json};
 use std::fs;
 use std::path::PathBuf;

@@ -20,7 +20,7 @@ pub use engine::{
     UserPromptSubmitRequest, UserPromptSubmitResult,
 };
 pub use error::HookError;
-pub use querymt_agent_kernel::config::{
+pub use querymt_agent_config::config::{
     HookCommandConfig, HookConfigError, HookEventConfig, HookHandlerConfig, HookMcpToolConfig,
     HooksConfig, MatcherGroupConfig,
 };

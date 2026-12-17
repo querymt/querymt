@@ -58,7 +58,7 @@ pub fn mcp_server_requires_network(server: &McpServer) -> bool {
     matches!(server, McpServer::Http(_))
 }
 
-pub use querymt_agent_core::config::mcp::validate_mcp_server;
+pub(crate) use querymt_agent_core::config::mcp::validate_mcp_server;
 
 /// An OAuth HTTP server declared in the agent configuration.
 #[derive(Debug, Clone)]

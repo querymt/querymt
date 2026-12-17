@@ -15,6 +15,7 @@ mod placement;
 #[cfg(test)]
 mod worktree_binding_tests;
 
+use querymt_agent_config::config::{MemberBuildSpec, RuntimeScope};
 use querymt_agent_core::events::AgentEventKind;
 use querymt_agent_core::meta::with_event_tip;
 use querymt_agent_core::protocol::{
@@ -24,7 +25,6 @@ use querymt_agent_kernel::agent::AgentRuntime;
 use querymt_agent_kernel::agent::handle::SessionHost;
 use querymt_agent_kernel::agent::handle::utils::ext_json_response;
 use querymt_agent_kernel::agent::session_materializer::ReadOnlyReason;
-use querymt_agent_kernel::config::{MemberBuildSpec, RuntimeScope};
 use querymt_agent_kernel::extension::{
     AgentRuntimeBuilder, CallCx, Extension, ExtensionEnv, ExtensionError, ExtensionFactory,
     ExtensionId, InstallError, MemberBuilder, MemberInstaller, Method, RawParams, RawReply,

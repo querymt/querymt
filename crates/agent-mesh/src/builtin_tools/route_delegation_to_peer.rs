@@ -7,7 +7,7 @@ use crate::routing::{RouteTarget, RoutingActor, SetSessionTarget};
 use async_trait::async_trait;
 use kameo::actor::ActorRef;
 use querymt::chat::{FunctionTool, Tool, ToolResultPart};
-use querymt_agent_kernel::tools::{Tool as ToolTrait, ToolContext, ToolError};
+use querymt_agent_services::tools::{Tool as ToolTrait, ToolContext, ToolError};
 use serde_json::{Value, json};
 
 /// Planner tool that routes a delegate's session to a named peer (or back to local).
@@ -125,7 +125,7 @@ mod tests {
     }
     use crate::routing::{RoutingActor, new_routing_snapshot_handle};
     use kameo::actor::Spawn;
-    use querymt_agent_kernel::tools::AgentToolContext;
+    use querymt_agent_services::tools::AgentToolContext;
 
     #[tokio::test]
     async fn test_route_delegation_to_peer_sets_session_target() {

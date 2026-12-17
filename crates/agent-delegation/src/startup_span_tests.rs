@@ -17,8 +17,8 @@ use querymt_agent_kernel::test_utils::mocks::{
     MockChatResponse, MockLlmProvider, SharedLlmProvider,
 };
 use querymt_agent_kernel::test_utils::{TestProviderFactory, helpers::mock_plugin_registry};
-use querymt_agent_kernel::worktree::DelegationIsolation;
 use querymt_agent_services::tools::trace_support::genai_trace::{attr, capture_local_tasks};
+use querymt_agent_services::worktree::DelegationIsolation;
 use std::sync::Arc;
 use std::time::{Duration, SystemTime};
 use tokio::sync::{Mutex, Notify};
@@ -167,7 +167,7 @@ async fn queued_delegation_shows_its_wait() {
         .await;
         // One slot: the second delegation queues behind the first.
         h.stop_harness_orchestrator();
-        let settings = querymt_agent_kernel::config::DelegationSettings {
+        let settings = querymt_agent_config::config::DelegationSettings {
             max_parallel: std::num::NonZeroUsize::new(1).unwrap(),
             ..Default::default()
         };
@@ -293,7 +293,7 @@ async fn summarize_span_records_rejected_outcome() {
             LLMParams::new().provider("mock").model("summary-model"),
         );
         let summarizer = DelegationSummarizer::from_config(
-            &querymt_agent_kernel::config::DelegationSummaryConfig {
+            &querymt_agent_config::config::DelegationSummaryConfig {
                 provider: "mock".into(),
                 model: "summary-model".into(),
                 min_history_tokens: 0,

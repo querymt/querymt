@@ -21,8 +21,8 @@ pub(crate) fn middleware_parts() -> MiddlewareParts {
 
 #[tokio::test]
 async fn runtime_added_member_with_a_delivery_override() {
-    use querymt_agent_kernel::config::RepositoryKnowledgeSettings;
-    use querymt_agent_kernel::knowledge::repository::RepositoryKnowledgeRegistry;
+    use querymt_agent_config::config::RepositoryKnowledgeSettings;
+    use querymt_agent_knowledge::RepositoryKnowledgeRegistry;
 
     let repo = tempfile::tempdir().unwrap();
     for (path, body) in [
@@ -52,7 +52,7 @@ async fn runtime_added_member_with_a_delivery_override() {
         None,
         vec![],
         false,
-        querymt_agent_kernel::template::TemplateVars::default(),
+        querymt_agent_config::template::TemplateVars::default(),
         knowledge,
         vec![crate::delivery::Delivery::factory()],
         middleware_parts(),

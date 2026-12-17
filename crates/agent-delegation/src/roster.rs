@@ -93,7 +93,7 @@ impl MemberAgent {
     /// Opens a session bound to a preallocated isolated workspace.
     pub async fn create_isolated_delegation_session(
         &self,
-        workspace: querymt_agent_kernel::worktree::WorkspaceBinding,
+        workspace: querymt_agent_services::worktree::WorkspaceBinding,
         parent_session_id: String,
     ) -> Result<(String, Arc<dyn SessionEndpoint>), AcpError> {
         match self {
@@ -112,9 +112,9 @@ impl MemberAgent {
     /// checkout on this node.
     pub async fn create_handoff_delegation_session(
         &self,
-        workspace: querymt_agent_kernel::worktree::WorkspaceBinding,
+        workspace: querymt_agent_services::worktree::WorkspaceBinding,
         parent_session_id: String,
-        pending: querymt_agent_kernel::worktree::PendingHandoff,
+        pending: querymt_agent_services::worktree::PendingHandoff,
         seed: Option<String>,
     ) -> Result<(String, Arc<dyn SessionEndpoint>), AcpError> {
         match self {

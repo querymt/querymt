@@ -6026,7 +6026,7 @@ model = "gpt-4"
             config.quorum.snapshot_policy = p.map(str::to_string);
             Agent::lower_quorum_config(config).map(|b| b.snapshot_policy)
         };
-        use crate::agent::core::SnapshotPolicy;
+        use crate::agent::SnapshotPolicy;
         assert_eq!(parse(None).unwrap(), SnapshotPolicy::None);
         assert_eq!(parse(Some("metadata")).unwrap(), SnapshotPolicy::Metadata);
         assert_eq!(parse(Some("diff")).unwrap(), SnapshotPolicy::Diff);

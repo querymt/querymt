@@ -2,10 +2,10 @@
 
 use super::member::{DelegateBuildParams, MemberBuildSpec, MemberContext, build_local_member};
 use crate::AgentInfo;
+use querymt_agent_config::config::DotagentsSubAgentPlan;
+use querymt_agent_config::config::SkillsConfig;
 use querymt_agent_core::dotagents::layer::{DotagentsLayer, DotagentsSource};
 use querymt_agent_kernel::agent::AgentRuntime;
-use querymt_agent_kernel::config::DotagentsSubAgentPlan;
-use querymt_agent_kernel::config::SkillsConfig;
 use querymt_agent_kernel::session::sqlite_storage::SqliteStorage;
 use std::sync::Arc;
 
@@ -45,7 +45,7 @@ async fn ctx_for(
     let ctx = MemberContext::new(
         DelegateBuildParams {
             plugin_registry: Arc::new(registry),
-            snapshot_policy: querymt_agent_kernel::agent::core::SnapshotPolicy::None,
+            snapshot_policy: querymt_agent_core::config::execution::SnapshotPolicy::None,
             workspace_service: None,
             repository_knowledge: None,
         },
@@ -73,15 +73,15 @@ fn plan_with_servers(tools: Vec<&str>, servers: &[&str]) -> DotagentsSubAgentPla
     let mut p = plan("t", Some(tools));
     p.mcp_servers = servers
         .iter()
-        .map(|name| querymt_agent_kernel::config::McpServerConfig::stdio(*name, "cmd"))
+        .map(|name| querymt_agent_config::config::McpServerConfig::stdio(*name, "cmd"))
         .collect();
     p
 }
 
 #[tokio::test]
 async fn restricted_target_with_mcp_servers_keeps_only_listed_tools() {
+    use querymt_agent_config::config::ToolRef;
     use querymt_agent_kernel::agent::core::ToolPolicy;
-    use querymt_agent_kernel::config::ToolRef;
     let f = ctx_for(None).await;
     let h = handle_of(
         &f,
@@ -97,8 +97,8 @@ async fn restricted_target_with_mcp_servers_keeps_only_listed_tools() {
 
 #[tokio::test]
 async fn restricted_target_without_servers_is_builtin_only() {
+    use querymt_agent_config::config::ToolRef;
     use querymt_agent_kernel::agent::core::ToolPolicy;
-    use querymt_agent_kernel::config::ToolRef;
     let f = ctx_for(None).await;
     let h = handle_of(&f, &plan_with_servers(vec!["read_tool"], &[]));
     let config = &h.config.tool_config;
@@ -128,7 +128,7 @@ async fn invalid_member_middleware_fails_with_the_assembly_error_alone() {
     let roster = crate::members::roster_of(&parent).expect("roster");
     let mut spec = MemberBuildSpec::new(crate::roster::AgentId::try_from("m").unwrap());
     spec.llm_config = Some(querymt::LLMParams::new().provider("p").model("m"));
-    spec.middleware = vec![querymt_agent_kernel::config::MiddlewareEntry {
+    spec.middleware = vec![querymt_agent_config::config::MiddlewareEntry {
         middleware_type: "limits".into(),
         config: serde_json::json!({"cache_write_cost_per_million": -2.0}),
     }];
@@ -234,11 +234,11 @@ mod member_spec {
 mod repository_knowledge {
     use super::*;
     use crate::member::{available_local_tool_names, build_member_for_tests};
-    use querymt_agent_kernel::config::{
+    use querymt_agent_config::config::{
         DelegateConfig, RepositoryKnowledgeDeliverySettings, RepositoryKnowledgeSettings, ToolRef,
     };
-    use querymt_agent_kernel::knowledge::repository::RepositoryKnowledgeRegistry;
-    use querymt_agent_kernel::tools::builtins::REPOSITORY_TOOL_NAMES;
+    use querymt_agent_knowledge::RepositoryKnowledgeRegistry;
+    use querymt_agent_services::tools::builtins::REPOSITORY_TOOL_NAMES;
     use serde::Deserialize;
 
     pub(super) fn delegate(toml: &str) -> DelegateConfig {
@@ -331,7 +331,7 @@ mod repository_knowledge {
 
     #[tokio::test]
     async fn delegate_answers_a_repository_query_from_its_own_checkout() {
-        use querymt_agent_kernel::tools::{ToolContext, ToolError};
+        use querymt_agent_services::tools::{ToolContext, ToolError};
         struct Ctx {
             cwd: std::path::PathBuf,
             registry: Arc<RepositoryKnowledgeRegistry>,

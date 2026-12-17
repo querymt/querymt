@@ -1438,8 +1438,8 @@ pub(crate) mod select_tests {
     /// model files with the same options as the parent's session on that recipe.
     #[tokio::test]
     async fn delegate_whose_model_is_a_recipe() {
+        use querymt_agent_config::config::MemberBuildSpec;
         use querymt_agent_kernel::agent::derive_member::{MemberBase, derive_member};
-        use querymt_agent_kernel::config::MemberBuildSpec;
         use querymt_agent_kernel::extension::{ModelSelectionRequest, SelectionAnswer};
 
         let f = Fx::new().await;
@@ -1465,7 +1465,7 @@ pub(crate) mod select_tests {
             plugin_registry: f.config.provider.plugin_registry(),
             storage,
             event_fanout: Arc::new(querymt_agent_services::event_fanout::EventFanout::new()),
-            snapshot_policy: querymt_agent_kernel::agent::core::SnapshotPolicy::None,
+            snapshot_policy: querymt_agent_core::config::execution::SnapshotPolicy::None,
         };
         let mut spec = MemberBuildSpec::new("coder".try_into().unwrap());
         spec.llm_config = Some(LLMParams::new().provider("llama_cpp").model("recipe:r"));

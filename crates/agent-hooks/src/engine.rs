@@ -16,7 +16,7 @@ use crate::schema::{
     UserPromptSubmitCommandInput,
 };
 use log::warn;
-use querymt_agent_kernel::config::{
+use querymt_agent_config::config::{
     HookCommandConfig, HookEventConfig, HookHandlerConfig, HookMcpToolConfig, HooksConfig,
 };
 use querymt_agent_kernel::session::pruning::estimate_chat_tokens;

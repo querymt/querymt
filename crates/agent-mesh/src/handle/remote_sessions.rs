@@ -857,7 +857,7 @@ impl RemoteSessionsInternalExt for AgentRuntime {
         if let Some(cursor_id) = &cursor_id {
             forkable_cursor_message_id(cursor_id)?;
         }
-        if querymt_agent_kernel::worktree::fork_creation_options_from_meta(req.meta.as_ref())
+        if querymt_agent_services::worktree::fork_creation_options_from_meta(req.meta.as_ref())
             .map_err(|message| {
                 agent_client_protocol::Error::invalid_params().data(serde_json::json!({
                     "code": "invalid_options",

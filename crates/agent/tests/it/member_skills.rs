@@ -7,6 +7,7 @@
 //! standalone roster's members got before. Names and assertions are the moved
 //! tests'.
 
+use querymt_agent_config::config::{DotagentsSubAgentPlan, SkillsConfig};
 use querymt_agent_core::dotagents::layer::{DotagentsLayer, DotagentsSource};
 use querymt_agent_core::events::AgentEventKind;
 use querymt_agent_delegation::AgentInfo;
@@ -15,7 +16,6 @@ use querymt_agent_delegation::member::{
 };
 use querymt_agent_kernel::agent::AgentRuntime;
 use querymt_agent_kernel::agent::execution::tool_calls::execute_tool_call;
-use querymt_agent_kernel::config::{DotagentsSubAgentPlan, SkillsConfig};
 use querymt_agent_kernel::session::sqlite_storage::SqliteStorage;
 use querymt_agent_kernel::test_utils::mcp_harness::{HarnessOptions, McpHarness, ScriptedSkill};
 use querymt_agent_kernel::test_utils::{
@@ -59,7 +59,7 @@ async fn ctx_for(skills: Option<SkillsConfig>) -> (Parts, Option<SkillsConfig>, 
     let storage = Arc::new(SqliteStorage::connect(":memory:".into()).await.unwrap());
     let params = DelegateBuildParams {
         plugin_registry: Arc::new(registry),
-        snapshot_policy: querymt_agent_kernel::agent::core::SnapshotPolicy::None,
+        snapshot_policy: querymt_agent_core::config::execution::SnapshotPolicy::None,
         workspace_service: None,
         repository_knowledge: None,
     };
@@ -180,7 +180,7 @@ async fn protocol_target_fixture() -> ProtocolTargetFixture {
     let parts: Parts = (
         DelegateBuildParams {
             plugin_registry: plugins.clone(),
-            snapshot_policy: querymt_agent_kernel::agent::core::SnapshotPolicy::None,
+            snapshot_policy: querymt_agent_core::config::execution::SnapshotPolicy::None,
             workspace_service: None,
             repository_knowledge: None,
         },

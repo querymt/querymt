@@ -13,7 +13,7 @@ use querymt_agent_kernel::middleware::{
 use querymt_agent_kernel::test_utils::{
     MockChatResponse, MockLlmProvider, SharedLlmProvider, UndoTestFixture, mock_querymt_tool_call,
 };
-use querymt_agent_kernel::tools::{Tool, builtins::WriteFileTool};
+use querymt_agent_services::tools::{Tool, builtins::WriteFileTool};
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex, OnceLock};
 use tokio::sync::watch;

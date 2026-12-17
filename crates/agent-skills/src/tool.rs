@@ -1,10 +1,10 @@
 use crate::catalog::SkillCatalog;
 use async_trait::async_trait;
 use querymt::chat::ToolResultPart;
+use querymt_agent_config::config::PermissionLevel;
 use querymt_agent_kernel::agent::core::{McpToolState, ToolConfig, ToolPolicy};
 use querymt_agent_kernel::agent::mcp_skills::McpSkill;
-use querymt_agent_kernel::config::PermissionLevel;
-use querymt_agent_kernel::tools::{QuestionOption, Tool, ToolContext, ToolError};
+use querymt_agent_services::tools::{QuestionOption, Tool, ToolContext, ToolError};
 use serde_json::{Value, json};
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -180,7 +180,7 @@ impl ApprovalChoice {
 }
 
 impl SkillTool {
-    pub const NAME: &'static str = querymt_agent_kernel::config::SKILL_TOOL_NAME;
+    pub const NAME: &'static str = querymt_agent_config::config::SKILL_TOOL_NAME;
 
     pub(crate) fn bind(
         catalog: Arc<SkillCatalog>,
@@ -204,7 +204,7 @@ impl SkillTool {
             && self.tool_config.policy != ToolPolicy::ProviderOnly
             && self
                 .tool_config
-                .allows(querymt_agent_kernel::config::ToolRef::builtin(Self::NAME))
+                .allows(querymt_agent_config::config::ToolRef::builtin(Self::NAME))
     }
 
     /// Whether this session may see skills of `server`.
@@ -678,7 +678,7 @@ mod tests {
     use crate::discovery::{SkillScanOptions, SkillScanReport};
     use crate::registry::SkillRegistry;
     use crate::types::{Skill, SkillMetadata, SkillSource};
-    use querymt_agent_kernel::config::SkillPermissions;
+    use querymt_agent_config::config::SkillPermissions;
     use std::collections::HashMap;
     use std::fs;
     use std::path::{Path, PathBuf};
@@ -1122,7 +1122,7 @@ mod tests {
         // Two tools bound to different workspaces of the same catalog, each
         // exposed through a session-tool registry.
         let definition_for = |workspace: &Path| {
-            let mut registry = querymt_agent_kernel::tools::ToolRegistry::new();
+            let mut registry = querymt_agent_services::tools::ToolRegistry::new();
             registry.add(Arc::new(rebound(&base, workspace)));
             registry.definition(SkillTool::NAME).unwrap()
         };
@@ -1788,7 +1788,7 @@ Body
         )
     }
 
-    fn specs(list: &[&str]) -> Vec<querymt_agent_kernel::config::ToolSpec> {
+    fn specs(list: &[&str]) -> Vec<querymt_agent_config::config::ToolSpec> {
         list.iter().map(|s| s.parse().unwrap()).collect()
     }
 

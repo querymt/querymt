@@ -21,7 +21,7 @@ pub(crate) fn orchestrator_for(
 /// [`orchestrator_for`] with explicit delegation settings.
 pub(crate) fn orchestrator_with(
     parent: &Arc<querymt_agent_kernel::agent::AgentRuntime>,
-    settings: &querymt_agent_kernel::config::DelegationSettings,
+    settings: &querymt_agent_config::config::DelegationSettings,
 ) -> DelegationOrchestrator {
     let root = Arc::new(querymt_agent_kernel::agent::AgentRuntime::from_config(
         parent.config.clone(),
@@ -109,11 +109,11 @@ pub async fn managed_verification_cancel_scenario(
         })
         .await
         .unwrap();
-    let mut verification_tools = querymt_agent_kernel::tools::ToolRegistry::new();
+    let mut verification_tools = querymt_agent_services::tools::ToolRegistry::new();
     verification_tools.add(Arc::new(
-        querymt_agent_kernel::tools::builtins::ShellTool::new(),
+        querymt_agent_services::tools::builtins::ShellTool::new(),
     ));
-    let settings = querymt_agent_kernel::config::DelegationSettings {
+    let settings = querymt_agent_config::config::DelegationSettings {
         verification: true,
         cancel_grace_secs: 2,
         ..Default::default()

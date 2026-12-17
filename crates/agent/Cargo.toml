@@ -52,6 +52,7 @@ querymt-agent-config = { path = "../agent-config" }
 querymt-agent-core = { path = "../agent-core" }
 querymt-agent-protocol-types = { path = "../agent-protocol-types" }
 querymt-agent-index = { path = "../agent-index" }
+querymt-agent-knowledge = { path = "../agent-knowledge" }
 querymt-agent-services = { path = "../agent-services" }
 querymt-agent-sqlite = { path = "../agent-sqlite" }
 querymt-agent-kernel = { path = "../agent-kernel" }

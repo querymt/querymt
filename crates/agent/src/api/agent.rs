@@ -13,8 +13,8 @@ use crate::acp::protocol::{ContentBlock, NewSessionRequest, PromptRequest, TextC
 use crate::acp::stdio::serve_stdio;
 use crate::acp::websocket::serve_websocket;
 use crate::agent::AgentRuntime as AgentHandle;
+use crate::agent::SnapshotPolicy;
 use crate::agent::agent_config_builder::AgentConfigBuilder;
-use crate::agent::core::SnapshotPolicy;
 use crate::agent::session_mcp::SessionMcpAttachmentSource;
 use crate::config::{
     ExecutionPolicy, HooksConfig, McpServerConfig, MiddlewareEntry, SingleAgentConfig,

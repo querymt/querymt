@@ -19,7 +19,7 @@ type Receiver = tokio::sync::broadcast::Receiver<Arc<querymt_agent_core::events:
 fn waiter(
     config: &KernelContext,
     rx: Receiver,
-    policy: querymt_agent_kernel::config::DelegationWaitPolicy,
+    policy: querymt_agent_config::config::DelegationWaitPolicy,
 ) -> Arc<dyn Waiter> {
     crate::wait::waiter_over(config.event_sink.journal().clone(), rx, policy)
 }
@@ -112,8 +112,8 @@ async fn last_message_text(config: &KernelContext, session_id: &str) -> String {
 #[tokio::test]
 async fn recovered_cancellation_keeps_reason() {
     for policy in [
-        querymt_agent_kernel::config::DelegationWaitPolicy::Any,
-        querymt_agent_kernel::config::DelegationWaitPolicy::All,
+        querymt_agent_config::config::DelegationWaitPolicy::Any,
+        querymt_agent_config::config::DelegationWaitPolicy::All,
     ] {
         let (config, exec, mut turn, _dir) = fixture().await;
         config
@@ -166,7 +166,7 @@ async fn waiting_does_not_cancel_an_active_delegate() {
         &waiter(
             &config,
             rx,
-            querymt_agent_kernel::config::DelegationWaitPolicy::All,
+            querymt_agent_config::config::DelegationWaitPolicy::All,
         ),
         &["busy-child"],
     );
@@ -198,8 +198,8 @@ async fn waiting_does_not_cancel_an_active_delegate() {
 #[tokio::test]
 async fn delegation_wait_recovers_terminal_after_broadcast_lag_or_late_entry() {
     for policy in [
-        querymt_agent_kernel::config::DelegationWaitPolicy::Any,
-        querymt_agent_kernel::config::DelegationWaitPolicy::All,
+        querymt_agent_config::config::DelegationWaitPolicy::Any,
+        querymt_agent_config::config::DelegationWaitPolicy::All,
     ] {
         for late_entry in [false, true] {
             let (config, exec, mut turn, _dir) = fixture().await;
@@ -253,8 +253,8 @@ async fn delegation_wait_recovers_terminal_after_broadcast_lag_or_late_entry() {
 #[tokio::test]
 async fn delegation_wait_recovers_lag_after_wait_entry() {
     for policy in [
-        querymt_agent_kernel::config::DelegationWaitPolicy::Any,
-        querymt_agent_kernel::config::DelegationWaitPolicy::All,
+        querymt_agent_config::config::DelegationWaitPolicy::Any,
+        querymt_agent_config::config::DelegationWaitPolicy::All,
     ] {
         let (config, exec, mut turn, _dir) = fixture().await;
         let rx = config.subscribe_events();
@@ -481,7 +481,7 @@ async fn delayed_durable_recovery_preserves_cancellation_and_cancelled_outcome()
             &waiter(
                 &config,
                 rx,
-                querymt_agent_kernel::config::DelegationWaitPolicy::All,
+                querymt_agent_config::config::DelegationWaitPolicy::All,
             ),
             &["stalled-child"],
         );
@@ -543,8 +543,8 @@ fn gated_sink(config: &mut KernelContext, block_after: usize) -> Arc<TerminalRea
 #[tokio::test]
 async fn live_terminal_is_consumed_during_retained_recovery_entry_and_lag() {
     for policy in [
-        querymt_agent_kernel::config::DelegationWaitPolicy::Any,
-        querymt_agent_kernel::config::DelegationWaitPolicy::All,
+        querymt_agent_config::config::DelegationWaitPolicy::Any,
+        querymt_agent_config::config::DelegationWaitPolicy::All,
     ] {
         for lag in [false, true] {
             let (mut config, exec, mut turn, _dir) = fixture().await;
@@ -621,7 +621,7 @@ async fn live_all_outcomes_are_consumed_while_recovery_is_pending() {
         &waiter(
             &config,
             rx,
-            querymt_agent_kernel::config::DelegationWaitPolicy::All,
+            querymt_agent_config::config::DelegationWaitPolicy::All,
         ),
         &["a", "b"],
     );
@@ -667,8 +667,8 @@ async fn live_all_outcomes_are_consumed_while_recovery_is_pending() {
 async fn transient_recovery_error_is_nonfatal_for_any_all_and_suspended() {
     use std::sync::atomic::Ordering;
     for policy in [
-        querymt_agent_kernel::config::DelegationWaitPolicy::Any,
-        querymt_agent_kernel::config::DelegationWaitPolicy::All,
+        querymt_agent_config::config::DelegationWaitPolicy::Any,
+        querymt_agent_config::config::DelegationWaitPolicy::All,
     ] {
         for lag in [false, true] {
             let (mut config, exec, mut turn, _dir) = fixture().await;
@@ -794,8 +794,8 @@ async fn suspended_live_progress_does_not_wait_for_stalled_recovery() {
 async fn lag_during_captured_recovery_requests_a_followup_read() {
     use std::sync::atomic::Ordering;
     for policy in [
-        querymt_agent_kernel::config::DelegationWaitPolicy::Any,
-        querymt_agent_kernel::config::DelegationWaitPolicy::All,
+        querymt_agent_config::config::DelegationWaitPolicy::Any,
+        querymt_agent_config::config::DelegationWaitPolicy::All,
     ] {
         let (mut config, exec, mut turn, _dir) = fixture().await;
         let gate = gated_sink(&mut config, 0);
@@ -962,7 +962,7 @@ async fn duplicate_live_and_recovered_outcomes_are_summarised_once() {
         &waiter(
             &config,
             rx,
-            querymt_agent_kernel::config::DelegationWaitPolicy::All,
+            querymt_agent_config::config::DelegationWaitPolicy::All,
         ),
         &["a", "b"],
     );
@@ -1035,7 +1035,7 @@ async fn persistent_recovery_errors_keep_cancel_and_pending_ids() {
             &waiter(
                 &config,
                 rx,
-                querymt_agent_kernel::config::DelegationWaitPolicy::All,
+                querymt_agent_config::config::DelegationWaitPolicy::All,
             ),
             &["pending"],
         );
@@ -1109,8 +1109,8 @@ async fn persistent_recovery_errors_keep_cancel_and_pending_ids() {
 async fn steering_during_recovery_suspends_only_pending_ids_for_reconciliation() {
     use std::sync::atomic::Ordering;
     for policy in [
-        querymt_agent_kernel::config::DelegationWaitPolicy::Any,
-        querymt_agent_kernel::config::DelegationWaitPolicy::All,
+        querymt_agent_config::config::DelegationWaitPolicy::Any,
+        querymt_agent_config::config::DelegationWaitPolicy::All,
     ] {
         let (mut config, mut exec, mut turn, _dir) = fixture().await;
         let gate = gated_sink(&mut config, usize::MAX);
@@ -1127,7 +1127,7 @@ async fn steering_during_recovery_suspends_only_pending_ids_for_reconciliation()
             let waiting = transition_waiting_for_event(&config, wait, &exec, &mut turn);
             tokio::pin!(waiting);
             tokio::select! { _ = gate.entered.notified() => {}, _ = &mut waiting => panic!("early wait exit") }
-            if policy == querymt_agent_kernel::config::DelegationWaitPolicy::All {
+            if policy == querymt_agent_config::config::DelegationWaitPolicy::All {
                 config.event_sink.emit_ephemeral(
                     &exec.session_id,
                     AgentEventKind::DelegationCompleted {
@@ -1161,7 +1161,7 @@ async fn steering_during_recovery_suspends_only_pending_ids_for_reconciliation()
         assert!(suspended.contains(&"b".to_string()));
         assert_eq!(
             suspended.contains(&"a".to_string()),
-            policy == querymt_agent_kernel::config::DelegationWaitPolicy::Any
+            policy == querymt_agent_config::config::DelegationWaitPolicy::Any
         );
         assert_eq!(
             inbox.pending_count().await,
@@ -1198,7 +1198,7 @@ async fn run_end_wait_under_any_hands_back_the_unreported_delegations() {
             &waiter(
                 &config,
                 rx,
-                querymt_agent_kernel::config::DelegationWaitPolicy::Any,
+                querymt_agent_config::config::DelegationWaitPolicy::Any,
             ),
             &["a", "b"],
         );
@@ -1350,7 +1350,7 @@ async fn all_wait_after_a_steer_does_not_wait_for_the_parked_delegations() {
     let waiter = waiter(
         &config,
         rx,
-        querymt_agent_kernel::config::DelegationWaitPolicy::All,
+        querymt_agent_config::config::DelegationWaitPolicy::All,
     );
     park_by_steer(&config, &mut exec, &mut turn, &waiter, &["b"]).await;
     completed(&config, &exec.session_id, "b").await;
@@ -1380,7 +1380,7 @@ async fn any_wait_after_a_steer_keeps_the_parked_delegations_owed() {
     let waiter = waiter(
         &config,
         rx,
-        querymt_agent_kernel::config::DelegationWaitPolicy::Any,
+        querymt_agent_config::config::DelegationWaitPolicy::Any,
     );
     park_by_steer(&config, &mut exec, &mut turn, &waiter, &["b"]).await;
     // `b` ends first, but only `e` is what this wait counts.
@@ -1446,7 +1446,7 @@ async fn steer_drops_what_an_all_wait_collected() {
     let waiter = waiter(
         &config,
         rx,
-        querymt_agent_kernel::config::DelegationWaitPolicy::All,
+        querymt_agent_config::config::DelegationWaitPolicy::All,
     );
     let inbox = Arc::new(
         querymt_agent_kernel::agent::turn_control::SteeringInbox::new(

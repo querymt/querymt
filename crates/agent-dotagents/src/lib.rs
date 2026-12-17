@@ -141,7 +141,7 @@ pub use parsers::{
     parse_agent_document, parse_mcp_document, parse_memory_document, parse_models_document,
     parse_prompt_document, parse_task_document,
 };
-pub use querymt_agent_kernel::config::{
+pub use querymt_agent_config::config::{
     DotagentsSettings, DotagentsStrictness, DotagentsTaskTrustPolicy,
 };
 pub use settings::load_options;

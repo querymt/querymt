@@ -58,8 +58,8 @@ pub struct AgentConfigBuilder {
     mcp_servers: Vec<McpServerConfig>,
     shared_oauth_servers: crate::agent::mcp::SharedOAuthServers,
     session_mcp_attachment_source: Arc<dyn SessionMcpAttachmentSource>,
-    knowledge_store: Option<Arc<dyn crate::knowledge::KnowledgeStore>>,
-    repository_knowledge: Option<Arc<crate::knowledge::repository::RepositoryKnowledgeRegistry>>,
+    knowledge_store: Option<Arc<dyn querymt_agent_core::knowledge::KnowledgeStore>>,
+    repository_knowledge: Option<Arc<querymt_agent_knowledge::RepositoryKnowledgeRegistry>>,
     repository_delivery_override: crate::config::RepositoryKnowledgeDeliveryOverride,
     repository_retrieval_usable: Arc<std::sync::atomic::AtomicUsize>,
     #[cfg(any(test, feature = "test-support"))]
@@ -246,7 +246,7 @@ impl AgentConfigBuilder {
             stored_shape_check: Default::default(),
         };
         if config.repository_knowledge.is_some()
-            && crate::knowledge::repository::policy::should_attach(|name| {
+            && querymt_agent_knowledge::policy::should_attach(|name| {
                 config.tool_registry.find(name).is_some()
                     && config
                         .tool_config
@@ -400,7 +400,7 @@ impl AgentConfigBuilder {
     /// Set the knowledge store (from storage backend).
     pub fn with_knowledge_store(
         mut self,
-        store: Arc<dyn crate::knowledge::KnowledgeStore>,
+        store: Arc<dyn querymt_agent_core::knowledge::KnowledgeStore>,
     ) -> Self {
         self.knowledge_store = Some(store);
         self
@@ -411,7 +411,7 @@ impl AgentConfigBuilder {
     /// writes, tools, or prompt changes. Nothing is resolved or opened here.
     pub fn with_repository_knowledge(
         mut self,
-        registry: Option<Arc<crate::knowledge::repository::RepositoryKnowledgeRegistry>>,
+        registry: Option<Arc<querymt_agent_knowledge::RepositoryKnowledgeRegistry>>,
     ) -> Self {
         // The repository tools exist only while the feature is enabled, so a
         // disabled configuration advertises nothing new to the model.
@@ -720,7 +720,7 @@ mod tests {
             assert!(!default_names.contains(&name.to_string()), "{name}");
         }
 
-        let registry = crate::knowledge::repository::RepositoryKnowledgeRegistry::from_settings_in(
+        let registry = querymt_agent_knowledge::RepositoryKnowledgeRegistry::from_settings_in(
             &RepositoryKnowledgeSettings::enabled(),
             std::env::temp_dir(),
         );
@@ -734,7 +734,7 @@ mod tests {
 
         // Disabling again removes them; disabled settings yield no registry.
         let (builder, _td) = make_builder().await;
-        let registry = crate::knowledge::repository::RepositoryKnowledgeRegistry::from_settings_in(
+        let registry = querymt_agent_knowledge::RepositoryKnowledgeRegistry::from_settings_in(
             &RepositoryKnowledgeSettings::enabled(),
             std::env::temp_dir(),
         );
@@ -758,7 +758,7 @@ mod tests {
         let (builder, _td) = make_builder().await;
         let config = builder
             .with_repository_knowledge(
-                crate::knowledge::repository::RepositoryKnowledgeRegistry::from_settings_in(
+                querymt_agent_knowledge::RepositoryKnowledgeRegistry::from_settings_in(
                     &RepositoryKnowledgeSettings::enabled(),
                     std::env::temp_dir(),
                 ),

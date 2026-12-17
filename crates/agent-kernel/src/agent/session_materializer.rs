@@ -2993,7 +2993,6 @@ mod repository_warmup_tests {
         RepositoryKnowledgeDeliveryOverride, RepositoryKnowledgeDeliverySettings,
         RepositoryKnowledgeSettings,
     };
-    use crate::knowledge::repository::RepositoryKnowledgeRegistry;
     use crate::session::backend::StorageBackend as _;
     use crate::session::provider::SessionProvider;
     use crate::session::sqlite_storage::SqliteStorage;
@@ -3001,6 +3000,7 @@ mod repository_warmup_tests {
         MockLlmProvider, SharedLlmProvider, TestProviderFactory, mock_plugin_registry,
     };
     use querymt::LLMParams;
+    use querymt_agent_knowledge::RepositoryKnowledgeRegistry;
     use std::sync::Arc;
     use tokio::sync::Mutex;
 

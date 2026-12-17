@@ -28,7 +28,7 @@ pub(crate) async fn plain_root() -> (Arc<AgentRuntime>, tempfile::TempDir, Seen)
 /// A root with one member `helper`, whose `tools` selection is `tools`.
 pub(crate) async fn root_with_member_and_plans(
     tools: &[&str],
-    protocol_plans: Option<querymt_agent_kernel::config::DotagentsSubAgentPlans>,
+    protocol_plans: Option<querymt_agent_config::config::DotagentsSubAgentPlans>,
 ) -> (Arc<AgentRuntime>, tempfile::TempDir) {
     root_with_member_and_plans_over(tools, protocol_plans, middleware_parts()).await
 }

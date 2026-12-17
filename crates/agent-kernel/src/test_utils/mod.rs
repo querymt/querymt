@@ -15,8 +15,6 @@ pub mod mcp_tool_rig;
 pub mod mocks;
 pub mod prompt_usage_rig;
 pub mod stand_ins;
-#[cfg(any(test, feature = "test-support"))]
-pub use querymt_agent_services::test_helpers::warn_capture;
 
 // Re-export commonly used items
 pub use drivers::*;

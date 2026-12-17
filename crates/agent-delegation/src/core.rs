@@ -11,12 +11,12 @@ use querymt_agent_kernel::session::domain::{
 };
 use querymt_agent_kernel::session::error::SessionResult;
 use querymt_agent_kernel::session::store::SessionStore;
-use querymt_agent_kernel::tools::ToolRegistry;
 use querymt_agent_services::control::delegation_stages::{
     DelegationFailureRequest, DelegationStartRequest, PostDelegationRequest,
 };
 use querymt_agent_services::event_fanout::EventFanout;
 use querymt_agent_services::event_sink::EventSink;
+use querymt_agent_services::tools::ToolRegistry;
 use querymt_agent_services::verification::VerificationSpec;
 use querymt_agent_services::verification::service::{VerificationContext, VerificationService};
 use std::collections::HashMap;
@@ -60,7 +60,7 @@ struct DelegationProgress {
     child: OnceLock<DelegationChild>,
     /// The isolated worktree, from its allocation (or the start of its
     /// handoff) on; refreshed once the delegate owns it.
-    workspace: parking_lot::Mutex<Option<querymt_agent_kernel::worktree::WorkspaceBinding>>,
+    workspace: parking_lot::Mutex<Option<querymt_agent_services::worktree::WorkspaceBinding>>,
     /// One-shot guard of the child's resolution: a replay or a second
     /// terminal path never undoes an explicit reopen.
     finalized: AtomicBool,
@@ -259,7 +259,7 @@ pub(crate) const MAX_WAIT_TIMEOUT: Duration = Duration::from_secs(365 * 24 * 60 
 pub struct DelegationOrchestratorConfig {
     pub cwd: Option<PathBuf>,
     pub run_verification: bool,
-    pub wait_policy: querymt_agent_kernel::config::DelegationWaitPolicy,
+    pub wait_policy: querymt_agent_config::config::DelegationWaitPolicy,
     /// The longest a running delegate may emit no event before its delegation
     /// is cancelled by the activity watchdog. `None` turns the watchdog off.
     pub wait_timeout: Option<Duration>,
@@ -271,7 +271,7 @@ impl DelegationOrchestratorConfig {
     /// The behaviour `settings` describe, working in `cwd`.
     pub fn new(
         cwd: Option<PathBuf>,
-        settings: &querymt_agent_kernel::config::DelegationSettings,
+        settings: &querymt_agent_config::config::DelegationSettings,
     ) -> Self {
         Self {
             cwd,
@@ -375,7 +375,7 @@ pub struct DelegationOrchestrator {
     /// Workspace service for isolated delegation. `None` disables isolated
     /// execution: delegates resolving to `isolated` fail closed instead of
     /// silently sharing the parent's checkout.
-    workspace_service: Option<Arc<querymt_agent_kernel::worktree::WorkspaceService>>,
+    workspace_service: Option<Arc<querymt_agent_services::worktree::WorkspaceService>>,
     /// Manual budget pricing snapshotted onto delegation-summary attempts.
     budget_pricing: Option<querymt::providers::ModelPricing>,
     /// Per-cycle price cap applied before each summary dispatch.
@@ -389,7 +389,7 @@ impl DelegationOrchestrator {
     pub fn new(
         root: &Arc<querymt_agent_kernel::agent::AgentRuntime>,
         roster: Arc<AgentRoster>,
-        settings: &querymt_agent_kernel::config::DelegationSettings,
+        settings: &querymt_agent_config::config::DelegationSettings,
         cwd: Option<PathBuf>,
     ) -> Self {
         let config = &root.config;
@@ -476,7 +476,7 @@ impl DelegationOrchestrator {
     #[must_use]
     pub fn with_workspace_service(
         mut self,
-        service: Arc<querymt_agent_kernel::worktree::WorkspaceService>,
+        service: Arc<querymt_agent_services::worktree::WorkspaceService>,
     ) -> Self {
         self.workspace_service = Some(service);
         self
@@ -1104,7 +1104,7 @@ struct DelegationContext {
     profile_id: Option<String>,
     routing_table: Option<Arc<dyn querymt_agent_kernel::extension::RoutingTable>>,
     progress: Arc<DelegationProgress>,
-    workspace_service: Option<Arc<querymt_agent_kernel::worktree::WorkspaceService>>,
+    workspace_service: Option<Arc<querymt_agent_services::worktree::WorkspaceService>>,
     batch_id: Option<String>,
     /// Earlier delegation of the parent whose isolated worktree this
     /// delegation takes over by ownership handoff.
@@ -1136,8 +1136,8 @@ struct DelegationFailureContext<'a> {
     /// once allocated. Its state is read for the report after the failure
     /// hook ran, so the report describes the worktree as it is then.
     workspace: Option<(
-        Option<&'a Arc<querymt_agent_kernel::worktree::WorkspaceService>>,
-        querymt_agent_kernel::worktree::WorkspaceBinding,
+        Option<&'a Arc<querymt_agent_services::worktree::WorkspaceService>>,
+        querymt_agent_services::worktree::WorkspaceBinding,
     )>,
 }
 
@@ -1389,7 +1389,7 @@ async fn admit_delegation(
             if restricted
                 && (ctx.workspace_service.is_some()
                     || delegation.isolation
-                        != querymt_agent_kernel::worktree::DelegationIsolation::Shared
+                        != querymt_agent_services::worktree::DelegationIsolation::Shared
                     || !member.supports_confined_delegation())
             {
                 return Err(querymt_agent_kernel::error::AgentError::MeshAccessDenied.into());
@@ -1769,7 +1769,7 @@ async fn execute_delegation_inner_unboxed(
     // Isolated delegation fails closed without a workspace service: a
     // requested isolation never falls back to sharing the parent checkout,
     // and no child session is launched.
-    if delegation.isolation == querymt_agent_kernel::worktree::DelegationIsolation::Isolated
+    if delegation.isolation == querymt_agent_services::worktree::DelegationIsolation::Isolated
         && (ctx.workspace_service.is_none() || !target.supports_local_workspaces())
     {
         return RunEnd::Failed(Failure::reported(
@@ -1781,7 +1781,7 @@ async fn execute_delegation_inner_unboxed(
     // A handoff continues an isolated worktree: it never degrades to a shared
     // checkout, whatever isolation was recorded with the request.
     if ctx.handoff_from.is_some()
-        && delegation.isolation != querymt_agent_kernel::worktree::DelegationIsolation::Isolated
+        && delegation.isolation != querymt_agent_services::worktree::DelegationIsolation::Isolated
     {
         return RunEnd::Failed(Failure::reported(
             "delegation handoff refused: handoff_from requires isolated execution",
@@ -1867,7 +1867,7 @@ async fn execute_delegation_inner_unboxed(
         let parent_record = match ctx.workspace_service.as_ref() {
             Some(service)
                 if delegation.isolation
-                    == querymt_agent_kernel::worktree::DelegationIsolation::Isolated
+                    == querymt_agent_services::worktree::DelegationIsolation::Isolated
                     && ctx.handoff_from.is_none()
                     && effective_cwd.is_some() =>
             {
@@ -1903,9 +1903,9 @@ async fn execute_delegation_inner_unboxed(
     // the child is never launched into shared execution. The parent's
     // mutation gate is held only around batch baseline capture, never while
     // waiting on the delegate.
-    let mut pending_handoff: Option<querymt_agent_kernel::worktree::PendingHandoff> = None;
+    let mut pending_handoff: Option<querymt_agent_services::worktree::PendingHandoff> = None;
     let child_workspace = match (
-        delegation.isolation == querymt_agent_kernel::worktree::DelegationIsolation::Isolated,
+        delegation.isolation == querymt_agent_services::worktree::DelegationIsolation::Isolated,
         ctx.workspace_service.as_ref(),
     ) {
         // Delegation by handoff: the delegate takes over the worktree of an
@@ -1973,7 +1973,7 @@ async fn execute_delegation_inner_unboxed(
                     let storage_root = service.storage_root().to_path_buf();
                     let checkout = record.checkout_path.clone();
                     tokio::task::spawn_blocking(move || {
-                        querymt_agent_kernel::worktree::CheckoutMutationGate::new(
+                        querymt_agent_services::worktree::CheckoutMutationGate::new(
                             storage_root,
                             checkout,
                         )
@@ -2002,7 +2002,7 @@ async fn execute_delegation_inner_unboxed(
                     Some(batch_id),
                     || async {
                         let cancelled = || {
-                            querymt_agent_kernel::worktree::WorktreeError::InvalidOperation(
+                            querymt_agent_services::worktree::WorktreeError::InvalidOperation(
                                 "delegation cancelled".into(),
                             )
                         };
@@ -2010,7 +2010,7 @@ async fn execute_delegation_inner_unboxed(
                             return Err(cancelled());
                         }
                         authority.check().await.map_err(|error| {
-                            querymt_agent_kernel::worktree::WorktreeError::InvalidOperation(
+                            querymt_agent_services::worktree::WorktreeError::InvalidOperation(
                                 error.to_string(),
                             )
                         })?;
@@ -2724,9 +2724,9 @@ async fn execute_delegation_inner_unboxed(
                             if ctx.config.run_verification
                                 && VerificationSpecBuilder::from_delegation(&delegation).is_some()
                             {
-                                querymt_agent_kernel::worktree::ResultVerificationStatus::Passed
+                                querymt_agent_services::worktree::ResultVerificationStatus::Passed
                             } else {
-                                querymt_agent_kernel::worktree::ResultVerificationStatus::Skipped
+                                querymt_agent_services::worktree::ResultVerificationStatus::Skipped
                             },
                         ),
                         // This run published it; after a handoff it is not
@@ -2839,8 +2839,8 @@ async fn execute_delegation_inner_unboxed(
 /// edits to continue from. Only the directory is looked at; the record is
 /// left as it is (a directory that is back later is usable again).
 async fn workspace_note(
-    service: Option<&Arc<querymt_agent_kernel::worktree::WorkspaceService>>,
-    binding: Option<&querymt_agent_kernel::worktree::WorkspaceBinding>,
+    service: Option<&Arc<querymt_agent_services::worktree::WorkspaceService>>,
+    binding: Option<&querymt_agent_services::worktree::WorkspaceBinding>,
     creation_unsettled: bool,
 ) -> String {
     let Some(binding) = binding else {
@@ -2881,10 +2881,10 @@ enum WorktreeReading {
 
 /// [`workspace_note`] for a worktree record read as `reading` says.
 fn workspace_retention_note(
-    record: &querymt_agent_kernel::worktree::WorkspaceRecord,
+    record: &querymt_agent_services::worktree::WorkspaceRecord,
     reading: WorktreeReading,
 ) -> String {
-    use querymt_agent_kernel::worktree::WorkspaceLifecycle as State;
+    use querymt_agent_services::worktree::WorkspaceLifecycle as State;
     let id = &record.id;
     let place = format!(
         "The isolated workspace {id} at {} (branch {})",
@@ -2979,7 +2979,7 @@ fn workspace_retention_note(
 
 /// Note for a cancelled delegation whose unchanged worktree was removed: there
 /// is nothing to continue in, so a retry is an ordinary new delegation.
-fn removed_workspace_note(binding: &querymt_agent_kernel::worktree::WorkspaceBinding) -> String {
+fn removed_workspace_note(binding: &querymt_agent_services::worktree::WorkspaceBinding) -> String {
     format!(
         " The isolated workspace {} had no changes and was removed. Delegate again \
          without `handoff_from`: a retry starts from a fresh worktree.",
@@ -3007,11 +3007,11 @@ fn removed_workspace_note(binding: &querymt_agent_kernel::worktree::WorkspaceBin
 /// report is not held up past it. Once the workspace starts to change, the
 /// removal runs to its end.
 ///
-/// [`WorktreeOps::remove_if_unchanged`]: querymt_agent_kernel::worktree::WorktreeOps::remove_if_unchanged
+/// [`WorktreeOps::remove_if_unchanged`]: querymt_agent_services::worktree::WorktreeOps::remove_if_unchanged
 async fn remove_unchanged_workspace(
     host: &Arc<querymt_agent_kernel::agent::AgentRuntime>,
-    service: &Arc<querymt_agent_kernel::worktree::WorkspaceService>,
-    binding: &querymt_agent_kernel::worktree::WorkspaceBinding,
+    service: &Arc<querymt_agent_services::worktree::WorkspaceService>,
+    binding: &querymt_agent_services::worktree::WorkspaceBinding,
     owner: Option<&str>,
     deadline: tokio::time::Instant,
 ) -> bool {
@@ -3045,8 +3045,8 @@ async fn remove_unchanged_workspace(
             return false;
         }
     }
-    let ops = querymt_agent_kernel::worktree::WorktreeOps::new(service.clone());
-    let target = querymt_agent_kernel::worktree::WorkspaceTarget::Workspace(id.to_string());
+    let ops = querymt_agent_services::worktree::WorktreeOps::new(service.clone());
+    let target = querymt_agent_services::worktree::WorkspaceTarget::Workspace(id.to_string());
     loop {
         match ops
             .remove_if_unchanged(&**host, &target, owner, deadline)
@@ -3085,13 +3085,13 @@ struct WorkspaceSession {
     target: MemberAgent,
     delegator: Arc<querymt_agent_kernel::agent::AgentRuntime>,
     progress: Arc<DelegationProgress>,
-    service: Option<Arc<querymt_agent_kernel::worktree::WorkspaceService>>,
-    binding: querymt_agent_kernel::worktree::WorkspaceBinding,
+    service: Option<Arc<querymt_agent_services::worktree::WorkspaceService>>,
+    binding: querymt_agent_services::worktree::WorkspaceBinding,
     parent_session_id: String,
     /// A handoff: the pending transfer and the previous owner's summary to
     /// seed. `None` for a fresh worktree.
     handoff: Option<(
-        querymt_agent_kernel::worktree::PendingHandoff,
+        querymt_agent_services::worktree::PendingHandoff,
         Option<String>,
     )>,
     /// The profile route to persist for the session (`None`: the
@@ -3278,8 +3278,8 @@ async fn spawn_workspace_session(
 /// shared or remote delegate: nothing of theirs can be handed off.
 fn hold_delegate_checkout(
     target: &MemberAgent,
-    orchestrator_service: Option<&Arc<querymt_agent_kernel::worktree::WorkspaceService>>,
-    child_workspace: Option<&querymt_agent_kernel::worktree::WorkspaceBinding>,
+    orchestrator_service: Option<&Arc<querymt_agent_services::worktree::WorkspaceService>>,
+    child_workspace: Option<&querymt_agent_services::worktree::WorkspaceBinding>,
     child_session_id: &str,
 ) -> Option<querymt_agent_kernel::agent::handle::session_holds::SessionHold> {
     let binding = child_workspace?;
@@ -3288,7 +3288,7 @@ fn hold_delegate_checkout(
     // own actor and the worktree operations use: a member shares its
     // runtime's service, which is the orchestrator's.
     let lease = orchestrator_service.cloned().and_then(|service| {
-        querymt_agent_kernel::worktree::gate::CheckoutActivityLease::acquire(
+        querymt_agent_services::worktree::gate::CheckoutActivityLease::acquire(
             service.storage_root(),
             &binding.record.checkout_path,
             false,
@@ -3322,13 +3322,13 @@ fn release_delegate_checkout(target: &MemberAgent, child_session_id: &str) {
 /// handoff delegation's own id has no worktree of its own.
 async fn begin_delegation_handoff(
     ctx: &DelegationContext,
-    service: &Arc<querymt_agent_kernel::worktree::WorkspaceService>,
+    service: &Arc<querymt_agent_services::worktree::WorkspaceService>,
     parent_session_id: &str,
     source: &str,
 ) -> Result<
     (
-        querymt_agent_kernel::worktree::WorkspaceBinding,
-        querymt_agent_kernel::worktree::PendingHandoff,
+        querymt_agent_services::worktree::WorkspaceBinding,
+        querymt_agent_services::worktree::PendingHandoff,
     ),
     String,
 > {
@@ -3352,11 +3352,11 @@ async fn begin_delegation_handoff(
             "not_parent_session: delegation '{source}' was not made by this session"
         ));
     }
-    let ops = querymt_agent_kernel::worktree::WorktreeOps::new(service.clone());
+    let ops = querymt_agent_services::worktree::WorktreeOps::new(service.clone());
     let pending = ops
         .begin_handoff(
             &*ctx.delegator,
-            &querymt_agent_kernel::worktree::WorkspaceTarget::Workspace(record.id.to_string()),
+            &querymt_agent_services::worktree::WorkspaceTarget::Workspace(record.id.to_string()),
         )
         .await
         .map_err(|err| format!("{}: {err}", err.code()))?;
@@ -4111,7 +4111,7 @@ mod tests {
     fn orchestrator_with(
         root: &Arc<querymt_agent_kernel::agent::AgentRuntime>,
         roster: Arc<AgentRoster>,
-        settings: &querymt_agent_kernel::config::DelegationSettings,
+        settings: &querymt_agent_config::config::DelegationSettings,
         store: Arc<dyn SessionStore>,
         event_sink: Arc<EventSink>,
     ) -> DelegationOrchestrator {
@@ -4455,7 +4455,7 @@ mod tests {
         let (root, roster, _agent, _dir) = root_and_roster().await;
         let (member, _handle) = built_member("coder", storage.session_store().clone()).await;
         roster.add(member).unwrap();
-        let settings = querymt_agent_kernel::config::DelegationSettings {
+        let settings = querymt_agent_config::config::DelegationSettings {
             max_parallel: NonZeroUsize::new(1).unwrap(),
             ..Default::default()
         };
@@ -4584,7 +4584,7 @@ mod tests {
         let (root, roster, _agent, _dir) = root_and_roster().await;
         let (member, _handle) = built_member("coder", storage.session_store().clone()).await;
         roster.add(member).unwrap();
-        let settings = querymt_agent_kernel::config::DelegationSettings {
+        let settings = querymt_agent_config::config::DelegationSettings {
             max_parallel: NonZeroUsize::new(1).unwrap(),
             ..Default::default()
         };
@@ -4834,33 +4834,33 @@ mod tests {
     }
 
     fn retention_record(
-        lifecycle: querymt_agent_kernel::worktree::WorkspaceLifecycle,
+        lifecycle: querymt_agent_services::worktree::WorkspaceLifecycle,
         owner: Option<&str>,
-    ) -> querymt_agent_kernel::worktree::WorkspaceRecord {
-        let ownership = querymt_agent_kernel::worktree::WorkspaceOwnership {
+    ) -> querymt_agent_services::worktree::WorkspaceRecord {
+        let ownership = querymt_agent_services::worktree::WorkspaceOwnership {
             owner_session_id: owner.map(str::to_owned),
             delegation_id: Some("d-origin".to_string()),
             ..Default::default()
         };
-        querymt_agent_kernel::worktree::WorkspaceRecord {
-            id: querymt_agent_kernel::worktree::WorkspaceId::from_raw("ws-retain"),
-            repository: querymt_agent_kernel::worktree::RepositoryIdentity {
+        querymt_agent_services::worktree::WorkspaceRecord {
+            id: querymt_agent_services::worktree::WorkspaceId::from_raw("ws-retain"),
+            repository: querymt_agent_services::worktree::RepositoryIdentity {
                 common_dir: std::path::PathBuf::from("/repo/.git"),
                 origin_path: std::path::PathBuf::from("/repo"),
                 project_name: "repo".to_string(),
             },
             checkout_path: std::path::PathBuf::from("/wt/ws-retain"),
-            branch: querymt_agent_kernel::worktree::ManagedBranch::for_workspace(
-                &querymt_agent_kernel::worktree::WorkspaceId::from_raw("ws-retain"),
+            branch: querymt_agent_services::worktree::ManagedBranch::for_workspace(
+                &querymt_agent_services::worktree::WorkspaceId::from_raw("ws-retain"),
             ),
             relative_cwd: std::path::PathBuf::from(""),
             source_cwd: String::new(),
-            execution: querymt_agent_kernel::worktree::ExecutionMode::Worktree,
+            execution: querymt_agent_services::worktree::ExecutionMode::Worktree,
             baseline: None,
             lifecycle,
             ownership,
             last_error: None,
-            requested_baseline_mode: querymt_agent_kernel::worktree::BaselineMode::Commit,
+            requested_baseline_mode: querymt_agent_services::worktree::BaselineMode::Commit,
             requested_base_ref: None,
             operation_id: "op-retain".to_string(),
             provisioning_phase: None,
@@ -4874,7 +4874,7 @@ mod tests {
     /// owner: any other state says why it cannot be continued that way.
     #[test]
     fn workspace_retention_note_follows_the_workspace_state() {
-        use querymt_agent_kernel::worktree::WorkspaceLifecycle as State;
+        use querymt_agent_services::worktree::WorkspaceLifecycle as State;
         let note = |state, owner| {
             workspace_retention_note(&retention_record(state, owner), WorktreeReading::Current)
         };
@@ -4970,15 +4970,15 @@ mod tests {
     /// it is), one that is there as the record says.
     #[tokio::test]
     async fn workspace_note_reports_a_vanished_checkout_as_missing() {
-        use querymt_agent_kernel::worktree::WorkspaceLifecycle as State;
+        use querymt_agent_services::worktree::WorkspaceLifecycle as State;
         let storage = Arc::new(
             SqliteStorage::connect(":memory:".into())
                 .await
                 .expect("storage"),
         );
         let storage_root = tempfile::TempDir::new().unwrap();
-        let service = Arc::new(querymt_agent_kernel::worktree::WorkspaceService::new(
-            Arc::new(querymt_agent_kernel::worktree::GixRepoOps::new()),
+        let service = Arc::new(querymt_agent_services::worktree::WorkspaceService::new(
+            Arc::new(querymt_agent_services::worktree::GixRepoOps::new()),
             storage.workspace_repository().unwrap(),
             storage_root.path(),
         ));
@@ -5106,8 +5106,8 @@ mod tests {
         let storage_root = tempfile::TempDir::new().unwrap();
         if configure_service {
             orchestrator = orchestrator.with_workspace_service(Arc::new(
-                querymt_agent_kernel::worktree::WorkspaceService::new(
-                    Arc::new(querymt_agent_kernel::worktree::GixRepoOps::new()),
+                querymt_agent_services::worktree::WorkspaceService::new(
+                    Arc::new(querymt_agent_services::worktree::GixRepoOps::new()),
                     storage.workspace_repository().unwrap(),
                     storage_root.path(),
                 ),
@@ -5115,7 +5115,7 @@ mod tests {
         }
 
         let delegation = Delegation {
-            isolation: querymt_agent_kernel::worktree::DelegationIsolation::Isolated,
+            isolation: querymt_agent_services::worktree::DelegationIsolation::Isolated,
             id: 1,
             public_id: "delegation-1".to_string(),
             session_id: 1,
@@ -5325,7 +5325,7 @@ mod tests {
         assert!(!config.run_verification);
         assert_eq!(
             config.wait_policy,
-            querymt_agent_kernel::config::DelegationWaitPolicy::Any
+            querymt_agent_config::config::DelegationWaitPolicy::Any
         );
         assert_eq!(config.wait_timeout, Some(Duration::from_secs(600)));
         assert_eq!(config.cancel_grace_secs, 5);
@@ -5359,7 +5359,7 @@ mod tests {
 
     #[test]
     fn zero_wait_timeout_is_none() {
-        let settings = querymt_agent_kernel::config::DelegationSettings {
+        let settings = querymt_agent_config::config::DelegationSettings {
             wait_timeout_secs: 0,
             ..Default::default()
         };
@@ -5371,7 +5371,7 @@ mod tests {
 
     #[test]
     fn huge_wait_timeout_is_capped() {
-        let settings = querymt_agent_kernel::config::DelegationSettings {
+        let settings = querymt_agent_config::config::DelegationSettings {
             wait_timeout_secs: u64::MAX,
             ..Default::default()
         };

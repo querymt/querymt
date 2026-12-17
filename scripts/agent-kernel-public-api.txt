@@ -152,7 +152,6 @@ agent/agent_config_builder.rs: fn impl AgentConfigBuilder::with_tool_policy
 agent/agent_config_builder.rs: fn impl AgentConfigBuilder::with_tool_registry
 agent/agent_config_builder.rs: struct AgentConfigBuilder
 agent/builtin_tools/mod.rs: fn all_builtin_tools
-agent/builtin_tools/mod.rs: use crate::config::builtin_tool_names
 agent/core.rs: enum ListChange
 agent/core.rs: enum PublishOutcome
 agent/core.rs: field struct ClientState::authenticated
@@ -238,7 +237,6 @@ agent/core.rs: struct TurnSnapshot
 agent/core.rs: use crate::config::ToolPolicy
 agent/core.rs: use crate::control::notifications::SkippedMcpServer
 agent/core.rs: use querymt_agent_core::agent_mode::AgentMode
-agent/core.rs: use querymt_agent_core::config::execution::SnapshotPolicy
 agent/derive_member.rs: field struct MemberBase::event_fanout
 agent/derive_member.rs: field struct MemberBase::plugin_registry
 agent/derive_member.rs: field struct MemberBase::snapshot_policy
@@ -520,7 +518,6 @@ agent/mcp.rs: fn impl SharedOAuthServers::load
 agent/mcp.rs: fn impl SharedOAuthServers::set
 agent/mcp.rs: fn mcp_server_requires_network
 agent/mcp.rs: struct SharedOAuthServers
-agent/mcp.rs: use querymt_agent_core::config::mcp::validate_mcp_server
 agent/mcp_server_change.rs: field ServerChangePlan::connect
 agent/mcp_server_change.rs: field ServerChangePlan::remove
 agent/mcp_server_set.rs: fn client_names
@@ -698,7 +695,7 @@ agent/mod.rs: mod undo
 agent/mod.rs: mod utils
 agent/mod.rs: use agent_config::KernelContext
 agent/mod.rs: use agent_config_builder::AgentConfigBuilder
-agent/mod.rs: use core::{ClientState, SessionRuntime, SnapshotPolicy, ToolConfig, ToolPolicy}
+agent/mod.rs: use core::{ClientState, SessionRuntime, ToolConfig, ToolPolicy}
 agent/mod.rs: use execution::CycleOutcome
 agent/mod.rs: use handle::AgentRuntime
 agent/mod.rs: use querymt_agent_core::session_control
@@ -1832,10 +1829,6 @@ extension/turn_principal.rs: struct PrincipalReach
 extension/turn_principal.rs: trait InteractionCheck
 extension/turn_principal.rs: trait TurnPrincipal
 extension/turn_principal.rs: use querymt_agent_core::{OriginId, TurnPolicy}
-knowledge/mod.rs: use querymt_agent_core::knowledge::*
-knowledge/mod.rs: use querymt_agent_core::knowledge::text_processing
-knowledge/mod.rs: use querymt_agent_knowledge as repository
-knowledge/mod.rs: use querymt_agent_sqlite::knowledge::sqlite
 lib.rs: mod acp
 lib.rs: mod agent
 lib.rs: mod chat_session
@@ -1843,25 +1836,14 @@ lib.rs: mod control
 lib.rs: mod elicitation
 lib.rs: mod error
 lib.rs: mod extension
-lib.rs: mod knowledge
 lib.rs: mod mcp_auth
 lib.rs: mod middleware
-lib.rs: mod mod tools::builtins
 lib.rs: mod profile_host
 lib.rs: mod send_agent
 lib.rs: mod session
 lib.rs: mod test_utils
-lib.rs: mod tools
-lib.rs: mod worktree
 lib.rs: use agent::{AgentRuntime, KernelContext, SessionActor, SessionRegistry}
 lib.rs: use error::AgentError
-lib.rs: use mod tools::mod builtins::crate::agent::builtin_tools::{all_builtin_tools, builtin_tool_names}
-lib.rs: use mod tools::mod builtins::querymt_agent_services::tools::builtins::*
-lib.rs: use mod tools::querymt_agent_services::tools::*
-lib.rs: use mod worktree::querymt_agent_services::worktree::*
-lib.rs: use mod worktree::querymt_agent_services::worktree::test_support
-lib.rs: use mod worktree::querymt_agent_sqlite::repo_workspace
-lib.rs: use querymt_agent_config::{config, template}
 lib.rs: use querymt_utils::secret_store::SecretStore
 mcp_auth.rs: const DEFAULT_MCP_OAUTH_REDIRECT_PORT
 mcp_auth.rs: const MCP_PROVIDER_PREFIX

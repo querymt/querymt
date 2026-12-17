@@ -7,11 +7,11 @@
 use async_trait::async_trait;
 use querymt::chat::{FunctionTool, Tool, ToolResultPart};
 use querymt_agent_core::events::AgentEventKind;
-use querymt_agent_kernel::tools::{
-    CapabilityRequirement, Tool as ToolTrait, ToolContext, ToolError,
-};
 use querymt_agent_services::control::delegation_stages::{PreDelegationRequest, UpdatedDelegation};
 use querymt_agent_services::tools::{AfterCallCx, AfterCallError, WaitTicket, Waiter};
+use querymt_agent_services::tools::{
+    CapabilityRequirement, Tool as ToolTrait, ToolContext, ToolError,
+};
 use serde_json::{Value, json};
 
 /// The `delegate` tool. It holds the roster of the runtime it belongs to, so
@@ -24,7 +24,7 @@ pub struct DelegateTool {
     workspace_present: Option<std::sync::Arc<std::sync::atomic::AtomicBool>>,
     /// The workspace service of the runtime, which says how the parent
     /// session executes (the default of a delegate's isolation).
-    workspace: Option<std::sync::Arc<querymt_agent_kernel::worktree::WorkspaceService>>,
+    workspace: Option<std::sync::Arc<querymt_agent_services::worktree::WorkspaceService>>,
     /// The waiter of the turn's wait for the delegations this tool starts.
     waiter: std::sync::Arc<dyn Waiter>,
     /// Whether the runtime's delegation service was started. Absent for a
@@ -33,7 +33,7 @@ pub struct DelegateTool {
 }
 
 impl DelegateTool {
-    pub const NAME: &'static str = querymt_agent_kernel::config::DELEGATE_TOOL_NAME;
+    pub const NAME: &'static str = querymt_agent_config::config::DELEGATE_TOOL_NAME;
 
     pub(crate) fn new(
         roster: std::sync::Arc<crate::roster::AgentRoster>,
@@ -60,7 +60,7 @@ impl DelegateTool {
     /// Give the tool the runtime's workspace service.
     pub(crate) fn with_workspace_service(
         mut self,
-        service: Option<std::sync::Arc<querymt_agent_kernel::worktree::WorkspaceService>>,
+        service: Option<std::sync::Arc<querymt_agent_services::worktree::WorkspaceService>>,
     ) -> Self {
         self.workspace = service;
         self
@@ -110,7 +110,7 @@ impl ToolTrait for DelegateTool {
     /// service exists or no such member is left.
     fn restricted_definition(
         &self,
-        _cx: &dyn querymt_agent_kernel::tools::RestrictedCx,
+        _cx: &dyn querymt_agent_services::tools::RestrictedCx,
     ) -> Option<Tool> {
         if self
             .workspace_present
@@ -126,7 +126,7 @@ impl ToolTrait for DelegateTool {
             .filter(|member| {
                 member.location() == crate::roster::MemberLocation::Local
                     && member.info().isolation
-                        != querymt_agent_kernel::worktree::DelegationIsolation::Isolated
+                        != querymt_agent_services::worktree::DelegationIsolation::Isolated
             })
             .map(|member| member.id().to_string())
             .collect();
@@ -151,7 +151,7 @@ impl ToolTrait for DelegateTool {
         &self,
         cx: &mut dyn AfterCallCx,
     ) -> Result<Option<WaitTicket>, AfterCallError> {
-        use querymt_agent_kernel::worktree::{DelegationIsolation, ResolvedIsolation};
+        use querymt_agent_services::worktree::{DelegationIsolation, ResolvedIsolation};
 
         if !cx.allows_tool(Self::NAME) {
             return Err(AfterCallError::Other(
@@ -290,7 +290,7 @@ impl ToolTrait for DelegateTool {
                         "cannot resolve delegation workspace policy: {err}"
                     ))
                 })?,
-            None => querymt_agent_kernel::worktree::ExecutionMode::Local,
+            None => querymt_agent_services::worktree::ExecutionMode::Local,
         };
         let configured_isolation = self
             .roster
@@ -299,7 +299,7 @@ impl ToolTrait for DelegateTool {
             .map(|member| member.info().isolation)
             .unwrap_or_default();
         let (resolved_isolation, isolation_source) =
-            querymt_agent_kernel::worktree::resolve_delegation_policy(
+            querymt_agent_services::worktree::resolve_delegation_policy(
                 parent_mode,
                 requested_isolation,
                 configured_isolation,
@@ -469,7 +469,7 @@ impl ToolTrait for DelegateTool {
                 .as_str()
                 .ok_or_else(|| ToolError::InvalidRequest("isolation must be a string".into()))?;
             if value
-                .parse::<querymt_agent_kernel::worktree::DelegationIsolation>()
+                .parse::<querymt_agent_services::worktree::DelegationIsolation>()
                 .is_err()
             {
                 return Err(ToolError::InvalidRequest(format!(

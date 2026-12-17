@@ -23,6 +23,7 @@ querymt-agent-kernel = { path = "../agent-kernel" }
 querymt = { path = "../querymt", default-features = false, features = ["runtime"] }
 querymt-remote = { path = "../querymt-remote", features = ["kameo-mesh", "qr"] }
 querymt-agent-core = { path = "../agent-core" }
+querymt-agent-config = { path = "../agent-config" }
 querymt-agent-index = { path = "../agent-index" }
 querymt-agent-services = { path = "../agent-services" }
 querymt-agent-protocol-types = { path = "../agent-protocol-types" }

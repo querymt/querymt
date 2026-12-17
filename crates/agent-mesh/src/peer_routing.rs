@@ -106,9 +106,9 @@ pub async fn setup_peer_routing(
         table: Arc::new(SnapshotTable(snapshot)),
         tools: vec![
             Arc::new(RouteDelegationToPeerTool::new(actor.clone()))
-                as Arc<dyn querymt_agent_kernel::tools::Tool>,
+                as Arc<dyn querymt_agent_services::tools::Tool>,
             Arc::new(UseRemoteProviderTool::new(actor))
-                as Arc<dyn querymt_agent_kernel::tools::Tool>,
+                as Arc<dyn querymt_agent_services::tools::Tool>,
         ],
     })
 }

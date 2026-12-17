@@ -9,8 +9,8 @@ use crate::roster::{
     AgentId, AgentRoster, Member, MemberAgent, MemberOrigin, RosterChange, RosterChangeKind,
     RosterError, RosterGeneration,
 };
+use querymt_agent_config::config::{DelegateConfig, RemoteAgentConfig};
 use querymt_agent_kernel::agent::AgentRuntime;
-use querymt_agent_kernel::config::{DelegateConfig, RemoteAgentConfig};
 use std::sync::Arc;
 
 /// The payload of `querymt/agents/changed` and of the replies to

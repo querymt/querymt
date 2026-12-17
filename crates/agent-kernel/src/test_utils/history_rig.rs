@@ -354,7 +354,7 @@ impl Run {
             .as_ref()
             .map(|_| tempfile::tempdir().expect("knowledge cache"));
         let knowledge = setup.repository.as_ref().and_then(|settings| {
-            crate::knowledge::repository::RepositoryKnowledgeRegistry::from_settings_in(
+            querymt_agent_knowledge::RepositoryKnowledgeRegistry::from_settings_in(
                 settings,
                 knowledge_cache.as_ref().unwrap().path().join("config"),
             )

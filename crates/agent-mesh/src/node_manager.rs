@@ -2966,7 +2966,7 @@ mod remote_impl {
             let mut capabilities = vec!["filesystem".to_owned()];
             if config.tool_config.policy
                 != querymt_agent_kernel::agent::core::ToolPolicy::ProviderOnly
-                && config.is_tool_allowed(querymt_agent_kernel::config::ToolRef::builtin("shell"))
+                && config.is_tool_allowed(querymt_agent_config::config::ToolRef::builtin("shell"))
             {
                 capabilities.insert(0, "shell".to_owned());
             }

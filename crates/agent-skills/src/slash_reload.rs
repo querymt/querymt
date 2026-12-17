@@ -52,11 +52,11 @@ pub(crate) struct SlashCore {
     /// Replaceable and shared, so a reload of the global command folder
     /// reaches every session.
     pub(crate) registry: Arc<arc_swap::ArcSwap<SlashCommandRegistry>>,
-    pub(crate) config: Option<querymt_agent_kernel::config::SlashCommandsConfig>,
+    pub(crate) config: Option<querymt_agent_config::config::SlashCommandsConfig>,
 }
 
 impl SlashCore {
-    fn enabled_config(&self) -> Option<&querymt_agent_kernel::config::SlashCommandsConfig> {
+    fn enabled_config(&self) -> Option<&querymt_agent_config::config::SlashCommandsConfig> {
         self.config.as_ref().filter(|config| config.enabled)
     }
 }

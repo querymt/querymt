@@ -593,7 +593,7 @@ mod tests {
 
     #[tokio::test]
     async fn enrich_handler_error_is_logged_and_skipped() {
-        let warnings = crate::test_utils::warn_capture::WarnEvents::default();
+        let warnings = querymt_agent_services::test_helpers::warn_capture::WarnEvents::default();
         let _guard = warnings.install();
         let fixture = TestAgent::new().await;
         let cx = StageCx::new(&fixture.handle);

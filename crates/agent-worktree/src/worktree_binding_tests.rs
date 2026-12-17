@@ -25,9 +25,9 @@ use querymt_agent_kernel::session::store::SessionStore as _;
 use querymt_agent_kernel::test_utils::{
     MockLlmProvider, SharedLlmProvider, TestProviderFactory, mock_plugin_registry,
 };
-use querymt_agent_kernel::tools::context::ToolContext as _;
-use querymt_agent_kernel::worktree::test_support::{commit_files, init_repo, materialize};
-use querymt_agent_kernel::worktree::{GixRepoOps, WorkspaceService};
+use querymt_agent_services::tools::context::ToolContext as _;
+use querymt_agent_services::worktree::test_support::{commit_files, init_repo, materialize};
+use querymt_agent_services::worktree::{GixRepoOps, WorkspaceService};
 use std::path::PathBuf;
 use std::sync::Arc;
 use tokio::sync::Mutex;
@@ -53,81 +53,87 @@ struct WorktreeFixture {
 /// an owner-binding failure after allocation has already succeeded.
 /// Every other operation is forwarded verbatim.
 struct FlakyOwnerBinding {
-    inner: Arc<dyn rt::worktree::WorkspaceRepository>,
+    inner: Arc<dyn querymt_agent_services::worktree::WorkspaceRepository>,
     remaining: std::sync::atomic::AtomicUsize,
 }
 
 #[async_trait::async_trait]
-impl rt::worktree::WorkspaceRepository for FlakyOwnerBinding {
+impl querymt_agent_services::worktree::WorkspaceRepository for FlakyOwnerBinding {
     async fn insert_workspace(
         &self,
-        record: rt::worktree::WorkspaceRecord,
-    ) -> rt::session::error::SessionResult<rt::worktree::WorkspaceRecord> {
+        record: querymt_agent_services::worktree::WorkspaceRecord,
+    ) -> rt::session::error::SessionResult<querymt_agent_services::worktree::WorkspaceRecord> {
         self.inner.insert_workspace(record).await
     }
 
     async fn get_workspace(
         &self,
-        id: &rt::worktree::WorkspaceId,
-    ) -> rt::session::error::SessionResult<Option<rt::worktree::WorkspaceRecord>> {
+        id: &querymt_agent_services::worktree::WorkspaceId,
+    ) -> rt::session::error::SessionResult<Option<querymt_agent_services::worktree::WorkspaceRecord>>
+    {
         self.inner.get_workspace(id).await
     }
 
     async fn get_workspace_by_checkout(
         &self,
         checkout_path: &std::path::Path,
-    ) -> rt::session::error::SessionResult<Option<rt::worktree::WorkspaceRecord>> {
+    ) -> rt::session::error::SessionResult<Option<querymt_agent_services::worktree::WorkspaceRecord>>
+    {
         self.inner.get_workspace_by_checkout(checkout_path).await
     }
 
     async fn get_workspace_by_session(
         &self,
         session_id: &str,
-    ) -> rt::session::error::SessionResult<Option<rt::worktree::WorkspaceRecord>> {
+    ) -> rt::session::error::SessionResult<Option<querymt_agent_services::worktree::WorkspaceRecord>>
+    {
         self.inner.get_workspace_by_session(session_id).await
     }
 
     async fn list_workspaces(
         &self,
-    ) -> rt::session::error::SessionResult<Vec<rt::worktree::WorkspaceRecord>> {
+    ) -> rt::session::error::SessionResult<Vec<querymt_agent_services::worktree::WorkspaceRecord>>
+    {
         self.inner.list_workspaces().await
     }
 
     async fn list_workspaces_by_repository(
         &self,
         common_dir: &std::path::Path,
-    ) -> rt::session::error::SessionResult<Vec<rt::worktree::WorkspaceRecord>> {
+    ) -> rt::session::error::SessionResult<Vec<querymt_agent_services::worktree::WorkspaceRecord>>
+    {
         self.inner.list_workspaces_by_repository(common_dir).await
     }
 
     async fn list_workspaces_by_batch(
         &self,
         batch_id: &str,
-    ) -> rt::session::error::SessionResult<Vec<rt::worktree::WorkspaceRecord>> {
+    ) -> rt::session::error::SessionResult<Vec<querymt_agent_services::worktree::WorkspaceRecord>>
+    {
         self.inner.list_workspaces_by_batch(batch_id).await
     }
 
     async fn update_workspace(
         &self,
-        record: rt::worktree::WorkspaceRecord,
+        record: querymt_agent_services::worktree::WorkspaceRecord,
     ) -> rt::session::error::SessionResult<()> {
         self.inner.update_workspace(record).await
     }
 
     async fn transition_lifecycle(
         &self,
-        id: &rt::worktree::WorkspaceId,
-        from: rt::worktree::WorkspaceLifecycle,
-        to: rt::worktree::WorkspaceLifecycle,
+        id: &querymt_agent_services::worktree::WorkspaceId,
+        from: querymt_agent_services::worktree::WorkspaceLifecycle,
+        to: querymt_agent_services::worktree::WorkspaceLifecycle,
     ) -> rt::session::error::SessionResult<bool> {
         self.inner.transition_lifecycle(id, from, to).await
     }
 
     async fn attach_owner(
         &self,
-        id: &rt::worktree::WorkspaceId,
+        id: &querymt_agent_services::worktree::WorkspaceId,
         owner_session_id: &str,
-    ) -> rt::session::error::SessionResult<rt::worktree::WorkspaceRecord> {
+    ) -> rt::session::error::SessionResult<querymt_agent_services::worktree::WorkspaceRecord> {
         let consumed = self
             .remaining
             .try_update(
@@ -146,26 +152,26 @@ impl rt::worktree::WorkspaceRepository for FlakyOwnerBinding {
 
     async fn detach_owner(
         &self,
-        id: &rt::worktree::WorkspaceId,
-    ) -> rt::session::error::SessionResult<rt::worktree::WorkspaceRecord> {
+        id: &querymt_agent_services::worktree::WorkspaceId,
+    ) -> rt::session::error::SessionResult<querymt_agent_services::worktree::WorkspaceRecord> {
         self.inner.detach_owner(id).await
     }
 
     async fn transfer_owner(
         &self,
-        id: &rt::worktree::WorkspaceId,
+        id: &querymt_agent_services::worktree::WorkspaceId,
         from: &str,
         to: &str,
-    ) -> rt::session::error::SessionResult<rt::worktree::WorkspaceRecord> {
+    ) -> rt::session::error::SessionResult<querymt_agent_services::worktree::WorkspaceRecord> {
         self.inner.transfer_owner(id, from, to).await
     }
 
     async fn revert_transfer(
         &self,
-        id: &rt::worktree::WorkspaceId,
+        id: &querymt_agent_services::worktree::WorkspaceId,
         previous: &str,
         successor: &str,
-    ) -> rt::session::error::SessionResult<rt::worktree::WorkspaceRecord> {
+    ) -> rt::session::error::SessionResult<querymt_agent_services::worktree::WorkspaceRecord> {
         self.inner.revert_transfer(id, previous, successor).await
     }
 
@@ -178,32 +184,33 @@ impl rt::worktree::WorkspaceRepository for FlakyOwnerBinding {
 
     async fn bind_baseline(
         &self,
-        id: &rt::worktree::WorkspaceId,
-        baseline: &rt::worktree::Baseline,
+        id: &querymt_agent_services::worktree::WorkspaceId,
+        baseline: &querymt_agent_services::worktree::Baseline,
     ) -> rt::session::error::SessionResult<()> {
         self.inner.bind_baseline(id, baseline).await
     }
 
     async fn record_provisioning_phase(
         &self,
-        id: &rt::worktree::WorkspaceId,
-        phase: rt::worktree::ProvisioningPhase,
+        id: &querymt_agent_services::worktree::WorkspaceId,
+        phase: querymt_agent_services::worktree::ProvisioningPhase,
     ) -> rt::session::error::SessionResult<bool> {
         self.inner.record_provisioning_phase(id, phase).await
     }
 
     async fn record_result(
         &self,
-        id: &rt::worktree::WorkspaceId,
-        provenance: &rt::worktree::ResultProvenance,
+        id: &querymt_agent_services::worktree::WorkspaceId,
+        provenance: &querymt_agent_services::worktree::ResultProvenance,
     ) -> rt::session::error::SessionResult<()> {
         self.inner.record_result(id, provenance).await
     }
 
     async fn list_results(
         &self,
-        id: &rt::worktree::WorkspaceId,
-    ) -> rt::session::error::SessionResult<Vec<rt::worktree::ResultProvenance>> {
+        id: &querymt_agent_services::worktree::WorkspaceId,
+    ) -> rt::session::error::SessionResult<Vec<querymt_agent_services::worktree::ResultProvenance>>
+    {
         self.inner.list_results(id).await
     }
 }
@@ -253,18 +260,19 @@ async fn worktree_fixture_inner(
     commit_files(repo.path(), "initial", &[("README.md", "hello\n")]);
     materialize(repo.path(), &[("README.md", "hello\n")]);
 
-    let registry: Arc<dyn rt::worktree::WorkspaceRepository> = if owner_failures > 0 {
-        Arc::new(FlakyOwnerBinding {
-            inner: storage
+    let registry: Arc<dyn querymt_agent_services::worktree::WorkspaceRepository> =
+        if owner_failures > 0 {
+            Arc::new(FlakyOwnerBinding {
+                inner: storage
+                    .workspace_repository()
+                    .expect("sqlite storage exposes a workspace repository"),
+                remaining: std::sync::atomic::AtomicUsize::new(owner_failures),
+            })
+        } else {
+            storage
                 .workspace_repository()
-                .expect("sqlite storage exposes a workspace repository"),
-            remaining: std::sync::atomic::AtomicUsize::new(owner_failures),
-        })
-    } else {
-        storage
-            .workspace_repository()
-            .expect("sqlite storage exposes a workspace repository")
-    };
+                .expect("sqlite storage exposes a workspace repository")
+        };
     let service = Arc::new(WorkspaceService::new(
         Arc::new(GixRepoOps::new()),
         registry,
@@ -305,7 +313,7 @@ fn worktree_meta(value: serde_json::Value) -> serde_json::Map<String, serde_json
     meta.insert(
         "querymt".to_string(),
         serde_json::Value::Object(serde_json::Map::from_iter([(
-            rt::worktree::SESSION_WORKSPACE_META_KEY.to_string(),
+            querymt_agent_services::worktree::SESSION_WORKSPACE_META_KEY.to_string(),
             value,
         )])),
     );
@@ -739,7 +747,7 @@ async fn shared_children_validate_mcp_roots_inside_managed_checkouts() {
     assert_eq!(records.len(), 1);
     assert_eq!(
         records[0].lifecycle,
-        rt::worktree::WorkspaceLifecycle::Ready
+        querymt_agent_services::worktree::WorkspaceLifecycle::Ready
     );
 }
 
@@ -781,7 +789,7 @@ async fn mcp_root_mismatch_rejects_startup_and_releases_the_workspace() {
     let record = &records[0];
     assert_eq!(
         record.lifecycle,
-        rt::worktree::WorkspaceLifecycle::Failed,
+        querymt_agent_services::worktree::WorkspaceLifecycle::Failed,
         "an unstarted workspace must not stay Ready"
     );
     assert!(
@@ -876,7 +884,10 @@ fn snapshot_store_of(fx: &WorktreeFixture, cwd: &std::path::Path) -> Option<Path
 /// `PreallocatedWorkspace::Fresh`, and return it with its workspace record.
 async fn prepared_delegate(
     fx: &WorktreeFixture,
-) -> (PreparedSession, rt::worktree::WorkspaceRecord) {
+) -> (
+    PreparedSession,
+    querymt_agent_services::worktree::WorkspaceRecord,
+) {
     let parent = fx
         .materializer
         .prepare_new_session(
@@ -916,7 +927,10 @@ async fn prepared_delegate(
     (prepared, child.record)
 }
 
-fn assert_linked_to_source(store: &std::path::Path, record: &rt::worktree::WorkspaceRecord) {
+fn assert_linked_to_source(
+    store: &std::path::Path,
+    record: &querymt_agent_services::worktree::WorkspaceRecord,
+) {
     let objects = record.repository.common_dir.join("objects");
     let alternates = std::fs::read_to_string(store.join("objects/info/alternates"))
         .expect("the store lists the source objects");
@@ -1021,7 +1035,8 @@ fn workspace_meta_of(response: &rt::acp::protocol::ForkSessionResponse) -> serde
         .meta
         .as_ref()
         .expect("isolated fork discloses workspace meta");
-    meta[querymt_agent_core::meta::QUERYMT_META_NAMESPACE][rt::worktree::SESSION_WORKSPACE_META_KEY]
+    meta[querymt_agent_core::meta::QUERYMT_META_NAMESPACE]
+        [querymt_agent_services::worktree::SESSION_WORKSPACE_META_KEY]
         .clone()
 }
 
@@ -1052,7 +1067,7 @@ async fn isolated_fork_allocates_its_own_workspace_with_current_contents() {
         "querymt".to_string(),
         serde_json::json!({
             "message_id": "msg-1",
-            rt::worktree::SESSION_WORKSPACE_META_KEY: { "execution": "worktree" },
+            querymt_agent_services::worktree::SESSION_WORKSPACE_META_KEY: { "execution": "worktree" },
         }),
     );
     let response = fx
@@ -1242,7 +1257,7 @@ async fn fork_workspace_supplies_its_own_cwd_and_files_to_consumers() {
     // Consumer: nested delegation. The fork delegates with the resolved
     // cwd; the child is provisioned from the FORK's contents, links to
     // the fork's workspace, and never reuses a parent checkout.
-    let fork_gate = rt::worktree::CheckoutMutationGate::new(
+    let fork_gate = querymt_agent_services::worktree::CheckoutMutationGate::new(
         fx.service.storage_root(),
         &fork_record.checkout_path,
     )
@@ -1531,7 +1546,7 @@ async fn invalid_fork_request_copies_no_conversation() {
     meta.insert(
         "querymt".to_string(),
         serde_json::json!({
-            rt::worktree::SESSION_WORKSPACE_META_KEY: {
+            querymt_agent_services::worktree::SESSION_WORKSPACE_META_KEY: {
                 "execution": "worktree",
                 "baseline": "current_working_tree",
                 "baseRef": "main",
@@ -1588,7 +1603,7 @@ async fn local_fork_of_managed_source_fails_before_copy() {
     meta.insert(
         "querymt".to_string(),
         serde_json::json!({
-            rt::worktree::SESSION_WORKSPACE_META_KEY: { "execution": "local" },
+            querymt_agent_services::worktree::SESSION_WORKSPACE_META_KEY: { "execution": "local" },
         }),
     );
     let err = match fx
@@ -1743,7 +1758,7 @@ async fn lineage_source_nests_the_session_without_granting_checkout_sharing() {
         .unwrap();
     assert_eq!(
         fork_record.source_cwd,
-        rt::worktree::normalize_cwd(fx.repo.path())
+        querymt_agent_services::worktree::normalize_cwd(fx.repo.path())
     );
 }
 
@@ -1813,7 +1828,10 @@ async fn injected_owner_binding_failure_compensates_and_stays_non_runnable() {
     let records = registry.list_workspaces().await.unwrap();
     assert_eq!(records.len(), 1, "exactly the compensated workspace exists");
     let record = &records[0];
-    assert_eq!(record.lifecycle, rt::worktree::WorkspaceLifecycle::Failed);
+    assert_eq!(
+        record.lifecycle,
+        querymt_agent_services::worktree::WorkspaceLifecycle::Failed
+    );
     assert!(record.ownership.owner_session_id.is_none());
     let diagnostic = record.last_error.clone().expect("compensation diagnostic");
     assert!(
@@ -1877,8 +1895,8 @@ async fn crash_after_owner_binding_is_recovered_without_duplicate_owners() {
     let intent = rt::session::store::PendingForkIsolation {
         source_session_id: source_id.clone(),
         source_cwd: source_cwd.clone(),
-        options: rt::worktree::SessionCreationOptions::isolated_worktree(
-            rt::worktree::BaselineMode::CurrentWorkingTree,
+        options: querymt_agent_services::worktree::SessionCreationOptions::isolated_worktree(
+            querymt_agent_services::worktree::BaselineMode::CurrentWorkingTree,
         )
         .to_workspace_options(),
         handoff_workspace_id: None,
@@ -1898,8 +1916,8 @@ async fn crash_after_owner_binding_is_recovered_without_duplicate_owners() {
     let binding = service
         .allocate_for_fork(
             &source_cwd,
-            &rt::worktree::SessionCreationOptions::isolated_worktree(
-                rt::worktree::BaselineMode::CurrentWorkingTree,
+            &querymt_agent_services::worktree::SessionCreationOptions::isolated_worktree(
+                querymt_agent_services::worktree::BaselineMode::CurrentWorkingTree,
             ),
             None,
         )
@@ -1945,7 +1963,9 @@ async fn crash_after_owner_binding_is_recovered_without_duplicate_owners() {
         .meta
         .as_ref()
         .and_then(|meta| meta.get("querymt"))
-        .and_then(|querymt| querymt.get(rt::worktree::SESSION_WORKSPACE_META_KEY))
+        .and_then(|querymt| {
+            querymt.get(querymt_agent_services::worktree::SESSION_WORKSPACE_META_KEY)
+        })
         .cloned()
         .expect("recovery discloses the workspace");
     assert_eq!(
@@ -2059,17 +2079,19 @@ async fn failed_fork_creation_recovers_through_the_retry_path() {
         })
         .collect();
     assert_eq!(owned.len(), 1, "retries create no duplicate owners");
-    assert_eq!(owned[0].lifecycle, rt::worktree::WorkspaceLifecycle::Ready);
+    assert_eq!(
+        owned[0].lifecycle,
+        querymt_agent_services::worktree::WorkspaceLifecycle::Ready
+    );
     assert_eq!(
         records.len(),
         2,
         "the failed attempt's workspace stays as an explicit failed record"
     );
     assert!(
-        records.iter().any(
-            |record| record.lifecycle == rt::worktree::WorkspaceLifecycle::Failed
-                && record.ownership.owner_session_id.is_none()
-        ),
+        records.iter().any(|record| record.lifecycle
+            == querymt_agent_services::worktree::WorkspaceLifecycle::Failed
+            && record.ownership.owner_session_id.is_none()),
         "the compensated record remains retained and unowned"
     );
 
@@ -2079,7 +2101,9 @@ async fn failed_fork_creation_recovers_through_the_retry_path() {
         .meta
         .as_ref()
         .and_then(|meta| meta.get("querymt"))
-        .and_then(|querymt| querymt.get(rt::worktree::SESSION_WORKSPACE_META_KEY))
+        .and_then(|querymt| {
+            querymt.get(querymt_agent_services::worktree::SESSION_WORKSPACE_META_KEY)
+        })
         .cloned()
         .expect("recovery discloses the workspace");
     assert_eq!(
@@ -2490,9 +2514,14 @@ async fn two_sessions_resolve_identical_relative_paths_differently() {
     std::fs::write(cwd_a.join("notes.txt"), "workspace a\n").unwrap();
     std::fs::write(cwd_b.join("notes.txt"), "workspace b\n").unwrap();
 
-    let ctx_a =
-        rt::tools::context_impl::AgentToolContext::basic(session_a.session_id.clone(), Some(cwd_a));
-    let ctx_b = rt::tools::context_impl::AgentToolContext::basic(session_b.session_id, Some(cwd_b));
+    let ctx_a = querymt_agent_services::tools::context_impl::AgentToolContext::basic(
+        session_a.session_id.clone(),
+        Some(cwd_a),
+    );
+    let ctx_b = querymt_agent_services::tools::context_impl::AgentToolContext::basic(
+        session_b.session_id,
+        Some(cwd_b),
+    );
     let resolved_a = ctx_a.resolve_path("notes.txt").unwrap();
     let resolved_b = ctx_b.resolve_path("notes.txt").unwrap();
     assert_ne!(resolved_a, resolved_b);

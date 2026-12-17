@@ -1369,8 +1369,9 @@ mod unenforced_step_limit_tests {
     use crate::agent::AgentRuntime;
     use crate::agent::agent_config_builder::AgentConfigBuilder;
     use crate::session::sqlite_storage::SqliteStorage;
+    use crate::test_utils::StepLimit;
     use crate::test_utils::helpers::empty_plugin_registry;
-    use crate::test_utils::{StepLimit, warn_capture::WarnEvents};
+    use querymt_agent_services::test_helpers::warn_capture::WarnEvents;
     use std::sync::Arc;
 
     async fn runtime_with_max_steps(limit: bool) -> usize {

@@ -44,8 +44,8 @@ struct ProtocolTargetFixture {
 async fn protocol_target_fixture() -> ProtocolTargetFixture {
     use crate::member::{DelegateBuildParams, MemberBuildSpec, MemberContext, build_local_member};
     use crate::roster::{Member, MemberAgent, MemberOrigin, test_roster_on};
+    use querymt_agent_config::config::{DotagentsSubAgentPlan, SkillsConfig};
     use querymt_agent_core::dotagents::layer::{DotagentsLayer, DotagentsSource};
-    use querymt_agent_kernel::config::{DotagentsSubAgentPlan, SkillsConfig};
     use querymt_agent_kernel::test_utils::mcp_harness::ScriptedSkill;
 
     let harness = McpHarness::start(HarnessOptions {
@@ -74,7 +74,7 @@ async fn protocol_target_fixture() -> ProtocolTargetFixture {
     let ctx = MemberContext::new(
         DelegateBuildParams {
             plugin_registry: plugins.clone(),
-            snapshot_policy: querymt_agent_kernel::agent::core::SnapshotPolicy::None,
+            snapshot_policy: querymt_agent_core::config::execution::SnapshotPolicy::None,
             workspace_service: None,
             repository_knowledge: None,
         },
@@ -118,7 +118,7 @@ async fn protocol_target_tool_permission_request_reaches_the_user() {
 
     let fx = protocol_target_fixture().await;
     let mut config = fx.target.config.as_ref().clone();
-    config.permissions = querymt_agent_kernel::config::Permissions::new()
+    config.permissions = querymt_agent_config::config::Permissions::new()
         .always_ask(["read_tool".parse().unwrap()])
         .timeout(Duration::from_secs(10));
     let dir = tempfile::tempdir().unwrap();

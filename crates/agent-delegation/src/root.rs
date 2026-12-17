@@ -15,14 +15,14 @@ use crate::service::{DelegationExtension, ServiceGate, ServiceParams, ServiceSlo
 use crate::wait::DelegationWaiter;
 use anyhow::Result;
 use querymt::plugin::host::PluginRegistry;
+use querymt_agent_config::config::{
+    DelegationSettings, DelegationSummaryConfig, DotagentsSubAgentPlans, MiddlewareEntry,
+    SkillsConfig, ToolRef,
+};
 use querymt_agent_core::delegation::model_overrides::DelegateModelOverrideStore;
 use querymt_agent_kernel::agent::AgentRuntime;
 use querymt_agent_kernel::agent::agent_config_builder::AgentConfigBuilder;
 use querymt_agent_kernel::agent::core::ToolConfig;
-use querymt_agent_kernel::config::{
-    DelegationSettings, DelegationSummaryConfig, DotagentsSubAgentPlans, MiddlewareEntry,
-    SkillsConfig, ToolRef,
-};
 use querymt_agent_kernel::middleware::{FactoryCx, Middleware, MiddlewareRegistry};
 use querymt_agent_kernel::session::provider::SessionProvider;
 use querymt_agent_kernel::session::store::SessionStore;

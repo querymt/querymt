@@ -326,7 +326,7 @@ mod tests {
         let overrides = DelegateModelOverrideStore::default();
         let (handle, _dir) = handle_with(|roster| {
             let spec = |id: &str| {
-                querymt_agent_kernel::config::MemberBuildSpec::new(
+                querymt_agent_config::config::MemberBuildSpec::new(
                     crate::roster::AgentId::try_from(id).unwrap(),
                 )
             };

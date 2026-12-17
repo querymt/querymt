@@ -9,9 +9,9 @@ use crate::handle::remote_mesh::RemoteMeshExt as _;
 use crate::handle::remote_mesh::RemoteMeshInternalExt as _;
 use crate::mesh_provider::SessionProviderMeshInternalExt as _;
 use crate::session_exports::ExportedSessions;
+use querymt_agent_config::config::MemberBuildSpec;
 use querymt_agent_core::protocol::Error;
 use querymt_agent_kernel::agent::AgentRuntime;
-use querymt_agent_kernel::config::MemberBuildSpec;
 use querymt_agent_kernel::extension::{
     AgentRuntimeBuilder, CallCx, Extension, ExtensionEnv, ExtensionError, ExtensionFactory,
     ExtensionId, InstallError, MemberBuilder, MemberInstaller, Method, RawParams, RawReply,

@@ -21,13 +21,16 @@ test-support = [
     "querymt-agent-services/test-support",
     "dep:mockall",
     "dep:rusqlite",
+    "dep:querymt-agent-knowledge",
 ]
 
 [dependencies]
 querymt = { path = "../querymt", default-features = false, features = ["runtime"] }
 querymt-agent-kernel = { path = "../agent-kernel" }
 querymt-agent-core = { path = "../agent-core" }
+querymt-agent-config = { path = "../agent-config" }
 querymt-agent-services = { path = "../agent-services" }
+querymt-agent-knowledge = { path = "../agent-knowledge", optional = true }
 agent-client-protocol.workspace = true
 async-trait.workspace = true
 anyhow.workspace = true
@@ -61,6 +64,7 @@ querymt-workspace-hack = { version = "0.1", path = "../workspace-hack" }
 querymt-agent-kernel = { path = "../agent-kernel", features = ["test-support"] }
 querymt-agent-core = { path = "../agent-core", features = ["test-support"] }
 querymt-agent-services = { path = "../agent-services", features = ["test-support"] }
+querymt-agent-knowledge = { path = "../agent-knowledge" }
 querymt-agent-sqlite = { path = "../agent-sqlite", features = ["test-support"] }
 querymt-agent-middleware = { path = "../agent-middleware" }
 # Test-only edge (design D1, deviations.md DEV-179): delegation's own tests run

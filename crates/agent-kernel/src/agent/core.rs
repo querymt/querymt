@@ -890,7 +890,7 @@ impl ToolConfig {
     }
 }
 
-pub use querymt_agent_core::config::execution::SnapshotPolicy;
+pub(crate) use querymt_agent_core::config::execution::SnapshotPolicy;
 
 #[cfg(test)]
 mod tests {

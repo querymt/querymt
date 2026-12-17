@@ -8,11 +8,11 @@ use super::{SkillCatalog, SkillTool};
 use crate::slash_commands::{SlashCommandRegistry, try_expand, try_parse_invocation};
 use crate::slash_reload::{AbortOnDrop, SlashCore, SlashSession, user_commands};
 use async_trait::async_trait;
+use querymt_agent_config::config::{MemberBuildSpec, SlashCommandsConfig};
 use querymt_agent_core::events::{
     AgentEventKind, SkillProblemInfo, SlashCommandEffect, SlashCommandRecord,
 };
 use querymt_agent_core::protocol::AvailableCommand;
-use querymt_agent_kernel::config::{MemberBuildSpec, SlashCommandsConfig};
 use querymt_agent_kernel::extension::{
     AgentRuntimeBuilder, CommandCatalog, Expansion, Extension, ExtensionError, ExtensionFactory,
     ExtensionId, InstallError, MemberBuilder, MemberInstaller, PromptExpansion, SessionTools,

@@ -7,10 +7,10 @@
 
 use std::sync::Arc;
 
-use querymt_agent_kernel::agent::agent_config_builder::AgentConfigBuilder;
-use querymt_agent_kernel::config::{
+use querymt_agent_config::config::{
     MemberBuildSpec, MiddlewareEntry, RuntimeExecutionPolicy, RuntimeScope,
 };
+use querymt_agent_kernel::agent::agent_config_builder::AgentConfigBuilder;
 use querymt_agent_kernel::extension::{
     AgentRuntimeBuilder, Extension, ExtensionFactory, ExtensionId, InstallError, MemberBuilder,
     MemberInstaller,

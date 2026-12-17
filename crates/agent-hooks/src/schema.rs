@@ -136,17 +136,17 @@ pub enum DelegationIsolationWire {
     Isolated,
 }
 
-impl From<DelegationIsolationWire> for querymt_agent_kernel::worktree::DelegationIsolation {
+impl From<DelegationIsolationWire> for querymt_agent_services::worktree::DelegationIsolation {
     fn from(wire: DelegationIsolationWire) -> Self {
         match wire {
             DelegationIsolationWire::Inherit => {
-                querymt_agent_kernel::worktree::DelegationIsolation::Inherit
+                querymt_agent_services::worktree::DelegationIsolation::Inherit
             }
             DelegationIsolationWire::Shared => {
-                querymt_agent_kernel::worktree::DelegationIsolation::Shared
+                querymt_agent_services::worktree::DelegationIsolation::Shared
             }
             DelegationIsolationWire::Isolated => {
-                querymt_agent_kernel::worktree::DelegationIsolation::Isolated
+                querymt_agent_services::worktree::DelegationIsolation::Isolated
             }
         }
     }

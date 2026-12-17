@@ -11,10 +11,8 @@ pub mod types {
 pub(crate) use invite::admit_via_invite_on_runtime;
 
 use crate::MeshRuntimeHandle;
-use querymt_agent_kernel::{
-    agent::AgentRuntime,
-    config::{LanMeshTomlConfig, MeshTomlConfig, MeshTransportConfig},
-};
+use querymt_agent_config::config::{LanMeshTomlConfig, MeshTomlConfig, MeshTransportConfig};
+use querymt_agent_kernel::agent::AgentRuntime;
 use std::sync::Arc;
 
 #[derive(Clone, Debug)]

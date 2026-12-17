@@ -7,7 +7,7 @@ use super::handoff_tests::{coder_done, delegate, owner, workspace_of};
 use crate::test_utils::{DelegateBehavior, TestHarness};
 use querymt_agent_core::events::AgentEventKind;
 use querymt_agent_kernel::session::backend::StorageBackend as _;
-use querymt_agent_kernel::worktree::DelegationIsolation;
+use querymt_agent_services::worktree::DelegationIsolation;
 
 /// The announcement of a delegation handoff leaves no ordered stream of the
 /// previous owner behind: no actor remains to retire it, so the announcing

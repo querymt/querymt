@@ -8,10 +8,10 @@
 //! extension; this extension reads it through `runtime.ports().profile_host()`.
 
 use crate::acp::protocol::{Error, ExtRequest, ExtResponse};
+use querymt_agent_config::config::MemberBuildSpec;
 use querymt_agent_core::events::AgentEventKind;
 use querymt_agent_kernel::AgentRuntime;
 use querymt_agent_kernel::agent::handle::utils::{ext_json_response, format_prefixed_error_chain};
-use querymt_agent_kernel::config::MemberBuildSpec;
 use querymt_agent_kernel::extension::{
     AgentRuntimeBuilder, CallCx, Extension, ExtensionFactory, ExtensionId, InstallError,
     MemberBuilder, MemberInstaller, Method, NoForward, RawParams, RawReply,

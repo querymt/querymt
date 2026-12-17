@@ -13,8 +13,8 @@
 //!    diagnostic are never registered, so no process is launched.
 
 use super::roster::RosterSnapshot;
+use querymt_agent_config::config::{DotagentsSubAgentPlan, DotagentsSubAgentPlans};
 use querymt_agent_core::dotagents::diagnostics::{DotagentsDiagnostic, DotagentsDiagnosticCode};
-use querymt_agent_kernel::config::{DotagentsSubAgentPlan, DotagentsSubAgentPlans};
 
 /// Outcome of merging protocol plans against an explicit registry.
 #[derive(Debug, Default)]

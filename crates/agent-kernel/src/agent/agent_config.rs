@@ -162,7 +162,7 @@ pub struct KernelContext {
 
     // ── Scheduling & Knowledge (optional) ─────────────────────────
     /// Knowledge store for the knowledge tools.
-    pub knowledge_store: Option<Arc<dyn crate::knowledge::KnowledgeStore>>,
+    pub knowledge_store: Option<Arc<dyn querymt_agent_core::knowledge::KnowledgeStore>>,
     /// Per-session todo lists for the `todowrite` / `todoread` tools.
     pub todo_store: Arc<crate::tools::builtins::todo::TodoStore>,
     /// The handlers of the stages the turn raises (task 7.1). Always set:
@@ -174,12 +174,11 @@ pub struct KernelContext {
     pub turn_ports: crate::extension::TurnPortsSlot,
     /// Lazy per-checkout repository knowledge. `None` unless the host enabled
     /// the feature; no root is resolved until a session uses it.
-    pub repository_knowledge:
-        Option<Arc<crate::knowledge::repository::RepositoryKnowledgeRegistry>>,
+    pub repository_knowledge: Option<Arc<querymt_agent_knowledge::RepositoryKnowledgeRegistry>>,
     /// This agent's effective automatic delivery settings: the profile's,
     /// with the agent's own override applied. `None` without a registry.
     pub repository_delivery:
-        Option<crate::knowledge::repository::settings::RepositoryKnowledgeDeliverySettings>,
+        Option<querymt_agent_knowledge::settings::RepositoryKnowledgeDeliverySettings>,
     /// Runtime-wide count of the agents that can use both retrieval tools,
     /// shared by every agent built for the runtime.
     pub(crate) repository_retrieval_usable: Arc<std::sync::atomic::AtomicUsize>,
@@ -387,14 +386,16 @@ impl KernelContext {
     }
 
     /// Access the knowledge store, if configured.
-    pub fn knowledge_store(&self) -> Option<Arc<dyn crate::knowledge::KnowledgeStore>> {
+    pub fn knowledge_store(
+        &self,
+    ) -> Option<Arc<dyn querymt_agent_core::knowledge::KnowledgeStore>> {
         self.knowledge_store.clone()
     }
 
     /// Repository knowledge registry, when the host enabled the feature.
     pub fn repository_knowledge(
         &self,
-    ) -> Option<Arc<crate::knowledge::repository::RepositoryKnowledgeRegistry>> {
+    ) -> Option<Arc<querymt_agent_knowledge::RepositoryKnowledgeRegistry>> {
         self.repository_knowledge.clone()
     }
 
@@ -402,7 +403,7 @@ impl KernelContext {
     /// host did not enable repository knowledge.
     pub fn repository_delivery(
         &self,
-    ) -> Option<&crate::knowledge::repository::settings::RepositoryKnowledgeDeliverySettings> {
+    ) -> Option<&querymt_agent_knowledge::settings::RepositoryKnowledgeDeliverySettings> {
         self.repository_delivery.as_ref()
     }
 

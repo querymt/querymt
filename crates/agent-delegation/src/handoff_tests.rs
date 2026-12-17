@@ -10,7 +10,7 @@ use querymt_agent_kernel::agent::session_mcp::{
 };
 use querymt_agent_kernel::session::backend::StorageBackend;
 use querymt_agent_kernel::session::domain::{Delegation, DelegationStatus, ForkOrigin};
-use querymt_agent_kernel::worktree::{DelegationIsolation, WorkspaceLifecycle, WorkspaceRecord};
+use querymt_agent_services::worktree::{DelegationIsolation, WorkspaceLifecycle, WorkspaceRecord};
 use std::sync::Arc;
 use std::time::Duration;
 use tokio::sync::Notify;
@@ -154,7 +154,7 @@ async fn delegate_as(
     (delegation, terminal)
 }
 
-fn service(h: &TestHarness) -> Arc<querymt_agent_kernel::worktree::WorkspaceService> {
+fn service(h: &TestHarness) -> Arc<querymt_agent_services::worktree::WorkspaceService> {
     h.workspace
         .as_ref()
         .expect("workspace harness")
@@ -308,10 +308,10 @@ async fn handoff_unloads_an_idle_delegate_owner_in_a_config_runtime() {
         "the root's own registry does not hold it"
     );
 
-    let handed = querymt_agent_kernel::worktree::WorktreeOps::new(service(&h))
+    let handed = querymt_agent_services::worktree::WorktreeOps::new(service(&h))
         .handoff(
             &*h.delegator,
-            &querymt_agent_kernel::worktree::WorkspaceTarget::Workspace(w1.id.to_string()),
+            &querymt_agent_services::worktree::WorkspaceTarget::Workspace(w1.id.to_string()),
             Default::default(),
         )
         .await
@@ -562,7 +562,7 @@ async fn cancelling_an_unchanged_delegate_removes_its_worktree() {
 #[tokio::test]
 async fn cancellation_is_published_when_cleanup_outlasts_the_grace_period() {
     let entered = Arc::new(Notify::new());
-    let settings = querymt_agent_kernel::config::DelegationSettings {
+    let settings = querymt_agent_config::config::DelegationSettings {
         cancel_grace_secs: 1,
         ..Default::default()
     };
@@ -587,7 +587,7 @@ async fn cancellation_is_published_when_cleanup_outlasts_the_grace_period() {
     let w = workspace_of(&h, &d1.public_id).await;
     // Something else executing in the checkout keeps the removal waiting
     // (`owner_active`) past the grace period.
-    let activity = querymt_agent_kernel::worktree::gate::CheckoutActivityLease::acquire(
+    let activity = querymt_agent_services::worktree::gate::CheckoutActivityLease::acquire(
         service(&h).storage_root(),
         &w.checkout_path,
         false,
@@ -1486,8 +1486,8 @@ async fn cancel_during_session_creation(
     std::fs::write(release, "").expect("release the gate");
 }
 
-fn one_second_grace() -> querymt_agent_kernel::config::DelegationSettings {
-    querymt_agent_kernel::config::DelegationSettings {
+fn one_second_grace() -> querymt_agent_config::config::DelegationSettings {
+    querymt_agent_config::config::DelegationSettings {
         cancel_grace_secs: 1,
         ..Default::default()
     }
@@ -1760,10 +1760,10 @@ async fn handoff_waits_for_a_finishing_delegation() {
     )
     .await;
     // So is `/worktree handoff`.
-    let err = querymt_agent_kernel::worktree::WorktreeOps::new(service(&h))
+    let err = querymt_agent_services::worktree::WorktreeOps::new(service(&h))
         .handoff(
             &*h.delegator,
-            &querymt_agent_kernel::worktree::WorkspaceTarget::Workspace(w.id.to_string()),
+            &querymt_agent_services::worktree::WorkspaceTarget::Workspace(w.id.to_string()),
             Default::default(),
         )
         .await
@@ -1898,10 +1898,8 @@ async fn accept_after_a_failed_coder() {
         Some(DelegationStatus::Failed)
     );
     write(&w, "late.txt", "C");
-    let published = querymt_agent_kernel::worktree::WorktreeOps::new(service(&h))
-        .publish(&querymt_agent_kernel::worktree::WorkspaceTarget::Workspace(
-            w.id.to_string(),
-        ))
+    let published = querymt_agent_services::worktree::WorktreeOps::new(service(&h))
+        .publish(&querymt_agent_services::worktree::WorkspaceTarget::Workspace(w.id.to_string()))
         .await
         .expect("publish without a delegation");
     let unowned = published.result.result_commit.expect("result commit");
@@ -1916,7 +1914,7 @@ async fn accept_after_a_failed_coder() {
 #[tokio::test]
 async fn accept_removes_the_worktree_under_a_loaded_reviewer() {
     use querymt_agent_core::config::workspace::AfterAccept;
-    use querymt_agent_kernel::tools::Tool as _;
+    use querymt_agent_services::tools::Tool as _;
 
     let h = TestHarness::new_with_workspace_members(vec![
         member("coder", DelegateBehavior::AlwaysOk),
@@ -1953,21 +1951,21 @@ async fn accept_removes_the_worktree_under_a_loaded_reviewer() {
     // The harness's service with `after_accept = "remove"`.
     let shared = service(&h);
     let removing = Arc::new(
-        querymt_agent_kernel::worktree::WorkspaceService::new(
+        querymt_agent_services::worktree::WorkspaceService::new(
             shared.ops().clone(),
             shared.registry().clone(),
             shared.storage_root(),
         )
         .with_after_accept(AfterAccept::Remove),
     );
-    let context = querymt_agent_kernel::tools::context_impl::AgentToolContext::new(
+    let context = querymt_agent_services::tools::context_impl::AgentToolContext::new(
         h.env.session_id.clone(),
         Some(repo.clone()),
         None,
     )
     .with_extensions(tool_state(removing, Some(h.delegator.clone())))
     .with_session_store(h.config.provider.history_store());
-    let outcome = querymt_agent_kernel::tools::builtins::AcceptDelegationResultTool::new()
+    let outcome = querymt_agent_services::tools::builtins::AcceptDelegationResultTool::new()
         .call(
             serde_json::json!({ "delegation_id": d1.public_id, "result_commit": r2 }),
             &context,
@@ -1996,13 +1994,13 @@ async fn accept_removes_the_worktree_under_a_loaded_reviewer() {
 /// (`AgentRuntimeBuilder::tool_state`): the workspace service, and the
 /// session layer when `owner` is given.
 fn tool_state(
-    service: Arc<querymt_agent_kernel::worktree::WorkspaceService>,
+    service: Arc<querymt_agent_services::worktree::WorkspaceService>,
     owner: Option<Arc<querymt_agent_kernel::agent::AgentRuntime>>,
 ) -> Arc<querymt_agent_core::type_map::TypeMap> {
     let mut state = querymt_agent_core::type_map::TypeMap::new();
     state.insert(service);
     if let Some(owner) = owner {
-        let slot = Arc::new(querymt_agent_kernel::worktree::OwnerHostSlot::new());
+        let slot = Arc::new(querymt_agent_services::worktree::OwnerHostSlot::new());
         let weak: std::sync::Weak<querymt_agent_kernel::agent::AgentRuntime> =
             Arc::downgrade(&owner);
         slot.bind(weak);
@@ -2037,16 +2035,16 @@ fn suggested_commit(text: &str, delegation_id: &str) -> String {
 /// Calls `accept_delegation_result` as the orchestrator's model does: the
 /// real tool, in the delegating session, with the store's statuses.
 async fn accept_via_tool(h: &TestHarness, delegation_id: &str, result_commit: &str) -> String {
-    use querymt_agent_kernel::tools::Tool as _;
+    use querymt_agent_services::tools::Tool as _;
     let repo = h.workspace.as_ref().unwrap().repo.path().to_path_buf();
-    let context = querymt_agent_kernel::tools::context_impl::AgentToolContext::new(
+    let context = querymt_agent_services::tools::context_impl::AgentToolContext::new(
         h.env.session_id.clone(),
         Some(repo),
         None,
     )
     .with_extensions(tool_state(service(h), None))
     .with_session_store(h.config.provider.history_store());
-    let parts = querymt_agent_kernel::tools::builtins::AcceptDelegationResultTool::new()
+    let parts = querymt_agent_services::tools::builtins::AcceptDelegationResultTool::new()
         .call(
             serde_json::json!({
                 "delegation_id": delegation_id,

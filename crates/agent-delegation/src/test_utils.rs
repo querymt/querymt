@@ -286,7 +286,7 @@ pub type HarnessMember = (
 /// A real git repository and the managed-workspace service delegates share,
 /// for isolated-delegation tests.
 pub struct WorkspaceFixture {
-    pub service: Arc<querymt_agent_kernel::worktree::WorkspaceService>,
+    pub service: Arc<querymt_agent_services::worktree::WorkspaceService>,
     pub repo: TempDir,
     pub _storage_root: TempDir,
 }
@@ -326,7 +326,7 @@ impl TestHarness {
                 None,
                 None,
                 None,
-                querymt_agent_kernel::worktree::DelegationIsolation::Shared,
+                querymt_agent_services::worktree::DelegationIsolation::Shared,
                 authority.stored_origin(),
             )
             .await
@@ -396,7 +396,7 @@ impl TestHarness {
     pub async fn new_with_watchdog(
         members: Vec<HarnessMember>,
         workspace: bool,
-        settings: querymt_agent_kernel::config::DelegationSettings,
+        settings: querymt_agent_config::config::DelegationSettings,
         wait_timeout: Option<std::time::Duration>,
     ) -> Self {
         Self::build_with(
@@ -418,7 +418,7 @@ impl TestHarness {
     pub async fn new_with_watchdog_and_profile(
         members: Vec<HarnessMember>,
         workspace: bool,
-        settings: querymt_agent_kernel::config::DelegationSettings,
+        settings: querymt_agent_config::config::DelegationSettings,
         wait_timeout: Option<std::time::Duration>,
         profile_id: &str,
     ) -> Self {
@@ -460,7 +460,7 @@ impl TestHarness {
         with_workspace: bool,
         stages: Option<querymt_agent_kernel::extension::scripted_stage_tests::Stages>,
         watchdog: Option<(
-            querymt_agent_kernel::config::DelegationSettings,
+            querymt_agent_config::config::DelegationSettings,
             Option<std::time::Duration>,
         )>,
         profile_id: Option<String>,
@@ -491,17 +491,17 @@ impl TestHarness {
         let provider_context = Arc::new(provider_context);
 
         let workspace = if with_workspace {
-            let repo = querymt_agent_kernel::worktree::test_support::init_repo();
+            let repo = querymt_agent_services::worktree::test_support::init_repo();
             let files = [("README.md", "hello\n")];
-            querymt_agent_kernel::worktree::test_support::commit_files(
+            querymt_agent_services::worktree::test_support::commit_files(
                 repo.path(),
                 "initial",
                 &files,
             );
-            querymt_agent_kernel::worktree::test_support::materialize(repo.path(), &files);
+            querymt_agent_services::worktree::test_support::materialize(repo.path(), &files);
             let storage_root = TempDir::new().expect("workspace storage root");
-            let service = Arc::new(querymt_agent_kernel::worktree::WorkspaceService::new(
-                Arc::new(querymt_agent_kernel::worktree::GixRepoOps::new()),
+            let service = Arc::new(querymt_agent_services::worktree::WorkspaceService::new(
+                Arc::new(querymt_agent_services::worktree::GixRepoOps::new()),
                 shared_storage
                     .workspace_repository()
                     .expect("sqlite storage exposes a workspace repository"),
@@ -878,7 +878,7 @@ pub async fn build_delegate_handle_in(
     behavior: DelegateBehavior,
     shared_store: Arc<dyn SessionStore>,
     reasoning_effort: Option<ReasoningEffort>,
-    workspace_service: Option<Arc<querymt_agent_kernel::worktree::WorkspaceService>>,
+    workspace_service: Option<Arc<querymt_agent_services::worktree::WorkspaceService>>,
     attachments: Option<
         Arc<dyn querymt_agent_kernel::agent::session_mcp::SessionMcpAttachmentSource>,
     >,
@@ -1114,11 +1114,11 @@ pub async fn build_delegate_handle_in(
         }
 
         // Enable auto-compaction with zero retries so the test doesn't sleep.
-        builder = builder.with_compaction_config(querymt_agent_kernel::config::CompactionConfig {
+        builder = builder.with_compaction_config(querymt_agent_config::config::CompactionConfig {
             auto: true,
             provider: None,
             model: None,
-            retry: querymt_agent_kernel::config::RetryConfig {
+            retry: querymt_agent_config::config::RetryConfig {
                 max_retries: 0,
                 initial_backoff_ms: 0,
                 backoff_multiplier: 1.0,

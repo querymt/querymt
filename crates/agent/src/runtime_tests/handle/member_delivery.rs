@@ -12,8 +12,8 @@ use querymt_agent_kernel::extension::ExtensionFactory;
 /// The cards the prompt stage selects for a member `scout`, added to a root
 /// composed with `extensions`; the member's own settings turn orientation on.
 async fn cards_of_a_member(extensions: Vec<ExtensionFactory>) -> Vec<HookContextContribution> {
-    use querymt_agent_kernel::config::RepositoryKnowledgeSettings;
-    use querymt_agent_kernel::knowledge::repository::RepositoryKnowledgeRegistry;
+    use querymt_agent_config::config::RepositoryKnowledgeSettings;
+    use querymt_agent_knowledge::RepositoryKnowledgeRegistry;
 
     let repo = tempfile::tempdir().unwrap();
     for (path, body) in [
@@ -42,7 +42,7 @@ async fn cards_of_a_member(extensions: Vec<ExtensionFactory>) -> Vec<HookContext
         None,
         vec![],
         false,
-        querymt_agent_kernel::template::TemplateVars::default(),
+        querymt_agent_config::template::TemplateVars::default(),
         knowledge,
         extensions,
         middleware_parts(),

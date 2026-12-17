@@ -19,9 +19,9 @@ use crate::agent::objective::RunObjective;
 use crate::agent::session_actor::TurnAuthority;
 use crate::agent::turn_control::{RunPhase, RunSignal, SteeringInbox};
 use crate::error::AgentError;
-use crate::knowledge::KnowledgeStore;
-use crate::knowledge::repository::RepositoryKnowledgeRegistry;
-use crate::knowledge::repository::budget::DeliveryBudget;
+use querymt_agent_core::knowledge::KnowledgeStore;
+use querymt_agent_knowledge::RepositoryKnowledgeRegistry;
+use querymt_agent_knowledge::budget::DeliveryBudget;
 use crate::middleware::{AgentStats, HookCx, HookInputs, PendingNotice};
 use crate::session::error::SessionResult;
 use crate::session::provider::{ResolvedModel, SessionHandle};
@@ -674,8 +674,8 @@ mod tests {
 
         #[tokio::test]
         async fn tool_context_propagates_knowledge_store() {
-            use crate::knowledge::KnowledgeStore;
-            use crate::knowledge::sqlite::SqliteKnowledgeStore;
+            use querymt_agent_core::knowledge::KnowledgeStore;
+            use querymt_agent_sqlite::knowledge::sqlite::SqliteKnowledgeStore;
             use crate::test_utils::sqlite_conn_with_schema;
 
             let knowledge_store: Arc<dyn KnowledgeStore> =
@@ -720,7 +720,7 @@ mod tests {
                 "absent unless host-enabled"
             );
 
-            let enabled = crate::knowledge::repository::RepositoryKnowledgeRegistry::from_settings_in(
+            let enabled = querymt_agent_knowledge::RepositoryKnowledgeRegistry::from_settings_in(
                 &RepositoryKnowledgeSettings::enabled(),
                 std::env::temp_dir(),
             );

@@ -2,7 +2,7 @@
 //!
 //! Resolves the session's effective checkout through the host registry and runs
 //! the in-process adapters from
-//! [`crate::knowledge::repository::adapters`]. Everything here is additive and
+//! [`querymt_agent_knowledge::adapters`]. Everything here is additive and
 //! fail-open: a disabled stage, an unbound checkout, a blocking-task failure or
 //! any selector error yields no contribution and never an error for the turn or
 //! the tool call.
@@ -76,14 +76,14 @@ async fn restore_state_of(config: &KernelContext, session_id: &str, turn: &mut T
                 handler_id,
                 content,
                 ..
-            } if crate::knowledge::repository::budget::is_native_handler(handler_id) => {
+            } if querymt_agent_knowledge::budget::is_native_handler(handler_id) => {
                 Some(content.as_str())
             }
             _ => None,
         })
         .collect();
     turn.delivery_budget
-        .get_or_insert_with(|| crate::knowledge::repository::budget::DeliveryBudget::new(delivery))
+        .get_or_insert_with(|| querymt_agent_knowledge::budget::DeliveryBudget::new(delivery))
         .restore(contents, epoch);
 }
 
@@ -102,9 +102,9 @@ pub(crate) fn allocate(
     };
     let budget = turn
         .delivery_budget
-        .get_or_insert_with(|| crate::knowledge::repository::budget::DeliveryBudget::new(delivery));
+        .get_or_insert_with(|| querymt_agent_knowledge::budget::DeliveryBudget::new(delivery));
     // Counts matched/delivered/suppressed per stage; no card text is kept.
-    crate::knowledge::repository::diagnostics::allocate_recorded(
+    querymt_agent_knowledge::diagnostics::allocate_recorded(
         budget,
         registry.diagnostics(),
         contributions,
@@ -154,9 +154,9 @@ pub(crate) fn drop_attached_cards(
     added: &mut Vec<HookContextContribution>,
     attached: &[HookContextContribution],
 ) {
-    use crate::knowledge::repository::adapters::parse_mark;
+    use querymt_agent_knowledge::adapters::parse_mark;
     added.retain(|card| {
-        if !crate::knowledge::repository::budget::is_native_handler(&card.handler_id) {
+        if !querymt_agent_knowledge::budget::is_native_handler(&card.handler_id) {
             return true;
         }
         let Some(mark) = parse_mark(&card.content) else {
@@ -220,9 +220,7 @@ pub(crate) async fn post_compaction_contexts(
                     handler_id,
                     tool_use_id: Some(tool_use_id),
                     ..
-                } if handler_id
-                    == crate::knowledge::repository::adapters::INDEX_CONTEXT_HANDLER_ID =>
-                {
+                } if handler_id == querymt_agent_knowledge::adapters::INDEX_CONTEXT_HANDLER_ID => {
                     Some(tool_use_id.as_str())
                 }
                 _ => None,
@@ -236,7 +234,7 @@ pub(crate) async fn post_compaction_contexts(
                 is_error: false,
                 ..
             } = part
-                && name == crate::knowledge::repository::adapters::INDEX_TOOL_NAME
+                && name == querymt_agent_knowledge::adapters::INDEX_TOOL_NAME
                 && enriched_calls.contains(call_id.as_str())
                 && let Ok(args) = serde_json::from_str::<Value>(arguments)
             {
@@ -288,7 +286,7 @@ pub(crate) async fn post_compaction_contexts(
         let mut out = Vec::new();
         if orientation && let Some(prompt) = prompt.as_deref() {
             out.extend(
-                crate::knowledge::repository::adapters::recent_task_contributions(
+                querymt_agent_knowledge::adapters::recent_task_contributions(
                     &service, prompt, max_cards, fetch, &surviving,
                 ),
             );
@@ -297,7 +295,7 @@ pub(crate) async fn post_compaction_contexts(
             let mut existing = surviving.clone();
             existing.extend(out.iter().cloned());
             out.extend(
-                crate::knowledge::repository::adapters::recent_path_contributions(
+                querymt_agent_knowledge::adapters::recent_path_contributions(
                     &service,
                     &recent_args,
                     cwd.as_deref(),

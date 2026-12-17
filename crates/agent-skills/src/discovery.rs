@@ -3,7 +3,7 @@ use crate::types::{Skill, SkillProblem, SkillProblemKind, SkillSource};
 use std::collections::{BTreeMap, HashMap};
 use std::path::{Path, PathBuf};
 
-pub use querymt_agent_kernel::config::{DEFAULT_NESTED_DEPTH, MAX_NESTED_DEPTH, MIN_NESTED_DEPTH};
+pub use querymt_agent_config::config::{DEFAULT_NESTED_DEPTH, MAX_NESTED_DEPTH, MIN_NESTED_DEPTH};
 
 /// Settings of one skill scan.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

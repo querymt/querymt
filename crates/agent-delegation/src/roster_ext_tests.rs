@@ -228,7 +228,7 @@ async fn client_added_agent_with_vars_is_refused() {
 /// A root that declares `token = { env = ... }` and a `.agents` / client-added
 /// member whose prompt reads it. Returns the env var's value.
 fn root_vars_with_token() -> (
-    querymt_agent_kernel::template::TemplateVars,
+    querymt_agent_config::template::TemplateVars,
     &'static str,
     &'static str,
 ) {
@@ -236,10 +236,10 @@ fn root_vars_with_token() -> (
     let value = "s3cr3t-token-value";
     // SAFETY: nextest runs each test in its own process.
     unsafe { std::env::set_var(name, value) };
-    let vars = querymt_agent_kernel::template::TemplateVars::new(
+    let vars = querymt_agent_config::template::TemplateVars::new(
         std::collections::BTreeMap::from([(
             "token".to_string(),
-            querymt_agent_kernel::config::VarSource::Env {
+            querymt_agent_config::config::VarSource::Env {
                 env: name.to_string(),
                 default: None,
             },

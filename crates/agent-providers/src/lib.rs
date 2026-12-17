@@ -171,7 +171,7 @@ pub(crate) struct ProvidersMember {
 impl MemberInstaller for ProvidersMember {
     fn install_member(
         &self,
-        _member: &querymt_agent_kernel::config::MemberBuildSpec,
+        _member: &querymt_agent_config::config::MemberBuildSpec,
         builder: &mut MemberBuilder,
     ) -> Result<(), InstallError> {
         if let Some(service) = self.parent.service() {
@@ -232,7 +232,7 @@ mod tests {
     impl MemberInstaller for SourcedMember {
         fn install_member(
             &self,
-            _member: &querymt_agent_kernel::config::MemberBuildSpec,
+            _member: &querymt_agent_config::config::MemberBuildSpec,
             builder: &mut MemberBuilder,
         ) -> Result<(), InstallError> {
             builder.extension(Box::new(|_| {
@@ -284,10 +284,10 @@ mod tests {
                 .unwrap(),
             ),
             event_fanout: Arc::new(querymt_agent_services::event_fanout::EventFanout::new()),
-            snapshot_policy: querymt_agent_kernel::agent::core::SnapshotPolicy::None,
+            snapshot_policy: querymt_agent_core::config::execution::SnapshotPolicy::None,
         };
         let mut spec =
-            querymt_agent_kernel::config::MemberBuildSpec::new("coder".try_into().unwrap());
+            querymt_agent_config::config::MemberBuildSpec::new("coder".try_into().unwrap());
         spec.llm_config = Some(querymt::LLMParams::new().provider("mock").model("mock"));
         let member = derive_member(&spec, &base, agent.handle.ports().member_installers()).unwrap();
 

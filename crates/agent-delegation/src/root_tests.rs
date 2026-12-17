@@ -4,8 +4,8 @@ use super::root_fixtures::*;
 use super::root_middleware_tests::real_middleware;
 use crate::DelegationHandle as _;
 use crate::RosterHandle as _;
+use querymt_agent_config::config::ToolRef;
 use querymt_agent_kernel::agent::AgentRuntime;
-use querymt_agent_kernel::config::ToolRef;
 use querymt_agent_kernel::test_utils::MockLlmProvider;
 use std::sync::Arc;
 
@@ -203,7 +203,7 @@ mod roster_changes {
     };
     use querymt_agent_kernel::send_agent::SendAgent as _;
     use querymt_agent_kernel::session::domain::{Delegation, DelegationStatus};
-    use querymt_agent_kernel::tools::{ToolContext, ToolError};
+    use querymt_agent_services::tools::{ToolContext, ToolError};
 
     struct NoContext;
 
@@ -768,7 +768,7 @@ mod stage_table {
             None,
             vec![],
             false,
-            querymt_agent_kernel::template::TemplateVars::default(),
+            querymt_agent_config::template::TemplateVars::default(),
             None,
             vec![],
             hooks,
@@ -800,7 +800,7 @@ mod stage_table {
 /// of the in-place extensions (design D3, task 7.8, deviations.md DEV-92).
 mod installer_registered_on_the_port {
     use super::*;
-    use querymt_agent_kernel::config::MemberBuildSpec;
+    use querymt_agent_config::config::MemberBuildSpec;
     use querymt_agent_kernel::extension::{
         AgentRuntimeBuilder, Extension, ExtensionId, InstallError, MemberBuilder, MemberInstaller,
     };
@@ -873,7 +873,7 @@ mod installer_registered_on_the_port {
 mod service_lifecycle {
     use super::*;
     use async_trait::async_trait;
-    use querymt_agent_kernel::tools::{ToolContext, ToolError};
+    use querymt_agent_services::tools::{ToolContext, ToolError};
 
     struct NoContext;
 
@@ -904,7 +904,7 @@ mod service_lifecycle {
             None,
             vec![],
             true,
-            querymt_agent_kernel::template::TemplateVars::default(),
+            querymt_agent_config::template::TemplateVars::default(),
             None,
             vec![],
             querymt_agent_kernel::extension::scripted_stage_tests::Stages::none(),
