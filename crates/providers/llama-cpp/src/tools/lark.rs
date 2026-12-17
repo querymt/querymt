@@ -14,6 +14,7 @@
 //! model's vocabulary (design D3).
 
 use crate::chat_format::required_params;
+use crate::common_chat::inkling;
 use querymt::chat::Tool;
 use serde_json::Value;
 use std::fmt::Write as _;
@@ -706,6 +707,55 @@ pub(crate) fn gemma4_lark(tools: &[Tool], tag: Tag<'_>, tier: Tier) -> Option<St
     Some(out)
 }
 
+/// Inkling format, after `<|content_invoke_tool_json|>`:
+/// `{"name":"NAME","args":{...}}<|end_message|>`, then for each further call
+/// `<|message_model|>[NAME]<|content_invoke_tool_json|>` and the JSON again.
+///
+/// The name before the trigger is free in the model's own grammar (llama.cpp's Inkling
+/// parser reads it with `until`), and some models write none, so it is optional here; the
+/// name in the JSON is the one that counts. The turn may end with `<|content_model_end_sampling|>`.
+pub(crate) fn inkling_lark(tools: &[Tool], tag: Tag<'_>, tier: Tier) -> Option<String> {
+    if tools.is_empty() {
+        return None;
+    }
+    let mut out = String::new();
+    let _ = writeln!(out, "start: call (more call)* stop_t?");
+    let _ = writeln!(out, "more: header_t name_t? json_t");
+    let _ = writeln!(out, "header_t: {}", tag(inkling::HEADER).expr);
+    let _ = writeln!(out, "json_t: {}", tag(inkling::TOOL_JSON).expr);
+    let _ = writeln!(out, "end_t: {}", tag(inkling::END).expr);
+    let _ = writeln!(out, "stop_t: {}", tag(inkling::STOP).expr);
+    let _ = writeln!(out, "name_t: {}", name_alternatives(tools));
+    push_terminals(&mut out, tier, true);
+    let _ = writeln!(out, "head: {}", lark_string("{\"name\":"));
+    let _ = writeln!(out, "mid: {}", lark_string(",\"args\":"));
+    let _ = writeln!(out, "tail: \"}}\" end_t");
+    let quoted = |name: &str| lark_string(&serde_json::to_string(name).expect("name serializes"));
+    match tier {
+        Tier::Generic => {
+            let names = tools
+                .iter()
+                .map(|tool| quoted(&tool.function.name))
+                .collect::<Vec<_>>()
+                .join(" | ");
+            let _ = writeln!(out, "call: head name mid jobject tail");
+            let _ = writeln!(out, "name: {names}");
+        }
+        Tier::Schema => {
+            let _ = writeln!(out, "call: {}", alternatives(tools.len()));
+            for (i, tool) in tools.iter().enumerate() {
+                let _ = writeln!(
+                    out,
+                    "c{i}: head {} mid {} tail",
+                    quoted(&tool.function.name),
+                    json_schema_expr(&object_schema(tool))
+                );
+            }
+        }
+    }
+    Some(out)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -833,39 +883,60 @@ mod tests {
     struct Case {
         format: ToolFormat,
         trigger: &'static str,
+        /// What starts the next call after a complete one (the trigger, or for Inkling the
+        /// header and then the trigger).
+        next: &'static str,
         specials: &'static [&'static str],
     }
 
-    const CASES: [Case; 6] = [
+    const CASES: [Case; 7] = [
         Case {
             format: ToolFormat::Qwen3,
             trigger: "<tool_call>",
+            next: "<tool_call>",
             specials: &[],
         },
         Case {
             format: ToolFormat::QwenFunction,
             trigger: "<tool_call>",
+            next: "<tool_call>",
             specials: &[],
         },
         Case {
             format: ToolFormat::Ministral3,
             trigger: "[TOOL_CALLS]",
+            next: "[TOOL_CALLS]",
             specials: &[],
         },
         Case {
             format: ToolFormat::Lfm2,
             trigger: "<|tool_call_start|>",
+            next: "<|tool_call_start|>",
             specials: &["<|tool_call_end|>"],
         },
         Case {
             format: ToolFormat::FunctionGemma,
             trigger: "<start_function_call>",
+            next: "<start_function_call>",
             specials: &["<end_function_call>", "<escape>", "<start_function_call>"],
         },
         Case {
             format: ToolFormat::Gemma4,
             trigger: "<|tool_call>",
+            next: "<|tool_call>",
             specials: &["<tool_call|>", "<|\"|>", "<|tool_call>"],
+        },
+        Case {
+            format: ToolFormat::Inkling,
+            trigger: "<|content_invoke_tool_json|>",
+            // No name between the header and the trigger: the optional case.
+            next: "<|message_model|><|content_invoke_tool_json|>",
+            specials: &[
+                "<|message_model|>",
+                "<|content_invoke_tool_json|>",
+                "<|end_message|>",
+                "<|content_model_end_sampling|>",
+            ],
         },
     ];
 
@@ -886,6 +957,7 @@ mod tests {
                 ToolFormat::Lfm2 => lfm2_lark(tools, &tag, tier),
                 ToolFormat::FunctionGemma => function_gemma_lark(tools, &tag, tier),
                 ToolFormat::Gemma4 => gemma4_lark(tools, &tag, tier),
+                ToolFormat::Inkling => inkling_lark(tools, &tag, tier),
             };
             lark.expect("grammar")
         }
@@ -906,6 +978,10 @@ mod tests {
                     .join(sep)
             };
             match self.format {
+                ToolFormat::Inkling => format!(
+                    "{{\"name\":\"{name}\",\"args\":{}}}<|end_message|>",
+                    object(args)
+                ),
                 ToolFormat::Qwen3 => format!(
                     "\n{{\"name\": \"{name}\", \"arguments\": {}}}\n</tool_call>",
                     object(args)
@@ -941,9 +1017,19 @@ mod tests {
 
         /// Arguments the provider parses out of `trigger + body`.
         fn parsed(&self, tools: &[Tool], body: &str) -> Option<Value> {
-            let text = format!("{}{body}", self.trigger);
-            let parsed =
-                parse_assistant_format_with_tools(&text, ReasoningFormat::ThinkTags, false, tools);
+            // Inkling's blocks start at a header; the others are read from the trigger.
+            let (text, reasoning) = if self.format == ToolFormat::Inkling {
+                (
+                    format!("{}{}{body}", inkling::HEADER, self.trigger),
+                    ReasoningFormat::Inkling,
+                )
+            } else {
+                (
+                    format!("{}{body}", self.trigger),
+                    ReasoningFormat::ThinkTags,
+                )
+            };
+            let parsed = parse_assistant_format_with_tools(&text, reasoning, false, tools);
             let calls = parsed.tool_calls?;
             serde_json::from_str(&calls.first()?.function.arguments).ok()
         }
@@ -1010,7 +1096,7 @@ mod tests {
                 &[("path", json!("a")), ("content", json!("b"))],
             );
             // Between calls the trigger is written again.
-            let body = format!("{a}{}{b}", case.trigger);
+            let body = format!("{a}{}{b}", case.next);
             for tier in [Tier::Schema, Tier::Generic] {
                 let lark = case.lark(vocab, &tools, tier);
                 let multi = !matches!(case.format, ToolFormat::Lfm2);

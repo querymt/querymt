@@ -72,6 +72,13 @@ impl ContextSettings {
     /// The single place that builds it: the memory fit measures this context next to the
     /// target's, and generation creates it, so both must agree. It does not inherit the target's
     /// KV quantization, flash attention, recurrent snapshots or MoE expert cache.
+    ///
+    /// The fit over-estimates the pair a little. It measures the draft as a context of its own and
+    /// adds the draft's compute buffers to the target's, but generation links the draft to the
+    /// target (`LinkedContexts`), and a linked draft on the target's device allocates its graphs in
+    /// the target's compute buffers. The surplus is about one draft compute buffer, which errs on
+    /// the safe side, so the estimate is not tightened: a fit that is too small fails at load, one
+    /// that is too large only leaves some memory free.
     pub(crate) fn mtp_draft_params(
         &self,
         n_ctx: Option<std::num::NonZeroU32>,

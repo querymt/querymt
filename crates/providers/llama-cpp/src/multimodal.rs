@@ -283,10 +283,31 @@ impl MediaAttachment {
         // Validate MIME type matches actual image data
         self.validate_mime()?;
 
+        // llama.cpp decodes webp only through ffmpeg, which this build lacks (its still
+        // image decoder, Wuffs, is built without webp), so decode it here and pass the
+        // pixels. The check is on the bytes, not the claimed MIME type.
+        if infer::image::is_webp(&self.data) {
+            let (width, height, rgb) = decode_webp_rgb(&self.data)?;
+            return MtmdBitmap::from_image_data(width, height, &rgb).map_err(|e| {
+                LLMError::ProviderError(format!("Failed to create image bitmap: {}", e))
+            });
+        }
+
         // Create bitmap from image buffer
         MtmdBitmap::from_buffer(ctx, &self.data, false)
             .map_err(|e| LLMError::ProviderError(format!("Failed to create image bitmap: {}", e)))
     }
+}
+
+/// Decodes a webp image to packed RGB8, as `(width, height, pixels)`.
+///
+/// Transparency is dropped, as it is for the png/gif images llama.cpp decodes itself. For an
+/// animated webp this is the first frame.
+fn decode_webp_rgb(data: &[u8]) -> Result<(u32, u32, Vec<u8>), LLMError> {
+    let image = image::load_from_memory_with_format(data, image::ImageFormat::WebP)
+        .map_err(|e| LLMError::ProviderError(format!("Failed to decode webp image: {e}")))?;
+    let rgb = image.into_rgb8();
+    Ok((rgb.width(), rgb.height(), rgb.into_raw()))
 }
 
 /// Extract media attachments from messages.
@@ -583,5 +604,139 @@ mod tests {
             marker_count
         );
         assert_eq!(extracted.len(), 5); // 2 top-level + 2 nested + 1 top-level
+    }
+
+    const LOSSY_WEBP: &[u8] = include_bytes!("../tests/fixtures/lossy_128x96.webp");
+    const ANIMATED_WEBP: &[u8] = include_bytes!("../tests/fixtures/animated_128x96.webp");
+
+    /// A lossy (VP8) webp, the kind browsers and screenshot tools produce, decodes to RGB8 of
+    /// the right size and content. The picture is a gradient: red grows with x, green with y,
+    /// blue is a constant 160, with a red circle.
+    #[test]
+    fn webp_lossy_decodes_to_rgb() {
+        let (w, h, rgb) = decode_webp_rgb(LOSSY_WEBP).expect("lossy webp decodes");
+        assert_eq!((w, h), (128, 96));
+        assert_eq!(rgb.len(), 128 * 96 * 3);
+        // Top-left pixel: (0, 0, 160) before lossy compression.
+        let px = &rgb[0..3];
+        assert!(
+            px[0] < 30 && px[1] < 30 && (px[2] as i32 - 160).abs() < 30,
+            "{px:?}"
+        );
+    }
+
+    /// An animated webp decodes to its first frame. This pins the behaviour the doc comment of
+    /// `decode_webp_rgb` states. The fixture's second frame is the first rotated by 10 degrees,
+    /// so its top-left corner is black fill, while the first frame's is blue (about 160).
+    #[test]
+    fn webp_animated_decodes_to_the_first_frame() {
+        let (w, h, rgb) = decode_webp_rgb(ANIMATED_WEBP).expect("animated webp decodes");
+        assert_eq!((w, h), (128, 96));
+        assert_eq!(rgb.len(), 128 * 96 * 3);
+        assert!(
+            rgb[2] > 100,
+            "the corner is not the first frame's: {:?}",
+            &rgb[0..3]
+        );
+    }
+
+    /// A lossless webp round-trips exactly, and transparency is dropped rather than rejected.
+    #[test]
+    fn webp_lossless_rgba_round_trips_without_alpha() {
+        let mut rgba = image::RgbaImage::new(4, 3);
+        for (x, y, p) in rgba.enumerate_pixels_mut() {
+            *p = image::Rgba([
+                x as u8 * 60,
+                y as u8 * 80,
+                200,
+                if x == 0 { 0 } else { 255 },
+            ]);
+        }
+        let mut bytes = Vec::new();
+        image::DynamicImage::ImageRgba8(rgba.clone())
+            .write_to(
+                &mut std::io::Cursor::new(&mut bytes),
+                image::ImageFormat::WebP,
+            )
+            .expect("encode lossless webp");
+        assert!(infer::image::is_webp(&bytes));
+
+        let (w, h, rgb) = decode_webp_rgb(&bytes).expect("decodes");
+        assert_eq!((w, h), (4, 3));
+        assert_eq!(rgb.len(), 4 * 3 * 3);
+        // A fully opaque pixel keeps its colour.
+        let i = (1 + 4) * 3; // (x = 1, y = 1)
+        assert_eq!(&rgb[i..i + 3], &[60, 80, 200]);
+    }
+
+    /// A webp attachment reaches a real projector and becomes an image chunk. llama.cpp cannot
+    /// decode webp itself in this build, so this goes through `decode_webp_rgb`.
+    ///
+    /// ```text
+    /// QMT_LLAMA_VISION_MODEL=/path/vision.gguf QMT_LLAMA_VISION_MMPROJ=/path/mmproj.gguf \
+    ///   cargo test -p qmt-llama-cpp --no-default-features --features metal --lib \
+    ///   -- --ignored webp_attachment
+    /// ```
+    #[test]
+    #[ignore = "needs QMT_LLAMA_VISION_MODEL and QMT_LLAMA_VISION_MMPROJ"]
+    fn webp_attachment_becomes_an_image_chunk() {
+        use llama_cpp_2::model::params::LlamaModelParams;
+        use llama_cpp_2::mtmd::{MtmdInputChunkType, MtmdInputText};
+
+        let var = |name: &str| {
+            std::env::var(name).unwrap_or_else(|_| panic!("set {name} to a local GGUF"))
+        };
+        let backend = crate::backend::llama_backend().expect("backend");
+        let model = LlamaModel::load_from_file(
+            &backend,
+            var("QMT_LLAMA_VISION_MODEL"),
+            &LlamaModelParams::default(),
+        )
+        .expect("load vision model");
+        let ctx = MtmdContext::init_from_file(
+            &var("QMT_LLAMA_VISION_MMPROJ"),
+            &model,
+            &MtmdContextParams::default(),
+        )
+        .expect("init projector");
+
+        for (name, data) in [("lossy", LOSSY_WEBP), ("animated", ANIMATED_WEBP)] {
+            let attachment = MediaAttachment {
+                data: data.to_vec(),
+                mime: "image/webp".to_string(),
+                is_audio: false,
+            };
+            let bitmap = attachment
+                .to_bitmap(&ctx)
+                .unwrap_or_else(|e| panic!("{name} webp: {e}"));
+            assert_eq!((bitmap.nx(), bitmap.ny()), (128, 96), "{name}");
+
+            let text = MtmdInputText {
+                text: format!("Describe {}", mtmd_default_marker()),
+                add_special: true,
+                parse_special: true,
+            };
+            let chunks = ctx
+                .tokenize(text, &[&bitmap])
+                .unwrap_or_else(|e| panic!("{name} webp: tokenize: {e}"));
+            let has_image = (0..chunks.len()).any(|i| {
+                chunks.get(i).is_some_and(|c| {
+                    matches!(c.chunk_type(), MtmdInputChunkType::Image) && c.n_tokens() > 0
+                })
+            });
+            assert!(has_image, "{name} webp produced no image chunk");
+        }
+    }
+
+    /// Bytes that look like webp but are not, or are cut short, are an error and not a panic.
+    #[test]
+    fn webp_corrupt_data_is_an_error() {
+        let truncated = &LOSSY_WEBP[..LOSSY_WEBP.len() / 2];
+        let err = decode_webp_rgb(truncated).expect_err("truncated webp");
+        assert!(err.to_string().contains("Failed to decode webp"), "{err}");
+
+        let mut garbage = b"RIFF\x10\x00\x00\x00WEBPVP8 ".to_vec();
+        garbage.extend_from_slice(&[0xAB; 8]);
+        assert!(decode_webp_rgb(&garbage).is_err());
     }
 }

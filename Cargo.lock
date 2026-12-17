@@ -10289,7 +10289,7 @@ checksum = "4744e383959f0db86ede514b809b1c53251889093803c05267acc7d4e7030d70"
 [[package]]
 name = "llama-cpp-2"
 version = "0.1.162"
-source = "git+https://github.com/querymt/llama-cpp-rs?branch=feat%2Fload-options#090e7e15b60be62465ac3838605ae822d7d8347c"
+source = "git+https://github.com/querymt/llama-cpp-rs?branch=chore%2F1_2_0#d4e01c9b28c7c6d87203964d50f765114916f0d7"
 dependencies = [
  "enumflags2",
  "llama-cpp-sys-2",
@@ -10303,7 +10303,7 @@ dependencies = [
 [[package]]
 name = "llama-cpp-sys-2"
 version = "0.1.162"
-source = "git+https://github.com/querymt/llama-cpp-rs?branch=feat%2Fload-options#090e7e15b60be62465ac3838605ae822d7d8347c"
+source = "git+https://github.com/querymt/llama-cpp-rs?branch=chore%2F1_2_0#d4e01c9b28c7c6d87203964d50f765114916f0d7"
 dependencies = [
  "cc",
  "cmake",
@@ -14664,6 +14664,7 @@ dependencies = [
  "encoding_rs",
  "env_logger",
  "futures",
+ "image",
  "infer",
  "llama-cpp-2",
  "llguidance",

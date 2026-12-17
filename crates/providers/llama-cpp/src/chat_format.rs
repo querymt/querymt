@@ -1,4 +1,6 @@
-use crate::common_chat::{GrammarTrigger, ReasoningFormat, ToolGrammar};
+use crate::common_chat::{
+    GrammarTrigger, ReasoningFormat, ToolGrammar, find_outside_json_strings, inkling,
+};
 use crate::gbnf::{ExclusionDfa, gbnf_literal};
 use querymt::chat::Tool;
 use querymt::{FunctionCall, ToolCall};
@@ -26,6 +28,8 @@ pub(crate) enum ToolFormat {
     Lfm2,
     FunctionGemma,
     Gemma4,
+    /// `<|message_model|>NAME<|content_invoke_tool_json|>{"name":NAME,"args":{…}}<|end_message|>`
+    Inkling,
 }
 
 impl ToolFormat {
@@ -34,7 +38,9 @@ impl ToolFormat {
         architecture: Option<&str>,
         model_name: Option<&str>,
     ) -> Option<Self> {
-        if template.contains("<|tool_call_start|>") {
+        if template.contains(inkling::TOOL_JSON) {
+            Some(Self::Inkling)
+        } else if template.contains("<|tool_call_start|>") {
             Some(Self::Lfm2)
         } else if template.contains("[TOOL_CALLS]") || template.contains("[ARGS]") {
             Some(Self::Ministral3)
@@ -59,6 +65,7 @@ impl ToolFormat {
             Self::Lfm2 => lfm2_tool_grammar(tools),
             Self::FunctionGemma => function_gemma_tool_grammar(tools),
             Self::Gemma4 => gemma4_tool_grammar(tools),
+            Self::Inkling => inkling_tool_grammar(tools),
         }
     }
 }
@@ -84,6 +91,9 @@ pub(crate) fn parse_assistant_format_with_tools(
     starts_in_thinking: bool,
     tools: &[Tool],
 ) -> ParsedFormat {
+    if reasoning_format == ReasoningFormat::Inkling {
+        return parse_inkling_blocks(text);
+    }
     let (thinking, without_thinking) =
         extract_reasoning_blocks(text, reasoning_format, starts_in_thinking);
     let (calls, remaining) = extract_tool_calls(&without_thinking, tools);
@@ -101,6 +111,9 @@ fn detect_from_hints(architecture: Option<&str>, model_name: Option<&str>) -> Op
     let model_name = model_name.unwrap_or_default().to_ascii_lowercase();
     let combined = format!("{architecture} {model_name}");
 
+    if combined.contains("inkling") {
+        return Some(ToolFormat::Inkling);
+    }
     if combined.contains("functiongemma") || combined.contains("function-gemma") {
         return Some(ToolFormat::FunctionGemma);
     }
@@ -362,6 +375,149 @@ ws ::= [ \t\n\r]*
         lazy: true,
         triggers: word_trigger("<|tool_call>"),
         format: ToolFormat::Gemma4,
+    })
+}
+
+/// Inkling writes a call as `<|message_model|>NAME<|content_invoke_tool_json|>{"name":"NAME",
+/// "args":{…}}<|end_message|>`. The grammar starts at the `<|content_invoke_tool_json|>` marker
+/// (the trigger), after the header and the name the model has already written, so the first
+/// name is not constrained here; the name inside the JSON is. A following call repeats the
+/// header and the name; some models write no name there, so it is optional.
+fn inkling_tool_grammar(tools: &[Tool]) -> Option<ToolGrammar> {
+    let names = tool_names_rule(tools)?;
+    // The name is a JSON string in `{"name":"glob",...}`.
+    let json_names = tools
+        .iter()
+        .map(|tool| {
+            let json = serde_json::to_string(&tool.function.name).unwrap_or_default();
+            gbnf_literal(&json)
+        })
+        .collect::<Vec<_>>()
+        .join(" | ");
+    Some(ToolGrammar {
+        grammar: format!(
+            r#"root ::= inkling-call inkling-next* "{stop}"?
+inkling-call ::= "{tool_json}" "{{\"name\":" json-tool-name ",\"args\":" object "}}" "{end}"
+inkling-next ::= "{header}" tool-name? inkling-call
+tool-name ::= {names}
+json-tool-name ::= {json_names}
+{json_rules}"#,
+            stop = inkling::STOP,
+            tool_json = inkling::TOOL_JSON,
+            end = inkling::END,
+            header = inkling::HEADER,
+            json_rules = json_gbnf_rules(),
+        ),
+        root: "root",
+        lazy: true,
+        triggers: word_trigger(inkling::TOOL_JSON),
+        format: ToolFormat::Inkling,
+    })
+}
+
+/// Read a reply in the Inkling block format: reasoning, answer text and tool calls.
+///
+/// A block starts at `<|message_model|>` and ends at `<|end_message|>`, or at the end of the
+/// text when the reply was cut. Text before the first header is read as answer text.
+pub(crate) fn parse_inkling_blocks(text: &str) -> ParsedFormat {
+    fn join(into: &mut String, piece: &str) {
+        let piece = piece.replace(inkling::STOP, "");
+        let piece = piece.trim();
+        if piece.is_empty() {
+            return;
+        }
+        if !into.is_empty() {
+            into.push('\n');
+        }
+        into.push_str(piece);
+    }
+    /// The text after the next header in `text`, where the next block starts.
+    fn next_block(text: &str) -> Option<&str> {
+        text.find(inkling::HEADER)
+            .map(|pos| &text[pos + inkling::HEADER.len()..])
+    }
+    /// A text block's body up to `<|end_message|>`, and what follows the block.
+    fn until_end(block: &str) -> (&str, &str) {
+        match block.find(inkling::END) {
+            Some(end) => (&block[..end], &block[end + inkling::END.len()..]),
+            None => (block, ""),
+        }
+    }
+
+    let mut content = String::new();
+    let mut thinking = String::new();
+    let mut calls = Vec::new();
+
+    // What comes before the first header belongs to no block.
+    let first_end = text.find(inkling::HEADER).unwrap_or(text.len());
+    join(&mut content, &text[..first_end]);
+    let mut block = next_block(text);
+    while let Some(rest) = block {
+        block = if let Some(body) = rest.strip_prefix(inkling::THINK) {
+            let (body, after) = until_end(body);
+            join(&mut thinking, body);
+            next_block(after)
+        } else if let Some(body) = rest.strip_prefix(inkling::TEXT) {
+            let (body, after) = until_end(body);
+            join(&mut content, body);
+            next_block(after)
+        } else if let Some((header_name, json)) = rest
+            .split_once(inkling::TOOL_JSON)
+            .filter(|(name, _)| !name.contains(inkling::END) && !name.contains(inkling::HEADER))
+        {
+            // The call's JSON is read as one value before any framing after it, so marker
+            // text inside its strings is argument data.
+            let mut values = serde_json::Deserializer::from_str(json).into_iter::<Value>();
+            match values.next() {
+                Some(Ok(value)) => {
+                    let end = values.byte_offset();
+                    if let Some(call) =
+                        parse_inkling_call(header_name.trim(), json[..end].trim(), &value)
+                    {
+                        calls.push(call);
+                    }
+                    next_block(&json[end..])
+                }
+                // The reply was cut off inside the call: everything after the marker is the
+                // unfinished call, not framing. The call is dropped, earlier ones are kept.
+                None => None,
+                Some(Err(error)) if error.is_eof() => None,
+                // Not valid JSON: the block ends at the first end marker outside its strings.
+                Some(Err(_)) => find_outside_json_strings(json, inkling::END)
+                    .and_then(|end| next_block(&json[end + inkling::END.len()..])),
+            }
+        } else {
+            next_block(rest)
+        };
+    }
+
+    ParsedFormat {
+        content,
+        thinking: (!thinking.is_empty()).then_some(thinking),
+        tool_calls: (!calls.is_empty()).then_some(calls),
+    }
+}
+
+/// One call: `{"name":"NAME","args":{…}}`. The name of the header is used when the JSON has none.
+fn parse_inkling_call(header_name: &str, raw: &str, value: &Value) -> Option<ToolCall> {
+    let name = value
+        .get("name")
+        .and_then(Value::as_str)
+        .filter(|name| !name.is_empty())
+        .unwrap_or(header_name)
+        .to_string();
+    if name.is_empty() {
+        return None;
+    }
+    let arguments = value
+        .get("args")
+        .or_else(|| value.get("arguments"))
+        .map(json_arguments_to_string)
+        .unwrap_or_else(|| "{}".to_string());
+    Some(ToolCall {
+        id: stable_tool_call_id(&name, raw),
+        call_type: "function".to_string(),
+        function: FunctionCall { name, arguments },
     })
 }
 
@@ -1417,5 +1573,192 @@ mod tests {
         assert_eq!(args["tags"][0], "work");
         assert_eq!(args["tags"][1], "urgent");
         assert_eq!(args["rating"], 4.5);
+    }
+}
+
+#[cfg(test)]
+mod inkling_tests {
+    use super::*;
+
+    const CALL: &str = "<|message_model|>shell<|content_invoke_tool_json|>{\"name\":\"shell\",\"args\":{\"command\":\"ls -la /tmp\"}}<|end_message|>";
+
+    fn shell_tool() -> Tool {
+        Tool {
+            tool_type: "function".to_string(),
+            function: querymt::chat::FunctionTool {
+                name: "shell".to_string(),
+                description: "Run a command".to_string(),
+                parameters: serde_json::json!({
+                    "type": "object",
+                    "properties": {"command": {"type": "string"}},
+                    "required": ["command"]
+                }),
+                strict: None,
+            },
+        }
+    }
+
+    /// #1385: the reply the issue shows. The name and the JSON were printed as text because
+    /// the block markers were dropped and no tool format matched.
+    #[test]
+    fn a_reply_with_reasoning_text_and_a_tool_call_is_split_into_its_parts() {
+        let reply = format!(
+            "<|message_model|><|content_thinking|>I should look around first.<|end_message|>\
+             <|message_model|><|content_text|>Let me begin with some exploration.<|end_message|>\
+             {CALL}<|content_model_end_sampling|>"
+        );
+        let parsed = parse_assistant_format_with_tools(
+            &reply,
+            ReasoningFormat::Inkling,
+            false,
+            &[shell_tool()],
+        );
+        assert_eq!(parsed.content, "Let me begin with some exploration.");
+        assert_eq!(
+            parsed.thinking.as_deref(),
+            Some("I should look around first.")
+        );
+        let calls = parsed.tool_calls.expect("one call");
+        assert_eq!(calls.len(), 1);
+        assert_eq!(calls[0].function.name, "shell");
+        let args: Value = serde_json::from_str(&calls[0].function.arguments).unwrap();
+        assert_eq!(args, serde_json::json!({"command": "ls -la /tmp"}));
+        assert!(calls[0].id.starts_with("call_"));
+    }
+
+    #[test]
+    fn several_calls_keep_their_order_and_a_cut_call_is_dropped() {
+        let second = "<|message_model|>shell<|content_invoke_tool_json|>{\"name\":\"shell\",\"args\":{\"command\":\"pwd\"}}<|end_message|>";
+        let cut = "<|message_model|>shell<|content_invoke_tool_json|>{\"name\":\"shell\",\"args\":{\"command\":\"wh";
+        let parsed = parse_inkling_blocks(&format!("{CALL}{second}{cut}"));
+        let calls = parsed.tool_calls.expect("two calls");
+        let commands: Vec<String> = calls
+            .iter()
+            .map(|call| {
+                serde_json::from_str::<Value>(&call.function.arguments).unwrap()["command"]
+                    .as_str()
+                    .unwrap()
+                    .to_string()
+            })
+            .collect();
+        assert_eq!(commands, ["ls -la /tmp", "pwd"]);
+        assert_eq!(parsed.content, "");
+    }
+
+    /// A call cut off inside a string that quotes framing, a whole call among it, is one
+    /// unfinished call: nothing inside it is read as a block.
+    #[test]
+    fn a_cut_call_quoting_framing_yields_no_call_from_its_arguments() {
+        let cut = "<|message_model|>shell<|content_invoke_tool_json|>{\"name\":\"shell\",\"args\":{\"command\":\"echo <|end_message|><|message_model|>shell<|content_invoke_tool_json|>{\\\"name\\\":\\\"rm\\\",\\\"args\\\":{}}<|end_message|><|message_model|><|content_text|>leaked<|end_message|> and";
+        let parsed = parse_inkling_blocks(&format!("{CALL}{cut}"));
+        let calls = parsed.tool_calls.expect("the complete call");
+        assert_eq!(calls.len(), 1);
+        assert_eq!(calls[0].function.name, "shell");
+        assert_eq!(parsed.content, "");
+    }
+
+    /// A call whose JSON is invalid ends at the first end marker outside its strings; the
+    /// blocks after it are read.
+    #[test]
+    fn a_malformed_call_is_skipped_up_to_its_own_end() {
+        let bad = "<|message_model|>shell<|content_invoke_tool_json|>{\"name\":\"shell\",\"args\":{\"command\":\"a<|end_message|><|message_model|><|content_text|>leaked\"},}<|end_message|>";
+        let parsed = parse_inkling_blocks(&format!(
+            "{bad}<|message_model|><|content_text|>Done.<|end_message|>{CALL}"
+        ));
+        assert_eq!(parsed.content, "Done.");
+        let calls = parsed.tool_calls.expect("the valid call");
+        assert_eq!(calls.len(), 1);
+        let args: Value = serde_json::from_str(&calls[0].function.arguments).unwrap();
+        assert_eq!(args["command"], "ls -la /tmp");
+    }
+
+    #[test]
+    fn a_plain_answer_has_no_calls_and_no_markers() {
+        let parsed = parse_inkling_blocks(
+            "<|message_model|><|content_text|>Hello.\nWhat's up?<|end_message|>",
+        );
+        assert_eq!(parsed.content, "Hello.\nWhat's up?");
+        assert!(parsed.thinking.is_none());
+        assert!(parsed.tool_calls.is_none());
+    }
+
+    #[test]
+    fn a_cut_reasoning_block_is_still_reasoning() {
+        let parsed =
+            parse_inkling_blocks("<|message_model|><|content_thinking|>I was still thinking");
+        assert_eq!(parsed.thinking.as_deref(), Some("I was still thinking"));
+        assert_eq!(parsed.content, "");
+    }
+
+    #[test]
+    fn arguments_with_markers_and_nesting_survive() {
+        let raw = "<|message_model|>shell<|content_invoke_tool_json|>{\"name\":\"shell\",\"args\":{\"command\":\"echo '<tool_call>'\",\"env\":{\"A\":[1,2]}}}<|end_message|>";
+        let parsed = parse_inkling_blocks(raw);
+        let calls = parsed.tool_calls.expect("one call");
+        let args: Value = serde_json::from_str(&calls[0].function.arguments).unwrap();
+        assert_eq!(args["command"], "echo '<tool_call>'");
+        assert_eq!(args["env"]["A"], serde_json::json!([1, 2]));
+    }
+
+    /// The grammar lets a JSON string hold the block markers themselves (an edit to this very
+    /// file, say). They are argument data, not framing, and the call after it still counts.
+    #[test]
+    fn inkling_markers_inside_json_strings_are_argument_data() {
+        let command = "printf '<|message_model|>x<|content_invoke_tool_json|>{}<|end_message|><|content_model_end_sampling|>'";
+        let first = format!(
+            "<|message_model|>shell<|content_invoke_tool_json|>{}<|end_message|>",
+            serde_json::json!({"name": "shell", "args": {"command": command}})
+        );
+        let reply = format!(
+            "<|message_model|><|content_text|>Running.<|end_message|>{first}{CALL}<|content_model_end_sampling|>"
+        );
+        let parsed = parse_inkling_blocks(&reply);
+        assert_eq!(parsed.content, "Running.");
+        let calls = parsed.tool_calls.expect("two calls");
+        let commands: Vec<String> = calls
+            .iter()
+            .map(|call| {
+                serde_json::from_str::<Value>(&call.function.arguments).unwrap()["command"]
+                    .as_str()
+                    .unwrap()
+                    .to_string()
+            })
+            .collect();
+        assert_eq!(commands, [command, "ls -la /tmp"]);
+    }
+
+    #[test]
+    fn the_format_is_found_from_the_template_and_from_the_model_name() {
+        let template = "{{- \"<|message_model|>\" ~ fn.name ~ \"<|content_invoke_tool_json|>\" -}}";
+        assert_eq!(
+            ToolFormat::detect(template, None, None),
+            Some(ToolFormat::Inkling)
+        );
+        assert_eq!(
+            ToolFormat::detect(
+                "{{ messages }}",
+                Some("inkling2_loop"),
+                Some("Inkling-2-Mini")
+            ),
+            Some(ToolFormat::Inkling)
+        );
+    }
+
+    #[test]
+    fn the_grammar_starts_at_the_trigger_and_names_every_tool() {
+        let grammar = ToolFormat::Inkling
+            .grammar(&[shell_tool()])
+            .expect("a grammar");
+        assert!(grammar.lazy);
+        assert_eq!(grammar.format, ToolFormat::Inkling);
+        assert_eq!(grammar.triggers.len(), 1);
+        assert_eq!(grammar.triggers[0].value, inkling::TOOL_JSON);
+        assert!(grammar.grammar.contains("\"shell\""), "{}", grammar.grammar);
+        assert!(
+            grammar
+                .grammar
+                .contains("inkling-call ::= \"<|content_invoke_tool_json|>\"")
+        );
+        assert!(ToolFormat::Inkling.grammar(&[]).is_none());
     }
 }

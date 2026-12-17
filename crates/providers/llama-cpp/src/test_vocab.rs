@@ -35,6 +35,7 @@ pub(crate) enum Vocab {
     Gemma4,
     Lfm2,
     FunctionGemma,
+    Inkling,
 }
 
 /// A model file in a Hugging Face repository at a pinned revision.
@@ -84,7 +85,13 @@ impl Source {
 }
 
 impl Vocab {
-    pub(crate) const ALL: [Self; 4] = [Self::Qwen35, Self::Gemma4, Self::Lfm2, Self::FunctionGemma];
+    pub(crate) const ALL: [Self; 5] = [
+        Self::Qwen35,
+        Self::Gemma4,
+        Self::Lfm2,
+        Self::FunctionGemma,
+        Self::Inkling,
+    ];
 
     pub(crate) fn source(self) -> Source {
         match self {
@@ -104,6 +111,12 @@ impl Vocab {
                 rev: "2566ce14aedfc14fdd0de955ba67346425e67126",
                 file: "functiongemma-270m-it-q8_0.gguf",
             }),
+            // Its metadata also holds the chat template, which the template tests render.
+            Self::Inkling => Source::HuggingFace(HfFile {
+                repo: "unsloth/Inkling-2-Mini-GGUF",
+                rev: "8078d149286eec7193795413b9e0643da6d11fa1",
+                file: "Inkling-2-Mini-UD-Q8_K_XL.gguf",
+            }),
         }
     }
 
@@ -112,6 +125,7 @@ impl Vocab {
             Self::Qwen35 => 151_936,
             Self::Gemma4 | Self::FunctionGemma => 262_144,
             Self::Lfm2 => 65_536,
+            Self::Inkling => 200_058,
         }
     }
 }
@@ -733,6 +747,14 @@ mod tests {
                 Vocab::Qwen35 => &[],
                 Vocab::Gemma4 => &["<|tool_call>", "<tool_call|>", "<|\"|>"],
                 Vocab::Lfm2 => &["<|tool_call_start|>", "<|tool_call_end|>"],
+                Vocab::Inkling => &[
+                    "<|message_model|>",
+                    "<|content_thinking|>",
+                    "<|content_text|>",
+                    "<|content_invoke_tool_json|>",
+                    "<|end_message|>",
+                    "<|content_model_end_sampling|>",
+                ],
                 Vocab::FunctionGemma => {
                     &["<start_function_call>", "<end_function_call>", "<escape>"]
                 }

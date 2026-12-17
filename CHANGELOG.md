@@ -27,6 +27,42 @@
     the line.
   - Markdown gains footnotes, `<sup>`, `<sub>` and more inline HTML tags.
 
+### Fixed
+
+- **llama.cpp: Inkling 2 tool calls and reasoning (#1385).** The `llama_cpp` provider
+  now reads Inkling's reply format: a tool call comes back as a tool call (the
+  model's `<|message_model|>NAME<|content_invoke_tool_json|>{...}` block was
+  printed as text before), reasoning is separated from the answer, both when
+  streaming and when not, and a grammar (llguidance by default, GBNF as the
+  fallback) keeps the call's JSON valid and, with llguidance, checks its
+  arguments against the tool's schema. A model that writes no tool name before
+  a further call is accepted. With thinking off the template's effort is set
+  to `none`.
+- **llama.cpp: CUDA aborts on Jetson (#1384, #1386).** The arm64 `cuda12.9` plugin
+  build now includes SM 87 (Jetson Orin), which could not run the code of
+  another architecture; a new arm64 `cuda13.0` build adds SM 110 (Jetson AGX
+  Thor). The fatal-abort message no longer blames memory for every error: with
+  `log = "off"` (the default) the plugin keeps ggml's last error lines and prints
+  them with the abort, and says when the cause is a missing GPU architecture or
+  an old driver. Running the provider in a supervised subprocess, so an abort
+  becomes a request error, is not part of this change.
+- **llama.cpp: crash while models load at the same time.** The log mode is set
+  once per process and no longer on every provider build, which could swap the
+  logger while another model was generating. The fit's logger swap in
+  `llama-cpp-2` is serialized (see its `lock_logger`).
+- **llama.cpp: replies read in the format they were sampled in.** A tool call cut off
+  or malformed inside its JSON no longer lets marker text in its arguments be read as
+  further calls or answer text, and `thinking_budget` no longer reacts to reasoning
+  markers inside a tool call's arguments. With tools, the tool grammar's format also
+  decides whether the reply is read as Inkling. Plain non-streaming chat calls render
+  the chat template like streaming ones (thinking settings, reasoning effort, the reply
+  starting inside reasoning, `reasoning_tokens`), and retry with a plain-text prompt
+  when the reply holds format markers only. Speculative tool streaming no longer sends
+  the reasoning twice.
+- **llama.cpp: memory fit for linked MTP pairs.** Documented that the fit counts
+  the draft context's compute buffers in full although a linked draft shares
+  the target's, so its estimate is slightly high.
+
 ### Added
 
 - **A UI driver for QueryMT Desktop developers.** A `driver` cargo feature and
