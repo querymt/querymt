@@ -211,7 +211,7 @@ pub fn provider_icon_path(provider: &str) -> Option<String> {
     let key = provider.trim().to_lowercase();
     let id = match key.as_str() {
         "kimi-code" => "kimi",
-        "llama.cpp" => "llama-cpp",
+        "llama.cpp" | "llama_cpp" => "llama-cpp",
         "mrs" | "mistral.rs" => "mistral-rs",
         "z.ai" => "zai",
         "vllm.cpp" => "vllm-cpp",
@@ -655,6 +655,15 @@ mod brand_asset_tests {
         assert!(text.starts_with("<svg"));
         assert!(text.contains("viewBox=\"0 0 24 24\""));
         assert!(text.trim_end().ends_with("</svg>"));
+    }
+
+    /// The model picker names llama.cpp by its provider ID, `llama_cpp`.
+    #[test]
+    fn llama_cpp_provider_id_has_its_logo() {
+        assert_eq!(
+            super::provider_icon_path("llama_cpp").as_deref(),
+            Some("providers/llama-cpp.svg")
+        );
     }
 }
 
