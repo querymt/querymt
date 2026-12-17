@@ -42,7 +42,7 @@ fn question_parses_options_descriptions_and_custom() {
             if multiple { json!([]) } else { json!("") }
         );
         let labels: Vec<_> = r.actions().into_iter().map(|a| a.label).collect();
-        assert_eq!(labels, ["Submit", "Decline", "Cancel"]);
+        assert_eq!(labels, ["Submit", "Decline"]);
     }
 }
 
@@ -141,7 +141,7 @@ fn form_fields_keep_types_and_reject_unknown_ones() {
         }
     ));
     let labels: Vec<_> = r.actions().into_iter().map(|a| a.label).collect();
-    assert_eq!(labels, ["Decline", "Cancel"]);
+    assert_eq!(labels, ["Decline"]);
 }
 
 #[test]
@@ -355,11 +355,8 @@ fn a_question_form_of_several_questions_is_stepped() {
     let labels = |actions: Vec<RequestAction>| -> Vec<String> {
         actions.into_iter().map(|a| a.label).collect()
     };
-    assert_eq!(labels(other.actions_at(0)), ["Submit", "Decline", "Cancel"]);
-    assert_eq!(
-        labels(single.actions_at(0)),
-        ["Submit", "Decline", "Cancel"]
-    );
+    assert_eq!(labels(other.actions_at(0)), ["Submit", "Decline"]);
+    assert_eq!(labels(single.actions_at(0)), ["Submit", "Decline"]);
 }
 
 #[test]
@@ -371,7 +368,7 @@ fn stepped_actions_say_next_until_the_last_question() {
         assert_eq!(actions[0].label, "Next");
         assert!(actions[0].primary);
         let rest: Vec<_> = actions[1..].iter().map(|a| a.label.as_str()).collect();
-        assert_eq!(rest, ["Decline", "Cancel"]);
+        assert_eq!(rest, ["Decline"]);
     }
     let last = r.actions_at(2);
     assert_eq!(
@@ -406,5 +403,24 @@ fn step_states_follow_the_answers_and_the_question_on_screen() {
     assert_eq!(
         elicitation_content(r.fields(), &r.drafts).unwrap(),
         json!({ "q0": "SQLite", "q1": ["Linux"], "q2": "BSD" })
+    );
+}
+
+#[test]
+fn every_form_offers_decline_as_the_one_way_to_say_no() {
+    let link = json!({ "sessionId": "s", "mode": "url", "message": "Sign in",
+        "url": "https://example.com/login", "elicitationId": "e1" });
+    let r = parse_request("a", json!(1), "elicitation/create", &link).unwrap();
+    assert!(matches!(
+        r.kind,
+        RequestKind::Elicitation { url: Some(_), .. }
+    ));
+    let actions: Vec<_> = r.actions().into_iter().map(|a| (a.id, a.label)).collect();
+    assert_eq!(
+        actions,
+        [
+            ("accept".to_string(), "Open flow".to_string()),
+            ("decline".to_string(), "Decline".to_string()),
+        ]
     );
 }

@@ -191,7 +191,6 @@ fn three_questions_show_the_bar_and_only_the_first_question(cx: &mut TestAppCont
     assert!(shown(cx, &rig, "request-action:next:Next"));
     assert!(!shown(cx, &rig, "request-action:accept:Submit"));
     assert!(shown(cx, &rig, "request-action:decline:Decline"));
-    assert!(shown(cx, &rig, "request-action:cancel:Cancel"));
 }
 
 #[gpui_kit::test]

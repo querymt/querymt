@@ -282,20 +282,18 @@ impl PendingRequest {
                     .map(|(ix, o)| action(&o.id, label(accept.is_some(), o), Some(ix) == primary))
                     .collect()
             }
+            // One way to say no: Decline. The protocol's `cancel` is what
+            // the app sends when nobody answers (a stopped run, a duplicate).
             RequestKind::Elicitation {
                 unsupported: true, ..
-            } => vec![
-                action("decline", "Decline", false),
-                action("cancel", "Cancel", false),
-            ],
+            } => vec![action("decline", "Decline", false)],
             RequestKind::Elicitation { url: Some(_), .. } => vec![
                 action("accept", "Open flow", true),
-                action("cancel", "Cancel", false),
+                action("decline", "Decline", false),
             ],
             RequestKind::Elicitation { .. } => vec![
                 action("accept", "Submit", true),
                 action("decline", "Decline", false),
-                action("cancel", "Cancel", false),
             ],
         }
     }
