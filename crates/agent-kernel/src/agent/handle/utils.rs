@@ -15,7 +15,8 @@ pub fn format_prefixed_error_chain(prefix: &str, err: &anyhow::Error) -> String 
     format!("{prefix}: {}", format_error_chain(err))
 }
 
-/// The text of an ACP error: its `data.message`, else its `Display`.
+/// The text of an ACP error: its `data.message`, else its `Display`. Called by
+/// `querymt-agent` (`api/sessions.rs`).
 #[doc(hidden)]
 pub fn error_message_of(error: &agent_client_protocol::Error) -> String {
     error

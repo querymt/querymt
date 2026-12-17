@@ -454,6 +454,8 @@ impl AgentRuntime {
     /// `SessionNotFound` when nothing was stored; the in-memory state is
     /// cleared then too. A storage failure leaves everything in place.
     ///
+    /// Called by `querymt-agent` (`api/sessions.rs`).
+    ///
     /// [`remove_stored_copy`]: crate::session::local_copy::remove_stored_copy
     #[doc(hidden)]
     pub async fn delete_session_owned(

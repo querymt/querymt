@@ -6,6 +6,9 @@
 //! them before each request and waits for them again at run end. What a wait
 //! matches, recovers and tells the model is the waiter's (the delegation
 //! waiter is `delegation/wait.rs`).
+// `pub` under `test-support` for the turn tests of `querymt-agent-delegation`, `pub(crate)`
+// otherwise (DEV-108).
+#![cfg_attr(not(any(test, feature = "test-support")), expect(unreachable_pub))]
 
 use crate::agent::agent_config::KernelContext;
 use crate::agent::execution::TurnError;

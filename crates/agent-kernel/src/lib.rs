@@ -1,4 +1,5 @@
 #![recursion_limit = "256"]
+#![warn(unreachable_pub)]
 // Test helpers take owned arguments for ergonomic call sites.
 #![cfg_attr(test, allow(clippy::needless_pass_by_value))]
 //! Kernel of the querymt agent.
@@ -7,6 +8,21 @@
 //! turn loop, MCP connections, compaction, snapshots and undo. Depends on the
 //! config, core, index, knowledge and services packages and on the protocol
 //! types; the SQLite implementation only under `test-support` and in tests.
+
+/// An item that is `pub` under `test-support` (and in the kernel's own tests)
+/// for the tests of other packages, and `pub(crate)` otherwise (DEV-108,
+/// DEV-226). Attributes and doc comments go inside the braces. rustfmt does
+/// not format the item inside the braces.
+macro_rules! test_support_pub {
+    ($(#[$meta:meta])* $kind:ident $($item:tt)*) => {
+        $(#[$meta])*
+        #[cfg(any(test, feature = "test-support"))]
+        pub $kind $($item)*
+        $(#[$meta])*
+        #[cfg(not(any(test, feature = "test-support")))]
+        pub(crate) $kind $($item)*
+    };
+}
 
 pub mod acp;
 pub mod agent;
@@ -37,7 +53,6 @@ pub mod test_utils;
 
 pub use agent::{AgentRuntime, KernelContext, SessionActor, SessionRegistry};
 pub use error::AgentError;
-pub use querymt_utils::secret_store::SecretStore;
 
 /// Log and tracing targets come from module paths. The kernel's paths start
 /// with `querymt_agent_kernel` since task 9.7, so a bare `querymt_agent=debug`

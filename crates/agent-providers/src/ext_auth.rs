@@ -16,7 +16,7 @@ use serde::Deserialize;
 use std::sync::Arc;
 
 /// The auth extension. Owns the OAuth service.
-pub struct Auth {
+pub(crate) struct Auth {
     oauth: crate::auth::service::OAuthService,
 }
 

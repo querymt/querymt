@@ -221,16 +221,18 @@ impl LocalSession {
         Self::build(session_id.into(), actor, context, None)
     }
 
+    test_support_pub! {
     /// The handle of the session `session_id`, served by `actor`, whose events
     /// are published on `events`.
     #[must_use]
-    pub fn with_events(
+    fn with_events(
         session_id: impl Into<String>,
         actor: ActorRef<SessionActor>,
         context: Arc<KernelContext>,
         events: Arc<querymt_agent_services::event_fanout::EventFanout>,
     ) -> Self {
         Self::build(session_id.into(), actor, context, Some(events))
+    }
     }
 
     fn build(

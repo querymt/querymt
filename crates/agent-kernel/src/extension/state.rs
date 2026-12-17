@@ -11,6 +11,7 @@ use std::sync::{Arc, OnceLock};
 /// other code reach (the mesh keeps its attachments here) keeps it in this
 /// map, keyed by the type, instead of in a field of the runtime. Shared by the
 /// [`ExtensionEnv`](super::ExtensionEnv) the factories see and the handle.
+/// Kernel contract, design D2 (the state an extension keeps in the runtime).
 #[derive(Default)]
 pub struct RuntimeState {
     values: Mutex<HashMap<TypeId, Arc<dyn Any + Send + Sync>>>,
@@ -48,7 +49,7 @@ impl RuntimeState {
 
     /// The resolver, when an extension set one.
     #[must_use]
-    pub fn endpoints(&self) -> Option<Arc<dyn EndpointResolver>> {
+    pub(crate) fn endpoints(&self) -> Option<Arc<dyn EndpointResolver>> {
         self.endpoints.get().cloned()
     }
 }

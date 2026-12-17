@@ -11,7 +11,7 @@ pub struct HostedSession {
     /// The owning runtime: a profile's root or one of its delegates.
     pub runtime: Arc<AgentRuntime>,
     /// The profile the session is bound to, if any (`profileId` in errors).
-    pub profile_id: Option<String>,
+    pub(crate) profile_id: Option<String>,
     /// The agent that hosts the session, if any (`agentId` in errors).
     pub agent_id: Option<String>,
 }

@@ -919,7 +919,7 @@ The allowance file starts at the measured values and is only ever lowered. The b
 
 **References between packages are found from resolved references, not from text** (user steering of 2026-12-17, task 11.1, deviations.md DEV-58). `scripts/arch-boundary.py` reads rust-analyzer SCIP indexes of the runtime, the mesh, the scheduler and later packages, maps each file to its D1 package (`PACKAGE_RULES`, packages not extracted yet included) and prints every reference from package X to package Y that has no D1 edge; `--expect-zero 'X->*'` fails on one. The regex reference scan of `check-agent-kernel.py` is not extended any more; that script keeps the line budget, the package edges and the public-item list.
 
-No item is made `pub` only to cross a package boundary without a decision: the packages are built with `unreachable_pub` by task 10.3 (deviations.md DEV-197, the user's step-5 ruling point 5), and there is no `#[doc(hidden)] pub` allowance.
+No item is made `pub` only to cross a package boundary without a decision: the packages are built with `unreachable_pub` (task 10.3, done: deviations.md DEV-229; DEV-197, the user's step-5 ruling point 5), and there is no `#[doc(hidden)] pub` allowance.
 
 ### D16. Measurement
 
@@ -956,7 +956,7 @@ Phase 8 (task 8.10, 2026-12-15, `rustc 1.100.1`, tree `03927b629`): a shift prob
 - [`add-model-recipes` has one task open, in its group 19] → It is an integration check and rebases like the other open changes. Its group 15 has landed, so task 7.12 records what that group added to the files the selection seam cuts.
 - [The selection seam changes which check runs first when a model is picked] → The port is asked once, before the current-binding shortcut, and is told whether the shortcut applies, which is the one fact the second place depends on today (D6). The 13 tests of `select_tests` and the 3 of `cached_tests` in `session/recipes.rs` pass without an assertion change.
 - [Log filters on module paths change] → `agent/remote/mod.rs` `log_target_tests` is copied to each package and asserts its prefix; docs and `CHANGELOG.md` list the new prefixes.
-- [Items become `pub` only because they cross a package boundary] → `unreachable_pub` (by task 10.3; deviations.md DEV-197) and the committed public-item list of the kernel (D15) make each one a reviewed decision; task 10.3 checks that each is documented.
+- [Items become `pub` only because they cross a package boundary] → `unreachable_pub` (task 10.3, done: deviations.md DEV-229; DEV-197) and the committed public-item list of the kernel (D15) make each one a reviewed decision; task 10.3 checks that each is documented.
 - [Twelve new packages add `Cargo.toml`, CI and alias upkeep] → One table in `scripts/ci-agent-affected.sh` drives path filters, clippy and coverage flags; aliases follow one pattern.
 
 ## Migration Plan

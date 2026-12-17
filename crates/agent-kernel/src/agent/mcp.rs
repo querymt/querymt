@@ -201,7 +201,7 @@ impl McpConnectContext {
     #[cfg(any(test, feature = "test-support"))]
     #[doc(hidden)]
     #[allow(dead_code)] // used with some feature sets only
-    pub fn with_secret_backend(
+    pub(crate) fn with_secret_backend(
         mut self,
         backend: std::sync::Arc<dyn crate::mcp_auth::SecretBackend>,
     ) -> Self {

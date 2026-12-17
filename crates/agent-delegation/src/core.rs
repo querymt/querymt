@@ -933,7 +933,7 @@ impl DelegationOrchestrator {
                         };
 
                         ctx.activity.stage(Some(
-                            querymt_agent_kernel::control::delegation_notifications::DelegationStage::Executing,
+                            querymt_agent_services::control::delegation_notifications::DelegationStage::Executing,
                         ));
                         execute_delegation(
                             ctx,
@@ -1034,30 +1034,30 @@ impl WorkflowActivity {
             before_publish: parking_lot::Mutex::new(None),
         }));
         activity.stage(Some(
-            querymt_agent_kernel::control::delegation_notifications::DelegationStage::Queued,
+            querymt_agent_services::control::delegation_notifications::DelegationStage::Queued,
         ));
         activity
     }
 
     fn request_cancel(&self) {
         self.stage(Some(
-            querymt_agent_kernel::control::delegation_notifications::DelegationStage::CancelRequested,
+            querymt_agent_services::control::delegation_notifications::DelegationStage::CancelRequested,
         ));
     }
 
     fn stage(
         &self,
-        stage: Option<querymt_agent_kernel::control::delegation_notifications::DelegationStage>,
+        stage: Option<querymt_agent_services::control::delegation_notifications::DelegationStage>,
     ) {
         // Stage choice and ordered publication must be one operation: an older
         // normal choice must never publish after a cancellation at a newer seq.
         let mut cancelled = self.0.cancelled.lock();
-        if stage == Some(querymt_agent_kernel::control::delegation_notifications::DelegationStage::CancelRequested)
+        if stage == Some(querymt_agent_services::control::delegation_notifications::DelegationStage::CancelRequested)
         {
             *cancelled = true;
         }
         let stage = if stage.is_some() && *cancelled {
-            Some(querymt_agent_kernel::control::delegation_notifications::DelegationStage::CancelRequested)
+            Some(querymt_agent_services::control::delegation_notifications::DelegationStage::CancelRequested)
         } else {
             stage
         };
@@ -1609,7 +1609,7 @@ async fn cancel_delegation(
     cause: StopCause,
 ) {
     ctx.activity.stage(Some(
-        querymt_agent_kernel::control::delegation_notifications::DelegationStage::CancelRequested,
+        querymt_agent_services::control::delegation_notifications::DelegationStage::CancelRequested,
     ));
     // The whole terminal step shares one grace period: what is left of it
     // when the child is stopped is all the worktree cleanup may wait. The
@@ -2596,7 +2596,7 @@ async fn execute_delegation_inner_unboxed(
         }
         Ok(_) => {
             ctx.activity.stage(Some(
-                querymt_agent_kernel::control::delegation_notifications::DelegationStage::Verifying,
+                querymt_agent_services::control::delegation_notifications::DelegationStage::Verifying,
             ));
             // 4. Verification (same as legacy path)
             let verification_passed = async {
@@ -2655,7 +2655,7 @@ async fn execute_delegation_inner_unboxed(
             }
 
             ctx.activity.stage(Some(
-                querymt_agent_kernel::control::delegation_notifications::DelegationStage::Finalizing,
+                querymt_agent_services::control::delegation_notifications::DelegationStage::Finalizing,
             ));
             // 5. Get history for summary via kameo (works for local and remote)
             let mut summary = async {
@@ -3842,7 +3842,7 @@ mod tests {
     async fn workflow_producer_orders_stages_and_keeps_cleanup_visible_with_idle_parent() {
         use kameo::actor::Spawn;
         use querymt_agent_kernel::agent::messages::{GetRuntimeStatus, SessionRuntimePhase};
-        use querymt_agent_kernel::control::delegation_notifications::{
+        use querymt_agent_services::control::delegation_notifications::{
             DelegationActivity, DelegationStage,
         };
         let (plugins, dir) = querymt_agent_kernel::test_utils::empty_plugin_registry().unwrap();
@@ -4636,7 +4636,9 @@ mod tests {
             .await;
         assert_eq!(
             fanout.live_delegation_activity(&session.public_id)[0].stage,
-            Some(querymt_agent_kernel::control::delegation_notifications::DelegationStage::Queued)
+            Some(
+                querymt_agent_services::control::delegation_notifications::DelegationStage::Queued
+            )
         );
         let mut stages = fanout.subscribe();
         orchestrator.begin_shutdown();
@@ -4668,7 +4670,7 @@ mod tests {
         // delegation's terminal step) before the activity ended, and nothing
         // else (queued, executing) was published in between.
         let cancel_requested =
-            Some(querymt_agent_kernel::control::delegation_notifications::DelegationStage::CancelRequested);
+            Some(querymt_agent_services::control::delegation_notifications::DelegationStage::CancelRequested);
         let (last, before) = seen.split_last().expect("stages were published");
         assert_eq!(*last, None, "the activity ends last: {seen:?}");
         assert!(

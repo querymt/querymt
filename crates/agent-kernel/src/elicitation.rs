@@ -6,6 +6,7 @@
 //!
 //! All elicitation requests flow through the same event system and pending map.
 
+// Kernel contract: the production code of `querymt-agent-acp` and `querymt-agent-mesh` names these types.
 pub use querymt_agent_core::elicitation::{ElicitationAction, ElicitationResponse};
 use rmcp::RoleClient;
 use rmcp::handler::client::ClientHandler;
@@ -85,6 +86,7 @@ pub enum InteractionKind {
     },
 }
 
+// Kept for the `querymt_agent::elicitation::PERMISSION_OPTION_KEY` path.
 pub use querymt_agent_core::elicitation::PERMISSION_OPTION_KEY;
 
 pub struct PendingElicitationRegistration {

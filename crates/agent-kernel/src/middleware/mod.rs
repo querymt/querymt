@@ -25,9 +25,6 @@ pub use state::{
     ToolFunction, ToolResult, apply_usage_to_stats, calculate_context_tokens,
 };
 
-// Re-export model info types for convenience
-pub use querymt_agent_services::model_info::{CapabilityError, ModelInfoSource};
-
 pub use factory::{FactoryCx, MiddlewareFactory, MiddlewareRegistry, enabled_flag};
 
 #[cfg(test)]

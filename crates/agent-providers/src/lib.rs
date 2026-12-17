@@ -1,3 +1,4 @@
+#![warn(unreachable_pub)]
 //! The composition of the providers package (task 8.7, deviations.md
 //! DEV-131 point 7): the auth, models and recipes extensions the composition
 //! root lists for a root runtime, and the installer that gives a derived member

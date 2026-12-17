@@ -59,10 +59,12 @@ impl MemberBuilder {
         }
     }
 
+    test_support_pub! {
     /// Changes the member's configuration.
-    pub fn configure(&mut self, change: impl FnOnce(AgentConfigBuilder) -> AgentConfigBuilder) {
+    fn configure(&mut self, change: impl FnOnce(AgentConfigBuilder) -> AgentConfigBuilder) {
         let config = self.config.take().expect("the builder holds its config");
         self.config = Some(change(config));
+    }
     }
 
     /// Reads and changes the member's configuration in place.

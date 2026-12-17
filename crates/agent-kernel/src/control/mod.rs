@@ -7,6 +7,6 @@ pub mod capabilities_fixtures;
 #[cfg(any(test, feature = "test-support"))]
 pub mod capabilities_ownership;
 pub mod delegate_models;
-pub use querymt_agent_services::control::delegation_notifications;
+pub(crate) use querymt_agent_services::control::delegation_notifications;
 pub mod notifications;
 pub mod tool_inventory;

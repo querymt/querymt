@@ -40,7 +40,7 @@ impl Notification for ModelsChanged {
 
 /// The models extension. Owns the model inventory: snapshot-based reads and
 /// background refresh.
-pub struct Models {
+pub(crate) struct Models {
     inventory: crate::model_inventory::ModelInventory,
 }
 
@@ -54,13 +54,13 @@ impl Models {
 
 /// The models extension's answer to the [`LocalModels`] port: the inventory
 /// and the account service of the node.
-pub struct LocalModelsPort {
+pub(crate) struct LocalModelsPort {
     inventory: crate::model_inventory::ModelInventory,
     accounts: crate::auth::service::OAuthService,
 }
 
 impl LocalModelsPort {
-    pub fn new(
+    pub(crate) fn new(
         inventory: crate::model_inventory::ModelInventory,
         accounts: crate::auth::service::OAuthService,
     ) -> Self {
@@ -437,7 +437,7 @@ mod tests {
     /// configuration. The inventory here lists over a provider with
     /// an empty catalog, so only the enumeration finds `fixture/listed`.
     #[tokio::test]
-    async fn models_or_refresh_enumerates_the_local_models_when_the_inventory_is_empty() {
+    async fn models_or_enumerate_local_enumerates_the_local_models_when_the_inventory_is_empty() {
         use crate::model_inventory::{ModelInventory, catalog_fixture::CatalogFixture};
 
         let (empty, empty_catalog, _empty_dir) = CatalogFixture::config().await;

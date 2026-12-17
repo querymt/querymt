@@ -757,7 +757,22 @@ def test_support_items(root: Path):
         skip = cfg_test_lines(lines)
         for number, line in enumerate(lines):
             if TEST_SUPPORT_MACRO.match(line) and number not in skip:
-                groups["macro entries"].append(f"{rel}: {' '.join(line.split())}")
+                entry = " ".join(line.split())
+                if entry.endswith("{"):
+                    # A multi-line entry is listed by its item line: the first line inside the
+                    # braces that is not a doc comment or an attribute (an attribute may span
+                    # lines). A one-line entry (`test_support_pub! { mod x; }`) is listed as is.
+                    j, depth = number + 1, 0
+                    while j < len(lines):
+                        stripped = lines[j].strip()
+                        if depth == 0 and stripped and not stripped.startswith(("//", "#[")):
+                            entry = f"{entry} {' '.join(stripped.split())}"
+                            break
+                        if stripped.startswith("#[") or depth:
+                            code = LITERAL.sub('""', stripped)
+                            depth += code.count("[") - code.count("]")
+                        j += 1
+                groups["macro entries"].append(f"{rel}: {entry}")
             # A gate is read on one line; one split over lines would go uncounted.
             if line.strip().startswith("#[cfg") and not line.rstrip().endswith("]"):
                 attribute = " ".join(lines[number : number + 8]).split("]", 1)[0]

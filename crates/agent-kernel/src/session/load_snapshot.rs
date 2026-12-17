@@ -6,11 +6,14 @@ use crate::session::history_window::{
 use crate::session::projection::{AuditView, ViewStore};
 use crate::session::store::RemoteSessionBookmark;
 use querymt_agent_core::events::AgentEvent;
+// Kernel contract: the production code of `querymt-agent-acp`, `-mesh` and `-scheduler` names this path.
 pub use querymt_agent_core::session::prompt_records::UserPromptRecord;
+// Kept for the `querymt_agent::session::load_snapshot` path.
 pub use querymt_agent_core::stream_cursor::{StreamCursor, observe_cursor};
 use std::sync::Arc;
 use time::OffsetDateTime;
 
+// Kernel contract: the production code of `querymt-agent-acp`, `-mesh` and `querymt-agent` names this path.
 pub use querymt_agent_protocol_types::session::load_snapshot::SessionLoadSnapshot;
 
 /// The ACP `subagent_update` of each delegation that has a child session.

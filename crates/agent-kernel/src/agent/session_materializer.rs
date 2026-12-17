@@ -71,8 +71,9 @@ impl Drop for SessionSingleFlightGuard {
     }
 }
 
+test_support_pub! {
 /// A workspace handed to a new delegate session before it exists.
-pub enum PreallocatedWorkspace {
+enum PreallocatedWorkspace {
     /// Freshly allocated for the delegate: bound with `bind_owner`, and a
     /// failed start marks it failed.
     Fresh(WorkspaceBinding),
@@ -88,6 +89,7 @@ pub enum PreallocatedWorkspace {
         /// successor and leaves ownership with the previous owner.
         seed: Option<String>,
     },
+}
 }
 
 pub struct PreparedSession {
@@ -1835,12 +1837,14 @@ pub enum ReadOnlyReason {
 }
 
 impl ReadOnlyReason {
+    test_support_pub! {
     /// Stable machine-readable code, shared by errors and load disclosure.
-    pub fn code(&self) -> &'static str {
+    fn code(&self) -> &'static str {
         match self {
             Self::OwnerTransferred { .. } => "owner_transferred",
             Self::WorkspaceArchived { .. } => "workspace_archived",
         }
+    }
     }
 
     /// The `_meta.querymt.sessionAccess` value disclosed on `session/load`.

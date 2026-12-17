@@ -88,6 +88,7 @@ impl<'a> CallCx<'a> {
 /// Implemented for every function and closure of that shape; it exists so
 /// that the lifetime of the borrow of the extension and of the call context
 /// can be named in the bound of [`AgentRuntimeBuilder::method`].
+/// Kernel contract, design D2 (methods and reports).
 pub trait MethodHandler<'a, E: 'a, P: 'a, R>: Send + Sync + 'static {
     /// The future the handler returns.
     type Future: Future<Output = Result<R, Error>> + Send + 'a;
@@ -169,12 +170,24 @@ pub(super) struct MethodEntry {
 /// Where the session of a session-scoped call is and whether the session is
 /// attached before the call.
 #[derive(Debug, Clone, PartialEq, Eq)]
-#[cfg_attr(not(feature = "test-support"), non_exhaustive)]
+#[non_exhaustive]
 pub struct MethodScope {
     /// The session the call is about.
     pub session_id: String,
     /// Whether the transport attaches the session before the call.
     pub attach_first: bool,
+}
+
+impl MethodScope {
+    /// `pub` only under `test-support`, for `querymt-agent-acp`'s `double_scope`.
+    #[cfg(any(test, feature = "test-support"))]
+    #[must_use]
+    pub fn new(session_id: String, attach_first: bool) -> Self {
+        Self {
+            session_id,
+            attach_first,
+        }
+    }
 }
 
 /// What a registration may add to a method: when it is available, whether it
@@ -217,7 +230,7 @@ impl<M: Method> MethodRegistration<'_, M> {
     }
 
     /// The transport attaches the session before it makes the call.
-    pub fn attach_first(mut self) -> Self {
+    pub(crate) fn attach_first(mut self) -> Self {
         if let Some(entry) = self.entry.as_deref_mut() {
             entry.attach_first = true;
         }

@@ -4,10 +4,10 @@
 //! while `delegation_notifications.rs` itself belongs to the services layer.
 
 use querymt_agent_core::events::{AgentEvent, AgentEventKind, EventEnvelope, EventOrigin};
-use querymt_agent_kernel::control::delegation_notifications::*;
 use querymt_agent_kernel::session::domain::{
     Delegation, DelegationStatus, ForkOrigin, ForkPointType,
 };
+use querymt_agent_services::control::delegation_notifications::*;
 use time::OffsetDateTime;
 
 fn delegation() -> Delegation {

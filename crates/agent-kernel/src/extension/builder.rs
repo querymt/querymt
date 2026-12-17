@@ -50,9 +50,10 @@ impl Default for AgentRuntimeBuilder {
 const COMPOSITION_ROOT: ExtensionId = ExtensionId::new("composition root");
 
 impl AgentRuntimeBuilder {
+    test_support_pub! {
     /// A builder with no extension.
     #[must_use]
-    pub fn new() -> Self {
+    fn new() -> Self {
         Self {
             ports: Ports::default(),
             single_owners: HashMap::new(),
@@ -68,6 +69,7 @@ impl AgentRuntimeBuilder {
             stop_deadline: DEFAULT_STOP_DEADLINE,
             shutdown_cap: DEFAULT_SHUTDOWN_CAP,
         }
+    }
     }
 
     /// The extension that is installing, for errors.
@@ -121,6 +123,7 @@ impl AgentRuntimeBuilder {
     /// Declares that the installing extension cannot work without `port`.
     /// Building fails with `InstallError::MissingPort` when no extension
     /// provides it.
+    /// Extension API of design D2, no caller outside the kernel yet.
     pub fn require(&mut self, port: PortId) {
         let extension = self.installing();
         self.required.push((extension, port));
@@ -199,6 +202,7 @@ impl AgentRuntimeBuilder {
         self
     }
 
+    test_support_pub! {
     /// Checks the composition and returns what the runtime installs.
     ///
     /// # Errors
@@ -207,7 +211,7 @@ impl AgentRuntimeBuilder {
     /// `DependencyCycle` when extensions declare that they start after each
     /// other, and `Failed` when an earlier [`extension`](Self::extension)
     /// call failed.
-    pub fn build(self) -> Result<InstalledExtensions, InstallError> {
+    fn build(self) -> Result<InstalledExtensions, InstallError> {
         if let Some(error) = self.deferred {
             return Err(error);
         }
@@ -238,6 +242,7 @@ impl AgentRuntimeBuilder {
             lifecycle,
             self.tool_state,
         ))
+    }
     }
 }
 

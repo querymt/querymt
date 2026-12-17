@@ -25,6 +25,7 @@ use std::sync::Arc;
 /// A single port has at most one provider. A list port has its providers in
 /// contribution order. A port nobody provides reads as `None` or an empty
 /// slice: that is the state "feature not composed".
+/// Kernel contract, design D2 (ports).
 #[derive(Default)]
 pub struct Ports {
     session_placement: Option<Arc<dyn SessionPlacement>>,
@@ -77,7 +78,7 @@ impl Ports {
 
     /// The providers of the member runtimes, in contribution order.
     #[must_use]
-    pub fn member_runtimes(&self) -> &[Arc<dyn MemberRuntimes>] {
+    pub(crate) fn member_runtimes(&self) -> &[Arc<dyn MemberRuntimes>] {
         &self.member_runtimes
     }
 
@@ -89,7 +90,7 @@ impl Ports {
 
     /// The session observers, in contribution order.
     #[must_use]
-    pub fn session_observers(&self) -> &[Arc<dyn SessionObserver>] {
+    pub(crate) fn session_observers(&self) -> &[Arc<dyn SessionObserver>] {
         &self.session_observers
     }
 
@@ -288,7 +289,10 @@ impl PortsMut<'_> {
     ///
     /// `DuplicatePort`, naming both extensions, when another extension
     /// already provides it.
-    pub fn profile_host(&mut self, provider: Arc<dyn ProfileHost>) -> Result<(), InstallError> {
+    pub(crate) fn profile_host(
+        &mut self,
+        provider: Arc<dyn ProfileHost>,
+    ) -> Result<(), InstallError> {
         self.claim_single(PortId::ProfileHost)?;
         self.ports.profile_host = Some(provider);
         Ok(())

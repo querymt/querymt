@@ -147,9 +147,10 @@ impl RemoteSessionConnectError {
         }
     }
 
+    test_support_pub! {
     /// Typed transport failure for retry/invalidation decisions (Phase 6).
     /// `None` when the failure is local/structural rather than transport.
-    pub fn transport_failure(&self) -> Option<&RemoteTransportFailure> {
+    fn transport_failure(&self) -> Option<&RemoteTransportFailure> {
         match self {
             Self::NodeUnavailable { transport, .. }
             | Self::RecoveryFailed { transport, .. }
@@ -157,10 +158,12 @@ impl RemoteSessionConnectError {
             _ => None,
         }
     }
+    }
 
+    test_support_pub! {
     /// Whether a caller may reasonably retry this connect attempt. Local
     /// structural errors (missing identity, conflicts) are not retriable.
-    pub fn is_retriable(&self) -> bool {
+    fn is_retriable(&self) -> bool {
         match self {
             Self::BookmarkMissing { .. }
             | Self::BookmarkLookupFailed { .. }
@@ -176,6 +179,7 @@ impl RemoteSessionConnectError {
             | Self::CoolingDown { .. }
             | Self::HealthCheckFailed { .. } => true,
         }
+    }
     }
 
     pub fn to_acp_error(&self) -> agent_client_protocol::Error {

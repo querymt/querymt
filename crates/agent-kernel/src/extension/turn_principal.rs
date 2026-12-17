@@ -2,6 +2,7 @@ use crate::error::AgentError;
 use async_trait::async_trait;
 use std::sync::Arc;
 
+// Kernel contract: the production code of `querymt-agent-mesh` and `querymt-agent-scheduler` names these types.
 pub use querymt_agent_core::{OriginId, TurnPolicy};
 
 /// How a principal's interactions with a session are scoped: the prefix its

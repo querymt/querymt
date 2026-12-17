@@ -403,7 +403,7 @@ mod tests {
 }
 
 /// Factory for creating LimitsMiddleware from config
-pub struct LimitsFactory;
+pub(crate) struct LimitsFactory;
 
 /// Configuration structure for LimitsMiddleware
 ///

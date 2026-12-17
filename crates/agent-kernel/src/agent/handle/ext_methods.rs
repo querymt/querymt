@@ -115,22 +115,32 @@ macro_rules! announced {
     };
 }
 
+// The name is announced by Core; its only sender is `querymt-agent-acp` (`stdio.rs`, `shared.rs`);
+// a runtime without the ACP extension lists the name and sends nothing.
 announced!(
     InputState,
     querymt_agent_protocol_types::names::QMT_NOTIFICATION_INPUT_STATE
 );
+// The name is announced by Core; its only sender is `querymt-agent-acp` (`stdio.rs`, `shared.rs`);
+// a runtime without the ACP extension lists the name and sends nothing.
 announced!(
     RuntimeChanged,
     querymt_agent_protocol_types::names::QMT_NOTIFICATION_RUNTIME_CHANGED
 );
+// The name is announced by Core; its only sender is `querymt-agent-acp` (`plans.rs`, sent from
+// `stdio.rs`); a runtime without the ACP extension lists the name and sends nothing.
 announced!(
     SessionPlansChanged,
     querymt_agent_protocol_types::names::QMT_NOTIFICATION_SESSION_PLANS_CHANGED
 );
+// The name is announced by Core; its only sender is `querymt-agent-acp` (`stdio.rs`, `shared.rs`);
+// a runtime without the ACP extension lists the name and sends nothing.
 announced!(
     McpAuthRequired,
     querymt_agent_protocol_types::names::QMT_NOTIFICATION_MCP_AUTH_REQUIRED
 );
+// The name is announced by Core; its only sender is `querymt-agent-acp` (`stdio.rs`, `shared.rs`);
+// a runtime without the ACP extension lists the name and sends nothing.
 announced!(
     ToolsChanged,
     querymt_agent_protocol_types::names::QMT_NOTIFICATION_TOOLS_CHANGED

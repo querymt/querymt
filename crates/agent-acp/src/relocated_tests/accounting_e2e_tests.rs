@@ -88,16 +88,16 @@ fn usage(input: u32, output: u32, reasoning: u32, read: u32, write: u32) -> Usag
 mod expected {
     /// Model A, cycle 1: 100 in, (100 + 900 reasoning) out priced once,
     /// 50 cache reads, 300 writes split 200 five-minute / 100 one-hour.
-    pub const A: f64 =
+    pub(crate) const A: f64 =
         (100.0 * 3.0 + 1000.0 * 15.0 + 50.0 * 0.3 + 200.0 * 3.75 + 100.0 * 6.0) / 1e6;
     /// Model B after the switch, no reasoning: 10 in, 100 out. A's tokens are
     /// not repriced at B's rates.
-    pub const B: f64 = (10.0 * 1.0 + 100.0 * 2.0) / 1e6;
+    pub(crate) const B: f64 = (10.0 * 1.0 + 100.0 * 2.0) / 1e6;
     /// Rejected compaction summary (still accountable), then its retry.
-    pub const COMPACT_REJECTED: f64 = (20.0 * 1.0 + 5.0 * 2.0) / 1e6;
-    pub const COMPACT_RETRY: f64 = (20.0 * 1.0 + 40.0 * 2.0 + 30.0 * 0.1) / 1e6;
+    pub(crate) const COMPACT_REJECTED: f64 = (20.0 * 1.0 + 5.0 * 2.0) / 1e6;
+    pub(crate) const COMPACT_RETRY: f64 = (20.0 * 1.0 + 40.0 * 2.0 + 30.0 * 0.1) / 1e6;
     /// Model B in cycle 2.
-    pub const C: f64 = (8.0 * 1.0 + 50.0 * 2.0 + 4.0 * 1.25) / 1e6;
+    pub(crate) const C: f64 = (8.0 * 1.0 + 50.0 * 2.0 + 4.0 * 1.25) / 1e6;
 }
 
 fn close(a: f64, b: f64) -> bool {

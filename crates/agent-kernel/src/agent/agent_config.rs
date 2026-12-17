@@ -168,10 +168,16 @@ pub struct KernelContext {
     /// The handlers of the stages the turn raises (task 7.1). Always set:
     /// the builder starts it empty, and a runtime that installs its
     /// extensions replaces it with its own table (see `StageSlot`).
+    #[cfg(any(test, feature = "test-support"))]
     pub stages: crate::extension::StageSlot,
+    #[cfg(not(any(test, feature = "test-support")))]
+    pub(crate) stages: crate::extension::StageSlot,
     /// The providers of the ports a turn asks (`SessionTools`,
     /// `PromptExpansion`, `CommandCatalog`), carried like `stages`.
+    #[cfg(any(test, feature = "test-support"))]
     pub turn_ports: crate::extension::TurnPortsSlot,
+    #[cfg(not(any(test, feature = "test-support")))]
+    pub(crate) turn_ports: crate::extension::TurnPortsSlot,
     /// Lazy per-checkout repository knowledge. `None` unless the host enabled
     /// the feature; no root is resolved until a session uses it.
     pub repository_knowledge: Option<Arc<querymt_agent_knowledge::RepositoryKnowledgeRegistry>>,

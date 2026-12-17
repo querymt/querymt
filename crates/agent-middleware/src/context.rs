@@ -207,7 +207,7 @@ impl TurnMiddleware for ContextTurn {
 }
 
 /// Factory for creating ContextMiddleware from config
-pub struct ContextFactory;
+pub(crate) struct ContextFactory;
 
 /// Configuration structure for ContextMiddleware
 #[derive(Debug, Deserialize)]

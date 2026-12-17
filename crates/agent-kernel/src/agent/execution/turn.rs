@@ -10,6 +10,9 @@
 //! The counters of [`TurnBudgets`] are private to this module and change
 //! through methods: a new run starts from `TurnBudgets::default()`, and a
 //! counter cannot overflow.
+// `pub` under `test-support` for the turn tests of `querymt-agent-delegation`, `pub(crate)`
+// otherwise (DEV-108).
+#![cfg_attr(not(any(test, feature = "test-support")), expect(unreachable_pub))]
 
 use crate::acp::client_bridge::ClientBridgeSender;
 use crate::agent::agent_config::KernelContext;
@@ -676,7 +679,7 @@ mod tests {
         async fn tool_context_propagates_knowledge_store() {
             use querymt_agent_core::knowledge::KnowledgeStore;
             use querymt_agent_sqlite::knowledge::sqlite::SqliteKnowledgeStore;
-            use crate::test_utils::sqlite_conn_with_schema;
+            use querymt_agent_sqlite::test_support::sqlite_conn_with_schema;
 
             let knowledge_store: Arc<dyn KnowledgeStore> =
                 Arc::new(SqliteKnowledgeStore::new(sqlite_conn_with_schema()));

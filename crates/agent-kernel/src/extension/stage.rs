@@ -74,6 +74,7 @@ pub fn handler_cause(error: StageError) -> anyhow::Error {
 /// table of the original; installing extensions on a runtime replaces the
 /// table of that runtime's config (the same table the runtime raises
 /// through). It is the field that becomes part of `KernelContext` (task 7.7).
+#[cfg_attr(not(any(test, feature = "test-support")), expect(unreachable_pub))]
 pub struct StageSlot(arc_swap::ArcSwap<StageTable>);
 
 impl StageSlot {
@@ -85,9 +86,11 @@ impl StageSlot {
         self.0.store(table);
     }
 
+    test_support_pub! {
     /// The table the slot holds now.
-    pub fn load(&self) -> Arc<StageTable> {
+    fn load(&self) -> Arc<StageTable> {
         self.0.load_full()
+    }
     }
 }
 
@@ -115,9 +118,11 @@ impl crate::agent::agent_config::KernelContext {
         cx.table.clone().raise(&cx, &stage).await
     }
 
+    test_support_pub! {
     /// Whether this config's table has a handler of stage `S`.
-    pub fn handles<S: Stage>(&self) -> bool {
+    fn handles<S: Stage>(&self) -> bool {
         self.stages.load().handles::<S>()
+    }
     }
 
     /// Whether an extension of this config states that it has owner rules
@@ -127,11 +132,13 @@ impl crate::agent::agent_config::KernelContext {
         self.stages.load().has_owner_rules()
     }
 
+    test_support_pub! {
     /// Whether an extension of this config states that a handler may modify
     /// the workspace while a tool segment is prepared.
     #[must_use]
-    pub fn may_modify_workspace_in_tool_segment(&self) -> bool {
+    fn may_modify_workspace_in_tool_segment(&self) -> bool {
         self.stages.load().may_modify_workspace_in_tool_segment()
+    }
     }
 
     /// Whether every extension that stated a cold-resume fact allows a
@@ -151,6 +158,7 @@ impl Clone for StageSlot {
 impl<'a> StageCx<'a> {
     /// A context for a stage that belongs to no session, raised through the
     /// handlers of `runtime`.
+    /// Extension API of design D2, no caller outside the kernel yet.
     #[must_use]
     pub fn new(runtime: &AgentRuntime) -> Self {
         Self {
@@ -192,6 +200,7 @@ impl<'a> StageCx<'a> {
     }
 
     /// The live session the stage belongs to, if any.
+    /// Extension API of design D2, no caller outside the kernel yet.
     #[must_use]
     pub fn session(&self) -> Option<&'a LocalSession> {
         self.session
@@ -248,6 +257,7 @@ pub(crate) type Predicate = Arc<dyn Fn() -> bool + Send + Sync>;
 /// extensions state at install (tasks 7.1a and 7.6, design D6 "Facts an
 /// extension states at install", "Restricted cold resume").
 #[derive(Default)]
+#[cfg_attr(not(any(test, feature = "test-support")), expect(unreachable_pub))]
 pub struct StageTable {
     lists: TypeMap,
     erased: HashMap<TypeId, ErasedRaise>,
@@ -297,9 +307,11 @@ impl StageTable {
         self.erased.insert(TypeId::of::<S>(), raise_boxed::<S>);
     }
 
+    test_support_pub! {
     /// Whether the table has a handler of stage `S`.
-    pub fn handles<S: Stage>(&self) -> bool {
+    fn handles<S: Stage>(&self) -> bool {
         self.lists.contains::<StageList<S>>()
+    }
     }
 
     pub(super) async fn raise<S: Stage>(

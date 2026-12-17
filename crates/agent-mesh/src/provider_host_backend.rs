@@ -109,7 +109,7 @@ impl RemoteProviderBackend for AgentConfigProviderBackend {
     }
 }
 
-pub fn provider_backend_from_config(
+pub(crate) fn provider_backend_from_config(
     config: Arc<KernelContext>,
 ) -> Arc<dyn RemoteProviderBackend<Error = RemoteProviderHostError>> {
     Arc::new(AgentConfigProviderBackend { config })
@@ -130,7 +130,7 @@ pub(crate) fn hosted_provider(
 }
 
 #[cfg(any(test, feature = "test-support"))]
-pub fn provider_host_from_config(config: Arc<KernelContext>) -> ProviderHostActor {
+pub(crate) fn provider_host_from_config(config: Arc<KernelContext>) -> ProviderHostActor {
     ProviderHostActor::new(provider_backend_from_config(config))
 }
 

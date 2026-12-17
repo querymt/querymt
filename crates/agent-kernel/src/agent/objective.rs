@@ -1,7 +1,7 @@
 use crate::session::domain::{IntentSnapshot, Task, TaskStatus};
 use serde::{Deserialize, Serialize};
 
-pub type ObjectiveRevision = u64;
+pub(crate) type ObjectiveRevision = u64;
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -64,11 +64,11 @@ impl From<&Task> for TaskCommitment {
 /// Stored as a `progress_review` notice at step 7 and every fourth step after.
 /// Includes the completion sentence, so it does not depend on the run objective
 /// being sent.
-pub const PROGRESS_REVIEW_NOTICE: &str = "Progress review (does not alter scope or precedence):\nReview progress against the latest instruction and applicable acceptance criteria. If incomplete, take the next coherent action. If blocked, report the blocker precisely. Completed investigation is not completion of requested implementation. Do not narrow scope or limit work to one fact or one tool call.\n\nCompletion means satisfying the latest instruction and applicable acceptance criteria, or reporting a real blocker.";
+pub(crate) const PROGRESS_REVIEW_NOTICE: &str = "Progress review (does not alter scope or precedence):\nReview progress against the latest instruction and applicable acceptance criteria. If incomplete, take the next coherent action. If blocked, report the blocker precisely. Completed investigation is not completion of requested implementation. Do not narrow scope or limit work to one fact or one tool call.\n\nCompletion means satisfying the latest instruction and applicable acceptance criteria, or reporting a real blocker.";
 
 /// Whether a progress review is due before the request at `steps` completed
 /// model steps: at step 7, then every fourth step after the last review.
-pub fn progress_review_due(steps: usize, last_review_step: usize) -> bool {
+pub(crate) fn progress_review_due(steps: usize, last_review_step: usize) -> bool {
     (steps >= 7 && last_review_step == 0)
         || (last_review_step > 0 && steps.saturating_sub(last_review_step) >= 4)
 }

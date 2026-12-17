@@ -579,7 +579,7 @@ mod remote_impl {
     /// This state is separated from the actor itself to enable the DelegatedReply
     /// Type alias for session metadata storage.
     /// Maps session_id to (created_at_timestamp, optional_cwd).
-    pub type SessionMetaMap = Arc<Mutex<HashMap<String, (i64, Option<String>)>>>;
+    pub(crate) type SessionMetaMap = Arc<Mutex<HashMap<String, (i64, Option<String>)>>>;
 
     /// pattern: heavyweight operations (create/resume/fork) spawn background tasks
     /// that capture cheap clones of this shared state, keeping the actor mailbox

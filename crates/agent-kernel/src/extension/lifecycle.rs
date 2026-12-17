@@ -50,6 +50,7 @@ impl Lifecycle {
         })
     }
 
+    #[cfg(any(test, feature = "test-support"))]
     pub(super) fn start_order(&self) -> Vec<ExtensionId> {
         self.order
             .iter()

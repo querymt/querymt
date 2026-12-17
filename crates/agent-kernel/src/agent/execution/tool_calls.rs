@@ -1604,7 +1604,7 @@ fn tool_context_for_call(
         .with_extensions(config.turn_ports.load().tool_state().clone())
         .with_todo_store(config.todo_store.clone())
         .with_session_store(turn.state.store.clone())
-        .with_task_service(crate::session::TaskService::new(
+        .with_task_service(querymt_agent_services::session::TaskService::new(
             turn.state.store.clone(),
             env.session_id.clone(),
             call.id.clone(),

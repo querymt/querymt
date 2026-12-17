@@ -74,7 +74,7 @@ struct SessionToolContentResponse {
 
 pub struct HistorySource {
     pub journal: Arc<dyn EventJournal>,
-    pub bookmark: Option<RemoteSessionBookmark>,
+    pub(crate) bookmark: Option<RemoteSessionBookmark>,
 }
 
 impl HistorySource {

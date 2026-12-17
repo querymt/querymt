@@ -54,7 +54,7 @@ pub struct VerifyingScenario<'a> {
     pub config: &'a Arc<querymt_agent_kernel::agent::agent_config::KernelContext>,
     pub parent_id: &'a str,
     pub delegation: &'a Delegation,
-    pub activity: &'a [querymt_agent_kernel::control::delegation_notifications::DelegationUpdateNotification],
+    pub activity: &'a [querymt_agent_services::control::delegation_notifications::DelegationUpdateNotification],
 }
 
 /// The scenario of `managed_verification_cancel_keeps_idle_child_and_live_cleanup_distinct`;
@@ -67,7 +67,7 @@ pub async fn managed_verification_cancel_scenario(
         Box<dyn std::future::Future<Output = ()> + 'a>,
     >,
 ) {
-    use querymt_agent_kernel::control::delegation_notifications::{
+    use querymt_agent_services::control::delegation_notifications::{
         DelegationActivity, DelegationStage,
     };
     let mut harness = TestHarness::new(vec![], DelegateBehavior::AlwaysOk).await;
@@ -221,7 +221,7 @@ pub async fn managed_verification_cancel_scenario(
     assert_eq!(during[0].activity, DelegationActivity::Live);
     assert_eq!(
         during[0].state,
-        querymt_agent_kernel::control::delegation_notifications::DelegationUpdateState::Cancelled
+        querymt_agent_services::control::delegation_notifications::DelegationUpdateState::Cancelled
     );
     assert_eq!(during[0].stage, Some(DelegationStage::CancelRequested));
     tokio::fs::write(release_file, "released").await.unwrap();

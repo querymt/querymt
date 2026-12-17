@@ -11,7 +11,7 @@ pub use querymt_agent_core::dotagents_tasks::{
 };
 #[cfg(any(test, feature = "test-support"))]
 #[allow(unused_imports)]
-pub use querymt_agent_sqlite::repo_dotagents_tasks::SqliteDotagentsTaskStateRepository;
+pub(crate) use querymt_agent_sqlite::repo_dotagents_tasks::SqliteDotagentsTaskStateRepository;
 use sha2::{Digest, Sha256};
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
@@ -188,7 +188,7 @@ pub async fn evaluate_task_trust(
 /// A task that names `profileId` uses it; otherwise the binding default
 /// applies. This keeps profile resolution explicit instead of silently
 /// falling back to whatever session happens to be current.
-pub fn resolve_binding_profile<'a>(
+pub(crate) fn resolve_binding_profile<'a>(
     binding: &'a DotagentsAutomationBinding,
     task: &'a DotagentsTask,
 ) -> Option<&'a str> {

@@ -43,6 +43,7 @@ pub use querymt_agent_kernel::{chat_session, elicitation, error, mcp_auth, send_
 pub mod middleware {
     pub use querymt_agent_kernel::middleware::*;
     pub use querymt_agent_middleware::*;
+    pub use querymt_agent_services::model_info::{CapabilityError, ModelInfoSource};
 }
 /// The skills and the slash commands (`querymt-agent-skills`).
 pub use querymt_agent_skills as skills;
@@ -53,6 +54,7 @@ pub mod control {
     pub use querymt_agent_kernel::control::*;
     #[cfg(feature = "remote")]
     pub use querymt_agent_mesh::control::{mesh, remote};
+    pub use querymt_agent_services::control::delegation_notifications;
 }
 pub use querymt_agent_providers::{auth, model_inventory, model_registry};
 pub use querymt_agent_scheduler::scheduler;
@@ -201,7 +203,9 @@ pub mod knowledge {
 
 /// Sessions: core contracts, SQLite storage and the runtime's provider.
 pub mod session {
+    pub use querymt_agent_core::session::repository::ScheduleRepository;
     pub use querymt_agent_kernel::session::*;
+    pub use querymt_agent_services::session::{TaskService, run_lease, task_service};
     pub use querymt_agent_sqlite::repo_schedule;
     pub use querymt_agent_sqlite::session::{
         repo_artifact, repo_decision, repo_delegation, repo_intent, repo_progress, repo_session,

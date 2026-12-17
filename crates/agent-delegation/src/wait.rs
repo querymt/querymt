@@ -22,7 +22,7 @@ use tokio::sync::broadcast;
 
 /// Opens the [`WaitSet`] for the delegations a turn started. It is built with
 /// the root's event stream and journal and the wait policy of its settings.
-pub struct DelegationWaiter {
+pub(crate) struct DelegationWaiter {
     journal: Arc<dyn EventJournal>,
     fanout: Arc<EventFanout>,
     policy: DelegationWaitPolicy,

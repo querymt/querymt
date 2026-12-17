@@ -1,3 +1,4 @@
+#![warn(unreachable_pub)]
 //! `.agents` Protocol support (draft).
 //!
 //! This module discovers, parses, layers, and adapts portable `.agents/`

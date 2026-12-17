@@ -32,7 +32,7 @@
 //!     AgentRuntimeBuilder, CallCx, Extension, ExtensionId, Handles, InstallError, Method,
 //!     ModelSource, Phase, RefreshBudget, SourceRefresh, SourcedModel, StageCx,
 //! };
-//! use querymt_agent_kernel::AgentRuntime;
+//! use querymt_agent_kernel::{AgentRuntime, KernelContext};
 //! use std::sync::Arc;
 //!
 //! // A method: its name, parameters and reply are written once.
@@ -104,18 +104,17 @@
 //!     }
 //! }
 //!
-//! // Compose it. A clash of two extensions, or a missing port, fails here.
-//! let mut builder = AgentRuntimeBuilder::new();
-//! builder.extension(Arc::new(Example))?;
-//! let installed = builder.build()?;
-//! assert_eq!(installed.ports().model_sources().len(), 1);
-//! assert_eq!(installed.start_order(), [ExtensionId::new("example")]);
-//!
-//! // A runtime takes the composition once. Calls then go through it.
-//! async fn serve(runtime: &Arc<AgentRuntime>, installed: querymt_agent_kernel::extension::InstalledExtensions)
-//!     -> Result<(), Box<dyn std::error::Error>>
-//! {
-//!     runtime.install_extensions(installed)?;
+//! // Compose it. from_config_with installs the kernel's own extensions,
+//! // then the ones the factories listed here build, in that order, once.
+//! // An InstallError (a clash of two extensions, a required port that
+//! // nobody provides) is not returned: from_config_with panics. Calls
+//! // then go through the runtime.
+//! async fn serve(config: Arc<KernelContext>) -> Result<(), Box<dyn std::error::Error>> {
+//!     let runtime = Arc::new(AgentRuntime::from_config_with(
+//!         config,
+//!         vec![Box::new(|_env| Arc::new(Example))],
+//!     ));
+//!     assert_eq!(runtime.ports().model_sources().len(), 1);
 //!     runtime.start_extensions().await?;
 //!
 //!     let params = serde_json::value::to_raw_value(&serde_json::json!({ "word": "hi" }))?;
@@ -125,7 +124,7 @@
 //!     assert_eq!(reply["echoed"], "hi");
 //!
 //!     let out = runtime
-//!         .raise(&StageCx::new(runtime), Greeting { name: "world".into() })
+//!         .raise(&StageCx::new(&runtime), Greeting { name: "world".into() })
 //!         .await?;
 //!     assert_eq!(out.text.as_deref(), Some("hello, world"));
 //!
@@ -205,7 +204,10 @@ pub use endpoint_resolver::{
 pub use env::{ExtensionEnv, ExtensionFactory};
 pub use error::{ExtensionError, InstallError};
 pub use ids::{ExtensionId, PortId};
+#[cfg(any(test, feature = "test-support"))]
 pub use installed::InstalledExtensions;
+#[cfg(not(any(test, feature = "test-support")))]
+pub(crate) use installed::InstalledExtensions;
 pub use local_models::LocalModels;
 pub use member_installer::{MemberBuilder, MemberInstaller};
 pub use member_runtimes::MemberRuntimes;
@@ -236,14 +238,24 @@ pub use session_observer::SessionObserver;
 pub use session_placement::{
     ForkPlan, ForkSource, LoadedSession, NewSession, Placement, SessionPlacement,
 };
-pub use session_tools::{SessionEmitter, SessionExt, SessionTools, SessionToolsCx};
+pub(crate) use session_tools::SessionExt;
+pub use session_tools::{SessionEmitter, SessionTools, SessionToolsCx};
+#[cfg(any(test, feature = "test-support"))]
 pub use stage::StageSlot;
+#[cfg(not(any(test, feature = "test-support")))]
+pub(crate) use stage::StageSlot;
 #[cfg(any(test, feature = "test-support"))]
 pub use stage::StageTable;
 pub use stage::handler_cause;
 pub use stage::{Handles, Phase, StageCx};
 pub use state::RuntimeState;
-pub use turn_ports::{TurnPorts, TurnPortsSlot};
+#[cfg(any(test, feature = "test-support"))]
+pub use turn_ports::TurnPorts;
+#[cfg(any(test, feature = "test-support"))]
+pub use turn_ports::TurnPortsSlot;
+#[cfg(not(any(test, feature = "test-support")))]
+pub(crate) use turn_ports::TurnPortsSlot;
+// Kernel contract: the production code of `querymt-agent-mesh` and `querymt-agent-scheduler` names `OriginId` and `TurnPolicy`.
 pub use turn_principal::{
     InteractionCheck, InteractionScope, OriginId, PrincipalReach, TurnPolicy, TurnPrincipal,
 };

@@ -1,3 +1,4 @@
+#![warn(unreachable_pub)]
 //! Additive ACP extension surface for managed worktree workspaces.
 //!
 //! The `querymt/worktree/*` extension methods and the native `/worktree`

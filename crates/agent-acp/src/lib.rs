@@ -1,3 +1,4 @@
+#![warn(unreachable_pub)]
 //! The ACP package of the agent (design D1, task 9.3): the ACP translator and
 //! its server, the stdio transport, the delivery of events to a client, the
 //! plans announcement, the elicitation-recovery methods and the extension that

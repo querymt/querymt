@@ -38,10 +38,16 @@ pub(crate) fn reported_model_id<'a>(
 #[non_exhaustive]
 pub struct ModelBinding {
     /// The model id the session reports.
+    #[cfg(any(test, feature = "test-support"))]
     pub model_id: String,
+    #[cfg(not(any(test, feature = "test-support")))]
+    pub(crate) model_id: String,
     /// The parameters the session's model runs with. The kernel adds the
     /// system prompt and the reasoning effort.
+    #[cfg(any(test, feature = "test-support"))]
     pub params: LLMParams,
+    #[cfg(not(any(test, feature = "test-support")))]
+    pub(crate) params: LLMParams,
 }
 
 impl ModelBinding {
@@ -61,7 +67,7 @@ impl ModelBinding {
 #[non_exhaustive]
 pub struct SelectionRejection {
     /// The error the request fails with.
-    pub error: AgentError,
+    pub(crate) error: AgentError,
 }
 
 impl SelectionRejection {

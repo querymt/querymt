@@ -1,3 +1,4 @@
+#![warn(unreachable_pub)]
 // Test helpers take owned arguments for ergonomic call sites.
 #![cfg_attr(test, allow(clippy::needless_pass_by_value))]
 //! Agent Skills implementation - agentskills.io specification, and the user's

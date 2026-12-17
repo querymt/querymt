@@ -230,7 +230,10 @@ async fn maybe_update_session_intent(
 /// Per-session actor. Each session gets its own actor with isolated state.
 pub struct SessionActor {
     // ── Shared config (read at turn start) ───────────────────────
+    #[cfg(any(test, feature = "test-support"))]
     pub config: Arc<KernelContext>,
+    #[cfg(not(any(test, feature = "test-support")))]
+    pub(crate) config: Arc<KernelContext>,
 
     // ── Session identity ─────────────────────────────────────────
     pub(crate) session_id: String,
@@ -445,11 +448,13 @@ pub enum TurnAuthority {
 }
 
 impl TurnAuthority {
-    pub fn stored_origin(&self) -> crate::session::domain_schedule::ScheduleOrigin {
+    test_support_pub! {
+    fn stored_origin(&self) -> crate::session::domain_schedule::ScheduleOrigin {
         match self {
             Self::Local => crate::session::domain_schedule::ScheduleOrigin::Local,
             Self::External(principal) => principal.origin().stored(),
         }
+    }
     }
 
     /// Whether `origin` is the one this authority acts for, and not the host's.

@@ -19,6 +19,7 @@ use crate::agent::session_control::{
 pub use crate::agent::turn_control::{InputDelivery, SubmitInput, SubmitInputResult};
 use querymt::LLMParams;
 use querymt::chat::ReasoningEffort;
+// Kernel contract: the production code of `querymt-agent-acp`, `-delegation` and `-mesh` names these types.
 pub use querymt_agent_core::runtime_status::{
     RuntimeAvailability, RuntimeObservation, SessionRuntimePhase, SessionRuntimeStatus,
 };

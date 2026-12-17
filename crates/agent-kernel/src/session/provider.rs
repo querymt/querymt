@@ -1222,7 +1222,8 @@ impl SessionHandle {
         &self.session
     }
 
-    pub fn uses_explicit_mesh_provider(&self) -> bool {
+    test_support_pub! {
+    fn uses_explicit_mesh_provider(&self) -> bool {
         if self.principal.is_some() {
             return self.routes_to_peer_node();
         }
@@ -1232,6 +1233,7 @@ impl SessionHandle {
         self.provider_node_id
             .as_deref()
             .is_some_and(|node| !route.is_local_node(Some(node)))
+    }
     }
 
     /// A handle for the same session pinned to `model`, for tests that

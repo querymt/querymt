@@ -26,20 +26,20 @@ pub(crate) struct DeadlineQueue {
 }
 
 impl DeadlineQueue {
-    pub fn new() -> Self {
+    pub(crate) fn new() -> Self {
         Self {
             heap: BinaryHeap::new(),
         }
     }
 
     /// Insert a deadline for a schedule.
-    pub fn insert(&mut self, next_run_at: OffsetDateTime, schedule_public_id: String) {
+    pub(crate) fn insert(&mut self, next_run_at: OffsetDateTime, schedule_public_id: String) {
         let nanos = next_run_at.unix_timestamp_nanos() as i64;
         self.heap.push(Reverse((nanos, schedule_public_id)));
     }
 
     /// Peek at the earliest deadline without removing it.
-    pub fn peek(&self) -> Option<(OffsetDateTime, &str)> {
+    pub(crate) fn peek(&self) -> Option<(OffsetDateTime, &str)> {
         self.heap.peek().map(|Reverse((nanos, id))| {
             let dt = OffsetDateTime::from_unix_timestamp_nanos(*nanos as i128)
                 .unwrap_or(OffsetDateTime::UNIX_EPOCH);
@@ -51,7 +51,7 @@ impl DeadlineQueue {
     ///
     /// This is O(n) but acceptable since the number of active schedules is
     /// expected to be small (dozens, not thousands).
-    pub fn remove(&mut self, schedule_public_id: &str) {
+    pub(crate) fn remove(&mut self, schedule_public_id: &str) {
         let old_heap = std::mem::take(&mut self.heap);
         self.heap = old_heap
             .into_iter()
@@ -60,7 +60,7 @@ impl DeadlineQueue {
     }
 
     /// Number of entries in the queue.
-    pub fn len(&self) -> usize {
+    pub(crate) fn len(&self) -> usize {
         self.heap.len()
     }
 }
@@ -82,7 +82,7 @@ pub(crate) struct EventAccumulator {
 }
 
 impl EventAccumulator {
-    pub fn new(threshold: u32) -> Self {
+    pub(crate) fn new(threshold: u32) -> Self {
         Self {
             count: 0,
             threshold,
@@ -92,13 +92,13 @@ impl EventAccumulator {
     }
 
     /// Increment the event counter. Returns `true` if the threshold is now met.
-    pub fn increment(&mut self) -> bool {
+    pub(crate) fn increment(&mut self) -> bool {
         self.count += 1;
         self.count >= self.threshold
     }
 
     /// Reset the counter (called after a cycle fires or completes).
-    pub fn reset(&mut self) {
+    pub(crate) fn reset(&mut self) {
         self.count = 0;
         self.debounce_until = None;
         if let Some(handle) = self.debounce_handle.take() {
@@ -107,12 +107,12 @@ impl EventAccumulator {
     }
 
     /// Check if the threshold has been met.
-    pub fn threshold_met(&self) -> bool {
+    pub(crate) fn threshold_met(&self) -> bool {
         self.count >= self.threshold
     }
 
     /// Check if the debounce window is currently active.
-    pub fn is_debouncing(&self) -> bool {
+    pub(crate) fn is_debouncing(&self) -> bool {
         if let Some(until) = self.debounce_until {
             OffsetDateTime::now_utc() < until
         } else {

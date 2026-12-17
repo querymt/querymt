@@ -31,8 +31,9 @@ impl LoadProbe {
         }
     }
 
+    test_support_pub! {
     /// `(mesh requests, mesh events)` since the probe started.
-    pub fn mesh_delta(&self) -> (u64, u64) {
+    fn mesh_delta(&self) -> (u64, u64) {
         (
             MESH_HISTORY_REQUESTS
                 .load(Ordering::Relaxed)
@@ -41,6 +42,7 @@ impl LoadProbe {
                 .load(Ordering::Relaxed)
                 .saturating_sub(self.events),
         )
+    }
     }
 
     /// Log one finished load or attach.

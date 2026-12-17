@@ -174,7 +174,7 @@ fn default_review_reminder() -> String {
 }
 
 /// Factory for creating AgentModeMiddleware from config
-pub struct AgentModeFactory;
+pub(crate) struct AgentModeFactory;
 
 impl MiddlewareFactory for AgentModeFactory {
     fn type_name(&self) -> &'static str {
@@ -218,7 +218,7 @@ impl MiddlewareFactory for AgentModeFactory {
 
 /// Backward-compatible factory that registers as "plan_mode" type name.
 /// Delegates to AgentModeFactory internally.
-pub struct PlanModeCompatFactory;
+pub(crate) struct PlanModeCompatFactory;
 
 impl MiddlewareFactory for PlanModeCompatFactory {
     fn type_name(&self) -> &'static str {

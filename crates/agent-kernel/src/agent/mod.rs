@@ -39,6 +39,7 @@ pub mod protocol;
 #[doc(hidden)]
 pub mod repository_delivery;
 pub mod session_actor;
+// Kernel contract: the production code of `querymt-agent-delegation`, `-mesh` and `-providers` names this path.
 pub use querymt_agent_core::session_control;
 pub mod session_materializer;
 pub mod session_mcp;
@@ -52,6 +53,7 @@ pub mod utils;
 
 // Re-export main types for convenience
 pub use agent_config_builder::AgentConfigBuilder;
+// Kernel contract: the production code of `querymt-agent-mesh` and `querymt-agent-skills` names `ToolPolicy`.
 pub use core::{ClientState, SessionRuntime, ToolConfig, ToolPolicy};
 pub use execution::CycleOutcome;
 pub use snapshots::SnapshotState;
@@ -61,6 +63,7 @@ pub use turn_control::{InputDelivery, SubmitInput, SubmitInputResult, TurnContro
 pub use agent_config::KernelContext;
 pub use handle::AgentRuntime;
 pub use session_actor::SessionActor;
+// Kernel contract: the production code of `querymt-agent-delegation`, `-mesh` and `-providers` names these types.
 pub use session_control::{
     SessionControlState, SessionControlTransition, SessionModelBinding, SessionModelSelection,
 };

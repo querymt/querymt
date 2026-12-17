@@ -1090,7 +1090,7 @@ async fn snapshot_omits_delegations_that_have_a_child() {
 /// The state of `delegation-1` while it waits for a slot, as a load
 /// snapshot's `delegationUpdates` carries it.
 fn queued_observation()
--> querymt_agent_kernel::control::delegation_notifications::DelegationUpdateNotification {
+-> querymt_agent_services::control::delegation_notifications::DelegationUpdateNotification {
     let mut live = translator(subagents());
     live.translate_event(&requested());
     live.translate_event(&stage(3, Some(DelegationStage::Queued)))
@@ -1212,7 +1212,7 @@ fn lag_recovery_clears_the_stage_of_a_delegation_that_ended_meanwhile() {
     // The cancellation was lost in the lag; the recovery observes its end.
     let mut ended = queued_observation();
     ended.state =
-        querymt_agent_kernel::control::delegation_notifications::DelegationUpdateState::Cancelled;
+        querymt_agent_services::control::delegation_notifications::DelegationUpdateState::Cancelled;
     ended.finished_at = Some(5);
     ended.stage = None;
     ended.session_seq = Some(5);

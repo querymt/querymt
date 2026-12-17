@@ -147,7 +147,7 @@ async fn root_case(
 
 /// The session scope of the two delegate-assignment methods, which the root's
 /// profiles extension registers (the other methods of the ACP transport's
-/// scope test, `delegate_assignment_ext_requests_register_session_ownership`
+/// scope test, `session_ext_requests_register_session_ownership`
 /// in `querymt-agent-acp`, are registered without the root).
 #[tokio::test]
 async fn delegate_assignment_methods_of_the_root_register_session_ownership() {

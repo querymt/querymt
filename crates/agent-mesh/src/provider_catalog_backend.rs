@@ -5,7 +5,7 @@ use querymt_remote::{
 };
 use std::sync::Arc;
 
-pub struct AgentProviderCatalogBackend {
+pub(crate) struct AgentProviderCatalogBackend {
     _config: Arc<KernelContext>,
     model_inventory: Arc<dyn LocalModels>,
     node_id: String,
@@ -13,7 +13,7 @@ pub struct AgentProviderCatalogBackend {
 }
 
 impl AgentProviderCatalogBackend {
-    pub fn new(
+    pub(crate) fn new(
         config: Arc<KernelContext>,
         model_inventory: Arc<dyn LocalModels>,
         node_id: String,

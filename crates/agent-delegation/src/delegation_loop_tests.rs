@@ -1074,7 +1074,7 @@ mod watchdog {
     fn is_stage(
         event: &querymt_agent_core::events::EventEnvelope,
         delegation_id: &str,
-        stage: querymt_agent_kernel::control::delegation_notifications::DelegationStage,
+        stage: querymt_agent_services::control::delegation_notifications::DelegationStage,
     ) -> bool {
         matches!(
             event.kind(),
@@ -1091,7 +1091,7 @@ mod watchdog {
         >,
         delegation_id: &str,
     ) {
-        use querymt_agent_kernel::control::delegation_notifications::DelegationStage;
+        use querymt_agent_services::control::delegation_notifications::DelegationStage;
         tokio::time::timeout(UPPER_BOUND, async {
             while !is_stage(
                 &events.recv().await.expect("event stream"),
@@ -1112,7 +1112,7 @@ mod watchdog {
         waiting: &str,
         running: &str,
     ) {
-        use querymt_agent_kernel::control::delegation_notifications::DelegationStage;
+        use querymt_agent_services::control::delegation_notifications::DelegationStage;
         tokio::time::timeout(UPPER_BOUND, async {
             loop {
                 let event = events.recv().await.expect("event stream");

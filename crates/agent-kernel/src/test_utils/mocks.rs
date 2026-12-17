@@ -8,6 +8,7 @@ use querymt::error::LLMError;
 use querymt::plugin::host::{PluginLoader, PluginType, ProviderConfig, ProviderPlugin};
 use querymt::plugin::{Fut, LLMProviderFactory};
 use querymt::{LLMProvider, Usage};
+// Test-support re-export for the tests of `querymt-agent-delegation` and `querymt-agent-scheduler`.
 pub use querymt_agent_core::test_support::MockSessionStore;
 use std::sync::Arc;
 use tokio::sync::Mutex;

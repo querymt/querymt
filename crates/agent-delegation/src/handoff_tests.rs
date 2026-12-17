@@ -1472,7 +1472,7 @@ async fn cancel_during_session_creation(
             let event = stages.recv().await.expect("event stream");
             if let AgentEventKind::DelegationStageChanged {
                 delegation_id: id,
-                stage: Some(querymt_agent_kernel::control::delegation_notifications::DelegationStage::CancelRequested),
+                stage: Some(querymt_agent_services::control::delegation_notifications::DelegationStage::CancelRequested),
                 ..
             } = event.kind()
                 && id == delegation_id

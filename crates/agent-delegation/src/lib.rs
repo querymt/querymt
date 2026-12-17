@@ -1,4 +1,5 @@
 #![cfg_attr(test, allow(clippy::needless_pass_by_value))]
+#![warn(unreachable_pub)]
 //! Delegation of the querymt agent: the orchestrator, the roster and its
 //! members, the `delegate` tool, the roster methods of `querymt/agents/*` and
 //! the root builder. An extension of the runtime kernel (`querymt-agent-kernel`):

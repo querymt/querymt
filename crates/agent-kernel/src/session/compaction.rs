@@ -15,6 +15,7 @@ use querymt::chat::{
     ChatStreamAccumulatorError, ChatStreamFinish, FinishReason,
 };
 use querymt::error::LLMError;
+// Kept for the `querymt_agent::session::compaction` path.
 pub use querymt_agent_core::history::{
     filter_to_effective_history, merge_consecutive_tool_result_messages,
 };

@@ -74,8 +74,9 @@ pub async fn prompt_with_authority(
 
 // The operations only a local session has.
 impl LocalSession {
+    test_support_pub! {
     /// The runtime of the session's actor.
-    pub async fn runtime(
+    async fn runtime(
         &self,
     ) -> Result<std::sync::Arc<crate::agent::core::SessionRuntime>, AgentError> {
         self.actor()
@@ -84,9 +85,10 @@ impl LocalSession {
             .map(|reply| reply.0)
             .map_err(actor_error)
     }
+    }
 
     /// The tool inventory of the session's actor.
-    pub async fn tool_inventory(
+    pub(crate) async fn tool_inventory(
         &self,
     ) -> Result<crate::control::tool_inventory::ToolInventoryResponse, AgentError> {
         self.actor()

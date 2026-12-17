@@ -2,6 +2,7 @@ use querymt_agent_core::events::SkippedMcpKind;
 use serde::{Deserialize, Serialize};
 use typeshare::typeshare;
 
+// Kept for the `querymt_agent::control::notifications` path.
 pub use querymt_agent_protocol_types::session::input_state::{
     SESSION_INPUT_STATE_VERSION, SessionInputDelivery, SessionInputState,
     SessionInputStateNotification,

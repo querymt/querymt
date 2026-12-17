@@ -15,9 +15,9 @@ use std::sync::Arc;
 pub struct Placement {
     /// The working directory the session executes in. `None`: the directory
     /// the session was asked for.
-    pub working_directory: Option<PathBuf>,
+    pub(crate) working_directory: Option<PathBuf>,
     /// Where the session executes.
-    pub execution: ExecutionMode,
+    pub(crate) execution: ExecutionMode,
     /// The mutation gate of the checkout the session runs in, if it has one.
     pub gate: Option<Arc<CheckoutMutationGate>>,
     /// The activity lease the session runs under, if it has one.
@@ -31,7 +31,7 @@ pub struct Placement {
     pub pending_intent: Option<PendingForkIsolation>,
     /// The workspace the session is bound to, for `SessionWorkspaceBound`
     /// after `SessionCreated`.
-    pub workspace_view: Option<SessionWorkspaceView>,
+    pub(crate) workspace_view: Option<SessionWorkspaceView>,
     /// What the provider needs to see again in later calls (`bind_new`,
     /// `release`).
     pub provider_state: Option<Arc<dyn Any + Send + Sync>>,

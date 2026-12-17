@@ -1,3 +1,4 @@
+#![warn(unreachable_pub)]
 //! The scheduler extension of the querymt agent (design D14): the scheduler
 //! actor, the `querymt/schedules/*` methods, the schedule management API and
 //! the provider of the kernel's `ScheduleControl` port.

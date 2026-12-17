@@ -2746,13 +2746,13 @@ mod deprecation_log {
 
     static LOGGER: ThreadLogger = ThreadLogger;
 
-    pub fn start() {
+    pub(crate) fn start() {
         let _ = log::set_logger(&LOGGER);
         log::set_max_level(log::LevelFilter::Warn);
         RECORDED.with(|recorded| recorded.borrow_mut().clear());
     }
 
-    pub fn take() -> Vec<String> {
+    pub(crate) fn take() -> Vec<String> {
         RECORDED.with(|recorded| std::mem::take(&mut *recorded.borrow_mut()))
     }
 }

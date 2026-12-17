@@ -204,8 +204,10 @@ pub struct SessionMaterialization {
 pub struct SessionObservers(Arc<parking_lot::RwLock<Vec<Arc<dyn SessionObserver>>>>);
 
 impl SessionObservers {
-    pub fn extend(&self, observers: &[Arc<dyn SessionObserver>]) {
+    test_support_pub! {
+    fn extend(&self, observers: &[Arc<dyn SessionObserver>]) {
         self.0.write().extend(observers.iter().cloned());
+    }
     }
 
     fn registered(&self, session: &LocalSession) {
@@ -244,9 +246,11 @@ impl SessionRegistry {
         }
     }
 
+    test_support_pub! {
     /// The list of observers this registry calls.
-    pub fn observers(&self) -> SessionObservers {
+    fn observers(&self) -> SessionObservers {
         self.observers.clone()
+    }
     }
 
     /// The `LocalSession`s of this registry, for a fixture that serves them.

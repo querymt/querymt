@@ -16,7 +16,7 @@ impl ExtensionId {
 
     /// The name.
     #[must_use]
-    pub fn as_str(&self) -> &str {
+    pub(crate) fn as_str(&self) -> &str {
         &self.0
     }
 }
@@ -94,7 +94,7 @@ impl PortId {
 
     /// The name used in errors.
     #[must_use]
-    pub const fn name(self) -> &'static str {
+    pub(crate) const fn name(self) -> &'static str {
         match self {
             Self::SessionPlacement => "session placement",
             Self::ModelSelection => "model selection",

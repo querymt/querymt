@@ -9,7 +9,7 @@ use querymt_agent_delegation::delegation_loop_fixtures::{
     VerifyingScenario, managed_verification_cancel_scenario,
 };
 use querymt_agent_delegation::test_utils::{DelegateBehavior, TestHarness};
-use querymt_agent_kernel::control::delegation_notifications::DelegationStage;
+use querymt_agent_services::control::delegation_notifications::DelegationStage;
 
 use querymt_agent_mesh::handle::remote_mesh::RemoteMeshExt as _;
 

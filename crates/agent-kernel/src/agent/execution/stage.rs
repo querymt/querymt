@@ -60,6 +60,9 @@ pub enum Stage {
 const _: () = assert!(size_of::<Stage>() <= 64);
 
 /// What a step returns: the next stage, or the end of the run.
+// `pub` under `test-support` for the turn tests of `querymt-agent-delegation`, `pub(crate)`
+// otherwise (DEV-108).
+#[cfg_attr(not(any(test, feature = "test-support")), expect(unreachable_pub))]
 pub type Step = ControlFlow<CycleOutcome, Stage>;
 
 /// The step that ends the run as cancelled.
@@ -99,6 +102,9 @@ pub(crate) struct Run<'a> {
 /// The turn future is built and boxed here, so callers hold a pointer instead
 /// of the turn's whole state (large in unoptimized builds, where it would add
 /// to every caller's stack frame).
+// `pub` under `test-support` for the turn tests of `querymt-agent-delegation`, `pub(crate)`
+// otherwise (DEV-108).
+#[cfg_attr(not(any(test, feature = "test-support")), expect(unreachable_pub))]
 pub fn run_turn<'a>(
     config: &'a KernelContext,
     env: &'a TurnEnv,

@@ -22,7 +22,6 @@ use querymt_agent_kernel::acp::protocol::{
     UsageUpdate,
 };
 use querymt_agent_kernel::agent::AgentRuntime as AgentHandle;
-use querymt_agent_kernel::control::delegation_notifications::DelegationUpdateNotification;
 use querymt_agent_kernel::send_agent::SendAgent;
 use querymt_agent_kernel::session::config_projection::SessionConfigProjection;
 use querymt_agent_kernel::session::domain::ForkOrigin;
@@ -30,6 +29,7 @@ use querymt_agent_protocol_types::session::state_update::stop_reason_for_outcome
 pub use querymt_agent_protocol_types::session::state_update::{
     SESSION_STATE_UPDATE_METHOD, SessionStateUpdate,
 };
+use querymt_agent_services::control::delegation_notifications::DelegationUpdateNotification;
 use querymt_agent_services::event_fanout::EventFanout;
 use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, HashSet};
@@ -975,7 +975,7 @@ pub async fn reconcile_session_plans(
 }
 
 pub fn delegation_update_notification(
-    payload: querymt_agent_kernel::control::delegation_notifications::DelegationUpdateNotification,
+    payload: querymt_agent_services::control::delegation_notifications::DelegationUpdateNotification,
 ) -> serde_json::Value {
     ext_notification(
         QMT_NOTIFICATION_DELEGATION_UPDATE,
@@ -1391,7 +1391,7 @@ where
     // 4b. The latest subagent state of every child the history delegated
     // to, one update per child, ahead of the history that references it.
     let subagents = if capabilities.subagents {
-        querymt_agent_kernel::control::delegation_notifications::delegation_updates_from_events(
+        querymt_agent_services::control::delegation_notifications::delegation_updates_from_events(
             &events,
         )
         .into_iter()
@@ -2226,7 +2226,7 @@ pub struct AcpLiveEventTranslator {
     streamed_assistant_messages: HashSet<(String, String)>,
     structured_user_messages: HashSet<(String, String)>,
     delegation_updates:
-        querymt_agent_kernel::control::delegation_notifications::DelegationUpdateProjector,
+        querymt_agent_services::control::delegation_notifications::DelegationUpdateProjector,
     capabilities: AcpSessionUpdateCapabilities,
     usage: HashMap<String, SessionUsageProjection>,
     config: HashMap<String, SessionConfigProjection>,
@@ -2340,7 +2340,7 @@ impl AcpLiveEventTranslator {
             streamed_assistant_messages: HashSet::new(),
             structured_user_messages: HashSet::new(),
             delegation_updates:
-                querymt_agent_kernel::control::delegation_notifications::DelegationUpdateProjector::for_live_stream(
+                querymt_agent_services::control::delegation_notifications::DelegationUpdateProjector::for_live_stream(
                 ),
             capabilities: AcpSessionUpdateCapabilities::default(),
             usage: HashMap::new(),
@@ -4795,7 +4795,7 @@ mod tests {
     /// The session scope of an extension method now comes from the router
     /// (task 3.1), not from a list in this file.
     #[tokio::test]
-    async fn delegate_assignment_ext_requests_register_session_ownership() {
+    async fn session_ext_requests_register_session_ownership() {
         let agent = querymt_agent_kernel::test_utils::TestAgent::new().await;
         let scope = |method: &str, params: serde_json::Value| {
             let raw = serde_json::value::RawValue::from_string(params.to_string()).unwrap();
@@ -5902,10 +5902,10 @@ mod tests {
                 .or_else(|| params.get("sessionId"))?
                 .as_str()?
                 .to_owned();
-            Some(querymt_agent_kernel::extension::MethodScope {
+            Some(querymt_agent_kernel::extension::MethodScope::new(
                 session_id,
                 attach_first,
-            })
+            ))
         })
         .flatten()
     }

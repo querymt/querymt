@@ -177,7 +177,6 @@ agent/core.rs: field struct ServerTools::name
 agent/core.rs: field struct ServerTools::tools
 agent/core.rs: field struct SessionRuntime::cwd
 agent/core.rs: field struct SessionRuntime::execution_permit
-agent/core.rs: field struct SessionRuntime::ext
 agent/core.rs: field struct SessionRuntime::last_snapshot_tree
 agent/core.rs: field struct SessionRuntime::managed_checkout
 agent/core.rs: field struct SessionRuntime::mcp_servers
@@ -382,7 +381,6 @@ agent/handle/core.rs: fn impl AgentRuntime::subscribe_ext_notifications
 agent/handle/core.rs: fn impl AgentRuntime::tool_registry
 agent/handle/core.rs: fn impl AgentRuntime::workspace_manager_actor
 agent/handle/ext_methods.rs: fn session_delivery_barrier
-agent/handle/ext_session_history.rs: field struct HistorySource::bookmark
 agent/handle/ext_session_history.rs: field struct HistorySource::journal
 agent/handle/ext_session_history.rs: fn history_changed
 agent/handle/ext_session_history.rs: fn impl HistorySource::epoch_of
@@ -467,17 +465,14 @@ agent/handle/utils.rs: fn ext_json_response
 agent/handle/utils.rs: fn format_error_chain
 agent/handle/utils.rs: fn format_prefixed_error_chain
 agent/load_telemetry.rs: fn impl LoadProbe::log_finished
-agent/load_telemetry.rs: fn impl LoadProbe::mesh_delta
 agent/load_telemetry.rs: fn impl LoadProbe::start
 agent/load_telemetry.rs: fn record_mesh_history_request
 agent/load_telemetry.rs: struct LoadProbe
 agent/local_endpoint.rs: fn impl LocalSession::event_stream_chunk
 agent/local_endpoint.rs: fn impl LocalSession::file_index
 agent/local_endpoint.rs: fn impl LocalSession::history
-agent/local_endpoint.rs: fn impl LocalSession::runtime
 agent/local_endpoint.rs: fn impl LocalSession::session_limits
 agent/local_endpoint.rs: fn impl LocalSession::tell_scheduled_prompt
-agent/local_endpoint.rs: fn impl LocalSession::tool_inventory
 agent/local_endpoint.rs: fn impl LocalSession::user_prompts
 agent/local_endpoint.rs: fn map_local_prompt_send_error
 agent/local_endpoint.rs: fn prompt_with_authority
@@ -501,7 +496,6 @@ agent/local_session.rs: fn impl LocalSession::new
 agent/local_session.rs: fn impl LocalSession::seed_run
 agent/local_session.rs: fn impl LocalSession::session_id
 agent/local_session.rs: fn impl LocalSession::shutdown
-agent/local_session.rs: fn impl LocalSession::with_events
 agent/local_session.rs: fn impl WeakLocalSession::same_actor
 agent/local_session.rs: fn impl WeakLocalSession::session_id
 agent/local_session.rs: fn impl WeakLocalSession::upgrade
@@ -513,7 +507,6 @@ agent/mcp.rs: fn get_mcp_server_headers
 agent/mcp.rs: fn get_mcp_server_name
 agent/mcp.rs: fn get_mcp_server_url
 agent/mcp.rs: fn headers_to_map
-agent/mcp.rs: fn impl McpConnectContext::with_secret_backend
 agent/mcp.rs: fn impl SharedOAuthServers::load
 agent/mcp.rs: fn impl SharedOAuthServers::set
 agent/mcp.rs: fn mcp_server_requires_network
@@ -705,7 +698,6 @@ agent/mod.rs: use session_materializer::{PreparedSession, SessionMaterializer}
 agent/mod.rs: use session_registry::SessionRegistry
 agent/mod.rs: use snapshots::SnapshotState
 agent/mod.rs: use turn_control::{InputDelivery, SubmitInput, SubmitInputResult, TurnControlError}
-agent/objective.rs: const PROGRESS_REVIEW_NOTICE
 agent/objective.rs: enum CompletionDisposition
 agent/objective.rs: enum ObjectiveSource
 agent/objective.rs: field struct ObjectiveAmendment::directive
@@ -733,12 +725,10 @@ agent/objective.rs: fn impl RunObjective::amend
 agent/objective.rs: fn impl RunObjective::new
 agent/objective.rs: fn impl RunObjective::render
 agent/objective.rs: fn impl RunObjective::set_task
-agent/objective.rs: fn progress_review_due
 agent/objective.rs: struct ObjectiveAmendment
 agent/objective.rs: struct ObjectiveDirective
 agent/objective.rs: struct RunObjective
 agent/objective.rs: struct TaskCommitment
-agent/objective.rs: type ObjectiveRevision
 agent/protocol.rs: fn merge_connected_mcp_peers_for_tests
 agent/repository_delivery.rs: fn raise_prompt_submit
 agent/session_actor.rs: enum RunSlot
@@ -754,10 +744,8 @@ agent/session_actor.rs: fn impl TurnAuthority::check
 agent/session_actor.rs: fn impl TurnAuthority::from_stored_origin
 agent/session_actor.rs: fn impl TurnAuthority::origin_label
 agent/session_actor.rs: fn impl TurnAuthority::owns_schedule
-agent/session_actor.rs: fn impl TurnAuthority::stored_origin
 agent/session_actor.rs: struct PeerInteraction
 agent/session_actor.rs: struct SessionActor
-agent/session_materializer.rs: enum PreallocatedWorkspace
 agent/session_materializer.rs: enum PreparedSessionResult
 agent/session_materializer.rs: enum ReadOnlyReason
 agent/session_materializer.rs: field struct PreparedSession::actor_ref
@@ -767,7 +755,6 @@ agent/session_materializer.rs: field struct PreparedSession::runtime
 agent/session_materializer.rs: field struct PreparedSession::session_id
 agent/session_materializer.rs: fn fork_message_id_from_meta
 agent/session_materializer.rs: fn forkable_cursor_message_id
-agent/session_materializer.rs: fn impl ReadOnlyReason::code
 agent/session_materializer.rs: fn impl ReadOnlyReason::error
 agent/session_materializer.rs: fn impl SessionMaterializer::ensure_writable
 agent/session_materializer.rs: fn impl SessionMaterializer::finalize_session
@@ -806,7 +793,6 @@ agent/session_registry.rs: field struct SessionRegistry::config
 agent/session_registry.rs: fn all_session_modes
 agent/session_registry.rs: fn config_options
 agent/session_registry.rs: fn config_options_with_profiles
-agent/session_registry.rs: fn impl SessionObservers::extend
 agent/session_registry.rs: fn impl SessionRegistry::get
 agent/session_registry.rs: fn impl SessionRegistry::insert
 agent/session_registry.rs: fn impl SessionRegistry::is_empty
@@ -815,7 +801,6 @@ agent/session_registry.rs: fn impl SessionRegistry::list_sessions
 agent/session_registry.rs: fn impl SessionRegistry::local_actor_ref
 agent/session_registry.rs: fn impl SessionRegistry::local_sessions
 agent/session_registry.rs: fn impl SessionRegistry::new
-agent/session_registry.rs: fn impl SessionRegistry::observers
 agent/session_registry.rs: fn impl SessionRegistry::register_prepared_session
 agent/session_registry.rs: fn impl SessionRegistry::remote_sessions
 agent/session_registry.rs: fn impl SessionRegistry::remove
@@ -971,7 +956,6 @@ control/mod.rs: mod capabilities_ownership
 control/mod.rs: mod delegate_models
 control/mod.rs: mod notifications
 control/mod.rs: mod tool_inventory
-control/mod.rs: use querymt_agent_services::control::delegation_notifications
 control/notifications.rs: const MCP_AUTH_REQUIRED_VERSION
 control/notifications.rs: field struct McpAuthRequiredNotification::error
 control/notifications.rs: field struct McpAuthRequiredNotification::kind
@@ -1100,12 +1084,10 @@ elicitation.rs: use querymt_agent_core::elicitation::{ElicitationAction, Elicita
 error.rs: enum AgentError
 error.rs: fn impl AgentError::from_transport_failure
 error.rs: fn impl AgentError::transport_failure
-extension/builder.rs: fn impl AgentRuntimeBuilder::build
 extension/builder.rs: fn impl AgentRuntimeBuilder::extension
 extension/builder.rs: fn impl AgentRuntimeBuilder::handler
 extension/builder.rs: fn impl AgentRuntimeBuilder::has_owner_rules
 extension/builder.rs: fn impl AgentRuntimeBuilder::may_modify_workspace_in_tool_segment
-extension/builder.rs: fn impl AgentRuntimeBuilder::new
 extension/builder.rs: fn impl AgentRuntimeBuilder::ports
 extension/builder.rs: fn impl AgentRuntimeBuilder::require
 extension/builder.rs: fn impl AgentRuntimeBuilder::restricted_cold_resume
@@ -1143,10 +1125,8 @@ extension/endpoint_connect.rs: field struct ConnectedRemoteSession::outcome
 extension/endpoint_connect.rs: field struct ConnectedRemoteSession::session_ref
 extension/endpoint_connect.rs: fn impl RemoteConnectOutcome::as_str
 extension/endpoint_connect.rs: fn impl RemoteSessionConnectError::code
-extension/endpoint_connect.rs: fn impl RemoteSessionConnectError::is_retriable
 extension/endpoint_connect.rs: fn impl RemoteSessionConnectError::owner_unreachable
 extension/endpoint_connect.rs: fn impl RemoteSessionConnectError::to_acp_error
-extension/endpoint_connect.rs: fn impl RemoteSessionConnectError::transport_failure
 extension/endpoint_connect.rs: struct ConnectedRemoteSession
 extension/endpoint_resolver.rs: field struct AcpRemoteQuery::cursor
 extension/endpoint_resolver.rs: field struct AcpRemoteQuery::cwd
@@ -1372,14 +1352,8 @@ extension/hook_stages.rs: struct UserPromptSubmitResult
 extension/hook_stages.rs: use querymt_agent_services::control::delegation_stages::HookNotice
 extension/ids.rs: const impl PortId::ALL
 extension/ids.rs: enum PortId
-extension/ids.rs: fn impl ExtensionId::as_str
 extension/ids.rs: fn impl ExtensionId::new
-extension/ids.rs: fn impl PortId::name
 extension/ids.rs: struct ExtensionId
-extension/installed.rs: fn impl InstalledExtensions::ports
-extension/installed.rs: fn impl InstalledExtensions::start
-extension/installed.rs: fn impl InstalledExtensions::start_order
-extension/installed.rs: fn impl InstalledExtensions::stop
 extension/installed.rs: struct InstalledExtensions
 extension/local_models.rs: fn trait LocalModels::ensure_local_refresh
 extension/local_models.rs: fn trait LocalModels::invalidate_remote
@@ -1389,7 +1363,6 @@ extension/local_models.rs: fn trait LocalModels::subscribe_updates
 extension/local_models.rs: trait LocalModels
 extension/member_installer.rs: fn impl MemberBuilder::after_build
 extension/member_installer.rs: fn impl MemberBuilder::config_mut
-extension/member_installer.rs: fn impl MemberBuilder::configure
 extension/member_installer.rs: fn impl MemberBuilder::extension
 extension/member_installer.rs: fn trait MemberInstaller::install_member
 extension/member_installer.rs: struct MemberBuilder
@@ -1432,13 +1405,14 @@ extension/mod.rs: use session_endpoint::{RemoteActorKey, SessionEndpoint}
 extension/mod.rs: use session_host::{HostedSession, SessionHost}
 extension/mod.rs: use session_observer::SessionObserver
 extension/mod.rs: use session_placement::{
-extension/mod.rs: use session_tools::{SessionEmitter, SessionExt, SessionTools, SessionToolsCx}
+extension/mod.rs: use session_tools::{SessionEmitter, SessionTools, SessionToolsCx}
 extension/mod.rs: use stage::StageSlot
 extension/mod.rs: use stage::StageTable
 extension/mod.rs: use stage::handler_cause
 extension/mod.rs: use stage::{Handles, Phase, StageCx}
 extension/mod.rs: use state::RuntimeState
-extension/mod.rs: use turn_ports::{TurnPorts, TurnPortsSlot}
+extension/mod.rs: use turn_ports::TurnPorts
+extension/mod.rs: use turn_ports::TurnPortsSlot
 extension/mod.rs: use turn_principal::{
 extension/model_selection.rs: enum SelectionAnswer
 extension/model_selection.rs: field struct ModelBinding::model_id
@@ -1450,7 +1424,6 @@ extension/model_selection.rs: field struct ModelSelectionRequest::plugin_registr
 extension/model_selection.rs: field struct ModelSelectionRequest::provider
 extension/model_selection.rs: field struct ModelSelectionRequest::provider_node_id
 extension/model_selection.rs: field struct ModelSelectionRequest::shortcut_applies
-extension/model_selection.rs: field struct SelectionRejection::error
 extension/model_selection.rs: fn impl ModelBinding::new
 extension/model_selection.rs: fn impl SelectionRejection::new
 extension/model_selection.rs: fn trait ModelSelection::owns
@@ -1498,7 +1471,6 @@ extension/ports.rs: fn impl Ports::builtin_command
 extension/ports.rs: fn impl Ports::command_catalogs
 extension/ports.rs: fn impl Ports::endpoint_resolver
 extension/ports.rs: fn impl Ports::member_installers
-extension/ports.rs: fn impl Ports::member_runtimes
 extension/ports.rs: fn impl Ports::model_selection
 extension/ports.rs: fn impl Ports::model_sources
 extension/ports.rs: fn impl Ports::profile_host
@@ -1507,7 +1479,6 @@ extension/ports.rs: fn impl Ports::provider_route
 extension/ports.rs: fn impl Ports::provides
 extension/ports.rs: fn impl Ports::schedule_control
 extension/ports.rs: fn impl Ports::session_hosts
-extension/ports.rs: fn impl Ports::session_observers
 extension/ports.rs: fn impl Ports::session_placement
 extension/ports.rs: fn impl Ports::session_tools
 extension/ports.rs: fn impl PortsMut<'_>::builtin_command
@@ -1517,7 +1488,6 @@ extension/ports.rs: fn impl PortsMut<'_>::member_installer
 extension/ports.rs: fn impl PortsMut<'_>::member_runtimes
 extension/ports.rs: fn impl PortsMut<'_>::model_selection
 extension/ports.rs: fn impl PortsMut<'_>::model_source
-extension/ports.rs: fn impl PortsMut<'_>::profile_host
 extension/ports.rs: fn impl PortsMut<'_>::prompt_expansion
 extension/ports.rs: fn impl PortsMut<'_>::provider_route
 extension/ports.rs: fn impl PortsMut<'_>::schedule_control
@@ -1609,7 +1579,6 @@ extension/router.rs: field struct MethodScope::attach_first
 extension/router.rs: field struct MethodScope::session_id
 extension/router.rs: fn impl  CallCx<'a>::extras
 extension/router.rs: fn impl  CallCx<'a>::runtime
-extension/router.rs: fn impl  MethodRegistration<'_, M>::attach_first
 extension/router.rs: fn impl  MethodRegistration<'_, M>::session_scoped
 extension/router.rs: fn impl  MethodRegistration<'_, M>::when
 extension/router.rs: fn impl  Notifier<N>::send
@@ -1617,6 +1586,7 @@ extension/router.rs: fn impl AgentRuntimeBuilder::method
 extension/router.rs: fn impl AgentRuntimeBuilder::notification
 extension/router.rs: fn impl AgentRuntimeBuilder::notification_when
 extension/router.rs: fn impl AgentRuntimeBuilder::report
+extension/router.rs: fn impl MethodScope::new
 extension/router.rs: fn trait Method::invalid_params
 extension/router.rs: fn trait MethodHandler::call
 extension/router.rs: struct CallCx
@@ -1633,20 +1603,16 @@ extension/router.rs: type trait MethodHandler::Future
 extension/router.rs: type trait Notification::Payload
 extension/runtime.rs: fn impl AgentRuntime::call_extension_method
 extension/runtime.rs: fn impl AgentRuntime::extension_handler_calls
-extension/runtime.rs: fn impl AgentRuntime::extension_method_scope
 extension/runtime.rs: fn impl AgentRuntime::extension_report
-extension/runtime.rs: fn impl AgentRuntime::extension_stages
 extension/runtime.rs: fn impl AgentRuntime::extension_start_order
 extension/runtime.rs: fn impl AgentRuntime::extension_turn_ports
 extension/runtime.rs: fn impl AgentRuntime::handles_stage
-extension/runtime.rs: fn impl AgentRuntime::install_extensions
 extension/runtime.rs: fn impl AgentRuntime::listed_extension_methods
 extension/runtime.rs: fn impl AgentRuntime::listed_extension_notifications
 extension/runtime.rs: fn impl AgentRuntime::ports
 extension/runtime.rs: fn impl AgentRuntime::raise
 extension/runtime.rs: fn impl AgentRuntime::session_scoped_methods
 extension/runtime.rs: fn impl AgentRuntime::start_extensions
-extension/runtime.rs: fn impl AgentRuntime::stop_extensions
 extension/schedule_control.rs: enum ScheduleAction
 extension/schedule_control.rs: fn trait ScheduleControl::add
 extension/schedule_control.rs: fn trait ScheduleControl::apply
@@ -1704,7 +1670,6 @@ extension/session_endpoint.rs: fn trait SessionEndpoint::undo
 extension/session_endpoint.rs: struct RemoteActorKey
 extension/session_endpoint.rs: trait SessionEndpoint
 extension/session_host.rs: field struct HostedSession::agent_id
-extension/session_host.rs: field struct HostedSession::profile_id
 extension/session_host.rs: field struct HostedSession::runtime
 extension/session_host.rs: fn impl HostedSession::new
 extension/session_host.rs: fn trait SessionHost::adopt
@@ -1724,14 +1689,11 @@ extension/session_placement.rs: field struct LoadedSession::requested_cwd
 extension/session_placement.rs: field struct LoadedSession::session_id
 extension/session_placement.rs: field struct NewSession::meta
 extension/session_placement.rs: field struct NewSession::requested_cwd
-extension/session_placement.rs: field struct Placement::execution
 extension/session_placement.rs: field struct Placement::gate
 extension/session_placement.rs: field struct Placement::lease
 extension/session_placement.rs: field struct Placement::meta
 extension/session_placement.rs: field struct Placement::pending_intent
 extension/session_placement.rs: field struct Placement::provider_state
-extension/session_placement.rs: field struct Placement::working_directory
-extension/session_placement.rs: field struct Placement::workspace_view
 extension/session_placement.rs: fn impl ForkPlan::downcast
 extension/session_placement.rs: fn impl ForkPlan::intent
 extension/session_placement.rs: fn impl ForkPlan::new
@@ -1764,13 +1726,9 @@ extension/session_tools.rs: fn impl  SessionToolsCx<'a>::session_id
 extension/session_tools.rs: fn impl  SessionToolsCx<'a>::tool_config
 extension/session_tools.rs: fn impl  SessionToolsCx<'a>::workspace_manager
 extension/session_tools.rs: fn impl SessionEmitter::commands_changed
-extension/session_tools.rs: fn impl SessionEmitter::emit
-extension/session_tools.rs: fn impl SessionExt::get
-extension/session_tools.rs: fn impl SessionExt::get_or_insert_with
 extension/session_tools.rs: fn trait SessionTools::bind
 extension/session_tools.rs: fn trait SessionTools::offered
 extension/session_tools.rs: struct SessionEmitter
-extension/session_tools.rs: struct SessionExt
 extension/session_tools.rs: struct SessionToolsCx
 extension/session_tools.rs: trait SessionTools
 extension/stage.rs: enum Phase
@@ -1780,11 +1738,7 @@ extension/stage.rs: fn impl  StageCx<'a>::new
 extension/stage.rs: fn impl  StageCx<'a>::session
 extension/stage.rs: fn impl  StageCx<'a>::tools
 extension/stage.rs: fn impl  StageCx<'a>::with_session
-extension/stage.rs: fn impl StageSlot::load
-extension/stage.rs: fn impl StageTable::handles
-extension/stage.rs: fn impl crate::agent::agent_config::KernelContext::handles
 extension/stage.rs: fn impl crate::agent::agent_config::KernelContext::has_owner_rules
-extension/stage.rs: fn impl crate::agent::agent_config::KernelContext::may_modify_workspace_in_tool_segment
 extension/stage.rs: fn impl crate::agent::agent_config::KernelContext::raise
 extension/stage.rs: fn trait Handles::handle
 extension/stage.rs: fn trait Handles::phase
@@ -1792,15 +1746,10 @@ extension/stage.rs: struct StageCx
 extension/stage.rs: struct StageSlot
 extension/stage.rs: struct StageTable
 extension/stage.rs: trait Handles
-extension/state.rs: fn impl RuntimeState::endpoints
 extension/state.rs: fn impl RuntimeState::get
 extension/state.rs: fn impl RuntimeState::get_or_init
 extension/state.rs: fn impl RuntimeState::set_endpoints
 extension/state.rs: struct RuntimeState
-extension/turn_ports.rs: fn impl TurnPorts::command_catalogs
-extension/turn_ports.rs: fn impl TurnPorts::prompt_expansion
-extension/turn_ports.rs: fn impl TurnPorts::session_tools
-extension/turn_ports.rs: fn impl TurnPortsSlot::load
 extension/turn_ports.rs: struct TurnPorts
 extension/turn_ports.rs: struct TurnPortsSlot
 extension/turn_principal.rs: field struct InteractionScope::prefix
@@ -1844,7 +1793,6 @@ lib.rs: mod session
 lib.rs: mod test_utils
 lib.rs: use agent::{AgentRuntime, KernelContext, SessionActor, SessionRegistry}
 lib.rs: use error::AgentError
-lib.rs: use querymt_utils::secret_store::SecretStore
 mcp_auth.rs: const DEFAULT_MCP_OAUTH_REDIRECT_PORT
 mcp_auth.rs: const MCP_PROVIDER_PREFIX
 mcp_auth.rs: fn provider_id
@@ -1969,7 +1917,6 @@ middleware/mod.rs: use driver::{
 middleware/mod.rs: use error::{MiddlewareError, Result}
 middleware/mod.rs: use factory::{FactoryCx, MiddlewareFactory, MiddlewareRegistry, enabled_flag}
 middleware/mod.rs: use middleware_driver::{
-middleware/mod.rs: use querymt_agent_services::model_info::{CapabilityError, ModelInfoSource}
 middleware/mod.rs: use state::{
 middleware/state.rs: field struct AgentStats::budget_cost_usd
 middleware/state.rs: field struct AgentStats::cache_read_cost_usd
@@ -2020,7 +1967,6 @@ middleware/state.rs: field struct ToolResult::tool_name
 middleware/state.rs: field struct ToolResult::tool_source
 middleware/state.rs: fn apply_usage_to_stats
 middleware/state.rs: fn calculate_context_tokens
-middleware/state.rs: fn first_known_window
 middleware/state.rs: fn impl AgentStats::apply_recorded_costs
 middleware/state.rs: fn impl LlmResponse::has_tool_calls
 middleware/state.rs: fn impl LlmResponse::is_length_cutoff
@@ -2158,25 +2104,13 @@ session/mod.rs: use provider::{SessionHandle, SessionProvider}
 session/mod.rs: use pruning::{
 session/mod.rs: use querymt_agent_core::session::{
 session/mod.rs: use querymt_agent_services::session::pruning
-session/mod.rs: use querymt_agent_services::session::run_lease
 session/mod.rs: use querymt_agent_services::session::runtime
-session/mod.rs: use querymt_agent_services::session::task_service
 session/mod.rs: use querymt_agent_services::session::{history_window, remote_sync, turns}
 session/mod.rs: use querymt_agent_sqlite::repo_schedule
-session/mod.rs: use querymt_agent_sqlite::session::{
 session/mod.rs: use querymt_agent_sqlite::session::{schema, sqlite_storage}
-session/mod.rs: use repo_artifact::SqliteArtifactRepository
-session/mod.rs: use repo_decision::SqliteDecisionRepository
-session/mod.rs: use repo_delegation::SqliteDelegationRepository
-session/mod.rs: use repo_intent::SqliteIntentRepository
-session/mod.rs: use repo_progress::SqliteProgressRepository
 session/mod.rs: use repo_schedule::SqliteScheduleRepository
-session/mod.rs: use repo_session::SqliteSessionRepository
-session/mod.rs: use repo_task::SqliteTaskRepository
-session/mod.rs: use repository::ScheduleRepository
 session/mod.rs: use runtime::{RuntimeContext, SessionForkHelper}
 session/mod.rs: use sqlite_storage::SqliteStorage
-session/mod.rs: use task_service::TaskService
 session/provider.rs: enum AuthMethod
 session/provider.rs: field struct ProviderRequest::api_key_override
 session/provider.rs: field struct ProviderRequest::model
@@ -2211,7 +2145,6 @@ session/provider.rs: fn impl SessionHandle::provider
 session/provider.rs: fn impl SessionHandle::provider_node_id
 session/provider.rs: fn impl SessionHandle::session
 session/provider.rs: fn impl SessionHandle::session_provider
-session/provider.rs: fn impl SessionHandle::uses_explicit_mesh_provider
 session/provider.rs: fn impl SessionHandle::with_principal
 session/provider.rs: fn impl SessionProvider::build_local_provider_snapshot
 session/provider.rs: fn impl SessionProvider::build_provider

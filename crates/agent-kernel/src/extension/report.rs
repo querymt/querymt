@@ -11,6 +11,7 @@ use querymt_agent_protocol_types::capabilities::{
 /// stdio, no feature present), and each extension's contribution
 /// ([`AgentRuntimeBuilder::report`](super::AgentRuntimeBuilder::report)) sets
 /// what it owns, in contribution order.
+/// Kernel contract, design D2 (methods and reports).
 #[derive(Debug, Clone)]
 #[non_exhaustive]
 pub struct ReportParts {

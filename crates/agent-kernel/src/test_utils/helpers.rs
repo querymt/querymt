@@ -166,7 +166,6 @@ use querymt::plugin::host::PluginRegistry;
 use querymt_agent_core::model::{AgentMessage, MessagePart};
 use querymt_agent_services::snapshot::backend::SnapshotBackend;
 use querymt_agent_services::snapshot::git::GitSnapshotBackend;
-pub use querymt_agent_sqlite::test_support::sqlite_conn_with_schema;
 use std::sync::Arc;
 use tempfile::TempDir;
 use time::OffsetDateTime;

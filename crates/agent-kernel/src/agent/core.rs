@@ -7,6 +7,7 @@ use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 use tokio::sync::OnceCell;
 
+// Kernel contract: the production code of `querymt-agent-acp`, `-mesh` and `-middleware` names this path.
 pub use querymt_agent_core::agent_mode::AgentMode;
 
 /// Client state for protocol compliance.
@@ -702,7 +703,7 @@ pub struct SessionRuntime {
     /// What extensions keep for this session (design D7): skill grants, the
     /// announced skill problems, the slash registry and its watch. Dropped
     /// with the runtime.
-    pub ext: crate::extension::SessionExt,
+    pub(crate) ext: crate::extension::SessionExt,
     /// Hash of the tools the session's previous turn offered; `None` before
     /// its first turn. A turn that offers another set sends
     /// `AgentEventKind::ToolsAvailable` (the first turn too) and, after the
@@ -802,6 +803,7 @@ impl SessionRuntime {
     }
 }
 
+// Kernel contract: the production code of `querymt-agent-mesh` and `querymt-agent-skills` names this path.
 pub use crate::config::ToolPolicy;
 
 /// Configuration for tool access control.

@@ -18,6 +18,7 @@ use std::sync::Arc;
 /// The providers of the ports the kernel reads from the config, during a turn
 /// and when a session is created, loaded or forked.
 #[derive(Default)]
+#[cfg_attr(not(any(test, feature = "test-support")), expect(unreachable_pub))]
 pub struct TurnPorts {
     pub(super) session_tools: Vec<Arc<dyn SessionTools>>,
     pub(super) prompt_expansion: Option<Arc<dyn PromptExpansion>>,
@@ -32,19 +33,19 @@ pub struct TurnPorts {
 impl TurnPorts {
     /// The session-tools providers, in contribution order.
     #[must_use]
-    pub fn session_tools(&self) -> &[Arc<dyn SessionTools>] {
+    pub(crate) fn session_tools(&self) -> &[Arc<dyn SessionTools>] {
         &self.session_tools
     }
 
     /// The prompt-expansion provider, if there is one.
     #[must_use]
-    pub fn prompt_expansion(&self) -> Option<&Arc<dyn PromptExpansion>> {
+    pub(crate) fn prompt_expansion(&self) -> Option<&Arc<dyn PromptExpansion>> {
         self.prompt_expansion.as_ref()
     }
 
     /// The command-catalog providers, in contribution order.
     #[must_use]
-    pub fn command_catalogs(&self) -> &[Arc<dyn CommandCatalog>] {
+    pub(crate) fn command_catalogs(&self) -> &[Arc<dyn CommandCatalog>] {
         &self.command_catalogs
     }
 
@@ -82,6 +83,7 @@ impl TurnPorts {
 /// The config's slot of [`TurnPorts`]. A clone of a config starts with the
 /// original's providers; installing extensions on a runtime replaces the
 /// providers of that runtime's config.
+#[cfg_attr(not(any(test, feature = "test-support")), expect(unreachable_pub))]
 pub struct TurnPortsSlot(arc_swap::ArcSwap<TurnPorts>);
 
 impl TurnPortsSlot {
@@ -93,9 +95,11 @@ impl TurnPortsSlot {
         self.0.store(ports);
     }
 
+    test_support_pub! {
     /// The providers the slot holds now.
-    pub fn load(&self) -> Arc<TurnPorts> {
+    fn load(&self) -> Arc<TurnPorts> {
         self.0.load_full()
+    }
     }
 }
 

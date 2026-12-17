@@ -618,14 +618,14 @@ pub(crate) mod test_support {
     use super::*;
     use querymt_recipes::reference::fake::FakeTransport;
 
-    pub struct Fixture {
+    pub(crate) struct Fixture {
         #[allow(dead_code)] // keeps the folder alive
         pub dir: tempfile::TempDir,
         pub cache: tempfile::TempDir,
         pub service: Arc<RecipeService>,
     }
 
-    pub fn machine() -> MachineFacts {
+    pub(crate) fn machine() -> MachineFacts {
         MachineFacts {
             ram_gb: Some(64.0),
             gpus_gb: Some(vec![16.0]),
@@ -635,16 +635,16 @@ pub(crate) mod test_support {
 
     /// The catalogs of `recipes_dir` with an empty carried built-in catalog, so tests see only
     /// the recipes they set up, not the repository's seed catalog.
-    pub fn no_builtin_recipes(recipes_dir: &Path) -> CatalogManager {
+    pub(crate) fn no_builtin_recipes(recipes_dir: &Path) -> CatalogManager {
         CatalogManager::with_embedded(recipes_dir, r#"{"format":1,"name":"querymt","recipes":[]}"#)
     }
 
     /// One configured provider `llama_cpp` reporting `llama_cpp`.
-    pub fn llama() -> ProviderMap {
+    pub(crate) fn llama() -> ProviderMap {
         ProviderMap::single("llama_cpp", "llama_cpp")
     }
 
-    pub fn fixture() -> Fixture {
+    pub(crate) fn fixture() -> Fixture {
         let dir = tempfile::tempdir().unwrap();
         let cache = tempfile::tempdir().unwrap();
         let recipes = dir.path().join("recipes");
@@ -664,23 +664,23 @@ pub(crate) mod test_support {
         }
     }
 
-    pub const REPO: &str = "unsloth/Qwen4-35B-A3B-GGUF";
+    pub(crate) const REPO: &str = "unsloth/Qwen4-35B-A3B-GGUF";
 
     /// A recipe document for `id` on `file` of [`REPO`], with `extra` after `[model]`.
-    pub fn document(id: &str, file: &str, extra: &str) -> String {
+    pub(crate) fn document(id: &str, file: &str, extra: &str) -> String {
         format!(
             "format = 1\nid = \"{id}\"\ntitle = \"Title {id}\"\n[provider]\nfactory = \"llama_cpp\"\n[model]\nref = \"hf:{REPO}:{file}\"\n{extra}"
         )
     }
 
-    pub fn save(f: &Fixture, id: &str, file: &str, extra: &str) {
+    pub(crate) fn save(f: &Fixture, id: &str, file: &str, extra: &str) {
         let recipe = Recipe::parse(&document(id, file, extra)).unwrap();
         f.service.store().save(&recipe, true).unwrap();
         f.service.reload();
     }
 
     /// A factory of any reported type and option schema that builds nothing.
-    pub struct Typed {
+    pub(crate) struct Typed {
         pub kind: String,
         pub schema: String,
         /// The configurations it was asked to build from.
@@ -688,7 +688,7 @@ pub(crate) mod test_support {
     }
 
     impl Typed {
-        pub fn new(kind: &str, schema: &str) -> Self {
+        pub(crate) fn new(kind: &str, schema: &str) -> Self {
             Self {
                 kind: kind.to_string(),
                 schema: schema.to_string(),
@@ -726,17 +726,22 @@ pub(crate) mod test_support {
     }
 
     /// A schema that accepts every option the tests set.
-    pub const OPEN_SCHEMA: &str = r#"{"properties":{"model":{},"n_ctx":{},"n_threads":{}}}"#;
+    pub(crate) const OPEN_SCHEMA: &str = r#"{"properties":{"model":{},"n_ctx":{},"n_threads":{}}}"#;
     /// A schema that accepts the options of the recipes in the tests, and no `dspark_window`.
-    pub const CLOSED_SCHEMA: &str =
+    pub(crate) const CLOSED_SCHEMA: &str =
         r#"{"properties":{"model":{},"n_ctx":{}},"additionalProperties":false}"#;
 
-    pub const ARTIFACT: &str = "oci://ghcr.io/querymt/llama-cpp@sha256:3f2a9c1e77b0aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
-    pub const BUILD: &str = "llama_cpp+club3090";
-    pub const PINNED_PROVIDER: &str = "llama_cpp+club3090-3f2a9c1e77b0";
+    pub(crate) const ARTIFACT: &str = "oci://ghcr.io/querymt/llama-cpp@sha256:3f2a9c1e77b0aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+    pub(crate) const BUILD: &str = "llama_cpp+club3090";
+    pub(crate) const PINNED_PROVIDER: &str = "llama_cpp+club3090-3f2a9c1e77b0";
 
     /// A recipe for the type `factory`, pinned to [`ARTIFACT`] when `pinned`.
-    pub fn typed_document(id: &str, factory: &str, pin: Option<&str>, config: &str) -> String {
+    pub(crate) fn typed_document(
+        id: &str,
+        factory: &str,
+        pin: Option<&str>,
+        config: &str,
+    ) -> String {
         let pin = pin.map_or(String::new(), |extra| {
             format!("artifact = \"{ARTIFACT}\"\nkind = \"native\"\n{extra}")
         });
@@ -745,14 +750,24 @@ pub(crate) mod test_support {
         )
     }
 
-    pub fn save_typed(f: &Fixture, id: &str, factory: &str, pin: Option<&str>, config: &str) {
+    pub(crate) fn save_typed(
+        f: &Fixture,
+        id: &str,
+        factory: &str,
+        pin: Option<&str>,
+        config: &str,
+    ) {
         let recipe = Recipe::parse(&typed_document(id, factory, pin, config)).unwrap();
         f.service.store().save(&recipe, true).unwrap();
         f.service.reload();
     }
 
     /// Record trust in the artifact [`ARTIFACT`] as the type `factory`.
-    pub fn trust_artifact(f: &Fixture, factory: &str, trust: querymt_recipes::provider::Trust) {
+    pub(crate) fn trust_artifact(
+        f: &Fixture,
+        factory: &str,
+        trust: querymt_recipes::provider::Trust,
+    ) {
         let mut pins = Pins::load(f.service.dir()).unwrap();
         pins.trust(querymt_recipes::provider::TrustedPin {
             artifact: ARTIFACT.to_string(),
@@ -768,7 +783,7 @@ pub(crate) mod test_support {
 
     /// Stands in for the registry's pull: loads a [`Typed`] factory of the type it is told, and
     /// remembers which artifacts it fetched.
-    pub struct FakeLoader {
+    pub(crate) struct FakeLoader {
         pub kind: String,
         pub cached: std::sync::Mutex<std::collections::HashSet<String>>,
         pub loads: std::sync::atomic::AtomicUsize,
@@ -779,7 +794,7 @@ pub(crate) mod test_support {
     }
 
     impl FakeLoader {
-        pub fn new(kind: &str) -> Arc<Self> {
+        pub(crate) fn new(kind: &str) -> Arc<Self> {
             Arc::new(Self {
                 kind: kind.to_string(),
                 cached: Default::default(),
@@ -789,7 +804,7 @@ pub(crate) mod test_support {
             })
         }
 
-        pub fn loads(&self) -> usize {
+        pub(crate) fn loads(&self) -> usize {
             self.loads.load(std::sync::atomic::Ordering::SeqCst)
         }
     }
@@ -823,14 +838,14 @@ pub(crate) mod test_support {
     }
 
     /// A signature check with fixed answers for the host's signer and for a named one.
-    pub struct FakeChecker {
+    pub(crate) struct FakeChecker {
         pub host: querymt_recipes::provider::SignatureResult,
         pub named: querymt_recipes::provider::SignatureResult,
         pub calls: std::sync::atomic::AtomicUsize,
     }
 
     impl FakeChecker {
-        pub fn new(
+        pub(crate) fn new(
             host: querymt_recipes::provider::SignatureResult,
             named: querymt_recipes::provider::SignatureResult,
         ) -> Arc<Self> {
@@ -860,13 +875,13 @@ pub(crate) mod test_support {
 
     /// An agent configuration over a registry with the given `(name, type, schema)` providers,
     /// and a recipe fixture, for listing models.
-    pub struct Listing {
+    pub(crate) struct Listing {
         pub config: Arc<querymt_agent_kernel::agent::agent_config::KernelContext>,
         pub registry: Arc<querymt::plugin::host::PluginRegistry>,
         pub f: Fixture,
     }
 
-    pub async fn listing(providers: &[(&str, &str, &str)]) -> Listing {
+    pub(crate) async fn listing(providers: &[(&str, &str, &str)]) -> Listing {
         let registry = Arc::new(querymt::plugin::host::PluginRegistry::empty());
         for (name, kind, schema) in providers {
             registry.register_static_as(name, Arc::new(Typed::new(kind, schema)));
@@ -896,13 +911,13 @@ pub(crate) mod test_support {
     }
 
     impl Listing {
-        pub async fn models(&self) -> Vec<ModelEntry> {
+        pub(crate) async fn models(&self) -> Vec<ModelEntry> {
             crate::model_registry::enumerate_local_catalog(&self.config)
                 .await
                 .models
         }
 
-        pub async fn recipe_ids(&self) -> Vec<String> {
+        pub(crate) async fn recipe_ids(&self) -> Vec<String> {
             self.models()
                 .await
                 .into_iter()
@@ -912,7 +927,7 @@ pub(crate) mod test_support {
         }
     }
 
-    pub fn cache_file(f: &Fixture, path: &str) {
+    pub(crate) fn cache_file(f: &Fixture, path: &str) {
         let file = f
             .cache
             .path()

@@ -174,7 +174,7 @@ pub(crate) fn recipe_service_of(
 
 /// The recipes extension. Owns the running recipe download, if any (one per
 /// agent).
-pub struct Recipes {
+pub(crate) struct Recipes {
     downloads: Arc<crate::recipe_downloads::RecipeDownloads>,
     /// The extension's state, kept with the agent's provider.
     state: Arc<RecipeState>,

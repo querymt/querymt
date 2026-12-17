@@ -189,6 +189,7 @@ impl SessionMeta {
     }
 }
 
+/// Called by `querymt-agent` (`api/sessions.rs`).
 #[doc(hidden)]
 pub async fn list_for_acp_with_runtime(
     agent: &AgentRuntime,
@@ -239,6 +240,7 @@ pub async fn list_for_acp_with_runtime(
     Ok(page)
 }
 
+/// Called by `querymt-agent` (`api/sessions.rs`).
 #[doc(hidden)]
 pub async fn list_for_acp_from_view_store(
     view_store: Arc<dyn ViewStore>,

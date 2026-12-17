@@ -6,6 +6,7 @@ use super::ports::Ports;
 use super::report::ReportParts;
 use super::router::{self, MethodScope, Router};
 use super::stage::{StageCx, StageTable};
+#[cfg(any(test, feature = "test-support"))]
 use super::turn_ports::TurnPorts;
 use crate::acp::protocol::Error;
 use crate::agent::AgentRuntime;
@@ -38,15 +39,18 @@ impl AgentRuntime {
         &self.installed().router
     }
 
+    test_support_pub! {
     /// The table the runtime raises through; `config.stages` holds the same
     /// one (`Arc::ptr_eq`).
-    pub fn extension_stages(&self) -> Arc<StageTable> {
+    fn extension_stages(&self) -> Arc<StageTable> {
         self.installed().stages.clone()
+    }
     }
 
     /// The providers of the ports the kernel reads from the config, during a
     /// turn and when a session is created, loaded or forked;
     /// `config.turn_ports` holds the same one (`Arc::ptr_eq`).
+    #[cfg(any(test, feature = "test-support"))]
     pub fn extension_turn_ports(&self) -> Arc<TurnPorts> {
         self.installed().turn_ports.clone()
     }
@@ -58,13 +62,17 @@ impl AgentRuntime {
         &self.installed().ports
     }
 
-    /// Installs a whole composition, in place of the in-place default one
-    /// (built-in methods included). Done once, before any session exists.
+    test_support_pub! {
+    /// Installs `installed` as the runtime's composition. `from_config_with` calls
+    /// it with the kernel's extensions and the composition root's; that is how
+    /// a composition root builds its runtime. A test calls it on a
+    /// `from_config_uninstalled` runtime with a composition of its own, which
+    /// has no built-in method. Done once, before any session exists.
     ///
     /// # Errors
     ///
     /// `InstallError::AlreadyInstalled` when the runtime has extensions.
-    pub fn install_extensions(&self, installed: InstalledExtensions) -> Result<(), InstallError> {
+    fn install_extensions(&self, installed: InstalledExtensions) -> Result<(), InstallError> {
         installed.router.connect_clients(self.client_notifier());
         // The registry calls the observers from now on; the runtime has no
         // session yet (see `from_config_with`).
@@ -79,6 +87,7 @@ impl AgentRuntime {
         self.config.turn_ports.store(turn_ports);
         self.session_observers.extend(&observers);
         Ok(())
+    }
     }
 
     /// Starts the installed extensions in start order. When one fails the
@@ -111,7 +120,7 @@ impl AgentRuntime {
 
     /// Stops the started extensions in reverse start order. `shutdown` does
     /// this first.
-    pub async fn stop_extensions(&self) {
+    pub(crate) async fn stop_extensions(&self) {
         if let Some(installed) = self.extensions.get() {
             installed.stop().await;
         }
@@ -119,6 +128,7 @@ impl AgentRuntime {
 
     /// Raises stage `S` and returns what its handlers decided. With no
     /// handler the outcome is `S::Outcome::default()`.
+    /// Extension API of design D2, no caller outside the kernel yet.
     ///
     /// # Errors
     ///
@@ -174,11 +184,13 @@ impl AgentRuntime {
         reached.get(name).copied().unwrap_or(0)
     }
 
+    test_support_pub! {
     /// Where the session of a call to `name` with `params` is and whether
     /// the session is attached first, for a session-scoped method.
     #[must_use]
-    pub fn extension_method_scope(&self, name: &str, params: &RawValue) -> Option<MethodScope> {
+    fn extension_method_scope(&self, name: &str, params: &RawValue) -> Option<MethodScope> {
         self.extension_router().scope(name, params)
+    }
     }
 
     /// Serves the extension method `name`.

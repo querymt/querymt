@@ -1,3 +1,4 @@
+#![warn(unreachable_pub)]
 #![recursion_limit = "256"]
 #![cfg_attr(test, allow(clippy::needless_pass_by_value))]
 //! `querymt-agent-mesh`: the mesh as an extension of the runtime. Remote

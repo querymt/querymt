@@ -1,0 +1,77 @@
+# unreachable_pub measurement for task 10.3 (DEV-223), head 237e0ea35 (measure only; no file of the repository changed)
+# rustc 1.100.1 (20ddd0171 2026-11-25); CARGO_TARGET_DIR=<worktree>/target/m10-3; one run per package
+# warnings are rustc's `unreachable `pub` item` (lint unreachable_pub, -W); a hit is the first line of the item
+# note: lib target only, so cfg(test) code is not compiled; `#![allow(unreachable_pub)]` in control/capabilities_ownership.rs:15 hides that file's items
+#
+# counts per run:
+#   kernel	14	cargo rustc -p querymt-agent-kernel --lib -- -W unreachable_pub
+#   kernel-test-support	4	cargo rustc -p querymt-agent-kernel --features test-support --lib -- -W unreachable_pub
+#   config	0	cargo rustc -p querymt-agent-config --lib -- -W unreachable_pub
+#   worktree	0	cargo rustc -p querymt-agent-worktree --lib -- -W unreachable_pub
+#   skills	0	cargo rustc -p querymt-agent-skills --lib -- -W unreachable_pub
+#   dotagents	1	cargo rustc -p querymt-agent-dotagents --lib -- -W unreachable_pub
+#   hooks	0	cargo rustc -p querymt-agent-hooks --lib -- -W unreachable_pub
+#   middleware	4	cargo rustc -p querymt-agent-middleware --lib -- -W unreachable_pub
+#   scheduler	10	cargo rustc -p querymt-agent-scheduler --lib -- -W unreachable_pub
+#   delegation	1	cargo rustc -p querymt-agent-delegation --lib -- -W unreachable_pub
+#   mesh	4	cargo rustc -p querymt-agent-mesh --lib -- -W unreachable_pub
+#   acp	0	cargo rustc -p querymt-agent-acp --lib -- -W unreachable_pub
+#   providers	18	cargo rustc -p querymt-agent-providers --features oauth,plugin-loaders --lib -- -W unreachable_pub
+#
+# columns: run<TAB>file:line<TAB>item (first source line)
+kernel	crates/agent-kernel/src/agent/execution/maintenance.rs:174	pub const COMPACTION_CONTINUATION_NOTICE: &str = "<system-reminder>\nThe conversation was compacted automatically. The summary abov...
+kernel	crates/agent-kernel/src/agent/execution/stage.rs:63	pub type Step = ControlFlow<CycleOutcome, Stage>;
+kernel	crates/agent-kernel/src/agent/execution/stage.rs:102	pub fn run_turn<'a>(
+kernel	crates/agent-kernel/src/agent/execution/turn.rs:78	pub struct TurnEnv {
+kernel	crates/agent-kernel/src/agent/execution/turn.rs:136	pub fn turn_authority(&self) -> &TurnAuthority {
+kernel	crates/agent-kernel/src/agent/execution/turn.rs:154	pub fn build_tool_set(
+kernel	crates/agent-kernel/src/agent/execution/turn.rs:176	pub fn tool_set(&self) -> &ToolSet {
+kernel	crates/agent-kernel/src/agent/execution/turn.rs:195	pub fn cwd(&self) -> Option<&Path> {
+kernel	crates/agent-kernel/src/agent/execution/wait.rs:80	pub async fn transition_waiting_for_event(
+kernel	crates/agent-kernel/src/agent/execution/wait.rs:183	pub async fn reconcile_waits(
+kernel	crates/agent-kernel/src/agent/execution/wait.rs:218	pub const RECONCILE_BUDGET: std::time::Duration = std::time::Duration::from_millis(50);
+kernel	crates/agent-kernel/src/agent/objective.rs:4	pub type ObjectiveRevision = u64;
+kernel	crates/agent-kernel/src/agent/objective.rs:67	pub const PROGRESS_REVIEW_NOTICE: &str = "Progress review (does not alter scope or precedence):\nReview progress against the latest ...
+kernel	crates/agent-kernel/src/agent/objective.rs:71	pub fn progress_review_due(steps: usize, last_review_step: usize) -> bool {
+kernel-test-support	crates/agent-kernel/src/agent/mcp.rs:204	pub fn with_secret_backend(
+kernel-test-support	crates/agent-kernel/src/agent/objective.rs:4	pub type ObjectiveRevision = u64;
+kernel-test-support	crates/agent-kernel/src/agent/objective.rs:67	pub const PROGRESS_REVIEW_NOTICE: &str = "Progress review (does not alter scope or precedence):\nReview progress against the latest ...
+kernel-test-support	crates/agent-kernel/src/agent/objective.rs:71	pub fn progress_review_due(steps: usize, last_review_step: usize) -> bool {
+dotagents	crates/agent-dotagents/src/tasks.rs:191	pub fn resolve_binding_profile<'a>(
+middleware	crates/agent-middleware/src/context.rs:210	pub struct ContextFactory;
+middleware	crates/agent-middleware/src/limits.rs:406	pub struct LimitsFactory;
+middleware	crates/agent-middleware/src/modes.rs:177	pub struct AgentModeFactory;
+middleware	crates/agent-middleware/src/modes.rs:221	pub struct PlanModeCompatFactory;
+scheduler	crates/agent-scheduler/src/scheduler/wake.rs:29	pub fn new() -> Self {
+scheduler	crates/agent-scheduler/src/scheduler/wake.rs:36	pub fn insert(&mut self, next_run_at: OffsetDateTime, schedule_public_id: String) {
+scheduler	crates/agent-scheduler/src/scheduler/wake.rs:42	pub fn peek(&self) -> Option<(OffsetDateTime, &str)> {
+scheduler	crates/agent-scheduler/src/scheduler/wake.rs:54	pub fn remove(&mut self, schedule_public_id: &str) {
+scheduler	crates/agent-scheduler/src/scheduler/wake.rs:63	pub fn len(&self) -> usize {
+scheduler	crates/agent-scheduler/src/scheduler/wake.rs:85	pub fn new(threshold: u32) -> Self {
+scheduler	crates/agent-scheduler/src/scheduler/wake.rs:95	pub fn increment(&mut self) -> bool {
+scheduler	crates/agent-scheduler/src/scheduler/wake.rs:101	pub fn reset(&mut self) {
+scheduler	crates/agent-scheduler/src/scheduler/wake.rs:110	pub fn threshold_met(&self) -> bool {
+scheduler	crates/agent-scheduler/src/scheduler/wake.rs:115	pub fn is_debouncing(&self) -> bool {
+delegation	crates/agent-delegation/src/wait.rs:25	pub struct DelegationWaiter {
+mesh	crates/agent-mesh/src/node_manager.rs:582	pub type SessionMetaMap = Arc<Mutex<HashMap<String, (i64, Option<String>)>>>;
+mesh	crates/agent-mesh/src/provider_catalog_backend.rs:8	pub struct AgentProviderCatalogBackend {
+mesh	crates/agent-mesh/src/provider_catalog_backend.rs:16	pub fn new(
+mesh	crates/agent-mesh/src/provider_host_backend.rs:112	pub fn provider_backend_from_config(
+providers	crates/agent-providers/src/ext_auth.rs:19	pub struct Auth {
+providers	crates/agent-providers/src/ext_models.rs:43	pub struct Models {
+providers	crates/agent-providers/src/ext_models.rs:57	pub struct LocalModelsPort {
+providers	crates/agent-providers/src/ext_models.rs:63	pub fn new(
+providers	crates/agent-providers/src/ext_recipes.rs:177	pub struct Recipes {
+providers	crates/agent-providers/src/recipe_downloads.rs:25	pub const DOWNLOAD_PROGRESS_METHOD: &str = "querymt/recipes/downloadProgress";
+providers	crates/agent-providers/src/recipe_downloads.rs:28	pub const MIN_PROGRESS_INTERVAL: Duration = Duration::from_millis(250);
+providers	crates/agent-providers/src/recipe_downloads.rs:33	pub struct RecipeDownloadProgress {
+providers	crates/agent-providers/src/recipe_downloads.rs:68	pub trait Downloader: Send + Sync {
+providers	crates/agent-providers/src/recipe_downloads.rs:79	pub struct HfDownloader;
+providers	crates/agent-providers/src/recipe_downloads.rs:103	pub type FreeSpace = Arc<dyn Fn(&Path) -> Option<u64> + Send + Sync>;
+providers	crates/agent-providers/src/recipe_downloads.rs:107	pub struct DownloadContext {
+providers	crates/agent-providers/src/recipe_downloads.rs:119	pub enum StartState {
+providers	crates/agent-providers/src/recipe_downloads.rs:125	pub fn as_str(self) -> &'static str {
+providers	crates/agent-providers/src/recipe_downloads.rs:134	pub struct RecipeDownloads {
+providers	crates/agent-providers/src/recipe_downloads.rs:160	pub fn new(downloader: Arc<dyn Downloader>, free_space: FreeSpace) -> Self {
+providers	crates/agent-providers/src/recipe_downloads.rs:177	pub fn start(&self, ctx: &DownloadContext, recipe: &Recipe) -> Result<StartState, AgentError> {
+providers	crates/agent-providers/src/recipe_downloads.rs:241	pub async fn cancel(&self, ctx: &DownloadContext, id: &str) -> bool {

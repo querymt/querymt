@@ -81,6 +81,12 @@ impl AgentRuntime {
     /// Like [`from_config`](Self::from_config), with the extensions that the
     /// composition root lists, built from the runtime's environment and
     /// installed after the built-in ones (design D14).
+    ///
+    /// # Panics
+    ///
+    /// When an extension's install returns an `InstallError`, or the
+    /// composition does not build (a clash, a required port that nobody
+    /// provides).
     pub fn from_config_with(
         config: Arc<KernelContext>,
         extensions: Vec<crate::extension::ExtensionFactory>,

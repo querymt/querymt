@@ -4,6 +4,7 @@ use crate::acp::protocol::{ContentBlock, EmbeddedResourceResource, ToolCallLocat
 use log::warn;
 use querymt::chat::ChatRole;
 use querymt_agent_core::model::{AgentMessage, MessagePart};
+// Kept for the `querymt_agent::agent::utils` path.
 pub use querymt_agent_core::prompt_text::{
     format_prompt_user_text_only, render_prompt_for_display, truncate_to_bytes,
 };
@@ -767,6 +768,7 @@ pub fn approximate_token_count(messages: &[querymt::chat::ChatMessage]) -> usize
 
 /// Determines the tool kind for a given tool name. Shared with clients so a
 /// replayed journal and a live session classify tools the same way.
+// Kept for the `querymt_agent::agent::utils` path.
 pub use querymt_agent_core::replay::tool_kind_for_tool;
 
 /// Extracts file paths from tool arguments for location tracking

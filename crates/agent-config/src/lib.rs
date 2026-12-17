@@ -1,3 +1,4 @@
+#![warn(unreachable_pub)]
 #![cfg_attr(test, allow(clippy::needless_pass_by_value))]
 //! Configuration of the querymt agent (design D10, task 9.4): every section
 //! type (single agent, quorum, mesh, hooks, dotagents, middleware entries),

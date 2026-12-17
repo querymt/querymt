@@ -1,3 +1,4 @@
+#![warn(unreachable_pub)]
 //! The built-in middleware of the agent (design D1, task 8.8): limits, context
 //! management, output-limit recovery, the duplicate-call check, the
 //! parallel-edit guard and the agent modes, with their factories and the

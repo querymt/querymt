@@ -158,13 +158,15 @@ impl ModelProfile {
     }
 }
 
+test_support_pub! {
 /// The first known window: `reported`, else the catalog's, where a catalog
 /// limit of 0 counts as unknown.
-pub fn first_known_window(
+fn first_known_window(
     reported: Option<NonZeroU64>,
     catalog: impl FnOnce() -> Option<u64>,
 ) -> Option<NonZeroU64> {
     reported.or_else(|| catalog().and_then(NonZeroU64::new))
+}
 }
 
 /// Response from the LLM provider

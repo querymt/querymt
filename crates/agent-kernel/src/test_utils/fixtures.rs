@@ -1,7 +1,7 @@
 //! Canonical test fixtures for agent integration tests.
 //!
 //! Three composable tiers:
-//! - [`TestStorage`] — raw storage only (fastest, no agent)
+//! - [`TestStorage`](querymt_agent_sqlite::test_support::TestStorage) — raw storage only (fastest, no agent)
 //! - [`TestAgent`] — storage + KernelContext + AgentHandle
 
 use crate::acp::protocol::{Error, ExtRequest};
@@ -13,7 +13,6 @@ use crate::session::backend::StorageBackend;
 use crate::session::sqlite_storage::SqliteStorage;
 use crate::test_utils::helpers::empty_plugin_registry;
 use querymt::LLMParams;
-pub use querymt_agent_sqlite::test_support::TestStorage;
 use serde_json::value::RawValue;
 use std::sync::Arc;
 use tempfile::TempDir;

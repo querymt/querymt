@@ -15,19 +15,22 @@ use std::sync::Arc;
 /// per type. The runtime of a live session holds one, so a turn, and a caller
 /// without an actor, reach what an extension keeps for that session.
 #[derive(Default)]
-pub struct SessionExt(parking_lot::Mutex<TypeMap>);
+pub(crate) struct SessionExt(parking_lot::Mutex<TypeMap>);
 
 impl SessionExt {
     /// The state of type `T`, if an extension stored one.
     #[must_use]
-    pub fn get<T: Send + Sync + 'static>(&self) -> Option<Arc<T>> {
+    pub(crate) fn get<T: Send + Sync + 'static>(&self) -> Option<Arc<T>> {
         self.0.lock().get::<Arc<T>>().cloned()
     }
 
     /// The state of type `T`, created with `init` on first use. `init` runs
     /// at most once per type, under the lock of the map, so it must not call
     /// back into the map.
-    pub fn get_or_insert_with<T: Send + Sync + 'static>(&self, init: impl FnOnce() -> T) -> Arc<T> {
+    pub(crate) fn get_or_insert_with<T: Send + Sync + 'static>(
+        &self,
+        init: impl FnOnce() -> T,
+    ) -> Arc<T> {
         self.0
             .lock()
             .get_or_insert_with(|| Arc::new(init()))
@@ -180,7 +183,7 @@ pub struct SessionEmitter {
 
 impl SessionEmitter {
     /// Emits `kind` on the session's event stream.
-    pub fn emit(&self, kind: AgentEventKind) {
+    pub(crate) fn emit(&self, kind: AgentEventKind) {
         self.sink.session_stream(&self.session_id).emit(kind);
     }
 

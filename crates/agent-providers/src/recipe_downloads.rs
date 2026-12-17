@@ -22,15 +22,15 @@ use querymt_agent_kernel::error::AgentError;
 use querymt_agent_kernel::extension::Notifier;
 
 /// The notification a client gets while a recipe downloads.
-pub const DOWNLOAD_PROGRESS_METHOD: &str = "querymt/recipes/downloadProgress";
+pub(crate) const DOWNLOAD_PROGRESS_METHOD: &str = "querymt/recipes/downloadProgress";
 
 /// At most four progress notifications per second (the final one is always sent).
-pub const MIN_PROGRESS_INTERVAL: Duration = Duration::from_millis(250);
+pub(crate) const MIN_PROGRESS_INTERVAL: Duration = Duration::from_millis(250);
 
 /// The body of `querymt/recipes/downloadProgress`.
 #[typeshare]
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-pub struct RecipeDownloadProgress {
+pub(crate) struct RecipeDownloadProgress {
     pub id: String,
     /// `downloading`, `completed`, `failed` or `cancelled`.
     pub state: String,
@@ -65,7 +65,7 @@ impl RecipeDownloadProgress {
 
 /// Fetches files into the Hugging Face cache. Tests pass a scripted one.
 #[async_trait]
-pub trait Downloader: Send + Sync {
+pub(crate) trait Downloader: Send + Sync {
     async fn download(
         &self,
         files: Vec<HfFileRef>,
@@ -76,7 +76,7 @@ pub trait Downloader: Send + Sync {
 }
 
 /// The real downloader.
-pub struct HfDownloader;
+pub(crate) struct HfDownloader;
 
 #[async_trait]
 impl Downloader for HfDownloader {
@@ -100,11 +100,11 @@ impl Downloader for HfDownloader {
 }
 
 /// Free bytes on the volume of a folder.
-pub type FreeSpace = Arc<dyn Fn(&Path) -> Option<u64> + Send + Sync>;
+pub(crate) type FreeSpace = Arc<dyn Fn(&Path) -> Option<u64> + Send + Sync>;
 
 /// What a download needs from the agent.
 #[derive(Clone)]
-pub struct DownloadContext {
+pub(crate) struct DownloadContext {
     pub service: Arc<RecipeService>,
     /// The plugin registry pinned provider builds are fetched into.
     pub plugins: Arc<querymt::plugin::host::PluginRegistry>,
@@ -116,13 +116,13 @@ pub struct DownloadContext {
 
 /// What a start did.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum StartState {
+pub(crate) enum StartState {
     Downloading,
     Ready,
 }
 
 impl StartState {
-    pub fn as_str(self) -> &'static str {
+    pub(crate) fn as_str(self) -> &'static str {
         match self {
             StartState::Downloading => "downloading",
             StartState::Ready => "ready",
@@ -131,7 +131,7 @@ impl StartState {
 }
 
 /// One per agent handle.
-pub struct RecipeDownloads {
+pub(crate) struct RecipeDownloads {
     downloader: Mutex<Arc<dyn Downloader>>,
     free_space: Mutex<FreeSpace>,
     interval: Duration,
@@ -157,7 +157,7 @@ fn rejected(message: String, data: serde_json::Value) -> AgentError {
 }
 
 impl RecipeDownloads {
-    pub fn new(downloader: Arc<dyn Downloader>, free_space: FreeSpace) -> Self {
+    pub(crate) fn new(downloader: Arc<dyn Downloader>, free_space: FreeSpace) -> Self {
         Self {
             downloader: Mutex::new(downloader),
             free_space: Mutex::new(free_space),
@@ -168,13 +168,17 @@ impl RecipeDownloads {
 
     /// Another minimum time between progress notifications (tests).
     #[cfg(test)]
-    pub fn with_interval(mut self, interval: Duration) -> Self {
+    pub(crate) fn with_interval(mut self, interval: Duration) -> Self {
         self.interval = interval;
         self
     }
 
     /// Start downloading the missing files of `recipe`. Returns at once.
-    pub fn start(&self, ctx: &DownloadContext, recipe: &Recipe) -> Result<StartState, AgentError> {
+    pub(crate) fn start(
+        &self,
+        ctx: &DownloadContext,
+        recipe: &Recipe,
+    ) -> Result<StartState, AgentError> {
         let service = &ctx.service;
         // A recipe on a host-added provider needs its pinned artifact first, and only a trusted
         // one is ever fetched.
@@ -238,7 +242,7 @@ impl RecipeDownloads {
     }
 
     /// Stop the download of `id`. `false` (and nothing sent) when `id` is not downloading.
-    pub async fn cancel(&self, ctx: &DownloadContext, id: &str) -> bool {
+    pub(crate) async fn cancel(&self, ctx: &DownloadContext, id: &str) -> bool {
         let last = {
             let mut task = lock(&self.task);
             let mut active = lock(&ctx.service.active);
