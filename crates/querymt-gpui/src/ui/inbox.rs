@@ -117,6 +117,10 @@ const STEP_BAR: f32 = 6.;
 /// Clickable space above and below the progress bar's sections.
 const STEP_HIT_PAD: f32 = 3.;
 
+/// Width of a stepped question card's progress bar, in the header's end
+/// cluster next to Copy.
+const STEP_BAR_WIDTH: f32 = 144.;
+
 /// What an acceptance asks to merge: the delegation's objective and
 /// delegate (when the session knows them), the result commit, and the files
 /// the agent's review says it changes.
@@ -896,7 +900,6 @@ impl RequestCards {
     /// but taller. A section shows its question when clicked and names it in
     /// a tooltip.
     fn step_bar(
-        &self,
         req: &PendingRequest,
         step: usize,
         p: &Palette,
@@ -943,6 +946,8 @@ impl RequestCards {
         });
         segment_bar::track(n)
             .debug_selector(|| "request-steps".into())
+            .flex_none()
+            .w(px(STEP_BAR_WIDTH))
             .children(sections)
             .into_any_element()
     }
@@ -1074,6 +1079,14 @@ impl RequestCards {
         let (pending, offline, flat) = (v.pending, v.offline, v.flat);
         let (summary, agent_name, show_agent) = (&v.summary, &v.agent_name, v.show_agent);
         let (p, t) = (v.p, v.t);
+        // A stepped card names the question on screen in its title and
+        // shows its progress bar in the end cluster, next to Copy.
+        let step = v.step.filter(|_| !collapsed);
+        let title: SharedString = match step {
+            Some(step) => format!("Question {} of {}", step + 1, req.fields().len()).into(),
+            None => req.title.clone().into(),
+        };
+        let bar = step.map(|step| Self::step_bar(req, step, &p, cx));
         let chevron = page.then(|| {
             let k = key.to_string();
             div()
@@ -1115,7 +1128,13 @@ impl RequestCards {
             v_flex()
                 .flex_1()
                 .min_w_0()
-                .child(div().text_sm().font_semibold().child(req.title.clone()))
+                .child(
+                    div()
+                        .debug_selector(|| format!("request-title:{title}"))
+                        .text_sm()
+                        .font_semibold()
+                        .child(title.clone()),
+                )
                 .child(
                     div()
                         .debug_selector(|| format!("request-detail:{}", v.detail))
@@ -1189,6 +1208,7 @@ impl RequestCards {
             .flex_none()
             .ml_auto()
             .gap_2()
+            .children(bar)
             .children(copy_text)
             .when(page && !collapsed && show_agent, |el| {
                 el.child(badge(agent_name.clone(), flat, &p, &t))
@@ -1295,20 +1315,17 @@ impl RequestCards {
             let step = v.step;
             if !fields.is_empty() && (pending || req.submitted()) {
                 let blocks: Vec<AnyElement> = match step {
-                    Some(step) => vec![
-                        self.step_bar(req, step, &p, cx),
-                        self.field_block(
-                            req,
-                            step,
-                            &fields[step],
-                            locked,
-                            flat,
-                            &p,
-                            &t,
-                            window,
-                            cx,
-                        ),
-                    ],
+                    Some(step) => vec![self.field_block(
+                        req,
+                        step,
+                        &fields[step],
+                        locked,
+                        flat,
+                        &p,
+                        &t,
+                        window,
+                        cx,
+                    )],
                     None => fields
                         .iter()
                         .enumerate()

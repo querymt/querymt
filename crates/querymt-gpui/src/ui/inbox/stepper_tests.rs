@@ -435,13 +435,18 @@ fn a_stepped_card_heads_each_step_with_its_question(cx: &mut TestAppContext) {
             "request-detail:Please answer 3 questions."
         ));
         assert!(!shown(cx, &rig, "request-description:0"));
+        // The title counts the questions instead of naming the request.
+        assert!(shown(cx, &rig, "request-title:Question 1 of 3"));
+        assert!(!shown(cx, &rig, "request-title:Elicitation request"));
 
         click(cx, &rig, "request-action:next:Next");
+        assert!(shown(cx, &rig, "request-title:Question 2 of 3"));
         assert!(shown(cx, &rig, "request-detail:Which targets?"));
         assert!(!shown(cx, &rig, "request-detail:Which database?"));
         assert!(!shown(cx, &rig, "request-description:1"));
 
         click(cx, &rig, "request-step:2:pending");
+        assert!(shown(cx, &rig, "request-title:Question 3 of 3"));
         assert!(shown(cx, &rig, "request-detail:Which licence?"));
         assert!(!shown(cx, &rig, "request-description:2"));
 
@@ -476,6 +481,7 @@ fn a_stacked_card_keeps_the_message_and_every_question(cx: &mut TestAppContext) 
             .update(cx, |s, cx| s.retire_requests_for_test("test-agent", cx))
     });
     frame(cx, &rig);
+    assert!(shown(cx, &rig, "request-title:Elicitation request"));
     assert!(shown(cx, &rig, "request-detail:Please answer 3 questions."));
     for fix in 0..3 {
         assert!(shown(cx, &rig, format!("request-description:{fix}")));
@@ -486,6 +492,28 @@ fn a_stacked_card_keeps_the_message_and_every_question(cx: &mut TestAppContext) 
 fn a_single_question_reads_as_before(cx: &mut TestAppContext) {
     let rig = rig(cx, true);
     ask(cx, &rig, 1, one_question());
+    assert!(shown(cx, &rig, "request-title:Elicitation request"));
     assert!(shown(cx, &rig, "request-detail:Which database?"));
     assert!(!shown(cx, &rig, "request-description:0"));
+}
+
+#[gpui_kit::test]
+fn the_progress_bar_sits_in_the_header_next_to_copy(cx: &mut TestAppContext) {
+    for page in [false, true] {
+        let rig = rig(cx, page);
+        ask(cx, &rig, 1, three_questions("form-1"));
+        let bar = bounds(cx, &rig, "request-steps".into()).expect("the bar");
+        let copy = bounds(cx, &rig, "request-copy".into()).expect("Copy");
+        let title = bounds(cx, &rig, "request-title:Question 1 of 3".into()).expect("title");
+        let field = bounds(cx, &rig, "request-field:0".into()).expect("the question");
+        // Right of the title, left of Copy, on Copy's row, above the question.
+        assert!(bar.left() >= title.right(), "{bar:?} after {title:?}");
+        assert!(bar.right() <= copy.left(), "{bar:?} before {copy:?}");
+        assert!(
+            bar.top() < copy.bottom() && copy.top() < bar.bottom(),
+            "{bar:?} on the row of {copy:?}"
+        );
+        assert!(bar.bottom() <= field.top(), "{bar:?} above {field:?}");
+        assert_eq!(bar.size.width, px(super::STEP_BAR_WIDTH));
+    }
 }
