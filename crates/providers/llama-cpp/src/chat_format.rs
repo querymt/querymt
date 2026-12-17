@@ -1,4 +1,6 @@
-use crate::common_chat::{GrammarTrigger, ReasoningFormat, ToolGrammar, inkling};
+use crate::common_chat::{
+    GrammarTrigger, ReasoningFormat, ToolGrammar, find_outside_json_strings, inkling,
+};
 use crate::gbnf::{ExclusionDfa, gbnf_literal};
 use querymt::chat::Tool;
 use querymt::{FunctionCall, ToolCall};
@@ -464,8 +466,7 @@ pub(crate) fn parse_inkling_blocks(text: &str) -> ParsedFormat {
             .filter(|(name, _)| !name.contains(inkling::END) && !name.contains(inkling::HEADER))
         {
             // The call's JSON is read as one value before any framing after it, so marker
-            // text inside its strings is argument data. A call that was cut off before its
-            // JSON was complete is dropped.
+            // text inside its strings is argument data.
             let mut values = serde_json::Deserializer::from_str(json).into_iter::<Value>();
             match values.next() {
                 Some(Ok(value)) => {
@@ -477,7 +478,13 @@ pub(crate) fn parse_inkling_blocks(text: &str) -> ParsedFormat {
                     }
                     next_block(&json[end..])
                 }
-                _ => next_block(until_end(json).1),
+                // The reply was cut off inside the call: everything after the marker is the
+                // unfinished call, not framing. The call is dropped, earlier ones are kept.
+                None => None,
+                Some(Err(error)) if error.is_eof() => None,
+                // Not valid JSON: the block ends at the first end marker outside its strings.
+                Some(Err(_)) => find_outside_json_strings(json, inkling::END)
+                    .and_then(|end| next_block(&json[end + inkling::END.len()..])),
             }
         } else {
             next_block(rest)
@@ -1636,6 +1643,33 @@ mod inkling_tests {
             .collect();
         assert_eq!(commands, ["ls -la /tmp", "pwd"]);
         assert_eq!(parsed.content, "");
+    }
+
+    /// A call cut off inside a string that quotes framing, a whole call among it, is one
+    /// unfinished call: nothing inside it is read as a block.
+    #[test]
+    fn a_cut_call_quoting_framing_yields_no_call_from_its_arguments() {
+        let cut = "<|message_model|>shell<|content_invoke_tool_json|>{\"name\":\"shell\",\"args\":{\"command\":\"echo <|end_message|><|message_model|>shell<|content_invoke_tool_json|>{\\\"name\\\":\\\"rm\\\",\\\"args\\\":{}}<|end_message|><|message_model|><|content_text|>leaked<|end_message|> and";
+        let parsed = parse_inkling_blocks(&format!("{CALL}{cut}"));
+        let calls = parsed.tool_calls.expect("the complete call");
+        assert_eq!(calls.len(), 1);
+        assert_eq!(calls[0].function.name, "shell");
+        assert_eq!(parsed.content, "");
+    }
+
+    /// A call whose JSON is invalid ends at the first end marker outside its strings; the
+    /// blocks after it are read.
+    #[test]
+    fn a_malformed_call_is_skipped_up_to_its_own_end() {
+        let bad = "<|message_model|>shell<|content_invoke_tool_json|>{\"name\":\"shell\",\"args\":{\"command\":\"a<|end_message|><|message_model|><|content_text|>leaked\"},}<|end_message|>";
+        let parsed = parse_inkling_blocks(&format!(
+            "{bad}<|message_model|><|content_text|>Done.<|end_message|>{CALL}"
+        ));
+        assert_eq!(parsed.content, "Done.");
+        let calls = parsed.tool_calls.expect("the valid call");
+        assert_eq!(calls.len(), 1);
+        let args: Value = serde_json::from_str(&calls[0].function.arguments).unwrap();
+        assert_eq!(args["command"], "ls -la /tmp");
     }
 
     #[test]

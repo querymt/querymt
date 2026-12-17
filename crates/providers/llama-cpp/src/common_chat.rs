@@ -121,6 +121,20 @@ impl ChatTemplateResult {
     /// Counter that splits output tokens into reasoning and answer tokens.
     pub(crate) fn reasoning_counter(&self) -> ReasoningTokenCounter {
         ReasoningTokenCounter::new(self.reasoning_format, self.starts_in_thinking)
+            .with_tool_triggers(self.tool_call_triggers())
+    }
+
+    /// The texts that start a tool call: the lazy tool grammar's triggers. From the first one
+    /// on the grammar constrains the rest of the reply to tool calls, so reasoning markers
+    /// after it are argument data.
+    pub(crate) fn tool_call_triggers(&self) -> Vec<String> {
+        self.grammar
+            .iter()
+            .filter(|grammar| grammar.lazy)
+            .flat_map(|grammar| grammar.triggers.iter())
+            .map(|trigger| trigger.value.clone())
+            .filter(|value| !value.is_empty())
+            .collect()
     }
 
     pub(crate) fn streaming_state(&self) -> ChatStreamingState {
@@ -203,6 +217,9 @@ impl ChatStreamingState {
 struct InklingStreamParser {
     state: InklingState,
     pending: String,
+    /// Whether a header was read. Text before the first one is answer text, as in
+    /// [`crate::chat_format::parse_inkling_blocks`]; text between blocks belongs to none.
+    started: bool,
     /// Where the scan of a tool call's JSON value stands.
     json: JsonScan,
 }
@@ -241,6 +258,20 @@ impl JsonScan {
     }
 }
 
+/// Where the first `marker` in `text` starts that is not inside a JSON string, so marker text
+/// in a (possibly malformed) JSON value's strings is not taken for framing.
+pub(crate) fn find_outside_json_strings(text: &str, marker: &str) -> Option<usize> {
+    let mut scan = JsonScan::default();
+    let bytes = text.as_bytes();
+    for (pos, &byte) in bytes.iter().enumerate() {
+        if !scan.in_string && bytes[pos..].starts_with(marker.as_bytes()) {
+            return Some(pos);
+        }
+        scan.step(byte);
+    }
+    None
+}
+
 #[derive(Debug, Clone, Copy, Default, Eq, PartialEq)]
 enum InklingState {
     /// Between blocks, waiting for `<|message_model|>`.
@@ -254,8 +285,9 @@ enum InklingState {
     Tool,
     /// A tool call's JSON value, skipped up to where the value closes.
     ToolJson,
-    /// A block of no known kind, skipped up to its `<|end_message|>`.
-    Skip,
+    /// A tool call's value that is not a JSON object or array, skipped up to the first
+    /// `<|end_message|>` outside its strings.
+    SkipValue,
 }
 
 impl InklingStreamParser {
@@ -266,15 +298,24 @@ impl InklingStreamParser {
         loop {
             match self.state {
                 InklingState::Outside => {
-                    if let Some(pos) = self.pending.find(HEADER) {
-                        self.pending.drain(..pos + HEADER.len());
-                        self.state = InklingState::Header;
-                    } else {
-                        // Whatever is not a header belongs to no block. Keep a possible start
-                        // of the next header.
-                        let keep = longest_suffix_prefix_len(&self.pending, HEADER);
-                        self.pending.drain(..self.pending.len() - keep);
-                        break;
+                    let header = self.pending.find(HEADER);
+                    let text_end = header.unwrap_or_else(|| {
+                        // Keep a possible start of the next header.
+                        self.pending.len() - longest_suffix_prefix_len(&self.pending, HEADER)
+                    });
+                    if !self.started && text_end > 0 {
+                        deltas.push(ParsedDelta::Content(self.pending[..text_end].to_string()));
+                    }
+                    match header {
+                        Some(pos) => {
+                            self.pending.drain(..pos + HEADER.len());
+                            self.started = true;
+                            self.state = InklingState::Header;
+                        }
+                        None => {
+                            self.pending.drain(..text_end);
+                            break;
+                        }
                     }
                 }
                 InklingState::Header => {
@@ -349,7 +390,7 @@ impl InklingStreamParser {
                             Some(b'{' | b'[') => {}
                             // Not a JSON object: fall back to the block's end marker.
                             Some(_) => {
-                                self.state = InklingState::Skip;
+                                self.state = InklingState::SkipValue;
                                 continue;
                             }
                         }
@@ -369,14 +410,33 @@ impl InklingStreamParser {
                         }
                     }
                 }
-                InklingState::Skip => {
-                    if let Some(pos) = self.pending.find(END) {
-                        self.pending.drain(..pos + END.len());
-                        self.state = InklingState::Outside;
-                    } else {
-                        let keep = longest_suffix_prefix_len(&self.pending, END);
-                        self.pending.drain(..self.pending.len() - keep);
-                        break;
+                InklingState::SkipValue => {
+                    let bytes = self.pending.as_bytes();
+                    let mut pos = 0;
+                    let mut end = None;
+                    while pos < bytes.len() {
+                        if !self.json.in_string {
+                            if bytes[pos..].starts_with(END.as_bytes()) {
+                                end = Some(pos);
+                                break;
+                            }
+                            // A possible start of the end marker: wait for more text.
+                            if is_partial && END.as_bytes().starts_with(&bytes[pos..]) {
+                                break;
+                            }
+                        }
+                        self.json.step(bytes[pos]);
+                        pos += 1;
+                    }
+                    match end {
+                        Some(end) => {
+                            self.pending.drain(..end + END.len());
+                            self.state = InklingState::Outside;
+                        }
+                        None => {
+                            self.pending.drain(..pos);
+                            break;
+                        }
                     }
                 }
             }
@@ -493,33 +553,33 @@ impl ThinkingStreamParser {
 #[derive(Debug)]
 pub(crate) struct ReasoningTokenCounter {
     in_thinking: bool,
-    tail: String,
+    watch: MarkerWatch,
     reasoning: u32,
     reasoning_format: ReasoningFormat,
 }
 
 impl ReasoningTokenCounter {
-    const TAIL_BYTES: usize = 64;
-
     /// Create a counter, optionally starting inside a reasoning block.
     pub(crate) fn new(reasoning_format: ReasoningFormat, starts_in_thinking: bool) -> Self {
         Self {
             in_thinking: starts_in_thinking,
-            tail: String::new(),
+            watch: MarkerWatch::default(),
             reasoning: 0,
             reasoning_format,
         }
     }
 
+    /// Stop reading reasoning markers once one of `triggers` (a tool call's start) is seen.
+    pub(crate) fn with_tool_triggers(mut self, triggers: Vec<String>) -> Self {
+        self.watch.tool_triggers = triggers;
+        self
+    }
+
     /// Observe the text of one generated token.
     pub(crate) fn observe(&mut self, piece: &str) {
-        self.tail.push_str(piece);
-        if self.tail.len() > Self::TAIL_BYTES {
-            let mut cut = self.tail.len() - Self::TAIL_BYTES;
-            while !self.tail.is_char_boundary(cut) {
-                cut += 1;
-            }
-            self.tail.drain(..cut);
+        if self.watch.push(piece) {
+            // Tool-call text: markers in it are argument data, and it is no reasoning.
+            return;
         }
         let marker = if self.in_thinking {
             self.reasoning_format.close_tag()
@@ -527,9 +587,9 @@ impl ReasoningTokenCounter {
             self.reasoning_format.open_tag()
         };
         let counts = self.in_thinking;
-        if self.tail.contains(marker) {
+        if self.watch.contains(marker) {
             self.in_thinking = !self.in_thinking;
-            self.tail.clear();
+            self.watch.clear();
             // The marker token itself belongs to the reasoning block.
             self.reasoning += 1;
         } else if counts {
@@ -543,7 +603,7 @@ impl ReasoningTokenCounter {
         self.reasoning = self.reasoning.saturating_add(tokens);
         if text.contains(self.reasoning_format.close_tag()) {
             self.in_thinking = false;
-            self.tail.clear();
+            self.watch.clear();
         }
     }
 
@@ -562,18 +622,18 @@ pub(crate) struct ThinkingBudget {
     budget: u32,
     used: u32,
     in_thinking: bool,
-    tail: String,
+    watch: MarkerWatch,
     reasoning_format: ReasoningFormat,
 }
 
 impl ThinkingBudget {
-    /// Bytes of recent output kept to find markers split across tokens.
-    const TAIL_BYTES: usize = 64;
-
     /// `None` when no budget is configured.
     pub(crate) fn new(budget: Option<u32>, result: &ChatTemplateResult) -> Option<Self> {
         budget.map(|budget| {
-            Self::with_state(budget, result.reasoning_format, result.starts_in_thinking)
+            let mut this =
+                Self::with_state(budget, result.reasoning_format, result.starts_in_thinking);
+            this.watch.tool_triggers = result.tool_call_triggers();
+            this
         })
     }
 
@@ -601,14 +661,64 @@ impl ThinkingBudget {
             budget,
             used: 0,
             in_thinking,
-            tail: String::new(),
+            watch: MarkerWatch::default(),
             reasoning_format,
         }
     }
 
     /// Observe the text of one generated token. Returns the text to insert
     /// when the budget is spent while the model is still reasoning.
+    ///
+    /// Once a tool call has started (see [`ChatTemplateResult::tool_call_triggers`]) the
+    /// grammar owns the rest of the reply: markers in the call's arguments change nothing and
+    /// nothing is inserted.
     pub(crate) fn observe(&mut self, piece: &str) -> Option<&'static str> {
+        if self.watch.push(piece) {
+            self.in_thinking = false;
+            return None;
+        }
+        if !self.in_thinking {
+            if self.watch.contains(self.reasoning_format.open_tag()) {
+                self.in_thinking = true;
+                self.watch.clear();
+            }
+            return None;
+        }
+        if self.watch.contains(self.reasoning_format.close_tag()) {
+            self.in_thinking = false;
+            self.watch.clear();
+            return None;
+        }
+        self.used = self.used.saturating_add(1);
+        if self.used < self.budget {
+            return None;
+        }
+        self.in_thinking = false;
+        self.watch.clear();
+        Some(Self::close_marker(self.reasoning_format))
+    }
+}
+
+/// Recent output, kept to find markers split across tokens, and whether a tool call has
+/// started. Shared by [`ReasoningTokenCounter`] and [`ThinkingBudget`].
+#[derive(Debug, Default)]
+struct MarkerWatch {
+    tail: String,
+    /// Texts that start a tool call; empty when the reply has no tool grammar.
+    tool_triggers: Vec<String>,
+    in_tool_call: bool,
+}
+
+impl MarkerWatch {
+    /// Bytes of recent output kept to find markers split across tokens.
+    const TAIL_BYTES: usize = 64;
+
+    /// Add one token's text. True once a tool call has started; from then on the text is not
+    /// kept.
+    fn push(&mut self, piece: &str) -> bool {
+        if self.in_tool_call {
+            return true;
+        }
         self.tail.push_str(piece);
         if self.tail.len() > Self::TAIL_BYTES {
             let mut cut = self.tail.len() - Self::TAIL_BYTES;
@@ -617,25 +727,23 @@ impl ThinkingBudget {
             }
             self.tail.drain(..cut);
         }
-        if !self.in_thinking {
-            if self.tail.contains(self.reasoning_format.open_tag()) {
-                self.in_thinking = true;
-                self.tail.clear();
-            }
-            return None;
-        }
-        if self.tail.contains(self.reasoning_format.close_tag()) {
-            self.in_thinking = false;
+        if self
+            .tool_triggers
+            .iter()
+            .any(|trigger| self.tail.contains(trigger.as_str()))
+        {
+            self.in_tool_call = true;
             self.tail.clear();
-            return None;
         }
-        self.used = self.used.saturating_add(1);
-        if self.used < self.budget {
-            return None;
-        }
-        self.in_thinking = false;
+        self.in_tool_call
+    }
+
+    fn contains(&self, marker: &str) -> bool {
+        self.tail.contains(marker)
+    }
+
+    fn clear(&mut self) {
         self.tail.clear();
-        Some(Self::close_marker(self.reasoning_format))
     }
 }
 
@@ -737,6 +845,17 @@ mod reasoning_counter_tests {
         assert_eq!(counter.split(6), (1, 5));
     }
 
+    /// Reasoning markers inside a tool call's arguments neither open a block nor count.
+    #[test]
+    fn markers_after_a_tool_call_trigger_are_argument_data() {
+        let mut counter = ReasoningTokenCounter::new(ReasoningFormat::ThinkTags, false)
+            .with_tool_triggers(vec!["<tool_call>".to_string()]);
+        for piece in ["ok", "<tool_call>", "{\"a\":\"", "<think>", "x", "y", "\"}"] {
+            counter.observe(piece);
+        }
+        assert_eq!(counter.split(7), (7, 0));
+    }
+
     #[test]
     fn split_never_exceeds_output_tokens() {
         let mut counter = ReasoningTokenCounter::new(ReasoningFormat::ThinkTags, true);
@@ -789,6 +908,57 @@ mod tests {
         assert_eq!(
             observe_all(&mut budget, &["<think>", "p", "q"]),
             [None, None, Some("\n</think>\n\n")]
+        );
+    }
+
+    fn budget_with_trigger(budget: u32, format: ReasoningFormat, trigger: &str) -> ThinkingBudget {
+        let mut budget = ThinkingBudget::with_state(budget, format, false);
+        budget.watch.tool_triggers = vec![trigger.to_string()];
+        budget
+    }
+
+    /// An open tag inside a tool call's arguments does not start a reasoning block, so the
+    /// budget never inserts its closing text into the call.
+    #[test]
+    fn thinking_budget_ignores_markers_inside_tool_call_arguments() {
+        let mut budget = budget_with_trigger(2, ReasoningFormat::ThinkTags, "<tool_call>");
+        assert_eq!(
+            observe_all(
+                &mut budget,
+                &["<tool_call>", "{\"a\":\"", "<think>", "p", "q", "r", "\"}"]
+            ),
+            [None; 7]
+        );
+        let mut budget = budget_with_trigger(2, ReasoningFormat::Inkling, inkling::TOOL_JSON);
+        assert_eq!(
+            observe_all(
+                &mut budget,
+                &[
+                    inkling::HEADER,
+                    "shell",
+                    inkling::TOOL_JSON,
+                    "{\"args\":\"",
+                    inkling::THINK,
+                    "p",
+                    "q",
+                    "r",
+                ]
+            ),
+            [None; 8]
+        );
+    }
+
+    /// Before a tool call starts the budget works as without tools.
+    #[test]
+    fn thinking_budget_still_closes_reasoning_before_a_tool_call() {
+        let mut budget = budget_with_trigger(2, ReasoningFormat::ThinkTags, "<tool_call>");
+        assert_eq!(
+            observe_all(&mut budget, &["<think>", "a", "b"]),
+            [None, None, Some("\n</think>\n\n")]
+        );
+        assert_eq!(
+            observe_all(&mut budget, &["<tool_call>", "<think>", "c", "d"]),
+            [None; 4]
         );
     }
 
@@ -966,6 +1136,45 @@ mod inkling_stream_tests {
     #[test]
     fn markers_inside_a_tool_call_json_string_stay_in_the_call() {
         let reply = "<|message_model|>shell<|content_invoke_tool_json|>{\"name\":\"shell\",\"args\":{\"command\":\"echo '<|end_message|><|message_model|><|content_text|>leak' \\\"}\\\"\"}}<|end_message|>\
+            <|message_model|><|content_text|>Done.<|end_message|>";
+        for size in [1, 2, 3, 7, reply.len()] {
+            let chars: Vec<char> = reply.chars().collect();
+            let pieces = chars
+                .chunks(size)
+                .map(|chunk| chunk.iter().collect::<String>())
+                .collect::<Vec<_>>();
+            assert_eq!(
+                run(pieces),
+                (String::new(), "Done.".to_string()),
+                "pieces of {size} chars"
+            );
+        }
+    }
+
+    /// Text before the first header is answer text, as when the reply is parsed whole; text
+    /// between blocks belongs to none.
+    #[test]
+    fn text_before_the_first_header_is_the_answer_like_the_whole_reply_parser() {
+        let reply = format!("Hello.{REPLY}\n stray");
+        let whole = crate::chat_format::parse_inkling_blocks(&reply);
+        for size in [1, 2, 3, 7, reply.len()] {
+            let chars: Vec<char> = reply.chars().collect();
+            let pieces = chars
+                .chunks(size)
+                .map(|chunk| chunk.iter().collect::<String>())
+                .collect::<Vec<_>>();
+            let (thinking, content) = run(pieces);
+            assert_eq!(thinking, "I should look.", "pieces of {size} chars");
+            assert_eq!(content, "Hello.Let me begin.", "pieces of {size} chars");
+        }
+        assert_eq!(whole.content, "Hello.\nLet me begin.");
+    }
+
+    /// A call value that is not an object is skipped up to the end marker outside its strings,
+    /// however the pieces split.
+    #[test]
+    fn a_non_object_call_value_quoting_framing_stays_in_the_call() {
+        let reply = "<|message_model|>shell<|content_invoke_tool_json|>\"a <|end_message|><|message_model|><|content_text|>leak\"<|end_message|>\
             <|message_model|><|content_text|>Done.<|end_message|>";
         for size in [1, 2, 3, 7, reply.len()] {
             let chars: Vec<char> = reply.chars().collect();

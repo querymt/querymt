@@ -50,6 +50,15 @@
   once per process and no longer on every provider build, which could swap the
   logger while another model was generating. The fit's logger swap in
   `llama-cpp-2` is serialized (see its `lock_logger`).
+- **llama.cpp: replies read in the format they were sampled in.** A tool call cut off
+  or malformed inside its JSON no longer lets marker text in its arguments be read as
+  further calls or answer text, and `thinking_budget` no longer reacts to reasoning
+  markers inside a tool call's arguments. With tools, the tool grammar's format also
+  decides whether the reply is read as Inkling. Plain non-streaming chat calls render
+  the chat template like streaming ones (thinking settings, reasoning effort, the reply
+  starting inside reasoning, `reasoning_tokens`), and retry with a plain-text prompt
+  when the reply holds format markers only. Speculative tool streaming no longer sends
+  the reasoning twice.
 - **llama.cpp: memory fit for linked MTP pairs.** Documented that the fit counts
   the draft context's compute buffers in full although a linked draft shares
   the target's, so its estimate is slightly high.

@@ -13,7 +13,7 @@ use crate::tools::sampler::{SamplingParams, build_fallback_sampler, build_standa
 use futures::channel::mpsc;
 use llama_cpp_2::context::params::LlamaContextParams;
 use llama_cpp_2::llama_batch::LlamaBatch;
-use llama_cpp_2::model::{LlamaChatMessage, LlamaModel};
+use llama_cpp_2::model::LlamaModel;
 use llama_cpp_2::mtmd::{
     MtmdBitmap, MtmdContext, MtmdInputChunkType, MtmdInputChunks, MtmdInputText,
 };
@@ -22,61 +22,6 @@ use querymt::chat::ChatMessage;
 use querymt::error::LLMError;
 use std::collections::HashSet;
 use std::sync::Arc;
-
-/// Build a prompt from chat messages using optional chat template.
-pub(crate) fn build_prompt_with(
-    model: &Arc<LlamaModel>,
-    cfg: &LlamaCppConfig,
-    messages: &[ChatMessage],
-    use_chat_template: bool,
-    media_marker: Option<&str>,
-) -> Result<(String, bool), LLMError> {
-    if !use_chat_template {
-        let prompt = messages::messages_to_text(cfg, messages)?;
-        return Ok((prompt, false));
-    }
-
-    // Try to use the JSON-based chat template approach for better consistency
-    // with tool-aware conversations
-    let (messages_json, _media_count) = messages::messages_to_json(cfg, messages, media_marker)?;
-    let json_messages: Vec<serde_json::Value> = serde_json::from_str(&messages_json)
-        .map_err(|e| LLMError::ProviderError(format!("Failed to parse messages JSON: {}", e)))?;
-
-    // Convert JSON messages to LlamaChatMessage format
-    let mut chat_messages = Vec::new();
-    for json_msg in json_messages {
-        let role = json_msg["role"]
-            .as_str()
-            .ok_or_else(|| LLMError::ProviderError("Missing role in message".into()))?
-            .to_string();
-        let content = json_msg["content"].as_str().unwrap_or("").to_string();
-        chat_messages.push(
-            LlamaChatMessage::new(role, content)
-                .map_err(|e| LLMError::InvalidRequest(e.to_string()))?,
-        );
-    }
-
-    if let Ok(template) = model.chat_template(cfg.chat_template.as_deref())
-        && let Ok(prompt) = model.apply_chat_template(&template, &chat_messages, true)
-    {
-        return Ok((prompt, true));
-    }
-
-    // Fall back to simple text concatenation
-    let prompt = messages::messages_to_text(cfg, messages)?;
-    Ok((prompt, false))
-}
-
-/// Build a prompt using the configured use_chat_template setting.
-pub(crate) fn build_prompt(
-    model: &Arc<LlamaModel>,
-    cfg: &LlamaCppConfig,
-    messages: &[ChatMessage],
-    media_marker: Option<&str>,
-) -> Result<(String, bool), LLMError> {
-    let use_chat_template = cfg.use_chat_template.unwrap_or(true);
-    build_prompt_with(model, cfg, messages, use_chat_template, media_marker)
-}
 
 /// Build a raw prompt without chat template.
 pub(crate) fn build_raw_prompt(
@@ -205,7 +150,7 @@ pub(crate) fn force_text(
 
 /// Tokenize the template's preserved tokens and keep those that map to a
 /// single token, so they are rendered even when they are special tokens.
-fn preserved_token_set(
+pub(crate) fn preserved_token_set(
     model: &Arc<LlamaModel>,
     preserved_tokens: &[String],
 ) -> HashSet<llama_cpp_2::token::LlamaToken> {
@@ -448,13 +393,15 @@ pub(crate) struct OutputParams {
 /// Generate a complete (non-streaming) completion for `prompt`, using MTP
 /// speculative decoding when configured and no images are attached.
 ///
-/// `preserved_tokens` are special tokens written out as text, such as a chat
-/// format's markers the reply parser reads; a raw completion passes none.
+/// `reply` is the chat format the reply is written in: its preserved tokens (markers the reply
+/// parser reads) are written out as text and its reasoning is counted in
+/// [`Usage::reasoning_tokens`]. A raw completion passes `None`. The thinking budget is not
+/// applied here.
 pub(crate) fn generate<'m>(
     models: Models<'m>,
     cfg: &LlamaCppConfig,
     prompt: &str,
-    preserved_tokens: &[String],
+    reply: Option<&ChatTemplateResult>,
     limits: OutputParams,
     media: MediaInputs<'_>,
     mut slot: Option<&mut TargetSlot<'m>>,
@@ -463,7 +410,7 @@ pub(crate) fn generate<'m>(
         models,
         cfg,
         prompt,
-        preserved_tokens,
+        reply,
         limits,
         media,
         slot.as_deref_mut(),
@@ -490,7 +437,7 @@ fn generate_inner<'a, 'm>(
     models: Models<'m>,
     cfg: &LlamaCppConfig,
     prompt: &str,
-    preserved_tokens: &[String],
+    reply: Option<&ChatTemplateResult>,
     limits: OutputParams,
     media: MediaInputs<'_>,
     slot: Option<&'a mut TargetSlot<'m>>,
@@ -504,6 +451,8 @@ fn generate_inner<'a, 'm>(
         ctx: mm_ctx,
         bitmaps,
     } = media;
+    let preserved_tokens = reply.map_or(&[][..], |reply| reply.preserved_tokens.as_slice());
+    let mut reasoning = reply.map(ChatTemplateResult::reasoning_counter);
     if cfg.speculative.is_some() && bitmaps.is_empty() {
         let mut output = String::new();
         let mut decoder = encoding_rs::UTF_8.new_decoder();
@@ -519,18 +468,23 @@ fn generate_inner<'a, 'm>(
             slot,
             &|| false,
             |token| {
-                output.push_str(&decode_token_piece(model, &mut decoder, &preserved, token)?);
+                let piece = decode_token_piece(model, &mut decoder, &preserved, token)?;
+                if let Some(reasoning) = reasoning.as_mut() {
+                    reasoning.observe(&piece);
+                }
+                output.push_str(&piece);
                 Ok(None)
             },
         )?;
+        let (output_tokens, reasoning_tokens) = split_reasoning(&reasoning, stats.output_tokens);
         return Ok(GeneratedText {
             text: output,
             usage: Usage {
                 input_tokens: stats.input_tokens,
-                output_tokens: stats.output_tokens,
+                output_tokens,
                 cache_read: stats.cache_read,
                 cache_write: 0,
-                reasoning_tokens: 0,
+                reasoning_tokens,
                 cache_write_tiers: None,
             },
             termination: stats.termination,
@@ -706,6 +660,9 @@ fn generate_inner<'a, 'm>(
         }
 
         let chunk = decode_token_piece(model, &mut decoder, &preserved, token)?;
+        if let Some(reasoning) = reasoning.as_mut() {
+            reasoning.observe(&chunk);
+        }
         output.push_str(&chunk);
 
         batch.clear();
@@ -722,6 +679,7 @@ fn generate_inner<'a, 'm>(
         kept.tokens.push(token);
     }
 
+    let (output_tokens, reasoning_tokens) = split_reasoning(&reasoning, output_tokens);
     Ok(GeneratedText {
         text: output,
         usage: Usage {
@@ -729,10 +687,20 @@ fn generate_inner<'a, 'm>(
             output_tokens,
             cache_read: cache_read as u32,
             cache_write: 0,
-            reasoning_tokens: 0,
+            reasoning_tokens,
             cache_write_tiers: None,
         },
         termination,
+    })
+}
+
+/// `(output_tokens, reasoning_tokens)`; without a reply format nothing is reasoning.
+fn split_reasoning(
+    reasoning: &Option<crate::common_chat::ReasoningTokenCounter>,
+    output_tokens: u32,
+) -> (u32, u32) {
+    reasoning.as_ref().map_or((output_tokens, 0), |reasoning| {
+        reasoning.split(output_tokens)
     })
 }
 

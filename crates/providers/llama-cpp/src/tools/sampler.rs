@@ -359,6 +359,25 @@ impl ConstrainedSampler {
     }
 }
 
+/// The sampler of a request rendered with `result`: the configured JSON schema when there is
+/// one, otherwise the tool grammar of `result` (if any).
+pub(crate) fn build_request_sampler(
+    model: &Arc<LlamaModel>,
+    cfg: &crate::config::LlamaCppConfig,
+    result: &ChatTemplateResult,
+    params: &SamplingParams,
+) -> Result<ConstrainedSampler, LLMError> {
+    match cfg.structured_schema() {
+        Some(schema) => build_structured_sampler(model, schema, params),
+        None => build_tool_sampler(
+            model,
+            result,
+            params,
+            cfg.grammar_backend.unwrap_or_default(),
+        ),
+    }
+}
+
 /// Build the sampler used for tool-capable generation.
 pub(crate) fn build_tool_sampler(
     model: &Arc<LlamaModel>,

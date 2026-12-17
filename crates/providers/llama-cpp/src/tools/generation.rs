@@ -1,18 +1,19 @@
 use crate::chat_format::parse_assistant_format_with_tools;
 use crate::common_chat::ChatTemplateResult;
 use crate::config::LlamaCppConfig;
-use crate::generation::{OutputParams, decode_token_piece, release_after_failure};
+use crate::generation::{
+    OutputParams, decode_token_piece, preserved_token_set, release_after_failure,
+};
 use crate::lora::Models;
 use crate::multimodal::MediaInputs;
 use crate::response::{GeneratedText, GenerationTermination};
 use crate::text_context::TargetSlot;
 use crate::tools::prefill::prefill_for_tool_generation;
-use crate::tools::sampler::{SamplingParams, build_structured_sampler, build_tool_sampler};
+use crate::tools::sampler::{SamplingParams, build_request_sampler};
 use llama_cpp_2::llama_batch::LlamaBatch;
 use querymt::Usage;
 use querymt::error::LLMError;
 use querymt_utils::str_utils::{truncate_str, truncate_str_tail};
-use std::collections::HashSet;
 
 /// Generate text with grammar-constrained sampling for tool calls.
 pub(crate) fn generate_with_tools<'m>(
@@ -48,26 +49,11 @@ fn generate_with_tools_inner<'m>(
     } = media;
     if cfg.speculative.is_some() && bitmaps.is_empty() {
         let params = SamplingParams::from_config(cfg, temperature);
-        let sampler = if let Some(schema) = cfg.structured_schema() {
-            build_structured_sampler(model, schema, &params)?
-        } else {
-            build_tool_sampler(
-                model,
-                result,
-                &params,
-                cfg.grammar_backend.unwrap_or_default(),
-            )?
-        };
+        let sampler = build_request_sampler(model, cfg, result, &params)?;
         let mut output = String::new();
         let mut reasoning = result.reasoning_counter();
         let mut decoder = encoding_rs::UTF_8.new_decoder();
-        let mut preserved = HashSet::new();
-        for value in &result.preserved_tokens {
-            let tokens = model.vocab().tokenize(value.as_bytes(), false, true);
-            if tokens.len() == 1 {
-                preserved.insert(tokens[0]);
-            }
-        }
+        let preserved = preserved_token_set(model, &result.preserved_tokens);
         let stats = crate::mtp::run_mtp(
             models,
             cfg,
@@ -143,26 +129,10 @@ fn generate_with_tools_inner<'m>(
 
     let mut batch = LlamaBatch::new(state.bounds.n_batch, 1);
 
-    // Build preserved token set for special handling
-    let mut preserved = HashSet::new();
-    for token_str in &result.preserved_tokens {
-        let tokens = model.vocab().tokenize(token_str.as_bytes(), false, true);
-        if tokens.len() == 1 {
-            preserved.insert(tokens[0]);
-        }
-    }
+    let preserved = preserved_token_set(model, &result.preserved_tokens);
 
     let params = SamplingParams::from_config(cfg, temperature);
-    let mut sampler = if let Some(schema) = cfg.structured_schema() {
-        build_structured_sampler(model, schema, &params)?
-    } else {
-        build_tool_sampler(
-            model,
-            result,
-            &params,
-            cfg.grammar_backend.unwrap_or_default(),
-        )?
-    };
+    let mut sampler = build_request_sampler(model, cfg, result, &params)?;
     let mut output_tokens = 0u32;
     let mut reasoning = result.reasoning_counter();
     let mut output = String::new();
