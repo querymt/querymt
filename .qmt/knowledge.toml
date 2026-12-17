@@ -29,7 +29,6 @@ exclude = []
 include = [
   "crates/agent-kernel/src/agent/execution/*.rs",
   "crates/agent-kernel/src/agent/repository_delivery.rs",
-  "crates/agent-kernel/src/knowledge/*.rs",
   "crates/agent-kernel/src/session/*.rs",
   "crates/agent-core/src/session/*.rs",
   "crates/agent-services/src/session/*.rs",

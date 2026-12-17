@@ -16,7 +16,7 @@
 #   F_SQLITE         crates/agent-sqlite
 #   F_SERVICES       crates/agent-services
 #   F_CONFIG         crates/agent-config
-#   F_KERNEL        crates/agent-kernel
+#   F_KERNEL         crates/agent-kernel
 #   F_MESH           crates/agent-mesh
 #   F_SCHEDULER      crates/agent-scheduler
 #   F_HOOKS          crates/agent-hooks
@@ -40,7 +40,7 @@
 #   sqlite    <- services (dev), config (via services), kernel (dev), mesh (dev), scheduler (dev), agent
 #   services  <- config, kernel, mesh, scheduler, agent
 #   config    <- kernel, agent
-#   kernel   <- mesh, scheduler, hooks, worktree, delegation, skills, dotagents, providers, middleware, acp, agent
+#   kernel    <- mesh, scheduler, hooks, worktree, delegation, skills, dotagents, providers, middleware, acp, agent
 #   providers <- mesh (dev), agent
 #   mesh      <- agent
 #   scheduler <- agent
