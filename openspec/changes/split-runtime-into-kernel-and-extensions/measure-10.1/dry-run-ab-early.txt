@@ -1,0 +1,135 @@
+# ab-runner.sh early; dry-run=1; worktree /Users/wiking/.qmt/worktrees/f75e5920a7749002/01a28369-5e25-7333-a41f-c4e21f759d45; log /Users/wiking/.qmt/worktrees/f75e5920a7749002/01a28369-5e25-7333-a41f-c4e21f759d45/openspec/changes/split-runtime-into-kernel-and-extensions/measure-10.1/raw-ab.tsv; keep directory /Users/wiking/m10-keep
+# RUSTC_WRAPPER=sccache
+# no .cargo in /tmp/.cargo, /private/.cargo, /private/tmp/.cargo
+# measuring worktree commit 0ede6adf9; git worktree list | wc -l = 39 (must be the same at the end)
++ rustc -V
++ mkdir -p /Users/wiking/m10-keep /tmp/m10-ab
++ git status --short -- . :\(exclude,glob\)openspec/changes/split-runtime-into-kernel-and-extensions/measure-10.1/raw-\*
+# stop (exit 5) if that output is not empty
+# wait_idle: uptime 1-minute load < 3 and no cargo/rustc/rustdoc/cargo-nextest in ps; poll 15 s, cap 900 s, then exit 4, nothing measured
++ pmset -g batt
++ pmset -g
+# stop (exit 7) unless 'pmset -g batt' says 'AC Power' and 'pmset -g' has neither 'lowpowermode 1' nor 'powermode 1' (low power)
++ append to openspec/changes/split-runtime-into-kernel-and-extensions/measure-10.1/raw-ab.tsv: <date>	<rustc -V>	<load>	0ede6adf9	session/pmset-batt	<pmset -g batt>
++ append to openspec/changes/split-runtime-into-kernel-and-extensions/measure-10.1/raw-ab.tsv: <date>	<rustc -V>	<load>	0ede6adf9	session/pmset-g	<pmset -g, low power mode and power mode lines>
++ append to openspec/changes/split-runtime-into-kernel-and-extensions/measure-10.1/raw-ab.tsv: <date>	<rustc -V>	<load>	0ede6adf9	session/start	mode=early worktrees=39
+# if /Users/wiking/m10-keep/turn_step-52b6f4ca8 exists, its sha256 equals the one logged for 'build/52b6f4ca8' and that line has the same rustc -V: reuse it, no build. Otherwise:
+# build side head at 52b6f4ca8 (worktree /tmp/m10-ab/at-head, target /tmp/m10-ab/target-head)
++ df -h /tmp
+# stop (exit 6) if the Avail column of df -k /tmp is below 60 GiB (62914560 KiB)
+# wait_idle: uptime 1-minute load < 3 and no cargo/rustc/rustdoc/cargo-nextest in ps; poll 15 s, cap 900 s, then exit 4, nothing measured
++ git worktree add --detach /tmp/m10-ab/at-head 52b6f4ca8
++ bash -c 'cd "$1" && CARGO_TARGET_DIR="$2" exec cargo bench -p querymt-agent --bench turn_step --features "$3" --no-run' /tmp/m10-ab/at-head /tmp/m10-ab/target-head dashboard-server,oauth,zbus-secret-service,systemd-credentials,remote 
+# the executable path is read from the line 'Executable benches/turn_step.rs (<path>)' of the build output
++ shasum -a 256 /tmp/m10-ab/target-head/release/deps/turn_step-\<hash\>
++ cp /tmp/m10-ab/target-head/release/deps/turn_step-\<hash\> /Users/wiking/m10-keep/turn_step-52b6f4ca8
++ shasum -a 256 /Users/wiking/m10-keep/turn_step-52b6f4ca8
++ append to openspec/changes/split-runtime-into-kernel-and-extensions/measure-10.1/raw-ab.tsv: <date>	<rustc -V>	<load>	0ede6adf9	build/52b6f4ca8	side=head commit=52b6f4ca8 built=/tmp/m10-ab/target-head/release/deps/turn_step-<hash> kept=/Users/wiking/m10-keep/turn_step-52b6f4ca8 sha256=<sha256> rustc=<rustc -V>
++ du -sh /tmp/m10-ab/at-head
++ append to openspec/changes/split-runtime-into-kernel-and-extensions/measure-10.1/raw-ab.tsv: <date>	<rustc -V>	<load>	0ede6adf9	size/head-worktree	<du -sh /tmp/m10-ab/at-head>
++ git worktree remove --force /tmp/m10-ab/at-head
++ rm -rf /tmp/m10-ab/at-head
++ du -sh /tmp/m10-ab/target-head
++ append to openspec/changes/split-runtime-into-kernel-and-extensions/measure-10.1/raw-ab.tsv: <date>	<rustc -V>	<load>	0ede6adf9	size/head-target	<du -sh /tmp/m10-ab/target-head>
++ rm -rf /tmp/m10-ab/target-head
+# if /Users/wiking/m10-keep/turn_step-2f4898d83 exists, its sha256 equals the one logged for 'build/2f4898d83' and that line has the same rustc -V: reuse it, no build. Otherwise:
+# build side old at 2f4898d83 (worktree /tmp/m10-ab/at-old, target /tmp/m10-ab/target-old)
++ df -h /tmp
+# stop (exit 6) if the Avail column of df -k /tmp is below 60 GiB (62914560 KiB)
+# wait_idle: uptime 1-minute load < 3 and no cargo/rustc/rustdoc/cargo-nextest in ps; poll 15 s, cap 900 s, then exit 4, nothing measured
++ git worktree add --detach /tmp/m10-ab/at-old 2f4898d83
++ bash -c 'cd "$1" && CARGO_TARGET_DIR="$2" exec cargo bench -p querymt-agent --bench turn_step --features "$3" --no-run' /tmp/m10-ab/at-old /tmp/m10-ab/target-old dashboard-server,oauth,zbus-secret-service,systemd-credentials,remote 
+# the executable path is read from the line 'Executable benches/turn_step.rs (<path>)' of the build output
++ shasum -a 256 /tmp/m10-ab/target-old/release/deps/turn_step-\<hash\>
++ cp /tmp/m10-ab/target-old/release/deps/turn_step-\<hash\> /Users/wiking/m10-keep/turn_step-2f4898d83
++ shasum -a 256 /Users/wiking/m10-keep/turn_step-2f4898d83
++ append to openspec/changes/split-runtime-into-kernel-and-extensions/measure-10.1/raw-ab.tsv: <date>	<rustc -V>	<load>	0ede6adf9	build/2f4898d83	side=old commit=2f4898d83 built=/tmp/m10-ab/target-old/release/deps/turn_step-<hash> kept=/Users/wiking/m10-keep/turn_step-2f4898d83 sha256=<sha256> rustc=<rustc -V>
++ du -sh /tmp/m10-ab/at-old
++ append to openspec/changes/split-runtime-into-kernel-and-extensions/measure-10.1/raw-ab.tsv: <date>	<rustc -V>	<load>	0ede6adf9	size/old-worktree	<du -sh /tmp/m10-ab/at-old>
++ git worktree remove --force /tmp/m10-ab/at-old
++ rm -rf /tmp/m10-ab/at-old
+# target /tmp/m10-ab/target-old is kept (the user's Q1: the 2f4898d83 target directory stays between the two runs)
++ du -sh /tmp/m10-ab/target-old
++ append to openspec/changes/split-runtime-into-kernel-and-extensions/measure-10.1/raw-ab.tsv: <date>	<rustc -V>	<load>	0ede6adf9	size/old-target-kept	<du -sh /tmp/m10-ab/target-old>
+# first rounds, order A B B A A B (A = head 52b6f4ca8, B = 2f4898d83)
+# wait_idle: uptime 1-minute load < 3 and no cargo/rustc/rustdoc/cargo-nextest in ps; poll 15 s, cap 900 s, then exit 4, nothing measured
++ env CRITERION_HOME=/tmp/m10-ab/criterion-head /Users/wiking/m10-keep/turn_step-52b6f4ca8 --bench messages_400_images
+# (cwd: crates/agent of the measuring worktree) the output must have a 'time: [low mid high]' line (else exit 8); the value of the run is the middle one
++ append to openspec/changes/split-runtime-into-kernel-and-extensions/measure-10.1/raw-ab.tsv: <date>	<rustc -V>	<load>	0ede6adf9	run1/head	commit=52b6f4ca8 low=<ms> mid=<ms> high=<ms> raw=<the time: line>
+# wait_idle: uptime 1-minute load < 3 and no cargo/rustc/rustdoc/cargo-nextest in ps; poll 15 s, cap 900 s, then exit 4, nothing measured
++ env CRITERION_HOME=/tmp/m10-ab/criterion-old /Users/wiking/m10-keep/turn_step-2f4898d83 --bench messages_400_images
+# (cwd: crates/agent of the measuring worktree) the output must have a 'time: [low mid high]' line (else exit 8); the value of the run is the middle one
++ append to openspec/changes/split-runtime-into-kernel-and-extensions/measure-10.1/raw-ab.tsv: <date>	<rustc -V>	<load>	0ede6adf9	run2/old	commit=2f4898d83 low=<ms> mid=<ms> high=<ms> raw=<the time: line>
+# wait_idle: uptime 1-minute load < 3 and no cargo/rustc/rustdoc/cargo-nextest in ps; poll 15 s, cap 900 s, then exit 4, nothing measured
++ env CRITERION_HOME=/tmp/m10-ab/criterion-old /Users/wiking/m10-keep/turn_step-2f4898d83 --bench messages_400_images
+# (cwd: crates/agent of the measuring worktree) the output must have a 'time: [low mid high]' line (else exit 8); the value of the run is the middle one
++ append to openspec/changes/split-runtime-into-kernel-and-extensions/measure-10.1/raw-ab.tsv: <date>	<rustc -V>	<load>	0ede6adf9	run3/old	commit=2f4898d83 low=<ms> mid=<ms> high=<ms> raw=<the time: line>
+# wait_idle: uptime 1-minute load < 3 and no cargo/rustc/rustdoc/cargo-nextest in ps; poll 15 s, cap 900 s, then exit 4, nothing measured
++ env CRITERION_HOME=/tmp/m10-ab/criterion-head /Users/wiking/m10-keep/turn_step-52b6f4ca8 --bench messages_400_images
+# (cwd: crates/agent of the measuring worktree) the output must have a 'time: [low mid high]' line (else exit 8); the value of the run is the middle one
++ append to openspec/changes/split-runtime-into-kernel-and-extensions/measure-10.1/raw-ab.tsv: <date>	<rustc -V>	<load>	0ede6adf9	run4/head	commit=52b6f4ca8 low=<ms> mid=<ms> high=<ms> raw=<the time: line>
+# wait_idle: uptime 1-minute load < 3 and no cargo/rustc/rustdoc/cargo-nextest in ps; poll 15 s, cap 900 s, then exit 4, nothing measured
++ env CRITERION_HOME=/tmp/m10-ab/criterion-head /Users/wiking/m10-keep/turn_step-52b6f4ca8 --bench messages_400_images
+# (cwd: crates/agent of the measuring worktree) the output must have a 'time: [low mid high]' line (else exit 8); the value of the run is the middle one
++ append to openspec/changes/split-runtime-into-kernel-and-extensions/measure-10.1/raw-ab.tsv: <date>	<rustc -V>	<load>	0ede6adf9	run5/head	commit=52b6f4ca8 low=<ms> mid=<ms> high=<ms> raw=<the time: line>
+# wait_idle: uptime 1-minute load < 3 and no cargo/rustc/rustdoc/cargo-nextest in ps; poll 15 s, cap 900 s, then exit 4, nothing measured
++ env CRITERION_HOME=/tmp/m10-ab/criterion-old /Users/wiking/m10-keep/turn_step-2f4898d83 --bench messages_400_images
+# (cwd: crates/agent of the measuring worktree) the output must have a 'time: [low mid high]' line (else exit 8); the value of the run is the middle one
++ append to openspec/changes/split-runtime-into-kernel-and-extensions/measure-10.1/raw-ab.tsv: <date>	<rustc -V>	<load>	0ede6adf9	run6/old	commit=2f4898d83 low=<ms> mid=<ms> high=<ms> raw=<the time: line>
+# stats early-6: per side the mean of the mid values, spread (max - min) / mean, low/mid/high of every run; gap = (A - B) / B in %, in ms per run and in ms per model request (6 per run); RERUN=1 if a spread is above 3% or the gap is in [+3%, +7%]; SPREAD=1 if a spread is above 3%; FIRE=1 if the gap is above +5%
++ append to openspec/changes/split-runtime-into-kernel-and-extensions/measure-10.1/raw-ab.tsv: <date>	<rustc -V>	<load>	0ede6adf9	stats/early-6	<mean, spread, gap, RERUN, FIRE>
+# (only if RERUN=1) three more per side in the same session, order B A A B B A; all six runs are used
+# wait_idle: uptime 1-minute load < 3 and no cargo/rustc/rustdoc/cargo-nextest in ps; poll 15 s, cap 900 s, then exit 4, nothing measured
++ env CRITERION_HOME=/tmp/m10-ab/criterion-old /Users/wiking/m10-keep/turn_step-2f4898d83 --bench messages_400_images
+# (cwd: crates/agent of the measuring worktree) the output must have a 'time: [low mid high]' line (else exit 8); the value of the run is the middle one
++ append to openspec/changes/split-runtime-into-kernel-and-extensions/measure-10.1/raw-ab.tsv: <date>	<rustc -V>	<load>	0ede6adf9	run7/old	commit=2f4898d83 low=<ms> mid=<ms> high=<ms> raw=<the time: line>
+# wait_idle: uptime 1-minute load < 3 and no cargo/rustc/rustdoc/cargo-nextest in ps; poll 15 s, cap 900 s, then exit 4, nothing measured
++ env CRITERION_HOME=/tmp/m10-ab/criterion-head /Users/wiking/m10-keep/turn_step-52b6f4ca8 --bench messages_400_images
+# (cwd: crates/agent of the measuring worktree) the output must have a 'time: [low mid high]' line (else exit 8); the value of the run is the middle one
++ append to openspec/changes/split-runtime-into-kernel-and-extensions/measure-10.1/raw-ab.tsv: <date>	<rustc -V>	<load>	0ede6adf9	run8/head	commit=52b6f4ca8 low=<ms> mid=<ms> high=<ms> raw=<the time: line>
+# wait_idle: uptime 1-minute load < 3 and no cargo/rustc/rustdoc/cargo-nextest in ps; poll 15 s, cap 900 s, then exit 4, nothing measured
++ env CRITERION_HOME=/tmp/m10-ab/criterion-head /Users/wiking/m10-keep/turn_step-52b6f4ca8 --bench messages_400_images
+# (cwd: crates/agent of the measuring worktree) the output must have a 'time: [low mid high]' line (else exit 8); the value of the run is the middle one
++ append to openspec/changes/split-runtime-into-kernel-and-extensions/measure-10.1/raw-ab.tsv: <date>	<rustc -V>	<load>	0ede6adf9	run9/head	commit=52b6f4ca8 low=<ms> mid=<ms> high=<ms> raw=<the time: line>
+# wait_idle: uptime 1-minute load < 3 and no cargo/rustc/rustdoc/cargo-nextest in ps; poll 15 s, cap 900 s, then exit 4, nothing measured
++ env CRITERION_HOME=/tmp/m10-ab/criterion-old /Users/wiking/m10-keep/turn_step-2f4898d83 --bench messages_400_images
+# (cwd: crates/agent of the measuring worktree) the output must have a 'time: [low mid high]' line (else exit 8); the value of the run is the middle one
++ append to openspec/changes/split-runtime-into-kernel-and-extensions/measure-10.1/raw-ab.tsv: <date>	<rustc -V>	<load>	0ede6adf9	run10/old	commit=2f4898d83 low=<ms> mid=<ms> high=<ms> raw=<the time: line>
+# wait_idle: uptime 1-minute load < 3 and no cargo/rustc/rustdoc/cargo-nextest in ps; poll 15 s, cap 900 s, then exit 4, nothing measured
++ env CRITERION_HOME=/tmp/m10-ab/criterion-old /Users/wiking/m10-keep/turn_step-2f4898d83 --bench messages_400_images
+# (cwd: crates/agent of the measuring worktree) the output must have a 'time: [low mid high]' line (else exit 8); the value of the run is the middle one
++ append to openspec/changes/split-runtime-into-kernel-and-extensions/measure-10.1/raw-ab.tsv: <date>	<rustc -V>	<load>	0ede6adf9	run11/old	commit=2f4898d83 low=<ms> mid=<ms> high=<ms> raw=<the time: line>
+# wait_idle: uptime 1-minute load < 3 and no cargo/rustc/rustdoc/cargo-nextest in ps; poll 15 s, cap 900 s, then exit 4, nothing measured
++ env CRITERION_HOME=/tmp/m10-ab/criterion-head /Users/wiking/m10-keep/turn_step-52b6f4ca8 --bench messages_400_images
+# (cwd: crates/agent of the measuring worktree) the output must have a 'time: [low mid high]' line (else exit 8); the value of the run is the middle one
++ append to openspec/changes/split-runtime-into-kernel-and-extensions/measure-10.1/raw-ab.tsv: <date>	<rustc -V>	<load>	0ede6adf9	run12/head	commit=52b6f4ca8 low=<ms> mid=<ms> high=<ms> raw=<the time: line>
+# stats early-all: per side the mean of the mid values, spread (max - min) / mean, low/mid/high of every run; gap = (A - B) / B in %, in ms per run and in ms per model request (6 per run); RERUN=1 if a spread is above 3% or the gap is in [+3%, +7%]; SPREAD=1 if a spread is above 3%; FIRE=1 if the gap is above +5%
++ append to openspec/changes/split-runtime-into-kernel-and-extensions/measure-10.1/raw-ab.tsv: <date>	<rustc -V>	<load>	0ede6adf9	stats/early-all	<mean, spread, gap, RERUN, FIRE>
+# (only if FIRE=1, a gap above +5% over all runs) the profiles, the head and then the old binary, nothing else on the image case
+# profile side head (52b6f4ca8)
++ /Users/wiking/m10-keep/turn_step-52b6f4ca8 --help
+# if the --help output has no --profile-time: sample during the normal measurement instead and say so (the script then runs: /Users/wiking/m10-keep/turn_step-52b6f4ca8 --bench messages_400_images)
+# wait_idle: uptime 1-minute load < 3 and no cargo/rustc/rustdoc/cargo-nextest in ps; poll 15 s, cap 900 s, then exit 4, nothing measured
++ env CRITERION_HOME=/tmp/m10-ab/criterion-head /Users/wiking/m10-keep/turn_step-52b6f4ca8 --bench --profile-time 40 messages_400_images &   # in the background, cwd crates/agent of the measuring worktree
++ sleep 5
++ /usr/bin/sample <pid of the bench> 30 -file /Users/wiking/m10-keep/sample-early-52b6f4ca8.txt
+# stop (exit 7) if sample cannot attach; then wait for the bench to end
++ append to openspec/changes/split-runtime-into-kernel-and-extensions/measure-10.1/raw-ab.tsv: <date>	<rustc -V>	<load>	0ede6adf9	profile/head	commit=52b6f4ca8 sample=/Users/wiking/m10-keep/sample-early-52b6f4ca8.txt
+# profile side old (2f4898d83)
++ /Users/wiking/m10-keep/turn_step-2f4898d83 --help
+# if the --help output has no --profile-time: sample during the normal measurement instead and say so (the script then runs: /Users/wiking/m10-keep/turn_step-2f4898d83 --bench messages_400_images)
+# wait_idle: uptime 1-minute load < 3 and no cargo/rustc/rustdoc/cargo-nextest in ps; poll 15 s, cap 900 s, then exit 4, nothing measured
++ env CRITERION_HOME=/tmp/m10-ab/criterion-old /Users/wiking/m10-keep/turn_step-2f4898d83 --bench --profile-time 40 messages_400_images &   # in the background, cwd crates/agent of the measuring worktree
++ sleep 5
++ /usr/bin/sample <pid of the bench> 30 -file /Users/wiking/m10-keep/sample-early-2f4898d83.txt
+# stop (exit 7) if sample cannot attach; then wait for the bench to end
++ append to openspec/changes/split-runtime-into-kernel-and-extensions/measure-10.1/raw-ab.tsv: <date>	<rustc -V>	<load>	0ede6adf9	profile/old	commit=2f4898d83 sample=/Users/wiking/m10-keep/sample-early-2f4898d83.txt
++ du -sh /tmp/m10-ab/criterion-head
++ append to openspec/changes/split-runtime-into-kernel-and-extensions/measure-10.1/raw-ab.tsv: <date>	<rustc -V>	<load>	0ede6adf9	size/criterion-head	<du -sh /tmp/m10-ab/criterion-head>
++ rm -rf /tmp/m10-ab/criterion-head
++ du -sh /tmp/m10-ab/criterion-old
++ append to openspec/changes/split-runtime-into-kernel-and-extensions/measure-10.1/raw-ab.tsv: <date>	<rustc -V>	<load>	0ede6adf9	size/criterion-old	<du -sh /tmp/m10-ab/criterion-old>
++ rm -rf /tmp/m10-ab/criterion-old
++ git worktree list
+# stop (exit 7) if 'git worktree list | wc -l' is not 39
+# a real run exits 3 here (3 = the rule fired); the dry run exits 0

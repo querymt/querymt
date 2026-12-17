@@ -1,0 +1,50 @@
+# fresh-worktree.sh; dry-run=1; worktree /Users/wiking/.qmt/worktrees/f75e5920a7749002/01a28369-5e25-7333-a41f-c4e21f759d45; log /Users/wiking/.qmt/worktrees/f75e5920a7749002/01a28369-5e25-7333-a41f-c4e21f759d45/openspec/changes/split-runtime-into-kernel-and-extensions/measure-10.1/raw-fresh.tsv; sccache log /Users/wiking/.qmt/worktrees/f75e5920a7749002/01a28369-5e25-7333-a41f-c4e21f759d45/openspec/changes/split-runtime-into-kernel-and-extensions/measure-10.1/raw-fresh-sccache.txt
+# RUSTC_WRAPPER=sccache
+# no .cargo in /tmp/.cargo, /private/.cargo, /private/tmp/.cargo
+# PYO3_PYTHON=/opt/homebrew/bin/python3.15 (as in 8.10)
+# measuring worktree commit 0ede6adf9; git worktree list | wc -l = 39 (must be the same at the end)
++ rustc -V
++ git status --short -- . :\(exclude,glob\)openspec/changes/split-runtime-into-kernel-and-extensions/measure-10.1/raw-\*
+# stop (exit 5) if that output is not empty
++ append to openspec/changes/split-runtime-into-kernel-and-extensions/measure-10.1/raw-fresh.tsv: <date>	<rustc -V>	<load>	0ede6adf9	session/start	old=063141420 head= timings=1 no_old=0 worktrees=39
++ mkdir -p /Users/wiking/m10-keep
+# empty-target --timings record: one empty target /tmp/m10-timings-target, three commands in this order, run from the measuring worktree (commit 0ede6adf9)
++ df -h /tmp
+# stop (exit 6) if the Avail column of df -k /tmp is below 60 GiB (62914560 KiB)
+# wait_idle: uptime 1-minute load < 3 and no cargo/rustc/rustdoc/cargo-nextest in ps; poll 15 s, cap 900 s, then exit 4, nothing measured
++ git status --short -- . :\(exclude,glob\)openspec/changes/split-runtime-into-kernel-and-extensions/measure-10.1/raw-\*
+# stop (exit 5) if that output is not empty
++ bash -c 'cd "$1" && export CARGO_TARGET_DIR="$2" && shift 2 && exec /usr/bin/time -l "$@"' /Users/wiking/.qmt/worktrees/f75e5920a7749002/01a28369-5e25-7333-a41f-c4e21f759d45 /tmp/m10-timings-target cargo build -p querymt-agent-kernel --timings 
++ cp /tmp/m10-timings-target/cargo-timings/cargo-timing.html /Users/wiking/m10-keep/timings-empty-1-kernel-lib.html
+# result: real, user, sys, maximum resident set size from /usr/bin/time -l; whether 'Compiling querymt-agent-kernel' is in the output (compiled, not fresh); exit status
++ append to openspec/changes/split-runtime-into-kernel-and-extensions/measure-10.1/raw-fresh.tsv: <date>	<rustc -V>	<load>	0ede6adf9	timings-empty/1-kernel-lib	commit=0ede6adf9 real=<s> user=<s> sys=<s> max_rss_bytes=<bytes> kernel_compiled=<0|1> exit=0 html=/Users/wiking/m10-keep/timings-empty-1-kernel-lib.html
++ git status --short -- . :\(exclude,glob\)openspec/changes/split-runtime-into-kernel-and-extensions/measure-10.1/raw-\*
+# stop (exit 5) if that output is not empty
++ df -h /tmp
+# stop (exit 6) if the Avail column of df -k /tmp is below 60 GiB (62914560 KiB)
+# wait_idle: uptime 1-minute load < 3 and no cargo/rustc/rustdoc/cargo-nextest in ps; poll 15 s, cap 900 s, then exit 4, nothing measured
++ git status --short -- . :\(exclude,glob\)openspec/changes/split-runtime-into-kernel-and-extensions/measure-10.1/raw-\*
+# stop (exit 5) if that output is not empty
++ bash -c 'cd "$1" && export CARGO_TARGET_DIR="$2" && shift 2 && exec /usr/bin/time -l "$@"' /Users/wiking/.qmt/worktrees/f75e5920a7749002/01a28369-5e25-7333-a41f-c4e21f759d45 /tmp/m10-timings-target cargo test -p querymt-agent-kernel --lib --tests --no-run --timings 
++ cp /tmp/m10-timings-target/cargo-timings/cargo-timing.html /Users/wiking/m10-keep/timings-empty-2-kernel-test.html
+# result: real, user, sys, maximum resident set size from /usr/bin/time -l; whether 'Compiling querymt-agent-kernel' is in the output (compiled, not fresh); exit status
++ append to openspec/changes/split-runtime-into-kernel-and-extensions/measure-10.1/raw-fresh.tsv: <date>	<rustc -V>	<load>	0ede6adf9	timings-empty/2-kernel-test	commit=0ede6adf9 real=<s> user=<s> sys=<s> max_rss_bytes=<bytes> kernel_compiled=<0|1> exit=0 html=/Users/wiking/m10-keep/timings-empty-2-kernel-test.html
++ git status --short -- . :\(exclude,glob\)openspec/changes/split-runtime-into-kernel-and-extensions/measure-10.1/raw-\*
+# stop (exit 5) if that output is not empty
++ df -h /tmp
+# stop (exit 6) if the Avail column of df -k /tmp is below 60 GiB (62914560 KiB)
+# wait_idle: uptime 1-minute load < 3 and no cargo/rustc/rustdoc/cargo-nextest in ps; poll 15 s, cap 900 s, then exit 4, nothing measured
++ git status --short -- . :\(exclude,glob\)openspec/changes/split-runtime-into-kernel-and-extensions/measure-10.1/raw-\*
+# stop (exit 5) if that output is not empty
++ bash -c 'cd "$1" && export CARGO_TARGET_DIR="$2" && shift 2 && exec /usr/bin/time -l "$@"' /Users/wiking/.qmt/worktrees/f75e5920a7749002/01a28369-5e25-7333-a41f-c4e21f759d45 /tmp/m10-timings-target cargo test -p querymt-agent-mesh --lib --tests --no-run --timings 
++ cp /tmp/m10-timings-target/cargo-timings/cargo-timing.html /Users/wiking/m10-keep/timings-empty-3-mesh-test.html
+# result: real, user, sys, maximum resident set size from /usr/bin/time -l; whether 'Compiling querymt-agent-kernel' is in the output (compiled, not fresh); exit status
++ append to openspec/changes/split-runtime-into-kernel-and-extensions/measure-10.1/raw-fresh.tsv: <date>	<rustc -V>	<load>	0ede6adf9	timings-empty/3-mesh-test	commit=0ede6adf9 real=<s> user=<s> sys=<s> max_rss_bytes=<bytes> kernel_compiled=<0|1> exit=0 html=/Users/wiking/m10-keep/timings-empty-3-mesh-test.html
++ git status --short -- . :\(exclude,glob\)openspec/changes/split-runtime-into-kernel-and-extensions/measure-10.1/raw-\*
+# stop (exit 5) if that output is not empty
++ du -sh /tmp/m10-timings-target
++ append to openspec/changes/split-runtime-into-kernel-and-extensions/measure-10.1/raw-fresh.tsv: <date>	<rustc -V>	<load>	0ede6adf9	size/timings-target	<du -sh /tmp/m10-timings-target>
++ rm -rf /tmp/m10-timings-target
++ git worktree list
+# stop (exit 7) if 'git worktree list | wc -l' is not 39
+# done

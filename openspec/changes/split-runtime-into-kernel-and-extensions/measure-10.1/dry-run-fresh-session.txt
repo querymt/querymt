@@ -1,0 +1,116 @@
+# fresh-worktree.sh; dry-run=1; worktree /Users/wiking/.qmt/worktrees/f75e5920a7749002/01a28369-5e25-7333-a41f-c4e21f759d45; log /Users/wiking/.qmt/worktrees/f75e5920a7749002/01a28369-5e25-7333-a41f-c4e21f759d45/openspec/changes/split-runtime-into-kernel-and-extensions/measure-10.1/raw-fresh.tsv; sccache log /Users/wiking/.qmt/worktrees/f75e5920a7749002/01a28369-5e25-7333-a41f-c4e21f759d45/openspec/changes/split-runtime-into-kernel-and-extensions/measure-10.1/raw-fresh-sccache.txt
+# RUSTC_WRAPPER=sccache
+# no .cargo in /tmp/.cargo, /private/.cargo, /private/tmp/.cargo
+# PYO3_PYTHON=/opt/homebrew/bin/python3.15 (as in 8.10)
+# measuring worktree commit 0ede6adf9; git worktree list | wc -l = 39 (must be the same at the end)
++ rustc -V
++ git status --short -- . :\(exclude,glob\)openspec/changes/split-runtime-into-kernel-and-extensions/measure-10.1/raw-\*
+# stop (exit 5) if that output is not empty
++ append to openspec/changes/split-runtime-into-kernel-and-extensions/measure-10.1/raw-fresh.tsv: <date>	<rustc -V>	<load>	0ede6adf9	session/start	old=063141420 head=<final-head> timings=0 no_old=0 worktrees=39
+# pair old at 063141420
+# fresh build old1 at 063141420: worktree /tmp/m10-fresh-old1, empty target /tmp/m10-fresh-old1-target
++ df -h /tmp
+# stop (exit 6) if the Avail column of df -k /tmp is below 60 GiB (62914560 KiB)
+# wait_idle: uptime 1-minute load < 3 and no cargo/rustc/rustdoc/cargo-nextest in ps; poll 15 s, cap 900 s, then exit 4, nothing measured
++ git status --short -- . :\(exclude,glob\)openspec/changes/split-runtime-into-kernel-and-extensions/measure-10.1/raw-\*
+# stop (exit 5) if that output is not empty
++ git worktree add --detach /tmp/m10-fresh-old1 063141420
++ sccache --show-stats
++ append the full text to /Users/wiking/.qmt/worktrees/f75e5920a7749002/01a28369-5e25-7333-a41f-c4e21f759d45/openspec/changes/split-runtime-into-kernel-and-extensions/measure-10.1/raw-fresh-sccache.txt under the header "== old1 before"
++ append to openspec/changes/split-runtime-into-kernel-and-extensions/measure-10.1/raw-fresh.tsv: <date>	<rustc -V>	<load>	0ede6adf9	sccache/old1-before	<Compile requests, Cache hits, Cache misses, Cache hits rate, Cache errors>
++ bash -c 'cd "$1" && CARGO_TARGET_DIR="$2" CARGO_NET_OFFLINE=true exec /usr/bin/time -l cargo t-agent --no-run' /tmp/m10-fresh-old1 /tmp/m10-fresh-old1-target 
++ sccache --show-stats
++ append the full text to /Users/wiking/.qmt/worktrees/f75e5920a7749002/01a28369-5e25-7333-a41f-c4e21f759d45/openspec/changes/split-runtime-into-kernel-and-extensions/measure-10.1/raw-fresh-sccache.txt under the header "== old1 after"
++ append to openspec/changes/split-runtime-into-kernel-and-extensions/measure-10.1/raw-fresh.tsv: <date>	<rustc -V>	<load>	0ede6adf9	sccache/old1-after	<Compile requests, Cache hits, Cache misses, Cache hits rate, Cache errors>
+# result: real, user, sys (s) and maximum resident set size (bytes) parsed from the /usr/bin/time -l lines; exit status of the build
++ append to openspec/changes/split-runtime-into-kernel-and-extensions/measure-10.1/raw-fresh.tsv: <date>	<rustc -V>	<load>	0ede6adf9	fresh/old1	commit=063141420 real=<s> user=<s> sys=<s> max_rss_bytes=<bytes> exit=0 offline=1
++ du -sh /tmp/m10-fresh-old1
++ append to openspec/changes/split-runtime-into-kernel-and-extensions/measure-10.1/raw-fresh.tsv: <date>	<rustc -V>	<load>	0ede6adf9	size/old1-worktree	<du -sh /tmp/m10-fresh-old1>
++ du -sh /tmp/m10-fresh-old1-target
++ append to openspec/changes/split-runtime-into-kernel-and-extensions/measure-10.1/raw-fresh.tsv: <date>	<rustc -V>	<load>	0ede6adf9	size/old1-target	<du -sh /tmp/m10-fresh-old1-target>
++ git worktree remove --force /tmp/m10-fresh-old1
++ rm -rf /tmp/m10-fresh-old1
++ rm -rf /tmp/m10-fresh-old1-target
++ git status --short -- . :\(exclude,glob\)openspec/changes/split-runtime-into-kernel-and-extensions/measure-10.1/raw-\*
+# stop (exit 5) if that output is not empty
+# fresh build old2 at 063141420: worktree /tmp/m10-fresh-old2, empty target /tmp/m10-fresh-old2-target
++ df -h /tmp
+# stop (exit 6) if the Avail column of df -k /tmp is below 60 GiB (62914560 KiB)
+# wait_idle: uptime 1-minute load < 3 and no cargo/rustc/rustdoc/cargo-nextest in ps; poll 15 s, cap 900 s, then exit 4, nothing measured
++ git status --short -- . :\(exclude,glob\)openspec/changes/split-runtime-into-kernel-and-extensions/measure-10.1/raw-\*
+# stop (exit 5) if that output is not empty
++ git worktree add --detach /tmp/m10-fresh-old2 063141420
++ sccache --show-stats
++ append the full text to /Users/wiking/.qmt/worktrees/f75e5920a7749002/01a28369-5e25-7333-a41f-c4e21f759d45/openspec/changes/split-runtime-into-kernel-and-extensions/measure-10.1/raw-fresh-sccache.txt under the header "== old2 before"
++ append to openspec/changes/split-runtime-into-kernel-and-extensions/measure-10.1/raw-fresh.tsv: <date>	<rustc -V>	<load>	0ede6adf9	sccache/old2-before	<Compile requests, Cache hits, Cache misses, Cache hits rate, Cache errors>
++ bash -c 'cd "$1" && CARGO_TARGET_DIR="$2" CARGO_NET_OFFLINE=true exec /usr/bin/time -l cargo t-agent --no-run' /tmp/m10-fresh-old2 /tmp/m10-fresh-old2-target 
++ sccache --show-stats
++ append the full text to /Users/wiking/.qmt/worktrees/f75e5920a7749002/01a28369-5e25-7333-a41f-c4e21f759d45/openspec/changes/split-runtime-into-kernel-and-extensions/measure-10.1/raw-fresh-sccache.txt under the header "== old2 after"
++ append to openspec/changes/split-runtime-into-kernel-and-extensions/measure-10.1/raw-fresh.tsv: <date>	<rustc -V>	<load>	0ede6adf9	sccache/old2-after	<Compile requests, Cache hits, Cache misses, Cache hits rate, Cache errors>
+# result: real, user, sys (s) and maximum resident set size (bytes) parsed from the /usr/bin/time -l lines; exit status of the build
++ append to openspec/changes/split-runtime-into-kernel-and-extensions/measure-10.1/raw-fresh.tsv: <date>	<rustc -V>	<load>	0ede6adf9	fresh/old2	commit=063141420 real=<s> user=<s> sys=<s> max_rss_bytes=<bytes> exit=0 offline=1
++ du -sh /tmp/m10-fresh-old2
++ append to openspec/changes/split-runtime-into-kernel-and-extensions/measure-10.1/raw-fresh.tsv: <date>	<rustc -V>	<load>	0ede6adf9	size/old2-worktree	<du -sh /tmp/m10-fresh-old2>
++ du -sh /tmp/m10-fresh-old2-target
++ append to openspec/changes/split-runtime-into-kernel-and-extensions/measure-10.1/raw-fresh.tsv: <date>	<rustc -V>	<load>	0ede6adf9	size/old2-target	<du -sh /tmp/m10-fresh-old2-target>
++ git worktree remove --force /tmp/m10-fresh-old2
++ rm -rf /tmp/m10-fresh-old2
++ rm -rf /tmp/m10-fresh-old2-target
++ git status --short -- . :\(exclude,glob\)openspec/changes/split-runtime-into-kernel-and-extensions/measure-10.1/raw-\*
+# stop (exit 5) if that output is not empty
+# pair head at <final-head>
+# fresh build head1 at <final-head>: worktree /tmp/m10-fresh-head1, empty target /tmp/m10-fresh-head1-target
+# commit <final-head> is a placeholder (dry run only)
++ df -h /tmp
+# stop (exit 6) if the Avail column of df -k /tmp is below 60 GiB (62914560 KiB)
+# wait_idle: uptime 1-minute load < 3 and no cargo/rustc/rustdoc/cargo-nextest in ps; poll 15 s, cap 900 s, then exit 4, nothing measured
++ git status --short -- . :\(exclude,glob\)openspec/changes/split-runtime-into-kernel-and-extensions/measure-10.1/raw-\*
+# stop (exit 5) if that output is not empty
++ git worktree add --detach /tmp/m10-fresh-head1 \<final-head\>
++ sccache --show-stats
++ append the full text to /Users/wiking/.qmt/worktrees/f75e5920a7749002/01a28369-5e25-7333-a41f-c4e21f759d45/openspec/changes/split-runtime-into-kernel-and-extensions/measure-10.1/raw-fresh-sccache.txt under the header "== head1 before"
++ append to openspec/changes/split-runtime-into-kernel-and-extensions/measure-10.1/raw-fresh.tsv: <date>	<rustc -V>	<load>	0ede6adf9	sccache/head1-before	<Compile requests, Cache hits, Cache misses, Cache hits rate, Cache errors>
++ bash -c 'cd "$1" && CARGO_TARGET_DIR="$2" CARGO_NET_OFFLINE=true exec /usr/bin/time -l cargo t-agent --no-run' /tmp/m10-fresh-head1 /tmp/m10-fresh-head1-target 
++ sccache --show-stats
++ append the full text to /Users/wiking/.qmt/worktrees/f75e5920a7749002/01a28369-5e25-7333-a41f-c4e21f759d45/openspec/changes/split-runtime-into-kernel-and-extensions/measure-10.1/raw-fresh-sccache.txt under the header "== head1 after"
++ append to openspec/changes/split-runtime-into-kernel-and-extensions/measure-10.1/raw-fresh.tsv: <date>	<rustc -V>	<load>	0ede6adf9	sccache/head1-after	<Compile requests, Cache hits, Cache misses, Cache hits rate, Cache errors>
+# result: real, user, sys (s) and maximum resident set size (bytes) parsed from the /usr/bin/time -l lines; exit status of the build
++ append to openspec/changes/split-runtime-into-kernel-and-extensions/measure-10.1/raw-fresh.tsv: <date>	<rustc -V>	<load>	0ede6adf9	fresh/head1	commit=<final-head> real=<s> user=<s> sys=<s> max_rss_bytes=<bytes> exit=0 offline=1
++ du -sh /tmp/m10-fresh-head1
++ append to openspec/changes/split-runtime-into-kernel-and-extensions/measure-10.1/raw-fresh.tsv: <date>	<rustc -V>	<load>	0ede6adf9	size/head1-worktree	<du -sh /tmp/m10-fresh-head1>
++ du -sh /tmp/m10-fresh-head1-target
++ append to openspec/changes/split-runtime-into-kernel-and-extensions/measure-10.1/raw-fresh.tsv: <date>	<rustc -V>	<load>	0ede6adf9	size/head1-target	<du -sh /tmp/m10-fresh-head1-target>
++ git worktree remove --force /tmp/m10-fresh-head1
++ rm -rf /tmp/m10-fresh-head1
++ rm -rf /tmp/m10-fresh-head1-target
++ git status --short -- . :\(exclude,glob\)openspec/changes/split-runtime-into-kernel-and-extensions/measure-10.1/raw-\*
+# stop (exit 5) if that output is not empty
+# fresh build head2 at <final-head>: worktree /tmp/m10-fresh-head2, empty target /tmp/m10-fresh-head2-target
+# commit <final-head> is a placeholder (dry run only)
++ df -h /tmp
+# stop (exit 6) if the Avail column of df -k /tmp is below 60 GiB (62914560 KiB)
+# wait_idle: uptime 1-minute load < 3 and no cargo/rustc/rustdoc/cargo-nextest in ps; poll 15 s, cap 900 s, then exit 4, nothing measured
++ git status --short -- . :\(exclude,glob\)openspec/changes/split-runtime-into-kernel-and-extensions/measure-10.1/raw-\*
+# stop (exit 5) if that output is not empty
++ git worktree add --detach /tmp/m10-fresh-head2 \<final-head\>
++ sccache --show-stats
++ append the full text to /Users/wiking/.qmt/worktrees/f75e5920a7749002/01a28369-5e25-7333-a41f-c4e21f759d45/openspec/changes/split-runtime-into-kernel-and-extensions/measure-10.1/raw-fresh-sccache.txt under the header "== head2 before"
++ append to openspec/changes/split-runtime-into-kernel-and-extensions/measure-10.1/raw-fresh.tsv: <date>	<rustc -V>	<load>	0ede6adf9	sccache/head2-before	<Compile requests, Cache hits, Cache misses, Cache hits rate, Cache errors>
++ bash -c 'cd "$1" && CARGO_TARGET_DIR="$2" CARGO_NET_OFFLINE=true exec /usr/bin/time -l cargo t-agent --no-run' /tmp/m10-fresh-head2 /tmp/m10-fresh-head2-target 
++ sccache --show-stats
++ append the full text to /Users/wiking/.qmt/worktrees/f75e5920a7749002/01a28369-5e25-7333-a41f-c4e21f759d45/openspec/changes/split-runtime-into-kernel-and-extensions/measure-10.1/raw-fresh-sccache.txt under the header "== head2 after"
++ append to openspec/changes/split-runtime-into-kernel-and-extensions/measure-10.1/raw-fresh.tsv: <date>	<rustc -V>	<load>	0ede6adf9	sccache/head2-after	<Compile requests, Cache hits, Cache misses, Cache hits rate, Cache errors>
+# result: real, user, sys (s) and maximum resident set size (bytes) parsed from the /usr/bin/time -l lines; exit status of the build
++ append to openspec/changes/split-runtime-into-kernel-and-extensions/measure-10.1/raw-fresh.tsv: <date>	<rustc -V>	<load>	0ede6adf9	fresh/head2	commit=<final-head> real=<s> user=<s> sys=<s> max_rss_bytes=<bytes> exit=0 offline=1
++ du -sh /tmp/m10-fresh-head2
++ append to openspec/changes/split-runtime-into-kernel-and-extensions/measure-10.1/raw-fresh.tsv: <date>	<rustc -V>	<load>	0ede6adf9	size/head2-worktree	<du -sh /tmp/m10-fresh-head2>
++ du -sh /tmp/m10-fresh-head2-target
++ append to openspec/changes/split-runtime-into-kernel-and-extensions/measure-10.1/raw-fresh.tsv: <date>	<rustc -V>	<load>	0ede6adf9	size/head2-target	<du -sh /tmp/m10-fresh-head2-target>
++ git worktree remove --force /tmp/m10-fresh-head2
++ rm -rf /tmp/m10-fresh-head2
++ rm -rf /tmp/m10-fresh-head2-target
++ git status --short -- . :\(exclude,glob\)openspec/changes/split-runtime-into-kernel-and-extensions/measure-10.1/raw-\*
+# stop (exit 5) if that output is not empty
++ git worktree list
+# stop (exit 7) if 'git worktree list | wc -l' is not 39
+# done
