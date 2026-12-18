@@ -109,3 +109,48 @@ Gates 3 to 7 and clippy were run again after the `LookupFailed` change, with the
 - PyPI was unreachable, so the tool ran with `uv`'s cached `protobuf`: `uv run --offline --with protobuf scripts/arch-boundary.py --dir target/scip-stage3 --expect-zero 'kernel->mesh' --expect-zero 'kernel->root' --expect-zero 'kernel->scheduler' --expect-zero 'mesh->*' --expect-zero 'scheduler->*'`: exit 0.
 - Edge counts (production code): one edge without a D1 edge, `kernel -> testkit` 78 references (10 module segments), all from in-file test modules of kernel files into the kernel's own `test_utils/` (`session_actor.rs`, `execution/tool_calls.rs`, `run_reconcile.rs`, `session_registry.rs`, `handle/session_operation.rs`, `control/capabilities_fixtures.rs`, `lib.rs`). The split change recorded the same 78 (`deviations.md`, the DEV entry at line 1594). `kernel -> mesh`, `kernel -> root`, `kernel -> scheduler`, `mesh -> *` and `scheduler -> *`: 0. No new feature-to-feature edge.
 - `python3 scripts/check-agent-kernel.py`: passed; `references.mesh` 0 (allowance 0, no "lower" note; `--verbose` lists no mesh reference); ACP references 0.
+
+## Commit, remerge diff, CI (task 4.6)
+
+Merge commit `d08e4dad1` (parents `f39dbd6e1`, `535779636`), tagged `merge-stage-3` locally, pushed (`f39dbd6e1..d08e4dad1`).
+
+`git show --remerge-diff HEAD --stat`:
+
+```
+ Cargo.lock                                         |   73 +-
+ crates/agent-kernel/src/agent/handle/core.rs       |  220 +-
+ .../src/agent/handle/send_agent_lifecycle.rs       |   64 +-
+ crates/agent-kernel/src/agent/handle/utils.rs      |   15 -
+ .../src/extension/endpoint_resolver.rs             |   98 +-
+ crates/agent-kernel/src/extension/mod.rs           |    1 +
+ crates/agent-mesh/src/attachments.rs               |   16 +
+ crates/agent-mesh/src/endpoints.rs                 |   46 +-
+ crates/agent-mesh/src/handle/remote_connect.rs     |   80 +-
+ .../agent-mesh/src/handle/remote_session_load.rs   |   37 +-
+ crates/agent-mesh/src/handle/remote_sessions.rs    |  400 +--
+ crates/agent-mesh/src/node_manager.rs              |   51 +-
+ crates/agent-mesh/src/session_listing.rs           |   11 +
+ crates/agent-runtime/src/agent/handle/mod.rs       |  253 --
+ crates/agent-runtime/src/api/sessions.rs           | 2682 --------------------
+ crates/agent-scheduler/src/scheduler/mod.rs        |   12 +-
+ crates/agent/src/profile_methods.rs                |   98 +-
+ .../agent/src/runtime_tests/handle/remote_ext.rs   |   29 +-
+ crates/workspace-hack/Cargo.toml                   |    2 +-
+ .../records/stage-3.md                             |  111 +
+ .../changes/merge-runtime-split-into-dev/tasks.md  |   14 +-
+ .../deviations.md                                  |    1 +
+ scripts/agent-kernel-allowance.json                |    2 +-
+ scripts/agent-kernel-public-api.txt                |    6 +
+ 24 files changed, 597 insertions(+), 3725 deletions(-)
+```
+
+Three entries come from `--remerge-diff` merging with plain git, not from hand work: `crates/agent-runtime/src/api/sessions.rs` (2682 deleted) and `crates/agent-runtime/src/agent/handle/mod.rs` (253 deleted), where plain git keeps `dev`'s edited files at the old paths (their changes are in the mesh, 4.2), and `crates/agent-kernel/src/agent/handle/utils.rs` (15 deleted), `dev`'s `cfg(feature = "remote")` `with_error_session_id`, which is in the mesh's `handle/remote_sessions.rs`. `Cargo.lock` and `crates/workspace-hack/Cargo.toml` are the D8 regeneration. For review, the hand work of 4.2 and 4.3: `git show --remerge-diff merge-stage-3 -- crates/agent-kernel/src crates/agent-mesh/src crates/agent-scheduler/src crates/agent/src/profile_methods.rs crates/agent/src/runtime_tests/handle/remote_ext.rs`.
+
+CI at `d08e4dad1` (`workflow_dispatch`, `-R querymt/querymt`):
+
+| Workflow | Run | Result |
+|---|---|---|
+| Lint | [50377464543](https://github.com/querymt/querymt/actions/runs/50377464543) | success |
+| Test Agent | [50377460154](https://github.com/querymt/querymt/actions/runs/50377460154) | Attempts 1 to 3 failed on the runners' network, before or outside our code: attempt 1 Detect (`git fetch`: `GnuTLS recv error (-110)`, `bad pack header`); attempt 2 Clippy (`similarity-core` git dependency: `SSL error`) and Standalone (lower) (`libp2p-iroh`: `failed to connect to github.com: Connection refused`); attempt 3 Standalone (lower) again (`ECONNREFUSED 140.82.114.4:443`). Attempt 4: Detect, Clippy, Standalone (upper, lower) success. Tests (attempts 2 and 4): `6993 tests run: 6993 passed, 29 skipped` (stage 2: 6990; +4 names of #1379, -1 for `dev`'s rename of `local_session_has_no_attachment_state`); fails only in the repository-knowledge check with the **same 29 findings** as the baseline (`diff` empty, both attempts). No failure the baseline does not have. |
+
+The user's go for stage 4: (pending)
