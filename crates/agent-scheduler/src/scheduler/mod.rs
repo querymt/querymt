@@ -2194,11 +2194,19 @@ mod unit_tests {
             Err(AgentError::Internal("no mesh".to_string()))
         }
 
+        async fn discover_session_owner(
+            &self,
+            _runtime: &AgentRuntime,
+            _session_id: &str,
+        ) -> Result<String, querymt_agent_kernel::extension::SessionOwnerLookupError> {
+            Err(querymt_agent_kernel::extension::SessionOwnerLookupError::MeshNotRunning)
+        }
+
         async fn load_remote_session(
             &self,
             _runtime: &AgentRuntime,
             _session_id: &str,
-            _bookmark: RemoteSessionBookmark,
+            _owner: querymt_agent_kernel::extension::RemoteSessionOwner,
             _window: Option<querymt_agent_kernel::session::history_window::LoadWindow>,
         ) -> Result<querymt_agent_core::protocol::LoadSessionResponse, agent_client_protocol::Error>
         {
@@ -2324,7 +2332,7 @@ mod unit_tests {
             &self,
             _runtime: &AgentRuntime,
             _session_id: &str,
-            _bookmark: RemoteSessionBookmark,
+            _owner: querymt_agent_kernel::extension::RemoteSessionOwner,
         ) -> Result<querymt_agent_core::protocol::ResumeSessionResponse, agent_client_protocol::Error>
         {
             Err(agent_client_protocol::Error::internal_error().data("no mesh"))

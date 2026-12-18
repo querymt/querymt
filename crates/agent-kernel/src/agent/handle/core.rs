@@ -532,6 +532,95 @@ impl AgentRuntime {
         Ok(Some(bookmark))
     }
 
+    /// Where `session_id` lives for an open: this node's store, else a local
+    /// actor registered without a row, else a profile runtime's binding (a
+    /// profile runtime can own the session in a separate store), else the
+    /// bookmark. A session that is both local and bookmarked is rejected.
+    async fn session_location_for_open(
+        &self,
+        session_id: &str,
+    ) -> Result<crate::session::location::SessionLocation, Error> {
+        use crate::session::location::{SessionLocation, resolve_session_location};
+        let store = self.config.provider.history_store();
+        match resolve_session_location(store.as_ref(), session_id)
+            .await
+            .map_err(Error::into_internal_error)?
+        {
+            SessionLocation::Conflict { .. } => {
+                Err(Error::invalid_params().data(serde_json::json!({
+                    "message": "Session ID exists both locally and remotely",
+                    "sessionId": session_id,
+                })))
+            }
+            SessionLocation::NotFound => {
+                let local_actor = self
+                    .registry
+                    .lock()
+                    .await
+                    .get(session_id)
+                    .is_some_and(|actor| !actor.is_remote());
+                if local_actor || self.session_binding(session_id).await.is_some() {
+                    return Ok(SessionLocation::Local);
+                }
+                Ok(SessionLocation::NotFound)
+            }
+            location => Ok(location),
+        }
+    }
+
+    /// The owner an open of `session_id` (`session/load`, `session/resume`,
+    /// the delegate-model methods) goes to: `None` for a session of this
+    /// node. This node's durable state decides first
+    /// (`session_location_for_open`); only a session it does not know is
+    /// passed to the endpoint resolver, which names the owner. Without an
+    /// endpoint resolver no other node owns a session.
+    ///
+    /// Called by the kernel's load and resume, and by `querymt-agent`'s
+    /// delegate-model methods.
+    ///
+    /// # Errors
+    ///
+    /// The session is both local and bookmarked; it is unknown to this node
+    /// and the resolver names no owner (unknown, no mesh, lookup failed or
+    /// timed out); or, without an endpoint resolver, it is bookmarked or
+    /// unknown. The data carries the session id.
+    pub async fn remote_owner_for_open(
+        &self,
+        session_id: &str,
+    ) -> Result<Option<crate::extension::RemoteSessionOwner>, Error> {
+        use crate::extension::RemoteSessionOwner;
+        use crate::session::location::SessionLocation;
+        let not_found = |message: &str| {
+            Error::new(
+                agent_client_protocol::ErrorCode::RESOURCE_NOT_FOUND,
+                message,
+            )
+            .data(serde_json::json!({
+                "message": message,
+                "sessionId": session_id,
+            }))
+        };
+        let endpoints = self.ports().endpoint_resolver().cloned();
+        match (self.session_location_for_open(session_id).await?, endpoints) {
+            (SessionLocation::Local, _) => Ok(None),
+            (SessionLocation::Remote { bookmark }, Some(_)) => {
+                Ok(Some(RemoteSessionOwner::Bookmarked(bookmark)))
+            }
+            (SessionLocation::Remote { .. }, None) => Err(not_found(
+                "Session is owned by a peer, but this build does not support mesh sessions",
+            )),
+            (SessionLocation::NotFound, Some(endpoints)) => endpoints
+                .discover_session_owner(self, session_id)
+                .await
+                .map(|node_id| Some(RemoteSessionOwner::Discovered { node_id }))
+                .map_err(|error| error.into_acp_error(session_id)),
+            (SessionLocation::NotFound, None) => Err(not_found("Session not found locally")),
+            (SessionLocation::Conflict { .. }, _) => {
+                unreachable!("session_location_for_open rejects conflicts")
+            }
+        }
+    }
+
     /// Acquire the registry lock with tracing for wait and hold durations.
     ///
     /// Returns a guard after recording `registry.lock.wait_ms` for lock acquisition.
@@ -950,14 +1039,15 @@ impl AgentRuntime {
         let session_id = req.session_id.to_string();
         let load_window = crate::session::history_window::load_window_from_meta(req.meta.as_ref());
 
-        // Resolve durable remote ownership before profile routing or local
-        // materialization. A bookmark lookup is local I/O; mesh recovery is
-        // only attempted when this ID is actually remote.
-        if let Some(endpoints) = self.ports().endpoint_resolver().cloned()
-            && let Some(bookmark) = self.remote_owner_bookmark(&session_id).await?
+        // Resolve ownership before profile routing or local materialization:
+        // this node's durable state first (local I/O); the endpoint resolver
+        // is asked only for an id this node does not know. An owner is only
+        // named when there is a resolver.
+        if let Some(owner) = self.remote_owner_for_open(&session_id).await?
+            && let Some(endpoints) = self.ports().endpoint_resolver().cloned()
         {
             return endpoints
-                .load_remote_session(self, &session_id, bookmark, load_window)
+                .load_remote_session(self, &session_id, owner, load_window)
                 .await;
         }
 

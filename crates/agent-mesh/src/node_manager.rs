@@ -1953,6 +1953,38 @@ mod remote_impl {
         }
     }
 
+    impl RemoteNodeManagerState {
+        async fn ensure_delegate_session_owned(
+            &self,
+            session_id: &str,
+        ) -> Result<(), agent_client_protocol::Error> {
+            let session_id = session_id.trim();
+            // Let the delegate request handler report malformed params.
+            if session_id.is_empty() {
+                return Ok(());
+            }
+            let store = self.config.provider.history_store();
+            if store
+                .get_session(session_id)
+                .await
+                .map_err(agent_client_protocol::Error::into_internal_error)?
+                .is_some()
+            {
+                return Ok(());
+            }
+            for host in self.session_hosts.iter() {
+                if host.session_binding(session_id).await.is_some() {
+                    return Ok(());
+                }
+            }
+            Err(agent_client_protocol::Error::new(
+                agent_client_protocol::ErrorCode::RESOURCE_NOT_FOUND,
+                "Session not found on its mesh owner",
+            )
+            .data(serde_json::json!({"sessionId": session_id})))
+        }
+    }
+
     impl Message<GetRemoteDelegateModels> for RemoteNodeManager {
         type Reply = kameo::reply::DelegatedReply<
             Result<
@@ -1967,9 +1999,13 @@ mod remote_impl {
         ) -> Self::Reply {
             // Answered by the owner runtime's method table, from its own
             // binding and store; nothing is passed on to another node.
-            let runtime = self.shared_state.runtime.clone();
-            let configured = self.shared_state.profile_host().is_some();
+            let state = self.shared_state.clone();
+            let runtime = state.runtime.clone();
+            let configured = state.profile_host().is_some();
             ctx.spawn(async move {
+                state
+                    .ensure_delegate_session_owned(&msg.0.session_id)
+                    .await?;
                 runtime
                     .ask(
                         configured,
@@ -1994,9 +2030,13 @@ mod remote_impl {
             msg: SetRemoteDelegateModel,
             ctx: &mut Context<Self, Self::Reply>,
         ) -> Self::Reply {
-            let runtime = self.shared_state.runtime.clone();
-            let configured = self.shared_state.profile_host().is_some();
+            let state = self.shared_state.clone();
+            let runtime = state.runtime.clone();
+            let configured = state.profile_host().is_some();
             ctx.spawn(async move {
+                state
+                    .ensure_delegate_session_owned(&msg.0.session_id)
+                    .await?;
                 runtime
                     .ask(
                         configured,

@@ -50,6 +50,68 @@ pub struct NewRemoteSchedule {
     pub max_runs: Option<u32>,
 }
 
+/// The owner of a session this node opens and does not host.
+#[derive(Debug, Clone)]
+pub enum RemoteSessionOwner {
+    /// The bookmark this node keeps for the session.
+    Bookmarked(RemoteSessionBookmark),
+    /// The node [`EndpointResolver::discover_session_owner`] found. The
+    /// first attach to it records the bookmark.
+    Discovered {
+        /// The owner's node id.
+        node_id: String,
+    },
+}
+
+impl RemoteSessionOwner {
+    /// The owner's node id.
+    pub fn node_id(&self) -> &str {
+        match self {
+            Self::Bookmarked(bookmark) => &bookmark.node_id,
+            Self::Discovered { node_id } => node_id,
+        }
+    }
+}
+
+/// Why [`EndpointResolver::discover_session_owner`] names no owner. An owner
+/// that is named but cannot be reached, or that denies access, is reported
+/// by the load or resume that connects to it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum SessionOwnerLookupError {
+    /// No reachable node owns the session.
+    NotFound,
+    /// No mesh is running, so no other node could be asked.
+    MeshNotRunning,
+    /// The lookup failed or did not answer in time. The message is the
+    /// resolver's and is shown as is.
+    LookupFailed(String),
+}
+
+impl SessionOwnerLookupError {
+    /// The answer to the open of `session_id`: not found (`-32002`) for an
+    /// owner that is not known, an internal error for a lookup that failed or
+    /// timed out; the data carries the message and the session id.
+    pub fn into_acp_error(self, session_id: &str) -> agent_client_protocol::Error {
+        let (code, message) = match self {
+            Self::NotFound => (
+                agent_client_protocol::ErrorCode::RESOURCE_NOT_FOUND,
+                "Session not found locally or on any reachable mesh peer".to_string(),
+            ),
+            Self::MeshNotRunning => (
+                agent_client_protocol::ErrorCode::RESOURCE_NOT_FOUND,
+                "Session not found locally; mesh is not running".to_string(),
+            ),
+            Self::LookupFailed(message) => {
+                (agent_client_protocol::ErrorCode::INTERNAL_ERROR, message)
+            }
+        };
+        agent_client_protocol::Error::new(code, &message).data(serde_json::json!({
+            "message": message,
+            "sessionId": session_id,
+        }))
+    }
+}
+
 /// What an ACP `session/list` request asks of the nodes other than this one.
 /// The kernel reads the request's filters; the resolver reads the rest of the
 /// meta (the nodes to list) and the cursor, which is its own format.
@@ -145,20 +207,36 @@ pub trait EndpointResolver: Send + Sync + 'static {
         bookmark: &RemoteSessionBookmark,
     ) -> Result<Arc<dyn SessionEndpoint>, AgentError>;
 
-    /// Answers `session/load` for a session another node owns, as
-    /// `bookmark` records: attaches to the owner (or serves the last known
-    /// copy when it cannot be reached) and returns the snapshot of the
-    /// session's state in the response's meta.
+    /// The node that owns `session_id`, a session that is neither on this
+    /// node nor bookmarked: an owner a recent listing reported, else one the
+    /// mesh finds. A routing answer only; the load or resume that follows
+    /// connects through the access-checked path.
+    ///
+    /// # Errors
+    ///
+    /// No owner is known, no mesh is running, or the lookup failed or timed
+    /// out.
+    async fn discover_session_owner(
+        &self,
+        runtime: &AgentRuntime,
+        session_id: &str,
+    ) -> Result<String, SessionOwnerLookupError>;
+
+    /// Answers `session/load` for a session another node owns: attaches to
+    /// `owner` (or serves the last known copy of a bookmarked session when
+    /// it cannot be reached) and returns the snapshot of the session's state
+    /// in the response's meta. The first attach to a discovered owner
+    /// records the bookmark.
     ///
     /// # Errors
     ///
     /// The owner refuses the load, or neither the owner nor a local copy can
-    /// serve it.
+    /// serve it; the error data carries the session id.
     async fn load_remote_session(
         &self,
         runtime: &AgentRuntime,
         session_id: &str,
-        bookmark: RemoteSessionBookmark,
+        owner: RemoteSessionOwner,
         window: Option<LoadWindow>,
     ) -> Result<LoadSessionResponse, agent_client_protocol::Error>;
 
@@ -277,17 +355,17 @@ pub trait EndpointResolver: Send + Sync + 'static {
         request: ForkSessionRequest,
     ) -> Result<ForkSessionResponse, agent_client_protocol::Error>;
 
-    /// `session/resume` of a session another node owns, as `bookmark`
-    /// records: its mode and configuration come from one owner control read.
+    /// `session/resume` of a session `owner` owns: its mode and
+    /// configuration come from one owner control read.
     ///
     /// # Errors
     ///
-    /// The owner cannot be reached.
+    /// The owner cannot be reached; the error data carries the session id.
     async fn resume_remote_session(
         &self,
         runtime: &AgentRuntime,
         session_id: &str,
-        bookmark: RemoteSessionBookmark,
+        owner: RemoteSessionOwner,
     ) -> Result<ResumeSessionResponse, agent_client_protocol::Error>;
 
     /// Stops the runtime of a session another node owns (the owner cancels

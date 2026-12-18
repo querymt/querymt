@@ -11,6 +11,7 @@ use crate::handle::remote_connect::{
     RemoteConnectGate, RemoteConnectOptions, RemoteConnectReason, RemoteReplacePolicy,
 };
 use crate::handle::remote_history::RemoteHistoryInternalExt as _;
+use crate::handle::remote_mesh::RemoteMeshExt as _;
 use crate::handle::remote_mesh::RemoteMeshInternalExt as _;
 use crate::handle::remote_session_load::RemoteSessionLoadInternalExt as _;
 use crate::handle::remote_sessions::RemoteSessionsExt as _;
@@ -30,7 +31,8 @@ use querymt_agent_kernel::agent::session_registry::SessionRegistry;
 use querymt_agent_kernel::error::AgentError;
 use querymt_agent_kernel::extension::{
     AcpRemoteQuery, ConnectedRemoteSession, DeleteHold, EndpointResolver, InstalledEndpoint,
-    NewRemoteSchedule, RemoteSessionConnectError, ScheduleAction, SessionEndpoint,
+    NewRemoteSchedule, RemoteSessionConnectError, RemoteSessionOwner, ScheduleAction,
+    SessionEndpoint, SessionOwnerLookupError,
 };
 use querymt_agent_kernel::session::acp_listing::{AcpSessionListError, AcpSessionListPage};
 use querymt_agent_kernel::session::domain_schedule::Schedule;
@@ -167,16 +169,46 @@ impl EndpointResolver for MeshEndpoints {
             .map_err(|error| AgentError::RemoteActor(error.to_string()))
     }
 
+    async fn discover_session_owner(
+        &self,
+        runtime: &AgentRuntime,
+        session_id: &str,
+    ) -> Result<String, SessionOwnerLookupError> {
+        // Listing also covers cold sessions that have no actor publication. A
+        // hint is only used to address the normal access-checked connect path.
+        if let Some(listed) = runtime.remote_state().listed_session_owners.get(session_id) {
+            return Ok(listed.node_id);
+        }
+        let Some(mesh) = runtime.mesh() else {
+            return Err(SessionOwnerLookupError::MeshNotRunning);
+        };
+        let budget = RemoteConnectReason::Open.connect_budget() / 3;
+        match tokio::time::timeout(
+            budget,
+            AgentRuntime::lookup_remote_session_actor(&mesh, session_id, None),
+        )
+        .await
+        {
+            Ok(Ok(found)) => found
+                .and_then(|(actor, _)| actor.id().peer_id().map(ToString::to_string))
+                .ok_or(SessionOwnerLookupError::NotFound),
+            Ok(Err(reason)) => Err(SessionOwnerLookupError::LookupFailed(format!(
+                "Mesh session owner lookup failed: {reason}"
+            ))),
+            Err(_) => Err(SessionOwnerLookupError::LookupFailed(
+                "Mesh session owner lookup timed out".into(),
+            )),
+        }
+    }
+
     async fn load_remote_session(
         &self,
         runtime: &AgentRuntime,
         session_id: &str,
-        bookmark: RemoteSessionBookmark,
+        owner: RemoteSessionOwner,
         window: Option<LoadWindow>,
     ) -> Result<LoadSessionResponse, agent_client_protocol::Error> {
-        runtime
-            .load_bookmarked_remote_session(session_id, bookmark, window)
-            .await
+        runtime.load_remote_session(session_id, owner, window).await
     }
 
     async fn create_remote_schedule(
@@ -323,10 +355,10 @@ impl EndpointResolver for MeshEndpoints {
         &self,
         runtime: &AgentRuntime,
         session_id: &str,
-        bookmark: RemoteSessionBookmark,
+        owner: RemoteSessionOwner,
     ) -> Result<ResumeSessionResponse, agent_client_protocol::Error> {
         runtime
-            .resume_bookmarked_remote_session(session_id, bookmark)
+            .resume_remote_loaded_session(session_id, owner.node_id())
             .await
     }
 

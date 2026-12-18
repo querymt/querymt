@@ -959,7 +959,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "16e2cdb6d5ed835199484bb92bb8b3edd526effe995c61732580439c1a67e2e9"
 dependencies = [
  "base64 0.22.1",
- "http 1.5.0",
+ "http 1.6.0",
  "log",
  "url",
 ]
@@ -1078,7 +1078,7 @@ dependencies = [
  "bytes",
  "form_urlencoded",
  "futures-util",
- "http 1.5.0",
+ "http 1.6.0",
  "http-body 1.1.0",
  "http-body-util",
  "hyper 1.12.0",
@@ -1111,7 +1111,7 @@ checksum = "08c78f31d7b1291f7ee735c1c6780ccde7785daae9a9206026862dab7d8792d1"
 dependencies = [
  "bytes",
  "futures-core",
- "http 1.5.0",
+ "http 1.6.0",
  "http-body 1.1.0",
  "http-body-util",
  "mime",
@@ -4113,7 +4113,6 @@ dependencies = [
  "ed25519 2.2.3",
  "serde",
  "sha2 0.10.9",
- "signature 2.2.0",
  "subtle",
  "zeroize",
 ]
@@ -4209,7 +4208,7 @@ dependencies = [
  "cc",
  "memchr",
  "rustc_version",
- "toml 1.2.2+spec-1.1.0",
+ "toml 1.2.3+spec-1.1.0",
  "vswhom",
  "winreg 0.56.0",
 ]
@@ -6656,7 +6655,7 @@ dependencies = [
  "log",
  "presser",
  "thiserror 2.0.21",
- "windows 0.57.0",
+ "windows 0.62.2",
 ]
 
 [[package]]
@@ -6747,7 +6746,7 @@ dependencies = [
  "smol",
  "syntect",
  "tracing",
- "two-face",
+ "two-face 0.4.5",
  "unicode-segmentation",
  "unicode-width",
  "uuid 1.29.3",
@@ -7288,7 +7287,7 @@ dependencies = [
  "anyhow",
  "bytes",
  "futures",
- "http 1.5.0",
+ "http 1.6.0",
  "http-body 1.1.0",
  "log",
  "parking_lot 0.12.5",
@@ -7457,7 +7456,7 @@ dependencies = [
  "futures-core",
  "futures-util",
  "h2 0.4.20",
- "http 1.5.0",
+ "http 1.6.0",
  "http-body 1.1.0",
  "http-body-util",
  "hyper 1.12.0",
@@ -7759,7 +7758,7 @@ dependencies = [
  "fnv",
  "futures-core",
  "futures-sink",
- "http 1.5.0",
+ "http 1.6.0",
  "indexmap 2.14.2",
  "slab",
  "tokio",
@@ -7947,7 +7946,7 @@ checksum = "629d8f3bbeda9d148036d6b0de0a3ab947abd08ce90626327fc3547a49d59d97"
 dependencies = [
  "dirs 6.0.0",
  "futures",
- "http 1.5.0",
+ "http 1.6.0",
  "indicatif 0.17.11",
  "libc",
  "log",
@@ -7970,7 +7969,7 @@ checksum = "aef3982638978efa195ff11b305f51f1f22f4f0a6cabee7af79b383ebee6a213"
 dependencies = [
  "dirs 6.0.0",
  "futures",
- "http 1.5.0",
+ "http 1.6.0",
  "indicatif 0.18.6",
  "libc",
  "log",
@@ -8023,7 +8022,7 @@ dependencies = [
  "anyhow",
  "async-trait",
  "bytes",
- "http 1.5.0",
+ "http 1.6.0",
  "more-asserts",
  "serde",
  "serde_json",
@@ -8207,9 +8206,9 @@ dependencies = [
 
 [[package]]
 name = "http"
-version = "1.5.0"
+version = "1.6.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "918d3568bebf352712bc2ef3d46a8bcf1a75b373be6539de198e9105cbbf9ce0"
+checksum = "a07dc2d082802d1782faa5b3c8ac252f3a4fc89f51e76c3f37dc2d1a5b857c05"
 dependencies = [
  "bytes",
  "itoa",
@@ -8242,7 +8241,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "ca2a8f2913ee65f60facd6a5905613afaa448497a0230cc41ce022d93290bc2c"
 dependencies = [
  "bytes",
- "http 1.5.0",
+ "http 1.6.0",
 ]
 
 [[package]]
@@ -8253,7 +8252,7 @@ checksum = "23169fe34a5fbcdd3f3862e78fb9b6fccd5f02a6dc6f732547005d45631ce71c"
 dependencies = [
  "bytes",
  "futures-core",
- "http 1.5.0",
+ "http 1.6.0",
  "http-body 1.1.0",
  "pin-project-lite",
 ]
@@ -8264,7 +8263,7 @@ version = "1.0.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "665c24b8e7e21688dc74edb228f07c1815bbc7ff3b48a3ee72fa20937fbde095"
 dependencies = [
- "http 1.5.0",
+ "http 1.6.0",
  "serde",
 ]
 
@@ -8332,7 +8331,7 @@ dependencies = [
  "futures-channel",
  "futures-core",
  "h2 0.4.20",
- "http 1.5.0",
+ "http 1.6.0",
  "http-body 1.1.0",
  "httparse",
  "httpdate",
@@ -8363,7 +8362,7 @@ version = "0.27.10"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "dfa8e654703247911e29c23fbeaa261834bd9bb74efba2f9acddc37bfb127f53"
 dependencies = [
- "http 1.5.0",
+ "http 1.6.0",
  "hyper 1.12.0",
  "hyper-util",
  "rustls 0.23.46",
@@ -8397,7 +8396,7 @@ dependencies = [
  "bytes",
  "futures-channel",
  "futures-util",
- "http 1.5.0",
+ "http 1.6.0",
  "http-body 1.1.0",
  "httparse",
  "hyper 1.12.0",
@@ -8425,7 +8424,7 @@ dependencies = [
  "js-sys",
  "log",
  "wasm-bindgen",
- "windows-core 0.57.0",
+ "windows-core 0.62.2",
 ]
 
 [[package]]
@@ -8650,7 +8649,7 @@ dependencies = [
  "attohttpc",
  "bytes",
  "futures",
- "http 1.5.0",
+ "http 1.6.0",
  "http-body-util",
  "hyper 1.12.0",
  "hyper-util",
@@ -8975,7 +8974,7 @@ dependencies = [
  "ed25519-dalek 3.0.0",
  "futures-util",
  "getrandom 0.4.3",
- "http 1.5.0",
+ "http 1.6.0",
  "ipnet",
  "iroh-base",
  "iroh-dns",
@@ -9099,7 +9098,7 @@ dependencies = [
  "data-encoding",
  "derive_more",
  "getrandom 0.4.3",
- "http 1.5.0",
+ "http 1.6.0",
  "http-body-util",
  "hyper 1.12.0",
  "hyper-util",
@@ -9134,7 +9133,7 @@ dependencies = [
  "tokio-rustls-acme",
  "tokio-util",
  "tokio-websockets",
- "toml 1.2.2+spec-1.1.0",
+ "toml 1.2.3+spec-1.1.0",
  "tracing",
  "tracing-subscriber",
  "url",
@@ -10185,12 +10184,13 @@ dependencies = [
 
 [[package]]
 name = "libsqlite3-sys"
-version = "0.40.0"
+version = "0.41.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "b06e69070b7e12262b0cd90832f0a7396f142a2b330181255562decf9f0c6215"
+checksum = "7afda52a0fe64b054cb7027592478e1121f85e3a81cb767e9920eeb4578572aa"
 dependencies = [
  "cc",
  "pkg-config",
+ "sqlite-wasm-rs",
  "vcpkg",
 ]
 
@@ -10705,7 +10705,7 @@ dependencies = [
  "pest_derive",
  "serde",
  "serde_json",
- "toml 1.2.2+spec-1.1.0",
+ "toml 1.2.3+spec-1.1.0",
 ]
 
 [[package]]
@@ -10971,7 +10971,7 @@ dependencies = [
  "hf-hub 0.4.3",
  "hound",
  "html2text",
- "http 1.5.0",
+ "http 1.6.0",
  "image",
  "indexmap 2.14.2",
  "indicatif 0.18.6",
@@ -11072,7 +11072,7 @@ dependencies = [
  "anyhow",
  "async-trait",
  "futures-util",
- "http 1.5.0",
+ "http 1.6.0",
  "image",
  "reqwest 0.13.5",
  "rust-mcp-schema",
@@ -12097,7 +12097,7 @@ dependencies = [
  "base64 0.21.7",
  "chrono",
  "getrandom 0.2.17",
- "http 1.5.0",
+ "http 1.6.0",
  "rand 0.8.8",
  "reqwest 0.12.28",
  "serde",
@@ -12552,7 +12552,7 @@ dependencies = [
  "chrono",
  "futures-util",
  "hex",
- "http 1.5.0",
+ "http 1.6.0",
  "http-auth",
  "oci-spec 0.10.0",
  "olpc-cjson",
@@ -12803,7 +12803,7 @@ dependencies = [
  "dyn-clone",
  "ed25519-dalek 2.2.0",
  "hmac 0.12.1",
- "http 1.5.0",
+ "http 1.6.0",
  "itertools 0.10.5",
  "log",
  "oauth2",
@@ -12864,7 +12864,7 @@ checksum = "302249bd8ee804789faaa7b5b2cbf79bc61cb864714079c644e3828af5b7e811"
 dependencies = [
  "async-trait",
  "bytes",
- "http 1.5.0",
+ "http 1.6.0",
  "opentelemetry",
  "reqwest 0.13.5",
 ]
@@ -12875,7 +12875,7 @@ version = "0.33.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "0756af24841e367128ef31c831999937b8b5c5197d47914590d8f4e2e88c2e1a"
 dependencies = [
- "http 1.5.0",
+ "http 1.6.0",
  "httpdate",
  "opentelemetry",
  "opentelemetry-http",
@@ -14505,7 +14505,7 @@ dependencies = [
  "serde_json",
  "tokio",
  "tokio-tungstenite 0.30.0",
- "toml 1.2.2+spec-1.1.0",
+ "toml 1.2.3+spec-1.1.0",
  "url",
  "uuid 1.29.3",
  "windows-sys 0.61.2",
@@ -14544,7 +14544,7 @@ name = "qmt-alibaba"
 version = "1.1.0"
 dependencies = [
  "extism-pdk",
- "http 1.5.0",
+ "http 1.6.0",
  "qmt-openai",
  "querymt",
  "querymt-extism-macros",
@@ -14560,7 +14560,7 @@ version = "1.1.0"
 dependencies = [
  "base64 0.23.1",
  "extism-pdk",
- "http 1.5.0",
+ "http 1.6.0",
  "log",
  "querymt",
  "querymt-extism-macros",
@@ -14578,7 +14578,7 @@ dependencies = [
  "base64 0.23.1",
  "extism-pdk",
  "heck 0.5.0",
- "http 1.5.0",
+ "http 1.6.0",
  "log",
  "qmt-openai",
  "querymt",
@@ -14595,7 +14595,7 @@ name = "qmt-deepseek"
 version = "1.1.0"
 dependencies = [
  "extism-pdk",
- "http 1.5.0",
+ "http 1.6.0",
  "qmt-openai",
  "querymt",
  "querymt-extism-macros",
@@ -14611,7 +14611,7 @@ version = "1.1.0"
 dependencies = [
  "base64 0.23.1",
  "extism-pdk",
- "http 1.5.0",
+ "http 1.6.0",
  "log",
  "querymt",
  "querymt-extism-macros",
@@ -14626,7 +14626,7 @@ name = "qmt-groq"
 version = "1.1.0"
 dependencies = [
  "extism-pdk",
- "http 1.5.0",
+ "http 1.6.0",
  "qmt-openai",
  "querymt",
  "querymt-extism-macros",
@@ -14657,7 +14657,7 @@ name = "qmt-kimi-code"
 version = "1.1.0"
 dependencies = [
  "extism-pdk",
- "http 1.5.0",
+ "http 1.6.0",
  "kimi-auth",
  "log",
  "qmt-openai",
@@ -14696,7 +14696,7 @@ dependencies = [
  "thiserror 2.0.21",
  "tokio",
  "toktrie",
- "toml 1.2.2+spec-1.1.0",
+ "toml 1.2.3+spec-1.1.0",
 ]
 
 [[package]]
@@ -14704,7 +14704,7 @@ name = "qmt-mistral"
 version = "1.1.0"
 dependencies = [
  "extism-pdk",
- "http 1.5.0",
+ "http 1.6.0",
  "qmt-openai",
  "querymt",
  "querymt-extism-macros",
@@ -14719,7 +14719,7 @@ name = "qmt-moonshot"
 version = "1.1.0"
 dependencies = [
  "extism-pdk",
- "http 1.5.0",
+ "http 1.6.0",
  "qmt-openai",
  "querymt",
  "querymt-extism-macros",
@@ -14753,7 +14753,7 @@ version = "1.1.0"
 dependencies = [
  "base64 0.23.1",
  "extism-pdk",
- "http 1.5.0",
+ "http 1.6.0",
  "querymt",
  "querymt-extism-macros",
  "schemars 1.2.3",
@@ -14770,7 +14770,7 @@ dependencies = [
  "either",
  "extism-pdk",
  "heck 0.5.0",
- "http 1.5.0",
+ "http 1.6.0",
  "log",
  "querymt",
  "querymt-extism-macros",
@@ -14785,7 +14785,7 @@ name = "qmt-openrouter"
 version = "1.1.0"
 dependencies = [
  "extism-pdk",
- "http 1.5.0",
+ "http 1.6.0",
  "qmt-openai",
  "querymt",
  "querymt-extism-macros",
@@ -14801,7 +14801,7 @@ version = "1.1.0"
 dependencies = [
  "base64 0.23.1",
  "extism-pdk",
- "http 1.5.0",
+ "http 1.6.0",
  "qmt-codex",
  "qmt-openai",
  "querymt",
@@ -14817,7 +14817,7 @@ name = "qmt-zai"
 version = "1.1.0"
 dependencies = [
  "extism-pdk",
- "http 1.5.0",
+ "http 1.6.0",
  "qmt-openai",
  "querymt",
  "querymt-extism-macros",
@@ -14835,12 +14835,6 @@ checksum = "7f6d64c71eb498fe9eae14ce4ec935c555749aef511cca85b5568910d6e48001"
 dependencies = [
  "bytemuck",
 ]
-
-[[package]]
-name = "qrcode"
-version = "0.14.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "d68782463e408eb1e668cf6152704bd856c78c5b6417adaee3203d8f4c1fc9ec"
 
 [[package]]
 name = "qrcode"
@@ -14866,7 +14860,7 @@ dependencies = [
  "flate2",
  "futures",
  "hex",
- "http 1.5.0",
+ "http 1.6.0",
  "http-serde-ext",
  "httpdate",
  "humantime",
@@ -14890,7 +14884,7 @@ dependencies = [
  "tempfile",
  "thiserror 1.0.69",
  "tokio",
- "toml 1.2.2+spec-1.1.0",
+ "toml 1.2.3+spec-1.1.0",
  "tracing",
  "typeshare",
  "url",
@@ -14915,7 +14909,7 @@ dependencies = [
  "flate2",
  "futures-util",
  "hex",
- "http 1.5.0",
+ "http 1.6.0",
  "ignore",
  "kameo",
  "libp2p",
@@ -14962,7 +14956,7 @@ dependencies = [
  "tokio-stream",
  "tokio-tungstenite 0.30.0",
  "tokio-util",
- "toml 1.2.2+spec-1.1.0",
+ "toml 1.2.3+spec-1.1.0",
  "tower",
  "tracing",
  "tracing-subscriber",
@@ -15038,7 +15032,7 @@ dependencies = [
  "thiserror 2.0.21",
  "time",
  "tokio",
- "toml 1.2.2+spec-1.1.0",
+ "toml 1.2.3+spec-1.1.0",
  "tracing",
  "tracing-subscriber",
  "uuid 1.29.3",
@@ -15119,7 +15113,7 @@ dependencies = [
  "tokio",
  "tokio-stream",
  "tokio-util",
- "toml 1.2.2+spec-1.1.0",
+ "toml 1.2.3+spec-1.1.0",
  "tracing",
  "tracing-opentelemetry",
  "tracing-subscriber",
@@ -15151,7 +15145,7 @@ dependencies = [
  "tempfile",
  "time",
  "tokio",
- "toml 1.2.2+spec-1.1.0",
+ "toml 1.2.3+spec-1.1.0",
  "tracing",
  "tracing-subscriber",
  "uuid 1.29.3",
@@ -15255,7 +15249,7 @@ dependencies = [
  "gix",
  "glob",
  "hex",
- "http 1.5.0",
+ "http 1.6.0",
  "iana-time-zone",
  "ignore",
  "infer",
@@ -15303,7 +15297,7 @@ dependencies = [
  "tokio",
  "tokio-stream",
  "tokio-util",
- "toml 1.2.2+spec-1.1.0",
+ "toml 1.2.3+spec-1.1.0",
  "tracing",
  "tracing-opentelemetry",
  "tracing-subscriber",
@@ -15331,7 +15325,7 @@ dependencies = [
  "tempfile",
  "thiserror 2.0.21",
  "tokio",
- "toml 1.2.2+spec-1.1.0",
+ "toml 1.2.3+spec-1.1.0",
  "tracing",
  "unicode-normalization",
 ]
@@ -15347,7 +15341,7 @@ dependencies = [
  "axum",
  "env_logger",
  "futures-util",
- "http 1.5.0",
+ "http 1.6.0",
  "ignore",
  "kameo",
  "libp2p",
@@ -15377,7 +15371,7 @@ dependencies = [
  "time",
  "tokio",
  "tokio-util",
- "toml 1.2.2+spec-1.1.0",
+ "toml 1.2.3+spec-1.1.0",
  "tracing",
  "tracing-subscriber",
  "typeshare",
@@ -15408,7 +15402,7 @@ dependencies = [
  "serde_json",
  "tempfile",
  "tokio",
- "toml 1.2.2+spec-1.1.0",
+ "toml 1.2.3+spec-1.1.0",
  "tracing",
 ]
 
@@ -15440,7 +15434,7 @@ dependencies = [
  "env_logger",
  "futures-util",
  "hex",
- "http 1.5.0",
+ "http 1.6.0",
  "kameo",
  "log",
  "moka",
@@ -15467,7 +15461,7 @@ dependencies = [
  "time",
  "tokio",
  "tokio-util",
- "toml 1.2.2+spec-1.1.0",
+ "toml 1.2.3+spec-1.1.0",
  "tracing",
  "tracing-opentelemetry",
  "tracing-subscriber",
@@ -15572,7 +15566,7 @@ dependencies = [
  "time",
  "tokio",
  "tokio-util",
- "toml 1.2.2+spec-1.1.0",
+ "toml 1.2.3+spec-1.1.0",
  "tracing",
  "tracing-log",
  "tracing-opentelemetry",
@@ -15698,7 +15692,7 @@ dependencies = [
  "tempfile",
  "terminal_size",
  "tokio",
- "toml 1.2.2+spec-1.1.0",
+ "toml 1.2.3+spec-1.1.0",
  "tracing",
  "url",
 ]
@@ -15709,7 +15703,7 @@ version = "1.1.0"
 dependencies = [
  "base64 0.23.1",
  "extism-pdk",
- "http 1.5.0",
+ "http 1.6.0",
  "http-serde-ext",
  "log",
  "querymt",
@@ -15759,7 +15753,7 @@ dependencies = [
  "opentelemetry-semantic-conventions",
  "opentelemetry_sdk",
  "png 0.17.16",
- "qrcode 0.14.1",
+ "qrcode",
  "querymt",
  "querymt-agent-session-core",
  "querymt-keyring-store",
@@ -15775,14 +15769,14 @@ dependencies = [
  "tar",
  "tempfile",
  "tokio",
- "toml 1.2.2+spec-1.1.0",
+ "toml 1.2.3+spec-1.1.0",
  "tonic",
  "tracing",
  "tracing-opentelemetry",
  "tracing-subscriber",
  "tray-icon",
  "tungstenite 0.29.0",
- "two-face",
+ "two-face 0.5.3+bat-0.27.0",
  "ureq 3.5.2",
  "url",
  "wasm-bindgen",
@@ -15919,7 +15913,7 @@ dependencies = [
  "tempfile",
  "thiserror 2.0.21",
  "tokio",
- "toml 1.2.2+spec-1.1.0",
+ "toml 1.2.3+spec-1.1.0",
 ]
 
 [[package]]
@@ -15941,7 +15935,7 @@ dependencies = [
  "moka",
  "parking_lot 0.13.0",
  "qmt-openai",
- "qrcode 0.15.0",
+ "qrcode",
  "querymt",
  "querymt-utils",
  "querymt-workspace-hack",
@@ -16904,7 +16898,7 @@ dependencies = [
  "futures-core",
  "futures-util",
  "h2 0.4.20",
- "http 1.5.0",
+ "http 1.6.0",
  "http-body 1.1.0",
  "http-body-util",
  "hyper 1.12.0",
@@ -16950,7 +16944,7 @@ dependencies = [
  "futures-core",
  "futures-util",
  "h2 0.4.20",
- "http 1.5.0",
+ "http 1.6.0",
  "http-body 1.1.0",
  "http-body-util",
  "hyper 1.12.0",
@@ -16991,7 +16985,7 @@ checksum = "07bc3f1384cffa4f274dad2d4ddd73aed32fed8f786d96c6be8aa4e5fd3c3b58"
 dependencies = [
  "anyhow",
  "async-trait",
- "http 1.5.0",
+ "http 1.6.0",
  "reqwest 0.13.5",
  "thiserror 2.0.21",
  "tower-service",
@@ -17075,7 +17069,7 @@ dependencies = [
  "bytes",
  "chrono",
  "futures",
- "http 1.5.0",
+ "http 1.6.0",
  "http-body 1.1.0",
  "http-body-util",
  "hyper 1.12.0",
@@ -17238,9 +17232,9 @@ dependencies = [
 
 [[package]]
 name = "rusqlite"
-version = "0.43.0"
+version = "0.44.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "f172c4812a19b26d1c23cdb0070e69db335503dfa378b910eb857386e5b8beba"
+checksum = "18c59678a9392184cbb205d0b162dd5a96950101ed44679c7afbe676dd6e2cb9"
 dependencies = [
  "bitflags 2.13.2",
  "fallible-iterator",
@@ -17248,7 +17242,6 @@ dependencies = [
  "hashlink 0.12.2",
  "libsqlite3-sys",
  "smallvec 1.16.5",
- "sqlite-wasm-rs",
  "time",
  "uuid 1.29.3",
 ]
@@ -18012,12 +18005,12 @@ checksum = "2ab42ca02749e120097e328d91d415325bdf43b1c72c4c8badf37375fe40a813"
 
 [[package]]
 name = "self_update"
-version = "1.3.3"
+version = "1.4.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "db894dc81dc2d26b41c4966e3e67ab2e0c21289912edd262012a07da9e4e0201"
+checksum = "bc2509d486aa1778ba9c8c17bd6b15255e86900b621b651772813d03df8df691"
 dependencies = [
  "flate2",
- "http 1.5.0",
+ "http 1.6.0",
  "log",
  "regex",
  "reqwest 0.13.5",
@@ -18593,7 +18586,7 @@ dependencies = [
  "rayon",
  "serde",
  "serde_json",
- "toml 1.2.2+spec-1.1.0",
+ "toml 1.2.3+spec-1.1.0",
  "tree-sitter",
  "tree-sitter-c",
  "tree-sitter-c-sharp 0.23.5",
@@ -18979,9 +18972,9 @@ dependencies = [
 
 [[package]]
 name = "sqlite-wasm-rs"
-version = "0.6.3"
+version = "0.7.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "a6cd504cecbfe7eef649988840f9a6cb768d11085efec138f8e99f160632d867"
+checksum = "041d3b724dec5e8a8d664028967a027b9a02b304101e83f4db79af17efc8d860"
 dependencies = [
  "cc",
  "rsqlite-vfs",
@@ -20324,7 +20317,7 @@ dependencies = [
  "futures-core",
  "futures-sink",
  "getrandom 0.4.3",
- "http 1.5.0",
+ "http 1.6.0",
  "httparse",
  "rand 0.10.4",
  "ring",
@@ -20416,9 +20409,9 @@ dependencies = [
 
 [[package]]
 name = "toml"
-version = "1.2.2+spec-1.1.0"
+version = "1.2.3+spec-1.1.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "5426cb1b964690d913f6c5c1a1ae0b42f428ec506bb4d452876d7a209c9bca3b"
+checksum = "26b1f26e9485c1fa43ee89fe76e9f3fb9e2e52bb227f8594b4d687496b83d073"
 dependencies = [
  "indexmap 2.14.2",
  "serde_core",
@@ -20484,9 +20477,9 @@ dependencies = [
 
 [[package]]
 name = "toml_parser"
-version = "1.1.6+spec-1.1.0"
+version = "1.1.7+spec-1.1.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "e6769c452d71ba30696c6b37770c439a9cc9110f47f7d5cdbeda79840ef5ea31"
+checksum = "0bb28d6e049a9766c3bd91a8326e6179f5b132dec87906bb97018ef7a2f3431a"
 dependencies = [
  "winnow 1.0.4",
 ]
@@ -20513,7 +20506,7 @@ dependencies = [
  "base64 0.22.1",
  "bytes",
  "h2 0.4.20",
- "http 1.5.0",
+ "http 1.6.0",
  "http-body 1.1.0",
  "http-body-util",
  "hyper 1.12.0",
@@ -20619,7 +20612,7 @@ dependencies = [
  "bytes",
  "futures-core",
  "futures-util",
- "http 1.5.0",
+ "http 1.6.0",
  "http-body 1.1.0",
  "http-body-util",
  "pin-project-lite",
@@ -20656,9 +20649,9 @@ dependencies = [
 
 [[package]]
 name = "tracing"
-version = "0.1.44"
+version = "0.1.45"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "63e71662fa4b2a2c3a26f570f037eb95bb1f85397f3cd8076caed2f026a6d100"
+checksum = "9261c4c33832b1ab2d4467efefbcb48b616461db0bc85dbbb398ef8058d71e77"
 dependencies = [
  "log",
  "pin-project-lite",
@@ -20681,13 +20674,13 @@ dependencies = [
 
 [[package]]
 name = "tracing-attributes"
-version = "0.1.31"
+version = "0.1.32"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "7490cfa5ec963746568740651ac6781f701c9c5ea257c58e057f3ba8cf69e8da"
+checksum = "a1bf18edb3c3149ac77584ae2b04ad490ff938f9acf35a61296cf105509fef64"
 dependencies = [
  "proc-macro2",
  "quote",
- "syn 2.0.119",
+ "syn 3.0.10",
 ]
 
 [[package]]
@@ -20739,9 +20732,9 @@ dependencies = [
 
 [[package]]
 name = "tracing-subscriber"
-version = "0.3.23"
+version = "0.3.24"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "cb7f578e5945fb242538965c2d0b04418d38ec25c79d160cd279bf0731c8d319"
+checksum = "9e98ad6ef3fc67ef03a0d0907ced80cb96de58862a9bcca4cb7b97405178c213"
 dependencies = [
  "matchers",
  "nu-ansi-term",
@@ -20910,7 +20903,7 @@ checksum = "d0af592be68c579aa78a16846bd19422978c3c52e438523d45ff5d1bff1f9d4a"
 [[package]]
 name = "tree-sitter-lean"
 version = "0.2.0"
-source = "git+https://github.com/Julian/tree-sitter-lean?rev=f35fa9b1ad3edd22c2b07b61f569a6d9c8e07d6e#f35fa9b1ad3edd22c2b07b61f569a6d9c8e07d6e"
+source = "git+https://github.com/Julian/tree-sitter-lean?rev=eb87b4b1387e7962652075f5d1506119a8dfdea4#eb87b4b1387e7962652075f5d1506119a8dfdea4"
 dependencies = [
  "cc",
  "tree-sitter-language",
@@ -21070,7 +21063,7 @@ checksum = "8628dcc84e5a09eb3d8423d6cb682965dea9133204e8fb3efee74c2a0c259442"
 dependencies = [
  "bytes",
  "data-encoding",
- "http 1.5.0",
+ "http 1.6.0",
  "httparse",
  "log",
  "rand 0.9.5",
@@ -21087,7 +21080,7 @@ checksum = "6c01152af293afb9c7c2a57e4b559c5620b421f6d133261c60dd2d0cdb38e6b8"
 dependencies = [
  "bytes",
  "data-encoding",
- "http 1.5.0",
+ "http 1.6.0",
  "httparse",
  "log",
  "rand 0.9.5",
@@ -21106,7 +21099,7 @@ checksum = "e48ac77174b19c110a50ab2128b24215ac9cb40e0e12e093fb602d175c569d22"
 dependencies = [
  "bytes",
  "data-encoding",
- "http 1.5.0",
+ "http 1.6.0",
  "httparse",
  "log",
  "rand 0.10.4",
@@ -21121,6 +21114,17 @@ name = "two-face"
 version = "0.4.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "39e51b6e60e545cfdae5a4639ff423818f52372211a8d9a3e892b4b0761f76b2"
+dependencies = [
+ "serde",
+ "serde_derive",
+ "syntect",
+]
+
+[[package]]
+name = "two-face"
+version = "0.5.3+bat-0.27.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "8476eba391d01c32d3ef40325aa305a890d797aa57d906d14ac632479ceb22b5"
 dependencies = [
  "serde",
  "serde_derive",
@@ -21479,7 +21483,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "622dce33c252115466d83f63e9744a18f12b4406aae51a01c15ad8fcf1185eb3"
 dependencies = [
  "base64 0.23.1",
- "http 1.5.0",
+ "http 1.6.0",
  "httparse",
  "log",
 ]
@@ -22087,7 +22091,7 @@ dependencies = [
  "serde",
  "serde_derive",
  "sha2 0.10.9",
- "toml 1.2.2+spec-1.1.0",
+ "toml 1.2.3+spec-1.1.0",
  "wasmtime-environ",
  "windows-sys 0.61.2",
  "zstd",
@@ -23612,7 +23616,7 @@ dependencies = [
  "base64 0.22.1",
  "deadpool",
  "futures",
- "http 1.5.0",
+ "http 1.6.0",
  "http-body-util",
  "hyper 1.12.0",
  "hyper-util",
@@ -23692,8 +23696,8 @@ dependencies = [
  "log",
  "serde",
  "thiserror 2.0.21",
- "windows 0.61.3",
- "windows-core 0.61.2",
+ "windows 0.62.2",
+ "windows-core 0.62.2",
 ]
 
 [[package]]
@@ -23866,7 +23870,7 @@ dependencies = [
  "crc-fast",
  "crc32fast",
  "futures",
- "http 1.5.0",
+ "http 1.6.0",
  "hyper 1.12.0",
  "more-asserts",
  "rand 0.10.4",
@@ -23935,7 +23939,7 @@ dependencies = [
  "bytes",
  "chrono",
  "gearhash",
- "http 1.5.0",
+ "http 1.6.0",
  "itertools 0.14.0",
  "more-asserts",
  "rand 0.10.4",
@@ -24508,12 +24512,13 @@ dependencies = [
 
 [[package]]
 name = "zipsign-api"
-version = "0.2.2"
+version = "0.3.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "00d866e1d567fd67738668647c2e06587851e0e3583df84298cc363c14602316"
+checksum = "616a77de54106b42c1848e7c0481a828b9de1b618d3475312af449a4feff38ef"
 dependencies = [
- "base64 0.22.1",
- "ed25519-dalek 2.2.0",
+ "base64 0.23.1",
+ "ed25519-dalek 3.0.0",
+ "pem 4.0.0",
  "thiserror 2.0.21",
 ]
 

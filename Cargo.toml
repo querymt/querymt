@@ -152,7 +152,7 @@ agent-client-protocol-schema = { version = "1.19", default-features = false, fea
 proptest = { version = "1", default-features = false, features = ["std"] }
 rust-stemmers = "1.2"
 mockall = "0.15"
-rusqlite = { version = "0.43", features = ["bundled"] }
+rusqlite = { version = "0.44", features = ["bundled"] }
 # pyo3 sets `links = "pyo3-python"` and pyo3-async-runtimes 0.N requires pyo3 0.N:
 # always bump these two together.
 pyo3 = { version = "0.30", features = ["abi3-py310"] }

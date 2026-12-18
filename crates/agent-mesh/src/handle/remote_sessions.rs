@@ -3,6 +3,37 @@ use crate::handle::remote_connect::RemoteConnectCoordinatorInternalExt as _;
 use crate::handle::remote_mesh::RemoteMeshExt as _;
 use crate::handle::remote_mesh::RemoteMeshInternalExt as _;
 
+/// `error` with `sessionId` in its data, next to the message it carried.
+pub(crate) fn with_error_session_id(
+    mut error: agent_client_protocol::Error,
+    session_id: &str,
+) -> agent_client_protocol::Error {
+    let mut data = match error.data.take() {
+        Some(value @ serde_json::Value::Object(_)) => value,
+        Some(detail) => serde_json::json!({"message": detail}),
+        None => serde_json::json!({"message": error.message}),
+    };
+    data["sessionId"] = serde_json::json!(session_id);
+    error.data(data)
+}
+
+/// The error of a delegate-model call to the owner: access and transport
+/// failures carry the session id; owner-side errors (such as optimistic
+/// revision conflicts) are kept as the owner sent them.
+fn delegate_owner_call_error(error: Error, session_id: &str) -> Error {
+    if crate::error_mapping::is_acp_mesh_access_denied(&error)
+        || error
+            .data
+            .as_ref()
+            .and_then(|data| data.get("category"))
+            .is_some_and(|category| category == "remote_transport")
+    {
+        with_error_session_id(error, session_id.trim())
+    } else {
+        error
+    }
+}
+
 #[allow(async_fn_in_trait)]
 pub trait RemoteSessionsExt {
     /// Find a `RemoteNodeManager` by its stable node id (PeerId string).
@@ -400,10 +431,10 @@ pub(crate) trait RemoteSessionsInternalExt {
     /// `session/resume` of a session another node owns: its mode and
     /// configuration come from one owner control read, which is also the
     /// first call through a reused attachment (a dead one is replaced once).
-    fn resume_bookmarked_remote_session<'a>(
+    fn resume_remote_loaded_session<'a>(
         &'a self,
         session_id: &'a str,
-        bookmark: querymt_agent_kernel::session::store::RemoteSessionBookmark,
+        node_id: &'a str,
     ) -> futures_util::future::BoxFuture<
         'a,
         Result<querymt_agent_core::protocol::ResumeSessionResponse, agent_client_protocol::Error>,
@@ -570,10 +601,10 @@ pub(crate) trait RemoteSessionsInternalExt {
 }
 
 impl RemoteSessionsInternalExt for AgentRuntime {
-    fn resume_bookmarked_remote_session<'a>(
+    fn resume_remote_loaded_session<'a>(
         &'a self,
         session_id: &'a str,
-        bookmark: querymt_agent_kernel::session::store::RemoteSessionBookmark,
+        node_id: &'a str,
     ) -> futures_util::future::BoxFuture<
         'a,
         Result<querymt_agent_core::protocol::ResumeSessionResponse, agent_client_protocol::Error>,
@@ -585,11 +616,11 @@ impl RemoteSessionsInternalExt for AgentRuntime {
             let connected = self
                 .ensure_remote_session_connected(
                     session_id,
-                    Some(&bookmark.node_id),
+                    Some(node_id),
                     super::remote_connect::RemoteConnectReason::Open,
                 )
                 .await
-                .map_err(|error| error.to_acp_error())?;
+                .map_err(|error| with_error_session_id(error.to_acp_error(), session_id))?;
             let (state, _) = self
                 .with_remote_attachment(
                     session_id,
@@ -668,13 +699,15 @@ impl RemoteSessionsInternalExt for AgentRuntime {
         request: querymt_agent_kernel::control::delegate_models::DelegateModelsRequest,
     ) -> Result<querymt_agent_kernel::control::delegate_models::DelegateAssignmentsInfo, Error>
     {
-        let manager = self.find_node_manager(node_id).await?;
+        let manager = self
+            .find_node_manager(node_id)
+            .await
+            .map_err(|error| with_error_session_id(error, request.session_id.trim()))?;
+        let request = crate::node_manager::GetRemoteDelegateModels(request);
         let mut result = self
-            .ask_node_manager::<_, Error>(
-                &manager,
-                &crate::node_manager::GetRemoteDelegateModels(request),
-            )
-            .await?;
+            .ask_node_manager::<_, Error>(&manager, &request)
+            .await
+            .map_err(|error| delegate_owner_call_error(error, &request.0.session_id))?;
         let viewer = self.mesh().map(|mesh| mesh.peer_id().to_string());
         for assignment in &mut result.assignments {
             Self::qualify_owner_model(&mut assignment.model.0, node_id, viewer.as_deref());
@@ -705,6 +738,10 @@ impl RemoteSessionsInternalExt for AgentRuntime {
         mut request: querymt_agent_kernel::control::delegate_models::SetDelegateModelRequest,
     ) -> Result<querymt_agent_kernel::control::delegate_models::SetDelegateModelResponse, Error>
     {
+        let manager = self
+            .find_node_manager(node_id)
+            .await
+            .map_err(|error| with_error_session_id(error, request.session_id.trim()))?;
         // In the client catalog an unqualified model is local to this viewer,
         // not to the owner receiving the forwarded request.
         if request.model_id.0.is_some() && request.node_id.is_none() {
@@ -715,13 +752,11 @@ impl RemoteSessionsInternalExt for AgentRuntime {
                     .to_string(),
             );
         }
-        let manager = self.find_node_manager(node_id).await?;
+        let request = crate::node_manager::SetRemoteDelegateModel(request);
         let mut result = self
-            .ask_node_manager::<_, Error>(
-                &manager,
-                &crate::node_manager::SetRemoteDelegateModel(request),
-            )
-            .await?;
+            .ask_node_manager::<_, Error>(&manager, &request)
+            .await
+            .map_err(|error| delegate_owner_call_error(error, &request.0.session_id))?;
         Self::qualify_owner_model(
             &mut result.model.0,
             node_id,

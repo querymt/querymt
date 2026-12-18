@@ -184,10 +184,10 @@ impl AgentRuntime {
     ) -> Result<ResumeSessionResponse, Error> {
         let session_id = req.session_id.to_string();
 
-        // Resolve durable ownership before touching a local actor registry, just
-        // as load does. A second runtime would own a competing event counter.
-        if let Some(endpoints) = self.ports().endpoint_resolver()
-            && let Some(bookmark) = self.remote_owner_bookmark(&session_id).await?
+        // Resolve ownership before touching a local actor registry, just as
+        // load does. A second runtime would own a competing event counter.
+        if let Some(owner) = self.remote_owner_for_open(&session_id).await?
+            && let Some(endpoints) = self.ports().endpoint_resolver()
         {
             // Client servers are not applied to a session another node owns:
             // the resume goes on as without them and each requested server is
@@ -203,7 +203,7 @@ impl AgentRuntime {
                 })
                 .collect();
             let mut response = endpoints
-                .resume_remote_session(self, &session_id, bookmark)
+                .resume_remote_session(self, &session_id, owner)
                 .await?;
             if let Some(meta) = super::core::with_skipped_list(response.meta.take(), &skipped) {
                 response = response.meta(meta);

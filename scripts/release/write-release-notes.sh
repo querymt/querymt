@@ -1,17 +1,20 @@
 #!/usr/bin/env bash
 # Write the Markdown "Downloads" section that both release bodies publish:
-# one table per product (QueryMT, QueryMT Code, qmacp, qmcp, QueryMT Desktop,
-# Desktop web, manifest) linking every artifact by a human-readable platform
-# label, plus the Sigstore attestation verification note. The GitHub release
-# pages do not render an attestation panel for this repository, so the note is
-# the only reliable verification surface in the body.
+# a short intro, then one list per platform (macOS, Linux, Windows, FreeBSD)
+# listing every product built for it (QueryMT Desktop, qmt, qmtcode, qmacp,
+# qmcp) with a link and the file size, then the web build / manifest / any
+# unrecognised files, and finally the Sigstore attestation verification note.
+# The GitHub release pages do not render an attestation panel for this
+# repository, so the note is the only reliable verification surface in the
+# body.
 #
 #   write-release-notes.sh <owner/repo> <tag> <version-name> <artifacts-dir> <output-file>
 #
 # <tag> is the release tag the download URLs point at (vX.Y.Z, or nightly for
-# the rolling release — never the internal nightly-staging tag). <version-name>
+# the rolling release - never the internal nightly-staging tag). <version-name>
 # is the label inside the artifact names (vX.Y.Z or nightly). Files that match
-# no known pattern are listed under "Other assets" instead of being skipped.
+# no known pattern are listed under "Web build & other files" instead of being
+# skipped. Platforms with no files are omitted.
 set -euo pipefail
 
 usage="usage: write-release-notes.sh <owner/repo> <tag> <version-name> <artifacts-dir> <output-file>"
@@ -37,56 +40,106 @@ fi
 
 base_url="${GITHUB_SERVER_URL:-https://github.com}"
 
-# Rust target triple -> human-readable platform label.
-tool_label() {
-  case "$1" in
-    x86_64-unknown-linux-musl) echo "Linux x86_64 (static)" ;;
-    aarch64-unknown-linux-musl) echo "Linux ARM64 (static)" ;;
-    x86_64-apple-darwin) echo "macOS Intel" ;;
-    aarch64-apple-darwin) echo "macOS Apple Silicon" ;;
-    x86_64-pc-windows-msvc) echo "Windows x64" ;;
-    aarch64-pc-windows-msvc) echo "Windows ARM64" ;;
-    x86_64-unknown-freebsd) echo "FreeBSD x86_64" ;;
-    *) echo "" ;;
-  esac
-}
+# Platform keys in display order, and their headings. Index-aligned
+# (bash 3.2 compatible: no associative arrays).
+platform_keys=(macos-arm macos-x64 linux-x64 linux-arm windows-x64 windows-arm freebsd-x64 other)
+platform_titles=("macOS - Apple Silicon" "macOS - Intel" "Linux - x86_64" "Linux - ARM64" \
+  "Windows - x64" "Windows - ARM64" "FreeBSD - x86_64" "Web build & other files")
 
-# Desktop installer suffix -> human-readable platform label.
-desktop_label() {
-  case "$1" in
-    macos-aarch64.app.tar.gz) echo "macOS Apple Silicon" ;;
-    macos-x86_64.app.tar.gz) echo "macOS Intel" ;;
-    macos-aarch64.dmg) echo "macOS Apple Silicon (DMG)" ;;
-    macos-x86_64.dmg) echo "macOS Intel (DMG)" ;;
-    windows-x64-setup.exe) echo "Windows x64 (installer)" ;;
-    linux-x86_64.AppImage) echo "Linux x86_64 (AppImage)" ;;
-    linux-aarch64.AppImage) echo "Linux ARM64 (AppImage)" ;;
-    linux-x86_64.deb) echo "Linux x86_64 (deb)" ;;
-    linux-aarch64.deb) echo "Linux ARM64 (deb)" ;;
-    *) echo "" ;;
-  esac
-}
+# Rows inside a platform are ordered by slot, so the desktop app always leads
+# and the CLI tools follow in a fixed order.
+SLOTS=6
+SLOT_DESKTOP=0
+SLOT_DESKTOP_BUNDLE=1 # macOS .app tarball, listed after the DMG
+SLOT_QMT=2
+SLOT_QMTCODE=3
+SLOT_QMACP=4
+SLOT_QMCP=5
+# Slots used by the "other" platform.
+SLOT_WEB=0
+SLOT_MANIFEST=1
+SLOT_SIG=2
+SLOT_UNKNOWN=3
 
-# Fixed section order; empty sections are omitted from the output.
-sections=("QueryMT (qmt)" "QueryMT Code (qmtcode)" "qmacp" "qmcp" \
-  "QueryMT Desktop" "QueryMT Desktop (web)" "Manifest" "Other assets")
 rows=()
-for _ in "${sections[@]}"; do rows+=(""); done
+for _ in "${platform_keys[@]}"; do
+  for _ in $(seq 1 "$SLOTS"); do rows+=(""); done
+done
 
-section_idx() { # section name -> index (bash 3.2 compatible)
-  local i=0 s
-  for s in "${sections[@]}"; do
-    [ "$s" = "$1" ] && { echo "$i"; return 0; }
+platform_idx() { # platform key -> index
+  local i=0 k
+  for k in "${platform_keys[@]}"; do
+    [ "$k" = "$1" ] && { echo "$i"; return 0; }
     i=$((i + 1))
   done
   return 1
 }
 
-add_row() { # section label file
-  local url="$base_url/$repo/releases/download/$tag/$3"
-  local idx
-  idx="$(section_idx "$1")"
-  rows[$idx]+="| $2 | [$3]($url) |"$'\n'
+# Rust target triple -> platform key ("" if unknown).
+triple_platform() {
+  case "$1" in
+    aarch64-apple-darwin) echo "macos-arm" ;;
+    x86_64-apple-darwin) echo "macos-x64" ;;
+    x86_64-unknown-linux-musl) echo "linux-x64" ;;
+    aarch64-unknown-linux-musl) echo "linux-arm" ;;
+    x86_64-pc-windows-msvc) echo "windows-x64" ;;
+    aarch64-pc-windows-msvc) echo "windows-arm" ;;
+    x86_64-unknown-freebsd) echo "freebsd-x64" ;;
+    *) echo "" ;;
+  esac
+}
+
+# Desktop installer suffix -> "<platform key>|<product label>" ("" if unknown).
+desktop_target() {
+  case "$1" in
+    macos-aarch64.dmg) echo "macos-arm|QueryMT Desktop (DMG)" ;;
+    macos-aarch64.app.tar.gz) echo "macos-arm|QueryMT Desktop (app bundle)" ;;
+    macos-x86_64.dmg) echo "macos-x64|QueryMT Desktop (DMG)" ;;
+    macos-x86_64.app.tar.gz) echo "macos-x64|QueryMT Desktop (app bundle)" ;;
+    windows-x64-setup.exe) echo "windows-x64|QueryMT Desktop (installer)" ;;
+    linux-x86_64.AppImage) echo "linux-x64|QueryMT Desktop (AppImage)" ;;
+    linux-x86_64.deb) echo "linux-x64|QueryMT Desktop (deb)" ;;
+    linux-aarch64.AppImage) echo "linux-arm|QueryMT Desktop (AppImage)" ;;
+    linux-aarch64.deb) echo "linux-arm|QueryMT Desktop (deb)" ;;
+    *) echo "" ;;
+  esac
+}
+
+# Human-readable size of a file: 0 B, 812 KB, 48.2 MB, 1.3 GB.
+human_size() {
+  local bytes
+  bytes="$(wc -c < "$1" | tr -d '[:space:]')"
+  awk -v b="$bytes" 'BEGIN {
+    if (b < 1024)             printf "%d B", b;
+    else if (b < 1048576)     printf "%.0f KB", b / 1024;
+    else if (b < 1073741824)  printf "%.1f MB", b / 1048576;
+    else                      printf "%.1f GB", b / 1073741824;
+  }'
+}
+
+add_row() { # platform-key slot product-label file-path
+  local f url idx size
+  f="$(basename "$4")"
+  url="$base_url/$repo/releases/download/$tag/$f"
+  idx=$(( $(platform_idx "$1") * SLOTS + $2 ))
+  size="$(human_size "$4")"
+  rows[idx]+="- [$3]($url) - $size"$'\n'
+}
+
+# Classify a CLI tool archive. Args: tool slot display-name path file.
+add_tool() {
+  local tool="$1" slot="$2" path="$3" f="$4" rest plat label
+  rest="${f#"$tool-$version_name-"}"
+  rest="${rest%.tar.gz}"
+  rest="${rest%.zip}"
+  plat="$(triple_platform "$rest")"
+  if [ -z "$plat" ]; then
+    add_row other "$SLOT_UNKNOWN" "$f" "$path"
+    return
+  fi
+  label="$tool"
+  case "$rest" in *-musl) label="$tool (static)" ;; esac
+  add_row "$plat" "$slot" "$label" "$path"
 }
 
 shopt -s nullglob
@@ -95,51 +148,54 @@ for path in "$artifacts_dir"/*; do
   [ -f "$path" ] || continue
   case "$f" in
     release.json)
-      add_row "Manifest" "manifest" "$f" ;;
+      add_row other "$SLOT_MANIFEST" "Manifest (release.json)" "$path" ;;
     release.json.minisig)
-      add_row "Manifest" "manifest signature" "$f" ;;
+      add_row other "$SLOT_SIG" "Manifest signature" "$path" ;;
     "querymt-desktop-web-$version_name.tar.gz")
-      add_row "QueryMT Desktop (web)" "Web build (tar.gz)" "$f" ;;
+      add_row other "$SLOT_WEB" "QueryMT Desktop (web build)" "$path" ;;
     "QueryMT-Desktop-$version_name-"*)
-      rest="${f#QueryMT-Desktop-$version_name-}"
-      label="$(desktop_label "$rest")"
-      add_row "QueryMT Desktop" "${label:-$rest}" "$f" ;;
-    qmtcode-"$version_name-"*)
-      rest="${f#qmtcode-$version_name-}"; rest="${rest%.tar.gz}"; rest="${rest%.zip}"
-      label="$(tool_label "$rest")"
-      add_row "QueryMT Code (qmtcode)" "${label:-$rest}" "$f" ;;
-    qmacp-"$version_name-"*)
-      rest="${f#qmacp-$version_name-}"; rest="${rest%.tar.gz}"; rest="${rest%.zip}"
-      label="$(tool_label "$rest")"
-      add_row "qmacp" "${label:-$rest}" "$f" ;;
-    qmcp-"$version_name-"*)
-      rest="${f#qmcp-$version_name-}"; rest="${rest%.tar.gz}"; rest="${rest%.zip}"
-      label="$(tool_label "$rest")"
-      add_row "qmcp" "${label:-$rest}" "$f" ;;
-    qmt-"$version_name-"*)
-      rest="${f#qmt-$version_name-}"; rest="${rest%.tar.gz}"; rest="${rest%.zip}"
-      label="$(tool_label "$rest")"
-      add_row "QueryMT (qmt)" "${label:-$rest}" "$f" ;;
-    *)
-      add_row "Other assets" "$f" "$f" ;;
+      rest="${f#QueryMT-Desktop-"$version_name"-}"
+      target="$(desktop_target "$rest")"
+      if [ -n "$target" ]; then
+        slot="$SLOT_DESKTOP"
+        case "$target" in *"(app bundle)") slot="$SLOT_DESKTOP_BUNDLE" ;; esac
+        add_row "${target%%|*}" "$slot" "${target#*|}" "$path"
+      else
+        add_row other "$SLOT_UNKNOWN" "$f" "$path"
+      fi ;;
+    qmtcode-"$version_name-"*) add_tool qmtcode "$SLOT_QMTCODE" "$path" "$f" ;;
+    qmacp-"$version_name-"*) add_tool qmacp "$SLOT_QMACP" "$path" "$f" ;;
+    qmcp-"$version_name-"*) add_tool qmcp "$SLOT_QMCP" "$path" "$f" ;;
+    qmt-"$version_name-"*) add_tool qmt "$SLOT_QMT" "$path" "$f" ;;
+    *) add_row other "$SLOT_UNKNOWN" "$f" "$path" ;;
   esac
 done
 
 found=0
-for r in "${rows[@]}"; do [ -n "$r" ] && found=1; done
+for r in "${rows[@]}"; do
+  if [ -n "$r" ]; then found=1; fi
+done
 if [ "$found" -eq 0 ]; then
   echo "write-release-notes: no artifacts found in $artifacts_dir" >&2
   exit 1
 fi
 
 {
-  printf '## Downloads\n'
-  local_i=0
-  for s in "${sections[@]}"; do
-    [ -n "${rows[$local_i]}" ] || continue
-    printf '\n### %s\n\n| Platform | File |\n|----------|------|\n' "$s"
-    printf '%s' "${rows[$local_i]}"
-    local_i=$((local_i + 1))
+  printf '## Downloads\n\n'
+  printf 'QueryMT ships as the **QueryMT Desktop** app, the **qmt** CLI, the **qmtcode** coding agent, and the **qmacp** / **qmcp** servers. Pick your platform below.\n'
+  pi=0
+  for title in "${platform_titles[@]}"; do
+    block=""
+    s=0
+    while [ "$s" -lt "$SLOTS" ]; do
+      block+="${rows[$((pi * SLOTS + s))]}"
+      s=$((s + 1))
+    done
+    pi=$((pi + 1))
+    if [ -z "$block" ]; then continue; fi
+    printf '\n### %s\n\n' "$title"
+    printf '%s' "$block"
   done
+  # shellcheck disable=SC2016 # backticks are literal Markdown fences
   printf '\nEvery artifact above carries a Sigstore build-provenance attestation from the workflow that built it. Verify any download with:\n\n```\ngh attestation verify <file> --repo %s\n```\n' "$repo"
 } > "$output"

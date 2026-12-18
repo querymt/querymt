@@ -948,7 +948,15 @@ async fn test_querymt_session_set_delegate_model_rejects_invalid_targets() {
             .ext_method(req)
             .await
             .expect_err("invalid target should fail");
-        assert_eq!(error.code, agent_client_protocol::ErrorCode::INVALID_PARAMS);
+        if params["session_id"] == "missing" {
+            assert_eq!(
+                error.code,
+                agent_client_protocol::ErrorCode::RESOURCE_NOT_FOUND
+            );
+            assert_eq!(error.data.unwrap()["sessionId"], "missing");
+        } else {
+            assert_eq!(error.code, agent_client_protocol::ErrorCode::INVALID_PARAMS);
+        }
     }
     let unchanged = ext_method_json(
         &f.handle,

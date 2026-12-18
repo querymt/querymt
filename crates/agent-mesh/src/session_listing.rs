@@ -5,6 +5,7 @@
 
 use crate::handle::remote_connect::RemoteConnectCoordinatorInternalExt as _;
 use crate::handle::remote_mesh::RemoteMeshExt as _;
+use crate::handle::remote_mesh::RemoteMeshInternalExt as _;
 use crate::handle::remote_nodes::RemoteNodesExt as _;
 use crate::handle::remote_sessions::RemoteSessionsExt as _;
 use crate::handle::remote_sessions::RemoteSessionsInternalExt as _;
@@ -451,6 +452,16 @@ async fn list_acp_remote_page(
             .as_ref()
             .and_then(|lifecycles| lifecycles.get(&entry.session_id))
             .cloned();
+        if live && !bookmark_owners.contains_key(entry.session_id.as_str()) {
+            agent.remote_state().listed_session_owners.insert(
+                entry.session_id.clone(),
+                crate::attachments::ListedSessionOwner {
+                    node_id: node_id.clone(),
+                    cwd: entry.cwd.clone(),
+                    title: entry.title.clone(),
+                },
+            );
+        }
         let mut info = SessionInfo::new(
             SessionId::from(entry.session_id),
             entry.cwd.map(PathBuf::from).unwrap_or_default(),

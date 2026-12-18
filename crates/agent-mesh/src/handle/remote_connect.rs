@@ -577,10 +577,12 @@ pub(crate) trait RemoteConnectCoordinatorInternalExt {
         node_id: &str,
     ) -> bool;
     /// Scoped DHT lookup for a session actor across all active scopes.
+    /// With `expected_node`, an actor of another node is skipped; without it
+    /// (discovery), an actor of this node is, and the lookup does not retry.
     async fn lookup_remote_session_actor(
         mesh: &crate::MeshHandle,
         session_id: &str,
-        node_id: &str,
+        expected_node: Option<&str>,
     ) -> Result<
         Option<(
             kameo::actor::RemoteActorRef<crate::session_gateway::SessionGateway>,
@@ -1148,6 +1150,16 @@ impl RemoteConnectCoordinatorInternalExt for AgentRuntime {
                 .await;
         }
 
+        // A first attach keeps what the owner's listing reported, so the
+        // bookmark still shows (and cwd-filters) the session while the owner
+        // is unreachable. Owner-confirmed metadata and an existing bookmark win.
+        let (listed_cwd, listed_title) = bookmark
+            .is_none()
+            .then(|| self.remote_state().listed_session_owners.get(session_id))
+            .flatten()
+            .filter(|listed| listed.node_id == node_id)
+            .map_or((None, None), |listed| (listed.cwd, listed.title));
+
         // Stage 1: scoped DHT lookup.
         let lookup_span = tracing::info_span!(
             "remote.session.lookup",
@@ -1161,7 +1173,8 @@ impl RemoteConnectCoordinatorInternalExt for AgentRuntime {
         let lookup_budget = options.reason.connect_budget() / DHT_LOOKUP_BUDGET_DIVISOR;
         let dht_hit = match tokio::time::timeout(
             lookup_budget,
-            Self::lookup_remote_session_actor(&mesh, session_id, &node_id).instrument(lookup_span),
+            Self::lookup_remote_session_actor(&mesh, session_id, Some(&node_id))
+                .instrument(lookup_span),
         )
         .await
         {
@@ -1183,8 +1196,9 @@ impl RemoteConnectCoordinatorInternalExt for AgentRuntime {
                 RemoteSessionBookmarkUpdate {
                     node_id: Some(node_id.clone()),
                     peer_label: Some(peer_label.clone()),
+                    cwd: listed_cwd.clone(),
+                    title: listed_title.clone(),
                     fork_origin: options.fork_origin.clone(),
-                    ..Default::default()
                 },
                 None,
             );
@@ -1296,8 +1310,8 @@ impl RemoteConnectCoordinatorInternalExt for AgentRuntime {
             RemoteSessionBookmarkUpdate {
                 node_id: Some(node_id.clone()),
                 peer_label: Some(peer_label.clone()),
-                cwd: resumed.cwd,
-                title: resumed.title,
+                cwd: resumed.cwd.or(listed_cwd),
+                title: resumed.title.or(listed_title),
                 fork_origin: options.fork_origin.clone(),
             },
             Some(resumed.created_at),
@@ -1771,7 +1785,7 @@ impl RemoteConnectCoordinatorInternalExt for AgentRuntime {
     async fn lookup_remote_session_actor(
         mesh: &crate::MeshHandle,
         session_id: &str,
-        node_id: &str,
+        expected_node: Option<&str>,
     ) -> Result<
         Option<(
             kameo::actor::RemoteActorRef<crate::session_gateway::SessionGateway>,
@@ -1790,13 +1804,29 @@ impl RemoteConnectCoordinatorInternalExt for AgentRuntime {
         let mut last_error = None;
         for scope in runtime.active_scopes() {
             let dht_name = crate::scope::scoped_session(&scope, session_id);
-            match runtime
-                .lookup_actor::<crate::session_gateway::SessionGateway>(dht_name)
-                .await
-            {
+            let result = if expected_node.is_some() {
+                runtime
+                    .lookup_actor::<crate::session_gateway::SessionGateway>(dht_name)
+                    .await
+            } else {
+                // Discovery must distinguish a miss from a timeout. The
+                // transport's retry backoff alone can exceed its lookup budget.
+                runtime
+                    .lookup_actor_no_retry::<crate::session_gateway::SessionGateway>(dht_name)
+                    .await
+            };
+            match result {
                 Ok(Some(found)) => {
-                    if !Self::remote_actor_matches_node(&found, node_id) {
-                        tracing::warn!(session_id, node_id, actor = %found.id(), "ignoring DHT actor from another peer");
+                    if let Some(node_id) = expected_node {
+                        if !Self::remote_actor_matches_node(&found, node_id) {
+                            tracing::warn!(session_id, node_id, actor = %found.id(), "ignoring DHT actor from another peer");
+                            continue;
+                        }
+                    } else if found
+                        .id()
+                        .peer_id()
+                        .is_none_or(|peer| peer == mesh.peer_id())
+                    {
                         continue;
                     }
                     log::debug!(
@@ -2562,7 +2592,8 @@ mod tests {
         )
         .await;
         assert!(matches!(
-            AgentRuntime::lookup_remote_session_actor(&mesh, session_id, "another-peer").await,
+            AgentRuntime::lookup_remote_session_actor(&mesh, session_id, Some("another-peer"))
+                .await,
             Ok(None)
         ));
         let attached = handle
@@ -3846,6 +3877,167 @@ mod tests {
         fixture.clean_up().await;
     }
 
+    #[tokio::test]
+    async fn first_load_and_resume_discover_the_listed_owner() {
+        use crate::scope::{MeshScopeId, scoped_session};
+        use crate::test_helpers::fixtures::get_test_mesh;
+        use querymt_agent_core::protocol::{LoadSessionRequest, ResumeSessionRequest};
+        use querymt_agent_kernel::send_agent::SendAgent;
+
+        let mesh = get_test_mesh().await;
+        let (owner, _, _owner_dir) = handle_with_real_storage().await;
+        let session_id = owner
+            .config
+            .provider
+            .history_store()
+            .create_session(None, None, None, None)
+            .await
+            .unwrap()
+            .public_id;
+        let node_id = mesh.peer_id().to_string();
+        let published = scoped_session(&MeshScopeId::lan_default(), &session_id);
+        let actor = spawn_on_mesh(&owner.config, mesh, &session_id).await;
+        mesh.register_actor(
+            crate::test_helpers::fixtures::gateway_of(&actor),
+            published.clone(),
+        )
+        .await;
+
+        for resume_first in [false, true] {
+            let (viewer, storage, _viewer_dir) = handle_with_real_storage().await;
+            viewer.set_mesh(mesh.clone());
+            // Same loopback peer as the owner in this fixture; the ACP list
+            // feeds the hint in production (covered by the agent tests).
+            viewer.remote_state().listed_session_owners.insert(
+                session_id.clone(),
+                crate::attachments::ListedSessionOwner {
+                    node_id: node_id.clone(),
+                    cwd: Some("/listed/cwd".into()),
+                    title: Some("Listed title".into()),
+                },
+            );
+            let store = storage.session_store();
+            assert!(
+                store
+                    .get_remote_session_bookmark(&session_id)
+                    .await
+                    .unwrap()
+                    .is_none()
+            );
+            if resume_first {
+                SendAgent::resume_session(
+                    &viewer,
+                    ResumeSessionRequest::new(session_id.clone(), std::path::PathBuf::new()),
+                )
+                .await
+                .unwrap();
+                assert!(
+                    store
+                        .get_remote_session_bookmark(&session_id)
+                        .await
+                        .unwrap()
+                        .is_some()
+                );
+            }
+            let response = SendAgent::load_session(
+                &viewer,
+                LoadSessionRequest::new(session_id.clone(), std::path::PathBuf::new()),
+            )
+            .await
+            .unwrap();
+            assert_eq!(remote_attachment(&response).unwrap()["state"], "attached");
+            assert_eq!(response.meta.unwrap()["nodeId"], node_id);
+            let bookmark = store
+                .get_remote_session_bookmark(&session_id)
+                .await
+                .unwrap()
+                .unwrap();
+            assert_eq!(bookmark.node_id, node_id);
+            // The DHT attach confirms no metadata; the listed values fill it,
+            // so the bookmark fallback listing keeps cwd and title.
+            assert_eq!(bookmark.cwd.as_deref(), Some("/listed/cwd"));
+            assert_eq!(bookmark.title.as_deref(), Some("Listed title"));
+            assert!(store.get_session(&session_id).await.unwrap().is_none());
+            viewer
+                .detach_remote_session_attachment(&session_id, true)
+                .await;
+        }
+        mesh.deregister_actor(&published);
+        actor.kill();
+    }
+
+    #[tokio::test]
+    async fn first_load_reports_an_unreachable_listed_owner_without_bookmarking_it() {
+        use crate::test_helpers::fixtures::{get_test_mesh, random_node_id};
+        use querymt_agent_core::protocol::LoadSessionRequest;
+
+        let (viewer, storage, temp) = handle_with_real_storage().await;
+        viewer.set_mesh(get_test_mesh().await.clone());
+        let id = uuid::Uuid::now_v7().to_string();
+        let node_id = random_node_id();
+        viewer.remote_state().listed_session_owners.insert(
+            id.clone(),
+            crate::attachments::ListedSessionOwner {
+                node_id: node_id.clone(),
+                cwd: None,
+                title: None,
+            },
+        );
+        let request = LoadSessionRequest::new(id.clone(), temp.path().to_owned());
+        let error = viewer.load_session(request.clone()).await.unwrap_err();
+        assert_eq!(error.code, agent_client_protocol::ErrorCode::INTERNAL_ERROR);
+        assert!(error.message.contains("is unavailable"), "{error:?}");
+        let data = error.data.unwrap();
+        assert_eq!(data["sessionId"], id);
+        assert_eq!(data["node_id"], node_id);
+        assert!(
+            storage
+                .session_store()
+                .get_remote_session_bookmark(&id)
+                .await
+                .unwrap()
+                .is_none()
+        );
+
+        let error = viewer.load_session(request).await.unwrap_err();
+        let data = error.data.unwrap();
+        assert_eq!(data["code"], "remote_connect_cooling_down");
+        assert_eq!(data["sessionId"], id);
+    }
+
+    #[tokio::test]
+    async fn first_load_distinguishes_lookup_timeout_from_an_unknown_id() {
+        use crate::test_helpers::fixtures::get_test_mesh;
+        use querymt_agent_core::protocol::LoadSessionRequest;
+        use std::sync::atomic::{AtomicBool, Ordering};
+
+        let (viewer, _, temp) = handle_with_real_storage().await;
+        viewer.set_mesh(get_test_mesh().await.clone());
+        let id = uuid::Uuid::now_v7().to_string();
+        let request = LoadSessionRequest::new(id.clone(), temp.path().to_owned());
+        let missing = viewer.load_session(request.clone()).await.unwrap_err();
+        assert_eq!(
+            missing.code,
+            agent_client_protocol::ErrorCode::RESOURCE_NOT_FOUND,
+            "{missing:?}"
+        );
+        assert!(missing.message.contains("reachable mesh peer"));
+        assert_eq!(missing.data.unwrap()["sessionId"], id);
+
+        let reached = Arc::new(AtomicBool::new(false));
+        let timed_out = STALL_DIRECTORY_LOOKUP
+            .scope(reached.clone(), viewer.load_session(request))
+            .await
+            .unwrap_err();
+        assert!(reached.load(Ordering::SeqCst));
+        assert_eq!(
+            timed_out.code,
+            agent_client_protocol::ErrorCode::INTERNAL_ERROR
+        );
+        assert!(timed_out.message.contains("lookup timed out"));
+        assert_eq!(timed_out.data.unwrap()["sessionId"], id);
+    }
+
     /// The directory lookup never completes; the open still attaches, through
     /// the owner's node manager, within the open budget.
     #[tokio::test]
@@ -4043,10 +4235,13 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn local_session_has_no_attachment_state() {
+    async fn local_session_wins_over_a_listed_owner_but_not_over_a_bookmark() {
+        use crate::test_helpers::fixtures::{get_test_mesh, random_node_id};
         use querymt_agent_kernel::session::domain_schedule::ScheduleOrigin;
 
-        let (handle, _storage, tmp) = handle_with_real_storage().await;
+        let (handle, storage, tmp) = handle_with_real_storage().await;
+        handle.set_mesh(get_test_mesh().await.clone());
+        let advertised_owner = random_node_id();
         let session = handle
             .config
             .provider
@@ -4059,15 +4254,33 @@ mod tests {
             )
             .await
             .unwrap();
-        let response = handle
-            .load_session(querymt_agent_core::protocol::LoadSessionRequest::new(
-                session.session().public_id.clone(),
-                tmp.path().to_owned(),
-            ))
+        let session_id = &session.session().public_id;
+        handle.remote_state().listed_session_owners.insert(
+            session_id.clone(),
+            crate::attachments::ListedSessionOwner {
+                node_id: advertised_owner.clone(),
+                cwd: None,
+                title: None,
+            },
+        );
+        let request = querymt_agent_core::protocol::LoadSessionRequest::new(
+            session_id.clone(),
+            tmp.path().to_owned(),
+        );
+        let response = handle.load_session(request.clone()).await.unwrap();
+        assert!(remote_attachment(&response).is_none());
+
+        storage
+            .session_store()
+            .save_remote_session_bookmark(&test_bookmark(session_id, &advertised_owner))
             .await
             .unwrap();
-
-        assert!(remote_attachment(&response).is_none());
+        let error = handle.load_session(request).await.unwrap_err();
+        assert_eq!(error.code, agent_client_protocol::ErrorCode::INVALID_PARAMS);
+        assert_eq!(
+            error.data.unwrap()["message"],
+            "Session ID exists both locally and remotely"
+        );
     }
 
     impl RestartingOwner {
@@ -4426,7 +4639,7 @@ mod tests {
         tokio::time::timeout(Duration::from_secs(5), async {
             loop {
                 if let Ok(Some((found, _))) =
-                    AgentRuntime::lookup_remote_session_actor(mesh, session_id, node_id).await
+                    AgentRuntime::lookup_remote_session_actor(mesh, session_id, Some(node_id)).await
                     && found.id() == gateway
                 {
                     break;

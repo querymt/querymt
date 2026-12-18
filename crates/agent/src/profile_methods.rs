@@ -344,9 +344,13 @@ impl Profiles {
             .map_err(|error| Error::invalid_params().data(error.to_string()))?;
         // A peer's request (`NoForward`) is answered from this runtime's
         // own binding and store and is never passed on.
+        let session_id = parsed.session_id.trim();
+        if session_id.is_empty() {
+            return Err(Error::invalid_params().data("session_id must be nonempty"));
+        }
         if !peer
+            && let Some(node_id) = Self::delegate_session_owner(runtime, session_id).await?
             && let Some(endpoints) = runtime.ports().endpoint_resolver()
-            && let Some(node_id) = Self::delegate_session_owner(runtime, &parsed.session_id).await?
         {
             return ext_json_response(
                 &endpoints
@@ -509,15 +513,22 @@ impl Profiles {
                     "message": format!("invalid setDelegateModel params: {e}"),
                 }))
             })?;
-        if !peer
-            && let Some(endpoints) = runtime.ports().endpoint_resolver()
-            && let Some(node_id) = Self::delegate_session_owner(runtime, &parsed.session_id).await?
-        {
-            return ext_json_response(
-                &endpoints
-                    .remote_set_delegate_model(runtime, &node_id, parsed)
-                    .await?,
-            );
+        // A peer's request (`NoForward`) goes straight to the owner's
+        // answer, as on `dev`, so its empty ids get that answer's text.
+        if !peer {
+            let session_id = parsed.session_id.trim();
+            if session_id.is_empty() {
+                return Err(Error::invalid_params().data("session_id must be nonempty"));
+            }
+            if let Some(node_id) = Self::delegate_session_owner(runtime, session_id).await?
+                && let Some(endpoints) = runtime.ports().endpoint_resolver()
+            {
+                return ext_json_response(
+                    &endpoints
+                        .remote_set_delegate_model(runtime, &node_id, parsed)
+                        .await?,
+                );
+            }
         }
         ext_json_response(
             &Self::owner_set_delegate_model(
@@ -755,22 +766,41 @@ impl Profiles {
         })
     }
 
+    /// The node that owns `session_id` when it is not this one, by the
+    /// kernel's open decision. A discovered owner is connected first, as an
+    /// open would be: the connect is access-checked and records the
+    /// bookmark. Without an endpoint resolver a session that is not local is
+    /// an error, as for a load.
     async fn delegate_session_owner(
         runtime: &AgentRuntime,
         session_id: &str,
     ) -> Result<Option<String>, Error> {
-        let store = runtime.config.provider.history_store();
-        match crate::session::location::resolve_session_location(store.as_ref(), session_id.trim())
-            .await
-            .map_err(Error::into_internal_error)?
-        {
-            crate::session::location::SessionLocation::Remote { bookmark } => {
-                Ok(Some(bookmark.node_id))
+        use querymt_agent_kernel::extension::RemoteSessionOwner;
+        match runtime.remote_owner_for_open(session_id).await? {
+            None => Ok(None),
+            Some(RemoteSessionOwner::Bookmarked(bookmark)) => Ok(Some(bookmark.node_id)),
+            Some(RemoteSessionOwner::Discovered { node_id }) => {
+                let endpoints = runtime.ports().endpoint_resolver().ok_or_else(|| {
+                    Error::internal_error().data(serde_json::json!({
+                        "message": "a session owner was discovered without an endpoint resolver",
+                        "sessionId": session_id,
+                    }))
+                })?;
+                endpoints
+                    .connect_for_operation(runtime, session_id, &node_id)
+                    .await
+                    .map_err(|error| {
+                        let mut error = error.to_acp_error();
+                        let mut data = match error.data.take() {
+                            Some(value @ serde_json::Value::Object(_)) => value,
+                            Some(detail) => serde_json::json!({ "message": detail }),
+                            None => serde_json::json!({ "message": error.message }),
+                        };
+                        data["sessionId"] = serde_json::json!(session_id);
+                        error.data(data)
+                    })?;
+                Ok(Some(node_id))
             }
-            crate::session::location::SessionLocation::Conflict { .. } => {
-                Err(Error::invalid_params().data("session location conflict"))
-            }
-            _ => Ok(None),
         }
     }
 

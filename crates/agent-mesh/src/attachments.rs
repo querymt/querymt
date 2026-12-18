@@ -40,6 +40,15 @@ pub(crate) fn select_relay_scope(
         .unwrap_or_else(MeshScopeId::lan_default)
 }
 
+/// The owner and the metadata an authorized live listing reported for a
+/// session. The metadata only fills a first bookmark's empty fields.
+#[derive(Debug, Clone)]
+pub(crate) struct ListedSessionOwner {
+    pub(crate) node_id: String,
+    pub(crate) cwd: Option<String>,
+    pub(crate) title: Option<String>,
+}
+
 /// What the mesh extension keeps about remote sessions.
 pub(crate) struct RemoteState {
     attachments: parking_lot::Mutex<RemoteAttachments>,
@@ -59,6 +68,9 @@ pub(crate) struct RemoteState {
     /// connection is running.
     pub(crate) attachment_watch_started: Arc<std::sync::atomic::AtomicBool>,
     pub(crate) node_cache: Arc<RemoteNodeMetadataCache>,
+    /// Recent owners observed in authorized live session listings. These are
+    /// routing hints, not bookmarks or proof that the peer still grants access.
+    pub(crate) listed_session_owners: moka::sync::Cache<String, ListedSessionOwner>,
     /// The mesh runtime of the handle, set after mesh bootstrap succeeds;
     /// `None` in local-only mode.
     pub(crate) mesh: std::sync::Mutex<Option<crate::MeshHandle>>,
@@ -87,6 +99,10 @@ impl Default for RemoteState {
             join_gates: Default::default(),
             attachment_watch_started: Default::default(),
             node_cache: Arc::new(RemoteNodeMetadataCache::new()),
+            listed_session_owners: moka::sync::Cache::builder()
+                .max_capacity(8_192)
+                .time_to_live(std::time::Duration::from_secs(30 * 60))
+                .build(),
             mesh: std::sync::Mutex::new(None),
             local_actor_refs: tokio::sync::OnceCell::new(),
             local_node_name: std::sync::Mutex::new(None),

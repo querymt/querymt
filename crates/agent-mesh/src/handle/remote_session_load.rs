@@ -224,10 +224,10 @@ pub(crate) trait RemoteSessionLoadInternalExt {
     ) -> Result<Vec<SessionConfigOption>, Error>;
     /// `session/load` of a session another node owns; the kernel reaches it
     /// through `EndpointResolver::load_remote_session`.
-    fn load_bookmarked_remote_session<'a>(
+    fn load_remote_session<'a>(
         &'a self,
         session_id: &'a str,
-        bookmark: querymt_agent_kernel::session::store::RemoteSessionBookmark,
+        owner: querymt_agent_kernel::extension::RemoteSessionOwner,
         window: Option<querymt_agent_kernel::session::history_window::LoadWindow>,
     ) -> futures_util::future::BoxFuture<'a, Result<LoadSessionResponse, Error>>;
 }
@@ -250,7 +250,7 @@ impl RemoteSessionLoadInternalExt for AgentRuntime {
                 let mesh = self.mesh().ok_or_else(|| {
                     agent_client_protocol::Error::from(AgentError::MeshNotBootstrapped)
                 })?;
-                match Self::lookup_remote_session_actor(&mesh, session_id, node_id).await {
+                match Self::lookup_remote_session_actor(&mesh, session_id, Some(node_id)).await {
                     Ok(Some((found, _))) => Ok(found),
                     Ok(None) => Err(agent_client_protocol::Error::from(
                         AgentError::RemoteSessionNotFound {
@@ -880,20 +880,21 @@ impl RemoteSessionLoadInternalExt for AgentRuntime {
         Ok(self.remote_config_options(&state))
     }
 
-    fn load_bookmarked_remote_session<'a>(
+    fn load_remote_session<'a>(
         &'a self,
         session_id: &'a str,
-        bookmark: querymt_agent_kernel::session::store::RemoteSessionBookmark,
+        owner: querymt_agent_kernel::extension::RemoteSessionOwner,
         window: Option<querymt_agent_kernel::session::history_window::LoadWindow>,
     ) -> futures_util::future::BoxFuture<'a, Result<LoadSessionResponse, Error>> {
         use crate::handle::remote_connect::{RemoteConnectOptions, RemoteConnectReason};
         Box::pin(async move {
+            let node_id = owner.node_id();
             let opened = self
                 .open_remote_session(
                     session_id,
-                    &bookmark.node_id,
+                    node_id,
                     RemoteConnectOptions {
-                        node_hint: Some(&bookmark.node_id),
+                        node_hint: Some(node_id),
                         peer_label: None,
                         preferred_scope: None,
                         reason: RemoteConnectReason::Open,
@@ -905,7 +906,29 @@ impl RemoteSessionLoadInternalExt for AgentRuntime {
                     window,
                     None,
                 )
-                .await?;
+                .await
+                .map_err(|error| {
+                    crate::handle::remote_sessions::with_error_session_id(error, session_id)
+                })?;
+            // The first attach to a discovered owner recorded the bookmark.
+            let bookmark = match owner {
+                querymt_agent_kernel::extension::RemoteSessionOwner::Bookmarked(bookmark) => {
+                    bookmark
+                }
+                querymt_agent_kernel::extension::RemoteSessionOwner::Discovered { .. } => self
+                    .config
+                    .provider
+                    .history_store()
+                    .get_remote_session_bookmark(session_id)
+                    .await
+                    .map_err(|error| Error::internal_error().data(error.to_string()))?
+                    .ok_or_else(|| {
+                        Error::internal_error().data(serde_json::json!({
+                            "message": "Opened remote session has no bookmark",
+                            "sessionId": session_id,
+                        }))
+                    })?,
+            };
             let mut meta = serde_json::Map::new();
             meta.insert(
                 querymt_agent_protocol_types::names::SESSION_LOAD_SNAPSHOT_RESPONSE_KEY.into(),

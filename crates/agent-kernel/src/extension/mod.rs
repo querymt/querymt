@@ -200,6 +200,7 @@ pub use endpoint_connect::{
 };
 pub use endpoint_resolver::{
     AcpRemoteQuery, DeleteHold, EndpointResolver, InstalledEndpoint, NewRemoteSchedule,
+    RemoteSessionOwner, SessionOwnerLookupError,
 };
 pub use env::{ExtensionEnv, ExtensionFactory};
 pub use error::{ExtensionError, InstallError};
