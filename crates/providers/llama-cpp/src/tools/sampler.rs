@@ -994,6 +994,7 @@ mod grammar_tests {
             ToolFormat::FunctionGemma => Vocab::FunctionGemma,
             ToolFormat::Inkling => Vocab::Inkling,
             ToolFormat::Flint => Vocab::Flint,
+            ToolFormat::MuseGlimmer => unreachable!("Muse Glimmer has no tokenizer fixture"),
         }
     }
 
@@ -1204,6 +1205,7 @@ mod grammar_tests {
                 ToolFormat::FunctionGemma => Vocab::FunctionGemma,
                 ToolFormat::Inkling => Vocab::Inkling,
                 ToolFormat::Flint => Vocab::Flint,
+                ToolFormat::MuseGlimmer => unreachable!("Muse Glimmer has no tokenizer fixture"),
             };
             assert_eq!(vocab_for(format), expected, "{format:?}");
         }

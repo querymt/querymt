@@ -1041,6 +1041,7 @@ mod tests {
                 ToolFormat::Gemma4 => gemma4_lark(tools, &tag, tier),
                 ToolFormat::Inkling => inkling_lark(tools, &tag, tier),
                 ToolFormat::Flint => flint_lark(tools, &tag, tier),
+                ToolFormat::MuseGlimmer => None,
             };
             lark.expect("grammar")
         }
@@ -1102,6 +1103,7 @@ mod tests {
                         ""
                     )
                 ),
+                ToolFormat::MuseGlimmer => unreachable!("Muse Glimmer uses GBNF"),
             }
         }
 

@@ -25,6 +25,8 @@ pub(crate) enum ToolFormat {
     Qwen3,
     QwenFunction,
     Flint,
+    /// Muse Glimmer: `<|start|>assistant to=NAME<|message|><atem:function_calls>…`.
+    MuseGlimmer,
     Ministral3,
     Lfm2,
     FunctionGemma,
@@ -41,6 +43,8 @@ impl ToolFormat {
     ) -> Option<Self> {
         if template.contains(inkling::TOOL_JSON) {
             Some(Self::Inkling)
+        } else if muse::is_muse(template) {
+            Some(Self::MuseGlimmer)
         } else if template.contains("<|tool_call_start|>") {
             Some(Self::Lfm2)
         } else if template.contains("[TOOL_CALLS]") || template.contains("[ARGS]") {
@@ -68,6 +72,7 @@ impl ToolFormat {
             Self::Qwen3 => qwen3_tool_grammar(tools),
             Self::QwenFunction => qwen_function_tool_grammar(tools),
             Self::Flint => flint_tool_grammar(tools),
+            Self::MuseGlimmer => muse_tool_grammar(tools),
             Self::Ministral3 => ministral_tool_grammar(tools),
             Self::Lfm2 => lfm2_tool_grammar(tools),
             Self::FunctionGemma => function_gemma_tool_grammar(tools),
@@ -100,6 +105,9 @@ pub(crate) fn parse_assistant_format_with_tools(
 ) -> ParsedFormat {
     if reasoning_format == ReasoningFormat::Inkling {
         return parse_inkling_blocks(text);
+    }
+    if reasoning_format == ReasoningFormat::MuseGlimmer {
+        return parse_muse_reply(text, tools);
     }
     let (thinking, without_thinking) =
         extract_reasoning_blocks(text, reasoning_format, starts_in_thinking);
@@ -446,6 +454,170 @@ fn parse_flint_call(body: &str, index: usize, tools: &[Tool]) -> Option<ToolCall
         if key.is_empty() || key.contains('<') {
             return None;
         }
+        arguments.insert(
+            key.to_string(),
+            coerce_param_value(value, param_schema(tools, name, key)),
+        );
+        rest = after_value;
+    }
+    Some(ToolCall {
+        id: format!("{}_{index}", stable_tool_call_id(name, body)),
+        call_type: "function".to_string(),
+        function: FunctionCall {
+            name: name.to_string(),
+            arguments: Value::Object(arguments).to_string(),
+        },
+    })
+}
+
+/// The tool calls of a Muse Glimmer reply, as llama.cpp's `common/parsers/muse-glimmer.cpp`
+/// constrains them: each call is a ` to=NAME` message holding one ATEM block, further calls
+/// follow after `<|eom|>`, and arguments come in any order, strings as written and other
+/// types as JSON. The grammar starts at the ATEM block (see [`muse::CALLS_OPEN`]).
+fn muse_tool_grammar(tools: &[Tool]) -> Option<ToolGrammar> {
+    let names = tool_names_rule(tools)?;
+    use muse::*;
+    let mut alternatives = Vec::with_capacity(tools.len());
+    let mut rules = Vec::new();
+    for (tool_index, tool) in tools.iter().enumerate() {
+        let prefix = format!("muse-{tool_index}");
+        let mut args = Vec::new();
+        if let Some(props) = tool
+            .function
+            .parameters
+            .get("properties")
+            .and_then(Value::as_object)
+        {
+            for (name, schema) in props {
+                let rule = format!("{prefix}-{}", sanitize_rule_name(name));
+                rules.push(format!(
+                    "{rule} ::= {} {} {} ws",
+                    gbnf_literal(&format!("{PARAM_OPEN}{name}\">")),
+                    parameter_value_expr(schema, &rule),
+                    gbnf_literal(PARAM_CLOSE),
+                ));
+                args.push(rule);
+            }
+        }
+        let args = if args.is_empty() {
+            String::new()
+        } else {
+            rules.push(format!("{prefix}-arg ::= {}", args.join(" | ")));
+            format!(" {prefix}-arg*")
+        };
+        rules.push(format!(
+            "{prefix}-call ::= {} ws{args} {}",
+            gbnf_literal(&format!("{INVOKE_OPEN}{}\">", tool.function.name)),
+            gbnf_literal(INVOKE_CLOSE),
+        ));
+        alternatives.push(format!("{prefix}-call"));
+    }
+    Some(ToolGrammar {
+        grammar: format!(
+            r#"root ::= muse-block (muse-next muse-block)*
+muse-block ::= {calls_open} ws muse-call ws {calls_close}
+muse-next ::= {next_header} muse-name {message}
+muse-name ::= {names}
+muse-call ::= {alternatives}
+json-string ::= "\"" json-characters "\""
+json-characters ::= ([^"\\] | "\\" json-escape)*
+json-escape ::= ["\\/bfnrt] | "u" [0-9a-fA-F] [0-9a-fA-F] [0-9a-fA-F] [0-9a-fA-F]
+json-number ::= "-"? ([0-9] | [1-9] [0-9]*) ("." [0-9]+)? ([eE] [+-]? [0-9]+)?
+json-array ::= "[" ws (json-value (ws "," ws json-value)*)? ws "]"
+json-member ::= json-string ws ":" ws json-value
+json-object ::= "{{" ws (json-member (ws "," ws json-member)*)? ws "}}"
+json-value ::= json-object | json-array | json-string | json-number | "true" | "false" | "null"
+ws ::= [ \t\n\r]*
+{value_text}
+{rules}"#,
+            calls_open = gbnf_literal(CALLS_OPEN),
+            calls_close = gbnf_literal(CALLS_CLOSE),
+            next_header = gbnf_literal(&format!("{EOM}{START}assistant to=")),
+            message = gbnf_literal(MESSAGE),
+            alternatives = alternatives.join(" | "),
+            value_text = ExclusionDfa::new(PARAM_CLOSE).rules("value-text"),
+            rules = rules.join("\n"),
+        ),
+        root: "root",
+        lazy: true,
+        triggers: word_trigger(CALLS_OPEN),
+        format: ToolFormat::MuseGlimmer,
+    })
+}
+
+/// Markers of the Muse Glimmer message format.
+pub(crate) mod muse {
+    pub(crate) const START: &str = "<|start|>";
+    pub(crate) const MESSAGE: &str = "<|message|>";
+    /// Ends a message after which the turn goes on.
+    pub(crate) const EOM: &str = "<|eom|>";
+    /// Ends the turn; an end-of-generation token that normally never reaches the text.
+    pub(crate) const EOT: &str = "<|eot|>";
+    pub(crate) const CALLS_OPEN: &str = "<atem:function_calls>";
+    pub(crate) const CALLS_CLOSE: &str = "</atem:function_calls>";
+    pub(crate) const INVOKE_OPEN: &str = "<atem:invoke name=\"";
+    pub(crate) const INVOKE_CLOSE: &str = "</atem:invoke>";
+    pub(crate) const PARAM_OPEN: &str = "<atem:parameter name=\"";
+    pub(crate) const PARAM_CLOSE: &str = "</atem:parameter>";
+    /// The recipient of reasoning messages.
+    pub(crate) const SELF: &str = "self";
+    /// The recipient of the answer; a message without one is for the user too.
+    pub(crate) const USER: &str = "user";
+
+    /// Whether a chat template is Muse Glimmer's, by llama.cpp's test in `common/chat.cpp`.
+    pub(crate) fn is_muse(template: &str) -> bool {
+        template.contains(CALLS_OPEN) && template.contains(EOM)
+    }
+}
+
+/// Reasoning, answer and tool calls of a Muse Glimmer reply (see [`MuseStreamParser`]).
+///
+/// [`MuseStreamParser`]: crate::common_chat::MuseStreamParser
+pub(crate) fn parse_muse_reply(text: &str, tools: &[Tool]) -> ParsedFormat {
+    let (deltas, calls) = crate::common_chat::MuseStreamParser::default().push(text, false);
+    let mut content = String::new();
+    let mut thinking = String::new();
+    for delta in deltas {
+        match delta {
+            ParsedDelta::Content(part) => content.push_str(&part),
+            ParsedDelta::Thinking(part) => thinking.push_str(&part),
+        }
+    }
+    let calls: Vec<_> = calls
+        .iter()
+        .enumerate()
+        .filter_map(|(index, body)| parse_muse_call(body, index, tools))
+        .collect();
+    ParsedFormat {
+        content: content.trim().to_string(),
+        thinking: (!thinking.trim().is_empty()).then(|| thinking.trim().to_string()),
+        tool_calls: (!calls.is_empty()).then_some(calls),
+    }
+}
+
+/// One ATEM block: `<atem:function_calls><atem:invoke name="NAME"><atem:parameter
+/// name="KEY">VALUE</atem:parameter>…</atem:invoke></atem:function_calls>`. The invoke names
+/// the tool; llama.cpp's grammar makes it the message's recipient too.
+fn parse_muse_call(body: &str, index: usize, tools: &[Tool]) -> Option<ToolCall> {
+    use muse::*;
+    let rest = body
+        .trim_start()
+        .strip_prefix(CALLS_OPEN)?
+        .trim_start()
+        .strip_prefix(INVOKE_OPEN)?;
+    let (name, mut rest) = rest.split_once("\">")?;
+    if name.is_empty() || name.contains(char::is_whitespace) {
+        return None;
+    }
+    let mut arguments = Map::new();
+    loop {
+        rest = rest.trim_start();
+        let Some(param) = rest.strip_prefix(PARAM_OPEN) else {
+            rest.strip_prefix(INVOKE_CLOSE)?;
+            break;
+        };
+        let (key, after_key) = param.split_once("\">")?;
+        let (value, after_value) = after_key.split_once(PARAM_CLOSE)?;
         arguments.insert(
             key.to_string(),
             coerce_param_value(value, param_schema(tools, name, key)),
@@ -1487,6 +1659,85 @@ mod tests {
             ToolFormat::detect("{{ messages }}", Some("flint"), None),
             Some(ToolFormat::Flint)
         );
+    }
+
+    #[test]
+    fn detects_muse_glimmer_from_gguf_template() {
+        // tokenizer.chat_template from unsloth/Muse-Glimmer-30B-GGUF, revision faa5b025.
+        let template = include_str!("../tests/fixtures/muse-glimmer-30b.jinja");
+        assert_eq!(
+            ToolFormat::detect(template, None, None),
+            Some(ToolFormat::MuseGlimmer)
+        );
+    }
+
+    #[test]
+    fn parses_muse_glimmer_reasoning_answer_and_typed_calls() {
+        let mut tool = sample_tool();
+        tool.function.parameters = serde_json::json!({"properties": {
+            "pattern": {"type": "string"}, "limit": {"type": "integer"},
+            "required_only": {"type": "boolean"}, "obj": {"type": "object"}
+        }});
+        // The prompt ends with `<|start|>assistant`; `<|eot|>` ends generation unseen.
+        let reply = concat!(
+            " to=self<|message|>Need the files.<|eom|>",
+            "<|start|>assistant to=glob<|message|><atem:function_calls>\n",
+            "<atem:invoke name=\"glob\">\n",
+            "<atem:parameter name=\"pattern\">  *.rs \n</atem:parameter>\n",
+            "<atem:parameter name=\"limit\">3</atem:parameter>\n",
+            "<atem:parameter name=\"required_only\">false</atem:parameter>\n",
+            "<atem:parameter name=\"obj\">{\"k\": \"<|eom|>\"}</atem:parameter>\n",
+            "</atem:invoke>\n</atem:function_calls><|eom|>",
+            "<|start|>assistant to=glob<|message|><atem:function_calls>\n",
+            "<atem:invoke name=\"glob\">\n</atem:invoke>\n</atem:function_calls>",
+        );
+        let parsed =
+            parse_assistant_format_with_tools(reply, ReasoningFormat::MuseGlimmer, false, &[tool]);
+        assert_eq!(parsed.thinking.as_deref(), Some("Need the files."));
+        assert_eq!(parsed.content, "");
+        let calls = parsed.tool_calls.expect("two calls");
+        assert_eq!(calls.len(), 2, "{calls:?}");
+        let args: Value = serde_json::from_str(&calls[0].function.arguments).unwrap();
+        assert_eq!(
+            args,
+            serde_json::json!({"pattern": "  *.rs \n", "limit": 3, "required_only": false,
+                "obj": {"k": "<|eom|>"}})
+        );
+        assert_eq!(calls[1].function.name, "glob");
+        assert_eq!(calls[1].function.arguments, "{}");
+        assert_ne!(calls[0].id, calls[1].id);
+
+        let answer = parse_assistant_format_with_tools(
+            " to=self<|message|>Easy.<|eom|><|start|>assistant to=user<|message|>391",
+            ReasoningFormat::MuseGlimmer,
+            false,
+            &[],
+        );
+        assert_eq!(answer.thinking.as_deref(), Some("Easy."));
+        assert_eq!(answer.content, "391");
+        assert!(answer.tool_calls.is_none());
+    }
+
+    #[test]
+    fn muse_glimmer_grammar_starts_at_the_atem_block() {
+        let grammar = ToolFormat::MuseGlimmer.grammar(&[sample_tool()]).unwrap();
+        assert!(grammar.lazy);
+        assert_eq!(grammar.triggers[0].value, muse::CALLS_OPEN);
+        let text = &grammar.grammar;
+        assert!(text.contains(r#""<atem:invoke name=\"glob\">""#), "{text}");
+        assert!(
+            text.contains(r#""<atem:parameter name=\"pattern\">""#),
+            "{text}"
+        );
+        assert!(
+            text.contains("muse-0-arg*"),
+            "arguments in any order: {text}"
+        );
+        assert!(
+            text.contains(r#""<|eom|><|start|>assistant to=""#),
+            "{text}"
+        );
+        assert!(ToolFormat::MuseGlimmer.grammar(&[]).is_none());
     }
 
     #[test]

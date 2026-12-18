@@ -1,4 +1,4 @@
-use crate::chat_format::{ParsedDelta, ToolFormat, flint};
+use crate::chat_format::{ParsedDelta, ToolFormat, flint, muse};
 
 #[derive(Debug, Clone, Copy, Eq, PartialEq)]
 pub(crate) enum ReasoningFormat {
@@ -12,6 +12,11 @@ pub(crate) enum ReasoningFormat {
     /// this format is parsed by [`InklingStreamParser`] and
     /// [`crate::chat_format::parse_inkling_blocks`], not by the open and close tags below.
     Inkling,
+    /// Muse Glimmer: the reply is a list of messages `<|start|>assistant to=RECIPIENT<|message|>…`
+    /// ended by `<|eom|>` (the turn goes on) or `<|eot|>`. Reasoning goes `to=self`, the answer
+    /// `to=user`, a tool call to the tool. Parsed by [`MuseStreamParser`]; the tags below only
+    /// find the reasoning for the token counter and the thinking budget.
+    MuseGlimmer,
 }
 
 /// Markers of the Inkling block format.
@@ -55,6 +60,7 @@ impl ReasoningFormat {
             Self::ThinkTags => "<think>",
             Self::GemmaChannel { .. } => "<|channel>",
             Self::Inkling => inkling::THINK,
+            Self::MuseGlimmer => "to=self<|message|>",
         }
     }
 
@@ -63,13 +69,14 @@ impl ReasoningFormat {
             Self::ThinkTags => "</think>",
             Self::GemmaChannel { .. } => "<channel|>",
             Self::Inkling => inkling::END,
+            Self::MuseGlimmer => muse::EOM,
         }
     }
 
     pub(crate) fn strip_reasoning_prefix(self, text: &str) -> String {
         match self {
             Self::GemmaChannel { .. } => text.strip_prefix("thought\n").unwrap_or(text).to_string(),
-            Self::ThinkTags | Self::Inkling => text.to_string(),
+            Self::ThinkTags | Self::Inkling | Self::MuseGlimmer => text.to_string(),
         }
     }
 
@@ -153,8 +160,12 @@ impl ChatTemplateResult {
 }
 
 pub(crate) fn prompt_starts_in_thinking(prompt: &str, reasoning_format: ReasoningFormat) -> bool {
-    // The Inkling template ends with a closed system block; the model opens its own blocks.
-    if reasoning_format == ReasoningFormat::Inkling {
+    // The Inkling template ends with a closed system block, Muse Glimmer's with
+    // `<|start|>assistant`; the model opens its own blocks and names the recipient.
+    if matches!(
+        reasoning_format,
+        ReasoningFormat::Inkling | ReasoningFormat::MuseGlimmer
+    ) {
         return false;
     }
     let open_tag = reasoning_format.open_tag();
@@ -195,6 +206,7 @@ enum StreamParser {
     Tagged(ThinkingStreamParser),
     Inkling(InklingStreamParser),
     Flint(FlintStreamParser),
+    Muse(MuseStreamParser),
 }
 
 impl ChatStreamingState {
@@ -202,6 +214,7 @@ impl ChatStreamingState {
         Self {
             parser: match reasoning_format {
                 ReasoningFormat::Inkling => StreamParser::Inkling(InklingStreamParser::default()),
+                ReasoningFormat::MuseGlimmer => StreamParser::Muse(MuseStreamParser::default()),
                 _ => StreamParser::Tagged(ThinkingStreamParser::new(
                     reasoning_format,
                     starts_in_thinking,
@@ -215,11 +228,141 @@ impl ChatStreamingState {
             StreamParser::Tagged(parser) => parser.push(text_added, is_partial),
             StreamParser::Inkling(parser) => parser.push(text_added, is_partial),
             StreamParser::Flint(parser) => parser.push(text_added, is_partial).0,
+            StreamParser::Muse(parser) => parser.push(text_added, is_partial).0,
         }
     }
 
     pub(crate) fn finish(&mut self) -> Vec<ParsedDelta> {
         self.update("", false)
+    }
+}
+
+/// Splits a Muse Glimmer reply into its messages. The prompt ends with `<|start|>assistant`, so
+/// the reply starts with the first message's header (` to=self<|message|>`); a `to=self` body is
+/// reasoning, a `to=user` body (or one without a recipient) is the answer, and any other
+/// recipient's body is a tool call, returned whole. A body ends at `<|eom|>`, `<|eot|>`, the next
+/// `<|start|>` or the end of the reply, as `<|eot|>` ends generation before it reaches the text.
+#[derive(Debug, Default)]
+pub(crate) struct MuseStreamParser {
+    pending: String,
+    body: Option<MuseBody>,
+    call: String,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum MuseBody {
+    Thinking,
+    Content,
+    Call,
+}
+
+impl MuseStreamParser {
+    /// Visible deltas and the bodies of complete tool calls (at the end, also an unended one).
+    pub(crate) fn push(&mut self, text: &str, is_partial: bool) -> (Vec<ParsedDelta>, Vec<String>) {
+        self.pending.push_str(text);
+        let mut deltas = Vec::new();
+        let mut calls = Vec::new();
+        loop {
+            let Some(body) = self.body else {
+                // A header: `[<|start|>]assistant to=RECIPIENT<|message|>`.
+                let Some(pos) = self.pending.find(muse::MESSAGE) else {
+                    break;
+                };
+                let header = &self.pending[..pos];
+                let recipient = header
+                    .rsplit_once("to=")
+                    .map_or(muse::USER, |(_, recipient)| recipient.trim());
+                self.body = Some(match recipient {
+                    muse::SELF => MuseBody::Thinking,
+                    muse::USER => MuseBody::Content,
+                    _ => MuseBody::Call,
+                });
+                self.pending.drain(..pos + muse::MESSAGE.len());
+                continue;
+            };
+            if body == MuseBody::Call && self.take_atem_text(is_partial) {
+                continue;
+            }
+            let end = [muse::EOM, muse::EOT, muse::START]
+                .into_iter()
+                .filter_map(|marker| self.pending.find(marker).map(|pos| (pos, marker)))
+                .min_by_key(|&(pos, _)| pos);
+            if body == MuseBody::Call
+                && !self.call.contains(muse::CALLS_OPEN)
+                && let Some(open) = self.pending.find(muse::CALLS_OPEN)
+                && end.is_none_or(|(pos, _)| open < pos)
+            {
+                // The ATEM block starts before the message ends: from here on it is data.
+                self.call
+                    .extend(self.pending.drain(..open + muse::CALLS_OPEN.len()));
+                continue;
+            }
+            if body == MuseBody::Call
+                && self.call.contains(muse::CALLS_OPEN)
+                && !self.call.contains(muse::CALLS_CLOSE)
+            {
+                // Inside an unfinished ATEM block and waiting for more text.
+                break;
+            }
+            let emit = end.map_or_else(
+                || {
+                    [muse::EOM, muse::EOT, muse::START]
+                        .into_iter()
+                        .map(|marker| safe_emit_len(&self.pending, marker, is_partial))
+                        .min()
+                        .unwrap_or(0)
+                },
+                |(pos, _)| pos,
+            );
+            let piece: String = self.pending.drain(..emit).collect();
+            match body {
+                MuseBody::Thinking if !piece.is_empty() => {
+                    deltas.push(ParsedDelta::Thinking(piece))
+                }
+                MuseBody::Content if !piece.is_empty() => deltas.push(ParsedDelta::Content(piece)),
+                MuseBody::Call => self.call.push_str(&piece),
+                _ => {}
+            }
+            let Some((_, marker)) = end else {
+                break;
+            };
+            if body == MuseBody::Call {
+                calls.push(std::mem::take(&mut self.call));
+            }
+            if marker != muse::START {
+                self.pending.drain(..marker.len());
+            }
+            self.body = None;
+        }
+        if !is_partial {
+            if self.body == Some(MuseBody::Call) && !self.call.is_empty() {
+                calls.push(std::mem::take(&mut self.call));
+            }
+            // Text that never got a header is the answer: the model skipped the protocol.
+            let rest = std::mem::take(&mut self.pending);
+            if self.body.is_none() && !rest.trim().is_empty() {
+                deltas.push(ParsedDelta::Content(rest));
+            }
+        }
+        (deltas, calls)
+    }
+
+    /// Inside an ATEM block the message markers are argument data (a JSON value may hold
+    /// `<|eom|>`): move the block's text into the call up to `</atem:function_calls>`. Whether
+    /// the block was open; at the end of the reply an unclosed block takes the rest.
+    fn take_atem_text(&mut self, is_partial: bool) -> bool {
+        if !self.call.contains(muse::CALLS_OPEN) || self.call.contains(muse::CALLS_CLOSE) {
+            return false;
+        }
+        let take = match self.pending.find(muse::CALLS_CLOSE) {
+            Some(pos) => pos + muse::CALLS_CLOSE.len(),
+            None => safe_emit_len(&self.pending, muse::CALLS_CLOSE, is_partial),
+        };
+        if take == 0 {
+            return false;
+        }
+        self.call.extend(self.pending.drain(..take));
+        true
     }
 }
 
@@ -741,6 +884,8 @@ impl ThinkingBudget {
             ReasoningFormat::GemmaChannel { .. } => "<channel|>",
             // Ends the reasoning block and opens the answer block.
             ReasoningFormat::Inkling => "<|end_message|><|message_model|><|content_text|>",
+            // Ends the reasoning message and opens the answer.
+            ReasoningFormat::MuseGlimmer => "<|eom|><|start|>assistant to=user<|message|>",
         }
     }
 
@@ -1071,6 +1216,62 @@ mod tests {
         // No room for marker plus an answer token: no budget.
         assert_eq!(ThinkingBudget::cap_budget(4, 4, 3), None);
         assert_eq!(ThinkingBudget::cap_budget(4, 2, 3), None);
+    }
+
+    #[test]
+    fn muse_stream_handles_every_split() {
+        let call = "<atem:function_calls>\n<atem:invoke name=\"ls\">\n<atem:parameter name=\"path\">/tmp/é</atem:parameter>\n</atem:invoke>\n</atem:function_calls>";
+        let reply = format!(
+            " to=self<|message|>Plan é.<|eom|><|start|>assistant to=user<|message|>A<|eom|><|start|>assistant to=ls<|message|>{call}<|eom|><|start|>assistant to=user<|message|>B"
+        );
+        for (split, _) in reply
+            .char_indices()
+            .chain(std::iter::once((reply.len(), '\0')))
+        {
+            let mut parser = MuseStreamParser::default();
+            let (mut deltas, mut calls) = parser.push(&reply[..split], true);
+            let (rest, tail_calls) = parser.push(&reply[split..], false);
+            deltas.extend(rest);
+            calls.extend(tail_calls);
+            let (mut content, mut thinking) = (String::new(), String::new());
+            for delta in deltas {
+                match delta {
+                    ParsedDelta::Content(s) => content.push_str(&s),
+                    ParsedDelta::Thinking(s) => thinking.push_str(&s),
+                }
+            }
+            assert_eq!(content, "AB", "split at {split}");
+            assert_eq!(thinking, "Plan é.", "split at {split}");
+            assert_eq!(calls, [call], "split at {split}");
+        }
+    }
+
+    #[test]
+    fn muse_reasoning_is_counted_and_closed_by_the_budget() {
+        let mut counter = ReasoningTokenCounter::new(ReasoningFormat::MuseGlimmer, false);
+        for piece in [
+            " to=self",
+            "<|message|>",
+            "a",
+            "b",
+            "<|eom|>",
+            "<|start|>",
+            "assistant to=user",
+            "<|message|>",
+            "x",
+        ] {
+            counter.observe(piece);
+        }
+        // `<|message|>` opens and `<|eom|>` closes; both count, like the text between them.
+        assert_eq!(counter.split(9), (5, 4));
+        assert!(!prompt_starts_in_thinking(
+            "<|start|>assistant",
+            ReasoningFormat::MuseGlimmer
+        ));
+        assert_eq!(
+            ThinkingBudget::close_marker(ReasoningFormat::MuseGlimmer),
+            "<|eom|><|start|>assistant to=user<|message|>"
+        );
     }
 
     #[test]
