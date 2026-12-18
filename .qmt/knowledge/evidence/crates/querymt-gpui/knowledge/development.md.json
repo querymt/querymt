@@ -31,7 +31,7 @@
         "crates/querymt-gpui/Cargo.toml": "sha256-v1:c85db4318f06f24c84eba0d212bdfb7c8c0bbe79d2d60f1695b762e49ce3cbfe",
         "crates/querymt-gpui/web/build.sh": "sha256-v1:058b245cb745e09b2b8f815335ffae02dafea9fcd93affbb87ec0b24b884d80b"
       },
-      "text": "sha256-v1:0013ede2dadecd746105d173132c4dbdd09dd4582de33bde599cfd216b96c577"
+      "text": "sha256-v1:9e62ee60c9828d20ce15b54a955e0c40aa18b4944c208d380853d870471ffe7d"
     },
     "section:[\"Building, testing and changing querymt-gpui\",\"Filming demo clips\",\"Clicks that do not zoom\"]": {
       "dependencies": {
@@ -63,7 +63,7 @@
         "crates/querymt-gpui/Cargo.toml": "sha256-v1:c85db4318f06f24c84eba0d212bdfb7c8c0bbe79d2d60f1695b762e49ce3cbfe",
         "crates/querymt-gpui/web/build.sh": "sha256-v1:058b245cb745e09b2b8f815335ffae02dafea9fcd93affbb87ec0b24b884d80b"
       },
-      "text": "sha256-v1:1a1d0f2f8f8e9fa758b7021fa8b6c762c004533fcf306c7c34be312656d251cc"
+      "text": "sha256-v1:6c69bace760110b01da4d141f5b6f1fff7cab973f2ddf626a11dd86a41984938"
     },
     "section:[\"Building, testing and changing querymt-gpui\",\"Filming demo clips\",\"Outputs\"]": {
       "dependencies": {
