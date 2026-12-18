@@ -43,7 +43,7 @@ def skipped(conversion, slug):
 
 
 def test_fixture_loads(checkout):
-    assert len(checkout.registry) == 7
+    assert len(checkout.registry) == 8
     entry = checkout.registry["llamacpp/demo-single-iq4xs"]
     assert entry["engine"] == "llama-cpp-local"
     command = club3090.read_command(checkout, entry)
@@ -72,6 +72,19 @@ def test_mainline_llama_cpp_entry_is_converted(conversion):
     assert r["model"]["mmproj"] == "hf:example/Demo-27B-GGUF:mmproj-F16.gguf"
     assert r["model"]["revision"] == "4af51b3542f775b0a8e4b310bfb3f17e01c306c9"
     assert r["model"]["size_bytes"] == 15_280_000_000
+
+
+def test_moe_cache_flags_are_mapped(conversion):
+    r = recipe(conversion, "llamacpp/demo-moecache")
+    config = r["config"]
+    assert config["moe_cache_fit"] is True
+    assert config["moe_cache_mib"] == 6144
+    assert config["moe_cache_cpu_share"] == 0.25
+    # `-cmoe` is the expert override, after the `-ot` entries: `cpu_moe` is not a recipe option.
+    assert config["override_tensor"] == ["per_layer_token_embd=CPU", club3090.EXPERTS_ON_CPU]
+    assert "cpu_moe" not in config
+    converted = next(c for c in conversion.converted if c.slug == "llamacpp/demo-moecache")
+    assert not any("moe" in flag for flag in converted.ignored), converted.ignored
 
 
 def test_vllm_entry_is_not_converted(conversion):
@@ -172,6 +185,7 @@ def test_output_is_written_and_stale_files_are_removed(tmp_path, conversion):
     assert names == [
         "demo-caveats.toml",
         "demo-dual-q8.toml",
+        "demo-moecache.toml",
         "demo-patched.toml",
         "demo-single-iq4xs.toml",
     ]

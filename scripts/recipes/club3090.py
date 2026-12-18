@@ -82,6 +82,12 @@ llama-server flags of the entry's compose `command:` (`${VAR:-default}` takes th
 | `--lazy-mode M`                        | `lazy_mode`                                    |
 | `-ot`, `--override-tensor A=B,C=D`     | `override_tensor = ["A=B", "C=D"]`             |
 | `-mmdev none`, `--no-mmproj-offload`   | `mmproj_use_gpu = false`                       |
+| `--moe-cache-fit`                      | `moe_cache_fit = true`                         |
+| `--moe-cache-mib N`                    | `moe_cache_mib`                                |
+| `--moe-cache-cpu-share F`              | `moe_cache_cpu_share`                          |
+| `-cmoe`, `--cpu-moe`                   | an `override_tensor` entry for the expert      |
+|                                        | tensors (`EXPERTS_ON_CPU`), after the `-ot`    |
+|                                        | entries: `cpu_moe` is not a recipe option      |
 | `--spec-type draft-mtp`                | `speculative.type = "mtp"`                     |
 | `--spec-draft-n-max / -n-min / -p-min` | `speculative.n_max / n_min / p_min`            |
 | `--temp`, `--top-p`, `--top-k`,        | `temperature`, `top_p`, `top_k`, `min_p`,      |
@@ -154,7 +160,13 @@ OPTION_FLAGS = {
     "--repeat-last-n": ("penalty_last_n", INT),
     "--load-mode": ("load_mode", STR),
     "--lazy-mode": ("lazy_mode", STR),
+    "--moe-cache-mib": ("moe_cache_mib", INT),
+    "--moe-cache-cpu-share": ("moe_cache_cpu_share", FLOAT),
 }
+# What `cpu_moe = true` (llama.cpp `-cmoe`) adds to the tensor overrides: llama.cpp's
+# LLM_FFN_EXPS_REGEX, FFN_EXPS_REGEX in crates/providers/llama-cpp/src/config.rs. A recipe sets it
+# as an `override_tensor` entry, which clients accept without knowing `cpu_moe`.
+EXPERTS_ON_CPU = r"\.ffn_(up|down|gate|gate_up)_(ch|)exps=CPU"
 FLASH = {"on": "enabled", "off": "disabled", "auto": "auto"}
 BOOL = {"on": True, "true": True, "1": True, "off": False, "false": False, "0": False}
 
@@ -287,6 +299,7 @@ def parse_flags(tokens: list[str]):
     ignored: list[str] = []
     patched_template = False
     spec_type = None
+    experts_on_cpu = False
     i = 0
     while i < len(tokens):
         flag = tokens[i]
@@ -313,6 +326,12 @@ def parse_flags(tokens: list[str]):
             take_value()
         elif flag == "--swa-full":
             config["swa_full"] = True
+            i += 1
+        elif flag == "--moe-cache-fit":
+            config["moe_cache_fit"] = True
+            i += 1
+        elif flag in ("-cmoe", "--cpu-moe"):
+            experts_on_cpu = True
             i += 1
         elif flag in ("-ngl", "--n-gpu-layers") and value is not None:
             if value not in ("99", "all", "999"):
@@ -375,6 +394,11 @@ def parse_flags(tokens: list[str]):
             i += 1
         else:
             i += 1  # a stray value
+    if experts_on_cpu:
+        # Placed after the `-ot` entries, as llama.cpp and the provider do: the first match wins.
+        overrides = config.setdefault("override_tensor", [])
+        if EXPERTS_ON_CPU not in overrides:
+            overrides.append(EXPERTS_ON_CPU)
     if spec_type is not None:
         if spec_type == "draft-mtp":
             spec["type"] = "mtp"

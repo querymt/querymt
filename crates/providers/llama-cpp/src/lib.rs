@@ -25,6 +25,8 @@ mod text_context;
 mod tools;
 mod worker;
 
+#[doc(hidden)]
+pub use config::FittedContext;
 pub use config::{
     GrammarBackend, LazyMode, LlamaCppConfig, LoadMode, LoraAdapterConfig, LoraScale,
     LoraScaleError, SpeculativeConfig, SpeculativeType, SplitMode,

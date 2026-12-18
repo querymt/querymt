@@ -1,6 +1,6 @@
 use crate::backend::llama_backend;
 use crate::config::LlamaCppConfig;
-use crate::context::ContextSettings;
+use crate::context::{ContextSettings, with_target_threads, with_threads};
 use crate::generation::OutputParams;
 use crate::lora::{Models, new_target_context};
 use crate::pair::{Pair, SpecPair, finish_run};
@@ -8,6 +8,7 @@ use crate::response::GenerationTermination;
 use crate::reuse::{Kept, PrepareError, PrepareOpts, Prepared, prepare};
 use crate::slot::ContextKey;
 use crate::text_context::{PairKept, TargetSlot, caps_of, next_task_id};
+use crate::tools::prefill::prefill_bounds;
 use crate::tools::sampler::{ConstrainedSampler, SamplingParams, build_standard_sampler};
 use llama_cpp_2::context::LlamaContext;
 use llama_cpp_2::context::linked::LinkedContexts;
@@ -16,7 +17,6 @@ use llama_cpp_2::model::LlamaModel;
 use llama_cpp_2::speculative::MtpSpeculative;
 use llama_cpp_2::token::LlamaToken;
 use querymt::error::LLMError;
-use std::num::NonZeroU32;
 use std::sync::Arc;
 
 const SEQ_ID: i32 = 0;
@@ -134,35 +134,26 @@ pub(crate) fn run_mtp<'m>(
         return Ok(stats);
     }
 
-    let needed = tokens.len() as u32 + max_tokens;
-    let n_ctx_raw = cfg.n_ctx.unwrap_or_else(|| needed.min(model.n_ctx_train()));
-    if needed > n_ctx_raw {
-        return Err(LLMError::InvalidRequest(format!(
-            "Prompt + max_tokens ({needed}) exceeds context window ({n_ctx_raw})"
-        )));
-    }
-    let n_ctx = NonZeroU32::new(n_ctx_raw)
-        .ok_or_else(|| LLMError::InvalidRequest("n_ctx must be greater than zero".into()))?;
+    // The same bounds as every other prompt: checked addition and the same messages.
+    let (_, positions, n_ctx) =
+        prefill_bounds(tokens.len(), max_tokens, cfg.n_ctx, model.n_ctx_train())?;
+    let needed = positions.cast_unsigned();
     let settings = ContextSettings::from_config(cfg);
     // The memory fit measures the same target context (`ContextSettings::mtp_target_params`).
-    let mut target_params = settings.mtp_target_params(n_ctx, spec_params.n_max as u32)?;
+    let target_params = with_target_threads(
+        settings.mtp_target_params(n_ctx, spec_params.n_max as u32)?,
+        cfg,
+    );
     let n_batch = target_params.n_batch();
-    if let Some(n) = cfg.n_threads {
-        target_params = target_params.with_n_threads(n);
-    }
-    if let Some(n) = cfg.n_threads_batch {
-        target_params = target_params.with_n_threads_batch(n);
-    }
 
     // The draft context intentionally does not inherit target KV quantization,
-    // flash-attention, or recurrent snapshots.
-    let mut draft_params = settings.mtp_draft_params(Some(n_ctx), n_batch);
-    if let Some(n) = cfg.n_threads {
-        draft_params = draft_params.with_n_threads(n);
-    }
-    if let Some(n) = cfg.n_threads_batch {
-        draft_params = draft_params.with_n_threads_batch(n);
-    }
+    // flash-attention, recurrent snapshots or what a MoE cache fit chose (cache, ubatch,
+    // threads): it keeps the configured thread counts.
+    let draft_params = with_threads(
+        settings.mtp_draft_params(Some(n_ctx), n_batch),
+        cfg.n_threads,
+        cfg.n_threads_batch,
+    );
 
     // Creates the pair. Run only when no kept pair can be reused, and after the kept
     // one is released, so two pairs are never alive.

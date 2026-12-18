@@ -191,16 +191,13 @@ pub(crate) fn request_context(
         prefill_bounds(input, max_tokens, cfg.n_ctx, model.n_ctx_train())?;
     let n_batch = settings.n_batch(n_ctx.get());
     let n_ubatch = settings.n_ubatch(n_batch, has_multimodal);
-    let mut params = LlamaContextParams::default()
-        .with_n_ctx(Some(n_ctx))
-        .with_n_batch(n_batch)
-        .with_n_ubatch(n_ubatch);
-    if let Some(n_threads) = cfg.n_threads {
-        params = params.with_n_threads(n_threads);
-    }
-    if let Some(n_threads_batch) = cfg.n_threads_batch {
-        params = params.with_n_threads_batch(n_threads_batch);
-    }
+    let params = crate::context::with_target_threads(
+        LlamaContextParams::default()
+            .with_n_ctx(Some(n_ctx))
+            .with_n_batch(n_batch)
+            .with_n_ubatch(n_ubatch),
+        cfg,
+    );
     Ok(RequestContext {
         params: settings.apply(params)?,
         n_ctx: n_ctx.get(),

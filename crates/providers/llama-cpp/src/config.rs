@@ -318,6 +318,21 @@ pub struct LlamaCppConfig {
     /// RAM. Unset keeps llama.cpp's default (off). Applies
     /// to the target and to an MTP sidecar model. Changing it reloads the model.
     pub no_host: Option<bool>,
+    /// Validate the model's tensor data while it loads (llama.cpp `--check-tensors`). A model
+    /// with invalid tensor data then fails to load; the load is slower. Unset keeps llama.cpp's
+    /// default (off). Applies to the target and to an MTP sidecar model. Changing it reloads
+    /// the model.
+    #[serde(default, deserialize_with = "deserialize_check_tensors")]
+    #[schemars(with = "Option<bool>")]
+    pub check_tensors: Option<bool>,
+    /// Let weights kept on the CPU be repacked into the CPU backend's extra buffer types
+    /// (llama.cpp `--repack` / `--no-repack`). Unset keeps llama.cpp's default (on). Repacked
+    /// weights cannot be read back, so the MoE cache (`moe_cache_mib`) does not cache the
+    /// layers whose experts were repacked; `false` keeps them cacheable. Applies to the target
+    /// and to an MTP sidecar model. Changing it reloads the model.
+    #[serde(default, deserialize_with = "deserialize_repack")]
+    #[schemars(with = "Option<bool>")]
+    pub repack: Option<bool>,
     /// GPU cache, in MiB, for MoE expert weights kept in host memory (llama.cpp
     /// `--moe-cache-mib`). Split among devices like the layers. Unset
     /// disables it. Applies to the target model's contexts only. Experimental
@@ -336,6 +351,32 @@ pub struct LlamaCppConfig {
     /// uploaded (llama.cpp `--moe-cache-cpu-share`). Unset keeps llama.cpp's
     /// default. Experimental upstream.
     pub moe_cache_cpu_share: Option<f32>,
+    /// Pick the MoE cache arguments from free device memory when the model is loaded
+    /// (llama.cpp `--moe-cache-fit`). Unset means `false`. Experimental upstream.
+    ///
+    /// For a Mixture-of-Experts model that does not fit the devices with `fit_margin_mib` free,
+    /// the fit moves every expert tensor to host memory and chooses `moe_cache_mib`, a larger
+    /// `n_ubatch`, the `load_mode` and the thread counts. It never changes `n_batch` or
+    /// `moe_cache_cpu_share`. An option that is configured is kept, also when its value equals
+    /// llama.cpp's default; `lazy_mode = "on"` keeps the load mode, and a tensor placement in
+    /// effect (an `override_tensor` entry, `cpu_moe = true`, `n_cpu_moe` above 0) keeps the
+    /// placement, so the fit only sizes a cache for what is already in host memory
+    /// (`cpu_moe = false` and `n_cpu_moe = 0` place nothing and do not keep it). A model without experts is loaded unchanged;
+    /// so is a model that fits, unless a positive `moe_cache_mib` or a tensor placement is
+    /// configured. A positive `moe_cache_mib` without a placement makes the fit move every
+    /// expert to host memory, also for a model that fits, so that the cache has experts to
+    /// serve.
+    ///
+    /// Runs before the layer fit (`fit`), and also with `fit = false`, `n_gpu_layers` or a
+    /// device placement. With `n_ctx` unset it measures the model's trained context size.
+    /// Skipped with a log message for a speculative sidecar model, `split_mode = "tensor"`, or
+    /// a build without the `common` feature. Cannot be combined with `moe_cache_mib = 0`. A
+    /// model whose fit changed something runs one generation at a time; a fit that was
+    /// skipped, failed or changed nothing does not serialize generations by itself. Changing
+    /// it, or an option it measures, reloads the model.
+    #[serde(default, deserialize_with = "deserialize_moe_cache_fit")]
+    #[schemars(with = "Option<bool>")]
+    pub moe_cache_fit: Option<bool>,
     /// Keep a context between requests and reuse the part of the prompt it
     /// already holds (llama.cpp `--cache-prompt`). Defaults to `true`. With
     /// `false` every request processes its whole prompt in a context of its
@@ -356,6 +397,27 @@ pub struct LlamaCppConfig {
     #[serde(default, deserialize_with = "deserialize_ctx_checkpoints")]
     #[schemars(with = "Option<u32>")]
     pub ctx_checkpoints: Option<u32>,
+    /// What a load-time fit chose for the loaded model. Set by the provider, never configured.
+    #[doc(hidden)]
+    #[serde(skip)]
+    #[schemars(skip)]
+    pub fitted: FittedContext,
+}
+
+/// Values a load-time fit chose that are not configuration (see [`LlamaCppConfig::fitted`]).
+///
+/// The fields are private so that code outside the crate cannot set them; the type is public so
+/// that struct-update syntax on [`LlamaCppConfig`] keeps compiling there.
+#[doc(hidden)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct FittedContext {
+    /// The ubatch size the MoE cache fit chose. Used where `n_ubatch` is not configured and the
+    /// request has no images or audio.
+    pub(crate) n_ubatch: Option<u32>,
+    /// The thread counts the MoE cache fit chose. Used by target contexts where `n_threads` /
+    /// `n_threads_batch` is not configured; speculative draft contexts keep the configured ones.
+    pub(crate) n_threads: Option<i32>,
+    pub(crate) n_threads_batch: Option<i32>,
 }
 
 /// The default of `cache_prompt`, as in llama.cpp's server.
@@ -373,19 +435,60 @@ impl LlamaCppConfig {
     pub(crate) fn ctx_checkpoint_limit(&self) -> u32 {
         self.ctx_checkpoints.unwrap_or(DEFAULT_CTX_CHECKPOINTS)
     }
+
+    /// The thread count of a target context: the configured one, else the one a MoE cache fit
+    /// chose. `None` keeps llama.cpp's default.
+    pub(crate) fn target_n_threads(&self) -> Option<i32> {
+        self.n_threads.or(self.fitted.n_threads)
+    }
+
+    /// The batch thread count of a target context; see [`Self::target_n_threads`].
+    pub(crate) fn target_n_threads_batch(&self) -> Option<i32> {
+        self.n_threads_batch.or(self.fitted.n_threads_batch)
+    }
+}
+
+/// Reads an optional boolean option, naming it in the error when the value is not a boolean.
+/// serde_json's own error names only the position.
+fn deserialize_named_bool<'de, D: serde::Deserializer<'de>>(
+    deserializer: D,
+    name: &str,
+) -> Result<Option<bool>, D::Error> {
+    match Option::<Value>::deserialize(deserializer)? {
+        None | Some(Value::Null) => Ok(None),
+        Some(Value::Bool(value)) => Ok(Some(value)),
+        Some(other) => Err(serde::de::Error::custom(format!(
+            "invalid {name} `{other}`: expected a boolean"
+        ))),
+    }
 }
 
 /// Reads `cache_prompt`, naming the option in the error when it is not a boolean.
 fn deserialize_cache_prompt<'de, D: serde::Deserializer<'de>>(
     deserializer: D,
 ) -> Result<Option<bool>, D::Error> {
-    match Option::<Value>::deserialize(deserializer)? {
-        None | Some(Value::Null) => Ok(None),
-        Some(Value::Bool(value)) => Ok(Some(value)),
-        Some(other) => Err(serde::de::Error::custom(format!(
-            "invalid cache_prompt `{other}`: expected a boolean"
-        ))),
-    }
+    deserialize_named_bool(deserializer, "cache_prompt")
+}
+
+/// Reads `check_tensors`, naming the option in the error when it is not a boolean.
+fn deserialize_check_tensors<'de, D: serde::Deserializer<'de>>(
+    deserializer: D,
+) -> Result<Option<bool>, D::Error> {
+    deserialize_named_bool(deserializer, "check_tensors")
+}
+
+/// Reads `repack`, naming the option in the error when it is not a boolean.
+fn deserialize_repack<'de, D: serde::Deserializer<'de>>(
+    deserializer: D,
+) -> Result<Option<bool>, D::Error> {
+    deserialize_named_bool(deserializer, "repack")
+}
+
+/// Reads `moe_cache_fit`, naming the option in the error when it is not a boolean.
+fn deserialize_moe_cache_fit<'de, D: serde::Deserializer<'de>>(
+    deserializer: D,
+) -> Result<Option<bool>, D::Error> {
+    deserialize_named_bool(deserializer, "moe_cache_fit")
 }
 
 /// Reads `ctx_checkpoints`, naming the option in the error when it is not a
@@ -806,6 +909,15 @@ impl LlamaCppConfig {
                 "moe_cache_cpu_share must be between 0.0 and 1.0, got {share}"
             )));
         }
+        if self.moe_cache_fit == Some(true) && self.moe_cache_mib == Some(0) {
+            return Err(invalid(
+                "`moe_cache_fit = true` cannot be combined with `moe_cache_mib = 0`: 0 turns the \
+                 MoE cache off, while llama.cpp reads a size of 0 as \"not given\" and would \
+                 choose one. Remove `moe_cache_mib` to let the fit choose the size, or set a size \
+                 above 0 to keep it"
+                    .to_owned(),
+            ));
+        }
         Ok(())
     }
 }
@@ -964,8 +1076,8 @@ pub enum FlashAttentionPolicy {
 #[cfg(test)]
 mod tests {
     use super::{
-        CpuExperts, FFN_EXPS_REGEX, GrammarBackend, LazyMode, LlamaCppConfig, LoadMode, LoraScale,
-        SpeculativeConfig, SpeculativeType,
+        CpuExperts, FFN_EXPS_REGEX, FittedContext, GrammarBackend, LazyMode, LlamaCppConfig,
+        LoadMode, LoraScale, SpeculativeConfig, SpeculativeType,
     };
 
     fn parse_json(lora: &str) -> Result<LlamaCppConfig, serde_json::Error> {
@@ -1174,6 +1286,33 @@ moe_cache_mib = 3000
         }
     }
 
+    /// Keep in sync with the "MoE cache fit" section of
+    /// `docs/docs/core/available-providers.md`.
+    const DOCUMENTED_MOE_CACHE_FIT_EXAMPLE: &str = r#"
+model = "unsloth/GLM-5.3-Flash-GGUF:UD-IQ1_S"
+n_ctx = 65536
+moe_cache_fit = true
+fit_margin_mib = 2816
+"#;
+
+    #[test]
+    fn documented_moe_cache_fit_example_parses() {
+        let cfg: LlamaCppConfig = toml::from_str(DOCUMENTED_MOE_CACHE_FIT_EXAMPLE).unwrap();
+        assert_eq!(cfg.moe_cache_fit, Some(true));
+        assert_eq!(cfg.n_ctx, Some(65_536));
+        assert_eq!(cfg.fit_margin_mib, Some(2816));
+        cfg.validate_load_options().unwrap();
+
+        let docs = include_str!("../../../../docs/docs/core/available-providers.md");
+        assert!(docs.contains("#### MoE cache fit"));
+        for line in DOCUMENTED_MOE_CACHE_FIT_EXAMPLE.trim().lines() {
+            assert!(
+                docs.contains(line),
+                "the docs example drifted from DOCUMENTED_MOE_CACHE_FIT_EXAMPLE: {line}"
+            );
+        }
+    }
+
     #[test]
     fn documented_load_options_are_in_the_option_table() {
         let docs = include_str!("../../../../docs/docs/core/available-providers.md");
@@ -1187,6 +1326,9 @@ moe_cache_mib = 3000
             "cpu_moe",
             "n_cpu_moe",
             "no_host",
+            "check_tensors",
+            "repack",
+            "moe_cache_fit",
         ] {
             assert!(
                 docs.contains(&format!("| `{key}` |")),
@@ -1523,6 +1665,84 @@ moe_cache_mib = 3000
         let cfg = parse_toml("").unwrap();
         assert_eq!(cfg.cache_prompt, None);
         assert!(cfg.cache_prompt_enabled());
+    }
+
+    /// The error of a config whose `key` is set to each non-boolean `values`, from JSON (the
+    /// provider's own format) and from TOML.
+    fn non_boolean_errors(key: &str, values: &[&str]) -> Vec<String> {
+        let mut errors = Vec::new();
+        for value in values {
+            errors.push(
+                LlamaCppConfig::from_json(&format!(r#"{{"model": "m", "{key}": {value}}}"#))
+                    .unwrap_err()
+                    .to_string(),
+            );
+            errors.push(
+                parse_toml(&format!("{key} = {value}"))
+                    .unwrap_err()
+                    .to_string(),
+            );
+        }
+        errors
+    }
+
+    /// llama-cpp-model-loading / Tensor validation value is not a boolean
+    #[test]
+    fn tensor_validation_value_is_not_a_boolean() {
+        for err in non_boolean_errors("check_tensors", &["\"yes\"", "1"]) {
+            assert!(err.contains("check_tensors"), "{err}");
+        }
+        assert_eq!(
+            parse_toml("check_tensors = true").unwrap().check_tensors,
+            Some(true)
+        );
+    }
+
+    /// llama-cpp-model-loading / Repacking value is not a boolean
+    #[test]
+    fn repacking_value_is_not_a_boolean() {
+        for err in non_boolean_errors("repack", &["\"off\"", "0"]) {
+            assert!(err.contains("repack"), "{err}");
+        }
+        assert_eq!(parse_toml("repack = false").unwrap().repack, Some(false));
+    }
+
+    /// llama-cpp-moe-cache-fit / MoE cache fit value is not a boolean
+    #[test]
+    fn moe_cache_fit_value_is_not_a_boolean() {
+        for err in non_boolean_errors("moe_cache_fit", &["\"auto\"", "1"]) {
+            assert!(err.contains("moe_cache_fit"), "{err}");
+        }
+        assert_eq!(parse_toml("").unwrap().moe_cache_fit, None);
+        assert_eq!(
+            parse_toml("moe_cache_fit = true").unwrap().moe_cache_fit,
+            Some(true)
+        );
+    }
+
+    /// What a fit chose is not configuration: it is in neither the schema nor the JSON, and
+    /// cannot be set from a config file.
+    #[test]
+    fn fitted_values_are_not_part_of_the_schema_or_json() {
+        let schema = serde_json::to_value(schemars::schema_for!(LlamaCppConfig)).unwrap();
+        let properties = schema["properties"].as_object().unwrap();
+        assert!(properties.contains_key("moe_cache_fit"));
+        assert!(!properties.contains_key("fitted"), "{properties:?}");
+        let cfg = LlamaCppConfig {
+            fitted: FittedContext {
+                n_ubatch: Some(2048),
+                n_threads: Some(3),
+                n_threads_batch: Some(3),
+            },
+            ..LlamaCppConfig::new("m.gguf")
+        };
+        let json = serde_json::to_value(&cfg).unwrap();
+        assert!(json.get("fitted").is_none(), "{json}");
+        assert!(!json.to_string().contains("2048"), "{json}");
+        assert!(
+            parse(r#""fitted": {"n_ubatch": 2048}"#).is_err(),
+            "not a config key"
+        );
     }
 
     /// reuse / Checkpoint limit default

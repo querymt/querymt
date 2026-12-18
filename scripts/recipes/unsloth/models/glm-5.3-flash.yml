@@ -5,6 +5,11 @@ page: https://unsloth.ai/docs/models/glm-5.3-flash
 repo: unsloth/GLM-5.3-Flash-GGUF
 mmproj: mmproj-F16.gguf
 
+# The model is far larger than one 24 GB GPU, n_ctx is fixed and no tensor is placed by hand, so
+# the provider's MoE cache fit moves the experts to RAM and gives the rest of the GPU to a cache.
+moe_cache_fit: true
+moe_cache_fit_reason: "103 to 190 GB on one 24 GB GPU with n_ctx fixed and no tensor override: the fit moves the experts to RAM and gives the rest of the GPU to the MoE cache."
+
 caveats:
   - "Most weights live in system RAM, so speed depends on RAM bandwidth. The RAM figures are estimates for one 24 GB GPU, not measurements."
 

@@ -24,6 +24,7 @@ temperature = 1.0
 top_p = 0.95
 max_tokens = 16384
 fit_margin_mib = 2816
+moe_cache_fit = true
 
 [[variant]]
 id = "deepswe"

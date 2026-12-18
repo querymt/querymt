@@ -20,6 +20,9 @@ use std::sync::Arc;
 /// `n_batch`.
 pub(crate) const DEFAULT_N_BATCH_CAP: u32 = 4096;
 
+/// llama.cpp's own default ubatch size, spelled out so the value is visible.
+const DEFAULT_N_UBATCH: u32 = 512;
+
 /// The config values that shape a llama.cpp context.
 ///
 /// This is the single place that reads them: every context the provider
@@ -43,6 +46,9 @@ pub(crate) struct ContextSettings {
     /// Share of MoE cache misses computed on the CPU, as `f32` bits: a validated finite
     /// number, and bits keep this struct `Eq` for the cache key.
     moe_cache_cpu_share_bits: Option<u32>,
+    /// The ubatch size a MoE cache fit chose (`LlamaCppConfig::fitted`). Target text contexts
+    /// only; `None` in the settings a load-time fit measures.
+    fitted_n_ubatch: Option<u32>,
 }
 
 impl ContextSettings {
@@ -57,7 +63,14 @@ impl ContextSettings {
             swa_full: cfg.swa_full,
             moe_cache_mib: cfg.moe_cache_mib,
             moe_cache_cpu_share_bits: cfg.moe_cache_cpu_share.map(f32::to_bits),
+            fitted_n_ubatch: cfg.fitted.n_ubatch,
         }
+    }
+
+    /// The ubatch size of an MTP draft context: the configured one, else llama.cpp's default.
+    /// A fitted ubatch is for target contexts only.
+    pub(crate) fn draft_n_ubatch(&self) -> u32 {
+        self.n_ubatch.unwrap_or(DEFAULT_N_UBATCH)
     }
 
     /// The MoE cache size in bytes; `0` (disabled) when unset.
@@ -73,12 +86,11 @@ impl ContextSettings {
     /// target's, and generation creates it, so both must agree. It does not inherit the target's
     /// KV quantization, flash attention, recurrent snapshots or MoE expert cache.
     ///
-    /// The fit over-estimates the pair a little. It measures the draft as a context of its own and
-    /// adds the draft's compute buffers to the target's, but generation links the draft to the
-    /// target (`LinkedContexts`), and a linked draft on the target's device allocates its graphs in
-    /// the target's compute buffers. The surplus is about one draft compute buffer, which errs on
-    /// the safe side, so the estimate is not tightened: a fit that is too small fails at load, one
-    /// that is too large only leaves some memory free.
+    /// Generation links the draft to the target (`LinkedContexts`), and a linked draft on the
+    /// target's device allocates its graphs in the target's compute buffers. The fit measures it
+    /// the same way (`FitExtraModel::with_shares_compute`): where llama.cpp reports that both
+    /// contexts can share, the larger compute buffer is counted once; elsewhere both are added.
+    /// To leave the memory of one more draft compute buffer free, raise `fit_margin_mib`.
     pub(crate) fn mtp_draft_params(
         &self,
         n_ctx: Option<std::num::NonZeroU32>,
@@ -87,7 +99,7 @@ impl ContextSettings {
         LlamaContextParams::default()
             .with_n_ctx(n_ctx)
             .with_n_batch(n_batch)
-            .with_n_ubatch(self.n_ubatch(n_batch, false))
+            .with_n_ubatch(self.draft_n_ubatch())
             .with_n_rs_seq(0)
             .with_swa_full(false)
             .with_context_type(LlamaContextType::Mtp)
@@ -105,16 +117,15 @@ impl ContextSettings {
         n_ctx: std::num::NonZeroU32,
         n_max: u32,
     ) -> Result<LlamaContextParams, LLMError> {
-        let n_batch = self.n_batch(n_ctx.get());
-        self.apply(
-            mtp_target_params(
-                LlamaContextParams::default()
-                    .with_n_ctx(Some(n_ctx))
-                    .with_n_batch(n_batch),
-                n_max,
-            )
-            .with_n_ubatch(self.n_ubatch(n_batch, false)),
-        )
+        let params = mtp_target_params(
+            LlamaContextParams::default()
+                .with_n_ctx(Some(n_ctx))
+                .with_n_batch(self.n_batch(n_ctx.get())),
+            n_max,
+        );
+        // The ubatch is capped at the batch the context gets, which holds the draft tokens.
+        let n_ubatch = self.n_ubatch(params.n_batch(), false);
+        self.apply(params.with_n_ubatch(n_ubatch))
     }
 
     /// The effective `n_batch` for a context of `n_ctx` tokens.
@@ -146,7 +157,8 @@ impl ContextSettings {
     /// 2. If a multimodal projection is active: use `n_batch`, guaranteeing
     ///    that any image that fits in the logical batch also fits in one
     ///    ubatch.
-    /// 3. Default (llama.cpp built-in): 512.
+    /// 3. The ubatch size a MoE cache fit chose (`moe_cache_fit`), at most `n_batch`.
+    /// 4. Default (llama.cpp built-in): 512.
     pub(crate) fn n_ubatch(&self, n_batch: u32, has_multimodal: bool) -> u32 {
         if let Some(n_ubatch) = self.n_ubatch {
             return n_ubatch;
@@ -155,9 +167,12 @@ impl ContextSettings {
             // Match n_batch so non-causal image decoding never hits the
             // "n_ubatch >= n_tokens" assertion in llama_decode.
             n_batch
+        } else if let Some(fitted) = self.fitted_n_ubatch {
+            // llama.cpp caps the ubatch at the batch size too; a request context sized to its
+            // prompt can have a smaller batch than the fit measured.
+            fitted.min(n_batch)
         } else {
-            // llama.cpp's own default, spelled out so the value is visible.
-            512
+            DEFAULT_N_UBATCH
         }
     }
 
@@ -252,6 +267,33 @@ impl ContextSettings {
                 .with_n_ubatch(self.n_ubatch(n_batch, false)),
         )
     }
+}
+
+/// `params` with the thread counts that are given; `None` keeps llama.cpp's default.
+///
+/// Target contexts pass [`LlamaCppConfig::target_n_threads`] and
+/// [`LlamaCppConfig::target_n_threads_batch`] (configured, else what a MoE cache fit chose);
+/// draft contexts and the fit pass the configured counts only.
+pub(crate) fn with_threads(
+    mut params: LlamaContextParams,
+    n_threads: Option<i32>,
+    n_threads_batch: Option<i32>,
+) -> LlamaContextParams {
+    if let Some(n) = n_threads {
+        params = params.with_n_threads(n);
+    }
+    if let Some(n) = n_threads_batch {
+        params = params.with_n_threads_batch(n);
+    }
+    params
+}
+
+/// [`with_threads`] with the thread counts of a target context of `cfg`.
+pub(crate) fn with_target_threads(
+    params: LlamaContextParams,
+    cfg: &LlamaCppConfig,
+) -> LlamaContextParams {
+    with_threads(params, cfg.target_n_threads(), cfg.target_n_threads_batch())
 }
 
 /// `params` for the MTP target context: a batch that holds `n_max` draft tokens plus one, and

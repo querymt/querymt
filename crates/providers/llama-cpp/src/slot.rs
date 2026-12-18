@@ -53,8 +53,8 @@ impl ContextKey {
     pub(crate) fn from_config(cfg: &LlamaCppConfig) -> Self {
         Self {
             settings: ContextSettings::from_config(cfg),
-            n_threads: cfg.n_threads,
-            n_threads_batch: cfg.n_threads_batch,
+            n_threads: cfg.target_n_threads(),
+            n_threads_batch: cfg.target_n_threads_batch(),
             adapters: cfg
                 .lora
                 .iter()

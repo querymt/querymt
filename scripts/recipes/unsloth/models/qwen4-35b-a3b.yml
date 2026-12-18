@@ -5,6 +5,9 @@ page: https://unsloth.ai/docs/models/qwen4
 repo: unsloth/Qwen4-35B-A3B-GGUF
 mmproj: mmproj-BF16.gguf
 
+# No moe_cache_fit: the engram override counts as a placement given and no expert is in RAM.
+moe_cache_fit_reason: "The n-gram (engram) table override counts as a placement given and no expert is in RAM, so the fit could never choose anything; it would only cost load time."
+
 # Thinking mode. The engram table (the last shard of each quant) is read from SSD on demand.
 config:
   temperature: 1.0

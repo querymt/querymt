@@ -1,5 +1,44 @@
 # Changelog
 
+## Unreleased
+
+### Added
+
+- **llama.cpp provider: `moe_cache_fit`.** `moe_cache_fit = true` (llama.cpp
+  `--moe-cache-fit`) picks the MoE cache arguments from free device memory
+  when the model loads: for a Mixture-of-Experts model larger than the GPU it
+  moves the experts to RAM and chooses `moe_cache_mib`, a larger `n_ubatch`,
+  the load mode (CUDA) and the thread counts. Configured options are kept,
+  also when they equal llama.cpp's defaults. It runs before `fit`, also with
+  `fit = false`, `n_gpu_layers` or a device placement, and leaves
+  `fit_margin_mib` free. Default off. `moe_cache_fit = true` with
+  `moe_cache_mib = 0` is rejected. Recipes may set it.
+- **llama.cpp provider: `check_tensors` and `repack`.** `check_tensors`
+  (`--check-tensors`) validates the tensor data while loading; `repack = false`
+  (`--no-repack`) keeps CPU weights out of the repacked buffer types, so the
+  MoE cache can cache their layers. Both apply to an MTP sidecar too and reload
+  the model when changed.
+
+### Changed
+
+- **BREAKING (provider behavior): MTP fit.** The llama.cpp provider's layer fit
+  now measures a bundled-MTP draft linked to its target context, as generation
+  creates it, and counts compute buffers the two can share once. A fitted
+  context size with `speculative = { type = "mtp" }` can therefore be larger
+  than before (about one draft compute buffer). To get the old estimate, raise
+  `fit_margin_mib` by that amount.
+- **BREAKING (catalog): 13 recipes need `moe_cache_fit`.** The Unsloth recipes
+  for GLM-5.3-Flash (4), DeepSeek-V4-Flash-0731 (4) and Qwen3.8 Flash Next (5)
+  set `moe_cache_fit = true`. QueryMT 1.0.0 and 1.1.0 do not know the option,
+  report these recipes as invalid ("recipes cannot set this option") and stop
+  listing them after their next catalog refresh; update QueryMT to use them.
+  A recipe saved with `moe_cache_fit` (`<config_dir>/recipes/<id>.toml`) is
+  skipped as invalid by those versions, and the catalog recipe with the same
+  id is used in its place; remove the `moe_cache_fit` line from the saved file
+  to keep using it there.
+- **Dependencies.** `llama-cpp-2` moves to branch `chore/b13435` (vendored
+  llama.cpp `b13435`).
+
 ## 1.1.0 - 2026-12-17
 
 ### Changed
