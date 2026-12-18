@@ -531,22 +531,27 @@ fn a_form_that_is_not_a_question_keeps_its_title(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
-fn the_progress_bar_sits_in_the_header_next_to_copy(cx: &mut TestAppContext) {
+fn the_progress_bar_sits_above_the_question_text(cx: &mut TestAppContext) {
+    let long = "Which database should the cache use, given that the service already \
+                talks to a shared Postgres server, runs on small machines with little \
+                memory, and has to keep working while the network is down for minutes?";
     for page in [false, true] {
         let rig = rig(cx, page);
-        ask(cx, &rig, 1, three_questions("form-1"));
+        let mut form = three_questions("form-1");
+        form["requestedSchema"]["properties"]["q0"]["description"] = json!(long);
+        ask(cx, &rig, 1, form);
         let bar = bounds(cx, &rig, "request-steps".into()).expect("the bar");
         let copy = bounds(cx, &rig, "request-copy".into()).expect("Copy");
-        let question = bounds(cx, &rig, "request-detail:Which database?".into()).unwrap();
-        let field = bounds(cx, &rig, "request-field:0".into()).expect("the options");
-        // Right of the question, left of Copy, on Copy's row, above the options.
-        assert!(bar.left() >= question.right(), "{bar:?} after {question:?}");
-        assert!(bar.right() <= copy.left(), "{bar:?} before {copy:?}");
+        let question = bounds(cx, &rig, format!("request-detail:{long}")).unwrap();
+        assert!(question.size.height > px(30.), "{question:?} wraps");
+        // The bar is above the question text and the header's icons, at the
+        // card's right, so the text never touches it.
+        assert!(bar.bottom() <= question.top(), "{bar:?} above {question:?}");
+        assert!(bar.bottom() <= copy.top(), "{bar:?} above {copy:?}");
         assert!(
-            bar.top() < copy.bottom() && copy.top() < bar.bottom(),
-            "{bar:?} on the row of {copy:?}"
+            bar.right() >= copy.right(),
+            "{bar:?} at the right of {copy:?}"
         );
-        assert!(bar.bottom() <= field.top(), "{bar:?} above {field:?}");
         assert_eq!(bar.size.width, px(super::STEP_BAR_WIDTH));
     }
 }

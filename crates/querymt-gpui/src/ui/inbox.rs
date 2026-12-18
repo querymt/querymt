@@ -117,8 +117,8 @@ const STEP_BAR: f32 = 6.;
 /// Clickable space above and below the progress bar's sections.
 const STEP_HIT_PAD: f32 = 3.;
 
-/// Width of a stepped question card's progress bar, in the header's end
-/// cluster next to Copy.
+/// Width of a stepped question card's progress bar, in the card's top
+/// padding at the right.
 const STEP_BAR_WIDTH: f32 = 144.;
 
 /// What an acceptance asks to merge: the delegation's objective and
@@ -975,12 +975,23 @@ impl RequestCards {
         let context = Self::card_context(&v);
         let body = self.card_body(&v, window, cx);
         let (p, t) = (v.p, v.t);
+        let pad = if !page || v.collapsed { 12. } else { 16. };
+        // A stepped card's progress bar sits in the card's top padding, at
+        // the right, so no question text, however long, runs into it.
+        let bar = v.step.filter(|_| !v.collapsed).map(|step| {
+            div()
+                .absolute()
+                .top(px((pad - STEP_BAR - 2. * STEP_HIT_PAD).max(0.) / 2.))
+                .right(px(pad))
+                .child(Self::step_bar(&v.req, step, &p, cx))
+        });
 
         Some(
             v_flex()
+                .relative()
                 .w_full()
                 .min_w_0()
-                .p(px(if !page || v.collapsed { 12. } else { 16. }))
+                .p(px(pad))
                 .rounded(px(12.))
                 .map(|el| {
                     if v.flat {
@@ -992,6 +1003,7 @@ impl RequestCards {
                 .when_some(context, |el, c| el.child(c.mb_3()))
                 .child(header)
                 .children(body)
+                .children(bar)
                 .into_any_element(),
         )
     }
@@ -1085,13 +1097,8 @@ impl RequestCards {
         let (summary, agent_name, show_agent) = (&v.summary, &v.agent_name, v.show_agent);
         let (p, t) = (v.p, v.t);
         // A question card is headed by the question alone, without the
-        // request's title; a stepped one shows its progress bar in the end
-        // cluster, next to Copy.
+        // request's title.
         let title = (!req.question).then(|| req.title.clone());
-        let bar = v
-            .step
-            .filter(|_| !collapsed)
-            .map(|step| Self::step_bar(req, step, &p, cx));
         let chevron = page.then(|| {
             let k = key.to_string();
             div()
@@ -1215,7 +1222,6 @@ impl RequestCards {
             .flex_none()
             .ml_auto()
             .gap_2()
-            .children(bar)
             .children(copy_text)
             .when(page && !collapsed && show_agent, |el| {
                 el.child(badge(agent_name.clone(), flat, &p, &t))
