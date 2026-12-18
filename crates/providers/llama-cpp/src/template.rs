@@ -1,6 +1,6 @@
 use crate::chat_format::ToolFormat;
 use crate::common_chat::{ChatTemplateResult, ReasoningFormat, inkling, prompt_starts_in_thinking};
-use crate::config::LlamaCppConfig;
+use crate::config::{LlamaCppConfig, LlamaReasoningEffort};
 use crate::messages;
 use llama_cpp_2::model::LlamaModel;
 use minijinja::Environment;
@@ -11,7 +11,8 @@ use querymt_utils::str_utils::truncate_str_tail;
 use regex::Regex;
 use serde::Serialize;
 use serde_json::Value;
-use std::sync::{Arc, LazyLock};
+use std::collections::HashMap;
+use std::sync::{Arc, LazyLock, Mutex};
 
 static MINIJINJA_ENV: LazyLock<Environment<'static>> = LazyLock::new(|| {
     let mut env = Environment::new();
@@ -86,28 +87,29 @@ fn escape_non_ascii(text: &str) -> String {
     out
 }
 
-/// Reasoning-effort levels a chat template may name, lowest first.
-const EFFORT_LEVELS: [&str; 5] = ["low", "medium", "high", "xhigh", "max"];
+/// The reasoning-effort levels llama.cpp probes a chat template for, lowest first
+/// (`common/jinja/caps.cpp`).
+const EFFORT_CANDIDATES: [&str; 7] = ["none", "minimal", "low", "medium", "high", "xhigh", "max"];
 
-/// The reasoning-effort levels a chat template names (see [`detect_reasoning_levels`]).
-/// Templates differ: Qwen3.8 has low, medium and xhigh (some add high), Qwen4 low, high and
-/// xhigh, GLM-5.3 low, high and max, DeepSeek-V4 high and max.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-struct TemplateReasoningLevels([bool; EFFORT_LEVELS.len()]);
+/// The effort a probe renders to see the template's fallback for a level it does not know.
+const UNKNOWN_EFFORT: &str = "REASONING_EFFORT_UNKNOWN";
+
+/// The reasoning-effort levels a chat template honours, lowest first (see
+/// [`probe_reasoning_levels`]). Templates differ: Qwen3.8 has low, medium and xhigh (some add
+/// high), Qwen4 low, high and xhigh, GLM-5.3 low, high and max, DeepSeek-V4 high and max;
+/// Gemma 4 and Flint have none.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+struct TemplateReasoningLevels(Vec<&'static str>);
 
 impl TemplateReasoningLevels {
-    #[cfg(test)]
-    fn has(self, level: &str) -> bool {
-        EFFORT_LEVELS
-            .iter()
-            .position(|known| *known == level)
-            .is_some_and(|index| self.0[index])
+    fn has(&self, level: &str) -> bool {
+        self.0.contains(&level)
     }
 
     /// Whether the template takes a reasoning effort at all.
     #[cfg(test)]
-    fn is_supported(self) -> bool {
-        self.0.contains(&true)
+    fn is_supported(&self) -> bool {
+        !self.0.is_empty()
     }
 }
 
@@ -122,6 +124,9 @@ struct ChatTemplateContext {
     enable_thinking: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     reasoning_effort: Option<&'static str>,
+    /// The same level under the name some templates read (Muse Glimmer), as llama.cpp sets both.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    reasoning_strength: Option<&'static str>,
     #[serde(flatten)]
     reasoning_preservation: ReasoningPreservationContext,
 }
@@ -152,49 +157,130 @@ impl ReasoningPreservationContext {
     }
 }
 
-fn template_mentions_quoted_value(template: &str, value: &str) -> bool {
-    template.contains(&format!("'{value}'")) || template.contains(&format!("\"{value}\""))
+/// The context of a probe render: one user turn, thinking on, `effort` under both names.
+fn probe_context(effort: &'static str) -> ChatTemplateContext {
+    ChatTemplateContext {
+        messages: serde_json::json!([{"role": "user", "content": "User message"}]),
+        tools: Some(serde_json::json!([])),
+        add_generation_prompt: true,
+        bos_token: String::new(),
+        eos_token: String::new(),
+        enable_thinking: true,
+        reasoning_effort: Some(effort),
+        reasoning_strength: Some(effort),
+        reasoning_preservation: ReasoningPreservationContext::new(None),
+    }
 }
 
-/// The effort levels `template` names as quoted strings, when it reads `reasoning_effort`.
-fn detect_reasoning_levels(template: &str) -> TemplateReasoningLevels {
-    if !template.contains("reasoning_effort") {
-        return TemplateReasoningLevels::default();
+/// The effort levels `template` honours, found as llama.cpp's `caps.cpp` does: a level whose
+/// render equals the render of an unknown level falls back to the template default and is not
+/// honoured, levels sharing a render are aliases of which the highest is kept, and a level the
+/// template raises on is not a level. Probed once per template.
+fn probe_reasoning_levels(template: &str) -> TemplateReasoningLevels {
+    static PROBED: LazyLock<Mutex<HashMap<String, TemplateReasoningLevels>>> =
+        LazyLock::new(Mutex::default);
+    if let Some(levels) = PROBED
+        .lock()
+        .ok()
+        .and_then(|map| map.get(template).cloned())
+    {
+        return levels;
     }
-    TemplateReasoningLevels(
-        EFFORT_LEVELS.map(|level| template_mentions_quoted_value(template, level)),
-    )
+    let render = |effort| render_template_source(template, &probe_context(effort)).ok();
+    let unknown = render(UNKNOWN_EFFORT);
+    let mut renders: Vec<String> = Vec::new();
+    let mut levels = Vec::new();
+    for level in EFFORT_CANDIDATES {
+        let Some(rendered) = render(level) else {
+            continue;
+        };
+        if Some(&rendered) == unknown.as_ref() {
+            continue;
+        }
+        match renders.iter().position(|seen| *seen == rendered) {
+            Some(index) => levels[index] = level,
+            None => {
+                renders.push(rendered);
+                levels.push(level);
+            }
+        }
+    }
+    let levels = TemplateReasoningLevels(levels);
+    if let Ok(mut map) = PROBED.lock() {
+        map.insert(template.to_string(), levels.clone());
+    }
+    levels
 }
 
 /// The template level for `effort`: its own level when the template has it, else the nearest
-/// higher one, else the nearest lower one.
+/// higher one, else the nearest lower one; `None` when the template has no levels.
 ///
 /// `Max` starts at `xhigh`, so it takes `xhigh` before `max`: in a template with both, `max` may
 /// not be an effort level (as before, the highest of the low/medium/high/xhigh templates is kept).
 fn map_reasoning_effort(
     effort: ReasoningEffort,
-    levels: TemplateReasoningLevels,
+    levels: &TemplateReasoningLevels,
 ) -> Option<&'static str> {
+    // The candidates QueryMT's levels can map to: all but `none`.
+    let scale = &EFFORT_CANDIDATES[1..];
     let start = match effort {
-        ReasoningEffort::Low => 0,
-        ReasoningEffort::Medium => 1,
-        ReasoningEffort::High => 2,
-        ReasoningEffort::Max => 3,
+        ReasoningEffort::Low => 1,
+        ReasoningEffort::Medium => 2,
+        ReasoningEffort::High => 3,
+        ReasoningEffort::Max => 4,
     };
-    (start..EFFORT_LEVELS.len())
+    (start..scale.len())
         .chain((0..start).rev())
-        .find(|&index| levels.0[index])
-        .map(|index| EFFORT_LEVELS[index])
+        .map(|index| scale[index])
+        .find(|level| levels.has(level))
 }
 
-fn resolve_reasoning_effort(
-    configured: Option<ReasoningEffort>,
-    enable_thinking: bool,
-    levels: TemplateReasoningLevels,
-) -> Option<&'static str> {
-    configured
-        .filter(|_| enable_thinking)
-        .and_then(|effort| map_reasoning_effort(effort, levels))
+/// `enable_thinking` and the `reasoning_effort` a render gets, as llama.cpp's server decides
+/// them (`tools/server/server-common.cpp`): effort `none` (or `off`) turns thinking off for any
+/// template and is passed on only when the template has a `none` level; another effort is
+/// passed on as the template's nearest level, or as itself when the template has no levels.
+fn resolve_thinking(
+    cfg: &LlamaCppConfig,
+    has_schema: bool,
+    inkling_model: bool,
+    levels: &TemplateReasoningLevels,
+) -> (bool, Option<&'static str>) {
+    let effort_off = cfg.reasoning_effort == Some(LlamaReasoningEffort::None);
+    let enable_thinking = !has_schema && !effort_off && cfg.enable_thinking.unwrap_or(true);
+    if !enable_thinking {
+        // The Inkling template always asks for some reasoning (default effort 0.9) unless the
+        // effort is `none`, so turning thinking off there must say so.
+        let none = inkling_model || (effort_off && levels.has("none"));
+        return (false, none.then_some("none"));
+    }
+    let Some(effort) = cfg.reasoning_effort.and_then(LlamaReasoningEffort::level) else {
+        return (true, None);
+    };
+    let level = match map_reasoning_effort(effort, levels) {
+        Some(level) if level != effort.to_string() => {
+            log::debug!(
+                "The chat template has no `{effort}` reasoning effort; using its nearest level `{level}`"
+            );
+            level
+        }
+        Some(level) => level,
+        None => {
+            log::warn!(
+                "The selected chat template has no reasoning-effort levels, so effort `{effort}` has no effect; only `none` changes it, by turning thinking off"
+            );
+            effort_name(effort)
+        }
+    };
+    (true, Some(level))
+}
+
+fn effort_name(effort: ReasoningEffort) -> &'static str {
+    match effort {
+        ReasoningEffort::Low => "low",
+        ReasoningEffort::Medium => "medium",
+        ReasoningEffort::High => "high",
+        ReasoningEffort::Max => "max",
+    }
 }
 
 fn render_template_source(
@@ -303,26 +389,10 @@ fn render_template(
         .as_ref()
         .and_then(|s| s.schema.as_ref())
         .is_some();
-    let enable_thinking = !has_schema && cfg.enable_thinking.unwrap_or(true);
-    let reasoning_levels = detect_reasoning_levels(&template);
-    // The Inkling template always asks for some reasoning (default effort 0.9) unless the effort
-    // is `none`, so turning thinking off must say so.
-    let reasoning_effort = if !enable_thinking && inkling_model {
-        Some("none")
-    } else {
-        resolve_reasoning_effort(cfg.reasoning_effort, enable_thinking, reasoning_levels)
-    };
-    if let Some(configured) = cfg.reasoning_effort.filter(|_| enable_thinking) {
-        match reasoning_effort {
-            None => log::warn!(
-                "The selected chat template does not read reasoning_effort; ignoring the configured effort ({configured})"
-            ),
-            Some(level) if level != configured.to_string() => log::debug!(
-                "The chat template has no `{configured}` reasoning effort; using its nearest level `{level}`"
-            ),
-            Some(_) => {}
-        }
-    }
+    let template = rewrite_generation_tags(&template);
+    let reasoning_levels = probe_reasoning_levels(&template);
+    let (enable_thinking, reasoning_effort) =
+        resolve_thinking(cfg, has_schema, inkling_model, &reasoning_levels);
     log::debug!(
         "render_template: has_schema={}, enable_thinking={} (cfg explicit: {:?}), reasoning_levels={:?}, reasoning_effort={:?}",
         has_schema,
@@ -342,9 +412,9 @@ fn render_template(
         eos_token: token_piece(model, model.vocab().eos()),
         enable_thinking,
         reasoning_effort,
+        reasoning_strength: reasoning_effort,
         reasoning_preservation: ReasoningPreservationContext::new(cfg.preserve_reasoning),
     };
-    let template = rewrite_generation_tags(&template);
     let prompt = render_template_source(&template, &context).map_err(|error| {
         LLMError::ProviderError(format!(
             "Chat template rendering failed (messages=[{}], tools={}): {error}",
@@ -605,6 +675,7 @@ mod tests {
             eos_token: String::new(),
             enable_thinking,
             reasoning_effort,
+            reasoning_strength: reasoning_effort,
             reasoning_preservation: ReasoningPreservationContext::new(preserve_reasoning),
         }
     }
@@ -690,26 +761,50 @@ mod tests {
 
     /// The level each portable effort (low, medium, high, max) becomes in `template`.
     fn mapped(template: &str) -> [Option<&'static str>; 4] {
-        let levels = detect_reasoning_levels(template);
+        let levels = probe_reasoning_levels(template);
         [
             ReasoningEffort::Low,
             ReasoningEffort::Medium,
             ReasoningEffort::High,
             ReasoningEffort::Max,
         ]
-        .map(|effort| map_reasoning_effort(effort, levels))
+        .map(|effort| map_reasoning_effort(effort, &levels))
+    }
+
+    fn cfg(enable_thinking: Option<bool>, effort: Option<LlamaReasoningEffort>) -> LlamaCppConfig {
+        LlamaCppConfig {
+            enable_thinking,
+            reasoning_effort: effort,
+            ..LlamaCppConfig::default()
+        }
     }
 
     #[test]
-    fn detects_the_levels_a_template_names() {
-        let levels = detect_reasoning_levels(QWEN_TEMPLATE);
-        assert!(levels.has("low") && levels.has("medium") && levels.has("xhigh"));
-        assert!(!levels.has("high") && !levels.has("max"));
-        let levels = detect_reasoning_levels(DEEPSEEK_TEMPLATE);
-        assert!(levels.has("high") && levels.has("max") && !levels.has("low"));
-        assert!(!detect_reasoning_levels("{{ messages }}").is_supported());
-        // Quoted levels without `reasoning_effort` are some other string.
-        assert!(!detect_reasoning_levels("{{ 'low' }} {{ 'high' }}").is_supported());
+    fn probes_the_levels_a_template_honours() {
+        // A level the template raises on (Qwen's `high`) is not a level.
+        let levels = probe_reasoning_levels(QWEN_TEMPLATE);
+        assert_eq!(levels.0, ["low", "medium", "xhigh"]);
+        let levels = probe_reasoning_levels(DEEPSEEK_TEMPLATE);
+        assert_eq!(levels.0, ["high", "max"]);
+        assert!(!probe_reasoning_levels("{{ messages }}").is_supported());
+        // Quoted levels the template does not branch on are some other string.
+        assert!(!probe_reasoning_levels("{{ 'low' }} {{ 'high' }}").is_supported());
+        // A level that renders as the template default is not honoured either.
+        let defaulted =
+            r#"{{- reasoning_effort if reasoning_effort in ('low', 'high') else 'high' -}}"#;
+        assert_eq!(probe_reasoning_levels(defaulted).0, ["low"]);
+    }
+
+    #[test]
+    fn levels_that_render_alike_are_aliases_and_keep_the_highest_name() {
+        let template = r#"{%- if reasoning_effort in ('xhigh', 'max') -%}deep{%- elif reasoning_effort == 'low' -%}shallow{%- endif -%}"#;
+        assert_eq!(probe_reasoning_levels(template).0, ["low", "max"]);
+    }
+
+    #[test]
+    fn probes_reasoning_strength_like_reasoning_effort() {
+        let template = r#"{%- if reasoning_strength in ('low', 'high') -%}{{ reasoning_strength }}{%- endif -%}"#;
+        assert_eq!(probe_reasoning_levels(template).0, ["low", "high"]);
     }
 
     #[test]
@@ -744,8 +839,12 @@ mod tests {
             (GLM_TEMPLATE, ReasoningEffort::Max, "max"),
             (DEEPSEEK_TEMPLATE, ReasoningEffort::Low, "high"),
         ] {
-            let level =
-                resolve_reasoning_effort(Some(effort), true, detect_reasoning_levels(template));
+            let (_, level) = resolve_thinking(
+                &cfg(None, Some(effort.into())),
+                false,
+                false,
+                &probe_reasoning_levels(template),
+            );
             let rendered =
                 render_template_source(template, &context(true, level, None, None)).unwrap();
             assert_eq!(rendered, expected);
@@ -803,14 +902,77 @@ mod tests {
 
     #[test]
     fn disabled_thinking_suppresses_reasoning_effort() {
-        let effort = resolve_reasoning_effort(
-            Some(ReasoningEffort::Max),
+        let (thinking, effort) = resolve_thinking(
+            &cfg(Some(false), Some(LlamaReasoningEffort::Max)),
             false,
-            detect_reasoning_levels(QWEN_TEMPLATE),
+            false,
+            &probe_reasoning_levels(QWEN_TEMPLATE),
         );
         let rendered =
-            render_template_source(QWEN_TEMPLATE, &context(false, effort, None, None)).unwrap();
+            render_template_source(QWEN_TEMPLATE, &context(thinking, effort, None, None)).unwrap();
         assert_eq!(rendered, "thinking=disabled");
+    }
+
+    #[test]
+    fn effort_none_turns_thinking_off_for_any_template() {
+        // Gemma 4 (unsloth/gemma-4-26B-A4B-it-GGUF, revision c099eb48) reads only
+        // `enable_thinking`; its recipe turns thinking on.
+        let gemma = include_str!("../tests/fixtures/gemma-4-26b-a4b-it.jinja");
+        let levels = probe_reasoning_levels(gemma);
+        assert!(!levels.is_supported());
+        let off: LlamaReasoningEffort = serde_json::from_value(serde_json::json!("off")).unwrap();
+        assert_eq!(off, LlamaReasoningEffort::None);
+        let (thinking, effort) =
+            resolve_thinking(&cfg(Some(true), Some(off)), false, false, &levels);
+        assert_eq!((thinking, effort), (false, None));
+
+        let render = |enable_thinking, effort| {
+            let mut ctx = context(enable_thinking, effort, None, None);
+            ctx.messages = serde_json::json!([{"role": "user", "content": "Hi"}]);
+            render_template_source(gemma, &ctx).unwrap()
+        };
+        let thinking_on = render(true, None);
+        assert!(thinking_on.contains("<|think|>"), "{thinking_on}");
+        assert!(!render(thinking, effort).contains("<|think|>"));
+
+        // A template with a `none` level gets it, one without gets no effort.
+        let with_none =
+            r#"{%- if reasoning_effort in ('none', 'low') -%}{{ reasoning_effort }}{%- endif -%}"#;
+        let (thinking, effort) = resolve_thinking(
+            &cfg(None, Some(LlamaReasoningEffort::None)),
+            false,
+            false,
+            &probe_reasoning_levels(with_none),
+        );
+        assert_eq!((thinking, effort), (false, Some("none")));
+        let (_, effort) = resolve_thinking(
+            &cfg(None, Some(LlamaReasoningEffort::None)),
+            false,
+            false,
+            &probe_reasoning_levels(QWEN_TEMPLATE),
+        );
+        assert_eq!(effort, None);
+    }
+
+    #[test]
+    fn effort_without_template_levels_is_passed_on_and_keeps_thinking() {
+        // llama.cpp passes the level as a kwarg; Gemma 4 ignores it, so thinking stays as set.
+        let gemma = include_str!("../tests/fixtures/gemma-4-26b-a4b-it.jinja");
+        let (thinking, effort) = resolve_thinking(
+            &cfg(Some(true), Some(LlamaReasoningEffort::High)),
+            false,
+            false,
+            &probe_reasoning_levels(gemma),
+        );
+        assert_eq!((thinking, effort), (true, Some("high")));
+        // Without an effort nothing is passed and the template default applies.
+        let (thinking, effort) = resolve_thinking(
+            &cfg(None, None),
+            false,
+            false,
+            &probe_reasoning_levels(gemma),
+        );
+        assert_eq!((thinking, effort), (true, None));
     }
 
     #[test]
@@ -994,6 +1156,7 @@ mod tests {
                 eos_token: String::new(),
                 enable_thinking: true,
                 reasoning_effort: None,
+                reasoning_strength: None,
                 reasoning_preservation: ReasoningPreservationContext::new(None),
             },
         )

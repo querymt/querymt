@@ -26,8 +26,8 @@ mod tools;
 mod worker;
 
 pub use config::{
-    GrammarBackend, LazyMode, LlamaCppConfig, LoadMode, LoraAdapterConfig, LoraScale,
-    LoraScaleError, SpeculativeConfig, SpeculativeType, SplitMode,
+    GrammarBackend, LazyMode, LlamaCppConfig, LlamaReasoningEffort, LoadMode, LoraAdapterConfig,
+    LoraScale, LoraScaleError, SpeculativeConfig, SpeculativeType, SplitMode,
 };
 use provider::LlamaCppProvider;
 
