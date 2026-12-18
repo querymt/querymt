@@ -1,0 +1,47 @@
+    Checking hyper-util v0.1.21
+    Checking spin v0.10.1
+    Checking tracing-subscriber v0.3.23
+    Checking futures-buffered v0.2.13
+    Checking n0-future v0.3.2
+    Checking n0-watcher v1.0.0
+    Checking netwatch v0.19.3
+    Checking opentelemetry-appender-tracing v0.33.1
+    Checking tracing-opentelemetry v0.34.0
+    Checking hyper-rustls v0.27.10
+    Checking axum v0.8.9
+    Checking hyper-timeout v0.5.2
+    Checking tonic v0.14.9
+    Checking reqwest v0.13.5
+    Checking reqwest v0.12.28
+    Checking oauth2 v5.0.0
+    Checking openai-auth v1.0.0
+    Checking kimi-auth v0.1.0 (https://github.com/querymt/kimi-auth?tag=v0.1.0#6efe8f27)
+    Checking n0-dns-resolver v0.1.0
+    Checking iroh-metrics v1.0.2
+    Checking tokio-rustls-acme v0.9.1
+    Checking jsonschema v0.61.2
+    Checking opentelemetry-http v0.33.1
+    Checking tonic-prost v0.14.6
+    Checking tonic-types v0.14.6
+    Checking opentelemetry-proto v0.33.1
+    Checking rmcp v3.11.0
+    Checking iroh-dns v1.3.0
+    Checking opentelemetry-otlp v0.33.1
+    Checking iroh-relay v1.3.0
+    Checking anthropic-auth v0.2.1
+    Checking iroh v1.3.0
+    Checking libp2p-iroh v0.1.3 (https://github.com/querymt/libp2p-iroh.git?branch=iroh_v1#e8fa6c2f)
+    Checking querymt v0.6.0 (/Users/wiking/.qmt/worktrees/f75e5920a7749002/01a28925-a9fa-7401-b6d3-194034b07926/crates/querymt)
+    Checking querymt-workspace-hack v0.1.0 (/Users/wiking/.qmt/worktrees/f75e5920a7749002/01a28925-a9fa-7401-b6d3-194034b07926/crates/workspace-hack)
+    Checking querymt-utils v0.6.0 (/Users/wiking/.qmt/worktrees/f75e5920a7749002/01a28925-a9fa-7401-b6d3-194034b07926/crates/querymt-utils)
+    Checking querymt-agent-protocol-types v0.6.0 (/Users/wiking/.qmt/worktrees/f75e5920a7749002/01a28925-a9fa-7401-b6d3-194034b07926/crates/agent-protocol-types)
+    Checking querymt-remote v0.6.0 (/Users/wiking/.qmt/worktrees/f75e5920a7749002/01a28925-a9fa-7401-b6d3-194034b07926/crates/querymt-remote)
+    Checking querymt-agent-core v0.6.0 (/Users/wiking/.qmt/worktrees/f75e5920a7749002/01a28925-a9fa-7401-b6d3-194034b07926/crates/agent-core)
+    Checking querymt-agent-session-core v0.6.0 (/Users/wiking/.qmt/worktrees/f75e5920a7749002/01a28925-a9fa-7401-b6d3-194034b07926/crates/agent-session-core)
+    Checking querymt-agent-index v0.6.0 (/Users/wiking/.qmt/worktrees/f75e5920a7749002/01a28925-a9fa-7401-b6d3-194034b07926/crates/agent-index)
+    Checking querymt-agent-sqlite v0.6.0 (/Users/wiking/.qmt/worktrees/f75e5920a7749002/01a28925-a9fa-7401-b6d3-194034b07926/crates/agent-sqlite)
+    Checking querymt-agent-knowledge v0.6.0 (/Users/wiking/.qmt/worktrees/f75e5920a7749002/01a28925-a9fa-7401-b6d3-194034b07926/crates/agent-knowledge)
+    Checking querymt-agent-services v0.6.0 (/Users/wiking/.qmt/worktrees/f75e5920a7749002/01a28925-a9fa-7401-b6d3-194034b07926/crates/agent-services)
+    Checking querymt-agent-config v0.6.0 (/Users/wiking/.qmt/worktrees/f75e5920a7749002/01a28925-a9fa-7401-b6d3-194034b07926/crates/agent-config)
+    Checking querymt-agent-kernel v0.6.0 (/Users/wiking/.qmt/worktrees/f75e5920a7749002/01a28925-a9fa-7401-b6d3-194034b07926/crates/agent-kernel)
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 39.39s

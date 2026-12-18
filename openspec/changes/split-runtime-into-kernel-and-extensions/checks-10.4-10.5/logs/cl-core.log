@@ -1,0 +1,3 @@
+    Checking qmt-openai v0.6.0 (/Users/wiking/.qmt/worktrees/f75e5920a7749002/01a28925-a9fa-7401-b6d3-194034b07926/crates/providers/openai)
+    Checking querymt-agent-core v0.6.0 (/Users/wiking/.qmt/worktrees/f75e5920a7749002/01a28925-a9fa-7401-b6d3-194034b07926/crates/agent-core)
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 4.80s

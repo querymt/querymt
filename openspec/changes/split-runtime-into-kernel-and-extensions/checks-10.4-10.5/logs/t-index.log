@@ -1,0 +1,169 @@
+   Compiling querymt-agent-index v0.6.0 (/Users/wiking/.qmt/worktrees/f75e5920a7749002/01a28925-a9fa-7401-b6d3-194034b07926/crates/agent-index)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 2.83s
+────────────
+ Nextest run ID 503251bd-95de-4c58-88f5-230eef2a54ae with nextest profile: default
+    Starting 162 tests across 1 binary (1 test skipped)
+        PASS [   0.014s] (  1/162) querymt-agent-index file_index::incremental_update_tests::publish_shares_one_snapshot_between_store_and_subscribers
+        PASS [   0.014s] (  2/162) querymt-agent-index file_index::incremental_update_tests::publish_without_subscribers_still_stores
+        PASS [   0.015s] (  3/162) querymt-agent-index file_index::tests::test_file_change_set_methods
+        PASS [   0.017s] (  4/162) querymt-agent-index file_index::tests::test_fixed_override_filters_target
+        PASS [   0.018s] (  5/162) querymt-agent-index file_index::incremental_update_tests::matches_reference_when_truncated_to_max_files
+        PASS [   0.018s] (  6/162) querymt-agent-index file_index::incremental_update_tests::matches_reference_for_order_dependent_batches
+        PASS [   0.019s] (  7/162) querymt-agent-index file_index::tests::test_gitignore_patterns_respected_in_process_events
+        PASS [   0.018s] (  8/162) querymt-agent-index file_index::incremental_update_tests::matches_reference_for_single_changes
+        PASS [   0.018s] (  9/162) querymt-agent-index file_index::incremental_update_tests::ignores_paths_outside_root
+        PASS [   0.019s] ( 10/162) querymt-agent-index file_index::tests::test_create_kind_any_handling
+        PASS [   0.020s] ( 11/162) querymt-agent-index file_index::tests::test_compile_overrides_patterns
+        PASS [   0.020s] ( 12/162) querymt-agent-index file_index::tests::test_build_file_index
+        PASS [   0.011s] ( 13/162) querymt-agent-index file_index::tests::test_is_source_file
+        PASS [   0.011s] ( 14/162) querymt-agent-index file_index::tests::test_normalize_ignore_pattern
+        PASS [   0.014s] ( 15/162) querymt-agent-index file_index::tests::test_is_dir_from_event_kind
+        PASS [   0.015s] ( 16/162) querymt-agent-index file_index::tests::test_is_ignored_function
+        PASS [   0.030s] ( 17/162) querymt-agent-index file_index::tests::test_file_index_watcher_creation
+        PASS [   0.012s] ( 18/162) querymt-agent-index file_index::tests::test_rename_mode_other_handling
+        PASS [   0.012s] ( 19/162) querymt-agent-index file_index::tests::test_rename_mode_any_handling
+        PASS [   0.014s] ( 20/162) querymt-agent-index file_index::tests::test_process_events_filters_ignored_paths
+        PASS [   0.015s] ( 21/162) querymt-agent-index file_index::tests::test_remove_kind_any_handling
+        PASS [   0.015s] ( 22/162) querymt-agent-index function_index::tests::test_build_empty_index
+        PASS [   0.016s] ( 23/162) querymt-agent-index function_index::tests::remove_file_span_is_exported_only_at_debug_level
+        PASS [   0.018s] ( 24/162) querymt-agent-index file_index::tests::test_override_semantics
+        PASS [   0.018s] ( 25/162) querymt-agent-index function_index::tests::test_build_index_with_python
+        PASS [   0.018s] ( 26/162) querymt-agent-index function_index::tests::test_build_index_with_typescript
+        PASS [   0.017s] ( 27/162) querymt-agent-index function_index::tests::test_calculate_similarity_rust_score_is_nonzero
+        PASS [   0.015s] ( 28/162) querymt-agent-index function_index::tests::test_rust_fingerprint_different_for_different_fns
+        PASS [   0.015s] ( 29/162) querymt-agent-index function_index::tests::test_rust_fingerprint_nonzero_for_valid_fn
+        PASS [   0.017s] ( 30/162) querymt-agent-index function_index::tests::test_python_update_file
+        PASS [   0.014s] ( 31/162) querymt-agent-index function_index::tests::test_rust_fingerprint_rename_invariant
+        PASS [   0.020s] ( 32/162) querymt-agent-index function_index::tests::test_find_similar_functions
+        PASS [   0.020s] ( 33/162) querymt-agent-index function_index::tests::test_python_mixed_with_other_languages
+        PASS [   0.024s] ( 34/162) querymt-agent-index function_index::tests::test_calculate_similarity_rust_different
+        PASS [   0.022s] ( 35/162) querymt-agent-index function_index::tests::test_ignores_target_directory
+        PASS [   0.023s] ( 36/162) querymt-agent-index function_index::tests::test_calculate_similarity_rust_nearly_identical
+        PASS [   0.053s] ( 37/162) querymt-agent-index file_index::tests::test_gitignore_respected_with_overrides
+        PASS [   0.019s] ( 38/162) querymt-agent-index function_index::tests::test_rust_index_populates_structural_fingerprint
+        PASS [   0.017s] ( 39/162) querymt-agent-index function_index::tests::test_sequential_updates_are_safe
+        PASS [   0.011s] ( 40/162) querymt-agent-index function_index::tests::test_thread_safety_documentation
+        PASS [   0.014s] ( 41/162) querymt-agent-index function_index::tests::test_simhash_different_inputs_large_distance
+        PASS [   0.018s] ( 42/162) querymt-agent-index function_index::tests::test_simhash_deterministic
+        PASS [   0.014s] ( 43/162) querymt-agent-index function_index::tests::test_simhash_identical_inputs_zero_distance
+        PASS [   0.014s] ( 44/162) querymt-agent-index merkle::tests::scan_with_previous_detects_changes
+        PASS [   0.015s] ( 45/162) querymt-agent-index function_index::tests::test_update_file
+        PASS [   0.014s] ( 46/162) querymt-agent-index outline_index::tests::c_basic_outline
+        PASS [   0.015s] ( 47/162) querymt-agent-index merkle::tests::scan_with_previous_handles_unchanged_files
+        PASS [   0.012s] ( 48/162) querymt-agent-index outline_index::tests::elixir_basic_outline
+        PASS [   0.018s] ( 49/162) querymt-agent-index function_index::tests::test_size_ratio_prefilter_rejects_mismatched_sizes
+        PASS [   0.015s] ( 50/162) querymt-agent-index outline_index::tests::csharp_namespaces_include_nested_types
+        PASS [   0.013s] ( 51/162) querymt-agent-index outline_index::tests::elixir_defimpl_outline_distinguishes_for_targets
+        PASS [   0.016s] ( 52/162) querymt-agent-index outline_index::tests::csharp_basic_outline
+        PASS [   0.013s] ( 53/162) querymt-agent-index outline_index::tests::elixir_exclude_tests_does_not_treat_non_exunit_dsl_as_tests
+        PASS [   0.012s] ( 54/162) querymt-agent-index outline_index::tests::elixir_exclude_tests_hides_exunit_tests
+        PASS [   0.012s] ( 55/162) querymt-agent-index outline_index::tests::elixir_exclude_tests_keeps_test_named_non_exunit_functions
+        PASS [   0.011s] ( 56/162) querymt-agent-index outline_index::tests::extension_mapping_includes_elixir
+        PASS [   0.010s] ( 57/162) querymt-agent-index outline_index::tests::extension_mapping_includes_new_languages
+        PASS [   0.013s] ( 58/162) querymt-agent-index outline_index::tests::existing_languages_have_no_sections_or_markup
+        PASS [   0.012s] ( 59/162) querymt-agent-index outline_index::tests::extension_mapping_includes_lua
+        PASS [   0.013s] ( 60/162) querymt-agent-index outline_index::tests::elixir_nested_describe_tests_are_indexed
+        PASS [   0.012s] ( 61/162) querymt-agent-index outline_index::tests::format_output_structure
+        PASS [   0.013s] ( 62/162) querymt-agent-index outline_index::tests::extension_mapping_includes_nix
+        PASS [   0.012s] ( 63/162) querymt-agent-index outline_index::tests::java_basic_outline
+        PASS [   0.012s] ( 64/162) querymt-agent-index outline_index::tests::go_basic_outline
+        PASS [   0.012s] ( 65/162) querymt-agent-index outline_index::tests::lean_axioms_constants_and_macros_have_sections
+        PASS [   0.013s] ( 66/162) querymt-agent-index outline_index::tests::go_exclude_tests_and_truncate_children
+        PASS [   0.012s] ( 67/162) querymt-agent-index outline_index::tests::lean_examples_are_tests
+        PASS [   0.010s] ( 68/162) querymt-agent-index outline_index::tests::lean_outline_declarations_nest_under_namespace
+        PASS [   0.014s] ( 69/162) querymt-agent-index outline_index::tests::lean_outline_types_and_instances
+        PASS [   0.011s] ( 70/162) querymt-agent-index outline_index::tests::nix_basic_outline
+        PASS [   0.013s] ( 71/162) querymt-agent-index outline_index::tests::lean_theorem_only_file_has_no_functions_section
+        PASS [   0.013s] ( 72/162) querymt-agent-index outline_index::tests::line_ranges_are_correct
+        PASS [   0.013s] ( 73/162) querymt-agent-index outline_index::tests::lua_exclude_tests_hides_busted_and_test_named_functions
+        PASS [   0.012s] ( 74/162) querymt-agent-index outline_index::tests::nix_function_module_outline_includes_let_and_returned_attrset_children
+        PASS [   0.014s] ( 75/162) querymt-agent-index outline_index::tests::lua_basic_outline
+        PASS [   0.014s] ( 76/162) querymt-agent-index outline_index::tests::markdown_headings_route_to_sections
+        PASS [   0.010s] ( 77/162) querymt-agent-index outline_index::tests::rust_multibyte_utf8_does_not_panic
+        PASS [   0.012s] ( 78/162) querymt-agent-index outline_index::tests::ruby_basic_outline
+        PASS [   0.014s] ( 79/162) querymt-agent-index outline_index::tests::python_basic_outline
+        PASS [   0.012s] ( 80/162) querymt-agent-index outline_index::tests::rust_exclude_tests
+        PASS [   0.012s] ( 81/162) querymt-agent-index outline_index::tests::rust_basic_outline
+        PASS [   0.014s] ( 82/162) querymt-agent-index outline_index::tests::ruby_exclude_tests_hides_test_functions
+        PASS [   0.010s] ( 83/162) querymt-agent-index outline_index::tests::safe_slice_on_ascii
+        PASS [   0.011s] ( 84/162) querymt-agent-index outline_index::tests::safe_slice_out_of_bounds_clamped
+        PASS [   0.011s] ( 85/162) querymt-agent-index outline_index::tests::safe_slice_snaps_to_char_boundaries
+        PASS [   0.014s] ( 86/162) querymt-agent-index outline_index::tests::rust_truncate_children
+        PASS [   0.011s] ( 87/162) querymt-agent-index outline_index::tests::svelte_template_routes_to_markup_and_script_to_standard_sections
+        PASS [   0.011s] ( 88/162) querymt-agent-index outline_index::tests::top_level_theorem_and_lemma
+        PASS [   0.011s] ( 89/162) querymt-agent-index outline_index::tests::typescript_basic_outline
+        PASS [   0.013s] ( 90/162) querymt-agent-index outline_index::tests::theorems_section_is_lean_only
+        PASS [   0.012s] ( 91/162) querymt-agent-index outline_index::tests::unsupported_language
+        PASS [   0.013s] ( 92/162) querymt-agent-index outline_index::tests::toml_tables_route_to_sections_and_keys_to_constants
+        PASS [   0.012s] ( 93/162) querymt-agent-index search::tests::test_search_invalid_regex_returns_error
+        PASS [   0.013s] ( 94/162) querymt-agent-index search::tests::test_search_finds_pattern_in_file
+        PASS [   0.014s] ( 95/162) querymt-agent-index search::tests::test_search_includes_line_numbers
+        PASS [   0.014s] ( 96/162) querymt-agent-index search::tests::test_search_empty_directory_returns_empty
+        PASS [   0.013s] ( 97/162) querymt-agent-index search::tests::test_search_nested_directory
+        PASS [   0.013s] ( 98/162) querymt-agent-index search::tests::test_search_no_match_returns_empty
+        PASS [   0.014s] ( 99/162) querymt-agent-index search::tests::test_search_pattern_across_multiple_files
+        PASS [   0.013s] (100/162) querymt-agent-index symbol_index::tests::attributed_declaration_label_and_range
+        PASS [   0.011s] (101/162) querymt-agent-index symbol_index::tests::csharp_symbols_include_namespaces_types_and_members
+        PASS [   0.012s] (102/162) querymt-agent-index symbol_index::tests::bash_symbols_include_imports_consts_functions_and_tests
+        PASS [   0.014s] (103/162) querymt-agent-index search::tests::test_search_result_contains_line_content
+        PASS [   0.012s] (104/162) querymt-agent-index symbol_index::tests::declarations_nest_under_namespace
+        PASS [   0.009s] (105/162) querymt-agent-index symbol_index::tests::elixir_defimpl_names_include_for_target
+        PASS [   0.013s] (106/162) querymt-agent-index symbol_index::tests::c_family_symbols_include_types_functions_and_constants
+        PASS [   0.017s] (107/162) querymt-agent-index search::tests::test_search_regex_pattern
+        PASS [   0.011s] (108/162) querymt-agent-index symbol_index::tests::dotted_namespace_closed_by_components
+        PASS [   0.014s] (109/162) querymt-agent-index symbol_index::tests::dotted_declaration_name_inside_namespace
+        PASS [   0.012s] (110/162) querymt-agent-index symbol_index::tests::dotted_end_closes_nested_namespaces
+        PASS [   0.010s] (111/162) querymt-agent-index symbol_index::tests::elixir_describe_and_test_calls_require_exunit_context
+        PASS [   0.011s] (112/162) querymt-agent-index symbol_index::tests::java_symbols_include_package_imports_classes_interfaces_and_enums
+        PASS [   0.010s] (113/162) querymt-agent-index symbol_index::tests::lean_anonymous_instance_name_is_whitespace_normalised
+        PASS [   0.012s] (114/162) querymt-agent-index symbol_index::tests::json_symbols_include_top_level_keys_with_nested_children
+        PASS [   0.015s] (115/162) querymt-agent-index symbol_index::tests::elixir_symbols_include_modules_functions_macros_imports_and_tests
+        PASS [   0.013s] (116/162) querymt-agent-index symbol_index::tests::elixir_test_named_functions_require_test_module_context
+        PASS [   0.013s] (117/162) querymt-agent-index symbol_index::tests::kotlin_symbols_include_imports_consts_classes_interfaces_functions_and_typealiases
+        PASS [   0.014s] (118/162) querymt-agent-index symbol_index::tests::go_symbols_include_imports_types_functions_and_tests
+        PASS [   0.012s] (119/162) querymt-agent-index symbol_index::tests::lean_axioms_and_constants
+        PASS [   0.012s] (120/162) querymt-agent-index symbol_index::tests::lean_comment_between_attribute_and_declaration_is_not_the_label
+        PASS [   0.012s] (121/162) querymt-agent-index symbol_index::tests::lean_declaration_without_name_yields_no_symbol
+        PASS [   0.010s] (122/162) querymt-agent-index symbol_index::tests::lean_imports_and_opens_are_imports
+        PASS [   0.011s] (123/162) querymt-agent-index symbol_index::tests::lean_example_is_test
+        PASS [   0.011s] (124/162) querymt-agent-index symbol_index::tests::lean_in_prefix_inside_namespace_keeps_qualified_name
+        PASS [   0.015s] (125/162) querymt-agent-index symbol_index::tests::lean_definitions_are_functions
+        PASS [   0.009s] (126/162) querymt-agent-index symbol_index::tests::markdown_symbols_nest_headings_by_level
+        PASS [   0.010s] (127/162) querymt-agent-index symbol_index::tests::lean_root_prefix_ignores_enclosing_namespace
+        PASS [   0.012s] (128/162) querymt-agent-index symbol_index::tests::lean_in_prefixes_do_not_hide_declarations
+        PASS [   0.012s] (129/162) querymt-agent-index symbol_index::tests::lean_open_inside_namespace_stays_top_level_import
+        PASS [   0.013s] (130/162) querymt-agent-index symbol_index::tests::lean_macro_commands_are_macros
+        PASS [   0.010s] (131/162) querymt-agent-index symbol_index::tests::nix_symbols_include_imports_modules_functions_consts_and_nested_attrs
+        PASS [   0.013s] (132/162) querymt-agent-index symbol_index::tests::lua_symbols_include_imports_modules_functions_methods_consts_and_tests
+        PASS [   0.013s] (133/162) querymt-agent-index symbol_index::tests::lean_types_and_instances
+        PASS [   0.011s] (134/162) querymt-agent-index symbol_index::tests::php_symbols_include_namespaces_classes_functions_imports_and_consts
+        PASS [   0.013s] (135/162) querymt-agent-index symbol_index::tests::nested_namespaces_nest_further
+        PASS [   0.012s] (136/162) querymt-agent-index symbol_index::tests::partial_parse_still_yields_declarations
+        PASS [   0.014s] (137/162) querymt-agent-index symbol_index::tests::nix_function_module_children_include_let_and_returned_attrset_bindings
+        PASS [   0.011s] (138/162) querymt-agent-index symbol_index::tests::public_section_is_closed_by_end
+        PASS [   0.012s] (139/162) querymt-agent-index symbol_index::tests::python_symbols_include_classes_methods_functions_and_tests
+        PASS [   0.009s] (140/162) querymt-agent-index symbol_index::tests::sections_and_mutual_blocks_are_transparent
+        PASS [   0.011s] (141/162) querymt-agent-index symbol_index::tests::rust_symbols_have_ranges_and_digests
+        PASS [   0.009s] (142/162) querymt-agent-index symbol_index::tests::stray_named_end_does_not_close_namespace
+        PASS [   0.013s] (143/162) querymt-agent-index symbol_index::tests::reopened_namespace_yields_separate_entries
+        PASS [   0.011s] (144/162) querymt-agent-index symbol_index::tests::rust_symbols_include_top_level_and_nested_methods
+        PASS [   0.013s] (145/162) querymt-agent-index symbol_index::tests::ruby_symbols_include_requires_classes_functions_and_tests
+        PASS [   0.011s] (146/162) querymt-agent-index symbol_index::tests::unclosed_namespace_runs_to_end_of_file
+        PASS [   0.013s] (147/162) querymt-agent-index symbol_index::tests::svelte_script_symbol_coordinates_are_absolute
+        PASS [   0.013s] (148/162) querymt-agent-index symbol_index::tests::toml_symbols_include_root_pairs_tables_and_arrays
+        PASS [   0.012s] (149/162) querymt-agent-index symbol_index::tests::typescript_symbols_include_classes_interfaces_and_functions
+        PASS [   0.014s] (150/162) querymt-agent-index symbol_index::tests::svelte_symbols_include_script_imports_functions_consts_and_markup
+        PASS [   0.010s] (151/162) querymt-agent-index symbol_index::tests::yaml_symbols_include_top_level_keys_nested_mappings_and_sequences
+        PASS [   0.015s] (152/162) querymt-agent-index symbol_index::tests::swift_symbols_include_imports_consts_types_protocols_extensions_and_functions
+        PASS [   0.013s] (153/162) querymt-agent-index symbol_index::tests::unclosed_public_section_does_not_break_namespace
+        PASS [   0.010s] (154/162) querymt-agent-index workspace_root::tests::test_normalize_cwd_relative_path_resolved
+        PASS [   0.011s] (155/162) querymt-agent-index workspace_root::tests::test_normalize_cwd_absolute_path_returned_unchanged
+        PASS [   0.011s] (156/162) querymt-agent-index workspace_root::tests::test_resolve_cwd_itself_has_marker
+        PASS [   0.010s] (157/162) querymt-agent-index workspace_root::tests::test_resolve_finds_git_root
+        PASS [   0.010s] (158/162) querymt-agent-index workspace_root::tests::test_resolve_finds_cargo_toml_root
+        PASS [   0.010s] (159/162) querymt-agent-index workspace_root::tests::test_resolve_finds_package_json_root
+        PASS [   0.010s] (160/162) querymt-agent-index workspace_root::tests::test_resolve_no_marker_returns_cwd
+        PASS [   0.009s] (161/162) querymt-agent-index workspace_root::tests::test_resolve_pyproject_toml_root
+        PASS [   0.010s] (162/162) querymt-agent-index workspace_root::tests::test_resolve_prefers_closest_marker
+────────────
+     Summary [   0.164s] 162 tests run: 162 passed, 1 skipped

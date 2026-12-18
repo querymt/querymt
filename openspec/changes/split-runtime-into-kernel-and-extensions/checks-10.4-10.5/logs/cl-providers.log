@@ -1,0 +1,6 @@
+    Checking querymt-remote v0.6.0 (/Users/wiking/.qmt/worktrees/f75e5920a7749002/01a28925-a9fa-7401-b6d3-194034b07926/crates/querymt-remote)
+    Checking querymt-recipes v0.6.0 (/Users/wiking/.qmt/worktrees/f75e5920a7749002/01a28925-a9fa-7401-b6d3-194034b07926/crates/recipes)
+    Checking querymt-agent-config v0.6.0 (/Users/wiking/.qmt/worktrees/f75e5920a7749002/01a28925-a9fa-7401-b6d3-194034b07926/crates/agent-config)
+    Checking querymt-agent-kernel v0.6.0 (/Users/wiking/.qmt/worktrees/f75e5920a7749002/01a28925-a9fa-7401-b6d3-194034b07926/crates/agent-kernel)
+    Checking querymt-agent-providers v0.6.0 (/Users/wiking/.qmt/worktrees/f75e5920a7749002/01a28925-a9fa-7401-b6d3-194034b07926/crates/agent-providers)
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 20.54s

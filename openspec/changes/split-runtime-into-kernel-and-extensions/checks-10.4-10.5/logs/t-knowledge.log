@@ -1,0 +1,461 @@
+   Compiling querymt-agent-protocol-types v0.6.0 (/Users/wiking/.qmt/worktrees/f75e5920a7749002/01a28925-a9fa-7401-b6d3-194034b07926/crates/agent-protocol-types)
+   Compiling querymt-agent-core v0.6.0 (/Users/wiking/.qmt/worktrees/f75e5920a7749002/01a28925-a9fa-7401-b6d3-194034b07926/crates/agent-core)
+   Compiling querymt-agent-index v0.6.0 (/Users/wiking/.qmt/worktrees/f75e5920a7749002/01a28925-a9fa-7401-b6d3-194034b07926/crates/agent-index)
+   Compiling querymt-agent-knowledge v0.6.0 (/Users/wiking/.qmt/worktrees/f75e5920a7749002/01a28925-a9fa-7401-b6d3-194034b07926/crates/agent-knowledge)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 10.54s
+────────────
+ Nextest run ID d2dd1ef4-8bfb-454d-be02-2d642e8c39df with nextest profile: default
+    Starting 451 tests across 1 binary
+        PASS [   0.032s] (  1/451) querymt-agent-knowledge acknowledge::tests::a_tampered_plan_cannot_write_anything_else
+        PASS [   0.053s] (  2/451) querymt-agent-knowledge acknowledge::tests::a_missing_or_ambiguous_dependency_cannot_be_acknowledged
+        PASS [   0.059s] (  3/451) querymt-agent-knowledge acknowledge::tests::an_empty_or_unknown_selection_is_refused_never_widened
+        PASS [   0.072s] (  4/451) querymt-agent-knowledge acknowledge::tests::a_dependency_edit_after_preview_invalidates_the_plan
+        PASS [   0.075s] (  5/451) querymt-agent-knowledge acknowledge::tests::an_unusable_existing_evidence_file_is_never_overwritten_silently
+        PASS [   0.082s] (  6/451) querymt-agent-knowledge acknowledge::tests::a_note_edit_after_preview_invalidates_the_plan
+        PASS [   0.087s] (  7/451) querymt-agent-knowledge acknowledge::tests::only_the_selected_records_are_acknowledged
+        PASS [   0.087s] (  8/451) querymt-agent-knowledge acknowledge::tests::re_acknowledging_unchanged_content_is_idempotent
+        PASS [   0.089s] (  9/451) querymt-agent-knowledge acknowledge::tests::a_concurrent_acknowledgement_invalidates_an_older_plan
+        PASS [   0.094s] ( 10/451) querymt-agent-knowledge acknowledge::tests::different_documents_acknowledge_into_different_files
+        PASS [   0.096s] ( 11/451) querymt-agent-knowledge acknowledge::tests::crlf_checkouts_keep_acknowledgements_valid
+        PASS [   0.097s] ( 12/451) querymt-agent-knowledge acknowledge::tests::hand_edited_records_never_acknowledge_hidden_agents_paths
+        PASS [   0.099s] ( 13/451) querymt-agent-knowledge acknowledge::tests::acknowledging_one_record_preserves_other_documents_records
+        PASS [   0.073s] ( 14/451) querymt-agent-knowledge acknowledge::tests::unsafe_unknown_or_unindexed_documents_are_refused
+        PASS [   0.054s] ( 15/451) querymt-agent-knowledge acknowledge::tests::whitespace_only_edits_after_preview_do_not_invalidate_the_plan
+        PASS [   0.039s] ( 16/451) querymt-agent-knowledge adapters::tests::a_successful_builtin_index_call_gets_attributed_context_with_call_and_path_provenance
+        PASS [   0.041s] ( 17/451) querymt-agent-knowledge adapters::tests::a_path_free_prompt_gets_user_prompt_context_without_a_tool_call_id
+        PASS [   0.033s] ( 18/451) querymt-agent-knowledge adapters::tests::cards_name_no_fetch_tool_when_it_is_unavailable
+        PASS [   0.052s] ( 19/451) querymt-agent-knowledge adapters::tests::a_card_already_delivered_by_a_wrapper_is_not_delivered_twice
+        PASS [   0.031s] ( 20/451) querymt-agent-knowledge adapters::tests::files_outside_the_corpus_or_root_and_other_files_attach_nothing
+        PASS [   0.033s] ( 21/451) querymt-agent-knowledge adapters::tests::entrypoint_fallback_applies_to_the_first_task_only
+        PASS [   0.030s] ( 22/451) querymt-agent-knowledge adapters::tests::only_successful_unsuppressed_builtin_index_calls_are_eligible
+        PASS [   0.025s] ( 23/451) querymt-agent-knowledge browse::tests::a_path_only_request_returns_a_catalog_and_preamble
+        PASS [   0.030s] ( 24/451) querymt-agent-knowledge adapters::tests::the_effective_root_argument_selects_the_same_file_the_tool_read
+        PASS [   0.029s] ( 25/451) querymt-agent-knowledge adapters::tests::unrelated_empty_and_generic_prompts_produce_nothing
+        PASS [   0.026s] ( 26/451) querymt-agent-knowledge browse::tests::a_renamed_heading_is_stale_and_never_a_different_section
+        PASS [   0.019s] ( 27/451) querymt-agent-knowledge browse::tests::a_single_section_document_is_returned_whole
+        PASS [   0.019s] ( 28/451) querymt-agent-knowledge browse::tests::a_tiny_budget_still_makes_progress_on_multibyte_text
+        PASS [   0.026s] ( 29/451) querymt-agent-knowledge browse::tests::a_section_id_returns_the_current_body_not_a_summary
+        PASS [   0.021s] ( 30/451) querymt-agent-knowledge browse::tests::code_files_are_path_only_navigation_records
+        PASS [   0.022s] ( 31/451) querymt-agent-knowledge browse::tests::cursors_from_an_older_generation_are_reported_not_followed
+        PASS [   0.023s] ( 32/451) querymt-agent-knowledge browse::tests::explicit_ids_survive_a_move
+        PASS [   0.011s] ( 33/451) querymt-agent-knowledge budget::tests::a_card_that_does_not_fit_is_omitted_and_costs_nothing
+        PASS [   0.011s] ( 34/451) querymt-agent-knowledge budget::tests::allocation_follows_the_given_order_and_spares_foreign_context
+        PASS [   0.024s] ( 35/451) querymt-agent-knowledge browse::tests::heading_selectors_pick_one_section_and_fail_when_duplicated_or_stale
+        PASS [   0.023s] ( 36/451) querymt-agent-knowledge browse::tests::path_only_catalogs_expose_descriptions_and_filter_by_directory
+        PASS [   0.021s] ( 37/451) querymt-agent-knowledge browse::tests::stats_distinguish_indexed_from_excluded_and_incomplete_sources
+        PASS [   0.031s] ( 38/451) querymt-agent-knowledge browse::tests::catalogs_page_deterministically_and_disclose_generation_changes
+        PASS [   0.011s] ( 39/451) querymt-agent-knowledge budget::tests::restored_provenance_suppresses_the_same_version_only
+        PASS [   0.013s] ( 40/451) querymt-agent-knowledge budget::tests::defaults_are_two_cards_600_tokens_and_4_kib
+        PASS [   0.010s] ( 41/451) querymt-agent-knowledge budget::tests::the_same_card_is_admitted_once_per_turn_across_channels
+        PASS [   0.011s] ( 42/451) querymt-agent-knowledge budget::tests::the_card_limit_is_shared_across_stages
+        PASS [   0.011s] ( 43/451) querymt-agent-knowledge budget::tests::the_ceiling_counts_the_attribution_wrapper
+        PASS [   0.011s] ( 44/451) querymt-agent-knowledge budget::tests::the_token_estimate_bounds_delivery
+        PASS [   0.031s] ( 45/451) querymt-agent-knowledge browse::tests::unsafe_foreign_and_malformed_requests_are_rejected_without_disclosure
+        PASS [   0.035s] ( 46/451) querymt-agent-knowledge browse::tests::stats_count_documents_by_evidence_state
+        PASS [   0.038s] ( 47/451) querymt-agent-knowledge browse::tests::long_sections_page_with_cursors_that_reassemble_exactly
+        PASS [   0.021s] ( 48/451) querymt-agent-knowledge catalog::tests::a_listing_that_links_to_nothing_selected_is_reported_and_not_used
+        PASS [   0.021s] ( 49/451) querymt-agent-knowledge catalog::tests::bad_paths_documents_and_unknown_directories_are_rejected
+        PASS [   0.022s] ( 50/451) querymt-agent-knowledge catalog::tests::index_md_takes_precedence_over_readme
+        PASS [   0.024s] ( 51/451) querymt-agent-knowledge catalog::tests::an_authored_listing_is_followed_in_order_cited_and_left_unchanged
+        PASS [   0.028s] ( 52/451) querymt-agent-knowledge catalog::tests::catalogs_continue_with_cursors_and_disclose_generation_changes
+        PASS [   0.029s] ( 53/451) querymt-agent-knowledge catalog::tests::a_directory_without_a_listing_gets_a_derived_catalog_that_writes_nothing
+        PASS [   0.025s] ( 54/451) querymt-agent-knowledge check::tests::a_curated_corpus_without_listings_rows_or_evidence_passes
+        PASS [   0.021s] ( 55/451) querymt-agent-knowledge check::tests::broken_references_are_reported_with_relative_paths_and_left_in_place
+        PASS [   0.025s] ( 56/451) querymt-agent-knowledge check::tests::a_malformed_sibling_fails_the_check_but_not_its_neighbours
+        PASS [   0.023s] ( 57/451) querymt-agent-knowledge check::tests::an_unconfigured_or_invalid_manifest_is_reported
+        PASS [   0.027s] ( 58/451) querymt-agent-knowledge catalog::tests::long_listings_are_bounded
+        PASS [   0.021s] ( 59/451) querymt-agent-knowledge check::tests::conflicting_explicit_ids_are_reported
+        PASS [   0.011s] ( 60/451) querymt-agent-knowledge code::tests::block_documentation_and_multi_line_attributes_are_handled
+        PASS [   0.026s] ( 61/451) querymt-agent-knowledge check::tests::invalid_declarations_are_findings
+        PASS [   0.035s] ( 62/451) querymt-agent-knowledge check::tests::checking_never_writes_to_the_repository
+        PASS [   0.032s] ( 63/451) querymt-agent-knowledge check::tests::json_is_stable_relative_and_machine_independent
+        PASS [   0.031s] ( 64/451) querymt-agent-knowledge check::tests::missing_rows_are_findings_only_in_a_selected_exhaustive_scope
+        PASS [   0.011s] ( 65/451) querymt-agent-knowledge code::tests::documentation_is_never_invented_for_other_languages
+        PASS [   0.011s] ( 66/451) querymt-agent-knowledge code::tests::imports_are_syntax_not_resolved_dependencies
+        PASS [   0.012s] ( 67/451) querymt-agent-knowledge code::tests::extraction_is_pure_and_checkout_independent
+        PASS [   0.034s] ( 68/451) querymt-agent-knowledge check::tests::orientation_entrypoints_must_resolve
+        PASS [   0.031s] ( 69/451) querymt-agent-knowledge check::tests::selections_and_knowledge_paths_that_match_nothing_are_reported
+        PASS [   0.010s] ( 70/451) querymt-agent-knowledge code::tests::lean_files_extract_symbols
+        PASS [   0.010s] ( 71/451) querymt-agent-knowledge code::tests::non_utf8_source_fails_visibly_without_symbols
+        PASS [   0.036s] ( 72/451) querymt-agent-knowledge check::tests::unusable_evidence_files_are_errors
+        PASS [   0.038s] ( 73/451) querymt-agent-knowledge check::tests::patterns_that_match_are_not_reported
+        PASS [   0.039s] ( 74/451) querymt-agent-knowledge check::tests::orphan_file_table_rows_are_reported_not_pruned
+        PASS [   0.010s] ( 75/451) querymt-agent-knowledge code::tests::rust_documentation_is_verbatim_with_coordinates
+        PASS [   0.011s] ( 76/451) querymt-agent-knowledge code::tests::repeated_declarations_get_distinct_stable_keys
+        PASS [   0.042s] ( 77/451) querymt-agent-knowledge check::tests::moved_documents_leave_a_reported_orphan_evidence_file
+        PASS [   0.011s] ( 78/451) querymt-agent-knowledge code::tests::rust_declarations_carry_kind_signature_parent_and_ranges
+        PASS [   0.050s] ( 79/451) querymt-agent-knowledge check::tests::evidence_drift_is_reported_only_for_acknowledged_records
+        PASS [   0.041s] ( 80/451) querymt-agent-knowledge check::tests::renamed_headings_leave_reported_stale_evidence_entries
+        PASS [   0.011s] ( 81/451) querymt-agent-knowledge code::tests::symbols_are_in_source_order_with_parents_first
+        PASS [   0.011s] ( 82/451) querymt-agent-knowledge code::tests::unsupported_languages_keep_a_path_level_record_with_a_diagnostic
+        PASS [   0.011s] ( 83/451) querymt-agent-knowledge code::tests::undocumented_and_four_slash_items_have_no_documentation
+        PASS [   0.012s] ( 84/451) querymt-agent-knowledge code::tests::symbol_keys_round_trip_to_their_path
+        PASS [   0.012s] ( 85/451) querymt-agent-knowledge delivery::tests::labels_follow_the_evidence_state
+        PASS [   0.009s] ( 86/451) querymt-agent-knowledge diagnostics::tests::latency_accumulates_per_stage_and_instances_are_independent
+        PASS [   0.010s] ( 87/451) querymt-agent-knowledge diagnostics::tests::allocation_records_matched_delivered_and_suppressed_without_content
+        PASS [   0.010s] ( 88/451) querymt-agent-knowledge diagnostics::tests::stages_come_only_from_native_handlers
+        PASS [   0.014s] ( 89/451) querymt-agent-knowledge delivery::tests::only_draft_and_deprecated_are_ineligible_whatever_their_case
+        PASS [   0.013s] ( 90/451) querymt-agent-knowledge delivery::tests::timely_selection_is_delivered_and_failures_yield_nothing
+        PASS [   0.013s] ( 91/451) querymt-agent-knowledge diagnostics::tests::delivery_and_fetch_are_separate_events_with_no_followed_outcome
+        PASS [   0.012s] ( 92/451) querymt-agent-knowledge diagnostics::tests::suppression_keeps_stage_and_reason_and_never_counts_as_delivered
+        PASS [   0.012s] ( 93/451) querymt-agent-knowledge discovery::tests::diagnostics_never_leak_absolute_paths
+        PASS [   0.011s] ( 94/451) querymt-agent-knowledge discovery::tests::empty_selection_walks_nothing_and_reports_nothing
+        PASS [   0.012s] ( 95/451) querymt-agent-knowledge discovery::tests::discovery_does_not_modify_the_checkout
+        PASS [   0.014s] ( 96/451) querymt-agent-knowledge discovery::tests::discovers_selected_files_sorted_with_stamps_and_kinds
+        PASS [   0.011s] ( 97/451) querymt-agent-knowledge discovery::tests::file_selected_as_document_and_code_is_one_record_with_both_kinds
+        PASS [   0.013s] ( 98/451) querymt-agent-knowledge discovery::tests::git_directory_is_never_entered
+        PASS [   0.014s] ( 99/451) querymt-agent-knowledge discovery::tests::file_count_limit_keeps_a_deterministic_prefix
+        PASS [   0.014s] (100/451) querymt-agent-knowledge discovery::tests::excludes_win_and_overlapping_patterns_yield_one_file
+        PASS [   0.012s] (101/451) querymt-agent-knowledge discovery::tests::machine_local_ignore_rules_are_not_consulted
+        PASS [   0.011s] (102/451) querymt-agent-knowledge discovery::tests::pruning::a_pattern_equal_to_the_directory_does_not_keep_it
+        PASS [   0.012s] (103/451) querymt-agent-knowledge discovery::tests::per_file_limit_excludes_only_that_file_and_reports_incomplete
+        PASS [   0.016s] (104/451) querymt-agent-knowledge discovery::tests::gitignored_files_are_excluded_unless_the_host_allows_them
+        PASS [   0.010s] (105/451) querymt-agent-knowledge discovery::tests::pruning::leading_double_star_never_prunes
+        PASS [   0.012s] (106/451) querymt-agent-knowledge discovery::tests::pruning::prunes_only_directories_that_cannot_hold_matches
+        PASS [   0.015s] (107/451) querymt-agent-knowledge discovery::tests::pruning::pruning_does_not_change_what_is_discovered
+        PASS [   0.013s] (108/451) querymt-agent-knowledge discovery::tests::results_are_independent_of_creation_order_and_checkout_location
+        PASS [   0.011s] (109/451) querymt-agent-knowledge discovery::tests::symlinks::external_file_symlink_is_rejected_with_a_relative_diagnostic
+        PASS [   0.013s] (110/451) querymt-agent-knowledge discovery::tests::symlinks::fifo_selected_by_pattern_is_not_a_regular_file
+        PASS [   0.013s] (111/451) querymt-agent-knowledge discovery::tests::symlinks::broken_symlink_is_reported_unreadable
+        PASS [   0.015s] (112/451) querymt-agent-knowledge discovery::tests::selected_hidden_agents_memories_are_discovered
+        PASS [   0.013s] (113/451) querymt-agent-knowledge discovery::tests::symlinks::internal_symlink_to_a_selected_file_is_deduplicated
+        PASS [   0.014s] (114/451) querymt-agent-knowledge discovery::tests::symlinks::symlink_alias_of_an_unselected_visible_file_is_accepted
+        PASS [   0.013s] (115/451) querymt-agent-knowledge discovery::tests::symlinks::symlinked_directories_are_not_traversed
+        PASS [   0.015s] (116/451) querymt-agent-knowledge discovery::tests::symlinks::symlink_cannot_reach_a_gitignored_or_excluded_file
+        PASS [   0.012s] (117/451) querymt-agent-knowledge discovery::tests::zero_budgets_discover_nothing_and_say_so
+        PASS [   0.014s] (118/451) querymt-agent-knowledge discovery::tests::total_byte_limit_truncates_in_path_order
+        PASS [   0.010s] (119/451) querymt-agent-knowledge document::tests::all_recognized_keys_in_every_supported_list_form
+        PASS [   0.010s] (120/451) querymt-agent-knowledge document::tests::batch_isolates_failures_and_is_order_independent
+        PASS [   0.010s] (121/451) querymt-agent-knowledge document::tests::body_coordinates_with_crlf_and_blank_separator
+        PASS [   0.010s] (122/451) querymt-agent-knowledge document::tests::bom_is_ignored_and_line_numbers_stay_correct
+        PASS [   0.013s] (123/451) querymt-agent-knowledge document::tests::diagnostics_never_contain_absolute_paths
+        PASS [   0.013s] (124/451) querymt-agent-knowledge document::tests::empty_and_null_values_are_simply_absent
+        PASS [   0.012s] (125/451) querymt-agent-knowledge document::tests::empty_document_is_valid_markdown
+        PASS [   0.011s] (126/451) querymt-agent-knowledge document::tests::invalid_id_excludes_but_other_bad_fields_only_warn
+        PASS [   0.011s] (127/451) querymt-agent-knowledge document::tests::invalid_utf8_is_excluded_with_a_relative_diagnostic
+        PASS [   0.011s] (128/451) querymt-agent-knowledge document::tests::keys_are_case_insensitive_and_canonicalized
+        PASS [   0.011s] (129/451) querymt-agent-knowledge document::tests::json_array_and_csv_tags_agree
+        PASS [   0.011s] (130/451) querymt-agent-knowledge document::tests::legacy_content_metadata_stands_in_for_an_empty_body
+        PASS [   0.010s] (131/451) querymt-agent-knowledge document::tests::legacy_enabled_false_excludes_but_only_for_memories
+        PASS [   0.011s] (132/451) querymt-agent-knowledge document::tests::legacy_empty_memory_is_invalid_but_empty_markdown_is_not
+        PASS [   0.013s] (133/451) querymt-agent-knowledge document::tests::legacy_malformed_frontmatter_is_isolated
+        PASS [   0.012s] (134/451) querymt-agent-knowledge document::tests::legacy_memories_accept_the_optional_repository_keys
+        PASS [   0.010s] (135/451) querymt-agent-knowledge document::tests::lists_are_trimmed_deduplicated_and_ordered
+        PASS [   0.010s] (136/451) querymt-agent-knowledge document::tests::legacy_memory_without_id_has_no_explicit_id
+        PASS [   0.010s] (137/451) querymt-agent-knowledge document::tests::lifecycle_is_open_vocabulary_and_case_insensitive
+        PASS [   0.011s] (138/451) querymt-agent-knowledge document::tests::legacy_memory_fields_match_the_protocol_parser
+        PASS [   0.010s] (139/451) querymt-agent-knowledge document::tests::malformed_frontmatter_excludes_only_that_document
+        PASS [   0.010s] (140/451) querymt-agent-knowledge document::tests::numeric_ids_are_kept_as_text
+        PASS [   0.010s] (141/451) querymt-agent-knowledge document::tests::plain_markdown_without_frontmatter_needs_nothing
+        PASS [   0.011s] (142/451) querymt-agent-knowledge document::tests::only_flat_agents_memories_files_use_the_legacy_adapter
+        PASS [   0.009s] (143/451) querymt-agent-knowledge document::tests::unknown_keys_are_retained_and_ignored
+        PASS [   0.011s] (144/451) querymt-agent-knowledge evaluation::tests::fixtures_with_paths_secrets_or_transcripts_are_rejected
+        PASS [   0.010s] (145/451) querymt-agent-knowledge evidence::tests::a_symlink_out_of_the_repository_is_unresolved_not_read
+        PASS [   0.011s] (146/451) querymt-agent-knowledge evidence::tests::a_substantive_edit_changes_the_hash
+        PASS [   0.010s] (147/451) querymt-agent-knowledge evidence::tests::crlf_cr_bom_and_trailing_whitespace_hash_identically
+        PASS [   0.013s] (148/451) querymt-agent-knowledge evaluation::tests::trial_reports_label_unrun_cells_and_refuse_unjudged_conclusions
+        PASS [   0.023s] (149/451) querymt-agent-knowledge evaluation::tests::baseline_arm_is_an_empty_corpus_that_finds_nothing
+        PASS [   0.014s] (150/451) querymt-agent-knowledge evidence::tests::dependencies_resolve_to_hashes_missing_or_unresolved
+        PASS [   0.012s] (151/451) querymt-agent-knowledge evidence::tests::evidence_files_serialize_deterministically_with_sorted_keys
+        PASS [   0.023s] (152/451) querymt-agent-knowledge evidence::tests::a_moved_document_is_unverified_and_its_old_file_is_listed_as_an_orphan
+        PASS [   0.021s] (153/451) querymt-agent-knowledge evidence::tests::a_vanished_or_ambiguous_symbol_is_never_replaced_by_a_lookalike
+        PASS [   0.023s] (154/451) querymt-agent-knowledge evidence::tests::editing_the_declared_dependencies_makes_the_note_unverified
+        PASS [   0.011s] (155/451) querymt-agent-knowledge evidence::tests::selectors_reject_unsafe_paths_and_empty_symbols
+        PASS [   0.018s] (156/451) querymt-agent-knowledge evidence::tests::purpose_rows_depend_on_the_file_they_name
+        PASS [   0.012s] (157/451) querymt-agent-knowledge evidence::tests::unsupported_and_malformed_evidence_files_are_reported
+        PASS [   0.022s] (158/451) querymt-agent-knowledge evidence::tests::indexing_and_fetching_never_acknowledge_anything
+        PASS [   0.037s] (159/451) querymt-agent-knowledge evaluation::tests::held_out_replay_requires_the_frozen_gate
+        PASS [   0.017s] (160/451) querymt-agent-knowledge export::tests::a_directory_swapped_for_a_symlink_after_confinement_cannot_redirect_the_write
+        PASS [   0.025s] (161/451) querymt-agent-knowledge evidence::tests::unknown_documents_are_not_found
+        PASS [   0.032s] (162/451) querymt-agent-knowledge evidence::tests::evidence_survives_a_fresh_checkout_without_the_original_database
+        PASS [   0.041s] (163/451) querymt-agent-knowledge evidence::tests::evidence_walks_through_every_state_independently_of_lifecycle
+        PASS [   0.038s] (164/451) querymt-agent-knowledge export::tests::an_empty_existing_file_is_accepted
+        PASS [   0.040s] (165/451) querymt-agent-knowledge export::tests::existing_documents_without_a_block_are_refused_and_untouched
+        PASS [   0.041s] (166/451) querymt-agent-knowledge export::tests::crlf_documents_keep_their_line_endings
+        PASS [   0.039s] (167/451) querymt-agent-knowledge export::tests::exporting_twice_is_idempotent
+        PASS [   0.062s] (168/451) querymt-agent-knowledge export::tests::multiple_or_unpaired_blocks_are_refused
+        PASS [   0.056s] (169/451) querymt-agent-knowledge export::tests::planning_writes_nothing_and_applying_creates_a_block_only_artifact
+        PASS [   0.063s] (170/451) querymt-agent-knowledge export::tests::map_content_cannot_forge_block_markers
+        PASS [   0.057s] (171/451) querymt-agent-knowledge export::tests::replacing_a_block_preserves_every_authored_byte_around_it
+        PASS [   0.047s] (172/451) querymt-agent-knowledge export::tests::symlinked_targets_and_directories_are_rejected
+        PASS [   0.058s] (173/451) querymt-agent-knowledge export::tests::stale_plans_are_refused_without_touching_the_target
+        PASS [   0.078s] (174/451) querymt-agent-knowledge export::tests::exports_are_byte_identical_across_checkout_paths
+        PASS [   0.044s] (175/451) querymt-agent-knowledge export::tests::unsafe_and_forbidden_targets_are_rejected
+        PASS [   0.051s] (176/451) querymt-agent-knowledge export::tests::temporary_files_do_not_survive_an_export
+        PASS [   0.113s] (177/451) querymt-agent-knowledge evaluation::tests::replay_is_deterministic_across_fresh_caches_and_scores_cues_and_negatives
+        PASS [   0.040s] (178/451) querymt-agent-knowledge gate::tests::a_path_free_conceptual_prompt_reaches_the_matching_section
+        PASS [   0.023s] (179/451) querymt-agent-knowledge gate::tests::edits_are_seen_without_any_hint
+        PASS [   0.011s] (180/451) querymt-agent-knowledge gate::tests::the_frozen_gate_is_identified_by_a_stable_fingerprint
+        PASS [   0.010s] (181/451) querymt-agent-knowledge identity::tests::atx_heading_edge_cases
+        PASS [   0.022s] (182/451) querymt-agent-knowledge gate::tests::generic_and_non_english_prompts_yield_nothing
+        PASS [   0.012s] (183/451) querymt-agent-knowledge gate::tests::tokens_follow_the_specification
+        PASS [   0.011s] (184/451) querymt-agent-knowledge identity::tests::coordinates_are_in_the_original_file_including_frontmatter
+        PASS [   0.028s] (185/451) querymt-agent-knowledge gate::tests::a_qualified_identifier_in_the_index_selects_associated_documents
+        PASS [   0.028s] (186/451) querymt-agent-knowledge gate::tests::an_exact_path_bypasses_the_token_thresholds
+        PASS [   0.025s] (187/451) querymt-agent-knowledge gate::tests::metadata_needs_two_tokens_and_body_needs_three
+        PASS [   0.011s] (188/451) querymt-agent-knowledge identity::tests::crlf_and_bom_do_not_shift_coordinates
+        PASS [   0.029s] (189/451) querymt-agent-knowledge gate::tests::results_are_reproducible_and_stably_ordered_across_fresh_caches
+        PASS [   0.010s] (190/451) querymt-agent-knowledge identity::tests::documents_without_headings_are_one_preamble_section
+        PASS [   0.011s] (191/451) querymt-agent-knowledge identity::tests::duplicate_breadcrumbs_get_increasing_occurrences
+        PASS [   0.011s] (192/451) querymt-agent-knowledge identity::tests::duplicate_explicit_ids_disable_every_conflicting_document
+        PASS [   0.010s] (193/451) querymt-agent-knowledge identity::tests::duplicate_resolution_does_not_depend_on_input_order
+        PASS [   0.010s] (194/451) querymt-agent-knowledge identity::tests::empty_and_blank_documents_have_no_sections
+        PASS [   0.009s] (195/451) querymt-agent-knowledge identity::tests::explicit_and_path_namespaces_cannot_collide
+        PASS [   0.068s] (196/451) querymt-agent-knowledge export::tests::truncation_guidance_is_exported_with_the_map
+        PASS [   0.011s] (197/451) querymt-agent-knowledge identity::tests::explicit_ids_survive_moves_and_path_ids_do_not
+        PASS [   0.013s] (198/451) querymt-agent-knowledge identity::tests::explicit_id_keys_do_not_mention_paths
+        PASS [   0.012s] (199/451) querymt-agent-knowledge identity::tests::explicit_id_matching_a_removed_duplicate_becomes_usable_again
+        PASS [   0.014s] (200/451) querymt-agent-knowledge identity::tests::empty_heading_title_and_preamble_have_distinct_keys
+        PASS [   0.009s] (201/451) querymt-agent-knowledge identity::tests::heading_only_sections_and_unterminated_last_line_are_kept
+        PASS [   0.010s] (202/451) querymt-agent-knowledge identity::tests::fence_rules_need_matching_character_and_length
+        PASS [   0.010s] (203/451) querymt-agent-knowledge identity::tests::heading_titles_collapse_inner_whitespace_but_stay_verbatim
+        PASS [   0.010s] (204/451) querymt-agent-knowledge identity::tests::headings_inside_fenced_code_are_ignored
+        PASS [   0.011s] (205/451) querymt-agent-knowledge identity::tests::identities_and_keys_are_identical_across_checkouts
+        PASS [   0.011s] (206/451) querymt-agent-knowledge identity::tests::inserting_an_unrelated_section_keeps_other_keys_stable
+        PASS [   0.011s] (207/451) querymt-agent-knowledge identity::tests::keys_round_trip_including_awkward_titles
+        PASS [   0.012s] (208/451) querymt-agent-knowledge identity::tests::invalid_explicit_ids_exclude_only_that_document
+        PASS [   0.011s] (209/451) querymt-agent-knowledge identity::tests::legacy_content_metadata_is_one_whole_file_section
+        PASS [   0.011s] (210/451) querymt-agent-knowledge identity::tests::mixed_markdown_unknown_keys_and_legacy_memories_share_one_projection
+        PASS [   0.011s] (211/451) querymt-agent-knowledge identity::tests::non_canonical_and_malformed_keys_are_rejected
+        PASS [   0.011s] (212/451) querymt-agent-knowledge identity::tests::path_derived_identity_when_no_explicit_id
+        PASS [   0.010s] (213/451) querymt-agent-knowledge identity::tests::renaming_a_heading_invalidates_its_old_key
+        PASS [   0.010s] (214/451) querymt-agent-knowledge identity::tests::preamble_starts_at_its_first_non_blank_line
+        PASS [   0.009s] (215/451) querymt-agent-knowledge identity::tests::skipped_levels_still_nest_by_closest_lower_level
+        PASS [   0.012s] (216/451) querymt-agent-knowledge identity::tests::same_title_under_different_parents_is_distinct_without_occurrence
+        PASS [   0.010s] (217/451) querymt-agent-knowledge identity::tests::trailing_blank_lines_are_not_part_of_a_section
+        PASS [   0.012s] (218/451) querymt-agent-knowledge identity::tests::splits_into_non_overlapping_sections_with_breadcrumbs
+        PASS [   0.012s] (219/451) querymt-agent-knowledge identity::tests::titles_fall_back_to_first_heading_then_file_stem
+        PASS [   0.009s] (220/451) querymt-agent-knowledge maintenance::tests::only_warnings_and_errors_fail
+        PASS [   0.013s] (221/451) querymt-agent-knowledge maintenance::tests::a_stale_preimage_changes_nothing_even_for_other_targets
+        PASS [   0.010s] (222/451) querymt-agent-knowledge maintenance::tests::writes_never_target_agents_or_git
+        PASS [   0.009s] (223/451) querymt-agent-knowledge manifest::tests::duplicate_entrypoints_collapse
+        PASS [   0.011s] (224/451) querymt-agent-knowledge manifest::tests::agents_directory_manifest_is_never_read
+        PASS [   0.012s] (225/451) querymt-agent-knowledge maintenance::tests::an_unchanged_target_is_not_rewritten
+        PASS [   0.010s] (226/451) querymt-agent-knowledge manifest::tests::code_and_documents_are_independent_selections
+        PASS [   0.010s] (227/451) querymt-agent-knowledge manifest::tests::excludes_win_over_includes
+        PASS [   0.010s] (228/451) querymt-agent-knowledge manifest::tests::includes_match_with_literal_separators_and_hidden_dirs
+        PASS [   0.013s] (229/451) querymt-agent-knowledge manifest::tests::invalid_manifest_files_report_stable_codes
+        PASS [   0.010s] (230/451) querymt-agent-knowledge manifest::tests::missing_manifest_is_not_configured_and_creates_nothing
+        PASS [   0.011s] (231/451) querymt-agent-knowledge manifest::tests::manifest_symlink_inside_root_is_allowed
+        PASS [   0.013s] (232/451) querymt-agent-knowledge manifest::tests::loads_manifest_from_dot_qmt
+        PASS [   0.011s] (233/451) querymt-agent-knowledge manifest::tests::manifest_symlinked_outside_root_is_rejected
+        PASS [   0.011s] (234/451) querymt-agent-knowledge manifest::tests::rejects_empty_entrypoint_target_and_non_string_values
+        PASS [   0.011s] (235/451) querymt-agent-knowledge manifest::tests::parses_full_v1_manifest
+        PASS [   0.013s] (236/451) querymt-agent-knowledge manifest::tests::manifest_that_is_a_directory_is_unsafe
+        PASS [   0.011s] (237/451) querymt-agent-knowledge manifest::tests::overlapping_and_duplicate_patterns_select_a_path_once
+        PASS [   0.010s] (238/451) querymt-agent-knowledge manifest::tests::rejects_unknown_keys_inside_known_tables
+        PASS [   0.012s] (239/451) querymt-agent-knowledge manifest::tests::oversized_manifest_is_rejected_without_parsing
+        PASS [   0.011s] (240/451) querymt-agent-knowledge manifest::tests::rejects_unknown_top_level_tables_and_keys
+        PASS [   0.011s] (241/451) querymt-agent-knowledge manifest::tests::rejects_unsupported_and_missing_versions
+        PASS [   0.012s] (242/451) querymt-agent-knowledge manifest::tests::rejects_unsafe_and_malformed_patterns
+        PASS [   0.011s] (243/451) querymt-agent-knowledge manifest::tests::repository_content_cannot_enable_or_widen_host_controls
+        PASS [   0.011s] (244/451) querymt-agent-knowledge manifest::tests::retrieval_only_documents_are_a_validated_glob_list
+        PASS [   0.011s] (245/451) querymt-agent-knowledge manifest::tests::version_only_manifest_selects_nothing
+        PASS [   0.012s] (246/451) querymt-agent-knowledge map::tests::code_spans_survive_hostile_signatures
+        PASS [   0.017s] (247/451) querymt-agent-knowledge map::tests::declarations_are_listed_with_kind_signature_and_range
+        PASS [   0.019s] (248/451) querymt-agent-knowledge map::tests::authored_purposes_are_cited_and_empty_ones_stay_silent
+        PASS [   0.019s] (249/451) querymt-agent-knowledge map::tests::a_very_large_file_lists_a_capped_number_of_declarations
+        PASS [   0.019s] (250/451) querymt-agent-knowledge map::tests::maps_follow_edits_without_a_watcher_and_drop_deleted_symbols
+        PASS [   0.020s] (251/451) querymt-agent-knowledge map::tests::scope_confines_the_map_and_rejects_unsafe_paths
+        PASS [   0.021s] (252/451) querymt-agent-knowledge orientation::tests::a_description_stands_in_only_for_the_top_level_of_its_document
+        PASS [   0.022s] (253/451) querymt-agent-knowledge map::tests::partial_extraction_is_stated_not_hidden
+        PASS [   0.030s] (254/451) querymt-agent-knowledge map::tests::identical_sources_render_identical_maps_in_different_checkouts
+        PASS [   0.025s] (255/451) querymt-agent-knowledge orientation::tests::a_path_free_task_gets_cited_cards_reusing_authored_text
+        PASS [   0.025s] (256/451) querymt-agent-knowledge orientation::tests::a_draft_only_match_falls_back_to_entrypoints_and_a_draft_entrypoint_is_skipped
+        PASS [   0.027s] (257/451) querymt-agent-knowledge orientation::tests::cards_reflect_the_current_document_after_an_edit
+        PASS [   0.025s] (258/451) querymt-agent-knowledge orientation::tests::draft_and_deprecated_documents_are_never_cards_and_explicit_retrieval_still_works
+        PASS [   0.031s] (259/451) querymt-agent-knowledge orientation::tests::invalid_entrypoints_are_diagnosed_and_skipped_never_dumped
+        PASS [   0.032s] (260/451) querymt-agent-knowledge orientation::tests::entrypoints_back_a_first_task_only_when_nothing_passes_the_gate
+        PASS [   0.055s] (261/451) querymt-agent-knowledge map::tests::over_budget_maps_are_bounded_and_say_how_to_narrow
+        PASS [   0.022s] (262/451) querymt-agent-knowledge path_knowledge::tests::a_symlink_leaving_the_root_is_not_an_index_target
+        PASS [   0.032s] (263/451) querymt-agent-knowledge orientation::tests::no_match_and_no_entrypoints_means_no_card_even_when_fallback_is_allowed
+        PASS [   0.030s] (264/451) querymt-agent-knowledge orientation::tests::retrieval_only_documents_are_never_orientation_cards_but_stay_retrievable
+        PASS [   0.042s] (265/451) querymt-agent-knowledge orientation::tests::evidence_labels_apply_and_missing_evidence_withholds_the_text
+        PASS [   0.031s] (266/451) querymt-agent-knowledge path_knowledge::tests::a_nearer_directory_row_wins_within_one_document
+        PASS [   0.031s] (267/451) querymt-agent-knowledge path_knowledge::tests::a_note_about_one_file_never_attaches_to_a_same_named_file_elsewhere
+        PASS [   0.036s] (268/451) querymt-agent-knowledge orientation::tests::one_card_per_document_and_the_limit_is_honored
+        PASS [   0.035s] (269/451) querymt-agent-knowledge path_knowledge::tests::a_note_cites_the_section_that_names_the_indexed_file
+        PASS [   0.024s] (270/451) querymt-agent-knowledge path_knowledge::tests::cards_never_repeat_outline_signatures
+        PASS [   0.036s] (271/451) querymt-agent-knowledge path_knowledge::tests::cards_are_ordered_by_specificity_and_capped_without_losing_count
+        PASS [   0.010s] (272/451) querymt-agent-knowledge policy::tests::requires_both_query_and_get
+        PASS [   0.010s] (273/451) querymt-agent-knowledge policy::tests::text_is_compact_and_does_not_mandate_lookups
+        PASS [   0.025s] (274/451) querymt-agent-knowledge path_knowledge::tests::index_target_resolves_effective_arguments_like_the_tool
+        PASS [   0.009s] (275/451) querymt-agent-knowledge purpose::tests::a_table_ends_at_the_first_non_row_line
+        PASS [   0.031s] (276/451) querymt-agent-knowledge path_knowledge::tests::files_outside_the_selected_corpus_or_unsafe_paths_get_nothing
+        PASS [   0.041s] (277/451) querymt-agent-knowledge path_knowledge::tests::cards_reflect_the_current_documents
+        PASS [   0.027s] (278/451) querymt-agent-knowledge path_knowledge::tests::retrieval_only_documents_never_become_path_cards
+        PASS [   0.010s] (279/451) querymt-agent-knowledge purpose::tests::empty_purposes_stay_empty_and_directories_lose_their_slash
+        PASS [   0.010s] (280/451) querymt-agent-knowledge purpose::tests::escaped_pipes_and_duplicate_targets_are_handled
+        PASS [   0.010s] (281/451) querymt-agent-knowledge purpose::tests::other_tables_and_broken_tables_are_ignored
+        PASS [   0.010s] (282/451) querymt-agent-knowledge purpose::tests::rows_inside_a_managed_block_are_flagged_and_ordinary_rows_are_kept
+        PASS [   0.041s] (283/451) querymt-agent-knowledge path_knowledge::tests::declared_sources_and_applicability_globs_attach_notes_with_their_own_provenance
+        PASS [   0.009s] (284/451) querymt-agent-knowledge purpose::tests::urls_fragments_escapes_and_fenced_tables_produce_no_rows
+        PASS [   0.009s] (285/451) querymt-agent-knowledge purpose::tests::rows_resolve_relative_to_their_document_and_keep_the_authors_text
+        PASS [   0.044s] (286/451) querymt-agent-knowledge path_knowledge::tests::purpose_rows_apply_to_the_file_and_to_files_below_a_directory_row
+        PASS [   0.047s] (287/451) querymt-agent-knowledge path_knowledge::tests::draft_and_deprecated_documents_never_become_cards_or_take_a_slot
+        PASS [   0.046s] (288/451) querymt-agent-knowledge path_knowledge::tests::purpose_rows_carry_their_own_evidence_state
+        PASS [   0.021s] (289/451) querymt-agent-knowledge query::tests::a_document_named_by_path_returns_its_sections_first
+        PASS [   0.011s] (290/451) querymt-agent-knowledge query::tests::excerpts_are_bounded_and_utf8_safe
+        PASS [   0.020s] (291/451) querymt-agent-knowledge query::tests::a_missing_manifest_answers_with_status_not_a_crawl
+        PASS [   0.056s] (292/451) querymt-agent-knowledge path_knowledge::tests::evidence_states_label_cards_and_missing_evidence_withholds_the_text
+        PASS [   0.020s] (293/451) querymt-agent-knowledge query::tests::an_exact_identifier_finds_its_declaration_with_a_range
+        PASS [   0.023s] (294/451) querymt-agent-knowledge query::tests::an_exact_path_outranks_documents_that_merely_mention_it
+        PASS [   0.017s] (295/451) querymt-agent-knowledge query::tests::empty_or_unsearchable_questions_get_clear_diagnostics
+        PASS [   0.019s] (296/451) querymt-agent-knowledge query::tests::declarations_outrank_fields_and_a_symbol_never_shadows_its_import
+        PASS [   0.020s] (297/451) querymt-agent-knowledge query::tests::conceptual_question_returns_authored_sections_without_a_symbol_match
+        PASS [   0.026s] (298/451) querymt-agent-knowledge query::tests::answers_reflect_edits_without_a_watcher
+        PASS [   0.021s] (299/451) querymt-agent-knowledge query::tests::file_names_outrank_directories_in_navigation
+        PASS [   0.020s] (300/451) querymt-agent-knowledge query::tests::hits_are_unique_by_id
+        PASS [   0.009s] (301/451) querymt-agent-knowledge query::tests::tokenizing_splits_identifiers_and_drops_function_words
+        PASS [   0.022s] (302/451) querymt-agent-knowledge query::tests::identifier_lookup_is_exact_and_case_insensitive_never_fuzzy
+        PASS [   0.022s] (303/451) querymt-agent-knowledge query::tests::lifecycle_labels_are_reported_not_filtered
+        PASS [   0.025s] (304/451) querymt-agent-knowledge query::tests::lanes_return_only_their_own_records
+        PASS [   0.021s] (305/451) querymt-agent-knowledge query::tests::symbols_are_navigation_records_not_documentation
+        PASS [   0.015s] (306/451) querymt-agent-knowledge query::tests::unsafe_path_filters_are_rejected
+        PASS [   0.025s] (307/451) querymt-agent-knowledge query::tests::purpose_rows_are_authored_navigation_hits
+        PASS [   0.031s] (308/451) querymt-agent-knowledge query::tests::path_filters_confine_results_to_a_subtree
+        PASS [   0.032s] (309/451) querymt-agent-knowledge query::tests::punctuation_and_operator_lookalikes_are_only_text
+        PASS [   0.030s] (310/451) querymt-agent-knowledge query::tests::ties_break_on_path_and_repeat_identically
+        PASS [   0.022s] (311/451) querymt-agent-knowledge reconcile::tests::a_source_that_outgrows_its_limit_is_dropped_not_served_stale
+        PASS [   0.023s] (312/451) querymt-agent-knowledge reconcile::tests::a_new_extractor_format_re_extracts_code_but_not_documents
+        PASS [   0.021s] (313/451) querymt-agent-knowledge reconcile::tests::code_files_get_symbol_records_on_the_first_build
+        PASS [   0.022s] (314/451) querymt-agent-knowledge reconcile::tests::cold_build_indexes_documents_and_code_paths
+        PASS [   0.025s] (315/451) querymt-agent-knowledge reconcile::tests::external_edits_additions_and_deletions_reconcile_without_events
+        PASS [   0.024s] (316/451) querymt-agent-knowledge reconcile::tests::forced_hashing_reads_everything_but_reparses_nothing_unchanged
+        PASS [   0.038s] (317/451) querymt-agent-knowledge reconcile::tests::branch_switch_converges_to_the_same_corpus_as_a_fresh_build
+        PASS [   0.027s] (318/451) querymt-agent-knowledge reconcile::tests::malformed_and_disabled_sources_are_isolated_and_recover
+        PASS [   0.032s] (319/451) querymt-agent-knowledge reconcile::tests::duplicate_ids_are_resolved_across_changed_and_unchanged_sources
+        PASS [   0.025s] (320/451) querymt-agent-knowledge reconcile::tests::manifest_changes_reconcile_the_selection
+        PASS [   0.027s] (321/451) querymt-agent-knowledge reconcile::tests::missing_or_invalid_manifest_empties_the_corpus_with_a_diagnostic
+        PASS [   0.414s] (322/451) querymt-agent-knowledge delivery::tests::slow_selection_is_abandoned_at_the_deadline
+        PASS [   0.027s] (323/451) querymt-agent-knowledge reconcile::tests::only_the_changed_file_is_re_extracted
+        PASS [   0.028s] (324/451) querymt-agent-knowledge reconcile::tests::mtime_only_change_reuses_the_record_without_a_new_generation
+        PASS [   0.011s] (325/451) querymt-agent-knowledge reconcile::tests::the_config_fingerprint_covers_host_selection_settings
+        PASS [   0.026s] (326/451) querymt-agent-knowledge reconcile::tests::purpose_rows_are_indexed_with_their_document_and_replaced_with_it
+        PASS [   0.026s] (327/451) querymt-agent-knowledge reconcile::tests::reconcile_never_writes_into_the_repository
+        PASS [   0.074s] (328/451) querymt-agent-knowledge query::tests::limits_default_to_ten_and_cap_at_fifty
+        PASS [   0.010s] (329/451) querymt-agent-knowledge references::tests::autolinks_need_a_scheme
+        PASS [   0.010s] (330/451) querymt-agent-knowledge references::tests::crlf_and_unicode_do_not_break_extraction
+        PASS [   0.024s] (331/451) querymt-agent-knowledge reconcile::tests::same_size_edit_in_the_racy_window_is_detected
+        PASS [   0.015s] (332/451) querymt-agent-knowledge references::tests::absolute_unsafe_and_degenerate_targets_are_rejected
+        PASS [   0.012s] (333/451) querymt-agent-knowledge references::tests::code_spans_and_fences_are_skipped
+        PASS [   0.027s] (334/451) querymt-agent-knowledge reconcile::tests::removed_symbols_and_deleted_files_leave_active_navigation
+        PASS [   0.011s] (335/451) querymt-agent-knowledge references::tests::diagnostics_flag_only_refused_references_with_relative_paths
+        PASS [   0.022s] (336/451) querymt-agent-knowledge reconcile::tests::unsupported_and_unparseable_sources_stay_visible_with_diagnostics
+        PASS [   0.025s] (337/451) querymt-agent-knowledge reconcile::tests::same_size_edit_outside_the_window_needs_forced_hashing
+        PASS [   0.015s] (338/451) querymt-agent-knowledge references::tests::destination_forms_titles_angle_brackets_and_parentheses
+        PASS [   0.010s] (339/451) querymt-agent-knowledge references::tests::extracts_inline_links_images_definitions_and_autolinks
+        PASS [   0.024s] (340/451) querymt-agent-knowledge reconcile::tests::warm_reconcile_opens_no_content_and_commits_nothing
+        PASS [   0.011s] (341/451) querymt-agent-knowledge references::tests::escapes_footnotes_and_non_leading_definitions_are_not_links
+        PASS [   0.009s] (342/451) querymt-agent-knowledge references::tests::invalid_or_empty_destinations_are_not_links
+        PASS [   0.012s] (343/451) querymt-agent-knowledge references::tests::fragments_are_kept_and_queries_dropped
+        PASS [   0.011s] (344/451) querymt-agent-knowledge references::tests::frontmatter_dependencies_and_associations_are_not_references
+        PASS [   0.012s] (345/451) querymt-agent-knowledge references::tests::line_numbers_are_original_file_lines
+        PASS [   0.013s] (346/451) querymt-agent-knowledge references::tests::links_never_select_additional_index_inputs
+        PASS [   0.011s] (347/451) querymt-agent-knowledge references::tests::nested_image_in_link_yields_both
+        PASS [   0.012s] (348/451) querymt-agent-knowledge references::tests::percent_encoded_spaces_and_unicode_decode
+        PASS [   0.014s] (349/451) querymt-agent-knowledge references::tests::long_targets_are_truncated_in_diagnostics
+        PASS [   0.011s] (350/451) querymt-agent-knowledge references::tests::rejected_references_expose_no_path_to_open
+        PASS [   0.010s] (351/451) querymt-agent-knowledge references::tests::resolves_relative_to_the_containing_document
+        PASS [   0.011s] (352/451) querymt-agent-knowledge references::tests::traversal_above_the_root_is_rejected_in_every_spelling
+        PASS [   0.010s] (353/451) querymt-agent-knowledge references::tests::verify_reports_file_directory_and_missing
+        PASS [   0.012s] (354/451) querymt-agent-knowledge references::tests::verify_never_reads_content
+        PASS [   0.011s] (355/451) querymt-agent-knowledge references::tests::verify_refuses_unnormalized_input
+        PASS [   0.012s] (356/451) querymt-agent-knowledge references::tests::urls_are_inert_external_references
+        PASS [   0.013s] (357/451) querymt-agent-knowledge references::tests::symlinks_are_judged_by_where_they_land
+        PASS [   0.010s] (358/451) querymt-agent-knowledge registry::tests::disabled_settings_produce_no_registry
+        PASS [   0.013s] (359/451) querymt-agent-knowledge registry::tests::construction_and_resolution_touch_nothing
+        PASS [   0.017s] (360/451) querymt-agent-knowledge registry::tests::an_explicit_root_serves_non_git_workspaces
+        PASS [   0.014s] (361/451) querymt-agent-knowledge registry::tests::missing_non_git_and_denied_roots_are_disclosed_not_guessed
+        PASS [   0.013s] (362/451) querymt-agent-knowledge registry::tests::the_index_cannot_be_placed_inside_the_checkout
+        PASS [   0.014s] (363/451) querymt-agent-knowledge root::tests::cache_key_is_stable_portable_text_and_distinguishes_checkouts
+        PASS [   0.020s] (364/451) querymt-agent-knowledge registry::tests::concurrent_first_use_converges_on_one_service
+        PASS [   0.010s] (365/451) querymt-agent-knowledge root::tests::dot_git_file_without_gitdir_marker_is_not_a_worktree
+        PASS [   0.024s] (366/451) querymt-agent-knowledge registry::tests::a_resumed_session_binds_to_the_checkout_of_its_current_cwd
+        PASS [   0.018s] (367/451) querymt-agent-knowledge registry::tests::sessions_in_one_checkout_share_a_service
+        PASS [   0.023s] (368/451) querymt-agent-knowledge registry::tests::different_checkouts_are_isolated
+        PASS [   0.022s] (369/451) querymt-agent-knowledge registry::tests::prewarm_builds_only_configured_checkouts
+        PASS [   0.013s] (370/451) querymt-agent-knowledge root::tests::explicit_root_must_contain_the_working_directory
+        PASS [   0.011s] (371/451) querymt-agent-knowledge root::tests::host_allowlist_denies_roots_outside_it
+        PASS [   0.011s] (372/451) querymt-agent-knowledge root::tests::index_lives_under_the_supplied_config_directory
+        PASS [   0.012s] (373/451) querymt-agent-knowledge root::tests::host_root_works_without_a_cwd_and_wins_over_configured
+        PASS [   0.011s] (374/451) querymt-agent-knowledge root::tests::linked_worktrees_are_independent_checkouts
+        PASS [   0.011s] (375/451) querymt-agent-knowledge root::tests::index_may_not_be_placed_inside_the_repository
+        PASS [   0.010s] (376/451) querymt-agent-knowledge root::tests::no_cwd_and_no_root_is_reported
+        PASS [   0.011s] (377/451) querymt-agent-knowledge root::tests::non_git_workspace_requires_an_explicit_root
+        PASS [   0.013s] (378/451) querymt-agent-knowledge root::tests::nested_repository_selects_its_own_worktree
+        PASS [   0.011s] (379/451) querymt-agent-knowledge root::tests::repository_root_and_crate_cwd_resolve_identically
+        PASS [   0.011s] (380/451) querymt-agent-knowledge root::tests::resolution_does_not_modify_the_filesystem
+        PASS [   0.011s] (381/451) querymt-agent-knowledge root::tests::symlinked_cwd_resolves_to_the_same_checkout
+        PASS [   0.011s] (382/451) querymt-agent-knowledge root::tests::unavailable_roots_are_reported_not_guessed
+        PASS [   0.043s] (383/451) querymt-agent-knowledge registry::tests::a_requested_warm_up_is_visible_until_it_finishes
+        PASS [   0.019s] (384/451) querymt-agent-knowledge scaffold::tests::a_directory_with_no_selected_code_proposes_nothing
+        PASS [   0.021s] (385/451) querymt-agent-knowledge scaffold::tests::a_created_target_between_preview_and_apply_is_rejected
+        PASS [   0.031s] (386/451) querymt-agent-knowledge scaffold::tests::a_new_source_file_between_preview_and_apply_is_rejected_not_silently_dropped
+        PASS [   0.042s] (387/451) querymt-agent-knowledge scaffold::tests::a_new_directory_document_lists_sorted_files_with_empty_purposes
+        PASS [   0.040s] (388/451) querymt-agent-knowledge scaffold::tests::a_target_edit_between_preview_and_apply_is_rejected
+        PASS [   0.041s] (389/451) querymt-agent-knowledge scaffold::tests::agents_and_git_directories_are_never_written
+        PASS [   0.040s] (390/451) querymt-agent-knowledge scaffold::tests::an_empty_block_gains_a_header_and_rows
+        PASS [   0.040s] (391/451) querymt-agent-knowledge scaffold::tests::authored_purposes_prose_and_orphan_rows_are_preserved_byte_for_byte
+        PASS [   0.040s] (392/451) querymt-agent-knowledge scaffold::tests::files_listed_in_an_authored_table_outside_the_block_count_as_covered
+        PASS [   0.060s] (393/451) querymt-agent-knowledge scaffold::tests::blocks_holding_instructions_or_other_content_are_refused
+        PASS [   0.050s] (394/451) querymt-agent-knowledge scaffold::tests::markers_inside_code_fences_are_examples_not_blocks
+        PASS [   0.061s] (395/451) querymt-agent-knowledge scaffold::tests::crlf_documents_keep_their_line_endings
+        PASS [   0.059s] (396/451) querymt-agent-knowledge scaffold::tests::generated_blocks_contain_only_the_table
+        PASS [   0.035s] (397/451) querymt-agent-knowledge scaffold::tests::root_and_unsafe_directories_and_names_are_rejected
+        PASS [   0.053s] (398/451) querymt-agent-knowledge scaffold::tests::rerunning_proposes_nothing_and_never_duplicates_rows
+        PASS [   0.028s] (399/451) querymt-agent-knowledge service::tests::a_stamp_touch_is_skipped_while_a_refresh_runs_but_the_read_still_succeeds
+        PASS [   0.041s] (400/451) querymt-agent-knowledge scaffold::tests::unsafe_file_names_are_skipped_with_a_finding_not_written
+        PASS [   0.049s] (401/451) querymt-agent-knowledge scaffold::tests::scaffold_rows_are_read_back_as_citable_purpose_rows_with_empty_purposes
+        PASS [   0.047s] (402/451) querymt-agent-knowledge service::tests::a_source_that_keeps_changing_is_disclosed_as_updating
+        PASS [   0.055s] (403/451) querymt-agent-knowledge scaffold::tests::unmarked_and_multi_block_files_are_refused_and_left_untouched
+        PASS [   0.027s] (404/451) querymt-agent-knowledge service::tests::is_refreshing_reports_a_running_refresh_without_waiting
+        PASS [   0.015s] (405/451) querymt-agent-knowledge service::tests::process_child
+        PASS [   0.035s] (406/451) querymt-agent-knowledge service::tests::an_edit_between_index_and_emission_is_never_served_stale
+        PASS [   0.060s] (407/451) querymt-agent-knowledge service::tests::a_corrupted_cache_is_rebuilt_from_the_sources
+        PASS [   0.037s] (408/451) querymt-agent-knowledge service::tests::deleted_or_invalid_sources_are_not_emitted
+        PASS [   0.040s] (409/451) querymt-agent-knowledge service::tests::change_hints_coalesce_and_prewarm_the_index
+        PASS [   0.011s] (410/451) querymt-agent-knowledge settings::tests::delivery_override_above_the_caps_is_capped_by_the_effective_limits
+        PASS [   0.031s] (411/451) querymt-agent-knowledge service::tests::refresh_builds_and_a_second_refresh_is_a_noop
+        PASS [   0.020s] (412/451) querymt-agent-knowledge service::tests::revalidation_returns_the_current_document_without_reading_unchanged_content
+        PASS [   0.058s] (413/451) querymt-agent-knowledge service::tests::an_injected_failure_never_exposes_a_partial_generation
+        PASS [   0.152s] (414/451) querymt-agent-knowledge registry::tests::workspace_changes_prewarm_only_checkouts_that_are_already_open
+        PASS [   0.012s] (415/451) querymt-agent-knowledge settings::tests::delivery_override_replaces_only_the_keys_it_sets
+        PASS [   0.012s] (416/451) querymt-agent-knowledge settings::tests::empty_delivery_override_returns_the_base_settings
+        PASS [   0.013s] (417/451) querymt-agent-knowledge signals::tests::a_deprecated_document_with_unchanged_evidence_reports_both
+        PASS [   0.032s] (418/451) querymt-agent-knowledge service::tests::transient_commit_conflicts_are_retried_then_succeed
+        PASS [   0.012s] (419/451) querymt-agent-knowledge signals::tests::an_undeclared_lifecycle_reads_as_usable_and_evidence_starts_unverified
+        PASS [   0.013s] (420/451) querymt-agent-knowledge signals::tests::a_reassuring_status_does_not_improve_changed_evidence
+        PASS [   0.035s] (421/451) querymt-agent-knowledge service::tests::writes_without_any_hint_are_still_reconciled_on_retrieval
+        PASS [   0.012s] (422/451) querymt-agent-knowledge signals::tests::lifecycle_never_clears_or_alters_evidence_drift
+        PASS [   0.017s] (423/451) querymt-agent-knowledge store::tests::a_failed_update_rolls_back_completely
+        PASS [   0.016s] (424/451) querymt-agent-knowledge store::tests::corrupt_cache_is_replaced_with_an_empty_store
+        PASS [   0.017s] (425/451) querymt-agent-knowledge store::tests::creates_then_reopens_with_data_and_generation_intact
+        PASS [   0.021s] (426/451) querymt-agent-knowledge store::tests::cache_loss_rebuild_from_the_same_content_is_logically_equivalent
+        PASS [   0.066s] (427/451) querymt-agent-knowledge service::tests::refreshes_from_many_threads_and_connections_converge
+        PASS [   0.091s] (428/451) querymt-agent-knowledge service::tests::concurrent_readers_only_ever_see_complete_generations
+        PASS [   0.017s] (429/451) querymt-agent-knowledge store::tests::full_text_searches_titles_tags_description_and_body_with_stemming
+        PASS [   0.020s] (430/451) querymt-agent-knowledge store::tests::damaged_database_pages_are_detected_and_rebuilt
+        PASS [   0.066s] (431/451) querymt-agent-knowledge service::tests::refreshing_processes_and_a_reading_process_never_see_partial_state
+        PASS [   0.013s] (432/451) querymt-agent-knowledge store::tests::invalid_updates_are_rejected_before_any_write
+        PASS [   0.008s] (433/451) querymt-agent-knowledge store::tests::only_corruption_triggers_a_rebuild_never_transient_errors
+        PASS [   0.014s] (434/451) querymt-agent-knowledge store::tests::open_touches_only_its_own_files_and_no_session_schema
+        PASS [   0.015s] (435/451) querymt-agent-knowledge store::tests::readers_see_one_generation_while_a_writer_commits
+        PASS [   0.021s] (436/451) querymt-agent-knowledge store::tests::logical_export_is_identical_across_stores_with_different_machine_data
+        PASS [   0.016s] (437/451) querymt-agent-knowledge store::tests::removals_delete_everything_derived_and_are_noops_when_absent
+        PASS [   0.078s] (438/451) querymt-agent-knowledge service::tests::revalidation_reports_unavailable_when_the_index_cannot_refresh
+        PASS [   0.045s] (439/451) querymt-agent-knowledge store::tests::concurrent_writers_serialize_and_every_generation_is_consistent
+        PASS [   0.017s] (440/451) querymt-agent-knowledge store::tests::replacing_a_document_replaces_its_sections_and_fts_rows
+        PASS [   0.019s] (441/451) querymt-agent-knowledge store::tests::replace_all_swaps_the_corpus_in_one_generation
+        PASS [   0.017s] (442/451) querymt-agent-knowledge store::tests::stamps_round_trip_including_large_file_ids
+        PASS [   0.019s] (443/451) querymt-agent-knowledge store::tests::stale_section_keys_resolve_to_nothing_never_to_another_section
+        PASS [   0.016s] (444/451) querymt-agent-knowledge store::tests::stores_documents_sections_and_path_only_code_records
+        PASS [   0.027s] (445/451) querymt-agent-knowledge store::tests::other_schema_versions_and_foreign_databases_are_rebuilt
+        PASS [   0.113s] (446/451) querymt-agent-knowledge service::tests::persistent_contention_is_bounded_and_reported_unavailable
+        PASS [   0.013s] (447/451) querymt-agent-knowledge store::tests::zero_byte_file_is_created_not_rebuilt
+        PASS [   0.014s] (448/451) querymt-agent-knowledge store::tests::unchanged_fingerprint_is_a_noop_and_changed_one_advances
+        PASS [   0.015s] (449/451) querymt-agent-knowledge store::tests::unbuilt_store_is_distinct_from_a_built_empty_corpus
+        PASS [   0.094s] (450/451) querymt-agent-knowledge service::tests::waiting_for_idle_returns_once_a_refresh_ends_and_gives_up_at_the_deadline
+        PASS [   1.198s] (451/451) querymt-agent-knowledge acknowledge::tests::previewing_writes_nothing_and_applying_makes_the_evidence_unchanged
+────────────
+     Summary [   1.199s] 451 tests run: 451 passed, 0 skipped
