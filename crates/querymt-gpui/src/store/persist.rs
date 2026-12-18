@@ -47,35 +47,125 @@ pub fn persisted_telemetry() -> Option<bool> {
     crate::usage_data::after_load(existed, loaded.and_then(|p| p.prefs.telemetry))
 }
 
-pub(super) fn save_persisted(state: &Persisted) {
+pub(super) fn save_persisted(state: Persisted) {
     // Tests must never overwrite the user's state.
     if cfg!(test) {
         return;
     }
-    let Ok(text) = serde_json::to_string_pretty(state) else {
-        return;
-    };
     #[cfg(not(target_family = "wasm"))]
-    if let Some(path) = state_path() {
+    writer::save(state);
+    #[cfg(target_family = "wasm")]
+    if let Ok(text) = serde_json::to_string_pretty(&state)
+        && let Some(storage) = web_sys::window().and_then(|w| w.local_storage().ok().flatten())
+    {
+        // Quota or private-mode failures are not actionable here; the next
+        // successful save rewrites the whole state.
+        let _ = storage.set_item("querymt-gpui:state", &text);
+    }
+}
+
+/// Wait until every state saved so far is on disk. The app calls it as it
+/// quits; a save only queues its state. (The browser's storage is written
+/// at once.)
+#[cfg(not(target_family = "wasm"))]
+pub fn flush_saves() {
+    writer::flush();
+}
+
+/// Saves on a thread of their own: the UI thread only queues the state. It
+/// serialized and wrote the whole file itself, from 37 places, one of them
+/// reached from a render. Saves queued while one is written are merged: only
+/// the newest is written, and not at all when the file already holds it.
+#[cfg(not(target_family = "wasm"))]
+mod writer {
+    use std::sync::OnceLock;
+    use std::sync::mpsc::{Receiver, Sender, SyncSender, channel, sync_channel};
+
+    use super::{Persisted, state_path};
+
+    enum Job {
+        Save(Box<Persisted>),
+        Flush(SyncSender<()>),
+    }
+
+    fn jobs() -> Option<&'static Sender<Job>> {
+        static JOBS: OnceLock<Option<Sender<Job>>> = OnceLock::new();
+        JOBS.get_or_init(|| {
+            let (tx, rx) = channel();
+            std::thread::Builder::new()
+                .name("qmt-state-writer".into())
+                .spawn(move || run(rx))
+                .ok()
+                .map(|_| tx)
+        })
+        .as_ref()
+    }
+
+    pub(super) fn save(state: Persisted) {
+        match jobs() {
+            Some(jobs) => {
+                let _ = jobs.send(Job::Save(Box::new(state)));
+            }
+            // No thread: write here, as before.
+            None => write(&state, &mut None),
+        }
+    }
+
+    pub(super) fn flush() {
+        let Some(jobs) = jobs() else {
+            return;
+        };
+        let (done, wait) = sync_channel(1);
+        if jobs.send(Job::Flush(done)).is_ok() {
+            let _ = wait.recv();
+        }
+    }
+
+    fn run(jobs: Receiver<Job>) {
+        let mut written: Option<String> = None;
+        while let Ok(first) = jobs.recv() {
+            // Everything queued since: the newest state wins.
+            let (mut latest, mut flushes) = (None, Vec::new());
+            for job in std::iter::once(first).chain(jobs.try_iter()) {
+                match job {
+                    Job::Save(state) => latest = Some(state),
+                    Job::Flush(done) => flushes.push(done),
+                }
+            }
+            if let Some(state) = latest {
+                write(&state, &mut written);
+            }
+            for done in flushes {
+                let _ = done.send(());
+            }
+        }
+    }
+
+    /// Write `state` unless it is `written` already.
+    fn write(state: &Persisted, written: &mut Option<String>) {
+        let Ok(text) = serde_json::to_string_pretty(state) else {
+            return;
+        };
+        if written.as_ref() == Some(&text) {
+            return;
+        }
+        let Some(path) = state_path() else {
+            return;
+        };
         // Write a sibling file and rename it over the old one, so a crash or a
         // full disk mid-write never leaves a truncated state file behind.
-        let write = || -> std::io::Result<()> {
+        let result = (|| -> std::io::Result<()> {
             if let Some(dir) = path.parent() {
                 std::fs::create_dir_all(dir)?;
             }
             let tmp = path.with_extension("json.tmp");
-            std::fs::write(&tmp, text)?;
+            std::fs::write(&tmp, &text)?;
             std::fs::rename(&tmp, &path)
-        };
-        if let Err(err) = write() {
-            eprintln!("querymt-gpui: failed to save {}: {err}", path.display());
+        })();
+        match result {
+            Ok(()) => *written = Some(text),
+            Err(err) => eprintln!("querymt-gpui: failed to save {}: {err}", path.display()),
         }
-    }
-    #[cfg(target_family = "wasm")]
-    if let Some(storage) = web_sys::window().and_then(|w| w.local_storage().ok().flatten()) {
-        // Quota or private-mode failures are not actionable here; the next
-        // successful save rewrites the whole state.
-        let _ = storage.set_item("querymt-gpui:state", &text);
     }
 }
 

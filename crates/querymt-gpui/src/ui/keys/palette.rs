@@ -1097,39 +1097,39 @@ impl QmtApp {
     /// then last update, newest first.
     pub(super) fn session_rows<'a>(&self, cx: &'a App) -> Vec<&'a SessionSummary> {
         let store = self.store.read(cx);
-        let shown: HashMap<(&str, &str), usize> = self
+        let shown: crate::util::FastMap<(&str, &str), usize> = self
             .nav
             .shown
             .iter()
             .enumerate()
             .map(|(at, k)| ((k.agent.as_str(), k.session.as_str()), at))
             .collect();
-        let recent: HashMap<(&str, &str), usize> = store
+        let recent: crate::util::FastMap<(&str, &str), usize> = store
             .prefs()
             .recent_sessions
             .iter()
             .enumerate()
             .map(|(at, (agent, session))| ((agent.as_str(), session.as_str()), at))
             .collect();
-        let mut rows: Vec<&SessionSummary> = store
+        // Each row's rank is looked up once, not in every comparison: the
+        // lookups in the comparator were a third of a frame on a large
+        // catalog, and the palette builds its rows every frame it is open.
+        let mut rows: Vec<((usize, usize, bool), &SessionSummary)> = store
             .all_sessions()
             .into_iter()
             .filter(|s| s.root)
-            .collect();
-        rows.sort_by(|a, b| {
-            let key = |s: &SessionSummary| {
+            .map(|s| {
                 let at = (s.agent_id.as_str(), s.id.as_str());
-                (
+                let rank = (
                     shown.get(&at).copied().unwrap_or(usize::MAX),
                     recent.get(&at).copied().unwrap_or(usize::MAX),
                     !s.open,
-                )
-            };
-            key(a)
-                .cmp(&key(b))
-                .then_with(|| b.updated_at.cmp(&a.updated_at))
-        });
-        rows
+                );
+                (rank, s)
+            })
+            .collect();
+        rows.sort_by(|(x, a), (y, b)| x.cmp(y).then_with(|| b.updated_at.cmp(&a.updated_at)));
+        rows.into_iter().map(|(_, s)| s).collect()
     }
 
     /// The session scope: one group of at most [`SESSION_ROWS`] rows. A

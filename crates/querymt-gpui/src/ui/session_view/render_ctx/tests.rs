@@ -158,11 +158,11 @@ fn tool_output_lines_grow_with_the_code_size(cx: &mut gpui_kit::TestAppContext) 
 // key that decides when they are measured again.
 #[gpui_kit::test]
 fn the_code_size_is_part_of_the_row_key(cx: &mut gpui_kit::TestAppContext) {
-    use std::hash::{DefaultHasher, Hasher as _};
+    use std::hash::Hasher as _;
     let (_, mut rc) = agent_reply(cx, Density::Comfortable);
     let mut key = |scale: f32| {
         rc.mono_scale = scale;
-        let mut h = DefaultHasher::new();
+        let mut h = crate::util::FastHasher::default();
         rc.hash_globals(&mut h);
         h.finish()
     };
@@ -176,11 +176,11 @@ fn the_code_size_is_part_of_the_row_key(cx: &mut gpui_kit::TestAppContext) {
 // alone changes the row key.
 #[gpui_kit::test]
 fn the_interface_family_is_part_of_the_row_key(cx: &mut gpui_kit::TestAppContext) {
-    use std::hash::{DefaultHasher, Hasher as _};
+    use std::hash::Hasher as _;
     let (_, mut rc) = agent_reply(cx, Density::Comfortable);
     let mut key = |family: &str| {
         rc.sans = family.to_string().into();
-        let mut h = DefaultHasher::new();
+        let mut h = crate::util::FastHasher::default();
         rc.hash_globals(&mut h);
         h.finish()
     };

@@ -109,11 +109,12 @@ impl QmtApp {
                 (c.id.clone(), info)
             })
             .collect();
-        let roots: Vec<SessionSummary> = store
+        // By reference: the page reads the whole catalog every frame, and
+        // only the grouped rows are cloned, once.
+        let roots: Vec<&SessionSummary> = store
             .all_sessions()
             .into_iter()
             .filter(|s| s.root)
-            .cloned()
             .collect();
         let agent_name = |id: &str| agents.get(id).map(|a| a.name.as_str()).unwrap_or_default();
 
@@ -139,7 +140,7 @@ impl QmtApp {
             filters.location = LocationFilter::Any;
         }
         // The runtime can wait on work that does not require the user.
-        let needs_input: HashSet<(&str, &str)> = store
+        let needs_input: crate::util::FastSet<(&str, &str)> = store
             .requests()
             .iter()
             .filter(|r| r.is_pending() && !r.offline)
@@ -147,8 +148,9 @@ impl QmtApp {
             .collect();
         let refinements = filters.refinements(show_location);
         let unknown_lifecycle = roots.iter().filter(|s| !s.lifecycle_known).count();
-        let mut visible: Vec<SessionSummary> = roots
+        let mut visible: Vec<&SessionSummary> = roots
             .iter()
+            .copied()
             .filter(|s| {
                 matches_lifecycle(s, filters.resolution, filters.archive)
                     && matches_refinements(
@@ -158,14 +160,17 @@ impl QmtApp {
                     )
                     && matches_query(s, agent_name(&s.agent_id), query)
             })
-            .cloned()
             .collect();
         visible.sort_by(|a, b| b.updated_at.cmp(&a.updated_at));
 
         // Pinned, then recently opened, then workspaces by latest activity.
         // Pinned and recent rows also stay in their workspace group.
         let mut groups: Vec<Group> = Vec::new();
-        let pinned: Vec<SessionSummary> = visible.iter().filter(|s| s.pinned).cloned().collect();
+        let pinned: Vec<SessionSummary> = visible
+            .iter()
+            .filter(|s| s.pinned)
+            .map(|s| (*s).clone())
+            .collect();
         if !pinned.is_empty() {
             groups.push(Group {
                 key: PINNED_KEY.into(),
@@ -174,16 +179,19 @@ impl QmtApp {
                 sessions: pinned,
             });
         }
+        // Visible by `(agent, session)`, so the recent list (up to 50) does
+        // not scan the catalog once per entry.
+        let by_key: crate::util::FastMap<(&str, &str), &SessionSummary> = visible
+            .iter()
+            .map(|s| ((s.agent_id.as_str(), s.id.as_str()), *s))
+            .collect();
         let recent: Vec<SessionSummary> = store
             .prefs()
             .recent_sessions
             .iter()
-            .filter_map(|(agent, id)| {
-                visible
-                    .iter()
-                    .find(|s| &s.agent_id == agent && &s.id == id && !s.pinned)
-            })
-            .cloned()
+            .filter_map(|(agent, id)| by_key.get(&(agent.as_str(), id.as_str())))
+            .filter(|s| !s.pinned)
+            .map(|s| (*s).clone())
             .collect();
         if !recent.is_empty() {
             groups.push(Group {
@@ -193,23 +201,26 @@ impl QmtApp {
                 sessions: recent,
             });
         }
+        // Workspace groups by key, so each row does not scan the groups.
+        let mut workspace_ix: crate::util::FastMap<String, usize> = Default::default();
         for s in visible {
+            let s = s.clone();
             let cwd = s.group_cwd().to_string();
-            match groups
-                .iter_mut()
-                .find(|g| g.kind == GroupKind::Workspace && g.key == cwd)
-            {
-                Some(g) => g.sessions.push(s),
-                None => groups.push(Group {
-                    name: if cwd.is_empty() {
-                        "No workspace".into()
-                    } else {
-                        workspace_name(&cwd)
-                    },
-                    key: cwd,
-                    kind: GroupKind::Workspace,
-                    sessions: vec![s],
-                }),
+            match workspace_ix.get(&cwd) {
+                Some(&ix) => groups[ix].sessions.push(s),
+                None => {
+                    workspace_ix.insert(cwd.clone(), groups.len());
+                    groups.push(Group {
+                        name: if cwd.is_empty() {
+                            "No workspace".into()
+                        } else {
+                            workspace_name(&cwd)
+                        },
+                        key: cwd,
+                        kind: GroupKind::Workspace,
+                        sessions: vec![s],
+                    });
+                }
             }
         }
         let rc = RowCtx {

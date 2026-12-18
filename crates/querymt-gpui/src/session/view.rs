@@ -862,31 +862,45 @@ impl SessionView {
     }
 
     /// Message ids a workspace undo can still target.
+    #[cfg(test)]
     pub fn undoable(&self) -> HashSet<String> {
-        let turns = self.undo_turns();
-        let end = self.undo_frontier(&turns).unwrap_or(turns.len());
-        turns.into_iter().take(end).map(|t| t.id).collect()
+        self.undo_rows().1
     }
 
     /// The closing row (last agent or work row) of each undoable turn, with
     /// the turn's undo target.
+    #[cfg(test)]
     pub fn turn_users(&self) -> HashMap<usize, String> {
-        self.undo_turns()
-            .into_iter()
-            .filter_map(|t| Some((self.closing_row(&t.rows)?, t.id)))
-            .collect()
+        self.undo_rows().0
     }
 
     /// For each turn's closing row, the turn's (added, removed, files).
+    /// Read every frame: each turn is passed over once (it looked its turn
+    /// up again from the start for every closing row).
     pub fn turn_ends(&self) -> HashMap<usize, (usize, usize, usize)> {
         self.proj
             .turn_bounds()
             .into_iter()
             .filter_map(|(_, rows)| {
                 let ix = self.closing_row(&rows)?;
-                Some((ix, self.turn_change_stats(ix)))
+                Some((ix, self.change_stats(rows.start, ix)))
             })
             .collect()
+    }
+
+    /// [`Self::turn_users`], [`Self::undoable`] and [`Self::reverted_from`]
+    /// from one pass over the turns, for a frame that needs all three.
+    pub fn undo_rows(&self) -> (HashMap<usize, String>, HashSet<String>, Option<usize>) {
+        let turns = self.undo_turns();
+        let frontier = self.undo_frontier(&turns);
+        let reverted_from = frontier.map(|at| turns[at].rows.start);
+        let end = frontier.unwrap_or(turns.len());
+        let undoable = turns[..end].iter().map(|t| t.id.clone()).collect();
+        let users = turns
+            .into_iter()
+            .filter_map(|t| Some((self.closing_row(&t.rows)?, t.id)))
+            .collect();
+        (users, undoable, reverted_from)
     }
 
     /// Last agent or work row of a turn's rows.
@@ -1050,24 +1064,18 @@ impl SessionView {
             .join("\n\n")
     }
 
-    /// (added, removed, files) of the turn holding row `ix`, up to that row.
-    pub fn turn_change_stats(&self, ix: usize) -> (usize, usize, usize) {
-        let Some((_, rows)) = self.proj.turn_containing(ix) else {
-            return (0, 0, 0);
-        };
+    /// (added, removed, files) of rows `start..=end`, a turn up to its
+    /// closing row.
+    fn change_stats(&self, start: usize, end: usize) -> (usize, usize, usize) {
         let (mut adds, mut dels) = (0usize, 0usize);
-        let mut files: Vec<&str> = Vec::new();
-        for item in &self.items[rows.start..=ix] {
+        let mut files: HashSet<&str> = HashSet::new();
+        for item in &self.items[start..=end] {
             if let ItemKind::Work(entries) = &item.kind {
                 for e in entries {
                     if let WorkEntry::Tool(call) = e {
                         adds += call.stats.0;
                         dels += call.stats.1;
-                        for d in &call.diffs {
-                            if !files.contains(&d.path.as_str()) {
-                                files.push(&d.path);
-                            }
-                        }
+                        files.extend(call.diffs.iter().map(|d| d.path.as_str()));
                     }
                 }
             }

@@ -1196,6 +1196,35 @@ fn initial_details(store: &Entity<AgentsStore>, cx: &App) -> Option<String> {
         .flatten()
 }
 
+/// Renders of the main window per second, and the time they took, logged
+/// once a second while it renders more than [`BUSY_RENDERS`] times a second.
+/// "Slow app render" only sees one long render; a short one repeated many
+/// times a second (a ticking clock re-rendering the window) burns as much.
+fn note_render_rate(now_ms: f64, render_ms: f64) {
+    /// Renders a second above which the rate is logged.
+    const BUSY_RENDERS: u32 = 20;
+    thread_local! {
+        /// Start of the current second, renders in it and their total time.
+        static RATE: std::cell::Cell<(f64, u32, f64)> = const { std::cell::Cell::new((0., 0, 0.)) };
+    }
+    RATE.with(|rate| {
+        let (start, renders, total) = rate.get();
+        let elapsed = now_ms - start;
+        if elapsed < 1000. {
+            rate.set((start, renders + 1, total + render_ms));
+            return;
+        }
+        if renders > BUSY_RENDERS {
+            tracing::debug!(
+                render.per_second = f64::from(renders) * 1000. / elapsed,
+                render.total_ms = total,
+                "busy app renders"
+            );
+        }
+        rate.set((now_ms, 1, render_ms));
+    });
+}
+
 impl Render for QmtApp {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let p = *palette(cx);
@@ -1267,6 +1296,7 @@ impl Render for QmtApp {
         if render_ms > 16. {
             tracing::warn!(render.ms = render_ms, "slow app render");
         }
+        note_render_rate(render_started, render_ms);
 
         let root = v_flex()
             .track_focus(&self.app_focus)

@@ -15,7 +15,6 @@
 //! sessions; `>`, commands (Actions, Slash commands, Go to); `/` or `>/`, the
 //! open session's slash commands (see [`scope_of`]).
 
-use std::collections::HashMap;
 use std::rc::Rc;
 
 use gpui_kit::assets::IconName;

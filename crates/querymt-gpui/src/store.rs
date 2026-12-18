@@ -204,7 +204,7 @@ pub struct AgentsStore {
 
 impl AgentsStore {
     pub fn save(&self) {
-        save_persisted(&self.persisted());
+        save_persisted(self.persisted());
     }
 
     // ---- state --------------------------------------------------------------

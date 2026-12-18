@@ -116,13 +116,11 @@ impl StartView {
         let sessions = store.all_sessions();
         let running = sessions.iter().filter(|s| s.root && s.running()).count();
         let open_count = sessions.iter().filter(|s| s.root && s.open).count();
-        let mut recent: Vec<SessionSummary> = sessions
-            .into_iter()
-            .filter(|s| s.root && s.open)
-            .cloned()
-            .collect();
+        // Sorted by reference; only the four shown are cloned.
+        let mut recent: Vec<&SessionSummary> =
+            sessions.into_iter().filter(|s| s.root && s.open).collect();
         recent.sort_by(|a, b| b.updated_at.cmp(&a.updated_at));
-        recent.truncate(4);
+        let recent: Vec<SessionSummary> = recent.into_iter().take(4).cloned().collect();
 
         let launch_busy = app.start.launch.busy;
         let has_input = !prompt_empty || !app.start.attachments.is_empty();

@@ -337,7 +337,7 @@ pub(super) fn root_scope(remote_nodes: &[String]) -> Value {
 /// Merge listed sessions into `rt`, newest first; listed entries replace
 /// the known ones of the same id.
 pub(super) fn merge_sessions(rt: &mut AgentRuntime, listed: Vec<SessionSummary>) {
-    let ids: std::collections::HashSet<String> = listed.iter().map(|s| s.id.clone()).collect();
+    let ids: crate::util::FastSet<String> = listed.iter().map(|s| s.id.clone()).collect();
     let mut merged = listed;
     merged.extend(
         rt.catalog
@@ -345,6 +345,8 @@ pub(super) fn merge_sessions(rt: &mut AgentRuntime, listed: Vec<SessionSummary>)
             .drain(..)
             .filter(|s| !ids.contains(&s.id)),
     );
+    // Two runs that are each newest first already: the stable sort merges
+    // them in one pass instead of sorting the catalog again per page.
     merged.sort_by(|a, b| b.updated_at.cmp(&a.updated_at));
     rt.catalog.sessions = merged;
 }

@@ -305,6 +305,8 @@ fn run(app: Application, #[cfg(not(target_family = "wasm"))] args: CliArgs, pane
         cx.on_action(|_: &Quit, cx| cx.quit());
         #[cfg(not(target_family = "wasm"))]
         cx.on_app_quit(|_| async {
+            // Saves are written on their own thread: the last ones land first.
+            store::persist::flush_saves();
             // Local agents must not outlive the app (a leftover `qmtcode.exe`
             // also blocks the next Windows update).
             agent_lifetime::kill_all();
@@ -356,6 +358,7 @@ fn open_at_startup(store: Entity<store::AgentsStore>, panel_only: bool, cx: &mut
             }
             Err(error) => {
                 eprintln!("{}", startup_failure(&error));
+                store::persist::flush_saves();
                 agent_lifetime::kill_all();
                 std::process::exit(1);
             }

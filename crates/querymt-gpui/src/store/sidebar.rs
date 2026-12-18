@@ -183,10 +183,11 @@ impl AgentsStore {
     }
 
     /// What the orders depend on: which sessions are listed where, and
-    /// which agents have settled. Cheap, so a frame can check it.
+    /// which agents have settled. Cheap, so a frame can check it: one pass
+    /// over the catalog with [`crate::util::FastHasher`].
     fn sidebar_fingerprint(&self) -> u64 {
         use std::hash::{Hash, Hasher};
-        let mut h = std::collections::hash_map::DefaultHasher::new();
+        let mut h = crate::util::FastHasher::default();
         self.prefs.show_pinned_sidebar.hash(&mut h);
         for c in &self.configs {
             (c.id.as_str(), self.catalog_settled(&c.id)).hash(&mut h);
@@ -246,20 +247,23 @@ impl AgentsStore {
         let items: Vec<&SessionSummary> = self.sidebar_candidates(list);
         let order = self.prefs.sidebar_order(list);
         // By `(agent, session)`: no key is formatted per session per frame.
-        let rank: HashMap<(&str, &str), usize> = order
+        let rank: crate::util::FastMap<(&str, &str), usize> = order
             .iter()
             .enumerate()
             .filter_map(|(ix, k)| Some((k.split_once('/')?, ix)))
             .collect();
-        let place = |s: &SessionSummary| rank.get(&(s.agent_id.as_str(), s.id.as_str())).copied();
-        let mut ix: Vec<usize> = (0..items.len()).collect();
-        ix.sort_by(|&a, &b| match (place(items[a]), place(items[b])) {
-            (Some(x), Some(y)) => x.cmp(&y),
-            (Some(_), None) => std::cmp::Ordering::Less,
-            (None, Some(_)) => std::cmp::Ordering::Greater,
-            (None, None) => items[b].updated_at.cmp(&items[a].updated_at),
-        });
-        ix.into_iter().map(|i| items[i]).collect()
+        // Each session's place is looked up once, not in every comparison
+        // (the lookups in the comparator were most of a busy frame).
+        // Unplaced sessions follow, newest first.
+        let mut placed: Vec<(usize, &SessionSummary)> = items
+            .into_iter()
+            .map(|s| {
+                let at = rank.get(&(s.agent_id.as_str(), s.id.as_str()));
+                (at.copied().unwrap_or(usize::MAX), s)
+            })
+            .collect();
+        placed.sort_by(|(x, a), (y, b)| x.cmp(y).then_with(|| b.updated_at.cmp(&a.updated_at)));
+        placed.into_iter().map(|(_, s)| s).collect()
     }
 
     /// Drop `key` before `target` in `list`, or after it with `after`.
