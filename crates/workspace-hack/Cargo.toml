@@ -89,7 +89,6 @@ jiff = { version = "0.2", features = ["serde"] }
 jsonschema = { version = "0.61" }
 kameo = { version = "0.22", features = ["remote"] }
 lazy_static = { version = "1", default-features = false, features = ["spin_no_std"] }
-libp2p = { version = "0.56", default-features = false, features = ["cbor", "kad", "macros", "mdns", "noise", "quic", "request-response", "tcp", "tokio", "yamux"] }
 libp2p-iroh = { git = "https://github.com/querymt/libp2p-iroh.git", branch = "iroh_v1", features = ["metrics"] }
 litemap = { version = "0.8", default-features = false, features = ["alloc"] }
 log = { version = "0.4", default-features = false, features = ["std"] }
@@ -300,7 +299,6 @@ hyper-util = { version = "0.1", default-features = false, features = ["client-pr
 libc = { version = "0.2", features = ["extra_traits"] }
 linux-raw-sys = { version = "0.12", default-features = false, features = ["auxvec", "elf", "errno", "general", "if_ether", "ioctl", "net", "netlink", "no_std", "prctl", "xdp"] }
 mio = { version = "1", features = ["net", "os-ext"] }
-netlink-proto = { version = "0.12" }
 num = { version = "0.4" }
 once_cell = { version = "1", default-features = false, features = ["critical-section"] }
 reqwest-594e8ee84c453af0 = { package = "reqwest", version = "0.13", default-features = false, features = ["http2"] }

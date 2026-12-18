@@ -1,0 +1,39 @@
+### k-ts: cargo check -p querymt-agent-kernel --features test-support
+   Compiling rmcp v3.11.0
+    Checking opentelemetry v0.33.1
+    Checking predicates-core v1.0.10
+   Compiling mockall_derive v0.15.0
+   Compiling mockall v0.15.0
+    Checking termtree v0.5.1
+    Checking fragile v2.1.0
+    Checking downcast v0.11.0
+    Checking rusqlite v0.43.0
+    Checking predicates v3.1.4
+    Checking predicates-tree v1.0.13
+    Checking opentelemetry_sdk v0.33.1
+    Checking opentelemetry-http v0.33.1
+    Checking tracing-opentelemetry v0.34.0
+    Checking opentelemetry-appender-tracing v0.33.1
+    Checking opentelemetry-proto v0.33.1
+    Checking opentelemetry-otlp v0.33.1
+    Checking querymt-utils v0.6.0 (/private/tmp/m10-hd/crates/querymt-utils)
+    Checking querymt v0.6.0 (/private/tmp/m10-hd/crates/querymt)
+    Checking querymt-agent-protocol-types v0.6.0 (/private/tmp/m10-hd/crates/agent-protocol-types)
+    Checking querymt-remote v0.6.0 (/private/tmp/m10-hd/crates/querymt-remote)
+    Checking querymt-agent-core v0.6.0 (/private/tmp/m10-hd/crates/agent-core)
+    Checking querymt-agent-index v0.6.0 (/private/tmp/m10-hd/crates/agent-index)
+    Checking querymt-agent-sqlite v0.6.0 (/private/tmp/m10-hd/crates/agent-sqlite)
+    Checking querymt-agent-knowledge v0.6.0 (/private/tmp/m10-hd/crates/agent-knowledge)
+    Checking querymt-agent-services v0.6.0 (/private/tmp/m10-hd/crates/agent-services)
+    Checking querymt-agent-config v0.6.0 (/private/tmp/m10-hd/crates/agent-config)
+    Checking querymt-agent-kernel v0.6.0 (/private/tmp/m10-hd/crates/agent-kernel)
+warning: unused dependency `moka`
+  --> crates/agent-kernel/Cargo.toml:69:1
+   |
+69 | moka = { version = "0.12", features = ["future", "sync"] }
+   | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   |
+   = note: `cargo::unused_dependencies` is set to `warn` by default
+help: consider removing the dependency on `moka`
+warning: `querymt-agent-kernel` (manifest) generated 1 warning
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 30.52s

@@ -1,0 +1,22 @@
+### mesh-ts: cargo check -p querymt-agent-mesh --features test-support
+    Checking opentelemetry v0.33.1
+    Checking rmcp v3.11.0
+    Checking opentelemetry_sdk v0.33.1
+    Checking opentelemetry-http v0.33.1
+    Checking tracing-opentelemetry v0.34.0
+    Checking opentelemetry-appender-tracing v0.33.1
+    Checking opentelemetry-proto v0.33.1
+    Checking opentelemetry-otlp v0.33.1
+    Checking querymt-utils v0.6.0 (/private/tmp/m10-hd/crates/querymt-utils)
+    Checking querymt v0.6.0 (/private/tmp/m10-hd/crates/querymt)
+    Checking querymt-agent-protocol-types v0.6.0 (/private/tmp/m10-hd/crates/agent-protocol-types)
+    Checking querymt-remote v0.6.0 (/private/tmp/m10-hd/crates/querymt-remote)
+    Checking querymt-agent-core v0.6.0 (/private/tmp/m10-hd/crates/agent-core)
+    Checking querymt-agent-index v0.6.0 (/private/tmp/m10-hd/crates/agent-index)
+    Checking querymt-agent-sqlite v0.6.0 (/private/tmp/m10-hd/crates/agent-sqlite)
+    Checking querymt-agent-knowledge v0.6.0 (/private/tmp/m10-hd/crates/agent-knowledge)
+    Checking querymt-agent-services v0.6.0 (/private/tmp/m10-hd/crates/agent-services)
+    Checking querymt-agent-config v0.6.0 (/private/tmp/m10-hd/crates/agent-config)
+    Checking querymt-agent-kernel v0.6.0 (/private/tmp/m10-hd/crates/agent-kernel)
+    Checking querymt-agent-mesh v0.6.0 (/private/tmp/m10-hd/crates/agent-mesh)
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 43.70s

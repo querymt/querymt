@@ -92,3 +92,51 @@ jobs:
           flags: querymt-remote
           verbose: true
           fail_ci_if_error: false
+
+  # The library must build on its own with only the features it declares, in
+  # each of the five forms below. The workspace-hack crate unifies third-party
+  # features across the stack and would hide a missing feature, so it is
+  # disabled here (only in this job's checkout).
+  standalone:
+    name: Standalone (feature forms)
+    runs-on: ubuntu-latest
+    if: github.actor != 'renovate[bot]'  # handled by renovate-hakari.yml
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v7
+
+      - name: Set up Rust
+        uses: ./.github/actions/rust-setup
+        with:
+          cache-key: querymt-remote-standalone
+
+      - name: Install cargo-hakari
+        uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-hakari
+
+      - name: Disable workspace-hack
+        run: cargo hakari disable
+
+      # Every form is run and every failing form is reported, not only the first.
+      - name: Check every feature form of querymt-remote (library only)
+        run: |
+          failed=0
+          for flags in \
+            "--no-default-features" \
+            "--features test-support" \
+            "--features qr" \
+            "--features kameo-mesh" \
+            "--all-features"; do
+            echo "::group::cargo check -p querymt-remote --lib ${flags}"
+            # shellcheck disable=SC2086
+            if ! cargo check -p querymt-remote --lib ${flags}; then
+              echo "::error::cargo check -p querymt-remote --lib ${flags} failed"
+              failed=1
+            fi
+            echo "::endgroup::"
+          done
+          if [ "$failed" -ne 0 ]; then
+            exit 1
+          fi

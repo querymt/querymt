@@ -1,0 +1,115 @@
+# runner.sh sccache all; dry-run=0; measuring worktree /Users/wiking/.qmt/worktrees/f75e5920a7749002/01a28519-90a9-71c6-b694-348a6bd33656; log /Users/wiking/.qmt/worktrees/f75e5920a7749002/01a28519-90a9-71c6-b694-348a6bd33656/openspec/changes/split-runtime-into-kernel-and-extensions/measure-10.8/raw-sccache.tsv
+# PYO3_PYTHON=/opt/homebrew/bin/python3.15 (as in 10.1 and 8.10)
+# X = commit ca4852a41; git worktree list | wc -l = 39 (must be the same at the end)
+# session order: 1 X, 2 Y, 3 Y, 4 X (the first of each variant is the warm-up, the second is the measured one)
+# session s1: variant X, commit ca4852a41, wrapper as the environment has it; cold commands only
+# worktree /tmp/m10-8-s1-X, empty target /tmp/m10-8-s1-X-target
+# no .cargo in /tmp/.cargo, /private/.cargo, /private/tmp/.cargo
+# CARGO_INCREMENTAL must be unset (exit 7 otherwise)
+# CARGO_BUILD_BUILD_DIR must be unset (exit 7 otherwise)
+# RUSTC_WRAPPER=sccache
+Filesystem      Size    Used   Avail Capacity iused ifree %iused  Mounted on
+/dev/disk3s5   926Gi   793Gi   106Gi    89%    9.4M  1.1G    1%   /System/Volumes/Data
+Preparing worktree (detached HEAD ca4852a41)
+HEAD is now at ca4852a41 Add the measure-10.8 scripts, the Y patch and the dry-run output (task 10.8)
+cargo configs read: /private/tmp/m10-8-s1-X/.cargo/config.toml
+# s1-X cold/t-kernel (output captured) starts 01:42:46
+# wait_idle 01:44:19: load 8.81, processes: none, waited 0 s of 900 s
+# wait_idle 01:44:34: load 7.10, processes: none, waited 15 s of 900 s
+# wait_idle 01:44:49: load 6.13, processes: none, waited 30 s of 900 s
+# wait_idle 01:45:05: load 5.49, processes: none, waited 45 s of 900 s
+# wait_idle 01:45:20: load 4.43, processes: none, waited 60 s of 900 s
+# wait_idle 01:45:35: load 3.80, processes: none, waited 75 s of 900 s
+# wait_idle 01:45:50: load 3.19, processes: none, waited 90 s of 900 s
+# s1-X cold/t-mesh (output captured) starts 01:46:05
+# wait_idle 01:47:56: load 4.97, processes: none, waited 0 s of 900 s
+# wait_idle 01:48:12: load 4.50, processes: none, waited 15 s of 900 s
+# wait_idle 01:48:27: load 3.79, processes: none, waited 30 s of 900 s
+# wait_idle 01:48:42: load 3.24, processes: none, waited 45 s of 900 s
+# s1-X cold/t-agent (output captured) starts 01:48:57
+# session s2: variant Y, commit ca4852a41 + y-exclusion.patch, wrapper as the environment has it; cold commands only
+# worktree /tmp/m10-8-s2-Y, empty target /tmp/m10-8-s2-Y-target
+# no .cargo in /tmp/.cargo, /private/.cargo, /private/tmp/.cargo
+# CARGO_INCREMENTAL must be unset (exit 7 otherwise)
+# CARGO_BUILD_BUILD_DIR must be unset (exit 7 otherwise)
+# RUSTC_WRAPPER=sccache
+Filesystem      Size    Used   Avail Capacity iused ifree %iused  Mounted on
+/dev/disk3s5   926Gi   793Gi   106Gi    89%    9.4M  1.1G    1%   /System/Volumes/Data
+Preparing worktree (detached HEAD ca4852a41)
+HEAD is now at ca4852a41 Add the measure-10.8 scripts, the Y patch and the dry-run output (task 10.8)
+cargo configs read: /private/tmp/m10-8-s2-Y/.cargo/config.toml
+# s2-Y cold/t-kernel (output captured) starts 01:49:59
+# wait_idle 01:51:23: load 5.34, processes: none, waited 0 s of 900 s
+# wait_idle 01:51:38: load 4.45, processes: none, waited 15 s of 900 s
+# wait_idle 01:51:53: load 3.70, processes: none, waited 30 s of 900 s
+# wait_idle 01:52:08: load 3.02, processes: none, waited 45 s of 900 s
+# s2-Y cold/t-mesh (output captured) starts 01:52:23
+# wait_idle 01:54:14: load 3.77, processes: none, waited 0 s of 900 s
+# wait_idle 01:54:29: load 3.01, processes: none, waited 15 s of 900 s
+# wait_idle 01:54:44: load 3.47, processes: none, waited 30 s of 900 s
+# s2-Y cold/t-agent (output captured) starts 01:55:00
+# session s3: variant Y, commit ca4852a41 + y-exclusion.patch, wrapper as the environment has it; cold commands only
+# worktree /tmp/m10-8-s3-Y, empty target /tmp/m10-8-s3-Y-target
+# no .cargo in /tmp/.cargo, /private/.cargo, /private/tmp/.cargo
+# CARGO_INCREMENTAL must be unset (exit 7 otherwise)
+# CARGO_BUILD_BUILD_DIR must be unset (exit 7 otherwise)
+# RUSTC_WRAPPER=sccache
+Filesystem      Size    Used   Avail Capacity iused ifree %iused  Mounted on
+/dev/disk3s5   926Gi   793Gi   106Gi    89%    9.4M  1.1G    1%   /System/Volumes/Data
+Preparing worktree (detached HEAD ca4852a41)
+HEAD is now at ca4852a41 Add the measure-10.8 scripts, the Y patch and the dry-run output (task 10.8)
+cargo configs read: /private/tmp/m10-8-s3-Y/.cargo/config.toml
+# s3-Y cold/t-kernel (output captured) starts 01:56:02
+# wait_idle 01:57:35: load 6.61, processes: none, waited 0 s of 900 s
+# wait_idle 01:57:50: load 5.91, processes: none, waited 15 s of 900 s
+# wait_idle 01:58:05: load 5.24, processes: none, waited 30 s of 900 s
+# wait_idle 01:58:20: load 4.89, processes: none, waited 45 s of 900 s
+# wait_idle 01:58:35: load 4.04, processes: none, waited 60 s of 900 s
+# wait_idle 01:58:50: load 4.13, processes: none, waited 75 s of 900 s
+# wait_idle 01:59:05: load 3.73, processes: none, waited 90 s of 900 s
+# wait_idle 01:59:20: load 3.36, processes: none, waited 105 s of 900 s
+# s3-Y cold/t-mesh (output captured) starts 01:59:35
+# wait_idle 02:01:37: load 6.97, processes: none, waited 0 s of 900 s
+# wait_idle 02:01:52: load 5.87, processes: none, waited 15 s of 900 s
+# wait_idle 02:02:07: load 4.80, processes: none, waited 30 s of 900 s
+# wait_idle 02:02:22: load 3.94, processes: none, waited 45 s of 900 s
+# wait_idle 02:02:37: load 3.97, processes: none, waited 60 s of 900 s
+# wait_idle 02:02:52: load 3.90, processes: none, waited 75 s of 900 s
+# wait_idle 02:03:07: load 3.47, processes: none, waited 90 s of 900 s
+# wait_idle 02:03:22: load 3.13, processes: none, waited 105 s of 900 s
+# s3-Y cold/t-agent (output captured) starts 02:03:37
+# session s4: variant X, commit ca4852a41, wrapper as the environment has it; cold commands only
+# worktree /tmp/m10-8-s4-X, empty target /tmp/m10-8-s4-X-target
+# no .cargo in /tmp/.cargo, /private/.cargo, /private/tmp/.cargo
+# CARGO_INCREMENTAL must be unset (exit 7 otherwise)
+# CARGO_BUILD_BUILD_DIR must be unset (exit 7 otherwise)
+# RUSTC_WRAPPER=sccache
+Filesystem      Size    Used   Avail Capacity iused ifree %iused  Mounted on
+/dev/disk3s5   926Gi   793Gi   106Gi    89%    9.4M  1.1G    1%   /System/Volumes/Data
+# wait_idle 02:04:45: load 3.97, processes: none, waited 0 s of 900 s
+# wait_idle 02:05:00: load 3.84, processes: none, waited 15 s of 900 s
+# wait_idle 02:05:15: load 3.29, processes: none, waited 30 s of 900 s
+Preparing worktree (detached HEAD ca4852a41)
+HEAD is now at ca4852a41 Add the measure-10.8 scripts, the Y patch and the dry-run output (task 10.8)
+cargo configs read: /private/tmp/m10-8-s4-X/.cargo/config.toml
+# s4-X cold/t-kernel (output captured) starts 02:05:30
+# wait_idle 02:07:05: load 7.28, processes: none, waited 0 s of 900 s
+# wait_idle 02:07:20: load 6.52, processes: none, waited 15 s of 900 s
+# wait_idle 02:07:35: load 5.60, processes: none, waited 30 s of 900 s
+# wait_idle 02:07:50: load 5.39, processes: none, waited 45 s of 900 s
+# wait_idle 02:08:05: load 5.35, processes: none, waited 60 s of 900 s
+# wait_idle 02:08:20: load 6.76, processes: none, waited 75 s of 900 s
+# wait_idle 02:08:35: load 5.40, processes: none, waited 90 s of 900 s
+# wait_idle 02:08:50: load 4.36, processes: none, waited 105 s of 900 s
+# wait_idle 02:09:05: load 3.98, processes: none, waited 120 s of 900 s
+# wait_idle 02:09:20: load 3.23, processes: none, waited 135 s of 900 s
+# s4-X cold/t-mesh (output captured) starts 02:09:35
+# wait_idle 02:11:36: load 5.32, processes: none, waited 0 s of 900 s
+# wait_idle 02:11:51: load 4.49, processes: none, waited 15 s of 900 s
+# wait_idle 02:12:06: load 3.78, processes: none, waited 30 s of 900 s
+# wait_idle 02:12:21: load 3.31, processes: none, waited 45 s of 900 s
+# wait_idle 02:12:36: load 3.58, processes: none, waited 60 s of 900 s
+# wait_idle 02:12:51: load 3.20, processes: none, waited 75 s of 900 s
+# s4-X cold/t-agent (output captured) starts 02:13:06
+# git worktree list | wc -l = 39
+# done

@@ -284,28 +284,6 @@ impl Actor for SessionActor {
         Ok(args)
     }
 
-    async fn on_link_died(
-        &mut self,
-        _actor_ref: kameo::actor::WeakActorRef<Self>,
-        id: kameo::actor::ActorId,
-        reason: kameo::error::ActorStopReason,
-    ) -> Result<std::ops::ControlFlow<kameo::error::ActorStopReason>, Self::Error> {
-        use kameo::error::ActorStopReason;
-        use std::ops::ControlFlow;
-        Ok(match reason {
-            ActorStopReason::Normal | ActorStopReason::SupervisorRestart => {
-                ControlFlow::Continue(())
-            }
-            ActorStopReason::PeerDisconnected => {
-                ControlFlow::Break(ActorStopReason::PeerDisconnected)
-            }
-            reason => ControlFlow::Break(ActorStopReason::LinkDied {
-                id,
-                reason: Box::new(reason),
-            }),
-        })
-    }
-
     /// Release the session's ordered event stream once everything emitted so
     /// far is persisted, so stopped sessions do not keep a writer task alive.
     async fn on_stop(

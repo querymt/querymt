@@ -7,7 +7,7 @@ description = "Reusable mesh and remote provider primitives for QueryMT"
 
 [features]
 default = []
-kameo-mesh = ["dep:libp2p", "dep:libp2p-iroh", "dep:iroh", "dep:moka"]
+kameo-mesh = ["dep:libp2p", "dep:libp2p-iroh", "dep:iroh", "dep:moka", "kameo/remote"]
 iroh-metrics = ["kameo-mesh", "iroh/metrics", "libp2p-iroh/metrics"]
 qr = ["dep:qrcode"]
 # A node can send sharing requests to itself: they go to its own inbound router.
@@ -28,7 +28,7 @@ cbor4ii = { version = "1.0", features = ["serde1", "use_std"] }
 futures-util = "0.3"
 querymt = { path = "../querymt", default-features = false, features = ["runtime"] }
 querymt-utils = { path = "../querymt-utils", features = ["providers"] }
-kameo = { version = "0.22", features = ["remote"] }
+kameo = "0.22"
 tokio = { version = "1.0", features = ["macros", "rt", "sync", "time"] }
 tokio-stream = "0.1"
 tokio-util = "0.7"
@@ -40,7 +40,7 @@ moka = { version = "0.12", features = ["sync"], optional = true }
 qrcode = { version = "0.15", optional = true }
 thiserror = "2.0"
 hex = "0.4"
-uuid = { version = "1.18", features = ["v4", "v7"] }
+uuid = { version = "1.18", features = ["v4", "v7", "serde"] }
 anyhow = "1.0"
 tempfile = "3"
 time.workspace = true

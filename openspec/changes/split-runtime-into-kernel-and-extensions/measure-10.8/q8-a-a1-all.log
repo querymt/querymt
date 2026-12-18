@@ -1,0 +1,3 @@
+### a1-all: cargo check -p querymt-remote --all-features
+    Checking querymt-remote v0.6.0 (/Users/wiking/.qmt/worktrees/f75e5920a7749002/01a28519-90a9-71c6-b694-348a6bd33656/crates/querymt-remote)
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 1.23s

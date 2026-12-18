@@ -1,0 +1,38 @@
+# Q9 point 4 classification and the 17-to-25 count, checked with cargo tree (read-only; head f6cc728e0; aarch64-apple-darwin)
+# method: cargo tree --locked --offline --target aarch64-apple-darwin -e normal,build,dev --prune querymt-workspace-hack
+#   closure = -p querymt-agent-kernel --prefix none --format "{p}"; hack lines = [dependencies], [build-dependencies], [target.aarch64-apple-darwin.*]; renamed lines by package name
+# X (clean tree): kernel closure 663 names; 262 hack lines; outside the closure 34 lines, 23 names:
+#   aead base16ct bytemuck cipher criterion gimli id-arena iroh iroh-metrics iroh-relay libp2p-iroh noq noq-proto object postcard pulley-interpreter rust-embed-utils rustc-demangle scrypt wasm-encoder wasmparser wasmtime-environ wasmtime-internal-core
+#   = 17 names plus the six crates of the seven excluded ones that have a line outside the closure (iroh, iroh-metrics, iroh-relay, libp2p-iroh, noq, noq-proto); extism, sigstore not in the closure; kameo and libp2p in it.
+# Y (y-exclusion.patch applied, sha256 4d6ff8bc...f54f322): kernel closure 584 names; 255 hack lines; outside the closure 37 lines, 25 names; extism, sigstore, libp2p not in the closure; kameo in it:
+#   aead base16ct bytemuck cipher criterion curve25519-dalek der ed25519 ed25519-dalek gimli hmac id-arena object pkcs8 postcard pulley-interpreter rust-embed-utils rustc-demangle scrypt signature spki wasm-encoder wasmparser wasmtime-environ wasmtime-internal-core
+# the 8 names Y has and X (17) has not: curve25519-dalek der ed25519 ed25519-dalek hmac pkcs8 signature spki. At X each is in the kernel closure; path (cargo tree -p querymt-agent-kernel -i ed25519-dalek@2.2.0 at X):
+#   ed25519-dalek <- libp2p-identity <- libp2p <- kameo <- querymt-agent-kernel (and querymt-remote, querymt-agent-index); the kernel's own line is kameo = "0.22" (no remote), the hack line kameo = { features = ["remote"] } turns it on.
+# who enables the plugin host: querymt feature extism_host <- dynamic-plugins <- querymt feature desktop (querymt-cli, querymt-py), querymt-agent feature plugin-loaders, querymt-agent-providers feature plugin-loaders. The mesh is not among them.
+# per name at Y: workspace inverse tree (-i name@version, every version), which of extism, sigstore, criterion, rust-embed, libp2p, iroh, kameo, openidconnect reach it:
+# (the "ws:querymt-agent-kernel" and "kernel:" tokens come from the whole-workspace feature unification and from the root line of the inverse tree; they say nothing about the kernel's own closure)
+aead                 versions 0.5.2,0.6.1 : ws:iroh ws:querymt-agent-kernel ws:querymt-agent-mesh ws:sigstore
+base16ct             versions 0.2.0,1.0.0 : ws:iroh ws:openidconnect ws:querymt-agent-kernel ws:querymt-agent-mesh ws:sigstore
+bytemuck             versions 1.25.2 : ws:criterion ws:extism ws:querymt-agent-kernel ws:querymt-agent-mesh
+cipher               versions 0.4.4,0.5.2 : ws:iroh ws:querymt-agent-kernel ws:querymt-agent-mesh ws:sigstore
+criterion            versions 0.8.2 : kernel:criterion ws:criterion ws:querymt-agent-kernel ws:querymt-agent-mesh
+curve25519-dalek     versions 4.1.3,5.0.0 : ws:iroh ws:kameo ws:libp2p ws:openidconnect ws:querymt-agent-kernel ws:querymt-agent-mesh ws:sigstore
+der                  versions 0.7.10,0.8.3 : ws:iroh ws:kameo ws:libp2p ws:openidconnect ws:querymt-agent-kernel ws:querymt-agent-mesh ws:sigstore
+ed25519              versions 2.2.3,3.0.0 : ws:iroh ws:kameo ws:libp2p ws:openidconnect ws:querymt-agent-kernel ws:querymt-agent-mesh ws:sigstore
+ed25519-dalek        versions 2.2.0,3.0.0 : ws:iroh ws:kameo ws:libp2p ws:openidconnect ws:querymt-agent-kernel ws:querymt-agent-mesh ws:sigstore
+gimli                versions 0.33.0,0.34.0 : ws:extism ws:querymt-agent-kernel ws:querymt-agent-mesh
+hmac                 versions 0.12.1,0.13.0 : ws:iroh ws:kameo ws:libp2p ws:openidconnect ws:querymt-agent-kernel ws:querymt-agent-mesh ws:sigstore
+id-arena             versions 2.3.0 : ws:extism ws:querymt-agent-kernel ws:querymt-agent-mesh
+object               versions 0.40.0 : ws:extism ws:querymt-agent-kernel ws:querymt-agent-mesh
+pkcs8                versions 0.10.2,0.11.0 : ws:iroh ws:kameo ws:libp2p ws:openidconnect ws:querymt-agent-kernel ws:querymt-agent-mesh ws:sigstore
+postcard             versions 1.1.3 : ws:extism ws:iroh ws:querymt-agent-kernel ws:querymt-agent-mesh
+pulley-interpreter   versions 49.0.3 : ws:extism ws:querymt-agent-kernel ws:querymt-agent-mesh
+rust-embed-utils     versions 8.13.0 : ws:rust-embed
+rustc-demangle       versions 0.1.28 : ws:extism ws:querymt-agent-kernel ws:querymt-agent-mesh
+scrypt               versions 0.12.0 : ws:iroh ws:querymt-agent-kernel ws:querymt-agent-mesh ws:sigstore
+signature            versions 2.2.0,3.0.0 : ws:iroh ws:kameo ws:libp2p ws:openidconnect ws:querymt-agent-kernel ws:querymt-agent-mesh ws:sigstore
+spki                 versions 0.7.3,0.8.1 : ws:iroh ws:kameo ws:libp2p ws:openidconnect ws:querymt-agent-kernel ws:querymt-agent-mesh ws:sigstore
+wasm-encoder         versions 0.258.3,0.262.0 : ws:extism ws:querymt-agent-kernel ws:querymt-agent-mesh
+wasmparser           versions 0.258.3 : ws:extism ws:querymt-agent-kernel ws:querymt-agent-mesh
+wasmtime-environ     versions 49.0.3 : ws:extism ws:querymt-agent-kernel ws:querymt-agent-mesh
+wasmtime-internal-core versions 49.0.3 : ws:extism ws:querymt-agent-kernel ws:querymt-agent-mesh

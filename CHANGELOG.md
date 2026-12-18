@@ -574,6 +574,31 @@
   `querymt/elicitation/listPendingSessions` and
   `querymt/elicitation/attachSession`, called through the Rust API, answer the
   error a connection without recovery support gets, not method-not-found.
+- **BREAKING (Cargo feature, `querymt-remote`): the remote provider host,
+  provider share, stream router and transport helpers need `kameo-mesh`.**
+  Without `kameo-mesh`, `querymt-remote` no longer has the modules
+  `provider_host_actor`, `provider_host_support`, `provider_share`,
+  `provider_stream_router` and `provider_transport`, nor their exports at the
+  crate root (`ProviderHostActor`, `StreamReceiverActor`,
+  `build_provider_for_request`, `merge_remote_provider_params`,
+  `params_for_remote_provider`, `ProviderShare`, `AttachStreamConsumer`,
+  `DetachStreamConsumer`, `ProviderStreamRouterActor`, `RegisterRequest`,
+  `RouterError`, `remote_send_error_base`,
+  `remote_send_error_to_llm_error_no_handler` and `should_retry_remote_send`),
+  nor `GetProviderCatalog`, `ProviderCatalogActor` and
+  `fallback_provider_host_catalog`, nor the functions `destination_is_gone`,
+  `classify_remote_send_error`, `classify_infallible_remote_send_error` and
+  `classify_remote_send_error_with_timeout_message`. All of them were available
+  without a feature in 1.0.0. `querymt-remote` now turns on `kameo`'s `remote`
+  feature only with `kameo-mesh`. A crate that relied on `querymt-remote` to
+  turn it on enables `kameo-mesh`, or `remote` on its own `kameo` dependency.
+  `RemoteTransportFailure`, `RemoteTransportFailureKind`, `DeliveryCertainty`
+  and the catalog data types (`ProviderCatalogEntry`, `ProviderCatalogNodeInfo`,
+  `ProviderCatalogSnapshot`, `ProviderCatalogBackend`) stay available without a
+  feature. A crate that uses any of the items above enables `kameo-mesh` on
+  `querymt-remote`, which also builds `libp2p`, `libp2p-iroh` and `iroh`.
+  `querymt-agent` with its `remote` feature and `querymt-agent-mesh` already
+  enable it and need no change.
 - **Long `shell` output keeps its end.** Output over the tool output limits now
   keeps the exit status and the last lines of stdout and stderr, instead of the
   first 50 KB of the JSON result. The complete output is saved as plain text.

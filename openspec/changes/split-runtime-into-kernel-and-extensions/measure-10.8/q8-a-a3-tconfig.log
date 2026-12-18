@@ -1,0 +1,278 @@
+### a3-tconfig: cargo t-config
+   Compiling querymt-utils v0.6.0 (/Users/wiking/.qmt/worktrees/f75e5920a7749002/01a28519-90a9-71c6-b694-348a6bd33656/crates/querymt-utils)
+   Compiling querymt-remote v0.6.0 (/Users/wiking/.qmt/worktrees/f75e5920a7749002/01a28519-90a9-71c6-b694-348a6bd33656/crates/querymt-remote)
+   Compiling querymt-agent-services v0.6.0 (/Users/wiking/.qmt/worktrees/f75e5920a7749002/01a28519-90a9-71c6-b694-348a6bd33656/crates/agent-services)
+   Compiling querymt-agent-config v0.6.0 (/Users/wiking/.qmt/worktrees/f75e5920a7749002/01a28519-90a9-71c6-b694-348a6bd33656/crates/agent-config)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 12.04s
+────────────
+ Nextest run ID 45afabbc-373d-477d-b9f6-031a7c9089e7 with nextest profile: default
+    Starting 267 tests across 2 binaries (1 test skipped)
+        PASS [   0.022s] (  1/267) querymt-agent-config config::skill_permissions::tests::test_exact_takes_precedence
+        PASS [   0.022s] (  2/267) querymt-agent-config config::skill_permissions::tests::test_catch_all
+        PASS [   0.022s] (  3/267) querymt-agent-config config::permissions::tests::stricter_orders_every_call_over_session_over_none
+        PASS [   0.022s] (  4/267) querymt-agent-config config::skill_permissions::tests::test_mcp_unconfigured_asks_and_catch_all_allow_does_not_admit
+        PASS [   0.022s] (  5/267) querymt-agent-config config::skill_permissions::tests::test_exact_match
+        PASS [   0.023s] (  6/267) querymt-agent-config config::skill_permissions::tests::test_overlapping_wildcards_use_the_longest_prefix
+        PASS [   0.022s] (  7/267) querymt-agent-config config::skill_permissions::tests::test_empty_pattern
+        PASS [   0.023s] (  8/267) querymt-agent-config config::skill_permissions::tests::test_default_allow
+        PASS [   0.023s] (  9/267) querymt-agent-config config::skill_permissions::tests::test_mcp_catch_all_deny_and_server_wildcards
+        PASS [   0.023s] ( 10/267) querymt-agent-config config::permissions::tests::zero_timeout_and_unknown_keys_are_rejected
+        PASS [   0.023s] ( 11/267) querymt-agent-config config::delegates::debug_tests::debug_output_redacts_the_api_key
+        PASS [   0.023s] ( 12/267) querymt-agent-config config::skill_permissions::tests::test_wildcard_match
+        PASS [   0.024s] ( 13/267) querymt-agent-config config::permissions::tests::timeout_converts_to_a_duration
+        PASS [   0.024s] ( 14/267) querymt-agent-config config::permissions::tests::always_ask_wins_over_ask_wins_over_none
+        PASS [   0.016s] ( 15/267) querymt-agent-config config::tests::delegate_repository_knowledge_defaults_to_no_override
+        PASS [   0.016s] ( 16/267) querymt-agent-config config::tests::delegate_vars_merge_order
+        PASS [   0.017s] ( 17/267) querymt-agent-config config::tests::delegate_delivery_override_accepts_valid_values
+        PASS [   0.020s] ( 18/267) querymt-agent-config config::tests::delegation_settings_default_when_omitted
+        PASS [   0.024s] ( 19/267) querymt-agent-config config::tests::config_without_vars_loads_unchanged
+        PASS [   0.026s] ( 20/267) querymt-agent-config config::tests::declared_var_passes_validation
+        PASS [   0.028s] ( 21/267) querymt-agent-config config::tests::deprecated_quorum_wait_timeout_keeps_mapping
+        PASS [   0.032s] ( 22/267) querymt-agent-config config::tests::agent_and_quorum_tables_cannot_be_mixed
+        PASS [   0.030s] ( 23/267) querymt-agent-config config::tests::delegation_settings_accept_valid_values
+        PASS [   0.014s] ( 24/267) querymt-agent-config config::tests::documented_skills_configuration_parses
+        PASS [   0.044s] ( 25/267) querymt-agent-config config::tests::config_mcp_servers_include_quorum_delegate_servers
+        PASS [   0.045s] ( 26/267) querymt-agent-config config::tests::agent_configuration_with_delegates_loads
+        PASS [   0.022s] ( 27/267) querymt-agent-config config::tests::dotagents_settings_are_present_in_generated_schemas
+        PASS [   0.049s] ( 28/267) querymt-agent-config config::tests::delegate_only_var_is_not_visible_to_the_root_agent
+        PASS [   0.022s] ( 29/267) querymt-agent-config config::tests::dotagents_settings_default_disabled_for_single_and_quorum
+        PASS [   0.037s] ( 30/267) querymt-agent-config config::tests::documented_approval_snippet_loads
+        PASS [   0.058s] ( 31/267) querymt-agent-config config::tests::delegate_lists_a_repository_tool_while_the_feature_is_disabled
+        PASS [   0.015s] ( 32/267) querymt-agent-config config::tests::example_profiles_keep_workspace_disabled_and_delegates_inheriting
+        PASS [   0.044s] ( 33/267) querymt-agent-config config::tests::documented_agent_delegation_example_loads
+        PASS [   0.030s] ( 34/267) querymt-agent-config config::tests::dotagents_settings_parse_from_toml
+        PASS [   0.034s] ( 35/267) querymt-agent-config config::tests::duplicate_delegate_id_is_rejected
+        PASS [   0.014s] ( 36/267) querymt-agent-config config::tests::invalid_run_objective_setting_is_rejected_naming_the_key
+        PASS [   0.054s] ( 37/267) querymt-agent-config config::tests::documented_mode_snippets_load
+        PASS [   0.023s] ( 38/267) querymt-agent-config config::tests::home_relative_file_path_is_expanded
+        PASS [   0.025s] ( 39/267) querymt-agent-config config::tests::invalid_delegation_settings_are_rejected
+        PASS [   0.015s] ( 40/267) querymt-agent-config config::tests::json_null_leaves_a_retention_key_unset
+        PASS [   0.040s] ( 41/267) querymt-agent-config config::tests::each_source_shape_loads
+        PASS [   0.035s] ( 42/267) querymt-agent-config config::tests::file_var_in_an_inline_config_is_rejected
+        PASS [   0.021s] ( 43/267) querymt-agent-config config::tests::invalid_var_name_is_rejected
+        PASS [   0.033s] ( 44/267) querymt-agent-config config::tests::invalid_delivery_override_value_is_rejected
+        PASS [   0.014s] ( 45/267) querymt-agent-config config::tests::mcp_acp_round_trip_defaults_has_no_meta
+        PASS [   0.013s] ( 46/267) querymt-agent-config config::tests::mcp_acp_round_trip_preserves_new_fields
+        PASS [   0.089s] ( 47/267) querymt-agent-config config::tests::delegate_isolation_defaults_to_inherit_and_isolated_requires_the_service
+        PASS [   0.011s] ( 48/267) querymt-agent-config config::tests::mcp_from_acp_tolerates_partial_and_rejects_malformed_meta
+        PASS [   0.014s] ( 49/267) querymt-agent-config config::tests::mcp_config_parses_every_new_key
+        PASS [   0.012s] ( 50/267) querymt-agent-config config::tests::mcp_config_without_new_keys_uses_defaults
+        PASS [   0.027s] ( 51/267) querymt-agent-config config::tests::load_config_rejects_socket_path_with_oauth_naming_server
+        PASS [   0.034s] ( 52/267) querymt-agent-config config::tests::isolated_delegate_without_the_workspace_service_is_rejected
+        PASS [   0.010s] ( 53/267) querymt-agent-config config::tests::out_of_range_transport_wait_is_rejected_naming_the_key
+        PASS [   0.044s] ( 54/267) querymt-agent-config config::tests::invalid_snapshot_policy_is_rejected
+        PASS [   0.014s] ( 55/267) querymt-agent-config config::tests::out_of_range_prompt_cache_lifetime_is_rejected_naming_the_key
+        PASS [   0.017s] ( 56/267) querymt-agent-config config::tests::out_of_range_nested_depth_fails_configuration_loading
+        PASS [   0.019s] ( 57/267) querymt-agent-config config::tests::over_long_var_name_is_rejected
+        PASS [   0.090s] ( 58/267) querymt-agent-config config::tests::documented_quorum_migration_examples_load_and_match
+        PASS [   0.018s] ( 59/267) querymt-agent-config config::tests::plain_file_and_inline_sections_receive_runtime_cache_defaults
+        PASS [   0.010s] ( 60/267) querymt-agent-config config::tests::prompt_cache_settings_default_when_omitted
+        PASS [   0.012s] ( 61/267) querymt-agent-config config::tests::prompt_cache_schema_bounds_the_lifetime
+        PASS [   0.035s] ( 62/267) querymt-agent-config config::tests::mesh_docs_remote_agent_example_loads
+        PASS [   0.032s] ( 63/267) querymt-agent-config config::tests::oauth_mcp_example_loads_with_an_oauth_server
+        PASS [   0.021s] ( 64/267) querymt-agent-config config::tests::permissions_outside_a_tools_selection_fail_naming_tools
+        PASS [   0.033s] ( 65/267) querymt-agent-config config::tests::out_of_range_command_timeout_is_rejected
+        PASS [   0.048s] ( 66/267) querymt-agent-config config::tests::malformed_tool_selector_fails_loading_naming_the_field
+        PASS [   0.056s] ( 67/267) querymt-agent-config config::tests::load_config_refuses_a_compaction_provider_without_a_model
+        PASS [   0.012s] ( 68/267) querymt-agent-config config::tests::removed_max_file_bytes_key_is_rejected
+        PASS [   0.010s] ( 69/267) querymt-agent-config config::tests::repository_knowledge_delivery_flags_never_enable_the_feature
+        PASS [   0.010s] ( 70/267) querymt-agent-config config::tests::repository_knowledge_limits_are_capped_at_implementation_maxima
+        PASS [   0.013s] ( 71/267) querymt-agent-config config::tests::repository_knowledge_defaults_to_disabled_and_absent_section_is_unchanged
+        PASS [   0.010s] ( 72/267) querymt-agent-config config::tests::repository_knowledge_root_resolves_against_config_dir
+        PASS [   0.041s] ( 73/267) querymt-agent-config config::tests::permissions_naming_an_unconfigured_server_fail_loading
+        PASS [   0.014s] ( 74/267) querymt-agent-config config::tests::repository_knowledge_settings_round_trip_and_reject_unknown_keys
+        PASS [   0.017s] ( 75/267) querymt-agent-config config::tests::repository_knowledge_schema_is_generated_for_both_config_roots
+        PASS [   0.011s] ( 76/267) querymt-agent-config config::tests::run_objective_defaults_to_false_and_is_configurable
+        PASS [   0.011s] ( 77/267) querymt-agent-config config::tests::skills_config_accepts_mcp_false_and_rejects_non_bool
+        PASS [   0.025s] ( 78/267) querymt-agent-config config::tests::quorum_delegate_with_vars_is_rejected
+        PASS [   0.013s] ( 79/267) querymt-agent-config config::tests::retention_values_are_accepted
+        PASS [   0.035s] ( 80/267) querymt-agent-config config::tests::prompt_file_referencing_a_var_is_validated
+        PASS [   0.014s] ( 81/267) querymt-agent-config config::tests::retention_keys_default_to_unset
+        PASS [   0.011s] ( 82/267) querymt-agent-config config::tests::skills_config_accepts_nested_depth_in_range
+        PASS [   0.018s] ( 83/267) querymt-agent-config config::tests::schema_retention_keys_have_minimum_one
+        PASS [   0.030s] ( 84/267) querymt-agent-config config::tests::repository_knowledge_root_is_anchored_to_config_file_directory
+        PASS [   0.014s] ( 85/267) querymt-agent-config config::tests::skills_config_nested_depth_defaults_to_four
+        PASS [   0.013s] ( 86/267) querymt-agent-config config::tests::skills_config_schema_bounds_nested_depth
+        PASS [   0.011s] ( 87/267) querymt-agent-config config::tests::strict_tools_defaults_to_off_and_parses
+        PASS [   0.041s] ( 88/267) querymt-agent-config config::tests::quorum_delegate_lists_a_repository_tool_while_the_feature_is_disabled
+        PASS [   0.014s] ( 89/267) querymt-agent-config config::tests::skills_config_without_mcp_key_enables_mcp_skills
+        PASS [   0.014s] ( 90/267) querymt-agent-config config::tests::test_comments_with_env_vars_full_line
+        PASS [   0.011s] ( 91/267) querymt-agent-config config::tests::test_delegate_config_peer_field_absent_defaults_none
+        PASS [   0.046s] ( 92/267) querymt-agent-config config::tests::quorum_configuration_loads_with_a_deprecation_notice
+        PASS [   0.017s] ( 93/267) querymt-agent-config config::tests::test_comments_with_env_vars_inline
+        PASS [   0.056s] ( 94/267) querymt-agent-config config::tests::planner_and_delegate_permissions_are_validated_with_their_servers
+        PASS [   0.012s] ( 95/267) querymt-agent-config config::tests::test_delegate_config_peer_field_does_not_break_existing_configs
+        PASS [   0.013s] ( 96/267) querymt-agent-config config::tests::test_delegate_config_peer_field_parses
+        PASS [   0.021s] ( 97/267) querymt-agent-config config::tests::system_cache_hints_survive_file_resolution_and_inline_config
+        PASS [   0.022s] ( 98/267) querymt-agent-config config::tests::subscript_access_to_vars_is_rejected
+        PASS [   0.012s] ( 99/267) querymt-agent-config config::tests::test_interpolate_missing_var_in_string_still_errors
+        PASS [   0.014s] (100/267) querymt-agent-config config::tests::test_interpolate_toml_value_arrays
+        PASS [   0.016s] (101/267) querymt-agent-config config::tests::test_interpolate_env_vars
+        PASS [   0.017s] (102/267) querymt-agent-config config::tests::test_hooks_config_unknown_event_rejected
+        PASS [   0.016s] (103/267) querymt-agent-config config::tests::test_interpolate_toml_value_nested_tables
+        PASS [   0.016s] (104/267) querymt-agent-config config::tests::test_interpolate_toml_value_strings
+        PASS [   0.017s] (105/267) querymt-agent-config config::tests::test_interpolate_toml_value_with_default
+        PASS [   0.019s] (106/267) querymt-agent-config config::tests::test_load_config_inline_accepts_inline_prompts
+        PASS [   0.019s] (107/267) querymt-agent-config config::tests::test_load_config_inline_rejects_file_references
+        PASS [   0.018s] (108/267) querymt-agent-config config::tests::test_load_config_inline_valid_template
+        PASS [   0.019s] (109/267) querymt-agent-config config::tests::test_load_config_inline_template_validated
+        PASS [   0.010s] (110/267) querymt-agent-config config::tests::test_mcp_http_headers_parsed
+        PASS [   0.017s] (111/267) querymt-agent-config config::tests::test_load_config_rejects_agent_db_field
+        PASS [   0.022s] (112/267) querymt-agent-config config::tests::test_load_config_path_resolves_file_references
+        PASS [   0.016s] (113/267) querymt-agent-config config::tests::test_mcp_env_var_interpolation_uses_braces_syntax
+        PASS [   0.029s] (114/267) querymt-agent-config config::tests::test_load_config_accepts_parallel_edit_guard_middleware
+        PASS [   0.029s] (115/267) querymt-agent-config config::tests::test_load_config_accepts_profile_metadata_for_single_and_quorum
+        PASS [   0.014s] (116/267) querymt-agent-config config::tests::test_mesh_config_defaults_no_new_fields
+        PASS [   0.019s] (117/267) querymt-agent-config config::tests::test_load_config_rejects_unknown_agent_fields_with_profile_metadata
+        PASS [   0.023s] (118/267) querymt-agent-config config::tests::test_load_config_path_with_profile_metadata_resolves_file_references
+        PASS [   0.022s] (119/267) querymt-agent-config config::tests::test_load_config_rejects_quorum_db_field
+        PASS [   0.011s] (120/267) querymt-agent-config config::tests::test_mesh_iroh_gso_parses_on_and_off
+        PASS [   0.013s] (121/267) querymt-agent-config config::tests::test_mesh_iroh_dns_parses_and_round_trips
+        PASS [   0.010s] (122/267) querymt-agent-config config::tests::test_new_mesh_config_with_iroh_array
+        PASS [   0.012s] (123/267) querymt-agent-config config::tests::test_new_mesh_config_lan_plus_iroh
+        PASS [   0.010s] (124/267) querymt-agent-config config::tests::test_new_mesh_config_with_lan_subtable
+        PASS [   0.011s] (125/267) querymt-agent-config config::tests::test_old_mesh_config_parses_without_new_fields
+        PASS [   0.015s] (126/267) querymt-agent-config config::tests::test_mixed_comments_and_interpolation
+        PASS [   0.013s] (127/267) querymt-agent-config config::tests::test_removed_permission_keys_fail_naming_the_key
+        PASS [   0.013s] (128/267) querymt-agent-config config::tests::test_permissions_section_parses
+        PASS [   0.014s] (129/267) querymt-agent-config config::tests::test_resolve_system_parts_file_env_missing
+        PASS [   0.015s] (130/267) querymt-agent-config config::tests::test_resolve_system_parts_file_env_default
+        PASS [   0.013s] (131/267) querymt-agent-config config::tests::test_resolve_system_parts_inline_only
+        PASS [   0.015s] (132/267) querymt-agent-config config::tests::test_resolve_system_parts_file_not_found
+        PASS [   0.016s] (133/267) querymt-agent-config config::tests::test_resolve_system_parts_file_env_vars
+        PASS [   0.015s] (134/267) querymt-agent-config config::tests::test_resolve_system_parts_valid_template_preserved
+        PASS [   0.016s] (135/267) querymt-agent-config config::tests::test_resolve_system_parts_validates_templates_unknown_var
+        PASS [   0.015s] (136/267) querymt-agent-config config::tests::test_schema_single_agent_config_has_example
+        PASS [   0.026s] (137/267) querymt-agent-config config::tests::test_peer_with_mesh_enabled_is_ok
+        PASS [   0.026s] (138/267) querymt-agent-config config::tests::test_peer_without_mesh_enabled_is_error
+        PASS [   0.018s] (139/267) querymt-agent-config config::tests::test_schema_middleware_type_has_enum
+        PASS [   0.011s] (140/267) querymt-agent-config config::tests::test_system_absent
+        PASS [   0.019s] (141/267) querymt-agent-config config::tests::test_schema_snapshot_backend_has_enum
+        PASS [   0.016s] (142/267) querymt-agent-config config::tests::test_single_agent_config_parses_mcp_section
+        PASS [   0.017s] (143/267) querymt-agent-config config::tests::test_schema_tools_description_covers_all_builtins
+        PASS [   0.012s] (144/267) querymt-agent-config config::tests::test_system_multiple_file_references
+        PASS [   0.016s] (145/267) querymt-agent-config config::tests::test_system_array_of_strings
+        PASS [   0.014s] (146/267) querymt-agent-config config::tests::test_system_mixed_inline_and_file
+        PASS [   0.019s] (147/267) querymt-agent-config config::tests::test_strings_still_interpolate_with_comments_present
+        PASS [   0.016s] (148/267) querymt-agent-config config::tests::test_system_file_reference
+        PASS [   0.012s] (149/267) querymt-agent-config config::tests::test_system_single_string
+        PASS [   0.012s] (150/267) querymt-agent-config config::tests::transport_wait_defaults_when_omitted_and_is_configurable
+        PASS [   0.013s] (151/267) querymt-agent-config config::tests::unknown_prompt_cache_key_is_rejected_naming_the_key
+        PASS [   0.010s] (152/267) querymt-agent-config config::tests::workspace_settings_default_to_disabled_and_absent_section_is_unchanged
+        PASS [   0.021s] (153/267) querymt-agent-config config::tests::undeclared_var_fails_validation
+        PASS [   0.013s] (154/267) querymt-agent-config config::tests::workspace_settings_round_trip_and_reject_unknown_keys
+        PASS [   0.024s] (155/267) querymt-agent-config config::tests::unknown_delegate_key_is_rejected
+        PASS [   0.020s] (156/267) querymt-agent-config config::tests::var_with_an_unknown_key_is_rejected
+        PASS [   0.018s] (157/267) querymt-agent-config config::tests::vars_schema_lists_each_source_shape
+        PASS [   0.015s] (158/267) querymt-agent-config config::tests::workspace_storage_root_resolves_against_config_dir
+        PASS [   0.019s] (159/267) querymt-agent-config config::tests::var_with_two_sources_is_rejected
+        PASS [   0.021s] (160/267) querymt-agent-config config::tests::var_with_no_source_is_rejected
+        PASS [   0.029s] (161/267) querymt-agent-config config::tests::unknown_delegate_repository_knowledge_key_is_rejected
+        PASS [   0.021s] (162/267) querymt-agent-config config::tests::workspace_schema_is_generated_for_both_config_roots
+        PASS [   0.028s] (163/267) querymt-agent-config config::tests::var_file_path_is_anchored
+        PASS [   0.017s] (164/267) querymt-agent-config config::tests::zero_parallel_delegations_is_rejected
+        PASS [   0.014s] (165/267) querymt-agent-config config::tests::zero_retention_values_are_rejected
+        PASS [   0.012s] (166/267) querymt-agent-config config::tools::tests::covers_respects_wildcards
+        PASS [   0.013s] (167/267) querymt-agent-config config::tools::tests::bare_selector_never_matches_an_mcp_tool
+        PASS [   0.012s] (168/267) querymt-agent-config config::tools::tests::display_round_trips
+        PASS [   0.011s] (169/267) querymt-agent-config config::tools::tests::rejects_malformed_selectors
+        PASS [   0.012s] (170/267) querymt-agent-config config::tools::tests::parses_the_three_forms
+        PASS [   0.013s] (171/267) querymt-agent-config config::tools::tests::insert_records_exact_server_qualified_tools
+        PASS [   0.012s] (172/267) querymt-agent-config config::tools::tests::same_tool_name_on_two_servers_is_distinguished
+        PASS [   0.010s] (173/267) querymt-agent-config config::tools::tests::server_wildcard_matches_every_tool_of_that_server_only
+        PASS [   0.036s] (174/267) querymt-agent-config config::tests::var_keys_that_do_not_fit_the_source_are_rejected
+        PASS [   0.010s] (175/267) querymt-agent-config config::vars::tests::debug_output_redacts_literal_and_default_values
+        PASS [   0.012s] (176/267) querymt-agent-config config::tools::tests::schema_is_a_string
+        PASS [   0.009s] (177/267) querymt-agent-config log_target_tests::agent_log_targets_keep_querymt_agent_prefix
+        PASS [   0.011s] (178/267) querymt-agent-config config::vars::tests::name_rules
+        PASS [   0.014s] (179/267) querymt-agent-config config::tools::tests::serde_goes_through_the_string_form
+        PASS [   0.013s] (180/267) querymt-agent-config log_target_tests::env_logger_filters_match_config_targets
+        PASS [   0.027s] (181/267) querymt-agent-config template::tests::test_builder_defaults
+        PASS [   0.031s] (182/267) querymt-agent-config template::tests::resolve_params_preserves_cache_metadata
+        PASS [   0.031s] (183/267) querymt-agent-config template::tests::test_builder_date_format
+        PASS [   0.030s] (184/267) querymt-agent-config template::tests::test_builder_has_mesh_true
+        PASS [   0.032s] (185/267) querymt-agent-config template::tests::test_builder_has_mesh_false_by_default
+        PASS [   0.031s] (186/267) querymt-agent-config template::tests::test_builder_machine_fields_non_empty
+        PASS [   0.030s] (187/267) querymt-agent-config template::tests::test_builder_with_values
+        PASS [   0.031s] (188/267) querymt-agent-config template::tests::test_command_functions_not_probed_unless_called
+        PASS [   0.033s] (189/267) querymt-agent-config template::tests::test_command_functions_ignore_invalid_names
+        PASS [   0.035s] (190/267) querymt-agent-config template::tests::test_builder_platform_is_known
+        PASS [   0.011s] (191/267) querymt-agent-config template::tests::test_get_git_tree_no_git
+        PASS [   0.012s] (192/267) querymt-agent-config template::tests::test_get_hostname_non_empty
+        PASS [   0.042s] (193/267) querymt-agent-config template::tests::test_command_cache_is_scoped_to_cwd
+        PASS [   0.011s] (194/267) querymt-agent-config template::tests::test_is_git_repo_finds_git_dir
+        PASS [   0.010s] (195/267) querymt-agent-config template::tests::test_is_git_repo_walks_ancestors
+        PASS [   0.048s] (196/267) querymt-agent-config template::tests::test_available_and_missing_commands
+        PASS [   0.010s] (197/267) querymt-agent-config template::tests::test_is_valid_command_name
+        PASS [   0.010s] (198/267) querymt-agent-config template::tests::test_parse_probe_output_ignores_unframed_lines
+        PASS [   0.024s] (199/267) querymt-agent-config template::tests::test_failed_probe_is_cached_and_listed_nowhere
+        PASS [   0.020s] (200/267) querymt-agent-config template::tests::test_get_os_version_macos_prefix
+        PASS [   0.042s] (201/267) querymt-agent-config template::tests::test_command_probe_is_cached_per_session
+        PASS [   0.047s] (202/267) querymt-agent-config template::tests::test_command_list_joins_with_a_filter
+        PASS [   0.021s] (203/267) querymt-agent-config template::tests::test_get_os_version_non_empty
+        PASS [   0.014s] (204/267) querymt-agent-config template::tests::test_parse_probe_output_requires_completion_record
+        PASS [   0.025s] (205/267) querymt-agent-config template::tests::test_probe_commands_reports_found_and_tolerates_missing_cwd
+        PASS [   0.042s] (206/267) querymt-agent-config template::tests::test_command_probe_span_emitted_once_per_session
+        PASS [   0.015s] (207/267) querymt-agent-config template::tests::test_run_probe_failed_exit_is_reported
+        PASS [   0.018s] (208/267) querymt-agent-config template::tests::test_run_probe_framed_record_survives_unterminated_rc_output
+        PASS [   0.030s] (209/267) querymt-agent-config template::tests::test_render_basic
+        PASS [   0.029s] (210/267) querymt-agent-config template::tests::test_render_builtin_filters_and_globals
+        PASS [   0.030s] (211/267) querymt-agent-config template::tests::test_render_all_new_vars_accessible
+        PASS [   0.029s] (212/267) querymt-agent-config template::tests::test_render_conditional_git_false
+        PASS [   0.029s] (213/267) querymt-agent-config template::tests::test_render_conditional_git_true
+        PASS [   0.026s] (214/267) querymt-agent-config template::tests::test_resolve_params_non_system_unchanged
+        PASS [   0.026s] (215/267) querymt-agent-config template::tests::test_render_no_templates
+        PASS [   0.028s] (216/267) querymt-agent-config template::tests::test_resolve_params_replaces_system
+        PASS [   0.017s] (217/267) querymt-agent-config template::tests::test_run_probe_output_within_limit_is_kept
+        PASS [   0.011s] (218/267) querymt-agent-config template::tests::test_validate_conditional
+        PASS [   0.011s] (219/267) querymt-agent-config template::tests::test_validate_accepts_command_functions
+        PASS [   0.012s] (220/267) querymt-agent-config template::tests::test_validate_accepts_builtin_filters_tests_and_globals
+        PASS [   0.011s] (221/267) querymt-agent-config template::tests::test_validate_known_vars
+        PASS [   0.011s] (222/267) querymt-agent-config template::tests::test_validate_no_templates
+        PASS [   0.011s] (223/267) querymt-agent-config template::tests::test_validate_mixed_known_unknown
+        PASS [   0.042s] (224/267) querymt-agent-config template::tests::test_render_has_mesh_conditional
+        PASS [   0.020s] (225/267) querymt-agent-config template::tests::test_run_probe_success_kills_leftover_group_members
+        PASS [   0.012s] (226/267) querymt-agent-config template::tests::test_validate_rejects_unknown_function
+        PASS [   0.026s] (227/267) querymt-agent-config template::tests::test_run_probe_output_limit_kills_endless_writer
+        PASS [   0.009s] (228/267) querymt-agent-config template::tests::test_validate_syntax_error
+        PASS [   0.010s] (229/267) querymt-agent-config template::tests::test_validate_still_rejects_unknown_var_in_filter_args
+        PASS [   0.011s] (230/267) querymt-agent-config template::tests::test_validate_unknown_var
+        PASS [   0.023s] (231/267) querymt-agent-config template::vars_tests::env_var_is_read_when_resolved
+        PASS [   0.029s] (232/267) querymt-agent-config template::vars_tests::command_sees_the_profile_folder
+        PASS [   0.028s] (233/267) querymt-agent-config template::vars_tests::command_without_a_session_directory_runs_in_the_process_directory
+        PASS [   0.030s] (234/267) querymt-agent-config template::vars_tests::command_sees_the_session_directory
+        PASS [   0.032s] (235/267) querymt-agent-config template::vars_tests::a_command_that_exits_zero_is_not_killed
+        PASS [   0.027s] (236/267) querymt-agent-config template::vars_tests::failing_command_leaves_the_var_undefined
+        PASS [   0.026s] (237/267) querymt-agent-config template::vars_tests::iterating_all_vars_resolves_all_of_them
+        PASS [   0.027s] (238/267) querymt-agent-config template::vars_tests::fifo_leaves_the_var_undefined_without_blocking
+        PASS [   0.031s] (239/267) querymt-agent-config template::vars_tests::endless_output_stops_the_command
+        PASS [   0.010s] (240/267) querymt-agent-config template::vars_tests::subscript_check_ignores_other_names
+        PASS [   0.024s] (241/267) querymt-agent-config template::vars_tests::missing_file_leaves_the_var_undefined
+        PASS [   0.024s] (242/267) querymt-agent-config template::vars_tests::non_regular_file_leaves_the_var_undefined
+        PASS [   0.009s] (243/267) querymt-agent-config template::vars_tests::template_vars_recheck_names_and_timeouts
+        PASS [   0.024s] (244/267) querymt-agent-config template::vars_tests::non_utf8_command_output_is_a_failure
+        PASS [   0.023s] (245/267) querymt-agent-config template::vars_tests::oversized_value_is_a_failure
+        PASS [   0.021s] (246/267) querymt-agent-config template::vars_tests::repository_prompt_parts_cannot_read_vars
+        PASS [   0.021s] (247/267) querymt-agent-config template::vars_tests::template_syntax_in_a_value_is_not_evaluated
+        PASS [   0.022s] (248/267) querymt-agent-config template::vars_tests::symlink_to_a_regular_file_is_read
+        PASS [   0.029s] (249/267) querymt-agent-config template::vars_tests::oversized_command_output_is_a_failure
+        PASS [   0.009s] (250/267) querymt-agent-config template::vars_tests::template_vars_refuse_a_relative_file_path
+        PASS [   0.014s] (251/267) querymt-agent-config template::vars_tests::unparsable_prompt_is_skipped_by_the_reference_scan
+        PASS [   0.009s] (252/267) querymt-agent-config template::vars_tests::vars_alias_is_accepted_as_bare_vars
+        PASS [   0.020s] (253/267) querymt-agent-config template::vars_tests::unreferenced_command_var_never_runs
+        PASS [   0.014s] (254/267) querymt-agent-config template::vars_tests::var_referenced_twice_is_resolved_once
+        PASS [   0.022s] (255/267) querymt-agent-config template::vars_tests::unset_env_var_uses_its_default
+        PASS [   0.025s] (256/267) querymt-agent-config template::vars_tests::trailing_newline_is_trimmed
+        PASS [   0.022s] (257/267) querymt-agent-config template::vars_tests::var_file_content_is_not_interpolated
+        PASS [   0.010s] (258/267) querymt-agent-config template::vars_tests::vars_paths_are_checked_against_the_declared_names
+        PASS [   0.030s] (259/267) querymt-agent-config template::vars_tests::unset_env_var_without_a_default_leaves_the_var_undefined
+        PASS [   0.026s] (260/267) querymt-agent-config template::vars_tests::vars_is_an_empty_map_when_nothing_is_declared
+        PASS [   0.112s] (261/267) querymt-agent-config template::tests::test_run_probe_times_out_and_kills_child
+        PASS [   0.068s] (262/267) querymt-agent-config::config_all_sections configuration_with_every_section
+        PASS [   0.212s] (263/267) querymt-agent-config template::tests::test_run_probe_timeout_kills_background_pipe_holders
+        PASS [   0.527s] (264/267) querymt-agent-config template::tests::test_run_probe_does_not_wait_for_background_pipe_holder
+        PASS [   0.540s] (265/267) querymt-agent-config template::vars_tests::background_job_holding_stdout_does_not_stall_a_finished_command
+        PASS [   0.720s] (266/267) querymt-agent-config template::vars_tests::dropping_the_call_kills_the_whole_process_group
+        PASS [   1.034s] (267/267) querymt-agent-config template::vars_tests::timed_out_commands_processes_are_killed
+────────────
+     Summary [   1.446s] 267 tests run: 267 passed, 1 skipped

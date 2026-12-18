@@ -267,6 +267,29 @@ jobs:
             fi
           done
 
+      # The kernel and the configuration must not reach the mesh transport (task
+      # 10.8: querymt-remote keeps kameo's `remote` behind `kameo-mesh`, and the
+      # kernel leaves the stop reason of a lost peer to kameo's default). The
+      # workspace-hack lists these crates, so it is pruned; with it disabled here,
+      # this is the check that no normal edge of either package leads to them.
+      # It runs once, in `upper`: a config change also marks the kernel
+      # (scripts/ci-agent-affected.sh), so `upper` is in the matrix whenever
+      # either package is.
+      - name: Check querymt-agent-kernel and querymt-agent-config dependency exclusions
+        if: ${{ matrix.name == 'upper' && (needs.detect.outputs.kernel == 'true' || needs.detect.outputs.config == 'true') }}
+        run: |
+          failed=0
+          for package in querymt-agent-kernel querymt-agent-config; do
+            tree="$(cargo tree --package "$package" --edges normal --prune querymt-workspace-hack)"
+            for forbidden in libp2p libp2p-iroh iroh iroh-relay iroh-metrics noq noq-proto; do
+              if [[ "$tree" == *"── ${forbidden} v"* ]]; then
+                echo "$package must not depend on ${forbidden}" >&2
+                failed=1
+              fi
+            done
+          done
+          exit "$failed"
+
       - name: Check standalone builds
         env:
           CHECKS: ${{ matrix.checks }}

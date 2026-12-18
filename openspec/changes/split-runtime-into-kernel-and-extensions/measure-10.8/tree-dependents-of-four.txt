@@ -1,0 +1,79 @@
+# cargo tree -p querymt-agent-mesh -e normal,build,dev -i <crate> --prefix none, for each of the four crates; names@versions of every package printed (dependents and the crate itself)
+hyper-util@0.1.21: 52 packages
+reqwest@0.13.5: 39 packages
+spin@0.10.1: 29 packages
+tracing-subscriber@0.3.23: 31 packages
+
+# the 70 repeated X entries of decide-output.txt (cold t-mesh after cold t-kernel)
+in the union of the four crates and their dependents: 33
+  anthropic-auth@0.2.1
+  axum@0.8.9
+  futures-buffered@0.2.13
+  hyper-rustls@0.27.10
+  hyper-timeout@0.5.2
+  hyper-util@0.1.21
+  iroh-dns@1.3.0
+  iroh-metrics@1.0.2
+  iroh-relay@1.3.0
+  iroh@1.3.0
+  jsonschema@0.61.2
+  kimi-auth@0.1.0
+  libp2p-iroh@0.1.3
+  n0-dns-resolver@0.1.0
+  n0-future@0.3.2
+  n0-watcher@1.0.0
+  netwatch@0.19.3
+  oauth2@5.0.0
+  openai-auth@1.0.0
+  opentelemetry-appender-tracing@0.33.1
+  opentelemetry-http@0.33.1
+  opentelemetry-otlp@0.33.1
+  opentelemetry-proto@0.33.1
+  reqwest@0.12.28
+  reqwest@0.13.5
+  rmcp@3.11.0
+  spin@0.10.1
+  tokio-rustls-acme@0.9.1
+  tonic-prost@0.14.6
+  tonic-types@0.14.6
+  tonic@0.14.9
+  tracing-opentelemetry@0.34.0
+  tracing-subscriber@0.3.23
+NOT in the union: 37
+  agent-client-protocol-schema@1.22.0
+  agent-client-protocol@5.6.1
+  clap@4.6.9
+  clap_derive@4.6.9
+  criterion@0.8.2
+  enum-as-inner@0.6.1
+  heck@0.5.0
+  hickory-proto@0.25.2
+  iroh-metrics-derive@1.0.1
+  itertools@0.14.0
+  kameo@0.22.2
+  kameo_macros@0.21.1
+  libp2p-allow-block-list@0.6.0
+  libp2p-connection-limits@0.6.0
+  libp2p-core@0.43.2
+  libp2p-identity@0.2.14
+  libp2p-kad@0.48.0
+  libp2p-mdns@0.48.0
+  libp2p-noise@0.46.1
+  libp2p-quic@0.13.1
+  libp2p-request-response@0.29.0
+  libp2p-swarm-derive@0.35.1
+  libp2p-swarm@0.47.1
+  libp2p-tcp@0.44.1
+  libp2p-tls@0.6.2
+  libp2p-yamux@0.47.0
+  libp2p@0.56.0
+  mdq@0.10.0
+  multiaddr@0.18.2
+  prost-derive@0.14.4
+  prost-types@0.14.4
+  prost@0.14.4
+  shellexpand@3.1.2
+  similarity-py@0.5.1
+  similarity-rs@0.5.1
+  strum@0.28.0
+  strum_macros@0.28.0
