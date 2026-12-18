@@ -63,7 +63,7 @@
     },
     "row:crates/querymt-gpui/src/ui/inbox.rs": {
       "dependencies": {
-        "crates/querymt-gpui/src/ui/inbox.rs": "sha256-v1:b51798eb96e86634811642b1222276cd9e185c6bec3f84251901d88d8457914d"
+        "crates/querymt-gpui/src/ui/inbox.rs": "sha256-v1:3681e559afbac1019eac7f2e7d4e1e937eac5cdc317fb9b0d5700b3dab234943"
       },
       "text": "sha256-v1:3b3eb8b28638f723ac9bb60dd28d41544fdb23bf498845f7f1bb53fd3142f7ad"
     },
