@@ -34,6 +34,20 @@ pub(crate) mod mistral {
     pub(crate) fn is_mistral_think(template: &str) -> bool {
         template.contains(THINK) && template.contains(END_THINK)
     }
+
+    /// The text after the last turn a Mistral prompt closes (`[/INST]` or `[/TOOL_RESULTS]`):
+    /// what the template prefills for the assistant. The last marker is the template's own,
+    /// as it follows any user text or tool result that spells one out.
+    pub(crate) fn generation_prefix(prompt: &str) -> &str {
+        [END_INST, END_TOOL_RESULTS]
+            .into_iter()
+            .filter_map(|marker| prompt.rfind(marker).map(|pos| pos + marker.len()))
+            .max()
+            .map_or(prompt, |end| &prompt[end..])
+    }
+
+    const END_INST: &str = "[/INST]";
+    const END_TOOL_RESULTS: &str = "[/TOOL_RESULTS]";
 }
 
 /// Markers of the Inkling block format.
@@ -201,7 +215,13 @@ pub(crate) fn prompt_starts_in_thinking(prompt: &str, reasoning_format: Reasonin
     }
     let open_tag = reasoning_format.open_tag();
     let close_tag = reasoning_format.close_tag();
-    let mut rest = prompt;
+    // Mistral's turns hold user text and tool results verbatim, so markers there are data.
+    // Only the assistant prefix after the last turn the template closes can open reasoning.
+    let mut rest = if reasoning_format == ReasoningFormat::MistralThink {
+        mistral::generation_prefix(prompt)
+    } else {
+        prompt
+    };
     let mut depth = 0usize;
 
     loop {
@@ -1594,6 +1614,39 @@ mod mistral_think_tests {
         assert_eq!(args["content"], "[THINK]x[/THINK]");
     }
 
+    /// A call's arguments end where their JSON ends: call markers inside a string are data.
+    #[test]
+    fn call_markers_in_tool_arguments_are_data() {
+        let content = "a [TOOL_CALLS]x[ARGS]{} [ARGS] b";
+        let first = format!(
+            "[TOOL_CALLS]write_file[ARGS]{}",
+            serde_json::json!({"path": "a.md", "content": content})
+        );
+        let reply = format!("{first}[TOOL_CALLS]glob[ARGS] {{\"pattern\": \"*\"}} ");
+        let calls = parse_assistant_format_with_state(&reply, FORMAT, false)
+            .tool_calls
+            .expect("tool calls");
+        assert_eq!(calls.len(), 2, "{calls:?}");
+        assert_eq!(calls[0].function.name, "write_file");
+        let args: serde_json::Value = serde_json::from_str(&calls[0].function.arguments).unwrap();
+        assert_eq!(args["content"], content);
+        assert_eq!(calls[1].function.name, "glob");
+        let args: serde_json::Value = serde_json::from_str(&calls[1].function.arguments).unwrap();
+        assert_eq!(args["pattern"], "*");
+    }
+
+    /// Arguments that are not whole JSON (a reply cut off at the token limit) are not a call.
+    #[test]
+    fn cut_off_arguments_are_not_a_call() {
+        let reply = "[TOOL_CALLS]glob[ARGS]{\"pattern\": \"*\"}\
+                     [TOOL_CALLS]write_file[ARGS]{\"content\": \"a [TOOL_CALLS]x[ARGS]{}";
+        let calls = parse_assistant_format_with_state(reply, FORMAT, false)
+            .tool_calls
+            .expect("the complete call");
+        assert_eq!(calls.len(), 1, "{calls:?}");
+        assert_eq!(calls[0].function.name, "glob");
+    }
+
     #[test]
     fn the_budget_closes_reasoning_with_the_end_token() {
         let mut budget = ThinkingBudget::with_state(2, FORMAT, false);
@@ -1616,6 +1669,31 @@ mod mistral_think_tests {
     fn the_prompt_does_not_start_in_reasoning() {
         let prompt = "[INST]hi[/INST][THINK]hm[/THINK]Hello.</s>[INST]again[/INST]";
         assert!(!prompt_starts_in_thinking(prompt, FORMAT));
+    }
+
+    /// Markers in user text or tool results are data, not an open reasoning block.
+    #[test]
+    fn markers_in_user_text_or_tool_results_do_not_open_reasoning() {
+        for prompt in [
+            "[INST]what does [THINK] do?[/INST]",
+            "[INST]a [/INST][THINK] b[/INST]",
+            "[INST]x[/INST][TOOL_CALLS]f[ARGS]{}</s>[TOOL_RESULTS]see [THINK][/TOOL_RESULTS]",
+        ] {
+            assert!(!prompt_starts_in_thinking(prompt, FORMAT), "{prompt}");
+        }
+    }
+
+    /// A template that prefills an open reasoning block starts the reply inside it.
+    #[test]
+    fn a_prefilled_reasoning_block_is_kept() {
+        assert!(prompt_starts_in_thinking(
+            "[INST]hi [/THINK][/INST][THINK]",
+            FORMAT
+        ));
+        assert!(prompt_starts_in_thinking(
+            "[TOOL_RESULTS]a.rs[/TOOL_RESULTS][THINK]",
+            FORMAT
+        ));
     }
 }
 

@@ -1186,31 +1186,37 @@ fn parse_function_block(text: &str, fn_start: usize, tools: &[Tool]) -> Option<(
 }
 
 fn extract_ministral_tool_calls(text: &str) -> Vec<ToolCall> {
+    const OPEN: &str = "[TOOL_CALLS]";
+    const ARGS: &str = "[ARGS]";
     let mut calls = Vec::new();
     let mut rest = text;
-    while let Some(start) = rest.find("[TOOL_CALLS]") {
-        let after = &rest[start + "[TOOL_CALLS]".len()..];
-        let Some(args_marker) = after.find("[ARGS]") else {
+    while let Some(start) = rest.find(OPEN) {
+        let after = &rest[start + OPEN.len()..];
+        let Some(args_marker) = after.find(ARGS) else {
             break;
         };
-        let name = after[..args_marker].trim().to_string();
-        let args_start = args_marker + "[ARGS]".len();
-        let args_and_rest = &after[args_start..];
-        let next = args_and_rest
-            .find("[TOOL_CALLS]")
-            .unwrap_or(args_and_rest.len());
-        let raw_args = args_and_rest[..next].trim();
+        let name = after[..args_marker].trim();
+        let args = after[args_marker + ARGS.len()..].trim_start();
+        // The arguments end where their JSON value ends, so markers inside its strings are
+        // argument data, not the start of the next call.
+        let mut values = serde_json::Deserializer::from_str(args).into_iter::<Value>();
+        let Some(Ok(value)) = values.next() else {
+            // Malformed or cut off: not a call, and its end is unknown, so nothing after it
+            // can be told apart from argument text.
+            break;
+        };
+        let raw_args = &args[..values.byte_offset()];
         if !name.is_empty() {
-            let arguments = serde_json::from_str::<Value>(raw_args)
-                .map(|v| json_arguments_to_string(&v))
-                .unwrap_or_else(|_| raw_args.to_string());
             calls.push(ToolCall {
-                id: stable_tool_call_id(&name, raw_args),
+                id: stable_tool_call_id(name, raw_args),
                 call_type: "function".to_string(),
-                function: FunctionCall { name, arguments },
+                function: FunctionCall {
+                    name: name.to_string(),
+                    arguments: json_arguments_to_string(&value),
+                },
             });
         }
-        rest = &args_and_rest[next..];
+        rest = &args[raw_args.len()..];
     }
     calls
 }

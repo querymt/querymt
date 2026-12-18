@@ -19,7 +19,7 @@ use crate::template::plain_text_reply;
 use crate::text_context::{ModelEnv, ModelWorker, TargetSlot};
 use crate::tools::{
     apply_template_for_thinking, apply_template_with_tools, generate_streaming_with_tools,
-    generate_with_tools, parse_tool_response,
+    generate_with_tools, parse_tool_response, structured_output_text,
 };
 use crate::worker::TryRunError;
 use async_trait::async_trait;
@@ -2092,12 +2092,12 @@ impl ChatProvider for LlamaCppProvider {
                             slot,
                         )
                     })?;
-            let (content, thinking, _tool_calls, _) =
-                parse_tool_response(&template_result, &generated.text)?;
+            // The schema constrains the whole reply and thinking is off: the reply is the
+            // JSON the sampler accepted, returned without reading format markers in it.
             let finish_reason = generated.termination.finish_reason(false);
             return Ok(LlamaCppChatResponse {
-                text: content,
-                thinking,
+                text: structured_output_text(&generated.text),
+                thinking: None,
                 tool_calls: None,
                 finish_reason,
                 usage: generated.usage,

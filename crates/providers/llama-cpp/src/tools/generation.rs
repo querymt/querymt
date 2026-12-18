@@ -296,6 +296,14 @@ pub(crate) fn parse_tool_response(
     parsed_tool_response(parsed)
 }
 
+/// The answer of a reply sampled under a JSON schema. The schema constrains the reply from its
+/// first token and thinking is off, so the whole reply is the JSON the sampler accepted. It is
+/// returned as is: reasoning or tool-call markers inside its strings are data, and reading them
+/// as framing would change the value or break the schema.
+pub(crate) fn structured_output_text(text: &str) -> String {
+    text.trim().to_string()
+}
+
 fn parsed_tool_response(parsed: ParsedFormat) -> Result<ParsedToolResponse, LLMError> {
     let finish_reason = if parsed.tool_calls.is_some() {
         querymt::chat::FinishReason::ToolCalls
@@ -340,6 +348,22 @@ mod tests {
             starts_in_thinking,
             tools,
         ))
+    }
+
+    /// Markers of any reply format inside the JSON's strings stay in the answer.
+    #[test]
+    fn structured_output_keeps_format_markers_in_json() {
+        let json = serde_json::json!({
+            "a": "[THINK]x[/THINK]",
+            "b": "[THINK]open",
+            "c": "[TOOL_CALLS]f[ARGS]{}",
+            "d": "<think>y</think>",
+        })
+        .to_string();
+        let text = structured_output_text(&format!("{json}\n"));
+        assert_eq!(text, json);
+        let value: serde_json::Value = serde_json::from_str(&text).unwrap();
+        assert_eq!(value["b"], "[THINK]open");
     }
 
     #[test]
