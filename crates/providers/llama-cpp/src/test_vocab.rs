@@ -37,6 +37,7 @@ pub(crate) enum Vocab {
     FunctionGemma,
     Inkling,
     Flint,
+    MuseGlimmer,
 }
 
 /// A model file in a Hugging Face repository at a pinned revision.
@@ -86,13 +87,14 @@ impl Source {
 }
 
 impl Vocab {
-    pub(crate) const ALL: [Self; 6] = [
+    pub(crate) const ALL: [Self; 7] = [
         Self::Qwen35,
         Self::Gemma4,
         Self::Lfm2,
         Self::FunctionGemma,
         Self::Inkling,
         Self::Flint,
+        Self::MuseGlimmer,
     ];
 
     pub(crate) fn source(self) -> Source {
@@ -124,6 +126,11 @@ impl Vocab {
                 rev: "3a53d35c54c9cc25c24d535df4d262e10ab04b33",
                 file: "flint-v1.1-UD-Q3_K_XL.gguf",
             }),
+            Self::MuseGlimmer => Source::HuggingFace(HfFile {
+                repo: "unsloth/Muse-Glimmer-30B-GGUF",
+                rev: "faa5b025c584459c13febfa5c59883516710ae39",
+                file: "Muse-Glimmer-30B-UD-Q4_K_XL.gguf",
+            }),
         }
     }
 
@@ -134,6 +141,7 @@ impl Vocab {
             Self::Lfm2 => 65_536,
             Self::Inkling => 200_058,
             Self::Flint => 150_144,
+            Self::MuseGlimmer => 202_048,
         }
     }
 }
@@ -774,6 +782,7 @@ mod tests {
                     "<arg_value>",
                     "</arg_value>",
                 ],
+                Vocab::MuseGlimmer => &["<|start|>", "<|message|>", "<|eom|>", "<|eot|>"],
             };
             for text in single {
                 let tokens = model.vocab().tokenize(text.as_bytes(), false, true);

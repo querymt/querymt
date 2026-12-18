@@ -421,7 +421,7 @@ fn render_template(
         ))
     })?;
 
-    let reasoning_format = ReasoningFormat::detect(&prompt, inkling_model);
+    let reasoning_format = reply_format(&template, &prompt, inkling_model);
     let starts_in_thinking = prompt_starts_in_thinking(&prompt, reasoning_format);
 
     let prompt_tail = truncate_str_tail(&prompt, 1200);
@@ -440,6 +440,11 @@ fn render_template(
         use crate::chat_format::flint::*;
         preserved_tokens.extend([KEY_OPEN, KEY_CLOSE, VALUE_OPEN, VALUE_CLOSE].map(str::to_string));
     }
+    if reasoning_format == ReasoningFormat::MuseGlimmer {
+        // The message framing is in control tokens; the parser reads it as text.
+        use crate::chat_format::muse::*;
+        preserved_tokens.extend([START, MESSAGE, EOM].map(str::to_string));
+    }
     Ok(ChatTemplateResult {
         prompt,
         grammar,
@@ -449,6 +454,16 @@ fn render_template(
         reasoning_format,
         tools: tools.map(<[Tool]>::to_vec).unwrap_or_default(),
     })
+}
+
+/// The format the model replies in: Muse Glimmer when the chat template is Muse Glimmer's (as
+/// llama.cpp tells it), else as [`ReasoningFormat::detect`] finds it.
+fn reply_format(template: &str, prompt: &str, inkling_model: bool) -> ReasoningFormat {
+    if crate::chat_format::muse::is_muse(template) {
+        ReasoningFormat::MuseGlimmer
+    } else {
+        ReasoningFormat::detect(prompt, inkling_model)
+    }
 }
 
 /// Whether the reply is read as Inkling. With tools, `tool_format` (the grammar's format) decides,
@@ -487,7 +502,8 @@ pub(crate) fn plain_text_reply(
     let architecture = model.meta_val_str("general.architecture").ok();
     let model_name = model.meta_val_str("general.name").ok();
     let template = select_template(model, cfg, false).unwrap_or_default();
-    let reasoning_format = ReasoningFormat::detect(
+    let reasoning_format = reply_format(
+        &template,
         &prompt,
         is_inkling_model(&template, architecture.as_deref(), model_name.as_deref()),
     );
@@ -1163,5 +1179,81 @@ mod tests {
             !rendered.contains("Need the file.</think>Need the file"),
             "reasoning is not also dumped as content:\n{rendered}"
         );
+    }
+
+    #[test]
+    fn muse_glimmer_template_replays_calls_results_and_reasoning() {
+        let template = include_str!("../tests/fixtures/muse-glimmer-30b.jinja");
+        let tools = serde_json::json!([{
+            "type": "function",
+            "function": {
+                "name": "read_tool",
+                "description": "Read a file",
+                "parameters": {
+                    "type": "object",
+                    "properties": {"path": {"type": "string"}, "limit": {"type": "integer"}}
+                }
+            }
+        }]);
+        let messages = serde_json::json!([
+            {"role": "user", "content": "Read input.txt"},
+            {
+                "role": "assistant",
+                "content": "",
+                "reasoning_content": "Need the file.",
+                "tool_calls": [{
+                    "id": "call_1",
+                    "type": "function",
+                    "function": {"name": "read_tool", "arguments": {"path": "/w/input.txt", "limit": 20}}
+                }]
+            },
+            {"role": "tool", "tool_call_id": "call_1", "name": "read_tool", "content": "cobalt"}
+        ]);
+        let mut ctx = context(true, Some("xhigh"), Some(tools), None);
+        ctx.messages = messages;
+        let rendered = render_template_source(template, &ctx).expect("muse template renders");
+        assert!(
+            rendered.contains("Reasoning strength: xhigh."),
+            "{rendered}"
+        );
+        assert!(
+            rendered.contains(concat!(
+                "<|start|>assistant to=self<|message|>Need the file.<|eom|>",
+                "<|start|>assistant to=read_tool<|message|><atem:function_calls>\n",
+                "<atem:invoke name=\"read_tool\">\n",
+                "<atem:parameter name=\"limit\">20</atem:parameter>\n",
+                "<atem:parameter name=\"path\">/w/input.txt</atem:parameter>\n",
+                "</atem:invoke>\n</atem:function_calls><|eot|>",
+                "<|start|>tool read_tool<|message|><tool_output name=\"read_tool\">\ncobalt\n</tool_output><|eot|>",
+            )),
+            "{rendered}"
+        );
+        assert!(rendered.ends_with("<|start|>assistant"), "{rendered}");
+    }
+
+    #[test]
+    fn muse_glimmer_effort_goes_to_reasoning_strength() {
+        let template = include_str!("../tests/fixtures/muse-glimmer-30b.jinja");
+        // Every level reaches the system prompt as written, so llama.cpp's probe keeps them all.
+        let levels = probe_reasoning_levels(template);
+        assert_eq!(levels.0, EFFORT_CANDIDATES);
+        let render = |effort| {
+            let (thinking, level) =
+                resolve_thinking(&cfg(None, Some(effort)), false, false, &levels);
+            let mut ctx = context(thinking, level, None, None);
+            ctx.messages = serde_json::json!([{"role": "user", "content": "Hi"}]);
+            render_template_source(template, &ctx).unwrap()
+        };
+        // Muse Glimmer's levels are low, medium, high and xhigh; `max` takes `xhigh`.
+        assert!(render(ReasoningEffort::Max).contains("Reasoning strength: xhigh."));
+        assert!(render(ReasoningEffort::Low).contains("Reasoning strength: low."));
+        // With thinking off no effort is passed; the template falls back to its own default.
+        let (thinking, level) = resolve_thinking(
+            &cfg(Some(false), Some(ReasoningEffort::Low)),
+            false,
+            false,
+            &levels,
+        );
+        assert_eq!((thinking, level), (false, None));
     }
 }
