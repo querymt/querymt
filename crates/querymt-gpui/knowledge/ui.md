@@ -209,9 +209,9 @@ pane only through its methods.
   A question card (source `builtin:question`: the `question` tool, skill approval) has no title:
   the question heads it. A question form of two or more questions is stepped
   (`PendingRequest::stepped`): one question at a time, its text as the header line, and a
-  segmented progress bar (`step_bar`, `ui::segment_bar`, `STEP_BAR_WIDTH`) in the card's top
-  padding at the right, above the question text at any width (placed by `request_card`, not
-  a row of its own), one section per question (done, current, pending; a click shows that
+  segmented progress bar (`step_bar`, `ui::segment_bar`, `STEP_BAR_WIDTH`) just above the
+  header's end cluster, ending `STEP_BAR_GAP` left of Copy, so it is above the question text at
+  any width (absolutely placed from `card_header`, not a row of its own), one section per question (done, current, pending; a click shows that
   question, a tooltip names it). The buttons are Back (from the second question), Next or
   Submit on the last, and Decline; Enter in a typed answer does Next before the last. Submit
   with a question open shows the first such question and its error. The question on screen is
