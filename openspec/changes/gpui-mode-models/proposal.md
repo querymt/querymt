@@ -33,7 +33,7 @@ In QueryMT Desktop (querymt-gpui), models and modes do not know about each other
 - No change to the delegate dialog's own recent models, which stay per delegate and without a mode.
 - No model switch by the app when the mode changes outside the app (the agent, the CLI, another window's client).
 - No agent, ACP or config change. The agent's own per-session mode bindings (`session_mode_model_bindings`) stay as they are; the app does not rely on them and overrides the model they move a session to after a mode change it asked for.
-- No change to catalog rows that stand for all of a provider's models (`provider/*`, from `crates/agent-runtime/src/model_registry.rs`), nor to custom models whose catalog id differs from the session's model id.
+- No change to catalog rows that stand for all of a provider's models (`provider/*`, from `crates/agent-providers/src/model_registry.rs`), nor to custom models whose catalog id differs from the session's model id.
 
 ## Capabilities
 

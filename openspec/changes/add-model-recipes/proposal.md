@@ -4,7 +4,7 @@
 
 A local GGUF model picked in QueryMT Desktop or run with `qmt` starts with almost no settings, and the few it gets are wrong:
 
-- A picked model starts from empty parameters (`SessionProvider::selection_params` in `crates/agent-runtime/src/session/provider.rs`).
+- A picked model starts from empty parameters (`SessionProvider::selection_params` in `crates/agent-kernel/src/session/provider.rs`).
 - Any model whose name contains `qwen` then gets `temperature = 0.55, top_p = 1.0` (`crates/agent-services/src/model_heuristics.rs`), on local providers too. Neither value matches what the model's publisher recommends.
 - Context size, KV cache precision, speculative decoding and the options added by `add-llama-cpp-load-options` are left to llama.cpp's defaults.
 - The settings that make a model good are published as command lines (Unsloth model cards, the club-3090 catalog). There is no way to take such a setup from a link, a catalog or a colleague and run it.
