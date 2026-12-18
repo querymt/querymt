@@ -372,7 +372,7 @@ one fresh `turn_id` for both hooks, the owner's stored active task and a mainten
 compaction events. A `pre_compaction` block ends the handoff with `summary_blocked`; an owner whose latest
 compaction summary is current (`request_follows(..).answered` is `CompactionSummary`) has that summary seeded with
 no hook and no request. A delegation handoff seeds a summary the same way and adds a `<handoff_coverage>` block when
-it is a shortened one (see [delegation.md](delegation.md)). It registers with `LocalAgentHandle::admin_cancels` (`handle/admin_cancel.rs`) for the owner
+it is a shortened one (see [delegation.md](../../agent-delegation/knowledge/delegation.md)). It registers with `LocalAgentHandle::admin_cancels` (`handle/admin_cancel.rs`) for the owner
 session, because the owner's actor is unloaded and `session/cancel` finds none: `cancel` stops the step (token plus
 a `select!` against provider building and against the request) and the handoff ends with `summary_cancelled`.
 
