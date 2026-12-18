@@ -5,6 +5,8 @@ real app, offscreen (the film harness, `crates/querymt-gpui/src/film/`). A share
 [HyperFrames](https://hyperframes.heygen.com) composition then adds a rounded window with the macOS buttons (drawn where the app leaves room for them), a cursor, zoom,
 captions and title cards, driven by the timing file the harness writes next to the footage.
 
+For ACP sessions, see the [qmacp terminal demos](qmacp/README.md).
+
 ```mermaid
 flowchart LR
     scene["demos/clips/&lt;clip&gt;/scene.toml"] -->|film test| film["target/film/&lt;clip&gt;/<br/>main.mp4, panel.webm?,<br/>&lt;clip&gt;.film.json, film.js"]

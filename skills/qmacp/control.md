@@ -2,7 +2,7 @@
 
 Use this reference to prompt or observe a session and control active/queued work.
 Use the exact `SESSION_ID` returned by creation or selected through
-[session discovery](sessions.md); run from that session's workspace.
+[session discovery](sessions.md).
 Global flags precede subcommands; [CLI setup](cli.md) covers endpoints,
 permissions (default `allow-once`), and output validation.
 
@@ -11,9 +11,15 @@ permissions (default `allow-once`), and output validation.
 ```sh
 qmacp --quiet prompt --new --cwd "$PWD" --profile '<profile>' --mode build --model '<model-id>' --effort high --timeout 900 'text'
 qmacp --quiet prompt --delivery auto --timeout 900 "$SESSION_ID" 'text'
+qmacp --quiet prompt --cwd /work/repo --timeout 900 "$SESSION_ID" 'text'
 qmacp --quiet prompt --delivery queue --until-idle false "$SESSION_ID" 'text'
 qmacp --quiet --permission allow-once prompt --new --cwd "$PWD" --timeout 900 - < instructions.txt
 ```
+
+For direct delivery, `prompt --cwd PATH SESSION_ID TEXT` supplies the agent-side
+absolute directory for reopening, not moving, the session. Put flags before
+`SESSION_ID`. Omit `--cwd` on QueryMT to use the stored directory. `--profile`
+is creation-only and requires `--new`.
 
 Discover profile/model values rather than copying placeholders. Use stdin (`-`)
 for long payloads; queue/steer require text or an explicit `-`. Make prompts

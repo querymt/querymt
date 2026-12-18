@@ -1,0 +1,1 @@
+Fix the overlong-word bug in src/wrap.js by splitting long words into width-sized chunks before the existing line-packing loop. Keep the final short chunk eligible to share a line. Preserve normal wrapping; do not edit the tests or commit. Summarize the fix briefly. The demo runs the tests separately.

@@ -1,0 +1,19 @@
+version = 1
+
+[initialize]
+protocolVersion = 1
+agentInfo = { name = "qmacp-demo-mock", version = "1" }
+agentCapabilities = {}
+
+[[rule]]
+method = "session/new"
+result = { sessionId = "s1" }
+
+[[rule]]
+method = "session/prompt"
+match = { "/sessionId" = "s1" }
+raw = [
+  '{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"s1","update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"O"}}}}',
+  '{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"s1","update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"K"}}}}',
+]
+result = { stopReason = "end_turn" }

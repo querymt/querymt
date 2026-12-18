@@ -1,0 +1,1 @@
+Reproduce the failing long-word test in this textkit fixture. Read src/wrap.js and test/wrap.test.js. Run node --test if permitted; otherwise trace the failing case by hand. In two short sentences, state the expected and actual output and explain the cause. Do not edit anything.

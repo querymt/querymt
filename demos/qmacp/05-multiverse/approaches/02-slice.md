@@ -1,0 +1,1 @@
+Fix the overlong-word bug in src/wrap.js inside the existing word loop. Start the overlong word on a fresh line, emit full-width slices, and keep the remainder in the current line. Preserve normal wrapping; do not edit the tests or commit. Summarize the fix briefly. The demo runs the tests separately.

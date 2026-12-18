@@ -1,0 +1,1 @@
+Fix the overlong-word bug in src/wrap.js with a small generator that yields width-sized pieces of each word to the wrapper. Keep the final short piece eligible to share a line. Preserve normal wrapping; do not edit the tests or commit. Summarize the fix briefly. The demo runs the tests separately.

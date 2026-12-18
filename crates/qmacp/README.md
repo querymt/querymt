@@ -4,6 +4,8 @@ JSON CLI for any ACP agent: a running QueryMT server (`qmtcode --acp-ws`), anoth
 
 Each invocation connects, does one job, and exits. The server owns session state. Keep the returned `sessionId`. JSON goes to stdout. Connection logs go to stderr.
 
+See the [qmacp terminal demos](../../demos/qmacp/README.md) for six runnable examples across ACP agents.
+
 Default endpoint: `ws://127.0.0.1:3030/acp/ws`.
 
 ## Install
@@ -309,6 +311,17 @@ for persistence and downgrade behavior.
 ### Session workflows
 
 `prompt --new TEXT` creates a session. `prompt SESSION_ID TEXT` continues one. `-` reads the prompt from stdin. `--delivery auto` prompts when idle, steers when the turn is steerable, otherwise queues. Auto delivery and idle waits require the updated backend observation metadata; unknown/unavailable status is not usable.
+
+```sh
+qmacp --quiet prompt --cwd /work/repo "$SESSION_ID" 'continue the task'
+```
+
+Use an absolute path on the agent host, and place flags before the session ID:
+remaining arguments are prompt text. For direct delivery, `--cwd` is used to
+reopen the session with `session/resume` or `session/load`, as advertised by the
+agent. It does not move the session. Omit it on QueryMT to use the session's
+stored directory. Queue and steer do not reopen sessions. `--profile` applies
+only when creating a session with `--new`.
 
 Prompt/follow/watch wait for self-session idle, including queued turns, not for
 child workflows or detached processes. Idle is not task success. Idle results

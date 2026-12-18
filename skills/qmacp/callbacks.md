@@ -172,8 +172,7 @@ does not advance newer work.
 ## Example: background command completed
 
 Use an approved command array and the project's required environment (for
-example, `JOB_COMMAND=(cargo test --locked)` or
-`JOB_COMMAND=(nix develop -c cargo test --locked)`). Set `JOB_LOG` to an
+example, `JOB_COMMAND=(cargo test --locked)`). Set `JOB_LOG` to an
 absolute log path accessible to the target agent, or provide an accessible
 artifact reference for remote jobs. With GNU `timeout`, set `JOB_TIMEOUT`
 (for example, `10m`) for the child command. Give the outer watcher additional
