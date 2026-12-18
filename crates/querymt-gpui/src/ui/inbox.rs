@@ -110,19 +110,12 @@ fn tones(p: &Palette) -> Tones {
 /// Files of an acceptance listed before "N more files".
 const ACCEPT_FILES: usize = 8;
 
-/// Height of a stepped question card's progress bar: taller than the quick
-/// panel's session bar, as its sections are clicked.
-const STEP_BAR: f32 = 6.;
+/// Corner radius of a request card.
+const CARD_RADIUS: f32 = 12.;
 
-/// Clickable space above and below the progress bar's sections.
-const STEP_HIT_PAD: f32 = 3.;
-
-/// Width of a stepped question card's progress bar, above the header's end
-/// cluster and left of Copy.
-const STEP_BAR_WIDTH: f32 = 144.;
-
-/// Space between the end of the progress bar and the Copy button.
-const STEP_BAR_GAP: f32 = 16.;
+/// Height of a stepped question card's progress bar, a strip along the
+/// card's top edge, the card's full width.
+const STEP_BAR: f32 = 9.;
 
 /// What an acceptance asks to merge: the delegation's objective and
 /// delegate (when the session knows them), the result commit, and the files
@@ -910,6 +903,7 @@ impl RequestCards {
     fn step_bar(
         req: &PendingRequest,
         step: usize,
+        radius: f32,
         p: &Palette,
         cx: &mut Context<Self>,
     ) -> AnyElement {
@@ -929,23 +923,24 @@ impl RequestCards {
                 .unwrap_or_default();
             let key = req.key.clone();
             let current = state == StepState::Current;
+            // The fill is as tall as the card's corners and cut to the bar's
+            // height, so the two ends follow the card's rounded top corners.
+            let fill = div()
+                .h(px(2. * radius))
+                .w_full()
+                .bg(colour)
+                .group_hover(group.clone(), move |s| s.bg(hover))
+                .when(i == 0, |el| el.rounded_tl(px(radius)))
+                .when(i + 1 == n, |el| el.rounded_tr(px(radius)));
             div()
                 .id(kit::keyed("req-step", format!("{}/{i}", req.key)))
                 .debug_selector(move || format!("request-step:{i}:{}", state.as_str()))
-                .group(group.clone())
+                .group(group)
                 .flex_1()
                 .min_w_0()
-                // The visible bar is thin; the hit area around it is not.
-                .py(px(STEP_HIT_PAD))
-                .child(segment_bar::round_ends(
-                    div()
-                        .h(px(STEP_BAR))
-                        .w_full()
-                        .bg(colour)
-                        .group_hover(group, move |s| s.bg(hover)),
-                    i,
-                    n,
-                ))
+                .h(px(STEP_BAR))
+                .overflow_hidden()
+                .child(fill)
                 .tooltip(move |window, cx| kit::wrap_tip(header.clone()).build(window, cx))
                 .when(!current, |el| {
                     el.cursor_pointer()
@@ -954,8 +949,6 @@ impl RequestCards {
         });
         segment_bar::track(n)
             .debug_selector(|| "request-steps".into())
-            .flex_none()
-            .w(px(STEP_BAR_WIDTH))
             .children(sections)
             .into_any_element()
     }
@@ -978,13 +971,28 @@ impl RequestCards {
         let context = Self::card_context(&v);
         let body = self.card_body(&v, window, cx);
         let (p, t) = (v.p, v.t);
+        let pad = if !page || v.collapsed { 12. } else { 16. };
+        // A stepped card's progress bar is a strip along the card's top edge,
+        // its full width, inside the border; its ends follow the corners.
+        let border = if v.flat { 0. } else { 1. };
+        let bar = v.step.filter(|_| !v.collapsed).map(|step| {
+            div()
+                .absolute()
+                .top_0()
+                .left_0()
+                .right_0()
+                .child(Self::step_bar(&v.req, step, CARD_RADIUS - border, &p, cx))
+        });
 
         Some(
             v_flex()
+                .debug_selector(|| "request-card".into())
+                .relative()
                 .w_full()
                 .min_w_0()
-                .p(px(if !page || v.collapsed { 12. } else { 16. }))
-                .rounded(px(12.))
+                .p(px(pad))
+                .when(bar.is_some(), |el| el.pt(px(pad + STEP_BAR)))
+                .rounded(px(CARD_RADIUS))
                 .map(|el| {
                     if v.flat {
                         el.bg(t.pill)
@@ -995,6 +1003,7 @@ impl RequestCards {
                 .when_some(context, |el, c| el.child(c.mb_3()))
                 .child(header)
                 .children(body)
+                .children(bar)
                 .into_any_element(),
         )
     }
@@ -1090,17 +1099,6 @@ impl RequestCards {
         // A question card is headed by the question alone, without the
         // request's title.
         let title = (!req.question).then(|| req.title.clone());
-        // A stepped card's progress bar sits just above the header's end
-        // cluster and ends a little left of Copy: above the question text,
-        // so however long it is, the text never runs into the bar.
-        let bar = v.step.filter(|_| !collapsed).map(|step| {
-            div()
-                .absolute()
-                .bottom(relative(1.))
-                .right(relative(1.))
-                .pr(px(STEP_BAR_GAP))
-                .child(Self::step_bar(req, step, &p, cx))
-        });
         let chevron = page.then(|| {
             let k = key.to_string();
             div()
@@ -1221,11 +1219,9 @@ impl RequestCards {
                     )
             });
         let end = h_flex()
-            .relative()
             .flex_none()
             .ml_auto()
             .gap_2()
-            .children(bar)
             .children(copy_text)
             .when(page && !collapsed && show_agent, |el| {
                 el.child(badge(agent_name.clone(), flat, &p, &t))

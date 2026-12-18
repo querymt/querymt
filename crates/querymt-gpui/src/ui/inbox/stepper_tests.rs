@@ -544,15 +544,16 @@ fn the_progress_bar_sits_above_the_question_text(cx: &mut TestAppContext) {
         let copy = bounds(cx, &rig, "request-copy".into()).expect("Copy");
         let question = bounds(cx, &rig, format!("request-detail:{long}")).unwrap();
         assert!(question.size.height > px(30.), "{question:?} wraps");
-        // The bar is above the question text, so the text never touches it,
-        // and ends a little left of Copy rather than over it.
-        assert!(bar.bottom() <= question.top(), "{bar:?} above {question:?}");
-        assert!(bar.bottom() <= copy.top(), "{bar:?} above {copy:?}");
-        assert_eq!(
-            copy.left() - bar.right(),
-            px(super::STEP_BAR_GAP),
-            "{bar:?} ends left of {copy:?}"
-        );
-        assert_eq!(bar.size.width, px(super::STEP_BAR_WIDTH));
+        let card = bounds(cx, &rig, "request-card".into()).expect("the card");
+        // A strip along the card's top edge, the card's full width (inside
+        // the session pane card's 1 px border; the Inbox card has none),
+        // above the question text and the icons.
+        let border = px(if page { 0. } else { 1. });
+        assert_eq!(bar.top(), card.top() + border, "{bar:?} on top of {card:?}");
+        assert_eq!(bar.left(), card.left() + border, "{bar:?} in {card:?}");
+        assert_eq!(bar.right(), card.right() - border, "{bar:?} in {card:?}");
+        assert_eq!(bar.size.height, px(super::STEP_BAR));
+        assert!(bar.bottom() < question.top(), "{bar:?} above {question:?}");
+        assert!(bar.bottom() < copy.top(), "{bar:?} above {copy:?}");
     }
 }
