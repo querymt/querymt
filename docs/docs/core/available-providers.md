@@ -632,7 +632,7 @@ An option that is configured is kept, also when its value equals llama.cpp's def
 | Batch size | always |
 | Thread count | `n_threads` is set |
 | Batch thread count | `n_threads_batch` is set |
-| Expert placement | any tensor placement is set: `override_tensor`, `cpu_moe` or `n_cpu_moe`. The fit then only sizes a cache for what is already in host memory |
+| Expert placement | a tensor placement is in effect: an `override_tensor` entry, `cpu_moe = true` or `n_cpu_moe` above 0. The fit then only sizes a cache for what is already in host memory. `cpu_moe = false` and `n_cpu_moe = 0` place nothing, so they do not keep the placement |
 | Cache size | `moe_cache_mib` is above 0. `moe_cache_mib = 0` together with `moe_cache_fit = true` is rejected |
 
 - **Order with `fit`.** The MoE cache fit runs first; the layer fit (`fit`) runs after it, keeps the expert placement and the cache size and picks the rest. The MoE cache fit also runs with `fit = false`, with `n_gpu_layers` and with a device placement, which skip the layer fit.

@@ -358,9 +358,10 @@ pub struct LlamaCppConfig {
     /// the fit moves every expert tensor to host memory and chooses `moe_cache_mib`, a larger
     /// `n_ubatch`, the `load_mode` and the thread counts. It never changes `n_batch` or
     /// `moe_cache_cpu_share`. An option that is configured is kept, also when its value equals
-    /// llama.cpp's default; `lazy_mode = "on"` keeps the load mode, and any tensor placement
-    /// (`override_tensor`, `cpu_moe`, `n_cpu_moe`) keeps the placement, so the fit only sizes
-    /// a cache for what is already in host memory. A model without experts is loaded unchanged;
+    /// llama.cpp's default; `lazy_mode = "on"` keeps the load mode, and a tensor placement in
+    /// effect (an `override_tensor` entry, `cpu_moe = true`, `n_cpu_moe` above 0) keeps the
+    /// placement, so the fit only sizes a cache for what is already in host memory
+    /// (`cpu_moe = false` and `n_cpu_moe = 0` place nothing and do not keep it). A model without experts is loaded unchanged;
     /// so is a model that fits, unless a positive `moe_cache_mib` or a tensor placement is
     /// configured. A positive `moe_cache_mib` without a placement makes the fit move every
     /// expert to host memory, also for a model that fits, so that the cache has experts to
