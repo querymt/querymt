@@ -12,7 +12,7 @@ Previous point `632b975b0`; the branch side was `7dae26e1c`. Command: `tools/gm 
 | `Cargo.lock` | content | `dev`'s side (`git checkout --theirs`), then `cargo metadata` (design D8): rmcp 3.15.0, rusqlite 0.43.0 as on `dev`; the workspace version of `dev` (1.1.0) on every package |
 | `crates/workspace-hack/Cargo.toml` | `merge=binary` (its `.gitattributes`), our side left | `cargo hakari generate` (design D8): rmcp's features of 3.15 (`client` dropped), `socket2` and the `getrandom` 0.3 build-dependency as on `dev`. It differs from `dev`'s file only by `libp2p` and `netlink-proto`, which the branch keeps behind the mesh feature. |
 
-mergiraf: "Solved 1 conflict" in `crates/agent-kernel/src/agent/execution_tests.rs`. That file ends equal to the branch's (`git diff HEAD` empty) because `dev`'s only edit to it, a new test, was moved (below), so the solved conflict leaves nothing in the merge.
+mergiraf: the merge printed "Solved 1 conflict" (for `execution_tests.rs`). `git show --remerge-diff` (below) shows that plain git conflicts in `crates/agent-kernel/src/agent/execution/stage.rs`: `dev` moved `if !env.restricted_mesh_turn()` (pruning) into its new `Run::complete`, and the branch had renamed that check `env.policy().restricted`. Under the wrapper the file merged without a conflict, as `dev`'s `complete` with the branch's `env.policy().restricted` (design D3 rule 1; read at `stage.rs:583-602`). `execution_tests.rs` ends equal to the branch's because `dev`'s only edit to it, a new test, was moved (below).
 
 ## Work list (`git diff --stat 632b975b0 d0af88356` over the paths of design D3 rule 2): 12 files
 
@@ -93,3 +93,53 @@ macOS, as in stage 1.
 | 5 | `python3 scripts/check-agent-kernel.py` after `production_lines` 48543 and `--write-api` | passed |
 | 6 | full `t-kernel`, `t-mesh`, `t-delegation`, `t-acp`, `t-protocol`, `t-services`, `t-core`, `t-providers`, `t-agent` | 1311, 483, 290, 342, 144, 1176, 237, 144, 808 passed. The first full `t-mesh` failed one test, `provider_host_backend::tests::finite_http_chat_reserves_with_known_and_missing_model_metadata` (its local HTTP server: `Transport { kind: Timeout }`), in a run that took 121 s. The file and the HTTP stack are unchanged in this stage; the test passed 15 of 15 alone, and the second full `t-mesh` passed 483 of 483 in 13 s. Recorded as a load timeout. |
 | 7 | `cargo hakari verify` | works correctly |
+
+## Commit, remerge diff, CI (task 3.5)
+
+Merge commit `5fce7245f` (parents `7dae26e1c`, `d0af88356`), tagged `merge-stage-2` locally, pushed (`7dae26e1c..5fce7245f`).
+
+`git show --remerge-diff HEAD --stat`:
+
+```
+ .../crates/agent-runtime/knowledge/README.md.json  |   52 -
+ .../agent-runtime/knowledge/execution.md.json      |  141 -
+ Cargo.lock                                         |   85 +-
+ crates/agent-delegation/src/wait_turn_tests.rs     |  158 +
+ crates/agent-kernel/src/agent/execution/stage.rs   |    6 +-
+ .../agent-kernel/src/agent/handle/ext_methods.rs   |    1 +
+ crates/agent-kernel/src/agent/session_actor.rs     |   50 -
+ crates/agent-kernel/src/control/capabilities.rs    |    2 +
+ crates/agent-kernel/src/extension/report.rs        |    1 +
+ .../tests/fixtures/capabilities/a-plain.json       |    5 +-
+ .../tests/fixtures/capabilities/a-profiles.json    |    5 +-
+ .../capabilities/a-workspace-profiles.json         |    5 +-
+ .../tests/fixtures/capabilities/a-workspace.json   |    5 +-
+ .../tests/fixtures/capabilities/b-plain.json       |    5 +-
+ .../tests/fixtures/capabilities/b-profiles.json    |    5 +-
+ .../capabilities/b-workspace-profiles.json         |    5 +-
+ .../tests/fixtures/capabilities/b-workspace.json   |    5 +-
+ .../tests/fixtures/capabilities/c-plain.json       |    5 +-
+ .../tests/fixtures/capabilities/c-profiles.json    |    5 +-
+ .../capabilities/c-workspace-profiles.json         |    5 +-
+ .../tests/fixtures/capabilities/c-workspace.json   |    5 +-
+ crates/agent-mesh/src/session_actor_mesh_tests.rs  |   62 +
+ crates/agent-protocol-types/src/capabilities.rs    |    5 +
+ crates/agent-runtime/src/agent/execution_tests.rs  | 4436 --------------------
+ crates/agent-runtime/src/control/capabilities.rs   |  371 --
+ crates/workspace-hack/Cargo.toml                   |    6 +-
+ .../records/stage-2.md                             |   95 +
+ .../changes/merge-runtime-split-into-dev/tasks.md  |   12 +-
+ .../deviations.md                                  |    1 +
+ scripts/agent-kernel-allowance.json                |    2 +-
+ scripts/agent-kernel-public-api.txt                |    3 +
+ 31 files changed, 394 insertions(+), 5155 deletions(-)
+```
+
+Two entries come from `--remerge-diff` merging with plain git, not from hand work: `crates/agent-runtime/src/agent/execution_tests.rs` (4436 deleted; at the default rename threshold plain git does not pair it with the kernel file, the wrapper's `find-renames=30` does) and the 6 lines of `execution/stage.rs` (the conflict mergiraf resolved, above). `Cargo.lock` and `crates/workspace-hack/Cargo.toml` are the D8 regeneration.
+
+CI at `5fce7245f` (`workflow_dispatch`, `-R querymt/querymt`):
+
+| Workflow | Run | Result |
+|---|---|---|
+| Lint | [50358170075](https://github.com/querymt/querymt/actions/runs/50358170075) | success (formatting, workspace-hack) |
+| Test Agent | [50358165027](https://github.com/querymt/querymt/actions/runs/50358165027) | Detect, Clippy, Standalone (upper, lower) success. Tests: `6990 tests run: 6990 passed, 29 skipped` (stage 1: 6981); fails only in the repository-knowledge check with the **same 29 findings** as the baseline (`diff` empty). No failure the baseline does not have. |
