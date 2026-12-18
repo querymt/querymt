@@ -1,6 +1,6 @@
 use crate::chat_format::ToolFormat;
 use crate::common_chat::{ChatTemplateResult, ReasoningFormat, inkling, prompt_starts_in_thinking};
-use crate::config::{LlamaCppConfig, LlamaReasoningEffort};
+use crate::config::LlamaCppConfig;
 use crate::messages;
 use llama_cpp_2::model::LlamaModel;
 use minijinja::Environment;
@@ -235,25 +235,23 @@ fn map_reasoning_effort(
         .find(|level| levels.has(level))
 }
 
-/// `enable_thinking` and the `reasoning_effort` a render gets, as llama.cpp's server decides
-/// them (`tools/server/server-common.cpp`): effort `none` (or `off`) turns thinking off for any
-/// template and is passed on only when the template has a `none` level; another effort is
-/// passed on as the template's nearest level, or as itself when the template has no levels.
+/// `enable_thinking` and the `reasoning_effort` a render gets, as llama.cpp's server passes
+/// them (`tools/server/server-common.cpp`): `enable_thinking = false` (or a JSON schema) turns
+/// thinking off and no effort is passed; otherwise the effort is passed on as the template's
+/// nearest level, or as itself when the template has no levels.
 fn resolve_thinking(
     cfg: &LlamaCppConfig,
     has_schema: bool,
     inkling_model: bool,
     levels: &TemplateReasoningLevels,
 ) -> (bool, Option<&'static str>) {
-    let effort_off = cfg.reasoning_effort == Some(LlamaReasoningEffort::None);
-    let enable_thinking = !has_schema && !effort_off && cfg.enable_thinking.unwrap_or(true);
+    let enable_thinking = !has_schema && cfg.enable_thinking.unwrap_or(true);
     if !enable_thinking {
         // The Inkling template always asks for some reasoning (default effort 0.9) unless the
         // effort is `none`, so turning thinking off there must say so.
-        let none = inkling_model || (effort_off && levels.has("none"));
-        return (false, none.then_some("none"));
+        return (false, inkling_model.then_some("none"));
     }
-    let Some(effort) = cfg.reasoning_effort.and_then(LlamaReasoningEffort::level) else {
+    let Some(effort) = cfg.reasoning_effort else {
         return (true, None);
     };
     let level = match map_reasoning_effort(effort, levels) {
@@ -266,7 +264,7 @@ fn resolve_thinking(
         Some(level) => level,
         None => {
             log::warn!(
-                "The selected chat template has no reasoning-effort levels, so effort `{effort}` has no effect; only `none` changes it, by turning thinking off"
+                "The selected chat template has no reasoning-effort levels, so effort `{effort}` has no effect; set enable_thinking = false to turn thinking off"
             );
             effort_name(effort)
         }
@@ -771,7 +769,7 @@ mod tests {
         .map(|effort| map_reasoning_effort(effort, &levels))
     }
 
-    fn cfg(enable_thinking: Option<bool>, effort: Option<LlamaReasoningEffort>) -> LlamaCppConfig {
+    fn cfg(enable_thinking: Option<bool>, effort: Option<ReasoningEffort>) -> LlamaCppConfig {
         LlamaCppConfig {
             enable_thinking,
             reasoning_effort: effort,
@@ -840,7 +838,7 @@ mod tests {
             (DEEPSEEK_TEMPLATE, ReasoningEffort::Low, "high"),
         ] {
             let (_, level) = resolve_thinking(
-                &cfg(None, Some(effort.into())),
+                &cfg(None, Some(effort)),
                 false,
                 false,
                 &probe_reasoning_levels(template),
@@ -903,7 +901,7 @@ mod tests {
     #[test]
     fn disabled_thinking_suppresses_reasoning_effort() {
         let (thinking, effort) = resolve_thinking(
-            &cfg(Some(false), Some(LlamaReasoningEffort::Max)),
+            &cfg(Some(false), Some(ReasoningEffort::Max)),
             false,
             false,
             &probe_reasoning_levels(QWEN_TEMPLATE),
@@ -914,16 +912,18 @@ mod tests {
     }
 
     #[test]
-    fn effort_none_turns_thinking_off_for_any_template() {
+    fn enable_thinking_false_turns_thinking_off_in_a_template_without_levels() {
         // Gemma 4 (unsloth/gemma-4-26B-A4B-it-GGUF, revision c099eb48) reads only
-        // `enable_thinking`; its recipe turns thinking on.
+        // `enable_thinking`, not an effort.
         let gemma = include_str!("../tests/fixtures/gemma-4-26b-a4b-it.jinja");
         let levels = probe_reasoning_levels(gemma);
         assert!(!levels.is_supported());
-        let off: LlamaReasoningEffort = serde_json::from_value(serde_json::json!("off")).unwrap();
-        assert_eq!(off, LlamaReasoningEffort::None);
-        let (thinking, effort) =
-            resolve_thinking(&cfg(Some(true), Some(off)), false, false, &levels);
+        let (thinking, effort) = resolve_thinking(
+            &cfg(Some(false), Some(ReasoningEffort::High)),
+            false,
+            false,
+            &levels,
+        );
         assert_eq!((thinking, effort), (false, None));
 
         let render = |enable_thinking, effort| {
@@ -934,24 +934,6 @@ mod tests {
         let thinking_on = render(true, None);
         assert!(thinking_on.contains("<|think|>"), "{thinking_on}");
         assert!(!render(thinking, effort).contains("<|think|>"));
-
-        // A template with a `none` level gets it, one without gets no effort.
-        let with_none =
-            r#"{%- if reasoning_effort in ('none', 'low') -%}{{ reasoning_effort }}{%- endif -%}"#;
-        let (thinking, effort) = resolve_thinking(
-            &cfg(None, Some(LlamaReasoningEffort::None)),
-            false,
-            false,
-            &probe_reasoning_levels(with_none),
-        );
-        assert_eq!((thinking, effort), (false, Some("none")));
-        let (_, effort) = resolve_thinking(
-            &cfg(None, Some(LlamaReasoningEffort::None)),
-            false,
-            false,
-            &probe_reasoning_levels(QWEN_TEMPLATE),
-        );
-        assert_eq!(effort, None);
     }
 
     #[test]
@@ -959,7 +941,7 @@ mod tests {
         // llama.cpp passes the level as a kwarg; Gemma 4 ignores it, so thinking stays as set.
         let gemma = include_str!("../tests/fixtures/gemma-4-26b-a4b-it.jinja");
         let (thinking, effort) = resolve_thinking(
-            &cfg(Some(true), Some(LlamaReasoningEffort::High)),
+            &cfg(Some(true), Some(ReasoningEffort::High)),
             false,
             false,
             &probe_reasoning_levels(gemma),

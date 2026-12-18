@@ -108,9 +108,8 @@ pub struct LlamaCppConfig {
     /// Defaults to true.
     pub enable_thinking: Option<bool>,
     /// Portable reasoning effort. The selected chat template determines the
-    /// provider-specific value rendered for this level; `none` (or `off`) turns
-    /// thinking off for any template, as llama.cpp's server does.
-    pub reasoning_effort: Option<LlamaReasoningEffort>,
+    /// provider-specific value rendered for this level.
+    pub reasoning_effort: Option<ReasoningEffort>,
     /// Preserve assistant reasoning from earlier turns in the rendered prompt.
     ///
     /// `None` leaves the behavior to the chat template, while explicit true or
@@ -936,47 +935,9 @@ impl LlamaCppConfig {
             cfg.max_tokens = Some(max_tokens);
         }
         if let Some(effort) = options.reasoning_effort {
-            cfg.reasoning_effort = Some(effort.into());
+            cfg.reasoning_effort = Some(effort);
         }
         cfg
-    }
-}
-
-/// A reasoning effort as this provider takes it: a portable level, or `none` (alias `off`),
-/// which llama.cpp's server reads as "thinking off". QueryMT's [`ReasoningEffort`] has no such
-/// level, so only the provider's configuration (a recipe, a profile or `-o`) can set it.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize, JsonSchema)]
-#[serde(rename_all = "snake_case")]
-pub enum LlamaReasoningEffort {
-    #[serde(alias = "off")]
-    None,
-    Low,
-    Medium,
-    High,
-    Max,
-}
-
-impl LlamaReasoningEffort {
-    /// The portable level, `None` for `none`.
-    pub(crate) fn level(self) -> Option<ReasoningEffort> {
-        match self {
-            Self::None => None,
-            Self::Low => Some(ReasoningEffort::Low),
-            Self::Medium => Some(ReasoningEffort::Medium),
-            Self::High => Some(ReasoningEffort::High),
-            Self::Max => Some(ReasoningEffort::Max),
-        }
-    }
-}
-
-impl From<ReasoningEffort> for LlamaReasoningEffort {
-    fn from(effort: ReasoningEffort) -> Self {
-        match effort {
-            ReasoningEffort::Low => Self::Low,
-            ReasoningEffort::Medium => Self::Medium,
-            ReasoningEffort::High => Self::High,
-            ReasoningEffort::Max => Self::Max,
-        }
     }
 }
 
@@ -1003,8 +964,8 @@ pub enum FlashAttentionPolicy {
 #[cfg(test)]
 mod tests {
     use super::{
-        CpuExperts, FFN_EXPS_REGEX, GrammarBackend, LazyMode, LlamaCppConfig, LlamaReasoningEffort,
-        LoadMode, LoraScale, SpeculativeConfig, SpeculativeType,
+        CpuExperts, FFN_EXPS_REGEX, GrammarBackend, LazyMode, LlamaCppConfig, LoadMode, LoraScale,
+        SpeculativeConfig, SpeculativeType,
     };
 
     fn parse_json(lora: &str) -> Result<LlamaCppConfig, serde_json::Error> {
@@ -1109,7 +1070,7 @@ lora = [{ path = "/models/style-lora.gguf", scale = 0.8 }]
 
         let unchanged = config.with_overrides(GenerationOptions::NONE);
         assert_eq!(unchanged.max_tokens, Some(100));
-        assert_eq!(unchanged.reasoning_effort, Some(LlamaReasoningEffort::High));
+        assert_eq!(unchanged.reasoning_effort, Some(ReasoningEffort::High));
 
         let overridden = config.with_overrides(
             GenerationOptions::NONE
@@ -1117,7 +1078,7 @@ lora = [{ path = "/models/style-lora.gguf", scale = 0.8 }]
                 .with_reasoning_effort(ReasoningEffort::Low),
         );
         assert_eq!(overridden.max_tokens, Some(4096));
-        assert_eq!(overridden.reasoning_effort, Some(LlamaReasoningEffort::Low));
+        assert_eq!(overridden.reasoning_effort, Some(ReasoningEffort::Low));
     }
 
     #[test]
