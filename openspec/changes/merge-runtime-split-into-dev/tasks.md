@@ -80,7 +80,8 @@ This change has no delta specs (`skip_specs`), so no task names a scenario. The 
   - Record (records/stage-5.md "Knowledge"): `dev`'s `execution.md` (+6) and `tools.md` (+5) edits merged into their homes without a conflict; they name no path or link; `sessions.md` has no edit in this stage; the `rg` prints nothing; the local knowledge check gives the 29 findings of stage 4.
 - [x] 6.4 Run stage gates 3 to 7, with these focused runs first, each followed by `cargo fmt -p <package> -- --check` and the `cl-` alias: `cargo t-services -E 'test(/question/)'`, `cargo t-kernel -E 'test(/question|elicitation/)'`, `cargo t-acp -E 'test(/question|elicitation/)'`, `cargo t-skills`, `cargo t-agent -E 'test(/websocket/)'`. Verify: all pass; `cargo t-gpui` passes (the desktop client reads the question form).
   - Record (records/stage-5.md "Gates"): focused 17, 43, 25, 245, 54 passed; fmt and six `cl-` aliases clean; gate 3 no error; kernel check passed at 49903 lines (DEV-252 row 5; only `tool_calls.rs` grew, +22), 2217 public items, no new `pub` item; full suites 1385, 1186, 245, 342, 290, 144, 167, 808 passed; `t-gpui` 1824 passed; hakari verify works; name list 7058 (+14, all `dev`'s new tests), 12 oracle names missing (the 11 allowed and `the_demo_profile_loads`, stage 6).
-- [ ] 6.5 Commit with `tools/gm commit`, tag `merge-stage-5`, push, dispatch the two workflows. Verify: as 2.3.
+- [x] 6.5 Commit with `tools/gm commit`, tag `merge-stage-5`, push, dispatch the two workflows. Verify: as 2.3.
+  - Record (records/stage-5.md "Commit, remerge diff, CI"; ticked before the user's go for stage 6, as the CI result is complete): merge `a74ce6368`, tag `merge-stage-5`, pushed; remerge-diff stat in the record (17 files). Lint success; Test Agent: 7078 passed (+14, `dev`'s new tests), fails only in the knowledge check with the 29 baseline findings (as stage 4).
 
 ## 7. Stage 6: merge the `dev` tip (version, changelog, leftovers)
 

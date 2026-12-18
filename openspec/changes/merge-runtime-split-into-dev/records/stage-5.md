@@ -87,6 +87,13 @@ Name list (`tools/nextest-names.sh`, 7058 names): 14 names more than stage 4, no
 
 The local disk filled during gate 3 (116 MiB free); the merge worktree's `target/debug/incremental` (48 GB, a cache) was removed and the gates were run with `CARGO_INCREMENTAL=0`.
 
-## CI (task 6.5)
+## Commit, remerge diff, CI (task 6.5)
 
-(pending)
+Merge commit `a74ce6368`, tag `merge-stage-5` (local), pushed. `git show --remerge-diff HEAD --stat --format=`: 17 files, +122 -563 (the evidence deletions, `tool_calls.rs` -319 for the hunk whose tests left the kernel, `stdio.rs` 20 (mergiraf), `skills/tool.rs` 10, `question.rs` 4, the four test files outside the work list, `Cargo.lock` +1 and the hack +2, and the records, tasks, DEV-252 row and allowance).
+
+| Run | ID | Result |
+|---|---|---|
+| Lint at `a74ce6368` | [50411876407](https://github.com/querymt/querymt/actions/runs/50411876407) | success |
+| Test Agent at `a74ce6368` | [50411872966](https://github.com/querymt/querymt/actions/runs/50411872966) | Detect, Clippy, Standalone (upper, lower) success. Tests: `7078 tests run: 7078 passed, 29 skipped` (stage 4: 7064; +14, the new names of #1393, the same 14 as the local name list); doctests success; fails only in the knowledge check, with the 29 findings of the local run (the stage 4 list). No failure the baseline does not have. |
+
+The user's go for stage 6: (pending)
