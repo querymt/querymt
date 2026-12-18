@@ -93,7 +93,7 @@ async fn delegate_skill_approval_is_answerable_through_the_planner() {
         sender
             .send(ElicitationResponse {
                 action: ElicitationAction::Accept,
-                content: Some(json!({"selection": "Allow"})),
+                content: Some(json!({"q0": "Allow"})),
             })
             .expect("delegate still waiting");
     };

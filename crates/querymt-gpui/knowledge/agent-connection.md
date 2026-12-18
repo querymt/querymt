@@ -326,7 +326,7 @@ through `RpcClient::handle`) and `cx.executor().advance_clock` as the controllab
 | `../src/store/types/session.rs` | `SessionSummary`, `Worktree`, `RemoteOwner`, `Attachment`. |
 | `../src/store/types/mesh.rs` | `MeshStatus`, `MeshScope`, `MeshNode`, `MeshInvite`. |
 | `../src/store/types/provider.rs` | `ProviderAuth`, `Profile`, `parse_auth_status`, `parse_profiles`, `parse_provider_errors`. |
-| `../src/store/requests.rs` | Pending permission and elicitation requests: `PendingRequest`, the form types, `parse_request`, `elicitation_content`, the elicitation recovery helpers, and the `AgentsStore` request methods (`receive_request`, `resolve_request`, `answer_permission`, `answer_elicitation`). |
+| `../src/store/requests.rs` | Pending permission and elicitation requests: `PendingRequest`, the form types, `parse_request`, `elicitation_content`, the stepped question card's rules (`stepped`, `step_states`, `first_incomplete`, `actions_at`: Back, Next or Submit, Decline), the elicitation recovery helpers, and the `AgentsStore` request methods (`receive_request`, `resolve_request`, `answer_permission`, `answer_elicitation`). |
 | `../src/store/runtime.rs` | `AgentRuntime` (one per agent) with its groups `Connection`, `Catalog`, `ModelsState`, `MeshState` and `AuthState`, `OAuthFlow`, `ChildList`, `ConnState`, and the per-agent capability checks. |
 | `../src/store/prefs.rs` | `Prefs` and the types in it (`QuickPrefs`, `DiffLayout`, `PickerLayout`, `SendShortcut`, `ImageSendMode`, `AppearanceVersion`), and the preference setters on `AgentsStore`. |
 | `../src/store/persist.rs` | `Persisted`, state file load and save, config seeding (`seed_configs`, `local_qmtcode_seed`, `startup_state`), `reset_app_data`, and the `seed_tests`. |

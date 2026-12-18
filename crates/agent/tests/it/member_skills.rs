@@ -256,7 +256,7 @@ async fn protocol_target_skill_approval_reaches_the_user() {
             "conn",
             ElicitationResponse {
                 action: ElicitationAction::Accept,
-                content: Some(json!({"selection": "Allow"})),
+                content: Some(json!({"q0": "Allow"})),
             },
         )
         .await

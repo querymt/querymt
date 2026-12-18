@@ -133,4 +133,4 @@ CI (`workflow_dispatch`, `-R querymt/querymt`):
 | Lint at `d02b775b5` | [50395192192](https://github.com/querymt/querymt/actions/runs/50395192192) | success |
 | Test Agent at `d02b775b5` | [50395188269](https://github.com/querymt/querymt/actions/runs/50395188269) | Detect, Clippy, Standalone (upper) success. Tests: `7064 passed, 29 skipped`; fails only in the knowledge check with the 29 findings above (the same as the local run). Standalone (lower), attempt 1, hung on the runner's network (checkout 5 min, Rust setup 17 min, then `cargo metadata` in "Disable workspace-hack" for over 30 min; the same step was refused by github.com in stage 3); the run was cancelled and the job re-run: attempt 2 success, that step in 36 s. No failure the baseline does not have. |
 
-The user's go for stage 5: (pending)
+The user's go for stage 5: given ("go ahead").

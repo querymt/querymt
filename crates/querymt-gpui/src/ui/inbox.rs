@@ -14,10 +14,11 @@ use serde_json::{Value, json};
 use std::collections::HashMap;
 
 use super::mesh::panel;
-use super::{Page, QmtApp, kit};
+use super::{Page, QmtApp, kit, segment_bar};
 use crate::session::open::{SessionKey, SessionRef};
 use crate::store::requests::{
-    FieldDraft, FieldKind, FieldOption, FormField, PendingRequest, RequestKind, RequestStatus,
+    ACTION_BACK, ACTION_NEXT, FieldDraft, FieldKind, FieldOption, FormField, PendingRequest,
+    RequestKind, RequestStatus, StepState,
 };
 use crate::store::{AgentsStore, SessionSummary};
 use crate::theme::{Palette, palette};
@@ -60,6 +61,11 @@ fn summary_fill(p: &Palette) -> (Hsla, Option<Hsla>) {
 struct CardView {
     key: String,
     req: PendingRequest,
+    /// The question on screen of a stepped card that is open for answers.
+    step: Option<usize>,
+    /// The header's line under the title: the request's message, or on a
+    /// stepped card the question on screen, as a single question reads.
+    detail: String,
     page: bool,
     collapsed: bool,
     collapsed_default: bool,
@@ -103,6 +109,17 @@ fn tones(p: &Palette) -> Tones {
 
 /// Files of an acceptance listed before "N more files".
 const ACCEPT_FILES: usize = 8;
+
+/// Height of a stepped question card's progress bar: taller than the quick
+/// panel's session bar, as its sections are clicked.
+const STEP_BAR: f32 = 6.;
+
+/// Clickable space above and below the progress bar's sections.
+const STEP_HIT_PAD: f32 = 3.;
+
+/// Width of a stepped question card's progress bar, in the header's end
+/// cluster next to Copy.
+const STEP_BAR_WIDTH: f32 = 144.;
 
 /// What an acceptance asks to merge: the delegation's objective and
 /// delegate (when the session knows them), the result commit, and the files
@@ -441,6 +458,10 @@ pub(super) struct RequestCards {
     form_inputs: HashMap<(String, usize, bool), (Entity<InputState>, Subscription)>,
     /// Cards the user expanded / collapsed (others use the default).
     collapsed: HashMap<String, bool>,
+    /// The question on screen of each stepped card, with the `received_ms`
+    /// of the request it belongs to: a re-delivery keeps both, a new
+    /// request under the same key starts again at the first question.
+    steps: HashMap<String, (f64, usize)>,
     _store: Subscription,
 }
 
@@ -455,14 +476,46 @@ impl RequestCards {
                 .retain(|(k, _, _), _| s.requests().iter().any(|r| &r.key == k));
             this.collapsed
                 .retain(|k, _| s.requests().iter().any(|r| &r.key == k));
+            this.steps
+                .retain(|k, _| s.requests().iter().any(|r| &r.key == k));
             cx.notify();
         });
         Self {
             store,
             form_inputs: HashMap::new(),
             collapsed: HashMap::new(),
+            steps: HashMap::new(),
             _store: observed,
         }
+    }
+
+    /// The question on screen of `req` (the first one unless the user moved).
+    pub(super) fn step(&self, req: &PendingRequest) -> usize {
+        let last = req.fields().len().saturating_sub(1);
+        match self.steps.get(&req.key) {
+            Some(&(received, step)) if received == req.received_ms => step.min(last),
+            _ => 0,
+        }
+    }
+
+    /// Show question `step` of the card of `key`.
+    fn go_to_step(&mut self, key: &str, step: usize, cx: &mut Context<Self>) {
+        let Some(req) = self.store.read(cx).requests().iter().find(|r| r.key == key) else {
+            return;
+        };
+        let step = step.min(req.fields().len().saturating_sub(1));
+        self.steps.insert(key.to_string(), (req.received_ms, step));
+        cx.notify();
+    }
+
+    /// The card's primary action, as Enter runs it: Next before the last
+    /// question of a stepped card, otherwise Submit.
+    fn primary_action(&mut self, key: &str, cx: &mut Context<Self>) {
+        let Some(req) = self.store.read(cx).requests().iter().find(|r| r.key == key) else {
+            return;
+        };
+        let next = req.stepped() && self.step(req) + 1 < req.fields().len();
+        self.request_action(key, if next { ACTION_NEXT } else { "accept" }, cx);
     }
 
     /// Keys of the requests `filter` lists.
@@ -552,10 +605,10 @@ impl RequestCards {
                     this.store
                         .update(cx, |s, cx| s.set_draft(&key, field, draft, cx));
                 }
-                // Enter in a custom answer submits, as in the desktop app.
+                // Enter in a custom answer submits, as in the desktop app
+                // (or goes on to the next question of a stepped card).
                 InputEvent::PressEnter { shift: false, .. } if custom => {
-                    this.store
-                        .update(cx, |s, cx| s.answer_elicitation(&key, "accept", cx));
+                    this.primary_action(&key, cx);
                 }
                 _ => {}
             }
@@ -564,8 +617,31 @@ impl RequestCards {
         e
     }
 
-    /// Run a card button: a permission option, or accept / decline / cancel.
+    /// Run a card button: a permission option, or accept / decline / cancel,
+    /// or Next on a stepped question card.
     pub(super) fn request_action(&mut self, key: &str, action: &str, cx: &mut Context<Self>) {
+        let Some(req) = self.store.read(cx).requests().iter().find(|r| r.key == key) else {
+            return;
+        };
+        if req.stepped() && req.answerable() {
+            if action == ACTION_NEXT || action == ACTION_BACK {
+                let step = self.step(req);
+                let to = if action == ACTION_NEXT {
+                    step + 1
+                } else {
+                    step.saturating_sub(1)
+                };
+                self.go_to_step(key, to, cx);
+                return;
+            }
+            // Submit with a question left open shows that question; the
+            // store refuses the answer and says what is missing.
+            if action == "accept"
+                && let Some(open) = req.first_incomplete()
+            {
+                self.go_to_step(key, open, cx);
+            }
+        }
         let Some(req) = self.store.read(cx).requests().iter().find(|r| r.key == key) else {
             return;
         };
@@ -701,6 +777,7 @@ impl RequestCards {
                             p,
                             t,
                         )
+                        .debug_selector(|| format!("request-option:{fix}:{}:{checked}", o.value))
                         .when(!locked, |el| {
                             el.on_click(cx.listener(move |this, _, _, cx| {
                                 let value = if multi {
@@ -798,18 +875,85 @@ impl RequestCards {
             }
         };
 
+        // The question already in the header is not repeated: a single
+        // question's message, or the question on screen of a stepped card.
+        let in_header = req.stepped() && !locked;
         let description = field
             .description
             .clone()
-            .filter(|d| d.trim() != req.detail.trim());
+            .filter(|d| !in_header && d.trim() != req.detail.trim());
         v_flex()
+            .debug_selector(move || format!("request-field:{fix}"))
             .gap_2()
             .min_w_0()
             .child(label)
             .child(control)
             .when_some(description, |el, d| {
-                el.child(div().text_xs().text_color(p.muted).child(d))
+                el.child(
+                    div()
+                        .debug_selector(move || format!("request-description:{fix}"))
+                        .text_xs()
+                        .text_color(p.muted)
+                        .child(d),
+                )
             })
+            .into_any_element()
+    }
+
+    /// The progress bar of a stepped question card: one section per question
+    /// (answered, on screen, open), in the quick panel's segmented-bar look
+    /// but taller. A section shows its question when clicked and names it in
+    /// a tooltip.
+    fn step_bar(
+        req: &PendingRequest,
+        step: usize,
+        p: &Palette,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let states = req.step_states(step);
+        let n = states.len();
+        let sections = states.into_iter().enumerate().map(|(i, state)| {
+            let (colour, hover) = match state {
+                StepState::Done => (p.accent, p.accent.opacity(0.8)),
+                StepState::Current => (p.accent_hover, p.accent_hover),
+                StepState::Pending => (p.accent.opacity(0.22), p.accent.opacity(0.4)),
+            };
+            let group = SharedString::from(format!("req-step-{}/{i}", req.key));
+            let header = req
+                .fields()
+                .get(i)
+                .map(|f| f.label.clone())
+                .unwrap_or_default();
+            let key = req.key.clone();
+            let current = state == StepState::Current;
+            div()
+                .id(kit::keyed("req-step", format!("{}/{i}", req.key)))
+                .debug_selector(move || format!("request-step:{i}:{}", state.as_str()))
+                .group(group.clone())
+                .flex_1()
+                .min_w_0()
+                // The visible bar is thin; the hit area around it is not.
+                .py(px(STEP_HIT_PAD))
+                .child(segment_bar::round_ends(
+                    div()
+                        .h(px(STEP_BAR))
+                        .w_full()
+                        .bg(colour)
+                        .group_hover(group, move |s| s.bg(hover)),
+                    i,
+                    n,
+                ))
+                .tooltip(move |window, cx| kit::wrap_tip(header.clone()).build(window, cx))
+                .when(!current, |el| {
+                    el.cursor_pointer()
+                        .on_click(cx.listener(move |this, _, _, cx| this.go_to_step(&key, i, cx)))
+                })
+        });
+        segment_bar::track(n)
+            .debug_selector(|| "request-steps".into())
+            .flex_none()
+            .w(px(STEP_BAR_WIDTH))
+            .children(sections)
             .into_any_element()
     }
 
@@ -906,8 +1050,15 @@ impl RequestCards {
                 .copied()
                 .unwrap_or(collapsed_default);
         let pending = req.is_pending();
+        let step = (req.stepped() && req.answerable()).then(|| self.step(&req));
+        let detail = step
+            .filter(|_| !collapsed)
+            .and_then(|step| req.fields().get(step)?.description.clone())
+            .unwrap_or_else(|| req.detail.clone());
         Some(CardView {
             key: key.to_string(),
+            step,
+            detail,
             page,
             collapsed,
             collapsed_default,
@@ -933,6 +1084,14 @@ impl RequestCards {
         let (pending, offline, flat) = (v.pending, v.offline, v.flat);
         let (summary, agent_name, show_agent) = (&v.summary, &v.agent_name, v.show_agent);
         let (p, t) = (v.p, v.t);
+        // A question card is headed by the question alone, without the
+        // request's title; a stepped one shows its progress bar in the end
+        // cluster, next to Copy.
+        let title = (!req.question).then(|| req.title.clone());
+        let bar = v
+            .step
+            .filter(|_| !collapsed)
+            .map(|step| Self::step_bar(req, step, &p, cx));
         let chevron = page.then(|| {
             let k = key.to_string();
             div()
@@ -968,19 +1127,28 @@ impl RequestCards {
                 .text_sm()
                 .text_color(p.muted)
                 .line_clamp(2)
-                .child(req.detail.clone())
+                .child(v.detail.clone())
                 .into_any_element()
         } else {
             v_flex()
                 .flex_1()
                 .min_w_0()
-                .child(div().text_sm().font_semibold().child(req.title.clone()))
+                .when_some(title.as_ref(), |el, title| {
+                    el.child(
+                        div()
+                            .debug_selector(|| "request-title".into())
+                            .text_sm()
+                            .font_semibold()
+                            .child(title.clone()),
+                    )
+                })
                 .child(
                     div()
-                        .mt_1()
+                        .debug_selector(|| format!("request-detail:{}", v.detail))
+                        .when(title.is_some(), |el| el.mt_1())
                         .text_sm()
                         .text_color(p.muted)
-                        .child(req.detail.clone()),
+                        .child(v.detail.clone()),
                 )
                 .into_any_element()
         };
@@ -1047,6 +1215,7 @@ impl RequestCards {
             .flex_none()
             .ml_auto()
             .gap_2()
+            .children(bar)
             .children(copy_text)
             .when(page && !collapsed && show_agent, |el| {
                 el.child(badge(agent_name.clone(), flat, &p, &t))
@@ -1148,12 +1317,30 @@ impl RequestCards {
                 );
             }
             let fields = req.fields().to_vec();
+            // An open question form of several questions shows one at a
+            // time under its progress bar; answered or locked, all of them.
+            let step = v.step;
             if !fields.is_empty() && (pending || req.submitted()) {
-                let blocks: Vec<AnyElement> = fields
-                    .iter()
-                    .enumerate()
-                    .map(|(fix, f)| self.field_block(req, fix, f, locked, flat, &p, &t, window, cx))
-                    .collect();
+                let blocks: Vec<AnyElement> = match step {
+                    Some(step) => vec![self.field_block(
+                        req,
+                        step,
+                        &fields[step],
+                        locked,
+                        flat,
+                        &p,
+                        &t,
+                        window,
+                        cx,
+                    )],
+                    None => fields
+                        .iter()
+                        .enumerate()
+                        .map(|(fix, f)| {
+                            self.field_block(req, fix, f, locked, flat, &p, &t, window, cx)
+                        })
+                        .collect(),
+                };
                 body.push(v_flex().mt_4().gap_3().children(blocks).into_any_element());
             }
             if offline {
@@ -1194,20 +1381,25 @@ impl RequestCards {
                 );
             }
             if pending {
-                let buttons: Vec<AnyElement> = req
-                    .actions()
+                let actions = match step {
+                    Some(step) => req.actions_at(step),
+                    None => req.actions(),
+                };
+                let buttons: Vec<AnyElement> = actions
                     .into_iter()
                     .map(|a| {
                         let (k, id) = (key.to_string(), a.id.clone());
+                        let label = SharedString::from(a.label);
                         card_btn(
                             kit::keyed("req-action", format!("{key}/{}", a.id)),
-                            a.label,
+                            label.clone(),
                             a.primary,
                             flat,
                             !locked,
                             &p,
                             &t,
                         )
+                        .debug_selector(|| format!("request-action:{}:{label}", a.id))
                         .when(!locked, |el| {
                             el.on_click(
                                 cx.listener(move |this, _, _, cx| this.request_action(&k, &id, cx)),
@@ -1231,6 +1423,13 @@ impl RequestCards {
 }
 
 impl QmtApp {
+    /// Show question `step` of the Inbox card of `key` (the film harness).
+    #[cfg(test)]
+    pub(crate) fn inbox_step_for_test(&mut self, key: &str, step: usize, cx: &mut Context<Self>) {
+        self.inbox_cards
+            .update(cx, |cards, cx| cards.go_to_step(key, step, cx));
+    }
+
     pub(super) fn render_inbox(
         &mut self,
         window: &mut Window,
@@ -1313,6 +1512,9 @@ impl QmtApp {
         kit::page([header.into_any_element(), body])
     }
 }
+
+#[cfg(test)]
+mod stepper_tests;
 
 #[cfg(test)]
 mod tests {

@@ -4,7 +4,7 @@ use querymt::chat::ToolResultPart;
 use querymt_agent_config::config::PermissionLevel;
 use querymt_agent_kernel::agent::core::{McpToolState, ToolConfig, ToolPolicy};
 use querymt_agent_kernel::agent::mcp_skills::McpSkill;
-use querymt_agent_services::tools::{QuestionOption, Tool, ToolContext, ToolError};
+use querymt_agent_services::tools::{Question, QuestionOption, Tool, ToolContext, ToolError};
 use serde_json::{Value, json};
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -295,18 +295,19 @@ impl SkillTool {
                 // agent and provider call IDs are not unique across sessions,
                 // so the ID carries its own UUID.
                 let nonce = uuid::Uuid::new_v4();
+                let question = Question::new(
+                    format!(
+                        "The agent wants to load {subject}.\n\nThis will provide the agent \
+                         with domain-specific knowledge and workflows from this skill."
+                    ),
+                    "Permission",
+                    ApprovalChoice::ALL.map(ApprovalChoice::option).to_vec(),
+                    false,
+                );
                 let answers = ctx
-                    .ask_question(
-                        &format!("skill-permission-{id}-{nonce}"),
-                        &format!(
-                            "The agent wants to load {subject}.\n\nThis will provide the agent \
-                             with domain-specific knowledge and workflows from this skill."
-                        ),
-                        "Permission",
-                        &ApprovalChoice::ALL.map(ApprovalChoice::option),
-                        false,
-                    )
+                    .ask_questions(&format!("skill-permission-{id}-{nonce}"), &[question])
                     .await?;
+                let answers = answers.into_iter().next().unwrap_or_default();
                 match ApprovalChoice::from_answer(&answers) {
                     ApprovalChoice::Allow => Ok(()),
                     ApprovalChoice::AllowForSession => {
@@ -695,7 +696,7 @@ mod tests {
             .unwrap_or_default()
     }
 
-    /// Mock context whose `ask_question` answers are scripted. An empty
+    /// Mock context whose `ask_questions` answers are scripted. An empty
     /// script answers with no selections (i.e. the user denied the request).
     struct MockContext {
         session_id: String,
@@ -747,19 +748,22 @@ mod tests {
             Ok("progress-id".to_string())
         }
 
-        async fn ask_question(
+        async fn ask_questions(
             &self,
-            _question_id: &str,
-            _question: &str,
-            _header: &str,
-            _options: &[QuestionOption],
-            _multiple: bool,
-        ) -> Result<Vec<String>, ToolError> {
+            _form_id: &str,
+            questions: &[Question],
+        ) -> Result<Vec<Vec<String>>, ToolError> {
             let mut answers = self.ask_answers.lock().unwrap();
-            if answers.is_empty() {
-                return Ok(vec![]);
-            }
-            Ok(vec![answers.remove(0)])
+            Ok(questions
+                .iter()
+                .map(|_| {
+                    if answers.is_empty() {
+                        vec![]
+                    } else {
+                        vec![answers.remove(0)]
+                    }
+                })
+                .collect())
         }
     }
 
@@ -2351,23 +2355,24 @@ Body
         ) -> Result<String, ToolError> {
             Ok(String::new())
         }
-        async fn ask_question(
+        async fn ask_questions(
             &self,
-            question_id: &str,
-            question: &str,
-            _header: &str,
-            options: &[QuestionOption],
-            _multiple: bool,
-        ) -> Result<Vec<String>, ToolError> {
-            self.options
-                .lock()
-                .unwrap()
-                .push(options.iter().map(|o| o.label.clone()).collect());
-            self.asked
-                .lock()
-                .unwrap()
-                .push((question_id.to_string(), question.to_string()));
-            Ok(vec![self.answer.to_string()])
+            form_id: &str,
+            questions: &[Question],
+        ) -> Result<Vec<Vec<String>>, ToolError> {
+            let mut answers = Vec::new();
+            for question in questions {
+                self.options
+                    .lock()
+                    .unwrap()
+                    .push(question.options.iter().map(|o| o.label.clone()).collect());
+                self.asked
+                    .lock()
+                    .unwrap()
+                    .push((form_id.to_string(), question.question.clone()));
+                answers.push(vec![self.answer.to_string()]);
+            }
+            Ok(answers)
         }
     }
 

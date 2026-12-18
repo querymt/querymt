@@ -1435,19 +1435,41 @@ async fn run_mcp_tool(
     }
 }
 
-/// Selected option labels of an accepted built-in question: the `selection`
-/// content key, a string or an array of strings (as `ask_question` reads it).
-fn selection_labels(response: &crate::elicitation::ElicitationResponse) -> Option<Vec<String>> {
-    match response.content.as_ref()?.get("selection")? {
-        serde_json::Value::String(label) => Some(vec![label.clone()]),
-        serde_json::Value::Array(items) => Some(
-            items
-                .iter()
-                .filter_map(|item| item.as_str().map(String::from))
-                .collect(),
-        ),
-        _ => None,
+/// Selected labels of an accepted question form (source `builtin:question`:
+/// the `question` tool and skill approval): the answer of each question `q0`,
+/// `q1`, … (a string or an array of strings, as `ask_questions` reads it), in
+/// question order. `None` for any other form, or when no question has an
+/// answer.
+fn selection_labels(
+    source: &str,
+    requested_schema: &serde_json::Value,
+    response: &crate::elicitation::ElicitationResponse,
+) -> Option<Vec<String>> {
+    // Only question forms (the `question` tool's and skill approval's) hold
+    // choices; any other form's values (typed text, secrets) are no selection.
+    if source != querymt_agent_services::tools::QUESTION_SOURCE {
+        return None;
     }
+    let content = response.content.as_ref()?;
+    let properties = requested_schema.get("properties")?;
+    let mut labels = Vec::new();
+    let mut answered = false;
+    let keys = (0..)
+        .map(querymt_agent_services::tools::question_key)
+        .take_while(|key| properties.get(key).is_some());
+    for key in keys {
+        match content.get(&key) {
+            Some(serde_json::Value::String(label)) => labels.push(label.clone()),
+            Some(serde_json::Value::Array(items)) => labels.extend(
+                items
+                    .iter()
+                    .filter_map(|item| item.as_str().map(String::from)),
+            ),
+            _ => continue,
+        }
+        answered = true;
+    }
+    answered.then_some(labels)
 }
 
 /// Everything the question relay of one tool call needs.
@@ -1511,8 +1533,8 @@ impl ElicitationRelay {
                         elicitation_id: elicitation_id.clone(),
                         session_id: self.session_id.clone(),
                         message,
-                        requested_schema,
-                        source,
+                        requested_schema: requested_schema.clone(),
+                        source: source.clone(),
                     },
                 )
                 .await
@@ -1534,7 +1556,7 @@ impl ElicitationRelay {
             Some(response) => (
                 ElicitationOutcome::from_action(&response.action),
                 (response.action == ElicitationAction::Accept)
-                    .then(|| selection_labels(response))
+                    .then(|| selection_labels(&source, &requested_schema, response))
                     .flatten(),
             ),
             None => (ElicitationOutcome::Cancelled, None),
@@ -4826,7 +4848,7 @@ mod mcp_tool_tests {
                 .expect("pending approval")
                 .send(ElicitationResponse {
                     action: ElicitationAction::Accept,
-                    content: Some(json!({"selection": label})),
+                    content: Some(json!({"q0": label})),
                 })
                 .expect("tool still waiting");
         };
@@ -4877,16 +4899,19 @@ mod mcp_tool_tests {
             _: serde_json::Value,
             ctx: &dyn crate::tools::ToolContext,
         ) -> Result<Vec<querymt::chat::ToolResultPart>, crate::tools::ToolError> {
-            ctx.ask_question(
-                &format!("skill-permission-harness.a-{}", uuid::Uuid::new_v4()),
+            let question = crate::tools::Question::new(
                 "The agent wants to load skill 'a' of MCP server 'harness'.",
                 "Permission",
-                &[
+                vec![
                     crate::tools::QuestionOption::new("Allow", "once"),
                     crate::tools::QuestionOption::new("Allow for this session", "session"),
                     crate::tools::QuestionOption::new("Deny", "no"),
                 ],
                 false,
+            );
+            ctx.ask_questions(
+                &format!("skill-permission-harness.a-{}", uuid::Uuid::new_v4()),
+                &[question],
             )
             .await?;
             Ok(vec![querymt::chat::ToolResultPart::text("loaded")])
@@ -5085,6 +5110,118 @@ mod mcp_tool_tests {
                 Some(ElicitationOutcome::Declined),
                 None
             )
+        );
+    }
+
+    /// The `question` tool's form of several questions journals every answer,
+    /// in question order, as one flat selection.
+    #[tokio::test]
+    async fn answers_to_several_questions_are_recorded_in_order() {
+        use crate::elicitation::{ElicitationAction, ElicitationResponse};
+        use querymt_agent_core::events::ElicitationOutcome;
+
+        let f = skill_fixture().await;
+        let (exec, turn) = f.agent.turn().await;
+        let mut events = f.config.event_sink.fanout().subscribe();
+        let call = mock_tool_call(
+            "call-qs",
+            "question",
+            r#"{"questions":[
+                {"question":"Which?","header":"Pick","options":[{"label":"A","description":"a"}]},
+                {"question":"Which ones?","header":"Many","multiple":true,
+                 "options":[{"label":"B","description":"b"},{"label":"C","description":"c"}]},
+                {"question":"Last?","header":"Last","options":[{"label":"D","description":"d"}]}
+            ]}"#,
+        );
+        let run = execute_tool_call(&f.config, &call, &exec, &turn);
+        let answer = async {
+            let id = next_request_id(&mut events).await;
+            crate::elicitation::take_pending_elicitation_sender(&f.handle, &id)
+                .await
+                .expect("pending question")
+                .send(ElicitationResponse {
+                    action: ElicitationAction::Accept,
+                    content: Some(json!({"q2": "typed", "q0": "A", "q1": ["C", "B"]})),
+                })
+                .expect("tool still waiting");
+            id
+        };
+        let (result, id) = tokio::join!(run, answer);
+        assert!(!result.unwrap().is_error);
+
+        let rows = journaled_questions(&f.config, &exec.session_id, 1).await;
+        assert_eq!(
+            rows.last().unwrap(),
+            &(
+                "elicitation_resolved",
+                id,
+                Some(ElicitationOutcome::Accepted),
+                Some(["A", "C", "B", "typed"].map(String::from).to_vec())
+            )
+        );
+    }
+
+    /// Only question forms record a selection: the values of any other form
+    /// (typed text, secrets) never reach the journal as one.
+    #[test]
+    fn only_question_forms_record_a_selection() {
+        use crate::elicitation::{ElicitationAction, ElicitationResponse};
+
+        let accept = |content: serde_json::Value| ElicitationResponse {
+            action: ElicitationAction::Accept,
+            content: Some(content),
+        };
+        let question = json!({
+            "type": "object",
+            "properties": {
+                "q0": {"type": "string", "oneOf": [{"const": "A", "title": "A"}]},
+                "q1": {"type": "array", "items": {"anyOf": [{"const": "B", "title": "B"}]}}
+            },
+            "required": ["q0", "q1"]
+        });
+        assert_eq!(
+            selection_labels(
+                "builtin:question",
+                &question,
+                &accept(json!({"q0": "A", "q1": ["B", "mine"]}))
+            ),
+            Some(["A", "B", "mine"].map(String::from).to_vec())
+        );
+        // The same form from any other source records nothing.
+        assert_eq!(
+            selection_labels(
+                "mcp:server",
+                &question,
+                &accept(json!({"q0": "A", "q1": ["B"]}))
+            ),
+            None
+        );
+        // A form that is not a question form: a required free-text field.
+        let text_form = json!({
+            "type": "object",
+            "properties": {"token": {"type": "string", "title": "API token"}},
+            "required": ["token"]
+        });
+        for source in ["builtin:question", "mcp:server", "tool:other"] {
+            assert_eq!(
+                selection_labels(source, &text_form, &accept(json!({"token": "s3cret"}))),
+                None,
+                "{source}"
+            );
+        }
+        // Keys that are not the question keys are ignored even in a question form.
+        let mixed = json!({
+            "type": "object",
+            "properties": {"q0": {"type": "string"}, "note": {"type": "string"}},
+            "required": ["q0", "note"]
+        });
+        assert_eq!(
+            selection_labels(
+                "builtin:question",
+                &mixed,
+                &accept(json!({"q0": "A", "note": "private"}))
+            ),
+            Some(vec!["A".to_string()])
         );
     }
 

@@ -141,7 +141,7 @@ mod tests {
     fn several_choices_and_typed_answers_are_said() {
         let params = json!({
             "sessionId": "s1", "mode": "form", "message": "Which?",
-            "requestedSchema": { "type": "object", "properties": { "selection": {
+            "requestedSchema": { "type": "object", "properties": { "q0": {
                 "type": "array", "title": "Checks", "description": "Which checks to run",
                 "items": { "anyOf": [ { "const": "A", "title": "A" }, { "const": "B", "title": "B" } ] },
             } } },

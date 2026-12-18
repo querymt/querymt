@@ -1717,6 +1717,7 @@ fn provider_summary(pr: &ProviderAuth) -> &'static str {
         _ if pr.has_stored_api_key => "API key",
         _ if pr.has_env_api_key => "Env key",
         _ if pr.oauth_status.as_deref() == Some("expired") => "Expired",
+        _ if pr.needs_no_credentials() => "No credentials",
         _ => "Needs setup",
     }
 }

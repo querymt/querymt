@@ -75,7 +75,7 @@ harness (`src/film/`, test-only), are in [development.md](development.md).
 | `../src/theme/mod.rs` | Theme module root: QueryMT design tokens applied to the kit theme, the `Palette` global, `apply`/`apply_with`. |
 | `../src/local_agent.rs` | Which `qmtcode` a process agent runs: the bundled copy first, then PATH (native only). |
 | `../src/update/mod.rs` | Self-update policy as pure functions: channel, version comparison, skip rule, and whether an install started before the last quit did not finish (native only). |
-| `../src/film/mod.rs` | Test-only offscreen film harness for demo clips; can open a world on a page (a fixture world is ready to use: its model is the one chosen for new sessions, and its agent title names the agent) and answer a restarted bundled agent with scripted processes, including a turn after the restart (see [development.md](development.md)). |
+| `../src/film/mod.rs` | Test-only offscreen film harness for demo clips; can open a world on a page (a fixture world is ready to use: its model is the one chosen for new sessions, and its agent title names the agent) and answer a restarted bundled agent with scripted processes, including a turn after the restart (see [development.md](development.md)); the ignored `question_stepper_previews` renders the stepped question card's states for review. |
 | `../src/highlight.rs` | Standalone syntect highlighting for tool output and Markdown fences. |
 | `../src/usage.rs` | Token, cost and active-time model for the session usage popover. |
 | `../src/telemetry.rs` | OpenTelemetry export: to `otel.query.mt` while usage data is on, to the user's own collector when `OTEL_EXPORTER_OTLP_ENDPOINT` is set, nowhere with `QMT_NO_TELEMETRY` (native only). |

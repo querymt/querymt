@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 1.1.0 - 2026-12-17
 
 ### Changed
 
@@ -11,8 +11,9 @@
   a second request for the main window or the quick panel while one is still
   opening waits for it instead of opening another window, a desktop that
   refuses the main window at startup prints "QueryMT Desktop could not open its
-  main window at startup: <reason>" and exits with status 1, and the quick panel still falls back to a normal window where the
-  desktop refuses its preferred kind. Behaviour the upgrade brings with it:
+  main window at startup: <reason>" and exits with status 1, and the quick
+  panel still falls back to a normal window where the desktop refuses its
+  preferred kind. Behaviour the upgrade brings with it:
   - Buttons and toggles show a focus ring only for keyboard focus, not after a
     click.
   - On macOS, Ctrl-F, Ctrl-B, Ctrl-H and Ctrl-K move and delete inside a
@@ -26,9 +27,121 @@
   - Inline images in Markdown sit on the text baseline instead of the middle of
     the line.
   - Markdown gains footnotes, `<sup>`, `<sub>` and more inline HTML tags.
+- **QueryMT Desktop: MCP servers in one dialog.** The composer's `+` menu
+  offers "Attach files" and one "MCP servers…" item instead of listing every
+  saved server. The dialog lists every saved server and connector, a click
+  (or Enter) attaches or detaches one and keeps the dialog open, a ⋮ menu edits
+  or deletes a saved server, and "New server…" adds one. Attached servers show
+  as one toolbar button with a count, a problem dot and a connecting spinner,
+  not as a row of chips. "Show tools" is in the command palette only.
+  Settings → Connectors uses the same ⋮ menu.
+- **Dependencies.** `rusqlite` 0.44, `rmcp` 3.15, `tokio` 1.54, `toml` 1.2,
+  `http` 1.6, `self_update` 1.4, `httpdate` 1.0.4, `two-face` 0.5, `qrcode`
+  0.15 and `png` 0.18, and `tree-sitter-lean` and the tracing crates to their
+  latest releases.
+
+### Fixed
+
+- **llama.cpp: Inkling 2 tool calls and reasoning (#1385).** With the update to
+  llama.cpp 1.2.0 (#1387), the `llama_cpp` provider now reads Inkling's reply
+  format: a tool call comes back as a tool call (the model's `<|message_model|>NAME<|content_invoke_tool_json|>{...}` block was
+  printed as text before), reasoning is separated from the answer, both when
+  streaming and when not, and a grammar (llguidance by default, GBNF as the
+  fallback) keeps the call's JSON valid and, with llguidance, checks its
+  arguments against the tool's schema. A model that writes no tool name before
+  a further call is accepted. With thinking off the template's effort is set
+  to `none`.
+- **llama.cpp: CUDA aborts on Jetson (#1384, #1386).** Linux arm64 now has two
+  CUDA plugin builds, and the arm64 `cuda12.9` build is gone, so `stable-cuda12.9`
+  no longer resolves on arm64: switch to `stable-cuda12.6` (Jetson Orin) or
+  `stable-cuda13.0`. `cuda12.6` is built with the Jetson CUDA 12.6 toolkit for
+  SM 87 only, which is what JetPack 6 runs (a Jetson cannot run the code of
+  another architecture, and its driver cannot compile the PTX of a newer
+  toolkit). `cuda13.0` covers Jetson AGX Thor (SM 110), GH200, GB200 (SM 100),
+  GB300, DGX Spark and Graviton GPUs; it needs a driver 580 or newer. Both are
+  built on Ubuntu 22.04, so they need glibc 2.35 or newer. The fatal-abort
+  message no longer blames memory for every error: with
+  `log = "off"` (the default) the plugin keeps ggml's last error lines and prints
+  them with the abort, and says when the cause is a missing GPU architecture or
+  an old driver. Running the provider in a supervised subprocess, so an abort
+  becomes a request error, is not part of this change.
+- **llama.cpp: crash while models load at the same time.** The log mode is set
+  once per process and no longer on every provider build, which could swap the
+  logger while another model was generating. The fit's logger swap in
+  `llama-cpp-2` is serialized (see its `lock_logger`).
+- **llama.cpp: replies read in the format they were sampled in.** A tool call cut off
+  or malformed inside its JSON no longer lets marker text in its arguments be read as
+  further calls or answer text, and `thinking_budget` no longer reacts to reasoning
+  markers inside a tool call's arguments. With tools, the tool grammar's format also
+  decides whether the reply is read as Inkling. Plain non-streaming chat calls render
+  the chat template like streaming ones (thinking settings, reasoning effort, the reply
+  starting inside reasoning, `reasoning_tokens`), and retry with a plain-text prompt
+  when the reply holds format markers only. Speculative tool streaming no longer sends
+  the reasoning twice.
+- **llama.cpp: memory fit for linked MTP pairs.** Documented that the fit counts
+  the draft context's compute buffers in full although a linked draft shares
+  the target's, so its estimate is slightly high.
+- **Requests respect the model's context and output limits (#1362).** The
+  runtime now accounts for a model's context window and output capacity, with
+  token estimates calibrated from the provider's reported usage. When a request
+  still exceeds the context, it makes one automatic recovery attempt with a
+  shorter history, and context-overflow errors from compatible providers are
+  recognized the same way. An automatic summary now fits the summary model's
+  context and output limits, trimming older content or tool output when
+  needed, and says so when it was built from a shortened history. The example
+  agent configurations warn at 70% and compact at 80% of the context limit.
+- **Steering keeps working until a run really completes (#1300).** A steer
+  sent while a run waited for its delegations, for waiting steering, or in
+  the turn-end checks was refused with "run … is closing and no longer
+  accepts steering", although the run then continued. The steering inbox now
+  stays open until nothing continues the run. A steer that arrives as the
+  last step finishes runs as the next turn, ahead of input queued earlier,
+  and only a cancelled run refuses a steer. Waiting messages are listed in
+  the agent's queue order, so such a steer shows first. QueryMT Desktop
+  queues the message once when the run ended before the steer arrived,
+  where it used to fail.
+- **Mesh: sessions of other peers (#1352, #1355).** A session that has no
+  bookmark on this machine is now found through its owner: the owner from
+  the authorized session listing is kept, with scoped discovery as the
+  fallback, and the first load, resume and delegate controls go through the
+  remote open path. A session owned by a local profile keeps its local
+  routing. A first remote bookmark keeps the working directory and title the
+  owner listed, so a directory-scoped list still shows the session while its
+  owner is unreachable.
+- **Nix: the QueryMT packages evaluate on Darwin.**
 
 ### Added
 
+- **Withdraw a steer the agent has not applied yet.** The
+  `querymt/session/discardQueuedInput` request removes queued input, and when
+  no queued input has the id it now withdraws the active run's steer with that
+  id, if the run has not applied it. An agent that supports this advertises
+  `features.steering_discard`; the request and response are unchanged. The
+  run is not cancelled and nothing already applied is rolled back. Only the
+  run's authority or the local owner can withdraw; anyone else gets
+  `not_pending`, as for queued input.
+- **QueryMT Desktop: choose steer or queue, withdraw and copy waiting
+  messages.** While the agent works and there is a draft, the composer shows
+  Stop and a split send button: the main part delivers the selected way (Steer
+  by default, or Queue) and the chevron opens a menu that only changes the
+  selection. Holding Alt (Option on macOS) shows the other delivery on the
+  button, and Alt with the send keys or a click sends it once without changing
+  the selection. Message delivery is no longer in the Session options panel.
+  The waiting messages offer Remove on steering the run accepted, when the
+  agent advertises `features.steering_discard`, and Copy for the text of a
+  queued or accepted message. Only a `discarded` answer removes a row; for
+  `not_pending` the row stays until the agent's notification, for queued
+  input too.
+- **QueryMT Desktop: tool output can be selected and copied**, with one font
+  size across the tool cards.
+- **Recipes: Swift-Qwen4 and GSQ-RCO.** Hand-written recipes for UkisAI's
+  Swift-Qwen4-35B-A3B and ISTA-DASLab's GSQ-RCO quants of the base Qwen4
+  35B A3B model on `llama_cpp`: one for each memory tier from 16 GB to two
+  24 GB GPUs, each with a "No thinking" and an "MTP speculative decoding,
+  depth 3" variant. The models are trained at reasoning effort `xhigh`, so
+  pick max effort in the client.
+- **Codex: GPT-6.3 Astra and Sol** (`gpt-6.3-astra`, `gpt-6.3-sol`) join the
+  model list.
 - **A UI driver for QueryMT Desktop developers.** A `driver` cargo feature and
   `cargo d-gpui` run a debug build that a script or a coding agent can click,
   type into and screenshot when `GPUI_KIT_DRIVER` is set. It is a developer

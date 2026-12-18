@@ -31,8 +31,10 @@ crate-type = ["cdylib", "rlib"]
 async-trait.workspace = true
 encoding_rs = "0.8"
 futures.workspace = true
+# webp only: llama.cpp decodes webp through ffmpeg, which this build does not have.
+image = { version = "0.25", default-features = false, features = ["webp"] }
 infer = { version = "0.22", default-features = false }
-llama-cpp-2 = { git = "https://github.com/querymt/llama-cpp-rs", branch = "feat/load-options", default-features = false }
+llama-cpp-2 = { git = "https://github.com/querymt/llama-cpp-rs", branch = "chore/1_2_0", default-features = false }
 llguidance = { version = "1.7", optional = true }
 toktrie = { version = "1.7", optional = true }
 querymt-provider-common = { path = "../../provider-common" }

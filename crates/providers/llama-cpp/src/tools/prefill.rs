@@ -2,7 +2,8 @@ use crate::backend::llama_backend;
 use crate::config::LlamaCppConfig;
 use crate::context::ContextSettings;
 use crate::generation::{
-    acquire_text_context, check_media_chunks, context_creation_error, tokenize_media,
+    DecodeBounds, acquire_text_context, check_media_chunks, context_creation_error,
+    request_context, tokenize_media,
 };
 use crate::lora::{Models, new_target_context};
 use crate::multimodal::MediaInputs;
@@ -21,8 +22,7 @@ pub(crate) struct ToolPrefillState<'a, 'm> {
     /// The consumer went away before the prompt was done.
     pub(crate) cancelled: bool,
     pub(crate) n_cur: i32,
-    pub(crate) n_len_total: i32,
-    pub(crate) n_batch: usize,
+    pub(crate) bounds: DecodeBounds,
 }
 
 /// Build and prefill a llama context for tool generation.
@@ -110,8 +110,10 @@ pub(crate) fn prefill_for_tool_generation<'a, 'm>(
             cache_read: 0,
             cancelled: false,
             n_cur: n_past,
-            n_len_total,
-            n_batch: n_batch as usize,
+            bounds: DecodeBounds {
+                n_batch: n_batch as usize,
+                n_len_total,
+            },
         });
     }
 
@@ -125,36 +127,10 @@ pub(crate) fn prefill_for_tool_generation<'a, 'm>(
         ));
     }
 
-    let (_, n_len_total, n_ctx) =
-        prefill_bounds(tokens.len(), max_tokens, cfg.n_ctx, model.n_ctx_train())?;
-
     let settings = ContextSettings::from_config(cfg);
-    let n_batch = settings.n_batch(n_ctx.get());
-    let n_ubatch = settings.n_ubatch(n_batch, false);
-
-    let mut ctx_params = LlamaContextParams::default();
-    ctx_params = ctx_params.with_n_ctx(Some(n_ctx));
-    ctx_params = ctx_params.with_n_batch(n_batch);
-    ctx_params = ctx_params.with_n_ubatch(n_ubatch);
-    if let Some(n_threads) = cfg.n_threads {
-        ctx_params = ctx_params.with_n_threads(n_threads);
-    }
-    if let Some(n_threads_batch) = cfg.n_threads_batch {
-        ctx_params = ctx_params.with_n_threads_batch(n_threads_batch);
-    }
-    ctx_params = settings.apply(ctx_params)?;
-
-    let text = acquire_text_context(
-        models,
-        cfg,
-        &backend,
-        ctx_params,
-        n_ctx.get(),
-        &tokens,
-        max_tokens,
-        slot,
-        cancelled,
-    )?;
+    let own = request_context(cfg, model, &settings, tokens.len(), max_tokens, false)?;
+    let n_len_total = own.n_len_total;
+    let text = acquire_text_context(models, cfg, &backend, own, &tokens, slot, cancelled)?;
 
     Ok(ToolPrefillState {
         input_tokens: u32::try_from(text.prepared.processed).unwrap_or(u32::MAX),
@@ -162,8 +138,10 @@ pub(crate) fn prefill_for_tool_generation<'a, 'm>(
         cancelled: text.prepared.cancelled,
         holder: text.holder,
         n_cur: tokens.len() as i32,
-        n_len_total,
-        n_batch: text.n_batch,
+        bounds: DecodeBounds {
+            n_batch: text.n_batch,
+            n_len_total,
+        },
     })
 }
 

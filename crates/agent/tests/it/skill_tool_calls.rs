@@ -81,7 +81,7 @@ async fn run_skill_call(
             .expect("pending approval")
             .send(ElicitationResponse {
                 action: ElicitationAction::Accept,
-                content: Some(json!({"selection": label})),
+                content: Some(json!({"q0": label})),
             })
             .expect("tool still waiting");
     };

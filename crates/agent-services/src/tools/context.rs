@@ -28,6 +28,36 @@ impl QuestionOption {
     }
 }
 
+/// One question of a structured question form (see [`ToolContext::ask_questions`]).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Question {
+    /// The complete question shown to the user.
+    pub question: String,
+    /// Short label shown above the question.
+    pub header: String,
+    /// Listed choices. The user may type a different answer instead.
+    pub options: Vec<QuestionOption>,
+    /// Whether several choices may be picked.
+    #[serde(default)]
+    pub multiple: bool,
+}
+
+impl Question {
+    pub fn new(
+        question: impl Into<String>,
+        header: impl Into<String>,
+        options: Vec<QuestionOption>,
+        multiple: bool,
+    ) -> Self {
+        Self {
+            question: question.into(),
+            header: header.into(),
+            options,
+            multiple,
+        }
+    }
+}
+
 /// Unified error type for all tools
 #[derive(Debug, thiserror::Error)]
 pub enum ToolError {

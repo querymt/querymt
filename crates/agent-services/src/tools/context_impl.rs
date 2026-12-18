@@ -9,9 +9,12 @@ use tokio_util::sync::CancellationToken;
 
 use crate::event_sink::EventSink;
 use crate::knowledge::{KnowledgeStore, ScopePolicy};
-use crate::tools::context::{QuestionOption, ToolContext, ToolError};
+use crate::tools::context::{Question, ToolContext, ToolError};
 use querymt_agent_core::elicitation::{ElicitationAction, ElicitationResponse};
 use querymt_agent_core::type_map::TypeMap;
+
+/// `source` of the question forms built-in tools send.
+pub const QUESTION_SOURCE: &str = "builtin:question";
 
 /// A request to elicit information from the user, sent from tool context to the agent
 pub struct ElicitationRequest {
@@ -34,39 +37,81 @@ fn question_option_schema(label: &str, description: &str) -> serde_json::Value {
     })
 }
 
-fn question_schema(
-    question: &str,
-    header: &str,
-    options: &[QuestionOption],
-    multiple: bool,
-) -> serde_json::Value {
-    let choices: Vec<serde_json::Value> = options
+/// Content key of the question at `index` in a question form: `q0`, `q1`, …
+pub fn question_key(index: usize) -> String {
+    format!("q{index}")
+}
+
+/// Schema property of one question: a single choice (`string` with `oneOf`)
+/// or a multiple choice (`array` with `items.anyOf`), titled by its header.
+fn question_property(question: &Question) -> serde_json::Value {
+    let choices: Vec<serde_json::Value> = question
+        .options
         .iter()
         .map(|option| question_option_schema(&option.label, &option.description))
         .collect();
-    let selection = if multiple {
+    if question.multiple {
         json!({
             "type": "array",
-            "title": header,
-            "description": question,
+            "title": question.header,
+            "description": question.question,
             "items": { "anyOf": choices }
         })
     } else {
         json!({
             "type": "string",
-            "title": header,
-            "description": question,
+            "title": question.header,
+            "description": question.question,
             "oneOf": choices
         })
-    };
+    }
+}
 
+/// Requested schema of a question form: one required property per question,
+/// keyed by [`question_key`], in the order of `questions`.
+fn questions_schema(questions: &[Question]) -> serde_json::Value {
+    let mut properties = serde_json::Map::new();
+    let mut required = Vec::with_capacity(questions.len());
+    for (index, question) in questions.iter().enumerate() {
+        let key = question_key(index);
+        properties.insert(key.clone(), question_property(question));
+        required.push(serde_json::Value::String(key));
+    }
     json!({
         "type": "object",
-        "properties": {
-            "selection": selection
-        },
-        "required": ["selection"]
+        "properties": properties,
+        "required": required
     })
+}
+
+/// Message of a question form: the question itself when there is one; each
+/// question's text is in its property's `description` otherwise.
+fn questions_message(questions: &[Question]) -> String {
+    match questions {
+        [only] => only.question.clone(),
+        _ => format!("Please answer {} questions.", questions.len()),
+    }
+}
+
+/// The answers of an accepted question form, one list of labels per question
+/// in order. Each answer is a string or an array of strings.
+fn answers_from_content(
+    content: &serde_json::Value,
+    count: usize,
+) -> Result<Vec<Vec<String>>, ToolError> {
+    (0..count)
+        .map(|index| match content.get(question_key(index)) {
+            Some(serde_json::Value::Array(items)) => Ok(items
+                .iter()
+                .filter_map(|v| v.as_str().map(String::from))
+                .collect()),
+            Some(serde_json::Value::String(answer)) => Ok(vec![answer.clone()]),
+            _ => Err(ToolError::ProviderError(format!(
+                "Invalid elicitation response format: no answer for question {}",
+                index + 1
+            ))),
+        })
+        .collect()
 }
 
 /// Implementation of ToolContext that provides access to agent services
@@ -254,67 +299,50 @@ impl ToolContext for AgentToolContext {
         Ok(format!("progress_{}", uuid::Uuid::new_v4()))
     }
 
-    async fn ask_question(
+    async fn ask_questions(
         &self,
-        question_id: &str,
-        question: &str,
-        header: &str,
-        options: &[QuestionOption],
-        multiple: bool,
-    ) -> Result<Vec<String>, ToolError> {
-        if let Some(tx) = &self.elicitation_tx {
-            let schema = question_schema(question, header, options, multiple);
+        form_id: &str,
+        questions: &[Question],
+    ) -> Result<Vec<Vec<String>>, ToolError> {
+        let Some(tx) = &self.elicitation_tx else {
+            return Err(crate::tools::tool_context::no_question_channel());
+        };
+        if questions.is_empty() {
+            return Ok(Vec::new());
+        }
 
-            // Send through elicitation channel
-            let (response_tx, response_rx) = oneshot::channel();
-            let request = ElicitationRequest {
-                elicitation_id: question_id.to_string(),
-                message: question.to_string(),
-                requested_schema: schema,
-                source: "builtin:question".to_string(),
-                response_tx,
-            };
+        // All questions go out as one form, so the user sees (and can revise)
+        // every answer before any of them reaches the agent.
+        let (response_tx, response_rx) = oneshot::channel();
+        let request = ElicitationRequest {
+            elicitation_id: form_id.to_string(),
+            message: questions_message(questions),
+            requested_schema: questions_schema(questions),
+            source: QUESTION_SOURCE.to_string(),
+            response_tx,
+        };
 
-            tx.send(request)
-                .await
-                .map_err(|_| ToolError::Other(anyhow::anyhow!("Elicitation channel closed")))?;
+        tx.send(request)
+            .await
+            .map_err(|_| ToolError::Other(anyhow::anyhow!("Elicitation channel closed")))?;
 
-            let response = response_rx.await.map_err(|_| {
-                ToolError::Other(anyhow::anyhow!("Elicitation response channel dropped"))
-            })?;
+        let response = response_rx.await.map_err(|_| {
+            ToolError::Other(anyhow::anyhow!("Elicitation response channel dropped"))
+        })?;
 
-            // Extract answers from the MCP response
-            match response.action {
-                ElicitationAction::Accept => {
-                    if let Some(content) = response.content {
-                        // Extract "selection" from content
-                        match content.get("selection") {
-                            Some(serde_json::Value::Array(arr)) => Ok(arr
-                                .iter()
-                                .filter_map(|v| v.as_str().map(String::from))
-                                .collect()),
-                            Some(serde_json::Value::String(s)) => Ok(vec![s.clone()]),
-                            _ => Err(ToolError::ProviderError(
-                                "Invalid elicitation response format".into(),
-                            )),
-                        }
-                    } else {
-                        Err(ToolError::ProviderError(
-                            "No content in accepted elicitation response".into(),
-                        ))
-                    }
-                }
-                ElicitationAction::Decline => {
-                    Err(ToolError::ProviderError("User declined question".into()))
-                }
-                ElicitationAction::Cancel => {
-                    Err(ToolError::ProviderError("User cancelled question".into()))
-                }
+        match response.action {
+            ElicitationAction::Accept => match response.content {
+                Some(content) => answers_from_content(&content, questions.len()),
+                None => Err(ToolError::ProviderError(
+                    "No content in accepted elicitation response".into(),
+                )),
+            },
+            ElicitationAction::Decline => {
+                Err(ToolError::ProviderError("User declined question".into()))
             }
-        } else {
-            // Fall back to default stdin/stdout implementation
-            <dyn ToolContext>::ask_question(self, question_id, question, header, options, multiple)
-                .await
+            ElicitationAction::Cancel => {
+                Err(ToolError::ProviderError("User cancelled question".into()))
+            }
         }
     }
 
@@ -348,6 +376,7 @@ impl ToolContext for AgentToolContext {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::tools::context::QuestionOption;
     use tempfile::TempDir;
 
     #[test]
@@ -462,17 +491,17 @@ mod tests {
 
     #[test]
     fn question_schema_uses_labels_as_titles_and_preserves_descriptions() {
-        let schema = question_schema(
+        let schema = questions_schema(&[Question::new(
             "Choose a deployment target",
             "Target",
-            &[QuestionOption::new(
+            vec![QuestionOption::new(
                 "Production",
                 "Deploy to the customer-facing environment",
             )],
             false,
-        );
+        )]);
 
-        let option = &schema["properties"]["selection"]["oneOf"][0];
+        let option = &schema["properties"]["q0"]["oneOf"][0];
         assert_eq!(option["const"], "Production");
         assert_eq!(option["title"], "Production");
         assert_eq!(
@@ -485,17 +514,17 @@ mod tests {
 
     #[test]
     fn multi_select_question_schema_uses_titled_any_of_options() {
-        let schema = question_schema(
+        let schema = questions_schema(&[Question::new(
             "Choose environments",
             "Environments",
-            &[
+            vec![
                 QuestionOption::new("Staging", "Internal validation"),
                 QuestionOption::new("Production", "Customer traffic"),
             ],
             true,
-        );
+        )]);
 
-        let selection = &schema["properties"]["selection"];
+        let selection = &schema["properties"]["q0"];
         assert_eq!(selection["type"], "array");
         assert_eq!(selection["items"]["anyOf"][1]["const"], "Production");
         assert_eq!(selection["items"]["anyOf"][1]["title"], "Production");
@@ -505,5 +534,58 @@ mod tests {
         );
         serde_json::from_value::<querymt_agent_core::protocol::ElicitationSchema>(schema)
             .expect("multi-select schema should be valid ACP elicitation schema");
+    }
+
+    #[test]
+    fn several_questions_make_one_schema_with_ordered_required_properties() {
+        let questions: Vec<Question> = ["First", "Second", "Third"]
+            .iter()
+            .enumerate()
+            .map(|(ix, header)| {
+                Question::new(
+                    format!("Question {ix}?"),
+                    *header,
+                    vec![QuestionOption::new("A", "a")],
+                    ix == 1,
+                )
+            })
+            .collect();
+        let schema = questions_schema(&questions);
+        let keys: Vec<&String> = schema["properties"].as_object().unwrap().keys().collect();
+        assert_eq!(keys, ["q0", "q1", "q2"]);
+        assert_eq!(schema["required"], json!(["q0", "q1", "q2"]));
+        assert_eq!(schema["properties"]["q1"]["type"], "array");
+        assert_eq!(schema["properties"]["q2"]["title"], "Third");
+        assert_eq!(schema["properties"]["q2"]["description"], "Question 2?");
+        assert_eq!(questions_message(&questions), "Please answer 3 questions.");
+        assert_eq!(questions_message(&questions[..1]), "Question 0?");
+        serde_json::from_value::<querymt_agent_core::protocol::ElicitationSchema>(schema)
+            .expect("question form should be valid ACP elicitation schema");
+    }
+
+    #[test]
+    fn answers_are_read_per_question_and_a_missing_one_is_an_error() {
+        let content = json!({"q0": "A", "q1": ["B", "C"], "q2": "typed"});
+        assert_eq!(
+            answers_from_content(&content, 3).unwrap(),
+            vec![vec!["A"], vec!["B", "C"], vec!["typed"]]
+        );
+        let error = answers_from_content(&json!({"q0": "A"}), 2).unwrap_err();
+        assert!(error.to_string().contains("question 2"), "{error}");
+    }
+
+    #[tokio::test]
+    async fn asking_without_a_channel_fails_clearly() {
+        let context = AgentToolContext::basic("session".to_string(), None);
+        let question = Question::new("Which?", "Pick", vec![QuestionOption::new("A", "a")], false);
+        let error = context
+            .ask_questions("form", &[question])
+            .await
+            .unwrap_err();
+        assert!(matches!(error, ToolError::SessionError(_)), "{error:?}");
+        assert!(
+            error.to_string().contains("no channel for questions"),
+            "{error}"
+        );
     }
 }

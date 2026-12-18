@@ -654,7 +654,7 @@ fn answer_skill_approval(
                 sender
                     .send(ElicitationResponse {
                         action: ElicitationAction::Accept,
-                        content: Some(serde_json::json!({"selection": "Allow for this session"})),
+                        content: Some(serde_json::json!({"q0": "Allow for this session"})),
                     })
                     .expect("the turn is still waiting");
             }
@@ -858,7 +858,7 @@ async fn a_delegate_session_held_for_a_running_delegation_is_not_unloaded() {
         .expect("the approval is pending")
         .send(ElicitationResponse {
             action: ElicitationAction::Accept,
-            content: Some(serde_json::json!({"selection": "Allow for this session"})),
+            content: Some(serde_json::json!({"q0": "Allow for this session"})),
         })
         .expect("the delegate is still waiting");
     // The delegate's turn is over (verification starts after it returns)

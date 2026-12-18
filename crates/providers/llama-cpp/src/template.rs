@@ -1,5 +1,5 @@
 use crate::chat_format::ToolFormat;
-use crate::common_chat::{ChatTemplateResult, ReasoningFormat, prompt_starts_in_thinking};
+use crate::common_chat::{ChatTemplateResult, ReasoningFormat, inkling, prompt_starts_in_thinking};
 use crate::config::LlamaCppConfig;
 use crate::messages;
 use llama_cpp_2::model::LlamaModel;
@@ -281,6 +281,14 @@ fn render_template(
         ToolFormat::detect(&template, architecture.as_deref(), model_name.as_deref())
     });
     let grammar = tool_format.and_then(|format| tools.and_then(|tools| format.grammar(tools)));
+    // One decision for the sampler and the parser: with tools, the tool format chosen for the
+    // grammar also says whether the reply is read as Inkling.
+    let inkling_model = replies_in_inkling(
+        &template,
+        tool_format,
+        architecture.as_deref(),
+        model_name.as_deref(),
+    );
     log::debug!(
         "render_template: tools_count={}, tool_format={:?}, has_grammar={}, architecture={:?}, model_name={:?}",
         tools.map_or(0, |t| t.len()),
@@ -297,8 +305,13 @@ fn render_template(
         .is_some();
     let enable_thinking = !has_schema && cfg.enable_thinking.unwrap_or(true);
     let reasoning_levels = detect_reasoning_levels(&template);
-    let reasoning_effort =
-        resolve_reasoning_effort(cfg.reasoning_effort, enable_thinking, reasoning_levels);
+    // The Inkling template always asks for some reasoning (default effort 0.9) unless the effort
+    // is `none`, so turning thinking off must say so.
+    let reasoning_effort = if !enable_thinking && inkling_model {
+        Some("none")
+    } else {
+        resolve_reasoning_effort(cfg.reasoning_effort, enable_thinking, reasoning_levels)
+    };
     if let Some(configured) = cfg.reasoning_effort.filter(|_| enable_thinking) {
         match reasoning_effort {
             None => log::warn!(
@@ -340,7 +353,7 @@ fn render_template(
         ))
     })?;
 
-    let reasoning_format = ReasoningFormat::detect(&prompt);
+    let reasoning_format = ReasoningFormat::detect(&prompt, inkling_model);
     let starts_in_thinking = prompt_starts_in_thinking(&prompt, reasoning_format);
 
     let prompt_tail = truncate_str_tail(&prompt, 1200);
@@ -363,6 +376,57 @@ fn render_template(
         reasoning_format,
         tools: tools.map(<[Tool]>::to_vec).unwrap_or_default(),
     })
+}
+
+/// Whether the reply is read as Inkling. With tools, `tool_format` (the grammar's format) decides,
+/// so the sampler and the parser never disagree: a template that selects a legacy tool format
+/// but also holds Inkling's markers (in a comment or an unused branch) is read in the legacy
+/// format. Without tools, [`is_inkling_model`] decides.
+fn replies_in_inkling(
+    template: &str,
+    tool_format: Option<ToolFormat>,
+    architecture: Option<&str>,
+    model_name: Option<&str>,
+) -> bool {
+    match tool_format {
+        Some(format) => format == ToolFormat::Inkling,
+        None => is_inkling_model(template, architecture, model_name),
+    }
+}
+
+/// Whether the model writes Inkling replies: the chat template holds Inkling's markers, or the
+/// format detection ([`ToolFormat::detect`]) selects Inkling, from the template or, when it
+/// names no other format, from the model's metadata. The rendered prompt has no say.
+fn is_inkling_model(template: &str, architecture: Option<&str>, model_name: Option<&str>) -> bool {
+    inkling::is_inkling(template)
+        || ToolFormat::detect(template, architecture, model_name) == Some(ToolFormat::Inkling)
+}
+
+/// The reply of a plain-text `prompt` (no chat template) for `model`, without tools. The model
+/// still writes its own format (Inkling's blocks, say), so the format is chosen as
+/// [`apply_template_for_thinking`] would choose it, from the same template; the reply does not
+/// start inside reasoning.
+pub(crate) fn plain_text_reply(
+    model: &Arc<LlamaModel>,
+    cfg: &LlamaCppConfig,
+    prompt: String,
+) -> ChatTemplateResult {
+    let architecture = model.meta_val_str("general.architecture").ok();
+    let model_name = model.meta_val_str("general.name").ok();
+    let template = select_template(model, cfg, false).unwrap_or_default();
+    let reasoning_format = ReasoningFormat::detect(
+        &prompt,
+        is_inkling_model(&template, architecture.as_deref(), model_name.as_deref()),
+    );
+    ChatTemplateResult {
+        prompt,
+        grammar: None,
+        preserved_tokens: known_preserved_tokens(),
+        additional_stops: known_stop_sequences(),
+        starts_in_thinking: false,
+        reasoning_format,
+        tools: Vec::new(),
+    }
 }
 
 /// Whether `token` is an id of a vocabulary with `n_tokens` entries.
@@ -460,7 +524,7 @@ fn rewrite_generation_tags(template: &str) -> String {
         .into_owned()
 }
 
-fn known_preserved_tokens() -> Vec<String> {
+pub(crate) fn known_preserved_tokens() -> Vec<String> {
     [
         "<tool_call>",
         "</tool_call>",
@@ -476,6 +540,11 @@ fn known_preserved_tokens() -> Vec<String> {
         "<channel|>",
         "<|think|>",
         "<|\"|>",
+        inkling::HEADER,
+        inkling::THINK,
+        inkling::TEXT,
+        inkling::TOOL_JSON,
+        inkling::END,
     ]
     .into_iter()
     .map(str::to_string)
@@ -773,5 +842,102 @@ mod tests {
         if token_in_vocab(eos, n) {
             assert!(!token_piece(&model, eos).is_empty());
         }
+    }
+
+    /// A legacy tool template that also holds Inkling's text, end and user markers (here in a
+    /// comment) keeps the legacy grammar, and its reply is read in the same format.
+    #[test]
+    fn the_grammar_format_decides_the_reply_format_when_tools_are_used() {
+        let template = "{# <|message_user|><|content_text|>...<|end_message|> #}\
+            {%- for tool in tools %}<tool_call>{\"name\": ..., \"arguments\": ...}</tool_call>{% endfor %}";
+        assert!(inkling::is_inkling(template));
+        let tool_format = ToolFormat::detect(template, None, None);
+        assert_eq!(tool_format, Some(ToolFormat::Qwen3));
+        assert!(!replies_in_inkling(template, tool_format, None, None));
+        // Without tools the template's markers still select Inkling.
+        assert!(replies_in_inkling(template, None, None, None));
+        // An Inkling tool format selects it.
+        assert!(replies_in_inkling(
+            "{{ messages }}",
+            Some(ToolFormat::Inkling),
+            None,
+            None
+        ));
+    }
+
+    /// #1385 with the real template of Inkling 2 (its pinned vocabulary file holds the template).
+    #[test]
+    fn the_inkling_template_declares_tools_and_turns_thinking_off() {
+        let Some(model) = crate::test_vocab::vocab_model(crate::test_vocab::Vocab::Inkling) else {
+            return;
+        };
+        let messages = [ChatMessage::user().text("List /tmp").build()];
+        let tools = [Tool {
+            tool_type: "function".to_string(),
+            function: querymt::chat::FunctionTool {
+                name: "shell".to_string(),
+                description: "Run a command".to_string(),
+                parameters: serde_json::json!({
+                    "type": "object",
+                    "properties": {"command": {"type": "string"}},
+                    "required": ["command"]
+                }),
+                strict: None,
+            },
+        }];
+        let config = |extra: serde_json::Value| -> LlamaCppConfig {
+            let mut value = serde_json::json!({ "model": "vocab-only" });
+            value
+                .as_object_mut()
+                .unwrap()
+                .extend(extra.as_object().unwrap().clone());
+            serde_json::from_value(value).unwrap()
+        };
+
+        let result = apply_template_with_tools(
+            &model,
+            &config(serde_json::json!({})),
+            &messages,
+            &tools,
+            None,
+        )
+        .expect("renders");
+        assert!(
+            result
+                .prompt
+                .contains("<|message_system|>tool_declare<|content_xml|>"),
+            "{}",
+            result.prompt
+        );
+        assert!(result.prompt.contains("Thinking effort level: 0.9"));
+        assert_eq!(result.reasoning_format, ReasoningFormat::Inkling);
+        assert!(!result.starts_in_thinking);
+        let grammar = result.grammar.expect("a tool grammar");
+        assert_eq!(grammar.format, ToolFormat::Inkling);
+        for token in [
+            "<|message_model|>",
+            "<|content_invoke_tool_json|>",
+            "<|end_message|>",
+        ] {
+            assert!(
+                result.preserved_tokens.iter().any(|t| t == token),
+                "{token}"
+            );
+        }
+
+        let off = apply_template_with_tools(
+            &model,
+            &config(serde_json::json!({ "enable_thinking": false })),
+            &messages,
+            &tools,
+            None,
+        )
+        .expect("renders");
+        assert!(
+            off.prompt
+                .contains("Thinking effort level: 0<|end_message|>"),
+            "{}",
+            off.prompt
+        );
     }
 }

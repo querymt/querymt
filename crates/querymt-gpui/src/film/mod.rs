@@ -69,6 +69,8 @@ struct Film {
     cx: HeadlessAppContext,
     store: Entity<AgentsStore>,
     main: AnyWindowHandle,
+    /// The app in the main window.
+    app: Entity<QmtApp>,
     host: Option<Entity<QuickHost>>,
     /// The fixture agent's connection; `None` in a seeded world.
     link: Option<Link>,
@@ -398,6 +400,7 @@ fn open(resolved: &Resolved) -> Film {
         cx,
         store,
         main,
+        app,
         host,
         link,
         processes,
@@ -1315,5 +1318,102 @@ fn remote_usage_previews() {
         let shot = film.capture(film.main);
         assert!(shot.width <= 2000 && shot.height <= 2000);
         write_png(&dir.join(format!("remote-picker-{theme}.png")), &shot);
+    }
+}
+
+/// Capture the stepped question card: the session pane's card and the Inbox
+/// card on the first question, the last question (Submit), the second after
+/// going back, and a single question. `QMT_PREVIEW_OUT` names the directory.
+#[test]
+#[ignore = "writes review screenshots"]
+fn question_stepper_previews() {
+    let dir = std::env::var_os("QMT_PREVIEW_OUT")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| scene_path("../../target/question-stepper-preview"));
+    std::fs::create_dir_all(&dir).unwrap();
+    let choices = |labels: &[(&str, &str)]| -> serde_json::Value {
+        labels
+            .iter()
+            .map(|(l, d)| json!({ "const": l, "title": l, "_meta": { "querymt": { "description": d } } }))
+            .collect()
+    };
+    let database = json!({ "type": "string", "title": "Database",
+        "description": "Which database should the cache use?",
+        "oneOf": choices(&[("Postgres", "Shared server, already deployed"),
+                           ("SQLite", "One file next to the service")]) });
+    let three = json!({
+        "sessionId": "film", "mode": "form", "message": "Please answer 3 questions.",
+        "requestedSchema": { "type": "object", "properties": {
+            "q0": database,
+            "q1": { "type": "array", "title": "Targets", "description": "Which targets should CI build?",
+                    "items": { "anyOf": choices(&[("Linux", "x86_64 and aarch64"),
+                                                  ("macOS", "Apple silicon"),
+                                                  ("Windows", "x86_64 MSVC")]) } },
+            "q2": { "type": "string", "title": "Licence", "description": "Which licence for the new crate?",
+                    "oneOf": choices(&[("MIT", "Same as the workspace"),
+                                       ("Apache-2.0", "With the patent grant")]) },
+        }, "required": ["q0", "q1", "q2"] },
+        "_meta": { "querymt": { "elicitation_id": "preview-three", "source": "builtin:question" } }
+    });
+    let single = json!({
+        "sessionId": "film", "mode": "form", "message": "Which database should the cache use?",
+        "requestedSchema": { "type": "object", "properties": { "q0": database }, "required": ["q0"] },
+        "_meta": { "querymt": { "elicitation_id": "preview-single", "source": "builtin:question" } }
+    });
+    let set = |film: &mut Film, key: &str, field: usize, value: serde_json::Value| {
+        let draft = crate::store::requests::FieldDraft {
+            value,
+            custom: None,
+        };
+        film.store
+            .update(&mut film.cx, |s, cx| s.set_draft(key, field, draft, cx));
+    };
+    let shoot = |film: &mut Film, name: &str| {
+        for _ in 0..3 {
+            film.cx.run_until_parked();
+            film.draw(film.main);
+        }
+        let shot = film.capture(film.main);
+        write_png(&dir.join(format!("{name}.png")), &shot);
+    };
+    for theme in ["dark", "light"] {
+        let scene = format!(
+            "version=1\nname=\"question-stepper\"\nsize=[960,820]\ntheme=\"{theme}\"\n\
+             [world]\ncwd=\"/fixture\"\nsession = {{ id = \"film\", title = \"Choose the cache\" }}\n\
+             [[step]]\nat=1.0\nend=true"
+        );
+        let resolved = scene::parse(&scene, None).unwrap();
+        let mut film = open(&resolved);
+        film.store.update(&mut film.cx, |s, cx| {
+            s.request_for_test(AGENT, 901, "elicitation/create", three.clone(), cx)
+        });
+        let key = film
+            .store
+            .read_with(&film.cx, |s, _| s.requests()[0].key.clone());
+        shoot(&mut film, &format!("session-pane-first-{theme}"));
+
+        let app = film.app.clone();
+        app.update(&mut film.cx, |app, cx| {
+            app.show_page_for_test(Page::Inbox, cx)
+        });
+        shoot(&mut film, &format!("inbox-first-{theme}"));
+
+        set(&mut film, &key, 0, json!("SQLite"));
+        set(&mut film, &key, 1, json!(["Linux", "macOS"]));
+        app.update(&mut film.cx, |app, cx| app.inbox_step_for_test(&key, 2, cx));
+        shoot(&mut film, &format!("inbox-last-submit-{theme}"));
+
+        app.update(&mut film.cx, |app, cx| app.inbox_step_for_test(&key, 1, cx));
+        shoot(&mut film, &format!("inbox-second-after-back-{theme}"));
+
+        let mut film = open(&resolved);
+        film.store.update(&mut film.cx, |s, cx| {
+            s.request_for_test(AGENT, 902, "elicitation/create", single.clone(), cx)
+        });
+        let app = film.app.clone();
+        app.update(&mut film.cx, |app, cx| {
+            app.show_page_for_test(Page::Inbox, cx)
+        });
+        shoot(&mut film, &format!("inbox-single-{theme}"));
     }
 }

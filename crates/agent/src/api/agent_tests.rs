@@ -3697,14 +3697,11 @@ impl crate::tools::ToolContext for NoPromptCtx {
     ) -> Result<String, crate::tools::ToolError> {
         Ok(String::new())
     }
-    async fn ask_question(
+    async fn ask_questions(
         &self,
         _: &str,
-        _: &str,
-        _: &str,
-        _: &[crate::tools::QuestionOption],
-        _: bool,
-    ) -> Result<Vec<String>, crate::tools::ToolError> {
+        _: &[crate::tools::Question],
+    ) -> Result<Vec<Vec<String>>, crate::tools::ToolError> {
         panic!("no prompt expected");
     }
 }

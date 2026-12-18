@@ -186,7 +186,9 @@ Each native provider is published with multiple OCI tags corresponding to differ
 | `stable-metal` | macOS Metal GPU | macOS (x86_64, arm64) |
 | `stable-accelerate` | macOS Accelerate framework | macOS (x86_64, arm64) — izwi, mrs only |
 | `stable-vulkan` | Vulkan GPU | Linux (x86_64, arm64), Windows (x86_64) — llama-cpp only |
-| `stable-cuda12.9` | NVIDIA CUDA 12.9 | Linux (x86_64, arm64), Windows (x86_64) — llama-cpp only |
+| `stable-cuda12.9` | NVIDIA CUDA 12.9 | Linux x86_64, Windows x86_64 — llama-cpp only |
+| `stable-cuda12.6` | NVIDIA CUDA 12.6 (Jetson Orin, JetPack 6) | Linux arm64 — llama-cpp only |
+| `stable-cuda13.0` | NVIDIA CUDA 13.0 (Jetson AGX Thor, GH200, GB200, GB300, DGX Spark, Graviton) | Linux arm64 — llama-cpp only |
 | `stable-rocm7.2` | AMD ROCm 7.2 | Linux x86_64 only - llama-cpp only; GPU runtime validation pending |
 | `stable-cuda12.9-sm80` | NVIDIA CUDA SM 80 | Linux x86_64 — izwi, mrs only |
 | `stable-cuda12.9-sm86` | NVIDIA CUDA SM 86 | Linux x86_64 — izwi, mrs only |
@@ -197,7 +199,9 @@ Each native provider is published with multiple OCI tags corresponding to differ
 Version-pinned variants follow the same pattern with the crate version prepended: `0.1.0-metal`, `0.1.0-cuda12.9-sm89`, etc.
 
 !!! note "llama-cpp CUDA vs. izwi/mrs CUDA"
-    `llama-cpp` uses a single combined `cuda12.9` build that covers all NVIDIA GPUs via JIT compilation at runtime — no SM selection needed. `izwi` and `mrs` compile Flash Attention kernels ahead of time, which requires a specific SM architecture to be selected at build time.
+    `llama-cpp` uses a single combined `cuda12.9` build that covers the NVIDIA desktop and data-center GPUs (compiled code for the common architectures, PTX for JIT compilation on the others) — no SM selection needed. On Linux arm64 there are two CUDA builds instead. `cuda12.6` is for Jetson Orin (SM 87) on JetPack 6: it is built with the Jetson CUDA 12.6 toolkit and contains SM 87 code only, because a Jetson cannot run the code of another architecture and a JetPack 6 driver cannot JIT the PTX of a newer toolkit. `cuda13.0` is for every other arm64 NVIDIA GPU: Jetson AGX Thor (SM 110, JetPack 7), GH200, GB200 (SM 100), GB300, DGX Spark and Graviton instances with a T4G. It needs a driver 580 or newer (CUDA 13); on an older driver use the `vulkan` build. Both arm64 builds need glibc 2.35 or newer (Ubuntu 22.04, JetPack 6, Debian 12; not Amazon Linux 2023). `izwi` and `mrs` compile Flash Attention kernels ahead of time, which requires a specific SM architecture to be selected at build time.
+
+    A fatal ggml error aborts the whole process. With `log = "off"` (the default) the plugin keeps ggml's last error lines and prints them with the abort message, together with advice that fits the error; a GPU architecture or driver mismatch is reported as such and not as out-of-memory.
 
 ### NVIDIA GPU to SM architecture
 
@@ -214,7 +218,13 @@ Use this table to find the correct `cuda12.9-smXX` suffix for your GPU.
 | L4 / L40 / L40S | Ada Lovelace | 89 | `cuda12.9-sm89` |
 | RTX 5070 / 5070 Ti / 5080 / 5090 | Blackwell | 120 | `cuda12.9-sm120` |
 | B100 / B200 / GB200 | Blackwell | 120 | `cuda12.9-sm120` |
-| Jetson AGX Orin / Orin NX / Orin Nano | Ampere (aarch64) | 87 | `cuda12.9-sm87` |
+| Jetson AGX Orin / Orin NX / Orin Nano | Ampere (aarch64) | 87 | `cuda12.9-sm87` (izwi, mrs); llama-cpp: `cuda12.6` (arm64) |
+| Jetson AGX Thor | Blackwell (aarch64) | 110 | llama-cpp: `cuda13.0` (arm64) |
+| GH200 | Hopper (aarch64) | 90 | llama-cpp: `cuda13.0` (arm64) |
+| GB200 | Blackwell (aarch64) | 100 | llama-cpp: `cuda13.0` (arm64) |
+| GB300 | Blackwell Ultra (aarch64) | 103 | llama-cpp: `cuda13.0` (arm64) |
+| DGX Spark (GB10) | Blackwell (aarch64) | 121 | llama-cpp: `cuda13.0` (arm64) |
+| Graviton G5g (T4G) | Turing (aarch64) | 75 | llama-cpp: `cuda13.0` (arm64) |
 
 !!! tip "Not sure which SM your GPU is?"
     Run `nvidia-smi --query-gpu=compute_cap --format=csv,noheader` to print your GPU's compute capability (e.g. `8.9` = SM 89).
@@ -256,7 +266,9 @@ flowchart TD
     linux --> l_rocm["AMD GPU + ROCm 7.2 (x86_64)"]
     linux --> l_other["Other AMD / Intel GPU"]
     linux --> l_cpu["CPU only"]
-    l_nv -->|llama-cpp| t_cuda["stable-cuda12.9"]
+    l_nv -->|llama-cpp, Jetson Orin| t_cuda126["stable-cuda12.6 (arm64)"]
+    l_nv -->|llama-cpp, other arm64 NVIDIA GPUs| t_cuda13["stable-cuda13.0 (arm64, driver 580+)"]
+    l_nv -->|llama-cpp, x86_64 NVIDIA GPUs| t_cuda["stable-cuda12.9"]
     l_nv -->|izwi / mrs| t_sm["stable-cuda12.9-sm{XX} (see table above)"]
     l_rocm --> t_rocm["stable-rocm7.2 (llama-cpp; validation pending)"]
     l_other --> t_vulkan["stable-vulkan (llama-cpp only)"]
@@ -482,7 +494,7 @@ Wraps [llama.cpp](https://github.com/ggerganov/llama.cpp). Supports GGUF models,
 | `swa_full` | bool | Keep a full-size KV cache for sliding-window attention layers (default: `false`, as in `llama-cli`). `true` allows reusing older cached prompt prefixes but can run the GPU out of memory on long contexts (`Decode Error -3`) |
 | `cache_prompt` | bool | Keep a context between requests and process only the part of a prompt it does not already hold (`--cache-prompt`, default: `true`). `false` gives every request a context of its own that is freed afterwards. See [Prompt cache](#prompt-cache) |
 | `ctx_checkpoints` | integer | Most checkpoints kept with the kept context (`--ctx-checkpoints`, default: `32`, `0` keeps none). Models whose state cannot be rewound resume from a checkpoint. No effect with `cache_prompt = false` |
-| `fit` | bool | Fit the model to free device memory at load time, like `llama-server` and `llama-cli --fit` (default: on unless set to `false`). Always chooses `n_gpu_layers`, the tensor split and CPU-resident experts. Picks the context size only when `n_ctx` is unset; with `n_ctx` set it places the model so that context fits. Skipped when `n_gpu_layers`, a device placement option or a `speculative.model` sidecar model is set; `speculative` with bundled MTP tensors is fitted, and the fit counts the MTP draft context. The fit measures the model as configured (`shards`, `load_mode`, `lazy_mode`, `override_tensor`, `moe_cache_mib`) and keeps `override_tensor` entries: it may still reduce the context size, and when it would have to move layers it fails with a warning and the model loads with the overrides and llama.cpp's default offload. Loads take longer while the fit measures memory. Set `fit = false` for the previous behaviour (for bundled MTP models too) |
+| `fit` | bool | Fit the model to free device memory at load time, like `llama-server` and `llama-cli --fit` (default: on unless set to `false`). Always chooses `n_gpu_layers`, the tensor split and CPU-resident experts. Picks the context size only when `n_ctx` is unset; with `n_ctx` set it places the model so that context fits. Skipped when `n_gpu_layers`, a device placement option or a `speculative.model` sidecar model is set; `speculative` with bundled MTP tensors is fitted, and the fit counts the MTP draft context (its compute buffers in full, although the linked draft shares the target's, so the estimate for such a pair is slightly high). The fit measures the model as configured (`shards`, `load_mode`, `lazy_mode`, `override_tensor`, `moe_cache_mib`) and keeps `override_tensor` entries: it may still reduce the context size, and when it would have to move layers it fails with a warning and the model loads with the overrides and llama.cpp's default offload. Loads take longer while the fit measures memory. Set `fit = false` for the previous behaviour (for bundled MTP models too) |
 | `fit_min_ctx` | integer | Smallest context `fit` may choose when `n_ctx` is unset (default: `4096`) |
 | `fit_margin_mib` | integer | Memory in MiB `fit` leaves free on each device (default: `1024`). `fit` sizes the context of text requests; a request with images creates a larger one (`n_ubatch` = `n_batch`), so raise the margin when sending large images. With `n_ctx` unset the fitted size can take all free memory but this margin, measured once at load: set `n_ctx` or raise the margin on a machine that runs other heavy work |
 | `max_tokens` | integer | Maximum tokens to generate (default: 256). A per-request `max_tokens` override takes precedence |
@@ -580,7 +592,7 @@ All of them default to unset, which keeps llama.cpp's defaults. An unknown value
 - **Models larger than RAM.** With the MoE cache on, llama.cpp streams experts that do not fit in memory straight from the GGUF file with direct I/O (8 threads, pinned buffers), once the memory-mapped host experts exceed 1.2 times the available memory (free RAM, or the container limit if lower). There is no provider option for this. It is Linux and Windows only (macOS reads through mmap), wants a fast local NVMe disk, and falls back to mmap with a warning if a direct read fails. Experts pinned by `load_mode = "none"`, `"mlock"` or `"dio"` never go through it. Set `LLAMA_MOE_CACHE_DIRECT_IO=1` or `0` in the environment to force it on or off. The cache must hold at least the experts one batch selects in one layer, or llama.cpp stops with `the MoE cache is too small for the experts selected in layer N`; give it more MiB.
 - **`load_mode`** and **`no_host`** also apply to an MTP sidecar model; `lazy_mode`, `override_tensor`, `cpu_moe`, `n_cpu_moe` and `shards` describe the target's files and do not.
 - **Reloads.** `load_mode`, `lazy_mode`, `override_tensor`, `cpu_moe`, `n_cpu_moe`, `no_host` and `shards` are part of a loaded model's identity: a provider with a different value loads the model again instead of reusing the cached one. For a fitted model the MoE cache options are part of it too.
-- **Speculative decoding.** `speculative.type` also accepts llama.cpp's spelling `draft-mtp` for `mtp`; `--spec-draft-n-max` is `speculative.n_max`. A model with bundled MTP tensors is fitted to device memory like any other (the fit counts the MTP draft context); a `speculative.model` sidecar still skips the fit.
+- **Speculative decoding.** `speculative.type` also accepts llama.cpp's spelling `draft-mtp` for `mtp`; `--spec-draft-n-max` is `speculative.n_max`. A model with bundled MTP tensors is fitted to device memory like any other (the fit counts the MTP draft context, with its compute buffers in full, so the estimate is slightly above the memory the linked pair uses); a `speculative.model` sidecar still skips the fit.
 
 #### Multi-GPU placement
 

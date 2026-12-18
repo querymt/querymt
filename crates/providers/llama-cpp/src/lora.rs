@@ -495,11 +495,22 @@ mod tests {
                 .map_or(0, |(_, text)| text.matches(needle).count())
         };
 
-        // Every `new_context*` constructor of `LlamaModel`, however named.
+        // Every `new_context*` constructor of `LlamaModel`, however named. None is allowed
+        // outside `new_target_context`, which is the one place that applies the adapter.
         for (name, text) in &sources {
             let direct = text.matches(".new_context").count();
+            assert_eq!(direct, 0, "{name} creates a context without LoRA");
+        }
+        // The one context created without LoRA is the MTP draft: the draft head was not
+        // trained with the adapter, and the target verifies every draft token. It is linked
+        // to its target with `LinkedContexts::new`, and only `mtp.rs` may do that.
+        for (name, text) in &sources {
+            let linked = text.matches("LinkedContexts::new(").count();
             let allowed = usize::from(*name == "mtp.rs");
-            assert_eq!(direct, allowed, "{name} creates a context without LoRA");
+            assert_eq!(
+                linked, allowed,
+                "{name} creates a linked context without LoRA"
+            );
         }
         // The text paths no longer create contexts: they go through `acquire_text`
         // (`text_context.rs`), the one place that creates a text context. What is left

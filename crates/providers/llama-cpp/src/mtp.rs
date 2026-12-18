@@ -1,6 +1,7 @@
 use crate::backend::llama_backend;
 use crate::config::LlamaCppConfig;
 use crate::context::ContextSettings;
+use crate::generation::OutputParams;
 use crate::lora::{Models, new_target_context};
 use crate::pair::{Pair, SpecPair, finish_run};
 use crate::response::GenerationTermination;
@@ -9,6 +10,7 @@ use crate::slot::ContextKey;
 use crate::text_context::{PairKept, TargetSlot, caps_of, next_task_id};
 use crate::tools::sampler::{ConstrainedSampler, SamplingParams, build_standard_sampler};
 use llama_cpp_2::context::LlamaContext;
+use llama_cpp_2::context::linked::LinkedContexts;
 use llama_cpp_2::llama_batch::LlamaBatch;
 use llama_cpp_2::model::LlamaModel;
 use llama_cpp_2::speculative::MtpSpeculative;
@@ -79,22 +81,34 @@ fn validate_models(target: &LlamaModel, draft: &LlamaModel) -> Result<(), LLMErr
     Ok(())
 }
 
+/// What an MTP run generates.
+pub(crate) struct MtpRequest<'a> {
+    pub(crate) prompt: &'a str,
+    pub(crate) limits: OutputParams,
+    /// `None`: the standard sampler of the config and `limits.temperature`.
+    pub(crate) sampler: Option<ConstrainedSampler>,
+}
+
 /// Run MTP decoding and deliver each target-approved, non-EOG token immediately.
 ///
 /// The callback returns `false` to stop generation, for example after a stop
 /// sequence or when a stream receiver has disconnected.
-#[allow(clippy::too_many_arguments)]
 pub(crate) fn run_mtp<'m>(
     models: Models<'m>,
     cfg: &LlamaCppConfig,
-    prompt: &str,
-    max_tokens: u32,
-    temperature: Option<f32>,
-    sampler: Option<ConstrainedSampler>,
+    request: MtpRequest<'_>,
     slot: Option<&mut TargetSlot<'m>>,
     cancelled: &dyn Fn() -> bool,
     mut on_token: impl FnMut(LlamaToken) -> Result<Option<GenerationTermination>, LLMError>,
 ) -> Result<MtpRunStats, LLMError> {
+    let MtpRequest {
+        prompt,
+        limits: OutputParams {
+            max_tokens,
+            temperature,
+        },
+        sampler,
+    } = request;
     let speculative_cfg = cfg
         .speculative
         .as_ref()
@@ -164,12 +178,17 @@ pub(crate) fn run_mtp<'m>(
             )?;
         // The draft context intentionally gets no LoRA adapter: the draft head was
         // not trained with it, and the target verifies every draft token.
-        let draft_ctx = draft_model
-            .new_context(&backend, draft_params.clone())
+        //
+        // The draft is linked to the target, so llama.cpp lets it allocate its graphs in the
+        // target's compute buffers (the two never compute at the same time) instead of its own.
+        // That is only valid while the draft is freed first, which `LinkedContexts` and
+        // `MtpSpeculative` guarantee. llama.cpp falls back to separate buffers by itself when
+        // the two contexts use other devices.
+        let linked = LinkedContexts::new(target_ctx, &backend, draft_model, draft_params.clone())
             .map_err(|e| {
-                LLMError::ProviderError(format!("Failed to create MTP draft context: {e}"))
-            })?;
-        let mut spec = MtpSpeculative::new(target_ctx, draft_ctx, spec_params)
+            LLMError::ProviderError(format!("Failed to create MTP draft context: {e}"))
+        })?;
+        let mut spec = MtpSpeculative::from_linked(linked, spec_params)
             .map_err(|e| LLMError::ProviderError(format!("Failed to initialize MTP: {e}")))?;
         let caps = caps_of(models, cfg, spec.target_context_mut());
         let (n_ctx, n_batch, n_ubatch) = {

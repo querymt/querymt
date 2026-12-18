@@ -2967,16 +2967,22 @@ mod stdio_tests {
         let request = create_elicitation_request(
             "e-1",
             "s-1".to_string(),
-            "Choose one".to_string(),
+            "Please answer 2 questions.".to_string(),
             serde_json::json!({
                 "type": "object",
                 "properties": {
-                    "selection": {
+                    "q0": {
                         "type": "string",
+                        "title": "First",
                         "oneOf": [{"const": "A", "title": "A"}]
+                    },
+                    "q1": {
+                        "type": "array",
+                        "title": "Second",
+                        "items": {"anyOf": [{"const": "B", "title": "B"}]}
                     }
                 },
-                "required": ["selection"]
+                "required": ["q0", "q1"]
             }),
             "builtin:question",
         )
@@ -2985,10 +2991,24 @@ mod stdio_tests {
         let value = serde_json::to_value(&request).expect("serialize request");
         assert_eq!(value["mode"], "form");
         assert_eq!(value["sessionId"], "s-1");
-        assert_eq!(value["message"], "Choose one");
+        assert_eq!(value["message"], "Please answer 2 questions.");
         assert_eq!(
-            value["requestedSchema"]["properties"]["selection"]["oneOf"][0]["const"],
+            value["requestedSchema"]["properties"]["q0"]["oneOf"][0]["const"],
             "A"
+        );
+        assert_eq!(
+            value["requestedSchema"]["properties"]["q1"]["items"]["anyOf"][0]["const"],
+            "B"
+        );
+        let keys: Vec<&String> = value["requestedSchema"]["properties"]
+            .as_object()
+            .expect("properties")
+            .keys()
+            .collect();
+        assert_eq!(keys, ["q0", "q1"], "question order is kept");
+        assert_eq!(
+            value["requestedSchema"]["required"],
+            serde_json::json!(["q0", "q1"])
         );
         assert_eq!(value["_meta"]["querymt"]["elicitation_id"], "e-1");
         assert_eq!(value["_meta"]["querymt"]["source"], "builtin:question");
@@ -3208,10 +3228,19 @@ mod stdio_tests {
                 .on_receive_request(
                     async move |request: CreateElicitationRequest, responder, _cx| {
                         *seen_request_for_handler.lock().await = Some(request);
-                        let content = BTreeMap::from([(
-                            "selection".to_string(),
-                            ElicitationContentValue::String("Production".to_string()),
-                        )]);
+                        let content = BTreeMap::from([
+                            (
+                                "q0".to_string(),
+                                ElicitationContentValue::String("Production".to_string()),
+                            ),
+                            (
+                                "q1".to_string(),
+                                ElicitationContentValue::StringArray(vec![
+                                    "Linux".to_string(),
+                                    "typed answer".to_string(),
+                                ]),
+                            ),
+                        ]);
                         responder.respond(
                             querymt_agent_kernel::acp::protocol::CreateElicitationResponse::new(
                                 AcpElicitationAction::Accept(
@@ -3248,12 +3277,16 @@ mod stdio_tests {
                     serde_json::json!({
                         "type": "object",
                         "properties": {
-                            "selection": {
+                            "q0": {
                                 "type": "string",
                                 "oneOf": [{"const": "Production", "title": "Production"}]
+                            },
+                            "q1": {
+                                "type": "array",
+                                "items": {"anyOf": [{"const": "Linux", "title": "Linux"}]}
                             }
                         },
-                        "required": ["selection"]
+                        "required": ["q0", "q1"]
                     }),
                     "builtin:question".to_string(),
                 )
@@ -3263,7 +3296,10 @@ mod stdio_tests {
             assert_eq!(response.action, ElicitationAction::Accept);
             assert_eq!(
                 response.content,
-                Some(serde_json::json!({"selection": "Production"}))
+                Some(serde_json::json!({
+                    "q0": "Production",
+                    "q1": ["Linux", "typed answer"]
+                }))
             );
 
             let invalid_result = bridge

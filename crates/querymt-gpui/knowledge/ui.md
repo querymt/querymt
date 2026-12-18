@@ -204,6 +204,19 @@ pane only through its methods.
   as the card does, so nothing reads twice), one `- option: description` item per option and
   "Typed answers are accepted." when custom answers are allowed. A permission has no such text,
   so no button.
+- An elicitation card's buttons are Submit (Open flow for a URL request) and Decline, the one
+  way to refuse; the app sends `cancel` only on its own (a stopped run, a duplicate delivery).
+  A question card (source `builtin:question`: the `question` tool, skill approval) has no title:
+  the question heads it. A question form of two or more questions is stepped
+  (`PendingRequest::stepped`): one question at a time, its text as the header line, and a
+  segmented progress bar (`step_bar`, `ui::segment_bar`, `STEP_BAR_WIDTH`) in the header's end
+  cluster before Copy, one section per question (done, current, pending; a click shows that
+  question, a tooltip names it). The buttons are Back (from the second question), Next or
+  Submit on the last, and Decline; Enter in a typed answer does Next before the last. Submit
+  with a question open shows the first such question and its error. The question on screen is
+  `RequestCards::steps`, kept per card with the request's `received_ms`, so a re-delivery keeps
+  it and a new request starts at the first question. Answered and offline cards stack every
+  question under the request's message.
 - A permission request for `accept_delegation_result` (`RequestKind::Permission::accept`,
   `session::accept::AcceptAsk`) is titled "Accept result" and shows, instead of the arguments'
   JSON, what it would merge (`accept_body` in `ui/inbox.rs`): the delegation's objective and
@@ -979,7 +992,8 @@ Settings > Appearance (font pickers, size inputs, presets).
 | `../src/ui/mesh_join/cards.rs` | The Join dialog's card per stage (`JoinView`, restart question, steps, form with preview). |
 | `../src/ui/start/state.rs` | `StartUi`: the Start page state, with the nested `OptionSelect`; `start/regions.rs` is `render_start` by region (`StartView`). |
 | `../src/ui/start.rs` | Start page composer and launch (`start_model`: the launch mode's model); opening the model picker (not for a session whose mode change is unconfirmed); the shared composer `+` menu (`add_menu`). |
-| `../src/ui/inbox.rs` | Permission and elicitation cards (Inbox page and inline), an elicitation's "Copy question" button; a permission's command summary fill (`summary_fill`). |
+| `../src/ui/inbox.rs` | Permission and elicitation cards (Inbox page and inline), an elicitation's "Copy question" button, the stepped question card (`step_bar`, `RequestCards::steps`; `inbox_step_for_test` for the film harness); a permission's command summary fill (`summary_fill`). Its card tests are in `inbox/stepper_tests.rs`. |
+| `../src/ui/segment_bar.rs` | The segmented progress bar (one capsule cut into sections, rounded at its two ends) shared by the quick panel's session bars and the stepped question card. |
 | `../src/store/request_help.rs` | `request_text`: an elicitation as plain text (title, detail, fields with what they take, options; a detail or description repeating already-shown text is left out), what its card's Copy puts on the clipboard. |
 | `../src/ui/model_picker.rs` | Shared model picker: "Recent", provider groups, flat search by match quality, the highlight (kept on its model, revealed when it returns), reasoning effort. |
 | `../src/ui/model_picker/rows.rs` | The picker's sections and rows: `sections`, `rows`, `model_row`, the sticky heading, `pinned_list`. |

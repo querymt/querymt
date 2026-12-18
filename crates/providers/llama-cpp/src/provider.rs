@@ -1,11 +1,13 @@
-use crate::backend::{install_abort_callback, llama_backend};
+use crate::backend::{apply_log_mode, install_abort_callback, llama_backend};
+use crate::chat_format::ParsedFormat;
+use crate::common_chat::ChatTemplateResult;
 use crate::config::{
     CpuExperts, DEFAULT_MAX_TOKENS, LazyMode, LlamaCppConfig, LlamaCppLogMode, LoadMode,
     SpeculativeConfig, parse_override_tensor,
 };
 use crate::context::{ContextSettings, estimate_context_memory};
 use crate::generation::{
-    build_prompt, build_prompt_with, build_raw_prompt, generate, generate_streaming_with_thinking,
+    OutputParams, build_raw_prompt, generate, generate_streaming_with_thinking,
 };
 use crate::lora::{LoraSet, Models, locate_lora_adapters};
 use crate::memory::MemoryEstimate;
@@ -13,6 +15,7 @@ use crate::multimodal::{MediaInputs, MultimodalContext};
 use crate::placement::{ResolvedPlacement, available_devices};
 use crate::response::LlamaCppChatResponse;
 use crate::slot::bypass_reason;
+use crate::template::plain_text_reply;
 use crate::text_context::{ModelEnv, ModelWorker, TargetSlot};
 use crate::tools::{
     apply_template_for_thinking, apply_template_with_tools, generate_streaming_with_tools,
@@ -23,7 +26,6 @@ use async_trait::async_trait;
 use futures::channel::mpsc;
 use llama_cpp_2::model::LlamaModel;
 use llama_cpp_2::model::params::LlamaModelParams;
-use llama_cpp_2::{LogOptions, send_logs_to_tracing};
 use querymt::LLMProvider;
 use querymt::chat::{ChatCall, ChatCapabilities, ChatOutput, ChatProvider, ChatStream};
 use querymt::completion::{CompletionProvider, CompletionRequest, CompletionResponse};
@@ -266,6 +268,16 @@ pub(crate) type GenerationGate = Arc<std::sync::Mutex<()>>;
 /// none (the model was not fitted), which leaves generations unserialized.
 fn hold_generation(gate: Option<&std::sync::Mutex<()>>) -> Option<std::sync::MutexGuard<'_, ()>> {
     gate.map(|gate| gate.lock().unwrap_or_else(|e| e.into_inner()))
+}
+
+/// Whether a parsed reply has neither answer text nor reasoning. A reply of chat-format
+/// markers alone (`<think></think>`, an empty Inkling text block) has none.
+fn said_nothing(parsed: &ParsedFormat) -> bool {
+    parsed.content.trim().is_empty()
+        && parsed
+            .thinking
+            .as_deref()
+            .is_none_or(|thinking| thinking.trim().is_empty())
 }
 
 /// A cached model + multimodal context, shared across provider instances.
@@ -1227,11 +1239,7 @@ impl LlamaCppProvider {
         install_abort_callback();
 
         let mut backend = llama_backend()?;
-        match cfg.log.unwrap_or(LlamaCppLogMode::Off) {
-            LlamaCppLogMode::Stderr => {}
-            LlamaCppLogMode::Tracing => send_logs_to_tracing(LogOptions::default()),
-            LlamaCppLogMode::Off => backend.void_logs(),
-        }
+        apply_log_mode(&mut backend, cfg.log.unwrap_or(LlamaCppLogMode::Off));
         let model_path = Self::resolve_target_path(&cfg, &Self::fetch_hf_model)?;
         let mtp_model_path =
             Self::resolve_sidecar_path(&cfg, &|model| Self::fetch_hf_model(model, false))?;
@@ -1447,8 +1455,10 @@ impl ChatProvider for LlamaCppProvider {
                             models,
                             &job_cfg,
                             &job_template,
-                            max_tokens,
-                            None,
+                            OutputParams {
+                                max_tokens,
+                                temperature: None,
+                            },
                             media,
                             slot,
                         )
@@ -1482,8 +1492,10 @@ impl ChatProvider for LlamaCppProvider {
                             models,
                             &job_cfg,
                             &job_template,
-                            max_tokens,
-                            None,
+                            OutputParams {
+                                max_tokens,
+                                temperature: None,
+                            },
                             media,
                             slot,
                         )
@@ -1501,45 +1513,77 @@ impl ChatProvider for LlamaCppProvider {
             .into());
         }
 
-        // Standard generation (with or without images)
-        let (prompt, used_chat_template) = build_prompt(&self.model, &cfg, messages, media_marker)?;
+        // Standard generation (with or without images). The chat template is rendered as on
+        // the streaming path, so the thinking settings, the reply format and whether the reply
+        // starts inside reasoning are the same. A template that cannot be rendered falls back
+        // to a plain-text prompt.
+        let templated = if cfg.use_chat_template.unwrap_or(true) {
+            match apply_template_for_thinking(&self.model, &cfg, messages, media_marker) {
+                Ok(reply) => Some(reply),
+                Err(err) => {
+                    log::warn!("Chat template rendering failed; using a plain-text prompt: {err}");
+                    None
+                }
+            }
+        } else {
+            None
+        };
+        let used_chat_template = templated.is_some();
+        let plain_text = || -> Result<ChatTemplateResult, LLMError> {
+            Ok(plain_text_reply(
+                &self.model,
+                &cfg,
+                build_raw_prompt(&cfg, messages)?,
+            ))
+        };
+        let mut reply = match templated {
+            Some(reply) => reply,
+            None => plain_text()?,
+        };
 
-        // Call unified generate() with optional multimodal params
         let dispatcher = self.dispatcher();
-        let run = |prompt: String| {
-            let job_cfg = cfg.clone();
+        // The chat format's markers come out as text (the reply's preserved tokens), as on the
+        // streaming path, so the reply parser can read them.
+        let run = |reply: &ChatTemplateResult| {
+            let (job_cfg, job_reply) = (cfg.clone(), reply.clone());
             dispatcher.dispatch(&cfg, media_inputs, move |models, slot, media| {
-                generate(models, &job_cfg, &prompt, max_tokens, None, media, slot)
+                generate(
+                    models,
+                    &job_cfg,
+                    &job_reply.prompt,
+                    Some(&job_reply),
+                    OutputParams {
+                        max_tokens,
+                        temperature: None,
+                    },
+                    media,
+                    slot,
+                )
             })
         };
-        let mut generated = run(prompt.clone())?;
-        // Retry alternate prompt formats only when the model ended immediately.
-        if generated.text.trim().is_empty()
+        // Each reply is read in the format of the prompt that produced it.
+        let parse = |reply: &ChatTemplateResult, text: &str| {
+            crate::chat_format::parse_assistant_format_with_state(
+                text,
+                reply.reasoning_format,
+                reply.starts_in_thinking,
+            )
+        };
+        let mut generated = run(&reply)?;
+        let mut parsed = parse(&reply, &generated.text);
+        // Retry with a plain-text prompt only when the model ended at once with nothing to
+        // say. A reply of format markers alone says nothing.
+        if used_chat_template
+            && said_nothing(&parsed)
             && generated.termination == crate::response::GenerationTermination::Eog
-            && used_chat_template
-            && cfg.use_chat_template.is_none()
         {
-            let (fallback_prompt, _) =
-                build_prompt_with(&self.model, &cfg, messages, false, media_marker)?;
-            generated = run(fallback_prompt)?;
+            reply = plain_text()?;
+            generated = run(&reply)?;
+            parsed = parse(&reply, &generated.text);
         }
-        if generated.text.trim().is_empty()
-            && generated.termination == crate::response::GenerationTermination::Eog
-        {
-            let raw_prompt = build_raw_prompt(&cfg, messages)?;
-            generated = run(raw_prompt)?;
-        }
-        let reasoning_format = crate::common_chat::ReasoningFormat::detect(&prompt);
-        let parsed = crate::chat_format::parse_assistant_format_with_state(
-            &generated.text,
-            reasoning_format,
-            false,
-        );
-        let clean_text = parsed.content;
-        let thinking = parsed.thinking;
         Ok(LlamaCppChatResponse {
-            text: clean_text,
-            thinking,
+            text: parsed.content,
+            thinking: parsed.thinking,
             tool_calls: None,
             finish_reason: generated.termination.finish_reason(false),
             usage: generated.usage,
@@ -1616,8 +1660,10 @@ impl ChatProvider for LlamaCppProvider {
                             models,
                             &job_cfg,
                             &template_result,
-                            max_tokens,
-                            None,
+                            OutputParams {
+                                max_tokens,
+                                temperature: None,
+                            },
                             &job_tx,
                             media,
                             slot,
@@ -1672,8 +1718,10 @@ impl ChatProvider for LlamaCppProvider {
                         models,
                         &job_cfg,
                         &thinking_template,
-                        max_tokens,
-                        None,
+                        OutputParams {
+                            max_tokens,
+                            temperature: None,
+                        },
                         &job_tx,
                         media,
                         slot,
@@ -1721,8 +1769,11 @@ impl CompletionProvider for LlamaCppProvider {
                     models,
                     &job_cfg,
                     &prompt,
-                    max_tokens,
-                    temperature,
+                    None,
+                    OutputParams {
+                        max_tokens,
+                        temperature,
+                    },
                     media,
                     slot,
                 )

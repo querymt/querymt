@@ -1031,7 +1031,8 @@ pub enum AgentEventKind {
     /// How a form question announced by `ElicitationRequested` ended.
     ///
     /// Emitted exactly once per announced question. `selection` carries the
-    /// chosen option labels for built-in questions and skill approvals; it is
+    /// chosen option labels for built-in questions (the answers of every
+    /// question of the form, in question order) and skill approvals; it is
     /// never set for MCP server elicitations, so submitted form content is
     /// not recorded.
     ElicitationResolved {
