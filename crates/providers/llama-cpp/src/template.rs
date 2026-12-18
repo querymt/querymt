@@ -86,11 +86,29 @@ fn escape_non_ascii(text: &str) -> String {
     out
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum TemplateReasoningScale {
-    Unsupported,
-    LowMediumXHigh,
-    LowMediumHighXHigh,
+/// Reasoning-effort levels a chat template may name, lowest first.
+const EFFORT_LEVELS: [&str; 5] = ["low", "medium", "high", "xhigh", "max"];
+
+/// The reasoning-effort levels a chat template names (see [`detect_reasoning_levels`]).
+/// Templates differ: Qwen3.8 has low, medium and xhigh (some add high), Qwen4 low, high and
+/// xhigh, GLM-5.3 low, high and max, DeepSeek-V4 high and max.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+struct TemplateReasoningLevels([bool; EFFORT_LEVELS.len()]);
+
+impl TemplateReasoningLevels {
+    #[cfg(test)]
+    fn has(self, level: &str) -> bool {
+        EFFORT_LEVELS
+            .iter()
+            .position(|known| *known == level)
+            .is_some_and(|index| self.0[index])
+    }
+
+    /// Whether the template takes a reasoning effort at all.
+    #[cfg(test)]
+    fn is_supported(self) -> bool {
+        self.0.contains(&true)
+    }
 }
 
 #[derive(Serialize)]
@@ -138,51 +156,45 @@ fn template_mentions_quoted_value(template: &str, value: &str) -> bool {
     template.contains(&format!("'{value}'")) || template.contains(&format!("\"{value}\""))
 }
 
-fn detect_reasoning_scale(template: &str) -> TemplateReasoningScale {
+/// The effort levels `template` names as quoted strings, when it reads `reasoning_effort`.
+fn detect_reasoning_levels(template: &str) -> TemplateReasoningLevels {
     if !template.contains("reasoning_effort") {
-        return TemplateReasoningScale::Unsupported;
+        return TemplateReasoningLevels::default();
     }
-
-    let has_low = template_mentions_quoted_value(template, "low");
-    let has_medium = template_mentions_quoted_value(template, "medium");
-    let has_high = template_mentions_quoted_value(template, "high");
-    let has_xhigh = template_mentions_quoted_value(template, "xhigh");
-
-    match (has_low, has_medium, has_high, has_xhigh) {
-        (true, true, false, true) => TemplateReasoningScale::LowMediumXHigh,
-        (true, true, true, true) => TemplateReasoningScale::LowMediumHighXHigh,
-        _ => TemplateReasoningScale::Unsupported,
-    }
+    TemplateReasoningLevels(
+        EFFORT_LEVELS.map(|level| template_mentions_quoted_value(template, level)),
+    )
 }
 
+/// The template level for `effort`: its own level when the template has it, else the nearest
+/// higher one, else the nearest lower one.
+///
+/// `Max` starts at `xhigh`, so it takes `xhigh` before `max`: in a template with both, `max` may
+/// not be an effort level (as before, the highest of the low/medium/high/xhigh templates is kept).
 fn map_reasoning_effort(
     effort: ReasoningEffort,
-    scale: TemplateReasoningScale,
+    levels: TemplateReasoningLevels,
 ) -> Option<&'static str> {
-    match scale {
-        TemplateReasoningScale::Unsupported => None,
-        TemplateReasoningScale::LowMediumXHigh => Some(match effort {
-            ReasoningEffort::Low => "low",
-            ReasoningEffort::Medium => "medium",
-            ReasoningEffort::High | ReasoningEffort::Max => "xhigh",
-        }),
-        TemplateReasoningScale::LowMediumHighXHigh => Some(match effort {
-            ReasoningEffort::Low => "low",
-            ReasoningEffort::Medium => "medium",
-            ReasoningEffort::High => "high",
-            ReasoningEffort::Max => "xhigh",
-        }),
-    }
+    let start = match effort {
+        ReasoningEffort::Low => 0,
+        ReasoningEffort::Medium => 1,
+        ReasoningEffort::High => 2,
+        ReasoningEffort::Max => 3,
+    };
+    (start..EFFORT_LEVELS.len())
+        .chain((0..start).rev())
+        .find(|&index| levels.0[index])
+        .map(|index| EFFORT_LEVELS[index])
 }
 
 fn resolve_reasoning_effort(
     configured: Option<ReasoningEffort>,
     enable_thinking: bool,
-    scale: TemplateReasoningScale,
+    levels: TemplateReasoningLevels,
 ) -> Option<&'static str> {
     configured
         .filter(|_| enable_thinking)
-        .and_then(|effort| map_reasoning_effort(effort, scale))
+        .and_then(|effort| map_reasoning_effort(effort, levels))
 }
 
 fn render_template_source(
@@ -284,23 +296,26 @@ fn render_template(
         .and_then(|s| s.schema.as_ref())
         .is_some();
     let enable_thinking = !has_schema && cfg.enable_thinking.unwrap_or(true);
-    let reasoning_scale = detect_reasoning_scale(&template);
+    let reasoning_levels = detect_reasoning_levels(&template);
     let reasoning_effort =
-        resolve_reasoning_effort(cfg.reasoning_effort, enable_thinking, reasoning_scale);
-    if cfg.reasoning_effort.is_some()
-        && enable_thinking
-        && reasoning_scale == TemplateReasoningScale::Unsupported
-    {
-        log::warn!(
-            "The selected chat template does not expose a supported reasoning_effort scale; ignoring configured effort"
-        );
+        resolve_reasoning_effort(cfg.reasoning_effort, enable_thinking, reasoning_levels);
+    if let Some(configured) = cfg.reasoning_effort.filter(|_| enable_thinking) {
+        match reasoning_effort {
+            None => log::warn!(
+                "The selected chat template does not read reasoning_effort; ignoring the configured effort ({configured})"
+            ),
+            Some(level) if level != configured.to_string() => log::debug!(
+                "The chat template has no `{configured}` reasoning effort; using its nearest level `{level}`"
+            ),
+            Some(_) => {}
+        }
     }
     log::debug!(
-        "render_template: has_schema={}, enable_thinking={} (cfg explicit: {:?}), reasoning_scale={:?}, reasoning_effort={:?}",
+        "render_template: has_schema={}, enable_thinking={} (cfg explicit: {:?}), reasoning_levels={:?}, reasoning_effort={:?}",
         has_schema,
         enable_thinking,
         cfg.enable_thinking,
-        reasoning_scale,
+        reasoning_levels,
         reasoning_effort
     );
     let add_generation_prompt = messages
@@ -592,51 +607,75 @@ mod tests {
         assert!(!summary.contains("secret"));
     }
 
-    #[test]
-    fn detects_supported_reasoning_scales() {
-        assert_eq!(
-            detect_reasoning_scale(QWEN_TEMPLATE),
-            TemplateReasoningScale::LowMediumXHigh
-        );
-        assert_eq!(
-            detect_reasoning_scale(FOUR_LEVEL_TEMPLATE),
-            TemplateReasoningScale::LowMediumHighXHigh
-        );
-        assert_eq!(
-            detect_reasoning_scale("{{ messages }}"),
-            TemplateReasoningScale::Unsupported
-        );
+    /// Qwen4: low, high and xhigh, no medium.
+    const QWEN4_TEMPLATE: &str = r#"{%- if reasoning_effort in ('low', 'high', 'xhigh') -%}{{- reasoning_effort -}}{%- endif -%}"#;
+    /// GLM-5.3: low, high and max.
+    const GLM_TEMPLATE: &str = r#"{%- if reasoning_effort in ["low", "high", "max"] -%}{{- reasoning_effort -}}{%- endif -%}"#;
+    /// DeepSeek-V4: high and max.
+    const DEEPSEEK_TEMPLATE: &str = r#"{%- if reasoning_effort == 'max' or reasoning_effort == 'high' -%}{{- reasoning_effort -}}{%- endif -%}"#;
+
+    /// The level each portable effort (low, medium, high, max) becomes in `template`.
+    fn mapped(template: &str) -> [Option<&'static str>; 4] {
+        let levels = detect_reasoning_levels(template);
+        [
+            ReasoningEffort::Low,
+            ReasoningEffort::Medium,
+            ReasoningEffort::High,
+            ReasoningEffort::Max,
+        ]
+        .map(|effort| map_reasoning_effort(effort, levels))
     }
 
     #[test]
-    fn maps_portable_effort_to_template_scale() {
-        let qwen = TemplateReasoningScale::LowMediumXHigh;
-        assert_eq!(
-            map_reasoning_effort(ReasoningEffort::Low, qwen),
-            Some("low")
-        );
-        assert_eq!(
-            map_reasoning_effort(ReasoningEffort::Medium, qwen),
-            Some("medium")
-        );
-        assert_eq!(
-            map_reasoning_effort(ReasoningEffort::High, qwen),
-            Some("xhigh")
-        );
-        assert_eq!(
-            map_reasoning_effort(ReasoningEffort::Max, qwen),
-            Some("xhigh")
-        );
+    fn detects_the_levels_a_template_names() {
+        let levels = detect_reasoning_levels(QWEN_TEMPLATE);
+        assert!(levels.has("low") && levels.has("medium") && levels.has("xhigh"));
+        assert!(!levels.has("high") && !levels.has("max"));
+        let levels = detect_reasoning_levels(DEEPSEEK_TEMPLATE);
+        assert!(levels.has("high") && levels.has("max") && !levels.has("low"));
+        assert!(!detect_reasoning_levels("{{ messages }}").is_supported());
+        // Quoted levels without `reasoning_effort` are some other string.
+        assert!(!detect_reasoning_levels("{{ 'low' }} {{ 'high' }}").is_supported());
+    }
 
-        let four_level = TemplateReasoningScale::LowMediumHighXHigh;
+    #[test]
+    fn maps_portable_effort_to_template_levels() {
+        let some = |levels: [&'static str; 4]| levels.map(Some);
+        // Unchanged for the scales supported before.
         assert_eq!(
-            map_reasoning_effort(ReasoningEffort::High, four_level),
-            Some("high")
+            mapped(QWEN_TEMPLATE),
+            some(["low", "medium", "xhigh", "xhigh"])
         );
         assert_eq!(
-            map_reasoning_effort(ReasoningEffort::Max, four_level),
-            Some("xhigh")
+            mapped(FOUR_LEVEL_TEMPLATE),
+            some(["low", "medium", "high", "xhigh"])
         );
+        // A missing level becomes the next higher one.
+        assert_eq!(
+            mapped(QWEN4_TEMPLATE),
+            some(["low", "high", "high", "xhigh"])
+        );
+        assert_eq!(mapped(GLM_TEMPLATE), some(["low", "high", "high", "max"]));
+        assert_eq!(
+            mapped(DEEPSEEK_TEMPLATE),
+            some(["high", "high", "high", "max"])
+        );
+        assert_eq!(mapped("{{ messages }}"), [None; 4]);
+    }
+
+    #[test]
+    fn mapped_effort_renders_in_templates_with_other_levels() {
+        for (template, effort, expected) in [
+            (QWEN4_TEMPLATE, ReasoningEffort::Medium, "high"),
+            (GLM_TEMPLATE, ReasoningEffort::Max, "max"),
+            (DEEPSEEK_TEMPLATE, ReasoningEffort::Low, "high"),
+        ] {
+            let level =
+                resolve_reasoning_effort(Some(effort), true, detect_reasoning_levels(template));
+            let rendered =
+                render_template_source(template, &context(true, level, None, None)).unwrap();
+            assert_eq!(rendered, expected);
+        }
     }
 
     #[test]
@@ -693,7 +732,7 @@ mod tests {
         let effort = resolve_reasoning_effort(
             Some(ReasoningEffort::Max),
             false,
-            TemplateReasoningScale::LowMediumXHigh,
+            detect_reasoning_levels(QWEN_TEMPLATE),
         );
         let rendered =
             render_template_source(QWEN_TEMPLATE, &context(false, effort, None, None)).unwrap();

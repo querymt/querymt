@@ -996,9 +996,25 @@ impl QmtApp {
         card: Div,
         cx: &Context<Self>,
     ) -> AnyElement {
+        self.placed(scrim.items_center(), card, cx)
+    }
+
+    /// [`Self::centered`] horizontally, its top edge `top` below the
+    /// window's: a card that grows with its content grows downward and
+    /// does not move.
+    pub(super) fn top_anchored(
+        &self,
+        scrim: Stateful<Div>,
+        card: Div,
+        top: Pixels,
+        cx: &Context<Self>,
+    ) -> AnyElement {
+        self.placed(scrim.items_start().pt(top), card, cx)
+    }
+
+    fn placed(&self, scrim: Stateful<Div>, card: Div, cx: &Context<Self>) -> AnyElement {
         scrim
             .flex()
-            .items_center()
             .justify_center()
             .on_click(cx.listener(|this, _, _, cx| {
                 if !this.close_delegate_dialog(cx) && !this.close_topmost(cx) {

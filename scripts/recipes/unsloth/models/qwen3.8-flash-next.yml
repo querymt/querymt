@@ -1,0 +1,57 @@
+# Qwen3.8 Flash Next (125B MoE, Qwen4 architecture). Source: https://unsloth.ai/docs/models/qwen3.8-next
+id: qwen38-flash-next
+title: Qwen3.8 Flash Next
+page: https://unsloth.ai/docs/models/qwen3.8-next
+repo: unsloth/Qwen3.8-Flash-Next-GGUF
+mmproj: mmproj-F16.gguf
+
+# The experts live in RAM and the rest on the GPU. Without this the fit cannot place a model that
+# is larger than the GPU once the engram override stops it moving layers, and the load fails.
+experts_on_cpu: true
+
+caveats:
+  - "RAM is the quant's files without the engram table (read from SSD) plus headroom. Unsloth lists lower totals that rely on paging from SSD. The engram settings are those of the Qwen4 guide."
+
+# Thinking mode. RAM first: Unsloth says the model runs from system RAM nearly as fast as from VRAM.
+config:
+  temperature: 1.0
+  top_p: 0.95
+  top_k: 20
+  min_p: 0.0
+  presence_penalty: 0.0
+  repeat_penalty: 1.0
+  max_tokens: 16384
+  load_mode: mmap
+  lazy_mode: "on"
+  override_tensor: ["per_layer_token_embd=CPU"]
+
+variants:
+  - id: instruct
+    name: No thinking
+    config:
+      temperature: 0.7
+      top_p: 0.8
+      top_k: 20
+      min_p: 0.0
+      presence_penalty: 1.5
+      repeat_penalty: 1.0
+      enable_thinking: false
+
+# Unsloth's table (RAM + VRAM) says 1-bit 32 GB, 2-bit 42 GB, 3-bit 50 GB, 4-bit 64 GB. That is less
+# than the quants' own files without the 29 GB engram table (39, 51, 55, 65 and 83 GB), so the
+# figures here are those files plus about 10 GB of headroom, rounded up to a common RAM size.
+tiers:
+  - quant: UD-IQ1_S
+    ram_gb: 48
+  - quant: UD-Q2_K_XL
+    ram_gb: 64
+  - quant: UD-IQ3_XXS
+    ram_gb: 64
+  - quant: UD-IQ4_XS
+    ram_gb: 80
+  - quant: UD-Q4_K_XL
+    ram_gb: 96
+
+waiting:
+  - what: MTP head (MTP/mtp-Qwen3.8-Flash-Next-shared-Q8_0.gguf)
+    reason: Unsloth documents it only for its own llama.cpp branch (qwen4exp/mtp) with a sidecar file (Phase 5).

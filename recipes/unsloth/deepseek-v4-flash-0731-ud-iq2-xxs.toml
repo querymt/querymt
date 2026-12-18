@@ -1,0 +1,50 @@
+# Generated from an Unsloth model guide (https://unsloth.ai/docs) by scripts/recipes/unsloth.py.
+# Do not edit by hand; change the spec in scripts/recipes/unsloth/models and re-run the generator.
+format = 1
+id = "deepseek-v4-flash-0731-ud-iq2-xxs"
+title = "DeepSeek-V4-Flash-0731 UD-IQ2_XXS, 24 GB GPU + 96 GB RAM"
+source = "https://unsloth.ai/docs/models/deepseek-v4"
+author = "Unsloth"
+license = "MIT"
+status = "experimental"
+caveats = ["Most weights live in system RAM, so speed depends on RAM bandwidth. The RAM figures are estimates for one 24 GB GPU, not measurements."]
+
+[provider]
+factory = "llama_cpp"
+
+[model]
+ref = "hf:unsloth/DeepSeek-V4-Flash-0731-GGUF:UD-IQ2_XXS/DeepSeek-V4-Flash-0731-UD-IQ2_XXS-00001-of-00003.gguf"
+revision = "fbbb5b93fb787c21338159b0af3318bb3f4d9768"
+size_bytes = 90860736928
+
+[config]
+n_ctx = 65536
+temperature = 1.0
+top_p = 1.0
+min_p = 0.01
+max_tokens = 16384
+
+[[variant]]
+id = "agentic"
+name = "Agentic sampling"
+
+[variant.config]
+top_p = 0.95
+
+[[variant]]
+id = "instruct"
+name = "No thinking"
+
+[variant.config]
+enable_thinking = false
+
+[[variant]]
+id = "ctx-384k"
+name = "384K context, for Think Max"
+
+[variant.config]
+n_ctx = 393216
+
+[requires]
+vram_gb = 24
+ram_gb = 96

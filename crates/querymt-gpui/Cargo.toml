@@ -62,6 +62,9 @@ frizbee = "0.13"
 limu = "~0.2"
 # Validates the URL of a saved MCP server and reads its host (store/mcp_servers.rs).
 url.workspace = true
+# Marks what a search tool's regex matched in its hits; already in the build
+# through gpui-base and gpui-component.
+regex.workspace = true
 
 [target.'cfg(not(target_family = "wasm"))'.dependencies]
 clap = { version = "4", features = ["derive"] }

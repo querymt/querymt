@@ -592,6 +592,56 @@ impl WorkspaceService {
         })
     }
 
+    /// What accepting `result_commit` of `delegation_id` would integrate,
+    /// for the approval prompt: the review of the one retained result it
+    /// names. Read-only. `None` when the delegation has no isolated
+    /// workspace, `requesting_session_id` did not create it, or the commit
+    /// does not name exactly one retained result; the acceptance itself
+    /// reports those cases.
+    ///
+    /// # Errors
+    /// Registry read failures and diff errors.
+    pub async fn preview_acceptance(
+        &self,
+        delegation_id: &str,
+        result_commit: &str,
+        requesting_session_id: &str,
+    ) -> WorktreeResult<Option<crate::worktree::ResultReview>> {
+        let wanted = result_commit.to_ascii_lowercase();
+        if wanted.len() < 7 || !wanted.bytes().all(|b| b.is_ascii_hexdigit()) {
+            return Ok(None);
+        }
+        let Some(record) = self
+            .registry()
+            .get_workspace_by_delegation(delegation_id)
+            .await?
+        else {
+            return Ok(None);
+        };
+        if record.ownership.parent_session_id.as_deref() != Some(requesting_session_id) {
+            return Ok(None);
+        }
+        let results = self.registry().list_results(&record.id).await?;
+        let matching: Vec<_> = results
+            .iter()
+            .filter(|r| {
+                r.result_commit
+                    .as_deref()
+                    .is_some_and(|c| c.starts_with(&wanted))
+            })
+            .collect();
+        let Some(first) = matching.first() else {
+            return Ok(None);
+        };
+        if matching
+            .iter()
+            .any(|r| r.result_commit != first.result_commit)
+        {
+            return Ok(None);
+        }
+        self.review_result(&record, first).await.map(Some)
+    }
+
     pub(crate) async fn match_result(
         &self,
         record: &WorkspaceRecord,

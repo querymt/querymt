@@ -7,19 +7,17 @@
 //! the prepared data. Highlight colours are not part of it: the UI derives
 //! them from the text, language and theme.
 
-use std::sync::Arc;
-
 use serde_json::Value;
 
+use super::accept::{self, AcceptView};
 use super::ansi::StyledText;
+use super::fit::{self, Fitted};
 use super::patch::{self, TurnPatch};
+use super::question::{self, AnswersView, Question};
 
 /// Shape detection looks no further than this many bytes; larger results
 /// stay text (shell envelopes excepted: they are cut by the agent).
 pub const MAX_PARSE_BYTES: usize = 1024 * 1024;
-
-/// A JSON result with more indented lines than this is shown as a tree.
-pub const MAX_JSON_LINES: usize = 200;
 
 #[cfg(test)]
 thread_local! {
@@ -29,18 +27,53 @@ thread_local! {
 /// A tool result, shaped for the card that shows it.
 #[derive(Clone, Debug)]
 pub enum ResultView {
-    Text(StyledText),
+    Text(TextView),
     Shell(ShellView),
     Json(JsonView),
     /// A unified or Git patch, one section per file.
     Patch(TurnPatch),
     Search(SearchView),
     Paths(PathsView),
+    /// The structural outline of a file (the `index` tool).
+    Outline(OutlineView),
+    /// The outcome of `accept_delegation_result`, read from its text.
+    Accept(AcceptView),
+    /// The answers to the `question` tool, or its decline or cancel.
+    Answers(AnswersView),
 }
 
 impl Default for ResultView {
     fn default() -> Self {
-        ResultView::Text(StyledText::default())
+        ResultView::Text(TextView::default())
+    }
+}
+
+/// A result shown as text: terminal colours applied, the columns of
+/// tab-separated lines aligned, and where each line's wrapped rows continue.
+#[derive(Clone, Debug, Default)]
+pub struct TextView {
+    pub styled: StyledText,
+    /// One per line of `styled`: the byte offset its wrapped rows continue
+    /// under (the last column of a tab-separated row, else two characters
+    /// past its indentation), 0 for none.
+    pub hangs: Vec<usize>,
+}
+
+impl TextView {
+    /// `text` as a terminal shows it; `align`: line up its tab-separated
+    /// columns (bounded results only).
+    fn of(text: &str, align: bool) -> Self {
+        let aligned = align.then(|| fit::align_tabs(text)).flatten();
+        let styled = StyledText::parse(aligned.as_ref().map_or(text, |(t, _)| t.as_str()));
+        let hangs = (0..styled.line_count())
+            .map(|ix| {
+                aligned
+                    .as_ref()
+                    .and_then(|(_, hangs)| hangs.get(ix).copied().flatten())
+                    .unwrap_or_else(|| fit::hang_of(styled.line(ix)))
+            })
+            .collect();
+        Self { styled, hangs }
     }
 }
 
@@ -58,6 +91,9 @@ pub struct ShellView {
     /// when one was saved, or the error saving it; with discarded overflow
     /// storage it names neither and the full output is not recoverable.
     pub notes: Vec<String>,
+    /// The envelope laid out as JSON, when the tool is not the shell: a tool
+    /// without a card of its own shows its result as it came.
+    pub json: Option<Fitted>,
 }
 
 impl ShellView {
@@ -80,19 +116,8 @@ impl ShellView {
 
 #[derive(Clone, Debug)]
 pub struct JsonView {
-    /// The value, indented.
-    pub pretty: String,
-    pub shape: JsonShape,
-}
-
-#[derive(Clone, Debug)]
-pub enum JsonShape {
-    /// An object of scalars: key and value text, in the order sent.
-    Flat(Vec<(String, String)>),
-    /// Highlighted text.
-    Plain,
-    /// More than [`MAX_JSON_LINES`] lines: a collapsible tree of this value.
-    Tree(Arc<Value>),
+    /// The value laid out for [`fit::RESULT_WIDTH`] columns.
+    pub layout: Fitted,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -151,6 +176,48 @@ pub struct PathsView {
     pub truncated: bool,
 }
 
+/// One item of an outline: its label (a declaration, on one line), the
+/// lines it spans and how deep it is nested (1: a top-level item).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct OutlineEntry {
+    pub label: String,
+    pub start: u64,
+    pub end: u64,
+    pub depth: usize,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct OutlineSection {
+    /// `imports`, `types`, `functions`, `tests`, … as the tool names it.
+    pub name: String,
+    pub entries: Vec<OutlineEntry>,
+}
+
+/// The `index` tool's outline: `path:` and `language:`, then sections of
+/// `- label [start-end]` items, nested by indent.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct OutlineView {
+    pub path: String,
+    pub language: String,
+    pub sections: Vec<OutlineSection>,
+}
+
+impl OutlineView {
+    pub fn items(&self) -> usize {
+        self.sections.iter().map(|s| s.entries.len()).sum()
+    }
+
+    /// The last line any item reaches: about the length of the file.
+    pub fn last_line(&self) -> u64 {
+        self.sections
+            .iter()
+            .flat_map(|s| &s.entries)
+            .map(|e| e.end)
+            .max()
+            .unwrap_or(0)
+    }
+}
+
 impl ResultView {
     /// The view of `text`, the result of tool `name` of ACP kind `kind`
     /// (`failed`: the call failed, and `text` is its error).
@@ -176,27 +243,48 @@ impl ResultView {
                     .ok()
                     .map(|value| (value, ""))
             }
-            && let Some(mut shell) = shell_envelope(&value)
+            && let Some(mut envelope) = shell_envelope(&value)
         {
             let rest = rest.trim();
             if !rest.is_empty() {
-                shell.notes.push(rest.to_owned());
+                envelope.notes.push(rest.to_owned());
             }
-            return ResultView::Shell(shell);
+            if !shell {
+                envelope.json = Some(fit::json(&value, fit::RESULT_WIDTH));
+            }
+            return ResultView::Shell(envelope);
+        }
+        // The questions' answers, and a decline or cancel, which fails the
+        // call but is the user's choice, not an error.
+        if lower == question::TOOL
+            && parse
+            && let Some(view) = AnswersView::parse(text, failed)
+        {
+            return ResultView::Answers(view);
         }
         // A failed call shows its error as text, whatever the text looks
         // like; so does a shell call (kind `execute`) without the envelope:
         // the shell card shows text (design D2).
         if !failed && !shell && parse {
+            if lower == accept::TOOL
+                && let Some(view) = AcceptView::parse(text)
+            {
+                return ResultView::Accept(view);
+            }
             if (trimmed.starts_with('{') || trimmed.starts_with('['))
                 && let Some(json) = json_view(trimmed)
             {
                 return ResultView::Json(json);
             }
+            let name = lower.as_str();
+            if name == "index"
+                && let Some(outline) = parse_outline(text)
+            {
+                return ResultView::Outline(outline);
+            }
             if let Some(patch) = patch::from_unified(text) {
                 return ResultView::Patch(patch);
             }
-            let name = lower.as_str();
             let search_tool = matches!(name, "search_text" | "find_references" | "grep");
             if let Some(search) = parse_search(text, search_tool || kind == "search") {
                 return ResultView::Search(search);
@@ -205,7 +293,7 @@ impl ResultView {
                 return ResultView::Paths(paths);
             }
         }
-        ResultView::Text(StyledText::parse(text))
+        ResultView::Text(TextView::of(text, parse))
     }
 
     /// How many times [`ResultView::of`] ran on this thread (tests).
@@ -273,29 +361,18 @@ fn shell_envelope(value: &Value) -> Option<ShellView> {
         exit: value.get("exit_code").and_then(Value::as_i64),
         preview,
         notes,
+        json: None,
     })
 }
 
 fn json_view(trimmed: &str) -> Option<JsonView> {
     let value: Value = serde_json::from_str(trimmed).ok()?;
-    let object = value.as_object();
     if !matches!(value, Value::Object(_) | Value::Array(_)) {
         return None;
     }
-    let pretty = serde_json::to_string_pretty(&value).ok()?;
-    let lines = pretty.lines().count();
-    let shape = match object {
-        Some(map) if !map.is_empty() && map.values().all(|v| !v.is_object() && !v.is_array()) => {
-            JsonShape::Flat(
-                map.iter()
-                    .map(|(k, v)| (k.clone(), scalar_text(v)))
-                    .collect(),
-            )
-        }
-        _ if lines > MAX_JSON_LINES => JsonShape::Tree(Arc::new(value)),
-        _ => JsonShape::Plain,
-    };
-    Some(JsonView { pretty, shape })
+    Some(JsonView {
+        layout: fit::json(&value, fit::RESULT_WIDTH),
+    })
 }
 
 /// A scalar as shown: strings as they are, the rest as JSON.
@@ -313,7 +390,15 @@ fn summary_of(line: &str, shape: impl Fn(&[&str]) -> bool) -> Option<(String, bo
     if !shape(&parts) {
         return None;
     }
-    Some((inner.to_owned(), parts.last() == Some(&"truncated")))
+    // The cut is kept as the flag, not in the text: the cards say it only
+    // in developer mode.
+    let truncated = parts.last() == Some(&"truncated");
+    let shown = if truncated {
+        &parts[..parts.len() - 1]
+    } else {
+        &parts[..]
+    };
+    Some((shown.join(", "), truncated))
 }
 
 fn counted(part: &str, words: &[&str]) -> bool {
@@ -406,7 +491,6 @@ fn parse_search(text: &str, lenient: bool) -> Option<SearchView> {
         }
         if line == REFS_CAPPED {
             view.files.extend(file.take());
-            view.summary = Some(line.to_owned());
             view.truncated = true;
             continue;
         }
@@ -500,7 +584,9 @@ fn parse_paths(text: &str, named: bool) -> Option<PathsView> {
                 depth: 0,
             });
         }
-        if view.entries.is_empty() {
+        // Nothing but glob's own `(0 matches)` is an empty list; without
+        // that summary, no paths is not a path list.
+        if view.entries.is_empty() && view.summary.is_none() {
             return None;
         }
     }
@@ -508,6 +594,103 @@ fn parse_paths(text: &str, named: bool) -> Option<PathsView> {
 }
 
 /// An `ls` body without its summary: a root line, then depth-numbered lines.
+/// `[12]` or `[12-30]` at the end of `line`: the line before it, and the range.
+fn outline_range(line: &str) -> Option<(&str, u64, u64)> {
+    let open = line.strip_suffix(']')?.rfind('[')?;
+    let range = &line[open + 1..line.len() - 1];
+    let (start, end) = match range.split_once('-') {
+        Some((s, e)) => (s.parse().ok()?, e.parse().ok()?),
+        None => {
+            let n = range.parse().ok()?;
+            (n, n)
+        }
+    };
+    Some((line[..open].trim_end(), start, end))
+}
+
+/// Joins the lines of a declaration that spans several (a signature with one
+/// parameter per line) into one: no space inside brackets, no trailing comma
+/// before a closing one.
+fn fold_label(parts: &[&str]) -> String {
+    let mut out = String::new();
+    for part in parts.iter().map(|p| p.trim()).filter(|p| !p.is_empty()) {
+        let closes = part.starts_with([')', ']', '>', '}']);
+        if closes && out.ends_with(',') {
+            out.pop();
+        }
+        if !out.is_empty() && !closes && !out.ends_with(['(', '[', '<', '{']) {
+            out.push(' ');
+        }
+        out.push_str(part);
+    }
+    out
+}
+
+/// The `index` tool's outline; `None` when any line does not fit it.
+fn parse_outline(text: &str) -> Option<OutlineView> {
+    let mut lines = text.lines().map(|l| l.trim_end_matches('\r'));
+    let path = lines.next()?.strip_prefix("path: ")?.trim().to_owned();
+    let language = lines.next()?.strip_prefix("language: ")?.trim().to_owned();
+    let mut sections: Vec<OutlineSection> = Vec::new();
+    // The lines of an item whose range has not come yet, and its depth.
+    let mut open: Option<(usize, Vec<&str>)> = None;
+    for line in lines {
+        if let Some((depth, parts)) = open.as_mut() {
+            parts.push(line);
+            if let Some((last, start, end)) = outline_range(line) {
+                *parts.last_mut()? = last;
+                let label = fold_label(parts);
+                let depth = *depth;
+                sections.last_mut()?.entries.push(OutlineEntry {
+                    label,
+                    start,
+                    end,
+                    depth,
+                });
+                open = None;
+            }
+            continue;
+        }
+        if line.trim().is_empty() {
+            continue;
+        }
+        if !line.starts_with(' ') {
+            let name = line.strip_suffix(':')?;
+            if name.is_empty() || name.contains(char::is_whitespace) {
+                return None;
+            }
+            sections.push(OutlineSection {
+                name: name.to_owned(),
+                entries: Vec::new(),
+            });
+            continue;
+        }
+        let indent = line.len() - line.trim_start_matches(' ').len();
+        let item = line[indent..].strip_prefix("- ")?;
+        if indent == 0 || indent % 2 != 0 || sections.is_empty() {
+            return None;
+        }
+        let depth = indent / 2;
+        match outline_range(item) {
+            Some((label, start, end)) => sections.last_mut()?.entries.push(OutlineEntry {
+                label: label.to_owned(),
+                start,
+                end,
+                depth,
+            }),
+            None => open = Some((depth, vec![item])),
+        }
+    }
+    if open.is_some() {
+        return None;
+    }
+    Some(OutlineView {
+        path,
+        language,
+        sections,
+    })
+}
+
 fn is_tree(body: &[&str]) -> bool {
     body.len() > 1
         && body[0].ends_with('/')
@@ -528,6 +711,11 @@ fn looks_like_path(line: &str) -> bool {
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct ArgsView {
     pub rows: Vec<ArgRow>,
+    /// The input laid out as JSON for [`fit::ARGS_WIDTH`] columns; empty
+    /// without arguments.
+    pub fitted: Fitted,
+    /// The questions of a `question` call; empty for other input.
+    pub questions: Vec<Question>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -569,7 +757,16 @@ impl ArgsView {
                 value: arg_value(other, &None),
             }],
         };
-        Self { rows }
+        let fitted = match input {
+            Some(value) if !rows.is_empty() => fit::json(value, fit::ARGS_WIDTH),
+            _ => Fitted::default(),
+        };
+        let questions = input.map(question::questions).unwrap_or_default();
+        Self {
+            rows,
+            fitted,
+            questions,
+        }
     }
 }
 
@@ -627,41 +824,10 @@ mod tests {
         let ResultView::Json(json) = view("github__get_issue", "other", text) else {
             panic!("not JSON");
         };
-        assert!(matches!(json.shape, JsonShape::Plain));
-        assert!(json.pretty.contains("\n  \"title\": \"Crash\""));
-    }
-
-    #[test]
-    fn flat_object_shapes_as_pairs() {
-        let ResultView::Json(json) =
-            view("t", "other", r#"{"ok": true, "count": 3, "name": "build"}"#)
-        else {
-            panic!("not JSON");
-        };
-        let JsonShape::Flat(pairs) = json.shape else {
-            panic!("not flat");
-        };
         assert_eq!(
-            pairs,
-            vec![
-                ("ok".to_string(), "true".to_string()),
-                ("count".into(), "3".into()),
-                ("name".into(), "build".into())
-            ]
+            json.layout.text,
+            r#"{ "number": 7, "title": "Crash", "labels": ["bug"] }"#
         );
-    }
-
-    #[test]
-    fn large_json_becomes_a_tree() {
-        let value: Value = (0..50)
-            .map(|i| (format!("k{i}"), json!([{"a": 1}, {"a": 2}, {"a": 3}])))
-            .collect::<serde_json::Map<_, _>>()
-            .into();
-        let ResultView::Json(json) = view("t", "other", &value.to_string()) else {
-            panic!("not JSON");
-        };
-        assert!(json.pretty.lines().count() > MAX_JSON_LINES);
-        assert!(matches!(json.shape, JsonShape::Tree(_)));
     }
 
     #[test]
@@ -743,10 +909,8 @@ mod tests {
             panic!("not a search");
         };
         assert!(search.truncated);
-        assert_eq!(
-            search.summary.as_deref(),
-            Some("40 files, 500 matches, truncated")
-        );
+        // The cut is the flag; the cards say it only to developers.
+        assert_eq!(search.summary.as_deref(), Some("40 files, 500 matches"));
     }
 
     #[test]
@@ -821,6 +985,91 @@ mod tests {
             panic!("not paths");
         };
         assert!(empty.entries.is_empty());
+        // glob's own empty summary is an empty list.
+        let ResultView::Paths(none) = view("glob", "search", "(0 matches)") else {
+            panic!("an empty glob is an empty path list");
+        };
+        assert!(none.entries.is_empty());
+    }
+
+    const OUTLINE: &str = "path: /w/src/store/accounts.rs
+language: rust
+
+imports:
+  - use std::collections::HashMap [13]
+
+types:
+  - pub struct Accounts { [71-84]
+    - pub by_provider: HashMap<String, AccountEntry> [72]
+    - refresh_after_pending: bool [83]
+
+impls:
+  - impl AgentsStore [222-241]
+    - pub fn model_usage(
+        &self,
+        agent: &str,
+        model: &super::Model,
+    ) -> Option<(Option<UsageLevel>, Vec<String>)> [226-240]
+    - pub fn total(xs: [u8; 4]) -> u8 [242]
+";
+
+    #[test]
+    fn index_output_is_an_outline() {
+        let ResultView::Outline(outline) = view("index", "other", OUTLINE) else {
+            panic!("an outline");
+        };
+        assert_eq!(outline.path, "/w/src/store/accounts.rs");
+        assert_eq!(outline.language, "rust");
+        let names: Vec<_> = outline.sections.iter().map(|s| s.name.as_str()).collect();
+        assert_eq!(names, ["imports", "types", "impls"]);
+        assert_eq!(
+            outline.sections[1].entries[0],
+            OutlineEntry {
+                label: "pub struct Accounts {".into(),
+                start: 71,
+                end: 84,
+                depth: 1
+            }
+        );
+        assert_eq!(outline.sections[1].entries[1].depth, 2);
+        assert_eq!(outline.sections[1].entries[1].start, 72);
+        assert_eq!(outline.sections[1].entries[1].end, 72);
+        // A signature over several lines becomes one.
+        let impls = &outline.sections[2].entries;
+        assert_eq!(
+            impls[1].label,
+            "pub fn model_usage(&self, agent: &str, model: &super::Model) \
+             -> Option<(Option<UsageLevel>, Vec<String>)>"
+        );
+        assert_eq!(
+            (impls[1].start, impls[1].end, impls[1].depth),
+            (226, 240, 2)
+        );
+        // Brackets in a label are not its range.
+        assert_eq!(impls[2].label, "pub fn total(xs: [u8; 4]) -> u8");
+        assert_eq!(outline.items(), 7);
+        assert_eq!(outline.last_line(), 242);
+    }
+
+    #[test]
+    fn outline_only_for_index_and_its_shape() {
+        // Another tool's output of the same shape stays text.
+        assert!(matches!(
+            view("other_tool", "other", OUTLINE),
+            ResultView::Text(_)
+        ));
+        // A line the format does not have: text.
+        let odd = format!("{OUTLINE}  stray line\n");
+        assert!(matches!(view("index", "other", &odd), ResultView::Text(_)));
+        // An item that never gets its range: text.
+        let cut = "path: a.rs\nlanguage: rust\n\nfunctions:\n  - fn f(\n    x: u8,\n";
+        assert!(matches!(view("index", "other", cut), ResultView::Text(_)));
+        // A file without items is still an outline.
+        let ResultView::Outline(empty) = view("index", "other", "path: a.rs\nlanguage: text\n")
+        else {
+            panic!("an outline");
+        };
+        assert_eq!(empty.items(), 0);
     }
 
     #[test]

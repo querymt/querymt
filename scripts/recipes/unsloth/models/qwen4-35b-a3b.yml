@@ -1,0 +1,61 @@
+# Qwen4 35B A3B. Source: https://unsloth.ai/docs/models/qwen4
+id: qwen4-35b-a3b
+title: Qwen4 35B A3B
+page: https://unsloth.ai/docs/models/qwen4
+repo: unsloth/Qwen4-35B-A3B-GGUF
+mmproj: mmproj-BF16.gguf
+
+# Thinking mode. The engram table (the last shard of each quant) is read from SSD on demand.
+config:
+  temperature: 1.0
+  top_p: 0.95
+  top_k: 20
+  min_p: 0.0
+  presence_penalty: 0.0
+  repeat_penalty: 1.0
+  max_tokens: 32768
+  # A q8_0 KV cache roughly doubles the context that fits, at a small cost in speed (Unsloth
+  # measured 3-7% for Inkling on a B200). The provider refuses a quantized KV cache without flash attention.
+  flash_attention: enabled
+  kv_cache_type_k: q8_0
+  kv_cache_type_v: q8_0
+  load_mode: mmap
+  lazy_mode: "on"
+  override_tensor: ["per_layer_token_embd=CPU"]
+
+variants:
+  - id: instruct
+    name: No thinking
+    config:
+      temperature: 0.7
+      top_p: 0.8
+      top_k: 20
+      min_p: 0.0
+      presence_penalty: 1.5
+      repeat_penalty: 1.0
+      enable_thinking: false
+  # Every Qwen4 GGUF carries the MTP head; Unsloth recommends depth 2 (depth 3 and 4 were slower).
+  - id: mtp
+    name: MTP speculative decoding, depth 2
+    config:
+      speculative: { type: mtp, n_max: 2 }
+
+# Unsloth: UD-IQ2_XXS for 12 GB, UD-Q3_K_XL for 16 GB, UD-IQ4_XS for 24 GB GPUs and Macs,
+# UD-Q4_K_XL for 32 GB. The small quants sometimes loop, so Unsloth sets min_p 0.01 and a
+# presence penalty of 1.5 for UD-IQ1_S, UD-IQ1_M and UD-IQ2_XXS.
+tiers:
+  - quant: UD-IQ2_XXS
+    vram_gb: 12
+    sampler: { min_p: 0.01, presence_penalty: 1.5 }
+    config: { max_tokens: 8192 }
+  - quant: UD-Q3_K_XL
+    vram_gb: 16
+    config: { max_tokens: 8192 }
+  - quant: UD-IQ4_XS
+    vram_gb: 24
+  - quant: UD-Q4_K_XL
+    vram_gb: 32
+
+waiting:
+  - what: DFlash drafter (MTP/dflash-Qwen4-35B-A3B-*.gguf)
+    reason: needs the DFlash speculative type in the llama_cpp provider (Phase 5).

@@ -5,18 +5,25 @@ mod config;
 mod context;
 mod gbnf;
 mod generation;
+#[cfg(test)]
+mod live_tests;
 mod lora;
 mod memory;
 mod messages;
 mod mtp;
 mod multimodal;
+mod pair;
 mod placement;
 mod provider;
 mod response;
+mod reuse;
+mod slot;
 mod template;
 #[cfg(all(test, feature = "common"))]
 mod test_vocab;
+mod text_context;
 mod tools;
+mod worker;
 
 pub use config::{
     GrammarBackend, LazyMode, LlamaCppConfig, LoadMode, LoraAdapterConfig, LoraScale,

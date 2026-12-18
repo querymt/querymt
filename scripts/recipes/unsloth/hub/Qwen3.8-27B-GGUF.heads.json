@@ -1,0 +1,7 @@
+{
+  "Qwen3.8-27B-UD-IQ3_XXS.gguf": true,
+  "Qwen3.8-27B-UD-IQ4_XS.gguf": true,
+  "Qwen3.8-27B-UD-Q4_K_XL.gguf": true,
+  "Qwen3.8-27B-UD-Q6_K_XL.gguf": true,
+  "Qwen3.8-27B-UD-Q8_K_XL.gguf": true
+}

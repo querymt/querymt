@@ -6848,3 +6848,4 @@ The `before` reading of scripts 2, 3 and 4 (`final-s2..s4-sccache-before.txt`) i
 
 | Stage | Old `production_lines` | New | Three files that grew most | `test_support_items` added |
 |---|---|---|---|---|
+| 1 (`632b975b0`, #1342) | 48259 | 48311 | `agent/execution/tool_calls.rs` 2144 to 2196 (+52: `dev`'s `accept_review` and the `acceptReview` prompt meta, read from the tool state); no other kernel file changed | 0 |

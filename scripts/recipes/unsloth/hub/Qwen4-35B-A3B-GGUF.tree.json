@@ -1,0 +1,286 @@
+[
+  {
+    "path": ".gitattributes",
+    "size": 9927
+  },
+  {
+    "path": "BF16/Qwen4-35B-A3B-BF16-00001-of-00003.gguf",
+    "size": 36113704416
+  },
+  {
+    "path": "BF16/Qwen4-35B-A3B-BF16-00002-of-00003.gguf",
+    "size": 35736365888
+  },
+  {
+    "path": "BF16/Qwen4-35B-A3B-BF16-00003-of-00003.gguf",
+    "size": 40960917696
+  },
+  {
+    "path": "LICENSE",
+    "size": 11544
+  },
+  {
+    "path": "MTP/DFLASH_LICENSE",
+    "size": 11539
+  },
+  {
+    "path": "MTP/DFLASH_NOTICE",
+    "size": 385
+  },
+  {
+    "path": "MTP/README.md",
+    "size": 2261
+  },
+  {
+    "path": "MTP/dflash-Qwen4-35B-A3B-Q4_K_M.gguf",
+    "size": 240357440
+  },
+  {
+    "path": "MTP/dflash-Qwen4-35B-A3B-Q8_0.gguf",
+    "size": 431124544
+  },
+  {
+    "path": "MTP/graft_mtp.py",
+    "size": 4067
+  },
+  {
+    "path": "MTP/mtp-Qwen4-35B-A3B-BF16.gguf",
+    "size": 3763559936
+  },
+  {
+    "path": "MTP/mtp-Qwen4-35B-A3B-Q4_K.gguf",
+    "size": 1578429920
+  },
+  {
+    "path": "MTP/mtp-Qwen4-35B-A3B-Q5_K.gguf",
+    "size": 1685523936
+  },
+  {
+    "path": "MTP/mtp-Qwen4-35B-A3B-Q6_K.gguf",
+    "size": 1799311328
+  },
+  {
+    "path": "MTP/mtp-Qwen4-35B-A3B-Q8_0.gguf",
+    "size": 2006805984
+  },
+  {
+    "path": "Q8_0/Qwen4-35B-A3B-Q8_0-00001-of-00002.gguf",
+    "size": 38232743776
+  },
+  {
+    "path": "Q8_0/Qwen4-35B-A3B-Q8_0-00002-of-00002.gguf",
+    "size": 21760487616
+  },
+  {
+    "path": "README.md",
+    "size": 16223
+  },
+  {
+    "path": "UD-IQ1_M/Qwen4-35B-A3B-UD-IQ1_M-00001-of-00002.gguf",
+    "size": 10825818208
+  },
+  {
+    "path": "UD-IQ1_M/Qwen4-35B-A3B-UD-IQ1_M-00002-of-00002.gguf",
+    "size": 11520258240
+  },
+  {
+    "path": "UD-IQ1_S/Qwen4-35B-A3B-UD-IQ1_S-00001-of-00002.gguf",
+    "size": 9752076384
+  },
+  {
+    "path": "UD-IQ1_S/Qwen4-35B-A3B-UD-IQ1_S-00002-of-00002.gguf",
+    "size": 11520258240
+  },
+  {
+    "path": "UD-IQ2_M/Qwen4-35B-A3B-UD-IQ2_M-00001-of-00002.gguf",
+    "size": 15092736096
+  },
+  {
+    "path": "UD-IQ2_M/Qwen4-35B-A3B-UD-IQ2_M-00002-of-00002.gguf",
+    "size": 11520258240
+  },
+  {
+    "path": "UD-IQ2_S/Qwen4-35B-A3B-UD-IQ2_S-00001-of-00002.gguf",
+    "size": 14020075616
+  },
+  {
+    "path": "UD-IQ2_S/Qwen4-35B-A3B-UD-IQ2_S-00002-of-00002.gguf",
+    "size": 11520258240
+  },
+  {
+    "path": "UD-IQ2_XS/Qwen4-35B-A3B-UD-IQ2_XS-00001-of-00002.gguf",
+    "size": 12954108000
+  },
+  {
+    "path": "UD-IQ2_XS/Qwen4-35B-A3B-UD-IQ2_XS-00002-of-00002.gguf",
+    "size": 11520258240
+  },
+  {
+    "path": "UD-IQ2_XXS/Qwen4-35B-A3B-UD-IQ2_XXS-00001-of-00002.gguf",
+    "size": 11876524128
+  },
+  {
+    "path": "UD-IQ2_XXS/Qwen4-35B-A3B-UD-IQ2_XXS-00002-of-00002.gguf",
+    "size": 11520258240
+  },
+  {
+    "path": "UD-IQ3_S/Qwen4-35B-A3B-UD-IQ3_S-00001-of-00002.gguf",
+    "size": 18288935008
+  },
+  {
+    "path": "UD-IQ3_S/Qwen4-35B-A3B-UD-IQ3_S-00002-of-00002.gguf",
+    "size": 11520258240
+  },
+  {
+    "path": "UD-IQ3_XXS/Qwen4-35B-A3B-UD-IQ3_XXS-00001-of-00002.gguf",
+    "size": 17214963808
+  },
+  {
+    "path": "UD-IQ3_XXS/Qwen4-35B-A3B-UD-IQ3_XXS-00002-of-00002.gguf",
+    "size": 11520258240
+  },
+  {
+    "path": "UD-IQ4_NL/Qwen4-35B-A3B-UD-IQ4_NL-00001-of-00002.gguf",
+    "size": 21581766752
+  },
+  {
+    "path": "UD-IQ4_NL/Qwen4-35B-A3B-UD-IQ4_NL-00002-of-00002.gguf",
+    "size": 11520258240
+  },
+  {
+    "path": "UD-IQ4_XS/Qwen4-35B-A3B-UD-IQ4_XS-00001-of-00002.gguf",
+    "size": 20516282464
+  },
+  {
+    "path": "UD-IQ4_XS/Qwen4-35B-A3B-UD-IQ4_XS-00002-of-00002.gguf",
+    "size": 11520258240
+  },
+  {
+    "path": "UD-Q2_K_XL/Qwen4-35B-A3B-UD-Q2_K_XL-00001-of-00002.gguf",
+    "size": 16161538144
+  },
+  {
+    "path": "UD-Q2_K_XL/Qwen4-35B-A3B-UD-Q2_K_XL-00002-of-00002.gguf",
+    "size": 11520258240
+  },
+  {
+    "path": "UD-Q3_K_XL/Qwen4-35B-A3B-UD-Q3_K_XL-00001-of-00002.gguf",
+    "size": 19360743520
+  },
+  {
+    "path": "UD-Q3_K_XL/Qwen4-35B-A3B-UD-Q3_K_XL-00002-of-00002.gguf",
+    "size": 11520258240
+  },
+  {
+    "path": "UD-Q4_K_M/Qwen4-35B-A3B-UD-Q4_K_M-00001-of-00002.gguf",
+    "size": 23664328800
+  },
+  {
+    "path": "UD-Q4_K_M/Qwen4-35B-A3B-UD-Q4_K_M-00002-of-00002.gguf",
+    "size": 11520258240
+  },
+  {
+    "path": "UD-Q4_K_S/Qwen4-35B-A3B-UD-Q4_K_S-00001-of-00002.gguf",
+    "size": 22655508576
+  },
+  {
+    "path": "UD-Q4_K_S/Qwen4-35B-A3B-UD-Q4_K_S-00002-of-00002.gguf",
+    "size": 11520258240
+  },
+  {
+    "path": "UD-Q4_K_XL/Qwen4-35B-A3B-UD-Q4_K_XL-00001-of-00002.gguf",
+    "size": 24719106144
+  },
+  {
+    "path": "UD-Q4_K_XL/Qwen4-35B-A3B-UD-Q4_K_XL-00002-of-00002.gguf",
+    "size": 11520258240
+  },
+  {
+    "path": "UD-Q5_K_M/Qwen4-35B-A3B-UD-Q5_K_M-00001-of-00002.gguf",
+    "size": 27017822816
+  },
+  {
+    "path": "UD-Q5_K_M/Qwen4-35B-A3B-UD-Q5_K_M-00002-of-00002.gguf",
+    "size": 15360344256
+  },
+  {
+    "path": "UD-Q5_K_S/Qwen4-35B-A3B-UD-Q5_K_S-00001-of-00002.gguf",
+    "size": 25898205792
+  },
+  {
+    "path": "UD-Q5_K_S/Qwen4-35B-A3B-UD-Q5_K_S-00002-of-00002.gguf",
+    "size": 15360344256
+  },
+  {
+    "path": "UD-Q5_K_XL/Qwen4-35B-A3B-UD-Q5_K_XL-00001-of-00002.gguf",
+    "size": 27838636640
+  },
+  {
+    "path": "UD-Q5_K_XL/Qwen4-35B-A3B-UD-Q5_K_XL-00002-of-00002.gguf",
+    "size": 15360344256
+  },
+  {
+    "path": "UD-Q6_K/Qwen4-35B-A3B-UD-Q6_K-00001-of-00002.gguf",
+    "size": 29186981984
+  },
+  {
+    "path": "UD-Q6_K/Qwen4-35B-A3B-UD-Q6_K-00002-of-00002.gguf",
+    "size": 21760487616
+  },
+  {
+    "path": "UD-Q6_K_XL/Qwen4-35B-A3B-UD-Q6_K_XL-00001-of-00002.gguf",
+    "size": 30450999392
+  },
+  {
+    "path": "UD-Q6_K_XL/Qwen4-35B-A3B-UD-Q6_K_XL-00002-of-00002.gguf",
+    "size": 21760487616
+  },
+  {
+    "path": "UD-Q8_K_XL/Qwen4-35B-A3B-UD-Q8_K_XL-00001-of-00002.gguf",
+    "size": 40530169952
+  },
+  {
+    "path": "UD-Q8_K_XL/Qwen4-35B-A3B-UD-Q8_K_XL-00002-of-00002.gguf",
+    "size": 21760487616
+  },
+  {
+    "path": "engram/Qwen4-35B-A3B-engram-BF16.gguf_file",
+    "size": 40960917696
+  },
+  {
+    "path": "engram/Qwen4-35B-A3B-engram-IQ4_NL.gguf_file",
+    "size": 11520258240
+  },
+  {
+    "path": "engram/Qwen4-35B-A3B-engram-Q5_1.gguf_file",
+    "size": 15360344256
+  },
+  {
+    "path": "engram/Qwen4-35B-A3B-engram-Q8_0.gguf_file",
+    "size": 21760487616
+  },
+  {
+    "path": "engram/README.md",
+    "size": 5020
+  },
+  {
+    "path": "engram/set_split.py",
+    "size": 350
+  },
+  {
+    "path": "imatrix_unsloth.gguf_file",
+    "size": 389173984
+  },
+  {
+    "path": "mmproj-BF16.gguf",
+    "size": 902822144
+  },
+  {
+    "path": "mmproj-F16.gguf",
+    "size": 899283200
+  },
+  {
+    "path": "mmproj-F32.gguf",
+    "size": 1786304768
+  }
+]

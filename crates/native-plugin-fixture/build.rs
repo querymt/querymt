@@ -18,9 +18,13 @@ fn main() {
     let opt_level = env::var("OPT_LEVEL").unwrap_or_else(|_| "0".to_string());
     println!("cargo:rustc-env=FIXTURE_OPT_LEVEL={opt_level}");
 
+    // `RUSTFLAGS=-Zrandomize-layout` shows up here. `scripts/rustc-randomize-layout.sh`,
+    // which randomizes the workspace's crates only, passes the flag per crate instead and
+    // marks the crate with `--cfg qmt_randomized_layout`, which `lib.rs` reads.
     let flags = env::var("CARGO_ENCODED_RUSTFLAGS").unwrap_or_default();
     let randomized = flags.contains("randomize-layout");
     println!("cargo:rustc-env=FIXTURE_RANDOMIZED_LAYOUT={randomized}");
+    println!("cargo:rustc-check-cfg=cfg(qmt_randomized_layout)");
 
     println!("cargo:rerun-if-env-changed=RUSTC");
     println!("cargo:rerun-if-env-changed=OPT_LEVEL");

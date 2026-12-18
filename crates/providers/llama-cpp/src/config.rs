@@ -2,6 +2,7 @@ use querymt::chat::ReasoningEffort;
 use querymt::chat::{GenerationOptions, StructuredOutputFormat};
 use schemars::{JsonSchema, Schema, SchemaGenerator, json_schema};
 use serde::{Deserialize, Serialize};
+use serde_json::Value;
 
 /// Default maximum tokens to generate when not specified.
 pub(crate) const DEFAULT_MAX_TOKENS: u32 = 256;
@@ -66,10 +67,9 @@ pub struct LlamaCppConfig {
     pub system: Vec<String>,
     /// Context length in tokens. When not set, the fit picks it (the model's
     /// trained size when that fits free memory, else the largest size that
-    /// fits); when no fit runs, plain requests use llama.cpp's 512-token
-    /// default and the load logs a warning. Tool requests and requests that use
-    /// speculative decoding (MTP) instead size their context to the prompt plus
-    /// `max_tokens`, up to the model's trained size. The provider reports the
+    /// fits); when no fit runs, the load logs a warning and each request sizes
+    /// its context to the prompt plus `max_tokens`, up to the model's trained
+    /// size. The provider reports the
     /// configured or fitted size as the model's context window. `0` is not a
     /// valid size: it is rejected when the fit runs, and by generation.
     pub n_ctx: Option<u32>,
@@ -159,7 +159,8 @@ pub struct LlamaCppConfig {
     /// llama.cpp, fitting only changes what is still
     /// unset, so it is skipped (with a log message) when `n_gpu_layers`, a
     /// device placement (`devices`, `tensor_split`, `split_mode`,
-    /// `main_gpu`) or `speculative` decoding is configured.
+    /// `main_gpu`) or a speculative sidecar model (`speculative.model`) is
+    /// configured. Speculative decoding with bundled MTP tensors is fitted.
     ///
     /// The fit measures memory for one context, so a fitted model runs one
     /// generation at a time; concurrent requests on it wait for their turn.
@@ -295,15 +296,118 @@ pub struct LlamaCppConfig {
     /// list reloads the model.
     #[serde(default, skip_serializing_if = "Vec::is_empty", alias = "ple")]
     pub shards: Vec<String>,
+    /// Keep all Mixture-of-Experts weights in host memory (llama.cpp `-cmoe` /
+    /// `--cpu-moe`). The experts of every layer go to the CPU buffer type while
+    /// attention and shared layers stay on the GPU, which is the layout the MoE
+    /// cache (`moe_cache_mib`) serves. Same as an `override_tensor` entry for
+    /// the expert tensors, placed after the configured `override_tensor`
+    /// entries (the first match wins). Like any tensor override it stops the
+    /// fit from moving layers. Cannot be combined with `n_cpu_moe`. Changing it
+    /// reloads the model.
+    pub cpu_moe: Option<bool>,
+    /// Keep the Mixture-of-Experts weights of the first N layers in host memory
+    /// (llama.cpp `-ncmoe` / `--n-cpu-moe`). The rest of the experts stay where
+    /// llama.cpp places them. Unset or `0` keeps none. Placed after the
+    /// configured `override_tensor` entries, and cannot be combined with
+    /// `cpu_moe = true`. Changing it reloads the model.
+    pub n_cpu_moe: Option<u32>,
+    /// Bypass the host buffer type (llama.cpp `--no-host`) and the MoE cache's
+    /// automatic registration of memory-mapped experts. Host weights are then not
+    /// pinned for GPU transfer, so uploads to the GPU are slower. It does not
+    /// cancel explicit locking: an mlock `load_mode` still locks host memory in
+    /// RAM. Unset keeps llama.cpp's default (off). Applies
+    /// to the target and to an MTP sidecar model. Changing it reloads the model.
+    pub no_host: Option<bool>,
     /// GPU cache, in MiB, for MoE expert weights kept in host memory (llama.cpp
     /// `--moe-cache-mib`). Split among devices like the layers. Unset
     /// disables it. Applies to the target model's contexts only. Experimental
     /// upstream.
+    ///
+    /// Also turns on llama.cpp's disk tier: when the memory-mapped host
+    /// experts exceed 1.2x the available memory, missing experts are read from
+    /// the GGUF file with direct I/O (Linux and Windows; there is no option
+    /// for it, `LLAMA_MOE_CACHE_DIRECT_IO=0|1` in the environment forces it).
+    /// A cache too small for one token's experts in a layer fails when a
+    /// context is created (during the load when `fit` runs, since the fit
+    /// creates one; otherwise when the first context is). A batch whose distinct
+    /// experts in a layer exceed the cache bypasses the cache for that layer.
     pub moe_cache_mib: Option<u32>,
     /// Share, 0.0 to 1.0, of MoE cache misses computed on the CPU instead of
     /// uploaded (llama.cpp `--moe-cache-cpu-share`). Unset keeps llama.cpp's
     /// default. Experimental upstream.
     pub moe_cache_cpu_share: Option<f32>,
+    /// Keep a context between requests and reuse the part of the prompt it
+    /// already holds (llama.cpp `--cache-prompt`). Defaults to `true`. With
+    /// `false` every request processes its whole prompt in a context of its
+    /// own that is freed when the request ends.
+    ///
+    /// With `true` one context per loaded model stays allocated, together with
+    /// its checkpoints, for as long as the model stays loaded. Requests with
+    /// images or audio, and requests with `backend_sampling = true`, are
+    /// processed whole.
+    #[serde(default, deserialize_with = "deserialize_cache_prompt")]
+    #[schemars(with = "Option<bool>")]
+    pub cache_prompt: Option<bool>,
+    /// Largest number of checkpoints kept with the kept context (llama.cpp
+    /// `--ctx-checkpoints`). Defaults to `32`; `0` keeps none. Models whose
+    /// state cannot be rewound (recurrent, hybrid and sliding-window models)
+    /// resume from a checkpoint; without one they process the whole prompt.
+    /// Each checkpoint takes memory. No effect when `cache_prompt` is `false`.
+    #[serde(default, deserialize_with = "deserialize_ctx_checkpoints")]
+    #[schemars(with = "Option<u32>")]
+    pub ctx_checkpoints: Option<u32>,
+}
+
+/// The default of `cache_prompt`, as in llama.cpp's server.
+pub(crate) const DEFAULT_CACHE_PROMPT: bool = true;
+/// The default of `ctx_checkpoints`, as in llama.cpp's server.
+pub(crate) const DEFAULT_CTX_CHECKPOINTS: u32 = 32;
+
+impl LlamaCppConfig {
+    /// Whether a context is kept between requests.
+    pub(crate) fn cache_prompt_enabled(&self) -> bool {
+        self.cache_prompt.unwrap_or(DEFAULT_CACHE_PROMPT)
+    }
+
+    /// The largest number of checkpoints kept.
+    pub(crate) fn ctx_checkpoint_limit(&self) -> u32 {
+        self.ctx_checkpoints.unwrap_or(DEFAULT_CTX_CHECKPOINTS)
+    }
+}
+
+/// Reads `cache_prompt`, naming the option in the error when it is not a boolean.
+fn deserialize_cache_prompt<'de, D: serde::Deserializer<'de>>(
+    deserializer: D,
+) -> Result<Option<bool>, D::Error> {
+    match Option::<Value>::deserialize(deserializer)? {
+        None | Some(Value::Null) => Ok(None),
+        Some(Value::Bool(value)) => Ok(Some(value)),
+        Some(other) => Err(serde::de::Error::custom(format!(
+            "invalid cache_prompt `{other}`: expected a boolean"
+        ))),
+    }
+}
+
+/// Reads `ctx_checkpoints`, naming the option in the error when it is not a
+/// non-negative integer.
+fn deserialize_ctx_checkpoints<'de, D: serde::Deserializer<'de>>(
+    deserializer: D,
+) -> Result<Option<u32>, D::Error> {
+    match Option::<Value>::deserialize(deserializer)? {
+        None | Some(Value::Null) => Ok(None),
+        Some(Value::Number(number)) => number
+            .as_u64()
+            .and_then(|value| u32::try_from(value).ok())
+            .map(Some)
+            .ok_or_else(|| {
+                serde::de::Error::custom(format!(
+                    "invalid ctx_checkpoints `{number}`: expected a non-negative integer"
+                ))
+            }),
+        Some(other) => Err(serde::de::Error::custom(format!(
+            "invalid ctx_checkpoints `{other}`: expected a non-negative integer"
+        ))),
+    }
 }
 
 /// How llama.cpp reads the model file. See [`LlamaCppConfig::load_mode`].
@@ -408,6 +512,55 @@ impl From<LazyMode> for llama_cpp_2::model::params::LlamaLazyMode {
             LazyMode::Auto => Self::Auto,
             LazyMode::On => Self::On,
         }
+    }
+}
+
+/// llama.cpp's `LLM_FFN_EXPS_REGEX`: the routed-expert FFN tensors, including fused `gate_up`.
+pub(crate) const FFN_EXPS_REGEX: &str = r"\.ffn_(up|down|gate|gate_up)_(ch|)exps";
+
+/// Which Mixture-of-Experts weights are kept in host memory, from `cpu_moe` and `n_cpu_moe`.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub(crate) enum CpuExperts {
+    /// No expert is forced onto the CPU.
+    #[default]
+    None,
+    /// The experts of every layer (`cpu_moe = true`).
+    All,
+    /// The experts of the first N layers (`n_cpu_moe = N`, `N > 0`).
+    FirstLayers(u32),
+}
+
+impl CpuExperts {
+    /// `cpu_moe = true` covers every layer, so it wins over any `n_cpu_moe`; the pair is
+    /// rejected by `validate_load_options` before a load.
+    pub(crate) fn from_config(cfg: &LlamaCppConfig) -> Self {
+        match (cfg.cpu_moe, cfg.n_cpu_moe) {
+            (Some(true), _) => Self::All,
+            (_, Some(n)) if n > 0 => Self::FirstLayers(n),
+            _ => Self::None,
+        }
+    }
+
+    /// The option that asked for these overrides, for error messages.
+    pub(crate) fn option_name(self) -> &'static str {
+        match self {
+            Self::All => "cpu_moe",
+            Self::None | Self::FirstLayers(_) => "n_cpu_moe",
+        }
+    }
+
+    /// Tensor-name patterns to place in the CPU buffer type, as llama.cpp's `-cmoe` and
+    /// `-ncmoe` build them. Lazy, so the caller's override limit stops an oversized
+    /// `n_cpu_moe` before its patterns are built.
+    pub(crate) fn patterns(self) -> impl Iterator<Item = String> {
+        let (all, first_layers) = match self {
+            Self::None => (false, 0),
+            Self::All => (true, 0),
+            Self::FirstLayers(n) => (false, n),
+        };
+        all.then(|| FFN_EXPS_REGEX.to_owned())
+            .into_iter()
+            .chain((0..first_layers).map(|layer| format!(r"blk\.{layer}{FFN_EXPS_REGEX}")))
     }
 }
 
@@ -639,6 +792,13 @@ impl LlamaCppConfig {
                     .unwrap_or_default()
             )));
         }
+        if self.cpu_moe == Some(true) && self.n_cpu_moe.is_some() {
+            return Err(invalid(
+                "`cpu_moe = true` already keeps the experts of every layer on the CPU: set \
+                 either `cpu_moe` or `n_cpu_moe`, not both"
+                    .to_owned(),
+            ));
+        }
         if let Some(share) = self.moe_cache_cpu_share
             && !(share.is_finite() && (0.0..=1.0).contains(&share))
         {
@@ -804,8 +964,8 @@ pub enum FlashAttentionPolicy {
 #[cfg(test)]
 mod tests {
     use super::{
-        GrammarBackend, LazyMode, LlamaCppConfig, LoadMode, LoraScale, SpeculativeConfig,
-        SpeculativeType,
+        CpuExperts, FFN_EXPS_REGEX, GrammarBackend, LazyMode, LlamaCppConfig, LoadMode, LoraScale,
+        SpeculativeConfig, SpeculativeType,
     };
 
     fn parse_json(lora: &str) -> Result<LlamaCppConfig, serde_json::Error> {
@@ -990,6 +1150,30 @@ moe_cache_mib = 4096
         }
     }
 
+    /// Keep in sync with the "Load options" section of
+    /// `docs/docs/core/available-providers.md`.
+    const DOCUMENTED_MOE_CACHE_EXAMPLE: &str = r#"
+model = "ggml-org/Qwen4-35B-A3B-GGUF:Q4_K_M"
+cpu_moe = true
+moe_cache_mib = 3000
+"#;
+
+    #[test]
+    fn documented_moe_cache_example_parses() {
+        let cfg: LlamaCppConfig = toml::from_str(DOCUMENTED_MOE_CACHE_EXAMPLE).unwrap();
+        assert_eq!(CpuExperts::from_config(&cfg), CpuExperts::All);
+        assert_eq!(cfg.moe_cache_mib, Some(3000));
+        cfg.validate_load_options().unwrap();
+
+        let docs = include_str!("../../../../docs/docs/core/available-providers.md");
+        for line in DOCUMENTED_MOE_CACHE_EXAMPLE.trim().lines() {
+            assert!(
+                docs.contains(line),
+                "the docs example drifted from DOCUMENTED_MOE_CACHE_EXAMPLE: {line}"
+            );
+        }
+    }
+
     #[test]
     fn documented_load_options_are_in_the_option_table() {
         let docs = include_str!("../../../../docs/docs/core/available-providers.md");
@@ -1000,6 +1184,9 @@ moe_cache_mib = 4096
             "shards",
             "moe_cache_mib",
             "moe_cache_cpu_share",
+            "cpu_moe",
+            "n_cpu_moe",
+            "no_host",
         ] {
             assert!(
                 docs.contains(&format!("| `{key}` |")),
@@ -1175,6 +1362,55 @@ moe_cache_mib = 4096
     }
 
     #[test]
+    fn cpu_moe_options_default_to_off() {
+        let cfg: LlamaCppConfig = serde_json::from_str(r#"{"model": "m.gguf"}"#).unwrap();
+        assert_eq!(
+            (cfg.cpu_moe, cfg.n_cpu_moe, cfg.no_host),
+            (None, None, None)
+        );
+        assert_eq!(CpuExperts::from_config(&cfg), CpuExperts::None);
+        let cfg = parse(r#""cpu_moe": true, "no_host": true"#).unwrap();
+        assert_eq!(CpuExperts::from_config(&cfg), CpuExperts::All);
+        assert_eq!(cfg.no_host, Some(true));
+        // Negative and non-integer layer counts are not accepted.
+        assert!(parse(r#""n_cpu_moe": -1"#).is_err());
+        assert!(parse(r#""n_cpu_moe": 1.5"#).is_err());
+    }
+
+    #[test]
+    fn cpu_experts_expand_like_llama_cpp() {
+        assert_eq!(CpuExperts::None.patterns().count(), 0);
+        assert_eq!(
+            CpuExperts::All.patterns().collect::<Vec<_>>(),
+            [FFN_EXPS_REGEX]
+        );
+        assert_eq!(
+            CpuExperts::FirstLayers(2).patterns().collect::<Vec<_>>(),
+            [
+                r"blk\.0\.ffn_(up|down|gate|gate_up)_(ch|)exps",
+                r"blk\.1\.ffn_(up|down|gate|gate_up)_(ch|)exps",
+            ]
+        );
+        let n = |n| CpuExperts::from_config(&parse(&format!(r#""n_cpu_moe": {n}"#)).unwrap());
+        assert_eq!(n(0), CpuExperts::None);
+        assert_eq!(n(3), CpuExperts::FirstLayers(3));
+        // `cpu_moe = false` leaves `n_cpu_moe` in charge.
+        let cfg = parse(r#""cpu_moe": false, "n_cpu_moe": 4"#).unwrap();
+        assert_eq!(CpuExperts::from_config(&cfg), CpuExperts::FirstLayers(4));
+        assert!(cfg.validate_load_options().is_ok());
+    }
+
+    #[test]
+    fn cpu_moe_with_n_cpu_moe_is_rejected() {
+        let cfg = parse(r#""cpu_moe": true, "n_cpu_moe": 8"#).unwrap();
+        let err = cfg.validate_load_options().unwrap_err().to_string();
+        assert!(
+            err.contains("cpu_moe") && err.contains("n_cpu_moe"),
+            "{err}"
+        );
+    }
+
+    #[test]
     fn draft_mtp_spelling_selects_mtp() {
         let cfg = parse(r#""speculative": {"type": "draft-mtp", "n_max": 2}"#).unwrap();
         let spec = cfg.speculative.unwrap();
@@ -1266,6 +1502,85 @@ moe_cache_mib = 4096
         assert_eq!(cfg.fit, Some(true));
         assert_eq!(cfg.fit_min_ctx, Some(8192));
         assert_eq!(cfg.fit_margin_mib, Some(2048));
+    }
+
+    fn parse_toml(config: &str) -> Result<LlamaCppConfig, toml::de::Error> {
+        toml::from_str(&format!("model = \"m.gguf\"\n{config}"))
+    }
+
+    /// reuse / Prompt cache value is not a boolean
+    #[test]
+    fn prompt_cache_value_is_not_a_boolean() {
+        let err = parse_toml("cache_prompt = \"yes\"")
+            .unwrap_err()
+            .to_string();
+        assert!(err.contains("cache_prompt"), "{err}");
+        let err = serde_json::from_str::<LlamaCppConfig>(r#"{"model": "m", "cache_prompt": 1}"#)
+            .unwrap_err()
+            .to_string();
+        assert!(err.contains("cache_prompt"), "{err}");
+        // The default is on.
+        let cfg = parse_toml("").unwrap();
+        assert_eq!(cfg.cache_prompt, None);
+        assert!(cfg.cache_prompt_enabled());
+    }
+
+    /// reuse / Checkpoint limit default
+    #[test]
+    fn checkpoint_limit_default() {
+        let cfg = parse_toml("").unwrap();
+        assert_eq!(cfg.ctx_checkpoints, None);
+        assert_eq!(cfg.ctx_checkpoint_limit(), 32);
+    }
+
+    /// reuse / Checkpoint limit is not a non-negative integer
+    #[test]
+    fn checkpoint_limit_is_not_a_non_negative_integer() {
+        for value in ["-1", "\"many\"", "1.5", "true", "4294967296"] {
+            let err = parse_toml(&format!("ctx_checkpoints = {value}"))
+                .unwrap_err()
+                .to_string();
+            assert!(err.contains("ctx_checkpoints"), "{value}: {err}");
+        }
+        let err =
+            serde_json::from_str::<LlamaCppConfig>(r#"{"model": "m", "ctx_checkpoints": -1}"#)
+                .unwrap_err()
+                .to_string();
+        assert!(err.contains("ctx_checkpoints"), "{err}");
+    }
+
+    #[test]
+    fn prompt_cache_off_and_zero_checkpoints_parse() {
+        let cfg = parse_toml("cache_prompt = false\nctx_checkpoints = 0").unwrap();
+        assert!(!cfg.cache_prompt_enabled());
+        assert_eq!(cfg.ctx_checkpoint_limit(), 0);
+        let schema = schemars::schema_for!(LlamaCppConfig).to_value();
+        let props = &schema["properties"];
+        assert_eq!(
+            props["cache_prompt"]["type"],
+            serde_json::json!(["boolean", "null"])
+        );
+        assert!(props["ctx_checkpoints"].is_object());
+    }
+
+    /// Keep in sync with the "Prompt cache" section of
+    /// `docs/docs/core/available-providers.md`.
+    const DOCUMENTED_PROMPT_CACHE_EXAMPLE: &str = r#"
+model = "/models/base.gguf"
+cache_prompt = true
+ctx_checkpoints = 16
+"#;
+
+    #[test]
+    fn documented_prompt_cache_example_parses() {
+        let cfg: LlamaCppConfig = toml::from_str(DOCUMENTED_PROMPT_CACHE_EXAMPLE).unwrap();
+        assert!(cfg.cache_prompt_enabled());
+        assert_eq!(cfg.ctx_checkpoint_limit(), 16);
+        let docs = include_str!("../../../../docs/docs/core/available-providers.md");
+        assert!(
+            docs.contains("cache_prompt = true\nctx_checkpoints = 16"),
+            "the docs example drifted from DOCUMENTED_PROMPT_CACHE_EXAMPLE"
+        );
     }
 
     #[test]

@@ -1,7 +1,7 @@
 use crate::backend::{install_abort_callback, llama_backend};
 use crate::config::{
-    DEFAULT_MAX_TOKENS, LazyMode, LlamaCppConfig, LlamaCppLogMode, LoadMode, SpeculativeConfig,
-    parse_override_tensor,
+    CpuExperts, DEFAULT_MAX_TOKENS, LazyMode, LlamaCppConfig, LlamaCppLogMode, LoadMode,
+    SpeculativeConfig, parse_override_tensor,
 };
 use crate::context::{ContextSettings, estimate_context_memory};
 use crate::generation::{
@@ -12,10 +12,13 @@ use crate::memory::MemoryEstimate;
 use crate::multimodal::{MediaInputs, MultimodalContext};
 use crate::placement::{ResolvedPlacement, available_devices};
 use crate::response::LlamaCppChatResponse;
+use crate::slot::bypass_reason;
+use crate::text_context::{ModelEnv, ModelWorker, TargetSlot};
 use crate::tools::{
     apply_template_for_thinking, apply_template_with_tools, generate_streaming_with_tools,
     generate_with_tools, parse_tool_response,
 };
+use crate::worker::TryRunError;
 use async_trait::async_trait;
 use futures::channel::mpsc;
 use llama_cpp_2::model::LlamaModel;
@@ -31,6 +34,7 @@ use querymt_provider_common::{
     download_hf_first_part_sync, download_hf_model_sync, parse_file_ref, parse_model_ref,
     resolve_hf_model, split_parts, terminal_progress, validate_hf_tag,
 };
+use std::borrow::Cow;
 use std::num::NonZeroU64;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -46,6 +50,11 @@ pub(crate) struct LoadOptions {
     pub lazy_mode: Option<LazyMode>,
     /// Parsed `override_tensor` entries `(pattern, buffer type)`, in configured order.
     pub override_tensor: Box<[(String, String)]>,
+    /// Experts forced into host memory by `cpu_moe` / `n_cpu_moe`. Applied after
+    /// `override_tensor`, so an explicit entry for the same tensors wins.
+    pub cpu_experts: CpuExperts,
+    /// `None` keeps llama.cpp's default (the host buffer type is used).
+    pub no_host: Option<bool>,
 }
 
 impl LoadOptions {
@@ -61,10 +70,21 @@ impl LoadOptions {
             load_mode: cfg.load_mode,
             lazy_mode: cfg.lazy_mode,
             override_tensor: override_tensor.unwrap_or_default().into(),
+            cpu_experts: CpuExperts::from_config(cfg),
+            no_host: cfg.no_host,
         }
     }
 
-    /// Apply load mode, lazy mode and the buffer type overrides to `params`.
+    /// Whether any tensor is placed by configuration, which makes a fit keep it and fail
+    /// rather than move layers.
+    pub(crate) fn has_overrides(&self) -> bool {
+        !self.override_tensor.is_empty() || self.cpu_experts != CpuExperts::None
+    }
+
+    /// Apply load mode, lazy mode, `no_host` and the buffer type overrides to `params`.
+    ///
+    /// The overrides are the `override_tensor` entries in order, then the expert patterns of
+    /// `cpu_moe` / `n_cpu_moe` (CPU buffer type); llama.cpp uses the first one that matches.
     ///
     /// Buffer type names are checked against what the devices offer, so the backend must be
     /// initialized. A bad buffer type fails here, before any model is loaded. So does an invalid
@@ -77,26 +97,52 @@ impl LoadOptions {
         if let Some(mode) = self.lazy_mode {
             params = params.with_lazy_mode(mode.into());
         }
-        if self.override_tensor.is_empty() {
+        if let Some(no_host) = self.no_host {
+            params = params.with_no_host(no_host);
+        }
+        if !self.has_overrides() {
             return Ok(params);
         }
         let buffer_types = llama_cpp_2::buffer_types();
-        for (index, (pattern, buffer)) in self.override_tensor.iter().enumerate() {
+        let expert_option = self.cpu_experts.option_name();
+        let user = self
+            .override_tensor
+            .iter()
+            .enumerate()
+            .map(|(index, (pattern, buffer))| {
+                (
+                    format!("override_tensor[{index}]"),
+                    Cow::Borrowed(pattern.as_str()),
+                    buffer.as_str(),
+                )
+            });
+        // Lazy: `add_buft_override` rejects the entry past llama.cpp's limit, so an oversized
+        // `n_cpu_moe` never builds more patterns than that.
+        let generated = self
+            .cpu_experts
+            .patterns()
+            .map(|pattern| (expert_option.to_owned(), Cow::Owned(pattern), "CPU"));
+        for (label, pattern, buffer) in user.chain(generated) {
+            let pattern: &str = &pattern;
             let Some((_, buft)) = buffer_types
                 .iter()
                 .find(|(name, _)| name.eq_ignore_ascii_case(buffer))
             else {
                 let available: Vec<&str> = buffer_types.iter().map(|(n, _)| n.as_str()).collect();
                 return Err(LLMError::InvalidRequest(format!(
-                    "override_tensor[{index}]: unknown buffer type `{buffer}`; available buffer \
-                     types: {}",
+                    "{label}: unknown buffer type `{buffer}`; available buffer types: {}",
                     available.join(", ")
                 )));
             };
             params.add_buft_override(pattern, *buft).map_err(|err| {
-                LLMError::InvalidRequest(format!(
-                    "override_tensor[{index}] `{pattern}`: not a valid regular expression: {err}"
-                ))
+                use llama_cpp_2::model::params::BuftOverrideError;
+                LLMError::InvalidRequest(match err {
+                    BuftOverrideError::TooMany(max) => format!(
+                        "{label} needs more tensor overrides than llama.cpp allows ({max} in \
+                         total, with `override_tensor`): lower `n_cpu_moe` or use `cpu_moe`"
+                    ),
+                    err => format!("{label} `{pattern}`: not a valid regular expression: {err}"),
+                })
             })?;
         }
         Ok(params)
@@ -136,6 +182,9 @@ pub(crate) struct TargetParams {
     /// Whether a fit ran and set `params`: not when none was configured, it was skipped, or it
     /// found no allocation.
     pub fit_applied: bool,
+    /// Whether a fit ran and found no allocation, so `params` are the unfitted ones and the
+    /// model may not fit the device: a failed load is then explained by it.
+    pub fit_failed: bool,
 }
 
 impl TargetParams {
@@ -145,6 +194,15 @@ impl TargetParams {
             params,
             fitted_n_ctx: None,
             fit_applied: false,
+            fit_failed: false,
+        }
+    }
+
+    /// Unfitted params after a fit that found no allocation.
+    fn fit_found_nothing(params: std::pin::Pin<Box<LlamaModelParams>>) -> Self {
+        Self {
+            fit_failed: true,
+            ..Self::unfitted(params)
         }
     }
 }
@@ -221,6 +279,8 @@ pub(crate) struct CachedModel {
     pub fitted_n_ctx: Option<u32>,
     /// Present when the model was fitted; see [`GenerationGate`].
     pub generation_gate: Option<GenerationGate>,
+    /// Owns the kept context of this model; see [`ModelWorker`].
+    pub worker: Arc<ModelWorker>,
 }
 
 /// Whether MTP speculative decoding should use tensors bundled in the target GGUF.
@@ -253,16 +313,20 @@ fn target_model_params(
 }
 
 /// Model-load params for an MTP sidecar: always a single device (see
-/// [`ResolvedPlacement::for_sidecar`]). Of the load options only `load_mode` applies: lazy
-/// mode, tensor overrides and shards describe the target's files.
+/// [`ResolvedPlacement::for_sidecar`]). Of the load options only `load_mode` and `no_host`
+/// apply, as both say how host weights are held: lazy mode, tensor overrides, expert
+/// placement and shards describe the target's files.
 fn sidecar_model_params(
     placement: &ResolvedPlacement,
     n_gpu_layers: Option<u32>,
-    load_mode: Option<LoadMode>,
+    load: &LoadOptions,
 ) -> Result<LlamaModelParams, LLMError> {
     let mut params = LlamaModelParams::default();
-    if let Some(mode) = load_mode {
+    if let Some(mode) = load.load_mode {
         params = params.with_load_mode(mode.into());
+    }
+    if let Some(no_host) = load.no_host {
+        params = params.with_no_host(no_host);
     }
     if let Some(n) = n_gpu_layers {
         params = params.with_n_gpu_layers(n);
@@ -413,8 +477,9 @@ fn fit_failure_warning(n_ctx_min: u32, has_overrides: bool) -> String {
     if has_overrides {
         format!(
             "No allocation fits the free device memory (fit_min_ctx={n_ctx_min}) with the \
-             configured tensor overrides (override_tensor): the fit keeps them and would have \
-             to move layers. Loading with the configured overrides and the default offload"
+             configured tensor overrides (override_tensor, cpu_moe or n_cpu_moe): the fit keeps \
+             them and would have to move layers. Loading with the configured overrides and the \
+             default offload"
         )
     } else {
         format!(
@@ -422,6 +487,27 @@ fn fit_failure_warning(n_ctx_min: u32, has_overrides: bool) -> String {
              loading with the default parameters"
         )
     }
+}
+
+/// The error of a target load that followed a fit which found no allocation. The load used
+/// the default offload (every layer on the device), which for a model larger than the device
+/// fails with a bare "null result"; this names what happened and what to set instead.
+fn fit_failed_load_error(error: LLMError, has_overrides: bool) -> LLMError {
+    let LLMError::ProviderError(message) = error else {
+        return error;
+    };
+    let overrides = if has_overrides {
+        " The configured tensor overrides (override_tensor, cpu_moe or n_cpu_moe) stop the fit from \
+         moving layers."
+    } else {
+        ""
+    };
+    LLMError::ProviderError(format!(
+        "{message}. The memory fit found no allocation for the free device memory, so the model \
+         was loaded with every layer on the device, which it does not fit.{overrides} For a \
+         Mixture-of-Experts model keep the expert weights in RAM with `cpu_moe = true` (or \
+         `n_cpu_moe`); otherwise set `n_gpu_layers`, or lower `fit_min_ctx` or `fit_margin_mib`."
+    ))
 }
 
 /// Turn the outcome of a fit into the params to load with. A failed fit loads the unfitted
@@ -450,14 +536,15 @@ fn settle_fit(
                 params,
                 fitted_n_ctx: settings.context.n_ctx.is_none().then_some(result.n_ctx),
                 fit_applied: true,
+                fit_failed: false,
             })
         }
         Err(FitError::Failure) => {
             log::warn!(
                 "{}",
-                fit_failure_warning(settings.n_ctx_min, !load.override_tensor.is_empty())
+                fit_failure_warning(settings.n_ctx_min, load.has_overrides())
             );
-            Ok(TargetParams::unfitted(unfitted()?))
+            Ok(TargetParams::fit_found_nothing(unfitted()?))
         }
         // A hard error is typically a file llama.cpp cannot read as part of the model. With
         // shards the likely cause is a set of files that do not belong together.
@@ -575,9 +662,8 @@ fn missing_context_size_warning(
     };
     Some(format!(
         "No context size is set for {}: {reason}. The provider reports no context window. \
-         Plain requests use llama.cpp's 512-token default; tool requests and requests \
-         using speculative decoding (MTP) size their context to the prompt plus `max_tokens`, \
-         up to the model's trained size. Set `n_ctx` to choose a size.",
+         Each request sizes its context to the prompt plus `max_tokens`, up to the \
+         model's trained size. Set `n_ctx` to choose a size.",
         cfg.model
     ))
 }
@@ -647,6 +733,78 @@ struct LoadedModels {
     fitted_n_ctx: Option<u32>,
     /// Whether a fit ran and set the target's params; see [`TargetParams::fit_applied`].
     fit_applied: bool,
+    /// What the target was loaded with, for the MoE cache check.
+    target_offload: TargetOffload,
+}
+
+/// The offload the target model was loaded with, after any fit.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct TargetOffload {
+    /// `llama_model_params::n_gpu_layers`; negative means all layers.
+    n_gpu_layers: i32,
+    /// Tensor buffer-type overrides: configured ones plus those a fit chose.
+    n_overrides: usize,
+}
+
+/// What decides whether the MoE cache has anything to serve.
+#[derive(Debug, Clone, Copy)]
+struct MoeCacheFacts {
+    /// Whether the model has experts; `None` when its metadata does not say.
+    is_moe: Option<bool>,
+    /// Whether any GPU device is present for the cache to live on.
+    has_gpu: bool,
+    n_layer: u32,
+    offload: TargetOffload,
+}
+
+impl MoeCacheFacts {
+    fn of(model: &LlamaModel, offload: TargetOffload) -> Self {
+        use llama_cpp_2::LlamaBackendDeviceType::{Gpu, IntegratedGpu};
+        let is_moe = model.meta_val_str("general.architecture").ok().map(|arch| {
+            model
+                .meta_val_str(&format!("{arch}.expert_count"))
+                .ok()
+                .and_then(|count| count.trim().parse::<u32>().ok())
+                .is_some_and(|count| count > 0)
+        });
+        Self {
+            is_moe,
+            has_gpu: llama_cpp_2::list_llama_ggml_backend_devices()
+                .iter()
+                .any(|d| matches!(d.device_type, Gpu | IntegratedGpu)),
+            n_layer: model.n_layer(),
+            offload,
+        }
+    }
+}
+
+/// The warning for a configured MoE cache that cannot do anything, or `None` when it can (or
+/// is not configured). llama.cpp also logs this, but its log is off by default.
+///
+/// The cache serves experts that stay in host memory, so it is idle when the model has none,
+/// there is no GPU to hold the cache, or every layer is offloaded with no tensor override: then
+/// the experts are already in device memory. Any override or partial offload may leave experts
+/// on the host, so those cases stay quiet.
+fn moe_cache_unused_warning(cfg: &LlamaCppConfig, facts: &MoeCacheFacts) -> Option<String> {
+    let mib = cfg.moe_cache_mib.filter(|mib| *mib > 0)?;
+    let reason = if facts.is_moe == Some(false) {
+        "the model has no experts"
+    } else if !facts.has_gpu {
+        "no GPU device is available to hold the cache"
+    } else if facts.offload.n_overrides == 0
+        && u32::try_from(facts.offload.n_gpu_layers).map_or(true, |n| n >= facts.n_layer)
+    {
+        "every layer is offloaded and no tensor is placed on the CPU, so the experts are already \
+         in device memory"
+    } else {
+        return None;
+    };
+    Some(format!(
+        "moe_cache_mib = {mib} has no effect for {}: {reason}. The cache only serves experts kept \
+         in host memory; set `cpu_moe = true` (or `n_cpu_moe`, `override_tensor`) to keep them \
+         there, or let `fit` move them when the model does not fit the GPU.",
+        cfg.model
+    ))
 }
 
 /// The error for a target model that llama.cpp rejected (`action` is "load" or "fit") while
@@ -697,12 +855,24 @@ fn load_models(
         params,
         fitted_n_ctx,
         fit_applied,
+        fit_failed,
     } = key.target_params()?;
+    let target_offload = TargetOffload {
+        n_gpu_layers: params.n_gpu_layers(),
+        n_overrides: params.tensor_buft_override_patterns().len(),
+    };
     let target = match key.load_files() {
         LoadFiles::File(path) => LlamaModel::load_from_file(backend, path, &params),
         LoadFiles::Splits(paths) => LlamaModel::load_from_splits(backend, &paths, &params),
     }
-    .map_err(|e| target_load_error(&e, &key.model_path, &key.shard_paths))?;
+    .map_err(|e| {
+        let error = target_load_error(&e, &key.model_path, &key.shard_paths);
+        if fit_failed {
+            fit_failed_load_error(error, target_offload.n_overrides > 0)
+        } else {
+            error
+        }
+    })?;
     let (model, loras) = LoraSet::load(target, &key.lora_paths)?;
     let loras = Arc::new(loras);
     let mtp_model = match key.mtp_model_path.as_deref() {
@@ -710,7 +880,7 @@ fn load_models(
             LlamaModel::load_from_file(
                 backend,
                 path,
-                &sidecar_model_params(&key.placement, key.mtp_n_gpu_layers, key.load.load_mode)?,
+                &sidecar_model_params(&key.placement, key.mtp_n_gpu_layers, &key.load)?,
             )
             .map_err(|e| LLMError::ProviderError(format!("Failed to load MTP sidecar: {e}")))?,
         )),
@@ -722,6 +892,7 @@ fn load_models(
         loras,
         fitted_n_ctx,
         fit_applied,
+        target_offload,
     })
 }
 
@@ -734,15 +905,158 @@ pub(crate) struct LlamaCppProvider {
     pub(crate) loras: Arc<LoraSet>,
     /// Present when the model was fitted; see [`GenerationGate`].
     pub(crate) generation_gate: Option<GenerationGate>,
+    /// Owns the kept context of the model, shared with every provider built on it.
+    pub(crate) worker: Arc<ModelWorker>,
+}
+
+/// Release the kept context of a model another model replaces. An idle worker releases
+/// it at once; a busy one releases it as soon as its current job ends, without waiting
+/// for another request on the old model.
+fn release_replaced_context(worker: Arc<crate::worker::Worker<ModelEnv>>) {
+    match worker.try_run(|slot, _| slot.release()) {
+        Ok(_) | Err(TryRunError::Gone) => {}
+        Err(TryRunError::Busy(release)) => {
+            // Queued behind the running job; the thread holds the worker until then.
+            let spawned = thread::Builder::new()
+                .name("llama-cpp-release-replaced".into())
+                .spawn(move || {
+                    let _ = worker.run(release);
+                });
+            if let Err(err) = spawned {
+                log::warn!("could not defer the release of the replaced kept context: {err}");
+            }
+        }
+    }
+}
+
+/// The job as the worker runs it: with the kept slot and without media (a request with
+/// media does not use the worker).
+fn on_worker<T, F>(
+    job: F,
+) -> impl for<'e> FnOnce(&mut TargetSlot<'e>, &'e ModelEnv) -> Result<T, LLMError> + Send + 'static
+where
+    T: Send + 'static,
+    F: for<'e, 'x> Fn(
+            Models<'e>,
+            Option<&mut TargetSlot<'e>>,
+            MediaInputs<'x>,
+        ) -> Result<T, LLMError>
+        + Send
+        + 'static,
+{
+    move |slot, env| job(env.models(), Some(slot), MediaInputs::default())
+}
+
+/// Everything a generation needs to run, either on the model's worker with the kept
+/// context or in a context of its own. Cheap to clone; moves into request threads.
+#[derive(Clone)]
+pub(crate) struct Dispatcher {
+    model: Arc<LlamaModel>,
+    mtp_model: Option<Arc<LlamaModel>>,
+    loras: Arc<LoraSet>,
+    gate: Option<GenerationGate>,
+    worker: Arc<ModelWorker>,
+}
+
+impl Dispatcher {
+    fn models(&self) -> Models<'_> {
+        Models {
+            target: &self.model,
+            draft: self.mtp_model.as_ref(),
+            loras: &self.loras,
+            release_kept: None,
+        }
+    }
+
+    /// Release the kept context before a request that cannot use it creates its own,
+    /// so the provider never holds two contexts for one request (design D8). On an
+    /// unfitted model whose worker is busy the kept context is left alone.
+    fn release_kept(&self) {
+        let Some(worker) = self.worker.peek() else {
+            return;
+        };
+        if self.gate.is_some() {
+            let _ = worker.run(|slot, _| {
+                slot.release();
+            });
+        } else if let Err(TryRunError::Busy(_) | TryRunError::Gone) = worker.try_run(|slot, _| {
+            slot.release();
+        }) {
+            log::debug!("the kept context is busy, it is left as it is");
+        }
+    }
+
+    /// Run `job`: on the model's worker with the kept context when the request can use
+    /// it, otherwise in a context of its own (after the kept one is released). A request
+    /// that finds the worker busy on an unfitted model runs at once in its own context
+    /// and does not touch the kept one. The caller holds the generation gate.
+    pub(crate) fn dispatch<T: Send + 'static>(
+        &self,
+        cfg: &LlamaCppConfig,
+        media: MediaInputs<'_>,
+        job: impl for<'e, 'x> Fn(
+            Models<'e>,
+            Option<&mut TargetSlot<'e>>,
+            MediaInputs<'x>,
+        ) -> Result<T, LLMError>
+        + Clone
+        + Send
+        + 'static,
+    ) -> Result<T, LLMError> {
+        if let Some(why) = bypass_reason(cfg, !media.bitmaps.is_empty()) {
+            log::debug!("request does not use the kept context: {why:?}");
+            // Released when the request creates its context, after its prompt and
+            // media were checked: a refused request leaves the kept context intact.
+            let release = || self.release_kept();
+            let models = Models {
+                release_kept: Some(&release),
+                ..self.models()
+            };
+            return job(models, None, media);
+        }
+        let Ok(worker) = self.worker.get() else {
+            return job(self.models(), None, media);
+        };
+        let on_worker_job = job.clone();
+        let wrapped = on_worker(on_worker_job);
+        if self.gate.is_some() {
+            // Fitted: the gate already makes requests wait their turn.
+            worker.run(wrapped).unwrap_or_else(|_| {
+                Err(LLMError::ProviderError(
+                    "the llama.cpp worker stopped".into(),
+                ))
+            })
+        } else {
+            match worker.try_run(wrapped) {
+                Ok(result) => result,
+                Err(TryRunError::Busy(_)) => job(self.models(), None, media),
+                Err(TryRunError::Gone) => Err(LLMError::ProviderError(
+                    "the llama.cpp worker stopped".into(),
+                )),
+            }
+        }
+    }
 }
 
 impl LlamaCppProvider {
+    pub(crate) fn dispatcher(&self) -> Dispatcher {
+        Dispatcher {
+            model: Arc::clone(&self.model),
+            mtp_model: self.mtp_model.clone(),
+            loras: Arc::clone(&self.loras),
+            gate: self.generation_gate.clone(),
+            worker: Arc::clone(&self.worker),
+        }
+    }
+
     /// Borrowed view of the target model, optional draft model and adapters.
+    #[cfg_attr(not(test), allow(dead_code))]
     pub(crate) fn models(&self) -> Models<'_> {
         Models {
             target: &self.model,
             draft: self.mtp_model.as_ref(),
             loras: &self.loras,
+            release_kept: None,
         }
     }
 
@@ -941,10 +1255,14 @@ impl LlamaCppProvider {
                 mtp_model: cached.mtp_model.as_ref().map(Arc::clone),
                 loras: Arc::clone(&cached.loras),
                 generation_gate: cached.generation_gate.clone(),
+                worker: Arc::clone(&cached.worker),
             });
         }
+        let replaced_worker = guard.as_ref().map(|cached| Arc::clone(&cached.worker));
         drop(guard);
 
+        // Checked before the cached model's context is released: a request for a model
+        // path that does not exist leaves the cached one as it is.
         let model_path = key.model_path.as_path();
         if !model_path.exists() {
             return Err(LLMError::InvalidRequest(format!(
@@ -952,14 +1270,27 @@ impl LlamaCppProvider {
                 model_path.display()
             )));
         }
+        // Another model replaces the cached one: free its kept context now, so it does not
+        // hold device memory while the new model is fitted and loaded. If loading then
+        // fails, the cached model stays but its context is gone and is rebuilt on its next
+        // request. A request still running on it keeps its context until it ends.
+        if let Some(worker) = replaced_worker.and_then(|w| w.peek()) {
+            release_replaced_context(worker);
+        }
         let LoadedModels {
             model,
             mtp_model,
             loras,
             fitted_n_ctx,
             fit_applied,
+            target_offload,
         } = load_models(&backend, &key)?;
         let cfg = with_fitted_n_ctx(cfg, fitted_n_ctx);
+        if let Some(warning) =
+            moe_cache_unused_warning(&cfg, &MoeCacheFacts::of(&model, target_offload))
+        {
+            log::warn!("{warning}");
+        }
 
         let model_hf_repo = match parse_model_ref(&cfg.model) {
             Ok(ModelRef::Hf(hf_ref)) => Some(hf_ref.repo),
@@ -972,6 +1303,17 @@ impl LlamaCppProvider {
         // A model configured for a fit is gated even when the fit found nothing: it is loaded
         // with default offload, and concurrent contexts would each claim the free memory.
         let generation_gate = key.is_fitted().then(GenerationGate::default);
+        let worker = {
+            let (model, mtp_model, loras) =
+                (Arc::clone(&model), mtp_model.clone(), Arc::clone(&loras));
+            Arc::new(ModelWorker::new("llama-cpp-kept-context", move || {
+                ModelEnv {
+                    model: Arc::clone(&model),
+                    mtp_model: mtp_model.clone(),
+                    loras: Arc::clone(&loras),
+                }
+            }))
+        };
         let mut guard = cache.lock().unwrap_or_else(|e| e.into_inner());
         *guard = Some(CachedModel {
             key,
@@ -981,6 +1323,7 @@ impl LlamaCppProvider {
             loras: Arc::clone(&loras),
             fitted_n_ctx,
             generation_gate: generation_gate.clone(),
+            worker: Arc::clone(&worker),
         });
 
         let provider = Self {
@@ -990,6 +1333,7 @@ impl LlamaCppProvider {
             mtp_model,
             loras,
             generation_gate,
+            worker,
         };
         Self::log_memory_advisory(&provider, fit_applied, &placement);
         Ok(provider)
@@ -1095,14 +1439,20 @@ impl ChatProvider for LlamaCppProvider {
         {
             let template_result =
                 apply_template_with_tools(&self.model, &cfg, messages, tools, media_marker)?;
-            let generated = generate_with_tools(
-                self.models(),
-                &cfg,
-                &template_result,
-                max_tokens,
-                None,
-                media_inputs,
-            )?;
+            let (job_cfg, job_template) = (cfg.clone(), template_result.clone());
+            let generated =
+                self.dispatcher()
+                    .dispatch(&cfg, media_inputs, move |models, slot, media| {
+                        generate_with_tools(
+                            models,
+                            &job_cfg,
+                            &job_template,
+                            max_tokens,
+                            None,
+                            media,
+                            slot,
+                        )
+                    })?;
             let (content, thinking, tool_calls, _) =
                 parse_tool_response(&template_result, &generated.text)?;
             let finish_reason = generated
@@ -1124,14 +1474,20 @@ impl ChatProvider for LlamaCppProvider {
         if cfg.json_schema.is_some() {
             let template_result =
                 apply_template_for_thinking(&self.model, &cfg, messages, media_marker)?;
-            let generated = generate_with_tools(
-                self.models(),
-                &cfg,
-                &template_result,
-                max_tokens,
-                None,
-                media_inputs,
-            )?;
+            let (job_cfg, job_template) = (cfg.clone(), template_result.clone());
+            let generated =
+                self.dispatcher()
+                    .dispatch(&cfg, media_inputs, move |models, slot, media| {
+                        generate_with_tools(
+                            models,
+                            &job_cfg,
+                            &job_template,
+                            max_tokens,
+                            None,
+                            media,
+                            slot,
+                        )
+                    })?;
             let (content, thinking, _tool_calls, _) =
                 parse_tool_response(&template_result, &generated.text)?;
             let finish_reason = generated.termination.finish_reason(false);
@@ -1149,7 +1505,14 @@ impl ChatProvider for LlamaCppProvider {
         let (prompt, used_chat_template) = build_prompt(&self.model, &cfg, messages, media_marker)?;
 
         // Call unified generate() with optional multimodal params
-        let mut generated = generate(self.models(), &cfg, &prompt, max_tokens, None, media_inputs)?;
+        let dispatcher = self.dispatcher();
+        let run = |prompt: String| {
+            let job_cfg = cfg.clone();
+            dispatcher.dispatch(&cfg, media_inputs, move |models, slot, media| {
+                generate(models, &job_cfg, &prompt, max_tokens, None, media, slot)
+            })
+        };
+        let mut generated = run(prompt.clone())?;
         // Retry alternate prompt formats only when the model ended immediately.
         if generated.text.trim().is_empty()
             && generated.termination == crate::response::GenerationTermination::Eog
@@ -1158,27 +1521,13 @@ impl ChatProvider for LlamaCppProvider {
         {
             let (fallback_prompt, _) =
                 build_prompt_with(&self.model, &cfg, messages, false, media_marker)?;
-            generated = generate(
-                self.models(),
-                &cfg,
-                &fallback_prompt,
-                max_tokens,
-                None,
-                media_inputs,
-            )?;
+            generated = run(fallback_prompt)?;
         }
         if generated.text.trim().is_empty()
             && generated.termination == crate::response::GenerationTermination::Eog
         {
             let raw_prompt = build_raw_prompt(&cfg, messages)?;
-            generated = generate(
-                self.models(),
-                &cfg,
-                &raw_prompt,
-                max_tokens,
-                None,
-                media_inputs,
-            )?;
+            generated = run(raw_prompt)?;
         }
         let reasoning_format = crate::common_chat::ReasoningFormat::detect(&prompt);
         let parsed = crate::chat_format::parse_assistant_format_with_state(
@@ -1239,10 +1588,7 @@ impl ChatProvider for LlamaCppProvider {
         {
             let template_result =
                 apply_template_with_tools(&self.model, &cfg, messages, tools, media_marker)?;
-            let cfg = cfg;
-            let model = Arc::clone(&self.model);
-            let mtp_model = self.mtp_model.clone();
-            let loras = Arc::clone(&self.loras);
+            let dispatcher = self.dispatcher();
             let gate = self.generation_gate.clone();
             let multimodal = if bitmaps.is_empty() {
                 None
@@ -1252,20 +1598,30 @@ impl ChatProvider for LlamaCppProvider {
 
             thread::spawn(move || {
                 let _turn = hold_generation(gate.as_deref());
-                match generate_streaming_with_tools(
-                    Models {
-                        target: &model,
-                        draft: mtp_model.as_ref(),
-                        loras: &loras,
-                    },
+                // The consumer may have gone while the request waited for its turn: it
+                // then does not run, and the kept context is not touched.
+                if tx.is_closed() {
+                    return;
+                }
+                let job_cfg = cfg.clone();
+                let job_tx = tx.clone();
+                match dispatcher.dispatch(
                     &cfg,
-                    &template_result,
-                    max_tokens,
-                    None,
-                    &tx,
                     MediaInputs {
                         ctx: multimodal.as_deref(),
                         bitmaps: &bitmaps,
+                    },
+                    move |models, slot, media| {
+                        generate_streaming_with_tools(
+                            models,
+                            &job_cfg,
+                            &template_result,
+                            max_tokens,
+                            None,
+                            &job_tx,
+                            media,
+                            slot,
+                        )
                     },
                 ) {
                     Ok((usage, termination, has_tool_calls)) => {
@@ -1289,10 +1645,7 @@ impl ChatProvider for LlamaCppProvider {
         // streaming, which would leak <think> tags to the UI.
         let thinking_template =
             apply_template_for_thinking(&self.model, &cfg, messages, media_marker)?;
-        let cfg = cfg;
-        let model = Arc::clone(&self.model);
-        let mtp_model = self.mtp_model.clone();
-        let loras = Arc::clone(&self.loras);
+        let dispatcher = self.dispatcher();
         let gate = self.generation_gate.clone();
         let multimodal = if bitmaps.is_empty() {
             None
@@ -1302,20 +1655,29 @@ impl ChatProvider for LlamaCppProvider {
 
         thread::spawn(move || {
             let _turn = hold_generation(gate.as_deref());
-            match generate_streaming_with_thinking(
-                Models {
-                    target: &model,
-                    draft: mtp_model.as_ref(),
-                    loras: &loras,
-                },
+            // The consumer may have gone while the request waited for its turn.
+            if tx.is_closed() {
+                return;
+            }
+            let job_cfg = cfg.clone();
+            let job_tx = tx.clone();
+            match dispatcher.dispatch(
                 &cfg,
-                &thinking_template,
-                max_tokens,
-                None,
-                &tx,
                 MediaInputs {
                     ctx: multimodal.as_deref(),
                     bitmaps: &bitmaps,
+                },
+                move |models, slot, media| {
+                    generate_streaming_with_thinking(
+                        models,
+                        &job_cfg,
+                        &thinking_template,
+                        max_tokens,
+                        None,
+                        &job_tx,
+                        media,
+                        slot,
+                    )
                 },
             ) {
                 Ok((usage, termination)) => {
@@ -1349,13 +1711,22 @@ impl CompletionProvider for LlamaCppProvider {
             .unwrap_or(DEFAULT_MAX_TOKENS);
         // Completions are text-only, no multimodal support
         let _turn = hold_generation(self.generation_gate.as_deref());
-        let generated = generate(
-            self.models(),
+        let (job_cfg, prompt, temperature) =
+            (self.cfg.clone(), req.prompt.clone(), req.temperature);
+        let generated = self.dispatcher().dispatch(
             &self.cfg,
-            &req.prompt,
-            max_tokens,
-            req.temperature,
             MediaInputs::default(),
+            move |models, slot, media| {
+                generate(
+                    models,
+                    &job_cfg,
+                    &prompt,
+                    max_tokens,
+                    temperature,
+                    media,
+                    slot,
+                )
+            },
         )?;
         Ok(CompletionResponse {
             text: generated.text,
@@ -1377,9 +1748,10 @@ impl LLMProvider for LlamaCppProvider {}
 #[cfg(test)]
 mod tests {
     use super::{
-        GenerationGate, LoadOptions, ModelCacheKey, Offload, bundled_mtp_requested, cache_key,
-        chat_capabilities, fit_settings, hold_generation, missing_context_size_warning, offload,
-        sidecar_model_params, target_model_params, with_fitted_n_ctx,
+        GenerationGate, LoadOptions, ModelCacheKey, MoeCacheFacts, Offload, TargetOffload,
+        bundled_mtp_requested, cache_key, chat_capabilities, fit_settings, hold_generation,
+        missing_context_size_warning, moe_cache_unused_warning, offload, sidecar_model_params,
+        target_model_params, with_fitted_n_ctx,
     };
     use crate::config::{
         LlamaCppConfig, LoraAdapterConfig, LoraScale, SpeculativeConfig, SpeculativeType,
@@ -1487,7 +1859,7 @@ mod tests {
     #[test]
     fn sidecar_params_never_split() {
         let p = placement_for(r#""tensor_split":[3,1],"split_mode":"layer""#);
-        let params = sidecar_model_params(&p, Some(7), None).unwrap();
+        let params = sidecar_model_params(&p, Some(7), &LoadOptions::default()).unwrap();
         assert!(params.tensor_split().is_empty(), "sidecar is not split");
         assert_eq!(params.n_gpu_layers(), 7);
     }
@@ -1966,7 +2338,7 @@ mod tests {
         LoadOptions {
             load_mode: Some(crate::config::LoadMode::Mmap),
             lazy_mode: Some(crate::config::LazyMode::On),
-            override_tensor: Box::default(),
+            ..LoadOptions::default()
         }
     }
 
@@ -2070,17 +2442,160 @@ mod tests {
     }
 
     #[test]
-    fn sidecar_takes_only_the_load_mode() {
+    fn sidecar_takes_only_the_load_mode_and_no_host() {
+        use crate::config::CpuExperts;
         use llama_cpp_2::model::params::{LlamaLazyMode, LlamaLoadMode};
-        let params = sidecar_model_params(
-            &ResolvedPlacement::default(),
-            None,
-            Some(crate::config::LoadMode::Mlock),
-        )
-        .unwrap();
+        let load = LoadOptions {
+            load_mode: Some(crate::config::LoadMode::Mlock),
+            no_host: Some(true),
+            // The target's files and expert placement do not apply to a sidecar.
+            lazy_mode: Some(crate::config::LazyMode::On),
+            cpu_experts: CpuExperts::All,
+            ..overrides(&[("token_embd", "CPU")])
+        };
+        let params = sidecar_model_params(&ResolvedPlacement::default(), None, &load).unwrap();
         assert_eq!(params.load_mode(), LlamaLoadMode::Mlock);
+        assert!(params.no_host());
         assert_eq!(params.lazy_mode(), LlamaLazyMode::Auto);
         assert!(params.tensor_buft_override_patterns().is_empty());
+    }
+
+    #[test]
+    fn no_host_is_applied_and_unset_keeps_the_llama_cpp_default() {
+        let defaults = llama_cpp_2::model::params::LlamaModelParams::default();
+        let unset = params_with(&LoadOptions::default()).unwrap();
+        assert_eq!(unset.no_host(), defaults.no_host());
+        assert!(!unset.no_host());
+        let load = |no_host| LoadOptions {
+            no_host: Some(no_host),
+            ..LoadOptions::default()
+        };
+        assert!(params_with(&load(true)).unwrap().no_host());
+        assert!(!params_with(&load(false)).unwrap().no_host());
+    }
+
+    fn cpu_experts(experts: crate::config::CpuExperts) -> LoadOptions {
+        LoadOptions {
+            cpu_experts: experts,
+            ..LoadOptions::default()
+        }
+    }
+
+    #[test]
+    fn cpu_moe_places_every_expert_tensor_in_the_cpu_buffer() {
+        use crate::config::{CpuExperts, FFN_EXPS_REGEX};
+        let params = params_with(&cpu_experts(CpuExperts::All)).unwrap();
+        assert_eq!(
+            params.tensor_buft_override_patterns(),
+            vec![FFN_EXPS_REGEX.to_owned()]
+        );
+        assert!(cpu_experts(CpuExperts::All).has_overrides());
+        assert!(!LoadOptions::default().has_overrides());
+    }
+
+    #[test]
+    fn n_cpu_moe_places_the_first_layers_experts_in_the_cpu_buffer() {
+        use crate::config::CpuExperts;
+        let params = params_with(&cpu_experts(CpuExperts::FirstLayers(2))).unwrap();
+        assert_eq!(
+            params.tensor_buft_override_patterns(),
+            vec![
+                r"blk\.0\.ffn_(up|down|gate|gate_up)_(ch|)exps".to_owned(),
+                r"blk\.1\.ffn_(up|down|gate|gate_up)_(ch|)exps".to_owned(),
+            ]
+        );
+    }
+
+    #[test]
+    fn configured_overrides_come_before_the_expert_overrides() {
+        // llama.cpp uses the first matching override, so an explicit entry for the experts
+        // wins over `cpu_moe`.
+        use crate::config::{CpuExperts, FFN_EXPS_REGEX};
+        let load = LoadOptions {
+            cpu_experts: CpuExperts::All,
+            ..overrides(&[("token_embd", "CPU")])
+        };
+        assert_eq!(
+            params_with(&load).unwrap().tensor_buft_override_patterns(),
+            vec!["token_embd".to_owned(), FFN_EXPS_REGEX.to_owned()]
+        );
+    }
+
+    #[test]
+    fn too_many_expert_overrides_name_n_cpu_moe() {
+        use crate::config::CpuExperts;
+        use querymt::error::LLMError;
+        let Err(LLMError::InvalidRequest(message)) =
+            params_with(&cpu_experts(CpuExperts::FirstLayers(u32::MAX)))
+        else {
+            panic!("expected an InvalidRequest error");
+        };
+        assert!(
+            message.contains("n_cpu_moe") && message.contains("cpu_moe"),
+            "{message}"
+        );
+    }
+
+    // -- MoE cache that has nothing to serve
+
+    fn facts(
+        is_moe: Option<bool>,
+        has_gpu: bool,
+        n_gpu_layers: i32,
+        n_overrides: usize,
+    ) -> MoeCacheFacts {
+        MoeCacheFacts {
+            is_moe,
+            has_gpu,
+            n_layer: 40,
+            offload: TargetOffload {
+                n_gpu_layers,
+                n_overrides,
+            },
+        }
+    }
+
+    fn cached(mib: Option<u32>) -> LlamaCppConfig {
+        let mut cfg = base_config();
+        cfg.moe_cache_mib = mib;
+        cfg
+    }
+
+    #[test]
+    fn idle_moe_cache_is_reported() {
+        let say = |mib, facts| moe_cache_unused_warning(&cached(mib), &facts);
+        // Every layer offloaded (a negative count means all) with nothing on the CPU.
+        for n_gpu_layers in [-1, 40, 99] {
+            let warning = say(Some(4096), facts(Some(true), true, n_gpu_layers, 0)).unwrap();
+            assert!(
+                warning.contains("moe_cache_mib = 4096") && warning.contains("cpu_moe"),
+                "{warning}"
+            );
+        }
+        assert!(
+            say(Some(1024), facts(Some(false), true, 99, 0))
+                .unwrap()
+                .contains("no experts")
+        );
+        assert!(
+            say(Some(1024), facts(Some(true), false, 99, 8))
+                .unwrap()
+                .contains("no GPU")
+        );
+    }
+
+    #[test]
+    fn moe_cache_with_host_experts_or_no_cache_is_quiet() {
+        let say = |mib, facts| moe_cache_unused_warning(&cached(mib), &facts);
+        // Not configured, or explicitly disabled.
+        assert!(say(None, facts(Some(false), false, -1, 0)).is_none());
+        assert!(say(Some(0), facts(Some(false), false, -1, 0)).is_none());
+        // Any override may leave experts on the host: the fit's, `cpu_moe`, `override_tensor`.
+        assert!(say(Some(4096), facts(Some(true), true, -1, 1)).is_none());
+        // So may a partial offload.
+        assert!(say(Some(4096), facts(Some(true), true, 12, 0)).is_none());
+        // A model whose metadata does not say stays quiet on that point.
+        assert!(say(Some(4096), facts(None, true, 12, 0)).is_none());
     }
 
     // -- cache identity
@@ -2120,6 +2635,22 @@ mod tests {
         let lazy = key_with(|c| c.lazy_mode = Some(crate::config::LazyMode::On), &[]);
         assert_ne!(none, mmap, "load_mode");
         assert_ne!(none, lazy, "lazy_mode");
+    }
+
+    #[test]
+    fn expert_placement_and_no_host_reload_the_model() {
+        let none = key_with(|_| {}, &[]);
+        let cpu_moe = key_with(|c| c.cpu_moe = Some(true), &[]);
+        let first_four = key_with(|c| c.n_cpu_moe = Some(4), &[]);
+        let first_eight = key_with(|c| c.n_cpu_moe = Some(8), &[]);
+        let no_host = key_with(|c| c.no_host = Some(true), &[]);
+        assert_ne!(none, cpu_moe, "cpu_moe");
+        assert_ne!(none, first_four, "n_cpu_moe");
+        assert_ne!(first_four, first_eight, "n_cpu_moe count");
+        assert_ne!(none, no_host, "no_host");
+        // Off and unset load the same model.
+        assert_eq!(none, key_with(|c| c.cpu_moe = Some(false), &[]));
+        assert_eq!(none, key_with(|c| c.n_cpu_moe = Some(0), &[]));
     }
 
     #[test]
@@ -2636,6 +3167,29 @@ mod tests {
             "no context size from a failed fit"
         );
         assert!(!target.fit_applied, "a failed fit is not an applied fit");
+        assert!(target.fit_failed, "a failed fit is recorded");
+        let error = super::fit_failed_load_error(
+            querymt::error::LLMError::ProviderError("null result from llama cpp".into()),
+            true,
+        )
+        .to_string();
+        assert!(error.contains("null result from llama cpp"), "{error}");
+        assert!(error.contains("cpu_moe = true"), "{error}");
+        assert!(error.contains("stop the fit from moving layers"), "{error}");
+        let plain = super::fit_failed_load_error(
+            querymt::error::LLMError::ProviderError("null result from llama cpp".into()),
+            false,
+        )
+        .to_string();
+        assert!(!plain.contains("tensor overrides"), "{plain}");
+        // An error that is not a provider message is passed through.
+        assert!(matches!(
+            super::fit_failed_load_error(
+                querymt::error::LLMError::InvalidRequest("x".into()),
+                true
+            ),
+            querymt::error::LLMError::InvalidRequest(_)
+        ));
         assert_eq!(
             target.params.tensor_buft_override_patterns(),
             vec!["per_layer_token_embd".to_owned()],

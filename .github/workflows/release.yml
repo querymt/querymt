@@ -90,6 +90,8 @@ jobs:
     runs-on: ubuntu-latest
     permissions:
       contents: write
+      id-token: write      # keyless Sigstore signing of the attestation
+      attestations: write  # store the attestation on the repository
     steps:
       - name: Checkout repository
         uses: actions/checkout@v7
@@ -124,6 +126,16 @@ jobs:
           QMT_UPDATE_SIGNING_KEY: ${{ secrets.QMT_UPDATE_SIGNING_KEY }}
         run: |
           scripts/release/sign-release-json.sh artifacts/release.json "${GITHUB_REF_NAME#v}" stable
+
+      # Build provenance for everything the release publishes: a Sigstore-signed
+      # statement that these exact files were built by this workflow at this
+      # commit. Independent of the update key; QueryMT Desktop does not read it.
+      # Check a download with:
+      #   gh attestation verify <file> --repo querymt/querymt
+      - name: Attest build provenance
+        uses: actions/attest@v4
+        with:
+          subject-path: 'artifacts/*'
 
       - name: Create Release and Upload Assets
         uses: softprops/action-gh-release@v3

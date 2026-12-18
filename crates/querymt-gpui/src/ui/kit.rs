@@ -507,6 +507,22 @@ pub fn danger_btn(id: impl Into<ElementId>, enabled: bool, p: &Palette) -> State
     )
 }
 
+/// A destructive action that is not the point of its place (Stop sharing in
+/// a settings list): no fill, its text a muted danger tint, a faint danger
+/// wash on hover. Tells it apart from the neutral actions next to it without
+/// shouting.
+pub fn quiet_danger_btn(id: impl Into<ElementId>, enabled: bool, p: &Palette) -> Stateful<Div> {
+    let danger = p.danger;
+    flat_tone(
+        id,
+        enabled,
+        true,
+        p,
+        (transparent_black(), danger.opacity(0.1)),
+        danger.opacity(0.8),
+    )
+}
+
 /// [`action_btn`] in the accent fill: the one primary action of a dialog or
 /// panel (desktop `.action-btn-accent`).
 pub fn accent_btn(
@@ -733,6 +749,16 @@ pub fn wrap_tip(text: impl Into<SharedString>) -> gpui_kit::component::tooltip::
     let text: SharedString = text.into();
     gpui_kit::component::tooltip::Tooltip::element(move |_, _| {
         div().max_w(px(TOOLTIP_MAX_W)).child(text.clone())
+    })
+}
+
+/// A [`wrap_tip`] whose text is built on every render, so a shown tooltip
+/// follows the data it reads.
+pub fn live_tip(
+    text: impl Fn(&App) -> SharedString + 'static,
+) -> gpui_kit::component::tooltip::Tooltip {
+    gpui_kit::component::tooltip::Tooltip::element(move |_, cx| {
+        div().max_w(px(TOOLTIP_MAX_W)).child(text(cx))
     })
 }
 
@@ -1188,6 +1214,35 @@ pub fn tone_chip(text: impl Into<SharedString>, fg: Hsla) -> Div {
         .font_medium()
         .text_color(fg)
         .child(text.into())
+}
+
+/// A file's change kind (`added`, `modified`, `deleted`, as the agent names
+/// it) as the letter source control panels mark files with, in its colour:
+/// `A` green, `M` amber, `D` red; another kind as its initial, dim.
+pub fn change_mark(kind: &str, p: &Palette) -> (SharedString, Hsla) {
+    match kind {
+        "added" => ("A".into(), p.success),
+        "modified" => ("M".into(), p.running),
+        "deleted" | "removed" => ("D".into(), p.danger),
+        other => (
+            other
+                .chars()
+                .next()
+                .map(|c| c.to_uppercase().collect::<String>())
+                .unwrap_or_default()
+                .into(),
+            p.dim,
+        ),
+    }
+}
+
+/// A path cut before its file name: the folder (with its slash, empty at
+/// the root) and the name. Lists show the folder dim and the name bright.
+pub fn split_path(path: &str) -> (&str, &str) {
+    match path.rfind('/') {
+        Some(at) => (&path[..=at], &path[at + 1..]),
+        None => ("", path),
+    }
 }
 
 /// [`chip`] with a leading icon: neutral metadata (fork, branch, machine).

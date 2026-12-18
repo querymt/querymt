@@ -1143,17 +1143,46 @@ impl OpenSession {
                 "_meta": { "querymt": { "client_prompt_id": prompt_id } },
             }),
         );
+        let content = content.to_vec();
         cx.spawn(async move |this, cx| {
             let result = turn.await;
-            let _ = this.update(cx, |o, cx| o.finish_prompt(&prompt_id, result, cx));
+            let _ = this.update(cx, |o, cx| o.finish_prompt(&prompt_id, content, result, cx));
         })
         .detach();
+    }
+
+    /// Send the failed prompt `client_prompt_id` again, as it was. Its card
+    /// goes; a new failure brings a new one under the new prompt. Without a
+    /// connection the card stays, and a note says why nothing was sent.
+    pub(crate) fn retry_failed(&mut self, client_prompt_id: &str, cx: &mut Context<Self>) {
+        if self.view.running() || self.view.prompting {
+            return;
+        }
+        let Some(failure) = self.view.failure(client_prompt_id) else {
+            return;
+        };
+        if self.link.rpc.is_none() {
+            self.view.push_notice("The agent is not connected.", true);
+            cx.notify();
+            return;
+        }
+        self.dismiss_failure(client_prompt_id, cx);
+        self.start_prompt(&failure.prompt, cx);
+        cx.notify();
+    }
+
+    /// Hide the card of the failed prompt `client_prompt_id`.
+    pub(crate) fn dismiss_failure(&mut self, client_prompt_id: &str, cx: &mut Context<Self>) {
+        if self.view.dismiss_failure(client_prompt_id) {
+            cx.notify();
+        }
     }
 
     /// The turn of prompt `client_prompt_id` ended.
     fn finish_prompt(
         &mut self,
         client_prompt_id: &str,
+        content: Vec<Value>,
         result: Result<Value, crate::rpc::RpcError>,
         cx: &mut Context<Self>,
     ) {
@@ -1163,11 +1192,19 @@ impl OpenSession {
             .err()
             .and_then(|e| e.raw())
             .and_then(crate::store::mesh_access::quota_exhausted);
+        // Why it failed, with the provider's words, for its card; recorded
+        // before the core marks the prompt failed, which draws the card.
+        if limits.is_none()
+            && let Err(e) = &result
+        {
+            let failure = super::failure::PromptFailure::of(&e.to_string(), e.raw(), content);
+            self.view.record_failure(client_prompt_id, failure);
+        }
         let result = result.map_err(|e| {
             if limits.is_some() {
                 "Usage limit reached.".to_string()
             } else {
-                e.to_string()
+                super::failure::PromptFailure::of(&e.to_string(), e.raw(), Vec::new()).summary()
             }
         });
         let view = &mut self.view;
@@ -1191,9 +1228,9 @@ impl OpenSession {
         }
         view.sync_inputs();
         match &result {
-            // The store adds the card that explains it.
-            Err(_) if limits.is_some() => {}
-            Err(err) => view.push_notice(format!("Prompt failed: {err}"), true),
+            // The store adds the card that explains a limit; any other
+            // failure has its card under the prompt.
+            Err(_) => {}
             Ok(v) => match v.get("stopReason").and_then(Value::as_str) {
                 Some("cancelled") => view.push_notice("Stopped.", false),
                 Some("max_tokens") => {

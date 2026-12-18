@@ -405,12 +405,15 @@ impl SessionCore {
     }
 
     /// A failed prompt is marked failed with its message; nothing is attached.
+    /// It carries the client's id again: the agent's echo, which replaced the
+    /// pending prompt, does not (only pending and failed prompts do).
     pub(crate) fn prompt_failed(&mut self, client_prompt_id: &str, message: &str) {
         if let Some(key) = self.store.idx.prompt.get(client_prompt_id).copied() {
             self.store.modify(key, |kind| match kind {
                 EntryKind::UserMessage(user) => {
                     user.status = PromptStatus::Failed;
                     user.error = Some(message.to_owned());
+                    user.client_prompt_id = Some(client_prompt_id.to_owned());
                     true
                 }
                 _ => false,

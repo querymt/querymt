@@ -1,0 +1,138 @@
+[
+  {
+    "path": ".gitattributes",
+    "size": 4238
+  },
+  {
+    "path": "BF16/Qwen3.8-27B-BF16-00001-of-00002.gguf",
+    "size": 49986159616
+  },
+  {
+    "path": "BF16/Qwen3.8-27B-BF16-00002-of-00002.gguf",
+    "size": 4671576000
+  },
+  {
+    "path": "MTP/mtp-Qwen3.8-27B-Q4_0.gguf",
+    "size": 1369590656
+  },
+  {
+    "path": "Qwen3.8-27B-Q4_0.gguf",
+    "size": 16056478688
+  },
+  {
+    "path": "Qwen3.8-27B-Q4_1.gguf",
+    "size": 17540705248
+  },
+  {
+    "path": "Qwen3.8-27B-Q8_0.gguf",
+    "size": 29047086048
+  },
+  {
+    "path": "Qwen3.8-27B-UD-IQ1_M.gguf",
+    "size": 6729166848
+  },
+  {
+    "path": "Qwen3.8-27B-UD-IQ1_S.gguf",
+    "size": 6192222208
+  },
+  {
+    "path": "Qwen3.8-27B-UD-IQ2_S.gguf",
+    "size": 8422719488
+  },
+  {
+    "path": "Qwen3.8-27B-UD-IQ2_XS.gguf",
+    "size": 7625883648
+  },
+  {
+    "path": "Qwen3.8-27B-UD-IQ2_XXS.gguf",
+    "size": 7206043648
+  },
+  {
+    "path": "Qwen3.8-27B-UD-IQ3_S.gguf",
+    "size": 12040883104
+  },
+  {
+    "path": "Qwen3.8-27B-UD-IQ3_XXS.gguf",
+    "size": 10934860704
+  },
+  {
+    "path": "Qwen3.8-27B-UD-IQ4_XS.gguf",
+    "size": 14352911264
+  },
+  {
+    "path": "Qwen3.8-27B-UD-Q2_K_XL.gguf",
+    "size": 9948666784
+  },
+  {
+    "path": "Qwen3.8-27B-UD-Q3_K_XL.gguf",
+    "size": 13146393504
+  },
+  {
+    "path": "Qwen3.8-27B-UD-Q4_K_M.gguf",
+    "size": 16564259744
+  },
+  {
+    "path": "Qwen3.8-27B-UD-Q4_K_S.gguf",
+    "size": 15358213024
+  },
+  {
+    "path": "Qwen3.8-27B-UD-Q4_K_XL.gguf",
+    "size": 17659407264
+  },
+  {
+    "path": "Qwen3.8-27B-UD-Q5_K_M.gguf",
+    "size": 19870878624
+  },
+  {
+    "path": "Qwen3.8-27B-UD-Q5_K_S.gguf",
+    "size": 18764794784
+  },
+  {
+    "path": "Qwen3.8-27B-UD-Q5_K_XL.gguf",
+    "size": 20976962464
+  },
+  {
+    "path": "Qwen3.8-27B-UD-Q6_K.gguf",
+    "size": 21980441504
+  },
+  {
+    "path": "Qwen3.8-27B-UD-Q6_K_L.gguf",
+    "size": 24181549984
+  },
+  {
+    "path": "Qwen3.8-27B-UD-Q6_K_M.gguf",
+    "size": 23087180704
+  },
+  {
+    "path": "Qwen3.8-27B-UD-Q6_K_XL.gguf",
+    "size": 25299061664
+  },
+  {
+    "path": "Qwen3.8-27B-UD-Q8_K_L.gguf",
+    "size": 28045695904
+  },
+  {
+    "path": "Qwen3.8-27B-UD-Q8_K_XL.gguf",
+    "size": 31457991680
+  },
+  {
+    "path": "README.md",
+    "size": 6945
+  },
+  {
+    "path": "config.json",
+    "size": 3760
+  },
+  {
+    "path": "imatrix_unsloth.gguf",
+    "size": 13642656
+  },
+  {
+    "path": "mmproj-BF16.gguf",
+    "size": 931146432
+  },
+  {
+    "path": "mmproj-F16.gguf",
+    "size": 927607488
+  }
+]

@@ -262,7 +262,7 @@ impl Projection {
             .collect();
             let rows = project_turn(
                 &mut self.cache,
-                &self.overlay.fetches,
+                &self.overlay,
                 &notices,
                 &self.core.header().available_commands,
                 turn,
@@ -328,7 +328,7 @@ impl Projection {
                             .collect();
                     project_turn(
                         &mut self.cache,
-                        &self.overlay.fetches,
+                        &self.overlay,
                         &notices,
                         &self.core.header().available_commands,
                         turn,
@@ -443,6 +443,36 @@ impl Projection {
             self.rebuilt_turns = 0;
             self.rebuild_in_place(&report);
         }
+    }
+
+    /// Hide the failure card of prompt `client_prompt_id`, rebuilding only
+    /// the turn that holds it; `false` when it has none.
+    pub fn dismiss_failure(&mut self, client_prompt_id: &str) -> bool {
+        if self.overlay.failures.remove(client_prompt_id).is_none() {
+            return false;
+        }
+        self.overlay
+            .dismissed_failures
+            .insert(client_prompt_id.to_owned());
+        // A failure is of a recent prompt: search from the newest turn.
+        let order: Vec<&str> = self.core.turn_order().collect();
+        let turn = order.into_iter().rev().find(|id| {
+            self.core.turn_ref(id).is_some_and(|t| {
+                t.entries().any(|e| {
+                    matches!(&e.kind, EntryKind::UserMessage(m)
+                        if m.client_prompt_id.as_deref() == Some(client_prompt_id))
+                })
+            })
+        });
+        if let Some(id) = turn.map(str::to_owned) {
+            let report = ChangeReport {
+                updated: vec![id],
+                ..ChangeReport::default()
+            };
+            self.rebuilt_turns = 0;
+            self.rebuild_in_place(&report);
+        }
+        true
     }
 
     /// Add a client note after the last turn.
@@ -583,7 +613,7 @@ fn ordered_entries<'a>(turn: TurnRef<'a>) -> Vec<&'a Entry> {
 /// Rows of one turn: user and agent messages, work groups, compactions.
 fn project_turn(
     cache: &mut Cache,
-    fetches: &HashMap<String, ContentFetch>,
+    overlay: &Overlay,
     notices: &[Notice],
     commands: &[SlashCommandView],
     turn: TurnRef<'_>,
@@ -628,18 +658,32 @@ fn project_turn(
                     },
                 });
                 if message.status == PromptStatus::Failed {
-                    rows.push(Item {
-                        key: format!("notice-{}", entry.id),
-                        rev: entry.revision,
-                        kind: ItemKind::Notice {
-                            text: message
-                                .error
-                                .clone()
-                                .unwrap_or_else(|| "Failed to send the prompt.".into()),
-                            error: true,
-                            detail: Vec::new(),
-                        },
-                    });
+                    let id = message.client_prompt_id.as_deref();
+                    // Sent here: its card (or nothing once dismissed); else,
+                    // after a reload, the plain note.
+                    match id.and_then(|id| Some((id, overlay.failures.get(id)?))) {
+                        Some((id, failure)) => rows.push(Item {
+                            key: format!("failure-{}", entry.id),
+                            rev: entry.revision,
+                            kind: ItemKind::Failure {
+                                client_prompt_id: id.to_owned(),
+                                failure: failure.clone(),
+                            },
+                        }),
+                        None if id.is_some_and(|id| overlay.dismissed_failures.contains(id)) => {}
+                        None => rows.push(Item {
+                            key: format!("notice-{}", entry.id),
+                            rev: entry.revision,
+                            kind: ItemKind::Notice {
+                                text: message
+                                    .error
+                                    .clone()
+                                    .unwrap_or_else(|| "Failed to send the prompt.".into()),
+                                error: true,
+                                detail: Vec::new(),
+                            },
+                        }),
+                    }
                 }
             }
             EntryKind::AssistantMessage(message) => {
@@ -668,7 +712,7 @@ fn project_turn(
                     &entry.id,
                     entry.revision,
                     interrupted,
-                    fetches.get(&call.tool_call_id),
+                    overlay.fetches.get(&call.tool_call_id),
                     call,
                 );
                 work.push(&entry.id, entry.revision, WorkEntry::Tool(call));
@@ -1126,7 +1170,7 @@ mod tests {
         assert!(call.failed());
         assert!(matches!(
             call.view(),
-            super::super::result_view::ResultView::Text(t) if t.text == "{\"partial\": true}"
+            super::super::result_view::ResultView::Text(t) if t.styled.text == "{\"partial\": true}"
         ));
     }
 

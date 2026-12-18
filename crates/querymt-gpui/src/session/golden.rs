@@ -95,6 +95,7 @@ fn rows(items: &[Item]) -> Vec<Row> {
                 }
             }
             ItemKind::Notice { text, .. } => out.push(Row::Notice(text.clone())),
+            ItemKind::Failure { failure, .. } => out.push(Row::Notice(failure.summary())),
             ItemKind::Command {
                 name,
                 arguments,

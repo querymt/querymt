@@ -1599,6 +1599,7 @@ mod grammar_tests {
                 160,
                 None,
                 crate::multimodal::MediaInputs::default(),
+                None,
             )
             .expect("generate");
 

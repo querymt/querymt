@@ -123,6 +123,9 @@ pub(super) struct SharingPage {
     /// The model picker that is open: `(peer, provider)`.
     models_modal: Option<(String, String)>,
     models_query: Entity<InputState>,
+    /// Shared providers opened to their controls, `peer/provider`; the
+    /// others are one summary line.
+    open_providers: HashSet<String>,
 }
 
 impl SharingPage {
@@ -145,6 +148,7 @@ impl SharingPage {
             amount,
             models_modal: None,
             models_query,
+            open_providers: HashSet::new(),
         }
     }
 
@@ -402,10 +406,10 @@ fn in_provider_row(catalog: &[ShareableProvider], grant: &PeerGrant, scope: &Quo
 /// Width of the scope column (provider, or one of its models) of a
 /// provider's limit lines, so every usage bar starts at the same x.
 const SCOPE_W: f32 = 200.;
-/// Width of the machine dialog.
-const MODAL_W: f32 = 600.;
 /// Height of the machine dialog (capped to the window).
-const MODAL_H: f32 = 640.;
+const MODAL_H: f32 = 720.;
+/// Width of the machine dialog.
+const MODAL_W: f32 = 760.;
 
 /// One chip per thing the saved grant lets the peer use here; the shell (and
 /// Full access, which includes it) in the warning tone.
@@ -443,6 +447,137 @@ fn access_chips(grant: &PeerGrant, p: &Palette) -> Vec<Div> {
             chips
         }
     }
+}
+
+/// A limit's usage on one line (no full date: that is in its tooltip, with
+/// the rest of the detail).
+fn usage_text(key: &SharedString, q: &PeerQuota, p: &Palette) -> Stateful<Div> {
+    let full = access::usage_line(q, now_ms());
+    subtle_text(p)
+        .id(kit::keyed("limit-usage", key.clone()))
+        .min_w_0()
+        .truncate()
+        .child(access::short_usage_line(q, now_ms()))
+        .tooltip(move |window, cx| kit::wrap_tip(full.clone()).build(window, cx))
+}
+
+/// One setting of the machine dialog: its name on the left, its control on
+/// the right.
+fn setting_row(label: &'static str, control: impl IntoElement, p: &Palette) -> Div {
+    titled_row(label, None, control, p)
+}
+
+/// [`setting_row`] with what the chosen value means after the name, dim, on
+/// the same line; the machine named in it (`said.1`) in the accent.
+fn titled_row(
+    label: &'static str,
+    said: Option<(String, &str)>,
+    control: impl IntoElement,
+    p: &Palette,
+) -> Div {
+    let said = said.map(|(text, name)| {
+        let accent = gpui_kit::HighlightStyle {
+            color: Some(p.accent),
+            ..Default::default()
+        };
+        let runs: Vec<_> = if name.is_empty() {
+            Vec::new()
+        } else {
+            text.match_indices(name)
+                .map(|(at, m)| (at..at + m.len(), accent))
+                .collect()
+        };
+        gpui_kit::StyledText::new(text).with_highlights(runs)
+    });
+    h_flex()
+        .gap_3()
+        .min_h(px(32.))
+        .child(
+            h_flex()
+                .flex_1()
+                .min_w_0()
+                .gap_2()
+                .child(div().flex_none().text_sm().text_color(p.text).child(label))
+                .children(said.map(|said| {
+                    div()
+                        .min_w_0()
+                        .truncate()
+                        .text_xs()
+                        .text_color(p.dim)
+                        .child(said)
+                })),
+        )
+        .child(control)
+}
+
+/// What an access mode (`none`, `custom`, `full`) means: for the peer `name`
+/// on `host` (`outgoing`), or for this machine on the peer.
+fn access_said(mode: &str, name: &str, host: &str, outgoing: bool) -> String {
+    match (mode, outgoing) {
+        ("none", true) => format!("{name} can see this machine in the mesh, nothing more."),
+        ("none", false) => format!("You can see {name} in the mesh, nothing more."),
+        ("custom", true) => "Only the tools and models you choose below.".to_string(),
+        ("custom", false) => format!("Only the tools and models {name} chose."),
+        (_, true) => format!("Everything on {host}, the unsandboxed shell included."),
+        (_, false) => format!("Everything on {name}, the unsandboxed shell included."),
+    }
+}
+
+/// What a tools level lets `name` do: of the peer here (`outgoing`), or of
+/// this machine on the peer.
+fn tools_said(level: u8, name: &str, outgoing: bool) -> String {
+    if outgoing {
+        match level {
+            0 => format!("{name} can only use the models you share below."),
+            1 => format!("{name} can list, open, start and prompt sessions here."),
+            2 => format!("{name} can run sessions and change files inside their workspace."),
+            _ => format!(
+                "{name} can run sessions, change workspace files, and use the unsandboxed shell."
+            ),
+        }
+    } else {
+        match level {
+            0 => format!("You can only use the models {name} shares below."),
+            1 => format!("You can list, open, start and prompt sessions on {name}."),
+            2 => format!("You can run sessions and change files inside your workspace on {name}."),
+            _ => format!(
+                "You can run sessions, change workspace files, and use the unsandboxed shell on {name}."
+            ),
+        }
+    }
+}
+
+/// How much of a limit is used: `used / limit` and a thin bar, the bar in
+/// the warning tone once nothing is left. `no limit` without one.
+fn usage_meter(quota: Option<&PeerQuota>, p: &Palette) -> Div {
+    let Some((q, limit_tokens)) = quota.and_then(|q| match q.limit {
+        QuotaLimit::Finite { limit_tokens, .. } => Some((q, limit_tokens)),
+        QuotaLimit::Unlimited => None,
+    }) else {
+        return h_flex().text_xs().text_color(p.dim).child("no limit");
+    };
+    let used = q.usage.used();
+    let share = if limit_tokens == 0 {
+        1.
+    } else {
+        (used as f32 / limit_tokens as f32).clamp(0., 1.)
+    };
+    let tone = if q.exhausted() { p.warn } else { p.accent };
+    h_flex()
+        .gap_2()
+        .child(div().text_xs().text_color(p.muted).child(format!(
+            "{} / {}",
+            access::short_tokens(used),
+            q.limit.label()
+        )))
+        .child(
+            div()
+                .w(px(64.))
+                .h(px(3.))
+                .rounded_full()
+                .bg(p.chip)
+                .child(div().h_full().w(px(64. * share)).rounded_full().bg(tone)),
+        )
 }
 
 fn subtle_text(p: &Palette) -> Div {
@@ -980,49 +1115,8 @@ impl QmtApp {
         let included = store.prefs.remote_session_peers.contains(&peer_id);
         let (divider, surface) = kit::subtle(&p);
 
-        let include_id = peer_id.clone();
-        let sessions_row = h_flex()
-            .gap_3()
-            .px_4()
-            .py_3()
-            .border_b_1()
-            .border_color(divider)
-            .child(
-                v_flex()
-                    .flex_1()
-                    .min_w_0()
-                    .child(div().text_sm().font_semibold().child("Show their sessions"))
-                    .child(
-                        div()
-                            .text_xs()
-                            .text_color(p.muted)
-                            .when(!show_remote, |el| {
-                                el.debug_selector(|| "machine-sessions-disabled-reason".into())
-                            })
-                            .child(if show_remote {
-                                format!("Sessions of {} appear in Sessions.", peer.name)
-                            } else {
-                                "Turn on Show remote sessions first.".to_string()
-                            }),
-                    ),
-            )
-            .child(
-                div()
-                    .debug_selector(|| "machine-show-sessions".into())
-                    .child(
-                        Switch::new("sheet-include")
-                            .when(show_remote, |s| s.cursor_pointer())
-                            .checked(included)
-                            .small()
-                            .disabled(!show_remote)
-                            .on_click(cx.listener(move |this, v: &bool, _, cx| {
-                                let v = *v;
-                                this.store.update(cx, |s, cx| {
-                                    s.set_remote_session_peer(&include_id, v, cx)
-                                });
-                            })),
-                    ),
-            );
+        let sessions_label = "Their sessions in your list".to_string();
+        let sessions_tip = format!("Sessions of {} appear in Sessions.", peer.name);
 
         let body = if managed {
             self.sharing_panel(agent, &peer, hostname, &p, window, cx)
@@ -1041,68 +1135,144 @@ impl QmtApp {
         if !self.sharing.edit_drawn.get() {
             self.sharing.edit = None;
         }
+        // Pinned under the body, so unsaved changes are always in sight.
+        let save_bar = managed
+            .then(|| peer.access())
+            .flatten()
+            .and_then(|access| self.save_bar(agent, &peer, access, &p, cx));
+        let include = peer_id.clone();
+        let sessions_switch = || {
+            div()
+                .debug_selector(|| "machine-show-sessions".into())
+                .child(
+                    Switch::new("sheet-include")
+                        .when(show_remote, |s| s.cursor_pointer())
+                        .checked(included)
+                        .small()
+                        .disabled(!show_remote)
+                        .on_click({
+                            let include_id = include.clone();
+                            cx.listener(move |this, v: &bool, _, cx| {
+                                let v = *v;
+                                this.store.update(cx, |s, cx| {
+                                    s.set_remote_session_peer(&include_id, v, cx)
+                                });
+                            })
+                        }),
+                )
+        };
+        // Why the switch is off, when it is: said in every layout.
+        let sessions_reason = || {
+            (!show_remote).then(|| {
+                div()
+                    .debug_selector(|| "machine-sessions-disabled-reason".into())
+                    .text_xs()
+                    .text_color(p.muted)
+                    .child("Turn on Show remote sessions first.")
+            })
+        };
+
+        let sessions_row = h_flex()
+            .id("machine-sessions-row")
+            .flex_none()
+            .gap_3()
+            .px_4()
+            .py_2p5()
+            .border_b_1()
+            .border_color(divider)
+            .child(
+                v_flex()
+                    .flex_1()
+                    .min_w_0()
+                    .child(div().text_sm().child(sessions_label))
+                    .children(sessions_reason()),
+            )
+            .child(sessions_switch())
+            .tooltip(move |window, cx| kit::wrap_tip(sessions_tip.clone()).build(window, cx));
+        let status = h_flex()
+            .gap_1p5()
+            .child(
+                div()
+                    .size(px(7.))
+                    .rounded_full()
+                    .bg(if online { p.success } else { p.dim }),
+            )
+            .child(if online { "online" } else { "offline" });
 
         let name = peer.name;
+        let header = h_flex()
+            .flex_none()
+            .gap_3()
+            .px_4()
+            .py_3()
+            .border_b_1()
+            .border_color(divider)
+            .bg(surface.opacity(0.5))
+            .child(kit::identicon(peer.id, 26.))
+            .child(
+                v_flex()
+                    .flex_1()
+                    .min_w_0()
+                    .child(div().font_semibold().truncate().child(name.clone()))
+                    .child(
+                        h_flex()
+                            .gap_2()
+                            .text_xs()
+                            .text_color(p.muted)
+                            .child(
+                                div()
+                                    .font_family(kit::mono_family(cx))
+                                    .child(short_peer(peer.id)),
+                            )
+                            .child("·")
+                            .child(status),
+                    ),
+            )
+            .child(
+                kit::flat_icon_btn("machine-modal-close", IconName::X, "Close", &p).on_click(
+                    cx.listener(|this, _, _, cx| {
+                        this.sharing.close_machine();
+                        cx.notify();
+                    }),
+                ),
+            );
+
+        // As tall as its content, up to MODAL_H (or most of a smaller
+        // window); past that the body scrolls between the fixed header and
+        // save bar.
+        let viewport = window.viewport_size().height;
+        let max_h = viewport.min(px(MODAL_H / 0.92)) * 0.92;
+        // Its top where a dialog of the full height would start, so it grows
+        // downward (choosing Custom) without moving.
+        let top = (viewport - max_h) / 2.;
         let card = v_flex()
             .debug_selector(|| "machine-dialog".into())
             .w(px(MODAL_W))
-            // Fixed height, so choosing Custom (which adds controls) does not
-            // grow the card and move it: the body scrolls instead.
-            .h(px(MODAL_H))
-            .max_h(relative(0.92))
+            .max_w(relative(0.94))
+            .max_h(max_h)
             .overflow_hidden()
             .rounded(px(16.))
             .bg(p.surface)
             .border_1()
             .border_color(p.border)
             .shadow_lg()
-            .child(
-                h_flex()
-                    .gap_3()
-                    .px_4()
-                    .py_3()
-                    .border_b_1()
-                    .border_color(divider)
-                    .bg(surface.opacity(0.5))
-                    .child(kit::identicon(peer.id, 26.))
-                    .child(
-                        v_flex()
-                            .flex_1()
-                            .min_w_0()
-                            .child(div().font_semibold().truncate().child(name))
-                            .child(
-                                div()
-                                    .text_xs()
-                                    .text_color(p.muted)
-                                    .font_family(kit::mono_family(cx))
-                                    .child(short_peer(peer.id)),
-                            ),
-                    )
-                    .child(if online {
-                        kit::tone_chip("Online", p.success)
-                    } else {
-                        kit::icon_chip(IconName::WifiOff, "Offline", &p)
-                    })
-                    .child(
-                        kit::flat_icon_btn("machine-modal-close", IconName::X, "Close", &p)
-                            .on_click(cx.listener(|this, _, _, cx| {
-                                this.sharing.close_machine();
-                                cx.notify();
-                            })),
-                    ),
-            )
+            .child(header)
             .child(sessions_row)
             .child(
                 div()
                     .id("machine-modal-body")
-                    .flex_1()
+                    // Its own height, shrinking (and scrolling) only when
+                    // the card reaches its limit.
+                    .flex_initial()
                     .min_h_0()
                     .overflow_y_scroll()
                     .child(body),
-            );
-        Some(self.centered(
+            )
+            .children(save_bar.map(|bar| bar.flex_none()));
+        Some(self.top_anchored(
             super::agents::modal_scrim("scrim-machine", radii, &p),
             card,
+            top,
             cx,
         ))
     }
@@ -1195,16 +1365,23 @@ impl QmtApp {
                     })),
                 )
         });
-        // Two separate blocks, one per direction, so a banner or a usage
-        // counter can only be read as part of its own direction.
+        // One section per direction, one under the other, so a banner or a
+        // usage counter can only be read as part of its own direction.
+        let (divider, _) = kit::subtle(p);
+        let section = || v_flex().gap_3().py_3();
         panel
-            .gap_3()
-            .children(stale)
+            .gap_0()
+            .pt_0()
+            .children(stale.map(|s| s.pt_3()))
             .child(
-                direction_block(p)
-                    .child(self.outgoing_editor(agent, peer, access, hostname, p, window, cx)),
+                section().child(self.outgoing_editor(agent, peer, access, hostname, p, window, cx)),
             )
-            .child(direction_block(p).child(incoming_view(peer, access, p)))
+            .child(
+                section()
+                    .border_t_1()
+                    .border_color(divider)
+                    .child(incoming_view(peer, access, p)),
+            )
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -1229,54 +1406,71 @@ impl QmtApp {
         let saving = self.sharing.busy.contains(&grant_key) || stopping;
         let name = peer.name.clone();
 
-        // ---- header: which direction this is, and the quick way out
+        // ---- header: which direction this is (its details on hover), and
+        // the quick way out, quiet: No access below does the same on Save.
+        let source = format!(
+            "What {name} may use on {hostname}. {}",
+            match saved.source.as_ref().and_then(|s| s.defaults_label()) {
+                // Nothing saved for the peer: the host defaults apply.
+                Some(defaults) if defaults.is_empty() => format!(
+                    "Nothing is saved for {name}, so this machine's default \
+                     applies; a change here saves a setting for it."
+                ),
+                Some(defaults) => format!(
+                    "Nothing is saved for {name}: this machine's default for \
+                     {defaults} applies. A change here saves a setting for it."
+                ),
+                None if peer.online => {
+                    "Saved here by peer ID; changes apply to new requests.".into()
+                }
+                None => "Offline now; the saved setting applies when it reconnects.".into(),
+            }
+        );
+        // A default applies: said in the open, it is not what was saved.
+        let by_default = saved
+            .source
+            .as_ref()
+            .and_then(|s| s.defaults_label())
+            .is_some();
         let header = h_flex()
             .gap_3()
             .child(
-                v_flex()
+                h_flex()
+                    .id(kit::keyed("outgoing-title", peer.id.to_owned()))
                     .flex_1()
                     .min_w_0()
-                    .gap_0p5()
-                    .child(direction_title(true, &name, p))
-                    .child(subtle_text(p).child(format!(
-                        "What {name} may use on {hostname}. {}",
-                        match saved.source.as_ref().and_then(|s| s.defaults_label()) {
-                            // Nothing saved for the peer: the host defaults apply.
-                            Some(defaults) if defaults.is_empty() => format!(
-                                "Nothing is saved for {name}, so this machine's default \
-                                 applies; a change here saves a setting for it."
-                            ),
-                            Some(defaults) => format!(
-                                "Nothing is saved for {name}: this machine's default for \
-                                 {defaults} applies. A change here saves a setting for it."
-                            ),
-                            None if peer.online => {
-                                "Saved here by peer ID; changes apply to new requests.".into()
-                            }
-                            None =>
-                                "Offline now; the saved setting applies when it reconnects.".into(),
-                        }
-                    ))),
+                    .gap_1p5()
+                    .child(
+                        div()
+                            .text_sm()
+                            .font_semibold()
+                            .child(format!("What {name} can use here")),
+                    )
+                    .when(by_default, |el| {
+                        el.child(div().text_xs().text_color(p.dim).child("· default"))
+                    })
+                    .child(kit::icon(IconName::Info, 13., p.dim))
+                    .tooltip(move |window, cx| kit::wrap_tip(source.clone()).build(window, cx)),
             )
             .when(saved.grant != PeerGrant::None, |el| {
                 let (a, id) = (agent.to_string(), peer.id.to_owned());
+                let tone = p.danger.opacity(0.8);
                 el.child(
-                    kit::flat_btn(
+                    kit::quiet_danger_btn(
                         kit::keyed("stop-sharing", peer.id.to_owned()),
                         !stopping,
-                        true,
                         p,
                     )
-                    .text_color(p.danger)
+                    .text_xs()
                     .when(stopping, |el| {
                         el.child(kit::spinner(
                             kit::keyed("stop-spin", peer.id.to_owned()),
-                            13.,
-                            p.danger,
+                            12.,
+                            tone,
                         ))
                     })
                     .when(!stopping, |el| {
-                        el.child(kit::icon(IconName::Ban, 14., p.danger))
+                        el.child(kit::icon(IconName::Ban, 12., tone))
                     })
                     .child("Stop sharing")
                     .tooltip(|window, cx| {
@@ -1295,7 +1489,8 @@ impl QmtApp {
             });
 
         // ---- mode
-        let segment = |m: &'static str, label: &'static str, icon: IconName, this: &Self| {
+        // What each mode means is its tooltip.
+        let segment = |m: &'static str, label: &'static str, tip: String, this: &Self| {
             let id = peer.id.to_owned();
             let _ = this;
             kit::segment(
@@ -1303,36 +1498,37 @@ impl QmtApp {
                 mode == m,
                 p,
             )
-            .icon(icon)
             .label(label)
             .inactive(saving)
+            .tooltip(tip)
             .on_click(cx.listener(move |this, _, _, cx| {
                 this.edit_draft(&id, cx, |d| d.set_mode(m));
             }))
         };
-        let modes = h_flex()
-            .gap_3()
-            .child(
-                kit::segment_bar(p)
-                    .child(segment("none", "No access", IconName::CircleOff, self))
-                    .child(segment(
-                        "custom",
-                        "Custom",
-                        IconName::SlidersHorizontal,
-                        self,
-                    ))
-                    .child(segment(
-                        "full",
-                        "Full access",
-                        IconName::SquareTerminal,
-                        self,
-                    )),
-            )
-            .child(subtle_text(p).flex_1().min_w_0().child(match mode {
-                "none" => format!("{name} can see this machine in the mesh, nothing more."),
-                "custom" => "Only the tools and models you choose below.".to_string(),
-                _ => String::new(),
-            }));
+        let modes = titled_row(
+            "Access",
+            Some((access_said(mode, &name, hostname, true), &name)),
+            kit::segment_bar(p)
+                .child(segment(
+                    "none",
+                    "No access",
+                    format!("{name} can see this machine in the mesh, nothing more."),
+                    self,
+                ))
+                .child(segment(
+                    "custom",
+                    "Custom",
+                    "Only the tools and models you choose.".to_string(),
+                    self,
+                ))
+                .child(segment(
+                    "full",
+                    "Full access",
+                    format!("Everything on {hostname}, the unsandboxed shell included."),
+                    self,
+                )),
+            p,
+        );
 
         let body = match &grant {
             PeerGrant::None => None,
@@ -1432,7 +1628,72 @@ impl QmtApp {
                     )
             });
 
-        // ---- save bar
+        let error = |key: &(String, Op)| {
+            self.sharing.errors.get(key).map(|e| {
+                h_flex()
+                    .gap_1p5()
+                    .items_start()
+                    .text_xs()
+                    .text_color(p.danger)
+                    .child(kit::icon(IconName::CircleAlert, 13., p.danger))
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .whitespace_normal()
+                            .child(e.clone()),
+                    )
+            })
+        };
+        let stop_error = error(&stop_key);
+
+        // ---- saved limits that do not apply right now
+        let idle_limits = self.idle_limits(agent, peer, access, &grant, p, window, cx);
+
+        v_flex()
+            .gap_3()
+            .child(header)
+            .children(stop_error)
+            .child(modes)
+            .children(body)
+            .children(conflict)
+            .children(idle_limits)
+    }
+
+    /// The dialog's save bar, pinned under its body so unsaved changes are
+    /// always in sight: the last save's error, what is unsaved (or why it
+    /// cannot be saved), Discard and Save. `None` with nothing to say.
+    fn save_bar(
+        &self,
+        agent: &str,
+        peer: &PeerView,
+        access: &PeerAccess,
+        p: &Palette,
+        cx: &Context<Self>,
+    ) -> Option<Div> {
+        let saved = &access.outgoing;
+        let draft = self.sharing.drafts.get(peer.id).cloned();
+        let grant_key = (peer.id.to_owned(), Op::Grant);
+        let stop_key = (peer.id.to_owned(), Op::Stop);
+        // Stop sharing writes the grant too: no edits while either runs.
+        let saving =
+            self.sharing.busy.contains(&grant_key) || self.sharing.busy.contains(&stop_key);
+        let grant_error = self.sharing.errors.get(&grant_key).map(|e| {
+            h_flex()
+                .gap_1p5()
+                .items_start()
+                .text_xs()
+                .text_color(p.danger)
+                .child(kit::icon(IconName::CircleAlert, 13., p.danger))
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .whitespace_normal()
+                        .child(e.clone()),
+                )
+        });
+        // What is unsaved, Discard and Save.
         let footer = draft.as_ref().filter(|d| d.dirty()).map(|d| {
             let problem = d.problem().filter(|_| d.changed_elsewhere.is_empty());
             let can_save = d.can_save() && !saving;
@@ -1491,43 +1752,28 @@ impl QmtApp {
                 )
         });
 
-        let error = |key: &(String, Op)| {
-            self.sharing.errors.get(key).map(|e| {
-                h_flex()
-                    .gap_1p5()
-                    .items_start()
-                    .text_xs()
-                    .text_color(p.danger)
-                    .child(kit::icon(IconName::CircleAlert, 13., p.danger))
-                    .child(
-                        div()
-                            .flex_1()
-                            .min_w_0()
-                            .whitespace_normal()
-                            .child(e.clone()),
-                    )
-            })
-        };
-        let grant_error = error(&grant_key);
-        let stop_error = error(&stop_key);
-
-        // ---- saved limits that do not apply right now
-        let idle_limits = self.idle_limits(agent, peer, access, &grant, p, window, cx);
-
-        v_flex()
-            .gap_3()
-            .child(header)
-            .children(stop_error)
-            .child(modes)
-            .children(body)
-            .children(conflict)
-            .children(grant_error)
-            .children(footer)
-            .children(idle_limits)
+        if footer.is_none() && grant_error.is_none() {
+            return None;
+        }
+        let (divider, surface) = kit::subtle(p);
+        Some(
+            v_flex()
+                .debug_selector(|| "machine-save-bar".into())
+                .flex_none()
+                .gap_2()
+                .px_4()
+                .py_2p5()
+                .border_t_1()
+                .border_color(divider)
+                .bg(surface.opacity(0.5))
+                .children(grant_error)
+                .children(footer),
+        )
     }
 
-    /// Sessions, Files and Shell as one row of pills: each needs the one
-    /// before it, so they read as a ladder.
+    /// "Tools": Sessions, Files and Shell as one choice of level in a menu,
+    /// since each needs the one before it. The shell level, the risky one,
+    /// is said under it.
     fn capability_row(
         &self,
         peer: &PeerView,
@@ -1536,79 +1782,58 @@ impl QmtApp {
         p: &Palette,
         cx: &Context<Self>,
     ) -> Div {
-        // Sessions, Files and Shell are a ladder (each needs the one before),
-        // so they are one choice of level rather than three toggles.
+        use gpui_kit::component::menu::{DropdownMenu as _, PopupMenuItem};
         let level: u8 = match (sessions, filesystem, shell) {
             (true, true, true) => 3,
             (true, true, false) => 2,
             (true, false, _) => 1,
             _ => 0,
         };
-        let segment = |lvl: u8, name: &'static str, icon: IconName, label: &'static str| {
-            let id = peer.id.to_owned();
-            kit::segment(kit::keyed(name, peer.id.to_owned()), level == lvl, p)
-                .icon(icon)
-                .label(label)
-                .inactive(saving)
-                .on_click(cx.listener(move |this, _, _, cx| {
-                    this.edit_draft(&id, cx, |d| d.set_tool_level(lvl));
-                }))
+        const LEVELS: [&str; 4] = [
+            "Models only",
+            "Sessions",
+            "Sessions and files",
+            "Sessions, files and shell",
+        ];
+        let trigger = kit::flat_menu_btn(
+            kit::keyed("share-tools", peer.id.to_owned()),
+            None,
+            LEVELS[level as usize],
+            p,
+            cx,
+        )
+        .debug_selector(|| "share-tools".into());
+        let control = if saving {
+            trigger.inactive(true).into_any_element()
+        } else {
+            let app = cx.entity().downgrade();
+            let peer_id = peer.id.to_owned();
+            trigger
+                .dropdown_menu_with_anchor(Anchor::TopRight, move |mut menu, _, _| {
+                    for (lvl, label) in LEVELS.iter().enumerate() {
+                        let (app, peer_id) = (app.clone(), peer_id.clone());
+                        menu = menu.item(
+                            PopupMenuItem::new(*label)
+                                .checked(lvl as u8 == level)
+                                .on_click(move |_, _, cx| {
+                                    let _ = app.update(cx, |this, cx| {
+                                        this.edit_draft(&peer_id, cx, |d| {
+                                            d.set_tool_level(lvl as u8)
+                                        });
+                                    });
+                                }),
+                        );
+                    }
+                    menu
+                })
+                .into_any_element()
         };
-        let summary = match level {
-            0 => format!("{} can only use the models you share below.", peer.name),
-            1 => format!(
-                "{} can list, open, start and prompt sessions here.",
-                peer.name
-            ),
-            2 => format!(
-                "{} can run sessions and change files inside their workspace.",
-                peer.name
-            ),
-            _ => format!(
-                "{} can run sessions, change workspace files, and use the unsandboxed shell.",
-                peer.name
-            ),
-        };
-        v_flex()
-            .gap_2()
-            .child(
-                v_flex()
-                    .child(div().text_sm().font_medium().child("Tools"))
-                    .child(subtle_text(p).child(format!(
-                        "What {} may do here besides using models. Each level includes the ones before it.",
-                        peer.name
-                    ))),
-            )
-            .child(
-                v_flex()
-                    .gap_1p5()
-                    .child(
-                        h_flex().child(
-                            kit::segment_bar(p)
-                                .child(segment(
-                                    0,
-                                    "share-models-only",
-                                    IconName::Boxes,
-                                    "Models only",
-                                ))
-                                .child(segment(
-                                    1,
-                                    "share-sessions",
-                                    IconName::MessagesSquare,
-                                    "Sessions",
-                                ))
-                                .child(segment(2, "share-files", IconName::Folder, "+ Files"))
-                                .child(segment(
-                                    3,
-                                    "share-shell",
-                                    IconName::SquareTerminal,
-                                    "+ Shell",
-                                )),
-                        ),
-                    )
-                    // What the chosen level allows, as the selector's subtitle.
-                    .child(subtle_text(p).whitespace_normal().child(summary)),
-            )
+        titled_row(
+            "Tools",
+            Some((tools_said(level, &peer.name, true), &peer.name)),
+            control,
+            p,
+        )
     }
 
     /// "Add provider": a menu of the catalog providers not shared yet.
@@ -1706,22 +1931,15 @@ impl QmtApp {
             .iter()
             .filter(|c| shared_ids.contains(&c.provider_id))
             .collect();
-        let header = h_flex()
-            .gap_3()
-            .items_start()
-            .child(
-                v_flex()
-                    .flex_1()
-                    .min_w_0()
-                    .child(div().text_sm().font_medium().child("Models"))
-                    .child(subtle_text(p).child(format!(
-                        "Providers set up on this machine that {} may use.",
-                        peer.name
-                    ))),
-            )
-            .when(!catalog.is_empty(), |el| {
-                el.child(self.add_provider_menu(peer, &available, &order, saving, p, cx))
-            });
+        let header = setting_row(
+            "Models",
+            if catalog.is_empty() {
+                div().into_any_element()
+            } else {
+                self.add_provider_menu(peer, &available, &order, saving, p, cx)
+            },
+            p,
+        );
         let list: AnyElement = if catalog.is_empty() {
             subtle_text(p)
                 .px_3()
@@ -1769,10 +1987,9 @@ impl QmtApp {
                             "{id} is shared but not available on this machine right now."
                         )))
                         .child(
-                            kit::flat_btn(
+                            kit::quiet_danger_btn(
                                 kit::keyed("drop-provider", format!("{pid}-{id}")),
                                 !saving,
-                                true,
                                 p,
                             )
                             .debug_selector({
@@ -1797,7 +2014,7 @@ impl QmtApp {
             v_flex().gap_2().children(rows).into_any_element()
         };
         v_flex()
-            .gap_4()
+            .gap_3()
             .child(caps)
             .child(v_flex().gap_2().child(header).child(list))
             .into_any_element()
@@ -1850,7 +2067,7 @@ impl QmtApp {
         .child(
             div()
                 .text_color(if all { p.text } else { p.accent })
-                .child(models_label),
+                .child(models_label.clone()),
         )
         .child(kit::icon(IconName::ChevronDown, 12., p.dim))
         .when(!saving, |el| {
@@ -1900,26 +2117,67 @@ impl QmtApp {
             })
         });
         let (r_peer, r_pid, r_order) = (peer.id.to_owned(), pid.clone(), order.to_vec());
-        let stop = kit::row_icon_button(
-            kit::keyed("provider-remove", row_key.clone()),
-            IconName::Trash,
-            format!("Stop sharing {pid} with {}", peer.name),
-            p,
-            cx,
-        )
-        .label("Stop sharing")
-        .px_2()
-        .disabled(saving)
-        .on_click(cx.listener(move |this, _, _, cx| {
-            this.edit_draft(&r_peer, cx, |d| d.set_provider(&r_pid, false, &r_order));
-        }));
-        let header = h_flex()
+        let stop_tip = format!("Stop sharing {pid} with {}", peer.name);
+        let stop =
+            kit::quiet_danger_btn(kit::keyed("provider-remove", row_key.clone()), !saving, p)
+                .text_xs()
+                .child(kit::icon(IconName::Trash, 12., p.danger.opacity(0.8)))
+                .child("Stop sharing")
+                .tooltip(move |window, cx| kit::wrap_tip(stop_tip.clone()).build(window, cx))
+                .when(!saving, |el| {
+                    el.on_click(cx.listener(move |this, _, _, cx| {
+                        this.edit_draft(&r_peer, cx, |d| d.set_provider(&r_pid, false, &r_order));
+                    }))
+                });
+        // Closed, the provider is one line: what is shared and how much of
+        // its limit is used. It stays open while it needs attention: just
+        // added, a limit of it being edited, or a chosen model gone.
+        let editing_here = self
+            .sharing
+            .edit
+            .as_ref()
+            .is_some_and(|e| e.peer == peer.id && e.scope.provider_id == pid);
+        let added = shared(&access.outgoing.grant, &pid).is_none();
+        let gone_any = match &selection {
+            ModelSelection::Selected { model_ids } => model_ids
+                .iter()
+                .any(|s| !provider.models.iter().any(|m| &m.model_id == s)),
+            ModelSelection::All => false,
+        };
+        let forced = editing_here || added || gone_any;
+        let open = forced || self.sharing.open_providers.contains(&row_key);
+        let own_limits = provider
+            .models
+            .iter()
+            .filter(|m| limited(&m.model_id))
+            .count();
+        let usage_line = usage_meter(access.outgoing.quota(&QuotaScope::provider(&pid)), p);
+        let (t_key, t_open) = (row_key.clone(), open);
+        let summary = h_flex()
+            .id(kit::keyed("provider-line", row_key.clone()))
+            .debug_selector({
+                let pid = pid.clone();
+                move || format!("provider-line-{pid}")
+            })
             .gap_2()
             .px_3()
-            .py_1p5()
-            .bg(p.card_hover)
-            .border_b_1()
-            .border_color(divider)
+            .py_2()
+            // Its hover fill follows the card's rounded corners (a clip is
+            // square).
+            .rounded_t(px(9.))
+            .when(!open, |el| el.rounded_b(px(9.)))
+            .when(!forced, |el| {
+                el.cursor_pointer()
+                    .hover(|s| s.bg(p.card_hover))
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        if t_open {
+                            this.sharing.open_providers.remove(&t_key);
+                        } else {
+                            this.sharing.open_providers.insert(t_key.clone());
+                        }
+                        cx.notify();
+                    }))
+            })
             .child(kit::provider_icon(&pid, 16., p.text))
             .child(
                 div()
@@ -1930,6 +2188,37 @@ impl QmtApp {
                     .text_color(p.text)
                     .child(pid.clone()),
             )
+            .child(
+                div()
+                    .flex_none()
+                    .text_xs()
+                    .text_color(if all { p.muted } else { p.accent })
+                    .child(models_label.clone()),
+            )
+            .child(div().flex_1())
+            .when(own_limits > 0, |el| {
+                el.child(div().text_xs().text_color(p.dim).child(format!(
+                    "+{own_limits} model limit{}",
+                    if own_limits == 1 { "" } else { "s" }
+                )))
+            })
+            .child(usage_line)
+            .child(kit::icon(
+                if open {
+                    IconName::ChevronDown
+                } else {
+                    IconName::ChevronRight
+                },
+                13.,
+                if forced { p.border } else { p.dim },
+            ));
+        // Open: its controls, then one line per limit.
+        let header = h_flex()
+            .gap_2()
+            .px_3()
+            .py_1p5()
+            .border_t_1()
+            .border_color(divider)
             .child(models_btn)
             .children(add_limit)
             .child(div().flex_1())
@@ -2054,8 +2343,11 @@ impl QmtApp {
             .border_1()
             .border_color(p.border)
             .bg(p.card)
-            .child(header)
-            .child(body)
+            .child(summary)
+            .when(open, |el| {
+                el.child(header)
+                    .child(body.border_t_1().border_color(divider))
+            })
     }
 
     fn open_models_modal(
@@ -2441,7 +2733,7 @@ impl QmtApp {
                                 fraction.max(if fraction > 0. { 0.02 } else { 0. }),
                             )),
                         ))
-                        .child(subtle_text(p).child(access::usage_line(q, now_ms())))
+                        .child(usage_text(&key, q, p))
                 }
                 Some(q) => h_flex()
                     .flex_1()
@@ -2449,9 +2741,9 @@ impl QmtApp {
                     .gap_2()
                     .text_xs()
                     .text_color(p.muted)
-                    .child("No limit")
+                    .child(div().flex_none().child("No limit"))
                     .when(q.usage.used() > 0, |el| {
-                        el.child("·").child(access::usage_line(q, now_ms()))
+                        el.child("·").child(usage_text(&key, q, p))
                     }),
                 None => h_flex()
                     .flex_1()
@@ -2774,124 +3066,170 @@ fn direction_label(outgoing: bool, name: &str) -> String {
     }
 }
 
-/// Heading of one direction block: its arrow in a small tile, then the label.
-fn direction_title(outgoing: bool, name: &str, p: &Palette) -> Div {
-    h_flex()
-        .gap_2()
-        .child(
-            div()
-                .flex_none()
-                .size(px(20.))
-                .flex()
-                .items_center()
-                .justify_center()
-                .rounded(px(6.))
-                .bg(p.chip)
-                .child(kit::icon(direction_icon(outgoing), 13., p.text)),
-        )
-        .child(
-            div()
-                .text_sm()
-                .font_semibold()
-                .child(direction_label(outgoing, name)),
-        )
-}
-
-/// Bordered block holding one direction of a peer's sharing.
-fn direction_block(p: &Palette) -> Div {
-    let (_, surface) = kit::subtle(p);
-    v_flex()
-        .p_3()
-        .rounded(px(12.))
-        .border_1()
-        .border_color(p.border)
-        .bg(surface)
-}
-
 /// The peer's side: what it lets this machine use. Read-only.
 fn incoming_view(peer: &PeerView, access: &PeerAccess, p: &Palette) -> Div {
     let name = peer.name.clone();
-    let title = v_flex()
-        .gap_0p5()
-        .child(direction_title(false, &name, p))
-        .child(subtle_text(p).child(format!(
-            "What {name} lets you use on it. Set on {name}; read-only here."
-        )));
+    let tip = format!("What {name} lets you use on it. Set on {name}; read-only here.");
+    let title = h_flex()
+        .id(SharedString::from(format!("incoming-title-{}", peer.id)))
+        .gap_3()
+        .child(
+            div()
+                .flex_1()
+                .min_w_0()
+                .text_sm()
+                .font_semibold()
+                .child(format!("What {name} lets you use")),
+        )
+        .child(div().text_xs().text_color(p.dim).child("read-only"))
+        .tooltip(move |window, cx| kit::wrap_tip(tip.clone()).build(window, cx));
+    // A read-only value where the outgoing side has a control.
+    let value = |text: String| {
+        div()
+            .flex_none()
+            .px_2p5()
+            .text_sm()
+            .text_color(p.muted)
+            .child(text)
+    };
+    let note = |text: String| subtle_text(p).child(text);
     let body = match &access.incoming {
         Some(Incoming::Granted { effective, quotas }) => {
-            let mut can: Vec<&str> = Vec::new();
-            if effective.sessions {
-                can.push("Sessions");
-            }
-            if effective.filesystem {
-                can.push("Files");
-            }
-            if effective.shell {
-                can.push("Shell");
-            }
-            let lead = match effective.mode {
-                access::AccessMode::Full => format!("Full access to {name}."),
-                access::AccessMode::Custom if can.is_empty() && effective.providers.is_empty() => {
-                    "Nothing yet.".to_string()
-                }
-                access::AccessMode::Custom => String::new(),
+            let full = effective.mode == access::AccessMode::Full;
+            let level: u8 = match (effective.sessions, effective.filesystem, effective.shell) {
+                (true, true, true) => 3,
+                (true, true, false) => 2,
+                (true, false, _) => 1,
+                _ => 0,
             };
-            v_flex()
-                .gap_1p5()
-                .when(!lead.is_empty(), |el| el.child(subtle_text(p).child(lead)))
-                .when(!can.is_empty(), |el| {
-                    el.child(
+            const LEVELS: [&str; 4] = [
+                "Models only",
+                "Sessions",
+                "Sessions and files",
+                "Sessions, files and shell",
+            ];
+            let providers = effective.providers.iter().map(|pg| {
+                let pid = pg.provider_id.clone();
+                let quota = |model: Option<&str>| {
+                    quotas.iter().find(|q| {
+                        q.scope.provider_id == pid && q.scope.model_id.as_deref() == model
+                    })
+                };
+                let model_limits: Vec<&PeerQuota> = quotas
+                    .iter()
+                    .filter(|q| {
+                        q.scope.provider_id == pid
+                            && q.scope.model_id.is_some()
+                            && q.limit != QuotaLimit::Unlimited
+                    })
+                    .collect();
+                let models_label = match &pg.models {
+                    ModelSelection::All => "All models".to_string(),
+                    ModelSelection::Selected { model_ids } => {
+                        let n = model_ids.len();
+                        format!("{n} model{}", if n == 1 { "" } else { "s" })
+                    }
+                };
+                let models_tip = match &pg.models {
+                    ModelSelection::All => None,
+                    ModelSelection::Selected { model_ids } => Some(model_ids.join(", ")),
+                };
+                v_flex()
+                    .rounded(px(10.))
+                    .overflow_hidden()
+                    .border_1()
+                    .border_color(p.border)
+                    .bg(p.card)
+                    .child(
                         h_flex()
-                            .gap_1()
-                            .children(can.into_iter().map(|c| kit::chip(c, p))),
+                            .id(SharedString::from(format!("incoming-{}-{pid}", peer.id)))
+                            .gap_2()
+                            .px_3()
+                            .py_2()
+                            .child(kit::provider_icon(&pid, 16., p.text))
+                            .child(
+                                div()
+                                    .min_w_0()
+                                    .truncate()
+                                    .text_sm()
+                                    .font_semibold()
+                                    .child(pid.clone()),
+                            )
+                            .child(
+                                div()
+                                    .flex_none()
+                                    .text_xs()
+                                    .text_color(p.muted)
+                                    .child(models_label),
+                            )
+                            .child(div().flex_1())
+                            .child(usage_meter(quota(None), p))
+                            .when_some(models_tip, |el, tip| {
+                                el.tooltip(move |window, cx| {
+                                    kit::wrap_tip(tip.clone()).build(window, cx)
+                                })
+                            }),
                     )
+                    // A model with a limit of its own: one dim line each.
+                    .children(model_limits.into_iter().map(|q| {
+                        h_flex()
+                            .gap_2()
+                            .px_3()
+                            .py_1p5()
+                            .border_t_1()
+                            .border_color(kit::subtle(p).0)
+                            .child(
+                                div()
+                                    .flex_1()
+                                    .min_w_0()
+                                    .truncate()
+                                    .pl(px(24.))
+                                    .text_xs()
+                                    .text_color(p.muted)
+                                    .child(q.scope.model_id.clone().unwrap_or_default()),
+                            )
+                            .child(usage_meter(Some(q), p))
+                    }))
+            });
+            v_flex()
+                .gap_1()
+                .child(titled_row(
+                    "Access",
+                    Some((
+                        access_said(if full { "full" } else { "custom" }, &name, &name, false),
+                        &name,
+                    )),
+                    value(if full { "Full access" } else { "Custom" }.into()),
+                    p,
+                ))
+                .when(!full, |el| {
+                    el.child(titled_row(
+                        "Tools",
+                        Some((tools_said(level, &name, false), &name)),
+                        value(LEVELS[level as usize].into()),
+                        p,
+                    ))
+                    .child(setting_row(
+                        "Models",
+                        if effective.providers.is_empty() {
+                            value("None".into())
+                        } else {
+                            div()
+                        },
+                        p,
+                    ))
+                    .child(v_flex().gap_2().children(providers))
                 })
-                .children(effective.providers.iter().map(|pg| {
-                    let limits: Vec<&PeerQuota> = quotas
-                        .iter()
-                        .filter(|q| q.scope.provider_id == pg.provider_id)
-                        .collect();
-                    v_flex()
-                        .gap_0p5()
-                        .child(
-                            h_flex()
-                                .gap_2()
-                                .text_xs()
-                                .child(div().font_semibold().child(pg.provider_id.clone()))
-                                .child(div().text_color(p.muted).child(match &pg.models {
-                                    ModelSelection::All => "all models".to_string(),
-                                    ModelSelection::Selected { model_ids } => model_ids.join(", "),
-                                })),
-                        )
-                        .children(
-                            limits
-                                .into_iter()
-                                .filter(|q| q.limit != QuotaLimit::Unlimited)
-                                .map(|q| {
-                                    subtle_text(p).child(format!(
-                                        "{}: {} · {}",
-                                        q.scope
-                                            .model_id
-                                            .clone()
-                                            .unwrap_or_else(|| "All models".into()),
-                                        q.limit.label(),
-                                        access::usage_line(q, now_ms())
-                                    ))
-                                }),
-                        )
-                }))
         }
-        Some(Incoming::Denied) => v_flex().child(subtle_text(p).child(format!(
+        Some(Incoming::Denied) => v_flex().child(note(format!(
             "Nothing. {name} has not shared anything with this machine."
         ))),
-        Some(Incoming::Unavailable) | None => {
-            v_flex().child(subtle_text(p).child(if peer.online {
-                format!("Could not ask {name} right now.")
-            } else {
-                format!("Unknown while {name} is offline.")
-            }))
-        }
-        Some(Incoming::Incompatible) => v_flex().child(subtle_text(p).child(format!(
+        Some(Incoming::Unavailable) | None => v_flex().child(note(if peer.online {
+            format!("Could not ask {name} right now.")
+        } else {
+            format!("Unknown while {name} is offline.")
+        })),
+        Some(Incoming::Incompatible) => v_flex().child(note(format!(
             "{name} runs an older QueryMT that cannot report what it shares."
         ))),
     };
@@ -3679,6 +4017,33 @@ mod tests {
         gpui_kit::VisualTestContext::from_window(h.handle, cx).debug_bounds(id)
     }
 
+    /// The dialog is as tall as its content, never past its limit; an
+    /// unsaved change brings the save bar, which stays inside it.
+    #[gpui_kit::test]
+    fn the_dialog_fits_its_content_up_to_its_limit(cx: &mut gpui_kit::TestAppContext) {
+        let h = harness(cx);
+        h.render(cx);
+        let empty = bounds(&h, cx, "machine-dialog").expect("the dialog");
+        assert!(
+            empty.size.height < gpui_kit::px(super::MODAL_H - 100.),
+            "No access fits its few rows: {empty:?}"
+        );
+        cx.update(|cx| {
+            h.app.update(cx, |app, cx| {
+                app.edit_draft("peer-a-id", cx, |d| d.set_mode("custom"));
+            })
+        });
+        h.render(cx);
+        let custom = bounds(&h, cx, "machine-dialog").expect("the dialog");
+        assert!(custom.size.height > empty.size.height, "grows with Custom");
+        assert!(custom.size.height <= gpui_kit::px(super::MODAL_H));
+        let bar = bounds(&h, cx, "machine-save-bar").expect("the save bar");
+        assert!(
+            bar.bottom() <= custom.bottom() + gpui_kit::px(1.),
+            "inside the dialog"
+        );
+    }
+
     /// The Full warning wraps inside the dialog instead of running past its
     /// edge, where the end of the sentence could not be read.
     #[gpui_kit::test]
@@ -3896,6 +4261,11 @@ mod tests {
             })
         });
         h.render(cx);
-        assert_eq!(bounds(&h, cx, "machine-dialog"), Some(before));
+        let after = bounds(&h, cx, "machine-dialog").expect("the dialog");
+        assert_eq!(
+            (after.origin, after.size.width),
+            (before.origin, before.size.width),
+            "grows downward only"
+        );
     }
 }

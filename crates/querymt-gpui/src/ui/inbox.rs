@@ -81,6 +81,125 @@ fn tones(p: &Palette) -> Tones {
     }
 }
 
+/// Files of an acceptance listed before "N more files".
+const ACCEPT_FILES: usize = 8;
+
+/// What an acceptance asks to merge: the delegation's objective and
+/// delegate (when the session knows them), the result commit, and the files
+/// the agent's review says it changes.
+fn accept_body(
+    ask: &crate::session::accept::AcceptAsk,
+    delegation: Option<&crate::session::accept::DelegationRef>,
+    p: &Palette,
+    t: &Tones,
+    flat: bool,
+    cx: &App,
+) -> AnyElement {
+    let mono = kit::mono_family(cx);
+    let code = kit::mono_px(cx, 12.);
+    let commit = ask
+        .result_commit
+        .as_deref()
+        .unwrap_or(&ask.args.result_commit);
+    let objective = delegation.and_then(|d| d.objective.clone());
+    let agent = delegation.and_then(|d| d.agent.clone());
+    // As the transcript's card lists them: the folder dim, the name bright,
+    // the change as a letter.
+    let files = ask.changed.iter().take(ACCEPT_FILES).map(|c| {
+        let (dir, name) = kit::split_path(&c.path);
+        let (mark, tone) = kit::change_mark(&c.kind, p);
+        h_flex()
+            .gap_2()
+            .child(
+                h_flex()
+                    .flex_1()
+                    .min_w_0()
+                    .overflow_hidden()
+                    .when(!dir.is_empty(), |el| {
+                        el.child(
+                            div()
+                                .min_w_0()
+                                .truncate()
+                                .text_color(p.dim)
+                                .child(dir.to_owned()),
+                        )
+                    })
+                    .child(div().flex_none().child(name.to_owned())),
+            )
+            .child(
+                div()
+                    .flex_none()
+                    .w(code)
+                    .font_semibold()
+                    .text_color(tone)
+                    .child(mark),
+            )
+    });
+    let hidden = ask.changed.len().saturating_sub(ACCEPT_FILES);
+    v_flex()
+        .debug_selector(|| "accept-request".into())
+        .mt_3()
+        .gap_2()
+        .child(
+            h_flex()
+                .gap_2()
+                .items_start()
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .text_sm()
+                        .text_color(if objective.is_some() { p.text } else { p.muted })
+                        .child(
+                            objective.unwrap_or_else(|| {
+                                format!("Delegation {}", ask.args.delegation_id)
+                            }),
+                        ),
+                )
+                .children(agent.map(|agent| badge(agent, flat, p, t))),
+        )
+        .child(
+            h_flex()
+                .gap_2()
+                .text_xs()
+                .text_color(p.dim)
+                .child("result")
+                .child(
+                    div()
+                        .font_family(mono.clone())
+                        .text_size(code)
+                        .text_color(p.muted)
+                        .child(crate::session::worktree_reply::short_sha(commit)),
+                ),
+        )
+        .when(!ask.changed.is_empty(), |el| {
+            el.child(
+                v_flex()
+                    .debug_selector(|| "accept-request-files".into())
+                    .gap_0p5()
+                    .font_family(mono.clone())
+                    .text_size(code)
+                    .text_color(p.text)
+                    .children(files)
+                    .when(hidden > 0, |el| {
+                        el.child(div().text_color(p.dim).child(format!(
+                            "… {hidden} more {}",
+                            if hidden == 1 { "file" } else { "files" }
+                        )))
+                    }),
+            )
+        })
+        .when(ask.reviewed && ask.changed.is_empty(), |el| {
+            el.child(
+                div()
+                    .text_xs()
+                    .text_color(p.dim)
+                    .child("The result changes no files."),
+            )
+        })
+        .into_any_element()
+}
+
 /// Desktop `.badge` (`flat`: the Inbox page's faint-fill variant).
 fn badge(text: impl Into<SharedString>, flat: bool, p: &Palette, t: &Tones) -> Div {
     h_flex()
@@ -700,6 +819,21 @@ impl RequestCards {
             .as_deref()
             .and_then(|s| store.session_summary(&req.agent_id, s))
             .cloned();
+        // An acceptance names a delegation: its objective and delegate, as
+        // the open session knows them.
+        let accepted = match (&req.kind, req.session_id.as_deref()) {
+            (
+                RequestKind::Permission {
+                    accept: Some(ask), ..
+                },
+                Some(session),
+            ) => store
+                .with_session(&SessionKey::new(&req.agent_id, session), cx, |view| {
+                    view.delegations.get(&ask.args.delegation_id).cloned()
+                })
+                .flatten(),
+            _ => None,
+        };
 
         let collapsed = page
             && self
@@ -869,7 +1003,12 @@ impl RequestCards {
         // ---- body
         let mut body: Vec<AnyElement> = Vec::new();
         if !collapsed {
-            if let RequestKind::Permission { summary, .. } = &req.kind
+            if let RequestKind::Permission {
+                accept: Some(ask), ..
+            } = &req.kind
+            {
+                body.push(accept_body(ask, accepted.as_ref(), &p, &t, flat, cx));
+            } else if let RequestKind::Permission { summary, .. } = &req.kind
                 && !summary.is_empty()
             {
                 let (fill, border) = summary_fill(&p);

@@ -45,11 +45,15 @@ mkdir -p "$WORK" "$OUT/appimage" "$OUT/deb"
 # The app icon at each hicolor size, so desktops do not shrink the 256 px one
 # (up to 32 px the packaged icons use the small tilted-cell artwork).
 install_icons() {
+  # mkdir + install -m, not `install -D`: the release script tests run this on
+  # macOS, where BSD install does not create the directories.
   for size in 16 24 32 48; do
-    install -Dm644 "packaging/icons/${size}x${size}.png" \
+    mkdir -p "$1/usr/share/icons/hicolor/${size}x${size}/apps"
+    install -m644 "packaging/icons/${size}x${size}.png" \
       "$1/usr/share/icons/hicolor/${size}x${size}/apps/querymt-gpui.png"
   done
-  install -Dm644 packaging/icons/128x128@2x.png \
+  mkdir -p "$1/usr/share/icons/hicolor/256x256/apps"
+  install -m644 packaging/icons/128x128@2x.png \
     "$1/usr/share/icons/hicolor/256x256/apps/querymt-gpui.png"
 }
 

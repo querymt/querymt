@@ -1,0 +1,54 @@
+# Generated from an Unsloth model guide (https://unsloth.ai/docs) by scripts/recipes/unsloth.py.
+# Do not edit by hand; change the spec in scripts/recipes/unsloth/models and re-run the generator.
+format = 1
+id = "qwen38-27b-ud-iq3-xxs"
+title = "Qwen3.8 27B UD-IQ3_XXS, 12 GB GPU"
+source = "https://unsloth.ai/docs/models/qwen3.8"
+author = "Unsloth"
+license = "Apache-2.0"
+status = "experimental"
+
+[provider]
+factory = "llama_cpp"
+
+[model]
+ref = "hf:unsloth/Qwen3.8-27B-GGUF:Qwen3.8-27B-UD-IQ3_XXS.gguf"
+mmproj = "hf:unsloth/Qwen3.8-27B-GGUF:mmproj-F16.gguf"
+revision = "4af51b3542f775b0a8e4b310bfb3f17e01c306c9"
+size_bytes = 11862468192
+
+[config]
+temperature = 1.0
+top_p = 0.95
+top_k = 20
+min_p = 0.0
+presence_penalty = 0.0
+repeat_penalty = 1.0
+max_tokens = 8192
+flash_attention = "enabled"
+kv_cache_type_k = "q8_0"
+kv_cache_type_v = "q8_0"
+fit_margin_mib = 2560
+
+[[variant]]
+id = "instruct"
+name = "No thinking"
+
+[variant.config]
+temperature = 0.7
+top_p = 0.8
+top_k = 20
+min_p = 0.0
+presence_penalty = 1.5
+repeat_penalty = 1.0
+enable_thinking = false
+
+[[variant]]
+id = "mtp"
+name = "MTP speculative decoding, depth 2"
+
+[variant.config]
+speculative = { type = "mtp", n_max = 2 }
+
+[requires]
+vram_gb = 12

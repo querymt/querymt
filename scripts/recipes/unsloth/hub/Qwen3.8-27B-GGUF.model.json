@@ -1,0 +1,9 @@
+{
+  "id": "unsloth/Qwen3.8-27B-GGUF",
+  "sha": "4af51b3542f775b0a8e4b310bfb3f17e01c306c9",
+  "lastModified": "2026-11-12T02:15:52.000Z",
+  "cardData": {
+    "license": "apache-2.0",
+    "license_name": null
+  }
+}

@@ -10,12 +10,35 @@
   `querymt-agent-delegation` (`RootParts` is `#[doc(hidden)]`; `leading` lists
   extensions ahead of the delegation extension: they start before it and stop
   after it).
+- **Unsloth recipes.** The built-in catalog has 26 recipes generated from
+  Unsloth's guides for Qwen4 35B A3B, Qwen3.8 27B, Qwen3.8 Flash Next,
+  Inkling 2 Mini, GLM-5.3-Flash and DeepSeek-V4-Flash-0731: one recipe for each
+  memory tier, with a "No thinking" variant where the model has one. A recipe
+  cannot set `reasoning_effort`: it is the session's, set in the client.
+
 - **`shell` has a timeout and reports progress.** The optional `timeout_secs`
   argument (default 1800) kills a command that runs too long, with its child
   processes, and returns the output so far with `"timed_out": true`. A running
   command reports progress every 10 seconds, so clients show it and the
   delegation watchdog no longer cancels a delegate for a long quiet command,
   such as a test run piped through `tail`.
+
+### Fixed
+
+- **llama.cpp: a model that does not fit explains itself.** When the memory fit finds no
+  allocation, the model loads with every layer on the device. For a model larger than the
+  device that fails with "null result from llama cpp"; the error now says the fit found
+  nothing and suggests `cpu_moe = true` (or `n_cpu_moe`), `n_gpu_layers`, `fit_min_ctx` or
+  `fit_margin_mib`.
+
+- **llama.cpp: reasoning effort reaches more chat templates.** The effort set in
+  the client was ignored (with a warning in the log) for templates whose levels
+  are not low, medium, (high,) xhigh, such as Qwen4 (low, high, xhigh), GLM-5.3
+  (low, high, max) and DeepSeek-V4 (high, max). The provider now reads the
+  levels a template names and uses the effort's own level, else the next higher
+  one: Medium is `high` on Qwen4, GLM and DeepSeek, Low is `high` on DeepSeek,
+  Max is `max` on GLM and DeepSeek. A template that names both `xhigh` and
+  `max` still gets `xhigh` for Max.
 
 ### Changed
 
@@ -599,6 +622,34 @@
   `querymt-remote`, which also builds `libp2p`, `libp2p-iroh` and `iroh`.
   `querymt-agent` with its `remote` feature and `querymt-agent-mesh` already
   enable it and need no change.
+- **The llama.cpp provider reuses its context between requests.** One context
+  per loaded model is kept, with the tokens it holds, and a request processes
+  only the part of its prompt that the context does not hold, as llama.cpp's
+  server does. Recurrent, hybrid (`qwen35`) and sliding-window models resume
+  from checkpoints. New provider options `cache_prompt` (default `true`) and
+  `ctx_checkpoints` (default `32`, `0` keeps none). A streaming text request
+  whose consumer has gone stops between prompt batches. Speculative decoding
+  (`speculative`) reuses too: the target and the draft context are kept
+  together, checkpointed and restored together, and draft tokens the target
+  rejected are not kept. Requests with images or audio, or with
+  `backend_sampling = true`, are processed whole, as before.
+
+- **BREAKING: llama.cpp usage fields.** `Usage.cache_read` is the number of
+  prompt tokens reused from the kept context and `input_tokens` the rest of
+  the prompt, the tokens processed. A `max_tokens = 0` request on a path that
+  skips prompt processing (plain text, and speculative decoding) only counts
+  the prompt, so `input_tokens` is all of it and `cache_read` is `0`. Requests
+  with tools, and non-streaming structured output, without speculative
+  decoding process the prompt even then, so on a warm context they report
+  `cache_read` apart from `input_tokens`. For llama.cpp the prompt size is
+  `input_tokens + cache_read`; for providers that report cache writes it is
+  `input_tokens + cache_read + cache_write`. Consumers that read
+  `input_tokens` of a llama.cpp response as the prompt size must add
+  `cache_read`.
+- **BREAKING: llama.cpp memory between requests.** The context now stays
+  allocated while its model stays loaded, where it was freed after each
+  request. Set `cache_prompt = false` to restore the old behavior.
+
 - **Long `shell` output keeps its end.** Output over the tool output limits now
   keeps the exit status and the last lines of stdout and stderr, instead of the
   first 50 KB of the JSON result. The complete output is saved as plain text.
@@ -801,6 +852,19 @@
     gains `--type <TYPE>` (default `llama_cpp`); `qmt recipes list` and
     `show` show the provider type, the pin and the providers that run each
     recipe.
+
+- **llama.cpp MoE expert placement and larger-than-RAM models.** New `llama_cpp`
+  keys `cpu_moe` (`-cmoe`), `n_cpu_moe` (`-ncmoe`) and `no_host`
+  (`--no-host`); `cpu_moe` and `n_cpu_moe` are shortcuts for `override_tensor`
+  entries on the expert tensors, and setting both is rejected. The bundled
+  llama.cpp is now b13075: with `moe_cache_mib` set, a model whose
+  memory-mapped host experts exceed 1.2 times the available memory streams them
+  from disk with direct I/O (Linux and Windows; not with `load_mode` `none`,
+  `mlock` or `dio`, which do not map the file; `LLAMA_MOE_CACHE_DIRECT_IO` forces
+  it on or off). `moe_cache_mib` now logs a warning at load when the model has no
+  experts, no GPU is available, or every layer is offloaded with no tensor
+  override. See
+  `docs/docs/core/available-providers.md`.
 
 - **llama.cpp load options.** New `llama_cpp` keys: `load_mode`
   (`auto|none|mmap|mlock|mmap+mlock|dio`), `lazy_mode` (`on|auto|off`),

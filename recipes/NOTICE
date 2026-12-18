@@ -14,4 +14,12 @@ it was made from in its `source` field and carries `author = "club-3090 contribu
 registry entries become recipe documents) and drops options QueryMT has no counterpart for; the list of
 what was converted and what was not is recipes/club-3090/REPORT.md.
 
-Recipes outside recipes/club-3090/ are QueryMT's own.
+The recipes under recipes/unsloth/ are generated from the model guides of Unsloth
+(https://unsloth.ai/docs/models). They take the guides' recommended settings (sampler values, memory
+tiers, reasoning modes). The model files, sizes and licenses come from the Hugging Face repositories
+named in recipes/unsloth/REPORT.md, each pinned to the commit named there. Each recipe carries
+`author = "Unsloth"`, and its `license` is the license of the model weights, from the repository's
+model card. The generator is scripts/recipes/unsloth.py; what was generated and what was left out is
+recipes/unsloth/REPORT.md.
+
+Recipes outside recipes/club-3090/ and recipes/unsloth/ are QueryMT's own.

@@ -1,0 +1,51 @@
+# DeepSeek-V4-Flash-0731 (284B MoE, 13B active). Source: https://unsloth.ai/docs/models/deepseek-v4
+id: deepseek-v4-flash-0731
+title: DeepSeek-V4-Flash-0731
+page: https://unsloth.ai/docs/models/deepseek-v4
+repo: unsloth/DeepSeek-V4-Flash-0731-GGUF
+
+caveats:
+  - "Most weights live in system RAM, so speed depends on RAM bandwidth. The RAM figures are estimates for one 24 GB GPU, not measurements."
+
+# Think High is the model's default. DeepSeek recommends top_p 1.0, and 0.95 for agentic use.
+config:
+  n_ctx: 65536
+  temperature: 1.0
+  top_p: 1.0
+  min_p: 0.01
+  max_tokens: 16384
+
+variants:
+  - id: agentic
+    name: Agentic sampling
+    config: { top_p: 0.95 }
+  - id: instruct
+    name: No thinking
+    config: { enable_thinking: false }
+  # Unsloth: for Think Max, set the context to at least 384K tokens. The effort itself is the
+  # session's (set Max in the client); this variant only gives it the room.
+  - id: ctx-384k
+    name: 384K context, for Think Max
+    config: { n_ctx: 393216 }
+
+# One 24 GB GPU plus system RAM. Unsloth recommends UD-IQ3_XXS (103 GB) with at least 110 GB of
+# memory in total.
+tiers:
+  - quant: UD-IQ1_S
+    vram_gb: 24
+    ram_gb: 96
+  - quant: UD-IQ2_XXS
+    vram_gb: 24
+    ram_gb: 96
+  - quant: UD-IQ3_XXS
+    vram_gb: 24
+    ram_gb: 128
+  - quant: UD-Q4_K_XL
+    vram_gb: 24
+    ram_gb: 192
+
+waiting:
+  - what: DSpark drafter (dspark-DeepSeek-V4-Flash-0731-Q8_0.gguf)
+    reason: needs the DSpark speculative type in the llama_cpp provider (Phase 5); it also needs about 10 GB more memory.
+  - what: DeepSeek-V4.1-Flash-1017
+    reason: not generated; its smallest quant is 233 GB, beyond the 192 GB tier.

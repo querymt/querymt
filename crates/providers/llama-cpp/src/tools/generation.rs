@@ -1,10 +1,11 @@
 use crate::chat_format::parse_assistant_format_with_tools;
 use crate::common_chat::ChatTemplateResult;
 use crate::config::LlamaCppConfig;
-use crate::generation::decode_token_piece;
+use crate::generation::{decode_token_piece, release_after_failure};
 use crate::lora::Models;
 use crate::multimodal::MediaInputs;
 use crate::response::{GeneratedText, GenerationTermination};
+use crate::text_context::TargetSlot;
 use crate::tools::prefill::prefill_for_tool_generation;
 use crate::tools::sampler::{SamplingParams, build_structured_sampler, build_tool_sampler};
 use llama_cpp_2::llama_batch::LlamaBatch;
@@ -14,13 +15,36 @@ use querymt_utils::str_utils::{truncate_str, truncate_str_tail};
 use std::collections::HashSet;
 
 /// Generate text with grammar-constrained sampling for tool calls.
-pub(crate) fn generate_with_tools(
-    models: Models<'_>,
+pub(crate) fn generate_with_tools<'m>(
+    models: Models<'m>,
     cfg: &LlamaCppConfig,
     result: &ChatTemplateResult,
     max_tokens: u32,
     temperature: Option<f32>,
     media: MediaInputs<'_>,
+    mut slot: Option<&mut TargetSlot<'m>>,
+) -> Result<GeneratedText, LLMError> {
+    let outcome = generate_with_tools_inner(
+        models,
+        cfg,
+        result,
+        max_tokens,
+        temperature,
+        media,
+        slot.as_deref_mut(),
+    );
+    release_after_failure(slot, &outcome);
+    outcome
+}
+
+fn generate_with_tools_inner<'m>(
+    models: Models<'m>,
+    cfg: &LlamaCppConfig,
+    result: &ChatTemplateResult,
+    max_tokens: u32,
+    temperature: Option<f32>,
+    media: MediaInputs<'_>,
+    slot: Option<&mut TargetSlot<'m>>,
 ) -> Result<GeneratedText, LLMError> {
     let model = models.target;
     let MediaInputs {
@@ -56,6 +80,8 @@ pub(crate) fn generate_with_tools(
             max_tokens,
             temperature,
             Some(sampler),
+            slot,
+            &|| false,
             |token| {
                 let piece = decode_token_piece(model, &mut decoder, &preserved, token)?;
                 reasoning.observe(&piece);
@@ -79,7 +105,7 @@ pub(crate) fn generate_with_tools(
             usage: Usage {
                 input_tokens: stats.input_tokens,
                 output_tokens,
-                cache_read: 0,
+                cache_read: stats.cache_read,
                 cache_write: 0,
                 reasoning_tokens,
                 cache_write_tiers: None,
@@ -87,7 +113,15 @@ pub(crate) fn generate_with_tools(
             termination: stats.termination,
         });
     }
-    let mut state = prefill_for_tool_generation(models, cfg, &result.prompt, max_tokens, media)?;
+    let mut state = prefill_for_tool_generation(
+        models,
+        cfg,
+        &result.prompt,
+        max_tokens,
+        media,
+        slot,
+        &|| false,
+    )?;
 
     log::debug!(
         "Generating with tools: input_tokens={}, max_tokens={}, has_multimodal={}",
@@ -102,7 +136,7 @@ pub(crate) fn generate_with_tools(
             usage: Usage {
                 input_tokens: state.input_tokens,
                 output_tokens: 0,
-                cache_read: 0,
+                cache_read: state.cache_read,
                 cache_write: 0,
                 reasoning_tokens: 0,
                 cache_write_tiers: None,
@@ -154,8 +188,9 @@ pub(crate) fn generate_with_tools(
         max_tokens
     );
 
+    let kept = state.holder.kept();
     while state.n_cur < state.n_len_total {
-        let token = sampler.sample(&state.ctx, batch.n_tokens() - 1);
+        let token = sampler.sample(&kept.ctx, batch.n_tokens() - 1);
         if model.vocab().is_eog(token) {
             eog_hit = true;
             termination = GenerationTermination::Eog;
@@ -195,21 +230,23 @@ pub(crate) fn generate_with_tools(
         output_tokens += 1;
         reasoning.observe(&chunk);
 
-        state
-            .ctx
+        kept.ctx
             .decode(&mut batch)
             .map_err(crate::context::decode_error)?;
+        // The token is part of the context now.
+        kept.tokens.push(token);
 
         if let Some(forced) = thinking_budget.as_mut().and_then(|b| b.observe(&chunk))
             && let Some(added) = crate::generation::force_text(
                 model,
-                &mut state.ctx,
+                &mut kept.ctx,
                 &mut batch,
                 state.n_batch,
                 &mut sampler,
                 forced,
                 &mut state.n_cur,
                 state.n_len_total,
+                &mut kept.tokens,
             )?
         {
             output.push_str(forced);
@@ -248,7 +285,7 @@ pub(crate) fn generate_with_tools(
         usage: Usage {
             input_tokens: state.input_tokens,
             output_tokens,
-            cache_read: 0,
+            cache_read: state.cache_read,
             cache_write: 0,
             reasoning_tokens,
             cache_write_tiers: None,

@@ -1,0 +1,44 @@
+# GLM-5.3-Flash (320B MoE, 18B active). Source: https://unsloth.ai/docs/models/glm-5.3-flash
+id: glm-5.3-flash
+title: GLM-5.3-Flash
+page: https://unsloth.ai/docs/models/glm-5.3-flash
+repo: unsloth/GLM-5.3-Flash-GGUF
+mmproj: mmproj-F16.gguf
+
+caveats:
+  - "Most weights live in system RAM, so speed depends on RAM bandwidth. The RAM figures are estimates for one 24 GB GPU, not measurements."
+
+# The model always thinks (Max effort by default); it has no non-thinking mode. The reasoning
+# effort (low, high, max) is the session's, set in the client, not the recipe's.
+config:
+  n_ctx: 65536
+  temperature: 1.0
+  top_p: 0.95
+  max_tokens: 16384
+
+variants:
+  - id: deepswe
+    name: DeepSWE sampling
+    config: { temperature: 0.95, top_p: 1.0 }
+
+# One 24 GB GPU plus system RAM. RAM is about the file size minus what the GPU holds (10-14 GB),
+# plus room for the context and the system.
+tiers:
+  - quant: UD-IQ1_S
+    vram_gb: 24
+    ram_gb: 96
+  - quant: UD-IQ2_XXS
+    vram_gb: 24
+    ram_gb: 128
+  - quant: UD-IQ3_XXS
+    vram_gb: 24
+    ram_gb: 128
+  - quant: UD-IQ4_XS
+    vram_gb: 24
+    ram_gb: 192
+
+waiting:
+  - what: MTP (n=2)
+    reason: Unsloth documents it for its own llama.cpp branch; it is not verified on the llama.cpp QueryMT bundles (Phase 5).
+  - what: UD-Q3_K_XL (148 GB) and larger quants
+    reason: not generated; they need more than the 192 GB RAM tier (UD-Q4_K_XL is 200 GB).
