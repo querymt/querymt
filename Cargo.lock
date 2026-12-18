@@ -14475,7 +14475,7 @@ dependencies = [
 
 [[package]]
 name = "qmacp"
-version = "1.1.0"
+version = "1.2.0"
 dependencies = [
  "agent-client-protocol",
  "anyhow",
@@ -14498,7 +14498,7 @@ dependencies = [
 
 [[package]]
 name = "qmcp"
-version = "1.1.0"
+version = "1.2.0"
 dependencies = [
  "anyhow",
  "axum",
@@ -14526,7 +14526,7 @@ dependencies = [
 
 [[package]]
 name = "qmt-alibaba"
-version = "1.1.0"
+version = "1.2.0"
 dependencies = [
  "extism-pdk",
  "http 1.6.0",
@@ -14541,7 +14541,7 @@ dependencies = [
 
 [[package]]
 name = "qmt-anthropic"
-version = "1.1.0"
+version = "1.2.0"
 dependencies = [
  "base64 0.23.1",
  "extism-pdk",
@@ -14558,7 +14558,7 @@ dependencies = [
 
 [[package]]
 name = "qmt-codex"
-version = "1.1.0"
+version = "1.2.0"
 dependencies = [
  "base64 0.23.1",
  "extism-pdk",
@@ -14577,7 +14577,7 @@ dependencies = [
 
 [[package]]
 name = "qmt-deepseek"
-version = "1.1.0"
+version = "1.2.0"
 dependencies = [
  "extism-pdk",
  "http 1.6.0",
@@ -14592,7 +14592,7 @@ dependencies = [
 
 [[package]]
 name = "qmt-google"
-version = "1.1.0"
+version = "1.2.0"
 dependencies = [
  "base64 0.23.1",
  "extism-pdk",
@@ -14608,7 +14608,7 @@ dependencies = [
 
 [[package]]
 name = "qmt-groq"
-version = "1.1.0"
+version = "1.2.0"
 dependencies = [
  "extism-pdk",
  "http 1.6.0",
@@ -14623,7 +14623,7 @@ dependencies = [
 
 [[package]]
 name = "qmt-izwi"
-version = "1.1.0"
+version = "1.2.0"
 dependencies = [
  "async-trait",
  "base64 0.23.1",
@@ -14639,7 +14639,7 @@ dependencies = [
 
 [[package]]
 name = "qmt-kimi-code"
-version = "1.1.0"
+version = "1.2.0"
 dependencies = [
  "extism-pdk",
  "http 1.6.0",
@@ -14656,7 +14656,7 @@ dependencies = [
 
 [[package]]
 name = "qmt-llama-cpp"
-version = "1.1.0"
+version = "1.2.0"
 dependencies = [
  "async-trait",
  "chrono",
@@ -14687,7 +14687,7 @@ dependencies = [
 
 [[package]]
 name = "qmt-mistral"
-version = "1.1.0"
+version = "1.2.0"
 dependencies = [
  "extism-pdk",
  "http 1.6.0",
@@ -14702,7 +14702,7 @@ dependencies = [
 
 [[package]]
 name = "qmt-moonshot"
-version = "1.1.0"
+version = "1.2.0"
 dependencies = [
  "extism-pdk",
  "http 1.6.0",
@@ -14717,7 +14717,7 @@ dependencies = [
 
 [[package]]
 name = "qmt-mrs"
-version = "1.1.0"
+version = "1.2.0"
 dependencies = [
  "async-trait",
  "futures",
@@ -14735,7 +14735,7 @@ dependencies = [
 
 [[package]]
 name = "qmt-ollama"
-version = "1.1.0"
+version = "1.2.0"
 dependencies = [
  "base64 0.23.1",
  "extism-pdk",
@@ -14750,7 +14750,7 @@ dependencies = [
 
 [[package]]
 name = "qmt-openai"
-version = "1.1.0"
+version = "1.2.0"
 dependencies = [
  "base64 0.23.1",
  "either",
@@ -14768,7 +14768,7 @@ dependencies = [
 
 [[package]]
 name = "qmt-openrouter"
-version = "1.1.0"
+version = "1.2.0"
 dependencies = [
  "extism-pdk",
  "http 1.6.0",
@@ -14783,7 +14783,7 @@ dependencies = [
 
 [[package]]
 name = "qmt-xai"
-version = "1.1.0"
+version = "1.2.0"
 dependencies = [
  "base64 0.23.1",
  "extism-pdk",
@@ -14800,7 +14800,7 @@ dependencies = [
 
 [[package]]
 name = "qmt-zai"
-version = "1.1.0"
+version = "1.2.0"
 dependencies = [
  "extism-pdk",
  "http 1.6.0",
@@ -14833,7 +14833,7 @@ dependencies = [
 
 [[package]]
 name = "querymt"
-version = "1.1.0"
+version = "1.2.0"
 dependencies = [
  "anyhow",
  "async-trait",
@@ -14880,7 +14880,7 @@ dependencies = [
 
 [[package]]
 name = "querymt-agent"
-version = "1.1.0"
+version = "1.2.0"
 dependencies = [
  "agent-client-protocol",
  "anyhow",
@@ -14936,7 +14936,7 @@ dependencies = [
 
 [[package]]
 name = "querymt-agent-core"
-version = "1.1.0"
+version = "1.2.0"
 dependencies = [
  "agent-client-protocol",
  "anyhow",
@@ -14970,7 +14970,7 @@ dependencies = [
 
 [[package]]
 name = "querymt-agent-index"
-version = "1.1.0"
+version = "1.2.0"
 dependencies = [
  "arc-swap",
  "gix",
@@ -15023,7 +15023,7 @@ dependencies = [
 
 [[package]]
 name = "querymt-agent-knowledge"
-version = "1.1.0"
+version = "1.2.0"
 dependencies = [
  "glob",
  "hex",
@@ -15047,7 +15047,7 @@ dependencies = [
 
 [[package]]
 name = "querymt-agent-protocol-types"
-version = "1.1.0"
+version = "1.2.0"
 dependencies = [
  "agent-client-protocol-schema",
  "querymt",
@@ -15061,7 +15061,7 @@ dependencies = [
 
 [[package]]
 name = "querymt-agent-py"
-version = "1.1.0"
+version = "1.2.0"
 dependencies = [
  "anyhow",
  "pyo3",
@@ -15074,7 +15074,7 @@ dependencies = [
 
 [[package]]
 name = "querymt-agent-runtime"
-version = "1.1.0"
+version = "1.2.0"
 dependencies = [
  "agent-client-protocol",
  "anyhow",
@@ -15152,7 +15152,7 @@ dependencies = [
 
 [[package]]
 name = "querymt-agent-services"
-version = "1.1.0"
+version = "1.2.0"
 dependencies = [
  "agent-client-protocol",
  "anyhow",
@@ -15214,7 +15214,7 @@ dependencies = [
 
 [[package]]
 name = "querymt-agent-session-core"
-version = "1.1.0"
+version = "1.2.0"
 dependencies = [
  "criterion",
  "proptest",
@@ -15226,7 +15226,7 @@ dependencies = [
 
 [[package]]
 name = "querymt-agent-sqlite"
-version = "1.1.0"
+version = "1.2.0"
 dependencies = [
  "async-trait",
  "log",
@@ -15248,7 +15248,7 @@ dependencies = [
 
 [[package]]
 name = "querymt-cli"
-version = "1.1.0"
+version = "1.2.0"
 dependencies = [
  "anyhow",
  "async-trait",
@@ -15278,7 +15278,7 @@ dependencies = [
 
 [[package]]
 name = "querymt-extism-macros"
-version = "1.1.0"
+version = "1.2.0"
 dependencies = [
  "base64 0.23.1",
  "extism-pdk",
@@ -15292,7 +15292,7 @@ dependencies = [
 
 [[package]]
 name = "querymt-gpui"
-version = "1.1.0"
+version = "1.2.0"
 dependencies = [
  "anstyle-parse",
  "ashpd 0.13.13",
@@ -15369,7 +15369,7 @@ dependencies = [
 
 [[package]]
 name = "querymt-keyring-store"
-version = "1.1.0"
+version = "1.2.0"
 dependencies = [
  "apple-native-keyring-store",
  "async-io",
@@ -15393,7 +15393,7 @@ dependencies = [
 
 [[package]]
 name = "querymt-mobile-ffi"
-version = "1.1.0"
+version = "1.2.0"
 dependencies = [
  "anyhow",
  "async-trait",
@@ -15422,7 +15422,7 @@ dependencies = [
 
 [[package]]
 name = "querymt-native-plugin-fixture"
-version = "1.1.0"
+version = "1.2.0"
 dependencies = [
  "async-trait",
  "base64 0.23.1",
@@ -15439,7 +15439,7 @@ dependencies = [
 
 [[package]]
 name = "querymt-provider-common"
-version = "1.1.0"
+version = "1.2.0"
 dependencies = [
  "dirs 7.0.0",
  "hf-hub 1.0.0",
@@ -15454,7 +15454,7 @@ dependencies = [
 
 [[package]]
 name = "querymt-py"
-version = "1.1.0"
+version = "1.2.0"
 dependencies = [
  "anyhow",
  "async-trait",
@@ -15474,7 +15474,7 @@ dependencies = [
 
 [[package]]
 name = "querymt-recipes"
-version = "1.1.0"
+version = "1.2.0"
 dependencies = [
  "async-trait",
  "base64 0.23.1",
@@ -15497,7 +15497,7 @@ dependencies = [
 
 [[package]]
 name = "querymt-remote"
-version = "1.1.0"
+version = "1.2.0"
 dependencies = [
  "anyhow",
  "async-trait",
@@ -15535,7 +15535,7 @@ dependencies = [
 
 [[package]]
 name = "querymt-service-client"
-version = "1.1.0"
+version = "1.2.0"
 dependencies = [
  "oauth2",
  "querymt-utils",
@@ -15549,7 +15549,7 @@ dependencies = [
 
 [[package]]
 name = "querymt-utils"
-version = "1.1.0"
+version = "1.2.0"
 dependencies = [
  "anthropic-auth",
  "anyhow",
