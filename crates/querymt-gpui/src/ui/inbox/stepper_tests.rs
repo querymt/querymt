@@ -544,13 +544,14 @@ fn the_progress_bar_sits_above_the_question_text(cx: &mut TestAppContext) {
         let copy = bounds(cx, &rig, "request-copy".into()).expect("Copy");
         let question = bounds(cx, &rig, format!("request-detail:{long}")).unwrap();
         assert!(question.size.height > px(30.), "{question:?} wraps");
-        // The bar is above the question text and the header's icons, at the
-        // card's right, so the text never touches it.
+        // The bar is above the question text, so the text never touches it,
+        // and ends a little left of Copy rather than over it.
         assert!(bar.bottom() <= question.top(), "{bar:?} above {question:?}");
         assert!(bar.bottom() <= copy.top(), "{bar:?} above {copy:?}");
-        assert!(
-            bar.right() >= copy.right(),
-            "{bar:?} at the right of {copy:?}"
+        assert_eq!(
+            copy.left() - bar.right(),
+            px(super::STEP_BAR_GAP),
+            "{bar:?} ends left of {copy:?}"
         );
         assert_eq!(bar.size.width, px(super::STEP_BAR_WIDTH));
     }
