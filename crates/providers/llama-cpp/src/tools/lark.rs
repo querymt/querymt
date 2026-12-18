@@ -791,21 +791,7 @@ pub(crate) fn flint_lark(tools: &[Tool], tag: Tag<'_>, tier: Tier) -> Option<Str
         let schema = &tool.function.parameters;
         let (mut required, mut optional) = (Vec::new(), Vec::new());
         for d in declared(schema) {
-            let value = match classify(d.schema) {
-                Kind::Text | Kind::Any => "text_value".to_string(),
-                Kind::Enum(values) => format!("{} vc_t", enum_expr(&values, lark_string)),
-                Kind::Number => "NUMBER vc_t".to_string(),
-                Kind::Bool => "(\"true\" | \"false\") vc_t".to_string(),
-                Kind::Null => "\"null\" vc_t".to_string(),
-                Kind::Array => match tier {
-                    Tier::Schema => format!("{} vc_t", json_schema_expr(d.schema)),
-                    Tier::Generic => "jarray vc_t".to_string(),
-                },
-                Kind::Object => match tier {
-                    Tier::Schema => format!("{} vc_t", json_schema_expr(d.schema)),
-                    Tier::Generic => "jobject vc_t".to_string(),
-                },
-            };
+            let value = tagged_value(d.schema, tier, "vc_t");
             let param = format!("ko_t {} kc_t WS? vo_t {value}", lark_string(d.name));
             if d.required {
                 required.push(param);
@@ -826,6 +812,100 @@ pub(crate) fn flint_lark(tools: &[Tool], tag: Tag<'_>, tier: Tier) -> Option<Str
             let _ = write!(body, " (WS? c{i}_opt)*");
         }
         let _ = writeln!(out, "c{i}: {body}");
+    }
+    Some(out)
+}
+
+/// Lark value of one tagged argument whose raw text ends at `close` (`text_value` holds the
+/// close itself): a value that may be a string is raw text, any other is JSON of its type.
+fn tagged_value(schema: &Value, tier: Tier, close: &str) -> String {
+    match classify(schema) {
+        Kind::Text | Kind::Any => "text_value".to_string(),
+        Kind::Enum(values) => format!("{} {close}", enum_expr(&values, lark_string)),
+        Kind::Number => format!("NUMBER {close}"),
+        Kind::Bool => format!("(\"true\" | \"false\") {close}"),
+        Kind::Null => format!("\"null\" {close}"),
+        Kind::Array => match tier {
+            Tier::Schema => format!("{} {close}", json_schema_expr(schema)),
+            Tier::Generic => format!("jarray {close}"),
+        },
+        Kind::Object => match tier {
+            Tier::Schema => format!("{} {close}", json_schema_expr(schema)),
+            Tier::Generic => format!("jobject {close}"),
+        },
+    }
+}
+
+/// Muse Glimmer's ATEM format, after `<atem:function_calls>`: one
+/// `<atem:invoke name="NAME">` holding `<atem:parameter name="K">V</atem:parameter>` arguments,
+/// then `</atem:invoke></atem:function_calls>`; each further call is a new message
+/// `<|eom|><|start|>assistant to=NAME<|message|>` whose block invokes NAME. Mirrors
+/// `muse_tool_grammar` and llama.cpp's `common/parsers/muse-glimmer.cpp`: arguments in any
+/// order and number, none required; a value that may be a string is raw text up to
+/// `</atem:parameter>`, any other value is JSON of its type.
+pub(crate) fn muse_glimmer_lark(tools: &[Tool], tag: Tag<'_>, tier: Tier) -> Option<String> {
+    use crate::chat_format::muse::*;
+    if tools.is_empty() {
+        return None;
+    }
+    let mut out = String::new();
+    let _ = writeln!(out, "start: WS? call WS? close_t more*");
+    let _ = writeln!(out, "open_t: {}", tag(CALLS_OPEN).expr);
+    let _ = writeln!(out, "close_t: {}", tag(CALLS_CLOSE).expr);
+    let _ = writeln!(out, "eom_t: {}", tag(EOM).expr);
+    let _ = writeln!(out, "start_t: {}", tag(START).expr);
+    let _ = writeln!(out, "message_t: {}", tag(MESSAGE).expr);
+    let _ = writeln!(out, "invoke_close_t: {}", tag(INVOKE_CLOSE).expr);
+    let param_close = tag(PARAM_CLOSE);
+    let _ = writeln!(out, "pc_t: {}", param_close.expr);
+    let _ = writeln!(out, "call: {}", alternatives(tools.len()));
+    let more = (0..tools.len())
+        .map(|i| format!("m{i}"))
+        .collect::<Vec<_>>()
+        .join(" | ");
+    let _ = writeln!(out, "more: {more}");
+    text_rule(
+        &mut out,
+        "text_value",
+        PARAM_CLOSE,
+        &param_close,
+        PARAM_CLOSE,
+    );
+    push_terminals(&mut out, tier, true);
+
+    for (i, tool) in tools.iter().enumerate() {
+        let schema = &tool.function.parameters;
+        let name = &tool.function.name;
+        let mut args: Vec<String> = declared(schema)
+            .into_iter()
+            .map(|d| {
+                let open = lark_string(&format!("{PARAM_OPEN}{}\">", d.name));
+                format!("{open} {}", tagged_value(d.schema, tier, "pc_t"))
+            })
+            .collect();
+        if tier == Tier::Schema && extras_allowed(schema) {
+            let extra = extra_name(&mut out, i, schema);
+            args.push(format!(
+                "{} {extra} \"\\\">\" text_value",
+                lark_string(PARAM_OPEN)
+            ));
+        }
+        let args = if args.is_empty() {
+            String::new()
+        } else {
+            let _ = writeln!(out, "c{i}_arg: {}", args.join(" | "));
+            format!(" (c{i}_arg WS?)*")
+        };
+        let _ = writeln!(
+            out,
+            "c{i}: {} WS?{args} invoke_close_t",
+            lark_string(&format!("{INVOKE_OPEN}{name}\">"))
+        );
+        let _ = writeln!(
+            out,
+            "m{i}: eom_t start_t {} message_t open_t WS? c{i} WS? close_t",
+            lark_string(&format!("assistant to={name}"))
+        );
     }
     Some(out)
 }
@@ -963,7 +1043,7 @@ mod tests {
         specials: &'static [&'static str],
     }
 
-    const CASES: [Case; 8] = [
+    const CASES: [Case; 9] = [
         Case {
             format: ToolFormat::Qwen3,
             trigger: "<tool_call>",
@@ -1020,6 +1100,13 @@ mod tests {
             // does not treat as special.
             specials: &[],
         },
+        Case {
+            format: ToolFormat::MuseGlimmer,
+            trigger: "<atem:function_calls>",
+            // A new message to the tool the next block invokes (`write_file` in the tests).
+            next: "<|eom|><|start|>assistant to=write_file<|message|><atem:function_calls>",
+            specials: &["<|eom|>", "<|start|>", "<|message|>"],
+        },
     ];
 
     fn raw(value: &Value) -> String {
@@ -1041,7 +1128,7 @@ mod tests {
                 ToolFormat::Gemma4 => gemma4_lark(tools, &tag, tier),
                 ToolFormat::Inkling => inkling_lark(tools, &tag, tier),
                 ToolFormat::Flint => flint_lark(tools, &tag, tier),
-                ToolFormat::MuseGlimmer => None,
+                ToolFormat::MuseGlimmer => muse_glimmer_lark(tools, &tag, tier),
             };
             lark.expect("grammar")
         }
@@ -1103,7 +1190,16 @@ mod tests {
                         ""
                     )
                 ),
-                ToolFormat::MuseGlimmer => unreachable!("Muse Glimmer uses GBNF"),
+                ToolFormat::MuseGlimmer => format!(
+                    "\n<atem:invoke name=\"{name}\">\n{}</atem:invoke>\n</atem:function_calls>",
+                    join(
+                        &|k, v| format!(
+                            "<atem:parameter name=\"{k}\">{}</atem:parameter>\n",
+                            raw(v)
+                        ),
+                        ""
+                    )
+                ),
             }
         }
 
@@ -1114,11 +1210,20 @@ mod tests {
                 let calls = crate::chat_format::parse_flint_reply(&text, false, tools).tool_calls?;
                 return serde_json::from_str(&calls.first()?.function.arguments).ok();
             }
-            // Inkling's blocks start at a header; the others are read from the trigger.
+            // Inkling's and Muse Glimmer's blocks start at a header; the others are read from
+            // the trigger.
             let (text, reasoning) = if self.format == ToolFormat::Inkling {
                 (
                     format!("{}{}{body}", inkling::HEADER, self.trigger),
                     ReasoningFormat::Inkling,
+                )
+            } else if self.format == ToolFormat::MuseGlimmer {
+                (
+                    format!(
+                        "<|start|>assistant to=tool<|message|>{}{body}",
+                        self.trigger
+                    ),
+                    ReasoningFormat::MuseGlimmer,
                 )
             } else {
                 (
@@ -1220,7 +1325,10 @@ mod tests {
             // The generic tier does not know types (the GBNF of Qwen
             // XML-function and Flint already does), so this test fails without
             // the schema tier.
-            if !matches!(case.format, ToolFormat::QwenFunction | ToolFormat::Flint) {
+            if !matches!(
+                case.format,
+                ToolFormat::QwenFunction | ToolFormat::Flint | ToolFormat::MuseGlimmer
+            ) {
                 let generic = case.lark(vocab, &tools, Tier::Generic);
                 assert!(vocab.accepts(&generic, &bad), "{:?}", case.format);
             }
@@ -1251,6 +1359,10 @@ mod tests {
     fn schema_requires_required_parameters() {
         let tools = tools();
         each_case(|case, vocab| {
+            // llama.cpp's Muse Glimmer grammar takes any arguments in any order, none required.
+            if case.format == ToolFormat::MuseGlimmer {
+                return;
+            }
             let schema = case.lark(vocab, &tools, Tier::Schema);
             for missing in [
                 vec![],
@@ -1321,6 +1433,7 @@ mod tests {
                     | ToolFormat::FunctionGemma
                     | ToolFormat::Gemma4
                     | ToolFormat::Flint
+                    | ToolFormat::MuseGlimmer
             ) {
                 return;
             }
@@ -1357,6 +1470,7 @@ mod tests {
                 ToolFormat::FunctionGemma => "<escape>",
                 ToolFormat::Gemma4 => "<|\"|>",
                 ToolFormat::Flint => "</arg_value>",
+                ToolFormat::MuseGlimmer => "</atem:parameter>",
                 _ => return,
             };
             let lark = case.lark(vocab, &tools, Tier::Schema);
@@ -1440,6 +1554,34 @@ mod tests {
             // An optional argument may not come before the required one.
             let early = call(&[arg("limit", "3"), arg("pattern", "*")]);
             assert!(!vocab.accepts(&lark, &early), "{tier:?}: {early:?}");
+        }
+    }
+
+    #[test]
+    fn muse_glimmer_further_calls_are_messages_to_the_invoked_tool() {
+        let case = &CASES[8];
+        assert_eq!(case.format, ToolFormat::MuseGlimmer);
+        let vocab = Vocab::new(case.specials);
+        let glob = case.call("glob", &[("limit", json!(2)), ("pattern", json!("*"))]);
+        let write = case.call(
+            "write_file",
+            &[("content", json!("b")), ("path", json!("a"))],
+        );
+        let header = |to: &str| {
+            format!(
+                "<|eom|><|start|>assistant to={to}<|message|>{}",
+                case.trigger
+            )
+        };
+        for tier in [Tier::Schema, Tier::Generic] {
+            let lark = case.lark(&vocab, &tools(), tier);
+            // Arguments in any order; a further call is a message to the tool it invokes.
+            let ok = format!("{glob}{}{write}", header("write_file"));
+            assert!(vocab.accepts(&lark, &ok), "{tier:?}: {ok:?}\n{lark}");
+            let wrong = format!("{glob}{}{write}", header("glob"));
+            assert!(!vocab.accepts(&lark, &wrong), "{tier:?}: {wrong:?}");
+            let stranger = format!("{glob}{}{write}", header("user"));
+            assert!(!vocab.accepts(&lark, &stranger), "{tier:?}: {stranger:?}");
         }
     }
 

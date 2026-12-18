@@ -471,13 +471,17 @@ fn parse_flint_call(body: &str, index: usize, tools: &[Tool]) -> Option<ToolCall
 }
 
 /// The tool calls of a Muse Glimmer reply, as llama.cpp's `common/parsers/muse-glimmer.cpp`
-/// constrains them: each call is a ` to=NAME` message holding one ATEM block, further calls
-/// follow after `<|eom|>`, and arguments come in any order, strings as written and other
-/// types as JSON. The grammar starts at the ATEM block (see [`muse::CALLS_OPEN`]).
+/// constrains them: each call is a ` to=NAME` message holding one ATEM block that invokes
+/// NAME, further calls follow after `<|eom|>`, and arguments come in any order, strings as
+/// written and other types as JSON. The grammar starts at the ATEM block (see
+/// [`muse::CALLS_OPEN`]), so the first call's header comes before it.
 fn muse_tool_grammar(tools: &[Tool]) -> Option<ToolGrammar> {
-    let names = tool_names_rule(tools)?;
+    if tools.is_empty() {
+        return None;
+    }
     use muse::*;
     let mut alternatives = Vec::with_capacity(tools.len());
+    let mut more = Vec::with_capacity(tools.len());
     let mut rules = Vec::new();
     for (tool_index, tool) in tools.iter().enumerate() {
         let prefix = format!("muse-{tool_index}");
@@ -510,15 +514,24 @@ fn muse_tool_grammar(tools: &[Tool]) -> Option<ToolGrammar> {
             gbnf_literal(&format!("{INVOKE_OPEN}{}\">", tool.function.name)),
             gbnf_literal(INVOKE_CLOSE),
         ));
+        // A further call's header names the tool its block invokes.
+        rules.push(format!(
+            "{prefix}-more ::= {} {} ws {prefix}-call ws {}",
+            gbnf_literal(&format!(
+                "{EOM}{START}assistant to={}{MESSAGE}",
+                tool.function.name
+            )),
+            gbnf_literal(CALLS_OPEN),
+            gbnf_literal(CALLS_CLOSE),
+        ));
         alternatives.push(format!("{prefix}-call"));
+        more.push(format!("{prefix}-more"));
     }
     Some(ToolGrammar {
         grammar: format!(
-            r#"root ::= muse-block (muse-next muse-block)*
-muse-block ::= {calls_open} ws muse-call ws {calls_close}
-muse-next ::= {next_header} muse-name {message}
-muse-name ::= {names}
+            r#"root ::= {calls_open} ws muse-call ws {calls_close} muse-more*
 muse-call ::= {alternatives}
+muse-more ::= {more}
 json-string ::= "\"" json-characters "\""
 json-characters ::= ([^"\\] | "\\" json-escape)*
 json-escape ::= ["\\/bfnrt] | "u" [0-9a-fA-F] [0-9a-fA-F] [0-9a-fA-F] [0-9a-fA-F]
@@ -532,9 +545,8 @@ ws ::= [ \t\n\r]*
 {rules}"#,
             calls_open = gbnf_literal(CALLS_OPEN),
             calls_close = gbnf_literal(CALLS_CLOSE),
-            next_header = gbnf_literal(&format!("{EOM}{START}assistant to=")),
-            message = gbnf_literal(MESSAGE),
             alternatives = alternatives.join(" | "),
+            more = more.join(" | "),
             value_text = ExclusionDfa::new(PARAM_CLOSE).rules("value-text"),
             rules = rules.join("\n"),
         ),
@@ -1734,8 +1746,8 @@ mod tests {
             "arguments in any order: {text}"
         );
         assert!(
-            text.contains(r#""<|eom|><|start|>assistant to=""#),
-            "{text}"
+            text.contains(r#"muse-0-more ::= "<|eom|><|start|>assistant to=glob<|message|>" "<atem:function_calls>" ws muse-0-call"#),
+            "a further call's header names its tool: {text}"
         );
         assert!(ToolFormat::MuseGlimmer.grammar(&[]).is_none());
     }
