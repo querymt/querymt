@@ -3432,13 +3432,14 @@ async fn handoff_summary_seed(
             MessagePart::Compaction { summary, .. } => Some(summary.clone()),
             _ => None,
         })?;
-    Some(
-        if request_follows(&history).answered == FollowKind::CompactionSummary {
-            summary
-        } else {
-            format!("{summary}\n\n{HANDOFF_SUMMARY_CONTINUED}")
-        },
-    )
+    let summary = if request_follows(&history).answered == FollowKind::CompactionSummary {
+        summary
+    } else {
+        format!("{summary}\n\n{HANDOFF_SUMMARY_CONTINUED}")
+    };
+    Some(querymt_agent_kernel::session::summary_fit::for_handoff(
+        summary, previous,
+    ))
 }
 
 async fn persist_delegate_runtime_binding(

@@ -35,12 +35,18 @@ fn rig(cx: &mut TestAppContext) -> Rig {
     let mut store = crate::store::automations::schedule_ui_fixture();
     store.prefs_mut().cwd = "/w".into();
     let (rpc, requests) = store.rpc_for_test("test-agent");
-    let (store, host, main, app) = cx.update(|cx| {
-        let store = cx.new(|_| store);
-        let (main, app) = crate::ui::open_main_window(&store, cx).unwrap();
-        let host = QuickHost::install(store.clone(), Some((main, app.clone())), cx);
-        (store, host, main, app)
+    // The production opening path: one task through `gpui_kit::open_window`,
+    // run to completion before the host is installed (design D6).
+    let store = cx.update(|cx| {
+        gpui_kit::init(cx);
+        crate::theme::apply(crate::theme::Appearance::builtin(true), cx);
+        cx.new(|_| store)
     });
+    let opening = cx.update(|cx| crate::ui::open_main_window(&store, cx));
+    cx.run_until_parked();
+    let (main, app) =
+        cx.read(|_| crate::ui::test_window::ready(opening).expect("open the main window"));
+    let host = cx.update(|cx| QuickHost::install(store.clone(), Some((main, app.clone())), cx));
     let rig = Rig {
         store,
         host,
@@ -535,6 +541,471 @@ fn open_in_main_reopens_a_closed_main_window(cx: &mut TestAppContext) {
     let shown = app.read_with(cx, |app, cx| app.main_session_for_test(cx));
     assert_eq!(shown.map(|s| s.entity_id()), Some(session.entity_id()));
     assert!(closed(cx, &rig));
+}
+
+// ---- opening windows is asynchronous (spec `desktop-windows`) ---------------
+
+fn close_main(cx: &mut TestAppContext, rig: &Rig) {
+    cx.update_window(rig.main, |_, window, _| window.remove_window())
+        .unwrap();
+    cx.run_until_parked();
+    assert!(cx.windows().is_empty(), "the main window is closed");
+}
+
+fn open_main_signal(cx: &mut TestAppContext, rig: &Rig) {
+    cx.update(|cx| {
+        rig.host.update(cx, |host, cx| {
+            host.on_signal(
+                super::Signal::OpenMain {
+                    activation_token: None,
+                },
+                cx,
+            )
+        })
+    });
+}
+
+fn session_ref(id: &str, title: &str) -> SessionRef {
+    SessionRef {
+        key: SessionKey::new("test-agent", id),
+        cwd: "/w".into(),
+        title: title.into(),
+    }
+}
+
+#[gpui_kit::test]
+fn reopen_the_closed_main_window(cx: &mut TestAppContext) {
+    let rig = rig(cx);
+    close_main(cx, &rig);
+    open_main_signal(cx, &rig);
+    cx.run_until_parked();
+    assert_eq!(cx.windows().len(), 1, "one main window is open again");
+    let main = rig.host.read_with(cx, |h, _| h.main_for_test());
+    assert!(main.is_some_and(|main| main != rig.main));
+}
+
+#[gpui_kit::test]
+fn two_requests_while_the_main_window_opens(cx: &mut TestAppContext) {
+    let rig = rig(cx);
+    close_main(cx, &rig);
+    // Both requests arrive before the executor runs: the second must queue
+    // behind the opening, not start a second window.
+    open_main_signal(cx, &rig);
+    cx.update(|cx| {
+        rig.host.update(cx, |h, cx| {
+            h.open_in_main(session_ref("a", "Session A"), None, None, cx)
+        })
+    });
+    assert_eq!(rig.host.read_with(cx, |h, _| h.after_main.len()), 2);
+    cx.run_until_parked();
+    assert_eq!(cx.windows().len(), 1, "one window, not two");
+    assert_eq!(rig.host.read_with(cx, |h, _| h.after_main.len()), 0);
+    let app = rig
+        .host
+        .read_with(cx, |h, _| h.main_app_for_test())
+        .unwrap();
+    let shown = app.read_with(cx, |app, cx| app.main_key(cx));
+    assert_eq!(shown.map(|k| k.session.to_string()).as_deref(), Some("a"));
+}
+
+#[gpui_kit::test]
+fn main_window_already_open(cx: &mut TestAppContext) {
+    let rig = rig(cx);
+    open_main_signal(cx, &rig);
+    cx.run_until_parked();
+    assert_eq!(cx.windows().len(), 1, "the window count is unchanged");
+    assert_eq!(
+        rig.host.read_with(cx, |h, _| h.main_for_test()),
+        Some(rig.main)
+    );
+    assert!(rig.host.read_with(cx, |h, _| h.opening_main.is_none()));
+}
+
+#[gpui_kit::test]
+fn reopen_is_refused_then_succeeds(cx: &mut TestAppContext) {
+    let rig = rig(cx);
+    close_main(cx, &rig);
+    // A request is queued, then the opening resolves with an error.
+    cx.update(|cx| {
+        rig.host.update(cx, |h, cx| {
+            h.after_main.push(Box::new(|_, _, _, _| {}));
+            h.main_opened(refused("the desktop refused the window"), cx);
+        })
+    });
+    assert!(cx.windows().is_empty(), "no window after a refusal");
+    assert_eq!(rig.host.read_with(cx, |h, _| h.after_main.len()), 0);
+    assert!(rig.host.read_with(cx, |h, _| h.opening_main.is_none()));
+
+    open_main_signal(cx, &rig);
+    cx.run_until_parked();
+    assert_eq!(cx.windows().len(), 1, "the next request opens the window");
+}
+
+#[gpui_kit::test]
+fn show_twice_before_the_panel_appears(cx: &mut TestAppContext) {
+    let rig = rig(cx);
+    cx.update(|cx| {
+        rig.host.update(cx, |h, cx| {
+            h.show(cx);
+            h.show(cx);
+        })
+    });
+    cx.run_until_parked();
+    assert_eq!(cx.windows().len(), 2, "the main window and one panel");
+    assert!(rig.panel(cx).is_some());
+}
+
+#[gpui_kit::test]
+fn toggle_before_the_panel_appears(cx: &mut TestAppContext) {
+    let rig = rig(cx);
+    let q = summary("q", "Quick one", "idle", "2");
+    rig.summaries(cx, vec![q.clone()]);
+    let (window, panel) = rig.open_panel(cx);
+    pick(cx, window, &panel, &q);
+    type_draft(cx, window, &panel, "half typed");
+    rig.hide(cx);
+    assert!(closed(cx, &rig));
+    assert_eq!(
+        cx.windows().len(),
+        1,
+        "hiding closed the first panel window"
+    );
+
+    // Show, then toggle before the window exists: the opening is cancelled.
+    cx.update(|cx| {
+        rig.host.update(cx, |h, cx| {
+            h.show(cx);
+            h.toggle(cx);
+        })
+    });
+    cx.run_until_parked();
+    assert!(closed(cx, &rig), "no panel after the executor runs");
+    assert_eq!(cx.windows().len(), 1, "only the main window is open");
+    assert!(
+        state_has_session(cx, &rig),
+        "the session went back to the state"
+    );
+
+    let (_, panel) = rig.open_panel(cx);
+    assert_eq!(pane_key(cx, &panel).as_deref(), Some("q"));
+    assert_eq!(draft(cx, &panel), "half typed");
+}
+
+#[test]
+fn overlay_surface_refused() {
+    use gpui_kit::WindowKind;
+    let mut tried = Vec::new();
+    let opened = ready(super::panel::first_to_open(
+        vec![WindowKind::PopUp, WindowKind::Normal],
+        |kind| {
+            tried.push(matches!(kind, WindowKind::Normal));
+            std::future::ready(match kind {
+                WindowKind::Normal => Ok("normal"),
+                _ => refused("the compositor has no overlay surface"),
+            })
+        },
+    ));
+    assert_eq!(opened.unwrap(), "normal");
+    assert_eq!(tried, [false, true]);
+}
+
+#[test]
+fn every_window_kind_refused_returns_the_last_error() {
+    use gpui_kit::WindowKind;
+    let mut n = 0;
+    let opened: gpui_kit::Result<()> = ready(super::panel::first_to_open(
+        vec![WindowKind::PopUp, WindowKind::Normal],
+        |_| {
+            n += 1;
+            std::future::ready(refused(&format!("refused {n}")))
+        },
+    ));
+    assert_eq!(opened.unwrap_err().to_string(), "refused 2");
+}
+
+#[gpui_kit::test]
+fn every_window_kind_refused(cx: &mut TestAppContext) {
+    let rig = rig(cx);
+    let q = summary("q", "Quick one", "idle", "2");
+    rig.summaries(cx, vec![q.clone()]);
+    let (window, panel) = rig.open_panel(cx);
+    pick(cx, window, &panel, &q);
+    type_draft(cx, window, &panel, "half typed");
+    rig.hide(cx);
+
+    // The opening resolves with the error every kind gave.
+    cx.update(|cx| {
+        rig.host.update(cx, |h, cx| {
+            // An opening in flight that the desktop then refuses.
+            let now = cx.background_executor().now();
+            h.opening_panel = Some(super::PanelOpening {
+                _task: gpui_kit::Task::ready(()),
+                resume: h.state.resume(now),
+                cancelled: false,
+                reopen: false,
+                expired: false,
+            });
+            h.panel_opened(refused("refused"), cx);
+        })
+    });
+    cx.run_until_parked();
+    assert!(closed(cx, &rig), "the host has no panel");
+    assert_eq!(cx.windows().len(), 1, "no panel window was left behind");
+    assert!(rig.host.read_with(cx, |h, _| h.opening_panel.is_none()));
+    assert!(state_has_session(cx, &rig), "the session is kept");
+    assert_eq!(
+        rig.host.read_with(cx, |h, _| h.state().draft.clone()),
+        "half typed"
+    );
+
+    let (_, panel) = rig.open_panel(cx);
+    assert_eq!(draft(cx, &panel), "half typed");
+}
+
+fn resume_with_draft(draft: &str) -> super::Resume {
+    super::Resume {
+        session: None,
+        draft: draft.into(),
+        picks: Default::default(),
+    }
+}
+
+/// The panel window opens and is dismissed (focus moved away) before the
+/// host subscribes to it: its `Closed` goes unheard, yet the draft is kept and
+/// the next `show` opens a new panel instead of finding a dead one.
+#[gpui_kit::test]
+fn panel_closed_before_the_host_listens(cx: &mut TestAppContext) {
+    let rig = rig(cx);
+    let opening = cx.update(|cx| {
+        super::panel::open_window(rig.store.clone(), resume_with_draft("half typed"), None, cx)
+    });
+    cx.run_until_parked();
+    let (window, view) = crate::ui::test_window::ready(opening).expect("the panel window opened");
+    cx.update_window(window, |_, window, cx| {
+        view.update(cx, |p, cx| p.dismiss(window, cx))
+    })
+    .unwrap();
+    cx.run_until_parked();
+
+    cx.update(|cx| {
+        rig.host.update(cx, |h, cx| {
+            h.opening_panel = Some(super::PanelOpening {
+                _task: gpui_kit::Task::ready(()),
+                resume: resume_with_draft("half typed"),
+                cancelled: false,
+                reopen: false,
+                expired: false,
+            });
+            h.panel_opened(Ok((window, view)), cx);
+        })
+    });
+    cx.run_until_parked();
+    assert!(closed(cx, &rig), "a closed window is not kept as the panel");
+    assert_eq!(cx.windows().len(), 1, "only the main window is open");
+    assert_eq!(
+        rig.host.read_with(cx, |h, _| h.state().draft.clone()),
+        "half typed"
+    );
+
+    let (_, panel) = rig.open_panel(cx);
+    assert_eq!(draft(cx, &panel), "half typed");
+}
+
+/// A panel window gone without `Closed` reaching the host is not mistaken
+/// for an open panel: showing opens a new one with what the old one held.
+#[gpui_kit::test]
+fn show_replaces_a_panel_window_that_is_gone(cx: &mut TestAppContext) {
+    let rig = rig(cx);
+    let (window, panel) = rig.open_panel(cx);
+    type_draft(cx, window, &panel, "half typed");
+    cx.update_window(window, |_, window, _| window.remove_window())
+        .unwrap();
+    cx.run_until_parked();
+
+    let (again, panel) = rig.open_panel(cx);
+    assert_ne!(again, window, "a new panel window");
+    assert_eq!(cx.windows().len(), 2, "the main window and the new panel");
+    assert_eq!(draft(cx, &panel), "half typed");
+}
+
+/// A hand-off waiting for the main window closes only the panel that asked
+/// for it, not one opened in the meantime.
+#[gpui_kit::test]
+fn hand_off_leaves_a_replacement_panel_open(cx: &mut TestAppContext) {
+    let rig = rig(cx);
+    let (window, panel) = rig.open_panel(cx);
+    type_draft(cx, window, &panel, "my own draft");
+    // The asking panel is some other, already closed one.
+    let other = super::HandoffFrom {
+        panel: rig.app.entity_id(),
+        session: None,
+        draft: "my own draft".into(),
+    };
+    cx.update(|cx| {
+        rig.host.update(cx, |h, cx| {
+            h.open_in_main(session_ref("a", "Session A"), None, Some(other), cx)
+        })
+    });
+    cx.run_until_parked();
+
+    assert_eq!(
+        rig.main_key(cx).map(|k| k.session.to_string()).as_deref(),
+        Some("a")
+    );
+    // Activating the main window takes the focus, which dismisses the panel
+    // as usual; it is not handed off, so its draft is kept, not cleared.
+    assert!(closed(cx, &rig));
+    assert_eq!(
+        rig.host.read_with(cx, |h, _| h.state().draft.clone()),
+        "my own draft"
+    );
+    let (_, panel) = rig.open_panel(cx);
+    assert_eq!(draft(cx, &panel), "my own draft");
+}
+
+/// A cancelled opening still on its way when the release time has passed is
+/// not taken back: its window holds the expired draft, so it closes and a
+/// fresh panel opens with nothing.
+#[gpui_kit::test]
+fn show_after_expiry_does_not_reuse_the_stale_opening(cx: &mut TestAppContext) {
+    let rig = rig(cx);
+    cx.update(|cx| {
+        rig.host.update(cx, |h, cx| {
+            // As `hide` leaves a cancelled opening: the resume is in the state.
+            let now = cx.background_executor().now();
+            h.state.hide(None, "stale".into(), now);
+            h.opening_panel = Some(super::PanelOpening {
+                _task: gpui_kit::Task::ready(()),
+                resume: resume_with_draft("stale"),
+                cancelled: true,
+                reopen: false,
+                expired: false,
+            });
+        })
+    });
+    cx.executor().advance_clock(RELEASE_AFTER);
+    cx.update(|cx| rig.host.update(cx, |h, cx| h.show(cx)));
+    rig.host.read_with(cx, |h, _| {
+        let opening = h.opening_panel.as_ref().expect("still opening");
+        assert!(opening.cancelled && opening.reopen);
+        assert_eq!(h.state().draft, "", "the expired draft is released");
+    });
+
+    // The stale opening resolves: no panel from it, a fresh one instead.
+    cx.update(|cx| {
+        rig.host
+            .update(cx, |h, cx| h.panel_opened(refused("refused"), cx))
+    });
+    cx.run_until_parked();
+    let (_, panel) = rig.panel(cx).expect("a fresh panel opened");
+    assert_eq!(draft(cx, &panel), "");
+}
+
+/// The release timer fires while a cancelled opening is still on its way,
+/// clearing the state before the next `show`: that `show` must not take the
+/// opening back, whose window still holds the expired session and draft.
+#[gpui_kit::test]
+fn release_timer_while_opening_keeps_the_stale_window_out(cx: &mut TestAppContext) {
+    let rig = rig(cx);
+    // The window the opening will yield, built from the old draft.
+    let opening = cx.update(|cx| {
+        super::panel::open_window(rig.store.clone(), resume_with_draft("stale"), None, cx)
+    });
+    cx.run_until_parked();
+    let (stale, view) = crate::ui::test_window::ready(opening).expect("the panel window opened");
+    cx.update(|cx| {
+        rig.host.update(cx, |h, cx| {
+            h.opening_panel = Some(super::PanelOpening {
+                _task: gpui_kit::Task::ready(()),
+                resume: resume_with_draft("stale"),
+                cancelled: false,
+                reopen: false,
+                expired: false,
+            });
+            // Hidden while opening: the draft goes back to the state and the
+            // release timer starts.
+            h.hide(cx);
+        })
+    });
+    assert_eq!(
+        rig.host.read_with(cx, |h, _| h.state().draft.clone()),
+        "stale"
+    );
+
+    cx.executor().advance_clock(RELEASE_AFTER);
+    cx.run_until_parked();
+    rig.host.read_with(cx, |h, _| {
+        assert_eq!(h.state().draft, "", "the timer released the draft");
+        assert!(h.state().hidden_at.is_none());
+    });
+
+    cx.update(|cx| rig.host.update(cx, |h, cx| h.show(cx)));
+    rig.host.read_with(cx, |h, _| {
+        let opening = h.opening_panel.as_ref().expect("still opening");
+        assert!(opening.cancelled && opening.reopen, "not taken back");
+    });
+
+    // The stale opening completes: its window closes, a fresh panel opens.
+    cx.update(|cx| {
+        rig.host
+            .update(cx, |h, cx| h.panel_opened(Ok((stale, view)), cx))
+    });
+    cx.run_until_parked();
+    let (window, panel) = rig.panel(cx).expect("a fresh panel opened");
+    assert_ne!(window, stale, "the stale window is not the panel");
+    assert_eq!(draft(cx, &panel), "");
+    assert_eq!(pane_key(cx, &panel), None);
+    assert_eq!(cx.windows().len(), 2, "the main window and the fresh panel");
+}
+
+/// Work done in the panel while the main window reopens for its hand-off is
+/// kept: the panel no longer shows what it asked with, so it is not cleared.
+#[gpui_kit::test]
+fn hand_off_keeps_a_draft_typed_while_main_reopens(cx: &mut TestAppContext) {
+    let rig = rig(cx);
+    let a = summary("a", "Session A", "idle", "2");
+    rig.summaries(cx, vec![a.clone()]);
+    let (window, panel) = rig.open_panel(cx);
+    pick(cx, window, &panel, &a);
+    cx.update_window(rig.main, |_, window, _| window.remove_window())
+        .unwrap();
+    cx.run_until_parked();
+    assert!(rig.panel(cx).is_some());
+
+    cx.update(|cx| panel.update(cx, |p, cx| p.open_in_main(None, cx)));
+    assert!(rig.host.read_with(cx, |h, _| h.opening_main.is_some()));
+    // Typed before the main window is ready.
+    type_draft(cx, window, &panel, "typed meanwhile");
+    cx.run_until_parked();
+
+    let app = rig
+        .host
+        .read_with(cx, |h, _| h.main_app_for_test())
+        .expect("main app");
+    let shown = app.read_with(cx, |app, cx| app.main_key(cx));
+    assert_eq!(shown.map(|k| k.session.to_string()).as_deref(), Some("a"));
+    // Open, or dismissed by the focus moving to the main window: either way
+    // the draft and the session are still there.
+    let (_, panel) = rig.open_panel(cx);
+    assert_eq!(draft(cx, &panel), "typed meanwhile");
+    assert_eq!(pane_key(cx, &panel).as_deref(), Some("a"));
+}
+
+/// An error such as the desktop gives for a refused window.
+fn refused<T>(message: &str) -> gpui_kit::Result<T> {
+    Err(std::io::Error::other(message.to_string()).into())
+}
+
+/// The output of a future that is already complete.
+fn ready<T>(future: impl std::future::Future<Output = T>) -> T {
+    let mut future = std::pin::pin!(future);
+    match future
+        .as_mut()
+        .poll(&mut std::task::Context::from_waker(std::task::Waker::noop()))
+    {
+        std::task::Poll::Ready(output) => output,
+        std::task::Poll::Pending => panic!("the future is not ready"),
+    }
 }
 
 #[gpui_kit::test]

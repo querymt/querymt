@@ -19,8 +19,13 @@ matching versions). The design and coding rules for GPUI Kit apps are in the
   `Entity<AgentsStore>`, the current `Page` (`Start`, `Inbox`, `Sessions`, `Automations`,
   `Agents`, `Mesh`, `Settings`, `Session`, `Setup`, `Workspaces`), page state, and the main
   `SessionPane`. It observes the store and re-renders on list-level changes.
-- `ui::open_main_window(store, cx)` builds the main window; it is used at start and by the
-  quick panel's "open in main window" when the main window is closed.
+- `ui::open_main_window(store, cx)` starts opening the main window and returns a
+  `Task<Result<(AnyWindowHandle, Entity<QmtApp>)>>` (windows open asynchronously since
+  gpui-kit 1.0). Every caller awaits it: `open_at_startup` in `main.rs` at start (native:
+  it activates the app and installs `QuickHost` only once the window exists; a refused window
+  prints `startup_failure`, kills the local agents and exits 1; the web build spawns a task
+  that panics on failure), and the quick panel's `QuickHost::with_main` when the main window
+  is closed (see [quick-panel.md](quick-panel.md)).
 - The window frame is GPUI Kit's; the app owns only its header (`src/ui/chrome.rs`). The
   header's brand mark uses the compact `brand/querymt-small.svg` glyph when it renders at
   32 physical pixels or less, otherwise the light or dark stencil.
@@ -97,14 +102,19 @@ matching versions). The design and coding rules for GPUI Kit apps are in the
   The palette has `Join mesh…` (any page) and `Invite machine…` (mesh on only).
 - Test-only hooks for the film harness ([development.md](development.md)):
   `QmtApp::show_session_for_test` and `show_page_for_test` (opens a `Page` the way the
-  sidebar does, through `go`), and `findable`, which makes the sidebar's Mesh entry
-  findable by its element id (`Mesh`) in test builds and is a no-op otherwise.
+  sidebar does, through `go`). Every sidebar entry (`nav_item`) carries `.test_support()`
+  and is found by its label as element id (`Mesh`, ...), which the film harness, the driver
+  and the headless tests click; it is inert unless the `test-support` feature is on (the old
+  `findable` wrapper is gone). Test windows open through `ui/test_window.rs` (`open`,
+  `ready`): `gpui_kit::open_window` is asynchronous and takes a `'static` builder, so
+  fixtures use `TestAppContext`'s synchronous windows with the same `base::Root` around
+  the view.
 
 ### QmtApp sub-states
 
 `QmtApp` keeps the shell (the store, `page`, `nav`, `smooth_scroll`, `app_focus` and
 `preview_focus`, the shared `pane`, `inbox_cards` and `model_picker`, `preview`, `fork`,
-`worktree`, `confirm_undo`, `copied`, the header-press flags, `last_escape`, `dismissed`,
+`worktree`, `confirm_undo` (the session asked from and the turn), `copied`, the header-press flags, `last_escape`, `dismissed`,
 `_subs`) and the page structs that existed before (`AutomationPage`, `DelegateDialog`,
 `SetupState`, `WorkspacesPage`, `TextUi`, `LogView`, `SideUi`). The state of every other
 page or popover is a plain struct held by value, in the module of its page (design D3 and
@@ -208,6 +218,18 @@ pane only through its methods.
   `ConnectorSettings`, `OpenInMain`), handled by `QmtApp` or `QuickPanel`. Opening a
   delegated child session or a verified transcript reference is handled by the pane and
   adds the source to its back stack; it does not emit an app event.
+- `SessionPaneEvent::Fork { turn, message_id }` carries identities, not a row index:
+  the turn action calls `SessionPane::request_fork_at(ix)`, which names the turn
+  (`turn_key`) and its fork message (`fork_point`), and `QmtApp::request_fork` opens the
+  dialog only if `SessionView::fork_target_of(turn, message_id)` still finds that target
+  (a quick panel hand-off may be taken up after the transcript changed).
+- A fork or undo confirmation belongs to the session it was asked from: `ForkDialog::key`
+  and `QmtApp::confirm_undo` (`Option<(SessionKey, String)>`) hold that key, because a quick
+  panel hand-off can show another session in the main window before the user confirms.
+  `show_session` drops an undo confirmation and a fork dialog not yet creating when the
+  session shown changes (a fork being created finishes on its own); `confirm_fork` forks
+  from the dialog's key, and the undo runs only while the main window still shows its key.
+  `ConfirmUndo` is ignored when no session is shown.
 
 ## Composer `+` menu and MCP servers button
 
@@ -238,6 +260,8 @@ end. Idle: Send. Running without a draft (or without run control): Stop. Running
 control and a draft: Stop, then `split_send`, one primary control in two parts. The main
 part does the selected delivery (`ComposerState::delivery`, Steer by default, or Queue) and
 names it; the chevron (`send-delivery`) opens a menu with both, the selection checked.
+The main part has the element id `composer-send` and `.test_support()`, so the driver and
+headless tests find it (`send_a_prompt_by_id`).
 Choosing one only changes the selection (`set_delivery`, which hands the focus back to the
 prompt); nothing is sent. The Session options panel has no delivery section. Both parts use
 `kit::button` (pointer cursor; `inactive` while the session cannot take input).
@@ -557,8 +581,8 @@ Closed `mermaid` fences in transcript Markdown are drawn as diagrams (spec:
   `theme_only`, so author colours are ignored. It is applied at paint, so a theme switch
   recolours without re-laying out.
 - **Painter**: `src/ui/mermaid/paint.rs` and `svg.rs` are a port of `limu-gpui` 0.2.1 (MIT),
-  which does not build against the `gpui-pre` 0.3.15 that gpui-kit pins (no lyon path
-  options). Only `limu` is a dependency; all limu calls stay inside `src/ui/mermaid`. Revisit
+  which does not build against the GPUI that gpui-kit 0.12 pinned (a pre-release with no lyon path
+  options; not retried against the official `gpui` 0.3.0 that gpui-kit 1.0 uses). Only `limu` is a dependency; all limu calls stay inside `src/ui/mermaid`. Revisit
   when a limu-gpui release supports the pinned GPUI.
 - **Known limitation (wasm)**: rotated labels and halos are painted as SVG text shaped by
   usvg, which uses system fonts that the web build lacks, so they may be missing there
@@ -925,7 +949,8 @@ Settings > Appearance (font pickers, size inputs, presets).
 
 | File | Purpose |
 |------|---------|
-| `../src/ui/mod.rs` | `QmtApp` root view (the shell and its sub-states, composed in `QmtApp::new`), `Page`, `open_main_window`; test-only hooks for the film harness (`show_page_for_test`, the findable Mesh entry). |
+| `../src/ui/mod.rs` | `QmtApp` root view (the shell and its sub-states, composed in `QmtApp::new`), `Page`, `open_main_window` (returns a task); test-only hooks for the film harness (`show_page_for_test`); sidebar entries are findable by label through `.test_support()`. |
+| `../src/ui/test_window.rs` | Test-only synchronous window fixtures (`open`, `ready`) used where `gpui_kit::open_window` would need a turn of the loop. |
 | `../src/ui/text_settings.rs` | Settings > Appearance > Text: font pickers, size inputs, presets. |
 | `../src/theme/mod.rs` | Design tokens on the kit theme, the `Palette` global, `apply`/`apply_with`. |
 | `../src/theme/catalogue.rs` | `ThemeId`: built-in and bundled themes, each resolved to palette, syntax and fonts. |
@@ -935,7 +960,7 @@ Settings > Appearance (font pickers, size inputs, presets).
 | `../src/ui/session_view.rs` | The session page's module root: the shared constants (`CODE_PX`, `CHAT_MAX`, the dock sizes), the module declarations and the imports the parts share. |
 | `../src/ui/session_view/render_ctx.rs` | `Density` and `RenderCtx`: what a frame's rows are built from, and the row signatures. |
 | `../src/ui/session_view/transcript.rs` | The virtualized transcript list: `Transcript`, row building and the scroll probe. |
-| `../src/ui/session_view/items.rs` | Item rendering: user messages, agent messages, commands, compaction, failures, attachments, front matter. |
+| `../src/ui/session_view/items.rs` | Item rendering: user messages, agent messages, commands, compaction, failures, attachments, front matter, the turn's diff pill (wrapped in the test-only id `turn-diff-pill` so a film scene can click it). |
 | `../src/ui/session_view/tools.rs` | Tool rows and cards (`render_tool`, `tool_card_frame`, `dock_fill`), with the skill and delegation cards in `tools/skill.rs` and `tools/delegation.rs`. |
 | `../src/ui/session_view/work.rs` | Work groups and reasoning: `WorkPlan`, `render_work`, `render_block`, `work_header`. |
 | `../src/ui/session_view/chrome.rs` | The title-bar chrome (`session_chrome`: title group, details panel, actions menu, plan), the MCP and reconnect notices, run labels. |

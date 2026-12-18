@@ -92,6 +92,6 @@ max_turns = 50
 
 [[middleware]]
 type = "context"
-warn_at_percent = 80
-compact_at_percent = 90
+warn_at_percent = 70
+compact_at_percent = 80
 fallback_max_tokens = 150000

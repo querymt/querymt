@@ -155,12 +155,78 @@ struct OpenPanel {
     _events: Subscription,
 }
 
+/// A panel window that is opening: the task that resolves it, and the
+/// session and draft it will open with. When the opening fails or is
+/// cancelled they are back in the state.
+///
+/// Cancelling does not rely on dropping the task: a window request that has
+/// already been made can still complete, so the opening is marked and the
+/// window it yields is closed in the completion path (design D5, first risk).
+struct PanelOpening {
+    _task: Task<()>,
+    resume: Resume,
+    cancelled: bool,
+    /// Shown again after its resume had expired: the window this opening
+    /// builds still holds the expired session and draft, so it stays
+    /// cancelled and a fresh opening starts once it resolves.
+    reopen: bool,
+    /// The resume this opening was built with was released while it was
+    /// cancelled: it is never taken back, even once the state no longer
+    /// remembers the expiry.
+    expired: bool,
+}
+
+impl PanelOpening {
+    /// The panel will be shown once this opening (or its replacement) resolves.
+    fn showing(&self) -> bool {
+        !self.cancelled || self.reopen
+    }
+}
+
+/// The panel that asked to hand its session to the main window, as it was
+/// when it asked. The hand-off closes it only if it still shows that: work
+/// done in it while the main window was reopening is not thrown away.
+pub(crate) struct HandoffFrom {
+    pub(crate) panel: EntityId,
+    pub(crate) session: Option<EntityId>,
+    pub(crate) draft: String,
+}
+
+impl HandoffFrom {
+    fn of(view: &Entity<QuickPanel>, cx: &App) -> Self {
+        let kept = view.read(cx).kept(cx);
+        Self {
+            panel: view.entity_id(),
+            session: kept.session.map(|s| s.entity_id()),
+            draft: kept.draft,
+        }
+    }
+
+    /// `view` is the asking panel and still shows what it asked with.
+    fn matches(&self, view: &Entity<QuickPanel>, cx: &App) -> bool {
+        if view.entity_id() != self.panel {
+            return false;
+        }
+        let kept = view.read(cx).kept(cx);
+        kept.session.map(|s| s.entity_id()) == self.session && kept.draft == self.draft
+    }
+}
+
+/// What a main-window request does once the window is open (design D4).
+type MainRequest =
+    Box<dyn FnOnce(&mut QuickHost, AnyWindowHandle, Entity<QmtApp>, &mut Context<QuickHost>)>;
+
 pub(crate) struct QuickHost {
     store: Entity<AgentsStore>,
     state: QuickState,
     panel: Option<OpenPanel>,
     /// The main window, while it is known to be open.
     main: Option<(AnyWindowHandle, Entity<QmtApp>)>,
+    /// A reopen under way (design D4): requests queue in `after_main` until it resolves.
+    opening_main: Option<Task<()>>,
+    opening_panel: Option<PanelOpening>,
+    /// What to do once the reopening window is open, in request order.
+    after_main: Vec<MainRequest>,
     /// Fires [`RELEASE_AFTER`] after the panel was dismissed.
     release: Option<Task<()>>,
     /// Where the shortcut, tray and socket send their requests.
@@ -200,6 +266,9 @@ impl QuickHost {
                 state: QuickState::default(),
                 panel: None,
                 main,
+                opening_main: None,
+                opening_panel: None,
+                after_main: Vec::new(),
                 release: None,
                 signals,
                 hotkey: None,
@@ -362,24 +431,58 @@ impl QuickHost {
 
     /// Bring the main window forward, reopening it when it was closed.
     fn show_main(&mut self, activation_token: Option<String>, cx: &mut Context<Self>) {
-        let window = match self.live_main(cx) {
-            Some((window, _)) => window,
-            None => match crate::ui::open_main_window(&self.store, cx) {
-                Ok(main) => {
-                    let window = main.0;
-                    self.main = Some(main);
-                    window
+        self.with_main(
+            Box::new(move |_host, window, _, cx| {
+                let _ = window.update(cx, |_, window, _| {
+                    tray::activate_window(window, activation_token.clone())
+                });
+                cx.activate(true);
+            }),
+            cx,
+        );
+    }
+
+    /// Run `request` against the main window: now when it is open, otherwise
+    /// once the reopening it starts resolves (design D4). Requests keep their
+    /// order while one opening is under way; a failed opening drops them.
+    fn with_main(&mut self, request: MainRequest, cx: &mut Context<Self>) {
+        if let Some((window, app)) = self.live_main(cx) {
+            request(self, window, app, cx);
+            return;
+        }
+        self.after_main.push(request);
+        if self.opening_main.is_some() {
+            return;
+        }
+        let store = self.store.clone();
+        let this = cx.entity().downgrade();
+        self.opening_main = Some(cx.spawn(async move |_, cx| {
+            let opening = cx.update(|cx| crate::ui::open_main_window(&store, cx));
+            let result = opening.await;
+            if let Some(this) = this.upgrade() {
+                this.update(cx, |host, cx| host.main_opened(result, cx));
+            }
+        }));
+    }
+
+    /// The reopening resolved: run the queued requests in order on success,
+    /// or warn and drop them on failure.
+    fn main_opened(
+        &mut self,
+        result: Result<(AnyWindowHandle, Entity<QmtApp>)>,
+        cx: &mut Context<Self>,
+    ) {
+        self.opening_main = None;
+        let requests = std::mem::take(&mut self.after_main);
+        match result {
+            Ok(main) => {
+                self.main = Some(main.clone());
+                for request in requests {
+                    request(self, main.0, main.1.clone(), cx);
                 }
-                Err(error) => {
-                    tracing::warn!(%error, "could not reopen the main window");
-                    return;
-                }
-            },
-        };
-        let _ = window.update(cx, |_, window, _| {
-            tray::activate_window(window, activation_token)
-        });
-        cx.activate(true);
+            }
+            Err(error) => tracing::warn!(%error, "could not reopen the main window"),
+        }
     }
 
     /// The installed host, if the quick panel is set up.
@@ -387,34 +490,111 @@ impl QuickHost {
         cx.try_global::<QuickGlobal>().map(|g| g.0.clone())
     }
 
-    /// Show the panel when it is closed, close it when it is open.
+    /// Show the panel when it is closed or opening, close it when it is open
+    /// (an opening panel is cancelled, so a second press never stacks windows).
     pub(crate) fn toggle(&mut self, cx: &mut Context<Self>) {
-        if self.panel.is_some() {
+        if self.live_panel(cx).is_some()
+            || self
+                .opening_panel
+                .as_ref()
+                .is_some_and(PanelOpening::showing)
+        {
             self.hide(cx);
         } else {
             self.show(cx);
         }
     }
 
-    /// Open the panel (or bring the open one forward).
+    /// Open the panel (or bring the open one forward). The window opens
+    /// asynchronously (design D5): while it does, `show` is a no-op and the
+    /// session and draft are held by the opening, not by `state`.
     pub(crate) fn show(&mut self, cx: &mut Context<Self>) {
-        if let Some(open) = &self.panel {
-            let _ = open
-                .window
-                .update(cx, |_, window, _| window.activate_window());
+        if let Some((window, _)) = self.live_panel(cx) {
+            let _ = window.update(cx, |_, window, _| window.activate_window());
             return;
         }
         let now = cx.background_executor().now();
+        if let Some(opening) = &mut self.opening_panel {
+            if opening.cancelled {
+                self.release = None;
+                if self.state.release_if_due(now) {
+                    opening.expired = true;
+                }
+                if opening.expired {
+                    // The window on its way holds the expired session and
+                    // draft: let it close, then open a fresh one.
+                    opening.reopen = true;
+                } else {
+                    // A cancelled opening is still on its way: take it back.
+                    opening.cancelled = false;
+                    opening.resume = self.state.resume(now);
+                }
+            }
+            return;
+        }
         self.release = None;
         let resume = self.state.resume(now);
         let display = self.main_display(cx);
         let store = self.store.clone();
-        let opened = panel::open_window(store, resume, display, cx);
-        match opened {
+        let opening = panel::open_window(store, resume.clone(), display, cx);
+        let this = cx.entity().downgrade();
+        let task = cx.spawn(async move |_, cx| {
+            let result = opening.await;
+            if let Some(this) = this.upgrade() {
+                this.update(cx, |host, cx| host.panel_opened(result, cx));
+            }
+        });
+        self.opening_panel = Some(PanelOpening {
+            _task: task,
+            resume,
+            cancelled: false,
+            reopen: false,
+            expired: false,
+        });
+    }
+
+    /// The panel's opening resolved: take its keyboard focus on success;
+    /// on failure warn and hand the session and draft back to the state.
+    fn panel_opened(
+        &mut self,
+        result: Result<(AnyWindowHandle, Entity<QuickPanel>)>,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(opening) = self.opening_panel.take() else {
+            return;
+        };
+        if opening.cancelled {
+            // Hidden while opening: the session and draft are already back
+            // in the state; close the window that still came up.
+            match result {
+                Ok((window, _)) => {
+                    let _ = window.update(cx, |_, window, _| window.remove_window());
+                }
+                Err(error) => tracing::warn!(%error, "could not open the quick panel"),
+            }
+            if opening.reopen {
+                self.show(cx);
+            }
+            return;
+        }
+        match result {
             Ok((window, view)) => {
                 // Take the keyboard focus, so that losing it later dismisses
                 // the panel.
-                let _ = window.update(cx, |_, window, _| window.activate_window());
+                let live = window
+                    .update(cx, |_, window, _| window.activate_window())
+                    .is_ok();
+                if !live || view.read(cx).is_closed() {
+                    // The window opened and closed again before the host was
+                    // listening (focus moved away, or it was dismissed): its
+                    // `Closed` went unheard, so take back what it would carry.
+                    let kept = view.read(cx).kept(cx);
+                    if live {
+                        let _ = window.update(cx, |_, window, _| window.remove_window());
+                    }
+                    self.return_resume(kept, cx);
+                    return;
+                }
                 let events = cx.subscribe(&view, Self::on_panel_event);
                 self.panel = Some(OpenPanel {
                     window,
@@ -424,17 +604,59 @@ impl QuickHost {
             }
             Err(error) => {
                 tracing::warn!(%error, "could not open the quick panel");
+                self.return_resume(opening.resume, cx);
             }
         }
     }
 
+    /// Give a resume that no window took back to the state, keeping the
+    /// release timer running for its session.
+    fn return_resume(&mut self, resume: Resume, cx: &mut Context<Self>) {
+        let now = cx.background_executor().now();
+        self.state.hide(resume.session, resume.draft, now);
+        self.state.picks = resume.picks;
+        self.arm_release(cx);
+        cx.notify();
+    }
+
     /// Close the panel, keeping its session and draft for the next opening.
+    /// A panel still opening is cancelled instead.
     pub(crate) fn hide(&mut self, cx: &mut Context<Self>) {
-        let Some(open) = &self.panel else { return };
-        let view = open.view.clone();
-        let _ = open.window.update(cx, |_, window, cx| {
+        if let Some(opening) = &mut self.opening_panel {
+            if opening.reopen {
+                // Shown again after expiry, hidden again: no fresh opening.
+                opening.reopen = false;
+            } else if !opening.cancelled {
+                opening.cancelled = true;
+                let resume = opening.resume.clone();
+                self.return_resume(resume, cx);
+            }
+            return;
+        }
+        let Some((window, view)) = self.live_panel(cx) else {
+            return;
+        };
+        let _ = window.update(cx, |_, window, cx| {
             view.update(cx, |panel, cx| panel.dismiss(window, cx))
         });
+    }
+
+    /// The panel when its window is still open. A window that went away
+    /// without the host hearing `Closed` is forgotten, and what it showed is
+    /// kept as on a dismissal, so the next `show` opens a new one.
+    fn live_panel(
+        &mut self,
+        cx: &mut Context<Self>,
+    ) -> Option<(AnyWindowHandle, Entity<QuickPanel>)> {
+        let open = self.panel.as_ref()?;
+        let (window, view) = (open.window, open.view.clone());
+        if window.update(cx, |_, _, _| ()).is_ok() {
+            return Some((window, view));
+        }
+        self.panel = None;
+        let kept = view.read(cx).kept(cx);
+        self.return_resume(kept, cx);
+        None
     }
 
     /// The display of the main window, to centre the panel on.
@@ -459,7 +681,7 @@ impl QuickHost {
 
     fn on_panel_event(
         &mut self,
-        _: Entity<QuickPanel>,
+        view: Entity<QuickPanel>,
         event: &QuickPanelEvent,
         cx: &mut Context<Self>,
     ) {
@@ -477,7 +699,8 @@ impl QuickHost {
                 cx.notify();
             }
             QuickPanelEvent::OpenInMain { target, then } => {
-                self.open_in_main(target.clone(), then.clone(), cx);
+                let from = HandoffFrom::of(&view, cx);
+                self.open_in_main(target.clone(), then.clone(), Some(from), cx);
             }
         }
     }
@@ -485,39 +708,41 @@ impl QuickHost {
     /// Show `target` in the main window (reopening it when closed), bring it
     /// to the front and close the panel (design D7). `then` is an app-level
     /// request of the panel's pane (a fork, an undo) the main window takes up.
+    /// `from` is the panel that asked: only that panel is closed, and only
+    /// while it shows what it asked with, so a panel opened or worked in
+    /// while the main window was reopening is left as it is.
     pub(crate) fn open_in_main(
         &mut self,
         target: SessionRef,
         then: Option<SessionPaneEvent>,
+        from: Option<HandoffFrom>,
         cx: &mut Context<Self>,
     ) {
-        let (window, app) = match self.live_main(cx) {
-            Some(main) => main,
-            None => match crate::ui::open_main_window(&self.store, cx) {
-                Ok(main) => {
-                    self.main = Some(main.clone());
-                    main
+        self.with_main(
+            Box::new(move |host, window, app, cx| {
+                app.update(cx, |app, cx| app.show_session(target.clone(), cx));
+                if let Some(event) = then.clone() {
+                    let _ = window.update(cx, |_, window, cx| {
+                        app.update(cx, |app, cx| {
+                            app.apply_pane_event(event.clone(), window, cx)
+                        })
+                    });
                 }
-                Err(error) => {
-                    tracing::warn!(%error, "could not reopen the main window");
-                    return;
+                let _ = window.update(cx, |_, window, _| window.activate_window());
+                cx.activate(true);
+                if let Some(open) = &host.panel
+                    && from
+                        .as_ref()
+                        .is_some_and(|from| from.matches(&open.view, cx))
+                {
+                    let view = open.view.clone();
+                    let _ = open.window.update(cx, |_, window, cx| {
+                        view.update(cx, |panel, cx| panel.close_handed_off(window, cx))
+                    });
                 }
-            },
-        };
-        app.update(cx, |app, cx| app.show_session(target, cx));
-        if let Some(event) = then {
-            let _ = window.update(cx, |_, window, cx| {
-                app.update(cx, |app, cx| app.apply_pane_event(event, window, cx))
-            });
-        }
-        let _ = window.update(cx, |_, window, _| window.activate_window());
-        cx.activate(true);
-        if let Some(open) = &self.panel {
-            let view = open.view.clone();
-            let _ = open.window.update(cx, |_, window, cx| {
-                view.update(cx, |panel, cx| panel.close_handed_off(window, cx))
-            });
-        }
+            }),
+            cx,
+        );
     }
 
     /// Release the session once the panel has stayed closed long enough.
@@ -527,6 +752,13 @@ impl QuickHost {
             let _ = this.update(cx, |host, cx| {
                 let now = cx.background_executor().now();
                 if host.state.release_if_due(now) {
+                    // A cancelled opening still on its way holds what was
+                    // just released: it must not be taken back.
+                    if let Some(opening) = &mut host.opening_panel
+                        && opening.cancelled
+                    {
+                        opening.expired = true;
+                    }
                     cx.notify();
                 }
             });

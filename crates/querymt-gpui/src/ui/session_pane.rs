@@ -33,8 +33,10 @@ use crate::usage::TokenKey;
 pub(crate) enum SessionPaneEvent {
     /// Back with nothing left on the back stack: show the session list.
     Leave,
-    /// Ask before forking from the turn closing at item `end`.
-    Fork { end: usize },
+    /// Ask before forking turn `turn` at `message_id`. Identities, not row
+    /// positions: the request may be taken up after the transcript changed
+    /// (a quick panel hand-off waiting for the main window).
+    Fork { turn: String, message_id: String },
     /// Show images in the lightbox.
     OpenImage {
         images: Vec<PreviewImage>,
@@ -819,6 +821,14 @@ impl QmtApp {
         // A session still waiting from a link or history travel must not
         // replace this one when it is listed later.
         self.abandon_pending_open();
+        // A confirmation asked from another session is not for this one
+        // (a fork being created finishes on its own).
+        if self.main_key(cx).as_ref() != Some(&target.key) {
+            self.confirm_undo = None;
+            if self.fork.as_ref().is_some_and(|d| !d.pending) {
+                self.fork = None;
+            }
+        }
         self.pane.update(cx, |pane, cx| pane.open(target, cx));
         self.page = Page::Session;
         cx.notify();
@@ -887,13 +897,17 @@ impl QmtApp {
     ) {
         match event.clone() {
             SessionPaneEvent::Leave => self.go(Page::Sessions, cx),
-            SessionPaneEvent::Fork { end } => self.request_fork(end, cx),
+            SessionPaneEvent::Fork { turn, message_id } => {
+                self.request_fork(&turn, &message_id, cx)
+            }
             SessionPaneEvent::OpenImage { images, index } => {
                 self.open_preview(images, index, window, cx)
             }
             SessionPaneEvent::ConfirmUndo(message_id) => {
-                self.confirm_undo = Some(message_id);
-                cx.notify();
+                if let Some(key) = self.main_key(cx) {
+                    self.confirm_undo = Some((key, message_id));
+                    cx.notify();
+                }
             }
             SessionPaneEvent::Worktree(action) => self.open_worktree_dialog(action, window, cx),
             SessionPaneEvent::DebugEvents { agent, session } => {
@@ -1014,18 +1028,16 @@ pub(super) fn open_pane_with_density_for_test(
     view: SessionView,
     density: Density,
 ) -> (AnyWindowHandle, Entity<SessionPane>) {
-    cx.update(|cx| {
+    let (store, session) = cx.update(|cx| {
         let store = cx.new(|_| store);
         let session = store.update(cx, |s, cx| s.adopt_for_test(view, cx));
-        let (handle, pane) = gpui_kit::open_window(Default::default(), cx, |window, cx| {
-            cx.new(|cx| {
-                SessionPane::with_density(store, SmoothScroll::default(), density, window, cx)
-            })
-        })
-        .unwrap();
-        pane.update(cx, |pane, cx| pane.show(session, cx));
-        (handle, pane)
-    })
+        (store, session)
+    });
+    let (handle, pane) = crate::ui::test_window::open(cx, None, |window, cx| {
+        cx.new(|cx| SessionPane::with_density(store, SmoothScroll::default(), density, window, cx))
+    });
+    pane.update(cx, |pane, cx| pane.show(session, cx));
+    (handle, pane)
 }
 
 #[cfg(test)]

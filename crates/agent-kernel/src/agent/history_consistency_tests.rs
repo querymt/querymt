@@ -447,14 +447,14 @@ async fn request_after_a_mid_run_compaction_matches_a_reload() {
     // The first reply reports 90% of the context, so the loop compacts before
     // its next request.
     let provider = ScriptedProvider::new(false, |index| match index {
-        0 => write_call(0, 900),
+        0 => write_call(0, 90_000),
         _ => done(10),
     });
     let run = Run::new(
         provider,
         Setup {
             stages: Some(custom_summary_hooks("what happened so far")),
-            middleware: vec![Arc::new(CompactionTrigger::at_window(1000))],
+            middleware: vec![Arc::new(CompactionTrigger::at_window(100_000))],
             ..Setup::default()
         },
     )
@@ -546,7 +546,7 @@ fn notice_sources(message: &AgentMessage) -> Vec<NoticeSource> {
 #[tokio::test]
 async fn continuation_notice_after_automatic_compaction() {
     let provider = ScriptedProvider::new(false, |index| match index {
-        0 => write_call(0, 900),
+        0 => write_call(0, 90_000),
         _ => done(10),
     });
     let run = Run::new(provider, compacting_run_setup(Vec::new())).await;
@@ -641,13 +641,17 @@ fn summary_and_stop_hooks(summary: &str, marker: &std::path::Path) -> Stages {
 }
 
 /// run-history-consistency / Stop-hook continuation survives a compaction
-/// before notices are stored (the step-start threshold, with the notice
-/// still queued).
+/// that the last reply's usage causes.
+///
+/// The reply fills 90% of the window, so the request that would follow is
+/// sized over its ceiling once the notices are stored. The loop compacts
+/// instead of sending it: the reason is stored before the compaction, which
+/// summarizes it away, and again, verbatim, after the summary.
 #[tokio::test]
-async fn stop_hook_continuation_survives_a_compaction_before_notices_are_stored() {
+async fn stop_hook_continuation_survives_a_compaction_caused_by_reply_usage() {
     let marker_dir = tempfile::tempdir().unwrap();
     let provider = ScriptedProvider::new(false, |index| match index {
-        0 => done(900),
+        0 => done(90_000),
         _ => done(10),
     });
     let run = Run::new(
@@ -657,7 +661,7 @@ async fn stop_hook_continuation_survives_a_compaction_before_notices_are_stored(
                 "what happened so far",
                 &marker_dir.path().join("asked"),
             )),
-            middleware: vec![Arc::new(CompactionTrigger::at_window(1000))],
+            middleware: vec![Arc::new(CompactionTrigger::at_window(100_000))],
             ..Setup::default()
         },
     )
@@ -675,14 +679,20 @@ async fn stop_hook_continuation_survives_a_compaction_before_notices_are_stored(
             } if content.contains("budget remains")
         )
     };
-    assert_eq!(count_parts(&stored, stop_hook_notices), 1, "stored once");
+    assert_eq!(
+        count_parts(&stored, stop_hook_notices),
+        2,
+        "stored before the compaction and again after the summary"
+    );
     let effective = filter_to_effective_history(stored);
-    assert!(
+    assert_eq!(
         after_the_summary(&effective)
             .iter()
             .flat_map(|message| &message.parts)
-            .any(stop_hook_notices),
-        "the Stop hook's reason is stored after the summary"
+            .filter(|part| stop_hook_notices(part))
+            .count(),
+        1,
+        "the Stop hook's reason is stored once after the summary"
     );
     assert!(text_of(&run.provider.seen()[1].messages).contains("budget remains"));
     assert_ends_with_the_continuation(&run.provider.seen()[1].messages);
@@ -788,7 +798,7 @@ async fn restored_cards_survive_a_run_that_ends_before_its_next_request() {
                 "index",
                 &serde_json::json!({"path": "src/queue.rs"}).to_string(),
             )]),
-            Some(usage(900)),
+            Some(usage(90_000)),
             Some(FinishReason::ToolCalls),
         ),
         _ => done(10),
@@ -804,7 +814,7 @@ async fn restored_cards_survive_a_run_that_ends_before_its_next_request() {
         provider,
         Setup {
             stages: Some(hooks),
-            middleware: vec![Arc::new(CompactionTrigger::at_window(1000))],
+            middleware: vec![Arc::new(CompactionTrigger::at_window(100_000))],
             repository: Some(crate::config::RepositoryKnowledgeSettings {
                 delivery: crate::config::RepositoryKnowledgeDeliverySettings {
                     orientation: true,
@@ -891,7 +901,7 @@ async fn restored_cards_survive_a_run_that_ends_before_its_next_request() {
 #[tokio::test]
 async fn request_after_automatic_compaction_ends_with_a_user_turn() {
     let provider = ScriptedProvider::new(true, |index| match index {
-        0 => write_call(0, 900),
+        0 => write_call(0, 90_000),
         _ => done(10),
     });
     let run = Run::new(provider, compacting_run_setup(Vec::new())).await;
@@ -1001,7 +1011,7 @@ async fn steering_arrives_while_tools_run() {
 /// next request stores it again.
 fn compacting_run_setup(extra: Vec<Arc<dyn Middleware>>) -> Setup {
     let mut middleware: Vec<Arc<dyn Middleware>> = extra;
-    middleware.push(Arc::new(CompactionTrigger::at_window(1000)));
+    middleware.push(Arc::new(CompactionTrigger::at_window(100_000)));
     Setup {
         stages: Some(custom_summary_hooks("what happened so far")),
         middleware,
@@ -1024,7 +1034,7 @@ fn count_parts(
 #[tokio::test]
 async fn baseline_compacted_away_is_stored_again() {
     let provider = ScriptedProvider::new(true, |index| match index {
-        0 => write_call(0, 900),
+        0 => write_call(0, 90_000),
         _ => done(10),
     });
     let run = Run::new(provider, compacting_run_setup(Vec::new())).await;
@@ -1679,7 +1689,7 @@ async fn same_request_shape_for_every_provider() {
     let mut shapes = Vec::new();
     for (name, capabilities, endpoint) in profiles {
         let mut provider = ScriptedProvider::with_capabilities(capabilities, |index| match index {
-            0 => write_call(0, 900),
+            0 => write_call(0, 90_000),
             _ => done(10),
         });
         if let Some(endpoint) = endpoint {

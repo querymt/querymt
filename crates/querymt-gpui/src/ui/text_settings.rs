@@ -812,13 +812,9 @@ mod tests {
         });
         let mut store = crate::store::automations::schedule_ui_fixture();
         prefs(store.prefs_mut());
-        let (handle, app, store) = cx.update(|cx| {
-            let store = cx.new(|_| store);
-            let (handle, app) = gpui_kit::open_window(Default::default(), cx, |window, cx| {
-                cx.new(|cx| QmtApp::new(store.clone(), window, cx))
-            })
-            .unwrap();
-            (handle, app, store)
+        let store = cx.update(|cx| cx.new(|_| store));
+        let (handle, app) = crate::ui::test_window::open(cx, None, |window, cx| {
+            cx.new(|cx| QmtApp::new(store.clone(), window, cx))
         });
         cx.update_window(handle, |_, window, cx| {
             app.update(cx, |app, cx| {

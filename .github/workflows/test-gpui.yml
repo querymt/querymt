@@ -89,6 +89,11 @@ jobs:
       - name: Run Clippy
         run: cargo clippy --locked --package querymt-gpui --all-targets -- -D warnings
 
+      # The developer features compile together (the UI driver and the
+      # hot-patch runtime). Not shipped: see packaged_app_builds_without_the_driver.
+      - name: Check the developer features
+        run: cargo check --locked --package querymt-gpui --features driver,hot-patch
+
   test:
     name: Tests
     runs-on: ubuntu-latest

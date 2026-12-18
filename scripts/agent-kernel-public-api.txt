@@ -1878,6 +1878,9 @@ middleware/middleware_driver.rs: field HookInputs::request_overrides
 middleware/middleware_driver.rs: field HookInputs::runtime
 middleware/middleware_driver.rs: field HookInputs::session_id
 middleware/middleware_driver.rs: field HookInputs::stats
+middleware/middleware_driver.rs: field struct ContextPolicy::compact_at_percent
+middleware/middleware_driver.rs: field struct ContextPolicy::fallback_window
+middleware/middleware_driver.rs: field struct ContextPolicy::manual_window
 middleware/middleware_driver.rs: field struct Stop::message
 middleware/middleware_driver.rs: field struct Stop::stop_type
 middleware/middleware_driver.rs: field struct TurnInfo::mode
@@ -1902,6 +1905,7 @@ middleware/middleware_driver.rs: fn impl Stop::new
 middleware/middleware_driver.rs: fn trait Middleware::begin_turn
 middleware/middleware_driver.rs: fn trait Middleware::bind_agent
 middleware/middleware_driver.rs: fn trait Middleware::budget_pricing
+middleware/middleware_driver.rs: fn trait Middleware::context_policy
 middleware/middleware_driver.rs: fn trait Middleware::fallback_context_tokens
 middleware/middleware_driver.rs: fn trait Middleware::limits
 middleware/middleware_driver.rs: fn trait Middleware::name
@@ -1912,6 +1916,7 @@ middleware/middleware_driver.rs: fn trait TurnMiddleware::on_step_start
 middleware/middleware_driver.rs: fn trait TurnMiddleware::on_stopped
 middleware/middleware_driver.rs: fn trait TurnMiddleware::on_turn_end
 middleware/middleware_driver.rs: fn trait TurnMiddleware::on_turn_start
+middleware/middleware_driver.rs: struct ContextPolicy
 middleware/middleware_driver.rs: struct HookCx
 middleware/middleware_driver.rs: struct Stop
 middleware/middleware_driver.rs: struct TurnInfo
@@ -2083,6 +2088,10 @@ session/config_projection.rs: field struct SessionConfigProjection::options
 session/config_projection.rs: fn impl SessionConfigProjection::observe
 session/config_projection.rs: fn impl SessionConfigProjection::snapshot
 session/config_projection.rs: struct SessionConfigProjection
+session/context_budget.rs: field PromptBasis::estimated
+session/context_budget.rs: field PromptBasis::measured
+session/context_budget.rs: field PromptSize::estimated
+session/context_budget.rs: field PromptSize::measured
 session/load_snapshot.rs: fn cursor_from_events
 session/load_snapshot.rs: fn load_session_snapshot
 session/load_snapshot.rs: fn load_session_snapshot_windowed
@@ -2103,6 +2112,7 @@ session/mod.rs: mod local_copy
 session/mod.rs: mod provider
 session/mod.rs: mod provider_config
 session/mod.rs: mod run_reconcile
+session/mod.rs: mod summary_fit
 session/mod.rs: use backend::StorageBackend
 session/mod.rs: use compaction::{
 session/mod.rs: use domain_schedule::{
@@ -2197,3 +2207,11 @@ session/provider_config.rs: field ResolvedProviderConfig::pruned_keys
 session/provider_config.rs: field ResolvedProviderConfig::reasoning_effort
 session/provider_config.rs: field ResolvedProviderConfig::use_oauth_resolver
 session/run_reconcile.rs: fn reconcile_orphaned_run
+session/summary_fit.rs: field Shrunk::level
+session/summary_fit.rs: field Shrunk::messages
+session/summary_fit.rs: field Shrunk::tokens
+session/summary_fit.rs: field SummaryFit::honours_max_tokens
+session/summary_fit.rs: field SummaryFit::margin
+session/summary_fit.rs: field SummaryFit::output_limit
+session/summary_fit.rs: field SummaryFit::window
+session/summary_fit.rs: fn for_handoff

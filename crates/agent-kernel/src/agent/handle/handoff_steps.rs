@@ -245,7 +245,9 @@ async fn summarize_in_runtime(
         if token.is_cancelled() {
             return Err(cancelled());
         }
-        return Ok(HandoffSummary::Summary(summary));
+        return Ok(HandoffSummary::Summary(
+            crate::session::summary_fit::for_handoff(summary, previous),
+        ));
     }
     // The task the previous owner was working on, from its stored state:
     // its actor is unloaded, so there is no live run to read it from.
@@ -323,9 +325,9 @@ async fn summarize_in_runtime(
         return Err(cancelled());
     }
     match outcome.map_err(|err| failed(err.to_string()))? {
-        SummaryOutcome::Summary(summarized) => {
-            Ok(HandoffSummary::Summary(summarized.result.summary))
-        }
+        SummaryOutcome::Summary(summarized) => Ok(HandoffSummary::Summary(
+            crate::session::summary_fit::for_handoff(summarized.result.summary, previous),
+        )),
         SummaryOutcome::Blocked { message } => Ok(HandoffSummary::Blocked(message)),
         // Nothing was sent: say so, instead of blaming the provider.
         SummaryOutcome::PriceLimit { message } => {

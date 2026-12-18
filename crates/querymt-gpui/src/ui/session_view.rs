@@ -194,6 +194,20 @@ impl SessionPane {
         }
     }
 
+    /// Ask to fork the turn closing at item `ix`, named by its turn and
+    /// message ids so the request survives rows moving.
+    pub(super) fn request_fork_at(&mut self, ix: usize, cx: &mut Context<Self>) {
+        let Some(event) = self.view(cx).and_then(|v| {
+            Some(SessionPaneEvent::Fork {
+                turn: v.turn_key(ix)?.to_owned(),
+                message_id: v.fork_point(ix)?.to_owned(),
+            })
+        }) else {
+            return;
+        };
+        cx.emit(event);
+    }
+
     fn copy_turn(&mut self, ix: usize, key: String, cx: &mut Context<Self>) {
         let text = self.view(cx).map(|v| v.turn_text(ix)).unwrap_or_default();
         if text.is_empty() {

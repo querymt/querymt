@@ -1208,6 +1208,10 @@ end = true
                 "mesh-share",
                 include_str!("../../../../demos/clips/mesh-share/scene.toml"),
             ),
+            (
+                "readme-ask",
+                include_str!("../../../../demos/clips/readme-ask/scene.toml"),
+            ),
         ] {
             let r = parse(text, None).unwrap_or_else(|e| panic!("{name}: {e}"));
             assert_eq!(r.scene.name, name);

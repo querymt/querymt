@@ -697,15 +697,12 @@ mod tests {
         smooth.set_preset("smooth", "ease_in_out", "strong");
         let a = ScrollHandle::new();
         let b = ScrollHandle::new();
-        let (handle, _view) = cx.update(|cx| {
-            gpui_kit::open_window(Default::default(), cx, |_, cx| {
-                cx.new(|_| Fixture {
-                    smooth: smooth.clone(),
-                    a: a.clone(),
-                    b: b.clone(),
-                })
+        let (handle, _view) = crate::ui::test_window::open(cx, None, |_, cx| {
+            cx.new(|_| Fixture {
+                smooth: smooth.clone(),
+                a: a.clone(),
+                b: b.clone(),
             })
-            .unwrap()
         });
         cx.update_window(handle, |_, window, cx| {
             window.render_frame(cx);
@@ -798,14 +795,11 @@ mod tests {
         let smooth = SmoothScroll::default();
         smooth.set_preset("smooth", "ease_out", "off");
         let seen = Rc::new(Cell::new(0));
-        let (handle, _view) = cx.update(|cx| {
-            gpui_kit::open_window(Default::default(), cx, |_, cx| {
-                cx.new(|_| Fixture {
-                    smooth: smooth.clone(),
-                    seen: seen.clone(),
-                })
+        let (handle, _view) = crate::ui::test_window::open(cx, None, |_, cx| {
+            cx.new(|_| Fixture {
+                smooth: smooth.clone(),
+                seen: seen.clone(),
             })
-            .unwrap()
         });
         cx.update_window(handle, |_, window, cx| {
             window.render_frame(cx);

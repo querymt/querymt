@@ -1469,17 +1469,16 @@ mod tests {
             "features": { "session_mcp_replace": true },
         }));
         let (rpc, requests) = store.rpc_for_test("test-agent");
-        let (handle, app) = cx.update(|cx| {
-            let store = cx.new(|cx| {
+        let store = cx.update(|cx| {
+            cx.new(|cx| {
                 let mut store = store;
                 let view = crate::session::SessionView::new("test-agent", "s", "/w", "S");
                 store.install_main_for_test(view, cx);
                 store
-            });
-            gpui_kit::open_window(Default::default(), cx, |window, cx| {
-                cx.new(|cx| QmtApp::new(store, window, cx))
             })
-            .unwrap()
+        });
+        let (handle, app) = crate::ui::test_window::open(cx, None, |window, cx| {
+            cx.new(|cx| QmtApp::new(store, window, cx))
         });
         let store = cx.update(|cx| app.read(cx).store.clone());
         let key = SessionKey::new("test-agent", "s");
@@ -1574,17 +1573,16 @@ mod tests {
             "features": { "session_mcp_replace": true },
         }));
         let (rpc, requests) = store.rpc_for_test("test-agent");
-        let (handle, app) = cx.update(|cx| {
-            let store = cx.new(|cx| {
+        let store = cx.update(|cx| {
+            cx.new(|cx| {
                 let mut store = store;
                 let view = crate::session::SessionView::new("test-agent", "s", "/w", "S");
                 store.install_main_for_test(view, cx);
                 store
-            });
-            gpui_kit::open_window(Default::default(), cx, |window, cx| {
-                cx.new(|cx| QmtApp::new(store, window, cx))
             })
-            .unwrap()
+        });
+        let (handle, app) = crate::ui::test_window::open(cx, None, |window, cx| {
+            cx.new(|cx| QmtApp::new(store, window, cx))
         });
         let store = cx.update(|cx| app.read(cx).store.clone());
         let key = SessionKey::new("test-agent", "s");
@@ -1693,17 +1691,16 @@ mod tests {
             "features": { "session_mcp_replace": true },
         }));
         let (_rpc, requests) = store.rpc_for_test("test-agent");
-        let (handle, app) = cx.update(|cx| {
-            let store = cx.new(|cx| {
+        let store = cx.update(|cx| {
+            cx.new(|cx| {
                 let mut store = store;
                 let view = crate::session::SessionView::new("test-agent", "s", "/w", "S");
                 store.install_main_for_test(view, cx);
                 store
-            });
-            gpui_kit::open_window(Default::default(), cx, |window, cx| {
-                cx.new(|cx| QmtApp::new(store, window, cx))
             })
-            .unwrap()
+        });
+        let (handle, app) = crate::ui::test_window::open(cx, None, |window, cx| {
+            cx.new(|cx| QmtApp::new(store, window, cx))
         });
         let store = cx.update(|cx| app.read(cx).store.clone());
         let mut ids = Vec::new();

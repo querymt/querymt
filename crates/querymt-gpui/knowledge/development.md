@@ -21,6 +21,14 @@ some in separate files such as `src/quick/tests.rs`), so test commands need `--b
 Errors are plain `String`s (no `anyhow`/`thiserror`). Prefer `pub(crate)` for new APIs;
 older code still has many plain `pub` items.
 
+Windows open asynchronously (gpui-kit 1.0): `gpui_kit::open_window` and `cx.open_window` return
+a task and need a `'static` builder. Production code awaits it (`open_at_startup` in
+`src/main.rs`, `QuickHost`). Tests that need a window on the spot use `src/ui/test_window.rs`
+(`open`: a synchronous `TestAppContext` window with the same `base::Root`; `ready`: the output of
+a task that `run_until_parked` has already completed), and the film harness opens its window with
+`cx.run_until_parked()` then `ready`. `startup_tests` in `src/main.rs` check that the host is
+installed only after the main window exists and that `--quick` opens only the panel.
+
 The crate is a workspace member but not a default member: plain `cargo build` at the
 repository root does not build it (it needs GPUI's system libraries on Linux). Always pass
 `-p querymt-gpui`.
@@ -64,7 +72,7 @@ credential store and hides the MCP items. Tests never touch the real store: they
 
 `web/build.sh` builds on stable Rust, then runs `wasm-bindgen` and, for release
 (`--profile release-gpui-web`), `wasm-opt`. The app runs single-threaded, so `Cargo.toml` lists
-gpui-kit's default features without `web-threads`; with it, `gpui-pre-web` would pull in
+gpui-kit's default features without `web-threads`; with it, GPUI's web platform would pull in
 `wasm_thread`, which needs a nightly feature gate (`RUSTC_BOOTSTRAP=1`). Keep
 `default-features = false` on both `gpui-kit` entries (dependency and dev-dependency), or the
 default turns the feature back on. The `wasm-bindgen` CLI in the root `flake.nix`
@@ -77,12 +85,12 @@ For trying out UI ideas without restarting: an edit to a render function under `
 shows up in the running window in about 2 to 3 seconds, and the open session, scroll
 position and connection stay. It is opt-in developer tooling for debug native builds. The
 `hot-patch` cargo feature switches on GPUI's `hot-reload` (an optional direct dependency
-on `gpui-pre`, which only carries the feature), and the Dioxus CLI (`dx serve --hot-patch`,
+on the official `gpui` crate, pinned `=0.3.0`, which only carries the feature), and the Dioxus CLI (`dx serve --hot-patch`,
 the `subsecond` runtime) builds each patch and sends it to the app. Default, CI, release and
 wasm builds do not include any of it.
 
-Install the Dioxus CLI, exactly version 0.7.10 (the version of `subsecond` that `gpui-pre`
-0.3.15 uses):
+Install the Dioxus CLI, exactly version 0.7.10 (the version of `subsecond` that `gpui`
+0.3.0 uses):
 
 ```bash
 cargo binstall dioxus-cli@0.7.10        # or: cargo install dioxus-cli@0.7.10 --locked
@@ -143,13 +151,47 @@ USER=hpqp crates/querymt-gpui/scripts/hot-patch.sh
 USER=hpqp target/dx/querymt-gpui/debug/macos/QuerymtGpui.app/Contents/MacOS/querymt-gpui --quick
 ```
 
-Keeping it working: `gpui-pre = "=0.3.15"` in `Cargo.toml` (and the macOS dev-dependency
-`gpui-pre-apple`) must equal the version gpui-kit builds, and the Dioxus CLI version in `scripts/hot-patch.sh` must equal that
-`gpui-pre`'s `subsecond`. When gpui-kit is bumped, run
+Keeping it working: `gpui = "=0.3.0"` in `Cargo.toml` (and the macOS dev-dependency
+`gpui_apple`, the `gpui_platform_apple` crate) must equal the version gpui-kit builds, and the Dioxus CLI version in
+`scripts/hot-patch.sh` must equal that `gpui`'s `subsecond`. When gpui-kit is bumped, run
 `cargo check -p querymt-gpui --features hot-patch`; a version conflict means both pins move.
 CI does not build with this feature. If gpui-kit gains its own `hot-reload` feature, use it
 instead of the direct dependency. Background: the archived OpenSpec change
 `openspec/changes/archive/2026-11-26-add-gpui-hot-patch/`.
+
+## Driving the app
+
+A person or a coding agent can drive the running desktop app: click, type, press keys and take
+screenshots, without moving the system pointer or (on macOS) bringing the window to the front.
+This is GPUI Kit's driver (the Kit guide "Driving an app" is in `.agents/skills/gpui-kit`). It
+is developer tooling and is never in a packaged build.
+
+It starts only when all three hold:
+
+- the `driver` cargo feature is enabled (`cargo d-gpui` does it: a debug build, arguments go to the app);
+- the build has debug assertions (a release build ignores the request, even with the feature);
+- `GPUI_KIT_DRIVER` is `stdin` or `socket:<path>`.
+
+It controls the windows opened through `gpui_kit::open_window`, which is the main window. The
+quick panel is opened with GPUI directly (it needs a transparent root), so it is not driven and
+does not appear in `windows`. With `--quick` there is no main window, so no driver starts.
+
+```bash
+# One command per line in, one JSON line out each.
+printf 'windows\nwait 1500\nclick id:Mesh\nwait 500\nscreenshot /tmp/mesh.png\n' | GPUI_KIT_DRIVER=stdin cargo d-gpui
+```
+
+Elements are found by id (`id:Mesh`), or by accessible label or role. Every sidebar entry has its
+label as its id (`click id:Mesh`), and the composer's send button the id `composer-send`. Other controls are found the same way
+once they have an id and `.test_support()` (inert unless the `test-support` feature is on, which
+the driver turns on). `GPUI_KIT_DRIVER_SIZE=1200x800` fixes the size of new windows;
+`GPUI_KIT_DRIVER_FOREGROUND=1` keeps macOS's normal activation. Screenshots need GPUI's offscreen
+renderer (Metal on macOS, WGPU on Linux; not available on Windows).
+
+The same tests run headless: `TestWindowExt::click("Mesh")` in a unit test finds the same entry
+(`go_to_a_page_by_its_sidebar_entry`, `send_a_prompt_by_id`). CI checks that the `driver,hot-patch`
+features compile (`test-gpui.yml`), and `packaged_app_builds_without_the_driver` fails if a
+release or web build line names the feature.
 
 ## Fonts
 
@@ -212,6 +254,15 @@ QMT_FILM_SCENE=crates/querymt-gpui/film/scenes/smoke.toml \
 `demos/` turns filmed scenes into finished 1920x1080 videos (window frame, cursor, zoom, captions,
 title cards) with HyperFrames: `demos/film.sh <clip>` films, assembles and renders. See
 `demos/README.md` for the prerequisites, how to add a clip and the composition variables.
+`demos/webp.sh <clip>` turns a rendered clip into an animated WebP for the GitHub README, which
+cannot play video from another host (cards cut, 960 px, 15 fps, quality 75; `--var drift=false` for a
+smaller one); the `readme-ask` clip is made for it. A scene can click the turn's diff pill
+through the test-only id `turn-diff-pill`.
+`film.sh`'s MP4 is a near-lossless master. `demos/web.sh <clip>` encodes it for streaming (AV1 and
+H.264 faststart MP4s, a poster), and `demos/publish.sh <clip>` uploads those and the WebP under
+content-hashed names to Cloudflare R2 (`https://store.query.mt/demos/`) and updates
+`demos/manifest.json` there, which the website reads; videos are never committed. Setup and details:
+"Serving on the web" and "Publishing" in `demos/README.md`.
 
 ### Scene format (`version = 1`)
 
@@ -293,6 +344,26 @@ A `click` step with `zoom = false` moves the cursor and clicks, but the composit
 to it (the timing file marks the event `no_zoom`). Use it for a click that only navigates, such as
 the sidebar's Mesh entry (id `Mesh`), so the clip stays wide until the click that matters. The key is
 refused on any other step.
+
+### Marks that annotate or direct
+
+A `mark`'s name tells the composition what to do with it (`demos/shared/app-clip.html`, `markKind`);
+the harness only records the name and the target's bounds. A plain name is a zoom point. `spot:<label>`
+dims the window around the target and `call:<label>` puts a halo on it; neither zooms, and
+`spot@1.6:<label>` keeps the annotation for 1.6 s (default 2.2 s). `cam@<zoom>[/<seconds>]` is a camera
+shot (frame the target at that zoom, taking that long; default 1 s) and `drift@...` the same shot
+marked as optional; a scene with camera marks directs every shot itself and the zoom rules are off.
+`demos/README.md` ("Effects") has the rules for composing shots; the main one is to use few. `press` steps need nothing: the
+composition shows their `key` as key caps.
+
+### Starting on the Start page
+
+A fixture world without `session` opens on the Start page, ready to use: the world's `model` counts as
+the one chosen for new sessions (so "Finish setup" does not show) and `agent_title` names the agent.
+A scene clicks the prompt by the test-only id `start-prompt` and then types; a click on the Start
+button (`start-launch`) or Enter sends it through the app's real path, and the scripted agent answers
+`session/new` with the id `q1`, so `notify` steps for the new session use `sessionId = "q1"`. See
+`demos/clips/readme-ask/scene.toml`.
 
 ### The bundled agent and the Mesh page
 

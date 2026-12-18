@@ -243,7 +243,7 @@ impl QmtApp {
     /// The prompt field. Tab / Shift+Tab cycle the launch mode instead of
     /// indenting.
     fn start_prompt(&self, cx: &mut Context<Self>) -> impl IntoElement {
-        div()
+        let prompt = div()
             .min_h(px(96.))
             .px_1()
             .capture_action(cx.listener(|this, a: &Enter, window, cx| {
@@ -265,7 +265,15 @@ impl QmtApp {
                 Textarea::new(&self.start.prompt)
                     .appearance(false)
                     .on_paste(paste_handler(cx)),
-            )
+            );
+        // A film scene clicks the prompt by this id (`find` needs an observed
+        // element; see the demo-video skill's making-filmable notes).
+        #[cfg(test)]
+        let prompt = {
+            use gpui_kit::test::TestSupportExt as _;
+            div().id("start-prompt").test_support().child(prompt)
+        };
+        prompt
     }
 
     /// Attach, model, Options and the Start button.
@@ -279,6 +287,20 @@ impl QmtApp {
         let model_button = self.model_picker_button(p, cx);
         let mcp_button = mcp_composer::servers_button(self, "start-mcp", p, cx);
         let launch_busy = v.launch_busy;
+        let start = kit::button("start")
+            .primary()
+            .w(px(120.))
+            .when(!launch_busy, |button| button.icon(IconName::SendHorizontal))
+            .label(if launch_busy { "Starting…" } else { "Start" })
+            .map(|button| kit::loading_button(button, "start-spinner", launch_busy, 16.))
+            .inactive(!v.can_start)
+            .on_click(cx.listener(|this, _, window, cx| this.start_session(window, cx)));
+        // A kit button is not found by `find`: a film scene targets this wrapper.
+        #[cfg(test)]
+        let start = {
+            use gpui_kit::test::TestSupportExt as _;
+            div().id("start-launch").test_support().child(start)
+        };
         h_flex()
             .gap_2()
             .child(plus)
@@ -286,16 +308,7 @@ impl QmtApp {
             .child(self.start_options(v, p, cx))
             .children(mcp_button)
             .child(div().flex_1())
-            .child(
-                kit::button("start")
-                    .primary()
-                    .w(px(120.))
-                    .when(!launch_busy, |button| button.icon(IconName::SendHorizontal))
-                    .label(if launch_busy { "Starting…" } else { "Start" })
-                    .map(|button| kit::loading_button(button, "start-spinner", launch_busy, 16.))
-                    .inactive(!v.can_start)
-                    .on_click(cx.listener(|this, _, window, cx| this.start_session(window, cx))),
-            )
+            .child(start)
     }
 
     /// The Options button, naming what is not the default, and its panel.

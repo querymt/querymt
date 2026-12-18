@@ -1095,16 +1095,15 @@ mod app_tests {
                             "querymt/session/runtimeState"],
             }));
         }
-        let (handle, app) = cx.update(|cx| {
-            let store = cx.new(|cx| {
+        let store = cx.update(|cx| {
+            cx.new(|cx| {
                 let mut store = store;
                 store.install_main_for_test(view, cx);
                 store
-            });
-            gpui_kit::open_window(Default::default(), cx, |window, cx| {
-                cx.new(|cx| QmtApp::new(store, window, cx))
             })
-            .unwrap()
+        });
+        let (handle, app) = crate::ui::test_window::open(cx, None, |window, cx| {
+            cx.new(|cx| QmtApp::new(store, window, cx))
         });
         cx.update_window(handle, |_, window, cx| {
             app.update(cx, |app, cx| {

@@ -88,7 +88,10 @@ flight can write afterwards and recreate the local journal and cursor for the id
    20,000 tokens are prunable (`PRUNE_MINIMUM_TOKENS`), and the `skill` tool's outputs are
    never pruned (`PRUNE_PROTECTED_TOOLS`).
 3. **AI compaction** (`crates/agent-kernel/src/session/compaction.rs`) asks the model for a continuation
-   summary when the context threshold is reached. `filter_to_effective_history`
+   summary when a request would pass the compaction ceiling (`session/context_budget.rs`) or the provider
+   refuses one as too long; the summary request is itself shortened to fit the summarizing model's window
+   (`session/summary_fit.rs`). Both are described in
+   [execution.md](../../agent-kernel/knowledge/execution.md), "Stages and steps" and "Compaction". `filter_to_effective_history`
    (`crates/agent-core/src/history.rs`) returns
    the messages from the last compaction onward; that suffix is what the model sees and
    what delivery state is rebuilt from.
@@ -141,6 +144,12 @@ turns the unknown-provider error into one naming the pinned artifact and asking 
 again, and `withdrawn_pin` also keeps that session from falling back to a mesh peer, since a
 pinned build runs nowhere else. `is_profile_model` tells whether a provider and model are the
 agent's own configured model.
+
+`SessionHandle::build_compaction_model` returns a `CompactionModel`: the provider, its name and model, the
+billing basis, the output caps resolved with that provider (`output_caps`, the configured `max_tokens` among
+them, `None` when unknown) and `is_session_model`. For the session's own model it reuses the handle's
+snapshot, so its caps are the session's and its token counts calibrate the session's estimate margin; any other
+model is built on its own and gets the uncalibrated margin. The compaction fit reads those two fields.
 
 When a session is created (`configure_new_session`), the session's template variables (cwd,
 datetime, provider, model, agent id, mesh) are rendered into the system prompt once, and the

@@ -71,8 +71,8 @@ backend = "git"
 # Agent middleware
 [[middleware]]
 type = "context"
-warn_at_percent = 80
-compact_at_percent = 90
+warn_at_percent = 70
+compact_at_percent = 80
 fallback_max_tokens = 128000
 
 [[middleware]]
@@ -125,8 +125,8 @@ max_turns = 25
 
 [[delegates.middleware]]
 type = "context"
-warn_at_percent = 80
-compact_at_percent = 90
+warn_at_percent = 70
+compact_at_percent = 80
 fallback_max_tokens = 128000
 
 # Detect duplicate code in coder output

@@ -375,6 +375,34 @@ fn older_page_keeps_the_view_stable() {
     assert!(!v.history_more);
 }
 
+/// A fork asked by turn and message still finds that turn after an older
+/// page moved every row down.
+#[test]
+fn fork_target_of_survives_an_older_page() {
+    let mut batches = trace("history_page");
+    let page = batches.remove(1);
+    let load = batches.remove(0);
+    let mut v = view();
+    v.feed(&load);
+    let end = *v
+        .turn_ends()
+        .keys()
+        .filter(|ix| v.fork_point(**ix).is_some())
+        .min()
+        .expect("a forkable turn");
+    let turn = v.turn_key(end).unwrap().to_owned();
+    let message = v.fork_point(end).unwrap().to_owned();
+    let before = v.fork_target(end).unwrap();
+    v.feed(&page);
+    assert_eq!(v.fork_target_of(&turn, &message), Some(before));
+    assert_ne!(
+        v.fork_target(end).map(|t| t.message_id),
+        Some(message.clone()),
+        "the old row now holds another turn"
+    );
+    assert_eq!(v.fork_target_of(&turn, "other"), None);
+}
+
 fn tool_ptrs(kind: &ItemKind) -> Vec<usize> {
     match kind {
         ItemKind::Work(entries) => entries

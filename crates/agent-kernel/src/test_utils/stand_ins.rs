@@ -6,8 +6,9 @@
 //! the real one.
 
 use crate::middleware::{
-    FactoryCx, HookCx, Middleware, MiddlewareFactory, MiddlewareRegistry, PreparedBatch,
-    PreparedCallVerdict, Result, StepVerdict, Stop, TurnInfo, TurnMiddleware, enabled_flag,
+    ContextPolicy, FactoryCx, HookCx, Middleware, MiddlewareFactory, MiddlewareRegistry,
+    PreparedBatch, PreparedCallVerdict, Result, StepVerdict, Stop, TurnInfo, TurnMiddleware,
+    enabled_flag,
 };
 use async_trait::async_trait;
 use querymt_agent_core::events::{SessionLimits, StopType};
@@ -45,9 +46,58 @@ impl Middleware for FallbackSize {
     }
 }
 
-/// Stops a run for compaction once the context holds 85% of `max_tokens`, and
-/// queues one usage notice at 80% (once per run): the trigger that
-/// compaction tests need, with a fixed window.
+/// A driver that sets the loop's [`ContextPolicy`] and its fallback context
+/// size and decides nothing: what the package's context middleware supplies,
+/// for tests of what the loop does with the policy.
+pub struct FixedContextPolicy {
+    policy: ContextPolicy,
+}
+
+impl FixedContextPolicy {
+    /// The policy of the context middleware's default configuration (85%,
+    /// a fallback window of 32 000 tokens, no limit set by hand), with
+    /// `compact_at_percent`.
+    pub fn compacting_at(compact_at_percent: u32) -> Self {
+        Self::of(ContextPolicy {
+            compact_at_percent: Some(compact_at_percent),
+            fallback_window: 32_000,
+            manual_window: None,
+        })
+    }
+
+    /// A driver that sets `policy`.
+    pub fn of(policy: ContextPolicy) -> Self {
+        Self { policy }
+    }
+}
+
+impl Middleware for FixedContextPolicy {
+    fn name(&self) -> &'static str {
+        "FixedContextPolicy"
+    }
+
+    fn fallback_context_tokens(&self) -> Option<usize> {
+        Some(self.policy.fallback_window)
+    }
+
+    fn context_policy(&self) -> Option<ContextPolicy> {
+        Some(self.policy)
+    }
+
+    fn supports_restricted_turns(&self) -> bool {
+        true
+    }
+
+    fn begin_turn(&self, _turn: &TurnInfo<'_>) -> Box<dyn TurnMiddleware> {
+        Box::new(NoDecision)
+    }
+}
+
+/// Has the loop compact a request that would fill 85% of a fixed window of
+/// `max_tokens` (its [`ContextPolicy`]), and queues one usage notice at the
+/// start of a step once the last reply reported 80% (once per run): the
+/// trigger that compaction tests need, as the package's context middleware
+/// sets it.
 pub struct CompactionTrigger {
     max_tokens: usize,
 }
@@ -66,6 +116,14 @@ impl Middleware for CompactionTrigger {
 
     fn fallback_context_tokens(&self) -> Option<usize> {
         Some(32_000)
+    }
+
+    fn context_policy(&self) -> Option<ContextPolicy> {
+        Some(ContextPolicy {
+            compact_at_percent: Some(85),
+            fallback_window: 32_000,
+            manual_window: Some(self.max_tokens),
+        })
     }
 
     fn supports_restricted_turns(&self) -> bool {
@@ -89,15 +147,6 @@ struct CompactionTriggerTurn {
 impl TurnMiddleware for CompactionTriggerTurn {
     async fn on_step_start(&mut self, cx: &mut HookCx<'_>) -> Result<StepVerdict> {
         let current = cx.stats().context_tokens;
-        if current >= self.max_tokens * 85 / 100 {
-            return Ok(StepVerdict::Stop(Stop::new(
-                StopType::ContextThreshold,
-                format!(
-                    "Context token threshold ({current} / {} tokens) reached, requesting compaction",
-                    self.max_tokens
-                ),
-            )));
-        }
         if !self.warned && current >= self.max_tokens * 80 / 100 {
             self.warned = true;
             cx.queue_notice(

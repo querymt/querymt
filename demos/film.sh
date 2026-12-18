@@ -9,10 +9,15 @@
 #
 # Environment:
 #   HYPERFRAMES   HyperFrames CLI version for npx (default: the pin below)
+#   MASTER_CRF    x264 CRF of the rendered master (default: the value below)
 #   QMT_FILM_OUT  where the film harness writes clips (default: target/film)
+#
+# The MP4 written here is the master: near-lossless, for demos/web.sh (the
+# streaming encodes) and demos/webp.sh to start from. It is not what is served.
 set -euo pipefail
 
-HYPERFRAMES="${HYPERFRAMES:-0.9.98}"
+HYPERFRAMES="${HYPERFRAMES:-0.10.46}"
+MASTER_CRF="${MASTER_CRF:-12}"
 
 cd "$(git rev-parse --show-toplevel)"
 ROOT="$PWD"
@@ -111,6 +116,8 @@ for clip in "${clips[@]}"; do
     --variables-file "$ROOT/demos/clips/$clip/clip.json" \
     --output "$DEMOS_OUT/$clip.mp4" \
     --quality delivery \
+    --crf "$MASTER_CRF" \
+    --video-frame-format png \
     || die "rendering $clip failed"
 
   echo "==> $DEMOS_OUT/$clip.mp4"

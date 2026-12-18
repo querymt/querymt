@@ -5,10 +5,12 @@ pub use querymt_agent_core::session::{
     domain, domain_schedule, error, lifecycle, location, projection, ranges, repository, store,
 };
 
+pub(crate) mod context_budget;
 pub mod local_copy;
 mod oauth_key_resolver;
 pub mod provider;
 pub mod provider_config;
+pub mod summary_fit;
 pub use provider::{SessionHandle, SessionProvider};
 pub(crate) use querymt_agent_services::session::run_lease;
 pub mod run_reconcile;

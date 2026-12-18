@@ -244,6 +244,20 @@ impl<'a> HookCx<'a> {
     }
 }
 
+/// When the loop compacts the context, as configured by a middleware.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ContextPolicy {
+    /// Share of the context window, in percent, at which a request is
+    /// compacted before it is sent. `None` when automatic compaction is off:
+    /// only the window itself then limits a request.
+    pub compact_at_percent: Option<u32>,
+    /// The window to plan with for a model that publishes none.
+    pub fallback_window: usize,
+    /// A context limit set by hand, which is the window whatever the model
+    /// publishes.
+    pub manual_window: Option<usize>,
+}
+
 /// Agent-scoped middleware: configuration and shared services only.
 ///
 /// State that belongs to one run lives in the [`TurnMiddleware`] returned by
@@ -268,6 +282,13 @@ pub trait Middleware: Send + Sync {
 
     /// Configured context size for models with no published window, if this driver provides one.
     fn fallback_context_tokens(&self) -> Option<usize> {
+        None
+    }
+
+    /// How full the context may get before the loop compacts it, if this
+    /// driver sets that. The loop applies it to the request it is about to
+    /// send, so it sees the tool results the previous reply did not.
+    fn context_policy(&self) -> Option<ContextPolicy> {
         None
     }
 

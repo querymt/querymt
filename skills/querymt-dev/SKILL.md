@@ -29,9 +29,11 @@ to start a lab, run every suite, or collect traces for every change.
   just to get green.
 - Bound runs and retries. After uncertain submission, inspect state before retrying.
   Distinguish application, client, fixture, environment and collector failures.
-- Do not implement or test UI under this skill. If a backend change needs UI
-  validation, notify the user of the affected behavior and required follow-up in
-  the UI repository. Complete independent backend checks; do not claim UI coverage.
+- Do not implement UI under this skill. A backend change whose behavior shows in
+  the desktop app may be checked by driving the running app (see the table
+  below); anything beyond that, and any web UI, is a follow-up to report to the
+  user. Complete independent backend checks; claim UI coverage only for what
+  you drove and observed.
 - Review the final diff and report the tested revision, results, gaps and cleanup.
   Follow the task's commit/PR workflow; CI green is not live proof.
 
@@ -40,6 +42,7 @@ to start a lab, run every suite, or collect traces for every change.
 | Task | Reference |
 |---|---|
 | Select environment/checks, implement, review and finish | [Development loop](development.md) |
+| Verify desktop UI in the running app (click, type, screenshot) | `crates/querymt-gpui/knowledge/development.md`, "Driving the app" (`cargo d-gpui`, `GPUI_KIT_DRIVER`) |
 | Start or rebuild an isolated candidate on Linux/macOS | [Runtime lab](runtime.md) |
 | Check client availability and select protocol assertions | [ACP checks](acp.md) |
 | Test distributed ownership, routing or reconnect | [Mesh checks](mesh.md) |

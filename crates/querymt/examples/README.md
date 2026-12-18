@@ -10,84 +10,84 @@ Each example requires a `providers.toml` file and, for cloud providers, the rele
 
 | Example | Provider | Description |
 |---------|----------|-------------|
-| `openai_example` | OpenAI | Multi-turn chat with GPT-4o Mini |
-| `anthropic_example` | Anthropic | Chat about Rust concurrency |
-| `google_example` | Google | Chat about async/await in Rust |
-| `groq_example` | Groq | Chat about quantum computing |
-| `xai_example` | xAI | Multi-turn chat with Grok |
-| `ollama_example` | Ollama | Chat with a local model |
+| [`openai_example`](openai_example.rs) | OpenAI | Multi-turn chat with GPT-4o Mini |
+| [`anthropic_example`](anthropic_example.rs) | Anthropic | Chat about Rust concurrency |
+| [`google_example`](google_example.rs) | Google | Chat about async/await in Rust |
+| [`groq_example`](groq_example.rs) | Groq | Chat about quantum computing |
+| [`xai_example`](xai_example.rs) | xAI | Multi-turn chat with Grok |
+| [`ollama_example`](ollama_example.rs) | Ollama | Chat with a local model |
 
 ### Vision
 
 | Example | Provider | Description |
 |---------|----------|-------------|
-| `openai_vision_example` | OpenAI | Describe images from URL and local file |
-| `anthropic_vision_example` | Anthropic | Describe a local image |
-| `google_vision_example` | Google | Describe a local image |
+| [`openai_vision_example`](openai_vision_example.rs) | OpenAI | Describe images from URL and local file |
+| [`anthropic_vision_example`](anthropic_vision_example.rs) | Anthropic | Describe a local image |
+| [`google_vision_example`](google_vision_example.rs) | Google | Describe a local image |
 
 ### PDF
 
 | Example | Provider | Description |
 |---------|----------|-------------|
-| `google_pdf_example` | Google | Analyze a local PDF |
+| [`google_pdf_example`](google_pdf_example.rs) | Google | Analyze a local PDF |
 
 ### Reasoning / Thinking
 
 | Example | Provider | Description |
 |---------|----------|-------------|
-| `openai_reasoning_example` | OpenAI | Reasoning effort with GPT-5.2 |
-| `anthropic_thinking_example` | Anthropic | Extended thinking with reasoning budget |
+| [`openai_reasoning_example`](openai_reasoning_example.rs) | OpenAI | Reasoning effort with GPT-5.2 |
+| [`anthropic_thinking_example`](anthropic_thinking_example.rs) | Anthropic | Extended thinking with reasoning budget |
 
 ### Embeddings
 
 | Example | Provider | Description |
 |---------|----------|-------------|
-| `openai_embedding_example` | OpenAI | Generate text embeddings |
-| `google_embedding_example` | Google | Generate text embeddings (not yet implemented) |
+| [`openai_embedding_example`](openai_embedding_example.rs) | OpenAI | Generate text embeddings |
+| [`google_embedding_example`](google_embedding_example.rs) | Google | Generate text embeddings (not yet implemented) |
 
 ### Structured Output
 
 | Example | Provider | Description |
 |---------|----------|-------------|
-| `openai_structured_output_example` | OpenAI | JSON schema-constrained output |
-| `google_structured_output_example` | Google | JSON schema-constrained output |
-| `xai_structured_output_example` | xAI | JSON schema-constrained output |
-| `ollama_structured_output_example` | Ollama | JSON schema-constrained output |
+| [`openai_structured_output_example`](openai_structured_output_example.rs) | OpenAI | JSON schema-constrained output |
+| [`google_structured_output_example`](google_structured_output_example.rs) | Google | JSON schema-constrained output |
+| [`xai_structured_output_example`](xai_structured_output_example.rs) | xAI | JSON schema-constrained output |
+| [`ollama_structured_output_example`](ollama_structured_output_example.rs) | Ollama | JSON schema-constrained output |
 
 ### Tool Calling
 
 | Example | Provider | Description |
 |---------|----------|-------------|
-| `tool_calling_example` | OpenAI | Single-provider tool calling with weather function |
-| `unified_tool_calling_example` | Multiple | Multi-provider tool calling with multiple scenarios |
+| [`tool_calling_example`](tool_calling_example.rs) | OpenAI | Single-provider tool calling with weather function |
+| [`unified_tool_calling_example`](unified_tool_calling_example.rs) | Multiple | Multi-provider tool calling with multiple scenarios |
 
 ### Chains and Pipelines
 
 | Example | Provider | Description |
 |---------|----------|-------------|
-| `chain_example` | OpenAI | 4-step prompt chain with a single provider |
-| `multi_backend_example` | Multiple | Multi-provider chain (OpenAI -> Anthropic -> Groq) |
-| `groq_claude_pipeline_example` | Groq + Anthropic | Two-step pipeline with response transform |
+| [`chain_example`](chain_example.rs) | OpenAI | 4-step prompt chain with a single provider |
+| [`multi_backend_example`](multi_backend_example.rs) | Multiple | Multi-provider chain (OpenAI -> Anthropic -> Groq) |
+| [`groq_claude_pipeline_example`](groq_claude_pipeline_example.rs) | Groq + Anthropic | Two-step pipeline with response transform |
 
 ### Evaluation
 
 | Example | Provider | Description |
 |---------|----------|-------------|
-| `evaluation_example` | Multiple | Score responses across providers with custom functions |
-| `evaluator_parallel_example` | Multiple | Parallel evaluation across providers |
+| [`evaluation_example`](evaluation_example.rs) | Multiple | Score responses across providers with custom functions |
+| [`evaluator_parallel_example`](evaluator_parallel_example.rs) | Multiple | Parallel evaluation across providers |
 
 ### Validation
 
 | Example | Provider | Description |
 |---------|----------|-------------|
-| `validator_example` | Anthropic | JSON validation with automatic retries |
+| [`validator_example`](validator_example.rs) | Anthropic | JSON validation with automatic retries |
 
 ### Audio
 
 | Example | Provider | Description |
 |---------|----------|-------------|
-| `tts_example` | OpenAI | Text-to-speech (CLI arguments) |
-| `stt_example` | OpenAI | Speech-to-text (CLI arguments) |
+| [`tts_example`](tts_example.rs) | OpenAI | Text-to-speech (CLI arguments) |
+| [`stt_example`](stt_example.rs) | OpenAI | Speech-to-text (CLI arguments) |
 
 ## Requirements
 

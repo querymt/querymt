@@ -1323,12 +1323,9 @@ mod tests {
         log.push_agent("2026-11-20T10:42:07.123Z ERROR querymt::session: prompt failed: boom");
         log.push_agent("2026-11-20T10:42:08.000Z  INFO querymt::mesh: joined");
         log.push_agent("2026-11-20T10:42:09.000Z DEBUG querymt::rpc: frame");
-        let (handle, app) = cx.update(|cx| {
-            let store = cx.new(|_| store);
-            gpui_kit::open_window(Default::default(), cx, |window, cx| {
-                cx.new(|cx| QmtApp::new(store, window, cx))
-            })
-            .unwrap()
+        let store = cx.update(|cx| cx.new(|_| store));
+        let (handle, app) = crate::ui::test_window::open(cx, None, |window, cx| {
+            cx.new(|cx| QmtApp::new(store, window, cx))
         });
         let render = |cx: &mut gpui_kit::TestAppContext| {
             cx.update_window(handle, |_, window, cx| window.render_frame(cx))
@@ -1427,16 +1424,15 @@ mod tests {
         rt.connection.wire.set_enabled(true);
         rpc.set_wire_log(rt.connection.wire.clone());
         let main_view = crate::session::SessionView::new("test-agent", "s1", "/w", "S");
-        let (handle, app) = cx.update(|cx| {
-            let store = cx.new(|cx| {
+        let store = cx.update(|cx| {
+            cx.new(|cx| {
                 let mut store = store;
                 store.install_main_for_test(main_view, cx);
                 store
-            });
-            gpui_kit::open_window(Default::default(), cx, |window, cx| {
-                cx.new(|cx| QmtApp::new(store, window, cx))
             })
-            .unwrap()
+        });
+        let (handle, app) = crate::ui::test_window::open(cx, None, |window, cx| {
+            cx.new(|cx| QmtApp::new(store, window, cx))
         });
         let render = |cx: &mut gpui_kit::TestAppContext| {
             cx.update_window(handle, |_, window, cx| window.render_frame(cx))
@@ -1536,16 +1532,15 @@ mod tests {
         });
         let store = crate::store::automations::schedule_ui_fixture();
         let main_view = crate::session::SessionView::new("test-agent", "s1", "/w", "S");
-        let (handle, app) = cx.update(|cx| {
-            let store = cx.new(|cx| {
+        let store = cx.update(|cx| {
+            cx.new(|cx| {
                 let mut store = store;
                 store.install_main_for_test(main_view, cx);
                 store
-            });
-            gpui_kit::open_window(Default::default(), cx, |window, cx| {
-                cx.new(|cx| QmtApp::new(store, window, cx))
             })
-            .unwrap()
+        });
+        let (handle, app) = crate::ui::test_window::open(cx, None, |window, cx| {
+            cx.new(|cx| QmtApp::new(store, window, cx))
         });
         cx.update_window(handle, |_, window, cx| {
             app.update(cx, |app, cx| {
@@ -1584,12 +1579,9 @@ mod tests {
         let long = "x".repeat(4000);
         let _a = rpc.request("session/list", json!({ "cursor": long }));
         let _b = rpc.request("_querymt/capabilities", json!({}));
-        let (handle, app) = cx.update(|cx| {
-            let store = cx.new(|_| store);
-            gpui_kit::open_window(Default::default(), cx, |window, cx| {
-                cx.new(|cx| QmtApp::new(store, window, cx))
-            })
-            .unwrap()
+        let store = cx.update(|cx| cx.new(|_| store));
+        let (handle, app) = crate::ui::test_window::open(cx, None, |window, cx| {
+            cx.new(|cx| QmtApp::new(store, window, cx))
         });
         cx.update_window(handle, |_, window, cx| {
             app.update(cx, |app, cx| {

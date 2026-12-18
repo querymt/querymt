@@ -199,6 +199,10 @@ fn build_store(
                     requests,
                     agent: FakeAgent::new(world.session.as_ref().map(|s| s.id.as_str())),
                 });
+                if let Some(title) = &world.agent_title {
+                    // The Start page names the agent a new session runs on.
+                    store.configs_mut()[0].name = title.clone();
+                }
                 let rt = store.runtime_mut_for_test(AGENT);
                 if let Some(title) = &world.agent_title {
                     rt.connection.agent_title = Some(title.clone());
@@ -256,6 +260,14 @@ fn build_store(
         if let Some(cwd) = &world.cwd {
             store.prefs_mut().cwd = cwd.clone();
         }
+        // The Start page is ready to use: the world's model is the one chosen
+        // for new sessions, so "Finish setup" has nothing left to ask.
+        if let (None, Some(model)) = (address, &world.model) {
+            store
+                .prefs_mut()
+                .launch_models
+                .insert(AGENT.into(), model.clone());
+        }
         // In memory only: the window's appearance is the machine's, and the
         // clip must not depend on it.
         store.prefs_mut().dark = Some(scene.theme == Theme::Dark);
@@ -294,7 +306,7 @@ fn open(resolved: &Resolved) -> Film {
     if let Some(address) = &resolved.address {
         seed(&mut cx, &store, address);
     }
-    let (main, app) = cx.update(|cx| {
+    let opening = cx.update(|cx| {
         if let Some(open) = &scene.world.session {
             store.update(cx, |store, cx| {
                 let cwd = scene
@@ -326,11 +338,12 @@ fn open(resolved: &Resolved) -> Film {
         gpui_kit::open_window(options, cx, |window, cx| {
             cx.new(|cx| QmtApp::new(shared, window, cx))
         })
-        .expect(
-            "open the window (on Linux this needs a Vulkan or GL driver, \
-             e.g. mesa-vulkan-drivers for lavapipe)",
-        )
     });
+    cx.run_until_parked();
+    let (main, app) = crate::ui::test_window::ready(opening).expect(
+        "open the window (on Linux this needs a Vulkan or GL driver, \
+         e.g. mesa-vulkan-drivers for lavapipe)",
+    );
     let has_session = scene.world.session.is_some();
     let page = scene.world.page.map(|page| match page {
         PageName::Start => Page::Start,

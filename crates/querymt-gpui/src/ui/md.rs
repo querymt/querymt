@@ -2062,17 +2062,14 @@ mod tests {
             crate::theme::apply(crate::theme::Appearance::builtin(true), cx);
         });
         let text: gpui_kit::SharedString = text.to_string().into();
-        let (handle, view) = cx.update(|cx| {
-            gpui_kit::open_window(Default::default(), cx, |_, cx| {
-                cx.new(|cx| Doc {
-                    kept: super::Kept::default(),
-                    text,
-                    shown: true,
-                    references: None,
-                    focus: cx.focus_handle(),
-                })
+        let (handle, view) = crate::ui::test_window::open(cx, None, |_, cx| {
+            cx.new(|cx| Doc {
+                kept: super::Kept::default(),
+                text,
+                shown: true,
+                references: None,
+                focus: cx.focus_handle(),
             })
-            .unwrap()
         });
         frames(cx, handle);
         (handle, view)
@@ -2667,12 +2664,13 @@ mod tests {
             let state = ListState::new(6, ListAlignment::Top, px(1200.));
             let kept = super::super::Kept::default();
             let text: SharedString = text.to_string().into();
-            let (handle, view) = cx.update(|cx| {
-                let (state, kept) = (state.clone(), kept.clone());
-                gpui_kit::open_window(Default::default(), cx, |_, cx| {
-                    cx.new(|_| Transcript { state, kept, text })
+            let (list, shared) = (state.clone(), kept.clone());
+            let (handle, view) = crate::ui::test_window::open(cx, None, |_, cx| {
+                cx.new(|_| Transcript {
+                    state: list,
+                    kept: shared,
+                    text,
                 })
-                .unwrap()
             });
             frames(cx, handle);
             Open {
@@ -3105,10 +3103,8 @@ mod tests {
             gpui_kit::init(cx);
             crate::theme::apply(crate::theme::Appearance::builtin(true), cx);
         });
-        let (handle, _view) = cx.update(|cx| {
-            gpui_kit::open_window(Default::default(), cx, |_, cx| cx.new(|_| SelectionFixture))
-                .unwrap()
-        });
+        let (handle, _view) =
+            crate::ui::test_window::open(cx, None, |_, cx| cx.new(|_| SelectionFixture));
         cx.update_window(handle, |_, window, cx| {
             window.render_frame(cx);
             let before = window.find("before").bounds();

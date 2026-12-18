@@ -1,15 +1,13 @@
 use async_trait::async_trait;
-use log::{debug, warn};
-use std::sync::Arc;
-
-use querymt_agent_core::events::StopType;
+use log::{debug, info, warn};
 use querymt_agent_core::model::NoticeSource;
 use querymt_agent_kernel::middleware::factory::MiddlewareFactory;
 use querymt_agent_kernel::middleware::{
-    HookCx, Middleware, ModelProfile, Result, StepVerdict, Stop, TurnInfo, TurnMiddleware,
+    ContextPolicy, HookCx, Middleware, ModelProfile, Result, StepVerdict, TurnInfo, TurnMiddleware,
 };
 use querymt_agent_services::model_info::ModelInfoSource;
 use serde::Deserialize;
+use std::sync::Arc;
 
 #[derive(Debug, Clone)]
 pub struct ContextConfig {
@@ -82,16 +80,28 @@ impl ContextConfig {
     }
 }
 
-/// Middleware that handles context warnings and optional auto-compaction
+/// Middleware that warns when the context fills up and sets when it is
+/// compacted.
+///
+/// The warning is queued here, at the start of a step, from the usage the
+/// last reply reported. Compaction is decided later, once the request is
+/// built, by the loop (`transition_before_llm_call`): it sizes the request
+/// that is about to go out, which this hook cannot see. This middleware only
+/// supplies the threshold through [`Middleware::context_policy`].
 pub struct ContextMiddleware {
     config: ContextConfig,
 }
 
 impl ContextMiddleware {
     pub fn new(config: ContextConfig) -> Self {
-        debug!(
-            "Creating ContextMiddleware with warn_at_percent={}, auto_compact={}, context_source={:?}",
-            config.warn_at_percent, config.auto_compact, config.context_source
+        info!(
+            "Context middleware: warn_at_percent={}, compact_at_percent={}, auto_compact={}, \
+             fallback_max_tokens={}, context_source={:?}",
+            config.warn_at_percent,
+            config.compact_at_percent,
+            config.auto_compact,
+            config.fallback_max_tokens,
+            config.context_source
         );
         Self { config }
     }
@@ -104,6 +114,24 @@ impl Middleware for ContextMiddleware {
 
     fn fallback_context_tokens(&self) -> Option<usize> {
         Some(self.config.fallback_max_tokens)
+    }
+
+    fn context_policy(&self) -> Option<ContextPolicy> {
+        Some(ContextPolicy {
+            compact_at_percent: self
+                .config
+                .auto_compact
+                .then_some(self.config.compact_at_percent),
+            fallback_window: self.config.fallback_max_tokens,
+            // A manual source without a limit uses the fallback, as the
+            // warning does (`ContextTurn::max_tokens`), not the model's window.
+            manual_window: match &self.config.context_source {
+                ModelInfoSource::Manual { context_limit, .. } => {
+                    Some(context_limit.unwrap_or(self.config.fallback_max_tokens))
+                }
+                ModelInfoSource::FromSession => None,
+            },
+        })
     }
 
     fn supports_restricted_turns(&self) -> bool {
@@ -177,22 +205,6 @@ impl TurnMiddleware for ContextTurn {
         }
 
         let current_tokens = cx.stats().context_tokens;
-        let compact_threshold =
-            (max_tokens as f64 * (self.config.compact_at_percent.min(100) as f64 / 100.0)) as usize;
-
-        if self.config.auto_compact && current_tokens >= compact_threshold {
-            debug!(
-                "ContextMiddleware: requesting compaction, {} >= {} tokens ({}% of {})",
-                current_tokens, compact_threshold, self.config.compact_at_percent, max_tokens
-            );
-            return Ok(StepVerdict::Stop(Stop::new(
-                StopType::ContextThreshold,
-                format!(
-                    "Context token threshold ({} / {} tokens, {}%) reached, requesting compaction",
-                    current_tokens, max_tokens, self.config.compact_at_percent
-                ),
-            )));
-        }
 
         if let Some(warning) = self.warning(current_tokens, max_tokens) {
             debug!(
@@ -277,7 +289,6 @@ impl MiddlewareFactory for ContextFactory {
 mod tests {
     use super::*;
     use querymt_agent_kernel::agent::execution::{Stage, Step};
-    use querymt_agent_kernel::middleware::Stop;
     use querymt_agent_kernel::middleware::{PendingNotice, TurnStack};
     use querymt_agent_kernel::test_utils::HookRig;
 
@@ -524,13 +535,6 @@ mod tests {
         );
     }
 
-    fn stops_for_context(stepped: &Stepped) -> bool {
-        matches!(
-            stepped.state,
-            Step::Continue(Stage::Stopping(Stop { stop_type, .. })) if stop_type == StopType::ContextThreshold
-        )
-    }
-
     #[tokio::test]
     async fn test_on_step_start_below_threshold_passes_through() {
         let fixture = ContextMiddlewareFixture::with_manual_limit(10000);
@@ -540,31 +544,79 @@ mod tests {
         assert!(matches!(result.state, Step::Continue(Stage::BeforeRequest)));
     }
 
+    /// Compaction is decided by the loop once the request is built, against
+    /// the size of that request. The step-start hook only warns: it sees the
+    /// previous reply's usage, which misses everything appended since.
     #[tokio::test]
-    async fn test_on_step_start_at_compact_threshold_triggers_compaction() {
-        // compact_at_percent=85, limit=10000 -> threshold=8500
+    async fn test_on_step_start_never_stops_for_compaction() {
+        // compact_at_percent=85, limit=10000 -> 8500 is the threshold.
         let fixture =
             ContextMiddlewareFixture::with_manual_limit_compact_and_warn_percent(10000, 85, 70);
 
-        let result = fixture.run_step(8500).await.unwrap();
+        for tokens in [8499, 8500, 10_000, 20_000] {
+            let result = fixture.run_step(tokens).await.unwrap();
+            assert!(
+                matches!(result.state, Step::Continue(Stage::BeforeRequest)),
+                "{tokens} tokens must not stop the step"
+            );
+        }
+    }
 
-        assert!(
-            stops_for_context(&result),
-            "Should stop with ContextThreshold at compact_at_percent threshold"
+    #[test]
+    fn context_policy_carries_the_compaction_threshold() {
+        let fixture = ContextMiddlewareFixture::from_config(
+            ContextConfig::default()
+                .warn_at_percent(70)
+                .compact_at_percent(80)
+                .fallback_max_tokens(262_144),
+        );
+
+        assert_eq!(
+            fixture.middleware.context_policy(),
+            Some(ContextPolicy {
+                compact_at_percent: Some(80),
+                fallback_window: 262_144,
+                manual_window: None,
+            })
         );
     }
 
-    #[tokio::test]
-    async fn test_on_step_start_below_compact_threshold_does_not_compact() {
-        // compact_at_percent=85, limit=10000 -> threshold=8500; tokens=8499 -> no compaction
+    #[test]
+    fn context_policy_uses_the_fallback_for_a_manual_source_without_a_limit() {
+        let mut source = ModelInfoSource::manual();
+        if let ModelInfoSource::Manual {
+            ref mut context_limit,
+            ..
+        } = source
+        {
+            *context_limit = None;
+        }
+        let fixture = ContextMiddlewareFixture::from_config(
+            ContextConfig::default()
+                .fallback_max_tokens(32_000)
+                .context_source(source),
+        );
+
+        assert_eq!(
+            fixture
+                .middleware
+                .context_policy()
+                .and_then(|policy| policy.manual_window),
+            Some(32_000)
+        );
+    }
+
+    #[test]
+    fn context_policy_has_no_threshold_when_auto_compaction_is_off() {
         let fixture =
-            ContextMiddlewareFixture::with_manual_limit_compact_and_warn_percent(10000, 85, 70);
+            ContextMiddlewareFixture::from_config(ContextConfig::default().auto_compact(false));
 
-        let result = fixture.run_step(8499).await.unwrap();
-
-        assert!(
-            !stops_for_context(&result),
-            "Should not compact below compact_at_percent threshold"
+        assert_eq!(
+            fixture
+                .middleware
+                .context_policy()
+                .and_then(|policy| policy.compact_at_percent),
+            None
         );
     }
 
@@ -586,21 +638,6 @@ mod tests {
             result.queued.len(),
             1,
             "Should queue warning notice before compact threshold"
-        );
-    }
-
-    #[tokio::test]
-    async fn test_on_step_start_at_threshold_with_auto_compact() {
-        // Use manual limit so we have predictable threshold behavior
-        // Default compact_at_percent=85, limit=10000 -> threshold=8500
-        // Set tokens to 10000 (above threshold) -> should compact
-        let fixture = ContextMiddlewareFixture::with_manual_limit_and_auto_compact(10000, true);
-
-        let result = fixture.run_step(10000).await.unwrap();
-
-        assert!(
-            stops_for_context(&result),
-            "Should stop with ContextThreshold when above compact_at_percent with auto_compact=true"
         );
     }
 

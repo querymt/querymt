@@ -69,7 +69,7 @@ getrandom-468e82937335b1c9 = { package = "getrandom", version = "0.3", default-f
 getrandom-9fbad63c4bcf4a8f = { package = "getrandom", version = "0.4", default-features = false, features = ["std", "sys_rng"] }
 gimli = { version = "0.33", default-features = false, features = ["read", "std", "write"] }
 hashbrown-3575ec1268b04181 = { package = "hashbrown", version = "0.15" }
-hashbrown-9067fe90e8c1f593 = { package = "hashbrown", version = "0.17", features = ["serde"] }
+hashbrown-9067fe90e8c1f593 = { package = "hashbrown", version = "0.17" }
 hashbrown-986da7b5efc2b80e = { package = "hashbrown", version = "0.16", features = ["serde"] }
 hex = { version = "0.4" }
 hmac = { version = "0.12", default-features = false, features = ["reset"] }
@@ -79,7 +79,6 @@ hyper = { version = "1", features = ["full"] }
 hyper-util = { version = "0.1", features = ["client-legacy", "http1", "http2", "server", "service"] }
 icu_locale_core = { version = "2", default-features = false, features = ["alloc", "zerovec"] }
 icu_provider = { version = "2", default-features = false, features = ["alloc", "baked"] }
-id-arena = { version = "2", features = ["rayon"] }
 idna = { version = "1" }
 indexmap = { version = "2", features = ["serde"] }
 iroh = { version = "1", default-features = false, features = ["metrics", "tls-ring"] }
@@ -101,7 +100,7 @@ num-bigint = { version = "0.4" }
 num-integer = { version = "0.1", default-features = false, features = ["i128", "std"] }
 num-traits = { version = "0.2", features = ["i128", "libm"] }
 oauth2 = { version = "5", default-features = false, features = ["rustls-tls"] }
-object = { version = "0.40", default-features = false, features = ["read_core", "unaligned", "write"] }
+object = { version = "0.38", default-features = false, features = ["read_core", "unaligned", "write"] }
 once_cell = { version = "1" }
 opentelemetry = { version = "0.33", features = ["testing"] }
 opentelemetry-semantic-conventions = { version = "0.33", features = ["semconv_experimental"] }
@@ -116,7 +115,7 @@ portable-atomic = { version = "1", features = ["serde"] }
 postcard = { version = "1", default-features = false, features = ["experimental-derive", "use-std"] }
 potential_utf = { version = "0.1", default-features = false, features = ["alloc", "zerovec"] }
 proc-macro2 = { version = "1" }
-pulley-interpreter = { version = "49", default-features = false, features = ["disas", "interp", "std"] }
+pulley-interpreter = { version = "43", default-features = false, features = ["disas", "interp", "std"] }
 quote = { version = "1" }
 rand-274715c4dabd11b0 = { package = "rand", version = "0.9" }
 rand-93f6ce9d446188ac = { package = "rand", version = "0.10" }
@@ -131,7 +130,6 @@ ring = { version = "0.17", features = ["std"] }
 rmcp = { version = "3", features = ["auth", "elicitation", "reqwest", "transport-child-process", "transport-streamable-http-client-reqwest", "transport-streamable-http-server"] }
 rusqlite = { version = "0.44", features = ["bundled", "time", "uuid"] }
 rust-embed-utils = { version = "8", default-features = false, features = ["debug-embed", "include-exclude"] }
-rustc-demangle = { version = "0.1", default-features = false, features = ["std"] }
 rustls = { version = "0.23", features = ["ring"] }
 rustls-webpki = { version = "0.103", default-features = false, features = ["aws-lc-rs", "ring", "std"] }
 schemars = { version = "1", features = ["chrono04", "indexmap2"] }
@@ -170,10 +168,10 @@ tracing-subscriber = { version = "0.3", features = ["env-filter"] }
 typenum = { version = "1", default-features = false, features = ["const-generics"] }
 unicode-normalization = { version = "0.1" }
 uuid = { version = "1", features = ["serde", "v4", "v5", "v7"] }
-wasm-encoder = { version = "0.258", features = ["wasmparser"] }
-wasmparser = { version = "0.258", default-features = false, features = ["component-model", "features", "hash-collections", "serde", "simd", "std", "validate"] }
-wasmtime-environ = { version = "49", default-features = false, features = ["anyhow", "backtrace", "compile", "component-model", "demangle", "gc-copying", "gc-drc", "gc-null", "stack-switching", "threads"] }
-wasmtime-internal-core = { version = "49", default-features = false, features = ["anyhow", "backtrace", "serde"] }
+wasm-encoder = { version = "0.245", features = ["wasmparser"] }
+wasmparser = { version = "0.245" }
+wasmtime-environ = { version = "43", default-features = false, features = ["anyhow", "backtrace", "compile", "component-model", "demangle", "gc-drc", "gc-null", "stack-switching", "threads"] }
+wasmtime-internal-core = { version = "43", default-features = false, features = ["anyhow", "backtrace", "serde"] }
 winnow = { version = "1" }
 writeable = { version = "0.6", default-features = false, features = ["alloc"] }
 yoke = { version = "0.8", default-features = false, features = ["alloc", "derive"] }
@@ -209,7 +207,7 @@ foldhash = { version = "0.2" }
 generic-array = { version = "0.14", default-features = false, features = ["more_lengths", "zeroize"] }
 getrandom-9fbad63c4bcf4a8f = { package = "getrandom", version = "0.4", default-features = false, features = ["std", "sys_rng"] }
 gimli = { version = "0.33", default-features = false, features = ["read", "std", "write"] }
-hashbrown-9067fe90e8c1f593 = { package = "hashbrown", version = "0.17", features = ["serde"] }
+hashbrown-9067fe90e8c1f593 = { package = "hashbrown", version = "0.17" }
 hashbrown-986da7b5efc2b80e = { package = "hashbrown", version = "0.16", features = ["serde"] }
 hybrid-array = { version = "0.4", default-features = false, features = ["alloc", "subtle", "zeroize"] }
 id-arena = { version = "2", features = ["rayon"] }
@@ -217,21 +215,20 @@ indexmap = { version = "2", features = ["serde"] }
 log = { version = "0.4", default-features = false, features = ["std"] }
 memchr = { version = "2" }
 mime_guess = { version = "2" }
-object = { version = "0.40", default-features = false, features = ["read_core", "unaligned", "write"] }
+object = { version = "0.38", default-features = false, features = ["read_core", "unaligned", "write"] }
 once_cell = { version = "1" }
 phf = { version = "0.13", features = ["macros"] }
 phf_shared-594e8ee84c453af0 = { package = "phf_shared", version = "0.13" }
 phf_shared-a6292c17cd707f01 = { package = "phf_shared", version = "0.11", default-features = false, features = ["std"] }
 postcard = { version = "1", default-features = false, features = ["experimental-derive", "use-std"] }
 proc-macro2 = { version = "1" }
-pulley-interpreter = { version = "49", default-features = false, features = ["disas", "interp", "std"] }
+pulley-interpreter = { version = "43", default-features = false, features = ["disas", "interp", "std"] }
 quote = { version = "1" }
 rand-c38e5c1d305a1b54 = { package = "rand", version = "0.8", features = ["small_rng"] }
 rand_core = { version = "0.6", default-features = false, features = ["std"] }
 regex-automata = { version = "0.4" }
 regex-syntax = { version = "0.8" }
 rust-embed-utils = { version = "8", default-features = false, features = ["debug-embed", "include-exclude"] }
-rustc-demangle = { version = "0.1", default-features = false, features = ["std"] }
 semver = { version = "1", features = ["serde"] }
 serde = { version = "1", features = ["alloc", "derive", "rc"] }
 serde_core = { version = "1", features = ["alloc", "rc"] }
@@ -249,10 +246,10 @@ toml = { version = "0.9" }
 toml_datetime = { version = "1", features = ["serde"] }
 toml_parser = { version = "1" }
 typenum = { version = "1", default-features = false, features = ["const-generics"] }
-wasm-encoder = { version = "0.258", features = ["wasmparser"] }
-wasmparser = { version = "0.258", default-features = false, features = ["component-model", "features", "hash-collections", "serde", "simd", "std", "validate"] }
-wasmtime-environ = { version = "49", default-features = false, features = ["anyhow", "backtrace", "compile", "component-model", "demangle", "gc-copying", "gc-drc", "gc-null", "stack-switching", "threads"] }
-wasmtime-internal-core = { version = "49", default-features = false, features = ["anyhow", "backtrace", "serde"] }
+wasm-encoder = { version = "0.245", features = ["wasmparser"] }
+wasmparser = { version = "0.245" }
+wasmtime-environ = { version = "43", default-features = false, features = ["anyhow", "backtrace", "compile", "component-model", "demangle", "gc-drc", "gc-null", "stack-switching", "threads"] }
+wasmtime-internal-core = { version = "43", default-features = false, features = ["anyhow", "backtrace", "serde"] }
 winnow = { version = "1" }
 zerocopy = { version = "0.8", default-features = false, features = ["derive", "simd"] }
 zeroize = { version = "1", features = ["derive"] }
@@ -269,12 +266,11 @@ objc2-core-foundation = { version = "0.3", features = ["CFBase"] }
 once_cell = { version = "1", default-features = false, features = ["critical-section"] }
 reqwest-594e8ee84c453af0 = { package = "reqwest", version = "0.13", default-features = false, features = ["http2"] }
 rmcp = { version = "3", default-features = false, features = ["transport-streamable-http-client-unix-socket"] }
-rustix = { version = "1", features = ["event", "fs", "mm", "net", "param", "process", "termios", "thread", "time"] }
+rustix = { version = "1", features = ["event", "fs", "mm", "param", "process", "termios", "thread", "time"] }
 rustls-webpki = { version = "0.103" }
 security-framework-sys = { version = "2" }
 simdutf8 = { version = "0.1", default-features = false, features = ["public_imp"] }
 siphasher = { version = "1" }
-socket2 = { version = "0.5", default-features = false, features = ["all"] }
 tokio-rustls = { version = "0.26", default-features = false, features = ["aws-lc-rs", "logging", "ring", "tls12"] }
 tower = { version = "0.5", default-features = false, features = ["retry", "timeout"] }
 tower-http = { version = "0.6", default-features = false, features = ["decompression-br", "decompression-deflate", "decompression-gzip", "follow-redirect"] }
@@ -282,11 +278,10 @@ tower-http = { version = "0.6", default-features = false, features = ["decompres
 [target.aarch64-apple-darwin.build-dependencies]
 bitflags = { version = "2", default-features = false, features = ["std"] }
 errno = { version = "0.3" }
-getrandom-468e82937335b1c9 = { package = "getrandom", version = "0.3", default-features = false, features = ["std"] }
 libc = { version = "0.2", features = ["extra_traits"] }
 once_cell = { version = "1", default-features = false, features = ["critical-section"] }
 portable-atomic = { version = "1", features = ["serde"] }
-rustix = { version = "1", features = ["event", "fs", "mm", "net", "param", "process", "termios", "thread", "time"] }
+rustix = { version = "1", features = ["event", "fs", "mm", "param", "process", "termios", "thread", "time"] }
 siphasher = { version = "1" }
 
 [target.x86_64-unknown-linux-gnu.dependencies]
@@ -309,7 +304,6 @@ rustix = { version = "1", features = ["event", "fs", "mm", "net", "param", "pipe
 rustls-webpki = { version = "0.103" }
 simdutf8 = { version = "0.1", default-features = false, features = ["public_imp"] }
 siphasher = { version = "1" }
-socket2 = { version = "0.5", default-features = false, features = ["all"] }
 syn-7b89eefb6aaa9bf3 = { package = "syn", version = "3", features = ["extra-traits", "fold", "full", "visit", "visit-mut"] }
 tokio-rustls = { version = "0.26", default-features = false, features = ["aws-lc-rs", "logging", "ring", "tls12"] }
 tower = { version = "0.5", default-features = false, features = ["retry", "timeout"] }
@@ -318,7 +312,6 @@ tower-http = { version = "0.6", default-features = false, features = ["decompres
 [target.x86_64-unknown-linux-gnu.build-dependencies]
 bitflags = { version = "2", default-features = false, features = ["std"] }
 crossbeam-utils = { version = "0.8" }
-getrandom-468e82937335b1c9 = { package = "getrandom", version = "0.3", default-features = false, features = ["std"] }
 libc = { version = "0.2", features = ["extra_traits"] }
 linux-raw-sys = { version = "0.12", default-features = false, features = ["auxvec", "elf", "errno", "general", "if_ether", "ioctl", "net", "netlink", "no_std", "prctl", "xdp"] }
 once_cell = { version = "1", default-features = false, features = ["critical-section"] }

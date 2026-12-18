@@ -23,6 +23,6 @@ pub use helpers::*;
 pub use hook_rig::HookRig;
 pub use mocks::*;
 pub use stand_ins::{
-    BatchNote, CONTEXT_DRIVER, CompactionTrigger, DEDUP_DRIVER, FallbackSize, GUARD_DRIVER,
-    NamedDriver, PriceCap, RECOVERY_DRIVER, StepLimit, stub_middleware_table,
+    BatchNote, CONTEXT_DRIVER, CompactionTrigger, DEDUP_DRIVER, FallbackSize, FixedContextPolicy,
+    GUARD_DRIVER, NamedDriver, PriceCap, RECOVERY_DRIVER, StepLimit, stub_middleware_table,
 };

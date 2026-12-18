@@ -106,6 +106,13 @@ In order:
    When the child takes over an existing owner's checkout (a handoff), the ownership transfer
    is announced on the previous owner's stream afterwards (best effort) with no slash-command
    record: a delegation is not a command the session typed, unlike `/worktree handoff`.
+   A handoff seeds the child with the previous owner's compaction summary (`handoff_summary_seed`) only
+   when that owner is a delegate of this session whose delegation failed, was cancelled or ran the same
+   agent. A summary the owner worked past is labelled as such. One written from a shortened history
+   (it carries a `<summary_coverage>` note) also gets a `<handoff_coverage>` block from
+   `summary_fit::for_handoff`: its transcript is not readable from the child, because `session_history`
+   searches only the calling session, so the missing material has to be brought forward by an operator
+   authorized to replay the previous owner.
 7. With a `profile_id`, the child's runtime binding is persisted; a failure tears down the
    child session and fails the delegation.
 8. **Routing and model.** A routing-table policy with a resolved peer sets the child's provider

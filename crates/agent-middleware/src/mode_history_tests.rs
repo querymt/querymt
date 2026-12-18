@@ -97,7 +97,7 @@ async fn continuation_and_mode_reminder_share_one_message() {
     use querymt_agent_kernel::agent::core::AgentMode;
 
     let provider = ScriptedProvider::new(false, |index| match index {
-        0 => write_call(0, 900),
+        0 => write_call(0, 90_000),
         _ => done(10),
     });
     let mut reminders = std::collections::HashMap::new();
@@ -140,7 +140,7 @@ async fn continuation_and_mode_reminder_share_one_message() {
 /// next request stores it again.
 fn compacting_run_setup(extra: Vec<Arc<dyn Middleware>>) -> Setup {
     let mut middleware: Vec<Arc<dyn Middleware>> = extra;
-    middleware.push(Arc::new(CompactionTrigger::at_window(1000)));
+    middleware.push(Arc::new(CompactionTrigger::at_window(100_000)));
     Setup {
         stages: Some(custom_summary_hooks("what happened so far")),
         middleware,
@@ -165,7 +165,7 @@ async fn mode_reminder_compacted_away_is_stored_again() {
     use querymt_agent_kernel::agent::core::AgentMode;
 
     let provider = ScriptedProvider::new(false, |index| match index {
-        0 => write_call(0, 900),
+        0 => write_call(0, 90_000),
         _ => done(10),
     });
     let mut reminders = std::collections::HashMap::new();

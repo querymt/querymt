@@ -320,24 +320,54 @@ fn run(app: Application, #[cfg(not(target_family = "wasm"))] args: CliArgs, pane
         #[cfg(target_family = "wasm")]
         {
             let _ = panel_only;
-            ui::open_main_window(&store, cx).expect("failed to open window");
-            cx.activate(true);
+            // Opening is a task (gpui-kit 1.0): the browser console shows a panic.
+            cx.spawn(async move |cx| {
+                let opening = cx.update(|cx| ui::open_main_window(&store, cx));
+                opening.await.expect("failed to open window");
+                cx.update(|cx| cx.activate(true));
+            })
+            .detach();
         }
         #[cfg(not(target_family = "wasm"))]
-        {
-            let main = if panel_only {
-                None
-            } else {
-                let main = ui::open_main_window(&store, cx).expect("failed to open window");
-                cx.activate(true);
-                Some(main)
-            };
-            let host = quick::QuickHost::install(store.clone(), main, cx);
-            if panel_only {
-                host.update(cx, |host, cx| host.show(cx));
+        open_at_startup(store, panel_only, cx);
+    });
+}
+
+/// The native startup: `--quick` installs the host with no main window and
+/// shows the panel; otherwise one task awaits the main window before the app
+/// is activated and the host installed (design D3). On a refused window the
+/// error names it, local agents are killed and the process exits 1 — a panic
+/// in a spawned task does not end the process with a status.
+#[cfg(not(target_family = "wasm"))]
+fn open_at_startup(store: Entity<store::AgentsStore>, panel_only: bool, cx: &mut App) {
+    if panel_only {
+        let host = quick::QuickHost::install(store, None, cx);
+        host.update(cx, |host, cx| host.show(cx));
+        return;
+    }
+    cx.spawn(async move |cx| {
+        let opening = cx.update(|cx| ui::open_main_window(&store, cx));
+        match opening.await {
+            Ok(main) => {
+                cx.update(|cx| {
+                    cx.activate(true);
+                    quick::QuickHost::install(store, Some(main), cx);
+                });
+            }
+            Err(error) => {
+                eprintln!("{}", startup_failure(&error));
+                agent_lifetime::kill_all();
+                std::process::exit(1);
             }
         }
-    });
+    })
+    .detach();
+}
+
+/// The startup error text: it names the main window and carries the error.
+#[cfg(not(target_family = "wasm"))]
+fn startup_failure(error: &dyn std::fmt::Display) -> String {
+    format!("QueryMT Desktop could not open its main window at startup: {error}")
 }
 
 /// The icons the web build embeds: the stock wasm loader fetches lazily over
@@ -625,5 +655,97 @@ mod brand_asset_tests {
         assert!(text.starts_with("<svg"));
         assert!(text.contains("viewBox=\"0 0 24 24\""));
         assert!(text.trim_end().ends_with("</svg>"));
+    }
+}
+
+/// The native startup (spec `desktop-windows`): windows open asynchronously,
+/// so the host is installed only once the main window exists.
+#[cfg(all(test, not(target_family = "wasm")))]
+mod startup_tests {
+    use super::{open_at_startup, quick, startup_failure, store, theme};
+    use gpui_kit::{AppContext as _, Entity, TestAppContext};
+
+    fn new_store(cx: &mut TestAppContext) -> Entity<store::AgentsStore> {
+        cx.update(|cx| {
+            gpui_kit::init(cx);
+            theme::apply(theme::Appearance::builtin(true), cx);
+            let store = store::automations::schedule_ui_fixture();
+            cx.new(|_| store)
+        })
+    }
+
+    #[gpui_kit::test]
+    fn normal_start_opens_the_main_window(cx: &mut TestAppContext) {
+        let store = new_store(cx);
+        cx.update(|cx| open_at_startup(store, false, cx));
+        // Nothing is installed before the window has opened.
+        assert!(cx.update(|cx| quick::QuickHost::global(cx).is_none()));
+        cx.run_until_parked();
+        assert_eq!(cx.windows().len(), 1, "one window after the executor runs");
+        let host = cx
+            .update(|cx| quick::QuickHost::global(cx))
+            .expect("the quick host is installed");
+        assert!(host.read_with(cx, |host, _| host.main_for_test().is_some()));
+    }
+
+    #[gpui_kit::test]
+    fn panel_only_start_opens_no_main_window(cx: &mut TestAppContext) {
+        let store = new_store(cx);
+        cx.update(|cx| open_at_startup(store, true, cx));
+        cx.run_until_parked();
+        let host = cx
+            .update(|cx| quick::QuickHost::global(cx))
+            .expect("the quick host is installed");
+        assert!(host.read_with(cx, |host, _| host.main_for_test().is_none()));
+        assert!(host.read_with(cx, |host, _| host.panel_for_test().is_some()));
+        assert_eq!(cx.windows().len(), 1, "the panel is the only window");
+    }
+
+    /// The refusal itself cannot be produced on the test platform; the exit
+    /// branch of `open_at_startup` is checked by reading it. The message it
+    /// prints is checked here.
+    #[test]
+    fn startup_failure_names_the_window() {
+        let text = startup_failure(&"no GPU found");
+        assert!(text.contains("main window"), "{text}");
+        assert!(text.contains("no GPU found"), "{text}");
+    }
+}
+
+/// desktop-ui-driver / Packaged app: the `driver` feature is for developers.
+/// No command that builds the shipped app (the native release build and the
+/// web build) may name it.
+#[cfg(test)]
+mod packaging_tests {
+    /// The lines of `text` that build `querymt-gpui` and name `driver`.
+    fn driver_builds(text: &str) -> Vec<&str> {
+        text.lines()
+            .filter(|line| line.contains("cargo") && line.contains("querymt-gpui"))
+            .filter(|line| line.contains("driver"))
+            .collect()
+    }
+
+    #[test]
+    fn packaged_app_builds_without_the_driver() {
+        for (name, text) in [
+            (
+                ".github/workflows/build.yml",
+                include_str!("../../../.github/workflows/build.yml"),
+            ),
+            ("web/build.sh", include_str!("../web/build.sh")),
+        ] {
+            assert!(
+                text.contains("querymt-gpui"),
+                "{name} no longer builds querymt-gpui; update this test"
+            );
+            let found = driver_builds(text);
+            assert!(found.is_empty(), "{name} builds with the driver: {found:?}");
+        }
+    }
+
+    #[test]
+    fn the_check_sees_a_driver_build() {
+        let line = "run: cargo build -p querymt-gpui --features driver --release";
+        assert_eq!(driver_builds(line), [line]);
     }
 }

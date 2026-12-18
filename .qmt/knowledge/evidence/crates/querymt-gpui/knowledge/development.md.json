@@ -3,169 +3,193 @@
   "entries": {
     "section:[\"Building, testing and changing querymt-gpui\",\"Changing behaviour: OpenSpec\"]": {
       "dependencies": {
-        ".github/workflows/test-gpui.yml": "sha256-v1:75f7f50e514c9311a542eac6bf5927b6ffd60b0e4f7926135094234b09030e29",
-        "crates/querymt-gpui/Cargo.toml": "sha256-v1:923715f29191c95a59e042f272bb8d57ae92026dcdbd3f007a24cdbf9f92a54e",
-        "crates/querymt-gpui/web/build.sh": "sha256-v1:b7e2d67628da5f3c0819ae2de878fa173da598910435fcba7d0254502d2d6134"
+        ".github/workflows/test-gpui.yml": "sha256-v1:8bf191a605999160e5477982ffc8d7e7b8b5a92723c3c75b7d9456347f8b8de6",
+        "crates/querymt-gpui/Cargo.toml": "sha256-v1:1713c96ab4e46bc1b1ee67ded0809673d8ee33d94f39ff267b04d7fa1397fb86",
+        "crates/querymt-gpui/web/build.sh": "sha256-v1:058b245cb745e09b2b8f815335ffae02dafea9fcd93affbb87ec0b24b884d80b"
       },
       "text": "sha256-v1:200a5bbff8b20ef9377f9af7de09080e3250468901ba44a7545d09ebfcb3b010"
     },
     "section:[\"Building, testing and changing querymt-gpui\",\"Commands (from the repository root)\"]": {
       "dependencies": {
-        ".github/workflows/test-gpui.yml": "sha256-v1:75f7f50e514c9311a542eac6bf5927b6ffd60b0e4f7926135094234b09030e29",
-        "crates/querymt-gpui/Cargo.toml": "sha256-v1:923715f29191c95a59e042f272bb8d57ae92026dcdbd3f007a24cdbf9f92a54e",
-        "crates/querymt-gpui/web/build.sh": "sha256-v1:b7e2d67628da5f3c0819ae2de878fa173da598910435fcba7d0254502d2d6134"
+        ".github/workflows/test-gpui.yml": "sha256-v1:8bf191a605999160e5477982ffc8d7e7b8b5a92723c3c75b7d9456347f8b8de6",
+        "crates/querymt-gpui/Cargo.toml": "sha256-v1:1713c96ab4e46bc1b1ee67ded0809673d8ee33d94f39ff267b04d7fa1397fb86",
+        "crates/querymt-gpui/web/build.sh": "sha256-v1:058b245cb745e09b2b8f815335ffae02dafea9fcd93affbb87ec0b24b884d80b"
       },
       "text": "sha256-v1:7c12ff7bbe5ecd9664f9f3177a8922d0766fc88a44b8e050ba8ac060682ff2c9"
     },
+    "section:[\"Building, testing and changing querymt-gpui\",\"Driving the app\"]": {
+      "dependencies": {
+        ".github/workflows/test-gpui.yml": "sha256-v1:8bf191a605999160e5477982ffc8d7e7b8b5a92723c3c75b7d9456347f8b8de6",
+        "crates/querymt-gpui/Cargo.toml": "sha256-v1:1713c96ab4e46bc1b1ee67ded0809673d8ee33d94f39ff267b04d7fa1397fb86",
+        "crates/querymt-gpui/web/build.sh": "sha256-v1:058b245cb745e09b2b8f815335ffae02dafea9fcd93affbb87ec0b24b884d80b"
+      },
+      "text": "sha256-v1:bf41e32915fd8897b9fccda73549583f90168f6e1681794b2898c3aacc5a4c9a"
+    },
     "section:[\"Building, testing and changing querymt-gpui\",\"Filming demo clips\",\"Clicks that do not zoom\"]": {
       "dependencies": {
-        ".github/workflows/test-gpui.yml": "sha256-v1:75f7f50e514c9311a542eac6bf5927b6ffd60b0e4f7926135094234b09030e29",
-        "crates/querymt-gpui/Cargo.toml": "sha256-v1:923715f29191c95a59e042f272bb8d57ae92026dcdbd3f007a24cdbf9f92a54e",
-        "crates/querymt-gpui/web/build.sh": "sha256-v1:b7e2d67628da5f3c0819ae2de878fa173da598910435fcba7d0254502d2d6134"
+        ".github/workflows/test-gpui.yml": "sha256-v1:8bf191a605999160e5477982ffc8d7e7b8b5a92723c3c75b7d9456347f8b8de6",
+        "crates/querymt-gpui/Cargo.toml": "sha256-v1:1713c96ab4e46bc1b1ee67ded0809673d8ee33d94f39ff267b04d7fa1397fb86",
+        "crates/querymt-gpui/web/build.sh": "sha256-v1:058b245cb745e09b2b8f815335ffae02dafea9fcd93affbb87ec0b24b884d80b"
       },
       "text": "sha256-v1:fc51edd2a23f20002c3d49d2a313ebc337d5675c99dff774fa837c01a405a972"
     },
     "section:[\"Building, testing and changing querymt-gpui\",\"Filming demo clips\",\"Demo videos\"]": {
       "dependencies": {
-        ".github/workflows/test-gpui.yml": "sha256-v1:75f7f50e514c9311a542eac6bf5927b6ffd60b0e4f7926135094234b09030e29",
-        "crates/querymt-gpui/Cargo.toml": "sha256-v1:923715f29191c95a59e042f272bb8d57ae92026dcdbd3f007a24cdbf9f92a54e",
-        "crates/querymt-gpui/web/build.sh": "sha256-v1:b7e2d67628da5f3c0819ae2de878fa173da598910435fcba7d0254502d2d6134"
+        ".github/workflows/test-gpui.yml": "sha256-v1:8bf191a605999160e5477982ffc8d7e7b8b5a92723c3c75b7d9456347f8b8de6",
+        "crates/querymt-gpui/Cargo.toml": "sha256-v1:1713c96ab4e46bc1b1ee67ded0809673d8ee33d94f39ff267b04d7fa1397fb86",
+        "crates/querymt-gpui/web/build.sh": "sha256-v1:058b245cb745e09b2b8f815335ffae02dafea9fcd93affbb87ec0b24b884d80b"
       },
-      "text": "sha256-v1:3a05f12f96cf0ec4cc74a2d94d5ee5c59a850e2378e220add320265c42ce2d7b"
+      "text": "sha256-v1:4f1f40ebe35fa8fccd0a56a299312642e76e1c0a2c1ee5acd1b2185176dd78e6"
     },
     "section:[\"Building, testing and changing querymt-gpui\",\"Filming demo clips\",\"Limits\"]": {
       "dependencies": {
-        ".github/workflows/test-gpui.yml": "sha256-v1:75f7f50e514c9311a542eac6bf5927b6ffd60b0e4f7926135094234b09030e29",
-        "crates/querymt-gpui/Cargo.toml": "sha256-v1:923715f29191c95a59e042f272bb8d57ae92026dcdbd3f007a24cdbf9f92a54e",
-        "crates/querymt-gpui/web/build.sh": "sha256-v1:b7e2d67628da5f3c0819ae2de878fa173da598910435fcba7d0254502d2d6134"
+        ".github/workflows/test-gpui.yml": "sha256-v1:8bf191a605999160e5477982ffc8d7e7b8b5a92723c3c75b7d9456347f8b8de6",
+        "crates/querymt-gpui/Cargo.toml": "sha256-v1:1713c96ab4e46bc1b1ee67ded0809673d8ee33d94f39ff267b04d7fa1397fb86",
+        "crates/querymt-gpui/web/build.sh": "sha256-v1:058b245cb745e09b2b8f815335ffae02dafea9fcd93affbb87ec0b24b884d80b"
       },
       "text": "sha256-v1:686de7dc71da989331955cc31388d57c3d43f08e893f7303a0ad33bee773cd8e"
     },
+    "section:[\"Building, testing and changing querymt-gpui\",\"Filming demo clips\",\"Marks that annotate or direct\"]": {
+      "dependencies": {
+        ".github/workflows/test-gpui.yml": "sha256-v1:8bf191a605999160e5477982ffc8d7e7b8b5a92723c3c75b7d9456347f8b8de6",
+        "crates/querymt-gpui/Cargo.toml": "sha256-v1:1713c96ab4e46bc1b1ee67ded0809673d8ee33d94f39ff267b04d7fa1397fb86",
+        "crates/querymt-gpui/web/build.sh": "sha256-v1:058b245cb745e09b2b8f815335ffae02dafea9fcd93affbb87ec0b24b884d80b"
+      },
+      "text": "sha256-v1:1a1d0f2f8f8e9fa758b7021fa8b6c762c004533fcf306c7c34be312656d251cc"
+    },
     "section:[\"Building, testing and changing querymt-gpui\",\"Filming demo clips\",\"Outputs\"]": {
       "dependencies": {
-        ".github/workflows/test-gpui.yml": "sha256-v1:75f7f50e514c9311a542eac6bf5927b6ffd60b0e4f7926135094234b09030e29",
-        "crates/querymt-gpui/Cargo.toml": "sha256-v1:923715f29191c95a59e042f272bb8d57ae92026dcdbd3f007a24cdbf9f92a54e",
-        "crates/querymt-gpui/web/build.sh": "sha256-v1:b7e2d67628da5f3c0819ae2de878fa173da598910435fcba7d0254502d2d6134"
+        ".github/workflows/test-gpui.yml": "sha256-v1:8bf191a605999160e5477982ffc8d7e7b8b5a92723c3c75b7d9456347f8b8de6",
+        "crates/querymt-gpui/Cargo.toml": "sha256-v1:1713c96ab4e46bc1b1ee67ded0809673d8ee33d94f39ff267b04d7fa1397fb86",
+        "crates/querymt-gpui/web/build.sh": "sha256-v1:058b245cb745e09b2b8f815335ffae02dafea9fcd93affbb87ec0b24b884d80b"
       },
       "text": "sha256-v1:d3be91713742b29c1d436c201b66ee2ce66934a22fe2843b4645f290a56351f7"
     },
     "section:[\"Building, testing and changing querymt-gpui\",\"Filming demo clips\",\"Scene format (`version = 1`)\"]": {
       "dependencies": {
-        ".github/workflows/test-gpui.yml": "sha256-v1:75f7f50e514c9311a542eac6bf5927b6ffd60b0e4f7926135094234b09030e29",
-        "crates/querymt-gpui/Cargo.toml": "sha256-v1:923715f29191c95a59e042f272bb8d57ae92026dcdbd3f007a24cdbf9f92a54e",
-        "crates/querymt-gpui/web/build.sh": "sha256-v1:b7e2d67628da5f3c0819ae2de878fa173da598910435fcba7d0254502d2d6134"
+        ".github/workflows/test-gpui.yml": "sha256-v1:8bf191a605999160e5477982ffc8d7e7b8b5a92723c3c75b7d9456347f8b8de6",
+        "crates/querymt-gpui/Cargo.toml": "sha256-v1:1713c96ab4e46bc1b1ee67ded0809673d8ee33d94f39ff267b04d7fa1397fb86",
+        "crates/querymt-gpui/web/build.sh": "sha256-v1:058b245cb745e09b2b8f815335ffae02dafea9fcd93affbb87ec0b24b884d80b"
       },
       "text": "sha256-v1:db314cad3d2b75e20ac036902c90e2be5c4badbb0ae1d4911f3efae3bb42ab9a"
     },
+    "section:[\"Building, testing and changing querymt-gpui\",\"Filming demo clips\",\"Starting on the Start page\"]": {
+      "dependencies": {
+        ".github/workflows/test-gpui.yml": "sha256-v1:8bf191a605999160e5477982ffc8d7e7b8b5a92723c3c75b7d9456347f8b8de6",
+        "crates/querymt-gpui/Cargo.toml": "sha256-v1:1713c96ab4e46bc1b1ee67ded0809673d8ee33d94f39ff267b04d7fa1397fb86",
+        "crates/querymt-gpui/web/build.sh": "sha256-v1:058b245cb745e09b2b8f815335ffae02dafea9fcd93affbb87ec0b24b884d80b"
+      },
+      "text": "sha256-v1:34d9a4da07619f8dddf341b0ef5af9d5f6b984303daf0d6c671c6004ea9e62b3"
+    },
     "section:[\"Building, testing and changing querymt-gpui\",\"Filming demo clips\",\"The bundled agent and the Mesh page\"]": {
       "dependencies": {
-        ".github/workflows/test-gpui.yml": "sha256-v1:75f7f50e514c9311a542eac6bf5927b6ffd60b0e4f7926135094234b09030e29",
-        "crates/querymt-gpui/Cargo.toml": "sha256-v1:923715f29191c95a59e042f272bb8d57ae92026dcdbd3f007a24cdbf9f92a54e",
-        "crates/querymt-gpui/web/build.sh": "sha256-v1:b7e2d67628da5f3c0819ae2de878fa173da598910435fcba7d0254502d2d6134"
+        ".github/workflows/test-gpui.yml": "sha256-v1:8bf191a605999160e5477982ffc8d7e7b8b5a92723c3c75b7d9456347f8b8de6",
+        "crates/querymt-gpui/Cargo.toml": "sha256-v1:1713c96ab4e46bc1b1ee67ded0809673d8ee33d94f39ff267b04d7fa1397fb86",
+        "crates/querymt-gpui/web/build.sh": "sha256-v1:058b245cb745e09b2b8f815335ffae02dafea9fcd93affbb87ec0b24b884d80b"
       },
       "text": "sha256-v1:438a0da9d29ebe5962c0581bf97886e270dcd301e2f442ef7b35b3cb66b35a67"
     },
     "section:[\"Building, testing and changing querymt-gpui\",\"Filming demo clips\",\"The fake agent\"]": {
       "dependencies": {
-        ".github/workflows/test-gpui.yml": "sha256-v1:75f7f50e514c9311a542eac6bf5927b6ffd60b0e4f7926135094234b09030e29",
-        "crates/querymt-gpui/Cargo.toml": "sha256-v1:923715f29191c95a59e042f272bb8d57ae92026dcdbd3f007a24cdbf9f92a54e",
-        "crates/querymt-gpui/web/build.sh": "sha256-v1:b7e2d67628da5f3c0819ae2de878fa173da598910435fcba7d0254502d2d6134"
+        ".github/workflows/test-gpui.yml": "sha256-v1:8bf191a605999160e5477982ffc8d7e7b8b5a92723c3c75b7d9456347f8b8de6",
+        "crates/querymt-gpui/Cargo.toml": "sha256-v1:1713c96ab4e46bc1b1ee67ded0809673d8ee33d94f39ff267b04d7fa1397fb86",
+        "crates/querymt-gpui/web/build.sh": "sha256-v1:058b245cb745e09b2b8f815335ffae02dafea9fcd93affbb87ec0b24b884d80b"
       },
       "text": "sha256-v1:3b5c9efdb03193ffe46cbe5a88d3235a9322a349aa42ea4a379f1afde69ff9d6"
     },
     "section:[\"Building, testing and changing querymt-gpui\",\"Filming demo clips\",\"The quick panel\"]": {
       "dependencies": {
-        ".github/workflows/test-gpui.yml": "sha256-v1:75f7f50e514c9311a542eac6bf5927b6ffd60b0e4f7926135094234b09030e29",
-        "crates/querymt-gpui/Cargo.toml": "sha256-v1:923715f29191c95a59e042f272bb8d57ae92026dcdbd3f007a24cdbf9f92a54e",
-        "crates/querymt-gpui/web/build.sh": "sha256-v1:b7e2d67628da5f3c0819ae2de878fa173da598910435fcba7d0254502d2d6134"
+        ".github/workflows/test-gpui.yml": "sha256-v1:8bf191a605999160e5477982ffc8d7e7b8b5a92723c3c75b7d9456347f8b8de6",
+        "crates/querymt-gpui/Cargo.toml": "sha256-v1:1713c96ab4e46bc1b1ee67ded0809673d8ee33d94f39ff267b04d7fa1397fb86",
+        "crates/querymt-gpui/web/build.sh": "sha256-v1:058b245cb745e09b2b8f815335ffae02dafea9fcd93affbb87ec0b24b884d80b"
       },
       "text": "sha256-v1:f9befccfeb5638244f76d93f65655b6df329b25cdcc6ab8034acb9e0effc525a"
     },
     "section:[\"Building, testing and changing querymt-gpui\",\"Filming demo clips\"]": {
       "dependencies": {
-        ".github/workflows/test-gpui.yml": "sha256-v1:75f7f50e514c9311a542eac6bf5927b6ffd60b0e4f7926135094234b09030e29",
-        "crates/querymt-gpui/Cargo.toml": "sha256-v1:923715f29191c95a59e042f272bb8d57ae92026dcdbd3f007a24cdbf9f92a54e",
-        "crates/querymt-gpui/web/build.sh": "sha256-v1:b7e2d67628da5f3c0819ae2de878fa173da598910435fcba7d0254502d2d6134"
+        ".github/workflows/test-gpui.yml": "sha256-v1:8bf191a605999160e5477982ffc8d7e7b8b5a92723c3c75b7d9456347f8b8de6",
+        "crates/querymt-gpui/Cargo.toml": "sha256-v1:1713c96ab4e46bc1b1ee67ded0809673d8ee33d94f39ff267b04d7fa1397fb86",
+        "crates/querymt-gpui/web/build.sh": "sha256-v1:058b245cb745e09b2b8f815335ffae02dafea9fcd93affbb87ec0b24b884d80b"
       },
       "text": "sha256-v1:6cf8b5de5adea359f7c120ed0336775bda62fa89a535298b40b18cbce2f2a3bd"
     },
     "section:[\"Building, testing and changing querymt-gpui\",\"Fonts\"]": {
       "dependencies": {
-        ".github/workflows/test-gpui.yml": "sha256-v1:75f7f50e514c9311a542eac6bf5927b6ffd60b0e4f7926135094234b09030e29",
-        "crates/querymt-gpui/Cargo.toml": "sha256-v1:923715f29191c95a59e042f272bb8d57ae92026dcdbd3f007a24cdbf9f92a54e",
-        "crates/querymt-gpui/web/build.sh": "sha256-v1:b7e2d67628da5f3c0819ae2de878fa173da598910435fcba7d0254502d2d6134"
+        ".github/workflows/test-gpui.yml": "sha256-v1:8bf191a605999160e5477982ffc8d7e7b8b5a92723c3c75b7d9456347f8b8de6",
+        "crates/querymt-gpui/Cargo.toml": "sha256-v1:1713c96ab4e46bc1b1ee67ded0809673d8ee33d94f39ff267b04d7fa1397fb86",
+        "crates/querymt-gpui/web/build.sh": "sha256-v1:058b245cb745e09b2b8f815335ffae02dafea9fcd93affbb87ec0b24b884d80b"
       },
       "text": "sha256-v1:61f4e0849c6b3961fdd1f0f5b7690416d47eb3afd4eb42f0f85121f9e7a7daf6"
     },
     "section:[\"Building, testing and changing querymt-gpui\",\"Golden session files\"]": {
       "dependencies": {
-        ".github/workflows/test-gpui.yml": "sha256-v1:75f7f50e514c9311a542eac6bf5927b6ffd60b0e4f7926135094234b09030e29",
-        "crates/querymt-gpui/Cargo.toml": "sha256-v1:923715f29191c95a59e042f272bb8d57ae92026dcdbd3f007a24cdbf9f92a54e",
-        "crates/querymt-gpui/web/build.sh": "sha256-v1:b7e2d67628da5f3c0819ae2de878fa173da598910435fcba7d0254502d2d6134"
+        ".github/workflows/test-gpui.yml": "sha256-v1:8bf191a605999160e5477982ffc8d7e7b8b5a92723c3c75b7d9456347f8b8de6",
+        "crates/querymt-gpui/Cargo.toml": "sha256-v1:1713c96ab4e46bc1b1ee67ded0809673d8ee33d94f39ff267b04d7fa1397fb86",
+        "crates/querymt-gpui/web/build.sh": "sha256-v1:058b245cb745e09b2b8f815335ffae02dafea9fcd93affbb87ec0b24b884d80b"
       },
       "text": "sha256-v1:11adda864713a2bffc9adcada94ad3ae6396e42ecfea617213b990f3eb2f4825"
     },
     "section:[\"Building, testing and changing querymt-gpui\",\"Hot-patching the UI\"]": {
       "dependencies": {
-        ".github/workflows/test-gpui.yml": "sha256-v1:75f7f50e514c9311a542eac6bf5927b6ffd60b0e4f7926135094234b09030e29",
-        "crates/querymt-gpui/Cargo.toml": "sha256-v1:923715f29191c95a59e042f272bb8d57ae92026dcdbd3f007a24cdbf9f92a54e",
-        "crates/querymt-gpui/web/build.sh": "sha256-v1:b7e2d67628da5f3c0819ae2de878fa173da598910435fcba7d0254502d2d6134"
+        ".github/workflows/test-gpui.yml": "sha256-v1:8bf191a605999160e5477982ffc8d7e7b8b5a92723c3c75b7d9456347f8b8de6",
+        "crates/querymt-gpui/Cargo.toml": "sha256-v1:1713c96ab4e46bc1b1ee67ded0809673d8ee33d94f39ff267b04d7fa1397fb86",
+        "crates/querymt-gpui/web/build.sh": "sha256-v1:058b245cb745e09b2b8f815335ffae02dafea9fcd93affbb87ec0b24b884d80b"
       },
-      "text": "sha256-v1:c0f3e143dd97377d84a35475079f14c59dee5ff3fb3a26a090a3d5b885a38a97"
+      "text": "sha256-v1:f6b1e41ea564744fe165a251311c2131e83acf9fd9ae83127623d862aabc6102"
     },
     "section:[\"Building, testing and changing querymt-gpui\",\"One binary crate\"]": {
       "dependencies": {
-        ".github/workflows/test-gpui.yml": "sha256-v1:75f7f50e514c9311a542eac6bf5927b6ffd60b0e4f7926135094234b09030e29",
-        "crates/querymt-gpui/Cargo.toml": "sha256-v1:923715f29191c95a59e042f272bb8d57ae92026dcdbd3f007a24cdbf9f92a54e",
-        "crates/querymt-gpui/web/build.sh": "sha256-v1:b7e2d67628da5f3c0819ae2de878fa173da598910435fcba7d0254502d2d6134"
+        ".github/workflows/test-gpui.yml": "sha256-v1:8bf191a605999160e5477982ffc8d7e7b8b5a92723c3c75b7d9456347f8b8de6",
+        "crates/querymt-gpui/Cargo.toml": "sha256-v1:1713c96ab4e46bc1b1ee67ded0809673d8ee33d94f39ff267b04d7fa1397fb86",
+        "crates/querymt-gpui/web/build.sh": "sha256-v1:058b245cb745e09b2b8f815335ffae02dafea9fcd93affbb87ec0b24b884d80b"
       },
-      "text": "sha256-v1:5f7d5d7ca6310a749d2b7ca0af0e6dcd12198d7d9136b4c4c0444b21e9952950"
+      "text": "sha256-v1:be5b3df3edcb01a8ff026d22690f53d12e39ac03528f74a6fe1e21762c3a20d2"
     },
     "section:[\"Building, testing and changing querymt-gpui\",\"Releases\"]": {
       "dependencies": {
-        ".github/workflows/test-gpui.yml": "sha256-v1:75f7f50e514c9311a542eac6bf5927b6ffd60b0e4f7926135094234b09030e29",
-        "crates/querymt-gpui/Cargo.toml": "sha256-v1:923715f29191c95a59e042f272bb8d57ae92026dcdbd3f007a24cdbf9f92a54e",
-        "crates/querymt-gpui/web/build.sh": "sha256-v1:b7e2d67628da5f3c0819ae2de878fa173da598910435fcba7d0254502d2d6134"
+        ".github/workflows/test-gpui.yml": "sha256-v1:8bf191a605999160e5477982ffc8d7e7b8b5a92723c3c75b7d9456347f8b8de6",
+        "crates/querymt-gpui/Cargo.toml": "sha256-v1:1713c96ab4e46bc1b1ee67ded0809673d8ee33d94f39ff267b04d7fa1397fb86",
+        "crates/querymt-gpui/web/build.sh": "sha256-v1:058b245cb745e09b2b8f815335ffae02dafea9fcd93affbb87ec0b24b884d80b"
       },
       "text": "sha256-v1:3d0ba82e3b63430679c5c139384a8fe905ea1e517d63d376610e1001d53d259f"
     },
     "section:[\"Building, testing and changing querymt-gpui\",\"Repository knowledge\"]": {
       "dependencies": {
-        ".github/workflows/test-gpui.yml": "sha256-v1:75f7f50e514c9311a542eac6bf5927b6ffd60b0e4f7926135094234b09030e29",
-        "crates/querymt-gpui/Cargo.toml": "sha256-v1:923715f29191c95a59e042f272bb8d57ae92026dcdbd3f007a24cdbf9f92a54e",
-        "crates/querymt-gpui/web/build.sh": "sha256-v1:b7e2d67628da5f3c0819ae2de878fa173da598910435fcba7d0254502d2d6134"
+        ".github/workflows/test-gpui.yml": "sha256-v1:8bf191a605999160e5477982ffc8d7e7b8b5a92723c3c75b7d9456347f8b8de6",
+        "crates/querymt-gpui/Cargo.toml": "sha256-v1:1713c96ab4e46bc1b1ee67ded0809673d8ee33d94f39ff267b04d7fa1397fb86",
+        "crates/querymt-gpui/web/build.sh": "sha256-v1:058b245cb745e09b2b8f815335ffae02dafea9fcd93affbb87ec0b24b884d80b"
       },
       "text": "sha256-v1:1ba0cc461c63d4d0dfc27299c7db4036a1b8c8b21263f1832e78bc35486e5644"
     },
     "section:[\"Building, testing and changing querymt-gpui\",\"Restructuring large modules\"]": {
       "dependencies": {
-        ".github/workflows/test-gpui.yml": "sha256-v1:75f7f50e514c9311a542eac6bf5927b6ffd60b0e4f7926135094234b09030e29",
-        "crates/querymt-gpui/Cargo.toml": "sha256-v1:923715f29191c95a59e042f272bb8d57ae92026dcdbd3f007a24cdbf9f92a54e",
-        "crates/querymt-gpui/web/build.sh": "sha256-v1:b7e2d67628da5f3c0819ae2de878fa173da598910435fcba7d0254502d2d6134"
+        ".github/workflows/test-gpui.yml": "sha256-v1:8bf191a605999160e5477982ffc8d7e7b8b5a92723c3c75b7d9456347f8b8de6",
+        "crates/querymt-gpui/Cargo.toml": "sha256-v1:1713c96ab4e46bc1b1ee67ded0809673d8ee33d94f39ff267b04d7fa1397fb86",
+        "crates/querymt-gpui/web/build.sh": "sha256-v1:058b245cb745e09b2b8f815335ffae02dafea9fcd93affbb87ec0b24b884d80b"
       },
       "text": "sha256-v1:5196fbd567ba73e6a1063877b7e5c5fbeef8d51e7005ce2f00c883407f9bf835"
     },
     "section:[\"Building, testing and changing querymt-gpui\",\"Session core\"]": {
       "dependencies": {
-        ".github/workflows/test-gpui.yml": "sha256-v1:75f7f50e514c9311a542eac6bf5927b6ffd60b0e4f7926135094234b09030e29",
-        "crates/querymt-gpui/Cargo.toml": "sha256-v1:923715f29191c95a59e042f272bb8d57ae92026dcdbd3f007a24cdbf9f92a54e",
-        "crates/querymt-gpui/web/build.sh": "sha256-v1:b7e2d67628da5f3c0819ae2de878fa173da598910435fcba7d0254502d2d6134"
+        ".github/workflows/test-gpui.yml": "sha256-v1:8bf191a605999160e5477982ffc8d7e7b8b5a92723c3c75b7d9456347f8b8de6",
+        "crates/querymt-gpui/Cargo.toml": "sha256-v1:1713c96ab4e46bc1b1ee67ded0809673d8ee33d94f39ff267b04d7fa1397fb86",
+        "crates/querymt-gpui/web/build.sh": "sha256-v1:058b245cb745e09b2b8f815335ffae02dafea9fcd93affbb87ec0b24b884d80b"
       },
       "text": "sha256-v1:f0a8a3bd4811ec8d969e637fdd941a0879ede5004fcf60f1d5808191ec07b453"
     },
     "section:[\"Building, testing and changing querymt-gpui\",\"Web build\"]": {
       "dependencies": {
-        ".github/workflows/test-gpui.yml": "sha256-v1:75f7f50e514c9311a542eac6bf5927b6ffd60b0e4f7926135094234b09030e29",
-        "crates/querymt-gpui/Cargo.toml": "sha256-v1:923715f29191c95a59e042f272bb8d57ae92026dcdbd3f007a24cdbf9f92a54e",
-        "crates/querymt-gpui/web/build.sh": "sha256-v1:b7e2d67628da5f3c0819ae2de878fa173da598910435fcba7d0254502d2d6134"
+        ".github/workflows/test-gpui.yml": "sha256-v1:8bf191a605999160e5477982ffc8d7e7b8b5a92723c3c75b7d9456347f8b8de6",
+        "crates/querymt-gpui/Cargo.toml": "sha256-v1:1713c96ab4e46bc1b1ee67ded0809673d8ee33d94f39ff267b04d7fa1397fb86",
+        "crates/querymt-gpui/web/build.sh": "sha256-v1:058b245cb745e09b2b8f815335ffae02dafea9fcd93affbb87ec0b24b884d80b"
       },
-      "text": "sha256-v1:404a21a6a49e81f0c75d47886fe5e7dc1de626802f92e805504bf5b6027cead7"
+      "text": "sha256-v1:508ab4e8df1f2be2e807a0f9bc19d5f8d1ecb223fcc981ee669d3cfccdb6896e"
     },
     "section:[\"Building, testing and changing querymt-gpui\"]": {
       "dependencies": {
-        ".github/workflows/test-gpui.yml": "sha256-v1:75f7f50e514c9311a542eac6bf5927b6ffd60b0e4f7926135094234b09030e29",
-        "crates/querymt-gpui/Cargo.toml": "sha256-v1:923715f29191c95a59e042f272bb8d57ae92026dcdbd3f007a24cdbf9f92a54e",
-        "crates/querymt-gpui/web/build.sh": "sha256-v1:b7e2d67628da5f3c0819ae2de878fa173da598910435fcba7d0254502d2d6134"
+        ".github/workflows/test-gpui.yml": "sha256-v1:8bf191a605999160e5477982ffc8d7e7b8b5a92723c3c75b7d9456347f8b8de6",
+        "crates/querymt-gpui/Cargo.toml": "sha256-v1:1713c96ab4e46bc1b1ee67ded0809673d8ee33d94f39ff267b04d7fa1397fb86",
+        "crates/querymt-gpui/web/build.sh": "sha256-v1:058b245cb745e09b2b8f815335ffae02dafea9fcd93affbb87ec0b24b884d80b"
       },
       "text": "sha256-v1:2cea21eafd453ed1e1d3ccd74e7247847cffdf35d377cbd35106305975e39432"
     }

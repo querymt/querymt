@@ -1322,23 +1322,15 @@ mod tests {
         height: f32,
         store: crate::store::AgentsStore,
     ) -> (gpui_kit::AnyWindowHandle, gpui_kit::Entity<QmtApp>) {
-        use gpui_kit::{WindowBounds, WindowOptions, bounds, size};
+        use gpui_kit::size;
 
         cx.update(|cx| {
             gpui_kit::init(cx);
             crate::theme::apply(crate::theme::Appearance::builtin(true), cx);
-            let store = cx.new(|_| store);
-            let options = WindowOptions {
-                window_bounds: Some(WindowBounds::Windowed(bounds(
-                    point(px(0.), px(0.)),
-                    size(px(1280.), px(height)),
-                ))),
-                ..Default::default()
-            };
-            gpui_kit::open_window(options, cx, |window, cx| {
-                cx.new(|cx| QmtApp::new(store, window, cx))
-            })
-            .unwrap()
+        });
+        let store = cx.update(|cx| cx.new(|_| store));
+        crate::ui::test_window::open(cx, Some(size(px(1280.), px(height))), |window, cx| {
+            cx.new(|cx| QmtApp::new(store, window, cx))
         })
     }
 

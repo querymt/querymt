@@ -751,6 +751,10 @@ pub struct SessionRuntime {
     /// Fingerprint of the last completed main model request, for attributing
     /// cache prefix changes. Never held across `.await`.
     pub(crate) cache_prefix: ParkingMutex<crate::agent::execution::prefix::CachePrefixState>,
+    /// How far the provider's prompt token counts run above our estimates in
+    /// this session, learned from every counted request and kept across runs.
+    /// Never held across `.await`.
+    pub(crate) token_calibration: ParkingMutex<crate::session::context_budget::Calibration>,
 }
 
 impl SessionRuntime {
@@ -799,6 +803,7 @@ impl SessionRuntime {
             workspace_activity: OnceCell::new(),
             accounting: OnceCell::new(),
             cache_prefix: ParkingMutex::new(Default::default()),
+            token_calibration: ParkingMutex::new(Default::default()),
         })
     }
 }

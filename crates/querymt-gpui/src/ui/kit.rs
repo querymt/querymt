@@ -1676,7 +1676,7 @@ const IDENTICON_CACHE_MAX: usize = 4096;
 thread_local! {
     /// (seed, size in 1/100 px) → hexagons. Hashing the seed and placing the
     /// cells on every paint was a measurable part of a long session list's
-    /// frame. A built `Path` can no longer be moved (since gpui-pre 0.3.14), so
+    /// frame. A built `Path` can no longer be moved (since the GPUI pre-release 0.3.14), so
     /// the corners are kept and the path is built where it is painted.
     static IDENTICONS: std::cell::RefCell<std::collections::HashMap<(String, u32), IdenticonPaths>> =
         std::cell::RefCell::default();

@@ -458,16 +458,15 @@ mod tests {
         let mut store = crate::store::automations::schedule_ui_fixture();
         let (_rpc, requests) = store.rpc_for_test("test-agent");
         let main_view = crate::session::SessionView::new("test-agent", "s", "/w", "S");
-        let (handle, app) = cx.update(|cx| {
-            let store = cx.new(|cx| {
+        let store = cx.update(|cx| {
+            cx.new(|cx| {
                 let mut store = store;
                 store.install_main_for_test(main_view, cx);
                 store
-            });
-            gpui_kit::open_window(Default::default(), cx, |window, cx| {
-                cx.new(|cx| QmtApp::new(store, window, cx))
             })
-            .unwrap()
+        });
+        let (handle, app) = crate::ui::test_window::open(cx, None, |window, cx| {
+            cx.new(|cx| QmtApp::new(store, window, cx))
         });
         let store = cx.update(|cx| app.read(cx).store.clone());
         cx.update_window(handle, |_, window, cx| {
@@ -532,12 +531,9 @@ mod tests {
             server("linear", "not_authenticated"),
             server("notion", "connected"),
         ];
-        let (handle, app) = cx.update(|cx| {
-            let store = cx.new(|_| store);
-            gpui_kit::open_window(Default::default(), cx, |window, cx| {
-                cx.new(|cx| QmtApp::new(store, window, cx))
-            })
-            .unwrap()
+        let store = cx.update(|cx| cx.new(|_| store));
+        let (handle, app) = crate::ui::test_window::open(cx, None, |window, cx| {
+            cx.new(|cx| QmtApp::new(store, window, cx))
         });
         cx.update_window(handle, |_, window, cx| {
             app.update(cx, |app, cx| {
@@ -580,11 +576,8 @@ mod tests {
             crate::theme::apply(crate::theme::Appearance::builtin(true), cx);
         });
         let store = cx.new(|_| crate::store::automations::schedule_ui_fixture());
-        let (handle, app) = cx.update(|cx| {
-            gpui_kit::open_window(Default::default(), cx, |window, cx| {
-                cx.new(|cx| QmtApp::new(store.clone(), window, cx))
-            })
-            .unwrap()
+        let (handle, app) = crate::ui::test_window::open(cx, None, |window, cx| {
+            cx.new(|cx| QmtApp::new(store.clone(), window, cx))
         });
         let render = |cx: &mut gpui_kit::TestAppContext| {
             cx.update_window(handle, |_, window, cx| {
@@ -654,11 +647,8 @@ mod tests {
         });
         cx.run_until_parked();
         futures::executor::block_on(saving).expect("saved");
-        let (handle, app) = cx.update(|cx| {
-            gpui_kit::open_window(Default::default(), cx, |window, cx| {
-                cx.new(|cx| QmtApp::new(store.clone(), window, cx))
-            })
-            .unwrap()
+        let (handle, app) = crate::ui::test_window::open(cx, None, |window, cx| {
+            cx.new(|cx| QmtApp::new(store.clone(), window, cx))
         });
         cx.update_window(handle, |_, window, cx| {
             app.update(cx, |app, cx| {

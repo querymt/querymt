@@ -41,6 +41,8 @@ mod sidebar;
 mod slash;
 mod smooth_scroll;
 mod start;
+#[cfg(test)]
+pub(crate) mod test_window;
 mod text_menu;
 mod text_settings;
 mod turn_diff;
@@ -78,19 +80,6 @@ pub(crate) use smooth_scroll::SmoothScroll;
 const SIDEBAR_W: f32 = 252.;
 /// Width of the collapsed sidebar rail.
 const RAIL_W: f32 = 56.;
-
-/// `row` as the film harness finds it by element id (the sidebar's Mesh
-/// entry, which a clip clicks).
-#[cfg(test)]
-fn findable(row: Stateful<Div>) -> impl IntoElement {
-    use gpui_kit::test::TestSupportExt as _;
-    row.test_support()
-}
-
-#[cfg(not(test))]
-fn findable(row: Stateful<Div>) -> Stateful<Div> {
-    row
-}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Page {
@@ -279,8 +268,9 @@ pub struct QmtApp {
     settings: settings::SettingsUi,
     /// Appearance > Text: open family menu, its search, the size inputs.
     text: text_settings::TextUi,
-    /// Workspace undo awaiting confirmation: user turn to go back to.
-    confirm_undo: Option<String>,
+    /// Workspace undo awaiting confirmation: the session asked from and the
+    /// user turn to go back to.
+    confirm_undo: Option<(crate::session::open::SessionKey, String)>,
     /// Fork from a reply awaiting confirmation, or being created.
     fork: Option<fork::ForkDialog>,
     /// New worktree session / worktree handoff dialog.
@@ -752,7 +742,7 @@ impl QmtApp {
         trailing: Option<AnyElement>,
         p: &Palette,
         cx: &Context<Self>,
-    ) -> Stateful<Div> {
+    ) -> gpui_kit::base::ObservedElement<Stateful<Div>> {
         let active = self.page == page;
         let store = self.store.read(cx);
         // Agents in trouble (desktop `agentsNeedingAttention`): a dot that
@@ -832,7 +822,8 @@ impl QmtApp {
                             .child(trouble_dot(t)),
                     )
                 })
-                .on_click(cx.listener(move |this, _, _, cx| this.go(page, cx)));
+                .on_click(cx.listener(move |this, _, _, cx| this.go(page, cx)))
+                .test_support();
         }
         // Flat list row on the shell background: selection is an accent tint
         // (same as `list_active`), hover is the quieter neutral fill.
@@ -857,6 +848,9 @@ impl QmtApp {
             .children(trouble.map(trouble_dot))
             .children(trailing)
             .on_click(cx.listener(move |this, _, _, cx| this.go(page, cx)))
+            // Every entry is found by its label (its id), which the driver
+            // and the film harness click; inert without `test-support`.
+            .test_support()
     }
 
     fn collapse_button(&self, collapsed: bool, cx: &mut Context<Self>) -> AnyElement {
@@ -1091,7 +1085,7 @@ impl QmtApp {
                         &p,
                         cx,
                     ))
-                    .child(findable(self.nav_item(
+                    .child(self.nav_item(
                         Page::Mesh,
                         IconName::Network,
                         "Mesh",
@@ -1104,7 +1098,7 @@ impl QmtApp {
                         }),
                         &p,
                         cx,
-                    )))
+                    ))
                     .child(self.nav_item(
                         Page::Automations,
                         IconName::CalendarClock,
@@ -1141,10 +1135,13 @@ impl QmtApp {
 }
 
 /// Open the main window on `store` and return it with its root view.
+///
+/// Opening is a task (gpui-kit 1.0): every caller awaits it before using the
+/// window; see `open_at_startup` in `main.rs`.
 pub fn open_main_window(
     store: &Entity<AgentsStore>,
     cx: &mut App,
-) -> Result<(AnyWindowHandle, Entity<QmtApp>)> {
+) -> Task<Result<(AnyWindowHandle, Entity<QmtApp>)>> {
     let options = if cfg!(target_family = "wasm") {
         WindowOptions::default()
     } else {

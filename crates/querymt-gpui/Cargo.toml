@@ -29,16 +29,20 @@ path = "src/main.rs"
 # Opt-in developer tooling: Rust hot-patching of the UI under `dx serve`
 # (scripts/hot-patch.sh). Debug native builds only; see the OpenSpec change
 # `add-gpui-hot-patch` and knowledge/development.md.
-hot-patch = ["dep:gpui-pre"]
+hot-patch = ["dep:gpui"]
+# Opt-in developer tooling: drives the running app from a script or coding
+# agent (clicks, typing, screenshots) via GPUI Kit's driver. Debug builds
+# only; never enabled in packaging (see specs/desktop-ui-driver).
+driver = ["gpui-kit/driver"]
 
 [dependencies]
-# gpui-kit pins a matching GPUI snapshot and re-exports gpui, gpui-base,
-# gpui-component and the Lucide icon assets, keeping their versions in sync.
-# Default features are listed out except `web-threads`: the web build runs
-# single-threaded (src/main.rs), and without it `gpui-pre-web` does not pull in
-# `wasm_thread`, so wasm builds on stable Rust (no RUSTC_BOOTSTRAP). It only
-# affects wasm targets. `gpui-pre` is the upstream GPUI engine.
-gpui-kit = { version = "0.12.0", default-features = false, features = ["gpui-pre", "component", "assets", "x11", "syntect"] }
+# In gpui-kit 1.0 the engine feature selects the official GPUI 0.3.0 crates
+# (gpui, gpui_platform, gpui_platform_apple, gpui_platform_web, all pinned
+# =0.3.0). Default features are listed out except `web-threads`: the web build
+# runs single-threaded (src/main.rs), and without it the web platform does not
+# pull in `wasm_thread`, so wasm builds on stable Rust (no RUSTC_BOOTSTRAP).
+# It only affects wasm targets.
+gpui-kit = { version = "1.0", default-features = false, features = ["gpui-pre", "component", "assets", "x11", "syntect"] }
 # Standalone tool-output highlighting uses the same backend and features as the
 # component library, without depending on its private highlighting API.
 syntect = { version = "5.3.0", default-features = false, features = ["parsing", "default-syntaxes", "regex-fancy"] }
@@ -85,10 +89,10 @@ dirs.workspace = true
 querymt-keyring-store = { path = "../keyring-store" }
 keyring-core.workspace = true
 # Only carries the `hot-reload` feature (`hot-patch` above): Cargo unifies
-# features per package, so it switches on hot-reload in the same GPUI that
-# gpui-kit builds. No source refers to it. Keep the `=` pin equal to gpui-kit's
-# `gpui-pre` pin (gpui-kit 0.12.0 -> 0.3.15), and bump both together.
-gpui-pre = { version = "=0.3.15", optional = true, features = ["hot-reload"] }
+# features per package, so it switches on hot-reload in the same official GPUI
+# that gpui-kit builds. No source refers to it. Keep the `=` pin equal to
+# gpui-kit 1.0's GPUI pin (0.3.0), and bump both together.
+gpui = { version = "=0.3.0", optional = true, features = ["hot-reload"] }
 # Native WebSocket client (ws:// and wss://) on a background thread.
 tungstenite = { version = "0.29", features = ["rustls-tls-webpki-roots"] }
 rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
@@ -111,7 +115,7 @@ global-hotkey = "0.10"
 tray-icon = { version = "0.25", default-features = false, features = ["ksni"] }
 interprocess = "2"
 # Decodes the app icon for the tray.
-png = "0.17"
+png = "0.18"
 # Self-update (src/update): HTTPS with rustls (ring, like tungstenite above),
 # minisign verification of the signed release manifest, semver precedence and
 # the SHA-256 of downloaded installers.
@@ -184,7 +188,7 @@ web-sys = { version = "0.3", features = [
 ] }
 
 [dev-dependencies]
-gpui-kit = { version = "0.12.0", default-features = false, features = ["gpui-pre", "component", "assets", "x11", "test-support"] }
+gpui-kit = { version = "1.0", default-features = false, features = ["gpui-pre", "component", "assets", "x11", "test-support"] }
 # Tests replay the core's seeded golden cases (`testing::golden_cases()`)
 # instead of storing trace files.
 querymt-agent-session-core = { path = "../agent-session-core", features = ["test-support"] }
@@ -199,8 +203,9 @@ blake2 = "0.10"
 [target.'cfg(target_os = "macos")'.dev-dependencies]
 # The film spike (src/film.rs) needs the CoreText text system without a
 # `MacPlatform`, which only exists on the process main thread, and a test
-# thread is not. Same version gpui-kit already builds.
-gpui-pre-apple = "=0.3.15"
+# thread is not. Same version gpui-kit 1.0 pins; `font-kit` is what Kit's
+# `gpui_platform` enables, and the text system is behind it.
+gpui_apple = { package = "gpui_platform_apple", version = "=0.3.0", features = ["font-kit"] }
 
 [build-dependencies]
 dirs.workspace = true

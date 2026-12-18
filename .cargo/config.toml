@@ -45,6 +45,11 @@ t-gpui = "nextest run -p querymt-gpui --bins"
 # much faster than debug, much quicker to build than the shipped release-gpui).
 # Arguments go to the app: `cargo r-gpui`, `cargo r-gpui --agent 127.0.0.1:42069`.
 r-gpui = "run -p querymt-gpui --release --"
+# Run QueryMT Desktop as a debug build with the UI driver compiled in. The driver
+# starts only when GPUI_KIT_DRIVER is set (stdin or a socket); without it the app
+# behaves as usual. Never a release or packaged build. See "Driving the app" in
+# crates/querymt-gpui/knowledge/development.md. Arguments go to the app.
+d-gpui = "run -p querymt-gpui --features driver --"
 
 cl-agent = "clippy -p querymt-agent --all-targets --features dashboard-server,oauth,zbus-secret-service,systemd-credentials,remote -- -D warnings"
 cl-kernel = "clippy -p querymt-agent-kernel --all-targets -- -D warnings"

@@ -386,7 +386,7 @@ pub(super) fn turn_actions(
                 )
                 .xsmall()
                 .on_click(move |_, _, cx| {
-                    let _ = weak.update(cx, |_, cx| cx.emit(SessionPaneEvent::Fork { end: ix }));
+                    let _ = weak.update(cx, |this, cx| this.request_fork_at(ix, cx));
                 }),
             )
         })
@@ -418,44 +418,50 @@ pub(super) fn turn_actions(
                     String::new()
                 }
             );
-            el.child(
-                h_flex()
-                    .id(SharedString::from(format!("diff-pill-{}", item.key)))
-                    .debug_selector(|| format!("diff-pill-{ix}"))
-                    .cursor_pointer()
-                    .hover(move |s| s.bg(hover))
-                    .when(diff_open, |el| el.bg(hover))
-                    .tooltip(move |window, cx| kit::wrap_tip(tip.clone()).build(window, cx))
-                    .on_mouse_down(MouseButton::Left, kit::claim_press)
-                    .on_click(move |_, _, cx| {
-                        let _ = weak.update(cx, |this, cx| this.toggle_turn_diff(ix, cx));
-                    })
-                    .flex_none()
-                    .gap(px(5.6))
-                    .px(px(8.))
-                    .py(px(4.5))
-                    .rounded_full()
-                    .bg(p.chip)
-                    .font_family(rc.mono.clone())
-                    .text_size(rc.mono_px(10.9))
-                    .line_height(rc.mono_px(10.9))
-                    .font_semibold()
-                    .text_color(p.dim)
-                    .child(kit::icon(IconName::Diff, 13., p.dim))
-                    .when(files > 0, |el| {
-                        el.child(div().text_color(p.muted).child(files.to_string()))
-                    })
-                    .child(div().text_color(p.success).child(format!("+{adds}")))
-                    .when(dels > 0, |el| {
-                        el.child(div().text_color(p.danger).child(format!("-{dels}")))
-                    })
-                    // Desktop: the arrow turns around, in the accent, while open.
-                    .child(if diff_open {
-                        kit::icon(IconName::ArrowDownLeft, 12., p.accent)
-                    } else {
-                        kit::icon(IconName::ArrowUpRight, 12., p.dim)
-                    }),
-            )
+            let pill = h_flex()
+                .id(SharedString::from(format!("diff-pill-{}", item.key)))
+                .debug_selector(|| format!("diff-pill-{ix}"))
+                .cursor_pointer()
+                .hover(move |s| s.bg(hover))
+                .when(diff_open, |el| el.bg(hover))
+                .tooltip(move |window, cx| kit::wrap_tip(tip.clone()).build(window, cx))
+                .on_mouse_down(MouseButton::Left, kit::claim_press)
+                .on_click(move |_, _, cx| {
+                    let _ = weak.update(cx, |this, cx| this.toggle_turn_diff(ix, cx));
+                })
+                .flex_none()
+                .gap(px(5.6))
+                .px(px(8.))
+                .py(px(4.5))
+                .rounded_full()
+                .bg(p.chip)
+                .font_family(rc.mono.clone())
+                .text_size(rc.mono_px(10.9))
+                .line_height(rc.mono_px(10.9))
+                .font_semibold()
+                .text_color(p.dim)
+                .child(kit::icon(IconName::Diff, 13., p.dim))
+                .when(files > 0, |el| {
+                    el.child(div().text_color(p.muted).child(files.to_string()))
+                })
+                .child(div().text_color(p.success).child(format!("+{adds}")))
+                .when(dels > 0, |el| {
+                    el.child(div().text_color(p.danger).child(format!("-{dels}")))
+                })
+                // Desktop: the arrow turns around, in the accent, while open.
+                .child(if diff_open {
+                    kit::icon(IconName::ArrowDownLeft, 12., p.accent)
+                } else {
+                    kit::icon(IconName::ArrowUpRight, 12., p.dim)
+                });
+            // A film clip clicks the pill through this wrapper (a plain id
+            // is not found by `find`); layout is unchanged outside tests.
+            #[cfg(test)]
+            let pill = {
+                use gpui_kit::test::TestSupportExt as _;
+                div().id("turn-diff-pill").test_support().child(pill)
+            };
+            el.child(pill)
         })
         .into_any_element()
 }

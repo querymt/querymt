@@ -64,7 +64,7 @@ harness (`src/film/`, test-only), are in [development.md](development.md).
 
 | File | Purpose |
 |------|---------|
-| `../src/main.rs` | Native and wasm entry points, the native Clap launch options (`CliArgs`: `--quick`, `--agent`, `--page`, `--version`; kept as a GPUI global for the store and navigation), font, icon and brand-glyph assets (`brand/querymt{,-dark,-small}.svg`, and the MCP mark `assets/icons/mcp.svg` at `MCP_ICON_PATH`), shared `run` (which kills every local agent on app quit); release Windows builds use the GUI subsystem (no console window). |
+| `../src/main.rs` | Native and wasm entry points, the native Clap launch options (`CliArgs`: `--quick`, `--agent`, `--page`, `--version`; kept as a GPUI global for the store and navigation), font, icon and brand-glyph assets (`brand/querymt{,-dark,-small}.svg`, and the MCP mark `assets/icons/mcp.svg` at `MCP_ICON_PATH`), shared `run` (which kills every local agent on app quit) and the native startup `open_at_startup` (awaits the asynchronous main window, then activates the app and installs the quick host; a refused window exits 1 with `startup_failure`); release Windows builds use the GUI subsystem (no console window). |
 | `../src/transport.rs` | WebSocket, stdio-process and browser transports, one `Connection` shape (with the local process's `Exit`); in test builds a thread-local `fake` connector that `connect` asks first. |
 | `../src/agent_lifetime.rs` | Keeps local agent processes from outliving the app: Windows job object, Linux parent-death signal, process groups and `kill_all` on Unix (native only; see [updates.md](updates.md)). |
 | `../src/rpc.rs` | JSON-RPC 2.0 client: request lifetime, response routing, inbound requests/notifications, and excluding turn excerpts from wire logs. |
@@ -75,7 +75,7 @@ harness (`src/film/`, test-only), are in [development.md](development.md).
 | `../src/theme/mod.rs` | Theme module root: QueryMT design tokens applied to the kit theme, the `Palette` global, `apply`/`apply_with`. |
 | `../src/local_agent.rs` | Which `qmtcode` a process agent runs: the bundled copy first, then PATH (native only). |
 | `../src/update/mod.rs` | Self-update policy as pure functions: channel, version comparison, skip rule, and whether an install started before the last quit did not finish (native only). |
-| `../src/film/mod.rs` | Test-only offscreen film harness for demo clips; can open a world on a page and answer a restarted bundled agent with scripted processes, including a turn after the restart (see [development.md](development.md)). |
+| `../src/film/mod.rs` | Test-only offscreen film harness for demo clips; can open a world on a page (a fixture world is ready to use: its model is the one chosen for new sessions, and its agent title names the agent) and answer a restarted bundled agent with scripted processes, including a turn after the restart (see [development.md](development.md)). |
 | `../src/highlight.rs` | Standalone syntect highlighting for tool output and Markdown fences. |
 | `../src/usage.rs` | Token, cost and active-time model for the session usage popover. |
 | `../src/telemetry.rs` | OpenTelemetry export: to `otel.query.mt` while usage data is on, to the user's own collector when `OTEL_EXPORTER_OTLP_ENDPOINT` is set, nowhere with `QMT_NO_TELEMETRY` (native only). |
