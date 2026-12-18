@@ -10,6 +10,7 @@
       "config": {
         "max_tokens": 16384,
         "min_p": 0.01,
+        "moe_cache_fit": true,
         "n_ctx": 65536,
         "temperature": 1.0,
         "top_p": 1.0
@@ -64,6 +65,7 @@
       "config": {
         "max_tokens": 16384,
         "min_p": 0.01,
+        "moe_cache_fit": true,
         "n_ctx": 65536,
         "temperature": 1.0,
         "top_p": 1.0
@@ -118,6 +120,7 @@
       "config": {
         "max_tokens": 16384,
         "min_p": 0.01,
+        "moe_cache_fit": true,
         "n_ctx": 65536,
         "temperature": 1.0,
         "top_p": 1.0
@@ -172,6 +175,7 @@
       "config": {
         "max_tokens": 16384,
         "min_p": 0.01,
+        "moe_cache_fit": true,
         "n_ctx": 65536,
         "temperature": 1.0,
         "top_p": 1.0
@@ -226,6 +230,7 @@
       "config": {
         "fit_margin_mib": 2816,
         "max_tokens": 16384,
+        "moe_cache_fit": true,
         "n_ctx": 65536,
         "temperature": 1.0,
         "top_p": 0.95
@@ -268,6 +273,7 @@
       "config": {
         "fit_margin_mib": 2816,
         "max_tokens": 16384,
+        "moe_cache_fit": true,
         "n_ctx": 65536,
         "temperature": 1.0,
         "top_p": 0.95
@@ -310,6 +316,7 @@
       "config": {
         "fit_margin_mib": 2816,
         "max_tokens": 16384,
+        "moe_cache_fit": true,
         "n_ctx": 65536,
         "temperature": 1.0,
         "top_p": 0.95
@@ -352,6 +359,7 @@
       "config": {
         "fit_margin_mib": 2816,
         "max_tokens": 16384,
+        "moe_cache_fit": true,
         "n_ctx": 65536,
         "temperature": 1.0,
         "top_p": 0.95
@@ -1055,6 +1063,7 @@
         "load_mode": "mmap",
         "max_tokens": 16384,
         "min_p": 0.0,
+        "moe_cache_fit": true,
         "override_tensor": [
           "per_layer_token_embd=CPU",
           "\\.ffn_(up|down|gate|gate_up)_(ch|)exps=CPU"
@@ -1110,6 +1119,7 @@
         "load_mode": "mmap",
         "max_tokens": 16384,
         "min_p": 0.0,
+        "moe_cache_fit": true,
         "override_tensor": [
           "per_layer_token_embd=CPU",
           "\\.ffn_(up|down|gate|gate_up)_(ch|)exps=CPU"
@@ -1165,6 +1175,7 @@
         "load_mode": "mmap",
         "max_tokens": 16384,
         "min_p": 0.0,
+        "moe_cache_fit": true,
         "override_tensor": [
           "per_layer_token_embd=CPU",
           "\\.ffn_(up|down|gate|gate_up)_(ch|)exps=CPU"
@@ -1220,6 +1231,7 @@
         "load_mode": "mmap",
         "max_tokens": 16384,
         "min_p": 0.0,
+        "moe_cache_fit": true,
         "override_tensor": [
           "per_layer_token_embd=CPU",
           "\\.ffn_(up|down|gate|gate_up)_(ch|)exps=CPU"
@@ -1275,6 +1287,7 @@
         "load_mode": "mmap",
         "max_tokens": 16384,
         "min_p": 0.0,
+        "moe_cache_fit": true,
         "override_tensor": [
           "per_layer_token_embd=CPU",
           "\\.ffn_(up|down|gate|gate_up)_(ch|)exps=CPU"

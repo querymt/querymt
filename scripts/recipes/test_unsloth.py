@@ -24,7 +24,7 @@ ALLOWED = {
     "thinking_budget", "n_ctx", "n_batch", "n_ubatch", "flash_attention",
     "kv_cache_type_k", "kv_cache_type_v", "swa_full", "n_gpu_layers", "fit", "fit_min_ctx",
     "fit_margin_mib", "load_mode", "lazy_mode", "override_tensor", "moe_cache_mib",
-    "moe_cache_cpu_share", "mmproj_use_gpu", "speculative",
+    "moe_cache_cpu_share", "moe_cache_fit", "mmproj_use_gpu", "speculative",
 }
 
 
@@ -325,6 +325,59 @@ def test_experts_on_cpu_must_be_a_boolean(tmp_path):
     (tmp_path / "inkling.yml").write_text(spec)
     with pytest.raises(unsloth.SpecError, match="experts_on_cpu"):
         unsloth.load_spec(tmp_path / "inkling.yml")
+
+
+def test_moe_cache_fit_is_written_when_the_spec_sets_it(run):
+    spec = mtp_spec(run, "inkling-2-mini")
+    tier = spec.tiers[0]
+    inkling = repo("Inkling-2-Mini-GGUF")
+    assert not spec.moe_cache_fit
+    assert "moe_cache_fit" not in tomllib.loads(unsloth.build(spec, tier, inkling).text)["config"]
+    on = unsloth.dataclasses.replace(spec, moe_cache_fit=True)
+    config = tomllib.loads(unsloth.build(on, tier, inkling).text)["config"]
+    assert config["moe_cache_fit"] is True
+    # Written explicitly, not derived from the expert placement.
+    assert unsloth.EXPERTS_ON_CPU not in config.get("override_tensor", [])
+
+
+def test_moe_cache_fit_must_be_a_boolean(tmp_path):
+    spec = (SPECS / "inkling-2-mini.yml").read_text() + "moe_cache_fit: yes please\n"
+    (tmp_path / "inkling.yml").write_text(spec)
+    with pytest.raises(unsloth.SpecError, match="moe_cache_fit must be true or false"):
+        unsloth.load_spec(tmp_path / "inkling.yml")
+    # A spec has to say why the option is or is not set.
+    text = "\n".join(
+        line for line in (SPECS / "inkling-2-mini.yml").read_text().splitlines()
+        if not line.startswith("moe_cache_fit_reason:")
+    )
+    (tmp_path / "inkling.yml").write_text(text + "\n")
+    with pytest.raises(unsloth.SpecError, match="moe_cache_fit_reason"):
+        unsloth.load_spec(tmp_path / "inkling.yml")
+
+
+def test_report_says_why_a_model_has_no_moe_cache_fit(run):
+    section = unsloth.render_report(run).split("## MoE cache fit", 1)[1].split("## Waiting", 1)[0]
+    for spec in run.specs:
+        row = next(line for line in section.splitlines() if line.startswith(f"| {spec.title} |"))
+        assert ("| true |" in row) == spec.moe_cache_fit, row
+        assert " ".join(spec.moe_cache_fit_reason.split()) in row, row
+    inkling = next(line for line in section.splitlines() if line.startswith("| Inkling 2 Mini |"))
+    assert "| not set |" in inkling and "trained context" in inkling
+
+
+def test_models_larger_than_the_gpu_use_the_moe_cache_fit(run):
+    fitted = {"glm-5.3-flash", "deepseek-v4-flash-0731", "qwen38-flash-next"}
+    counted = 0
+    for g in run.generated:
+        r = tomllib.loads(g.text)
+        tables = [r["config"], *[v["config"] for v in r.get("variant", [])]]
+        if g.spec_id in fitted:
+            assert r["config"].get("moe_cache_fit") is True, g.recipe_id
+            assert r["config"].get("moe_cache_mib", 1) != 0, g.recipe_id
+            counted += 1
+        else:
+            assert all("moe_cache_fit" not in t for t in tables), g.recipe_id
+    assert counted == 13
 
 
 def test_expert_override_is_added_once(run):

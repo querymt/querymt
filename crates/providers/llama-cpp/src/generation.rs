@@ -195,10 +195,10 @@ pub(crate) fn request_context(
         .with_n_ctx(Some(n_ctx))
         .with_n_batch(n_batch)
         .with_n_ubatch(n_ubatch);
-    if let Some(n_threads) = cfg.n_threads {
+    if let Some(n_threads) = cfg.target_n_threads() {
         params = params.with_n_threads(n_threads);
     }
-    if let Some(n_threads_batch) = cfg.n_threads_batch {
+    if let Some(n_threads_batch) = cfg.target_n_threads_batch() {
         params = params.with_n_threads_batch(n_threads_batch);
     }
     Ok(RequestContext {

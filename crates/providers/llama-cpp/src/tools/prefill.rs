@@ -82,10 +82,10 @@ pub(crate) fn prefill_for_tool_generation<'a, 'm>(
         ctx_params = ctx_params.with_n_ctx(Some(n_ctx));
         ctx_params = ctx_params.with_n_batch(n_batch);
         ctx_params = ctx_params.with_n_ubatch(n_ubatch);
-        if let Some(n_threads) = cfg.n_threads {
+        if let Some(n_threads) = cfg.target_n_threads() {
             ctx_params = ctx_params.with_n_threads(n_threads);
         }
-        if let Some(n_threads_batch) = cfg.n_threads_batch {
+        if let Some(n_threads_batch) = cfg.target_n_threads_batch() {
             ctx_params = ctx_params.with_n_threads_batch(n_threads_batch);
         }
         ctx_params = settings.apply(ctx_params)?;

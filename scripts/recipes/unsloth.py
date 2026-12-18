@@ -26,7 +26,7 @@ import yaml
 
 sys.path.insert(0, str(Path(__file__).parent))
 
-from club3090 import toml_lines, toml_value  # noqa: E402
+from club3090 import EXPERTS_ON_CPU, toml_lines, toml_value  # noqa: E402
 
 HERE = Path(__file__).parent
 SPECS = HERE / "unsloth" / "models"
@@ -198,12 +198,10 @@ class Spec:
     waiting: list[dict]
     # Keep the Mixture-of-Experts weights in RAM (llama.cpp `-cmoe`), the rest on the GPU.
     experts_on_cpu: bool = False
-
-
-# What `cpu_moe = true` adds to the tensor overrides (llama.cpp's LLM_FFN_EXPS_REGEX, and
-# FFN_EXPS_REGEX in crates/providers/llama-cpp/src/config.rs). A recipe can set it as an
-# `override_tensor` entry, which clients accept without knowing `cpu_moe`.
-EXPERTS_ON_CPU = r"\.ffn_(up|down|gate|gate_up)_(ch|)exps=CPU"
+    # Let the provider pick the MoE cache arguments from free device memory at load time
+    # (`moe_cache_fit`, llama.cpp `--moe-cache-fit`), and why it is or is not set (REPORT.md).
+    moe_cache_fit: bool = False
+    moe_cache_fit_reason: str = ""
 
 
 def load_spec(path: Path) -> Spec:
@@ -232,9 +230,17 @@ def load_spec(path: Path) -> Spec:
             tiers=tiers,
             waiting=raw.get("waiting") or [],
             experts_on_cpu=raw.get("experts_on_cpu", False),
+            moe_cache_fit=raw.get("moe_cache_fit", False),
+            moe_cache_fit_reason=raw.get("moe_cache_fit_reason", ""),
         )
         if not isinstance(spec.experts_on_cpu, bool):
             raise SpecError(f"{path.name}: experts_on_cpu must be true or false")
+        if not isinstance(spec.moe_cache_fit, bool):
+            raise SpecError(f"{path.name}: moe_cache_fit must be true or false")
+        if not isinstance(spec.moe_cache_fit_reason, str) or not spec.moe_cache_fit_reason.strip():
+            raise SpecError(
+                f"{path.name}: moe_cache_fit_reason must say why moe_cache_fit is or is not set"
+            )
     except (KeyError, TypeError) as error:
         raise SpecError(f"{path.name}: missing or malformed key {error}") from error
     for t in spec.tiers:
@@ -347,6 +353,8 @@ def build(spec: Spec, tier: Tier, repo: Repo) -> Generated:
         config["override_tensor"] = overrides
     if mmproj and "fit_margin_mib" not in config:
         config["fit_margin_mib"] = fit_margin_mib(repo.files[spec.mmproj])
+    if spec.moe_cache_fit:
+        config["moe_cache_fit"] = True
     variants = []
     for v in spec.variants:
         options = dict(v["config"])
@@ -469,6 +477,19 @@ def render_report(run: Run) -> str:
     for spec in run.specs:
         repo = run.repos[spec.repo]
         lines.append(f"| {spec.title} | {spec.page} | `{spec.repo}` | `{repo.sha}` |")
+    lines += [
+        "",
+        "## MoE cache fit",
+        "",
+        "Whether the recipes of a model set `moe_cache_fit = true`, which lets the provider pick",
+        "the MoE cache arguments (experts in RAM, cache size, ubatch) from free device memory.",
+        "",
+        "| Model | `moe_cache_fit` | Why |",
+        "|-------|-----------------|-----|",
+    ]
+    for spec in run.specs:
+        reason = " ".join(spec.moe_cache_fit_reason.split()).replace("|", "\\|")
+        lines.append(f"| {spec.title} | {'true' if spec.moe_cache_fit else 'not set'} | {reason} |")
     lines += ["", "## Waiting", "", "Parts of the guides left out until QueryMT supports them.", ""]
     lines += ["| Model | Left out | Reason |", "|-------|----------|--------|"]
     for spec in run.specs:

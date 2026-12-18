@@ -9,6 +9,11 @@ mmproj: mmproj-F16.gguf
 # is larger than the GPU once the engram override stops it moving layers, and the load fails.
 experts_on_cpu: true
 
+# The experts are already in RAM (experts_on_cpu), so the MoE cache fit keeps that placement and
+# sizes the cache and the ubatch; load_mode = mmap is kept. Without a GPU it changes nothing.
+moe_cache_fit: true
+moe_cache_fit_reason: "The experts are already in RAM by an override, so the fit keeps the placement and sizes the MoE cache and the ubatch; load_mode = mmap is kept. Without a GPU it changes nothing."
+
 caveats:
   - "RAM is the quant's files without the engram table (read from SSD) plus headroom. Unsloth lists lower totals that rely on paging from SSD. The engram settings are those of the Qwen4 guide."
 

@@ -2,8 +2,8 @@ use crate::backend::{apply_log_mode, install_abort_callback, llama_backend};
 use crate::chat_format::ParsedFormat;
 use crate::common_chat::ChatTemplateResult;
 use crate::config::{
-    CpuExperts, DEFAULT_MAX_TOKENS, LazyMode, LlamaCppConfig, LlamaCppLogMode, LoadMode,
-    SpeculativeConfig, parse_override_tensor,
+    CpuExperts, DEFAULT_MAX_TOKENS, FittedContext, LazyMode, LlamaCppConfig, LlamaCppLogMode,
+    LoadMode, SpeculativeConfig, SplitMode, parse_override_tensor,
 };
 use crate::context::{ContextSettings, estimate_context_memory};
 use crate::generation::{
@@ -57,6 +57,10 @@ pub(crate) struct LoadOptions {
     pub cpu_experts: CpuExperts,
     /// `None` keeps llama.cpp's default (the host buffer type is used).
     pub no_host: Option<bool>,
+    /// `None` keeps llama.cpp's default (no tensor validation).
+    pub check_tensors: Option<bool>,
+    /// `None` keeps llama.cpp's default (CPU weights may be repacked).
+    pub repack: Option<bool>,
 }
 
 impl LoadOptions {
@@ -74,6 +78,8 @@ impl LoadOptions {
             override_tensor: override_tensor.unwrap_or_default().into(),
             cpu_experts: CpuExperts::from_config(cfg),
             no_host: cfg.no_host,
+            check_tensors: cfg.check_tensors,
+            repack: cfg.repack,
         }
     }
 
@@ -83,7 +89,26 @@ impl LoadOptions {
         !self.override_tensor.is_empty() || self.cpu_experts != CpuExperts::None
     }
 
-    /// Apply load mode, lazy mode, `no_host` and the buffer type overrides to `params`.
+    /// How the files are read and held, shared by the target and an MTP sidecar: load mode,
+    /// `no_host`, `check_tensors` and `repack`.
+    fn apply_file_options(&self, mut params: LlamaModelParams) -> LlamaModelParams {
+        if let Some(mode) = self.load_mode {
+            params = params.with_load_mode(mode.into());
+        }
+        if let Some(no_host) = self.no_host {
+            params = params.with_no_host(no_host);
+        }
+        if let Some(check_tensors) = self.check_tensors {
+            params = params.with_check_tensors(check_tensors);
+        }
+        if let Some(repack) = self.repack {
+            params = params.with_use_extra_bufts(repack);
+        }
+        params
+    }
+
+    /// Apply load mode, lazy mode, `no_host`, `check_tensors`, `repack` and the buffer type
+    /// overrides to `params`.
     ///
     /// The overrides are the `override_tensor` entries in order, then the expert patterns of
     /// `cpu_moe` / `n_cpu_moe` (CPU buffer type); llama.cpp uses the first one that matches.
@@ -92,15 +117,10 @@ impl LoadOptions {
     /// initialized. A bad buffer type fails here, before any model is loaded. So does an invalid
     /// pattern, but only with the `common` feature: without it llama.cpp rejects the pattern
     /// when the model loads.
-    fn apply(&self, mut params: LlamaModelParams) -> Result<LlamaModelParams, LLMError> {
-        if let Some(mode) = self.load_mode {
-            params = params.with_load_mode(mode.into());
-        }
+    fn apply(&self, params: LlamaModelParams) -> Result<LlamaModelParams, LLMError> {
+        let mut params = self.apply_file_options(params);
         if let Some(mode) = self.lazy_mode {
             params = params.with_lazy_mode(mode.into());
-        }
-        if let Some(no_host) = self.no_host {
-            params = params.with_no_host(no_host);
         }
         if !self.has_overrides() {
             return Ok(params);
@@ -162,6 +182,9 @@ pub(crate) struct ModelCacheKey {
     pub shard_paths: Box<[PathBuf]>,
     /// How the target's GPU offload is chosen (affects Metal/CUDA offloading).
     pub offload: Offload,
+    /// The MoE cache fit that runs before the load (`moe_cache_fit = true`), with every input
+    /// it measures or keeps. Independent of `offload`: it also runs with a fixed offload.
+    pub moe_cache_fit: Option<MoeCacheFitSettings>,
     /// Device selection, tensor split, split mode and main GPU. The sidecar's
     /// placement is derived from this, so it needs no separate key field.
     pub placement: ResolvedPlacement,
@@ -187,6 +210,8 @@ pub(crate) struct TargetParams {
     /// Whether a fit ran and found no allocation, so `params` are the unfitted ones and the
     /// model may not fit the device: a failed load is then explained by it.
     pub fit_failed: bool,
+    /// What a MoE cache fit changed, when one ran and changed something.
+    pub fitted_moe: Option<FittedMoeCache>,
 }
 
 impl TargetParams {
@@ -197,6 +222,7 @@ impl TargetParams {
             fitted_n_ctx: None,
             fit_applied: false,
             fit_failed: false,
+            fitted_moe: None,
         }
     }
 
@@ -210,27 +236,105 @@ impl TargetParams {
 }
 
 impl ModelCacheKey {
-    /// Whether the target is fitted to free device memory at load time.
+    /// Whether the target is fitted to free device memory at load time, by the layer fit or the
+    /// MoE cache fit. Both size memory for one context; see [`GenerationGate`].
     fn is_fitted(&self) -> bool {
-        matches!(self.offload, Offload::Fit(_))
+        matches!(self.offload, Offload::Fit(_)) || self.moe_cache_fit.is_some()
     }
 
-    /// Load params for the target model, and the context size a fit chose
-    /// when `n_ctx` is not configured.
+    /// Load params for the target model, and what the fits chose.
+    ///
+    /// One sequence: build the params (placement, a fixed `n_gpu_layers`, the load options),
+    /// run the MoE cache fit when the key has one, then the layer fit when the offload is fitted.
+    /// Both fits work on the same context params, so the layer fit sees the cache size and
+    /// ubatch the MoE cache fit chose.
     fn target_params(&self) -> Result<TargetParams, LLMError> {
+        let fixed_layers = match &self.offload {
+            Offload::Fixed(n_gpu_layers) => *n_gpu_layers,
+            Offload::Fit(_) => None,
+        };
+        let build =
+            || target_model_params(&self.placement, fixed_layers, self.load_mtp, &self.load);
+        let mut params = Box::pin(build()?);
+        let (cparams, fitted_moe) = match &self.moe_cache_fit {
+            Some(settings) => self.run_moe_cache_fit(settings, params.as_mut())?,
+            None => (None, None),
+        };
+        // The params as built, with what the MoE cache fit put into the model params: a layer
+        // fit that fails loads these, not the ones without the MoE cache choices.
+        let rebuild = || Ok(with_moe_choices(build()?, fitted_moe));
         match &self.offload {
-            Offload::Fixed(n_gpu_layers) => Ok(TargetParams::unfitted(Box::pin(
-                target_model_params(&self.placement, *n_gpu_layers, self.load_mtp, &self.load)?,
-            ))),
+            Offload::Fixed(_) => Ok(TargetParams {
+                fitted_moe,
+                ..TargetParams::unfitted(params)
+            }),
             Offload::Fit(fit) => fit_target_params(
                 &self.model_path,
                 &self.shard_paths,
                 fit,
-                &self.placement,
+                FitStart {
+                    params,
+                    cparams,
+                    fitted_moe,
+                    rebuild: &rebuild,
+                },
                 self.load_mtp,
                 &self.load,
             ),
         }
+    }
+
+    /// Run the MoE cache fit of `settings` on `params`. Returns the context params it worked on
+    /// (for the layer fit that follows) and what it changed.
+    #[cfg(feature = "common")]
+    fn run_moe_cache_fit(
+        &self,
+        settings: &MoeCacheFitSettings,
+        params: std::pin::Pin<&mut LlamaModelParams>,
+    ) -> Result<
+        (
+            Option<llama_cpp_2::context::params::LlamaContextParams>,
+            Option<FittedMoeCache>,
+        ),
+        LLMError,
+    > {
+        let mut cparams = moe_cache_fit_context_params(settings)?;
+        let Some(paths) = fit_paths(&self.model_path, &self.shard_paths) else {
+            log::warn!("moe_cache_fit skipped: a model path is not valid UTF-8 without NUL bytes");
+            return Ok((None, None));
+        };
+        let paths: Vec<&std::ffi::CStr> = paths.iter().map(|p| p.as_c_str()).collect();
+        let margins = [settings.margin_bytes];
+        let options = moe_cache_fit_options(
+            settings,
+            &margins,
+            matches!(self.offload, Offload::Fit(_)),
+            self.load_mtp,
+        );
+        let before = MoeCacheChoices::of(&params, &cparams);
+        let started = std::time::Instant::now();
+        let result = params
+            .fit_moe_cache(&paths, &mut cparams, &options)
+            .map(|report| MoeCacheChoices::from(&report));
+        log::debug!("MoE cache fit took {:?}", started.elapsed());
+        let fitted = settle_moe_cache_fit(result, &before);
+        Ok((Some(cparams), fitted))
+    }
+
+    /// Without the `common` feature no key has a MoE cache fit ([`moe_cache_fit_settings`]).
+    #[cfg(not(feature = "common"))]
+    fn run_moe_cache_fit(
+        &self,
+        _settings: &MoeCacheFitSettings,
+        _params: std::pin::Pin<&mut LlamaModelParams>,
+    ) -> Result<
+        (
+            Option<llama_cpp_2::context::params::LlamaContextParams>,
+            Option<FittedMoeCache>,
+        ),
+        LLMError,
+    > {
+        Ok((None, None))
     }
 
     /// The files the target model is loaded from, in order.
@@ -289,6 +393,8 @@ pub(crate) struct CachedModel {
     pub loras: Arc<LoraSet>,
     /// Context size chosen by the fit when `n_ctx` was not configured.
     pub fitted_n_ctx: Option<u32>,
+    /// What a MoE cache fit changed, for every provider on this model.
+    pub fitted_moe: Option<FittedMoeCache>,
     /// Present when the model was fitted; see [`GenerationGate`].
     pub generation_gate: Option<GenerationGate>,
     /// Owns the kept context of this model; see [`ModelWorker`].
@@ -325,21 +431,15 @@ fn target_model_params(
 }
 
 /// Model-load params for an MTP sidecar: always a single device (see
-/// [`ResolvedPlacement::for_sidecar`]). Of the load options only `load_mode` and `no_host`
-/// apply, as both say how host weights are held: lazy mode, tensor overrides, expert
-/// placement and shards describe the target's files.
+/// [`ResolvedPlacement::for_sidecar`]). Of the load options only those that say how a file is
+/// read and held apply (`load_mode`, `no_host`, `check_tensors`, `repack`): lazy mode, tensor
+/// overrides, expert placement and shards describe the target's files.
 fn sidecar_model_params(
     placement: &ResolvedPlacement,
     n_gpu_layers: Option<u32>,
     load: &LoadOptions,
 ) -> Result<LlamaModelParams, LLMError> {
-    let mut params = LlamaModelParams::default();
-    if let Some(mode) = load.load_mode {
-        params = params.with_load_mode(mode.into());
-    }
-    if let Some(no_host) = load.no_host {
-        params = params.with_no_host(no_host);
-    }
+    let mut params = load.apply_file_options(LlamaModelParams::default());
     if let Some(n) = n_gpu_layers {
         params = params.with_n_gpu_layers(n);
     }
@@ -431,16 +531,327 @@ fn fit_settings(cfg: &LlamaCppConfig, placement: &ResolvedPlacement) -> Option<F
     }
     Some(FitSettings {
         n_ctx_min: cfg.fit_min_ctx.unwrap_or(DEFAULT_FIT_MIN_CTX),
-        margin_bytes: (cfg.fit_margin_mib.unwrap_or(DEFAULT_FIT_MARGIN_MIB) as usize) << 20,
+        margin_bytes: fit_margin_bytes(cfg),
         context: ContextSettings::from_config(cfg),
-        mtp_n_max: cfg
-            .speculative
-            .as_ref()
-            .filter(|speculative| speculative.uses_bundled_mtp())
-            // An invalid value is rejected where the provider is built.
-            .and_then(|speculative| speculative.params().ok())
-            .and_then(|params| u32::try_from(params.n_max).ok()),
+        mtp_n_max: bundled_mtp_n_max(cfg),
     })
+}
+
+/// The memory a fit leaves free on each device, in bytes (`fit_margin_mib`).
+fn fit_margin_bytes(cfg: &LlamaCppConfig) -> usize {
+    (cfg.fit_margin_mib.unwrap_or(DEFAULT_FIT_MARGIN_MIB) as usize) << 20
+}
+
+/// Draft tokens per step (`speculative.n_max`) when bundled MTP is configured.
+fn bundled_mtp_n_max(cfg: &LlamaCppConfig) -> Option<u32> {
+    cfg.speculative
+        .as_ref()
+        .filter(|speculative| speculative.uses_bundled_mtp())
+        // An invalid value is rejected where the provider is built.
+        .and_then(|speculative| speculative.params().ok())
+        .and_then(|params| u32::try_from(params.n_max).ok())
+}
+
+/// Settings of a MoE cache fit (`moe_cache_fit = true`): every input it measures or keeps, so
+/// that all of them are part of the loaded model's identity.
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[cfg_attr(not(feature = "common"), allow(dead_code))]
+pub(crate) struct MoeCacheFitSettings {
+    /// Memory left free on each device (`fit_margin_mib`, shared with the layer fit).
+    margin_bytes: usize,
+    /// The target context it measures, as the layer fit does.
+    context: ContextSettings,
+    /// Draft tokens per step when bundled MTP is configured; see [`FitSettings::mtp_n_max`].
+    mtp_n_max: Option<u32>,
+    /// Configured thread counts, set on the context params the fit measures.
+    n_threads: Option<i32>,
+    n_threads_batch: Option<i32>,
+    /// The choices to keep while they hold llama.cpp's default (design D3).
+    #[cfg(feature = "common")]
+    keep: enumflags2::BitFlags<llama_cpp_2::model::params::MoeCacheKeep>,
+}
+
+/// The fit choices that are kept while they hold llama.cpp's default: those whose option is
+/// configured. A configured option counts as given whatever its value (llama.cpp itself only
+/// sees values that differ from its defaults).
+///
+/// The batch size is always kept, so the fit never changes `n_batch` and the ubatch it picks
+/// is at most the batch size. `lazy_mode = "on"` keeps the load mode, because on-demand reading
+/// needs a memory-mapped load. The expert placement and the cache size need no flag: llama.cpp
+/// keeps any tensor override and any cache size above 0.
+#[cfg(feature = "common")]
+fn moe_cache_keep(
+    cfg: &LlamaCppConfig,
+) -> enumflags2::BitFlags<llama_cpp_2::model::params::MoeCacheKeep> {
+    use llama_cpp_2::model::params::MoeCacheKeep;
+    let mut keep = enumflags2::BitFlags::from(MoeCacheKeep::Batch);
+    if cfg.load_mode.is_some() || cfg.lazy_mode == Some(LazyMode::On) {
+        keep |= MoeCacheKeep::LoadMode;
+    }
+    if cfg.n_ubatch.is_some() {
+        keep |= MoeCacheKeep::Ubatch;
+    }
+    if cfg.n_threads.is_some() {
+        keep |= MoeCacheKeep::Threads;
+    }
+    if cfg.n_threads_batch.is_some() {
+        keep |= MoeCacheKeep::ThreadsBatch;
+    }
+    keep
+}
+
+/// Why no MoE cache fit can run for `cfg` although it is configured, or `None`.
+fn moe_cache_fit_skip_reason(cfg: &LlamaCppConfig) -> Option<&'static str> {
+    if cfg
+        .speculative
+        .as_ref()
+        .is_some_and(|speculative| speculative.model.is_some())
+    {
+        Some("a speculative sidecar model is configured")
+    } else if cfg.split_mode == Some(SplitMode::Tensor) {
+        Some("split_mode = \"tensor\" is configured")
+    } else if !cfg!(feature = "common") {
+        Some("this build has no `common` feature")
+    } else {
+        None
+    }
+}
+
+/// The MoE cache fit to run for `cfg`, or `None` when it is not configured or cannot run (the
+/// reason is logged: info for a sidecar model and tensor split mode, a warning for a build
+/// without `common`).
+fn moe_cache_fit_settings(cfg: &LlamaCppConfig) -> Option<MoeCacheFitSettings> {
+    if cfg.moe_cache_fit != Some(true) {
+        return None;
+    }
+    if let Some(why) = moe_cache_fit_skip_reason(cfg) {
+        if cfg!(feature = "common") {
+            log::info!("moe_cache_fit = true is skipped: {why}; loading as configured");
+        } else {
+            log::warn!(
+                "moe_cache_fit = true needs the `common` feature and is ignored: {why}; loading \
+                 as configured"
+            );
+        }
+        return None;
+    }
+    #[cfg(feature = "common")]
+    {
+        Some(MoeCacheFitSettings {
+            margin_bytes: fit_margin_bytes(cfg),
+            context: ContextSettings::from_config(cfg),
+            mtp_n_max: bundled_mtp_n_max(cfg),
+            n_threads: cfg.n_threads,
+            n_threads_batch: cfg.n_threads_batch,
+            keep: moe_cache_keep(cfg),
+        })
+    }
+    #[cfg(not(feature = "common"))]
+    {
+        None
+    }
+}
+
+/// The options of the MoE cache fit of `settings`. `margins` holds the one margin, which
+/// llama.cpp repeats for every device. `fit_after` tells it whether the layer fit follows; with
+/// bundled MTP the draft is measured linked to the target, as generation creates it, with the
+/// ubatch size generation gives it.
+#[cfg(feature = "common")]
+fn moe_cache_fit_options<'a>(
+    settings: &MoeCacheFitSettings,
+    margins: &'a [usize],
+    fit_after: bool,
+    bundled_mtp: bool,
+) -> llama_cpp_2::model::params::MoeCacheFitOptions<'a> {
+    use llama_cpp_2::model::params::{MoeCacheFitDraft, MoeCacheFitOptions};
+    let options = MoeCacheFitOptions::default()
+        .with_margins(margins)
+        .with_fit_after(fit_after)
+        .with_keep(settings.keep)
+        .with_verbose(false);
+    if bundled_mtp {
+        options.with_draft(
+            MoeCacheFitDraft::mtp()
+                .with_paired(true)
+                .with_n_ubatch(settings.context.draft_n_ubatch()),
+        )
+    } else {
+        options
+    }
+}
+
+/// The context params a MoE cache fit measures: those of the layer fit (see
+/// [`fit_context_params`]) with the configured thread counts.
+#[cfg(feature = "common")]
+fn moe_cache_fit_context_params(
+    settings: &MoeCacheFitSettings,
+) -> Result<llama_cpp_2::context::params::LlamaContextParams, LLMError> {
+    let mut params = fit_context_params_for(&settings.context, settings.mtp_n_max)?;
+    if let Some(n) = settings.n_threads {
+        params = params.with_n_threads(n);
+    }
+    if let Some(n) = settings.n_threads_batch {
+        params = params.with_n_threads_batch(n);
+    }
+    Ok(params)
+}
+
+/// What a MoE cache fit changed, carried to every generation context on the model (design
+/// D5). A value is `Some` only when the fit changed it.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub(crate) struct FittedMoeCache {
+    /// The cache size in whole MiB, rounded down.
+    pub cache_mib: Option<u32>,
+    pub n_ubatch: Option<u32>,
+    pub n_threads: Option<i32>,
+    pub n_threads_batch: Option<i32>,
+    /// The fit moved every expert tensor to host memory (an override in the model params).
+    pub experts_on_cpu: bool,
+    /// The load mode the fit chose (in the model params).
+    pub load_mode: Option<llama_cpp_2::model::params::LlamaLoadMode>,
+}
+
+/// The values a MoE cache fit can change, as the params hold them: before the fit, or what it
+/// reported. Plain data so that the outcome can be handled without a model.
+#[cfg(feature = "common")]
+#[derive(Debug, Clone, PartialEq)]
+struct MoeCacheChoices {
+    changed: bool,
+    experts_on_cpu: bool,
+    moe_cache_size: usize,
+    n_batch: u32,
+    n_ubatch: u32,
+    load_mode: llama_cpp_2::model::params::LlamaLoadMode,
+    n_threads: i32,
+    n_threads_batch: i32,
+}
+
+#[cfg(feature = "common")]
+impl MoeCacheChoices {
+    /// The values `params` and `cparams` hold, before a fit.
+    fn of(
+        params: &LlamaModelParams,
+        cparams: &llama_cpp_2::context::params::LlamaContextParams,
+    ) -> Self {
+        let n_threads_batch = match cparams.n_threads_batch() {
+            // llama.cpp reads -1 as "follow n_threads", as the report does.
+            -1 => cparams.n_threads(),
+            n => n,
+        };
+        Self {
+            changed: false,
+            experts_on_cpu: false,
+            moe_cache_size: cparams.moe_cache_size(),
+            n_batch: cparams.n_batch(),
+            n_ubatch: cparams.n_ubatch(),
+            load_mode: params.load_mode(),
+            n_threads: cparams.n_threads(),
+            n_threads_batch,
+        }
+    }
+}
+
+#[cfg(feature = "common")]
+impl From<&llama_cpp_2::model::params::MoeCacheFitReport> for MoeCacheChoices {
+    fn from(report: &llama_cpp_2::model::params::MoeCacheFitReport) -> Self {
+        Self {
+            changed: report.changed,
+            experts_on_cpu: report.experts_on_cpu,
+            moe_cache_size: report.moe_cache_size,
+            n_batch: report.n_batch,
+            n_ubatch: report.n_ubatch,
+            load_mode: report.load_mode,
+            n_threads: report.n_threads,
+            n_threads_batch: report.n_threads_batch,
+        }
+    }
+}
+
+/// llama.cpp's name of a load mode (`--load-mode`).
+fn load_mode_name(mode: llama_cpp_2::model::params::LlamaLoadMode) -> &'static str {
+    use llama_cpp_2::model::params::LlamaLoadMode;
+    match mode {
+        LlamaLoadMode::Auto => "auto",
+        LlamaLoadMode::None => "none",
+        LlamaLoadMode::Mmap => "mmap",
+        LlamaLoadMode::Mlock => "mlock",
+        LlamaLoadMode::MmapMlock => "mmap+mlock",
+        LlamaLoadMode::DirectIo => "dio",
+    }
+}
+
+/// The one log line for a MoE cache fit that changed something.
+#[cfg(feature = "common")]
+fn moe_cache_fit_summary(choices: &MoeCacheChoices) -> String {
+    format!(
+        "MoE cache fit: {}, cache {} MiB, n_batch={}, n_ubatch={}, load_mode={}, n_threads={}, \
+         n_threads_batch={}",
+        if choices.experts_on_cpu {
+            "experts in RAM"
+        } else {
+            "expert placement unchanged"
+        },
+        choices.moe_cache_size >> 20,
+        choices.n_batch,
+        choices.n_ubatch,
+        load_mode_name(choices.load_mode),
+        choices.n_threads,
+        choices.n_threads_batch,
+    )
+}
+
+/// The info message for a MoE cache fit that changed nothing.
+#[cfg(feature = "common")]
+const MOE_CACHE_FIT_UNCHANGED: &str = "MoE cache fit changed nothing: the model fits the devices \
+    with fit_margin_mib free, it has no experts, or the devices have no room for a cache. \
+    llama.cpp names the cause in its own log on stderr. Loading with the configured parameters";
+
+/// Turn the outcome of a MoE cache fit into what generation needs, and log it (design D6). An
+/// error or an unchanged report leaves the params as they were (llama-cpp-2 changes nothing on
+/// error) and returns `None`.
+#[cfg(feature = "common")]
+fn settle_moe_cache_fit(
+    result: Result<MoeCacheChoices, llama_cpp_2::model::params::MoeCacheFitError>,
+    before: &MoeCacheChoices,
+) -> Option<FittedMoeCache> {
+    let choices = match result {
+        Err(err) => {
+            log::warn!(
+                "MoE cache fit failed ({err}); loading with the configured parameters, as \
+                 without moe_cache_fit"
+            );
+            return None;
+        }
+        Ok(choices) if !choices.changed => {
+            log::info!("{MOE_CACHE_FIT_UNCHANGED}");
+            return None;
+        }
+        Ok(choices) => choices,
+    };
+    log::info!("{}", moe_cache_fit_summary(&choices));
+    fn changed<T: PartialEq>(now: T, then: T) -> Option<T> {
+        (now != then).then_some(now)
+    }
+    Some(FittedMoeCache {
+        cache_mib: (choices.moe_cache_size != before.moe_cache_size)
+            .then(|| u32::try_from(choices.moe_cache_size >> 20).unwrap_or(u32::MAX))
+            .filter(|mib| *mib > 0),
+        n_ubatch: changed(choices.n_ubatch, before.n_ubatch),
+        n_threads: changed(choices.n_threads, before.n_threads),
+        n_threads_batch: changed(choices.n_threads_batch, before.n_threads_batch),
+        experts_on_cpu: choices.experts_on_cpu,
+        load_mode: (choices.load_mode != before.load_mode).then_some(choices.load_mode),
+    })
+}
+
+/// Every file of the model in load order, the first part then the shards, as C strings. `None`
+/// when a path cannot be handed to llama.cpp (not UTF-8, or a NUL byte).
+#[cfg(feature = "common")]
+fn fit_paths(model_path: &Path, shard_paths: &[PathBuf]) -> Option<Vec<std::ffi::CString>> {
+    std::iter::once(model_path)
+        .chain(shard_paths.iter().map(PathBuf::as_path))
+        .map(|p| p.to_str().and_then(|p| std::ffi::CString::new(p).ok()))
+        .collect()
 }
 
 /// What a fit measures besides the target model's first file.
@@ -466,10 +877,7 @@ fn fit_inputs(
     bundled_mtp: bool,
     cparams: &llama_cpp_2::context::params::LlamaContextParams,
 ) -> Option<FitInputs> {
-    let paths = std::iter::once(model_path)
-        .chain(shard_paths.iter().map(PathBuf::as_path))
-        .map(|p| p.to_str().and_then(|p| std::ffi::CString::new(p).ok()))
-        .collect::<Option<Vec<_>>>()?;
+    let paths = fit_paths(model_path, shard_paths)?;
     // The draft context follows the target's and is built like generation builds it.
     let mtp = bundled_mtp.then(|| {
         (
@@ -482,16 +890,19 @@ fn fit_inputs(
     Some(FitInputs { paths, mtp })
 }
 
-/// The warning for a fit that found no allocation. With tensor overrides configured they are
-/// the likely reason: the fit keeps them and would have to move layers.
+/// Where the tensor overrides a fit keeps come from, for its messages.
+const OVERRIDE_SOURCES: &str = "override_tensor, cpu_moe, n_cpu_moe or moe_cache_fit";
+
+/// The warning for a fit that found no allocation. With tensor overrides in the params (from
+/// the configuration or a MoE cache fit) they are the likely reason: the fit keeps them and
+/// would have to move layers.
 #[cfg(feature = "common")]
 fn fit_failure_warning(n_ctx_min: u32, has_overrides: bool) -> String {
     if has_overrides {
         format!(
             "No allocation fits the free device memory (fit_min_ctx={n_ctx_min}) with the \
-             configured tensor overrides (override_tensor, cpu_moe or n_cpu_moe): the fit keeps \
-             them and would have to move layers. Loading with the configured overrides and the \
-             default offload"
+             tensor overrides ({OVERRIDE_SOURCES}): the fit keeps them and would have to move \
+             layers. Loading with those overrides, the MoE cache choices and the default offload"
         )
     } else {
         format!(
@@ -509,28 +920,47 @@ fn fit_failed_load_error(error: LLMError, has_overrides: bool) -> LLMError {
         return error;
     };
     let overrides = if has_overrides {
-        " The configured tensor overrides (override_tensor, cpu_moe or n_cpu_moe) stop the fit from \
-         moving layers."
+        format!(" The tensor overrides ({OVERRIDE_SOURCES}) stop the fit from moving layers.")
     } else {
-        ""
+        String::new()
     };
     LLMError::ProviderError(format!(
         "{message}. The memory fit found no allocation for the free device memory, so the model \
          was loaded with every layer on the device, which it does not fit.{overrides} For a \
          Mixture-of-Experts model keep the expert weights in RAM with `cpu_moe = true` (or \
-         `n_cpu_moe`); otherwise set `n_gpu_layers`, or lower `fit_min_ctx` or `fit_margin_mib`."
+         `n_cpu_moe`), or let `moe_cache_fit = true` place them and size a GPU cache; otherwise \
+         set `n_gpu_layers`, or lower `fit_min_ctx` or `fit_margin_mib`."
     ))
 }
 
-/// Turn the outcome of a fit into the params to load with. A failed fit loads the unfitted
-/// params, which carry the configured overrides.
+/// `params` with what a MoE cache fit put into the model params: its load mode and the override
+/// that keeps every expert in host memory. The context-side choices travel in
+/// [`FittedMoeCache`].
+fn with_moe_choices(
+    mut params: LlamaModelParams,
+    fitted_moe: Option<FittedMoeCache>,
+) -> std::pin::Pin<Box<LlamaModelParams>> {
+    if let Some(mode) = fitted_moe.and_then(|moe| moe.load_mode) {
+        params = params.with_load_mode(mode);
+    }
+    let mut params = Box::pin(params);
+    if fitted_moe.is_some_and(|moe| moe.experts_on_cpu) {
+        params.as_mut().add_cpu_moe_override();
+    }
+    params
+}
+
+/// Turn the outcome of a fit into the params to load with. A failed fit loads the params from
+/// `rebuild`: the unfitted ones, with the configured overrides and what a MoE cache fit chose.
 #[cfg(feature = "common")]
+#[allow(clippy::too_many_arguments)]
 fn settle_fit(
     fitted: Result<llama_cpp_2::model::params::FitResult, llama_cpp_2::model::params::FitError>,
     params: std::pin::Pin<Box<LlamaModelParams>>,
-    unfitted: &dyn Fn() -> Result<std::pin::Pin<Box<LlamaModelParams>>, LLMError>,
+    rebuild: &dyn Fn() -> Result<std::pin::Pin<Box<LlamaModelParams>>, LLMError>,
     settings: &FitSettings,
     load: &LoadOptions,
+    fitted_moe: Option<FittedMoeCache>,
     model_path: &Path,
     shard_paths: &[PathBuf],
 ) -> Result<TargetParams, LLMError> {
@@ -549,14 +979,17 @@ fn settle_fit(
                 fitted_n_ctx: settings.context.n_ctx.is_none().then_some(result.n_ctx),
                 fit_applied: true,
                 fit_failed: false,
+                fitted_moe,
             })
         }
         Err(FitError::Failure) => {
-            log::warn!(
-                "{}",
-                fit_failure_warning(settings.n_ctx_min, load.has_overrides())
-            );
-            Ok(TargetParams::fit_found_nothing(unfitted()?))
+            let has_overrides =
+                load.has_overrides() || fitted_moe.is_some_and(|moe| moe.experts_on_cpu);
+            log::warn!("{}", fit_failure_warning(settings.n_ctx_min, has_overrides));
+            Ok(TargetParams {
+                fitted_moe,
+                ..TargetParams::fit_found_nothing(rebuild()?)
+            })
         }
         // A hard error is typically a file llama.cpp cannot read as part of the model. With
         // shards the likely cause is a set of files that do not belong together.
@@ -570,51 +1003,91 @@ fn settle_fit(
     }
 }
 
+/// The bundled-MTP draft as the layer fit measures it: a context on the target's weights
+/// (`shares_model`) that generation creates linked to the target context (`LinkedContexts` in
+/// `mtp.rs`), so llama.cpp may count the larger of the two compute buffers once
+/// (`shares_compute`). Where the two contexts cannot share, llama.cpp counts both.
+#[cfg(feature = "common")]
+fn mtp_extra_model<'a>(
+    paths: &'a [&'a std::ffi::CStr],
+    model_params: &'a LlamaModelParams,
+    context_params: &'a llama_cpp_2::context::params::LlamaContextParams,
+) -> llama_cpp_2::model::params::FitExtraModel<'a> {
+    llama_cpp_2::model::params::FitExtraModel::new(paths, model_params, context_params)
+        .with_shares_model(true)
+        .with_shares_compute(true)
+}
+
 /// The target context a fit measures: that of a text request, and with bundled MTP the one
 /// MTP generation creates (see [`ContextSettings::mtp_target_params`]).
 #[cfg(feature = "common")]
 fn fit_context_params(
     settings: &FitSettings,
 ) -> Result<llama_cpp_2::context::params::LlamaContextParams, LLMError> {
-    let params = settings.context.fit_params()?;
-    Ok(match settings.mtp_n_max {
+    fit_context_params_for(&settings.context, settings.mtp_n_max)
+}
+
+/// [`fit_context_params`] for `context` and `mtp_n_max`, shared by both fits.
+#[cfg(feature = "common")]
+fn fit_context_params_for(
+    context: &ContextSettings,
+    mtp_n_max: Option<u32>,
+) -> Result<llama_cpp_2::context::params::LlamaContextParams, LLMError> {
+    let params = context.fit_params()?;
+    Ok(match mtp_n_max {
         Some(n_max) => crate::context::mtp_target_params(params, n_max),
         None => params,
     })
+}
+
+/// What the layer fit starts from: the params as built (after a MoE cache fit, if one ran),
+/// the context params that fit worked on, what it changed, and how to build the params again
+/// when the layer fit finds no allocation.
+struct FitStart<'a> {
+    params: std::pin::Pin<Box<LlamaModelParams>>,
+    cparams: Option<llama_cpp_2::context::params::LlamaContextParams>,
+    fitted_moe: Option<FittedMoeCache>,
+    rebuild: &'a dyn Fn() -> Result<std::pin::Pin<Box<LlamaModelParams>>, LLMError>,
 }
 
 /// Model-load params for the target, fitted to free device memory.
 ///
 /// Measures the model as configured: every file (first part and shards), the load options and
 /// the configured tensor overrides, which the fit keeps, and the MTP draft context when
-/// bundled MTP is configured. Also returns the context size the fit chose, when `n_ctx` is not
-/// configured. When no allocation fits, the unfitted params (with the overrides) are used and
-/// the load is left to succeed or fail on its own, as `llama-cli` does.
+/// bundled MTP is configured. After a MoE cache fit it measures the context params that fit
+/// chose. Also returns the context size the fit chose, when `n_ctx` is not configured. When no
+/// allocation fits, the params from `start.rebuild` are used and the load is left to succeed
+/// or fail on its own, as `llama-cli` does.
 #[cfg(feature = "common")]
 fn fit_target_params(
     model_path: &Path,
     shard_paths: &[PathBuf],
     settings: &FitSettings,
-    placement: &ResolvedPlacement,
+    start: FitStart<'_>,
     load_mtp: bool,
     load: &LoadOptions,
 ) -> Result<TargetParams, LLMError> {
-    let unfitted = || target_model_params(placement, None, load_mtp, load).map(Box::pin);
-    let mut cparams = fit_context_params(settings)?;
+    let FitStart {
+        mut params,
+        cparams,
+        fitted_moe,
+        rebuild,
+    } = start;
+    let mut cparams = match cparams {
+        Some(cparams) => cparams,
+        None => fit_context_params(settings)?,
+    };
     let Some(inputs) = fit_inputs(model_path, shard_paths, settings, load_mtp, &cparams) else {
         log::warn!("fit skipped: a model path is not valid UTF-8 without NUL bytes");
-        return Ok(TargetParams::unfitted(unfitted()?));
+        return Ok(TargetParams {
+            fitted_moe,
+            ..TargetParams::unfitted(params)
+        });
     };
-    let mut params = unfitted()?;
     let mut margins = vec![settings.margin_bytes; llama_cpp_2::max_devices()];
     let paths: Vec<&std::ffi::CStr> = inputs.paths.iter().map(|p| p.as_c_str()).collect();
     let extra = inputs.mtp.as_ref().map(|(model_params, context_params)| {
-        llama_cpp_2::model::params::FitExtraModel {
-            paths: &paths,
-            shares_model: true,
-            model_params,
-            context_params,
-        }
+        mtp_extra_model(&paths, model_params, context_params)
     });
     // 4 is GGML_LOG_LEVEL_ERROR: fit output below it goes to llama.cpp's debug log.
     let fitted = params.as_mut().fit_params(
@@ -628,12 +1101,76 @@ fn fit_target_params(
     settle_fit(
         fitted,
         params,
-        &unfitted,
+        rebuild,
         settings,
         load,
+        fitted_moe,
         model_path,
         shard_paths,
     )
+}
+
+/// The context size the layer fit picks for `cfg` (no device placement), with the bundled-MTP
+/// draft measured as [`mtp_extra_model`] builds it, or with `shares_compute` turned off: both
+/// compute buffers counted, as before the linked draft was measured. For the live comparison
+/// in `live_tests.rs`; needs the backend.
+#[cfg(all(test, feature = "common"))]
+pub(crate) fn fitted_n_ctx_for_test(cfg: &LlamaCppConfig, shares_compute: bool) -> Option<u32> {
+    let placement = ResolvedPlacement::default();
+    let settings = fit_settings(cfg, &placement)?;
+    let load = LoadOptions::from_config(cfg);
+    let load_mtp = bundled_mtp_requested(cfg);
+    let mut cparams = fit_context_params(&settings).ok()?;
+    let inputs = fit_inputs(Path::new(&cfg.model), &[], &settings, load_mtp, &cparams)?;
+    let mut params = Box::pin(target_model_params(&placement, None, load_mtp, &load).ok()?);
+    let mut margins = vec![settings.margin_bytes; llama_cpp_2::max_devices()];
+    let paths: Vec<&std::ffi::CStr> = inputs.paths.iter().map(|p| p.as_c_str()).collect();
+    let extra = inputs.mtp.as_ref().map(|(model_params, context_params)| {
+        mtp_extra_model(&paths, model_params, context_params).with_shares_compute(shares_compute)
+    });
+    params
+        .as_mut()
+        .fit_params(
+            &paths,
+            extra,
+            &mut cparams,
+            &mut margins,
+            settings.n_ctx_min,
+            4,
+        )
+        .ok()
+        .map(|result| result.n_ctx)
+}
+
+/// What a load of `cfg` would use, without loading the weights: the target's model params after
+/// both fits, and what they chose. For the live tests in `live_tests.rs`; needs the backend.
+#[cfg(test)]
+pub(crate) struct LoadPlan {
+    pub n_gpu_layers: i32,
+    pub overrides: Vec<String>,
+    pub load_mode: llama_cpp_2::model::params::LlamaLoadMode,
+    pub fit_applied: bool,
+    pub fitted_moe: Option<FittedMoeCache>,
+}
+
+#[cfg(test)]
+pub(crate) fn load_plan_for_test(cfg: &LlamaCppConfig) -> Result<LoadPlan, LLMError> {
+    let key = cache_key(
+        cfg,
+        Path::new(&cfg.model),
+        None,
+        &[],
+        &[],
+        resolve_placement(cfg)?,
+    );
+    let target = key.target_params()?;
+    Ok(LoadPlan {
+        n_gpu_layers: target.params.n_gpu_layers(),
+        overrides: target.params.tensor_buft_override_patterns(),
+        load_mode: target.params.load_mode(),
+        fit_applied: target.fit_applied,
+        fitted_moe: target.fitted_moe,
+    })
 }
 
 #[cfg(not(feature = "common"))]
@@ -641,14 +1178,15 @@ fn fit_target_params(
     _model_path: &Path,
     _shard_paths: &[PathBuf],
     _settings: &FitSettings,
-    placement: &ResolvedPlacement,
-    load_mtp: bool,
-    load: &LoadOptions,
+    start: FitStart<'_>,
+    _load_mtp: bool,
+    _load: &LoadOptions,
 ) -> Result<TargetParams, LLMError> {
     log::warn!("fit = true needs the `common` feature and is ignored");
-    Ok(TargetParams::unfitted(Box::pin(target_model_params(
-        placement, None, load_mtp, load,
-    )?)))
+    Ok(TargetParams {
+        fitted_moe: start.fitted_moe,
+        ..TargetParams::unfitted(start.params)
+    })
 }
 
 /// The warning for a load that ends with no context size, or `None` when
@@ -692,10 +1230,30 @@ fn chat_capabilities(n_ctx: Option<u32>) -> ChatCapabilities {
     }
 }
 
-/// `cfg` with the context size a fit chose, unless one is configured.
-fn with_fitted_n_ctx(mut cfg: LlamaCppConfig, fitted_n_ctx: Option<u32>) -> LlamaCppConfig {
+/// `cfg` with what the fits chose for the loaded model: the context size of the layer fit and
+/// the MoE cache size, ubatch size and thread counts of a MoE cache fit, each only where the
+/// option is not configured. The cache size becomes `moe_cache_mib`; the ubatch size and the
+/// thread counts go to [`LlamaCppConfig::fitted`], so that they stay "not configured" for the
+/// rules that depend on it (an image request's ubatch, a draft context's threads).
+fn with_fitted(
+    mut cfg: LlamaCppConfig,
+    fitted_n_ctx: Option<u32>,
+    fitted_moe: Option<FittedMoeCache>,
+) -> LlamaCppConfig {
     if cfg.n_ctx.is_none() {
         cfg.n_ctx = fitted_n_ctx;
+    }
+    if let Some(moe) = fitted_moe {
+        if cfg.moe_cache_mib.is_none() {
+            cfg.moe_cache_mib = moe.cache_mib;
+        }
+        cfg.fitted = FittedContext {
+            n_ubatch: moe.n_ubatch.filter(|_| cfg.n_ubatch.is_none()),
+            n_threads: moe.n_threads.filter(|_| cfg.n_threads.is_none()),
+            n_threads_batch: moe
+                .n_threads_batch
+                .filter(|_| cfg.n_threads_batch.is_none()),
+        };
     }
     cfg
 }
@@ -714,6 +1272,7 @@ fn cache_key(
         load: LoadOptions::from_config(cfg),
         shard_paths: shard_paths.into(),
         offload: offload(cfg, &placement),
+        moe_cache_fit: moe_cache_fit_settings(cfg),
         placement,
         load_mtp: bundled_mtp_requested(cfg),
         mtp_model_path: mtp_model_path.map(Path::to_path_buf),
@@ -743,6 +1302,8 @@ struct LoadedModels {
     loras: Arc<LoraSet>,
     /// Context size the fit chose when `n_ctx` was not configured.
     fitted_n_ctx: Option<u32>,
+    /// What a MoE cache fit changed.
+    fitted_moe: Option<FittedMoeCache>,
     /// Whether a fit ran and set the target's params; see [`TargetParams::fit_applied`].
     fit_applied: bool,
     /// What the target was loaded with, for the MoE cache check.
@@ -814,7 +1375,8 @@ fn moe_cache_unused_warning(cfg: &LlamaCppConfig, facts: &MoeCacheFacts) -> Opti
     Some(format!(
         "moe_cache_mib = {mib} has no effect for {}: {reason}. The cache only serves experts kept \
          in host memory; set `cpu_moe = true` (or `n_cpu_moe`, `override_tensor`) to keep them \
-         there, or let `fit` move them when the model does not fit the GPU.",
+         there, or let `moe_cache_fit = true` (or `fit`) move them when the model does not fit \
+         the GPU.",
         cfg.model
     ))
 }
@@ -868,6 +1430,7 @@ fn load_models(
         fitted_n_ctx,
         fit_applied,
         fit_failed,
+        fitted_moe,
     } = key.target_params()?;
     let target_offload = TargetOffload {
         n_gpu_layers: params.n_gpu_layers(),
@@ -903,6 +1466,7 @@ fn load_models(
         mtp_model,
         loras,
         fitted_n_ctx,
+        fitted_moe,
         fit_applied,
         target_offload,
     })
@@ -1258,7 +1822,7 @@ impl LlamaCppProvider {
         {
             return Ok(Self {
                 model: Arc::clone(&cached.model),
-                cfg: with_fitted_n_ctx(cfg, cached.fitted_n_ctx),
+                cfg: with_fitted(cfg, cached.fitted_n_ctx, cached.fitted_moe),
                 multimodal: cached.multimodal.as_ref().map(Arc::clone),
                 mtp_model: cached.mtp_model.as_ref().map(Arc::clone),
                 loras: Arc::clone(&cached.loras),
@@ -1290,10 +1854,11 @@ impl LlamaCppProvider {
             mtp_model,
             loras,
             fitted_n_ctx,
+            fitted_moe,
             fit_applied,
             target_offload,
         } = load_models(&backend, &key)?;
-        let cfg = with_fitted_n_ctx(cfg, fitted_n_ctx);
+        let cfg = with_fitted(cfg, fitted_n_ctx, fitted_moe);
         if let Some(warning) =
             moe_cache_unused_warning(&cfg, &MoeCacheFacts::of(&model, target_offload))
         {
@@ -1330,6 +1895,7 @@ impl LlamaCppProvider {
             mtp_model: mtp_model.as_ref().map(Arc::clone),
             loras: Arc::clone(&loras),
             fitted_n_ctx,
+            fitted_moe,
             generation_gate: generation_gate.clone(),
             worker: Arc::clone(&worker),
         });
@@ -1802,7 +2368,7 @@ mod tests {
         GenerationGate, LoadOptions, ModelCacheKey, MoeCacheFacts, Offload, TargetOffload,
         bundled_mtp_requested, cache_key, chat_capabilities, fit_settings, hold_generation,
         missing_context_size_warning, moe_cache_unused_warning, offload, sidecar_model_params,
-        target_model_params, with_fitted_n_ctx,
+        target_model_params, with_fitted,
     };
     use crate::config::{
         LlamaCppConfig, LoraAdapterConfig, LoraScale, SpeculativeConfig, SpeculativeType,
@@ -1920,6 +2486,7 @@ mod tests {
         let base = ModelCacheKey {
             model_path: PathBuf::from("/path/to/model.gguf"),
             offload: Offload::Fixed(None),
+            moe_cache_fit: None,
             placement: placement_for(r#""tensor_split":[3,1]"#),
             load_mtp: false,
             mtp_model_path: None,
@@ -2010,6 +2577,7 @@ mod tests {
         let base = ModelCacheKey {
             model_path: PathBuf::from("/path/to/model.gguf"),
             offload: Offload::Fixed(None),
+            moe_cache_fit: None,
             placement: ResolvedPlacement::default(),
             load_mtp: false,
             mtp_model_path: None,
@@ -2061,7 +2629,7 @@ mod tests {
         };
         // The fit places the model for this size and does not change it.
         assert_eq!(settings.context.n_ctx, Some(65_536));
-        assert_eq!(with_fitted_n_ctx(cfg, Some(4096)).n_ctx, Some(65_536));
+        assert_eq!(with_fitted(cfg, Some(4096), None).n_ctx, Some(65_536));
     }
 
     #[cfg(not(feature = "common"))]
@@ -2098,7 +2666,7 @@ mod tests {
 
     #[test]
     fn fitted_size_is_reported() {
-        let cfg = with_fitted_n_ctx(base_config(), Some(24_576));
+        let cfg = with_fitted(base_config(), Some(24_576), None);
         assert_eq!(
             chat_capabilities(cfg.n_ctx).context_window,
             NonZeroU64::new(24_576)
@@ -2109,7 +2677,7 @@ mod tests {
     fn configured_n_ctx_wins_over_a_fit() {
         let mut cfg = fit_config();
         cfg.n_ctx = Some(8192);
-        let cfg = with_fitted_n_ctx(cfg, Some(24_576));
+        let cfg = with_fitted(cfg, Some(24_576), None);
         assert_eq!(
             chat_capabilities(cfg.n_ctx).context_window,
             NonZeroU64::new(8192)
@@ -2312,12 +2880,12 @@ mod tests {
     fn fitted_context_never_overrides_a_configured_one() {
         let mut cfg = base_config();
         assert_eq!(
-            with_fitted_n_ctx(cfg.clone(), Some(32_768)).n_ctx,
+            with_fitted(cfg.clone(), Some(32_768), None).n_ctx,
             Some(32_768)
         );
-        assert_eq!(with_fitted_n_ctx(cfg.clone(), None).n_ctx, None);
+        assert_eq!(with_fitted(cfg.clone(), None, None).n_ctx, None);
         cfg.n_ctx = Some(8192);
-        assert_eq!(with_fitted_n_ctx(cfg, Some(32_768)).n_ctx, Some(8192));
+        assert_eq!(with_fitted(cfg, Some(32_768), None).n_ctx, Some(8192));
     }
 
     #[test]
@@ -2493,12 +3061,14 @@ mod tests {
     }
 
     #[test]
-    fn sidecar_takes_only_the_load_mode_and_no_host() {
+    fn sidecar_takes_only_the_file_options() {
         use crate::config::CpuExperts;
         use llama_cpp_2::model::params::{LlamaLazyMode, LlamaLoadMode};
         let load = LoadOptions {
             load_mode: Some(crate::config::LoadMode::Mlock),
             no_host: Some(true),
+            check_tensors: Some(true),
+            repack: Some(false),
             // The target's files and expert placement do not apply to a sidecar.
             lazy_mode: Some(crate::config::LazyMode::On),
             cpu_experts: CpuExperts::All,
@@ -2507,8 +3077,58 @@ mod tests {
         let params = sidecar_model_params(&ResolvedPlacement::default(), None, &load).unwrap();
         assert_eq!(params.load_mode(), LlamaLoadMode::Mlock);
         assert!(params.no_host());
+        assert!(params.check_tensors());
+        assert!(!params.use_extra_bufts());
         assert_eq!(params.lazy_mode(), LlamaLazyMode::Auto);
         assert!(params.tensor_buft_override_patterns().is_empty());
+    }
+
+    fn sidecar_with(load: &LoadOptions) -> llama_cpp_2::model::params::LlamaModelParams {
+        sidecar_model_params(&ResolvedPlacement::default(), None, load).unwrap()
+    }
+
+    fn load_of(edit: impl FnOnce(&mut LlamaCppConfig)) -> LoadOptions {
+        let mut cfg = base_config();
+        edit(&mut cfg);
+        LoadOptions::from_config(&cfg)
+    }
+
+    /// llama-cpp-model-loading / Tensor validation unset keeps the llama.cpp default
+    #[test]
+    fn tensor_validation_unset_keeps_the_llama_cpp_default() {
+        let defaults = llama_cpp_2::model::params::LlamaModelParams::default();
+        assert!(!defaults.check_tensors(), "llama.cpp's default is off");
+        let load = load_of(|_| {});
+        assert_eq!(load.check_tensors, None);
+        assert!(!params_with(&load).unwrap().check_tensors());
+        assert!(!sidecar_with(&load).check_tensors());
+    }
+
+    /// llama-cpp-model-loading / Tensor validation is applied
+    #[test]
+    fn tensor_validation_is_applied() {
+        let load = load_of(|c| c.check_tensors = Some(true));
+        assert!(params_with(&load).unwrap().check_tensors(), "target");
+        assert!(sidecar_with(&load).check_tensors(), "MTP sidecar");
+    }
+
+    /// llama-cpp-model-loading / Repacking unset keeps the llama.cpp default
+    #[test]
+    fn repacking_unset_keeps_the_llama_cpp_default() {
+        let defaults = llama_cpp_2::model::params::LlamaModelParams::default();
+        assert!(defaults.use_extra_bufts(), "llama.cpp's default is on");
+        let load = load_of(|_| {});
+        assert_eq!(load.repack, None);
+        assert!(params_with(&load).unwrap().use_extra_bufts());
+        assert!(sidecar_with(&load).use_extra_bufts());
+    }
+
+    /// llama-cpp-model-loading / Repacking off is applied
+    #[test]
+    fn repacking_off_is_applied() {
+        let load = load_of(|c| c.repack = Some(false));
+        assert!(!params_with(&load).unwrap().use_extra_bufts(), "target");
+        assert!(!sidecar_with(&load).use_extra_bufts(), "MTP sidecar");
     }
 
     #[test]
@@ -2702,6 +3322,18 @@ mod tests {
         // Off and unset load the same model.
         assert_eq!(none, key_with(|c| c.cpu_moe = Some(false), &[]));
         assert_eq!(none, key_with(|c| c.n_cpu_moe = Some(0), &[]));
+    }
+
+    /// llama-cpp-model-loading / Tensor validation and repacking reload the model
+    #[test]
+    fn tensor_validation_and_repacking_reload_the_model() {
+        let none = key_with(|_| {}, &[]);
+        let checked = key_with(|c| c.check_tensors = Some(true), &[]);
+        let no_repack = key_with(|c| c.repack = Some(false), &[]);
+        assert_ne!(none, checked, "check_tensors");
+        assert_ne!(none, no_repack, "repack");
+        assert_ne!(checked, no_repack);
+        assert_eq!(checked, key_with(|c| c.check_tensors = Some(true), &[]));
     }
 
     #[test]
@@ -3072,6 +3704,26 @@ mod tests {
 
     #[cfg(feature = "common")]
     #[test]
+    fn linked_draft_compute_buffers_are_counted_once() {
+        let mut cfg = fit_config();
+        cfg.speculative = speculative(None);
+        let settings = fit_settings(&cfg, &ResolvedPlacement::default()).unwrap();
+        let cparams = super::fit_context_params(&settings).unwrap();
+        let inputs =
+            super::fit_inputs(Path::new("/cache/m.gguf"), &[], &settings, true, &cparams).unwrap();
+        let paths: Vec<&std::ffi::CStr> = inputs.paths.iter().map(|p| p.as_c_str()).collect();
+        let (model, draft) = inputs.mtp.as_ref().expect("bundled MTP is measured");
+        let extra = super::mtp_extra_model(&paths, model, draft);
+        assert!(extra.shares_model, "the draft runs on the target's weights");
+        assert!(
+            extra.shares_compute,
+            "the draft is linked to the target context, as generation creates it"
+        );
+        assert_eq!(extra.paths.len(), 1);
+    }
+
+    #[cfg(feature = "common")]
+    #[test]
     fn fit_measures_the_target_context_mtp_generation_creates() {
         let mut cfg = fit_config();
         cfg.n_ctx = Some(16_384);
@@ -3138,6 +3790,7 @@ mod tests {
             &unfitted,
             &settings,
             &load,
+            None,
             Path::new("/cache/m.gguf"),
             &[],
         )
@@ -3165,6 +3818,7 @@ mod tests {
                 &unfitted,
                 &settings,
                 &load,
+                None,
                 Path::new("/cache/m-00001-of-00002.gguf"),
                 shards,
             )
@@ -3209,6 +3863,7 @@ mod tests {
             &unfitted,
             &settings,
             &load,
+            None,
             Path::new("/cache/m.gguf"),
             &[],
         )
@@ -3251,6 +3906,751 @@ mod tests {
         assert!(warning.contains("tensor overrides"), "{warning}");
         let plain = super::fit_failure_warning(settings.n_ctx_min, false);
         assert!(!plain.contains("override"), "{plain}");
+    }
+}
+
+/// The MoE cache fit (`moe_cache_fit`): configuration, identity, the fit's outcome and where its
+/// choices take effect. The scenarios are those of the `llama-cpp-moe-cache-fit` capability.
+#[cfg(test)]
+mod moe_cache_fit_tests {
+    use super::*;
+
+    fn base() -> LlamaCppConfig {
+        LlamaCppConfig {
+            moe_cache_fit: Some(true),
+            ..LlamaCppConfig::new("/path/to/model.gguf")
+        }
+    }
+
+    fn with(edit: impl FnOnce(&mut LlamaCppConfig)) -> LlamaCppConfig {
+        let mut cfg = base();
+        edit(&mut cfg);
+        cfg
+    }
+
+    fn key_of(cfg: &LlamaCppConfig) -> ModelCacheKey {
+        cache_key(
+            cfg,
+            Path::new("/path/to/model.gguf"),
+            None,
+            &[],
+            &[],
+            ResolvedPlacement::default(),
+        )
+    }
+
+    fn bundled_mtp() -> Option<SpeculativeConfig> {
+        Some(SpeculativeConfig {
+            kind: crate::config::SpeculativeType::Mtp,
+            model: None,
+            n_max: None,
+            n_min: None,
+            p_min: None,
+            n_gpu_layers: None,
+            main_gpu: None,
+        })
+    }
+
+    // -- 3.2: options that exclude each other
+
+    /// llama-cpp-moe-cache-fit / Cache size zero with the fit rejected
+    #[test]
+    fn cache_size_zero_with_the_fit_rejected() {
+        let cfg = LlamaCppConfig {
+            model: "nonexistent-owner/nonexistent-repo-GGUF:Q4_K_M".to_owned(),
+            moe_cache_fit: Some(true),
+            moe_cache_mib: Some(0),
+            ..LlamaCppConfig::default()
+        };
+        // Rejected when the provider is built, before the (missing) model is fetched.
+        let cache = std::sync::Mutex::new(None);
+        let message = LlamaCppProvider::new_with_cache(cfg.clone(), &cache)
+            .err()
+            .expect("rejected")
+            .to_string();
+        assert!(
+            message.contains("moe_cache_fit") && message.contains("moe_cache_mib"),
+            "{message}"
+        );
+        // Either option alone is fine.
+        for edit in [
+            |c: &mut LlamaCppConfig| c.moe_cache_fit = None,
+            |c: &mut LlamaCppConfig| c.moe_cache_mib = Some(4096),
+            |c: &mut LlamaCppConfig| c.moe_cache_fit = Some(false),
+        ] {
+            let mut ok = cfg.clone();
+            edit(&mut ok);
+            ok.validate_load_options().unwrap();
+        }
+    }
+
+    // -- 3.3: the keep flags
+
+    #[cfg(feature = "common")]
+    fn keeps(cfg: &LlamaCppConfig, flag: llama_cpp_2::model::params::MoeCacheKeep) -> bool {
+        moe_cache_keep(cfg).contains(flag)
+    }
+
+    /// llama-cpp-moe-cache-fit / Configured ubatch equal to the llama.cpp default is kept
+    #[cfg(feature = "common")]
+    #[test]
+    fn configured_ubatch_equal_to_the_llama_cpp_default_is_kept() {
+        use llama_cpp_2::model::params::MoeCacheKeep;
+        let cfg = with(|c| c.n_ubatch = Some(512));
+        assert!(keeps(&cfg, MoeCacheKeep::Ubatch));
+        assert!(
+            !keeps(&base(), MoeCacheKeep::Ubatch),
+            "not without n_ubatch"
+        );
+        // The fit measures the configured 512 and every context gets it.
+        let settings = moe_cache_fit_settings(&cfg).unwrap();
+        assert!(settings.keep.contains(MoeCacheKeep::Ubatch));
+        assert_eq!(
+            moe_cache_fit_context_params(&settings).unwrap().n_ubatch(),
+            512
+        );
+        let fitted = with_fitted(
+            cfg,
+            None,
+            Some(FittedMoeCache {
+                n_ubatch: Some(2048),
+                ..FittedMoeCache::default()
+            }),
+        );
+        assert_eq!(
+            ContextSettings::from_config(&fitted).n_ubatch(4096, false),
+            512
+        );
+    }
+
+    /// llama-cpp-moe-cache-fit / Configured load mode is kept
+    #[cfg(feature = "common")]
+    #[test]
+    fn configured_load_mode_is_kept() {
+        use llama_cpp_2::model::params::{LlamaLoadMode, MoeCacheKeep};
+        let cfg = with(|c| c.load_mode = Some(LoadMode::Mmap));
+        assert!(keeps(&cfg, MoeCacheKeep::LoadMode));
+        assert!(
+            !keeps(&base(), MoeCacheKeep::LoadMode),
+            "not without load_mode"
+        );
+        let params = target_model_params(
+            &ResolvedPlacement::default(),
+            None,
+            false,
+            &LoadOptions::from_config(&cfg),
+        )
+        .unwrap();
+        assert_eq!(params.load_mode(), LlamaLoadMode::Mmap);
+    }
+
+    /// llama-cpp-moe-cache-fit / Batch size is never changed
+    #[cfg(feature = "common")]
+    #[test]
+    fn batch_size_is_never_changed() {
+        use llama_cpp_2::model::params::MoeCacheKeep;
+        assert!(base().n_batch.is_none());
+        assert!(keeps(&base(), MoeCacheKeep::Batch), "kept without n_batch");
+        assert!(keeps(
+            &with(|c| c.n_batch = Some(2048)),
+            MoeCacheKeep::Batch
+        ));
+        // The batch size the fit measures is the one contexts get with the fit unset.
+        let cfg = with(|c| c.n_ctx = Some(65_536));
+        let measured = moe_cache_fit_context_params(&moe_cache_fit_settings(&cfg).unwrap())
+            .unwrap()
+            .n_batch();
+        let unset = ContextSettings::from_config(&LlamaCppConfig {
+            moe_cache_fit: None,
+            ..cfg
+        });
+        assert_eq!(measured, unset.n_batch(65_536));
+    }
+
+    /// llama-cpp-moe-cache-fit / Lazy mode on keeps the default load mode
+    #[cfg(feature = "common")]
+    #[test]
+    fn lazy_mode_on_keeps_the_default_load_mode() {
+        use llama_cpp_2::model::params::MoeCacheKeep;
+        let cfg = with(|c| c.lazy_mode = Some(LazyMode::On));
+        assert!(cfg.load_mode.is_none());
+        assert!(keeps(&cfg, MoeCacheKeep::LoadMode));
+        for mode in [LazyMode::Auto, LazyMode::Off] {
+            assert!(
+                !keeps(&with(|c| c.lazy_mode = Some(mode)), MoeCacheKeep::LoadMode),
+                "{mode:?}"
+            );
+        }
+        assert!(
+            keeps(&with(|c| c.n_threads = Some(8)), MoeCacheKeep::Threads)
+                && !keeps(&base(), MoeCacheKeep::Threads)
+        );
+        assert!(
+            keeps(
+                &with(|c| c.n_threads_batch = Some(8)),
+                MoeCacheKeep::ThreadsBatch
+            ) && !keeps(&base(), MoeCacheKeep::ThreadsBatch)
+        );
+    }
+
+    // -- 3.4: when it runs, and the model's identity
+
+    /// llama-cpp-moe-cache-fit / MoE cache fit unset does not run
+    #[test]
+    fn moe_cache_fit_unset_does_not_run() {
+        let unset = LlamaCppConfig::new("/path/to/model.gguf");
+        assert!(moe_cache_fit_settings(&unset).is_none());
+        let key = key_of(&unset);
+        assert!(key.moe_cache_fit.is_none());
+        // `false` loads exactly what an unset key loads.
+        assert_eq!(key, key_of(&with(|c| c.moe_cache_fit = Some(false))));
+    }
+
+    /// The `common` build runs the fit for these; without it no key has one.
+    fn runs(cfg: &LlamaCppConfig) -> bool {
+        let key = key_of(cfg);
+        assert_eq!(key.moe_cache_fit.is_some(), cfg!(feature = "common"));
+        key.moe_cache_fit.is_some() || !cfg!(feature = "common")
+    }
+
+    /// llama-cpp-moe-cache-fit / MoE cache fit runs with the layer fit off
+    #[test]
+    fn moe_cache_fit_runs_with_the_layer_fit_off() {
+        let cfg = with(|c| c.fit = Some(false));
+        assert!(runs(&cfg));
+        assert!(
+            matches!(key_of(&cfg).offload, Offload::Fixed(None)),
+            "no layer fit"
+        );
+        #[cfg(feature = "common")]
+        {
+            let settings = moe_cache_fit_settings(&cfg).unwrap();
+            let options = moe_cache_fit_options(&settings, &[1 << 30], false, false);
+            assert!(
+                !options.fit_after(),
+                "llama.cpp is told no layer fit follows"
+            );
+        }
+    }
+
+    /// llama-cpp-moe-cache-fit / MoE cache fit runs with n_gpu_layers set
+    #[test]
+    fn moe_cache_fit_runs_with_n_gpu_layers_set() {
+        let cfg = with(|c| c.n_gpu_layers = Some(99));
+        assert!(runs(&cfg));
+        let key = key_of(&cfg);
+        assert_eq!(key.offload, Offload::Fixed(Some(99)));
+        // The fit measures the params built with 99 layers offloaded: a file it cannot read
+        // changes nothing, so the params that come back are those it measured.
+        let _backend = crate::backend::llama_backend().expect("backend");
+        let target = key.target_params().unwrap();
+        assert_eq!(target.params.n_gpu_layers(), 99);
+        assert!(target.fitted_moe.is_none());
+    }
+
+    /// llama-cpp-moe-cache-fit / MoE cache fit runs with a device placement
+    #[test]
+    fn moe_cache_fit_runs_with_a_device_placement() {
+        let cfg = with(|c| c.devices = Some(vec!["CUDA0".into(), "CUDA1".into()]));
+        assert!(runs(&cfg));
+        // The placement only decides the layer fit, which it skips.
+        assert!(fit_skip_reason(&cfg, &non_default_placement()).is_some());
+        let key = cache_key(
+            &cfg,
+            Path::new("/path/to/model.gguf"),
+            None,
+            &[],
+            &[],
+            non_default_placement(),
+        );
+        assert!(matches!(key.offload, Offload::Fixed(_)));
+        assert_eq!(key.moe_cache_fit.is_some(), cfg!(feature = "common"));
+    }
+
+    /// The placement of `devices = ["CUDA0", "CUDA1"]` on a machine with those two devices.
+    fn non_default_placement() -> ResolvedPlacement {
+        use crate::placement::DeviceInfo;
+        let cfg: LlamaCppConfig =
+            serde_json::from_str(r#"{"model": "m.gguf", "devices": ["CUDA0", "CUDA1"]}"#).unwrap();
+        let devices: Vec<DeviceInfo> = (0..2)
+            .map(|index| DeviceInfo {
+                index,
+                name: format!("CUDA{index}"),
+            })
+            .collect();
+        ResolvedPlacement::resolve(&cfg, &devices).unwrap()
+    }
+
+    /// llama-cpp-moe-cache-fit / Margin is shared with the layer fit
+    #[cfg(feature = "common")]
+    #[test]
+    fn margin_is_shared_with_the_layer_fit() {
+        let cfg = with(|c| c.fit_margin_mib = Some(2816));
+        let moe = moe_cache_fit_settings(&cfg).unwrap();
+        let layer = fit_settings(&cfg, &ResolvedPlacement::default()).unwrap();
+        assert_eq!(moe.margin_bytes, 2816 << 20);
+        assert_eq!(moe.margin_bytes, layer.margin_bytes);
+        let margins = [moe.margin_bytes];
+        let options = moe_cache_fit_options(&moe, &margins, true, false);
+        assert_eq!(options.margins(), [2816 << 20]);
+        // Unset leaves the default 1024 MiB on each device.
+        assert_eq!(
+            moe_cache_fit_settings(&base()).unwrap().margin_bytes,
+            1024 << 20
+        );
+    }
+
+    /// llama-cpp-moe-cache-fit / Sidecar model skips the MoE cache fit
+    #[test]
+    fn sidecar_model_skips_the_moe_cache_fit() {
+        let mut speculative = bundled_mtp();
+        speculative.as_mut().unwrap().model = Some("/models/draft.gguf".into());
+        let cfg = with(|c| c.speculative = speculative);
+        assert_eq!(
+            moe_cache_fit_skip_reason(&cfg),
+            Some("a speculative sidecar model is configured")
+        );
+        assert!(moe_cache_fit_settings(&cfg).is_none());
+        assert!(key_of(&cfg).moe_cache_fit.is_none());
+    }
+
+    /// llama-cpp-moe-cache-fit / Tensor split mode skips the MoE cache fit
+    #[test]
+    fn tensor_split_mode_skips_the_moe_cache_fit() {
+        let cfg = with(|c| c.split_mode = Some(SplitMode::Tensor));
+        let why = moe_cache_fit_skip_reason(&cfg).unwrap();
+        assert!(why.contains("split_mode"), "{why}");
+        assert!(moe_cache_fit_settings(&cfg).is_none());
+        // Layer split keeps it.
+        let layer = with(|c| c.split_mode = Some(SplitMode::Layer));
+        assert_eq!(
+            moe_cache_fit_skip_reason(&layer).is_none(),
+            cfg!(feature = "common")
+        );
+    }
+
+    /// llama-cpp-moe-cache-fit / Concurrent requests wait: a model with only the MoE cache fit
+    /// gets the generation gate (see `a_fitted_model_runs_one_generation_at_a_time`).
+    #[cfg(feature = "common")]
+    #[test]
+    fn concurrent_requests_wait() {
+        let key = key_of(&with(|c| c.fit = Some(false)));
+        assert!(matches!(key.offload, Offload::Fixed(_)));
+        assert!(
+            key.is_fitted(),
+            "a MoE cache fit sizes memory for one context"
+        );
+        let unfitted = key_of(&LlamaCppConfig {
+            fit: Some(false),
+            ..LlamaCppConfig::new("/path/to/model.gguf")
+        });
+        assert!(!unfitted.is_fitted());
+    }
+
+    /// llama-cpp-moe-cache-fit / MoE cache fit reloads the model
+    #[cfg(feature = "common")]
+    #[test]
+    fn moe_cache_fit_reloads_the_model() {
+        let off = LlamaCppConfig::new("/path/to/model.gguf");
+        assert_ne!(key_of(&base()), key_of(&off));
+        assert_eq!(key_of(&base()), key_of(&base()), "same options reuse it");
+    }
+
+    /// llama-cpp-moe-cache-fit / Different MoE cache fit inputs reload the model
+    #[cfg(feature = "common")]
+    #[test]
+    fn different_moe_cache_fit_inputs_reload_the_model() {
+        // The layer fit is off, so only the MoE cache fit makes these part of the identity.
+        let edits: [fn(&mut LlamaCppConfig); 4] = [
+            |c| c.n_ubatch = Some(1024),
+            |c| c.moe_cache_mib = Some(4096),
+            |c| c.fit_margin_mib = Some(2816),
+            |c| c.n_threads = Some(6),
+        ];
+        let fitted = |edit: fn(&mut LlamaCppConfig), moe: bool| {
+            key_of(&with(|c| {
+                c.fit = Some(false);
+                c.moe_cache_fit = moe.then_some(true);
+                edit(c);
+            }))
+        };
+        let same = |_: &mut LlamaCppConfig| {};
+        for (i, edit) in edits.into_iter().enumerate() {
+            assert_ne!(fitted(same, true), fitted(edit, true), "input #{i}");
+        }
+        // Without the fit, threads and the margin do not change the loaded model.
+        assert_eq!(fitted(same, false), fitted(edits[3], false));
+        assert_eq!(fitted(same, false), fitted(edits[2], false));
+    }
+
+    // -- 3.5: a build without `common`
+
+    /// llama-cpp-moe-cache-fit / Build without the common feature ignores the option
+    #[cfg(not(feature = "common"))]
+    #[test]
+    fn build_without_the_common_feature_ignores_the_option() {
+        let cfg = base();
+        assert_eq!(
+            moe_cache_fit_skip_reason(&cfg),
+            Some("this build has no `common` feature")
+        );
+        assert!(moe_cache_fit_settings(&cfg).is_none());
+        let key = key_of(&with(|c| c.fit = Some(false)));
+        assert!(key.moe_cache_fit.is_none(), "loaded as configured");
+        assert!(!key.is_fitted());
+    }
+
+    // -- 4.1: the options and context params of the fit
+
+    /// llama-cpp-moe-cache-fit / Bundled MTP draft is measured with the target
+    #[cfg(feature = "common")]
+    #[test]
+    fn bundled_mtp_draft_is_measured_with_the_target() {
+        let mtp = with(|c| c.speculative = bundled_mtp());
+        let key = key_of(&mtp);
+        assert!(key.load_mtp);
+        let settings = key.moe_cache_fit.as_ref().unwrap();
+        let options = moe_cache_fit_options(settings, &[1 << 30], true, key.load_mtp);
+        let draft = format!("{:?}", options.draft().expect("the MTP draft is measured"));
+        assert!(draft.contains("Mtp"), "{draft}");
+        assert!(
+            draft.contains("paired: true"),
+            "linked to the target: {draft}"
+        );
+        assert!(
+            draft.contains("n_ubatch: 512"),
+            "generation's draft ubatch: {draft}"
+        );
+        // The target context is the MTP one generation creates.
+        let n_max = settings.mtp_n_max.expect("n_max of bundled MTP");
+        assert_eq!(
+            moe_cache_fit_context_params(settings).unwrap().n_rs_seq(),
+            n_max
+        );
+
+        let plain = key_of(&base());
+        assert!(!plain.load_mtp);
+        let settings = plain.moe_cache_fit.as_ref().unwrap();
+        let options = moe_cache_fit_options(settings, &[1 << 30], true, plain.load_mtp);
+        assert!(options.draft().is_none(), "no draft without speculative");
+    }
+
+    /// llama-cpp-moe-cache-fit / Configured cache size is kept
+    #[cfg(feature = "common")]
+    #[test]
+    fn configured_cache_size_is_kept() {
+        let cfg = with(|c| {
+            c.cpu_moe = Some(true);
+            c.moe_cache_mib = Some(4096);
+        });
+        let settings = moe_cache_fit_settings(&cfg).unwrap();
+        let cparams = moe_cache_fit_context_params(&settings).unwrap();
+        assert_eq!(
+            cparams.moe_cache_size(),
+            4096 << 20,
+            "the fit sees the size as given"
+        );
+        let fitted = with_fitted(
+            cfg,
+            None,
+            Some(FittedMoeCache {
+                cache_mib: Some(9000),
+                ..FittedMoeCache::default()
+            }),
+        );
+        assert_eq!(fitted.moe_cache_mib, Some(4096));
+        assert_eq!(
+            ContextSettings::from_config(&fitted)
+                .apply(llama_cpp_2::context::params::LlamaContextParams::default())
+                .unwrap()
+                .moe_cache_size(),
+            4096 << 20
+        );
+    }
+
+    // -- 4.2: the outcome
+
+    #[cfg(feature = "common")]
+    fn choices(changed: bool) -> MoeCacheChoices {
+        MoeCacheChoices {
+            changed,
+            experts_on_cpu: changed,
+            moe_cache_size: if changed { 9000 << 20 } else { 0 },
+            n_batch: 4096,
+            n_ubatch: if changed { 2048 } else { 512 },
+            load_mode: if changed {
+                llama_cpp_2::model::params::LlamaLoadMode::None
+            } else {
+                llama_cpp_2::model::params::LlamaLoadMode::Auto
+            },
+            n_threads: 4,
+            n_threads_batch: 4,
+        }
+    }
+
+    /// llama-cpp-moe-cache-fit / Failed MoE cache fit loads the configured parameters
+    #[cfg(feature = "common")]
+    #[test]
+    fn failed_moe_cache_fit_loads_the_configured_parameters() {
+        use llama_cpp_2::model::params::{MoeCacheFitDraft, MoeCacheFitError, MoeCacheFitOptions};
+        let _backend = crate::backend::llama_backend().expect("backend");
+        let cfg = base();
+        let settings = moe_cache_fit_settings(&cfg).unwrap();
+        let load = LoadOptions::from_config(&cfg);
+        let build = || target_model_params(&ResolvedPlacement::default(), None, false, &load);
+        let mut params = Box::pin(build().unwrap());
+        let mut cparams = moe_cache_fit_context_params(&settings).unwrap();
+        let before = MoeCacheChoices::of(&params, &cparams);
+        // A draft model without files is an error from llama-cpp-2.
+        let options = MoeCacheFitOptions::default().with_draft(MoeCacheFitDraft::model(&[]));
+        let result = params
+            .as_mut()
+            .fit_moe_cache(&[c"/path/to/model.gguf"], &mut cparams, &options)
+            .map(|report| MoeCacheChoices::from(&report));
+        assert_eq!(result.clone().err(), Some(MoeCacheFitError::Failed));
+        assert!(
+            settle_moe_cache_fit(result, &before).is_none(),
+            "nothing fitted"
+        );
+        // The params are the ones the model loads with `moe_cache_fit` unset.
+        let unfitted = build().unwrap();
+        assert_eq!(MoeCacheChoices::of(&params, &cparams), before);
+        assert_eq!(
+            params.tensor_buft_override_patterns(),
+            unfitted.tensor_buft_override_patterns()
+        );
+        assert_eq!(params.load_mode(), unfitted.load_mode());
+        assert_eq!(params.n_gpu_layers(), unfitted.n_gpu_layers());
+    }
+
+    /// llama-cpp-moe-cache-fit / Unchanged MoE cache fit is reported
+    #[cfg(feature = "common")]
+    #[test]
+    fn unchanged_moe_cache_fit_is_reported() {
+        let before = choices(false);
+        assert!(settle_moe_cache_fit(Ok(choices(false)), &before).is_none());
+        let message = MOE_CACHE_FIT_UNCHANGED;
+        assert!(message.contains("changed nothing"), "{message}");
+        for cause in ["fits", "no experts", "no room for a cache"] {
+            assert!(message.contains(cause), "{cause}: {message}");
+        }
+        // A real fit on a file it cannot read reports that nothing changed.
+        let _backend = crate::backend::llama_backend().expect("backend");
+        let target = key_of(&with(|c| c.fit = Some(false)))
+            .target_params()
+            .unwrap();
+        assert!(target.fitted_moe.is_none());
+        assert!(target.params.tensor_buft_override_patterns().is_empty());
+    }
+
+    /// llama-cpp-moe-cache-fit / Choices are logged
+    #[cfg(feature = "common")]
+    #[test]
+    fn choices_are_logged() {
+        let summary = moe_cache_fit_summary(&choices(true));
+        for part in [
+            "experts in RAM",
+            "9000 MiB",
+            "n_ubatch=2048",
+            "load_mode=none",
+        ] {
+            assert!(summary.contains(part), "{part}: {summary}");
+        }
+        let fitted = settle_moe_cache_fit(Ok(choices(true)), &choices(false)).unwrap();
+        assert_eq!(
+            fitted,
+            FittedMoeCache {
+                cache_mib: Some(9000),
+                n_ubatch: Some(2048),
+                n_threads: None,
+                n_threads_batch: None,
+                experts_on_cpu: true,
+                load_mode: Some(llama_cpp_2::model::params::LlamaLoadMode::None),
+            },
+            "only what changed is carried"
+        );
+    }
+
+    // -- 4.3: where the choices take effect
+
+    fn fitted_cfg(edit: impl FnOnce(&mut LlamaCppConfig)) -> LlamaCppConfig {
+        with_fitted(
+            with(edit),
+            None,
+            Some(FittedMoeCache {
+                cache_mib: Some(9000),
+                n_ubatch: Some(2048),
+                n_threads: Some(3),
+                n_threads_batch: Some(5),
+                experts_on_cpu: true,
+                load_mode: None,
+            }),
+        )
+    }
+
+    /// llama-cpp-moe-cache-fit / Fitted cache size reaches the generation context
+    #[cfg(feature = "common")]
+    #[test]
+    fn fitted_cache_size_reaches_the_generation_context() {
+        let mut fit = choices(true);
+        fit.moe_cache_size = 9_437_184_000;
+        let fitted = settle_moe_cache_fit(Ok(fit), &choices(false)).unwrap();
+        assert_eq!(fitted.cache_mib, Some(9000), "whole MiB, rounded down");
+        let cfg = with_fitted(base(), None, Some(fitted));
+        let params = ContextSettings::from_config(&cfg)
+            .apply(llama_cpp_2::context::params::LlamaContextParams::default())
+            .unwrap();
+        assert_eq!(params.moe_cache_size(), 9000 << 20);
+    }
+
+    /// llama-cpp-moe-cache-fit / Fitted ubatch reaches the generation context
+    #[test]
+    fn fitted_ubatch_reaches_the_generation_context() {
+        let cfg = fitted_cfg(|c| c.n_ctx = Some(65_536));
+        let settings = ContextSettings::from_config(&cfg);
+        assert_eq!(settings.n_ubatch(4096, false), 2048);
+        // The MTP target context too, and the thread counts of target contexts.
+        let mtp = settings
+            .mtp_target_params(std::num::NonZeroU32::new(65_536).unwrap(), 3)
+            .unwrap();
+        assert_eq!(mtp.n_ubatch(), 2048);
+        assert_eq!(cfg.target_n_threads(), Some(3));
+        assert_eq!(cfg.target_n_threads_batch(), Some(5));
+        assert_eq!(cfg.n_ubatch, None, "still not configured");
+        // A request context sized to a short prompt caps it at its batch size.
+        assert_eq!(settings.n_ubatch(1024, false), 1024);
+        // Without a fit the default stays.
+        assert_eq!(
+            ContextSettings::from_config(&base()).n_ubatch(4096, false),
+            512
+        );
+    }
+
+    /// llama-cpp-moe-cache-fit / Second provider on the same model uses the fitted values
+    #[test]
+    fn second_provider_on_the_same_model_uses_the_fitted_values() {
+        let first = base();
+        let second = base();
+        let key = key_of(&first);
+        assert_eq!(
+            key,
+            key_of(&second),
+            "the second provider finds the cached model"
+        );
+        let fitted = Some(FittedMoeCache {
+            cache_mib: Some(9000),
+            n_ubatch: Some(2048),
+            ..FittedMoeCache::default()
+        });
+        // `new_with_cache` builds the second provider's config from the cached values.
+        let first = with_fitted(first, None, fitted);
+        let second = with_fitted(second, None, fitted);
+        let params = |cfg: &LlamaCppConfig| {
+            let settings = ContextSettings::from_config(cfg);
+            settings
+                .apply(
+                    llama_cpp_2::context::params::LlamaContextParams::default()
+                        .with_n_ubatch(settings.n_ubatch(4096, false)),
+                )
+                .unwrap()
+        };
+        assert_eq!(
+            params(&first).moe_cache_size(),
+            params(&second).moe_cache_size()
+        );
+        assert_eq!(params(&second).moe_cache_size(), 9000 << 20);
+        assert_eq!(params(&first).n_ubatch(), params(&second).n_ubatch());
+        assert_eq!(params(&second).n_ubatch(), 2048);
+        assert_eq!(
+            crate::slot::ContextKey::from_config(&first),
+            crate::slot::ContextKey::from_config(&second),
+            "both providers share the kept context"
+        );
+    }
+
+    /// llama-cpp-moe-cache-fit / Draft context has no fitted cache
+    #[test]
+    fn draft_context_has_no_fitted_cache() {
+        let cfg = fitted_cfg(|c| c.speculative = bundled_mtp());
+        let settings = ContextSettings::from_config(&cfg);
+        let draft = settings.mtp_draft_params(std::num::NonZeroU32::new(8192), 4096);
+        assert_eq!(draft.moe_cache_size(), 0);
+        assert_eq!(draft.n_ubatch(), 512, "not the fitted ubatch");
+        assert_eq!(
+            cfg.n_threads, None,
+            "the draft keeps the configured threads"
+        );
+        assert_eq!(cfg.target_n_threads(), Some(3));
+    }
+
+    /// llama-cpp-moe-cache-fit / Image request keeps its ubatch rule
+    #[test]
+    fn image_request_keeps_its_ubatch_rule() {
+        let settings = ContextSettings::from_config(&fitted_cfg(|_| {}));
+        assert_eq!(settings.n_batch(65_536), 4096);
+        assert_eq!(settings.n_ubatch(4096, true), 4096);
+        assert_eq!(settings.n_ubatch(4096, false), 2048);
+    }
+
+    /// llama-cpp-moe-cache-fit / CPU share is not chosen
+    #[test]
+    fn cpu_share_is_not_chosen() {
+        let cfg = fitted_cfg(|_| {});
+        assert_eq!(cfg.moe_cache_cpu_share, None);
+        let default = llama_cpp_2::context::params::LlamaContextParams::default();
+        let params = ContextSettings::from_config(&cfg)
+            .apply(llama_cpp_2::context::params::LlamaContextParams::default())
+            .unwrap();
+        assert_eq!(params.moe_cache_cpu_share(), default.moe_cache_cpu_share());
+        // A configured share stays as configured.
+        let cfg = fitted_cfg(|c| c.moe_cache_cpu_share = Some(0.25));
+        assert_eq!(cfg.moe_cache_cpu_share, Some(0.25));
+    }
+
+    // -- 4.4: a layer fit that fails after the MoE cache fit
+
+    #[cfg(feature = "common")]
+    #[test]
+    fn layer_fit_failure_keeps_the_moe_cache_choices() {
+        use crate::config::FFN_EXPS_REGEX;
+        use llama_cpp_2::model::params::{FitError, LlamaLoadMode};
+        let cfg = base();
+        let settings = fit_settings(&cfg, &ResolvedPlacement::default()).unwrap();
+        let load = LoadOptions::from_config(&cfg);
+        let fitted_moe = Some(FittedMoeCache {
+            cache_mib: Some(9000),
+            experts_on_cpu: true,
+            load_mode: Some(LlamaLoadMode::None),
+            ..FittedMoeCache::default()
+        });
+        let build = || target_model_params(&ResolvedPlacement::default(), None, false, &load);
+        let rebuild = || Ok(with_moe_choices(build()?, fitted_moe));
+        let target = settle_fit(
+            Err(FitError::Failure),
+            rebuild().unwrap(),
+            &rebuild,
+            &settings,
+            &load,
+            fitted_moe,
+            Path::new("/path/to/model.gguf"),
+            &[],
+        )
+        .unwrap();
+        assert!(target.fit_failed);
+        assert_eq!(
+            target.fitted_moe, fitted_moe,
+            "the cache still reaches generation"
+        );
+        assert_eq!(
+            target.params.tensor_buft_override_patterns(),
+            vec![FFN_EXPS_REGEX.to_owned()],
+            "the model loads with the experts in RAM"
+        );
+        assert_eq!(target.params.load_mode(), LlamaLoadMode::None);
+        assert!(fit_failure_warning(4096, true).contains("moe_cache_fit"));
+        let error =
+            fit_failed_load_error(LLMError::ProviderError("null result".into()), true).to_string();
+        assert!(error.contains("moe_cache_fit = true"), "{error}");
     }
 }
 

@@ -67,6 +67,18 @@ entries:
     status_note: null
     weights_companions: []
     host_ram_gb: null
+  llamacpp/demo-moecache:
+    origin: core
+    model: demo-27b
+    weights_variant: iq4xs
+    engine: llama-cpp-local
+    drafter: null
+    tp: 1
+    compose_path: models/demo-27b/llama-cpp/compose/single/iq4xs/moecache.yml
+    status: experimental
+    status_note: null
+    weights_companions: []
+    host_ram_gb: null
   llamacpp/demo-unmapped:
     origin: core
     model: demo-27b

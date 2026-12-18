@@ -147,15 +147,16 @@ pub(crate) fn run_mtp<'m>(
     // The memory fit measures the same target context (`ContextSettings::mtp_target_params`).
     let mut target_params = settings.mtp_target_params(n_ctx, spec_params.n_max as u32)?;
     let n_batch = target_params.n_batch();
-    if let Some(n) = cfg.n_threads {
+    if let Some(n) = cfg.target_n_threads() {
         target_params = target_params.with_n_threads(n);
     }
-    if let Some(n) = cfg.n_threads_batch {
+    if let Some(n) = cfg.target_n_threads_batch() {
         target_params = target_params.with_n_threads_batch(n);
     }
 
     // The draft context intentionally does not inherit target KV quantization,
-    // flash-attention, or recurrent snapshots.
+    // flash-attention, recurrent snapshots or what a MoE cache fit chose (cache, ubatch,
+    // threads): it keeps the configured thread counts.
     let mut draft_params = settings.mtp_draft_params(Some(n_ctx), n_batch);
     if let Some(n) = cfg.n_threads {
         draft_params = draft_params.with_n_threads(n);

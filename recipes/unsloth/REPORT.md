@@ -49,6 +49,20 @@ Hugging Face repositories below, pinned to the named commit.
 | Qwen3.8 Flash Next | https://unsloth.ai/docs/models/qwen3.8-next | `unsloth/Qwen3.8-Flash-Next-GGUF` | `f5d175de2cf7f720d45d6064019a81fcf056e986` |
 | Qwen4 35B A3B | https://unsloth.ai/docs/models/qwen4 | `unsloth/Qwen4-35B-A3B-GGUF` | `3260a77d6f04ad2a5b227b1915b6a1d148140fad` |
 
+## MoE cache fit
+
+Whether the recipes of a model set `moe_cache_fit = true`, which lets the provider pick
+the MoE cache arguments (experts in RAM, cache size, ubatch) from free device memory.
+
+| Model | `moe_cache_fit` | Why |
+|-------|-----------------|-----|
+| DeepSeek-V4-Flash-0731 | true | Far larger than one 24 GB GPU with n_ctx fixed and no tensor override: the fit moves the experts to RAM and sizes the MoE cache. The ctx-384k variant is fitted with its own context size. |
+| GLM-5.3-Flash | true | 103 to 190 GB on one 24 GB GPU with n_ctx fixed and no tensor override: the fit moves the experts to RAM and gives the rest of the GPU to the MoE cache. |
+| Inkling 2 Mini | not set | The tiers fit their GPU and n_ctx is left to the layer fit. With n_ctx unset the MoE cache fit measures the trained context and would move every expert to RAM where today the context is shortened. |
+| Qwen3.8 27B | not set | A dense model: it has no experts to place in RAM or to cache. |
+| Qwen3.8 Flash Next | true | The experts are already in RAM by an override, so the fit keeps the placement and sizes the MoE cache and the ubatch; load_mode = mmap is kept. Without a GPU it changes nothing. |
+| Qwen4 35B A3B | not set | The n-gram (engram) table override counts as a placement given and no expert is in RAM, so the fit could never choose anything; it would only cost load time. |
+
 ## Waiting
 
 Parts of the guides left out until QueryMT supports them.

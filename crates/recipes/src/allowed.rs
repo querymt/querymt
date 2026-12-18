@@ -101,6 +101,7 @@ pub const LOAD_KEYS: &[(&str, Kind)] = &[
     ("override_tensor", Kind::StrList),
     ("moe_cache_mib", Kind::UInt),
     ("moe_cache_cpu_share", Kind::Float),
+    ("moe_cache_fit", Kind::Bool),
     ("mmproj_use_gpu", Kind::Bool),
     ("speculative", Kind::Speculative),
 ];
@@ -289,6 +290,68 @@ mod tests {
         .unwrap();
         assert_eq!(recipe.config.len(), 3);
         assert_eq!(recipe.config["load_mode"], "mmap");
+    }
+
+    /// model-recipes / MoE cache fit accepted in a recipe
+    #[test]
+    fn moe_cache_fit_accepted_in_a_recipe() {
+        let recipe = recipe_with_config("[config]\nmoe_cache_fit = true\n").unwrap();
+        assert_eq!(recipe.config["moe_cache_fit"], true);
+        assert_eq!(
+            recipe.effective_options(None).unwrap()["moe_cache_fit"],
+            true
+        );
+    }
+
+    /// model-recipes / MoE cache fit of the wrong type refused
+    #[test]
+    fn moe_cache_fit_of_the_wrong_type_refused() {
+        let error = recipe_with_config("[config]\nmoe_cache_fit = \"auto\"\n").unwrap_err();
+        assert_eq!(error.key, "config.moe_cache_fit");
+        assert!(error.to_string().contains("true or false"), "{error}");
+    }
+
+    /// model-recipes / MoE cache fit in a variant
+    #[test]
+    fn moe_cache_fit_in_a_variant() {
+        let recipe = recipe_with_config(
+            "[config]\nmoe_cache_fit = true\n[[variant]]\nid = \"plain\"\nname = \"Plain\"\n[variant.config]\nmoe_cache_fit = false\n",
+        )
+        .unwrap();
+        assert_eq!(
+            recipe.effective_options(Some("plain")).unwrap()["moe_cache_fit"],
+            false
+        );
+        assert_eq!(
+            recipe.effective_options(None).unwrap()["moe_cache_fit"],
+            true
+        );
+    }
+
+    /// model-recipes / Provider build without the option
+    #[test]
+    fn provider_build_without_the_option() {
+        use crate::provider::{Support, support};
+        let recipe = recipe_with_config("[config]\nmoe_cache_fit = true\n").unwrap();
+        // The option schema of a provider build that predates `moe_cache_fit`.
+        let old = serde_json::json!({
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+                "model": {"type": "string"},
+                "moe_cache_mib": {"type": ["integer", "null"], "minimum": 0}
+            }
+        });
+        match support(&recipe, None, Some(&old)) {
+            Support::Unsupported { option, reason } => {
+                assert_eq!(option, "moe_cache_fit");
+                assert!(reason.contains("moe_cache_fit"), "{reason}");
+            }
+            other => panic!("{other:?}"),
+        }
+        let mut new = old.clone();
+        new["properties"]["moe_cache_fit"] = serde_json::json!({"type": ["boolean", "null"]});
+        assert_eq!(support(&recipe, None, Some(&new)), Support::Supported);
     }
 
     #[test]

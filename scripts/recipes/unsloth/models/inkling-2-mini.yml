@@ -6,6 +6,9 @@ repo: unsloth/Inkling-2-Mini-GGUF
 # The top-level files; Mainline_Support/ and Old_Support/ hold `.gguf_file` copies.
 mmproj: mmproj-F16.gguf
 
+# No moe_cache_fit: the tiers fit their GPU and n_ctx is left to the layer fit.
+moe_cache_fit_reason: "The tiers fit their GPU and n_ctx is left to the layer fit. With n_ctx unset the MoE cache fit measures the trained context and would move every expert to RAM where today the context is shortened."
+
 config:
   temperature: 1.0
   top_p: 1.0
