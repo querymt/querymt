@@ -40,7 +40,6 @@ struct Tones {
     pill_hover: Hsla,
     row_hover: Hsla,
     selected: Hsla,
-    selected_border: Hsla,
     subtle: Hsla,
     danger_bg: Hsla,
     danger_border: Hsla,
@@ -100,7 +99,6 @@ fn tones(p: &Palette) -> Tones {
         pill_hover: neutral.opacity(if p.dark { 0.09 } else { 0.13 }),
         row_hover: ink.opacity(0.055),
         selected: p.accent.opacity(if p.dark { 0.10 } else { 0.13 }),
-        selected_border: p.accent.opacity(if p.dark { 0.28 } else { 0.32 }),
         subtle: ink.opacity(if p.dark { 0.075 } else { 0.09 }),
         danger_bg: p.danger.opacity(if p.dark { 0.08 } else { 0.10 }),
         danger_border: p.danger.opacity(0.24),
@@ -346,11 +344,8 @@ fn option_row(
                     })
             }
         });
-    let (checked_bg, checked_border) = if flat {
-        (t.pill_hover, transparent_black())
-    } else {
-        (t.selected, t.selected_border)
-    };
+    // A selected option is marked by its fill alone, without a border.
+    let checked_bg = if flat { t.pill_hover } else { t.selected };
     let hover_bg = if flat { t.pill_hover } else { t.row_hover };
     h_flex()
         .id(id)
@@ -363,7 +358,7 @@ fn option_row(
         .rounded(px(8.))
         .border_1()
         .border_color(transparent_black())
-        .when(checked, |el| el.bg(checked_bg).border_color(checked_border))
+        .when(checked, |el| el.bg(checked_bg))
         .map(|el| {
             if locked {
                 el.opacity(0.55)
@@ -1434,6 +1429,14 @@ impl QmtApp {
     pub(crate) fn inbox_step_for_test(&mut self, key: &str, step: usize, cx: &mut Context<Self>) {
         self.inbox_cards
             .update(cx, |cards, cx| cards.go_to_step(key, step, cx));
+    }
+
+    /// Show question `step` of the session pane's card of `key` (the film
+    /// harness).
+    #[cfg(test)]
+    pub(crate) fn session_step_for_test(&mut self, key: &str, step: usize, cx: &mut Context<Self>) {
+        let cards = self.pane.read(cx).cards.clone();
+        cards.update(cx, |cards, cx| cards.go_to_step(key, step, cx));
     }
 
     pub(super) fn render_inbox(

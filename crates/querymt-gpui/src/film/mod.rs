@@ -1743,6 +1743,33 @@ fn question_stepper_previews() {
         });
         shoot(&mut film, &format!("inbox-single-{theme}"));
 
+        // Selected rows in the session pane: a single question with its
+        // choice, and a stepped card on its several-choices question.
+        let mut film = open(&resolved);
+        film.store.update(&mut film.cx, |s, cx| {
+            s.request_for_test(AGENT, 904, "elicitation/create", single.clone(), cx)
+        });
+        let key = film
+            .store
+            .read_with(&film.cx, |s, _| s.requests()[0].key.clone());
+        set(&mut film, &key, 0, json!("SQLite"));
+        shoot(&mut film, &format!("session-pane-single-selected-{theme}"));
+
+        let mut film = open(&resolved);
+        film.store.update(&mut film.cx, |s, cx| {
+            s.request_for_test(AGENT, 905, "elicitation/create", three.clone(), cx)
+        });
+        let key = film
+            .store
+            .read_with(&film.cx, |s, _| s.requests()[0].key.clone());
+        set(&mut film, &key, 0, json!("SQLite"));
+        set(&mut film, &key, 1, json!(["Linux", "Windows"]));
+        let app = film.app.clone();
+        app.update(&mut film.cx, |app, cx| {
+            app.session_step_for_test(&key, 1, cx)
+        });
+        shoot(&mut film, &format!("session-pane-multi-selected-{theme}"));
+
         // A long question that wraps, in a narrow and a wide window: the
         // progress bar stays above the text.
         let mut long = three.clone();
