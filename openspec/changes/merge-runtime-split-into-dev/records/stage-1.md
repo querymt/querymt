@@ -72,3 +72,39 @@ macOS: the `zbus-secret-service` and `systemd-credentials` paths are compiled ou
 | 5 | `python3 scripts/check-agent-kernel.py` (after `production_lines` 48311 and `--write-api`) | passed |
 | 6 | `cargo t-agent --no-run`; full `cargo t-services`, `t-kernel`, `t-providers`, `t-worktree`, `t-delegation` | builds; 1175, 1305 (8 skipped), 144, 38, 289 passed (delegation: 2 tests flagged LEAK, `claim_error_does_not_fail_running_winner` and `interrupted_stream_keeps_partial_usage_and_stays_uncertain`, which nextest reports without failing them) |
 | 7 | `cargo hakari verify` | works correctly |
+
+## Commit, remerge diff, CI (task 2.3)
+
+Merge commit `8d3e76615` (two parents: `b2343fa8d`, `632b975b0`), tagged `merge-stage-1` locally, pushed (`ab69d353f..8d3e76615`).
+
+`git show --remerge-diff HEAD --stat` (what was done by hand):
+
+```
+ .../crates/agent-runtime/knowledge/README.md.json  |  52 --------
+ .../agent-runtime/knowledge/delegation.md.json     | 105 ---------------
+ .../agent-runtime/knowledge/execution.md.json      | 141 ---------------------
+ CHANGELOG.md                                       |   6 -
+ crates/agent-delegation/knowledge/delegation.md    |   8 +-
+ .../agent-kernel/src/agent/execution/tool_calls.rs |  13 +-
+ .../records/stage-1.md                             |  74 +++++++++++
+ .../changes/merge-runtime-split-into-dev/tasks.md  |   6 +-
+ .../deviations.md                                  |   1 +
+ scripts/agent-kernel-allowance.json                |   4 +-
+ 10 files changed, 97 insertions(+), 313 deletions(-)
+```
+
+CI at `8d3e76615` (`workflow_dispatch`, `-R querymt/querymt`):
+
+| Workflow | Run | Result |
+|---|---|---|
+| Lint | [50345207387](https://github.com/querymt/querymt/actions/runs/50345207387) | success (formatting, workspace-hack) |
+| Test Agent, attempt 1 | [50345202387](https://github.com/querymt/querymt/actions/runs/50345202387) | failure: Tests `6981 run, 6980 passed, 1 failed`; the test step stopped, so the knowledge check did not run |
+| Test Agent, attempt 2 (`gh run rerun --failed`) | same run | Tests: `6981 tests run: 6981 passed, 29 skipped`; fails only in the repository-knowledge check with the **same 29 findings** as the baseline (`diff` with `records/baseline-knowledge-findings.txt` empty). Detect, Clippy, Standalone (upper, lower) success. |
+
+6981 = the baseline's 6977 + the four `dev` tests of this stage. Attempt 2 has no failure that the baseline does not have.
+
+**The attempt-1 failure is a timing race older than this merge, not caused by it.** `querymt-agent runtime_tests::handle::remote_ext::session_fork_of_a_remote_hosted_source_is_forked_by_the_owner` failed at `crates/agent/src/runtime_tests/handle/remote_ext.rs:2543`, "the bookmark carries the owner's creation time": bookmark `1797614125`, owner `1797614124`.
+- The owner writes the fork's `created_at` once (one `INSERT` with one `now`, `crates/agent-sqlite/src/session/sqlite_storage/session_store.rs`). The viewer's fork path (`crates/agent-mesh/src/handle/remote_sessions.rs`) first attaches the fork, then overwrites the bookmark's `created_at` with the owner's. The attach path writes a missing bookmark with the local clock (`build_connect_bookmark`, `created_at: fallback_created_at.unwrap_or_else(SystemTime::now …)`, `crates/agent-mesh/src/handle/remote_connect.rs`). A bookmark one second later than the owner's time is that local-clock write landing last, across a second boundary.
+- Stage 1 changed none of these files: `git diff --stat ab69d353f merge-stage-1 -- crates/agent-mesh crates/agent-sqlite crates/agent-kernel/src/session crates/agent-kernel/src/agent/handle crates/agent/src crates/querymt-remote` is empty.
+- Locally at `8d3e76615` the test passed 41 times out of 41 (`cargo t-agent -E 'test(=…)'`), and it passed in the CI re-run.
+- Not fixed here (it is not a defect of the merge, and the proposal adds no behaviour); reported to the user as a follow-up. If it recurs in a later stage's CI, the run is re-run once and the recurrence is recorded.
