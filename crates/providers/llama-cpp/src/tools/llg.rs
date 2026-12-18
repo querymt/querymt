@@ -149,7 +149,7 @@ impl LlgToolGrammar {
                 ToolFormat::FunctionGemma => lark::function_gemma_lark(tools, &tag, tier),
                 ToolFormat::Gemma4 => lark::gemma4_lark(tools, &tag, tier),
                 ToolFormat::Inkling => lark::inkling_lark(tools, &tag, tier),
-                ToolFormat::Flint => None, // Use the GBNF grammar.
+                ToolFormat::Flint => lark::flint_lark(tools, &tag, tier),
             };
             #[cfg(test)]
             let first = if test_hooks::FORCE_GENERIC.with(std::cell::Cell::get) {

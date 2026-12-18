@@ -993,11 +993,11 @@ mod grammar_tests {
             ToolFormat::Lfm2 => Vocab::Lfm2,
             ToolFormat::FunctionGemma => Vocab::FunctionGemma,
             ToolFormat::Inkling => Vocab::Inkling,
-            ToolFormat::Flint => unreachable!("Flint has no checked-in tokenizer fixture"),
+            ToolFormat::Flint => Vocab::Flint,
         }
     }
 
-    const ALL_FORMATS: [ToolFormat; 7] = [
+    const ALL_FORMATS: [ToolFormat; 8] = [
         ToolFormat::Qwen3,
         ToolFormat::QwenFunction,
         ToolFormat::Ministral3,
@@ -1005,6 +1005,7 @@ mod grammar_tests {
         ToolFormat::FunctionGemma,
         ToolFormat::Gemma4,
         ToolFormat::Inkling,
+        ToolFormat::Flint,
     ];
 
     /// Llguidance sampler for `format`'s grammar over `tools`.
@@ -1091,7 +1092,7 @@ mod grammar_tests {
     /// Positions (text fed after the start of the call) where GBNF and the
     /// generic grammar are compared, per format: right after the trigger,
     /// inside the call head, and inside a value.
-    const PARITY: [(ToolFormat, &[&str]); 7] = [
+    const PARITY: [(ToolFormat, &[&str]); 8] = [
         (
             ToolFormat::Qwen3,
             &[
@@ -1150,6 +1151,15 @@ mod grammar_tests {
                 "<|content_invoke_tool_json|>{\"name\":\"write_file\",\"args\":{\"path\":\"a\",\"content\":\"x\"}}<|end_message|>",
             ],
         ),
+        (
+            ToolFormat::Flint,
+            &[
+                "<tool_call>",
+                "<tool_call>write_file",
+                "<tool_call>write_file<arg_key>path</arg_key><arg_value>a.py</arg_value>",
+                "<tool_call>write_file<arg_key>path</arg_key><arg_value>a.py</arg_value><arg_key>content</arg_key><arg_value>x < y",
+            ],
+        ),
     ];
 
     #[test]
@@ -1193,7 +1203,7 @@ mod grammar_tests {
                 ToolFormat::Lfm2 => Vocab::Lfm2,
                 ToolFormat::FunctionGemma => Vocab::FunctionGemma,
                 ToolFormat::Inkling => Vocab::Inkling,
-                ToolFormat::Flint => unreachable!("Flint has no checked-in tokenizer fixture"),
+                ToolFormat::Flint => Vocab::Flint,
             };
             assert_eq!(vocab_for(format), expected, "{format:?}");
         }
@@ -1315,7 +1325,7 @@ mod grammar_tests {
     }
 
     /// One complete call per format, starting with the trigger.
-    const COMPLETE_CALLS: [(ToolFormat, &str); 7] = [
+    const COMPLETE_CALLS: [(ToolFormat, &str); 8] = [
         (
             ToolFormat::Qwen3,
             "<tool_call>\n{\"name\": \"write_file\", \"arguments\": {\"path\": \"a.py\", \"content\": \"x\"}}\n</tool_call>",
@@ -1343,6 +1353,10 @@ mod grammar_tests {
         (
             ToolFormat::Inkling,
             "<|content_invoke_tool_json|>{\"name\":\"write_file\",\"args\":{\"path\":\"a\",\"content\":\"x\"}}<|end_message|>",
+        ),
+        (
+            ToolFormat::Flint,
+            "<tool_call>write_file<arg_key>path</arg_key><arg_value>a</arg_value><arg_key>content</arg_key><arg_value>x</arg_value></tool_call>",
         ),
     ];
 

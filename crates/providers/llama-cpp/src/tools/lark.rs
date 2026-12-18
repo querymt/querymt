@@ -756,6 +756,80 @@ pub(crate) fn inkling_lark(tools: &[Tool], tag: Tag<'_>, tier: Tier) -> Option<S
     Some(out)
 }
 
+/// Flint format, after `<tool_call>`:
+/// `NAME<arg_key>K</arg_key><arg_value>V</arg_value>...</tool_call>`, then for each further
+/// call the trigger again. Mirrors `flint_tool_grammar` and llama.cpp's tagged-argument
+/// autoparser (`build_tool_parser_tag_tagged`): required parameters in schema order, then
+/// optional ones in any order and number; a value that may be a string is raw text up to
+/// `</arg_value>`, any other value is JSON of its type.
+pub(crate) fn flint_lark(tools: &[Tool], tag: Tag<'_>, tier: Tier) -> Option<String> {
+    use crate::chat_format::flint::*;
+    if tools.is_empty() {
+        return None;
+    }
+    let mut out = String::new();
+    let _ = writeln!(out, "start: one (WS? open_t one)* WS?");
+    let _ = writeln!(out, "one: WS? call WS? close_t");
+    let _ = writeln!(out, "open_t: {}", tag(CALL_OPEN).expr);
+    let _ = writeln!(out, "close_t: {}", tag(CALL_CLOSE).expr);
+    let _ = writeln!(out, "ko_t: {}", tag(KEY_OPEN).expr);
+    let _ = writeln!(out, "kc_t: {}", tag(KEY_CLOSE).expr);
+    let _ = writeln!(out, "vo_t: {}", tag(VALUE_OPEN).expr);
+    let value_close = tag(VALUE_CLOSE);
+    let _ = writeln!(out, "vc_t: {}", value_close.expr);
+    let _ = writeln!(out, "call: {}", alternatives(tools.len()));
+    text_rule(
+        &mut out,
+        "text_value",
+        VALUE_CLOSE,
+        &value_close,
+        VALUE_CLOSE,
+    );
+    push_terminals(&mut out, tier, true);
+
+    for (i, tool) in tools.iter().enumerate() {
+        let schema = &tool.function.parameters;
+        let (mut required, mut optional) = (Vec::new(), Vec::new());
+        for d in declared(schema) {
+            let value = match classify(d.schema) {
+                Kind::Text | Kind::Any => "text_value".to_string(),
+                Kind::Enum(values) => format!("{} vc_t", enum_expr(&values, lark_string)),
+                Kind::Number => "NUMBER vc_t".to_string(),
+                Kind::Bool => "(\"true\" | \"false\") vc_t".to_string(),
+                Kind::Null => "\"null\" vc_t".to_string(),
+                Kind::Array => match tier {
+                    Tier::Schema => format!("{} vc_t", json_schema_expr(d.schema)),
+                    Tier::Generic => "jarray vc_t".to_string(),
+                },
+                Kind::Object => match tier {
+                    Tier::Schema => format!("{} vc_t", json_schema_expr(d.schema)),
+                    Tier::Generic => "jobject vc_t".to_string(),
+                },
+            };
+            let param = format!("ko_t {} kc_t WS? vo_t {value}", lark_string(d.name));
+            if d.required {
+                required.push(param);
+            } else {
+                optional.push(param);
+            }
+        }
+        if tier == Tier::Schema && extras_allowed(schema) {
+            let name = extra_name(&mut out, i, schema);
+            optional.push(format!("ko_t {name} kc_t WS? vo_t text_value"));
+        }
+        let mut body = lark_string(&tool.function.name);
+        if !required.is_empty() {
+            let _ = write!(body, " {}", required.join(" WS? "));
+        }
+        if !optional.is_empty() {
+            let _ = writeln!(out, "c{i}_opt: {}", optional.join(" | "));
+            let _ = write!(body, " (WS? c{i}_opt)*");
+        }
+        let _ = writeln!(out, "c{i}: {body}");
+    }
+    Some(out)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -889,7 +963,7 @@ mod tests {
         specials: &'static [&'static str],
     }
 
-    const CASES: [Case; 7] = [
+    const CASES: [Case; 8] = [
         Case {
             format: ToolFormat::Qwen3,
             trigger: "<tool_call>",
@@ -938,6 +1012,14 @@ mod tests {
                 "<|content_model_end_sampling|>",
             ],
         },
+        Case {
+            format: ToolFormat::Flint,
+            trigger: "<tool_call>",
+            next: "<tool_call>",
+            // Flint's markers are user-defined tokens that render as text, which llguidance
+            // does not treat as special.
+            specials: &[],
+        },
     ];
 
     fn raw(value: &Value) -> String {
@@ -958,7 +1040,7 @@ mod tests {
                 ToolFormat::FunctionGemma => function_gemma_lark(tools, &tag, tier),
                 ToolFormat::Gemma4 => gemma4_lark(tools, &tag, tier),
                 ToolFormat::Inkling => inkling_lark(tools, &tag, tier),
-                ToolFormat::Flint => None,
+                ToolFormat::Flint => flint_lark(tools, &tag, tier),
             };
             lark.expect("grammar")
         }
@@ -1013,12 +1095,23 @@ mod tests {
                         ","
                     )
                 ),
-                ToolFormat::Flint => unreachable!("Flint uses GBNF"),
+                ToolFormat::Flint => format!(
+                    "{name}{}</tool_call>",
+                    join(
+                        &|k, v| format!("<arg_key>{k}</arg_key><arg_value>{}</arg_value>", raw(v)),
+                        ""
+                    )
+                ),
             }
         }
 
         /// Arguments the provider parses out of `trigger + body`.
         fn parsed(&self, tools: &[Tool], body: &str) -> Option<Value> {
+            if self.format == ToolFormat::Flint {
+                let text = format!("{}{body}", self.trigger);
+                let calls = crate::chat_format::parse_flint_reply(&text, false, tools).tool_calls?;
+                return serde_json::from_str(&calls.first()?.function.arguments).ok();
+            }
             // Inkling's blocks start at a header; the others are read from the trigger.
             let (text, reasoning) = if self.format == ToolFormat::Inkling {
                 (
@@ -1122,9 +1215,10 @@ mod tests {
             let schema = case.lark(vocab, &tools, Tier::Schema);
             assert!(vocab.accepts(&schema, &ok), "{:?}", case.format);
             assert!(!vocab.accepts(&schema, &bad), "{:?}: {bad:?}", case.format);
-            // The generic tier does not know types (Qwen XML-function's
-            // GBNF already does), so this test fails without the schema tier.
-            if case.format != ToolFormat::QwenFunction {
+            // The generic tier does not know types (the GBNF of Qwen
+            // XML-function and Flint already does), so this test fails without
+            // the schema tier.
+            if !matches!(case.format, ToolFormat::QwenFunction | ToolFormat::Flint) {
                 let generic = case.lark(vocab, &tools, Tier::Generic);
                 assert!(vocab.accepts(&generic, &bad), "{:?}", case.format);
             }
@@ -1221,7 +1315,10 @@ mod tests {
             // Formats whose strings carry raw text.
             if !matches!(
                 case.format,
-                ToolFormat::QwenFunction | ToolFormat::FunctionGemma | ToolFormat::Gemma4
+                ToolFormat::QwenFunction
+                    | ToolFormat::FunctionGemma
+                    | ToolFormat::Gemma4
+                    | ToolFormat::Flint
             ) {
                 return;
             }
@@ -1257,6 +1354,7 @@ mod tests {
                 ToolFormat::QwenFunction => "</parameter>",
                 ToolFormat::FunctionGemma => "<escape>",
                 ToolFormat::Gemma4 => "<|\"|>",
+                ToolFormat::Flint => "</arg_value>",
                 _ => return,
             };
             let lark = case.lark(vocab, &tools, Tier::Schema);
@@ -1312,6 +1410,34 @@ mod tests {
             let lark = format!("start: X\n{}", exclusion_terminal("X", terminator));
             assert!(vocab.accepts(&lark, "plain text"), "{lark}");
             assert!(!vocab.accepts(&lark, &format!("a{terminator}b")), "{lark}");
+        }
+    }
+
+    #[test]
+    fn flint_takes_required_arguments_in_order_and_optional_ones_in_any_order() {
+        let vocab = Vocab::new(&[]);
+        let case = &CASES[7];
+        assert_eq!(case.format, ToolFormat::Flint);
+        let arg = |k: &str, v: &str| format!("<arg_key>{k}</arg_key><arg_value>{v}</arg_value>");
+        let call = |args: &[String]| format!("glob{}</tool_call>", args.concat());
+        for tier in [Tier::Schema, Tier::Generic] {
+            let lark = case.lark(&vocab, &tools(), tier);
+            for ok in [
+                call(&[arg("pattern", "*"), arg("mode", "full"), arg("limit", "3")]),
+                call(&[
+                    arg("pattern", "*"),
+                    arg("hidden", "true"),
+                    arg("limit", "1"),
+                ]),
+                // Whitespace between the tags, as the GBNF allows.
+                " glob<arg_key>pattern</arg_key>\n<arg_value>*</arg_value>\n<arg_key>limit</arg_key><arg_value>2</arg_value>\n</tool_call>\n"
+                    .to_string(),
+            ] {
+                assert!(vocab.accepts(&lark, &ok), "{tier:?}: {ok:?}\n{lark}");
+            }
+            // An optional argument may not come before the required one.
+            let early = call(&[arg("limit", "3"), arg("pattern", "*")]);
+            assert!(!vocab.accepts(&lark, &early), "{tier:?}: {early:?}");
         }
     }
 
