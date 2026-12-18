@@ -78,3 +78,59 @@ Gates 1 and 2 after 5.1: the marker search, `git ls-files crates/agent-runtime` 
 | 7 | `cargo hakari verify` | works correctly |
 
 Name list (`tools/nextest-names.sh`, 7044 names): every test name `dev` added in #1381 that the oracle lists is in it. Four names of stage 3 are gone, all as on `dev`: `stop_hook_continuation_survives_a_compaction_before_notices_are_stored` was renamed by `dev` to `stop_hook_continuation_survives_a_compaction_caused_by_reply_usage`; `test_on_step_start_at_compact_threshold_triggers_compaction`, `test_on_step_start_at_threshold_with_auto_compact` and `test_on_step_start_below_compact_threshold_does_not_compact` were removed by `dev` with the step-start compaction (replaced by `test_on_step_start_never_stops_for_compaction` and the three `context_policy_*` tests). None of the four is in the oracle. 26 oracle names are still missing (stages 5 and 6).
+
+## Commit, remerge diff, CI (task 5.5)
+
+Merge commit `e6c21ea80` (parents `1090caf59`, `2b43608a4`), tagged `merge-stage-4` locally, pushed (`1090caf59..e6c21ea80`).
+
+`git show --remerge-diff HEAD --stat`:
+
+```
+ .../crates/agent-runtime/knowledge/README.md.json  |  52 ---
+ .../agent-runtime/knowledge/delegation.md.json     | 105 ------
+ .../agent-runtime/knowledge/execution.md.json      | 159 --------
+ Cargo.lock                                         |   1 -
+ crates/agent-delegation/src/core.rs                |   4 +-
+ crates/agent-kernel/knowledge/README.md            |  14 +-
+ crates/agent-kernel/knowledge/execution.md         |  14 +-
+ crates/agent-kernel/src/agent/agent_config.rs      |   8 +-
+ .../src/agent/execution/transitions.rs             |  32 +-
+ crates/agent-kernel/src/agent/execution/turn.rs    |   2 +-
+ .../agent-kernel/src/agent/handle/handoff_steps.rs |  10 +-
+ .../src/agent/history_consistency_tests.rs         | 137 +------
+ .../src/middleware/middleware_driver.rs            |  14 +-
+ crates/agent-kernel/src/middleware/mod.rs          |   4 +-
+ crates/agent-kernel/src/session/mod.rs             |  11 +-
+ crates/agent-kernel/src/session/summary_fit.rs     |   2 +-
+ crates/agent-kernel/src/test_utils/mod.rs          |   4 +-
+ crates/agent-kernel/src/test_utils/stand_ins.rs    |  77 +++-
+ crates/agent-middleware/src/context.rs             |  26 +-
+ crates/agent-middleware/src/mode_history_tests.rs  |   6 +-
+ crates/agent-runtime/src/middleware/mod.rs         |  66 ----
+ crates/agent-services/knowledge/sessions.md        |   7 +-
+ crates/agent-worktree/src/lib.rs                   | 402 ---------------------
+ crates/workspace-hack/Cargo.toml                   |  39 +-
+ .../records/stage-4.md                             |  80 ++++
+ .../changes/merge-runtime-split-into-dev/tasks.md  |  12 +-
+ .../deviations.md                                  |   1 +
+ scripts/agent-kernel-allowance.json                |   2 +-
+ scripts/agent-kernel-public-api.txt                |  18 +
+ 29 files changed, 241 insertions(+), 1068 deletions(-)
+```
+
+Entries that come from `--remerge-diff` merging with plain git, not from hand work: the three evidence deletions; `crates/agent-runtime/src/middleware/mod.rs` (66 deleted: plain git keeps `dev`'s edited file at the old path, the wrapper's `find-renames=30` pairs it with the kernel's); `crates/agent-worktree/src/lib.rs` (402 deleted: the block the branch moved, which plain git puts back in the conflict); and the `session/mod.rs`, `middleware/mod.rs`, `agent_config.rs`, `middleware_driver.rs` lines that mergiraf resolved. `Cargo.lock` and `crates/workspace-hack/Cargo.toml` are the D8 regeneration.
+
+**A finding the baseline did not have, fixed in a follow-up.** The repository-knowledge check of the first run reported `reference_broken` at `crates/agent-kernel/knowledge/execution.md:375`: `dev`'s new text links `delegation.md` in the same directory, and on the branch that note is `crates/agent-delegation/knowledge/delegation.md`. The path check of 5.3 read only `crates/…` paths, not relative links. Commit `d02b775b5` points the link at the delegation package; every relative link of the four notes this stage touched now resolves, and the check run locally (`cargo build -p querymt-agent --example repository_knowledge --features dashboard-server,oauth,zbus-secret-service,systemd-credentials,remote`, then `repository_knowledge --root . check`) gives the 29 findings below.
+
+**The 29 findings**: the baseline's, with three `sessions.md` findings three lines lower (104 to 107, 112 to 115, 96 to 99), because `dev`'s text adds three lines above them in "Three compaction layers". Same records, same sections.
+
+CI (`workflow_dispatch`, `-R querymt/querymt`):
+
+| Workflow | Run | Result |
+|---|---|---|
+| Lint at `e6c21ea80` | [50392831921](https://github.com/querymt/querymt/actions/runs/50392831921) | success |
+| Test Agent at `e6c21ea80` | [50392827027](https://github.com/querymt/querymt/actions/runs/50392827027) | Detect, Clippy, Standalone (upper, lower) success. Tests: `7064 tests run: 7064 passed, 29 skipped` (stage 3: 6993; +75 names of #1381, -4 that `dev` removed or renamed); fails only in the knowledge check, with 30 findings: the 29 above and the broken link. |
+| Lint at `d02b775b5` | [50395192192](https://github.com/querymt/querymt/actions/runs/50395192192) | success |
+| Test Agent at `d02b775b5` | [50395188269](https://github.com/querymt/querymt/actions/runs/50395188269) | Detect, Clippy, Standalone (upper) success. Tests: `7064 passed, 29 skipped`; fails only in the knowledge check with the 29 findings above (the same as the local run). Standalone (lower), attempt 1, hung on the runner's network (checkout 5 min, Rust setup 17 min, then `cargo metadata` in "Disable workspace-hack" for over 30 min; the same step was refused by github.com in stage 3); the run was cancelled and the job re-run: attempt 2 success, that step in 36 s. No failure the baseline does not have. |
+
+The user's go for stage 5: (pending)
