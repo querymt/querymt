@@ -1,0 +1,13 @@
+# StartUi (task 5.10, step 2): the state of the Start page. `select` is the
+# OptionSelect group of `option-select.toml`.
+owner = "ui/QmtApp#"
+file = "src/ui/mod.rs"
+
+[[group]]
+name = "StartUi"
+field = "start"
+doc = "State of the Start page: the workspace and prompt fields, the options panel with its selects, the attachments and the launch in progress."
+fields = [
+    "cwd", "prompt", "options_open", "attachments", "attach_error", "launch", "launch_task",
+    "workspace", "pending_open", "select",
+]

@@ -23,8 +23,12 @@ fn invite_expiry(
 ) -> String {
     rt.zip(url)
         .and_then(|(rt, url)| {
-            let (id, _) = rt.invite_links.iter().find(|(_, link)| *link == url)?;
-            rt.mesh_invites.iter().find(|i| &i.id == id)
+            let (id, _) = rt
+                .mesh_state
+                .invite_links
+                .iter()
+                .find(|(_, link)| *link == url)?;
+            rt.mesh_state.mesh_invites.iter().find(|i| &i.id == id)
         })
         .map_or_else(
             || format!("expires in {ttl_label}"),
@@ -35,10 +39,10 @@ fn invite_expiry(
 impl QmtApp {
     /// Escape or Done: the dialog closes and the created link is forgotten.
     pub(super) fn close_invite_dialog(&mut self, cx: &mut Context<Self>) -> bool {
-        if !std::mem::take(&mut self.invite_form) {
+        if !std::mem::take(&mut self.mesh.invite_form) {
             return false;
         }
-        let agent = self.invite_agent.take();
+        let agent = self.mesh.invite_agent.take();
         if let Some(agent) = agent.or_else(|| self.store.read(cx).primary_agent()) {
             self.store.update(cx, |s, cx| {
                 s.dismiss_invite(&agent, cx);
@@ -53,20 +57,21 @@ impl QmtApp {
         radii: Corners<Pixels>,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
-        if !self.invite_form {
+        if !self.mesh.invite_form {
             return None;
         }
         let p = *palette(cx);
         let store = self.store.read(cx);
         let agent = self
+            .mesh
             .invite_agent
             .as_deref()
             .or_else(|| store.primary_agent_id())?;
         let creating = store.is_pending(agent, "invite");
         let rt = store.runtime(agent);
-        let url = rt.and_then(|rt| rt.last_invite.as_deref());
-        let error = rt.and_then(|rt| rt.invite_error.as_deref());
-        let ttl = self.invite_ttl;
+        let url = rt.and_then(|rt| rt.mesh_state.last_invite.as_deref());
+        let error = rt.and_then(|rt| rt.mesh_state.invite_error.as_deref());
+        let ttl = self.mesh.invite_ttl;
         let ttl_label = INVITE_TTLS
             .iter()
             .find(|(v, _)| *v == ttl)
@@ -165,7 +170,7 @@ impl QmtApp {
                                     .flex_1()
                                     .label(*label)
                                     .on_click(cx.listener(move |this, _, _, cx| {
-                                        this.invite_ttl = v;
+                                        this.mesh.invite_ttl = v;
                                         cx.notify();
                                     }))
                             },
@@ -239,9 +244,9 @@ mod tests {
         let mut store = crate::store::automations::schedule_ui_fixture();
         let (rpc, requests) = store.rpc_for_test("test-agent");
         let rt = store.runtime_mut_for_test("test-agent");
-        rt.state = crate::store::ConnState::Connected;
-        rt.capabilities = Some(json!({ "features": { "mesh": true } }));
-        rt.mesh = Some(MeshStatus {
+        rt.connection.state = crate::store::ConnState::Connected;
+        rt.connection.capabilities = Some(json!({ "features": { "mesh": true } }));
+        rt.mesh_state.mesh = Some(MeshStatus {
             enabled: true,
             hostname: Some("studio.local".into()),
             ..Default::default()
@@ -359,7 +364,7 @@ mod tests {
     #[gpui_kit::test]
     fn mesh_invite_failure_shows_in_place_and_keeps_the_choices(cx: &mut TestAppContext) {
         let r = rig(cx);
-        cx.update(|cx| r.app.update(cx, |app, _| app.invite_ttl = "168h"));
+        cx.update(|cx| r.app.update(cx, |app, _| app.mesh.invite_ttl = "168h"));
         click(cx, &r, "invite-create");
         let create = request(&r);
         assert_eq!(create["params"]["ttl"], "168h");
@@ -371,7 +376,7 @@ mod tests {
         );
         assert!(drawn(cx, &r, "invite-error"), "the reason is in the dialog");
         assert!(drawn(cx, &r, "invite-create"), "Create invite is back");
-        assert_eq!(cx.update(|cx| r.app.read(cx).invite_ttl), "168h");
+        assert_eq!(cx.update(|cx| r.app.read(cx).mesh.invite_ttl), "168h");
         // The page banner stays out of it.
         let banner = cx.update(|cx| {
             r.app
@@ -402,7 +407,7 @@ mod tests {
         let shown = cx.update(|cx| {
             r.app.update(cx, |app, cx| {
                 app.show_invite_link("test-agent", "i1", cx);
-                app.invite_form
+                app.mesh.invite_form
             })
         });
         assert!(shown);
@@ -414,7 +419,7 @@ mod tests {
         let opened = cx.update(|cx| {
             r.app.update(cx, |app, cx| {
                 app.show_invite_link("test-agent", "older", cx);
-                app.invite_form
+                app.mesh.invite_form
             })
         });
         assert!(!opened);
@@ -427,17 +432,20 @@ mod tests {
             r.app.update(cx, |app, cx| {
                 app.store.update(cx, |s, _| {
                     let rt = s.runtime_mut_for_test("test-agent");
-                    rt.invite_links
+                    rt.mesh_state
+                        .invite_links
                         .insert("i1".into(), "qmt://mesh/join/A".into());
-                    rt.mesh_invites.push(crate::store::MeshInvite {
-                        id: "i1".into(),
-                        mesh_name: Some("studio.local".into()),
-                        expires_at: crate::util::now_ms() / 1000. + 5. * 3600. + 60.,
-                        max_uses: 1,
-                        uses_remaining: 1,
-                        status: "pending".into(),
-                        created_at: 0.,
-                    });
+                    rt.mesh_state
+                        .mesh_invites
+                        .push(crate::store::types::mesh::MeshInvite {
+                            id: "i1".into(),
+                            mesh_name: Some("studio.local".into()),
+                            expires_at: crate::util::now_ms() / 1000. + 5. * 3600. + 60.,
+                            max_uses: 1,
+                            uses_remaining: 1,
+                            status: "pending".into(),
+                            created_at: 0.,
+                        });
                 })
             })
         });

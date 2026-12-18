@@ -244,7 +244,10 @@ impl AgentsStore {
         if !self.supports_delegate_routing(&agent) {
             return;
         }
-        let Some(rpc) = self.runtime(&agent).and_then(|rt| rt.rpc.clone()) else {
+        let Some(rpc) = self
+            .runtime(&agent)
+            .and_then(|rt| rt.connection.rpc.clone())
+        else {
             return;
         };
         let state = self.delegate_state_mut(&agent, &session);
@@ -296,7 +299,10 @@ impl AgentsStore {
     ) {
         let (agent, session) = (key.agent.to_string(), key.session.to_string());
         let key = key.clone();
-        let Some(rpc) = self.runtime(&agent).and_then(|rt| rt.rpc.clone()) else {
+        let Some(rpc) = self
+            .runtime(&agent)
+            .and_then(|rt| rt.connection.rpc.clone())
+        else {
             return;
         };
         let state = self.delegate_state_mut(&agent, &session);
@@ -435,8 +441,8 @@ mod tests {
         let store = cx.new(|cx| {
             let mut store = crate::store::automations::schedule_ui_fixture();
             let rt = store.runtime.get_mut("test-agent").unwrap();
-            rt.rpc = Some(rpc.clone());
-            rt.capabilities = Some(json!({ "methods": [super::GET, super::SET] }));
+            rt.connection.rpc = Some(rpc.clone());
+            rt.connection.capabilities = Some(json!({ "methods": [super::GET, super::SET] }));
             store.install_main_for_test(
                 crate::session::SessionView::new("test-agent", "s", "/w", "t"),
                 cx,

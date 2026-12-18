@@ -1035,3 +1035,65 @@ async fn reselecting_current_binding_is_noop_for_own_peer_id() {
     assert_eq!(transition.current, before);
     assert_eq!(drain_provider_changes(&mut rx), 0);
 }
+
+/// Another peer cannot withdraw the owner's steer: as for a queued
+/// input, the request reports not pending and the steer stays.
+#[tokio::test]
+async fn a_peer_cannot_withdraw_the_owners_steer() {
+    let fixture = ActorFixture::new().await;
+    let session_id = fixture._session_id.clone();
+    let run_id = querymt_agent_core::model::TurnId::new();
+    let mut actor = SessionActor::new(
+        fixture.config.clone(),
+        session_id.clone(),
+        SessionRuntime::new(
+            None,
+            HashMap::new(),
+            querymt_agent_kernel::agent::core::McpToolState::empty(),
+        ),
+    );
+    actor.run = RunSlot::Running(
+        ActiveRun::new(run_id, 1, CancellationToken::new()),
+        TurnAuthority::Local,
+    );
+    let actor_ref = SessionActor::spawn(actor);
+    actor_ref
+        .ask(
+            querymt_agent_kernel::agent::messages::SubmitSessionInput::new(
+                querymt_agent_kernel::agent::turn_control::SubmitInput {
+                    session_id: session_id.clone(),
+                    client_input_id: Some("owner".into()),
+                    expected_run_id: Some(run_id.to_string()),
+                    delivery: querymt_agent_kernel::agent::turn_control::InputDelivery::Steer,
+                    prompt: vec![querymt_agent_kernel::acp::protocol::ContentBlock::from(
+                        "owner",
+                    )],
+                },
+            ),
+        )
+        .await
+        .expect("owner steers");
+    let store = Arc::new(PausedInteractionGrantStore {
+        started: Semaphore::new(0),
+        resume: Semaphore::new(64),
+        changes: broadcast::channel(1).0,
+    });
+    let mut discard =
+        querymt_agent_kernel::agent::messages::DiscardQueuedInput::new("owner".into());
+    discard.authority = PeerTurn::test_authority(PeerGrant::Full, store);
+    assert_eq!(
+        actor_ref.ask(discard).await.unwrap(),
+        querymt_agent_kernel::agent::messages::DiscardQueuedInputResult::NotPending {
+            input_id: "owner".into()
+        }
+    );
+    let status = actor_ref
+        .ask(querymt_agent_kernel::agent::messages::GetRuntimeStatus)
+        .await
+        .unwrap();
+    assert_eq!(status.pending_steering_count, 1, "the owner's steer stays");
+    actor_ref
+        .tell(querymt_agent_kernel::agent::messages::Shutdown)
+        .await
+        .expect("shutdown actor");
+}

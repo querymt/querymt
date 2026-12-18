@@ -160,7 +160,10 @@ fn compute(source: &str, measurer: paint::TextMeasurer, font_size: f64) -> Layou
             ),
             limu::ErrorCode::Limit => Unavailable::TooLarge,
             limu::ErrorCode::Syntax | limu::ErrorCode::Semantic => Unavailable::Syntax,
-            #[allow(unreachable_patterns)]
+            #[allow(
+                unreachable_patterns,
+                reason = "`limu::ErrorCode` is non-exhaustive in other releases"
+            )]
             _ => Unavailable::Syntax,
         })
 }

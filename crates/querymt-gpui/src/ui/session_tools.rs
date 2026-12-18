@@ -1,22 +1,22 @@
-//! The tools sheet of an open session (openspec `attach-session-mcp-servers`,
+//! The tools dialog of an open session (openspec `attach-session-mcp-servers`,
 //! `desktop-session-tools`, design D10, task 7.1).
 //!
 //! The task: see which tools the agent can actually use in this session,
 //! where each comes from, and why a tool that should be there is not. The
-//! sheet lists what `querymt/session/tools` offers, grouped by source
+//! dialog lists what `querymt/session/tools` offers, grouped by source
 //! (built-in, provider, one group per MCP server with its origin and tool
 //! count), and keeps the tools that are left out in a section that is
 //! collapsed until the user opens it, each with its reason. A server that
 //! was skipped or lost its connection is listed with its state and no tools.
 //!
-//! The sheet owns no inventory: it draws [`AgentsStore::tools`], which the
+//! The dialog owns no inventory: it draws [`AgentsStore::tools`], which the
 //! store reloads on `querymt/session/toolsChanged` and after an attached
 //! server change is applied, and re-draws when the store notifies. A failed
 //! read shows its error and a Retry instead of an empty list.
 //!
-//! Where it is offered: the `+` menu of a session's composer and the command
-//! palette, only when the session's agent lists `querymt/session/tools` and
-//! the session is not hosted on another node ([`AgentsStore::offers_tools`]).
+//! Where it is offered: the command palette ("Show tools"), only when the
+//! session's agent lists `querymt/session/tools` and the session is not
+//! hosted on another node ([`AgentsStore::offers_tools`]). The `+` menu does not.
 
 use std::sync::Arc;
 
@@ -39,7 +39,7 @@ use crate::store::mcp_tools::{
 use crate::theme::{Palette, palette};
 
 // ---------------------------------------------------------------------------
-// What the sheet shows, as plain data
+// What the dialog shows, as plain data
 
 /// One offered tool.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -236,9 +236,9 @@ pub(super) fn left_out_rows(inventory: &ToolInventory) -> Vec<LeftOutRow> {
 }
 
 // ---------------------------------------------------------------------------
-// The sheet
+// The dialog
 
-/// What the body of the sheet shows right now.
+/// What the body of the dialog shows right now.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) enum Body {
     /// The first read is running.
@@ -256,7 +256,7 @@ pub(super) enum Body {
     },
 }
 
-/// The tools sheet of one session.
+/// The tools dialog of one session.
 pub(crate) struct SessionTools {
     store: Entity<AgentsStore>,
     key: SessionKey,
@@ -529,14 +529,16 @@ impl Render for SessionTools {
         };
         div()
             .id("session-tools")
-            .size_full()
+            .w_full()
+            .max_h(rems(32.))
             .overflow_y_scroll()
             .child(body)
     }
 }
 
-/// Open the tools sheet of session `key` and read its inventory.
-pub(crate) fn open_tools_sheet(
+/// Open the tools of session `key` and read its inventory. A dialog that
+/// fades in ([`kit::DIALOG_ENTRANCE`]): gpui-kit's side sheet always slides.
+pub(crate) fn open_tools_dialog(
     store: Entity<AgentsStore>,
     key: SessionKey,
     window: &mut Window,
@@ -544,9 +546,15 @@ pub(crate) fn open_tools_sheet(
 ) -> Entity<SessionTools> {
     store.update(cx, |store, cx| store.request_tools(&key, cx).detach());
     let view = cx.new(|cx| SessionTools::new(store, key, cx));
-    window.open_sheet(cx, {
+    window.open_dialog(cx, {
         let view = view.clone();
-        move |sheet, _, _| sheet.title("Tools").size(px(440.)).child(view.clone())
+        move |dialog, _, _| {
+            dialog
+                .title("Tools")
+                .width(px(520.))
+                .entrance(kit::DIALOG_ENTRANCE)
+                .child(view.clone())
+        }
     });
     view
 }
@@ -554,7 +562,8 @@ pub(crate) fn open_tools_sheet(
 // ---------------------------------------------------------------------------
 // Where it is offered
 
-/// The session whose tools the host's composer menu or the palette can show.
+/// The session whose tools the command palette's "Show tools" can show (the
+/// `+` menu does not offer it: the palette, Ctrl/Cmd+Shift+P, does).
 pub(super) fn offered_for<T: super::mcp_composer::McpHost>(
     host: &T,
     cx: &App,
@@ -567,32 +576,6 @@ pub(super) fn offered_for<T: super::mcp_composer::McpHost>(
     }
 }
 
-/// "Show tools" at the end of the `+` menu, after the MCP entries (or
-/// directly after "Attach files"), without a separator.
-pub(super) fn add_menu_entry<T: super::mcp_composer::McpHost>(
-    menu: gpui_kit::component::menu::PopupMenu,
-    host: &WeakEntity<T>,
-    cx: &App,
-) -> gpui_kit::component::menu::PopupMenu {
-    use gpui_kit::component::menu::PopupMenuItem;
-    let Some((store, key)) = host
-        .read_with(cx, |host, cx| {
-            offered_for(host, cx).map(|key| (host.mcp_store().clone(), key))
-        })
-        .ok()
-        .flatten()
-    else {
-        return menu;
-    };
-    menu.item(
-        PopupMenuItem::new("Show tools")
-            .icon(gpui_kit::component::Icon::new(IconName::Wrench))
-            .on_click(move |_, window, cx| {
-                open_tools_sheet(store.clone(), key.clone(), window, cx);
-            }),
-    )
-}
-
 #[cfg(test)]
 mod tests {
     use gpui_kit::AppContext as _;
@@ -600,7 +583,7 @@ mod tests {
     use serde_json::{Value, json};
 
     use super::{
-        Body, GroupState, SessionTools, groups, left_out_rows, offered_for, open_tools_sheet,
+        Body, GroupState, SessionTools, groups, left_out_rows, offered_for, open_tools_dialog,
     };
     use crate::store::mcp_notice::SkippedKind;
     use crate::store::mcp_tools::{Origin, ToolInventory};
@@ -622,13 +605,13 @@ mod tests {
         tool(name, json!({ "kind": "mcp", "server": server }))
     }
 
-    /// Open the sheet for the rig's session and let the first read go out.
+    /// Open the dialog for the rig's session and let the first read go out.
     fn open(rig: &Rig, cx: &mut gpui_kit::TestAppContext) -> gpui_kit::Entity<SessionTools> {
         let store = rig.store.clone();
         let key = rig.key.clone();
         let view = cx
             .update_window(rig.handle, |_, window, cx| {
-                let view = open_tools_sheet(store, key, window, cx);
+                let view = open_tools_dialog(store, key, window, cx);
                 window.render_frame(cx);
                 view
             })
@@ -673,19 +656,19 @@ mod tests {
     }
 
     /// Spec "Open the tools view": the app calls `querymt/session/tools` for
-    /// the session and shows the result. The `+` menu and the palette offer
+    /// the session and shows the result. The command palette offers
     /// it for the pane's session (the palette's own test is in keys.rs).
     #[gpui_kit::test]
     fn open_the_tools_view(cx: &mut gpui_kit::TestAppContext) {
         let rig = rig(cx, Setup::works());
         rig.show(cx);
         let offered = cx.update(|cx| offered_for(rig.app.read(cx).pane.read(cx), cx));
-        assert_eq!(offered, Some(rig.key.clone()), "the menu offers it");
+        assert_eq!(offered, Some(rig.key.clone()), "the palette offers it");
         // The start page has no session to show.
         assert_eq!(
             cx.update(|cx| offered_for(rig.app.read(cx), cx)),
             None,
-            "not on the start page's menu"
+            "not for the start page"
         );
 
         let view = open(&rig, cx);
@@ -708,7 +691,7 @@ mod tests {
         let mut vcx = gpui_kit::VisualTestContext::from_window(rig.handle, cx);
         assert!(
             vcx.debug_bounds("tools-group-builtin").is_some(),
-            "the group is drawn in the sheet"
+            "the group is drawn in the dialog"
         );
     }
 
@@ -767,7 +750,10 @@ mod tests {
         let rig = rig(cx, Setup::works());
         cx.update(|cx| {
             rig.store.update(cx, |store, _| {
-                store.runtime_mut_for_test("test-agent").capabilities =
+                store
+                    .runtime_mut_for_test("test-agent")
+                    .connection
+                    .capabilities =
                     Some(json!({ "methods": [], "features": { "session_mcp_replace": true } }));
             })
         });
@@ -1018,7 +1004,7 @@ mod tests {
             shown.iter().map(|g| g.title.as_str()).collect::<Vec<_>>(),
             ["Built-in", "docs"]
         );
-        // And it is drawn, without reopening the sheet.
+        // And it is drawn, without reopening the dialog.
         draw(&rig, cx);
         let mut vcx = gpui_kit::VisualTestContext::from_window(rig.handle, cx);
         assert!(vcx.debug_bounds("tools-group-server:docs").is_some());

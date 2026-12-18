@@ -6849,3 +6849,4 @@ The `before` reading of scripts 2, 3 and 4 (`final-s2..s4-sccache-before.txt`) i
 | Stage | Old `production_lines` | New | Three files that grew most | `test_support_items` added |
 |---|---|---|---|---|
 | 1 (`632b975b0`, #1342) | 48259 | 48311 | `agent/execution/tool_calls.rs` 2144 to 2196 (+52: `dev`'s `accept_review` and the `acceptReview` prompt meta, read from the tool state); no other kernel file changed | 0 |
+| 2 (`d0af88356`, #1370, rmcp 3.15.0) | 48311 | 48543 | `agent/session_actor.rs` 4105 to 4256 (+151), `agent/turn_control.rs` 255 to 308 (+53), `agent/execution/stage.rs` 697 to 718 (+21): `dev`'s steer withdrawal and the run-end wait of #1300; the rest +7 (`execution/mod.rs` +5, `report.rs` and `ext_methods.rs` +1 each for `steering_discard`). Public items 2190 to 2193: `SteeringInbox::{close_if_empty, is_accepting, withdraw}`, `pub` as on `dev` | 0 |

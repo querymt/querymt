@@ -1,0 +1,1000 @@
+use super::*;
+
+impl SessionPane {
+    /// The per-frame render context the transcript rows are built from.
+    fn render_ctx(
+        &self,
+        open: &crate::session::open::OpenSession,
+        p: Palette,
+        window: &Window,
+        cx: &Context<Self>,
+    ) -> Rc<RenderCtx> {
+        let store = self.store.read(cx);
+        let view = &open.view;
+        let (running, loading) = (view.running(), view.loading);
+        let skey = SessionKey::new(&view.agent_id, &view.session_id);
+        let turn_end = view.turn_ends();
+        let reverted_from = view.reverted_from();
+        // Desktop: forks only from settled, live turns while nothing else runs.
+        let fork_ready = store.session_supports_fork(&skey, cx)
+            && !store.fork_pending(&skey)
+            && !running
+            && !loading
+            && !view.undo_pending;
+        let fork_points: HashSet<usize> = if fork_ready {
+            turn_end
+                .keys()
+                .copied()
+                .filter(|ix| reverted_from.is_none_or(|r| *ix < r))
+                .filter(|ix| view.fork_point(*ix).is_some())
+                .collect()
+        } else {
+            HashSet::new()
+        };
+        let diff_open = self
+            .turn_diff_range(cx)
+            .and_then(|r| turn_end.keys().copied().filter(|ix| r.contains(ix)).max());
+        let diff_card_h = diff_card_heights(
+            &self.items.diff_cards,
+            &self.items.expanded,
+            self.density,
+            window,
+            cx,
+        );
+        Rc::new(RenderCtx {
+            p,
+            syntax: crate::theme::syntax(&p),
+            weak: cx.entity().downgrade(),
+            density: self.density,
+            smooth_scroll: self.smooth_scroll.clone(),
+            expanded: self.items.expanded.clone(),
+            running,
+            last_turn_start: view.last_turn_start(),
+            last_ix: view.items.len().saturating_sub(1),
+            turn_end,
+            copied: self.items.copied.clone(),
+            block_scrolls: self.transcript.block_scrolls.clone(),
+            diff_card_h,
+            diff_cards: self.items.diff_cards.clone(),
+            cwd: view.cwd.clone(),
+            turn_user: view.turn_users(),
+            undo_ready: open.supports_undo() && !running && !loading && !view.undo_pending,
+            undoable: view.undoable(),
+            redo_target: view.redo_target().map(str::to_owned),
+            fork_points,
+            diff_open,
+            reverted_from,
+            agent_id: view.agent_id.clone(),
+            delegations: view.delegations.clone(),
+            stream_fade: store.prefs().stream_fade.unwrap_or(true),
+            md: self.transcript.md.clone(),
+            references: Some(md::ReferenceLinks {
+                store: self.store.downgrade(),
+                pane: cx.entity().downgrade(),
+                session: skey,
+            }),
+            tool_content: open.supports_tool_content(),
+            developer: store.prefs().developer_mode,
+            rem: window.rem_size(),
+            sans: kit::sans_family(cx),
+            mono: kit::mono_family(cx),
+            mono_scale: kit::mono_scale(cx),
+            radius: kit::radius(cx),
+        })
+    }
+
+    /// The page of a session that failed to load before showing anything: the
+    /// message, Retry, and the details to show or copy.
+    fn load_error_view(
+        &self,
+        err: String,
+        error_details: Option<String>,
+        p: &Palette,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let details_open = self.items.expanded.contains(ERROR_DETAILS_KEY);
+        let copied = self.items.copied.as_deref() == Some(COPIED_ERROR_DETAILS);
+        let details_panel = error_details.clone().filter(|_| details_open).map(|text| {
+            div()
+                .id("load-error-details")
+                .w_full()
+                .max_w(px(self.density.column_max()))
+                .max_h(px(320.))
+                .overflow_y_scroll()
+                .px_4()
+                .py_3()
+                .rounded(px(10.))
+                .bg(p.card)
+                .border_1()
+                .border_color(p.border)
+                .font_family(kit::mono_family(cx))
+                .text_size(kit::mono_px(cx, 12.))
+                .text_color(p.muted)
+                .whitespace_normal()
+                .children(
+                    text.lines()
+                        .map(|l| div().min_h(px(14.)).child(l.to_string()))
+                        .collect::<Vec<_>>(),
+                )
+                .map(|el| self.smooth_scroll.region("load-error-details", el))
+        });
+        let actions = h_flex()
+            .gap_2()
+            .child(
+                kit::button("retry-load")
+                    .label("Retry")
+                    .on_click(cx.listener(|this, _, _, cx| this.reload(cx))),
+            )
+            .when_some(error_details, |el, text| {
+                el.child(
+                    kit::button("toggle-load-error-details")
+                        .label(if details_open {
+                            "Hide details"
+                        } else {
+                            "Show details"
+                        })
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            if !this.items.expanded.remove(ERROR_DETAILS_KEY) {
+                                this.items.expanded.insert(ERROR_DETAILS_KEY.into());
+                            }
+                            cx.notify();
+                        })),
+                )
+                .child(
+                    kit::button("copy-load-error-details")
+                        .icon(if copied {
+                            IconName::Check
+                        } else {
+                            IconName::Copy
+                        })
+                        .label(if copied { "Copied" } else { "Copy details" })
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            cx.write_to_clipboard(ClipboardItem::new_string(text.clone()));
+                            this.flash_copied(COPIED_ERROR_DETAILS.into(), cx);
+                        })),
+                )
+            });
+        v_flex()
+            .flex_1()
+            .items_center()
+            .justify_center()
+            .gap_3()
+            .px_8()
+            .text_sm()
+            .text_color(p.danger)
+            .child(kit::icon(IconName::CircleAlert, 18., p.danger))
+            .child(div().text_center().child(err))
+            .child(actions)
+            .children(details_panel)
+            .into_any_element()
+    }
+
+    /// The transcript list: the earlier-turns strip, the virtualized rows, the
+    /// top fade and the find bar.
+    fn transcript_list(
+        &self,
+        rc: &Rc<RenderCtx>,
+        (history_loading, history_error): (bool, Option<String>),
+        find_bar: Option<AnyElement>,
+        p: &Palette,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let items = self.transcript.items.clone();
+        let composer_h = self.transcript.composer_h.get();
+        let rc2 = rc.clone();
+        let render_items = items;
+        // Telemetry: time each row built and the transcript's frame.
+        let timed = crate::telemetry::enabled();
+        let row_probe = self.transcript.probe.clone();
+        div()
+            .relative()
+            .flex_1()
+            .min_h_0()
+            .child(
+                v_flex()
+                    .size_full()
+                    .when(history_loading || history_error.is_some(), |el| {
+                        el.child(
+                            h_flex()
+                                .flex_none()
+                                .justify_center()
+                                .gap_2()
+                                .py_1p5()
+                                .text_xs()
+                                .text_color(p.dim)
+                                .map(|el| match &history_error {
+                                    Some(err) if !history_loading => el
+                                        .child(
+                                            div().text_color(p.danger).truncate().child(format!(
+                                                "Could not load earlier turns: {err}"
+                                            )),
+                                        )
+                                        .child(
+                                            kit::button("history-retry")
+                                                .xsmall()
+                                                .ghost()
+                                                .label("Retry")
+                                                .on_click(cx.listener(|this, _, _, cx| {
+                                                    this.retry_older(cx)
+                                                })),
+                                        ),
+                                    _ => el
+                                        .child(kit::spinner("history-loading", 12., p.dim))
+                                        .child("Loading earlier turns…"),
+                                }),
+                        )
+                    })
+                    .child(
+                        div()
+                            .relative()
+                            .flex_1()
+                            .min_h_0()
+                            .w_full()
+                            .child(
+                                self.smooth_scroll.region(
+                                    "transcript",
+                                    list(self.transcript.list.clone(), move |ix, _, _| {
+                                        let row = render_items.borrow().get(ix).cloned();
+                                        match row {
+                                            Some(row) => {
+                                                let started = timed.then(crate::util::now_ms);
+                                                rc2.md.begin_row(&row.key);
+                                                let el = render_row(&row, &rc2);
+                                                rc2.md.end_row();
+                                                if let Some(started) = started {
+                                                    row_probe.borrow_mut().row_built(&row, started);
+                                                }
+                                                el
+                                            }
+                                            None => div().into_any_element(),
+                                        }
+                                    })
+                                    .size_full()
+                                    // Top: start below the fade, so nothing is dimmed at rest.
+                                    // Bottom: the composer floats over the list's end, so the
+                                    // last message can scroll above it.
+                                    .pt(px(TRANSCRIPT_TOP_FADE_H))
+                                    .pb(px(composer_h)),
+                                ),
+                            )
+                            // Telemetry: sample the list after its layout (siblings
+                            // prepaint in order). Absent unless export is on.
+                            .when(crate::telemetry::enabled(), |el| {
+                                let list = self.transcript.list.clone();
+                                let probe = self.transcript.probe.clone();
+                                let smooth = self.smooth_scroll.clone();
+                                el.child(
+                                    canvas(
+                                        move |_, _, _| {
+                                            sample_transcript(&list, &probe, &smooth, composer_h)
+                                        },
+                                        |_, _, _, _| {},
+                                    )
+                                    .absolute()
+                                    .size_0(),
+                                )
+                            })
+                            // Same layered falloff as the composer halo: each copy
+                            // fades from the background to transparent, and stacking
+                            // them builds the dense edge. Plain divs have no hitbox,
+                            // so the wheel still reaches the list.
+                            // On a material there is no background colour to
+                            // fade to, so there is no fade.
+                            .children((0..if self.glass { 0 } else { COMPOSER_HALO_LAYERS }).map(
+                                |_| {
+                                    div()
+                                        .absolute()
+                                        .top_0()
+                                        .left_0()
+                                        .right_0()
+                                        .h(px(TRANSCRIPT_TOP_FADE_H))
+                                        .bg(linear_gradient(
+                                            180.,
+                                            linear_color_stop(p.bg, 0.),
+                                            linear_color_stop(p.bg.opacity(0.), 1.),
+                                        ))
+                                },
+                            ))
+                            // Over the fade, so nothing covers it.
+                            .when_some(find_bar, |el, bar| el.child(bar)),
+                    ),
+            )
+            .into_any_element()
+    }
+
+    /// The activity bar of the dock: what the agent is doing, or that input is
+    /// needed; its tooltip holds the full command and how to cancel.
+    fn activity_bar(
+        running: bool,
+        waiting: bool,
+        (act_title, act_preview, act_full): (&str, &Option<String>, &Option<String>),
+        p: Palette,
+        glass: bool,
+        cx: &mut Context<Self>,
+    ) -> Option<Stateful<Div>> {
+        (running || waiting).then(|| {
+            let tip_cmd = if waiting {
+                None
+            } else {
+                act_full.clone().or_else(|| act_preview.clone())
+            };
+            let can_cancel = running && !waiting;
+            let (dim, mono) = (p.dim, kit::mono_family(cx));
+            halo_pill(h_flex().id("activity-bar"), &p, glass)
+                .min_w_0()
+                .max_w_full()
+                .gap_2()
+                .px(px(11.))
+                .child(if waiting {
+                    kit::icon(IconName::MessageCircleQuestionMark, 14., p.accent).into_any_element()
+                } else {
+                    kit::spinner("activity-spin", 14., p.muted).into_any_element()
+                })
+                .child(
+                    h_flex()
+                        .min_w_0()
+                        .text_size(kit::rpx(12.5))
+                        .font_semibold()
+                        .text_color(p.text)
+                        .child(div().flex_none().child(if waiting {
+                            "Input needed".to_string()
+                        } else {
+                            act_title.to_string()
+                        }))
+                        .when_some(act_preview.clone().filter(|_| !waiting), |el, pv| {
+                            el.child(
+                                div()
+                                    .min_w_0()
+                                    .truncate()
+                                    .font_weight(FontWeight::NORMAL)
+                                    .text_color(p.dim)
+                                    .child(format!(" · {pv}")),
+                            )
+                        }),
+                )
+                .when(waiting, |el| {
+                    el.child(
+                        div()
+                            .flex_none()
+                            .text_size(kit::rpx(11.2))
+                            .text_color(p.dim)
+                            .child("Respond below to continue."),
+                    )
+                })
+                .when(can_cancel || tip_cmd.is_some(), |el| {
+                    el.tooltip(move |window, cx| {
+                        let cmd = tip_cmd.clone();
+                        let mono = mono.clone();
+                        Tooltip::element(move |_, _| {
+                            v_flex()
+                                .max_w(px(512.))
+                                .gap_1()
+                                .when_some(cmd.clone(), |el, c| {
+                                    el.child(div().font_family(mono.clone()).text_xs().child(c))
+                                })
+                                .when(can_cancel, |el| {
+                                    el.child(div().text_color(dim).child("Double Esc to cancel"))
+                                })
+                        })
+                        .build(window, cx)
+                    })
+                })
+        })
+    }
+
+    /// The bubble that counts the messages waiting to be sent; clicking it opens
+    /// the waiting panel.
+    fn waiting_bubble(
+        count: usize,
+        waiting_open: bool,
+        p: Palette,
+        glass: bool,
+        cx: &mut Context<Self>,
+    ) -> Option<Stateful<Div>> {
+        (count > 0).then(|| {
+            let (text, hover) = (p.text, p.card_hover);
+            let hint = format!(
+                "{count} waiting {}",
+                if count == 1 { "message" } else { "messages" }
+            );
+            halo_pill(h_flex().id("waiting-bubble"), &p, glass)
+                .gap(px(6.4))
+                .px(px(9.6))
+                .cursor_pointer()
+                .when(waiting_open, |el| {
+                    el.text_color(text)
+                        .bg(if glass { hover } else { p.bg.blend(hover) })
+                })
+                .hover(move |s| s.text_color(text).bg(hover))
+                .tooltip(move |window, cx| kit::wrap_tip(hint.clone()).build(window, cx))
+                .child(kit::icon(
+                    IconName::Clock,
+                    14.,
+                    if waiting_open { p.text } else { p.muted },
+                ))
+                .child(
+                    div()
+                        .text_size(kit::rpx(12.5))
+                        .font_semibold()
+                        .text_color(p.text)
+                        .child(count.to_string()),
+                )
+                .on_click(cx.listener(|this, _, _, cx| {
+                    this.chrome.waiting_open = !this.chrome.waiting_open;
+                    cx.notify();
+                }))
+        })
+    }
+
+    /// The panel under the waiting bubble: each message waiting to be sent, and
+    /// the way to remove a queued one, and (`can_withdraw`) to withdraw
+    /// steering the run accepted and has not applied yet.
+    fn waiting_panel(
+        &self,
+        pending_inputs: &[crate::session::PendingInput],
+        waiting_open: bool,
+        (can_discard, can_withdraw): (bool, bool),
+        p: Palette,
+        cx: &mut Context<Self>,
+    ) -> Option<Stateful<Div>> {
+        (waiting_open && !pending_inputs.is_empty()).then(|| {
+            let rows = pending_inputs.iter().map(|input| {
+                let queue =
+                    Delivery::from_input_state_name(&input.delivery) == Some(Delivery::Queue);
+                let mut state = input.state.clone();
+                if let Some(first) = state.get_mut(0..1) {
+                    first.make_ascii_uppercase();
+                }
+                let removable = if queue {
+                    input.state == "queued" && can_discard
+                } else {
+                    input.state == "accepted" && can_withdraw
+                };
+                let remove_tip = if queue {
+                    "Remove queued message"
+                } else {
+                    "Remove steering message"
+                };
+                let id = input.input_id.clone();
+                let busy = input.discard_pending;
+                // Copy a waiting message's text (queued, or steering the run
+                // accepted): only when its text is known, never the
+                // attachments placeholder.
+                let copy = (matches!(input.state.as_str(), "queued" | "accepted")
+                    && !input.text.is_empty())
+                .then(|| {
+                    let selector = format!("waiting-copy-{id}");
+                    let (button, hand) = (
+                        format!("waiting-copy-button-{id}"),
+                        format!("waiting-copy-hand-{id}"),
+                    );
+                    div()
+                        .flex_none()
+                        .size(px(24.))
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .debug_selector(move || selector)
+                        .child(
+                            // The copy button (its icon and padding, copied or
+                            // not) shows the pointer like Remove: its ghost
+                            // button sets the arrow, and a later request on
+                            // the same area wins, so a pointer layer over
+                            // exactly the button (no listeners: clicks and the
+                            // tooltip still reach it).
+                            div()
+                                .relative()
+                                .debug_selector(move || button)
+                                .child(kit::copy_button(
+                                    kit::keyed("waiting-copy", id.clone()),
+                                    input.text.clone(),
+                                    "Copy message",
+                                ))
+                                .child(
+                                    div()
+                                        .absolute()
+                                        .inset_0()
+                                        .cursor_pointer()
+                                        .debug_selector(move || hand),
+                                ),
+                        )
+                });
+                h_flex()
+                    .min_h(px(32.))
+                    .items_start()
+                    .gap_2()
+                    .pl_2()
+                    .pr(px(6.))
+                    .py_1()
+                    .rounded(px(8.))
+                    .bg(p.card)
+                    .child(
+                        h_flex()
+                            .flex_none()
+                            .gap_1()
+                            .h(px(20.))
+                            .text_size(kit::rpx(10.2))
+                            .font_semibold()
+                            .text_color(p.warn)
+                            .child(kit::icon(
+                                if queue {
+                                    IconName::Plus
+                                } else {
+                                    IconName::Navigation
+                                },
+                                12.,
+                                p.warn,
+                            ))
+                            .child(state),
+                    )
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .text_size(kit::rpx(11.8))
+                            .line_height(kit::rpx(20.))
+                            .text_color(p.text)
+                            .child(if input.text.is_empty() {
+                                format!("{} attachment(s)", input.attachments)
+                            } else {
+                                input.text.clone()
+                            }),
+                    )
+                    .children(copy)
+                    .when(removable, |el| {
+                        let selector = format!("waiting-rm-{id}");
+                        el.child(
+                            div()
+                                .id(kit::keyed("waiting-rm", id.clone()))
+                                .debug_selector(move || selector)
+                                .flex_none()
+                                .size(px(24.))
+                                .flex()
+                                .items_center()
+                                .justify_center()
+                                .rounded(px(8.))
+                                .when(busy, |el| el.opacity(0.45))
+                                .when(!busy, |el| {
+                                    el.cursor_pointer().hover(move |s| s.bg(p.card_hover))
+                                })
+                                .tooltip(move |window, cx| {
+                                    kit::wrap_tip(remove_tip).build(window, cx)
+                                })
+                                .child(kit::icon(IconName::X, 13., p.dim))
+                                .on_click(cx.listener(move |this, _, _, cx| {
+                                    this.discard_queued(&id, cx);
+                                })),
+                        )
+                    })
+            });
+            v_flex()
+                .id("waiting-panel")
+                .occlude()
+                .w_full()
+                .p(px(5.))
+                .rounded(px(12.))
+                .border_1()
+                .border_color(p.border)
+                .bg(kit::overlay_fill(&p))
+                .when(p.overlay_shadow(), |el| el.shadow_lg())
+                .child(
+                    v_flex()
+                        .id("waiting-list")
+                        .max_h(px(256.))
+                        .overflow_y_scroll()
+                        .gap(px(3.))
+                        .children(rows)
+                        .map(|el| self.smooth_scroll.region("waiting-list", el)),
+                )
+        })
+    }
+
+    /// What floats over the transcript's end: the MCP and reconnect notices, the
+    /// request cards, the dock and the composer, on a fade.
+    fn floating_bottom(
+        &mut self,
+        view: &SessionView,
+        (requests, key): (&[String], &str),
+        (dock, control): (Div, bool),
+        p: Palette,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Div {
+        let mcp_notice = self.mcp_notice(&p, cx);
+        let reconnect_notice = self.reconnect_notice(view, &p, cx);
+        let request_cards: Vec<AnyElement> = requests
+            .iter()
+            .filter_map(|k| {
+                self.cards.update(cx, |cards, cx| {
+                    cards.request_card(k, false, false, p, window, cx)
+                })
+            })
+            .collect();
+        // Requests stack above the composer, growing upward over the
+        // transcript. A long one (a big elicitation form) is capped at half the
+        // window and scrolls from its top; it takes the wheel itself instead of
+        // letting it fall through to the transcript underneath.
+        // The cap follows the window: the column above holds its content's
+        // height, so a relative max height would have nothing to resolve to.
+        // Keyed by the session: another session's cards start at their top.
+        let request_cards_id = SharedString::from(format!("request-cards-{key}"));
+        let request_cards = (!request_cards.is_empty()).then(|| {
+            let list = v_flex()
+                .id(request_cards_id.clone())
+                .debug_selector(|| "request-cards".into())
+                .occlude()
+                .w_full()
+                .max_h(window.viewport_size().height * REQUEST_CARDS_MAX_FRACTION)
+                .overflow_y_scroll()
+                .gap_2()
+                .children(
+                    request_cards
+                        .into_iter()
+                        .map(|card| div().flex_none().w_full().child(card)),
+                );
+            self.smooth_scroll
+                .region(request_cards_id, list)
+                .into_any_element()
+        });
+        // A read-only session (worktree handed off or archived) shows why
+        // instead of a composer (desktop `describeSessionAccess`).
+        let read_only = view.access.as_ref().map(|a| a.describe());
+        let composer = match read_only {
+            Some(text) => h_flex()
+                .w_full()
+                .gap_2()
+                .px_4()
+                .py_3()
+                .rounded(px(14.))
+                .bg(kit::overlay_fill(&p))
+                .border_1()
+                .border_color(p.border)
+                .text_sm()
+                .text_color(p.muted)
+                .child(kit::icon(IconName::Lock, 14., p.muted))
+                .child(div().flex_1().min_w_0().child(text)),
+            None => self.session_composer(view, control, &p, window, cx),
+        };
+        // A soft halo in the page background color around the composer: text
+        // scrolling under it dissolves instead of meeting a hard edge.
+        let halo = vec![
+            BoxShadow {
+                color: if self.glass { p.bg.opacity(0.) } else { p.bg },
+                offset: point(px(0.), px(0.)),
+                blur_radius: px(COMPOSER_HALO_BLUR),
+                spread_radius: px(COMPOSER_HALO_SPREAD),
+                inset: false
+            };
+            COMPOSER_HALO_LAYERS
+        ];
+        let composer = if read_only.is_some() {
+            div().id("session-read-only").child(composer).shadow(halo)
+        } else {
+            start::drop_zone("session-drop", composer, &p, cx).shadow(halo)
+        };
+        // Measure the floating area; re-render once when its height changes.
+        let measure = {
+            let (cell, weak) = (self.transcript.composer_h.clone(), cx.entity().downgrade());
+            canvas(
+                move |bounds, window, _| {
+                    let h = f32::from(bounds.size.height);
+                    if (cell.get() - h).abs() > 0.5 {
+                        cell.set(h);
+                        window.on_next_frame(move |_, cx| {
+                            let _ = weak.update(cx, |_, cx| cx.notify());
+                        });
+                    }
+                },
+                |_, _, _, _| {},
+            )
+            .absolute()
+            .inset_0()
+        };
+        // Floats over the transcript's end. The fade runs from transparent at
+        // the top to the page background behind the composer; plain divs
+        // have no hitbox, so the wheel over the fade still reaches the list.
+        div()
+            .absolute()
+            .left_0()
+            .right_0()
+            .bottom_0()
+            .flex()
+            .justify_center()
+            .px(px(self.density.row_pad()))
+            .pb_4()
+            .pt(px(COMPOSER_FADE_H))
+            // Fades in over the top strip, then stays a partial veil so text
+            // that scrolled past is still faintly visible beside and below.
+            .bg(linear_gradient(
+                180.,
+                linear_color_stop(p.bg.opacity(0.), 0.),
+                linear_color_stop(
+                    p.bg.opacity(if self.glass { 0. } else { COMPOSER_VEIL }),
+                    0.35,
+                ),
+            ))
+            .child(measure)
+            .child(
+                v_flex()
+                    .w_full()
+                    .max_w(px(self.density.column_max()))
+                    .gap_2()
+                    .children(mcp_notice)
+                    .children(request_cards)
+                    .child(dock)
+                    .children(reconnect_notice)
+                    .child(self.smooth_scroll.region("composer", composer)),
+            )
+    }
+
+    pub(super) fn render_session(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement {
+        let p = self.palette(cx);
+        let find_bar = self.find_bar(&p, cx);
+        self.sync_diff_cards(cx);
+        let Some(session) = self.session.clone() else {
+            return div().into_any_element();
+        };
+        let open = session.read(cx);
+        let view = &open.view;
+
+        let key = format!("{}/{}", view.agent_id, view.session_id);
+        let (agent_id, session_id) = (view.agent_id.clone(), view.session_id.clone());
+        let control = open.can_control_run();
+        let can_discard = control && open.can_discard_queued();
+        let can_withdraw = control && open.can_withdraw_steering();
+        let running = view.running();
+        let loading = view.loading;
+        let error = view.error.clone();
+        let error_details = view.error_details.clone();
+        if !view.loading {
+            crate::telemetry::session_rendered(&view.session_id, view.items.len());
+        }
+        let history_more = view.history_more;
+        let history_loading = view.history_loading;
+        let history_error = view.history_error.clone();
+        let empty = view.items.is_empty();
+        let requests: Vec<String> = self.cards.read(cx).keys(
+            &inbox::RequestFilter::Session(SessionKey::new(&agent_id, &session_id)),
+            cx,
+        );
+        let (act_title, act_preview) = activity(view);
+        // Untruncated shell command of the running tool, for the bar's tooltip.
+        let act_full = match view.items.last().map(|i| &i.kind) {
+            Some(ItemKind::Work(entries)) => match entries.last() {
+                Some(WorkEntry::Tool(call)) if call.running() => {
+                    call.command().map(|c| workspace_relative(&c, &view.cwd))
+                }
+                _ => None,
+            },
+            _ => None,
+        };
+
+        let rc = self.render_ctx(open, p, window, cx);
+        self.transcript.sync(&key, &view.items, &rc);
+        if !self.transcript.scroll_hooked {
+            self.transcript.scroll_hooked = true;
+            let weak = cx.entity().downgrade();
+            self.transcript.list.set_scroll_handler(move |ev, _, cx| {
+                let _ = weak.update(cx, |this, cx| {
+                    // Near the top: fetch the preceding turns (no-op when none are left).
+                    if ev.visible_range.start <= 2 {
+                        this.load_older(cx);
+                    }
+                    cx.notify()
+                });
+            });
+        }
+
+        // A transcript that doesn't fill the viewport can't be scrolled, so the
+        // scroll handler never fires: keep pulling older pages while the first
+        // item is on screen (after layout; deferred out of render).
+        if history_more
+            && !history_loading
+            && history_error.is_none()
+            && self.transcript.list.item_is_above_viewport(0) == Some(false)
+        {
+            cx.on_next_frame(window, |this, _, cx| this.load_older(cx));
+        }
+
+        // Snapshot what the composer/header need before borrowing self mutably.
+        let view_snapshot = view.shallow();
+
+        // Title, status, and actions live in the title bar (`session_chrome`);
+        // only the context strip stays on the page.
+
+        // ---- transcript
+        let at_bottom = self.transcript.at_bottom();
+        let transcript: AnyElement = if loading && empty {
+            v_flex()
+                .flex_1()
+                .items_center()
+                .justify_center()
+                .gap_2()
+                .text_sm()
+                .text_color(p.dim)
+                .child(kit::spinner("loading", 20., p.accent))
+                .child("Loading transcript…")
+                .into_any_element()
+        } else if let Some(err) = error.clone().filter(|_| empty) {
+            self.load_error_view(err, error_details, &p, cx)
+        } else if empty {
+            v_flex()
+                .flex_1()
+                .items_center()
+                .justify_center()
+                .gap_1()
+                .px_8()
+                .text_color(p.dim)
+                .child(div().text_sm().font_semibold().text_color(p.muted).child("No conversation yet"))
+                .child(div().text_xs().text_center().child("Send a prompt below to start streaming messages, reasoning, and activities into this view."))
+                .into_any_element()
+        } else {
+            self.transcript_list(&rc, (history_loading, history_error), find_bar, &p, cx)
+        };
+
+        // The plan lives in the title bar (`session_chrome`).
+
+        // ---- activity dock (desktop `session-activity-bar-dock`): the
+        // waiting-messages bubble, then the activity bar. Both use the halo
+        // look: a page-coloured fill with a feathered page-coloured glow, or,
+        // over a material, the composer's faint pill (`dock_fill`).
+        let waiting = !requests.is_empty();
+        let glass = self.glass;
+        let activity_bar = Self::activity_bar(
+            running,
+            waiting,
+            (&act_title, &act_preview, &act_full),
+            p,
+            glass,
+            cx,
+        );
+
+        let pending_inputs = view_snapshot.pending_inputs.clone();
+        if pending_inputs.is_empty() {
+            self.chrome.waiting_open = false;
+        }
+        let waiting_open = self.chrome.waiting_open;
+        let count = pending_inputs.len();
+        let waiting_bubble = Self::waiting_bubble(count, waiting_open, p, glass, cx);
+        let waiting_panel = self.waiting_panel(
+            &pending_inputs,
+            waiting_open,
+            (can_discard, can_withdraw),
+            p,
+            cx,
+        );
+        // Desktop `SessionScrollToBottomPill`: pinned to the dock's right end,
+        // on the same row (and baseline) as the activity bar and bubbles.
+        let scroll_pill = (!at_bottom).then(|| {
+            let (hover, text) = (p.card, p.text);
+            halo_pill(div().id("scroll-latest"), &p, glass)
+                .ml_auto()
+                .w(px(32.))
+                .flex()
+                .items_center()
+                .justify_center()
+                .cursor_pointer()
+                .hover(move |s| s.bg(hover).text_color(text))
+                .child(gpui_kit::component::Icon::new(IconName::ChevronDown).size(px(16.)))
+                .tooltip(|window, cx| {
+                    kit::wrap_tip("Scroll to latest message and follow new content")
+                        .build(window, cx)
+                })
+                .on_click(cx.listener(|this, _, _, cx| this.scroll_to_latest(cx)))
+        });
+        // The dock floats in a slot of constant height above the composer:
+        // the measured floating area pads the transcript's end, so a dock that
+        // took space when the activity bar or pill appeared moved the content
+        // (40px at the pill, 29px at the bar). The slot keeps the last message
+        // clear of the dock row; the waiting panel grows upward over the
+        // transcript like a popover.
+        let dock = div()
+            .relative()
+            .flex_none()
+            .h(kit::rpx(DOCK_ROW_H))
+            .debug_selector(|| "dock-row".into())
+            .child(
+                v_flex()
+                    .absolute()
+                    .left_0()
+                    .right_0()
+                    .bottom_0()
+                    .gap_2()
+                    .children(waiting_panel)
+                    .child(
+                        h_flex()
+                            .px_1()
+                            .gap(px(6.4))
+                            .min_w_0()
+                            .children(waiting_bubble)
+                            .children(activity_bar)
+                            .children(scroll_pill),
+                    ),
+            );
+
+        let bottom = self.floating_bottom(
+            &view_snapshot,
+            (&requests, &key),
+            (dock, control),
+            p,
+            window,
+            cx,
+        );
+
+        let chat = v_flex()
+            .size_full()
+            .when(self.density.is_compact(), |el| {
+                el.font_family(kit::SYSTEM_UI)
+            })
+            .when_some(error.filter(|_| !empty), |el, err| {
+                el.child(
+                    h_flex()
+                        .flex_none()
+                        .mx(px(self.density.row_pad()))
+                        .gap_2()
+                        .px_3()
+                        .py_1p5()
+                        .rounded(px(8.))
+                        .bg(p.danger.opacity(0.1))
+                        .text_xs()
+                        .text_color(p.danger)
+                        .child(kit::icon(IconName::CircleAlert, 13., p.danger))
+                        .child(div().flex_1().child(err)),
+                )
+            })
+            .child(
+                div()
+                    .relative()
+                    .flex_1()
+                    .min_h_0()
+                    .flex()
+                    .flex_col()
+                    .child(transcript)
+                    .child(bottom),
+            )
+            .into_any_element();
+        self.with_turn_diff(chat, window, cx)
+    }
+}
+
+/// The pill of the dock row: a page-coloured fill with a feathered glow, or, over
+/// a material, the composer's faint pill (`dock_fill`).
+fn halo_pill(el: Stateful<Div>, p: &Palette, glass: bool) -> Stateful<Div> {
+    let el = el
+        .flex_none()
+        .h(kit::rpx(DOCK_ROW_H))
+        .rounded(px(8.))
+        .text_color(p.muted);
+    let (fill, border) = dock_fill(p, glass);
+    if let Some(border) = border {
+        // No page colour to glow with: a faint pill like the composer.
+        return el.bg(fill).border_1().border_color(border);
+    }
+    el.bg(fill).shadow(vec![
+        BoxShadow {
+            color: p.bg,
+            offset: point(px(0.), px(0.)),
+            blur_radius: px(0.),
+            spread_radius: px(4.),
+            inset: false,
+        },
+        BoxShadow {
+            color: p.bg.opacity(0.85),
+            offset: point(px(0.), px(0.)),
+            blur_radius: px(12.),
+            spread_radius: px(4.),
+            inset: false,
+        },
+        BoxShadow {
+            color: p.bg.opacity(0.5),
+            offset: point(px(0.), px(0.)),
+            blur_radius: px(28.),
+            spread_radius: px(9.),
+            inset: false,
+        },
+    ])
+}

@@ -110,7 +110,7 @@ impl Group {
 
 fn schedule_agents(store: &AgentsStore, method: Option<&str>) -> Vec<(String, String)> {
     store
-        .configs
+        .configs()
         .iter()
         .filter(|c| {
             store.runtime(&c.id).is_some_and(|r| {
@@ -206,7 +206,7 @@ impl QmtApp {
             return;
         };
         let prompt = if self.page == Page::Start {
-            self.prompt.read(cx).value().to_string()
+            self.start.prompt.read(cx).value().to_string()
         } else {
             String::new()
         };
@@ -214,7 +214,7 @@ impl QmtApp {
             agent,
             session,
             prompt,
-            cwd: self.cwd.read(cx).value().to_string(),
+            cwd: self.start.cwd.read(cx).value().to_string(),
         };
         let (store, owner) = (self.store.clone(), cx.entity().downgrade());
         let scroll = self.smooth_scroll.clone();
@@ -516,7 +516,10 @@ impl QmtApp {
         kit::page(content)
     }
 
-    #[allow(clippy::too_many_arguments)]
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "debt: group the parameters into a view struct (ARGUMENT_DEBT in source_budget_tests.rs)"
+    )]
     fn automation_row(
         &self,
         agent: &str,
@@ -857,7 +860,7 @@ fn details(s: &Schedule, row_key: &str, p: &Palette, cx: &App) -> Div {
 /// The session a schedule runs in: peer, title and workspace when known.
 fn target_label(rt: &AgentRuntime, s: &Schedule) -> String {
     let node = s.node_id.as_deref();
-    let session = rt.sessions.iter().find(|x| {
+    let session = rt.catalog.sessions.iter().find(|x| {
         x.id == s.session_public_id && x.remote.as_ref().map(|r| r.node_id.as_str()) == node
     });
     let peer = node.map(|n| {
@@ -1384,7 +1387,7 @@ impl ScheduleForm {
             cx.notify();
         }));
         let time_zones = crate::util::time_zones();
-        let saved = store.read(cx).prefs.schedule_timezone.clone();
+        let saved = store.read(cx).prefs().schedule_timezone.clone();
         let timezone = if time_zones.contains(&saved) {
             saved
         } else {
@@ -1572,6 +1575,7 @@ impl ScheduleForm {
             return (Vec::new(), 0);
         };
         let mut found: Vec<&SessionSummary> = rt
+            .catalog
             .sessions
             .iter()
             .filter(|s| s.root)
@@ -1579,7 +1583,7 @@ impl ScheduleForm {
                 s.remote.as_ref().is_none_or(|remote| {
                     rt.supports_remote_schedules()
                         && remote.connected
-                        && store.prefs.shows_node(Some(&remote.node_id))
+                        && store.prefs().shows_node(Some(&remote.node_id))
                 })
             })
             .filter(|s| {

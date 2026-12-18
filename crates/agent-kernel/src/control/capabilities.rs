@@ -33,6 +33,8 @@ mod tests {
         let capabilities = super::get_capabilities(&agent.handle);
         let wire = serde_json::to_value(&capabilities).expect("serializes");
         assert_eq!(wire["features"]["session_mcp_replace"], true);
+        // `discardQueuedInput` also withdraws a pending steer.
+        assert_eq!(wire["features"]["steering_discard"], true);
 
         // An older agent does not send the flag; clients read it as absent.
         let mut old = wire;

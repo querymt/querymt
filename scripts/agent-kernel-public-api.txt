@@ -843,12 +843,15 @@ agent/turn_control.rs: field struct SubmitInput::session_id
 agent/turn_control.rs: fn impl ActiveRun::new
 agent/turn_control.rs: fn impl RunSignal::starting
 agent/turn_control.rs: fn impl SteeringInbox::begin_closing_and_drain
+agent/turn_control.rs: fn impl SteeringInbox::close_if_empty
 agent/turn_control.rs: fn impl SteeringInbox::discard
 agent/turn_control.rs: fn impl SteeringInbox::drain
+agent/turn_control.rs: fn impl SteeringInbox::is_accepting
 agent/turn_control.rs: fn impl SteeringInbox::new
 agent/turn_control.rs: fn impl SteeringInbox::notified
 agent/turn_control.rs: fn impl SteeringInbox::pending_count
 agent/turn_control.rs: fn impl SteeringInbox::push
+agent/turn_control.rs: fn impl SteeringInbox::withdraw
 agent/turn_control.rs: fn impl TurnControlError::kind
 agent/turn_control.rs: fn now_ms
 agent/turn_control.rs: struct ActiveRun

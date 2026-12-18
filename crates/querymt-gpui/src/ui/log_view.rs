@@ -380,8 +380,9 @@ impl QmtApp {
 
     fn open_log_view(&mut self, scope: LogScope, window: &mut Window, cx: &mut Context<Self>) {
         // One modal at a time: the sheet or menu this comes from closes.
-        self.details = None;
-        self.pane.update(cx, |pane, _| pane.menu_open = false);
+        self.agents.details = None;
+        self.pane
+            .update(cx, |pane, _| pane.chrome.menu_open = false);
         let v = &mut self.log_view;
         v.scope = Some(scope);
         v.expanded.clear();
@@ -401,12 +402,12 @@ impl QmtApp {
     }
 
     fn wire_log(&self, agent: &str, cx: &App) -> Option<Rc<WireLog>> {
-        Some(self.store.read(cx).runtime(agent)?.wire.clone())
+        Some(self.store.read(cx).runtime(agent)?.connection.wire.clone())
     }
 
     fn log_entries<'a>(&self, cx: &'a App) -> Option<&'a std::collections::VecDeque<LogEntry>> {
         let agent = self.log_view.scope.as_ref()?.agent();
-        Some(self.store.read(cx).runtime(agent)?.log.entries())
+        Some(self.store.read(cx).runtime(agent)?.connection.log.entries())
     }
 
     /// Bring the shown rows up to date; returns (rows in the source, title,
@@ -435,7 +436,7 @@ impl QmtApp {
         match scope {
             LogScope::Agent(agent) => {
                 let empty = std::collections::VecDeque::new();
-                let log = store.runtime(agent).map(|rt| &rt.log);
+                let log = store.runtime(agent).map(|rt| &rt.connection.log);
                 let entries = log.map_or(&empty, |l| l.entries());
                 built.first = entries.front().map_or(0, |e| e.seq);
                 built.last = log.map_or(0, |l| l.last_seq());
@@ -464,7 +465,7 @@ impl QmtApp {
                 (total, "Agent logs".into(), format!("{name} · times in UTC"))
             }
             LogScope::Events { agent, session } => {
-                let Some(wire) = store.runtime(agent).map(|rt| rt.wire.clone()) else {
+                let Some(wire) = store.runtime(agent).map(|rt| rt.connection.wire.clone()) else {
                     return (0, "Debug events".into(), name);
                 };
                 let events = wire.events();
@@ -529,18 +530,71 @@ impl QmtApp {
         let events = matches!(scope, LogScope::Events { .. });
         let query = self.log_view.query.read(cx).value().trim().to_lowercase();
         let (total, title, subtitle) = self.sync_log_view(&scope, &query, cx);
+
+        let header = self.log_header(&scope, title, subtitle, total, cx);
+        let toolbar = self.log_toolbar(&query, events, total, window, cx);
+        let well = div()
+            .debug_selector(|| "log-well".into())
+            .relative()
+            .flex_1()
+            .min_h_0()
+            .mx_5()
+            .mb_5()
+            .rounded(px(10.))
+            .border_1()
+            .border_color(p.border)
+            .bg(p.bg)
+            .child(self.log_body(events, total, cx))
+            .child(kit::corner_mask(10., p.surface));
+
+        let card = v_flex()
+            .id("log-view")
+            .w(relative(0.92))
+            .max_w(px(1120.))
+            .h(relative(0.88))
+            .max_h(px(900.))
+            .rounded(px(16.))
+            .bg(p.surface)
+            .border_1()
+            .border_color(p.border)
+            .shadow_lg()
+            .on_click(|_, _, cx| cx.stop_propagation())
+            .child(header)
+            .child(toolbar)
+            .child(well);
+        Some(
+            modal_scrim("scrim-log-view", radii, &p)
+                .flex()
+                .items_center()
+                .justify_center()
+                .on_click(cx.listener(|this, _, _, cx| {
+                    this.close_log_view();
+                    cx.notify();
+                }))
+                .child(card)
+                .into_any_element(),
+        )
+    }
+
+    /// The title and subtitle, and the actions on all of the log.
+    fn log_header(
+        &self,
+        scope: &LogScope,
+        title: String,
+        subtitle: String,
+        total: usize,
+        cx: &mut Context<Self>,
+    ) -> Div {
+        let p = *palette(cx);
+        let events = matches!(scope, LogScope::Events { .. });
         let shown = self.log_view.shown.len();
-        let filtered = self.log_view.filtered(&query);
         let following = self.log_view.list.is_following_tail();
         let wrap = self.log_view.wrap;
         let copied = self.copied.as_deref() == Some(COPIED_LOG);
-        let noun = if events { "events" } else { "lines" };
-
-        // ---- header: what this is, and the actions on all of it
         let action =
             |id: &'static str, icon: IconName, tip: &'static str| kit::icon_button(id, icon, tip);
         let agent = scope.agent().to_string();
-        let header = h_flex()
+        h_flex()
             .gap_3()
             .px_5()
             .pt_4()
@@ -649,9 +703,22 @@ impl QmtApp {
                             },
                         )),
                     ),
-            );
+            )
+    }
 
-        // ---- toolbar: search, filters, count
+    /// Search, the filters of the scope, and the count of what is shown.
+    fn log_toolbar(
+        &self,
+        query: &str,
+        events: bool,
+        total: usize,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> Div {
+        let p = *palette(cx);
+        let shown = self.log_view.shown.len();
+        let filtered = self.log_view.filtered(query);
+        let noun = if events { "events" } else { "lines" };
         let focused = self
             .log_view
             .query
@@ -727,7 +794,7 @@ impl QmtApp {
         } else {
             format!("{} {noun}", kit::short_num(total as u64))
         };
-        let toolbar = h_flex()
+        h_flex()
             .gap_2()
             .px_5()
             .pb_3()
@@ -741,10 +808,14 @@ impl QmtApp {
                     .text_xs()
                     .text_color(p.dim)
                     .child(count),
-            );
+            )
+    }
 
-        // ---- body: the rows, or why there are none
-        let body = if shown == 0 {
+    /// The rows, or why there are none.
+    fn log_body(&self, events: bool, total: usize, cx: &mut Context<Self>) -> AnyElement {
+        let p = *palette(cx);
+        let shown = self.log_view.shown.len();
+        if shown == 0 {
             let (icon, title, text) = match (events, total) {
                 (false, 0) => (
                     IconName::ScrollText,
@@ -815,48 +886,7 @@ impl QmtApp {
             .size_full()
             .py_1()
             .into_any_element()
-        };
-        let well = div()
-            .debug_selector(|| "log-well".into())
-            .relative()
-            .flex_1()
-            .min_h_0()
-            .mx_5()
-            .mb_5()
-            .rounded(px(10.))
-            .border_1()
-            .border_color(p.border)
-            .bg(p.bg)
-            .child(body)
-            .child(kit::corner_mask(10., p.surface));
-
-        let card = v_flex()
-            .id("log-view")
-            .w(relative(0.92))
-            .max_w(px(1120.))
-            .h(relative(0.88))
-            .max_h(px(900.))
-            .rounded(px(16.))
-            .bg(p.surface)
-            .border_1()
-            .border_color(p.border)
-            .shadow_lg()
-            .on_click(|_, _, cx| cx.stop_propagation())
-            .child(header)
-            .child(toolbar)
-            .child(well);
-        Some(
-            modal_scrim("scrim-log-view", radii, &p)
-                .flex()
-                .items_center()
-                .justify_center()
-                .on_click(cx.listener(|this, _, _, cx| {
-                    this.close_log_view();
-                    cx.notify();
-                }))
-                .child(card)
-                .into_any_element(),
-        )
+        }
     }
 
     /// The shown rows as plain text.
@@ -1204,7 +1234,10 @@ fn time_cell(at_ms: f64, p: &Palette) -> Div {
 
 /// One message of an opened event: a title, the JSON, and a copy button
 /// that takes the message as kept.
-#[allow(clippy::too_many_arguments)]
+#[expect(
+    clippy::too_many_arguments,
+    reason = "debt: group the parameters into a view struct (ARGUMENT_DEBT in source_budget_tests.rs)"
+)]
 fn body_block(
     id: (&'static str, u64),
     title: String,
@@ -1285,7 +1318,7 @@ mod tests {
             crate::theme::apply(crate::theme::Appearance::builtin(true), cx);
         });
         let mut store = crate::store::automations::schedule_ui_fixture();
-        let log = &mut store.runtime_mut_for_test("test-agent").log;
+        let log = &mut store.runtime_mut_for_test("test-agent").connection.log;
         log.push_app(Level::Info, "Connecting to qmtcode --acp…");
         log.push_agent("2026-11-20T10:42:07.123Z ERROR querymt::session: prompt failed: boom");
         log.push_agent("2026-11-20T10:42:08.000Z  INFO querymt::mesh: joined");
@@ -1304,7 +1337,7 @@ mod tests {
         cx.update(|cx| {
             app.update(cx, |app, cx| {
                 app.go(Page::Agents, cx);
-                app.details = Some("test-agent".into());
+                app.agents.details = Some("test-agent".into());
             })
         });
         render(cx);
@@ -1322,7 +1355,7 @@ mod tests {
                 app.log_view.scope,
                 Some(LogScope::Agent("test-agent".into()))
             );
-            assert!(app.details.is_none(), "one modal at a time");
+            assert!(app.agents.details.is_none(), "one modal at a time");
         });
         assert_eq!(shown(cx), 4);
 
@@ -1355,6 +1388,7 @@ mod tests {
         cx.update(|cx| {
             store.update(cx, |s, _| {
                 s.runtime_mut_for_test("test-agent")
+                    .connection
                     .log
                     .push_agent(" WARN querymt::mesh: peer left")
             })
@@ -1387,11 +1421,11 @@ mod tests {
             crate::theme::apply(crate::theme::Appearance::builtin(true), cx);
         });
         let mut store = crate::store::automations::schedule_ui_fixture();
-        store.prefs.developer_mode = true;
+        store.prefs_mut().developer_mode = true;
         let (rpc, _requests) = store.rpc_for_test("test-agent");
         let rt = store.runtime_mut_for_test("test-agent");
-        rt.wire.set_enabled(true);
-        rpc.set_wire_log(rt.wire.clone());
+        rt.connection.wire.set_enabled(true);
+        rpc.set_wire_log(rt.connection.wire.clone());
         let main_view = crate::session::SessionView::new("test-agent", "s1", "/w", "S");
         let (handle, app) = cx.update(|cx| {
             let store = cx.new(|cx| {
@@ -1411,7 +1445,7 @@ mod tests {
         cx.update(|cx| {
             app.update(cx, |app, cx| {
                 app.go(Page::Session, cx);
-                app.pane.update(cx, |pane, _| pane.menu_open = true);
+                app.pane.update(cx, |pane, _| pane.chrome.menu_open = true);
             })
         });
         render(cx);
@@ -1426,7 +1460,7 @@ mod tests {
                     session: Some("s1".into())
                 })
             );
-            assert!(!app.pane.read(cx).menu_open);
+            assert!(!app.pane.read(cx).chrome.menu_open);
         });
 
         // Traffic: a prompt that fails, a streamed reply, another session.
@@ -1516,7 +1550,7 @@ mod tests {
         cx.update_window(handle, |_, window, cx| {
             app.update(cx, |app, cx| {
                 app.go(Page::Session, cx);
-                app.pane.update(cx, |pane, _| pane.menu_open = true);
+                app.pane.update(cx, |pane, _| pane.chrome.menu_open = true);
             });
             window.render_frame(cx);
         })
@@ -1524,9 +1558,13 @@ mod tests {
         let mut vcx = VisualTestContext::from_window(handle, cx);
         assert!(vcx.debug_bounds("m-debug-events").is_none());
         let store = app.read_with(cx, |app, _| app.store.clone());
-        assert!(store.read_with(cx, |s, _| !s.runtime("test-agent").unwrap().wire.enabled()));
+        assert!(store.read_with(cx, |s, _| {
+            !s.runtime("test-agent").unwrap().connection.wire.enabled()
+        }));
         cx.update(|cx| store.update(cx, |s, cx| s.set_developer_mode(true, cx)));
-        assert!(store.read_with(cx, |s, _| s.runtime("test-agent").unwrap().wire.enabled()));
+        assert!(store.read_with(cx, |s, _| {
+            s.runtime("test-agent").unwrap().connection.wire.enabled()
+        }));
     }
 
     #[gpui_kit::test]
@@ -1537,11 +1575,11 @@ mod tests {
             crate::theme::apply(crate::theme::Appearance::builtin(true), cx);
         });
         let mut store = crate::store::automations::schedule_ui_fixture();
-        store.prefs.developer_mode = true;
+        store.prefs_mut().developer_mode = true;
         let (rpc, _requests) = store.rpc_for_test("test-agent");
         let rt = store.runtime_mut_for_test("test-agent");
-        rt.wire.set_enabled(true);
-        rpc.set_wire_log(rt.wire.clone());
+        rt.connection.wire.set_enabled(true);
+        rpc.set_wire_log(rt.connection.wire.clone());
         // A long line, then a short one.
         let long = "x".repeat(4000);
         let _a = rpc.request("session/list", json!({ "cursor": long }));

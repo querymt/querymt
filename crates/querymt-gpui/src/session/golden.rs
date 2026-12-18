@@ -345,19 +345,45 @@ mod gpui_fixtures {
         batches
     }
 
-    pub fn all() -> Vec<(&'static str, Batches)> {
-        let tool = |id: &str, name: &str| {
-            hev(
-                1,
-                "tool_call_start",
-                json!({ "tool_call_id": id, "tool_name": name, "arguments": "{}" }),
-            )
-        };
-        let turns = |ids: &[&str]| -> Vec<SessionInput> {
-            ids.iter()
-                .flat_map(|id| [user(id, "prompt"), agent(&format!("r-{id}"), "reply")])
-                .collect()
-        };
+    /// A `tool_call_start` journal event.
+    fn tool(id: &str, name: &str) -> Value {
+        hev(
+            1,
+            "tool_call_start",
+            json!({ "tool_call_id": id, "tool_name": name, "arguments": "{}" }),
+        )
+    }
+
+    /// A user prompt and an agent reply for each id.
+    fn turns(ids: &[&str]) -> Vec<SessionInput> {
+        ids.iter()
+            .flat_map(|id| [user(id, "prompt"), agent(&format!("r-{id}"), "reply")])
+            .collect()
+    }
+
+    type Scenarios = Vec<(&'static str, Batches)>;
+
+    /// Every ported scenario, in the order of the golden table. The groups below are
+    /// contiguous runs of that table (the `history:` group is split around `commands:`
+    /// and the `snapshot:` group around `undo:`), so the order stays as it was.
+    pub fn all() -> Scenarios {
+        [
+            history(),
+            commands(),
+            history_paging(),
+            compaction(),
+            snapshot_transcripts(),
+            undo(),
+            snapshot_steering(),
+            input_cases(),
+        ]
+        .into_iter()
+        .flatten()
+        .collect()
+    }
+
+    /// Scenarios of the `history:` group: delegation links, reasoning and echoed prompts.
+    fn history() -> Scenarios {
         vec![
             (
                 "history: delegation events link children",
@@ -445,6 +471,12 @@ mod gpui_fixtures {
                     ),
                 ]],
             ),
+        ]
+    }
+
+    /// Scenarios of the `commands:` group: slash-command replies and pending actions.
+    fn commands() -> Scenarios {
+        vec![
             (
                 "commands: a worktree reply replaces its prompt",
                 vec![vec![
@@ -502,26 +534,31 @@ mod gpui_fixtures {
                     optimistic("p1", "/compact keep the plan"),
                 ]],
             ),
-            (
-                "history: older page is prepended in order",
-                vec![
-                    vec![snapshot(
-                        vec![
-                            hev(
-                                5,
-                                "prompt_received",
-                                json!({ "content": "second", "message_id": "u2" }),
-                            ),
-                            hev(
-                                6,
-                                "assistant_message_stored",
-                                json!({ "content": "reply 2", "message_id": "a2" }),
-                            ),
-                        ],
-                        json!({ "history": { "complete": false, "before": "t1" } }),
-                    )],
-                    vec![input(
-                        json!({ "type": "history_page", "data": { "response": {
+        ]
+    }
+
+    /// The `history:` scenario that prepends an older page.
+    fn history_paging() -> Scenarios {
+        vec![(
+            "history: older page is prepended in order",
+            vec![
+                vec![snapshot(
+                    vec![
+                        hev(
+                            5,
+                            "prompt_received",
+                            json!({ "content": "second", "message_id": "u2" }),
+                        ),
+                        hev(
+                            6,
+                            "assistant_message_stored",
+                            json!({ "content": "reply 2", "message_id": "a2" }),
+                        ),
+                    ],
+                    json!({ "history": { "complete": false, "before": "t1" } }),
+                )],
+                vec![input(
+                    json!({ "type": "history_page", "data": { "response": {
                         "events": [
                             hev(1, "prompt_received", json!({ "content": "first", "message_id": "u1" })),
                             hev(2, "tool_call_start", json!({ "tool_call_id": "t1", "tool_name": "shell",
@@ -533,9 +570,14 @@ mod gpui_fixtures {
                         ],
                         "history": { "complete": true, "before": null },
                         "truncated": [] } } }),
-                    )],
-                ],
-            ),
+                )],
+            ],
+        )]
+    }
+
+    /// Scenarios of the `compaction:` group.
+    fn compaction() -> Scenarios {
+        vec![
             (
                 "compaction: live updates stream the summary",
                 vec![vec![
@@ -614,6 +656,12 @@ mod gpui_fixtures {
                     )],
                 ],
             ),
+        ]
+    }
+
+    /// Scenarios of the `snapshot:` group that load a transcript.
+    fn snapshot_transcripts() -> Scenarios {
+        vec![
             (
                 "snapshot: transcript from the load snapshot (legacy steering prompt without an event)",
                 transcript_batches(),
@@ -632,6 +680,12 @@ mod gpui_fixtures {
                     )],
                 ],
             ),
+        ]
+    }
+
+    /// Scenarios of the `undo:` group: turns with edits, and a fork.
+    fn undo() -> Scenarios {
+        vec![
             (
                 "undo: a turn with edits",
                 vec![{
@@ -654,15 +708,23 @@ mod gpui_fixtures {
                     batch
                 }],
             ),
-            (
-                "snapshot: transcript from the load snapshot (steering prompt journaled as an event)",
-                steering_as_event(transcript_batches()),
-            ),
-            (
-                "input: runtime phase and run id",
-                vec![vec![runtime("tools", Some("r1")), runtime("idle", None)]],
-            ),
         ]
+    }
+
+    /// The `snapshot:` scenario whose steering prompt is a journaled event.
+    fn snapshot_steering() -> Scenarios {
+        vec![(
+            "snapshot: transcript from the load snapshot (steering prompt journaled as an event)",
+            steering_as_event(transcript_batches()),
+        )]
+    }
+
+    /// Scenarios of the `input:` group.
+    fn input_cases() -> Scenarios {
+        vec![(
+            "input: runtime phase and run id",
+            vec![vec![runtime("tools", Some("r1")), runtime("idle", None)]],
+        )]
     }
 }
 

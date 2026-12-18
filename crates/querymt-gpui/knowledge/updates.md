@@ -83,7 +83,7 @@ One saved choice, `Prefs::telemetry` (`Option<bool>`), governs three things, opt
   only during first-run setup (no session exists); later Settings shows "Local agents use the
   previous setting" with a Restart local agents button (`telemetry_restart_pending`).
 - **The app's exporter** (`telemetry::init(usage_data)`) gets the choice in `main` before the
-  store exists (`usage_data::persisted_effective`, over `store::persisted_telemetry`). Turning it off later closes export at once (a dynamic per-layer
+  store exists (`usage_data::persisted_effective`, over `store::persist::persisted_telemetry`). Turning it off later closes export at once (a dynamic per-layer
   filter and `enabled()`); turning it on later applies at the next start. A user-set
   `OTEL_EXPORTER_OTLP_ENDPOINT` replaces `otel.query.mt`, exports in full detail and ignores
   the switch (`telemetry::destination`).

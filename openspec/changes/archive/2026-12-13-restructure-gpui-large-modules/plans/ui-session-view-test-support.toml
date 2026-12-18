@@ -1,0 +1,6 @@
+# Move plan for design D10, task 7.2. No `source`: the item leaves its inline module `perf`.
+rust_analyzer = "1.100.1 (20ddd0171 2026-11-25)"
+
+[[module]]
+path = "ui/session_view/test_support"
+items = ["ui/session_view/perf/big_session()."]

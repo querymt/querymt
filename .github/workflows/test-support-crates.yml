@@ -4,7 +4,7 @@ name: Test querymt-utils, service-client and cli
 # workflow (the agent workflow only runs agent packages).
 on:
   push:
-    branches: [main, master]
+    branches: [dev, main]
     paths:
       - 'crates/querymt-utils/**'
       - 'crates/service-client/**'

@@ -18,9 +18,16 @@ use super::{
     ArchiveFilter, LocationFilter, Page, QmtApp, ResolutionFilter, RuntimeFilter, SessionFilters,
     SessionTab, kit,
 };
-use crate::store::{AgentsStore, SessionSummary, Worktree};
+use crate::store::types::session::Worktree;
+use crate::store::{AgentsStore, SessionSummary};
 use crate::theme::{Palette, palette};
 use crate::util::{absolute_time, short_time, workspace_name};
+
+mod regions;
+mod state;
+
+use regions::sessions_global_key;
+pub(super) use state::SessionsUi;
 
 const GROUP_ROWS: usize = 8;
 /// Sessions added to a group per "Show more".
@@ -226,11 +233,7 @@ fn show_rows(
 ) -> impl Fn(&ClickEvent, &mut Window, &mut App) + 'static {
     let key = key.to_owned();
     cx.listener(move |this, _, _, cx| {
-        if matches!(limit, GroupLimit::First(GROUP_ROWS)) {
-            this.group_shown.remove(&key);
-        } else {
-            this.group_shown.insert(key.clone(), limit);
-        }
+        this.sessions.set_group_limit(&key, limit);
         cx.notify();
     })
 }
@@ -499,449 +502,21 @@ fn skeleton_rows() -> AnyElement {
 impl QmtApp {
     pub(super) fn render_sessions(&mut self, cx: &mut Context<Self>) -> impl IntoElement {
         let p = *palette(cx);
-        let query = self.session_query.read(cx).value().trim().to_lowercase();
-        let store = self.store.read(cx);
-        let connected = store.connected_ids();
-        let refreshing = store
-            .configs
-            .iter()
-            .any(|c| store.runtime(&c.id).is_some_and(|r| r.busy));
-        let loading = connected
-            .iter()
-            .any(|id| store.runtime(id).is_some_and(|r| !r.sessions_loaded));
-        // First page shown, older pages still arriving: counts and search
-        // are incomplete until they finish.
-        let catalog_loading = connected
-            .iter()
-            .any(|id| store.runtime(id).is_some_and(|r| r.catalog_loading));
-        let errors: Vec<String> = connected
-            .iter()
-            .filter_map(|id| {
-                let err = store.runtime(id)?.sessions_error.clone()?;
-                let name = store.config(id).map(|c| c.name.clone()).unwrap_or_default();
-                Some(format!("{name}: {err}"))
-            })
-            .collect();
-        let agents: HashMap<String, AgentInfo> = store
-            .configs
-            .iter()
-            .map(|c| {
-                let rt = store.runtime(&c.id);
-                let info = AgentInfo {
-                    name: c.name.clone(),
-                    connected: rt.is_some_and(|r| r.is_connected()),
-                    can_pin: rt.is_some_and(|r| r.can_pin()),
-                    can_lifecycle: rt.is_some_and(|r| r.can_set_lifecycle()),
-                    can_delete: rt.is_some_and(|r| r.is_connected() && r.can_delete_sessions),
-                };
-                (c.id.clone(), info)
-            })
-            .collect();
-        let roots: Vec<SessionSummary> = store
-            .all_sessions()
-            .into_iter()
-            .filter(|s| s.root)
-            .cloned()
-            .collect();
-        let agent_name = |id: &str| agents.get(id).map(|a| a.name.as_str()).unwrap_or_default();
-
-        let count = |tab| roots.iter().filter(|s| in_tab(s, tab)).count();
-        let counts = [
-            (SessionTab::Open, "Open", count(SessionTab::Open)),
-            (
-                SessionTab::Resolved,
-                "Resolved",
-                count(SessionTab::Resolved),
-            ),
-            (
-                SessionTab::Archived,
-                "Archived",
-                count(SessionTab::Archived),
-            ),
-            (SessionTab::All, "All", roots.len()),
-        ];
-        // Location only applies while remote sessions are listed.
-        let show_location = store.prefs.show_remote_sessions;
-        let mut filters = self.session_filters;
-        if !show_location {
-            filters.location = LocationFilter::Any;
-        }
-        // The runtime can wait on work that does not require the user.
-        let needs_input: HashSet<(&str, &str)> = store
-            .requests
-            .iter()
-            .filter(|r| r.is_pending() && !r.offline)
-            .filter_map(|r| Some((r.agent_id.as_str(), r.session_id.as_deref()?)))
-            .collect();
-        let tab = filters.tab();
-        let refinements = filters.refinements(show_location);
-        let unknown_lifecycle = roots.iter().filter(|s| !s.lifecycle_known).count();
-        let mut visible: Vec<SessionSummary> = roots
-            .iter()
-            .filter(|s| {
-                matches_lifecycle(s, filters.resolution, filters.archive)
-                    && matches_refinements(
-                        s,
-                        &filters,
-                        needs_input.contains(&(s.agent_id.as_str(), s.id.as_str())),
-                    )
-                    && matches_query(s, agent_name(&s.agent_id), &query)
-            })
-            .cloned()
-            .collect();
-        visible.sort_by(|a, b| b.updated_at.cmp(&a.updated_at));
-
-        // Pinned, then recently opened, then workspaces by latest activity.
-        // Pinned and recent rows also stay in their workspace group.
-        let mut groups: Vec<Group> = Vec::new();
-        let pinned: Vec<SessionSummary> = visible.iter().filter(|s| s.pinned).cloned().collect();
-        if !pinned.is_empty() {
-            groups.push(Group {
-                key: PINNED_KEY.into(),
-                name: "Pinned sessions".into(),
-                kind: GroupKind::Pinned,
-                sessions: pinned,
-            });
-        }
-        let recent: Vec<SessionSummary> = store
-            .prefs
-            .recent_sessions
-            .iter()
-            .filter_map(|(agent, id)| {
-                visible
-                    .iter()
-                    .find(|s| &s.agent_id == agent && &s.id == id && !s.pinned)
-            })
-            .cloned()
-            .collect();
-        if !recent.is_empty() {
-            groups.push(Group {
-                key: RECENT_KEY.into(),
-                name: "Recent sessions".into(),
-                kind: GroupKind::Recent,
-                sessions: recent,
-            });
-        }
-        for s in visible {
-            let cwd = s.group_cwd().to_string();
-            match groups
-                .iter_mut()
-                .find(|g| g.kind == GroupKind::Workspace && g.key == cwd)
-            {
-                Some(g) => g.sessions.push(s),
-                None => groups.push(Group {
-                    name: if cwd.is_empty() {
-                        "No workspace".into()
-                    } else {
-                        workspace_name(&cwd)
-                    },
-                    key: cwd,
-                    kind: GroupKind::Workspace,
-                    sessions: vec![s],
-                }),
-            }
-        }
-        let rc = RowCtx {
-            p,
-            show_agent: connected.len() > 1,
-            all_tab: !filters.filters_lifecycle(),
-            searching: !query.is_empty(),
-            agents,
-            mono: kit::mono_family(cx),
-        };
+        let query = self.sessions.query.read(cx).value().trim().to_lowercase();
+        let (mut d, rc) = self.sessions_data(p, &query, cx);
         if !rc.searching {
-            self.session_groups.initialize(&groups);
+            self.sessions.groups.initialize(&d.groups);
         }
-        let has_groups = !groups.is_empty();
-        let mut entries = Vec::new();
-        for (i, g) in groups.into_iter().enumerate() {
-            self.push_group_entries(&mut entries, g, i == 0, &rc, store);
-        }
-        // Inputs every row depends on: a change rebuilds the whole list.
-        let global = hash_of(|h| {
-            (rc.show_agent, rc.all_tab, rc.searching).hash(h);
-            // A filter change starts the list over at the top.
-            (
-                filters.runtime as u8,
-                filters.location as u8,
-                filters.resolution as u8,
-                filters.archive as u8,
-            )
-                .hash(h);
-            let mut agents: Vec<_> = rc.agents.iter().collect();
-            agents.sort_by(|a, b| a.0.cmp(b.0));
-            for (id, a) in agents {
-                (
-                    id,
-                    &a.name,
-                    a.connected,
-                    a.can_pin,
-                    a.can_lifecycle,
-                    a.can_delete,
-                )
-                    .hash(h);
-            }
-        });
+        let entries = self.sessions_entries(std::mem::take(&mut d.groups), &rc, cx);
+        let global = sessions_global_key(&rc, &d.filters);
 
-        // ---- header
-        let header = kit::page_header(
-            "Sessions",
-            None,
-            None,
-            vec![
-                kit::loading_icon_button(
-                    "sessions-refresh",
-                    IconName::RefreshCw,
-                    "Refresh sessions",
-                    refreshing,
-                    24.,
-                )
-                .on_click(
-                    cx.listener(|this, _, _, cx| this.store.update(cx, |s, cx| s.refresh_all(cx))),
-                )
-                .into_any_element(),
-            ],
-            &p,
-        );
-        let search = h_flex()
-            .h(px(40.))
-            .px_3()
-            .gap_2()
-            .rounded(px(10.))
-            .bg(p.card)
-            .child(kit::icon(IconName::Search, 15., p.dim))
-            .child(
-                Input::new(&self.session_query)
-                    .appearance(false)
-                    .cleanable(true)
-                    .flex_1(),
-            );
-        let catalog_note = catalog_loading.then(|| {
-            h_flex()
-                .ml_auto()
-                .pb_2()
-                .gap_1p5()
-                .text_xs()
-                .text_color(p.dim)
-                .child(kit::spinner("sessions-catalog-spinner", 12., p.dim))
-                .child("Loading older sessions…")
-        });
-        let tabs = h_flex()
-            .gap_5()
-            .border_b_1()
-            .border_color(p.border)
-            .children(counts.into_iter().map(|(t, label, n)| {
-                let active = Some(t) == tab;
-                h_flex()
-                    .id(label)
-                    .gap_1p5()
-                    .pb_2()
-                    .mb(px(-1.))
-                    .cursor_pointer()
-                    .text_sm()
-                    .border_b_2()
-                    .border_color(if active { p.text } else { transparent_black() })
-                    .text_color(if active { p.text } else { p.muted })
-                    .when(active, |el| el.font_medium())
-                    .child(label)
-                    .child(div().text_xs().text_color(p.dim).child(n.to_string()))
-                    .on_click(cx.listener(move |this, _, _, cx| {
-                        this.session_filters.set_tab(t);
-                        cx.notify();
-                    }))
-            }))
-            .children(catalog_note);
-        // Refinements beyond the tab, with a way back to just the tab.
-        let refinement_summary = (!refinements.is_empty()).then(|| {
-            h_flex()
-                .gap_2()
-                .text_xs()
-                .text_color(p.muted)
-                .child(kit::icon(IconName::SlidersHorizontal, 13., p.dim))
-                .child(refinements.join(" · "))
-                .child(
-                    kit::flat_btn("sessions-clear-refinements", true, true, &p)
-                        .h(px(24.))
-                        .px(px(8.))
-                        .text_xs()
-                        .child("Clear")
-                        .on_click(cx.listener(|this, _, _, cx| {
-                            this.session_filters.reset_refinements();
-                            cx.notify();
-                        })),
-                )
-        });
-        // Agents without lifecycle support only appear in All; say so.
-        let coverage = (filters.filters_lifecycle() && unknown_lifecycle > 0).then(|| {
-            h_flex()
-                .gap_2()
-                .text_xs()
-                .text_color(p.dim)
-                .child(kit::icon(IconName::Info, 13., p.dim))
-                .child(format!(
-                    "{unknown_lifecycle} {} without lifecycle state {} only in All.",
-                    if unknown_lifecycle == 1 {
-                        "session"
-                    } else {
-                        "sessions"
-                    },
-                    if unknown_lifecycle == 1 {
-                        "appears"
-                    } else {
-                        "appear"
-                    },
-                ))
-                .child(
-                    kit::button("sessions-view-all")
-                        .ghost()
-                        .xsmall()
-                        .label("View all")
-                        .on_click(cx.listener(|this, _, _, cx| {
-                            this.session_filters.set_tab(SessionTab::All);
-                            cx.notify();
-                        })),
-                )
-        });
-        let retry = |id: &'static str, label: &'static str, cx: &mut Context<Self>| {
-            kit::button(id)
-                .small()
-                .label(label)
-                .on_click(
-                    cx.listener(|this, _, _, cx| this.store.update(cx, |s, cx| s.refresh_all(cx))),
-                )
-                .into_any_element()
-        };
-        // Refresh failed but older results are still listed.
-        let inline_error = (!errors.is_empty() && !roots.is_empty()).then(|| {
-            h_flex()
-                .gap_2()
-                .px_3()
-                .py_2()
-                .rounded(px(10.))
-                .bg(p.danger.opacity(0.1))
-                .text_sm()
-                .child(kit::icon(IconName::TriangleAlert, 15., p.danger))
-                .child(div().flex_1().min_w_0().child(format!(
-                    "Sessions could not be refreshed. {}",
-                    errors.join(" · ")
-                )))
-                .child(retry("sessions-retry-inline", "Retry", cx))
-        });
-
-        let mut list_body = false;
-        let body = if connected.is_empty() && roots.is_empty() {
-            state_panel(
-                IconName::PlugZap,
-                "No agents connected",
-                "Connect an agent before browsing or creating sessions.",
-                Some(
-                    kit::button("sessions-open-agents")
-                        .primary()
-                        .small()
-                        .label("Open agents")
-                        .on_click(cx.listener(|this, _, _, cx| this.go(Page::Agents, cx)))
-                        .into_any_element(),
-                ),
-                &p,
-            )
-        } else if !errors.is_empty() && roots.is_empty() {
-            state_panel(
-                IconName::TriangleAlert,
-                "Sessions could not be loaded",
-                errors.join(" · "),
-                Some(retry("sessions-retry", "Try again", cx)),
-                &p,
-            )
-        } else if loading && roots.is_empty() {
-            skeleton_rows()
-        } else if roots.is_empty() {
-            state_panel(
-                IconName::MessageSquarePlus,
-                "No sessions yet",
-                "Start a task and its conversation will appear here.",
-                Some(
-                    kit::button("sessions-new")
-                        .primary()
-                        .small()
-                        .label("New session")
-                        .on_click(cx.listener(|this, _, window, cx| this.new_session(window, cx)))
-                        .into_any_element(),
-                ),
-                &p,
-            )
-        } else if !has_groups && (!query.is_empty() || !refinements.is_empty()) {
-            state_panel(
-                IconName::SearchX,
-                "No matching sessions",
-                "Try another search or clear the filters.",
-                Some(
-                    kit::button("sessions-clear-search")
-                        .small()
-                        .label("Clear filters")
-                        .on_click(cx.listener(|this, _, window, cx| {
-                            this.session_query.update(cx, |s, cx| {
-                                s.set_value(SharedString::default(), window, cx)
-                            });
-                            this.session_filters.reset_refinements();
-                            cx.notify();
-                        }))
-                        .into_any_element(),
-                ),
-                &p,
-            )
-        } else if !has_groups {
-            let (icon, title, text) = match tab {
-                Some(SessionTab::Resolved) => (
-                    IconName::CircleCheck,
-                    "No resolved sessions",
-                    "Sessions you mark as resolved appear here.",
-                ),
-                Some(SessionTab::Archived) => (
-                    IconName::Archive,
-                    "No archived sessions",
-                    "Sessions you archive appear here.",
-                ),
-                _ => (
-                    IconName::MessageSquarePlus,
-                    "No open sessions",
-                    "Browse All to find resolved and archived sessions.",
-                ),
-            };
-            let (label, target) = if tab == Some(SessionTab::Resolved) {
-                ("View open sessions", SessionTab::Open)
-            } else {
-                ("View all sessions", SessionTab::All)
-            };
-            state_panel(
-                icon,
-                title,
-                text,
-                Some(
-                    kit::button("sessions-switch-tab")
-                        .small()
-                        .label(label)
-                        .on_click(cx.listener(move |this, _, _, cx| {
-                            this.session_filters.set_tab(target);
-                            cx.notify();
-                        }))
-                        .into_any_element(),
-                ),
-                &p,
-            )
-        } else {
-            let rem = gpui_kit::component::Theme::global(cx).font_size;
-            let metrics = text_metrics(rem, &kit::sans_family(cx), &rc.mono);
-            self.session_list.sync(entries, rc, global, metrics);
-            list_body = true;
-            let render =
-                cx.processor(|this: &mut Self, ix: usize, _, cx| this.render_session_entry(ix, cx));
-            list(self.session_list.state.clone(), move |ix, window, cx| {
-                render(ix, window, cx)
-            })
-            .size_full()
-            .pb_6()
-            .into_any_element()
-        };
+        let header = Self::sessions_header(&d, cx);
+        let search = self.sessions_search(&p);
+        let tabs = Self::sessions_tabs(&d, cx);
+        let refinement_summary = Self::sessions_refinements(&d, cx);
+        let coverage = Self::sessions_coverage(&d, cx);
+        let inline_error = Self::sessions_inline_error(&d, cx);
+        let (body, list_body) = self.sessions_body(&d, entries, rc, global, cx);
 
         let top =
             div().w_full().flex().justify_center().px_8().pt_6().child(
@@ -953,9 +528,9 @@ impl QmtApp {
                     .child(header)
                     .child(h_flex().gap_2().child(search.flex_1()).child(
                         self.session_filters_button(
-                            filters,
-                            refinements.len(),
-                            show_location,
+                            d.filters,
+                            d.refinements.len(),
+                            d.show_location,
                             &p,
                             cx,
                         ),
@@ -992,7 +567,8 @@ impl QmtApp {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        self.cwd
+        self.start
+            .cwd
             .update(cx, |s, cx| s.set_value(cwd.clone(), window, cx));
         self.store.update(cx, |s, cx| {
             s.set_cwd(cwd);
@@ -1018,7 +594,7 @@ impl QmtApp {
         } = group;
         let special = kind != GroupKind::Workspace;
         // While searching every group is open, as in the desktop app.
-        let collapsed = !rc.searching && !self.session_groups.is_open(&key);
+        let collapsed = !rc.searching && !self.sessions.groups.is_open(&key);
         let total = sessions.len();
         let latest = sessions
             .first()
@@ -1026,12 +602,7 @@ impl QmtApp {
             .unwrap_or_default();
         let running = sessions.iter().filter(|s| s.running()).count();
         // Grows by GROUP_PAGE per "Show more", or straight to all.
-        let shown = self
-            .group_shown
-            .get(&key)
-            .copied()
-            .unwrap_or(GroupLimit::First(GROUP_ROWS))
-            .shown(total);
+        let shown = self.sessions.group_limit(&key).shown(total);
         // Machines of remote sessions in this workspace.
         let machines: Vec<String> = sessions
             .iter()
@@ -1116,7 +687,7 @@ impl QmtApp {
                             .label(*text)
                             .on_click(move |_, _, cx| {
                                 let _ = owner.update(cx, |this, cx| {
-                                    set(&mut this.session_filters, value);
+                                    set(&mut this.sessions.filters, value);
                                     cx.notify();
                                 });
                             })
@@ -1278,8 +849,8 @@ impl QmtApp {
 
     /// One entry of the virtualized list, centered like the page header.
     fn render_session_entry(&mut self, ix: usize, cx: &mut Context<Self>) -> AnyElement {
-        let entries = self.session_list.entries.clone();
-        let (Some(entry), Some(rc)) = (entries.get(ix), self.session_list.rc.clone()) else {
+        let entries = self.sessions.list.entries.clone();
+        let (Some(entry), Some(rc)) = (entries.get(ix), self.sessions.list.rc.clone()) else {
             return div().into_any_element();
         };
         let p = &rc.p;
@@ -1469,7 +1040,7 @@ impl QmtApp {
             ))
             .when(!rc.searching, |el| {
                 el.on_click(cx.listener(move |this, _, _, cx| {
-                    this.session_groups.toggle(&k1);
+                    this.sessions.groups.toggle(&k1);
                     cx.notify();
                 }))
             });
@@ -1496,7 +1067,10 @@ impl QmtApp {
     }
 
     /// The entry of `s`, followed by its child sessions when expanded.
-    #[allow(clippy::too_many_arguments)]
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "debt: group the parameters into a view struct (ARGUMENT_DEBT in source_budget_tests.rs)"
+    )]
     fn push_session_entries(
         &self,
         out: &mut Vec<Entry>,
@@ -1510,13 +1084,13 @@ impl QmtApp {
         let connected = rc.agents.get(&s.agent_id).is_some_and(|a| a.connected);
         let open_key = format!("{}:{}", s.agent_id, s.id);
         let expandable = (s.fork_count > 0 || s.has_children) && connected;
-        let expanded = expandable && self.session_children.contains(&open_key);
+        let expanded = expandable && self.sessions.children.contains(&open_key);
         let rt = store.runtime(&s.agent_id);
         let state_sig = hash_of(|h| {
             expanded.hash(h);
-            rt.is_some_and(|r| r.session_pending.contains(&s.id))
+            rt.is_some_and(|r| r.catalog.session_pending.contains(&s.id))
                 .hash(h);
-            rt.and_then(|r| r.session_errors.get(&s.id)).hash(h);
+            rt.and_then(|r| r.catalog.session_errors.get(&s.id)).hash(h);
         });
         out.push(Entry::Row {
             s: Box::new(s.clone()),
@@ -1534,7 +1108,7 @@ impl QmtApp {
             depth,
             text,
         };
-        match rt.and_then(|r| r.children.get(&s.id)) {
+        match rt.and_then(|r| r.catalog.children.get(&s.id)) {
             Some(list) if list.error.is_some() && list.sessions.is_empty() => {
                 out.push(Entry::ChildError {
                     agent: s.agent_id.clone(),
@@ -1574,12 +1148,12 @@ impl QmtApp {
         let row_key: SharedString = format!("{scope}/{}:{}", s.agent_id, s.id).into();
         let open_key = format!("{}:{}", s.agent_id, s.id);
         let expandable = (s.fork_count > 0 || s.has_children) && info.connected;
-        let expanded = expandable && self.session_children.contains(&open_key);
+        let expanded = expandable && self.sessions.children.contains(&open_key);
         let (pending, action_error) = {
             let rt = self.store.read(cx).runtime(&s.agent_id);
             (
-                rt.is_some_and(|r| r.session_pending.contains(&s.id)),
-                rt.and_then(|r| r.session_errors.get(&s.id).cloned()),
+                rt.is_some_and(|r| r.catalog.session_pending.contains(&s.id)),
+                rt.and_then(|r| r.catalog.session_errors.get(&s.id).cloned()),
             )
         };
 
@@ -1600,8 +1174,7 @@ impl QmtApp {
             )
             .xsmall()
             .on_click(cx.listener(move |this, _, _, cx| {
-                if !this.session_children.remove(&key) {
-                    this.session_children.insert(key.clone());
+                if this.sessions.toggle_children(&key) {
                     this.store
                         .update(cx, |st, cx| st.load_children(&agent, &id, cx));
                 }
@@ -1927,7 +1500,7 @@ impl QmtApp {
                                 .on_click(move |_, _, cx| {
                                     let s = s.clone();
                                     let _ = app.update(cx, |this, cx| {
-                                        this.confirm_session_delete = Some(s);
+                                        this.sessions.confirm_delete = Some(s);
                                         cx.notify();
                                     });
                                 }),

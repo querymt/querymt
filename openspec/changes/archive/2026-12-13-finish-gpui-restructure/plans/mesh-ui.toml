@@ -1,0 +1,14 @@
+# MeshUi (task 5.7): the state of the Mesh page and its dialogs. The
+# native-only `confirm_mesh` keeps its `#[cfg]` inside the group.
+owner = "ui/QmtApp#"
+file = "src/ui/mod.rs"
+
+[[group]]
+name = "MeshUi"
+field = "mesh"
+doc = "State of the Mesh page: the invite and join dialogs, the connection details, the peer sharing editor and the confirmations of a mesh switch, a revoke or a leave."
+fields = [
+    "invite_form", "invite_agent", "invite_ttl", "join_input", "join_seen", "mesh_details",
+    "sharing", "confirm_mesh", "mesh_action",
+]
+rename = { mesh_details = "details", confirm_mesh = "confirm", mesh_action = "action" }

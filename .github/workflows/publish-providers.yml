@@ -2,7 +2,7 @@ name: Build & Publish Provider Plugins
 
 on:
   push:
-    branches: [ main ]
+    branches: [ dev ]
     tags: [ 'v*.*.*' ]
   workflow_dispatch:
 

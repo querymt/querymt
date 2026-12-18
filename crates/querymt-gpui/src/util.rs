@@ -102,7 +102,10 @@ fn known_time_zones() -> Vec<String> {
 }
 
 /// Zone names of a `zone.tab`-style file: the third column of each entry.
-#[cfg_attr(target_family = "wasm", allow(dead_code))]
+#[cfg_attr(
+    target_family = "wasm",
+    allow(dead_code, reason = "not used by the web build")
+)]
 fn parse_zone_tab(tab: &str) -> Vec<String> {
     tab.lines()
         .filter(|line| !line.starts_with('#'))

@@ -374,7 +374,8 @@ impl SummaryAcc {
             .find(|existing| existing.input_id == input.input_id)
         {
             Some(existing) => *existing = input,
-            None => self.pending.push(input),
+            // In the agent's queue order, as the live client lists them.
+            None => PendingInputSummary::insert_in_order(&mut self.pending, input),
         }
     }
 
@@ -750,6 +751,7 @@ mod tests {
     use super::*;
     use crate::session::projection::NewDurableEvent;
     use querymt_agent_core::events::{EventOrigin, ExecutionMetrics};
+    use querymt_agent_core::protocol::{ContentBlock, TextContent};
     use querymt_agent_sqlite::session::sqlite_storage::SqliteStorage;
 
     const SID: &str = "s1";
@@ -1167,6 +1169,54 @@ mod tests {
         assert_eq!(active_ms(&events, Some(3)), 120_000);
         let held = summarize_events(SID, events.iter().map(|event| (event.seq, event)));
         assert_eq!(held.summary.active_ms, 120_000);
+    }
+
+    /// Replay lists pending inputs in the agent's queue order: a late steer
+    /// queued first (position 1) goes ahead of queued input, repeatedly; an
+    /// ordinary append stays last; accepted steering keeps its place.
+    #[test]
+    fn front_queued_inputs_replay_in_queue_order() {
+        let queued = |id: &str, position: u32| AgentEventKind::InputQueued {
+            input_id: id.into(),
+            position,
+            blocks: vec![ContentBlock::Text(TextContent::new(id))],
+            accepted_at_ms: None,
+        };
+        let kinds = [
+            queued("a", 1),
+            queued("b", 2),
+            AgentEventKind::SteeringAccepted {
+                run_id: "r1".into(),
+                input_id: "x".into(),
+                position: 1,
+                blocks: vec![],
+                accepted_at_ms: None,
+            },
+            queued("s1", 1),
+            queued("c", 4),
+            queued("s2", 1),
+            AgentEventKind::QueuedInputStarted {
+                input_id: "s2".into(),
+                run_id: "r2".into(),
+            },
+        ];
+        let events: Vec<_> = (1..)
+            .zip(kinds)
+            .map(|(seq, kind)| run_event(seq, 100, kind))
+            .collect();
+        let held = summarize_events(SID, events.iter().map(|event| (event.seq, event)));
+        let pending = &held.summary.pending_inputs;
+        assert_eq!(
+            pending
+                .iter()
+                .map(|p| p.input_id.as_str())
+                .collect::<Vec<_>>(),
+            ["s1", "a", "b", "x", "c"]
+        );
+        assert_eq!(
+            pending[0].blocks,
+            [ContentBlock::Text(TextContent::new("s1"))]
+        );
     }
 
     #[test]

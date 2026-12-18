@@ -4,7 +4,7 @@ title: Open sessions, the session core and the transcript projection
 description: How a conversation is held open (OpenSession, SessionKey, the store's weak hub), how agent inputs reach SessionCore and are projected into transcript Items, batching, background hydration, the single prompt path and steer/queue delivery.
 tags: session, open session, transcript, projection, reducer, session core, overlay, prompt, steer, queue, flush, hydration, lifetime, undo, fork, remote, detached, reconnect, remoteAttachment, attachSession
 knowledge_paths: ["crates/querymt-gpui/src/session.rs", "crates/querymt-gpui/src/session/*.rs", "crates/querymt-gpui/src/ui/session_pane.rs"]
-knowledge_sources: ["crates/querymt-gpui/src/session/open.rs", "crates/querymt-gpui/src/session/view.rs", "crates/querymt-gpui/src/session/projection.rs", "crates/querymt-gpui/src/session/overlay.rs", "crates/querymt-gpui/src/store.rs#AgentsStore::open", "crates/querymt-gpui/src/store/mcp_session.rs#AgentsStore::after_load_mcp"]
+knowledge_sources: ["crates/querymt-gpui/src/session/open.rs", "crates/querymt-gpui/src/session/view.rs", "crates/querymt-gpui/src/session/projection.rs", "crates/querymt-gpui/src/session/overlay.rs", "crates/querymt-gpui/src/store/hub.rs#AgentsStore::open", "crates/querymt-gpui/src/store/mcp_session.rs#AgentsStore::after_load_mcp"]
 ---
 
 # Open sessions, the session core and the transcript projection
@@ -45,6 +45,9 @@ cites D9 of the archived slash-commands change. See the map in [README.md](READM
   surface drops its handle the session closes; the next input routed to it finds a dead
   weak entry and prunes it. There is no manual reference counting and no close call to the
   agent.
+  A `SessionPane` keeps its own composer, chrome and transcript-item state in the groups
+  `ComposerState`, `ChromeState` and `ItemsState` (see [ui.md](ui.md)); none of that is on
+  the `OpenSession`, which two panes of the same session share.
 
 ## Calls go one way
 
@@ -83,7 +86,7 @@ GPUI panics on re-entrant entity updates, so:
   rows; it omits that metadata if a title patch arrived during background hydration.
 - The projection maps each turn to a contiguous slice of `items: Vec<Item>` and rebuilds
   only the turns the change report names, so unchanged rows keep their `key`, `rev` and
-  `Arc<ToolCall>` (the row cache in `src/ui/session_view.rs` compares `ToolCall::uid`, which
+  `Arc<ToolCall>` (the row cache in `src/ui/session_view/transcript.rs` compares `ToolCall::uid`, which
   `next_call_uid` gives each build of a call and never reuses, unlike an `Arc` address; a
   call that changes is built again with a new `uid`).
   `Item.key` is the core entry id; consecutive reasoning and tool entries group into one
@@ -164,6 +167,23 @@ GPUI panics on re-entrant entity updates, so:
   client-only: after a reload the prompt shows its plain note.
 - Steer/queue inputs get a local id and are re-keyed to the agent's id from the submit
   response; `session/inputState` updates that arrive earlier are buffered.
+- A steer first reads `_querymt/session/runtimeState` for the active run id; it is sent as
+  a queued input only when the run is not `steerable` or is `cancel_requested`. A run that
+  is `closing` (finishing) still takes the steer: the agent answers `queued` at position 1
+  and runs it as the next turn, ahead of input queued earlier, and the input is shown as
+  queued. If that run ends before the steer arrives, the agent refuses it with a
+  `turn_control` error of kind `no_active_run` or `run_mismatch`; only after a `closing`
+  observation and only for those two kinds (`run_ended_before_steer`), `send` submits it once
+  more as a queued input (same content and `client_input_id`, no `expected_run_id`). Any
+  other failure, and a failure without the agent's structured error, fails the input.
+- Remove (`discard_queued`, `_querymt/session/discardQueuedInput`) applies to a queued input,
+  and to steering the run accepted when the agent advertises `features.steering_discard`
+  (`SessionCaps::steering_discard`, `can_withdraw_steering`). Only an answer of `discarded`
+  removes the row; `not_pending` (the run applied it, or the turn started) clears the busy
+  state and leaves the row to the agent's own notification.
+- Pending inputs list in the agent's queue order: the core inserts a newly queued input at
+  its reported position among the queued ones (`PendingInputSummary::insert_in_order`, the
+  same rule the history summary uses on reload), so a late steer queued first shows first.
 - `AgentsStore::send_prompt` hands the text to `OpenSession::send` for every delivery; it
   records nothing about the model.
 
@@ -257,7 +277,7 @@ first user message id; fork uses the turn's last agent-identified reply (D7).
   `src/session/view_tests.rs` (a detached reload keeps the controls);
   `src/store/open_tests.rs` (a model change or a prompt that succeeds clears the detached
   state, a failed change keeps it, automatic reconnects spaced by an injected clock);
-  `detached_tests` in `src/ui/session_view.rs` (the notice, Reconnect by mouse and keyboard,
+  `detached_tests` in `src/ui/session_view/chrome/tests.rs` (the notice, Reconnect by mouse and keyboard,
   window activation and its gates).
 - `src/ui/mode_follow_tests.rs`: a session's model follows its mode, driven through
   `SessionPane::cycle_session_mode` against the store's fake RPC (change `gpui-mode-models`):

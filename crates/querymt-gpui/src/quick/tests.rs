@@ -14,7 +14,8 @@ use super::{QuickHost, QuickPanel, QuickState, RELEASE_AFTER};
 use crate::rpc::RpcClient;
 use crate::session::open::{OpenSession, SessionKey, SessionRef};
 use crate::session::{ListedPlan, PlanEntry, SessionView};
-use crate::store::{AgentsStore, ConnState, PickerLayout, Prefs, SessionSummary};
+use crate::store::prefs::PickerLayout;
+use crate::store::{AgentsStore, ConnState, Prefs, SessionSummary};
 use crate::ui::QmtApp;
 
 struct Rig {
@@ -32,7 +33,7 @@ fn rig(cx: &mut TestAppContext) -> Rig {
         crate::theme::apply(crate::theme::Appearance::builtin(true), cx);
     });
     let mut store = crate::store::automations::schedule_ui_fixture();
-    store.prefs.cwd = "/w".into();
+    store.prefs_mut().cwd = "/w".into();
     let (rpc, requests) = store.rpc_for_test("test-agent");
     let (store, host, main, app) = cx.update(|cx| {
         let store = cx.new(|_| store);
@@ -110,7 +111,7 @@ impl Rig {
     fn summaries(&self, cx: &mut TestAppContext, sessions: Vec<SessionSummary>) {
         cx.update(|cx| {
             self.store.update(cx, |s, _| {
-                s.runtime_mut_for_test("test-agent").sessions = sessions;
+                s.runtime_mut_for_test("test-agent").catalog.sessions = sessions;
             })
         });
     }
@@ -366,7 +367,7 @@ fn quick_chat_without_connection_keeps_draft(cx: &mut TestAppContext) {
     let rig = rig(cx);
     cx.update(|cx| {
         rig.store.update(cx, |s, _| {
-            s.runtime_mut_for_test("test-agent").state = ConnState::Idle;
+            s.runtime_mut_for_test("test-agent").connection.state = ConnState::Idle;
         })
     });
     let (window, panel) = rig.open_panel(cx);
@@ -1109,7 +1110,7 @@ fn keystrokes_during_the_opening_animation_reach_the_composer(cx: &mut TestAppCo
 fn the_held_shortcut_types_nothing_into_the_composer(cx: &mut TestAppContext) {
     let rig = rig(cx);
     rig.store.update(cx, |s, _| {
-        s.prefs.quick.shortcut = "control+alt+Space".into();
+        s.prefs_mut().quick.shortcut = "control+alt+Space".into();
     });
     let (window, panel) = rig.open_panel(cx);
     settle(cx, window);
@@ -1184,7 +1185,7 @@ fn an_error_above_the_bar_raises_the_panel(cx: &mut TestAppContext) {
     let rig = rig(cx);
     cx.update(|cx| {
         rig.store.update(cx, |s, _| {
-            s.runtime_mut_for_test("test-agent").state = ConnState::Idle;
+            s.runtime_mut_for_test("test-agent").connection.state = ConnState::Idle;
         })
     });
     let (window, panel) = rig.open_panel(cx);
@@ -1249,7 +1250,7 @@ fn model(id: &str, label: &str) -> crate::store::Model {
 fn with_models(rig: &Rig, cx: &mut TestAppContext) {
     cx.update(|cx| {
         rig.store.update(cx, |s, _| {
-            s.runtime_mut_for_test("test-agent").models =
+            s.runtime_mut_for_test("test-agent").models_state.models =
                 vec![model("m-a", "Model A"), model("m-b", "Model B")];
         })
     });
@@ -1307,9 +1308,9 @@ fn panel_model_choice_starts_the_quick_chat_on_it_and_becomes_the_launch_model(
     assert_eq!(picked_model(cx, &panel).as_deref(), Some("m-b"));
     let picker = panel.read_with(cx, |p, _| p.models_for_test().clone());
     assert!(!picker.read_with(cx, |p, _| p.is_open()));
-    let launch = rig
-        .store
-        .read_with(cx, |s, _| s.prefs.launch_models.get("test-agent").cloned());
+    let launch = rig.store.read_with(cx, |s, _| {
+        s.prefs().launch_models.get("test-agent").cloned()
+    });
     assert_eq!(launch.as_deref(), Some("m-b"));
 
     type_draft(cx, window, &panel, "hello");
@@ -1333,7 +1334,7 @@ fn the_open_model_picker_follows_a_mode_change(cx: &mut TestAppContext) {
     with_models(&rig, cx);
     cx.update(|cx| {
         rig.store.update(cx, |s, _| {
-            s.prefs.launch_mode = "build".into();
+            s.prefs_mut().launch_mode = "build".into();
             s.note_pick("test-agent", Some("build"), "m-a");
             s.note_pick("test-agent", Some("plan"), "m-b");
         })
@@ -1431,7 +1432,7 @@ fn escape_closes_the_model_picker_before_the_panel(cx: &mut TestAppContext) {
 fn with_many_models(rig: &Rig, cx: &mut TestAppContext, n: usize) {
     cx.update(|cx| {
         rig.store.update(cx, |s, _| {
-            s.runtime_mut_for_test("test-agent").models = (0..n)
+            s.runtime_mut_for_test("test-agent").models_state.models = (0..n)
                 .map(|i| model(&format!("m-{i}"), &format!("Model {i}")))
                 .collect();
         })
@@ -2713,7 +2714,7 @@ fn mode_for_the_next_quick_chat_only(cx: &mut TestAppContext) {
     let rig = rig(cx);
     cx.update(|cx| {
         rig.store
-            .update(cx, |s, _| s.prefs.launch_mode = "build".into())
+            .update(cx, |s, _| s.prefs_mut().launch_mode = "build".into())
     });
     let (window, panel) = rig.open_panel(cx);
     settle(cx, window);
@@ -2748,7 +2749,8 @@ fn mode_for_the_next_quick_chat_only(cx: &mut TestAppContext) {
         "the new session starts in Plan"
     );
     assert_eq!(
-        rig.store.read_with(cx, |s, _| s.prefs.launch_mode.clone()),
+        rig.store
+            .read_with(cx, |s, _| s.prefs().launch_mode.clone()),
         "build",
         "the start page's launch mode is untouched"
     );
@@ -2808,7 +2810,7 @@ fn the_folder_is_the_panels_choice_and_the_quick_chat_starts_in_it(cx: &mut Test
 #[gpui_kit::test]
 fn a_quick_chat_without_a_folder_asks_for_one(cx: &mut TestAppContext) {
     let rig = rig(cx);
-    cx.update(|cx| rig.store.update(cx, |s, _| s.prefs.cwd.clear()));
+    cx.update(|cx| rig.store.update(cx, |s, _| s.prefs_mut().cwd.clear()));
     let (window, panel) = rig.open_panel(cx);
     type_draft(cx, window, &panel, "hello");
     cx.update_window(window, |_, window, cx| {
@@ -2827,7 +2829,7 @@ fn the_reasoning_shortcut_changes_only_the_panels_next_quick_chat(cx: &mut TestA
     let rig = rig(cx);
     let before = rig
         .store
-        .read_with(cx, |s, _| s.prefs.reasoning().to_owned());
+        .read_with(cx, |s, _| s.prefs().reasoning().to_owned());
     let (window, panel) = rig.open_panel(cx);
     let t = secondary(cx, "t");
     press(cx, window, &t);
@@ -2835,7 +2837,7 @@ fn the_reasoning_shortcut_changes_only_the_panels_next_quick_chat(cx: &mut TestA
     assert!(picked.is_some_and(|r| r != before), "{before}");
     assert_eq!(
         rig.store
-            .read_with(cx, |s, _| s.prefs.reasoning().to_owned()),
+            .read_with(cx, |s, _| s.prefs().reasoning().to_owned()),
         before,
         "the start page's default is untouched"
     );
@@ -3008,8 +3010,8 @@ fn the_mode_and_reasoning_labels_cycle(cx: &mut TestAppContext) {
     let rig = rig(cx);
     cx.update(|cx| {
         rig.store.update(cx, |s, _| {
-            s.prefs.launch_mode = "build".into();
-            s.prefs.launch_reasoning = "auto".into();
+            s.prefs_mut().launch_mode = "build".into();
+            s.prefs_mut().launch_reasoning = "auto".into();
         })
     });
     let (window, panel) = rig.open_panel(cx);
@@ -3395,7 +3397,7 @@ fn a_worktree_row_names_its_project_and_only_a_branch_a_person_named(cx: &mut Te
     let worktree = |id: &str, branch: &str| {
         let mut s = summary(id, id, "idle", "2");
         s.cwd = format!("/home/me/.qmt/worktrees/ab12/{id}");
-        s.worktree = Some(crate::store::Worktree {
+        s.worktree = Some(crate::store::types::session::Worktree {
             branch: Some(branch.into()),
             source_cwd: Some("/home/me/qmt/querymt".into()),
             ..Default::default()
@@ -3576,11 +3578,11 @@ fn the_layout_is_saved_and_the_picker_opens_in_it(cx: &mut TestAppContext) {
     cx.update(|cx| panel.update(cx, |p, cx| p.set_picker_for_test(false, cx)));
     let saved = rig
         .store
-        .read_with(cx, |s, _| serde_json::to_string(&s.prefs).unwrap());
+        .read_with(cx, |s, _| serde_json::to_string(&s.prefs()).unwrap());
     cx.update(|cx| {
         rig.store.update(cx, |s, cx| {
             s.set_quick_picker_layout(PickerLayout::List, cx);
-            s.prefs = serde_json::from_str::<Prefs>(&saved).unwrap();
+            *s.prefs_mut() = serde_json::from_str::<Prefs>(&saved).unwrap();
         })
     });
     cx.update(|cx| panel.update(cx, |p, cx| p.set_picker_for_test(true, cx)));
@@ -4135,7 +4137,7 @@ mod placement {
     use gpui_kit::{Bounds, point, px, size};
 
     use crate::quick::panel::{placed, position_of};
-    use crate::store::QuickPosition;
+    use crate::store::prefs::QuickPosition;
 
     fn rect(x: f32, y: f32, w: f32, h: f32) -> Bounds<gpui_kit::Pixels> {
         Bounds::new(point(px(x), px(y)), size(px(w), px(h)))
@@ -4239,7 +4241,7 @@ fn the_panel_reopens_where_it_was_left_on_its_display(cx: &mut TestAppContext) {
     // A place left on another display is not used here.
     cx.update(|cx| {
         rig.store.update(cx, |s, _| {
-            s.prefs.quick.positions.clear();
+            s.prefs_mut().quick.positions.clear();
             s.remember_quick_position("another-display".into(), position);
         })
     });
@@ -4261,7 +4263,15 @@ fn the_panel_remembers_where_it_is(cx: &mut TestAppContext) {
     cx.run_until_parked();
     let (_, _, now) = display_and_panel(cx, window);
     assert_eq!(now.size, taller);
-    let stored = cx.update(|cx| rig.store.read(cx).prefs.quick.positions.get(&key).copied());
+    let stored = cx.update(|cx| {
+        rig.store
+            .read(cx)
+            .prefs()
+            .quick
+            .positions
+            .get(&key)
+            .copied()
+    });
     assert_eq!(stored, Some(super::panel::position_of(now, display)));
 }
 
@@ -4602,7 +4612,7 @@ fn model_label_follows_the_quick_chats_mode(cx: &mut TestAppContext) {
     used_in(&rig, cx, &[("build", "m-a"), ("plan", "m-b")]);
     cx.update(|cx| {
         rig.store
-            .update(cx, |s, _| s.prefs.launch_mode = "build".into())
+            .update(cx, |s, _| s.prefs_mut().launch_mode = "build".into())
     });
     let (window, panel) = rig.open_panel(cx);
     settle(cx, window);
@@ -4638,7 +4648,7 @@ fn panel_pick_becomes_the_modes_model(cx: &mut TestAppContext) {
     with_models(&rig, cx);
     cx.update(|cx| {
         rig.store
-            .update(cx, |s, _| s.prefs.launch_mode = "build".into())
+            .update(cx, |s, _| s.prefs_mut().launch_mode = "build".into())
     });
     let (window, panel) = rig.open_panel(cx);
     settle(cx, window);
@@ -4650,7 +4660,7 @@ fn panel_pick_becomes_the_modes_model(cx: &mut TestAppContext) {
     // The main window's Start page, over the same store, in Plan mode.
     cx.update(|cx| rig.store.update(cx, |s, cx| s.set_launch_mode("plan", cx)));
     rig.store.read_with(cx, |store, _| {
-        let shown = store.launch_model("test-agent", store.prefs.mode());
+        let shown = store.launch_model("test-agent", store.prefs().mode());
         assert_eq!(shown.map(|m| m.label.as_str()), Some("Model B"));
     });
 }
@@ -4684,7 +4694,7 @@ fn panel_pick_leaves_other_modes_alone(cx: &mut TestAppContext) {
     used_in(&rig, cx, &[("build", "m-a")]);
     cx.update(|cx| {
         rig.store
-            .update(cx, |s, _| s.prefs.launch_mode = "build".into())
+            .update(cx, |s, _| s.prefs_mut().launch_mode = "build".into())
     });
     let (window, panel) = rig.open_panel(cx);
     settle(cx, window);
@@ -4733,8 +4743,8 @@ fn shift_click_before_the_first_prompt(cx: &mut TestAppContext) {
     recent_picks(&rig, cx, &["m-b", "m-a"]);
     cx.update(|cx| {
         rig.store.update(cx, |s, _| {
-            s.prefs.launch_mode = "plan".into();
-            s.prefs
+            s.prefs_mut().launch_mode = "plan".into();
+            s.prefs_mut()
                 .launch_models
                 .insert("test-agent".into(), "m-a".into());
         })
@@ -4808,7 +4818,7 @@ mod recipe_details {
         cx.update(|cx| {
             rig.store.update(cx, |s, _| {
                 let rt = s.runtime_mut_for_test("test-agent");
-                rt.capabilities = Some(json!({"methods": [
+                rt.connection.capabilities = Some(json!({"methods": [
                     "querymt/recipes/preview", "querymt/recipes/get",
                 ]}));
                 let mut recipe = model("llama_cpp/recipe:qwen4", "Qwen4");
@@ -4817,7 +4827,7 @@ mod recipe_details {
                     "recipe": {"id": "qwen4", "title": "Qwen4", "status": "production",
                         "origin": "saved", "fit": "yes", "state": "ready", "model_file": "q.gguf"},
                 });
-                rt.models = vec![recipe];
+                rt.models_state.models = vec![recipe];
             })
         });
         let (window, panel) = rig.open_panel(cx);

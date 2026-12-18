@@ -89,7 +89,11 @@ impl AgentsStore {
         if restart.stopping {
             return Some((restart, None));
         }
-        match self.runtime.get(&restart.agent).map(|rt| &rt.state) {
+        match self
+            .runtime
+            .get(&restart.agent)
+            .map(|rt| &rt.connection.state)
+        {
             Some(ConnState::Connecting) => Some((restart, None)),
             Some(ConnState::Failed(reason)) => Some((restart, Some(reason))),
             _ => None,
@@ -100,9 +104,7 @@ impl AgentsStore {
     /// live connection, so the user is asked first.
     pub fn open_session_count(&self, agent_id: &str, cx: &App) -> usize {
         self.open_sessions
-            .hub
-            .values()
-            .filter_map(WeakEntity::upgrade)
+            .all()
             .filter(|session| session.read(cx).key.agent.as_str() == agent_id)
             .count()
     }
@@ -131,7 +133,10 @@ impl AgentsStore {
         }
         self.runtime.entry(id.clone()).or_default().action_error = None;
         self.stop_process(&id, cx);
-        let generation = self.runtime.get(&id).map_or(0, |rt| rt.generation);
+        let generation = self
+            .runtime
+            .get(&id)
+            .map_or(0, |rt| rt.connection.generation);
         // The record comes after the stop: disconnecting forgets a switch,
         // and this one is only starting.
         self.mesh_switch.restart = Some(MeshRestart {
@@ -176,7 +181,7 @@ impl AgentsStore {
         }) && self
             .runtime
             .get(id)
-            .is_some_and(|rt| rt.generation == generation);
+            .is_some_and(|rt| rt.connection.generation == generation);
         if !current {
             // Something else connected or disconnected the agent meanwhile.
             // This switch is over with it: its record must not stay behind
@@ -212,7 +217,7 @@ impl AgentsStore {
         if let Some(rt) = self.runtime.get_mut(id) {
             let reason = "The previous process did not exit in time.".to_string();
             rt.log_error(reason.clone());
-            rt.state = ConnState::Failed(reason);
+            rt.connection.state = ConnState::Failed(reason);
         }
         cx.notify();
     }
@@ -269,7 +274,12 @@ mod tests {
             let mut store = automations::schedule_ui_fixture();
             store.mesh_switch = MeshSwitch::new(true);
             store.configs[0].endpoint = Endpoint::Process { command };
-            store.runtime.entry("test-agent".into()).or_default().state = ConnState::Connected;
+            store
+                .runtime
+                .entry("test-agent".into())
+                .or_default()
+                .connection
+                .state = ConnState::Connected;
             store
         })
     }
@@ -395,7 +405,7 @@ mod tests {
     fn a_second_switch_waits_for_the_first(cx: &mut TestAppContext) {
         let store = store(cx, "qmtcode --acp");
         let generation = |cx: &mut TestAppContext| {
-            cx.update(|cx| store.read(cx).runtime["test-agent"].generation)
+            cx.update(|cx| store.read(cx).runtime["test-agent"].connection.generation)
         };
         cx.update(|cx| store.update(cx, |s, cx| s.set_mesh_enabled("test-agent", true, cx)));
         let first = generation(cx);
@@ -417,7 +427,7 @@ mod tests {
         assert_eq!(command_of(cx, &store), "qmtcode --acp");
         cx.update(|cx| {
             let s = store.read(cx);
-            assert_eq!(s.runtime["test-agent"].state, ConnState::Idle);
+            assert_eq!(s.runtime["test-agent"].connection.state, ConnState::Idle);
             assert!(s.mesh_restart().is_none());
         });
     }
@@ -430,7 +440,7 @@ mod tests {
         cx.update(|cx| {
             store.update(cx, |s, cx| {
                 s.mesh_switch.stop_timeout = std::time::Duration::from_millis(20);
-                s.runtime.get_mut("test-agent").unwrap().exit = Some(exit.clone());
+                s.runtime.get_mut("test-agent").unwrap().connection.exit = Some(exit.clone());
                 s.set_mesh_enabled("test-agent", true, cx);
             })
         });
@@ -449,7 +459,7 @@ mod tests {
         cx.update(|cx| {
             let s = store.read(cx);
             assert!(matches!(
-                s.runtime["test-agent"].state,
+                s.runtime["test-agent"].connection.state,
                 ConnState::Failed(_)
             ));
             assert!(s.runtime["test-agent"].action_error.is_some());
@@ -475,7 +485,10 @@ mod tests {
         cx.update(|cx| {
             let s = store.read(cx);
             assert!(s.exiting.is_empty());
-            assert_eq!(s.runtime["test-agent"].state, ConnState::Connecting);
+            assert_eq!(
+                s.runtime["test-agent"].connection.state,
+                ConnState::Connecting
+            );
         });
     }
 
@@ -506,12 +519,15 @@ mod tests {
         cx.update(|cx| {
             store.update(cx, |s, cx| {
                 s.updates.state = crate::update::check::UpdateState::Installing;
-                let generation = s.runtime["test-agent"].generation;
+                let generation = s.runtime["test-agent"].connection.generation;
                 s.connect("test-agent", cx);
                 s.set_mesh_enabled("test-agent", true, cx);
                 let rt = &s.runtime["test-agent"];
-                assert_eq!(rt.generation, generation, "nothing was stopped or started");
-                assert_eq!(rt.state, ConnState::Connected);
+                assert_eq!(
+                    rt.connection.generation, generation,
+                    "nothing was stopped or started"
+                );
+                assert_eq!(rt.connection.state, ConnState::Connected);
                 assert!(rt.action_error.as_deref().unwrap().contains("update"));
                 assert!(s.mesh_restart().is_none());
             })
@@ -531,7 +547,7 @@ mod tests {
                 };
                 s.connect("test-agent", cx);
                 let rt = &s.runtime["test-agent"];
-                assert_eq!(rt.state, ConnState::Connecting);
+                assert_eq!(rt.connection.state, ConnState::Connecting);
                 assert!(rt.action_error.is_none());
             })
         });
@@ -543,7 +559,7 @@ mod tests {
         let exit = crate::transport::Exit::default();
         cx.update(|cx| {
             store.update(cx, |s, cx| {
-                s.runtime.get_mut("test-agent").unwrap().exit = Some(exit.clone());
+                s.runtime.get_mut("test-agent").unwrap().connection.exit = Some(exit.clone());
                 s.stop_process("test-agent", cx);
                 let seed = crate::store::AgentConfig {
                     id: "test-agent".into(),
@@ -556,7 +572,10 @@ mod tests {
                 };
                 s.reset_with_seeds(vec![seed], cx);
                 // Not dropped: the agent waits for the old process.
-                assert_eq!(s.runtime["test-agent"].state, ConnState::Connecting);
+                assert_eq!(
+                    s.runtime["test-agent"].connection.state,
+                    ConnState::Connecting
+                );
                 assert_eq!(s.exiting.len(), 1);
             })
         });
@@ -598,7 +617,7 @@ mod tests {
         cx.update(|cx| {
             assert!(store.read(cx).mesh_restart().is_none());
             assert_eq!(
-                store.read(cx).runtime["test-agent"].state,
+                store.read(cx).runtime["test-agent"].connection.state,
                 ConnState::Connected
             );
         });

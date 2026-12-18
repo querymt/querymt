@@ -5,7 +5,7 @@ name: Lint
 # workspace-hack, and a skipped workflow can never block a required check.
 on:
   push:
-    branches: [main, master]
+    branches: [dev, main]
   pull_request:
   workflow_dispatch:
 

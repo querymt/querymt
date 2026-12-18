@@ -460,7 +460,8 @@ fn ext(method: &str) -> String {
 
 /// The agent advertises mesh access v1 with its read method.
 pub fn supported(rt: &AgentRuntime) -> bool {
-    rt.capabilities
+    rt.connection
+        .capabilities
         .as_ref()
         .and_then(|c| c.get("mesh_access_version"))
         .and_then(Value::as_u64)
@@ -1404,7 +1405,7 @@ fn apply_outgoing(sharing: &mut PeerSharing, peer_id: &str, outgoing: Outgoing) 
 impl AgentsStore {
     /// Sharing state of `peer` on agent `id`.
     pub fn peer_sharing(&self, id: &str, peer: &str) -> Option<&PeerSharing> {
-        self.runtime.get(id)?.sharing.get(peer)
+        self.runtime.get(id)?.mesh_state.sharing.get(peer)
     }
 
     /// Whether agent `id` offers peer sharing controls.
@@ -1420,8 +1421,13 @@ impl AgentsStore {
         if !supported(rt) {
             return;
         }
-        let mut peers: Vec<String> = rt.mesh_nodes.iter().map(|n| n.id.clone()).collect();
-        for p in &rt.managed_peers {
+        let mut peers: Vec<String> = rt
+            .mesh_state
+            .mesh_nodes
+            .iter()
+            .map(|n| n.id.clone())
+            .collect();
+        for p in &rt.mesh_state.managed_peers {
             if !peers.contains(p) {
                 peers.push(p.clone());
             }
@@ -1437,14 +1443,15 @@ impl AgentsStore {
             return;
         };
         let Some(rpc) = rt
+            .connection
             .rpc
             .clone()
             .filter(|_| rt.is_connected() && supported(rt))
         else {
             return;
         };
-        let generation = rt.generation;
-        let sharing = rt.sharing.entry(peer.to_string()).or_default();
+        let generation = rt.connection.generation;
+        let sharing = rt.mesh_state.sharing.entry(peer.to_string()).or_default();
         if sharing.loading {
             sharing.reread = true;
             return;
@@ -1463,7 +1470,7 @@ impl AgentsStore {
                 let Some(rt) = s.live(&id, generation) else {
                     return;
                 };
-                let sharing = rt.sharing.entry(peer.clone()).or_default();
+                let sharing = rt.mesh_state.sharing.entry(peer.clone()).or_default();
                 sharing.loading = false;
                 let outdated = sharing.writes != writes;
                 match result
@@ -1489,8 +1496,8 @@ impl AgentsStore {
                 }
             });
         });
-        rt.tasks.push(task);
-        rt.tasks.retain(|t| !t.is_ready());
+        rt.connection.tasks.push(task);
+        rt.connection.tasks.retain(|t| !t.is_ready());
     }
 
     /// Write `write` against `expected`, the revision it was made from, or
@@ -1510,13 +1517,14 @@ impl AgentsStore {
                 "The agent is not connected.".into(),
             )));
         };
-        let Some(rpc) = rt.rpc.clone().filter(|_| rt.is_connected()) else {
+        let Some(rpc) = rt.connection.rpc.clone().filter(|_| rt.is_connected()) else {
             return Task::ready(Err(AccessError::Other(
                 "The agent is not connected.".into(),
             )));
         };
         let Some(revision) = expected.or_else(|| {
-            rt.sharing
+            rt.mesh_state
+                .sharing
                 .get(peer)
                 .and_then(|s| s.access.as_ref())
                 .map(|a| a.outgoing.revision.clone())
@@ -1525,7 +1533,7 @@ impl AgentsStore {
                 "This peer's sharing has not loaded yet.".into(),
             )));
         };
-        let generation = rt.generation;
+        let generation = rt.connection.generation;
         let (method, params) = write.request(peer, &revision);
         let request = rpc.request_detailed(&ext(method), params);
         let (id, peer) = (id.to_string(), peer.to_string());
@@ -1551,12 +1559,12 @@ impl AgentsStore {
                 match &outcome {
                     Ok(outgoing) => {
                         if let Some(rt) = s.live(&id, generation) {
-                            let sharing = rt.sharing.entry(peer.clone()).or_default();
+                            let sharing = rt.mesh_state.sharing.entry(peer.clone()).or_default();
                             apply_outgoing(sharing, &peer, outgoing.clone());
-                            if !rt.managed_peers.contains(&peer)
+                            if !rt.mesh_state.managed_peers.contains(&peer)
                                 && outgoing.grant != PeerGrant::None
                             {
-                                rt.managed_peers.push(peer.clone());
+                                rt.mesh_state.managed_peers.push(peer.clone());
                             }
                         }
                     }
@@ -1593,12 +1601,20 @@ impl AgentsStore {
             return;
         }
         // A policy saved for a peer the list did not know yet.
-        let known = rt.mesh_nodes.iter().any(|n| n.id == hint.peer_id)
-            || rt.managed_peers.contains(&hint.peer_id);
+        let known = rt
+            .mesh_state
+            .mesh_nodes
+            .iter()
+            .any(|n| n.id == hint.peer_id)
+            || rt.mesh_state.managed_peers.contains(&hint.peer_id);
         if !known && hint.direction == "outgoing" {
-            rt.managed_peers.push(hint.peer_id.clone());
+            rt.mesh_state.managed_peers.push(hint.peer_id.clone());
         }
-        let sharing = rt.sharing.entry(hint.peer_id.clone()).or_default();
+        let sharing = rt
+            .mesh_state
+            .sharing
+            .entry(hint.peer_id.clone())
+            .or_default();
         if hint.direction == "incoming" {
             sharing.verified_at_ms = None;
             if hint.reason != "quota" {
@@ -1612,34 +1628,40 @@ impl AgentsStore {
             return;
         }
         sharing.refresh_scheduled = true;
-        let (generation, id, peer) = (rt.generation, id.to_string(), hint.peer_id);
+        let (generation, id, peer) = (rt.connection.generation, id.to_string(), hint.peer_id);
         let task = cx.spawn(async move |this, cx| {
             cx.background_executor().timer(CHANGE_DEBOUNCE).await;
             let _ = this.update(cx, |s, cx| {
                 let Some(rt) = s.live(&id, generation) else {
                     return;
                 };
-                if let Some(sharing) = rt.sharing.get_mut(&peer) {
+                if let Some(sharing) = rt.mesh_state.sharing.get_mut(&peer) {
                     sharing.refresh_scheduled = false;
                 }
                 s.load_peer_sharing(&id, &peer, cx);
             });
         });
-        rt.tasks.push(task);
-        rt.tasks.retain(|t| !t.is_ready());
+        rt.connection.tasks.push(task);
+        rt.connection.tasks.retain(|t| !t.is_ready());
     }
 }
 
 /// Peers of the Mesh page: online nodes (by label), then offline peers
 /// with a saved policy.
 pub fn peer_ids(rt: &AgentRuntime) -> impl Iterator<Item = (&str, bool)> {
-    let online = rt.mesh_nodes.iter().map(|n| (n.id.as_str(), true));
+    let online = rt
+        .mesh_state
+        .mesh_nodes
+        .iter()
+        .map(|n| (n.id.as_str(), true));
     let offline = rt
+        .mesh_state
         .managed_peers
         .iter()
         .enumerate()
         .filter(|(ix, p)| {
-            !rt.mesh_nodes.iter().any(|n| &n.id == *p) && !rt.managed_peers[..*ix].contains(p)
+            !rt.mesh_state.mesh_nodes.iter().any(|n| &n.id == *p)
+                && !rt.mesh_state.managed_peers[..*ix].contains(p)
         })
         .map(|(_, p)| (p.as_str(), false));
     online.chain(offline)
@@ -2206,13 +2228,13 @@ mod tests {
             let mut store = crate::store::launch::peer_fixture();
             let (rpc, requests) = store.rpc_for_test("test-agent");
             let rt = store.runtime_mut_for_test("test-agent");
-            rt.capabilities = Some(json!({
+            rt.connection.capabilities = Some(json!({
                 "features": { "mesh": true },
                 "mesh_access_version": 1,
                 "methods": [GET, SET_ACCESS, SET_QUOTA, RESET_QUOTA],
                 "notifications": [CHANGED],
             }));
-            let generation = rt.generation;
+            let generation = rt.connection.generation;
             Self {
                 store: cx.new(|_| store),
                 rpc,
@@ -2292,7 +2314,8 @@ mod tests {
         let (rpc, requests) = h.store.update(cx, |s, cx| {
             s.disconnect("test-agent", cx);
             let (rpc, requests) = s.rpc_for_test("test-agent");
-            s.runtime_mut_for_test("test-agent").state = crate::store::ConnState::Connected;
+            s.runtime_mut_for_test("test-agent").connection.state =
+                crate::store::ConnState::Connected;
             (rpc, requests)
         });
         assert!(
@@ -2343,6 +2366,7 @@ mod tests {
             let s = h.store.read(cx);
             assert!(
                 s.runtime["test-agent"]
+                    .mesh_state
                     .managed_peers
                     .contains(&"new-peer".to_string())
             );
@@ -2460,7 +2484,7 @@ mod tests {
     fn without_mesh_access_v1_nothing_is_asked(cx: &mut gpui_kit::TestAppContext) {
         let h = Harness::new(cx);
         h.store.update(cx, |s, _| {
-            s.runtime_mut_for_test("test-agent").capabilities =
+            s.runtime_mut_for_test("test-agent").connection.capabilities =
                 Some(json!({ "features": { "mesh": true }, "methods": [GET] }));
         });
         h.store.update(cx, |s, cx| {
@@ -2476,14 +2500,17 @@ mod tests {
         let nodes = json!({ "nodes": [{ "id": "a" }], "managed_peer_ids": ["a", "b"] });
         assert_eq!(managed_peers(&nodes), vec!["a", "b"]);
         let rt = AgentRuntime {
-            mesh_nodes: vec![super::super::MeshNode {
-                id: "a".into(),
-                label: "alpha".into(),
-                active_sessions: 0,
-                capabilities: Vec::new(),
-                transport: String::new(),
-            }],
-            managed_peers: vec!["a".into(), "b".into()],
+            mesh_state: super::super::MeshState {
+                mesh_nodes: vec![super::super::MeshNode {
+                    id: "a".into(),
+                    label: "alpha".into(),
+                    active_sessions: 0,
+                    capabilities: Vec::new(),
+                    transport: String::new(),
+                }],
+                managed_peers: vec!["a".into(), "b".into()],
+                ..Default::default()
+            },
             ..Default::default()
         };
         assert_eq!(
@@ -2524,6 +2551,7 @@ mod tests {
         let key = "openai".to_string();
         h.store.update(cx, |s, _| {
             s.runtime_mut_for_test("test-agent")
+                .mesh_state
                 .sharing
                 .get_mut("12D3KooWPeer")
                 .unwrap()

@@ -182,6 +182,7 @@ fn update_for_unshown_session_changes_no_transcript(cx: &mut TestAppContext) {
     cx.update(|cx| {
         agent.store.update(cx, |s, _| {
             s.runtime_mut_for_test("test-agent")
+                .catalog
                 .sessions
                 .push(super::SessionSummary {
                     agent_id: "test-agent".into(),
@@ -266,7 +267,7 @@ fn reconnect_rebinds_every_open_session(cx: &mut TestAppContext) {
     let (rpc, requests) = cx.update(|cx| {
         agent.store.update(cx, |s, cx| {
             let linked = s.rpc_for_test("test-agent");
-            s.runtime_mut_for_test("test-agent").state = ConnState::Connected;
+            s.runtime_mut_for_test("test-agent").connection.state = ConnState::Connected;
             s.rebind_sessions("test-agent", true, cx);
             linked
         })
@@ -431,7 +432,7 @@ fn a_used_up_mesh_limit_explains_itself(cx: &mut TestAppContext) {
     let agent = Agent::new(cx);
     cx.update(|cx| {
         agent.store.update(cx, |s, _| {
-            s.runtime_mut_for_test("test-agent").sessions = vec![super::SessionSummary {
+            s.runtime_mut_for_test("test-agent").catalog.sessions = vec![super::SessionSummary {
                 agent_id: "test-agent".into(),
                 id: "s".into(),
                 remote: Some(super::RemoteOwner {
@@ -642,8 +643,8 @@ mod attached_servers {
         cx.update(|cx| {
             agent.store.update(cx, |s, _| {
                 let rt = s.runtime_mut_for_test("test-agent");
-                rt.can_fork_sessions = true;
-                rt.sessions = vec![source.clone()];
+                rt.catalog.can_fork_sessions = true;
+                rt.catalog.sessions = vec![source.clone()];
             })
         });
         let task = cx
@@ -844,7 +845,7 @@ mod attached_servers {
         attach(cx, &agent, "s", &[&docs_id]);
         cx.update(|cx| {
             agent.store.update(cx, |s, _| {
-                s.runtime_mut_for_test("test-agent").sessions = vec![SessionSummary {
+                s.runtime_mut_for_test("test-agent").catalog.sessions = vec![SessionSummary {
                     agent_id: "test-agent".into(),
                     id: "s".into(),
                     remote: Some(RemoteOwner {
@@ -936,7 +937,7 @@ mod attached_servers {
         assert_eq!(caps(cx, &agent, "none"), (false, false), "an older agent");
         cx.update(|cx| {
             agent.store.update(cx, |s, _| {
-                s.runtime_mut_for_test("test-agent").capabilities = Some(json!({
+                s.runtime_mut_for_test("test-agent").connection.capabilities = Some(json!({
                     "features": { "session_mcp_replace": true },
                     "methods": ["querymt/session/tools"],
                 }));
@@ -945,7 +946,7 @@ mod attached_servers {
         assert_eq!(caps(cx, &agent, "both"), (true, true));
         cx.update(|cx| {
             agent.store.update(cx, |s, _| {
-                s.runtime_mut_for_test("test-agent").capabilities = Some(json!({
+                s.runtime_mut_for_test("test-agent").connection.capabilities = Some(json!({
                     "features": { "session_mcp_replace": false },
                     "methods": ["querymt/session/tools"],
                 }));
@@ -969,7 +970,7 @@ mod inventory {
     pub(super) fn enable(cx: &mut TestAppContext, agent: &Agent) {
         cx.update(|cx| {
             agent.store.update(cx, |s, _| {
-                s.runtime_mut_for_test("test-agent").capabilities = Some(json!({
+                s.runtime_mut_for_test("test-agent").connection.capabilities = Some(json!({
                     "methods": ["querymt/session/tools"],
                     "features": { "session_mcp_replace": true },
                 }));
@@ -1367,7 +1368,7 @@ mod attach_changes {
     fn list_connector(rig: &Rig, cx: &mut TestAppContext, signed_in: bool) {
         cx.update(|cx| {
             rig.agent.store.update(cx, |s, cx| {
-                s.runtime_mut_for_test("test-agent").mcp_servers =
+                s.runtime_mut_for_test("test-agent").auth_state.mcp_servers =
                     vec![crate::store::ProviderAuth {
                         provider: "mcp:linear".into(),
                         display_name: "MCP: linear".into(),
@@ -1453,7 +1454,10 @@ mod attach_changes {
         attach_applied(&rig, cx, &linear, json!([row("linear", "connected", 1)]));
         cx.update(|cx| {
             rig.agent.store.update(cx, |s, cx| {
-                s.runtime_mut_for_test("test-agent").mcp_servers.clear();
+                s.runtime_mut_for_test("test-agent")
+                    .auth_state
+                    .mcp_servers
+                    .clear();
                 s.sync_mcp_snapshots(cx);
             })
         });
@@ -1813,7 +1817,7 @@ mod attach_changes {
         let (rpc, requests) = cx.update(|cx| {
             rig.agent.store.update(cx, |s, cx| {
                 let linked = s.rpc_for_test("test-agent");
-                s.runtime_mut_for_test("test-agent").state = super::ConnState::Connected;
+                s.runtime_mut_for_test("test-agent").connection.state = super::ConnState::Connected;
                 s.rebind_sessions("test-agent", true, cx);
                 linked
             })
@@ -2342,7 +2346,7 @@ mod detached {
     fn enable(cx: &mut TestAppContext, agent: &Agent) {
         cx.update(|cx| {
             agent.store.update(cx, |s, _| {
-                s.runtime_mut_for_test("test-agent").capabilities =
+                s.runtime_mut_for_test("test-agent").connection.capabilities =
                     Some(json!({ "methods": ["querymt/remote/attachSession"] }));
             })
         });

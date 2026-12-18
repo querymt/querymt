@@ -69,6 +69,7 @@ impl ReportParts {
                 auth_account: false,
                 models: false,
                 steering: false,
+                steering_discard: false,
             },
             mesh_access_version: None,
             elicitation_recovery: None,

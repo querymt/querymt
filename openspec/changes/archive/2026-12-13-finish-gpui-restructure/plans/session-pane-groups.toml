@@ -1,0 +1,28 @@
+# SessionPane groups (task 6.1, design D5): the composer, the header chrome
+# and the transcript's items, read by `gpui-restructure regroup --groups <this file>`.
+owner = "ui/session_pane/SessionPane#"
+file = "src/ui/session_pane.rs"
+
+[[group]]
+name = "ComposerState"
+field = "composer"
+doc = "The composer: its input and size, attachments, the delivery mode, the slash command list, why a command was not sent and the connector sign-in code."
+fields = [
+    "prompt", "rest_lines", "max_lines", "attachments", "attach_error", "options_open",
+    "delivery", "slash_cursor", "slash_dismissed", "slash_scroll", "blocked", "oauth_code",
+]
+
+[[group]]
+name = "ChromeState"
+field = "chrome"
+doc = "The header chrome: which popovers and panels are open and the usage ring's pin."
+fields = [
+    "details_open", "menu_open", "plan_open", "waiting_open", "usage_totals", "usage_pinned",
+    "usage_hovered",
+]
+
+[[group]]
+name = "ItemsState"
+field = "items"
+doc = "What the transcript rows hold: expanded rows, the copied marker, the find bar, the turn changes panel and the viewers of the expanded edit cards."
+fields = ["expanded", "copied", "find", "turn_diff", "diff_cards", "diff_cards_session"]

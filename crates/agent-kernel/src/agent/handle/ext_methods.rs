@@ -380,6 +380,7 @@ impl Extension for Sessions {
             features.session_tool_content = true;
             features.session_mcp_replace = true;
             features.steering = true;
+            features.steering_discard = true;
         });
         Ok(())
     }

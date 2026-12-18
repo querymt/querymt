@@ -8,7 +8,7 @@ QueryMT ships with 15 providers split across two types: **WASM** (API-based, clo
 
 QueryMT maintains an always-up-to-date provider repository at **[`https://repo.query.mt`](https://repo.query.mt)**.
 
-- **[`latest.json`](https://repo.query.mt/latest.json)** — updated on every push to `main` (default)
+- **[`latest.json`](https://repo.query.mt/latest.json)** — updated on every push to `dev` (default)
 - **[`stable.json`](https://repo.query.mt/stable.json)** — updated on every tagged release
 
 If no providers config exists at `~/.qmt/providers.toml` (or `.json` / `.yaml`), QueryMT automatically fetches `latest.json` and caches it to `~/.qmt/providers.json` on first run.
@@ -160,11 +160,11 @@ Every plugin image is published under tags that name a channel:
 | Tag | Meaning |
 |---|---|
 | `stable*` | The newest **release**. This is the recommendation for release hosts, and what the recipes below use. |
-| `latest*` | The newest build of the `main` branch. Use it with nightly hosts. Wasm plugins are rebuilt on every change to `main`; native plugins (llama-cpp, mrs, izwi) nightly, so their `latest*` can be up to a day behind. |
+| `latest*` | The newest build of the `dev` branch. Use it with nightly hosts. Wasm plugins are rebuilt on every change to `dev`; native plugins (llama-cpp, mrs, izwi) nightly, so their `latest*` can be up to a day behind. |
 | `<version>*` (e.g. `0.6.0-metal`) | One release, for good. Written by the release build only and never overwritten. |
-| `<version>-dev.<sha7>*` | One commit of `main`. For native plugins, only the commits a nightly build ran on. |
+| `<version>-dev.<sha7>*` | One commit of `dev`. For native plugins, only the commits a nightly build ran on. |
 
-`*` stands for the feature suffix described below (`stable`, `stable-metal`, `0.6.0`, `0.6.0-metal`, ...). Builds of `main` never write a `<version>` or `stable` tag, so a release's artifacts cannot be replaced by a later commit. Tags without a version per platform (`darwin-arm64-metal`) are no longer published.
+`*` stands for the feature suffix described below (`stable`, `stable-metal`, `0.6.0`, `0.6.0-metal`, ...). Builds of `dev` never write a `<version>` or `stable` tag, so a release's artifacts cannot be replaced by a later commit. Tags without a version per platform (`darwin-arm64-metal`) are no longer published.
 
 A native plugin is tied to the host's native plugin ABI. After an ABI change, `stable*` moves to a plugin that older hosts reject, and the error names the release tag to pin. To keep a host on the plugin of its own release, pin the version:
 

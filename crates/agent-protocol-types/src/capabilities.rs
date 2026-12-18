@@ -68,6 +68,11 @@ pub struct ControlFeatureInfo {
     pub auth_account: bool,
     pub models: bool,
     pub steering: bool,
+    /// `querymt/session/discardQueuedInput` also withdraws a steer the active
+    /// run accepted and has not applied yet (`SteeringDiscarded`,
+    /// `removed_by_user`); without it, only queued inputs are removed.
+    #[serde(default)]
+    pub steering_discard: bool,
 }
 
 #[typeshare]

@@ -268,10 +268,15 @@ impl AgentsStore {
             if !rt.is_connected() || !rt.supports_method(METHOD) || m.model == "*" {
                 continue;
             }
-            let Some(rpc) = rt.rpc.clone() else {
+            let Some(rpc) = rt.connection.rpc.clone() else {
                 continue;
             };
-            let host = &mut rt.sharing.entry(peer.into()).or_default().host_usage;
+            let host = &mut rt
+                .mesh_state
+                .sharing
+                .entry(peer.into())
+                .or_default()
+                .host_usage;
             // One read per provider: its account is the same for every model.
             let key = (m.provider.clone(), m.model.clone());
             if let Some(at) = host.get(&key.0).map(next_host_read).filter(|&at| at > now) {
@@ -285,7 +290,7 @@ impl AgentsStore {
                     value: None,
                 },
             );
-            let (id, peer, generation) = (id.to_owned(), peer.to_owned(), rt.generation);
+            let (id, peer, generation) = (id.to_owned(), peer.to_owned(), rt.connection.generation);
             let task = cx.spawn(async move |this, cx| {
                 let answer = rpc
                     .request(
@@ -297,7 +302,7 @@ impl AgentsStore {
                 let _ = this.update(cx, |store, cx| {
                     let Some(entry) = store
                         .live(&id, generation)
-                        .and_then(|rt| rt.sharing.get_mut(&peer))
+                        .and_then(|rt| rt.mesh_state.sharing.get_mut(&peer))
                         .and_then(|s| s.host_usage.get_mut(&key.0))
                         .filter(|e| e.requested == now)
                     else {
@@ -313,8 +318,8 @@ impl AgentsStore {
                     cx.notify();
                 });
             });
-            rt.tasks.push(task);
-            rt.tasks.retain(|t| !t.is_ready());
+            rt.connection.tasks.push(task);
+            rt.connection.tasks.retain(|t| !t.is_ready());
         }
         // Wake at the first reset, expiry or retry, not on a UI tick. The wake
         // itself never reads the network; only a still-visible surface can do so.
@@ -322,22 +327,23 @@ impl AgentsStore {
             && let Some(rt) = self.runtime.get_mut(id)
             && rt.is_connected()
             && rt
+                .mesh_state
                 .remote_usage_wake
                 .as_ref()
                 .is_none_or(|(at, _)| next < *at)
         {
-            let (id, generation) = (id.to_owned(), rt.generation);
+            let (id, generation) = (id.to_owned(), rt.connection.generation);
             let delay = std::time::Duration::from_millis((next - now).ceil() as u64);
             let task = cx.spawn(async move |this, cx| {
                 cx.background_executor().timer(delay).await;
                 let _ = this.update(cx, |store, cx| {
                     if let Some(rt) = store.live(&id, generation) {
-                        rt.remote_usage_wake = None;
+                        rt.mesh_state.remote_usage_wake = None;
                         cx.notify();
                     }
                 });
             });
-            rt.remote_usage_wake = Some((next, task));
+            rt.mesh_state.remote_usage_wake = Some((next, task));
         }
     }
 }
@@ -386,6 +392,7 @@ pub(crate) mod fixtures {
         super::super::launch::add_models_for_test(store, json!(rows));
         let s = store
             .runtime_mut_for_test(id)
+            .mesh_state
             .sharing
             .entry(PEER.into())
             .or_default();
@@ -474,7 +481,7 @@ pub(crate) mod fixtures {
         let now = 1_000_000.;
         seed(&mut store, "test-agent", now);
         let rt = store.runtime_mut_for_test("test-agent");
-        let sharing = rt.sharing.get_mut(PEER).unwrap();
+        let sharing = rt.mesh_state.sharing.get_mut(PEER).unwrap();
         assert_eq!(next_grant_read(sharing), now + STALE_AFTER_MS);
         let host = sharing.host_usage.get_mut("provider").unwrap();
         assert_eq!(next_host_read(host), now + STALE_AFTER_MS);
@@ -522,7 +529,10 @@ pub(crate) mod fixtures {
         const HOST: &str = "12D3KooWPeer";
         let mut store = super::super::automations::schedule_ui_fixture();
         let (rpc, requests) = store.rpc_for_test("test-agent");
-        store.runtime_mut_for_test("test-agent").capabilities = Some(json!({
+        store
+            .runtime_mut_for_test("test-agent")
+            .connection
+            .capabilities = Some(json!({
             "mesh_access_version": 1,
             "methods": [super::super::mesh_access::GET, super::METHOD],
         }));
@@ -608,7 +618,7 @@ pub(crate) mod fixtures {
 
         // An agent without the method: another provider is not read.
         store.update(cx, |s, cx| {
-            s.runtime_mut_for_test("test-agent").capabilities = Some(
+            s.runtime_mut_for_test("test-agent").connection.capabilities = Some(
                 json!({"mesh_access_version": 1, "methods": [super::super::mesh_access::GET]}),
             );
             let last = remote(s)[3..].to_vec();

@@ -319,7 +319,7 @@ impl QmtApp {
         let pinned = store.sidebar_sessions(SideList::Pinned);
         let open = store.sidebar_sessions(SideList::Open);
         let (pinned_total, open_total) = (pinned.len(), open.len());
-        if store.prefs.sidebar_collapsed {
+        if store.prefs().sidebar_collapsed {
             let mut rail: Vec<SessionSummary> = pinned.into_iter().cloned().collect();
             rail.extend(take_keeping(open, self.side.open_limit, current.as_deref()));
             return Shown {
@@ -363,13 +363,13 @@ impl QmtApp {
             open_total,
         } = self.sidebar_shown(cx);
         let store = self.store.read(cx);
-        let show_pinned = store.prefs.show_pinned_sidebar;
+        let show_pinned = store.prefs().show_pinned_sidebar;
         let empty_text = {
-            let any_connecting = store.configs.iter().any(|c| {
+            let any_connecting = store.configs().iter().any(|c| {
                 store.state(&c.id) == crate::store::ConnState::Connecting
                     || store
                         .runtime(&c.id)
-                        .is_some_and(|r| r.is_connected() && !r.sessions_loaded)
+                        .is_some_and(|r| r.is_connected() && !r.catalog.sessions_loaded)
             });
             if any_connecting {
                 "Loading sessions…"
@@ -457,10 +457,10 @@ impl QmtApp {
     /// Older catalog pages are still arriving after the first was shown.
     pub(super) fn catalog_loading(&self, cx: &App) -> bool {
         let store = self.store.read(cx);
-        store.configs.iter().any(|c| {
+        store.configs().iter().any(|c| {
             store
                 .runtime(&c.id)
-                .is_some_and(|r| r.is_connected() && r.catalog_loading)
+                .is_some_and(|r| r.is_connected() && r.catalog.catalog_loading)
         })
     }
 
@@ -804,7 +804,10 @@ impl QmtApp {
     /// showing where the dragged row would land, and a right-click menu.
     /// `gap`: space between this list's rows; the drop line sits in it.
     /// `len`: rows in the list, so the line at either end stays inside it.
-    #[allow(clippy::too_many_arguments)]
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "debt: group the parameters into a view struct (ARGUMENT_DEBT in source_budget_tests.rs)"
+    )]
     pub(super) fn tab_row(
         &self,
         row: Stateful<Div>,
@@ -887,7 +890,8 @@ impl QmtApp {
                 MouseButton::Right,
                 cx.listener(move |this, ev: &MouseDownEvent, _, cx| {
                     cx.stop_propagation();
-                    this.pane.update(cx, |pane, _| pane.menu_open = false);
+                    this.pane
+                        .update(cx, |pane, _| pane.chrome.menu_open = false);
                     this.side.menu = Some(SideMenu {
                         session: menu_s.clone(),
                         list,
@@ -961,7 +965,7 @@ impl QmtApp {
             let store = self.store.read(cx);
             let supported = store
                 .runtime(&s.agent_id)
-                .is_some_and(|r| r.can_fork_sessions)
+                .is_some_and(|r| r.catalog.can_fork_sessions)
                 && s.remote.is_none();
             (
                 supported,
@@ -971,7 +975,6 @@ impl QmtApp {
         };
         let fork_ready = can_fork && !forking && !s.running();
         let (up, down) = place.map_or((false, false), |(ix, n)| (ix > 0, ix + 1 < n));
-        let (pinned, resolved, archived) = (s.pinned, s.resolved, s.archived);
         let (can_pin, can_lifecycle, can_delete) = {
             let rt = self.store.read(cx).runtime(&s.agent_id);
             let local = s.remote.is_none();
@@ -980,19 +983,9 @@ impl QmtApp {
                 rt.is_some_and(|r| r.can_set_lifecycle())
                     && s.lifecycle_known
                     && s.remote.as_ref().is_none_or(|r| r.connected),
-                rt.is_some_and(|r| r.is_connected() && r.can_delete_sessions) && local,
+                rt.is_some_and(|r| r.is_connected() && r.catalog.can_delete_sessions) && local,
             )
         };
-        let item = |id: &'static str, icon: IconName, label: &str| {
-            kit::menu_item(id, icon, label.to_string(), &p).debug_selector(move || id.into())
-        };
-        let (a1, s1) = (s.agent_id.clone(), s.id.clone());
-        let (a2, s2) = (s.agent_id.clone(), s.id.clone());
-        let (a3, s3) = (s.agent_id.clone(), s.id.clone());
-        let (cwd, sid) = (s.cwd.clone(), s.id.clone());
-        let path_done = self.copied.as_deref() == Some(COPIED_SIDE_PATH);
-        let id_done = self.copied.as_deref() == Some(COPIED_SIDE_ID);
-        let rule = || div().my_1().child(kit::divider(&p));
         let panel = v_flex()
             .id("side-menu")
             .w(px(220.))
@@ -1026,179 +1019,30 @@ impl QmtApp {
                 )
                 .map(|row| row.panel(|app| app.side.menu = None, cx)),
             )
-            .when(can_pin, |el| {
-                el.child(
-                    item(
-                        "side-pin",
-                        if pinned {
-                            IconName::PinOff
-                        } else {
-                            IconName::Pin
-                        },
-                        if pinned { "Unpin" } else { "Pin" },
-                    )
-                    .on_click(cx.listener(move |this, _, _, cx| {
-                        this.side.menu = None;
-                        this.store
-                            .update(cx, |st, cx| st.set_pinned(&a1, &s1, !pinned, cx));
-                    })),
-                )
-            })
+            .when(can_pin, |el| el.child(side_pin_item(&s, &p, cx)))
             .when(can_lifecycle, |el| {
-                el.child(
-                    item(
-                        "side-resolve",
-                        if resolved {
-                            IconName::RotateCcw
-                        } else {
-                            IconName::CircleCheck
-                        },
-                        if resolved { "Reopen" } else { "Mark resolved" },
-                    )
-                    .on_click(cx.listener(move |this, _, _, cx| {
-                        this.side.menu = None;
-                        this.store.update(cx, |st, cx| {
-                            st.set_lifecycle(&a2, &s2, Some(!resolved), None, cx)
-                        });
-                    })),
-                )
-                .child(
-                    item(
-                        "side-archive",
-                        if archived {
-                            IconName::ArchiveRestore
-                        } else {
-                            IconName::Archive
-                        },
-                        if archived { "Unarchive" } else { "Archive" },
-                    )
-                    .on_click(cx.listener(move |this, _, _, cx| {
-                        this.side.menu = None;
-                        this.store.update(cx, |st, cx| {
-                            st.set_lifecycle(&a3, &s3, None, Some(!archived), cx)
-                        });
-                    })),
-                )
+                let (resolve, archive) = side_lifecycle_items(&s, &p, cx);
+                el.child(resolve).child(archive)
             })
-            .when(can_pin || can_lifecycle, |el| el.child(rule()))
+            .when(can_pin || can_lifecycle, |el| el.child(side_rule(&p)))
             .when(can_fork, |el| {
-                el.child(
-                    item(
-                        "side-fork",
-                        IconName::GitFork,
-                        if forking {
-                            "Forking…"
-                        } else {
-                            "Fork from last turn"
-                        },
-                    )
-                    .when(forking, |el| {
-                        el.child(
-                            div()
-                                .debug_selector(|| "side-fork-spin".into())
-                                .ml_auto()
-                                .child(kit::spinner("side-fork-spin", 12., p.dim)),
-                        )
-                    })
-                    // Mid-turn the last message is not a turn's end.
-                    .when(!fork_ready, |el| el.opacity(0.5).cursor_default())
-                    .when(fork_ready, |el| {
-                        el.on_click(cx.listener(|this, _, _, cx| this.fork_from_menu(cx)))
-                    }),
-                )
-                .when_some(fork_error, |el, error| {
-                    el.child(
-                        h_flex()
-                            .debug_selector(|| "side-fork-error".into())
-                            .px_2()
-                            .pb_1()
-                            .gap_1p5()
-                            .items_start()
-                            .text_xs()
-                            .text_color(p.danger)
-                            .child(kit::icon(IconName::TriangleAlert, 12., p.danger))
-                            .child(div().flex_1().min_w_0().whitespace_normal().child(error)),
-                    )
-                })
+                el.child(side_fork_item(forking, fork_ready, &p, cx))
+                    .when_some(fork_error, |el, error| el.child(side_fork_error(error, &p)))
             })
             .when(up, |el| {
-                let k = key.clone();
-                el.child(
-                    item("side-move-top", IconName::ArrowUpToLine, "Move to top").on_click(
-                        cx.listener(move |this, _, _, cx| {
-                            this.side.menu = None;
-                            this.store.update(cx, |st, cx| {
-                                st.move_sidebar_session_to_end(list, &k, true, cx)
-                            });
-                        }),
-                    ),
-                )
+                el.child(side_move_item(true, list, key.clone(), &p, cx))
             })
             .when(down, |el| {
-                let k = key.clone();
-                el.child(
-                    item(
-                        "side-move-bottom",
-                        IconName::ArrowDownToLine,
-                        "Move to bottom",
-                    )
-                    .on_click(cx.listener(move |this, _, _, cx| {
-                        this.side.menu = None;
-                        this.store.update(cx, |st, cx| {
-                            st.move_sidebar_session_to_end(list, &k, false, cx)
-                        });
-                    })),
-                )
+                el.child(side_move_item(false, list, key.clone(), &p, cx))
             })
-            .when(can_fork || up || down, |el| el.child(rule()))
+            .when(can_fork || up || down, |el| el.child(side_rule(&p)))
             // Like the session menu: copy items stay open and read "Copied".
-            .when(!cwd.is_empty(), |el| {
-                el.child(
-                    item(
-                        "side-copy-path",
-                        if path_done {
-                            IconName::Check
-                        } else {
-                            IconName::FolderOpen
-                        },
-                        if path_done {
-                            "Copied"
-                        } else {
-                            "Copy project path"
-                        },
-                    )
-                    .on_click(cx.listener(move |this, _, _, cx| {
-                        cx.write_to_clipboard(ClipboardItem::new_string(cwd.clone()));
-                        this.flash_copied(COPIED_SIDE_PATH.into(), cx);
-                    })),
-                )
+            .when(!s.cwd.is_empty(), |el| {
+                el.child(self.side_copy_path_item(&s, &p, cx))
             })
-            .child(
-                item(
-                    "side-copy-id",
-                    if id_done {
-                        IconName::Check
-                    } else {
-                        IconName::FingerprintPattern
-                    },
-                    if id_done { "Copied" } else { "Copy session ID" },
-                )
-                .on_click(cx.listener(move |this, _, _, cx| {
-                    cx.write_to_clipboard(ClipboardItem::new_string(sid.clone()));
-                    this.flash_copied(COPIED_SIDE_ID.into(), cx);
-                })),
-            )
+            .child(self.side_copy_id_item(&s, &p, cx))
             .when(can_delete, |el| {
-                let s = s.clone();
-                el.child(rule()).child(
-                    danger_item("side-delete", IconName::Trash, "Delete session…", &p).on_click(
-                        cx.listener(move |this, _, _, cx| {
-                            this.side.menu = None;
-                            this.confirm_session_delete = Some(s.clone());
-                            cx.notify();
-                        }),
-                    ),
-                )
+                el.child(side_rule(&p)).child(side_delete_item(&s, &p, cx))
             });
         Some(
             deferred(
@@ -1210,6 +1054,54 @@ impl QmtApp {
             .with_priority(3)
             .into_any_element(),
         )
+    }
+
+    fn side_copy_path_item(
+        &self,
+        s: &SessionSummary,
+        p: &Palette,
+        cx: &mut Context<Self>,
+    ) -> Stateful<Div> {
+        let cwd = s.cwd.clone();
+        let done = self.copied.as_deref() == Some(COPIED_SIDE_PATH);
+        side_item(
+            "side-copy-path",
+            if done {
+                IconName::Check
+            } else {
+                IconName::FolderOpen
+            },
+            if done { "Copied" } else { "Copy project path" },
+            p,
+        )
+        .on_click(cx.listener(move |this, _, _, cx| {
+            cx.write_to_clipboard(ClipboardItem::new_string(cwd.clone()));
+            this.flash_copied(COPIED_SIDE_PATH.into(), cx);
+        }))
+    }
+
+    fn side_copy_id_item(
+        &self,
+        s: &SessionSummary,
+        p: &Palette,
+        cx: &mut Context<Self>,
+    ) -> Stateful<Div> {
+        let sid = s.id.clone();
+        let done = self.copied.as_deref() == Some(COPIED_SIDE_ID);
+        side_item(
+            "side-copy-id",
+            if done {
+                IconName::Check
+            } else {
+                IconName::FingerprintPattern
+            },
+            if done { "Copied" } else { "Copy session ID" },
+            p,
+        )
+        .on_click(cx.listener(move |this, _, _, cx| {
+            cx.write_to_clipboard(ClipboardItem::new_string(sid.clone()));
+            this.flash_copied(COPIED_SIDE_ID.into(), cx);
+        }))
     }
 }
 
@@ -1237,6 +1129,161 @@ fn drop_line(after: bool, gap: Option<f32>, p: &Palette) -> Div {
                 .bg(p.bg),
         )
         .child(div().flex_1().h(px(1.5)).bg(color))
+}
+
+/// One item of the sidebar session menu.
+fn side_item(id: &'static str, icon: IconName, label: &str, p: &Palette) -> Stateful<Div> {
+    kit::menu_item(id, icon, label.to_string(), p).debug_selector(move || id.into())
+}
+
+/// The divider between groups of the menu.
+fn side_rule(p: &Palette) -> Div {
+    div().my_1().child(kit::divider(p))
+}
+
+fn side_pin_item(s: &SessionSummary, p: &Palette, cx: &mut Context<QmtApp>) -> Stateful<Div> {
+    let (agent, id, pinned) = (s.agent_id.clone(), s.id.clone(), s.pinned);
+    side_item(
+        "side-pin",
+        if pinned {
+            IconName::PinOff
+        } else {
+            IconName::Pin
+        },
+        if pinned { "Unpin" } else { "Pin" },
+        p,
+    )
+    .on_click(cx.listener(move |this, _, _, cx| {
+        this.side.menu = None;
+        this.store
+            .update(cx, |st, cx| st.set_pinned(&agent, &id, !pinned, cx));
+    }))
+}
+
+/// Mark resolved / Reopen, and Archive / Unarchive.
+fn side_lifecycle_items(
+    s: &SessionSummary,
+    p: &Palette,
+    cx: &mut Context<QmtApp>,
+) -> (Stateful<Div>, Stateful<Div>) {
+    let (resolved, archived) = (s.resolved, s.archived);
+    let (a2, s2) = (s.agent_id.clone(), s.id.clone());
+    let (a3, s3) = (s.agent_id.clone(), s.id.clone());
+    let resolve = side_item(
+        "side-resolve",
+        if resolved {
+            IconName::RotateCcw
+        } else {
+            IconName::CircleCheck
+        },
+        if resolved { "Reopen" } else { "Mark resolved" },
+        p,
+    )
+    .on_click(cx.listener(move |this, _, _, cx| {
+        this.side.menu = None;
+        this.store.update(cx, |st, cx| {
+            st.set_lifecycle(&a2, &s2, Some(!resolved), None, cx)
+        });
+    }));
+    let archive = side_item(
+        "side-archive",
+        if archived {
+            IconName::ArchiveRestore
+        } else {
+            IconName::Archive
+        },
+        if archived { "Unarchive" } else { "Archive" },
+        p,
+    )
+    .on_click(cx.listener(move |this, _, _, cx| {
+        this.side.menu = None;
+        this.store.update(cx, |st, cx| {
+            st.set_lifecycle(&a3, &s3, None, Some(!archived), cx)
+        });
+    }));
+    (resolve, archive)
+}
+
+fn side_fork_item(
+    forking: bool,
+    fork_ready: bool,
+    p: &Palette,
+    cx: &mut Context<QmtApp>,
+) -> Stateful<Div> {
+    side_item(
+        "side-fork",
+        IconName::GitFork,
+        if forking {
+            "Forking…"
+        } else {
+            "Fork from last turn"
+        },
+        p,
+    )
+    .when(forking, |el| {
+        el.child(
+            div()
+                .debug_selector(|| "side-fork-spin".into())
+                .ml_auto()
+                .child(kit::spinner("side-fork-spin", 12., p.dim)),
+        )
+    })
+    // Mid-turn the last message is not a turn's end.
+    .when(!fork_ready, |el| el.opacity(0.5).cursor_default())
+    .when(fork_ready, |el| {
+        el.on_click(cx.listener(|this, _, _, cx| this.fork_from_menu(cx)))
+    })
+}
+
+/// Why forking failed; the menu stays open to show it.
+fn side_fork_error(error: String, p: &Palette) -> Div {
+    h_flex()
+        .debug_selector(|| "side-fork-error".into())
+        .px_2()
+        .pb_1()
+        .gap_1p5()
+        .items_start()
+        .text_xs()
+        .text_color(p.danger)
+        .child(kit::icon(IconName::TriangleAlert, 12., p.danger))
+        .child(div().flex_1().min_w_0().whitespace_normal().child(error))
+}
+
+/// Move to top, or to bottom.
+fn side_move_item(
+    top: bool,
+    list: SideList,
+    key: String,
+    p: &Palette,
+    cx: &mut Context<QmtApp>,
+) -> Stateful<Div> {
+    let item = if top {
+        side_item("side-move-top", IconName::ArrowUpToLine, "Move to top", p)
+    } else {
+        side_item(
+            "side-move-bottom",
+            IconName::ArrowDownToLine,
+            "Move to bottom",
+            p,
+        )
+    };
+    item.on_click(cx.listener(move |this, _, _, cx| {
+        this.side.menu = None;
+        this.store.update(cx, |st, cx| {
+            st.move_sidebar_session_to_end(list, &key, top, cx)
+        });
+    }))
+}
+
+fn side_delete_item(s: &SessionSummary, p: &Palette, cx: &mut Context<QmtApp>) -> Stateful<Div> {
+    let s = s.clone();
+    danger_item("side-delete", IconName::Trash, "Delete session…", p).on_click(cx.listener(
+        move |this, _, _, cx| {
+            this.side.menu = None;
+            this.sessions.confirm_delete = Some(s.clone());
+            cx.notify();
+        },
+    ))
 }
 
 /// [`kit::menu_item`] in the destructive tone.
@@ -1342,13 +1389,13 @@ mod ui_tests {
         let mut store = crate::store::automations::schedule_ui_fixture();
         let (rpc, requests) = store.rpc_for_test("test-agent");
         let rt = store.runtime_mut_for_test("test-agent");
-        rt.sessions_loaded = true;
-        rt.can_delete_sessions = true;
-        rt.capabilities = Some(json!({
+        rt.catalog.sessions_loaded = true;
+        rt.catalog.can_delete_sessions = true;
+        rt.connection.capabilities = Some(json!({
             "methods": ["querymt/session/setPinned", "querymt/session/setLifecycle"],
             "features": { "session_lifecycle": true }
         }));
-        rt.sessions = (1..=n)
+        rt.catalog.sessions = (1..=n)
             .map(|i| {
                 session(
                     &format!("s{i}"),
@@ -1388,8 +1435,8 @@ mod ui_tests {
         let (handle, app, _rpc, _requests) = app(12, cx);
         app.update(cx, |app, cx| {
             app.store.update(cx, |s, _| {
-                s.prefs.show_pinned_sidebar = true;
-                for s in &mut s.runtime_mut_for_test("test-agent").sessions {
+                s.prefs_mut().show_pinned_sidebar = true;
+                for s in &mut s.runtime_mut_for_test("test-agent").catalog.sessions {
                     s.pinned = true;
                 }
             })
@@ -1470,7 +1517,7 @@ mod ui_tests {
         let delete = vcx.debug_bounds("side-delete").expect("Delete");
         vcx.simulate_click(delete.center(), Modifiers::none());
         app.read_with(cx, |app, _| {
-            assert_eq!(app.confirm_session_delete.as_ref().unwrap().id, "s3");
+            assert_eq!(app.sessions.confirm_delete.as_ref().unwrap().id, "s3");
         });
     }
 
@@ -1484,8 +1531,10 @@ mod ui_tests {
         cx.update(|cx| {
             store.update(cx, |s, _| {
                 let rt = s.runtime_mut_for_test("test-agent");
-                rt.sessions[3].updated_at = "2026-02-01T00:00:00Z".into();
-                rt.sessions.push(session("s5", "2026-01-01T00:00:00Z"));
+                rt.catalog.sessions[3].updated_at = "2026-02-01T00:00:00Z".into();
+                rt.catalog
+                    .sessions
+                    .push(session("s5", "2026-01-01T00:00:00Z"));
             })
         });
         render(handle, cx);
@@ -1523,7 +1572,7 @@ mod ui_tests {
         assert_eq!(shown_ids(&app, cx), ["s1", "s2", "s3", "s5", "s4"]);
         store.read_with(cx, |s, _| {
             assert_eq!(
-                s.prefs.sidebar_open_order[..2],
+                s.prefs().sidebar_open_order[..2],
                 ["test-agent/s1", "test-agent/s2"]
             );
         });
@@ -1557,9 +1606,9 @@ mod ui_tests {
         app.update(cx, |app, cx| {
             app.store.update(cx, |s, cx| {
                 let rt = s.runtime_mut_for_test("test-agent");
-                rt.capabilities = Some(json!({"methods": ["querymt/session/setTitle"]}));
-                rt.sessions[0].pinned = true;
-                s.prefs.show_pinned_sidebar = true;
+                rt.connection.capabilities = Some(json!({"methods": ["querymt/session/setTitle"]}));
+                rt.catalog.sessions[0].pinned = true;
+                s.prefs_mut().show_pinned_sidebar = true;
                 cx.notify();
             })
         });
@@ -1744,14 +1793,14 @@ mod ui_tests {
                 title_support(&app, cx);
                 app.update(cx, |app, cx| {
                     app.store.update(cx, |store, cx| {
-                        store.runtime_mut_for_test("test-agent").sessions[0].remote =
+                        store.runtime_mut_for_test("test-agent").catalog.sessions[0].remote =
                             Some(crate::store::RemoteOwner {
                                 node_id: "peer".into(),
                                 label: None,
                                 connected: true,
                             });
-                        store.prefs.show_remote_sessions = true;
-                        store.prefs.remote_session_peers.push("peer".into());
+                        store.prefs_mut().show_remote_sessions = true;
+                        store.prefs_mut().remote_session_peers.push("peer".into());
                         cx.notify();
                     })
                 });
@@ -1817,7 +1866,7 @@ mod ui_tests {
         cx.run_until_parked();
         render(handle, cx);
         app.read_with(cx, |app, _| {
-            assert!(app.palette_rows.iter().flatten().any(|target| matches!(target,
+            assert!(app.palette_ui.rows.iter().flatten().any(|target| matches!(target,
                 crate::ui::keys::PaletteTarget::Session(s) if s.id == "s1" && s.title == "Committed title"
             )));
         });
@@ -1916,7 +1965,9 @@ mod ui_tests {
         let store = app.read_with(cx, |app, _| app.store.clone());
         cx.update(|cx| {
             store.update(cx, |s, _| {
-                s.runtime_mut_for_test("test-agent").can_fork_sessions = true;
+                s.runtime_mut_for_test("test-agent")
+                    .catalog
+                    .can_fork_sessions = true;
             })
         });
         sent(&requests);
@@ -2062,7 +2113,7 @@ mod ui_tests {
     fn the_collapsed_rail_lists_and_grows_like_the_sidebar(cx: &mut TestAppContext) {
         let (handle, app, _rpc, _requests) = app(50, cx);
         let store = app.read_with(cx, |app, _| app.store.clone());
-        cx.update(|cx| store.update(cx, |s, _| s.prefs.sidebar_collapsed = true));
+        cx.update(|cx| store.update(cx, |s, _| s.prefs_mut().sidebar_collapsed = true));
         render(handle, cx);
         assert_eq!(shown_ids(&app, cx).len(), super::OPEN_PAGE);
         let mut vcx = VisualTestContext::from_window(handle, cx);
@@ -2105,7 +2156,7 @@ mod ui_tests {
         app.update(cx, |app, _| app.side.open_limit = 1500);
         time("expanded, scrolled to the end", cx);
         let store = app.read_with(cx, |app, _| app.store.clone());
-        cx.update(|cx| store.update(cx, |s, _| s.prefs.sidebar_collapsed = true));
+        cx.update(|cx| store.update(cx, |s, _| s.prefs_mut().sidebar_collapsed = true));
         time("rail, scrolled to the end", cx);
         app.update(cx, |app, _| app.side.open_limit = super::OPEN_PAGE);
         time("rail, first page", cx);
@@ -2136,11 +2187,13 @@ mod ui_tests {
 
         cx.update(|cx| {
             store.update(cx, |s, _| {
-                s.runtime_mut_for_test("other").state = ConnState::Failed("spawn failed".into());
-                s.configs.push(crate::store::AgentConfig {
+                s.runtime_mut_for_test("other").connection.state =
+                    ConnState::Failed("spawn failed".into());
+                let template = s.configs()[0].clone();
+                s.configs_mut().push(crate::store::AgentConfig {
                     id: "other".into(),
                     name: "Other".into(),
-                    ..s.configs[0].clone()
+                    ..template
                 });
             })
         });

@@ -27,7 +27,8 @@ repository root does not build it (it needs GPUI's system libraries on Linux). A
 
 ## Commands (from the repository root)
 
-The native binary uses Clap for `--quick`, `--agent` and `--page`. `--help` and
+The native binary uses Clap for `--quick`, `--agent` and `--page`, plus a positional
+`LINK` (`qmt://mesh/join/…`) the OS passes when a link is opened. `--help` and
 `--version` exit without starting the GUI; `--version` includes the source revision.
 
 ```bash
@@ -308,6 +309,7 @@ process = "qmtcode --acp"          # the agent is the bundled local qmtcode with
 hostname = "studio.local"
 peer_id = "12D3KooW..."
 relays = ["https://relay.query.mt/"]
+transport = "iroh"                 # mesh transport, on [world.mesh] and each node (default "iroh")
 restart_delay = 2.0                # seconds the restart shows "Turning mesh on..." (default 1.5)
 nodes = [{ id = "...", label = "thor", active_sessions = 2, capabilities = ["sessions"] }]
 ```
@@ -391,7 +393,7 @@ visual effect), edge light, window shadow, global hotkey, tray or dragging.
 ### Limits
 
 - The composer's input has the element id `composer-input` (`.id(..).test_support()` in
-  `ui/session_view.rs`; a plain id is not found by `find`, and `test_support` is inert without
+  `ui/session_view/composer.rs`; a plain id is not found by `find`, and `test_support` is inert without
   the kit's `test-support` feature). The id is unscoped, so a scene with split panes cannot
   tell composers apart.
 - The window is 1280x800 logical at the test platform's 2x scale, with no OS frame or traffic
@@ -413,7 +415,8 @@ visual effect), edge light, window shadow, global hotkey, tray or dragging.
 The app ships with the main QueryMT release and nightly (`.github/workflows/build.yml`) as
 `QueryMT-Desktop-<version>-<platform>` bundles plus `querymt-desktop-web-<version>.tar.gz`.
 The version is the workspace version; CI passes the exact release or nightly version as
-`QMT_VERSION`, which the app reports instead of `CARGO_PKG_VERSION` (`util::app_version`).
+`QMT_VERSION`, which `build.rs` exposes as `QMT_BUILD_VERSION` (the `util::APP_VERSION` the
+app reports instead of `CARGO_PKG_VERSION`).
 Native release builds use the `release-gpui` profile (size-optimized, fat LTO, abort on
 panic) and are packaged by `scripts/package/{macos,windows,linux}.sh`, which also put the
 bundled `qmtcode` beside the app. The release and nightly workflows write and sign the
@@ -436,6 +439,57 @@ over 1 KiB become `<name>.gz`), and `crates/agent/src/server.rs` sends them with
 `Content-Encoding: gzip`, `ETag` and `Cache-Control: no-cache` (304 on a matching
 `If-None-Match`). The `Content-Type` comes from the requested name, so the wasm stays
 `application/wasm`.
+
+## Restructuring large modules
+
+The OpenSpec changes `restructure-gpui-large-modules` and `finish-gpui-restructure` (both
+under `openspec/changes/archive/`) split the oversized files (`src/store.rs`,
+`src/ui/session_view.rs`, `src/ui/model_picker.rs`, `src/ui/mesh_sharing.rs`,
+`src/ui/keys.rs`) and regrouped the state of `QmtApp` and `SessionPane`. Three things keep
+them split.
+
+**The tool is gone.** Both changes used `gpui-restructure`, a standalone helper package
+(SCIP index, `move`, `regroup`, `check`) that was never part of the workspace or CI. It was
+deleted once the changes were archived, because it needs a rust-analyzer SCIP index and
+would drift from the code. To restore it, run `git checkout 71d5c5717 -- crates/querymt-gpui/tools`.
+Its plans, with the notes on how each regroup was done, are in the archived changes' `plans/`
+directories.
+
+**The lint.** `cargo cl-gpui` runs clippy over every target with `-D warnings`. `Cargo.toml`
+turns on `too_many_lines`, `cognitive_complexity` and `allow_attributes_without_reason`, and
+`clippy.toml` sets `too-many-lines-threshold = 241` and `cognitive-complexity-threshold = 31`.
+Each value is the worst function the crate has today, so no function gets longer or harder to
+follow; lower a value when its worst function shrinks, never raise one. The cognitive-complexity
+score also counts macro expansions (`tracing` spans, `json!`, local `macro_rules!`), and the
+Linux CI can score a function higher than a macOS build does (`load_details` was 19 locally and
+37 on CI), so a function near the limit can fail on CI only: split it early. `too_many_arguments`
+keeps clippy's default of 7. When a function is too long, too tangled or takes too many
+parameters, split it (a view struct read once, then one function per region, as in
+`ui/start/regions.rs`); do not suppress the lint. Every `#[allow]` and `#[expect]` needs a
+`reason`. Clippy cannot count file size, struct size or suppressions, so `source_budget` does.
+
+**The budget.** The `source_budget` test (`src/source_budget_tests.rs`, in `cargo t-gpui`)
+fails when:
+
+- a file has more than 2,000 production lines (whole test files and the bodies of inline
+  `#[cfg(test)] mod name { .. }` blocks do not count), or a file in its exceptions table is over
+  its ceiling or more than 500 lines below it (lower the ceiling, and drop the entry once the
+  file is under budget);
+- `impl AgentsStore` appears outside `src/store.rs` and `src/store/`;
+- `too_many_lines`, `cognitive_complexity` or `type_complexity` appears inside an `allow(..)` or
+  `expect(..)` (it blanks strings and comments first, so a `reason` or a doc mention does not
+  count);
+- a file has more `#[expect(clippy::too_many_arguments)]` than its entry in `ARGUMENT_DEBT`
+  allows. Those are parameter lists waiting for a view struct; the table only shrinks, and a
+  fixed function drops its attribute (clippy fails the unfulfilled `expect`) and lowers the entry;
+- a struct has more than 35 fields, or more than its ceiling in `FIELD_EXCEPTIONS`
+  (`QuickPanel`, `SessionView`, `Prefs`). Regroup the fields as `QmtApp` was.
+
+Never raise a ceiling: split the file or the struct.
+
+Move commits contain only moves and the `mod`, `use` and visibility edits the compiler asks
+for, and land as merge commits (never squashed) so that `git blame -C -C -M` and
+`.git-blame-ignore-revs` keep working.
 
 ## Changing behaviour: OpenSpec
 

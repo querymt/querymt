@@ -2,7 +2,7 @@ name: Test Python Packages
 
 on:
   push:
-    branches: [main, master]
+    branches: [dev, main]
     paths:
       - 'crates/py/**'
       - 'crates/agent*/**'

@@ -169,7 +169,7 @@ pub(crate) struct McpChip {
 }
 
 impl McpChip {
-    /// The user can detach it from here.
+    /// The user can detach it (in the "MCP servers" dialog).
     pub(crate) fn removable(&self) -> bool {
         self.id.is_some()
     }
@@ -561,10 +561,8 @@ impl AgentsStore {
 
     fn open_sessions_selecting(&self, id: &str) -> Vec<SessionKey> {
         self.open_sessions
-            .hub
-            .iter()
-            .filter(|(_, session)| session.upgrade().is_some())
-            .map(|(key, _)| key.clone())
+            .live_keys()
+            .into_iter()
             .filter(|key| self.mcp_selection(key).iter().any(|s| s == id))
             .collect()
     }
@@ -576,7 +574,7 @@ impl AgentsStore {
             && self
                 .runtime
                 .get(key.agent.as_str())
-                .is_some_and(|rt| rt.rpc.is_some())
+                .is_some_and(|rt| rt.connection.rpc.is_some())
     }
 
     /// Move the machine on: send the waiting selection when the session is
@@ -692,7 +690,7 @@ impl AgentsStore {
         let Some(rpc) = self
             .runtime
             .get(key.agent.as_str())
-            .and_then(|rt| rt.rpc.clone())
+            .and_then(|rt| rt.connection.rpc.clone())
         else {
             return;
         };

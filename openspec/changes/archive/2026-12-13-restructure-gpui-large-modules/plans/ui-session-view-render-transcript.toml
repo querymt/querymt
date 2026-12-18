@@ -1,0 +1,11 @@
+# Move plan for design D10, task 7.73. Generated from the SCIP symbols; reviewed by hand.
+rust_analyzer = "1.100.1 (20ddd0171 2026-11-25)"
+source = "ui/session_view"
+
+[[module]]
+path = "ui/session_view/render_ctx"
+items = ["ui/session_view/Density#", "ui/session_view/impl#[Density]HUD_CONTROL_RADIUS.", "ui/session_view/impl#[Density]HUD_SURFACE_RADIUS.", "ui/session_view/impl#[Density]args_lines().", "ui/session_view/impl#[Density]bubble_radius().", "ui/session_view/impl#[Density]chip_radius().", "ui/session_view/impl#[Density]column_max().", "ui/session_view/impl#[Density]composer_lines().", "ui/session_view/impl#[Density]composer_radius().", "ui/session_view/impl#[Density]diff_block_h().", "ui/session_view/impl#[Density]has_panels().", "ui/session_view/impl#[Density]hover_actions().", "ui/session_view/impl#[Density]is_compact().", "ui/session_view/impl#[Density]live_tail().", "ui/session_view/impl#[Density]output_lines().", "ui/session_view/impl#[Density]read_block_h().", "ui/session_view/impl#[Density]read_lines().", "ui/session_view/impl#[Density]row_pad().", "ui/session_view/impl#[Density]terminal_block_h().", "ui/session_view/RenderCtx#", "ui/session_view/impl#[RenderCtx]block_scroll().", "ui/session_view/impl#[RenderCtx]diff_block_h().", "ui/session_view/impl#[RenderCtx]hash_entries().", "ui/session_view/impl#[RenderCtx]hash_globals().", "ui/session_view/impl#[RenderCtx]hash_turn().", "ui/session_view/impl#[RenderCtx]live_turn().", "ui/session_view/impl#[RenderCtx]mono_px().", "ui/session_view/impl#[RenderCtx]row_sig().", "ui/session_view/impl#[RenderCtx]sig()."]
+
+[[module]]
+path = "ui/session_view/transcript"
+items = ["ui/session_view/Transcript#", "ui/session_view/impl#[Transcript]at_bottom().", "ui/session_view/impl#[Transcript]new().", "ui/session_view/impl#[Transcript]row_of_item().", "ui/session_view/impl#[Transcript]sync().", "ui/session_view/impl#[Transcript]top_item().", "ui/session_view/ScrollProbe#", "ui/session_view/impl#[ScrollProbe]row_built().", "ui/session_view/sample_transcript().", "ui/session_view/Row#", "ui/session_view/RowSpec#", "ui/session_view/Part#", "ui/session_view/transcript_rows().", "ui/session_view/render_row().", "ui/session_view/SLOW_FRAME_MS.", "ui/session_view/JUMP_SLACK_PX."]

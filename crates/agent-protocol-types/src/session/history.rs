@@ -229,6 +229,32 @@ pub struct PendingInputSummary {
     pub created_at: i64,
 }
 
+impl PendingInputSummary {
+    /// Add `input`, not yet listed, to `pending` in the agent's order. A
+    /// queued input reported at queue position `n` goes before the `n`-th
+    /// queued input listed (`n` 1-based): the agent queues a steer that
+    /// arrives while a run finishes first (position 1), and other queued
+    /// input at the end (one past the queue), so queued inputs list in the
+    /// order they will start. Positions already listed are not consulted (a
+    /// front insertion makes them stale). Steering, and a queued input
+    /// without a position, is appended.
+    pub fn insert_in_order(pending: &mut Vec<Self>, input: Self) {
+        let at = match (input.state, input.position) {
+            (PendingInputState::Queued, Some(position)) => {
+                let ahead = usize::try_from(position.saturating_sub(1)).unwrap_or(usize::MAX);
+                pending
+                    .iter()
+                    .enumerate()
+                    .filter(|(_, listed)| listed.state == PendingInputState::Queued)
+                    .nth(ahead)
+                    .map_or(pending.len(), |(at, _)| at)
+            }
+            _ => pending.len(),
+        };
+        pending.insert(at, input);
+    }
+}
+
 /// A child session spawned by this session.
 #[typeshare]
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

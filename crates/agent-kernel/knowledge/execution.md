@@ -59,7 +59,27 @@ under the `any` delegation-wait policy it ends on the first outcome, and `resusp
 puts the delegations it did not report back into the suspended set, so the next run end waits
 for them again. A new steer during that wait suspends them again as usual. The wait has no
 timer: it ends on an outcome, steering or cancellation, and a delegate that goes silent is
-cancelled by the orchestrator's stall watchdog (delegation note). `Stopping` holds what a stop leads to (automatic
+cancelled by the orchestrator's stall watchdog (delegation note).
+
+The steering inbox stays open through all of `Ending`'s checks, because each of them can send
+the run round again: `ending` drains without closing, and only `Run::complete`, once nothing
+continues the run, closes it with `SteeringInbox::close_if_empty` (atomic with a concurrent
+push: waiting steering is taken and applied and the inbox stays open; an empty inbox closes),
+then reports `RunPhase::Closing` and prunes. Closing earlier made a run that went on (for
+example into the run-end delegation wait) refuse every steer while it still reported itself
+steerable (issue #1300). A steer that arrives after the close, while the run finalises (pruning,
+post-turn snapshot, until `PromptFinished`), is not refused: the session actor queues it
+**first** (`SessionActor::queue_late_steer`, on phase `Closing` or on the inbox's `RunClosing`),
+so it is the next turn, ahead of input queued earlier, and the client gets a `Queued` receipt
+at position 1. So a run reports `steerable` until it ends unless it was cancelled; only a
+cancelled run refuses a steer (`RunClosing`). A steer the run accepted and has not applied yet
+can be withdrawn by id through `querymt/session/discardQueuedInput` (advertised as
+`features.steering_discard`): when no queued input has that id, `SessionActor::withdraw_steer`
+takes it out of the inbox with `SteeringInbox::withdraw`, which holds the inbox while the
+durable `SteeringDiscarded` (`removed_by_user`) is recorded, so a concurrent drain or close
+either took the steer first (`NotPending`) or never sees it, and a failed record leaves it in
+place. Only the run's own authority (or the local owner) can withdraw it; anyone else gets
+`NotPending`, as for a queued input. `Stopping` holds what a stop leads to (automatic
 compaction, stop recovery, the token-limit Stop hook, publication). The step functions are in
 `transitions.rs` (`transition_before_llm_call`, `transition_call_llm`, `transition_after_llm`,
 `transition_processing_tool_calls`) and `wait.rs`. Every one returns `Result<Step, TurnError>`

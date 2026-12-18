@@ -1,0 +1,15 @@
+# Move plan for design D10, task 7.6. Generated from the SCIP symbols; reviewed by hand.
+rust_analyzer = "1.100.1 (20ddd0171 2026-11-25)"
+source = "ui/session_view"
+
+[[module]]
+path = "ui/session_view/chrome"
+items = ["ui/session_view/impl#[SessionPane]reconnect_notice().", "ui/session_view/impl#[SessionPane]reconnect().", "ui/session_view/impl#[SessionPane]mcp_notice().", "ui/session_view/impl#[SessionPane]model_picker_button().", "ui/session_view/impl#[SessionPane]run_labels().", "ui/session_view/impl#[SessionPane]mode_name().", "ui/session_view/impl#[SessionPane]delegate_option_row().", "ui/session_view/impl#[SessionPane]session_chrome().", "ui/session_view/RunLabels#", "ui/session_view/activity().", "ui/session_view/detached_notice_text()."]
+
+[[module]]
+path = "ui/session_view/composer"
+items = ["ui/session_view/impl#[SessionPane]session_composer().", "ui/session_view/impl#[SessionPane]session_options_panel().", "ui/session_view/impl#[SessionPane]options_control().", "ui/session_view/impl#[SessionPane]composer_actions().", "ui/session_view/impl#[SessionPane]readiness().", "ui/session_view/impl#[SessionPane]send_session_prompt().", "ui/session_view/impl#[SessionPane]cycle_session_mode().", "ui/session_view/impl#[SessionPane]context_usage().", "ui/session_view/segmented().", "ui/session_view/usage_ring()."]
+
+[[module]]
+path = "ui/session_view/body"
+items = ["ui/session_view/impl#[SessionPane]render_session()."]

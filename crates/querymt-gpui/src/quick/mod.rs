@@ -10,7 +10,10 @@ pub(crate) mod activity;
 pub(crate) mod chrome;
 pub(crate) mod edge;
 // Pure; only the macOS renderer uses it outside its tests.
-#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+#[cfg_attr(
+    not(target_os = "macos"),
+    allow(dead_code, reason = "used on macOS only")
+)]
 pub(crate) mod edge_plan;
 pub(crate) mod hotkey;
 pub(crate) mod hud;
@@ -27,7 +30,8 @@ use async_channel::{Receiver, Sender};
 use gpui_kit::*;
 
 use crate::session::open::{OpenSession, SessionRef};
-use crate::store::{AgentsStore, QuickPrefs};
+use crate::store::AgentsStore;
+use crate::store::prefs::QuickPrefs;
 use crate::ui::{QmtApp, SessionPaneEvent};
 use hotkey::Hotkey;
 pub(crate) use hotkey::HotkeyStatus;
@@ -51,7 +55,10 @@ pub(crate) enum Signal {
     /// End the app.
     Quit,
     /// The portal answered a request to bind `shortcut`.
-    #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+    #[cfg_attr(
+        not(target_os = "linux"),
+        allow(dead_code, reason = "the portal binding is made on Linux only")
+    )]
     PortalBound {
         shortcut: String,
         result: Result<(), String>,
@@ -267,7 +274,7 @@ impl QuickHost {
     /// Make the app match the quick panel settings: the shortcut and the
     /// quit mode follow `enabled`, and a changed shortcut is registered.
     fn sync(&mut self, cx: &mut Context<Self>) {
-        let wanted = self.store.read(cx).prefs.quick.clone();
+        let wanted = self.store.read(cx).prefs().quick.clone();
         if self.applied.as_ref() == Some(&wanted) {
             return;
         }

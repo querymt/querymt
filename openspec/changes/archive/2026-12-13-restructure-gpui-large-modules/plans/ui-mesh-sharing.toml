@@ -1,0 +1,29 @@
+# Move plan for design D10, task 6.4.
+rust_analyzer = "1.100.1 (20ddd0171 2026-11-25)"
+source = "ui/mesh_sharing"
+# The moved code names `ui::mesh` and `ui::agents` as `super::super::..`; `super` now
+# resolves through the module `mesh_sharing`, which rust-analyzer counts as a reference
+# to it (one per path). Same targets.
+# Two functions declare their own local `const LEVELS`; both get one descriptor, so the
+# duplicate follows whichever function moves (design Risks: fn-local items).
+allow_changed = ["ui/mesh_sharing/", "ui/mesh_sharing/LEVELS.", "ui/mesh_sharing/machines/LEVELS.", "ui/mesh_sharing/providers/LEVELS."]
+
+[[module]]
+path = "ui/mesh_sharing/state"
+items = ["ui/mesh_sharing/impl#[QmtApp]sharing_write().", "ui/mesh_sharing/impl#[QmtApp]sharing_write_at().", "ui/mesh_sharing/impl#[QmtApp]sharing_draft().", "ui/mesh_sharing/impl#[QmtApp]edit_draft().", "ui/mesh_sharing/impl#[QmtApp]stop_sharing().", "ui/mesh_sharing/impl#[QmtApp]save_grant().", "ui/mesh_sharing/SharingPage#", "ui/mesh_sharing/impl#[SharingPage]new().", "ui/mesh_sharing/impl#[SharingPage]subscribe().", "ui/mesh_sharing/impl#[SharingPage]open_models_modal_for_test().", "ui/mesh_sharing/impl#[SharingPage]open_machine().", "ui/mesh_sharing/impl#[SharingPage]toggle_machine().", "ui/mesh_sharing/impl#[SharingPage]close_machine().", "ui/mesh_sharing/impl#[SharingPage]editor_open().", "ui/mesh_sharing/impl#[SharingPage]close_editor().", "ui/mesh_sharing/impl#[SharingPage]restore_row_focus().", "ui/mesh_sharing/impl#[SharingPage]row_focus().", "ui/mesh_sharing/impl#[SharingPage]open_for_test().", "ui/mesh_sharing/impl#[SharingPage]row_focus_for_test().", "ui/mesh_sharing/impl#[SharingPage]sync().", "ui/mesh_sharing/impl#[Hold]new().", "ui/mesh_sharing/impl#[Hold]follow().", "ui/mesh_sharing/impl#[`PeerView<'a>`]new().", "ui/mesh_sharing/impl#[`PeerView<'a>`]access().", "ui/mesh_sharing/impl#[`PeerView<'a>`]error().", "ui/mesh_sharing/impl#[`PeerView<'a>`]limit_reached().", "ui/mesh_sharing/Hold#", "ui/mesh_sharing/PeerView#", "ui/mesh_sharing/Op#", "ui/mesh_sharing/QuotaEdit#"]
+
+[[module]]
+path = "ui/mesh_sharing/machines"
+items = ["ui/mesh_sharing/impl#[QmtApp]render_sharing_nodes().", "ui/mesh_sharing/impl#[QmtApp]peer_row().", "ui/mesh_sharing/impl#[QmtApp]render_machine_modal().", "ui/mesh_sharing/direction_icon().", "ui/mesh_sharing/direction_label().", "ui/mesh_sharing/incoming_view().", "ui/mesh_sharing/full_warning()."]
+
+[[module]]
+path = "ui/mesh_sharing/providers"
+items = ["ui/mesh_sharing/impl#[QmtApp]sharing_panel().", "ui/mesh_sharing/impl#[QmtApp]outgoing_editor().", "ui/mesh_sharing/impl#[QmtApp]save_bar().", "ui/mesh_sharing/impl#[QmtApp]capability_row().", "ui/mesh_sharing/impl#[QmtApp]add_provider_menu().", "ui/mesh_sharing/impl#[QmtApp]custom_editor().", "ui/mesh_sharing/impl#[QmtApp]provider_row()."]
+
+[[module]]
+path = "ui/mesh_sharing/models_modal"
+items = ["ui/mesh_sharing/impl#[QmtApp]open_models_modal().", "ui/mesh_sharing/impl#[QmtApp]render_share_models_modal()."]
+
+[[module]]
+path = "ui/mesh_sharing/quota"
+items = ["ui/mesh_sharing/impl#[QmtApp]save_quota().", "ui/mesh_sharing/impl#[QmtApp]open_quota_editor().", "ui/mesh_sharing/impl#[QmtApp]quota_line().", "ui/mesh_sharing/impl#[QmtApp]quota_editor().", "ui/mesh_sharing/impl#[QmtApp]idle_limits()."]

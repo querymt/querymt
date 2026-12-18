@@ -56,7 +56,7 @@ pub fn effective(saved: Option<bool>, env_forbids: bool) -> bool {
 /// exporter is built before the store exists).
 #[cfg(not(target_family = "wasm"))]
 pub fn persisted_effective() -> bool {
-    effective(crate::store::persisted_telemetry(), env_forbids())
+    effective(crate::store::persist::persisted_telemetry(), env_forbids())
 }
 
 #[cfg(test)]

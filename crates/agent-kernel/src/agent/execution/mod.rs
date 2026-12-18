@@ -238,8 +238,13 @@ impl DrainedSteering {
     }
 }
 
-/// Take what is waiting in the run's steering inbox. `closing` also closes the
-/// inbox, so nothing accepted after this is applied to this run.
+/// Take what is waiting in the run's steering inbox. `closing` (the run is
+/// completing) closes the inbox when nothing is waiting, so a later steer is
+/// refused instead of accepted and lost; when something is waiting it is
+/// taken and the inbox stays open, since the run goes on to apply it
+/// ([`SteeringInbox::close_if_empty`]).
+///
+/// [`SteeringInbox::close_if_empty`]: crate::agent::turn_control::SteeringInbox::close_if_empty
 pub(crate) async fn drain_steering(
     env: &TurnEnv,
     boundary: SteeringBoundary,
@@ -249,7 +254,7 @@ pub(crate) async fn drain_steering(
         return DrainedSteering::none();
     };
     let inputs = if closing {
-        inbox.begin_closing_and_drain().await
+        inbox.close_if_empty().await
     } else {
         inbox.drain().await
     };

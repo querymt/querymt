@@ -1,0 +1,15 @@
+# Move plan for design D10, task 6.2.
+rust_analyzer = "1.100.1 (20ddd0171 2026-11-25)"
+source = "ui/model_picker"
+
+[[module]]
+path = "ui/model_picker/rows"
+items = ["ui/model_picker/impl#[ModelPicker]sections().", "ui/model_picker/impl#[ModelPicker]rows().", "ui/model_picker/impl#[ModelPicker]model_row().", "ui/model_picker/impl#[ModelPicker]heading().", "ui/model_picker/impl#[ModelPicker]remote_meter().", "ui/model_picker/impl#[ModelPicker]usage_indicator().", "ui/model_picker/impl#[ModelPicker]sticky_heading().", "ui/model_picker/impl#[ModelPicker]pinned_list().", "ui/model_picker/Section#", "ui/model_picker/Heading#", "ui/model_picker/RowShape#"]
+
+[[module]]
+path = "ui/model_picker/search"
+items = ["ui/model_picker/impl#[ModelPicker]search().", "ui/model_picker/impl#[ModelPicker]listing_errors().", "ui/model_picker/listing_error_line().", "ui/model_picker/LISTING_ERROR_CHARS."]
+
+[[module]]
+path = "ui/model_picker/card"
+items = ["ui/model_picker/impl#[ModelPicker]reasoning().", "ui/model_picker/impl#[ModelPicker]reasoning_footer().", "ui/model_picker/impl#[ModelPicker]card().", "ui/model_picker/ReasoningControl#"]

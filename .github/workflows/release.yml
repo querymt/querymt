@@ -137,10 +137,22 @@ jobs:
         with:
           subject-path: 'artifacts/*'
 
+      # Human-readable per-product download links, prepended above the
+      # auto-generated notes via body_path (softprops keeps body + notes in
+      # one write and replaces the body on reruns, so reruns stay clean).
+      # The release page renders no attestation panel for this repo, so the
+      # generator's verification note is the only reliable attestation
+      # surface in the body.
+      - name: Write download links
+        run: |
+          scripts/release/write-release-notes.sh \
+            "$GITHUB_REPOSITORY" "$GITHUB_REF_NAME" "$GITHUB_REF_NAME" artifacts links.md
+
       - name: Create Release and Upload Assets
         uses: softprops/action-gh-release@v3
         with:
           files: artifacts/*
+          body_path: links.md
           generate_release_notes: true
           draft: ${{ github.ref_type != 'tag' }}
           prerelease: ${{ github.ref_type != 'tag' }}

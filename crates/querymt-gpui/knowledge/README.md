@@ -31,14 +31,25 @@ read the store and hold open sessions.
 3. **Store** (`src/store.rs`, `src/store/*.rs`): `AgentsStore`, the one GPUI entity that
    owns agent configs, preferences, connections (`AgentRuntime` per agent), the session
    catalog, pending permission/elicitation requests, saved MCP servers and the weak index of
-   open sessions. See [agent-connection.md](agent-connection.md), and
+   open sessions. `store.rs` keeps the struct and the module wiring; the clusters live in
+   `store/{requests,runtime,prefs,persist,connection,models,catalog,references,hub,invites,auth,wire}.rs`
+   and `store/types/*.rs` (design D5 of `restructure-gpui-large-modules`; the table in
+   [agent-connection.md](agent-connection.md) lists them). The state is in plain sub-states
+   (`Requests`, `Prefs`, `DelegateReferences`, `OpenSessions`, and the groups of
+   `AgentRuntime`: `Connection`, `Catalog`, `ModelsState`, `MeshState`, `AuthState`), and
+   `AgentsStore.prefs`, `configs`, `launch` and `requests` are read through `prefs()`,
+   `configs()`, `launch_state()` and `requests()`; see "Sub-states and accessors" in
+   [agent-connection.md](agent-connection.md), and
    [mcp-servers.md](mcp-servers.md) for MCP servers (saved servers, secrets in the OS
    credential store, attaching them to sessions, the tool inventory).
 4. **Open sessions** (`src/session.rs`, `src/session/*.rs`): one `OpenSession` entity per
    open conversation, wrapping a `SessionView` read model projected from
    `querymt_agent_session_core::SessionCore`. See [sessions.md](sessions.md).
 5. **UI** (`src/ui/*.rs`): `QmtApp` root view with pages, and `SessionPane`, the one
-   session surface reused by the main window and the quick panel. See [ui.md](ui.md).
+   session surface reused by the main window and the quick panel. `QmtApp` keeps the shell
+   and holds each page's state in a plain sub-state (`SessionsUi`, `SettingsUi`, `AgentsUi`,
+   `MeshUi`, `PaletteUi`, `StartUi`) that never takes `Context`; the table of groups, modules
+   and owned state is in [ui.md](ui.md), "QmtApp sub-states".
 6. **Quick panel** (`src/quick/`, native only): floating HUD chat summoned by a global
    shortcut, tray icon, single-instance socket, and `qmt://` invite links delivered to the
    running app (the Join dialog; see [agent-connection.md](agent-connection.md) for the flow).
@@ -53,12 +64,12 @@ harness (`src/film/`, test-only), are in [development.md](development.md).
 
 | File | Purpose |
 |------|---------|
-| `../src/main.rs` | Native and wasm entry points, the native Clap launch options (`CliArgs`: `--quick`, `--agent`, `--page`, `--version`; kept as a GPUI global for the store and navigation), font, icon and brand-glyph assets (`brand/querymt{,-dark,-small}.svg`), shared `run` (which kills every local agent on app quit); release Windows builds use the GUI subsystem (no console window). |
+| `../src/main.rs` | Native and wasm entry points, the native Clap launch options (`CliArgs`: `--quick`, `--agent`, `--page`, `--version`; kept as a GPUI global for the store and navigation), font, icon and brand-glyph assets (`brand/querymt{,-dark,-small}.svg`, and the MCP mark `assets/icons/mcp.svg` at `MCP_ICON_PATH`), shared `run` (which kills every local agent on app quit); release Windows builds use the GUI subsystem (no console window). |
 | `../src/transport.rs` | WebSocket, stdio-process and browser transports, one `Connection` shape (with the local process's `Exit`); in test builds a thread-local `fake` connector that `connect` asks first. |
 | `../src/agent_lifetime.rs` | Keeps local agent processes from outliving the app: Windows job object, Linux parent-death signal, process groups and `kill_all` on Unix (native only; see [updates.md](updates.md)). |
 | `../src/rpc.rs` | JSON-RPC 2.0 client: request lifetime, response routing, inbound requests/notifications, and excluding turn excerpts from wire logs. |
 | `../src/rpc_log.rs` | Per-agent JSON-RPC recorder for the debug events viewer (Developer mode); redacts `mcpServers` secrets. |
-| `../src/store.rs` | `AgentsStore`: configs, prefs (including each mode's picked model, `mode_picks`), saved MCP servers, connections, catalog, requests, open-session hub (and the `SessionCaps` it hands an open session, such as `remote_attach`), and connection-scoped transcript reference lookup; recording picks (`note_pick`), reading them back (`mode_pick`, `launch_model`, `recent_models`; a mode's pick resolves exactly with `find_model_exact`) and choosing the model a session or launch starts on per mode; the diff layout pref (`DiffLayout`, `Prefs.diff_layout`). |
+| `../src/store.rs` | The `AgentsStore` struct (configs, prefs, saved MCP servers, connections, catalog, requests, open-session hub), `StoreEvent`, the small config accessors, and the `mod` and `pub use` lines of the store modules below; the clusters (requests, runtime, prefs with each mode's picked model `mode_picks` and the diff layout `Prefs.diff_layout`, persistence, connection, models and picks, catalog, delegate references, the open-session hub with the `SessionCaps` it hands an open session such as `remote_attach`, invites, auth, wire helpers) are in `store/*.rs`, listed in [agent-connection.md](agent-connection.md); `store/request_help.rs` turns an elicitation into the text its card's Copy copies (`request_text`). `store.rs` re-exports only the names with more than three reader files outside `src/store*` (`SessionSummary`, `ConnState`, `Model`, `AgentConfig`, `Endpoint`, `Prefs`, `DiffLayout`, `Attachment`, `AgentRuntime`, `MeshStatus`, `ProviderAuth`, `RemoteOwner`); the rest are read through their module (`crate::store::prefs::LAUNCH_MODES`, `store::requests::PendingRequest`, `store::types::mesh::MeshNode`), design D8 of `finish-gpui-restructure`. |
 | `../src/session.rs` | The `SessionView` struct, transcript display types (`Item`, `ItemKind` with its `Command` row and `CommandState`, `ToolCall` with its never-reused `uid`, its derived result and argument views and its `command()`, …), a load's remote attachment (`RemoteLink`, `Detached`; see [sessions.md](sessions.md)), the session module root, and `session/patch.rs` (the patch text the diff viewer shows; see [ui.md](ui.md)), `session/result_view.rs`, `session/ansi.rs` and `session/worktree_reply.rs` (what the tool and `/worktree` reply cards show). |
 | `../src/search.rs` | One fuzzy matcher (frizbee) behind every search box. |
 | `../src/theme/mod.rs` | Theme module root: QueryMT design tokens applied to the kit theme, the `Palette` global, `apply`/`apply_with`. |
@@ -88,8 +99,8 @@ Which change a citation means, by topic:
 - **`add-quick-session-panel`** (`openspec/changes/add-quick-session-panel/design.md`):
   open-session entity D1, one-way calls D2, `SessionKey` newtypes D3, one prompt path D4,
   launch D5, `SessionPane` densities D6, quick panel D7–D18. Cited from
-  `src/session/open.rs` (D2–D4), `src/store.rs` (D1, D18), `src/store/launch.rs`,
-  `src/ui/session_pane.rs`, `src/ui/session_view.rs` (D6, D15), `src/ui/model_picker.rs`,
+  `src/session/open.rs` (D2–D4), `src/store.rs` (D1), `src/store/prefs.rs` (D18), `src/store/launch.rs`,
+  `src/ui/session_pane.rs`, `src/ui/session_view.rs` and `src/ui/session_view/` (D6, D15), `src/ui/model_picker.rs`,
   `src/ui/mod.rs`, `src/theme/mod.rs`, `src/ui/workspace_select.rs`, `src/ui/slash.rs`
   (D17) and everything in `src/quick/`.
 - **Desktop themes** (archived, `openspec/changes/archive/2026-11-27-desktop-themes/design.md`;
@@ -98,19 +109,19 @@ Which change a citation means, by topic:
   D6, `apply` takes an `Appearance` D7, the themes converted from Zed
   (`assets/themes/extra/`) D11, the theme list in the palette D12. Cited from
   `src/theme/catalogue.rs`, `src/theme/accent.rs`, `src/theme/mod.rs` (D4, D7; its D17
-  is the quick panel's) and `src/ui/keys.rs` (D12).
+  is the quick panel's) and `src/ui/keys/palette.rs` (D12).
 - **`gpui-palette-quick-open`** (archived,
   `openspec/changes/archive/2026-12-01-gpui-palette-quick-open/design.md`; accepted spec
   `openspec/specs/command-palette/spec.md`): scope from the search text D1, two shortcuts
   and one handler D2, rows built once per frame D3, session rows D4, session order D5, the
   highlight on the previous session D6, placeholder, hint and empty lines D7. Cited from
-  `src/ui/keys.rs`, beside D4, D5 and D6 of the slash-command changes and D12 of desktop
+  `src/ui/keys.rs` and `src/ui/keys/palette.rs`, beside D4, D5 and D6 of the slash-command changes and D12 of desktop
   themes: a D2, D3, D5, D6 or D7 about scopes, sessions or the footer is this change's;
   one about palette entries, subcommands or Tab is the slash commands'.
 - **`gpui-mode-models`** (`openspec/changes/gpui-mode-models/design.md`): models per agent
   mode, the picker's "Recent" group, a session's model following its mode, serialized
   model changes, Shift+click in the quick panel. The code cites it by name ("mode-models",
-  `gpui-mode-models`), not by Dn: `src/store.rs`, `src/ui/model_picker.rs`,
+  `gpui-mode-models`), not by Dn: `src/store/models.rs`, `src/ui/model_picker.rs`,
   `src/ui/start.rs`, `src/quick/mod.rs`, `src/quick/panel.rs`, and the tests in
   `src/ui/mode_follow_tests.rs`, `src/quick/tests.rs` and `src/store/open_tests.rs`.
 - **`bundle-qmtcode-and-self-update`**
@@ -130,10 +141,19 @@ Which change a citation means, by topic:
   load D10, connectors in the saved servers' list D13, attached servers not hidden by the
   agent's tool allow-list D14 (the desktop side: the "tools left out" chip). Cited from
   `src/store/mcp_servers.rs`, `mcp_secrets.rs` and `mcp_session.rs`, `src/ui/mcp_*.rs`,
-  `src/ui/session_tools.rs`, `src/ui/connectors.rs`, `src/store.rs` (D10),
-  `src/store/open_tests.rs` (D13) and `src/ui/session_view.rs` (D13, beside its own D15 of
+  `src/ui/session_tools.rs`, `src/ui/connectors.rs`, `src/store/hub.rs` (D10),
+  `src/store/open_tests.rs` (D13) and `src/ui/session_view/` (D13, beside its own D15 of
   the quick-panel change); `src/store/mcp_tools.rs` cites task 6.2 only. See
   [mcp-servers.md](mcp-servers.md).
+- **`restructure-gpui-large-modules`**
+  (`openspec/changes/archive/2026-12-13-restructure-gpui-large-modules/design.md`): the split of the large
+  files, with the layout of `src/store/` in D5, the field visibility rule in D6
+  (`pub(super)` for what a sibling module needs), the sub-states in D7, the `AgentRuntime`
+  groups in D8, the private `AgentsStore` fields in D9, the layout of the UI splits (`model_picker/`,
+  `keys/`, `mesh_sharing/`) in D10 and the source budget in D12. Cited from
+  `src/source_budget_tests.rs` (D12) and the "Restructuring large modules" section of
+  [development.md](development.md); the module docs of the moved code keep their old
+  citations.
 
 Other changes with their own D1…: in flight (`openspec/changes/`) `add-session-find`
 (cited from `src/ui/find.rs`), `add-slash-command-replies`, `quick-panel-status-and-keys`

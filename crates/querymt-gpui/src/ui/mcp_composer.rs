@@ -1,40 +1,45 @@
 //! The composer's MCP pieces (`attach-session-mcp-servers`, spec
-//! `desktop-mcp-servers`, design D10, task 6.6): the MCP section of the `+`
+//! `desktop-mcp-servers`, design D10, task 6.6): the MCP item of the `+`
 //! menu and the row of chips above the file strip.
 //!
 //! The task: choose which MCP servers a session has, and see at a glance
 //! whether each one works. The servers are the user's saved ones and the
-//! agent's connectors (its OAuth servers), in one list by name in the picker.
-//! The `+` menu is where files are added, so the saved servers sit there as
-//! checkable items, directly after "Attach files"; connectors are not listed
-//! there (review of 6.7). "Add MCP server…" opens the picker of saved servers
-//! and connectors (with "New server…" for the form); a connector the
-//! session's profile already provides is shown there as attached, "from
-//! profile": it cannot be detached, only turned off (task group 9). The list
-//! itself is managed in Settings → Connectors, not from the menu. The chips
-//! are the state: one per server of the selection, with
-//! its state in words (pending, connecting, connected with its tool count,
+//! agent's connectors (its OAuth servers), in one list by name in the "MCP
+//! servers" dialog ([`super::mcp_servers::McpServerPicker`]). The `+` menu
+//! stays short: one "MCP servers…" item, directly after "Attach files", opens
+//! that dialog, where each server is checked to attach it and unchecked to
+//! detach it, saved servers are edited and deleted, and "New server…" adds
+//! one. A connector the session's profile already provides is shown there as
+//! attached, "from profile": it cannot be detached, only turned off (task
+//! group 9).
+//!
+//! Attached servers belong to the session, not to the message, so they are
+//! not drawn between the prompt and the attachments: the composer's toolbar,
+//! next to the model and Options, has one servers button
+//! ([`servers_button`]): the MCP mark, the count, a warning dot when one has
+//! a problem and a spinner while one connects, each server's state in words
+//! in its tooltip (pending, connecting, connected with its tool count,
 //! unavailable with the agent's reason, disconnected, secrets unavailable,
-//! deleted, attached by another client). A chip that can be put right says so
-//! with a "Retry" (or "Edit" for secrets), and a chip the user owns has a
-//! remove control. Servers another client attached have no remove control.
+//! deleted, attached by another client). It opens the "MCP servers" dialog,
+//! which lists the same states and holds Retry, Edit and detach. Only what
+//! needs an answer stays in the composer, as one line above the toolbar
+//! ([`notice_row`]): the agent's error for the last change, or a change held
+//! because it removes another client's servers.
 //!
 //! Both surfaces that have a composer implement [`McpHost`]: the start page
 //! (its selection is the next session's) and a session pane (the open
-//! session's). The section and the chips are hidden when the agent cannot
+//! session's). The item and the button are hidden when the agent cannot
 //! replace servers and in the browser build, and disabled with their reason
 //! for a session on another node, a read-only session and a disconnected
 //! agent.
 
 use gpui_kit::assets::IconName;
-use gpui_kit::component::{Sizable as _, StyledExt as _, h_flex};
+use gpui_kit::component::{Sizable as _, h_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
 use super::kit::{self, flat_btn};
-use super::mcp_servers::{
-    open_add_form, open_edit_dialog, open_picker, replace_prompt, request_selection,
-};
+use super::mcp_servers::{open_picker, replace_prompt};
 use super::start::AttachmentHost;
 use crate::session::open::SessionKey;
 use crate::store::AgentsStore;
@@ -81,62 +86,45 @@ pub(super) trait McpHost: AttachmentHost {
 }
 
 // ---------------------------------------------------------------------------
-// The `+` menu's section
+// The `+` menu's item
 
-/// One saved server in the menu. Connectors are not listed here (review of
-/// 6.7): the "Add MCP server…" picker is where they are found.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub(super) struct MenuServer {
-    pub(super) id: String,
-    pub(super) name: String,
-    pub(super) checked: bool,
-}
+/// The label of the `+` menu's item.
+pub(super) const MENU_LABEL: &str = "MCP servers…";
 
 /// What the `+` menu shows of MCP servers.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) enum McpSection {
-    /// No MCP items at all.
+    /// No MCP item at all.
     Hidden,
-    /// The items, disabled with `reason` when there is one. The browser
+    /// "MCP servers…", disabled with `reason` when there is one. The browser
     /// build never makes one (`menu_section`).
-    #[cfg_attr(target_family = "wasm", allow(dead_code))]
-    Shown {
-        reason: Option<&'static str>,
-        servers: Vec<MenuServer>,
-    },
+    #[cfg_attr(
+        target_family = "wasm",
+        allow(dead_code, reason = "not used by the web build")
+    )]
+    Shown { reason: Option<&'static str> },
 }
 
 /// The MCP entries of the menu, in order, directly after "Attach files"
-/// (no separator, no group label, no "Manage" item: the review of task
-/// 6.7). The menu is built from exactly these.
+/// (no separator, no group label). The menu is built from exactly these.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) enum McpEntry {
-    /// Why the items below are disabled.
+    /// Why the item below is disabled.
     Reason(&'static str),
-    Server {
-        server: MenuServer,
-        disabled: bool,
-    },
-    Add {
-        disabled: bool,
-    },
+    /// "MCP servers…": the dialog of the servers.
+    Servers { disabled: bool },
 }
 
-/// The entries of `section`. "Show tools" (the session tools sheet,
-/// `session_tools::add_menu_entry`) follows them for a session target only;
-/// it depends on the inventory method, not on replacing servers, so it is
-/// not part of the section.
+/// The entries of `section`, the whole MCP part of the `+` menu ("Show
+/// tools" is in the command palette).
 pub(super) fn entries(section: &McpSection) -> Vec<McpEntry> {
-    let McpSection::Shown { reason, servers } = section else {
+    let McpSection::Shown { reason } = section else {
         return Vec::new();
     };
-    let disabled = reason.is_some();
     let mut entries: Vec<McpEntry> = reason.map(McpEntry::Reason).into_iter().collect();
-    entries.extend(servers.iter().map(|server| McpEntry::Server {
-        server: server.clone(),
-        disabled,
-    }));
-    entries.push(McpEntry::Add { disabled });
+    entries.push(McpEntry::Servers {
+        disabled: reason.is_some(),
+    });
     entries
 }
 
@@ -157,24 +145,12 @@ pub(super) fn menu_section<T: McpHost>(host: &T, cx: &App) -> McpSection {
         McpTarget::Session(key) => store.mcp_availability(key, cx),
         McpTarget::Launch(agent) => store.launch_mcp_availability(agent),
     };
-    let (selection, agent) = (target.selection(store), target.agent());
-    let reason = match availability {
-        McpAvailability::Hidden => return McpSection::Hidden,
-        McpAvailability::Disabled(reason) => Some(reason),
-        McpAvailability::Enabled => None,
-    };
-    McpSection::Shown {
-        reason,
-        servers: store
-            .mcp_choices(agent)
-            .into_iter()
-            .filter(|c| c.connector.is_none())
-            .map(|c| MenuServer {
-                checked: selection.contains(&c.id),
-                id: c.id,
-                name: c.name,
-            })
-            .collect(),
+    match availability {
+        McpAvailability::Hidden => McpSection::Hidden,
+        McpAvailability::Disabled(reason) => McpSection::Shown {
+            reason: Some(reason),
+        },
+        McpAvailability::Enabled => McpSection::Shown { reason: None },
     }
 }
 
@@ -188,26 +164,14 @@ pub(super) fn add_menu_entries<T: McpHost>(
     for entry in entries(section) {
         menu = match entry {
             McpEntry::Reason(reason) => menu.label(reason),
-            McpEntry::Server { server, disabled } => {
-                let host = host.clone();
-                let id = server.id.clone();
-                menu.item(
-                    PopupMenuItem::new(server.name.clone())
-                        .checked(server.checked)
-                        .disabled(disabled)
-                        .on_click(move |_, window, cx| {
-                            let _ = host.update(cx, |host, cx| toggle(host, &id, window, cx));
-                        }),
-                )
-            }
-            McpEntry::Add { disabled } => {
+            McpEntry::Servers { disabled } => {
                 let host = host.clone();
                 menu.item(
-                    PopupMenuItem::new("Add MCP server…")
-                        .icon(gpui_kit::component::Icon::new(IconName::Plus))
+                    PopupMenuItem::new(MENU_LABEL)
+                        .icon(gpui_kit::component::Icon::empty().path(crate::MCP_ICON_PATH))
                         .disabled(disabled)
                         .on_click(move |_, window, cx| {
-                            let _ = host.update(cx, |host, cx| add_server(host, window, cx));
+                            let _ = host.update(cx, |host, cx| open_servers(host, window, cx));
                         }),
                 )
             }
@@ -216,42 +180,18 @@ pub(super) fn add_menu_entries<T: McpHost>(
     menu
 }
 
-/// Check or uncheck saved server `id` for the composer's selection.
-fn toggle<T: McpHost>(host: &mut T, id: &str, window: &mut Window, cx: &mut Context<T>) {
-    let store = host.mcp_store().clone();
-    match host.mcp_target(cx) {
-        Some(McpTarget::Session(key)) => {
-            let selection = store.read(cx).mcp_selection_toggled(&key, id);
-            request_selection(store, key, selection, false, window, cx);
-        }
-        Some(McpTarget::Launch(_)) => store.update(cx, |s, cx| s.toggle_launch_mcp(id, cx)),
-        None => {}
-    }
-}
-
-/// "Add MCP server…": the picker of the saved servers and connectors, or
-/// the form for a new one when there are none. Either attaches to the
-/// composer's session, or selects for the next one.
-fn add_server<T: McpHost>(host: &mut T, window: &mut Window, cx: &mut Context<T>) {
-    let store = host.mcp_store().clone();
-    let target = host.mcp_target(cx);
-    let any = target
-        .as_ref()
-        .is_some_and(|target| !store.read(cx).mcp_choices(target.agent()).is_empty());
-    match target {
-        Some(target) if any => {
-            open_picker(store, target, window, cx);
-        }
-        target => {
-            open_add_form(store, target.as_ref(), window, cx);
-        }
+/// "MCP servers…": the dialog of the saved servers and connectors for the
+/// composer's session, or for the next one on the start page.
+pub(super) fn open_servers<T: McpHost>(host: &mut T, window: &mut Window, cx: &mut Context<T>) {
+    if let Some(target) = host.mcp_target(cx) {
+        open_picker(host.mcp_store().clone(), target, window, cx);
     }
 }
 
 // ---------------------------------------------------------------------------
-// The chips
+// The servers button and the notice line
 
-/// What the chip row shows.
+/// What the composer shows of the attached servers.
 struct ChipRow {
     chips: Vec<McpChip>,
     /// The agent's error for the last change.
@@ -259,10 +199,10 @@ struct ChipRow {
     /// The waiting change would remove these servers of another client and
     /// waits for the user to agree.
     held: Option<Vec<String>>,
-    /// Chips can be changed now.
-    enabled: bool,
-    /// What a [`ChipState::Pending`] chip waits for.
+    /// What a [`ChipState::Pending`] server waits for.
     pending: &'static str,
+    /// An open session's servers, not the next session's.
+    session: bool,
 }
 
 fn chip_row_of<T: McpHost>(host: &T, cx: &App) -> Option<ChipRow> {
@@ -273,16 +213,15 @@ fn chip_row_of<T: McpHost>(host: &T, cx: &App) -> Option<ChipRow> {
     let store = host.mcp_store().read(cx);
     let row = match target {
         McpTarget::Session(key) => {
-            let availability = store.mcp_availability(&key, cx);
-            if availability == McpAvailability::Hidden {
+            if store.mcp_availability(&key, cx) == McpAvailability::Hidden {
                 return None;
             }
             ChipRow {
                 chips: store.mcp_chips(&key),
                 error: store.mcp_error(&key).map(str::to_owned),
                 held: store.mcp_held(&key).map(<[String]>::to_vec),
-                enabled: availability == McpAvailability::Enabled,
                 pending: "applies after the turn",
+                session: true,
             }
         }
         McpTarget::Launch(agent) => {
@@ -304,15 +243,16 @@ fn chip_row_of<T: McpHost>(host: &T, cx: &App) -> Option<ChipRow> {
                 chips,
                 error: None,
                 held: None,
-                enabled: true,
                 pending: "starts with the session",
+                session: false,
             }
         }
     };
     (!row.chips.is_empty() || row.error.is_some() || row.held.is_some()).then_some(row)
 }
 
-/// The words a chip shows for its state.
+/// The words for a server's state, as the servers button's tooltip and the
+/// "MCP servers" dialog show it.
 pub(super) fn state_label(state: &ChipState, pending: &str) -> String {
     match state {
         ChipState::Pending => pending.to_owned(),
@@ -340,8 +280,8 @@ pub(super) fn state_label(state: &ChipState, pending: &str) -> String {
     }
 }
 
-/// Whether the state is a problem the chip's text should stand out for.
-fn is_problem(state: &ChipState) -> bool {
+/// Whether the state is a problem the text should stand out for.
+pub(super) fn is_problem(state: &ChipState) -> bool {
     matches!(
         state,
         ChipState::Skipped { .. }
@@ -353,40 +293,102 @@ fn is_problem(state: &ChipState) -> bool {
     )
 }
 
-/// The row of MCP chips above the file strip, with the agent's error and a
-/// change held for the user's agreement under it; `None` when there is
-/// nothing to show.
-pub(super) fn chip_row<T: McpHost>(
+/// What the servers button says about all its servers at once.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Overall {
+    /// Nothing to say: connected, or waiting for the next session.
+    Quiet,
+    /// One is connecting, or waits for the turn to end.
+    Busy,
+    /// One has a problem (the dialog says which).
+    Problem,
+}
+
+pub(super) fn overall(chips: &[McpChip], session: bool) -> Overall {
+    if chips.iter().any(|c| is_problem(&c.state)) {
+        Overall::Problem
+    } else if session
+        && chips
+            .iter()
+            .any(|c| matches!(c.state, ChipState::Connecting | ChipState::Pending))
+    {
+        Overall::Busy
+    } else {
+        Overall::Quiet
+    }
+}
+
+/// The composer's MCP servers button, in its toolbar: the MCP mark and how
+/// many servers are attached (or selected for the next session), with a
+/// warning dot when one has a problem and a spinner while one connects; the
+/// tooltip names each with its state. A click opens the "MCP servers"
+/// dialog. `None` while nothing is attached: the `+` menu adds the first.
+pub(super) fn servers_button<T: McpHost>(
+    host: &T,
+    id: &'static str,
+    p: &Palette,
+    cx: &mut Context<T>,
+) -> Option<AnyElement> {
+    let row = chip_row_of(host, cx)?;
+    if row.chips.is_empty() {
+        return None;
+    }
+    let count = row.chips.len();
+    let state = overall(&row.chips, row.session);
+    let tip = row
+        .chips
+        .iter()
+        .map(|c| format!("{}: {}", c.name, state_label(&c.state, row.pending)))
+        .collect::<Vec<_>>()
+        .join("\n");
+    let tip = format!("MCP servers ({count})\n{tip}",);
+    let colour = if state == Overall::Problem {
+        p.warn
+    } else {
+        p.muted
+    };
+    Some(
+        super::start::toolbar_button(id, p)
+            .debug_selector(|| "mcp-servers-button".into())
+            .child(kit::mcp_icon(14., colour))
+            .child(div().text_color(colour).child(count.to_string()))
+            .when(state == Overall::Busy, |el| {
+                el.child(kit::spinner(
+                    SharedString::from(format!("{id}-busy")),
+                    11.,
+                    p.muted,
+                ))
+            })
+            .when(state == Overall::Problem, |el| {
+                el.child(div().flex_none().size(px(6.)).rounded_full().bg(p.warn))
+            })
+            .tooltip(move |window, cx| kit::wrap_tip(tip.clone()).build(window, cx))
+            .on_click(cx.listener(|this: &mut T, _, window, cx| open_servers(this, window, cx)))
+            .into_any_element(),
+    )
+}
+
+/// The line above the composer's toolbar while the last change needs the
+/// user: the agent's error for it, or a change held because it removes
+/// servers of another client ("Replace" / "Keep theirs"). `None` otherwise.
+pub(super) fn notice_row<T: McpHost>(
     host: &T,
     p: &Palette,
     cx: &mut Context<T>,
 ) -> Option<gpui_kit::Div> {
     let row = chip_row_of(host, cx)?;
-    let ChipRow {
-        chips,
-        error,
-        held,
-        enabled,
-        pending,
-    } = row;
-    let chips: Vec<AnyElement> = chips
-        .into_iter()
-        .map(|chip| render_chip(chip, enabled, pending, p, cx))
-        .collect();
+    let ChipRow { error, held, .. } = row;
+    if error.is_none() && held.is_none() {
+        return None;
+    }
     Some(
         gpui_kit::component::v_flex()
             .gap_1()
             .px_1()
-            .child(
-                h_flex()
-                    .flex_wrap()
-                    .items_center()
-                    .gap_1p5()
-                    .children(chips),
-            )
             .children(error.map(|error| {
                 h_flex()
                     .id("mcp-error")
+                    .debug_selector(|| "mcp-error".into())
                     .gap_1p5()
                     .items_center()
                     .text_xs()
@@ -446,110 +448,6 @@ fn answer_held<T: McpHost>(host: &mut T, replace: bool, cx: &mut Context<T>) {
     }
 }
 
-fn render_chip<T: McpHost>(
-    chip: McpChip,
-    enabled: bool,
-    pending: &'static str,
-    p: &Palette,
-    cx: &mut Context<T>,
-) -> AnyElement {
-    let label = state_label(&chip.state, pending);
-    let tone = if is_problem(&chip.state) {
-        p.warn
-    } else {
-        p.muted
-    };
-    let name = chip.name.clone();
-    let retryable = enabled && chip.retryable();
-    let editable = enabled && matches!(chip.state, ChipState::SecretsUnavailable(_));
-    let removable = enabled && chip.removable();
-    let selector = format!("mcp-chip-{name}");
-    let tip = label.clone();
-    h_flex()
-        .id(kit::keyed("mcp-chip", name.clone()))
-        .debug_selector(move || selector)
-        .gap_1p5()
-        .items_center()
-        .pl_2()
-        .pr_1()
-        .py_0p5()
-        .rounded_lg()
-        .bg(p.card)
-        .text_xs()
-        .child(kit::icon(IconName::Plug, 13., p.muted))
-        .child(
-            div()
-                .max_w_40()
-                .truncate()
-                .font_medium()
-                .child(name.clone()),
-        )
-        .child(
-            div()
-                .id(kit::keyed("mcp-chip-state", name.clone()))
-                .max_w_72()
-                .truncate()
-                .text_color(tone)
-                .child(label)
-                .tooltip(move |window, cx| kit::wrap_tip(tip.clone()).build(window, cx)),
-        )
-        .when(retryable, |el| {
-            let selector = format!("mcp-chip-retry-{name}");
-            el.child(
-                flat_btn(kit::keyed("mcp-chip-retry", name.clone()), true, true, p)
-                    .debug_selector(move || selector)
-                    .child("Retry")
-                    .on_click(cx.listener(|this: &mut T, _, window, cx| {
-                        retry(this, window, cx);
-                    })),
-            )
-        })
-        .when(editable, |el| {
-            let (id, selector) = (chip.id.clone(), format!("mcp-chip-edit-{name}"));
-            el.child(
-                flat_btn(kit::keyed("mcp-chip-edit", name.clone()), true, true, p)
-                    .debug_selector(move || selector)
-                    .child("Edit…")
-                    .on_click(cx.listener(move |this: &mut T, _, window, cx| {
-                        if let Some(id) = id.clone() {
-                            edit(this, id, window, cx);
-                        }
-                    })),
-            )
-        })
-        .when(removable, |el| {
-            let (id, selector) = (chip.id.clone(), format!("mcp-chip-remove-{name}"));
-            el.child(
-                kit::icon_button(
-                    kit::keyed("mcp-chip-remove", name.clone()),
-                    IconName::X,
-                    format!("Detach {name}"),
-                )
-                .xsmall()
-                .debug_selector(move || selector)
-                .on_click(cx.listener(move |this: &mut T, _, window, cx| {
-                    if let Some(id) = id.clone() {
-                        toggle(this, &id, window, cx);
-                    }
-                })),
-            )
-        })
-        .into_any_element()
-}
-
-/// A chip's "Retry": the session's list, sent again.
-fn retry<T: McpHost>(host: &mut T, window: &mut Window, cx: &mut Context<T>) {
-    if let Some(McpTarget::Session(key)) = host.mcp_target(cx) {
-        let store = host.mcp_store().clone();
-        let selection = store.read(cx).mcp_selection(&key);
-        request_selection(store, key, selection, true, window, cx);
-    }
-}
-
-fn edit<T: McpHost>(host: &mut T, id: String, window: &mut Window, cx: &mut Context<T>) {
-    open_edit_dialog(host.mcp_store().clone(), id, window, cx);
-}
-
 fn dismiss_error<T: McpHost>(host: &mut T, cx: &mut Context<T>) {
     if let Some(McpTarget::Session(key)) = host.mcp_target(cx) {
         host.mcp_store()
@@ -565,7 +463,7 @@ pub(crate) mod tests {
     use gpui_kit::test::TestWindowExt as _;
     use serde_json::{Value, json};
 
-    use super::{McpEntry, McpSection, MenuServer, entries, menu_section, state_label};
+    use super::{McpEntry, McpSection, entries, menu_section, state_label};
     use crate::rpc::RpcClient;
     use crate::session::open::SessionKey;
     use crate::store::mcp_secrets::testing;
@@ -615,15 +513,15 @@ pub(crate) mod tests {
         });
         let mut store = crate::store::automations::schedule_ui_fixture();
         let rt = store.runtime_mut_for_test("test-agent");
-        rt.capabilities = Some(json!({
+        rt.connection.capabilities = Some(json!({
             "methods": ["querymt/session/tools"],
             "features": { "session_mcp_replace": setup.feature },
         }));
         if !setup.connected {
-            rt.state = ConnState::Idle;
+            rt.connection.state = ConnState::Idle;
         }
         if setup.remote {
-            rt.sessions = vec![SessionSummary {
+            rt.catalog.sessions = vec![SessionSummary {
                 agent_id: "test-agent".into(),
                 id: "s".into(),
                 remote: Some(RemoteOwner {
@@ -756,7 +654,7 @@ pub(crate) mod tests {
     ) {
         cx.update(|cx| {
             store.update(cx, |s, cx| {
-                s.runtime_mut_for_test("test-agent").mcp_servers =
+                s.runtime_mut_for_test("test-agent").auth_state.mcp_servers =
                     vec![crate::store::ProviderAuth {
                         provider: "mcp:linear".into(),
                         display_name: "MCP: linear".into(),
@@ -777,35 +675,26 @@ pub(crate) mod tests {
         });
     }
 
-    fn servers_of(section: &McpSection) -> Vec<(String, bool)> {
-        match section {
-            McpSection::Shown { servers, .. } => servers
-                .iter()
-                .map(|s| (s.name.clone(), s.checked))
-                .collect(),
-            McpSection::Hidden => panic!("the section is shown"),
-        }
-    }
-
-    /// Spec "Connector in the picker" (menu half): a connector is not in the
-    /// session's `+` menu nor in the start page's, whether the app attached
-    /// it, the agent provides it, or it is only listed; saved servers are.
+    /// The `+` menu lists no server, saved or connector, however many there
+    /// are: one "MCP servers…" item, on the session's composer and the start
+    /// page's.
     #[gpui_kit::test]
-    fn connectors_stay_out_of_the_menu(cx: &mut gpui_kit::TestAppContext) {
+    fn servers_stay_out_of_the_menu(cx: &mut gpui_kit::TestAppContext) {
         let rig = rig(cx, Setup::works());
         list_linear(&rig.store, cx, true);
         let (session, start) = rig.sections(cx);
-        assert_eq!(servers_of(&session), [("docs".into(), true)]);
-        assert_eq!(servers_of(&start), [("docs".into(), false)]);
+        let one_item = [McpEntry::Servers { disabled: false }];
+        assert_eq!(entries(&session), one_item);
+        assert_eq!(entries(&start), one_item);
 
-        // Also when the session's profile provides it.
+        // Also when the session's profile provides a connector.
         rig.report(
             cx,
             json!([{ "name": "linear", "origin": "agent", "status": "connected", "toolCount": 2 }]),
         );
         let (session, _) = rig.sections(cx);
-        assert_eq!(servers_of(&session), [("docs".into(), true)]);
-        // The picker learns it from the same inventory.
+        assert_eq!(entries(&session), one_item);
+        // The dialog learns it from the same inventory.
         let profile = cx.update(|cx| rig.store.read(cx).mcp_profile_servers(&rig.key));
         assert_eq!(profile, ["linear"]);
     }
@@ -858,8 +747,8 @@ pub(crate) mod tests {
         assert_eq!(names, ["docs", "linear"]);
     }
 
-    /// Spec "Agent without support": "Attach files" stays, no MCP items and
-    /// no chips, on the session's composer and the start page's.
+    /// Spec "Agent without support": "Attach files" stays, no MCP items and no
+    /// servers button, on the session's composer and the start page's.
     #[gpui_kit::test]
     fn agent_without_support(cx: &mut gpui_kit::TestAppContext) {
         let rig = rig(
@@ -881,8 +770,8 @@ pub(crate) mod tests {
         rig.show(cx);
         let mut vcx = gpui_kit::VisualTestContext::from_window(rig.handle, cx);
         assert!(
-            vcx.debug_bounds("mcp-chip-docs").is_none(),
-            "no chips either"
+            vcx.debug_bounds("mcp-servers-button").is_none(),
+            "no servers button either"
         );
         // The menu still opens.
         let plus = vcx.debug_bounds("composer-attach").expect("the + button");
@@ -890,49 +779,59 @@ pub(crate) mod tests {
         vcx.run_until_parked();
     }
 
-    /// "Add MCP server…" opens the picker of the saved servers, and the form
-    /// directly when nothing is saved.
+    /// "MCP servers…" opens the dialog of the servers, with the saved ones
+    /// listed; with nothing saved it still opens, saying so, with "New
+    /// server…" (the form is not opened in its place).
     #[gpui_kit::test]
-    fn add_opens_the_picker_or_the_form(cx: &mut gpui_kit::TestAppContext) {
+    fn menu_item_opens_the_servers_dialog(cx: &mut gpui_kit::TestAppContext) {
         use gpui_kit::component::WindowExt as _;
         let rig = rig(cx, Setup::works());
         rig.show(cx);
-        let add = |rig: &Rig, cx: &mut gpui_kit::TestAppContext| {
+        let open = |rig: &Rig, cx: &mut gpui_kit::TestAppContext| {
             cx.update_window(rig.handle, |_, window, cx| {
                 let pane = rig.app.read(cx).pane.clone();
-                pane.update(cx, |pane, cx| super::add_server(pane, window, cx));
+                pane.update(cx, |pane, cx| super::open_servers(pane, window, cx));
                 window.render_frame(cx);
             })
             .unwrap();
             cx.run_until_parked();
         };
-        add(&rig, cx);
+        open(&rig, cx);
         let mut vcx = gpui_kit::VisualTestContext::from_window(rig.handle, cx);
-        assert!(vcx.debug_bounds("mcp-pick-docs").is_some(), "the picker");
+        assert!(vcx.debug_bounds("mcp-pick-docs").is_some(), "the dialog");
         assert!(vcx.debug_bounds("mcp-form-submit").is_none());
         vcx.update(|window, cx| window.close_dialog(cx));
+        vcx.run_until_parked();
 
+        // Detached, then deleted: nothing is left to list (an attached one
+        // would stay as a "deleted" row, `servers_known_only_to_the_session`).
+        cx.update(|cx| {
+            rig.store
+                .update(cx, |s, cx| s.attach_for_test(&rig.key, Vec::new(), cx))
+        });
         let deleting = cx.update(|cx| {
             rig.store
                 .update(cx, |s, cx| s.delete_mcp_server(rig.docs.clone(), cx))
         });
         cx.run_until_parked();
         futures::executor::block_on(deleting).expect("deleted");
-        add(&rig, cx);
+        open(&rig, cx);
         let mut vcx = gpui_kit::VisualTestContext::from_window(rig.handle, cx);
         assert!(
-            vcx.debug_bounds("mcp-form-submit").is_some(),
-            "nothing saved: the form"
+            vcx.debug_bounds("mcp-picker-empty").is_some(),
+            "nothing saved: the dialog says so"
         );
+        assert!(vcx.debug_bounds("mcp-picker-new").is_some());
+        assert!(vcx.debug_bounds("mcp-form-submit").is_none());
     }
 
-    /// Spec "Read-only session" (and the other disabled cases): the items are
+    /// Spec "Read-only session" (and the other disabled cases): the item is
     /// shown, disabled, with the reason.
     #[gpui_kit::test]
     fn read_only_session(cx: &mut gpui_kit::TestAppContext) {
         let reason_of = |section: &McpSection| match section {
-            McpSection::Shown { reason, .. } => *reason,
-            McpSection::Hidden => panic!("the items are shown, disabled"),
+            McpSection::Shown { reason } => *reason,
+            McpSection::Hidden => panic!("the item is shown, disabled"),
         };
         let ro = rig(
             cx,
@@ -943,18 +842,13 @@ pub(crate) mod tests {
         );
         let (session, _) = ro.sections(cx);
         assert_eq!(reason_of(&session), Some(REASON_READ_ONLY));
-        let listed = entries(&session);
-        assert!(listed.contains(&McpEntry::Reason(REASON_READ_ONLY)));
-        assert!(
-            listed.iter().all(|e| match e {
-                McpEntry::Server { disabled, .. } | McpEntry::Add { disabled } => *disabled,
-                McpEntry::Reason(_) => true,
-            }),
-            "every item is disabled: {listed:?}"
-        );
-        assert!(
-            matches!(&listed[0], McpEntry::Reason(_)),
-            "the reason comes first, right after Attach files"
+        assert_eq!(
+            entries(&session),
+            [
+                McpEntry::Reason(REASON_READ_ONLY),
+                McpEntry::Servers { disabled: true },
+            ],
+            "the reason first, right after Attach files, then the disabled item"
         );
 
         // Another node's session, and an agent that is not connected.
@@ -978,46 +872,13 @@ pub(crate) mod tests {
             Some(REASON_DISCONNECTED)
         );
 
-        // Spec "Menu items follow Attach files": where it works, enabled, the
-        // attached server checked, then "Add MCP server…"; no separator, no
-        // label, no "Manage" ("Show tools" is added by `session_tools`).
+        // Where it works: the one item, enabled; no separator, no label, no
+        // "Show tools" (the palette has it). The start page has it
+        // too, for the next session.
         let ok = rig(cx, Setup::works());
-        let (session, _) = ok.sections(cx);
-        let docs = MenuServer {
-            id: ok.docs.clone(),
-            name: "docs".into(),
-            checked: true,
-        };
-        assert_eq!(
-            entries(&session),
-            [
-                McpEntry::Server {
-                    server: docs,
-                    disabled: false
-                },
-                McpEntry::Add { disabled: false },
-            ]
-        );
-
-        // The start page offers the same saved servers, checked from its own
-        // selection (the next session's), not the open session's.
-        let launch = |ok: &Rig, cx: &mut gpui_kit::TestAppContext| match ok.sections(cx).1 {
-            McpSection::Shown {
-                reason: None,
-                servers,
-            } => servers.iter().map(|s| s.checked).collect::<Vec<_>>(),
-            other => panic!("the start page offers the servers: {other:?}"),
-        };
-        assert_eq!(launch(&ok, cx), [false]);
-        cx.update(|cx| {
-            ok.store
-                .update(cx, |s, cx| s.toggle_launch_mcp(&ok.docs, cx))
-        });
-        assert_eq!(launch(&ok, cx), [true]);
-        assert!(
-            matches!(&ok.sections(cx).0, McpSection::Shown { servers, .. } if servers[0].checked),
-            "the session's own selection is unchanged"
-        );
+        let (session, start) = ok.sections(cx);
+        assert_eq!(entries(&session), [McpEntry::Servers { disabled: false }]);
+        assert_eq!(entries(&start), [McpEntry::Servers { disabled: false }]);
     }
 
     /// Spec "A server whose tools the agent leaves out says so": all tools
@@ -1070,8 +931,22 @@ pub(crate) mod tests {
         );
     }
 
-    /// Spec "Connected server chip": the chip shows the agent's state and
-    /// its tool count, with a remove control and no retry.
+    /// Open the "MCP servers" dialog from the composer's servers button.
+    fn open_from_the_button(rig: &Rig, cx: &mut gpui_kit::TestAppContext) {
+        rig.show(cx);
+        let mut vcx = gpui_kit::VisualTestContext::from_window(rig.handle, cx);
+        let button = vcx
+            .debug_bounds("mcp-servers-button")
+            .expect("the toolbar's servers button");
+        vcx.simulate_click(button.center(), gpui_kit::Modifiers::none());
+        vcx.run_until_parked();
+        vcx.update(|window, cx| window.render_frame(cx));
+    }
+
+    /// Spec "Connected server chip", now the servers button: attached servers
+    /// are one toolbar button (no chip row above the attachments), quiet when
+    /// connected; the dialog it opens shows the agent's state and tool
+    /// count, with no retry.
     #[gpui_kit::test]
     fn connected_server_chip(cx: &mut gpui_kit::TestAppContext) {
         let rig = rig(cx, Setup::works());
@@ -1079,24 +954,26 @@ pub(crate) mod tests {
             cx,
             json!([{ "name": "docs", "origin": "client", "status": "connected", "toolCount": 4 }]),
         );
-        rig.show(cx);
         let chips = rig.chips(cx);
         assert_eq!(chips, [("docs".into(), ChipState::Connected { tools: 4 })]);
         assert_eq!(state_label(&chips[0].1, ""), "connected · 4 tools");
+        let all = cx.update(|cx| rig.store.read(cx).mcp_chips(&rig.key));
+        assert_eq!(super::overall(&all, true), super::Overall::Quiet);
+        open_from_the_button(&rig, cx);
         let mut vcx = gpui_kit::VisualTestContext::from_window(rig.handle, cx);
         assert!(
-            vcx.debug_bounds("mcp-chip-docs").is_some(),
-            "the chip is drawn"
+            vcx.debug_bounds("mcp-pick-docs").is_some(),
+            "the button opens the dialog"
         );
-        assert!(vcx.debug_bounds("mcp-chip-remove-docs").is_some());
         assert!(
-            vcx.debug_bounds("mcp-chip-retry-docs").is_none(),
+            vcx.debug_bounds("mcp-pick-retry-docs").is_none(),
             "nothing to retry"
         );
     }
 
-    /// Spec "Skipped server chip" and "Retry a skipped server": the chip
-    /// carries the agent's error and a retry that sends the list again.
+    /// Spec "Skipped server chip" and "Retry a skipped server": the button
+    /// shows a problem; in the dialog, the row carries the agent's error and
+    /// a Retry that sends the list again.
     #[gpui_kit::test]
     fn skipped_server_chip(cx: &mut gpui_kit::TestAppContext) {
         let rig = rig(cx, Setup::works());
@@ -1105,16 +982,19 @@ pub(crate) mod tests {
             json!([{ "name": "docs", "origin": "client", "status": "skipped", "toolCount": 0,
                      "skipKind": "connect_failed", "error": "exited with status 1" }]),
         );
-        rig.show(cx);
         let chips = rig.chips(cx);
         assert_eq!(
             state_label(&chips[0].1, ""),
             "unavailable: exited with status 1"
         );
+        let all = cx.update(|cx| rig.store.read(cx).mcp_chips(&rig.key));
+        assert_eq!(super::overall(&all, true), super::Overall::Problem);
+        open_from_the_button(&rig, cx);
+        let _ = rig.sent();
         let mut vcx = gpui_kit::VisualTestContext::from_window(rig.handle, cx);
         let retry = vcx
-            .debug_bounds("mcp-chip-retry-docs")
-            .expect("a skipped chip offers a retry");
+            .debug_bounds("mcp-pick-retry-docs")
+            .expect("a skipped server offers a retry");
         vcx.simulate_click(retry.center(), gpui_kit::Modifiers::none());
         vcx.run_until_parked();
         let resume = rig
@@ -1126,5 +1006,41 @@ pub(crate) mod tests {
         assert_eq!(servers.len(), 1);
         assert_eq!(servers[0]["name"], "docs");
         assert_eq!(rig.chips(cx)[0].1, ChipState::Connecting);
+        // Retry is not a click on the row: docs is still attached.
+        vcx.update(|_, cx| {
+            assert_eq!(
+                rig.store.read(cx).mcp_selection(&rig.key),
+                std::slice::from_ref(&rig.docs)
+            )
+        });
+    }
+
+    /// A server another client attached and a deleted saved server have no
+    /// row of their own in the saved list: the dialog still lists them from
+    /// the session, the first locked, the second one click from detached.
+    #[test]
+    fn servers_known_only_to_the_session() {
+        use crate::store::mcp_session::McpChip;
+        let chips = [
+            McpChip {
+                id: None,
+                name: "search".into(),
+                state: ChipState::Elsewhere,
+            },
+            McpChip {
+                id: Some("mcp-gone".into()),
+                name: "gone".into(),
+                state: ChipState::Missing,
+            },
+        ];
+        let rows = crate::ui::mcp_servers::chip_only_rows(&chips, &[], "");
+        assert_eq!(
+            rows.iter()
+                .map(|r| (r.name.as_str(), r.attached, r.locked, r.saved))
+                .collect::<Vec<_>>(),
+            [("search", true, true, false), ("gone", true, false, false)]
+        );
+        assert_eq!(rows[1].id, "mcp-gone", "detaching uses its id");
+        assert!(crate::ui::mcp_servers::chip_only_rows(&chips, &[], "zzz").is_empty());
     }
 }

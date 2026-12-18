@@ -321,7 +321,7 @@ impl QmtApp {
                     return;
                 };
                 let (_, shown) = self.effective(field, cx);
-                let pref = field.pref_size(&self.store.read(cx).prefs);
+                let pref = field.pref_size(self.store.read(cx).prefs());
                 if v != shown || pref.is_some_and(|p| p != v) {
                     self.set_font_size(field, Some(v), false, window, cx);
                 }
@@ -379,7 +379,7 @@ impl QmtApp {
                 "The monospace typeface of code, diffs and tool output.",
             ),
         };
-        let prefs = &self.store.read(cx).prefs;
+        let prefs = &self.store.read(cx).prefs();
         // Trimmed as `theme::apply_with` reads it.
         let chosen = field.pref_family(prefs).map(|f| f.trim().to_owned());
         let installed = FontCatalog::peek(cx);
@@ -580,7 +580,7 @@ impl QmtApp {
         };
         let key = field.key();
         let (lo, hi) = field.range();
-        let pref = field.pref_size(&self.store.read(cx).prefs);
+        let pref = field.pref_size(self.store.read(cx).prefs());
         let (_, size) = self.effective(field, cx);
 
         let step = |id: &'static str, icon: IconName, delta: f32, enabled: bool| {
@@ -811,7 +811,7 @@ mod tests {
             FontCatalog::seed(cx, &[SANS, MONO, "Other Sans"], &[MONO]);
         });
         let mut store = crate::store::automations::schedule_ui_fixture();
-        prefs(&mut store.prefs);
+        prefs(store.prefs_mut());
         let (handle, app, store) = cx.update(|cx| {
             let store = cx.new(|_| store);
             let (handle, app) = gpui_kit::open_window(Default::default(), cx, |window, cx| {
@@ -824,7 +824,7 @@ mod tests {
             app.update(cx, |app, cx| {
                 app.apply_theme(window, cx);
                 app.go(Page::Settings, cx);
-                app.settings_tab = SettingsTab::Appearance;
+                app.settings.tab = SettingsTab::Appearance;
             });
             window.render_frame(cx);
         })
@@ -871,7 +871,7 @@ mod tests {
     }
 
     fn prefs(cx: &mut TestAppContext, store: &Entity<AgentsStore>) -> crate::store::Prefs {
-        store.read_with(cx, |s, _| s.prefs.clone())
+        store.read_with(cx, |s, _| s.prefs().clone())
     }
 
     fn kit_type(cx: &mut TestAppContext) -> Typography {

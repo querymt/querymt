@@ -1,8 +1,8 @@
 ---
 id: gpui-mcp-servers
 title: MCP servers: saved servers, secrets, attaching to sessions and the tool inventory
-description: How the desktop app keeps the user's MCP servers (state.json plus the OS credential store), offers the agent's OAuth connectors next to them, sends them with session/new, session/load and session/resume, attaches and detaches them on an open session through one state machine, shows their state as composer chips, and reads the session's tool inventory for the tools sheet.
-tags: mcp, mcp servers, connectors, oauth, secrets, keyring, keychain, credential store, attach, detach, mcpServers, session/resume, chips, plus menu, tools, tool inventory, tools sheet, toolsChanged, skipped servers, left out, show tools
+description: How the desktop app keeps the user's MCP servers (state.json plus the OS credential store), offers the agent's OAuth connectors next to them, sends them with session/new, session/load and session/resume, attaches and detaches them on an open session through one state machine, shows their state on the composer's MCP servers button and in the servers dialog, and reads the session's tool inventory for the tools dialog.
+tags: mcp, mcp servers, connectors, oauth, secrets, keyring, keychain, credential store, attach, detach, mcpServers, session/resume, chips, plus menu, mcp servers dialog, tools, tool inventory, tools dialog, toolsChanged, skipped servers, left out, show tools
 knowledge_paths: ["crates/querymt-gpui/src/store/mcp_*.rs", "crates/querymt-gpui/src/ui/mcp_*.rs", "crates/querymt-gpui/src/ui/session_tools.rs", "crates/querymt-gpui/src/ui/connectors.rs"]
 knowledge_sources: ["crates/querymt-gpui/src/store/mcp_servers.rs", "crates/querymt-gpui/src/store/mcp_secrets.rs", "crates/querymt-gpui/src/store/mcp_session.rs", "crates/querymt-gpui/src/store/mcp_tools.rs", "crates/querymt-gpui/src/store/mcp_notice.rs", "crates/querymt-gpui/src/ui/mcp_composer.rs"]
 ---
@@ -61,7 +61,7 @@ profile".
   (`{ name, command, args, env }` or `{ type: "http", name, url, headers }`) and reports
   `BuiltServers { servers, unavailable, missing }`. It reads the credential store, so it
   always runs off the UI thread.
-- **Launch** (`AgentsStore::launch` in `src/store.rs`; `LaunchRequest` and
+- **Launch** (`AgentsStore::launch` in `src/store/launch.rs`; `LaunchRequest` and
   `new_session_params` in `src/store/launch.rs`): the start page's checked ids (`launch.mcp`,
   read per agent by `launch_mcp`) go in `LaunchRequest.mcp`; `new_session_params(.., servers)`
   carries them. A session on a mesh peer gets none (`McpSnapshot.remote`). After `session/new` the
@@ -178,7 +178,7 @@ Skipped servers (`src/store/mcp_notice.rs`): `_meta.querymt.skippedMcpServers` o
 `session/new` / `load` / `resume` replaces the session's list, and
 `querymt/session/mcpAuthRequired` adds to it; `SkippedKind` is `AuthRequired`,
 `AuthUnavailable`, `ConnectFailed` or `UnsupportedRemote`. The transcript's MCP notice
-(`src/ui/session_view.rs`) leaves out servers that already have a chip unless signing in can
+(`src/ui/session_view/chrome.rs`) leaves out servers that already have a chip unless signing in can
 help; a connector this app attached gets "Use in this session" after sign-in, which re-sends
 the selection instead of asking for a new session.
 
@@ -215,29 +215,49 @@ cannot help, and is what lets the inventory gate let a change through.
   implemented by `QmtApp` for the start page (`McpTarget::Launch(agent)`, the next session's
   selection) and by `SessionPane` (`McpTarget::Session(key)`). The `+` menu
   (`start::add_menu`) is "Attach files", then the MCP entries (`mcp_composer::entries`: the
-  reason label when they are disabled, the saved servers as checkable items, "Add MCP
-  server…"), then "Show tools"; connectors are not in the menu. `chip_row` draws the chips
-  above the attachments strip, on the start page and in the session composer, with the
-  last change's error (`mcp_error`: the agent refused it, or the inventory could not be
-  checked) and a held change ("Replace" / "Keep theirs", `answer_held`) under it.
-- **Picker and form** (`src/ui/mcp_servers.rs`): "Add MCP server…" opens `McpServerPicker`
-  (search over saved servers and connectors, "from profile" rows locked) with "New server…"
-  going on to `McpServerForm`; with no saved servers or connectors it opens the form
-  directly. The form is a dialog entity with a Command / URL segmented choice, argument,
-  variable and header rows, and per-field errors. The form's `Then` says whether a
-  save also attaches to a session or checks the server for launch. `confirm_delete`,
-  `open_edit_dialog`, `saved_server_rows` serve the settings list.
+  reason label when they are disabled, then one "MCP servers…" item, `McpEntry::Servers`,
+  that opens the servers dialog); "Show tools" is only in the command palette. No server, saved or connector, is listed
+  in the menu itself. The selection's state is not a chip row: `servers_button` is one button
+  in the composer's toolbar (start page and session; in a compact pane, the one-line row) with
+  the MCP mark (`kit::mcp_icon`), the count and `overall` (a warning dot on a problem, a
+  spinner while connecting or waiting for the turn), the states in its tooltip; it opens the
+  servers dialog, hidden while nothing is attached. `notice_row` is the line above the toolbar
+  for the last change's error (`mcp_error`: the agent refused it, or the inventory could not
+  be checked) and a held change ("Replace" / "Keep theirs", `answer_held`).
+- **Servers dialog and form** (`src/ui/mcp_servers.rs`): "MCP servers…" opens
+  `McpServerPicker` (title "MCP servers"): a search, a hint line (or the reason nothing can
+  be changed), and every saved server and connector as a `kit::card_row`: MCP mark, name,
+  summary and, on the right, an accent ✓ before the ⋮ when attached (or selected for the
+  next session on the start page; muted for "from profile"; the empty slot keeps the checks
+  in one column, as `profile_select.rs` does). The summary line adds,
+  when attached, the server's state (`state_label`), and a server whose problem sending the
+  list again can fix (`McpChip::retryable`) has a "Retry" before the ✓. The session's servers
+  that are neither saved nor connectors are rows too (`chip_only_rows`): one another client
+  attached (checked, locked) and a deleted saved server (checked; a click detaches it). A click, or Enter on the highlighted row
+  (Up / Down; the highlight shows once the arrows are used or while searching), toggles it
+  (`request_selection`, so removing another client's servers still asks)
+  and the dialog stays open (`on_ok` returns false); "from profile" rows are checked and
+  locked (`PickerRow::locked`). A saved server has a vertical ⋮ menu (`server_menu`: Edit… opens
+  `open_edit_dialog`, Delete… `confirm_delete`) on top of the dialog; connectors have none.
+  The footer is "New server…" (the form on top, attaching what it saves) and "Done". With
+  nothing saved the dialog opens anyway and says so (`mcp-picker-empty`). The list paints the
+  dialog's background over its corners (`kit::corner_mask`) so tinted rows stay rounded. The
+  form is a dialog entity with a Command / URL segmented choice, argument, variable and header
+  rows, and per-field errors; its `Then` says whether a save also attaches to a session or
+  checks the server for launch. Every dialog here fades (`kit::DIALOG_ENTRANCE`), none
+  slides (see [ui.md](ui.md), "Dialogs and motion").
 - **Settings → Connectors** (`src/ui/connectors.rs`): one "MCP servers" list (D13) of the
-  saved servers (with Add, Edit, Delete; only when the primary agent can attach) and the
+  saved servers (Add, and the same ⋮ menu, `saved_server_rows`; only when the primary agent can attach) and the
   agent's OAuth connectors (sign in), connectors needing sign-in first, then by name. The tab
   shows when either applies.
-- **Tools sheet** (`src/ui/session_tools.rs`): `SessionTools` draws `AgentsStore::tools` as
+- **Tools dialog** (`src/ui/session_tools.rs`, `open_tools_dialog`; a fading dialog, not a
+  gpui-kit sheet, which always slides): `SessionTools` draws `AgentsStore::tools` as
   groups (built-in, provider, one per MCP server with its origin and count), a collapsed
   "Not available (n)" section of left-out tools with reasons, and a Retry on a failed read;
-  it owns no inventory. Opened from the `+` menu (`add_menu_entry`) and the command palette's "Show tools"
-  (`PaletteTarget::ShowTools`, `src/ui/keys.rs`), both only when `offered_for` allows.
+  it owns no inventory. Opened from the command palette's "Show tools" only
+  (`PaletteTarget::ShowTools`, `src/ui/keys/palette.rs`), when `offered_for` allows.
 - The quick panel launches its chats with no servers (`LaunchRequest.mcp` is empty); once a
-  chat is open, its compact `SessionPane` has the same `+` menu and chips.
+  chat is open, its compact `SessionPane` has the same `+` menu and servers button.
 
 ## Logging
 
@@ -264,9 +284,9 @@ servers only.
   `_querymt/session/tools`, so a request without the `_` fails them.
 - List, validation (`unread_secrets_are_not_replaced_with_blanks`) and `build_servers`:
   tests in `src/store/mcp_servers.rs`; skipped-server parsing in `mcp_notice.rs`.
-- UI: tests in `src/ui/mcp_composer.rs` (menu and chips), `src/ui/mcp_servers.rs` (picker,
-  form, confirmation), `src/ui/session_tools.rs` (sheet), `src/ui/connectors.rs` (settings
-  list) and `src/ui/keys.rs` (`palette_offers_show_tools`). Agents in these tests report
+- UI: tests in `src/ui/mcp_composer.rs` (menu, servers button, notice), `src/ui/mcp_servers.rs` (picker,
+  form, confirmation), `src/ui/session_tools.rs` (tools dialog), `src/ui/connectors.rs` (settings
+  list) and `src/ui/keys/tests.rs` (`palette_offers_show_tools`). Agents in these tests report
   `features.session_mcp_replace` and list `querymt/session/tools` explicitly.
 - Redaction: `mcp_server_secrets_are_not_recorded` in `src/rpc_log.rs`.
 
@@ -279,9 +299,9 @@ servers only.
 | `../src/store/mcp_session.rs` | Attach state machine per open session, held changes, chips, availability, follow-up after load and reconnect. |
 | `../src/store/mcp_tools.rs` | `querymt/session/tools` inventory cache and the `toolsChanged` hint. |
 | `../src/store/mcp_notice.rs` | Servers a session had to skip, with the agent's `kind`. |
-| `../src/ui/mcp_composer.rs` | `McpHost`, the `+` menu's MCP section and the composer chip row with the held-change answer. |
-| `../src/ui/mcp_servers.rs` | Server picker, add/edit form dialog, replace confirmation, saved-server rows. |
-| `../src/ui/session_tools.rs` | The session's tools sheet and where it is offered. |
+| `../src/ui/mcp_composer.rs` | `McpHost`, the `+` menu's "MCP servers…" item and the composer's servers button and notice line with the held-change answer. |
+| `../src/ui/mcp_servers.rs` | "MCP servers" dialog (attach / detach, ⋮ edit and delete), add/edit form dialog, replace confirmation, saved-server rows. |
+| `../src/ui/session_tools.rs` | The session's tools dialog and where it is offered. |
 | `../src/ui/connectors.rs` | Settings → Connectors: saved servers and OAuth connectors in one list. |
 
 Related: [agent-connection.md](agent-connection.md) for the store and routing,

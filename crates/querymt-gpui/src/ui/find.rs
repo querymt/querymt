@@ -556,7 +556,7 @@ impl SessionPane {
         if self.view(cx).is_none_or(|v| v.items.is_empty()) {
             return;
         }
-        if let Some(bar) = &self.find {
+        if let Some(bar) = &self.items.find {
             bar.input.update(cx, |input, cx| {
                 input.focus(window, cx);
                 input.select_all(window, cx);
@@ -573,7 +573,7 @@ impl SessionPane {
                 }),
             ];
         input.update(cx, |input, cx| input.focus(window, cx));
-        self.find = Some(FindBar {
+        self.items.find = Some(FindBar {
             index: FindIndex::new(),
             input,
             _subs: subs,
@@ -583,7 +583,7 @@ impl SessionPane {
 
     /// Close the bar and remove every highlight. Scroll and expansion stay.
     pub(crate) fn close_find(&mut self, cx: &mut Context<Self>) {
-        if self.find.take().is_some() {
+        if self.items.find.take().is_some() {
             self.transcript.md.set_find(None, cx);
             cx.notify();
         }
@@ -603,7 +603,7 @@ impl SessionPane {
     /// The find bar, when it is open.
     #[cfg(test)]
     pub(super) fn find_bar_state(&self) -> Option<&FindBar> {
-        self.find.as_ref()
+        self.items.find.as_ref()
     }
 
     fn find_query_changed(&mut self, cx: &mut Context<Self>) {
@@ -611,7 +611,7 @@ impl SessionPane {
             return;
         };
         let from = self.transcript.top_item();
-        let Some(bar) = self.find.as_mut() else {
+        let Some(bar) = self.items.find.as_mut() else {
             return;
         };
         let query = bar.input.read(cx).value().to_string();
@@ -627,7 +627,7 @@ impl SessionPane {
 
     /// Enter / Shift+Enter and the bar's arrows.
     pub(crate) fn find_step(&mut self, next: bool, cx: &mut Context<Self>) {
-        let Some(bar) = self.find.as_mut() else {
+        let Some(bar) = self.items.find.as_mut() else {
             return;
         };
         if next {
@@ -644,7 +644,7 @@ impl SessionPane {
         let Some(session) = self.session.clone() else {
             return;
         };
-        let Some(bar) = self.find.as_mut() else {
+        let Some(bar) = self.items.find.as_mut() else {
             return;
         };
         bar.index.sync(&session.read(cx).view.items);
@@ -654,7 +654,7 @@ impl SessionPane {
     /// Hand the query and the current match to the kept views and, when
     /// `scroll`, bring the current match's row into view (D4).
     fn find_apply(&mut self, scroll: bool, cx: &mut Context<Self>) {
-        let Some(bar) = &self.find else {
+        let Some(bar) = &self.items.find else {
             return;
         };
         let current = bar.index.current().cloned();
@@ -682,7 +682,7 @@ impl SessionPane {
     /// popover-class surface like the app's pickers: `popover` fill, a
     /// hairline, the overlay shadow, and it occludes the list under it.
     pub(super) fn find_bar(&self, p: &Palette, cx: &mut Context<Self>) -> Option<AnyElement> {
-        let bar = self.find.as_ref()?;
+        let bar = self.items.find.as_ref()?;
         let label = bar.index.label().unwrap_or_default();
         let none = bar.index.total() == 0;
         Some(
@@ -1086,7 +1086,10 @@ mod app_tests {
         let mut store = crate::store::launch::peer_fixture();
         let (_rpc, requests) = store.rpc_for_test("test-agent");
         if control {
-            store.runtime_mut_for_test("test-agent").capabilities = Some(json!({
+            store
+                .runtime_mut_for_test("test-agent")
+                .connection
+                .capabilities = Some(json!({
                 "features": { "steering": true },
                 "methods": ["querymt/session/steer", "querymt/session/queue",
                             "querymt/session/runtimeState"],

@@ -77,25 +77,25 @@ impl SessionPane {
             session_key(&view.agent_id, &view.session_id),
             turn.to_string(),
         );
-        if self.turn_diff.open.as_ref() == Some(&target) {
-            self.turn_diff.open = None;
+        if self.items.turn_diff.open.as_ref() == Some(&target) {
+            self.items.turn_diff.open = None;
         } else {
-            self.turn_diff.open = Some(target);
+            self.items.turn_diff.open = Some(target);
             // Every file expanded, at the top.
-            self.turn_diff.view = None;
+            self.items.turn_diff.view = None;
         }
         cx.notify();
     }
 
     /// Escape / close button.
     pub(super) fn close_turn_diff(&mut self) -> bool {
-        self.turn_diff.open.take().is_some()
+        self.items.turn_diff.open.take().is_some()
     }
 
     /// Items of the turn whose diff is shown in the open session; `None`
     /// when closed, or once that turn is gone (undo, reload).
     pub(super) fn turn_diff_range(&self, cx: &App) -> Option<std::ops::Range<usize>> {
-        let (session, turn) = self.turn_diff.open.as_ref()?;
+        let (session, turn) = self.items.turn_diff.open.as_ref()?;
         let view = self.view(cx)?;
         (session_key(&view.agent_id, &view.session_id) == *session)
             .then(|| view.turn_range(turn))
@@ -104,7 +104,7 @@ impl SessionPane {
 
     /// The layout of every diff: remembered, else unified.
     pub(super) fn diff_layout(&self, cx: &App) -> DiffLayout {
-        self.store.read(cx).prefs.diff_layout.unwrap_or_default()
+        self.store.read(cx).prefs().diff_layout.unwrap_or_default()
     }
 
     /// Panel width: dragged, remembered, or the default share, clamped so
@@ -113,16 +113,17 @@ impl SessionPane {
         let page = f32::from(window.viewport_size().width - self.reserved_w);
         let default = (page * DEFAULT_SHARE).min(CHAT_MAX);
         let max = (page - MIN_CHAT_W - SEPARATOR_W).max(MIN_W);
-        self.turn_diff
+        self.items
+            .turn_diff
             .live_width
-            .or(self.store.read(cx).prefs.turn_diff_width)
+            .or(self.store.read(cx).prefs().turn_diff_width)
             .unwrap_or(default)
             .clamp(MIN_W, max)
     }
 
     fn finish_turn_diff_resize(&mut self, cx: &mut Context<Self>) {
-        self.turn_diff.drag = None;
-        if let Some(width) = self.turn_diff.live_width.take() {
+        self.items.turn_diff.drag = None;
+        if let Some(width) = self.items.turn_diff.live_width.take() {
             self.store.update(cx, |s, cx| {
                 s.update_prefs(|p| p.turn_diff_width = Some(width.round()), cx)
             });
@@ -134,7 +135,7 @@ impl SessionPane {
     /// files replaced only when the turn's edit calls changed. No diff work
     /// happens otherwise, so scrolling and re-rendering are free.
     fn sync_turn_diff(&mut self, range: std::ops::Range<usize>, cx: &mut Context<Self>) {
-        let Some(key) = self.turn_diff.open.clone() else {
+        let Some(key) = self.items.turn_diff.open.clone() else {
             return;
         };
         let layout = self.diff_layout(cx);
@@ -143,6 +144,7 @@ impl SessionPane {
         };
         let signature = view.turn_signature(range.clone());
         let fresh = self
+            .items
             .turn_diff
             .view
             .as_ref()
@@ -150,17 +152,17 @@ impl SessionPane {
         if fresh {
             let patch = view.turn_patch(range);
             let cwd = view.cwd.clone();
-            match self.turn_diff.view.as_mut().filter(|v| v.key == key) {
+            match self.items.turn_diff.view.as_mut().filter(|v| v.key == key) {
                 Some(v) => v.diff.set_patch(&patch, signature, &cwd, cx),
                 None => {
-                    self.turn_diff.view = Some(TurnDiffView {
+                    self.items.turn_diff.view = Some(TurnDiffView {
                         key,
                         diff: DiffView::new(&patch, signature, layout, &cwd, cx),
                     })
                 }
             }
         }
-        if let Some(v) = self.turn_diff.view.as_mut() {
+        if let Some(v) = self.items.turn_diff.view.as_mut() {
             v.diff.sync(layout, cx);
         }
     }
@@ -173,17 +175,17 @@ impl SessionPane {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let Some(range) = self.turn_diff_range(cx) else {
-            if self.turn_diff.open.is_some() {
+            if self.items.turn_diff.open.is_some() {
                 // The turn is gone: nothing to come back to.
-                self.turn_diff.open = None;
+                self.items.turn_diff.open = None;
             }
-            self.turn_diff.view = None;
+            self.items.turn_diff.view = None;
             return chat;
         };
         self.sync_turn_diff(range, cx);
         let p = self.palette(cx);
         let width = self.turn_diff_width(window, cx);
-        let dragging = self.turn_diff.drag.is_some();
+        let dragging = self.items.turn_diff.drag.is_some();
         h_flex()
             .size_full()
             .when(dragging, |el| el.cursor_col_resize())
@@ -224,7 +226,7 @@ impl SessionPane {
             .on_mouse_down(
                 MouseButton::Left,
                 cx.listener(move |this, ev: &MouseDownEvent, _, cx| {
-                    this.turn_diff.drag = Some((ev.position.x, width));
+                    this.items.turn_diff.drag = Some((ev.position.x, width));
                     cx.notify();
                 }),
             )
@@ -234,14 +236,14 @@ impl SessionPane {
             })
             .on_drag_move(
                 cx.listener(|this, ev: &DragMoveEvent<ResizeTurnDiff>, window, cx| {
-                    let Some((x, start)) = this.turn_diff.drag else {
+                    let Some((x, start)) = this.items.turn_diff.drag else {
                         return;
                     };
                     // Dragging left widens the panel.
                     let wanted = start + f32::from(x - ev.event.position.x);
-                    this.turn_diff.live_width = Some(wanted);
+                    this.items.turn_diff.live_width = Some(wanted);
                     let clamped = this.turn_diff_width(window, cx);
-                    this.turn_diff.live_width = Some(clamped);
+                    this.items.turn_diff.live_width = Some(clamped);
                     cx.notify();
                 }),
             )
@@ -252,7 +254,7 @@ impl SessionPane {
             .on_mouse_up_out(
                 MouseButton::Left,
                 cx.listener(|this, _, _, cx| {
-                    if this.turn_diff.drag.is_some() {
+                    if this.items.turn_diff.drag.is_some() {
                         this.finish_turn_diff_resize(cx);
                     }
                 }),
@@ -261,16 +263,22 @@ impl SessionPane {
 
     fn turn_diff_panel(&self, width: f32, p: &Palette, cx: &mut Context<Self>) -> impl IntoElement {
         let header = self.panel_header(p, cx);
-        let diff = self.turn_diff.view.as_ref().map(|v| &v.diff);
+        let diff = self.items.turn_diff.view.as_ref().map(|v| &v.diff);
         let body = match diff.filter(|d| d.files > 0) {
             Some(diff) => div()
                 .id("turn-diff-body")
                 .debug_selector(|| "turn-diff-body".into())
                 .size_full()
-                .child(
-                    diff.element(p, kit::mono_family(cx), kit::mono_px(cx, 11.5), false)
-                        .size_full(),
-                )
+                .child(super::diff_view::PinRem::new(
+                    diff.element(
+                        p,
+                        kit::mono_family(cx),
+                        kit::mono_px(cx, super::session_view::CODE_PX),
+                        false,
+                        false,
+                    )
+                    .size_full(),
+                ))
                 .into_any_element(),
             None => div()
                 .id("turn-diff-body")
@@ -315,7 +323,7 @@ impl SessionPane {
     /// Slim bar on top of the panel: what the turn changed, then the layout
     /// toggle, fold-all and close, as the app's small icon buttons.
     fn panel_header(&self, p: &Palette, cx: &mut Context<Self>) -> AnyElement {
-        let diff = self.turn_diff.view.as_ref().map(|v| &v.diff);
+        let diff = self.items.turn_diff.view.as_ref().map(|v| &v.diff);
         let count = diff.map_or(0, |d| d.files);
         let (added, removed) = diff.map_or((0, 0), |d| (d.added, d.removed));
         // Any folded file makes the control expand; only when all show, it folds.
@@ -393,7 +401,7 @@ impl SessionPane {
                         )
                         .xsmall()
                         .on_click(cx.listener(move |this, _, _, cx| {
-                            if let Some(v) = &this.turn_diff.view {
+                            if let Some(v) = &this.items.turn_diff.view {
                                 v.diff.set_all_collapsed(!any_collapsed, cx);
                             }
                             cx.notify();
@@ -406,7 +414,7 @@ impl SessionPane {
                     kit::icon_button("turn-diff-close", IconName::X, "Close turn diff (Esc)")
                         .xsmall()
                         .on_click(cx.listener(|this, _, _, cx| {
-                            this.turn_diff.open = None;
+                            this.items.turn_diff.open = None;
                             cx.notify();
                         })),
                 ),
@@ -496,6 +504,7 @@ mod tests {
                 // the order the turn touched them with their own counts.
                 let pane = app.pane.read(cx);
                 let diff = &pane
+                    .items
                     .turn_diff
                     .view
                     .as_ref()
@@ -511,11 +520,11 @@ mod tests {
                 assert_eq!(counts, [("f0".to_string(), 2, 1), ("f1".to_string(), 5, 0)]);
                 // The same pill closes it.
                 app.pane.update(cx, |p, cx| p.toggle_turn_diff(2, cx));
-                assert!(app.pane.read(cx).turn_diff.open.is_none());
+                assert!(app.pane.read(cx).items.turn_diff.open.is_none());
                 app.pane.update(cx, |p, cx| p.toggle_turn_diff(2, cx));
                 // Escape closes it once no popover or dialog is open.
                 assert!(app.close_topmost(cx));
-                assert!(app.pane.read(cx).turn_diff.open.is_none());
+                assert!(app.pane.read(cx).items.turn_diff.open.is_none());
                 assert!(!app.close_topmost(cx));
             });
         })
@@ -584,7 +593,7 @@ mod tests {
             });
             window.render_frame(cx);
             h.app.update(cx, |app, cx| {
-                assert!(app.pane.read(cx).turn_diff.open.is_none())
+                assert!(app.pane.read(cx).items.turn_diff.open.is_none())
             });
         })
         .unwrap();
@@ -626,7 +635,7 @@ mod tests {
         vcx.simulate_mouse_up(at(x - 80.), MouseButton::Left, Modifiers::none());
         vcx.run_until_parked();
         cx.update(|cx| {
-            let saved = h.app.read(cx).store.read(cx).prefs.turn_diff_width;
+            let saved = h.app.read(cx).store.read(cx).prefs().turn_diff_width;
             assert_eq!(saved, Some((start + 80.).round()));
         });
     }
@@ -644,15 +653,18 @@ mod tests {
                 assert_eq!(default, (page * 0.44).clamp(MIN_W, super::CHAT_MAX));
                 // A drag 60px to the left widens the panel by 60px…
                 app.pane.update(cx, |p, _| {
-                    p.turn_diff.drag = Some((gpui_kit::px(500.), default));
-                    p.turn_diff.live_width = Some(default + 60.);
+                    p.items.turn_diff.drag = Some((gpui_kit::px(500.), default));
+                    p.items.turn_diff.live_width = Some(default + 60.);
                 });
                 let live = app.pane.read(cx).turn_diff_width(window, cx);
                 app.pane.update(cx, |p, cx| p.finish_turn_diff_resize(cx));
-                assert_eq!(app.store.read(cx).prefs.turn_diff_width, Some(live.round()));
+                assert_eq!(
+                    app.store.read(cx).prefs().turn_diff_width,
+                    Some(live.round())
+                );
                 assert!(
-                    app.pane.read(cx).turn_diff.drag.is_none()
-                        && app.pane.read(cx).turn_diff.live_width.is_none()
+                    app.pane.read(cx).items.turn_diff.drag.is_none()
+                        && app.pane.read(cx).items.turn_diff.live_width.is_none()
                 );
                 // …and is kept for the next panel; it never squeezes the chat.
                 assert_eq!(app.pane.read(cx).turn_diff_width(window, cx), live.round());
@@ -694,6 +706,7 @@ mod tests {
                 .read(cx)
                 .pane
                 .read(cx)
+                .items
                 .turn_diff
                 .view
                 .as_ref()
@@ -762,7 +775,7 @@ mod tests {
         assert!(vcx.debug_bounds("turn-diff-empty").is_some(), "the note");
         cx.update(|cx| {
             let pane = h.app.read(cx).pane.read(cx);
-            assert_eq!(pane.turn_diff.view.as_ref().unwrap().diff.files, 0);
+            assert_eq!(pane.items.turn_diff.view.as_ref().unwrap().diff.files, 0);
         });
     }
 
@@ -815,7 +828,7 @@ mod tests {
         });
         let close = vcx.debug_bounds("turn-diff-close").unwrap();
         vcx.simulate_click(close.center(), gpui_kit::Modifiers::none());
-        cx.update(|cx| assert!(h.app.read(cx).pane.read(cx).turn_diff.open.is_none()));
+        cx.update(|cx| assert!(h.app.read(cx).pane.read(cx).items.turn_diff.open.is_none()));
     }
 
     // desktop-diff-view / Files fold from their header: the control expands
@@ -905,7 +918,7 @@ mod tests {
         let top = |cx: &mut gpui_kit::TestAppContext| {
             cx.update(|cx| {
                 let pane = h.app.read(cx).pane.read(cx);
-                pane.turn_diff.view.as_ref().unwrap().diff.top_file()
+                pane.items.turn_diff.view.as_ref().unwrap().diff.top_file()
             })
         };
         assert_eq!(top(cx).as_deref(), Some("f1"));
@@ -926,7 +939,7 @@ mod tests {
         cx.update(|cx| {
             let pane = h.app.read(cx).pane.read(cx);
             assert_eq!(
-                pane.turn_diff.view.as_ref().unwrap().diff.files,
+                pane.items.turn_diff.view.as_ref().unwrap().diff.files,
                 3,
                 "rebuilt"
             );
@@ -975,7 +988,7 @@ mod tests {
         big_turn(cx, &h, &[("t9", "huge.rs", huge)]);
         let (plain, language, inline) = cx.update(|cx| {
             let pane = h.app.read(cx).pane.read(cx);
-            let diff = &pane.turn_diff.view.as_ref().unwrap().diff;
+            let diff = &pane.items.turn_diff.view.as_ref().unwrap().diff;
             let state = diff.state.read(cx);
             (
                 diff.plain.clone(),
@@ -1173,7 +1186,7 @@ mod tests {
         draw(cx, &h);
         cx.update(|cx| {
             assert_eq!(state.read(cx).mode(), DiffMode::Split);
-            let saved = h.app.read(cx).store.read(cx).prefs.diff_layout;
+            let saved = h.app.read(cx).store.read(cx).prefs().diff_layout;
             assert_eq!(saved, Some(crate::store::DiffLayout::Split));
         });
     }
@@ -1266,6 +1279,7 @@ mod tests {
                     .read(cx)
                     .pane
                     .read(cx)
+                    .items
                     .turn_diff
                     .view
                     .as_ref()

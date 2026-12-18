@@ -132,16 +132,16 @@ impl AgentsStore {
             return;
         }
         if rt.pending.contains(PENDING) {
-            rt.accounts.refresh_after_pending |= refresh;
+            rt.auth_state.accounts.refresh_after_pending |= refresh;
             return;
         }
-        if !refresh && rt.accounts.is_fresh(now_ms()) {
+        if !refresh && rt.auth_state.accounts.is_fresh(now_ms()) {
             return;
         }
-        let Some(rpc) = rt.rpc.clone().filter(|_| rt.is_connected()) else {
+        let Some(rpc) = rt.connection.rpc.clone().filter(|_| rt.is_connected()) else {
             return;
         };
-        let (generation, id) = (rt.generation, id.to_string());
+        let (generation, id) = (rt.connection.generation, id.to_string());
         rt.pending.insert(PENDING.into());
         cx.notify();
         let task = cx.spawn(async move |this, cx| {
@@ -161,42 +161,43 @@ impl AgentsStore {
                     return;
                 };
                 rt.pending.remove(PENDING);
-                if std::mem::take(&mut rt.accounts.reload_after_pending) {
-                    rt.accounts.refresh_after_pending = false;
+                if std::mem::take(&mut rt.auth_state.accounts.reload_after_pending) {
+                    rt.auth_state.accounts.refresh_after_pending = false;
                     s.load_accounts(&id, true, cx);
                 } else {
                     match answer {
                         Ok(v) if v.get("accounts").is_some_and(Value::is_array) => {
-                            rt.accounts.apply(&v, now_ms());
+                            rt.auth_state.accounts.apply(&v, now_ms());
                         }
                         _ => {
                             rt.log_warn("Provider accounts unavailable");
-                            let refresh = rt.accounts.refresh_after_pending;
-                            rt.accounts = Accounts {
+                            let refresh = rt.auth_state.accounts.refresh_after_pending;
+                            rt.auth_state.accounts = Accounts {
                                 failed: true,
                                 refresh_after_pending: refresh,
                                 ..Default::default()
                             };
                         }
                     }
-                    if std::mem::take(&mut rt.accounts.refresh_after_pending) {
+                    if std::mem::take(&mut rt.auth_state.accounts.refresh_after_pending) {
                         s.load_accounts(&id, true, cx);
                     }
                 }
                 cx.notify();
             });
         });
-        rt.tasks.push(task);
+        rt.connection.tasks.push(task);
     }
 
     /// A turn on agent `id` ended and used some of a provider's budget: ask
     /// past both caches, unless the data is younger than
     /// [`TURN_REFRESH_MIN_MS`].
     pub(super) fn refresh_accounts_after_turn(&mut self, id: &str, cx: &mut Context<Self>) {
-        if self
-            .runtime(id)
-            .is_some_and(|rt| rt.accounts.younger_than(TURN_REFRESH_MIN_MS, now_ms()))
-        {
+        if self.runtime(id).is_some_and(|rt| {
+            rt.auth_state
+                .accounts
+                .younger_than(TURN_REFRESH_MIN_MS, now_ms())
+        }) {
             return;
         }
         self.load_accounts(id, true, cx);
@@ -204,9 +205,9 @@ impl AgentsStore {
 
     pub(super) fn reload_accounts_after_auth_change(&mut self, id: &str, cx: &mut Context<Self>) {
         if let Some(rt) = self.runtime.get_mut(id) {
-            rt.accounts = Accounts::default();
+            rt.auth_state.accounts = Accounts::default();
             if rt.pending.contains(PENDING) {
-                rt.accounts.reload_after_pending = true;
+                rt.auth_state.accounts.reload_after_pending = true;
                 cx.notify();
                 return;
             }
@@ -231,7 +232,11 @@ impl AgentsStore {
         if model.node_id.is_some() {
             return None;
         }
-        let account = self.runtime(agent)?.accounts.account(&model.provider)?;
+        let account = self
+            .runtime(agent)?
+            .auth_state
+            .accounts
+            .account(&model.provider)?;
         let lines = summary_lines(account, now_secs());
         if lines.is_empty() {
             return None;
@@ -553,7 +558,8 @@ mod tests {
         assert!(requests.try_recv().is_err(), "older agents are not queried");
 
         store.update(cx, |s, cx| {
-            s.runtime_mut_for_test(ID).capabilities = Some(json!({"methods": [ACCOUNT_METHOD]}));
+            s.runtime_mut_for_test(ID).connection.capabilities =
+                Some(json!({"methods": [ACCOUNT_METHOD]}));
             s.load_accounts(ID, false, cx);
             s.load_accounts(ID, false, cx);
             s.reload_accounts_after_auth_change(ID, cx);
@@ -572,7 +578,12 @@ mod tests {
         );
         cx.run_until_parked();
         assert!(store.read_with(cx, |s, _| {
-            s.runtime(ID).unwrap().accounts.by_provider.is_empty()
+            s.runtime(ID)
+                .unwrap()
+                .auth_state
+                .accounts
+                .by_provider
+                .is_empty()
         }));
         let second = next();
         assert_eq!(second["params"]["refresh"], true);
@@ -616,7 +627,8 @@ mod tests {
         const ID: &str = "test-agent";
         let mut store = super::super::automations::schedule_ui_fixture();
         let (rpc, requests) = store.rpc_for_test(ID);
-        store.runtime_mut_for_test(ID).capabilities = Some(json!({"methods": [ACCOUNT_METHOD]}));
+        store.runtime_mut_for_test(ID).connection.capabilities =
+            Some(json!({"methods": [ACCOUNT_METHOD]}));
         let store = cx.update(|cx| cx.new(|_| store));
         let next = move || {
             requests
@@ -657,7 +669,12 @@ mod tests {
         cx.run_until_parked();
         assert!(next().is_none());
         assert!(store.read_with(cx, |s, _| {
-            s.runtime(ID).unwrap().accounts.account("a").is_some()
+            s.runtime(ID)
+                .unwrap()
+                .auth_state
+                .accounts
+                .account("a")
+                .is_some()
         }));
     }
 
@@ -671,7 +688,7 @@ mod tests {
         cx.executor().advance_clock(REQUEST_TIMEOUT);
         cx.run_until_parked();
         assert!(store.read_with(cx, |s, _| {
-            !s.accounts_loading(ID) && s.runtime(ID).unwrap().accounts.failed
+            !s.accounts_loading(ID) && s.runtime(ID).unwrap().auth_state.accounts.failed
         }));
         store.update(cx, |s, cx| s.load_accounts(ID, false, cx));
         cx.run_until_parked();
@@ -692,7 +709,8 @@ mod tests {
         assert!(next().is_none(), "data this young is kept");
 
         store.update(cx, |s, cx| {
-            s.runtime_mut_for_test(ID).accounts.fetched_ms = Some(now_ms() - TURN_REFRESH_MIN_MS);
+            s.runtime_mut_for_test(ID).auth_state.accounts.fetched_ms =
+                Some(now_ms() - TURN_REFRESH_MIN_MS);
             s.refresh_accounts_after_turn(ID, cx);
         });
         cx.run_until_parked();

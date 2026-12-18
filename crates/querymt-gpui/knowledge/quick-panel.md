@@ -140,8 +140,9 @@ and can be dragged; its position is remembered per display in `Prefs.quick.posit
   `bar_max_lines(display, scale, error)` (`panel.rs`), then scrolls: as many lines as fit
   under the window's cap (the lesser of `MAX_HEIGHT` and 70 % of the display), less the root's border
   and, while an error shows above the bar, `ERROR_ROOM`. `render` passes it to
-  `SessionPane::set_composer_bar(bar, max_lines, cx)`; a conversation's composer keeps the
-  density's own limit (6 compact). Without that the bar would stop at the composer's six
+  `SessionPane::set_composer_bar(bar, max_lines, cx)`, which sets `composer.rest_lines` and
+  `composer.max_lines` of the pane's `ComposerState` (see [ui.md](ui.md)); a conversation's
+  composer keeps the density's own limit (6 compact). Without that the bar would stop at the composer's six
   lines and the window with it, however long the prompt.
 - **Corner radii** are three, so every shape reads as concentric with the panel's 20 px
   (`chrome::RADIUS`): the panel itself; `Density::HUD_SURFACE_RADIUS` (12 = 20 less the 8 px
@@ -196,7 +197,7 @@ and can be dragged; its position is remembered per display in `Prefs.quick.posit
 - **Surfaces over a material** (change `quick-panel-glass-surfaces`): translucent fills
   compound, so a surface of the conversation is at most one layer. The activity dock (the
   activity bar, the waiting bubble, the scroll-to-latest pill, all through `halo_pill` and
-  `dock_fill` in `session_view.rs`) uses `p.chip` with a `p.border` hairline over a
+  `dock_fill` in `session_view/tools.rs`) uses `p.chip` with a `p.border` hairline over a
   material, like the composer under it, and no glow (the open waiting bubble takes the plain
   hover fill, not `p.bg` blended); without a material it keeps `p.bg` and the halo shadows.
   Boxes that float over the conversation (waiting list, MCP notice, read-only bar, table
@@ -236,7 +237,7 @@ the model picker replaced it) and a number with no session.
 
 The surfaces over a material are tested where they are drawn, each test named after its
 `quick-panel` spec scenario (`// quick-panel / …`): the dock, tool card and code card fills
-in `compact_tests` of `src/ui/session_view.rs`, `overlay_fill` in `src/ui/kit.rs`,
+in `src/ui/session_view/render_ctx/tests.rs` (the old `compact_tests`), `overlay_fill` in `src/ui/kit.rs`,
 `summary_fill` in `src/ui/inbox.rs` and the dock's text contrast in `src/quick/hud.rs`.
 
 ## Files

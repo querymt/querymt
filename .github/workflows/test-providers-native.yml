@@ -39,7 +39,7 @@ on:
     types: [labeled, synchronize, reopened]
 
   push:
-    branches: [main, master]
+    branches: [dev, main]
     paths:
       - 'crates/providers/izwi/**'
       - 'crates/providers/llama-cpp/**'
@@ -52,7 +52,7 @@ on:
 
 # On pull_request events the workflow only proceeds when the 'test-native' label
 # is present, preventing expensive builds on regular PRs.
-# On push to main/master and workflow_dispatch there is no label requirement.
+# On push to dev/main and workflow_dispatch there is no label requirement.
 jobs:
   # ── Path-change detection ─────────────────────────────────────────────────
   # Shared pre-check: detects whether any relevant paths changed so that the
@@ -117,7 +117,7 @@ jobs:
           key: native-izwi
           # Only the default branch writes the cache: PR copies (these are big C++
           # builds) crowd out the shared caches in the repository's 10 GB quota.
-          save-if: ${{ github.ref == 'refs/heads/main' }}
+          save-if: ${{ github.ref == 'refs/heads/dev' }}
 
       - name: Install cargo-llvm-cov
         uses: taiki-e/install-action@cargo-llvm-cov
@@ -154,7 +154,7 @@ jobs:
     needs: detect-changes
 
     # For pull_request events: require the opt-in label AND a relevant path change.
-    # For push to main/master or workflow_dispatch: always run.
+    # For push to dev/main or workflow_dispatch: always run.
     if: >
       github.event_name == 'workflow_dispatch' ||
       (github.event_name == 'push') ||
@@ -182,7 +182,7 @@ jobs:
           key: native-llama-cpp
           # Only the default branch writes the cache: PR copies (these are big C++
           # builds) crowd out the shared caches in the repository's 10 GB quota.
-          save-if: ${{ github.ref == 'refs/heads/main' }}
+          save-if: ${{ github.ref == 'refs/heads/dev' }}
 
       - name: Install cargo-llvm-cov
         uses: taiki-e/install-action@cargo-llvm-cov
@@ -241,7 +241,7 @@ jobs:
           key: native-mrs
           # Only the default branch writes the cache: PR copies (these are big C++
           # builds) crowd out the shared caches in the repository's 10 GB quota.
-          save-if: ${{ github.ref == 'refs/heads/main' }}
+          save-if: ${{ github.ref == 'refs/heads/dev' }}
 
       - name: Install cargo-llvm-cov
         uses: taiki-e/install-action@cargo-llvm-cov

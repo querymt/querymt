@@ -13,7 +13,7 @@ name: Test native plugin ABI
 
 on:
   push:
-    branches: [main, master]
+    branches: [dev, main]
     paths:
       - 'crates/querymt/src/plugin/**'
       # Types that are serialized across the interface.

@@ -49,6 +49,10 @@
 - `querymt-remote`: shared mesh and remote-provider primitives.
 - `querymt-service-client`: service OAuth and API client primitives, not a server.
 - Provider crates live under `crates/providers/`.
+- Branches: `dev` is the default branch, where development happens; open pull
+  requests against it. `main` holds released code only: it is fast-forwarded to
+  `dev` (never squash-merged; the release gate checks ancestry) at release time
+  and tagged `vX.Y.Z`. Nightly and scheduled CI run on the default branch (`dev`).
 - `querymt-gpui` (`crates/querymt-gpui`): QueryMT Desktop, the GPUI desktop and web
   client. One binary crate (tests live in the bin target, so use `--bins`) that talks
   to agents only over ACP and uses `querymt-agent-session-core` by path. It is not a

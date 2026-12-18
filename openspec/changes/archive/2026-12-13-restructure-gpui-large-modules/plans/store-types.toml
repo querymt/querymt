@@ -1,0 +1,24 @@
+# Move plan for design D5 `store/types/*` (task 4.2).
+rust_analyzer = "1.100.1 (20ddd0171 2026-11-25)"
+source = "store"
+
+[[module]]
+path = "store/types/agent"
+items = ["store/Endpoint#", "store/AgentConfig#", "store/impl#[AgentConfig]is_websocket().", "store/impl#[AgentConfig]endpoint_label().", "store/impl#[AgentConfig]transport_label().", "store/impl#[AgentConfig]target().", "store/normalize_address().", "store/same_endpoint()."]
+
+[[module]]
+path = "store/types/model"
+items = ["store/Model#", "store/model_key().", "store/REMOTE_MODEL_KEY.", "store/find_model_exact().", "store/find_model().", "store/impl#[Model]key().", "store/impl#[Model]describe().", "store/impl#[Model]context_short()."]
+
+[[module]]
+path = "store/types/session"
+items = ["store/SessionSummary#", "store/Worktree#", "store/impl#[Worktree]usable().", "store/RemoteOwner#", "store/impl#[RemoteOwner]name().", "store/impl#[SessionSummary]running().", "store/impl#[SessionSummary]status_unknown().", "store/impl#[SessionSummary]group_cwd().", "store/impl#[SessionSummary]from_list_entry().", "store/impl#[SessionSummary]display_title().", "store/impl#[SessionSummary]short_id().", "store/Attachment#", "store/impl#[Attachment]from_bytes().", "store/impl#[Attachment]is_image()."]
+
+[[module]]
+path = "store/types/mesh"
+items = ["store/MeshStatus#", "store/MeshScope#", "store/MeshNode#", "store/MeshInvite#"]
+
+[[module]]
+path = "store/types/provider"
+items = ["store/ProviderAuth#", "store/MCP_AUTH_PREFIX.", "store/impl#[ProviderAuth]is_mcp().", "store/impl#[ProviderAuth]mcp_server().", "store/parse_auth_status().", "store/DEFAULT_PROFILE.", "store/parse_profiles().", "store/Profile#", "store/parse_provider_errors()."]
+

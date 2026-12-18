@@ -32,18 +32,20 @@ impl AgentsStore {
         };
         // Pending for this connection only: a reconnect dropped the task of
         // an older one, and its mark must not hold later refreshes back.
-        if !rt.is_connected() || rt.mesh_refresh_scheduled == Some(rt.generation) {
+        if !rt.is_connected()
+            || rt.mesh_state.mesh_refresh_scheduled == Some(rt.connection.generation)
+        {
             return;
         }
-        rt.mesh_refresh_scheduled = Some(rt.generation);
-        let (generation, id) = (rt.generation, id.to_string());
+        rt.mesh_state.mesh_refresh_scheduled = Some(rt.connection.generation);
+        let (generation, id) = (rt.connection.generation, id.to_string());
         let task = cx.spawn(async move |this, cx| {
             cx.background_executor().timer(MESH_DEBOUNCE).await;
             let _ = this.update(cx, |s, cx| {
                 let Some(rt) = s.live(&id, generation) else {
                     return;
                 };
-                rt.mesh_refresh_scheduled = None;
+                rt.mesh_state.mesh_refresh_scheduled = None;
                 s.refresh_extras(&id, cx);
                 // Peers' sessions are listed: their availability changed.
                 if !s.prefs.remote_node_ids().is_empty() {
@@ -51,8 +53,8 @@ impl AgentsStore {
                 }
             });
         });
-        rt.tasks.push(task);
-        rt.tasks.retain(|t| !t.is_ready());
+        rt.connection.tasks.push(task);
+        rt.connection.tasks.retain(|t| !t.is_ready());
     }
 }
 
@@ -76,8 +78,8 @@ mod tests {
         let mut store = crate::store::launch::peer_fixture();
         let (_rpc, requests) = store.rpc_for_test("test-agent");
         let rt = store.runtime_mut_for_test("test-agent");
-        rt.capabilities = Some(json!({ "features": { "mesh": true } }));
-        let generation = rt.generation;
+        rt.connection.capabilities = Some(json!({ "features": { "mesh": true } }));
+        let generation = rt.connection.generation;
         let store = cx.new(|_| store);
         for _ in 0..3 {
             store.update(cx, |s, cx| {

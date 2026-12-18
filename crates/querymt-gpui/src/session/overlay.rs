@@ -3,7 +3,10 @@
 //! and steer/queue inputs the agent has not confirmed yet. Active time is the
 //! core's (`header.active_time`), not kept here.
 
-#![allow(dead_code)]
+#![allow(
+    dead_code,
+    reason = "part of the overlay API is not read by a surface yet"
+)]
 
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;

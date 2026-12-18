@@ -29,6 +29,7 @@ pub(crate) mod model_picker;
 mod nav;
 mod preview;
 mod profile_select;
+mod selectable;
 mod session_pane;
 mod session_titles;
 mod session_tools;
@@ -51,16 +52,14 @@ mod workspaces;
 mod worktree;
 
 use gpui_kit::assets::IconName;
-use std::collections::{HashMap, HashSet};
 
-use gpui_kit::component::command::CommandState;
-use gpui_kit::component::input::{InputEvent, InputState, TextareaState};
+use gpui_kit::component::input::InputEvent;
 use gpui_kit::component::{StyledExt as _, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
 use crate::store::launch::{LaunchError, LaunchProgress, LaunchRequest};
-use crate::store::{AgentsStore, Attachment, SessionSummary};
+use crate::store::{AgentsStore, SessionSummary};
 use crate::theme::{self, Palette, palette};
 use settings::SettingsTab;
 
@@ -116,12 +115,6 @@ pub(crate) struct PendingOpen {
     /// `None`: whichever agent lists it (the older `?session=` links).
     pub agent: Option<String>,
     pub session: String,
-}
-
-pub(crate) struct AgentDialog {
-    pub editing: Option<String>,
-    pub websocket: bool,
-    pub error: Option<String>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -265,98 +258,33 @@ pub struct QmtApp {
     page: Page,
     /// Eases mouse-wheel notches into animated scrolls for every container.
     smooth_scroll: smooth_scroll::SmoothScroll,
-    cwd: Entity<InputState>,
-    prompt: Entity<TextareaState>,
+    /// State of the Start page: the workspace and prompt fields, the options panel with its selects, the attachments and the launch in progress.
+    start: start::StartUi,
     /// The model picker of the main window (design D12).
     model_picker: Entity<model_picker::ModelPicker>,
-    options_open: bool,
-    attachments: Vec<Attachment>,
-    attach_error: Option<String>,
-    session_query: Entity<InputState>,
-    session_filters: SessionFilters,
+    /// State of the Sessions page: search, filters, open groups, the virtual list and the delete confirmation.
+    sessions: sessions::SessionsUi,
     automations: automations::AutomationPage,
     delegates: delegates::DelegateDialog,
     setup: setup::SetupState,
     workspaces: workspaces::WorkspacesPage,
-    /// Which Sessions-page groups are open.
-    session_groups: sessions::GroupOpenState,
-    /// Virtualized Sessions page list.
-    session_list: sessions::SessionList,
-    /// Display limits for expanded Sessions-page groups, keyed by group.
-    group_shown: HashMap<String, sessions::GroupLimit>,
-    /// `agent:session` keys of Sessions-page rows showing their child sessions.
-    session_children: HashSet<String>,
-    /// Session awaiting delete confirmation.
-    confirm_session_delete: Option<SessionSummary>,
-    dialog: Option<AgentDialog>,
-    details: Option<String>,
-    confirm_delete: Option<String>,
-    d_name: Entity<InputState>,
-    d_command: Entity<InputState>,
-    d_address: Entity<InputState>,
+    /// State of the Agents page: the add/edit dialog and its three inputs, the open agent details and the delete confirmation.
+    agents: agents::AgentsUi,
     header_drag: bool,
     /// The last header press landed on a control rather than the bare bar.
     header_press_claimed: bool,
-    /// The Invite dialog is open.
-    invite_form: bool,
-    /// The agent the Invite dialog was opened for: it keeps showing and
-    /// acting on that agent even if another one becomes primary.
-    invite_agent: Option<String>,
-    invite_ttl: &'static str,
-    /// Join dialog: the link field, and the text it last showed (so a link
-    /// that arrives from elsewhere is written into it once).
-    join_input: Entity<InputState>,
-    join_seen: String,
-    /// Mesh page: the connection details are open.
-    mesh_details: bool,
-    /// Mesh page: peer sharing editor (open peer, drafts, limit editor).
-    sharing: mesh_sharing::SharingPage,
-    /// Mesh page: a mesh switch of the bundled agent waiting for the user to
-    /// confirm the restart (native only: the browser starts no processes).
-    #[cfg(not(target_family = "wasm"))]
-    confirm_mesh: Option<mesh::MeshConfirm>,
-    /// Mesh page: a revoke or a leave waiting for its confirmation.
-    mesh_action: Option<mesh::MeshAction>,
-    settings_tab: SettingsTab,
-    /// Settings is recording the quick panel's shortcut: the next key
-    /// combination becomes it.
-    #[cfg(not(target_family = "wasm"))]
-    quick_recording: bool,
-    #[cfg(not(target_family = "wasm"))]
-    quick_focus: FocusHandle,
-    key_editing: Option<String>,
-    /// Providers settings: expanded provider rows, the open auth-method menu,
-    /// and the Advanced maintenance / failed-plugin disclosures.
-    provider_open: HashSet<String>,
-    method_menu: Option<String>,
-    /// Appearance whose theme select is open (`true`: dark).
-    theme_menu: Option<bool>,
+    /// State of the Mesh page: the invite and join dialogs, the connection details, the peer sharing editor and the confirmations of a mesh switch, a revoke or a leave.
+    mesh: mesh::MeshUi,
+    /// State of the Settings page: the open tab, menus and disclosures, the provider key editor, the profile templates and the quick-panel shortcut recorder.
+    settings: settings::SettingsUi,
     /// Appearance > Text: open family menu, its search, the size inputs.
     text: text_settings::TextUi,
-    failed_plugins_open: bool,
-    /// General settings: Advanced / Danger zone disclosures and the reset confirmation.
-    general_advanced_open: bool,
-    /// The details under the Usage data switch are open (Settings; setup always shows them).
-    usage_data_info_open: bool,
-    general_danger_open: bool,
-    confirm_reset: bool,
-    /// Profiles settings: curated templates (or why they could not be read),
-    /// per-row feedback `(message, is_error)`, open Details rows and the
-    /// "How profiles work" disclosure.
-    templates: Result<Vec<crate::profile_templates::TemplateInfo>, String>,
-    template_feedback: HashMap<String, (String, bool)>,
-    template_details: HashSet<String>,
-    templates_help_open: bool,
     /// Workspace undo awaiting confirmation: user turn to go back to.
     confirm_undo: Option<String>,
     /// Fork from a reply awaiting confirmation, or being created.
     fork: Option<fork::ForkDialog>,
     /// New worktree session / worktree handoff dialog.
     worktree: Option<worktree::WorktreeDialog>,
-    /// Appearance settings: the mouse-wheel scrolling disclosure.
-    appearance_scroll_open: bool,
-    key_input: Entity<InputState>,
-    oauth_code: Entity<InputState>,
     /// The session the main window shows.
     pane: Entity<session_pane::SessionPane>,
     /// Cards of the Inbox page.
@@ -369,45 +297,17 @@ pub struct QmtApp {
     /// The model picker was open at its last notification: its closing
     /// hands the focus back (`restore_focus`).
     model_picker_was_open: bool,
-    /// The session this window is starting from the start page.
-    launch: LaunchProgress,
-    launch_task: Option<Task<()>>,
     /// Item key whose text was just copied (shows a check for a moment).
     copied: Option<String>,
-    pending_open: Option<PendingOpen>,
     /// Where the window is and has been (back/forward, the web's URL).
     nav: nav::Nav,
     /// Focus of the app shell: keeps global shortcuts working when no
     /// control is focused.
     app_focus: FocusHandle,
-    /// The palette: sessions (Ctrl/Cmd+P), commands (Ctrl/Cmd+Shift+P or
-    /// `>`) and slash commands (`/`).
-    palette: Entity<CommandState>,
-    palette_open: bool,
-    /// What the palette lists: the scoped search, or the theme picker
-    /// (design D12).
-    palette_mode: keys::PaletteMode,
-    /// Row to highlight once the list has been drawn (section, row): the
-    /// theme in use, or the session before the one shown.
-    palette_highlight: Option<(usize, usize)>,
-    /// The targets of the rows the last frame drew, one list per group, so
-    /// Tab and the theme preview need not build the rows again.
-    palette_rows: std::rc::Rc<Vec<Vec<keys::PaletteTarget>>>,
-    /// Selects of the Start Options (Profile, Target): the open one, its
-    /// search and highlighted row (one menu is open at a time).
-    option_menu: Option<profile_select::OptionMenu>,
-    profile_query: Entity<InputState>,
-    profile_cursor: usize,
-    profile_scroll: ScrollHandle,
-    /// Last painted trigger bounds per select and window height, to place the menu.
-    option_triggers: [Bounds<Pixels>; 2],
-    profile_viewport_h: Pixels,
-    /// Where the open select menu was placed (it overhangs the Options panel).
-    profile_menu_bounds: std::rc::Rc<std::cell::Cell<Bounds<Pixels>>>,
+    /// State of the command palette: the input and list state, whether it is open, what it lists, the row to highlight and the targets of the rows last drawn.
+    palette_ui: keys::PaletteUi,
     /// Popovers just closed by an outside mouse down, so their triggers toggle.
     dismissed: kit::Dismissed,
-    /// Start composer's workspace field, editing `cwd`.
-    workspace: Entity<workspace_select::WorkspaceField>,
     /// Full-size log viewer (agent logs).
     log_view: log_view::LogView,
     /// Sidebar session tabs: paging, dragging, the right-click menu.
@@ -420,40 +320,20 @@ impl QmtApp {
     /// that check a key left the main window alone.
     #[cfg(test)]
     pub(crate) fn page_for_test(&self) -> (Page, bool) {
-        (self.page, self.palette_open)
+        (self.page, self.palette_ui.open)
     }
 
     pub fn new(store: Entity<AgentsStore>, window: &mut Window, cx: &mut Context<Self>) -> Self {
-        let cwd_value = store.read(cx).prefs.cwd.clone();
-        let cwd = cx.new(|cx| {
-            InputState::new(window, cx)
-                .placeholder("/path/on/the/agent/machine")
-                .default_value(cwd_value)
-        });
-        let prompt = cx.new(|cx| {
-            TextareaState::new(window, cx)
-                .auto_grow(4, 14)
-                .placeholder("Ask QueryMT to inspect, change, debug, explain, or plan something.")
-        });
         let smooth_scroll = smooth_scroll::SmoothScroll::default();
+        let mut start = start::StartUi::new(&store, &smooth_scroll, window, cx);
         let model_picker = {
             let (store, scroll) = (store.clone(), smooth_scroll.clone());
             cx.new(|cx| model_picker::ModelPicker::new(store, scroll, window, cx))
         };
-        let session_query = cx.new(|cx| {
-            InputState::new(window, cx).placeholder("Search sessions, workspaces, agents…")
-        });
-        let d_name = cx.new(|cx| InputState::new(window, cx).placeholder("e.g. Build server"));
-        let d_command = cx.new(|cx| InputState::new(window, cx).placeholder("qmtcode --acp"));
-        let d_address = cx.new(|cx| InputState::new(window, cx).placeholder("127.0.0.1:42069"));
-        let join_input = cx.new(|cx| InputState::new(window, cx).placeholder("qmt://mesh/join/…"));
-        let key_input = cx.new(|cx| {
-            InputState::new(window, cx)
-                .placeholder("Paste API key")
-                .masked(true)
-        });
-        let oauth_code =
-            cx.new(|cx| InputState::new(window, cx).placeholder("Callback URL or code"));
+        let mut sessions = sessions::SessionsUi::new(window, cx);
+        let agents = agents::AgentsUi::new(initial_details(&store, cx), window, cx);
+        let mesh = mesh::MeshUi::new(window, cx);
+        let mut settings = settings::SettingsUi::new(window, cx);
 
         let mut subs = vec![
             cx.observe_in(&store, window, |this, store, window, cx| {
@@ -477,16 +357,16 @@ impl QmtApp {
             }),
             // Follow the OS light/dark switch when the theme is set to System.
             cx.observe_window_appearance(window, |this, window, cx| {
-                if this.store.read(cx).prefs.dark.is_none() {
+                if this.store.read(cx).prefs().dark.is_none() {
                     this.apply_theme(window, cx);
                 }
             }),
-            cx.subscribe_in(&prompt, window, |_, _, ev: &InputEvent, _, cx| {
+            cx.subscribe_in(&start.prompt, window, |_, _, ev: &InputEvent, _, cx| {
                 if matches!(ev, InputEvent::Change) {
                     cx.notify();
                 }
             }),
-            cx.subscribe_in(&cwd, window, |_, _, ev: &InputEvent, _, cx| {
+            cx.subscribe_in(&start.cwd, window, |_, _, ev: &InputEvent, _, cx| {
                 if matches!(ev, InputEvent::Change) {
                     cx.notify();
                 }
@@ -506,13 +386,13 @@ impl QmtApp {
                     model_picker::ModelPickerEvent::Picked { key } => this.on_model_picked(key, cx),
                 },
             ),
-            cx.subscribe_in(&session_query, window, |_, _, ev: &InputEvent, _, cx| {
+            cx.subscribe_in(&sessions.query, window, |_, _, ev: &InputEvent, _, cx| {
                 if matches!(ev, InputEvent::Change) {
                     cx.notify();
                 }
             }),
         ];
-        for input in [&d_name, &d_command, &d_address] {
+        for input in [&agents.name, &agents.command, &agents.address] {
             subs.push(
                 cx.subscribe_in(input, window, |this, _, ev: &InputEvent, _, cx| match ev {
                     InputEvent::PressEnter { .. } => this.save_dialog(cx),
@@ -527,36 +407,30 @@ impl QmtApp {
         // Removing a focused control (closing a popover, the palette, …)
         // returns focus to the shell so shortcuts keep working.
         subs.push(cx.on_focus_lost(window, |this, window, cx| this.app_focus.focus(window, cx)));
-        let palette = cx.new(|cx| CommandState::new(window, cx));
-        let profile_query = cx
-            .new(|cx| InputState::new(window, cx).placeholder("Search by name, ID or description"));
+        let palette_ui = keys::PaletteUi::new(window, cx);
         subs.push(cx.subscribe_in(
-            &profile_query,
+            &start.select.query,
             window,
             |this, _, ev: &InputEvent, window, cx| match ev {
                 InputEvent::PressEnter { .. } => this.pick_option_at_cursor(window, cx),
                 InputEvent::Change => {
-                    this.profile_cursor = 0;
-                    this.profile_scroll.scroll_to_item(0);
+                    this.start.select.reset_cursor();
                     cx.notify();
                 }
                 _ => {}
             },
         ));
 
-        let details = initial_details(&store, cx);
         let first = nav::initial_route(cx);
         let page = first.as_ref().map_or(Page::Start, |r| match r {
             // Shown once its agent lists it.
             nav::Route::Session { .. } => Page::Start,
             r => r.page(),
         });
-        let mut session_filters = SessionFilters::default();
-        let mut settings_tab = SettingsTab::General;
         let mut pending_open = None;
         match &first {
-            Some(nav::Route::Sessions(tab)) => session_filters.set_tab(*tab),
-            Some(nav::Route::Settings(tab)) => settings_tab = *tab,
+            Some(nav::Route::Sessions(tab)) => sessions.filters.set_tab(*tab),
+            Some(nav::Route::Settings(tab)) => settings.tab = *tab,
             Some(nav::Route::Session { agent, session }) => {
                 pending_open = Some(PendingOpen {
                     agent: (!agent.is_empty()).then(|| nav::agent_of_url(store.read(cx), agent)),
@@ -580,18 +454,13 @@ impl QmtApp {
         );
         #[cfg(target_family = "wasm")]
         nav::listen(window, cx);
-        let workspace = {
-            let (store, cwd, scroll) = (store.clone(), cwd.clone(), smooth_scroll.clone());
-            cx.new(|cx| workspace_select::WorkspaceField::new(store, cwd, false, scroll, cx))
-        };
         let workspaces =
             workspaces::WorkspacesPage::new(store.clone(), smooth_scroll.clone(), window, cx);
         subs.push(workspaces.subscribe(window, cx));
         let (log_view, log_sub) = log_view::LogView::new(window, cx);
         subs.push(log_sub);
-        let sharing = mesh_sharing::SharingPage::new(window, cx);
-        subs.extend(sharing.subscribe(window, cx));
-        subs.push(mesh_join::subscribe(&join_input, window, cx));
+        subs.extend(mesh.sharing.subscribe(window, cx));
+        subs.push(mesh_join::subscribe(&mesh.join_input, window, cx));
         let pane = {
             let (store, scroll) = (store.clone(), smooth_scroll.clone());
             cx.new(|cx| session_pane::SessionPane::new(store, scroll, window, cx))
@@ -604,97 +473,40 @@ impl QmtApp {
         };
         subs.push(cx.subscribe_in(&inbox_cards, window, Self::on_cards_event));
         subs.push(cx.observe(&inbox_cards, |_, _, cx| cx.notify()));
+        let opening = pending_open.is_some();
+        start.pending_open = pending_open;
         let mut this = Self {
             store,
             page,
             smooth_scroll,
-            cwd,
-            prompt,
             model_picker,
-            options_open: false,
-            attachments: Vec::new(),
-            attach_error: None,
-            session_query,
-            session_filters,
+            start,
             automations: Default::default(),
             delegates: Default::default(),
             setup: Default::default(),
             workspaces,
-            session_groups: Default::default(),
-            session_list: Default::default(),
-            group_shown: HashMap::new(),
-            session_children: HashSet::new(),
-            confirm_session_delete: None,
-            dialog: None,
-            details,
-            confirm_delete: None,
-            d_name,
-            d_command,
-            d_address,
+            sessions,
+            agents,
             header_drag: false,
             header_press_claimed: false,
-            invite_form: false,
-            invite_agent: None,
-            invite_ttl: "24h",
-            join_input,
-            join_seen: String::new(),
-            mesh_details: false,
-            sharing,
-            #[cfg(not(target_family = "wasm"))]
-            confirm_mesh: None,
-            mesh_action: None,
-            settings_tab,
-            #[cfg(not(target_family = "wasm"))]
-            quick_recording: false,
-            #[cfg(not(target_family = "wasm"))]
-            quick_focus: cx.focus_handle(),
-            key_editing: None,
-            provider_open: HashSet::new(),
-            method_menu: None,
-            theme_menu: None,
+            mesh,
+            settings,
             text: text_settings::TextUi::new(window, cx),
-            failed_plugins_open: false,
-            general_advanced_open: false,
-            usage_data_info_open: false,
-            general_danger_open: false,
-            templates: crate::profile_templates::list(),
-            template_feedback: HashMap::new(),
-            template_details: HashSet::new(),
-            templates_help_open: false,
-            confirm_reset: false,
             confirm_undo: None,
             fork: None,
             worktree: None,
-            appearance_scroll_open: false,
-            key_input,
-            oauth_code,
             pane,
             inbox_cards,
             preview: None,
             preview_focus: cx.focus_handle(),
             last_escape: None,
             model_picker_was_open: false,
-            launch: LaunchProgress::default(),
-            launch_task: None,
             copied: None,
             // A session to open keeps its URL until it does.
-            nav: nav::Nav::new(first, pending_open.is_some()),
-            pending_open,
+            nav: nav::Nav::new(first, opening),
             app_focus,
-            palette,
-            palette_open: false,
-            palette_mode: keys::PaletteMode::Search,
-            palette_highlight: None,
-            palette_rows: Default::default(),
-            option_menu: None,
-            profile_query,
-            profile_cursor: 0,
-            profile_scroll: ScrollHandle::new(),
-            option_triggers: Default::default(),
-            profile_viewport_h: px(0.),
-            profile_menu_bounds: Default::default(),
+            palette_ui,
             dismissed: kit::Dismissed::default(),
-            workspace,
             log_view,
             side: Default::default(),
             _subs: subs,
@@ -711,7 +523,7 @@ impl QmtApp {
     /// travel) once the store knows about it. Driven by store
     /// notifications, not by `render`.
     fn open_pending_session(&mut self, cx: &mut Context<Self>) {
-        let Some(pending) = self.pending_open.as_ref() else {
+        let Some(pending) = self.start.pending_open.as_ref() else {
             return;
         };
         let store = self.store.read(cx);
@@ -724,7 +536,7 @@ impl QmtApp {
         }
         .cloned();
         if let Some(summary) = found {
-            self.pending_open = None;
+            self.start.pending_open = None;
             self.open_summary(&summary, cx);
         }
     }
@@ -759,7 +571,7 @@ impl QmtApp {
             self.store.update(cx, |s, cx| {
                 s.refresh_extras(&agent, cx);
                 // Provider usage in Settings > Providers; kept a minute.
-                if page == Page::Settings && self.settings_tab == SettingsTab::Providers {
+                if page == Page::Settings && self.settings.tab == SettingsTab::Providers {
                     s.load_accounts(&agent, false, cx);
                 }
             });
@@ -772,7 +584,7 @@ impl QmtApp {
     /// that is not read-only), else to the app shell so shortcuts keep working.
     pub(super) fn restore_focus(&self, window: &mut Window, cx: &mut Context<Self>) {
         match self.page {
-            Page::Start => self.prompt.update(cx, |s, cx| s.focus(window, cx)),
+            Page::Start => self.start.prompt.update(cx, |s, cx| s.focus(window, cx)),
             Page::Session if self.main_view(cx).is_some_and(|v| v.access.is_none()) => self
                 .pane
                 .update(cx, |pane, cx| pane.focus_composer(window, cx)),
@@ -784,11 +596,10 @@ impl QmtApp {
     /// focus back from (dialogs with fields of their own are not).
     fn composer_popover_open(&self, cx: &App) -> bool {
         !self.delegates.open
-            && (self.palette_open
+            && (self.palette_ui.open
                 || self.model_picker.read(cx).is_open()
-                || self.options_open
-                || self.pane.read(cx).options_open
-                || self.option_menu.is_some())
+                || self.pane.read(cx).composer.options_open
+                || self.start.has_overlay())
     }
 
     /// Re-apply theme mode + accent from preferences.
@@ -806,7 +617,7 @@ impl QmtApp {
     /// shows the chosen dark or light theme of it.
     fn apply_theme_for(&mut self, system_dark: bool, cx: &mut Context<Self>) {
         // Copy out what is needed: this runs on every picker click.
-        let prefs = &self.store.read(cx).prefs;
+        let prefs = &self.store.read(cx).prefs();
         let dark = prefs.dark.unwrap_or(system_dark);
         let appearance = prefs.appearance(dark);
         let fonts = prefs.fonts();
@@ -826,7 +637,7 @@ impl QmtApp {
             return true;
         }
         if self.side.menu.take().is_some()
-            || self.theme_menu.take().is_some()
+            || self.settings.close_menus()
             || self.text.menu.take().is_some()
         {
             return true;
@@ -835,25 +646,25 @@ impl QmtApp {
             return true;
         }
         let model_closed = self.model_picker.update(cx, |picker, cx| picker.close(cx));
-        if std::mem::take(&mut self.options_open) || model_closed {
+        if std::mem::take(&mut self.start.options_open) || model_closed {
             return true;
         }
         if self.pane.update(cx, |pane, _| pane.close_popover()) {
             return true;
         }
-        if std::mem::take(&mut self.confirm_reset)
+        if self.settings.close_confirmation()
             || self.confirm_undo.take().is_some()
             || self.close_fork_dialog()
             || self.close_worktree_dialog()
-            || self.confirm_delete.take().is_some()
-            || self.confirm_session_delete.take().is_some()
-            || self.dialog.take().is_some()
+            || self.agents.confirm_delete.take().is_some()
+            || self.sessions.close_overlays()
+            || self.agents.dialog.take().is_some()
             || self.close_join_dialog(cx)
             || self.close_invite_dialog(cx)
-            || self.close_mesh_confirm()
-            || self.details.take().is_some()
+            || self.mesh.close_confirm()
+            || self.agents.details.take().is_some()
             || self.close_workspace_overlay()
-            || (self.page == Page::Mesh && self.sharing.close_editor())
+            || (self.page == Page::Mesh && self.mesh.sharing.close_editor())
         {
             return true;
         }
@@ -862,24 +673,24 @@ impl QmtApp {
     }
 
     fn start_session(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let prompt = self.prompt.read(cx).value().trim().to_string();
-        let cwd = self.cwd.read(cx).value().trim().to_string();
+        let prompt = self.start.prompt.read(cx).value().trim().to_string();
+        let cwd = self.start.cwd.read(cx).value().trim().to_string();
         let Some(agent) = self.store.read(cx).primary_agent() else {
             return;
         };
-        if (prompt.is_empty() && self.attachments.is_empty()) || self.launch.busy {
+        if (prompt.is_empty() && self.start.attachments.is_empty()) || self.start.launch.busy {
             return;
         }
         if cwd.is_empty() {
-            self.launch.error =
+            self.start.launch.error =
                 Some("Choose a workspace: an absolute path on the agent's machine.".into());
             cx.notify();
             return;
         }
-        let attachments = std::mem::take(&mut self.attachments);
-        self.attach_error = None;
+        let attachments = std::mem::take(&mut self.start.attachments);
+        self.start.attach_error = None;
         let placement = self.store.read(cx).placement();
-        self.launch = LaunchProgress {
+        self.start.launch = LaunchProgress {
             busy: true,
             creating_on: self.store.read(cx).creating_on(&agent, &placement),
             ..Default::default()
@@ -900,12 +711,13 @@ impl QmtApp {
         // placeholder takes the place of the one it showed.
         self.pane.update(cx, |pane, cx| pane.clear(cx));
         let launched = self.store.update(cx, |s, cx| s.launch(request, cx));
-        self.launch_task = Some(cx.spawn(async move |this, cx| {
+        self.start.launch_task = Some(cx.spawn(async move |this, cx| {
             let result = launched.await;
             let _ = this.update(cx, |app, cx| app.finish_launch(result, cx));
         }));
         self.page = Page::Session;
-        self.prompt
+        self.start
+            .prompt
             .update(cx, |s, cx| s.set_value(SharedString::default(), window, cx));
     }
 
@@ -915,17 +727,17 @@ impl QmtApp {
         result: Result<Entity<crate::session::open::OpenSession>, LaunchError>,
         cx: &mut Context<Self>,
     ) {
-        self.launch.busy = false;
-        self.launch.creating_on = None;
+        self.start.launch.busy = false;
+        self.start.launch.creating_on = None;
         match result {
             Ok(session) => {
-                self.launch.last_started = Some(session.read(cx).key.session.to_string());
+                self.start.launch.last_started = Some(session.read(cx).key.session.to_string());
                 self.pane.update(cx, |pane, cx| {
                     pane.back.clear();
                     pane.show(session, cx)
                 });
             }
-            Err(err) => self.launch.error = Some(err.to_string()),
+            Err(err) => self.start.launch.error = Some(err.to_string()),
         }
         cx.notify();
     }
@@ -965,7 +777,7 @@ impl QmtApp {
                 .bg(p.warn)
                 .tooltip(move |window, cx| kit::wrap_tip(t.clone()).build(window, cx))
         };
-        if store.prefs.sidebar_collapsed {
+        if store.prefs().sidebar_collapsed {
             let badge = match page {
                 Page::Inbox => Some((store.pending_request_count(), p.accent)),
                 Page::Agents => Some((store.connected_ids().len(), p.success)),
@@ -1158,7 +970,7 @@ impl QmtApp {
     /// Width the sidebar (or the collapsed rail) takes from the window's left
     /// edge, including the hairline after the full sidebar.
     pub(super) fn sidebar_width(&self, cx: &App) -> Pixels {
-        if self.store.read(cx).prefs.sidebar_collapsed {
+        if self.store.read(cx).prefs().sidebar_collapsed {
             px(RAIL_W)
         } else {
             px(SIDEBAR_W + 1.)
@@ -1169,7 +981,7 @@ impl QmtApp {
         // The right-click menu floats over everything; it lives here so it
         // shows on every page.
         let menu = self.render_side_menu(cx);
-        let bar = if self.store.read(cx).prefs.sidebar_collapsed {
+        let bar = if self.store.read(cx).prefs().sidebar_collapsed {
             self.render_sidebar_rail(window, cx)
         } else {
             self.render_sidebar_full(window, cx)
@@ -1195,10 +1007,10 @@ impl QmtApp {
         let catalog_loading = self.catalog_loading(cx);
         let store = self.store.read(cx);
         let connected = store.connected_ids();
-        let total = store.configs.len();
+        let total = store.configs().len();
         let peers = connected
             .iter()
-            .filter_map(|id| store.runtime(id)?.mesh.as_ref().map(|m| m.peers))
+            .filter_map(|id| store.runtime(id)?.mesh_state.mesh.as_ref().map(|m| m.peers))
             .max();
 
         let section = |text: &'static str| sidebar::section(text, &p);
@@ -1382,7 +1194,7 @@ fn initial_details(store: &Entity<AgentsStore>, cx: &App) -> Option<String> {
     #[cfg(not(target_family = "wasm"))]
     let details = std::env::var("QMT_DETAILS").is_ok();
     details
-        .then(|| store.read(cx).configs.first().map(|c| c.id.clone()))
+        .then(|| store.read(cx).configs().first().map(|c| c.id.clone()))
         .flatten()
 }
 
@@ -1472,7 +1284,7 @@ impl Render for QmtApp {
         self.on_shortcuts(root, cx)
             // First child: its capture listener must precede every scroll container's.
             .child({
-                let prefs = &self.store.read(cx).prefs;
+                let prefs = &self.store.read(cx).prefs();
                 let or = |v: &str, default: &'static str| {
                     if v.is_empty() {
                         default.to_string()

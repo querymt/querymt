@@ -239,7 +239,10 @@ mod tests {
         view.settle();
         let mut store = crate::store::automations::schedule_ui_fixture();
         let (rpc, requests) = store.rpc_for_test("test-agent");
-        store.runtime_mut_for_test("test-agent").can_fork_sessions = true;
+        store
+            .runtime_mut_for_test("test-agent")
+            .catalog
+            .can_fork_sessions = true;
         let main_view = view;
         let (handle, app) = cx.update(|cx| {
             let store = cx.new(|cx| {

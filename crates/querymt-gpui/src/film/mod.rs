@@ -136,9 +136,11 @@ fn seed(cx: &mut HeadlessAppContext, store: &Entity<AgentsStore>, address: &str)
         let ready = cx.update(|cx| {
             let store = store.read(cx);
             match store.runtime(AGENT) {
-                Some(rt) => match &rt.state {
+                Some(rt) => match &rt.connection.state {
                     ConnState::Failed(err) => Err(err.clone()),
-                    ConnState::Connected => Ok(rt.models_loaded && rt.sessions_loaded),
+                    ConnState::Connected => {
+                        Ok(rt.models_state.models_loaded && rt.catalog.sessions_loaded)
+                    }
                     _ => Ok(false),
                 },
                 None => Ok(false),
@@ -166,10 +168,10 @@ fn seed(cx: &mut HeadlessAppContext, store: &Entity<AgentsStore>, address: &str)
         println!(
             "seeded in {:.2?}: agent {} {}, {} sessions, {} models",
             started.elapsed(),
-            rt.agent_title.as_deref().unwrap_or("?"),
-            rt.agent_version.as_deref().unwrap_or(""),
-            rt.sessions.len(),
-            rt.models.len()
+            rt.connection.agent_title.as_deref().unwrap_or("?"),
+            rt.connection.agent_version.as_deref().unwrap_or(""),
+            rt.catalog.sessions.len(),
+            rt.models_state.models.len()
         );
     });
 }
@@ -199,13 +201,13 @@ fn build_store(
                 });
                 let rt = store.runtime_mut_for_test(AGENT);
                 if let Some(title) = &world.agent_title {
-                    rt.agent_title = Some(title.clone());
+                    rt.connection.agent_title = Some(title.clone());
                 }
                 if let Some(command) = &world.process {
                     // The bundled local agent: without `--mesh` the Mesh page
                     // offers to turn it on.
                     let on = command.split_whitespace().any(|word| word == "--mesh");
-                    rt.capabilities = Some(match &world.mesh {
+                    rt.connection.capabilities = Some(match &world.mesh {
                         Some(mesh) => MeshWorld::new(mesh.clone()).capabilities(on),
                         None => json!({ "methods": [], "features": { "mesh": on } }),
                     });
@@ -214,13 +216,13 @@ fn build_store(
                         .clone()
                         .unwrap_or_else(|| "qmtcode".into());
                     store.mesh_switch = crate::store::mesh_toggle::MeshSwitch::new(true);
-                    store.configs[0].name = name;
-                    store.configs[0].endpoint = crate::store::Endpoint::Process {
+                    store.configs_mut()[0].name = name;
+                    store.configs_mut()[0].endpoint = crate::store::Endpoint::Process {
                         command: command.clone(),
                     };
                 }
                 let rt = store.runtime_mut_for_test(AGENT);
-                rt.sessions = world
+                rt.catalog.sessions = world
                     .sessions
                     .iter()
                     .map(|s| crate::store::SessionSummary {
@@ -235,7 +237,7 @@ fn build_store(
                         ..Default::default()
                     })
                     .collect();
-                rt.sessions_loaded = true;
+                rt.catalog.sessions_loaded = true;
                 if !world.models.is_empty() {
                     let models: Vec<_> = world
                         .models
@@ -246,20 +248,20 @@ fn build_store(
                         &mut store,
                         serde_json::Value::Array(models),
                     );
-                    store.runtime_mut_for_test(AGENT).models_loaded = true;
+                    store.runtime_mut_for_test(AGENT).models_state.models_loaded = true;
                 }
                 store
             }
         };
         if let Some(cwd) = &world.cwd {
-            store.prefs.cwd = cwd.clone();
+            store.prefs_mut().cwd = cwd.clone();
         }
         // In memory only: the window's appearance is the machine's, and the
         // clip must not depend on it.
-        store.prefs.dark = Some(scene.theme == Theme::Dark);
-        store.prefs.accent = scene.accent.clone();
-        store.prefs.theme_dark = scene.color_theme.clone();
-        store.prefs.theme_light = scene.color_theme.clone();
+        store.prefs_mut().dark = Some(scene.theme == Theme::Dark);
+        store.prefs_mut().accent = scene.accent.clone();
+        store.prefs_mut().theme_dark = scene.color_theme.clone();
+        store.prefs_mut().theme_light = scene.color_theme.clone();
         store
     });
     (store, link)
@@ -1019,7 +1021,10 @@ fn film(resolved: &Resolved) -> Report {
 }
 
 /// Run one step at frame `n`.
-#[allow(clippy::too_many_arguments)]
+#[expect(
+    clippy::too_many_arguments,
+    reason = "debt: group the parameters into a view struct (ARGUMENT_DEBT in source_budget_tests.rs)"
+)]
 fn apply_step(
     film: &mut Film,
     step: &Step,

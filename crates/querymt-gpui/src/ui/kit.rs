@@ -779,7 +779,10 @@ fn global_keystroke(action: &dyn Action, window: &Window) -> Option<Keystroke> {
 /// elsewhere), read from the keymap so a rebinding cannot leave a stale hint.
 /// `None` when the action has no global binding. Shows the highest-precedence
 /// binding when there are several.
-#[cfg_attr(target_family = "wasm", allow(dead_code))] // used by the desktop-only quick panel
+#[cfg_attr(
+    target_family = "wasm",
+    allow(dead_code, reason = "used by the desktop-only quick panel")
+)]
 pub fn shortcut_label(action: &dyn Action, window: &Window) -> Option<SharedString> {
     let stroke = global_keystroke(action, window)?;
     Some(gpui_kit::component::kbd::Kbd::format(&stroke).into())
@@ -809,7 +812,10 @@ pub fn tip_with_stroke(
 }
 
 /// The mode's colour by its place in the agent's list (see `start::mode_tone`).
-#[cfg_attr(target_family = "wasm", allow(dead_code))] // used by the desktop-only quick panel
+#[cfg_attr(
+    target_family = "wasm",
+    allow(dead_code, reason = "used by the desktop-only quick panel")
+)]
 pub fn mode_tone<'a>(ids: impl IntoIterator<Item = &'a str>, current: &str, p: &Palette) -> Hsla {
     super::start::mode_tone(ids, current, p)
 }
@@ -1030,6 +1036,12 @@ pub fn subtle(p: &Palette) -> (Hsla, Hsla) {
         )
     }
 }
+
+/// How the app's dialogs come and go: a fade. gpui-kit's default slides
+/// down from the top of the window; the app does not slide dialogs or sheets
+/// in, so every `open_dialog` / `open_alert_dialog` sets this.
+pub const DIALOG_ENTRANCE: gpui_kit::component::dialog::DialogEntrance =
+    gpui_kit::component::dialog::DialogEntrance::Fade;
 
 /// Rounded card grouping [`card_row`]s, as the Settings lists do.
 pub fn card(p: &Palette) -> Div {
@@ -1747,7 +1759,10 @@ pub fn context_ring(used: u64, size: u64, p: &Palette) -> Option<impl IntoElemen
 
 /// The context ring with its tooltip, for a surface that has no details panel
 /// to hang them on; `None` when the size is unknown (0).
-#[cfg_attr(target_family = "wasm", allow(dead_code))] // used by the desktop-only quick panel
+#[cfg_attr(
+    target_family = "wasm",
+    allow(dead_code, reason = "used by the desktop-only quick panel")
+)]
 pub fn context_meter(used: u64, size: u64, p: &Palette) -> Option<Stateful<Div>> {
     let ring = context_ring(used, size, p)?;
     let tip = context_tip(used, size);
@@ -1987,6 +2002,16 @@ pub fn short_num(n: u64) -> String {
         1000..1_000_000 => format!("{:.1}k", n as f64 / 1000.),
         _ => format!("{:.2}M", n as f64 / 1_000_000.),
     }
+}
+
+/// The Model Context Protocol mark: what stands for MCP servers in the app
+/// (the composer's servers button, the "MCP servers" dialog and menu item).
+pub fn mcp_icon(size: f32, color: Hsla) -> Svg {
+    svg()
+        .path(crate::MCP_ICON_PATH)
+        .flex_none()
+        .size(px(size))
+        .text_color(color)
 }
 
 /// Provider logo, falling back to the generic bot icon.

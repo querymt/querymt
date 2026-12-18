@@ -1,0 +1,7 @@
+# Move plan for design D5, task 4.10.
+rust_analyzer = "1.100.1 (20ddd0171 2026-11-25)"
+source = "store"
+
+[[module]]
+path = "store/tests"
+items = ["store/tests/"]
