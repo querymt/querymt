@@ -36,6 +36,7 @@ pub(crate) enum Vocab {
     Lfm2,
     FunctionGemma,
     Inkling,
+    Flint,
 }
 
 /// A model file in a Hugging Face repository at a pinned revision.
@@ -85,12 +86,13 @@ impl Source {
 }
 
 impl Vocab {
-    pub(crate) const ALL: [Self; 5] = [
+    pub(crate) const ALL: [Self; 6] = [
         Self::Qwen35,
         Self::Gemma4,
         Self::Lfm2,
         Self::FunctionGemma,
         Self::Inkling,
+        Self::Flint,
     ];
 
     pub(crate) fn source(self) -> Source {
@@ -117,6 +119,11 @@ impl Vocab {
                 rev: "8078d149286eec7193795413b9e0643da6d11fa1",
                 file: "Inkling-2-Mini-UD-Q8_K_XL.gguf",
             }),
+            Self::Flint => Source::HuggingFace(HfFile {
+                repo: "unsloth/flint-v1.1-GGUF",
+                rev: "3a53d35c54c9cc25c24d535df4d262e10ab04b33",
+                file: "flint-v1.1-UD-Q3_K_XL.gguf",
+            }),
         }
     }
 
@@ -126,6 +133,7 @@ impl Vocab {
             Self::Gemma4 | Self::FunctionGemma => 262_144,
             Self::Lfm2 => 65_536,
             Self::Inkling => 200_058,
+            Self::Flint => 150_144,
         }
     }
 }
@@ -758,6 +766,14 @@ mod tests {
                 Vocab::FunctionGemma => {
                     &["<start_function_call>", "<end_function_call>", "<escape>"]
                 }
+                Vocab::Flint => &[
+                    "<tool_call>",
+                    "</tool_call>",
+                    "<arg_key>",
+                    "</arg_key>",
+                    "<arg_value>",
+                    "</arg_value>",
+                ],
             };
             for text in single {
                 let tokens = model.vocab().tokenize(text.as_bytes(), false, true);

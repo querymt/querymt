@@ -24,6 +24,7 @@ pub(crate) enum ParsedDelta {
 pub(crate) enum ToolFormat {
     Qwen3,
     QwenFunction,
+    Flint,
     Ministral3,
     Lfm2,
     FunctionGemma,
@@ -50,6 +51,11 @@ impl ToolFormat {
             Some(Self::Gemma4)
         } else if template.contains("<function=") || template.contains("<parameter=") {
             Some(Self::QwenFunction)
+        } else if template.contains(flint::CALL_OPEN)
+            && template.contains(flint::KEY_OPEN)
+            && template.contains(flint::VALUE_OPEN)
+        {
+            Some(Self::Flint)
         } else if template.contains("<tool_call>") && template.contains("arguments") {
             Some(Self::Qwen3)
         } else {
@@ -61,6 +67,7 @@ impl ToolFormat {
         match self {
             Self::Qwen3 => qwen3_tool_grammar(tools),
             Self::QwenFunction => qwen_function_tool_grammar(tools),
+            Self::Flint => flint_tool_grammar(tools),
             Self::Ministral3 => ministral_tool_grammar(tools),
             Self::Lfm2 => lfm2_tool_grammar(tools),
             Self::FunctionGemma => function_gemma_tool_grammar(tools),
@@ -113,6 +120,9 @@ fn detect_from_hints(architecture: Option<&str>, model_name: Option<&str>) -> Op
 
     if combined.contains("inkling") {
         return Some(ToolFormat::Inkling);
+    }
+    if combined.contains("flint") {
+        return Some(ToolFormat::Flint);
     }
     if combined.contains("functiongemma") || combined.contains("function-gemma") {
         return Some(ToolFormat::FunctionGemma);
@@ -291,6 +301,164 @@ ws ::= [ \t\n\r]*
         lazy: true,
         triggers: word_trigger("<tool_call>"),
         format: ToolFormat::QwenFunction,
+    })
+}
+
+fn flint_tool_grammar(tools: &[Tool]) -> Option<ToolGrammar> {
+    let tool_rules = flint_tool_rules(tools)?;
+    use flint::*;
+    Some(ToolGrammar {
+        grammar: format!(
+            r#"root ::= call (ws call)* ws
+call ::= "{CALL_OPEN}" ws tool-alt ws "{CALL_CLOSE}"
+tool-alt ::= {tool_rules}
+json-string ::= "\"" json-characters "\""
+json-characters ::= ([^"\\] | "\\" json-escape)*
+json-escape ::= ["\\/bfnrt] | "u" [0-9a-fA-F] [0-9a-fA-F] [0-9a-fA-F] [0-9a-fA-F]
+json-number ::= "-"? ([0-9] | [1-9] [0-9]*) ("." [0-9]+)? ([eE] [+-]? [0-9]+)?
+json-array ::= "[" ws (json-value (ws "," ws json-value)*)? ws "]"
+json-member ::= json-string ws ":" ws json-value
+json-object ::= "{{" ws (json-member (ws "," ws json-member)*)? ws "}}"
+json-value ::= json-object | json-array | json-string | json-number | "true" | "false" | "null"
+ws ::= [ \t\n\r]*
+{value_text_rules}
+{tool_specific_rules}"#,
+            tool_rules = tool_rules.root_alternation,
+            value_text_rules = ExclusionDfa::new(VALUE_CLOSE).rules("value-text"),
+            tool_specific_rules = tool_rules.rules,
+        ),
+        root: "root",
+        lazy: true,
+        triggers: word_trigger(CALL_OPEN),
+        format: ToolFormat::Flint,
+    })
+}
+
+fn flint_tool_rules(tools: &[Tool]) -> Option<ToolRuleSet> {
+    if tools.is_empty() {
+        return None;
+    }
+    use flint::*;
+    let mut root_rules = Vec::with_capacity(tools.len());
+    let mut rule_blocks = Vec::new();
+    for (tool_index, tool) in tools.iter().enumerate() {
+        let prefix = format!("flint-{tool_index}");
+        let call_rule = format!("{prefix}-call");
+        let schema = &tool.function.parameters;
+        let required = required_params(schema);
+        let mut required_refs = Vec::new();
+        let mut optional_refs = Vec::new();
+        if let Some(props) = schema.get("properties").and_then(|v| v.as_object()) {
+            for (param_name, param_schema) in props {
+                let param_rule = format!("{prefix}-{}-param", sanitize_rule_name(param_name));
+                let value_rule = format!("{prefix}-{}-value", sanitize_rule_name(param_name));
+                let value_expr = parameter_value_expr(param_schema, &value_rule);
+                rule_blocks.push(format!(
+                    "{value_rule} ::= {value_expr}\n{param_rule} ::= \"{KEY_OPEN}{param_name}{KEY_CLOSE}\" ws \"{VALUE_OPEN}\" {value_rule} \"{VALUE_CLOSE}\" ws"
+                ));
+                if required.contains(param_name.as_str()) {
+                    required_refs.push(param_rule);
+                } else {
+                    optional_refs.push(param_rule);
+                }
+            }
+        }
+        // Required parameters stay in schema order (llama.cpp's tagged autoparser).
+        // Optional parameters may appear in any order and number, including repeats.
+        let mut params = String::new();
+        if !required_refs.is_empty() {
+            params.push(' ');
+            params.push_str(&required_refs.join(" "));
+        }
+        if !optional_refs.is_empty() {
+            let opt_rule = format!("{prefix}-opt");
+            rule_blocks.push(format!("{opt_rule} ::= {}", optional_refs.join(" | ")));
+            params.push(' ');
+            params.push_str(&opt_rule);
+            params.push('*');
+        }
+        rule_blocks.push(format!(
+            "{call_rule} ::= \"{}\"{params}",
+            tool.function.name
+        ));
+        root_rules.push(call_rule);
+    }
+    Some(ToolRuleSet {
+        root_alternation: root_rules.join(" | "),
+        rules: rule_blocks.join("\n"),
+    })
+}
+
+pub(crate) mod flint {
+    pub(crate) const CALL_OPEN: &str = "<tool_call>";
+    pub(crate) const CALL_CLOSE: &str = "</tool_call>";
+    pub(crate) const KEY_OPEN: &str = "<arg_key>";
+    pub(crate) const KEY_CLOSE: &str = "</arg_key>";
+    pub(crate) const VALUE_OPEN: &str = "<arg_value>";
+    pub(crate) const VALUE_CLOSE: &str = "</arg_value>";
+}
+
+pub(crate) fn parse_flint_reply(
+    text: &str,
+    starts_in_thinking: bool,
+    tools: &[Tool],
+) -> ParsedFormat {
+    let (deltas, bodies) =
+        crate::common_chat::FlintStreamParser::new(starts_in_thinking).push(text, false);
+    let mut content = String::new();
+    let mut thinking = String::new();
+    for delta in deltas {
+        match delta {
+            ParsedDelta::Content(part) => content.push_str(&part),
+            ParsedDelta::Thinking(part) => thinking.push_str(&part),
+        }
+    }
+    let calls: Vec<_> = bodies
+        .iter()
+        .enumerate()
+        .filter_map(|(index, body)| parse_flint_call(body, index, tools))
+        .collect();
+    ParsedFormat {
+        content: content.trim().to_string(),
+        thinking: (!thinking.trim().is_empty()).then(|| thinking.trim().to_string()),
+        tool_calls: (!calls.is_empty()).then_some(calls),
+    }
+}
+
+fn parse_flint_call(body: &str, index: usize, tools: &[Tool]) -> Option<ToolCall> {
+    use flint::*;
+    let (name, mut rest) = body.split_at(body.find('<').unwrap_or(body.len()));
+    let name = name.trim();
+    if name.is_empty() || name.chars().any(char::is_whitespace) {
+        return None;
+    }
+    let mut arguments = Map::new();
+    while !rest.trim_start().is_empty() {
+        let (key, after_key) = rest
+            .trim_start()
+            .strip_prefix(KEY_OPEN)?
+            .split_once(KEY_CLOSE)?;
+        let (value, after_value) = after_key
+            .trim_start()
+            .strip_prefix(VALUE_OPEN)?
+            .split_once(VALUE_CLOSE)?;
+        let key = key.trim();
+        if key.is_empty() || key.contains('<') {
+            return None;
+        }
+        arguments.insert(
+            key.to_string(),
+            coerce_param_value(value, param_schema(tools, name, key)),
+        );
+        rest = after_value;
+    }
+    Some(ToolCall {
+        id: format!("{}_{index}", stable_tool_call_id(name, body)),
+        call_type: "function".to_string(),
+        function: FunctionCall {
+            name: name.to_string(),
+            arguments: Value::Object(arguments).to_string(),
+        },
     })
 }
 
@@ -1234,6 +1402,103 @@ mod tests {
                 strict: None,
             },
         }
+    }
+
+    #[test]
+    fn detects_flint_from_gguf_template() {
+        // tokenizer.chat_template from unsloth/flint-v1.1-GGUF, revision 3a53d35c.
+        let template = include_str!("../tests/fixtures/flint-v1.1.jinja");
+        assert_eq!(
+            ToolFormat::detect(template, None, None),
+            Some(ToolFormat::Flint)
+        );
+    }
+
+    #[test]
+    fn parses_flint_calls_with_schema_and_exact_string_payloads() {
+        let mut tool = sample_tool();
+        tool.function.parameters = serde_json::json!({"properties": {
+            "text": {"type": "string"}, "empty": {"type": "string"},
+            "count": {"type": "integer"}, "rate": {"type": "number"},
+            "flag": {"type": "boolean"}, "obj": {"type": "object"},
+            "arr": {"type": "array"}
+        }});
+        let name = &tool.function.name;
+        let reply = format!(
+            concat!(
+                "<think>Plan.</think>Running.",
+                "<tool_call>{}<arg_key>text</arg_key><arg_value>  true\n</arg_value>",
+                "<arg_key>empty</arg_key><arg_value></arg_value>",
+                "<arg_key>count</arg_key><arg_value>2</arg_value>",
+                "<arg_key>rate</arg_key><arg_value>0.5</arg_value>",
+                "<arg_key>flag</arg_key><arg_value>false</arg_value>",
+                "<arg_key>obj</arg_key><arg_value>{{\"k\":\"<think></tool_call>\"}}</arg_value>",
+                "<arg_key>arr</arg_key><arg_value>[1,\"x\"]</arg_value></tool_call>",
+                "<tool_call>ping</tool_call><tool_call>ping</tool_call>Done.",
+                "<tool_call>ping<arg_key>cut</arg_key><arg_value>unfinished"
+            ),
+            name
+        );
+        let parsed = parse_flint_reply(&reply, false, &[tool]);
+        assert_eq!(parsed.thinking.as_deref(), Some("Plan."));
+        assert_eq!(parsed.content, "Running.Done.");
+        let calls = parsed.tool_calls.unwrap();
+        assert_eq!(calls.len(), 3);
+        assert_eq!(calls[0].function.name, "glob");
+        let args: Value = serde_json::from_str(&calls[0].function.arguments).unwrap();
+        assert_eq!(
+            args,
+            serde_json::json!({
+                "text": "  true\n", "empty": "", "count": 2, "rate": 0.5,
+                "flag": false, "obj": {"k": "<think></tool_call>"}, "arr": [1,"x"]
+            })
+        );
+        assert_eq!(calls[1].function.name, "ping");
+        assert_eq!(calls[1].function.arguments, "{}");
+        assert_ne!(calls[1].id, calls[2].id);
+    }
+
+    #[test]
+    fn flint_grammar_is_schema_aware() {
+        let grammar = ToolFormat::Flint.grammar(&[sample_tool()]).unwrap();
+        assert!(grammar.lazy);
+        assert_eq!(grammar.format, ToolFormat::Flint);
+        assert_eq!(grammar.triggers[0].value, flint::CALL_OPEN);
+        assert!(grammar.grammar.contains("<arg_key>pattern</arg_key>"));
+        assert!(grammar.grammar.contains("json-number"));
+        assert!(grammar.grammar.contains("\"true\" | \"false\""));
+        assert!(
+            grammar.grammar.contains("flint-0-opt*"),
+            "optional arguments may appear in any order: {}",
+            grammar.grammar
+        );
+        assert!(ToolFormat::Flint.grammar(&[]).is_none());
+    }
+
+    #[test]
+    fn flint_beats_qwen3_when_the_template_says_arguments() {
+        let template = include_str!("../tests/fixtures/flint-v1.1.jinja");
+        assert!(template.contains("arguments"));
+        assert_eq!(
+            ToolFormat::detect(template, Some("flint"), Some("Flint v1.1")),
+            Some(ToolFormat::Flint)
+        );
+        assert_eq!(
+            ToolFormat::detect("{{ messages }}", Some("flint"), None),
+            Some(ToolFormat::Flint)
+        );
+    }
+
+    #[test]
+    fn flint_keeps_whitespace_between_tags() {
+        let parsed = parse_flint_reply(
+            "<tool_call>glob\n<arg_key>pattern</arg_key>\n<arg_value>*.rs</arg_value>\n</tool_call>",
+            false,
+            &[sample_tool()],
+        );
+        let calls = parsed.tool_calls.unwrap();
+        let args: Value = serde_json::from_str(&calls[0].function.arguments).unwrap();
+        assert_eq!(args["pattern"], "*.rs");
     }
 
     #[test]

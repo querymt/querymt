@@ -367,10 +367,15 @@ fn render_template(
         prompt_tail
     );
 
+    let mut preserved_tokens = known_preserved_tokens();
+    if tool_format == Some(ToolFormat::Flint) {
+        use crate::chat_format::flint::*;
+        preserved_tokens.extend([KEY_OPEN, KEY_CLOSE, VALUE_OPEN, VALUE_CLOSE].map(str::to_string));
+    }
     Ok(ChatTemplateResult {
         prompt,
         grammar,
-        preserved_tokens: known_preserved_tokens(),
+        preserved_tokens,
         additional_stops: known_stop_sequences(),
         starts_in_thinking,
         reasoning_format,
@@ -938,6 +943,80 @@ mod tests {
                 .contains("Thinking effort level: 0<|end_message|>"),
             "{}",
             off.prompt
+        );
+    }
+
+    #[test]
+    fn flint_template_replays_calls_results_and_reasoning() {
+        let template = include_str!("../tests/fixtures/flint-v1.1.jinja");
+        let tools = serde_json::json!([{
+            "type": "function",
+            "function": {
+                "name": "read_tool",
+                "parameters": {
+                    "type": "object",
+                    "properties": {
+                        "path": {"type": "string"},
+                        "limit": {"type": "integer"}
+                    }
+                }
+            }
+        }]);
+        let messages = serde_json::json!([
+            {"role": "user", "content": "Read input.txt"},
+            {
+                "role": "assistant",
+                "content": "Opening it.",
+                "reasoning_content": "Need the file.",
+                "tool_calls": [{
+                    "id": "call_1",
+                    "type": "function",
+                    "function": {
+                        "name": "read_tool",
+                        "arguments": {"path": "/tmp/yorha-flint/work/input.txt", "limit": 20}
+                    }
+                }]
+            },
+            {
+                "role": "tool",
+                "tool_call_id": "call_1",
+                "name": "read_tool",
+                "content": "Flint-1390: cobalt\n"
+            }
+        ]);
+        let rendered = render_template_source(
+            template,
+            &ChatTemplateContext {
+                messages,
+                tools: Some(tools),
+                add_generation_prompt: true,
+                bos_token: String::new(),
+                eos_token: String::new(),
+                enable_thinking: true,
+                reasoning_effort: None,
+                reasoning_preservation: ReasoningPreservationContext::new(None),
+            },
+        )
+        .expect("flint template renders");
+        assert!(
+            rendered.contains("<tool_call>read_tool<arg_key>limit</arg_key><arg_value>20</arg_value><arg_key>path</arg_key><arg_value>/tmp/yorha-flint/work/input.txt</arg_value></tool_call>"),
+            "string args stay raw, numbers are JSON:\n{rendered}"
+        );
+        assert!(
+            rendered.contains("<|assistant|><think>Need the file.</think>Opening it.<tool_call>"),
+            "reasoning is wrapped, not mixed into content:\n{rendered}"
+        );
+        assert!(
+            rendered.contains("<|observation|><tool_response>Flint-1390: cobalt\n</tool_response>"),
+            "tool results use observation/tool_response:\n{rendered}"
+        );
+        assert!(
+            rendered.ends_with("<|assistant|>"),
+            "next turn opens the assistant:\n{rendered}"
+        );
+        assert!(
+            !rendered.contains("Need the file.</think>Need the file"),
+            "reasoning is not also dumped as content:\n{rendered}"
         );
     }
 }
