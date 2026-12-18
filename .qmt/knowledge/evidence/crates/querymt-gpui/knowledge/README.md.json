@@ -15,7 +15,7 @@
     },
     "row:crates/querymt-gpui/src/film/mod.rs": {
       "dependencies": {
-        "crates/querymt-gpui/src/film/mod.rs": "sha256-v1:3c9396d83c5b8a984d8cf8481522870cec313714be2a92045c0496a4b906673f"
+        "crates/querymt-gpui/src/film/mod.rs": "sha256-v1:d352a579aa31f99aab47569c897f0c2ed9224d85ee82dcad5997bbfeb2c4c0a7"
       },
       "text": "sha256-v1:0bb3220c64537ac4e34718677eb2204cb69b9cbfc9c9c897972d1826bacad24e"
     },
