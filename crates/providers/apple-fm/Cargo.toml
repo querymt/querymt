@@ -1,0 +1,38 @@
+[package]
+name = "qmt-apple-fm"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+build = "build.rs"
+
+[package.metadata.qmt]
+type = "native"
+
+[lints]
+workspace = true
+
+[features]
+default = ["native"]
+api = ["querymt"]
+native = ["api", "querymt/native-plugin"]
+# Adds Apple's SpotlightSearchTool (needs the macOS 27 SDK at build time).
+spotlight = []
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+async-trait.workspace = true
+futures.workspace = true
+log.workspace = true
+querymt = { path = "../../querymt", default-features = false, optional = true }
+schemars.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+
+[dev-dependencies]
+# The host loader, for the plugin load test (tests/load.rs).
+querymt = { path = "../../querymt", default-features = false, features = ["native"] }
+tempfile = "3.0"
+tokio = { version = "1", features = ["rt", "macros", "time"] }
+toml.workspace = true

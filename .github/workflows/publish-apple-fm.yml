@@ -1,0 +1,126 @@
+name: "Build & Publish: Apple Foundation Models Provider"
+
+# Darwin/arm64 only. Native builds no longer run on every push to main:
+# nightly when the provider changed (see the `changes` job), on release tags,
+# and on demand. The nightly build is what moves the `latest*` tags.
+on:
+  push:
+    tags: [ 'v*.*.*' ]
+  schedule:
+    # 22:00 UTC, so the run is done before the 03:00 UTC app nightly
+    # (nightly.yml) and the two do not compete for the concurrent-job pool.
+    - cron: '0 22 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  packages: write
+  id-token: write
+
+concurrency:
+  # One publish at a time per workflow and ref. A newer run on main replaces any
+  # run still waiting, but never cancels one that is already building (these
+  # jobs can take a while). Tag builds have their own ref, so
+  # they are not affected.
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  # Scheduled runs build only when something the provider depends on changed
+  # since the last successful run; tags and manual runs always build.
+  changes:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      actions: read
+    outputs:
+      build: ${{ steps.check.outputs.build }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      - id: check
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          GH_TOKEN: ${{ github.token }}
+        run: >
+          scripts/ci-native-changed.sh publish-apple-fm.yml
+          crates/providers/apple-fm crates/querymt crates/provider-common
+          .github/actions/native-setup .github/actions/native-publish
+          .github/workflows/publish-apple-fm.yml .github/workflows/native-create-manifests.yml
+
+  build:
+    needs: changes
+    if: needs.changes.outputs.build == 'true'
+    runs-on: ${{ matrix.runner }}
+    strategy:
+      fail-fast: false
+      # Keep the publish builds from filling the concurrent-job pool (20 on the
+      # Free plan) and queueing every pull request behind them.
+      max-parallel: 2
+      matrix:
+        include:
+          # ── macOS (Apple silicon only: Apple Intelligence needs it) ─────
+          - os: darwin
+            arch: arm64
+            target: aarch64-apple-darwin
+            runner: macos-26
+            features: ""
+            feature_tag: default
+            needs_cuda: "false"
+
+          # Enable once hosted runners ship the macOS 27 SDK (Xcode 27):
+          # - os: darwin
+          #   arch: arm64
+          #   target: aarch64-apple-darwin
+          #   runner: macos-27
+          #   features: spotlight
+          #   feature_tag: spotlight
+          #   needs_cuda: "false"
+
+    steps:
+      - name: Check out code
+        uses: actions/checkout@v7
+
+      - name: Setup
+        uses: ./.github/actions/native-setup
+        with:
+          crate: apple-fm
+          os: ${{ matrix.os }}
+          arch: ${{ matrix.arch }}
+          target: ${{ matrix.target }}
+          features: ${{ matrix.features }}
+          feature_tag: ${{ matrix.feature_tag }}
+          needs_cuda: ${{ matrix.needs_cuda }}
+          cuda_version: '12.9'
+          extra_env: '{}'
+
+      # The Swift shim needs Xcode 26 or later.
+      - name: Select Xcode 26
+        uses: maxim-lobanov/setup-xcode@v1
+        with:
+          xcode-version: '26'
+
+      # ── Build & Publish ─────────────────────────────────────────────────
+
+      - name: Build & Publish
+        uses: ./.github/actions/native-publish
+        with:
+          crate: apple-fm
+          os: ${{ matrix.os }}
+          arch: ${{ matrix.arch }}
+          target: ${{ matrix.target }}
+          features: ${{ matrix.features }}
+          feature_tag: ${{ matrix.feature_tag }}
+          github_token: ${{ secrets.GITHUB_TOKEN }}
+          github_actor: ${{ github.actor }}
+          repository_owner: ${{ github.repository_owner }}
+
+  create-manifests:
+    needs: build
+    if: needs.build.result == 'success'
+    uses: ./.github/workflows/native-create-manifests.yml
+    with:
+      provider: apple-fm
+      is_tagged_release: ${{ github.ref_type == 'tag' }}
+    secrets: inherit
