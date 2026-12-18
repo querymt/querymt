@@ -2,7 +2,7 @@
 
 ### Index of entries
 
-Entries that are open or decided and not built stay in this file, with DEV-145 (live until task 9.6); every closed entry is in deviations-archive.md, unchanged and in its original order (entries closed since the last archive commit, DEV-126, DEV-128, DEV-140, DEV-149, DEV-150 and DEV-160 onward, stay here until the next one). Highest id: DEV-251 (DEV-200 is taken by an archived entry; the highest sequential id is DEV-251; the next free id is DEV-252). Whole-change review at `e6e28de59`: every entry is `resolved` or `accepted`; the index rows below agree with the entries' status lines.
+Entries that are open or decided and not built stay in this file, with DEV-145 (live until task 9.6); every closed entry is in deviations-archive.md, unchanged and in its original order (entries closed since the last archive commit, DEV-126, DEV-128, DEV-140, DEV-149, DEV-150 and DEV-160 onward, stay here until the next one). Highest id: DEV-252 (DEV-200 is taken by an archived entry; the highest sequential id is DEV-252; the next free id is DEV-253). Whole-change review at `e6e28de59`: every entry is `resolved` or `accepted`; the index rows below agree with the entries' status lines. DEV-252 was opened after that review by the change `merge-runtime-split-into-dev` and stays open until its stage 6.
 
 | DEV | Title | Status | File |
 |---|---|---|---|
@@ -256,6 +256,7 @@ Entries that are open or decided and not built stay in this file, with DEV-145 (
 | DEV-249 | AGENTS.md figures applied from the user's "AGENTS.md" answer | accepted | deviations.md |
 | DEV-250 | task 10.2, the final kernel allowance | accepted (judgment (1) resolved: design.md D1 corrected) | deviations.md |
 | DEV-251 | the pre-archive task, a permanent home for the baseline readers | accepted | deviations.md |
+| DEV-252 | kernel allowance raised to the measured size after each stage of the merge of `dev` (change `merge-runtime-split-into-dev`) | open (filled per stage) | deviations.md |
 | DEV-187 | 9.2 built: one more test-body line changed than the two the user named (`websocket_tests.rs`, `.with_extensions(...)`); `delegation` lists before `acp` in a root without the mesh | resolved | deviations.md |
 
 ## DEV-126: 7.12 is split: the port is wired, the recipe slot stays on `SessionProvider`
@@ -6835,3 +6836,15 @@ The `before` reading of scripts 2, 3 and 4 (`final-s2..s4-sccache-before.txt`) i
 - Contradicts a requirement or design decision: no
 - Status: accepted
 - Ruling: accepted (review, lean mode): `rg -n 'openspec/changes' crates scripts` leaves no test or production reader (only doc comments, prompts, knowledge notes and the knowledge manifest's archive pattern); the 12 kernel fixtures, the config fixture and the no-mesh text are byte-identical to `baseline/` (`diff -r`, `cmp`), the four `c-*.json` included after the restore; the writers write the new places; the diff changes only paths, doc comments, the `target()` path argument and two `#[ignore]` reasons; no openspec baseline file changed. Judgment (1) stands. Judgment (2) is reversed: the reviewer changed `crates/agent-mesh/knowledge/mesh.md:65` to `crates/agent-kernel/tests/fixtures/capabilities/`, because the note has no evidence file (nothing to re-acknowledge) and is not among the notes of the re-acknowledgement task, so leaving it would leave it stale after the archive; `repository_knowledge check` before and after the edit prints the same 29 lines (exit 1 as before, the known findings only). Judgment (4), the generator slip, is closed by the byte-identity above. Reviewer's checks: filtered `t-kernel` 25 passed, `t-agent` 33, `t-mesh` 12, `t-config` `config_all_sections` 1, the named no-remote command 1.
+
+## DEV-252: the kernel allowance follows the merge of `dev` (change `merge-runtime-split-into-dev`; open, filled per stage)
+
+- Ref: `openspec/changes/merge-runtime-split-into-dev` (proposal "What Changes", design D5 gate 5 and D8, tasks 1.7, 2.2, 3.4, 4.4, 5.4, 7.5); `scripts/check-agent-kernel.py`, `scripts/agent-kernel-allowance.json`; DEV-250 (the final allowance of this change, 48259).
+- The user's decision of 2026-12-18, quoted (question, then answer, as the user gave them on 2026-12-18 in the apply session of `merge-runtime-split-into-dev`):
+  > "Kernel allowance. I recommend raising it to the measured post-merge size with a deviations entry, rather than extracting code first". my answer on this was: agree
+- Planned: `dev` changed runtime-side kernel code after the fork (`cdf36c9d1`): steering (#1370), the owner discovery of #1379 on the kernel side, the context budget and summary fit (#1381, two new files `session/summary_fit.rs` and `session/context_budget.rs`), the one-form question flow (#1393). The merge places those lines in the kernel, so the measured size rises above 48259. At each stage of the merge that adds kernel lines, `production_lines` is set to the measured size in the stage's merge commit, and one row is added below. `test_support_items` (167) may rise only by items `dev`'s tests need, each named in the row of its stage.
+- Contradicts a requirement or design decision: no requirement; it moves the kernel further from the 25k target of design D1/D15, which DEV-250 already records as not met.
+- Status: open (the table is empty until stage 1 is measured; closed when stage 6 records the final figure and `scripts/agent-kernel-allowance.json` holds it, task 7.5 of `merge-runtime-split-into-dev`).
+
+| Stage | Old `production_lines` | New | Three files that grew most | `test_support_items` added |
+|---|---|---|---|---|
