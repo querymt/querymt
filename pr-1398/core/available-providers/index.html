@@ -3497,7 +3497,7 @@
 </tr>
 <tr>
 <td>Expert placement</td>
-<td>any tensor placement is set: <code>override_tensor</code>, <code>cpu_moe</code> or <code>n_cpu_moe</code>. The fit then only sizes a cache for what is already in host memory</td>
+<td>a tensor placement is in effect: an <code>override_tensor</code> entry, <code>cpu_moe = true</code> or <code>n_cpu_moe</code> above 0. The fit then only sizes a cache for what is already in host memory. <code>cpu_moe = false</code> and <code>n_cpu_moe = 0</code> place nothing, so they do not keep the placement</td>
 </tr>
 <tr>
 <td>Cache size</td>
