@@ -66,8 +66,8 @@
   switching toolchains or environments.
 - Leave `CARGO_INCREMENTAL` unset for local work. `CARGO_INCREMENTAL=0` makes every
   agent-crate edit cost about 60 s more (75-79 s instead of 8-16 s for the facade test
-  build), and `CARGO_INCREMENTAL=1` makes `RUSTC_WRAPPER=sccache` refuse to run
-  ("incremental compilation is prohibited"). Unset gives incremental builds for
+  build, November 2026), and `CARGO_INCREMENTAL=1` makes `RUSTC_WRAPPER=sccache` refuse
+  to run ("incremental compilation is prohibited"). Unset gives incremental builds for
   workspace crates while sccache still caches dependencies. Incremental caches grow
   `target/`; run `scripts/clean-target.sh` (`--all` removes all of `target/debug`).
 - `crates/workspace-hack` (`querymt-workspace-hack`) is managed by `cargo hakari`
@@ -116,9 +116,15 @@
   `agent` uses `dashboard-server` (dashboard code, placeholder page), so it never builds
   the wasm UI and needs no `QMT_UI_DIST` (see Dashboard Boundary).
   Loop: test the package you changed with its `t-<pkg>` alias, and build the facade
-  (`cargo t-agent --no-run`) before pushing. Measured edit cost with incremental on:
-  kernel/sqlite/services/facade edits 5-16 s and core edits 15-19 s (everything above
-  core rebuilds); use `scripts/measure-agent-edit-loop.sh` to reproduce the numbers.
+  (`cargo t-agent --no-run`) before pushing. Measured edit cost with incremental on
+  (2026-12-18; a one-line shift in one function, then `cargo t-agent --no-run`): 16-17 s
+  for an edit in the kernel, `agent-mesh`, sqlite, services or the facade, 11 s in
+  `agent-delegation`, 12-13 s in `agent-acp`, and 21-22 s in core (everything above core
+  rebuilds). The edited package's own `cargo t-<pkg> --no-run` takes 6-11 s (measured:
+  kernel, mesh, delegation, ACP). An edit in a feature package does not rebuild the
+  kernel (`cargo t-kernel --no-run` afterwards: 1.3-1.4 s); after a kernel edit, the test
+  build of a package that depends on it takes 7-15 s (measured: mesh, delegation, skills,
+  ACP). Use `scripts/measure-agent-edit-loop.sh` to reproduce the numbers.
 - A trait that another crate uses as `dyn` (`SessionStore`, `EventJournal`, `Tool`,
   `AgentHandle`, `TokenEstimator`, ...) lives in its own file, re-exported from the old
   module. A line shift above such a trait costs 50-68 s in the facade build (measured on

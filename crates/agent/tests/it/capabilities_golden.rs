@@ -1,5 +1,5 @@
 //! The items of the `querymt/capabilities` report that packages outside the
-//! kernel own, checked against `baseline/capabilities/*.json` over the full
+//! kernel own, checked against `crates/agent-kernel/tests/fixtures/capabilities/*.json` over the full
 //! composition (task 3.15, design D4). The kernel's own golden test
 //! (`querymt-agent-kernel`, `report_is_otherwise_unchanged_*`) compares the
 //! rest of the report; both read the same table, `EXTRACTED`, so an extracted
@@ -19,9 +19,7 @@ const STATES: [&str; 4] = ["plain", "workspace", "profiles", "workspace-profiles
 
 pub(crate) fn baseline(build: &str, state: &str) -> Value {
     let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join(
-            "../../openspec/changes/split-runtime-into-kernel-and-extensions/baseline/capabilities",
-        )
+        .join("../agent-kernel/tests/fixtures/capabilities")
         .join(format!("{build}-{state}.json"));
     serde_json::from_str(&std::fs::read_to_string(&path).expect("baseline file")).expect("json")
 }

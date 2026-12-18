@@ -62,4 +62,4 @@ exports under its `test-support` feature (`session_actor::fixtures`, `execution:
 tests that moved out of the runtime's test modules. One process holds one mesh (kameo has one
 global swarm), so the tests are run with nextest (`cargo t-mesh`). The capabilities golden tests
 of builds "a" and "b" (`capabilities_mesh_tests.rs`) compare against
-`openspec/changes/split-runtime-into-kernel-and-extensions/baseline/capabilities/`.
+`crates/agent-kernel/tests/fixtures/capabilities/`.

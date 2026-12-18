@@ -1,9 +1,10 @@
 //! Generator of two baseline files of task 1.4 of
-//! `openspec/changes/split-runtime-into-kernel-and-extensions`:
+//! `openspec/changes/split-runtime-into-kernel-and-extensions`; the files now live
+//! next to the tests that read them:
 //!
-//! - `baseline/config-all-sections.json`: the effective configuration and the
+//! - `crates/agent-config/tests/fixtures/config-all-sections.json`: the effective configuration and the
 //!   unknown-key error of a file that uses every section;
-//! - `baseline/mesh-section-nomesh.txt`: what loading and starting a
+//! - `tests/fixtures/mesh-section-nomesh.txt` (of this package): what loading and starting a
 //!   configuration with a `[mesh]` section gives in a build without the mesh
 //!   feature (only written by such a build).
 //!
@@ -86,17 +87,13 @@ model = "mock"
 no_such_key = true
 "#;
 
-fn target(name: &str) -> Option<std::path::PathBuf> {
+fn target(relative: &str) -> Option<std::path::PathBuf> {
     std::env::var_os("CONFIG_BASELINE_WRITE")?;
-    Some(
-        std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("../../openspec/changes/split-runtime-into-kernel-and-extensions/baseline")
-            .join(name),
-    )
+    Some(std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join(relative))
 }
 
 #[tokio::test]
-#[ignore = "writes baseline/config-all-sections.json; see the module doc"]
+#[ignore = "writes the agent-config fixture config-all-sections.json; see the module doc"]
 async fn write_config_all_sections() {
     let config = load_config(ConfigSource::Toml(ALL_SECTIONS.into()))
         .await
@@ -115,7 +112,7 @@ async fn write_config_all_sections() {
         "unknown_key_source": UNKNOWN_KEY,
         "unknown_key_error": error,
     });
-    if let Some(path) = target("config-all-sections.json") {
+    if let Some(path) = target("../agent-config/tests/fixtures/config-all-sections.json") {
         let mut text = serde_json::to_string_pretty(&value).unwrap();
         text.push('\n');
         std::fs::write(path, text).unwrap();
@@ -124,7 +121,7 @@ async fn write_config_all_sections() {
 
 /// What loading and starting a configuration with a `[mesh]` section gives in
 /// a build without the `remote` feature, as the text of
-/// `baseline/mesh-section-nomesh.txt`. Shared by the ignored writer and by
+/// `tests/fixtures/mesh-section-nomesh.txt`. Shared by the ignored writer and by
 /// `mesh_section_in_a_build_without_the_mesh_feature`.
 #[cfg(not(feature = "remote"))]
 async fn render_mesh_section_nomesh() -> String {
@@ -222,10 +219,10 @@ async fn mesh_section_in_a_build_without_the_mesh_feature() {
 
 #[cfg(not(feature = "remote"))]
 #[tokio::test]
-#[ignore = "writes baseline/mesh-section-nomesh.txt; see the module doc"]
+#[ignore = "writes tests/fixtures/mesh-section-nomesh.txt; see the module doc"]
 async fn write_mesh_section_nomesh() {
     let out = render_mesh_section_nomesh().await;
-    if let Some(path) = target("mesh-section-nomesh.txt") {
+    if let Some(path) = target("tests/fixtures/mesh-section-nomesh.txt") {
         std::fs::write(path, out).unwrap();
     } else {
         println!("{out}");

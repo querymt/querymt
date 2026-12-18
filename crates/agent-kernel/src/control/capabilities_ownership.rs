@@ -1,7 +1,7 @@
 //! Which items of the `querymt/capabilities` report belong to an extension
 //! that has left the kernel (tasks 3.14 and 3.15, design D4).
 //!
-//! `openspec/changes/split-runtime-into-kernel-and-extensions/baseline/capabilities`
+//! `crates/agent-kernel/tests/fixtures/capabilities`
 //! holds the report of the whole runtime as it was before the split. The
 //! kernel's golden test composes only the kernel's own extensions, so it
 //! compares what the kernel registers: [`without_extracted`] takes the items

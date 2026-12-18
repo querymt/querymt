@@ -114,7 +114,6 @@ flowchart BT
   kernel --> config
   testkit --> kernel
   ext --> kernel
-  dotagents --> delegation
   dotagents --> skills
   root --> ext
   ext -. dev .-> testkit

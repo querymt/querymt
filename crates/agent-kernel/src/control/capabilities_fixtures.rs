@@ -1,6 +1,6 @@
 //! The twelve states in which the `querymt/capabilities` answer is recorded
 //! (task 1.4, compared by the golden test of task 3.5), and the `#[ignore]`d
-//! generator that writes `openspec/changes/split-runtime-into-kernel-and-extensions/baseline/capabilities/`.
+//! generator that writes `tests/fixtures/capabilities/` of this package.
 //!
 //! A case is a build (`a`: mesh feature, no mesh running; `b`: mesh feature, a
 //! LAN mesh with an access store; `c`: no mesh feature) and a state (with and
@@ -198,9 +198,7 @@ impl Case {
 /// The baseline file of a case.
 pub fn baseline_path(build: &str, state: &str) -> std::path::PathBuf {
     std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join(
-            "../../openspec/changes/split-runtime-into-kernel-and-extensions/baseline/capabilities",
-        )
+        .join("tests/fixtures/capabilities")
         .join(format!("{build}-{state}.json"))
 }
 
@@ -385,7 +383,7 @@ pub async fn assert_every_listed_method_is_served(case: &Case) {
 /// Covers agent-extensions / Report is otherwise unchanged. The report of
 /// `state_name` in build `build` ("a": mesh feature, no mesh running; "b":
 /// mesh feature with a LAN mesh and an access store; "c": no mesh feature)
-/// against `baseline/capabilities/<build>-<state_name>.json`.
+/// against `tests/fixtures/capabilities/<build>-<state_name>.json`.
 ///
 /// Every field but the two lists is equal. The lists are compared as sets
 /// (the report lists in registration order since task 3.4) and differ only

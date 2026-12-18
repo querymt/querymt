@@ -27,27 +27,25 @@ Fails when
     one line per item, grouped as single items, macro entries, fixture modules and gated
     test files; --write-api regenerates it) differ from the list, or their number exceeds
     `test_support_items` of the allowance (DEV-140 point 3; it only goes down; the
-    production line count and the public-item list do not read these items);
-  * until task 10.2 removes this count: a progress word (mesh, peer, ...)
-    occurs more often outside comments in the kernel files than the allowance
-    says.
+    production line count and the public-item list do not read these items).
 
-While everything is one crate (phases 2 to 8 of the change) Cargo cannot see
-the boundary, so the kernel is the file list KERNEL_INCLUDE minus
-KERNEL_EXCLUDE (design D1) inside crates/agent-kernel/src. The word count is
-a progress meter and not the boundary: it cannot tell a seam from a renamed
-dependency.
+The kernel is the package crates/agent-kernel. Its file list is KERNEL_INCLUDE
+minus KERNEL_EXCLUDE (design D1) inside crates/agent-kernel/src; the files that
+the list leaves out are test support (TEST_SUPPORT_STAYS). The boundary itself
+is the package graph that check_edges reads from the manifests and the
+reference scan. There is no word count (design D15): it could not tell a seam
+from a renamed dependency.
 
 Usage:
   scripts/check-agent-kernel.py              check against the committed files
   scripts/check-agent-kernel.py --measure    print the measured values as JSON
   scripts/check-agent-kernel.py --write-api  regenerate the public-item list
-  scripts/check-agent-kernel.py --verbose    also print every counted word
+  scripts/check-agent-kernel.py --verbose    also print every reference
   scripts/check-agent-kernel.py --measure-file REL[:START-END]
-                                             production lines and words of one file
-                                             of crates/agent-kernel/src (or of a
-                                             line range of its production part), as
-                                             the line budget and word count read them
+                                             production lines of one file of
+                                             crates/agent-kernel/src (or of a line
+                                             range of its production part), as the
+                                             line budget reads them
   scripts/check-agent-kernel.py --root DIR   check a checkout other than this one
 
 Standard library only (Python 3.9+).
@@ -284,9 +282,6 @@ DISTINCTIVE_FN_WORDS = {
     "querymt-agent-scheduler": ["schedul"],
 }
 
-# Progress words (design D15), counted case-insensitively as substrings.
-WORDS = ["mesh", "peer", "delegat", "worktree", "skill", "schedul", "dotagent", "hook", "recipe"]
-
 # References from the production code of a kernel file to the mesh, while the
 # mesh is still in place (design D1, task 6.1): its feature gate, its files
 # and the mesh items of `querymt-remote`. Test code is not scanned: the tests
@@ -502,29 +497,6 @@ def production_lines(rel: str, text: str):
     return lines
 
 
-def strip_comments(lines):
-    """The lines without `//` and `/* */` comments (strings are left as they are)."""
-    out, in_block = [], False
-    for line in lines:
-        result, i = [], 0
-        while i < len(line):
-            if in_block:
-                end = line.find("*/", i)
-                if end < 0:
-                    i = len(line)
-                else:
-                    in_block, i = False, end + 2
-            elif line.startswith("//", i):
-                break
-            elif line.startswith("/*", i):
-                in_block, i = True, i + 2
-            else:
-                result.append(line[i])
-                i += 1
-        out.append("".join(result))
-    return out
-
-
 CHAR_LITERAL = re.compile(r"'(?:\\(?:x[0-9A-Fa-f]{2}|u\{[0-9A-Fa-f]{1,6}\}|.)|[^\\'\n])'")
 RAW_STRING_START = re.compile(r'b?r(#*)"')
 
@@ -533,7 +505,7 @@ def strip_comments_outside_strings(lines):
     """The lines without `//` and `/* */` comments, reading string and char
     literals (raw strings included) so that `"target/**"` or `"https://..."`
     is not taken for a comment. Line numbers are kept. Used by the reference
-    scan; the word count keeps `strip_comments` so its allowance is unchanged."""
+    scan."""
     out = []
     depth = 0  # nested block comments
     raw_end = None  # closing delimiter of the raw string being read
@@ -638,26 +610,16 @@ def public_item_lines(rel: str, lines):
     return items
 
 
-def measure(root: Path, verbose: bool = False):
+def measure(root: Path):
     files = kernel_files(root)
     total = 0
-    words = {word: 0 for word in WORDS}
     api = []
     for rel, path in files:
         text = path.read_text(encoding="utf-8")
         production = production_lines(rel, text)
         total += len(production)
-        code = strip_comments(production)
-        for number, line in enumerate(code, 1):
-            lowered = line.lower()
-            for word in WORDS:
-                hits = lowered.count(word)
-                if hits:
-                    words[word] += hits
-                    if verbose:
-                        print(f"{word}: {KERNEL_SRC}/{rel}:{number}: {line.strip()}", file=sys.stderr)
         api.extend(public_items(rel, production))
-    return {"files": len(files), "production_lines": total, "words": words}, sorted(api)
+    return {"files": len(files), "production_lines": total}, sorted(api)
 
 
 # The test-support count (deviations.md DEV-140 point 3, user answer (b)): items that are
@@ -1176,12 +1138,10 @@ def main():
         start, end = (int(n) for n in span.split("-")) if span else (1, len(production))
         if span and not 1 <= start <= end <= len(production):
             parser.error(f"range {span} is outside the {len(production)} production lines of {rel}")
-        code = strip_comments(production)[start - 1 : end]
-        words = {word: sum(line.lower().count(word) for line in code) for word in WORDS}
-        print(json.dumps({"file": rel, "lines": f"{start}-{end}", "production_lines": len(code), "words": words}, indent=2))
+        print(json.dumps({"file": rel, "lines": f"{start}-{end}", "production_lines": end - start + 1}, indent=2))
         return 0
 
-    measured, api = measure(root, args.verbose)
+    measured, api = measure(root)
     if args.measure:
         print(json.dumps(measured, indent=2))
         return 0
@@ -1204,12 +1164,6 @@ def main():
         errors.append(
             f"kernel production lines: {measured['production_lines']} exceed the budget {budget}"
         )
-    for word, count in measured["words"].items():
-        limit = allowance.get("words", {}).get(word)
-        if limit is None:
-            errors.append(f"word `{word}` has no allowance")
-        elif count > limit:
-            errors.append(f"word `{word}`: {count} occurrences exceed the allowance {limit}")
     errors.extend(check_edges(root, allowance))
     errors.extend(destination_check(root))
     stay_errors, stay_total = stay_check(root)
@@ -1280,10 +1234,6 @@ def main():
             errors.append("the committed list of public items is not in sorted order")
         errors.append("run scripts/check-agent-kernel.py --write-api and review the diff")
 
-    for word, count in measured["words"].items():
-        limit = allowance.get("words", {}).get(word, count)
-        if count < limit:
-            print(f"note: lower the allowance of `{word}` from {limit} to {count}")
     if measured["production_lines"] < budget:
         print(f"note: lower the line budget from {budget} to {measured['production_lines']}")
     if errors:
