@@ -360,15 +360,19 @@ pub struct LlamaCppConfig {
     /// `moe_cache_cpu_share`. An option that is configured is kept, also when its value equals
     /// llama.cpp's default; `lazy_mode = "on"` keeps the load mode, and any tensor placement
     /// (`override_tensor`, `cpu_moe`, `n_cpu_moe`) keeps the placement, so the fit only sizes
-    /// a cache for what is already in host memory. A model that fits, or has no experts, is
-    /// loaded unchanged.
+    /// a cache for what is already in host memory. A model without experts is loaded unchanged;
+    /// so is a model that fits, unless a positive `moe_cache_mib` or a tensor placement is
+    /// configured. A positive `moe_cache_mib` without a placement makes the fit move every
+    /// expert to host memory, also for a model that fits, so that the cache has experts to
+    /// serve.
     ///
     /// Runs before the layer fit (`fit`), and also with `fit = false`, `n_gpu_layers` or a
     /// device placement. With `n_ctx` unset it measures the model's trained context size.
     /// Skipped with a log message for a speculative sidecar model, `split_mode = "tensor"`, or
     /// a build without the `common` feature. Cannot be combined with `moe_cache_mib = 0`. A
-    /// model loaded with it runs one generation at a time. Changing it, or an option it
-    /// measures, reloads the model.
+    /// model whose fit changed something runs one generation at a time; a fit that was
+    /// skipped, failed or changed nothing does not serialize generations by itself. Changing
+    /// it, or an option it measures, reloads the model.
     #[serde(default, deserialize_with = "deserialize_moe_cache_fit")]
     #[schemars(with = "Option<bool>")]
     pub moe_cache_fit: Option<bool>,

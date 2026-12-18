@@ -117,16 +117,15 @@ impl ContextSettings {
         n_ctx: std::num::NonZeroU32,
         n_max: u32,
     ) -> Result<LlamaContextParams, LLMError> {
-        let n_batch = self.n_batch(n_ctx.get());
-        self.apply(
-            mtp_target_params(
-                LlamaContextParams::default()
-                    .with_n_ctx(Some(n_ctx))
-                    .with_n_batch(n_batch),
-                n_max,
-            )
-            .with_n_ubatch(self.n_ubatch(n_batch, false)),
-        )
+        let params = mtp_target_params(
+            LlamaContextParams::default()
+                .with_n_ctx(Some(n_ctx))
+                .with_n_batch(self.n_batch(n_ctx.get())),
+            n_max,
+        );
+        // The ubatch is capped at the batch the context gets, which holds the draft tokens.
+        let n_ubatch = self.n_ubatch(params.n_batch(), false);
+        self.apply(params.with_n_ubatch(n_ubatch))
     }
 
     /// The effective `n_batch` for a context of `n_ctx` tokens.
@@ -268,6 +267,33 @@ impl ContextSettings {
                 .with_n_ubatch(self.n_ubatch(n_batch, false)),
         )
     }
+}
+
+/// `params` with the thread counts that are given; `None` keeps llama.cpp's default.
+///
+/// Target contexts pass [`LlamaCppConfig::target_n_threads`] and
+/// [`LlamaCppConfig::target_n_threads_batch`] (configured, else what a MoE cache fit chose);
+/// draft contexts and the fit pass the configured counts only.
+pub(crate) fn with_threads(
+    mut params: LlamaContextParams,
+    n_threads: Option<i32>,
+    n_threads_batch: Option<i32>,
+) -> LlamaContextParams {
+    if let Some(n) = n_threads {
+        params = params.with_n_threads(n);
+    }
+    if let Some(n) = n_threads_batch {
+        params = params.with_n_threads_batch(n);
+    }
+    params
+}
+
+/// [`with_threads`] with the thread counts of a target context of `cfg`.
+pub(crate) fn with_target_threads(
+    params: LlamaContextParams,
+    cfg: &LlamaCppConfig,
+) -> LlamaContextParams {
+    with_threads(params, cfg.target_n_threads(), cfg.target_n_threads_batch())
 }
 
 /// `params` for the MTP target context: a batch that holds `n_max` draft tokens plus one, and

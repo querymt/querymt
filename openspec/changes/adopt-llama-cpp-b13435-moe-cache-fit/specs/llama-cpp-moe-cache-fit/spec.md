@@ -18,7 +18,7 @@ The llama-cpp provider SHALL accept `moe_cache_fit` (boolean, in `[providers.con
 - **THEN** provider configuration fails with an error naming `moe_cache_fit`
 
 ### Requirement: MoE cache fit picks the unset MoE cache arguments
-With `moe_cache_fit = true` the provider SHALL run llama.cpp's MoE cache fit before the model is loaded, without allocating the weights. The fit SHALL be able to choose: whether all expert tensors stay in host memory, the MoE cache size, the ubatch size, the load mode and the thread counts. It SHALL NOT choose `moe_cache_cpu_share`. For a model that fits in free device memory, or that has no experts, it SHALL change nothing.
+With `moe_cache_fit = true` the provider SHALL run llama.cpp's MoE cache fit before the model is loaded, without allocating the weights. The fit SHALL be able to choose: whether all expert tensors stay in host memory, the MoE cache size, the ubatch size, the load mode and the thread counts. It SHALL NOT choose `moe_cache_cpu_share`. It SHALL change nothing for a model without experts, or one that fits in free device memory unless a cache size is configured (next requirement).
 
 #### Scenario: Model larger than the device gets host experts and a cache
 - **WHEN** a Mixture-of-Experts model that does not fit in free device memory is loaded with `moe_cache_fit = true`, `n_ctx` set and no tensor override
@@ -26,7 +26,7 @@ With `moe_cache_fit = true` the provider SHALL run llama.cpp's MoE cache fit bef
 - **AND** its generation context is created with a MoE expert cache larger than 0
 
 #### Scenario: Model that fits is left unchanged
-- **WHEN** a Mixture-of-Experts model that fits in free device memory with the margin is loaded with `moe_cache_fit = true` and `n_ctx` set
+- **WHEN** a Mixture-of-Experts model that fits in free device memory with the margin is loaded with `moe_cache_fit = true`, `n_ctx` set, and neither `moe_cache_mib` nor a tensor placement configured
 - **THEN** no expert tensor is moved to the CPU buffer type and its generation context has no MoE expert cache
 
 #### Scenario: Model without experts is left unchanged
@@ -36,6 +36,13 @@ With `moe_cache_fit = true` the provider SHALL run llama.cpp's MoE cache fit bef
 #### Scenario: CPU share is not chosen
 - **WHEN** a model is loaded with `moe_cache_fit = true` and no `moe_cache_cpu_share`
 - **THEN** its generation context is created with llama.cpp's default CPU share
+
+### Requirement: A configured cache size keeps the experts in host memory
+With `moe_cache_fit = true`, `moe_cache_mib` above 0 and no tensor placement configured, the MoE cache fit SHALL keep all expert tensors in host memory, also for a model that fits in free device memory, so that the configured cache has experts to serve.
+
+#### Scenario: Configured cache size moves the experts of a model that fits
+- **WHEN** a Mixture-of-Experts model that fits in free device memory is loaded with `moe_cache_fit = true` and `moe_cache_mib = 4096`, and no tensor placement is configured
+- **THEN** its expert tensors are loaded into the CPU buffer type and its generation context has a 4,096 MiB MoE expert cache
 
 ### Requirement: MoE cache fit keeps configured options
 The MoE cache fit SHALL change only options that are not configured. An option counts as configured when its key is present, also when its value equals llama.cpp's default. This applies to `moe_cache_mib`, `n_batch`, `n_ubatch`, `load_mode`, `n_threads` and `n_threads_batch`. With any tensor placement configured (`override_tensor`, `cpu_moe = true` or `n_cpu_moe` above 0) the fit SHALL keep the placement and SHALL NOT move experts.
@@ -172,8 +179,12 @@ When the MoE cache fit changes a parameter, the provider SHALL log one info mess
 - **THEN** one info message contains `experts in RAM`, `9000 MiB`, `n_ubatch=2048` and `load_mode=none`
 
 ### Requirement: A model with a MoE cache fit runs one generation at a time
-A model loaded with `moe_cache_fit = true` SHALL run one generation at a time, like a model fitted by the layer fit: the cache is sized for one context, so concurrent requests on the model SHALL wait for their turn.
+A model whose MoE cache fit changed a parameter SHALL run one generation at a time, like a model fitted by the layer fit: the cache is sized for one context, so concurrent requests on the model SHALL wait for their turn. A MoE cache fit that did not run (see "Cases where the MoE cache fit does not run"), failed or changed nothing SHALL NOT by itself make generations wait; a configured layer fit still does.
 
 #### Scenario: Concurrent requests wait
-- **WHEN** two requests arrive at the same time for a model loaded with `moe_cache_fit = true` and `fit = false`
+- **WHEN** two requests arrive at the same time for a model loaded with `moe_cache_fit = true` and `fit = false`, and the MoE cache fit changed a parameter
 - **THEN** the second request starts generating only after the first one has finished
+
+#### Scenario: Unchanged MoE cache fit does not serialize generations
+- **WHEN** two requests arrive at the same time for a model loaded with `moe_cache_fit = true` and `fit = false`, and the MoE cache fit changed nothing, failed or was skipped
+- **THEN** the two requests are not made to wait for each other

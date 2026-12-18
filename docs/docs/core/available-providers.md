@@ -621,7 +621,7 @@ What it can choose, when the model does not fit the devices with `fit_margin_mib
 - **Load mode** (`load_mode`): CUDA only, `none` or `dio`, so that the host experts sit in pinned memory.
 - **Thread counts** (`n_threads`, `n_threads_batch`): CUDA with one device and a CPU share above 0 only.
 
-It never chooses `n_batch` or `moe_cache_cpu_share`. A model that fits, or that has no experts, is loaded as configured. What it chose is used by every generation context on the target model, also by providers that reuse the loaded model; speculative draft contexts get none of it. A request with images or audio keeps `n_ubatch` equal to its batch size when `n_ubatch` is not configured. The provider logs one line with the choices (`MoE cache fit: experts in RAM, cache 9000 MiB, n_batch=4096, n_ubatch=2048, load_mode=none, ...`), or that the fit changed nothing.
+It never chooses `n_batch` or `moe_cache_cpu_share`. A model that has no experts is loaded as configured, and so is a model that fits, unless `moe_cache_mib` above 0 or a tensor placement is configured: with `moe_cache_mib` above 0 and no placement the fit moves every expert to RAM, also for a model that fits, so that the cache has experts to serve. What it chose is used by every generation context on the target model, also by providers that reuse the loaded model; speculative draft contexts get none of it. A request with images or audio keeps `n_ubatch` equal to its batch size when `n_ubatch` is not configured. The provider logs one line with the choices (`MoE cache fit: experts in RAM, cache 9000 MiB, n_batch=4096, n_ubatch=2048, load_mode=none, ...`), or that the fit changed nothing.
 
 An option that is configured is kept, also when its value equals llama.cpp's default:
 
@@ -640,7 +640,7 @@ An option that is configured is kept, also when its value equals llama.cpp's def
 - **`fit_margin_mib`** is the memory it leaves free on each device, the same margin as `fit` (default 1024). The fit does not measure the multimodal projector, and the cache takes all memory above the margin: with `mmproj_path` or a vision model, raise the margin by the projector's size.
 - **When it does not run.** With a speculative sidecar model (`speculative.model`) or `split_mode = "tensor"` the fit is skipped with an info message; in a build without the `common` feature with a warning. The model is then loaded as configured. A fit that fails is logged as a warning and the model loads as configured. Bundled MTP (`speculative = { type = "mtp" }`) is measured together with the target.
 - **llama.cpp's own log.** The decision block and the reason for "nothing changed" are written by llama.cpp to stderr, also with `log = "off"`; the provider's own log line says what was applied.
-- **One generation at a time.** The cache is sized for one context, so a model loaded with `moe_cache_fit = true` runs one generation at a time, like a fitted model.
+- **One generation at a time.** The cache is sized for one context, so a model whose MoE cache fit changed something runs one generation at a time, like a fitted model. A MoE cache fit that was skipped (see above), failed or changed nothing does not by itself make generations wait; a configured `fit` still does.
 - **Reloads.** `moe_cache_fit` and, with it on, every option it measures or keeps (the context options, the MoE cache options, `fit_margin_mib`, `n_threads`, `n_threads_batch`) are part of the loaded model's identity.
 
 #### Multi-GPU placement

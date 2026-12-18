@@ -125,7 +125,7 @@ flowchart TD
 - The context params are the ones the layer fit measures (`fit_context_params`: `ContextSettings::fit_params` plus `mtp_target_params` for bundled MTP), with the threads set from the config. Both fits get the same `LlamaContextParams` value, so the layer fit sees the cache size and ubatch the MoE cache fit chose.
 - Options: `with_margins(&[margin_bytes])` (upstream repeats the last entry per device), `with_fit_after(matches!(offload, Offload::Fit(_)))`, `with_keep(..)` (D3), `with_draft(MoeCacheFitDraft::mtp().with_paired(true))` for bundled MTP, `with_verbose(false)`.
 - A path that is not UTF-8 or holds a NUL byte skips the fit with a warning, as `fit_inputs` does today.
-- `ModelCacheKey::is_fitted` returns true when either fit is in the key, so `GenerationGate` also covers a model with only a MoE cache fit.
+- `ModelCacheKey::gates_generations(fitted_moe)` decides the `GenerationGate`: a configured layer fit (as before, also when it finds nothing), or a MoE cache fit that changed something (`FittedMoeCache` present). A MoE cache fit that is skipped, fails or changes nothing leaves the model as configured, so it does not serialize generations by itself.
 
 *Alternative:* run the MoE cache fit only inside `fit_target_params`. Rejected: `fit` is skipped with `n_gpu_layers` or a device placement, which are the multi-GPU setups the MoE cache is used in.
 
@@ -240,6 +240,8 @@ Three commits, each building and passing its package's tests:
 3. Recipes: allow-list, generator, specs, regenerated recipes, converter mapping, catalog, docs, changelog.
 
 Rollback: revert in reverse order. Commit 3 can be reverted alone; released clients then list the 13 recipes again after their next catalog refresh.
+
+The catalog rollback does not reach recipes a user saved while running a reader that knows `moe_cache_fit` (`<config_dir>/recipes/<id>.toml`). A reader without the key reports such a file as a problem and skips it, so the catalog recipe with the same id is no longer hidden by it: the id is selectable again but runs without the user's saved settings and variants. Recovery is local: remove the `moe_cache_fit` line from the saved file, or delete the file and save the recipe again, or use a reader that knows the key. The release notes of a rollback say so.
 
 ## Open Questions
 

@@ -8,7 +8,6 @@ use crate::generation::{
 use crate::lora::{Models, new_target_context};
 use crate::multimodal::MediaInputs;
 use crate::text_context::{Holder, TargetSlot};
-use llama_cpp_2::context::params::LlamaContextParams;
 use querymt::error::LLMError;
 use std::num::NonZeroU32;
 
@@ -66,37 +65,26 @@ pub(crate) fn prefill_for_tool_generation<'a, 'm>(
         let mut mm_ctx = mm_ctx.lock()?;
         let chunks = tokenize_media(&mm_ctx, prompt, cfg, bitmaps)?;
 
-        let (input_tokens, n_len_total, n_ctx) = prefill_bounds(
+        // The context a request with media gets: its ubatch equals its batch size.
+        let settings = ContextSettings::from_config(cfg);
+        let own = request_context(
+            cfg,
+            model,
+            &settings,
             chunks.total_tokens(),
             max_tokens,
-            cfg.n_ctx,
-            model.n_ctx_train(),
+            true,
         )?;
-
-        let settings = ContextSettings::from_config(cfg);
-        let n_batch = settings.n_batch(n_ctx.get());
-        let n_ubatch = settings.n_ubatch(n_batch, true);
-        check_media_chunks(&chunks, n_ubatch as usize)?;
-
-        let mut ctx_params = LlamaContextParams::default();
-        ctx_params = ctx_params.with_n_ctx(Some(n_ctx));
-        ctx_params = ctx_params.with_n_batch(n_batch);
-        ctx_params = ctx_params.with_n_ubatch(n_ubatch);
-        if let Some(n_threads) = cfg.target_n_threads() {
-            ctx_params = ctx_params.with_n_threads(n_threads);
-        }
-        if let Some(n_threads_batch) = cfg.target_n_threads_batch() {
-            ctx_params = ctx_params.with_n_threads_batch(n_threads_batch);
-        }
-        ctx_params = settings.apply(ctx_params)?;
+        let (n_ctx, n_batch, n_len_total) = (own.n_ctx, own.n_batch, own.n_len_total);
+        // `request_context` checked that the prompt and the output fit in `u32` positions.
+        let input_tokens = u32::try_from(chunks.total_tokens()).unwrap_or(u32::MAX);
+        check_media_chunks(&chunks, settings.n_ubatch(n_batch, true) as usize)?;
 
         if let Some(slot) = slot {
             slot.release();
         }
-        let mut ctx =
-            new_target_context(models, &backend, ctx_params, None, &cfg.lora).map_err(|err| {
-                err.into_llm_error(|e| context_creation_error(model, cfg, n_ctx.get(), e))
-            })?;
+        let mut ctx = new_target_context(models, &backend, own.params, None, &cfg.lora)
+            .map_err(|err| err.into_llm_error(|e| context_creation_error(model, cfg, n_ctx, e)))?;
 
         check_context_fit(n_len_total.cast_unsigned(), ctx.n_ctx())?;
 

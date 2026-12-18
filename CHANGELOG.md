@@ -32,6 +32,10 @@
   set `moe_cache_fit = true`. QueryMT 1.0.0 and 1.1.0 do not know the option,
   report these recipes as invalid ("recipes cannot set this option") and stop
   listing them after their next catalog refresh; update QueryMT to use them.
+  A recipe saved with `moe_cache_fit` (`<config_dir>/recipes/<id>.toml`) is
+  skipped as invalid by those versions, and the catalog recipe with the same
+  id is used in its place; remove the `moe_cache_fit` line from the saved file
+  to keep using it there.
 - **Dependencies.** `llama-cpp-2` moves to branch `chore/b13435` (vendored
   llama.cpp `b13435`).
 
