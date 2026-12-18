@@ -444,25 +444,27 @@ impl EndpointResolver for MeshEndpoints {
     async fn remote_delegate_models(
         &self,
         runtime: &AgentRuntime,
-        node_id: &str,
+        owner: RemoteSessionOwner,
         request: querymt_agent_kernel::control::delegate_models::DelegateModelsRequest,
     ) -> Result<
         querymt_agent_kernel::control::delegate_models::DelegateAssignmentsInfo,
         agent_client_protocol::Error,
     > {
-        runtime.remote_delegate_models(node_id, request).await
+        let node_id = delegate_owner_node(runtime, request.session_id.trim(), owner).await?;
+        runtime.remote_delegate_models(&node_id, request).await
     }
 
     async fn remote_set_delegate_model(
         &self,
         runtime: &AgentRuntime,
-        node_id: &str,
+        owner: RemoteSessionOwner,
         request: querymt_agent_kernel::control::delegate_models::SetDelegateModelRequest,
     ) -> Result<
         querymt_agent_kernel::control::delegate_models::SetDelegateModelResponse,
         agent_client_protocol::Error,
     > {
-        runtime.remote_set_delegate_model(node_id, request).await
+        let node_id = delegate_owner_node(runtime, request.session_id.trim(), owner).await?;
+        runtime.remote_set_delegate_model(&node_id, request).await
     }
 
     async fn remote_reference_glance(
@@ -578,4 +580,34 @@ fn remote_lifecycle_error(error: agent_client_protocol::Error) -> SessionError {
     SessionError::InvalidOperation(format!(
         "Remote session lifecycle owner request failed: {error}"
     ))
+}
+
+/// The node a delegate-model request for `session_id` goes to. A discovered
+/// owner is connected first, as an open would be (`dev`'s
+/// `delegate_session_owner`): the connect is access-checked and records the
+/// bookmark.
+async fn delegate_owner_node(
+    runtime: &AgentRuntime,
+    session_id: &str,
+    owner: RemoteSessionOwner,
+) -> Result<String, agent_client_protocol::Error> {
+    match owner {
+        RemoteSessionOwner::Bookmarked(bookmark) => Ok(bookmark.node_id),
+        RemoteSessionOwner::Discovered { node_id } => {
+            runtime
+                .ensure_remote_session_connected(
+                    session_id,
+                    Some(&node_id),
+                    RemoteConnectReason::Open,
+                )
+                .await
+                .map_err(|error| {
+                    crate::handle::remote_sessions::with_error_session_id(
+                        error.to_acp_error(),
+                        session_id,
+                    )
+                })?;
+            Ok(node_id)
+        }
+    }
 }

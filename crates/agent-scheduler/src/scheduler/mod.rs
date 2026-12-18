@@ -2391,7 +2391,7 @@ mod unit_tests {
         async fn remote_delegate_models(
             &self,
             _runtime: &AgentRuntime,
-            _node_id: &str,
+            _owner: querymt_agent_kernel::extension::RemoteSessionOwner,
             _request: querymt_agent_kernel::control::delegate_models::DelegateModelsRequest,
         ) -> Result<
             querymt_agent_kernel::control::delegate_models::DelegateAssignmentsInfo,
@@ -2403,7 +2403,7 @@ mod unit_tests {
         async fn remote_set_delegate_model(
             &self,
             _runtime: &AgentRuntime,
-            _node_id: &str,
+            _owner: querymt_agent_kernel::extension::RemoteSessionOwner,
             _request: querymt_agent_kernel::control::delegate_models::SetDelegateModelRequest,
         ) -> Result<
             querymt_agent_kernel::control::delegate_models::SetDelegateModelResponse,

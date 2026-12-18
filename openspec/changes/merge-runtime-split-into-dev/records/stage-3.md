@@ -76,7 +76,7 @@ Checked: `cargo check -p querymt-agent-mesh --all-targets` and `cargo check -p q
   - both delegate methods trim `session_id` and reject an empty one (`dev`'s check);
   - `delegate_session_owner` is built on `remote_owner_for_open`; a discovered owner is connected first through the port's `connect_for_operation`, with `sessionId` added to the error. Without a resolver the kernel's two texts are the no-provider arms, as `dev`'s `ensure_local_session_for_open` was.
   - A peer's request (`NoForward`) is not passed on; the mesh's node manager checks ownership (`ensure_delegate_session_owned`) before answering it.
-- **Open difference, asked of the user**: the connect of a discovered owner in the delegate methods goes through `connect_for_operation`, whose reason is `OperationRecovery` (10 s budget); `dev` uses `Open` (5 s). Kept as is until the user decides whether a port member for an open-time connect is added.
+- **Open difference, asked of the user** (closed after the stage commit, see "Follow-up" below): the connect of a discovered owner in the delegate methods went through `connect_for_operation` (`OperationRecovery`, 10 s budget); `dev` uses `Open` (5 s).
 - **New `pub` kernel item** (for the stage commit message): `AgentRuntime::remote_owner_for_open`, called by `querymt-agent` (the delegate-model methods).
 
 Checked: gate 2 (`rg -n 'feature\s*=\s*"remote"' crates/agent-kernel/src`) prints nothing; `cargo t-kernel -E 'test(/session_operation|load|resume/)'`: 91 run, 91 passed; `cargo check -p querymt-agent --no-default-features` passes.
@@ -153,4 +153,17 @@ CI at `d08e4dad1` (`workflow_dispatch`, `-R querymt/querymt`):
 | Lint | [50377464543](https://github.com/querymt/querymt/actions/runs/50377464543) | success |
 | Test Agent | [50377460154](https://github.com/querymt/querymt/actions/runs/50377460154) | Attempts 1 to 3 failed on the runners' network, before or outside our code: attempt 1 Detect (`git fetch`: `GnuTLS recv error (-110)`, `bad pack header`); attempt 2 Clippy (`similarity-core` git dependency: `SSL error`) and Standalone (lower) (`libp2p-iroh`: `failed to connect to github.com: Connection refused`); attempt 3 Standalone (lower) again (`ECONNREFUSED 140.82.114.4:443`). Attempt 4: Detect, Clippy, Standalone (upper, lower) success. Tests (attempts 2 and 4): `6993 tests run: 6993 passed, 29 skipped` (stage 2: 6990; +4 names of #1379, -1 for `dev`'s rename of `local_session_has_no_attachment_state`); fails only in the repository-knowledge check with the **same 29 findings** as the baseline (`diff` empty, both attempts). No failure the baseline does not have. |
 
-The user's go for stage 4: (pending)
+## Follow-up after review (before stage 4)
+
+The user reviewed stage 3 and agreed to these three answers.
+
+- **Delegate-model connect matches `dev`.** The root connected a discovered owner through `connect_for_operation`, which runs as `OperationRecovery`: a 10 s budget instead of `dev`'s 5 s, a lookup stage of 3.3 s instead of 1.7 s, the client-visible timeout text "exceeded the 10000ms budget", and traces labelled `operation_recovery`. `dev`'s `delegate_session_owner` is in `agent/handle/remote_sessions.rs`, a mesh file by D3, so the connect moves to the mesh:
+  - kernel port (`extension/endpoint_resolver.rs`): `remote_delegate_models` and `remote_set_delegate_model` take `owner: RemoteSessionOwner` instead of `node_id: &str`, as `load_remote_session` and `resume_remote_session` do (D6). No new `pub` item, kernel production lines unchanged (48712; the two doc comments are kept at their old length).
+  - mesh (`endpoints.rs`, private `delegate_owner_node`): a bookmarked owner is its node; a discovered owner is connected with `ensure_remote_session_connected(session_id, Some(node), RemoteConnectReason::Open)`, its error wrapped by `with_error_session_id` with the trimmed id: `dev`'s code.
+  - root (`profile_methods.rs`): `delegate_session_owner` and its inline copy of `with_error_session_id` are removed; the handlers pass `remote_owner_for_open`'s owner to the port.
+  - scheduler test fixture: the two signatures.
+  - Checked: `cargo t-agent -E 'test(/remote_ext|delegate_model|does_not_bind_unknown_session_ids/)'` 38 passed; full `t-kernel` 1311, `t-mesh` 486, `t-scheduler` 44, `t-agent` 808 passed; `fmt`, `cl-kernel`, `cl-mesh`, `cl-scheduler`, `cl-agent` clean; gate 2 prints nothing; gate 3 builds; kernel check passed (48712, 2199 public items); `cargo hakari verify` works.
+- **Fork-time failure**: the explanation in `records/stage-1.md` is corrected. It is a deterministic defect of `dev`'s fork path (the bookmark's first insert takes the viewer's clock and the store keeps the first `created_at`), not a race. To be fixed in a separate pull request against `dev`.
+- **D6's owner-lookup answers**: D6 lists "owner unreachable" and "access denied" among the lookup's answers; `SessionOwnerLookupError` has neither, because on `dev` too those are answered by the load or resume that connects, not by the lookup. The user confirmed the behaviour; D6's sentence is to be reworded when the change is next updated.
+
+The user's go for stage 4: given after the review, with the follow-up above landing first.

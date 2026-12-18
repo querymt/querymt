@@ -520,31 +520,31 @@ pub trait EndpointResolver: Send + Sync + 'static {
         node_id: &str,
     ) -> Result<serde_json::Value, agent_client_protocol::Error>;
 
-    /// The delegate model assignments of a session that the node `node_id`
-    /// owns, as seen from this node.
+    /// The delegate model assignments of a session that `owner` owns, as seen
+    /// from this node; a discovered owner is first connected, as for an open.
     ///
     /// # Errors
     ///
-    /// The node cannot be reached or refuses.
+    /// The owner cannot be connected or reached, or refuses.
     async fn remote_delegate_models(
         &self,
         runtime: &AgentRuntime,
-        node_id: &str,
+        owner: RemoteSessionOwner,
         request: crate::control::delegate_models::DelegateModelsRequest,
     ) -> Result<
         crate::control::delegate_models::DelegateAssignmentsInfo,
         agent_client_protocol::Error,
     >;
 
-    /// Sets a delegate model of a session that the node `node_id` owns.
+    /// Sets a delegate model of a session that `owner` owns; connects as above.
     ///
     /// # Errors
     ///
-    /// The node cannot be reached or refuses.
+    /// The owner cannot be connected or reached, or refuses.
     async fn remote_set_delegate_model(
         &self,
         runtime: &AgentRuntime,
-        node_id: &str,
+        owner: RemoteSessionOwner,
         request: crate::control::delegate_models::SetDelegateModelRequest,
     ) -> Result<
         crate::control::delegate_models::SetDelegateModelResponse,

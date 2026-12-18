@@ -349,12 +349,12 @@ impl Profiles {
             return Err(Error::invalid_params().data("session_id must be nonempty"));
         }
         if !peer
-            && let Some(node_id) = Self::delegate_session_owner(runtime, session_id).await?
+            && let Some(owner) = runtime.remote_owner_for_open(session_id).await?
             && let Some(endpoints) = runtime.ports().endpoint_resolver()
         {
             return ext_json_response(
                 &endpoints
-                    .remote_delegate_models(runtime, &node_id, parsed)
+                    .remote_delegate_models(runtime, owner, parsed)
                     .await?,
             );
         }
@@ -520,12 +520,12 @@ impl Profiles {
             if session_id.is_empty() {
                 return Err(Error::invalid_params().data("session_id must be nonempty"));
             }
-            if let Some(node_id) = Self::delegate_session_owner(runtime, session_id).await?
+            if let Some(owner) = runtime.remote_owner_for_open(session_id).await?
                 && let Some(endpoints) = runtime.ports().endpoint_resolver()
             {
                 return ext_json_response(
                     &endpoints
-                        .remote_set_delegate_model(runtime, &node_id, parsed)
+                        .remote_set_delegate_model(runtime, owner, parsed)
                         .await?,
                 );
             }
@@ -764,44 +764,6 @@ impl Profiles {
             revision: revision.into(),
             durable: persisted.is_some(),
         })
-    }
-
-    /// The node that owns `session_id` when it is not this one, by the
-    /// kernel's open decision. A discovered owner is connected first, as an
-    /// open would be: the connect is access-checked and records the
-    /// bookmark. Without an endpoint resolver a session that is not local is
-    /// an error, as for a load.
-    async fn delegate_session_owner(
-        runtime: &AgentRuntime,
-        session_id: &str,
-    ) -> Result<Option<String>, Error> {
-        use querymt_agent_kernel::extension::RemoteSessionOwner;
-        match runtime.remote_owner_for_open(session_id).await? {
-            None => Ok(None),
-            Some(RemoteSessionOwner::Bookmarked(bookmark)) => Ok(Some(bookmark.node_id)),
-            Some(RemoteSessionOwner::Discovered { node_id }) => {
-                let endpoints = runtime.ports().endpoint_resolver().ok_or_else(|| {
-                    Error::internal_error().data(serde_json::json!({
-                        "message": "a session owner was discovered without an endpoint resolver",
-                        "sessionId": session_id,
-                    }))
-                })?;
-                endpoints
-                    .connect_for_operation(runtime, session_id, &node_id)
-                    .await
-                    .map_err(|error| {
-                        let mut error = error.to_acp_error();
-                        let mut data = match error.data.take() {
-                            Some(value @ serde_json::Value::Object(_)) => value,
-                            Some(detail) => serde_json::json!({ "message": detail }),
-                            None => serde_json::json!({ "message": error.message }),
-                        };
-                        data["sessionId"] = serde_json::json!(session_id);
-                        error.data(data)
-                    })?;
-                Ok(Some(node_id))
-            }
-        }
     }
 
     fn mesh_node_id(runtime: &AgentRuntime) -> Option<String> {
