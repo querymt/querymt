@@ -444,12 +444,18 @@ fn target_model_params(
 /// [`ResolvedPlacement::for_sidecar`]). Of the load options only those that say how a file is
 /// read and held apply (`load_mode`, `no_host`, `check_tensors`, `repack`): lazy mode, tensor
 /// overrides, expert placement and shards describe the target's files.
+///
+/// The MTP layers are loaded, as llama.cpp's `common` does for every model of an MTP run:
+/// a sidecar is only ever a draft, and some architectures (NemoChonk) refuse to load an
+/// MTP-only file without them.
 fn sidecar_model_params(
     placement: &ResolvedPlacement,
     n_gpu_layers: Option<u32>,
     load: &LoadOptions,
 ) -> Result<LlamaModelParams, LLMError> {
-    let mut params = load.apply_file_options(LlamaModelParams::default());
+    let mut params = load
+        .apply_file_options(LlamaModelParams::default())
+        .with_load_mtp(true);
     if let Some(n) = n_gpu_layers {
         params = params.with_n_gpu_layers(n);
     }
@@ -1349,6 +1355,10 @@ struct MoeCacheFacts {
 impl MoeCacheFacts {
     fn of(model: &LlamaModel, offload: TargetOffload) -> Self {
         use llama_cpp_2::LlamaBackendDeviceType::{Gpu, IntegratedGpu};
+        // The loaded hyper-parameters, so always known.
+        #[cfg(feature = "common")]
+        let is_moe = Some(model.n_expert() > 0);
+        #[cfg(not(feature = "common"))]
         let is_moe = model.meta_val_str("general.architecture").ok().map(|arch| {
             model
                 .meta_val_str(&format!("{arch}.expert_count"))
@@ -2495,6 +2505,7 @@ mod tests {
         let params = sidecar_model_params(&p, Some(7), &LoadOptions::default()).unwrap();
         assert!(params.tensor_split().is_empty(), "sidecar is not split");
         assert_eq!(params.n_gpu_layers(), 7);
+        assert!(params.load_mtp(), "a sidecar is loaded with its MTP layers");
     }
 
     #[test]

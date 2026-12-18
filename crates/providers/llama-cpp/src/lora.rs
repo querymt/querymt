@@ -785,7 +785,7 @@ mod live_tests {
                 4,
                 MediaInputs::default(),
                 None,
-                &|| false,
+                crate::reuse::Cancel::never(),
             )
             .expect("prefill");
             let n_cur = state.n_cur;

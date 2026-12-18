@@ -10,7 +10,7 @@
 //! decision logic of [`crate::reuse`] runs unchanged for the pair, and the composition
 //! is tested on a fake pair without model weights.
 
-use crate::reuse::{ContextOps, Kept};
+use crate::reuse::{AbortProbe, ContextOps, Kept};
 use llama_cpp_2::context::LlamaContext;
 use llama_cpp_2::llama_batch::LlamaBatch;
 use llama_cpp_2::speculative::MtpSpeculative;
@@ -131,6 +131,12 @@ impl<P: PairParts> ContextOps for Pair<P> {
     ) -> Result<(), String> {
         // Every position has an output, as the speculative object needs them.
         self.0.process_prompt(tokens, first_pos)
+    }
+
+    fn set_abort_probe(&mut self, probe: Option<AbortProbe>) {
+        // Both process the prompt, so both are stopped.
+        self.0.target_mut().set_abort_probe(probe.clone());
+        self.0.draft_mut().set_abort_probe(probe);
     }
 }
 
@@ -283,7 +289,7 @@ mod tests {
     use super::fake::FakeParts;
     use super::*;
     use crate::reuse::fake::{Call, encode};
-    use crate::reuse::{Caps, PrepareOpts, Prepared, SeqRm, prepare};
+    use crate::reuse::{Cancel, Caps, PrepareOpts, Prepared, SeqRm, prepare};
 
     const N_BATCH: usize = 64;
     const N_UBATCH: usize = 16;
@@ -292,10 +298,6 @@ mod tests {
 
     fn toks(range: std::ops::Range<i32>) -> Vec<LlamaToken> {
         range.map(LlamaToken).collect()
-    }
-
-    fn never() -> bool {
-        false
     }
 
     fn pair(can_rewind: bool) -> Kept<FakePair> {
@@ -311,7 +313,7 @@ mod tests {
         let opts = PrepareOpts {
             ctx_checkpoints: 32,
             task_id: task,
-            cancelled: &never,
+            cancelled: Cancel::never(),
         };
         let done = prepare(kept, prompt, &opts).unwrap();
         // After preparation both stand at the same position and hold the prompt.

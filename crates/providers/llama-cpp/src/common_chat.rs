@@ -17,6 +17,23 @@ pub(crate) enum ReasoningFormat {
     /// `to=user`, a tool call to the tool. Parsed by [`MuseStreamParser`]; the tags below only
     /// find the reasoning for the token counter and the thinking budget.
     MuseGlimmer,
+    /// Mistral's tokenizer (Magistral, Ministral 3, NemoChonk): `[THINK]…[/THINK]answer`, then
+    /// any `[TOOL_CALLS]name[ARGS]{…}`. The markers are control tokens. A tool call also ends
+    /// an unclosed reasoning block, as in llama.cpp's Ministral 3 parser.
+    MistralThink,
+}
+
+/// Markers of Mistral's reasoning and tool-call format.
+pub(crate) mod mistral {
+    pub(crate) const THINK: &str = "[THINK]";
+    pub(crate) const END_THINK: &str = "[/THINK]";
+    pub(crate) const TOOL_CALLS: &str = "[TOOL_CALLS]";
+    pub(crate) const ARGS: &str = "[ARGS]";
+
+    /// Whether a chat template writes reasoning in `[THINK]` blocks.
+    pub(crate) fn is_mistral_think(template: &str) -> bool {
+        template.contains(THINK) && template.contains(END_THINK)
+    }
 }
 
 /// Markers of the Inkling block format.
@@ -61,6 +78,7 @@ impl ReasoningFormat {
             Self::GemmaChannel { .. } => "<|channel>",
             Self::Inkling => inkling::THINK,
             Self::MuseGlimmer => "to=self<|message|>",
+            Self::MistralThink => mistral::THINK,
         }
     }
 
@@ -70,13 +88,26 @@ impl ReasoningFormat {
             Self::GemmaChannel { .. } => "<channel|>",
             Self::Inkling => inkling::END,
             Self::MuseGlimmer => muse::EOM,
+            Self::MistralThink => mistral::END_THINK,
+        }
+    }
+
+    /// The marker that starts the reply's tool calls, when the format has one that the
+    /// reasoning parser must know: it ends an unclosed reasoning block without being part of
+    /// it, and the text from it on is tool-call text, in which reasoning markers are data.
+    pub(crate) fn tool_calls_tag(self) -> Option<&'static str> {
+        match self {
+            Self::MistralThink => Some(mistral::TOOL_CALLS),
+            Self::ThinkTags | Self::GemmaChannel { .. } | Self::Inkling | Self::MuseGlimmer => None,
         }
     }
 
     pub(crate) fn strip_reasoning_prefix(self, text: &str) -> String {
         match self {
             Self::GemmaChannel { .. } => text.strip_prefix("thought\n").unwrap_or(text).to_string(),
-            Self::ThinkTags | Self::Inkling | Self::MuseGlimmer => text.to_string(),
+            Self::ThinkTags | Self::Inkling | Self::MuseGlimmer | Self::MistralThink => {
+                text.to_string()
+            }
         }
     }
 
@@ -700,6 +731,9 @@ enum ThinkingState {
     #[default]
     Content,
     Thinking,
+    /// After the format's tool-calls tag ([`ReasoningFormat::tool_calls_tag`]): the rest is
+    /// tool-call text, passed on as content for the tool-call parser.
+    ToolCalls,
 }
 
 impl ThinkingStreamParser {
@@ -718,19 +752,23 @@ impl ThinkingStreamParser {
         let mut deltas = Vec::new();
         let open_tag = self.reasoning_format.open_tag();
         let close_tag = self.reasoning_format.close_tag();
+        let tool_tag = self.reasoning_format.tool_calls_tag();
 
         loop {
             match self.state {
-                ThinkingState::Content => {
-                    if let Some(pos) = self.pending.find(open_tag) {
+                ThinkingState::Content => match first_marker(&self.pending, open_tag, tool_tag) {
+                    Some((pos, Marker::Tag)) => {
                         let content = self.pending[..pos].to_string();
                         if !content.is_empty() {
                             deltas.push(ParsedDelta::Content(content));
                         }
                         self.pending.drain(..pos + open_tag.len());
                         self.state = ThinkingState::Thinking;
-                    } else {
-                        let emit_len = safe_emit_len(&self.pending, open_tag, is_partial);
+                    }
+                    Some((_, Marker::ToolCalls)) => self.state = ThinkingState::ToolCalls,
+                    None => {
+                        let emit_len =
+                            safe_emit_len_any(&self.pending, open_tag, tool_tag, is_partial);
                         if emit_len == 0 {
                             break;
                         }
@@ -741,19 +779,30 @@ impl ThinkingStreamParser {
                         }
                         break;
                     }
-                }
-                ThinkingState::Thinking => {
-                    if let Some(pos) = self.pending.find(close_tag) {
+                },
+                ThinkingState::Thinking => match first_marker(&self.pending, close_tag, tool_tag) {
+                    Some((pos, marker)) => {
                         let thinking = self
                             .reasoning_format
                             .strip_reasoning_prefix(&self.pending[..pos]);
                         if !thinking.trim().is_empty() {
                             deltas.push(ParsedDelta::Thinking(thinking));
                         }
-                        self.pending.drain(..pos + close_tag.len());
-                        self.state = ThinkingState::Content;
-                    } else {
-                        let emit_len = safe_emit_len(&self.pending, close_tag, is_partial);
+                        match marker {
+                            Marker::Tag => {
+                                self.pending.drain(..pos + close_tag.len());
+                                self.state = ThinkingState::Content;
+                            }
+                            // The tag stays: it starts the tool-call text.
+                            Marker::ToolCalls => {
+                                self.pending.drain(..pos);
+                                self.state = ThinkingState::ToolCalls;
+                            }
+                        }
+                    }
+                    None => {
+                        let emit_len =
+                            safe_emit_len_any(&self.pending, close_tag, tool_tag, is_partial);
                         if emit_len == 0 {
                             break;
                         }
@@ -766,6 +815,12 @@ impl ThinkingStreamParser {
                         }
                         break;
                     }
+                },
+                ThinkingState::ToolCalls => {
+                    if !self.pending.is_empty() {
+                        deltas.push(ParsedDelta::Content(std::mem::take(&mut self.pending)));
+                    }
+                    break;
                 }
             }
         }
@@ -773,7 +828,9 @@ impl ThinkingStreamParser {
         if !is_partial && !self.pending.is_empty() {
             let remaining = std::mem::take(&mut self.pending);
             match self.state {
-                ThinkingState::Content => deltas.push(ParsedDelta::Content(remaining)),
+                ThinkingState::Content | ThinkingState::ToolCalls => {
+                    deltas.push(ParsedDelta::Content(remaining));
+                }
                 ThinkingState::Thinking => {
                     let thinking = self.reasoning_format.strip_reasoning_prefix(&remaining);
                     if !thinking.is_empty() {
@@ -784,6 +841,27 @@ impl ThinkingStreamParser {
         }
 
         deltas
+    }
+}
+
+/// Which marker [`first_marker`] found.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Marker {
+    /// The reasoning tag looked for (open or close).
+    Tag,
+    /// The format's tool-calls tag.
+    ToolCalls,
+}
+
+/// The first of `tag` and `tool_tag` in `text`, with its byte position.
+fn first_marker(text: &str, tag: &str, tool_tag: Option<&str>) -> Option<(usize, Marker)> {
+    let tag_pos = text.find(tag).map(|pos| (pos, Marker::Tag));
+    let tool_pos = tool_tag
+        .and_then(|tool_tag| text.find(tool_tag))
+        .map(|pos| (pos, Marker::ToolCalls));
+    match (tag_pos, tool_pos) {
+        (Some(a), Some(b)) => Some(if b.0 < a.0 { b } else { a }),
+        (a, b) => a.or(b),
     }
 }
 
@@ -886,6 +964,8 @@ impl ThinkingBudget {
             ReasoningFormat::Inkling => "<|end_message|><|message_model|><|content_text|>",
             // Ends the reasoning message and opens the answer.
             ReasoningFormat::MuseGlimmer => "<|eom|><|start|>assistant to=user<|message|>",
+            // The answer follows the control token directly.
+            ReasoningFormat::MistralThink => mistral::END_THINK,
         }
     }
 
@@ -998,6 +1078,15 @@ fn safe_emit_len(buffer: &str, marker: &str, is_partial: bool) -> usize {
     }
     let keep = longest_suffix_prefix_len(buffer, marker);
     buffer.len().saturating_sub(keep)
+}
+
+/// [`safe_emit_len`] for two markers: holds back a trailing prefix of either.
+fn safe_emit_len_any(buffer: &str, marker: &str, other: Option<&str>, is_partial: bool) -> usize {
+    let emit = safe_emit_len(buffer, marker, is_partial);
+    match other {
+        Some(other) => emit.min(safe_emit_len(buffer, other, is_partial)),
+        None => emit,
+    }
 }
 
 /// Length of the longest proper prefix of `marker` that `buffer` ends with,
@@ -1403,6 +1492,130 @@ mod tests {
                 ParsedDelta::Content("Final".to_string())
             ]
         );
+    }
+}
+
+#[cfg(test)]
+mod mistral_think_tests {
+    use super::*;
+    use crate::chat_format::parse_assistant_format_with_state;
+
+    const FORMAT: ReasoningFormat = ReasoningFormat::MistralThink;
+
+    /// What a stream of `text`, cut at `cut`, yields as (reasoning, answer).
+    fn stream(text: &str, cut: usize) -> (String, String) {
+        let mut state = ChatStreamingState::new(FORMAT, false);
+        let mut deltas = state.update(&text[..cut], true);
+        deltas.extend(state.update(&text[cut..], true));
+        deltas.extend(state.finish());
+        let (mut thinking, mut content) = (String::new(), String::new());
+        for delta in deltas {
+            match delta {
+                ParsedDelta::Thinking(text) => thinking.push_str(&text),
+                ParsedDelta::Content(text) => content.push_str(&text),
+            }
+        }
+        (thinking, content)
+    }
+
+    /// Streamed at every cut, and parsed whole, `reply` gives `thinking` and `content`.
+    fn assert_reply(reply: &str, thinking: &str, content: &str) {
+        for cut in 0..=reply.len() {
+            assert_eq!(
+                stream(reply, cut),
+                (thinking.to_string(), content.to_string()),
+                "cut at {cut}"
+            );
+        }
+        let parsed = parse_assistant_format_with_state(reply, FORMAT, false);
+        assert_eq!(parsed.thinking.as_deref().unwrap_or(""), thinking.trim());
+    }
+
+    #[test]
+    fn reasoning_then_answer() {
+        assert_reply(
+            "[THINK]Count them.[/THINK]There are 25.",
+            "Count them.",
+            "There are 25.",
+        );
+        let parsed = parse_assistant_format_with_state(
+            "[THINK]Count them.[/THINK]There are 25.",
+            FORMAT,
+            false,
+        );
+        assert_eq!(parsed.content, "There are 25.");
+    }
+
+    #[test]
+    fn answer_without_reasoning() {
+        assert_reply("Hello.", "", "Hello.");
+    }
+
+    /// llama.cpp's Ministral 3 parser: a tool call ends an unclosed reasoning block.
+    #[test]
+    fn a_tool_call_ends_unclosed_reasoning() {
+        let reply = "[THINK]Need files.[TOOL_CALLS]glob[ARGS]{\"pattern\": \"*.rs\"}";
+        assert_reply(
+            reply,
+            "Need files.",
+            "[TOOL_CALLS]glob[ARGS]{\"pattern\": \"*.rs\"}",
+        );
+        let parsed = parse_assistant_format_with_state(reply, FORMAT, false);
+        let calls = parsed.tool_calls.expect("a tool call");
+        assert_eq!(calls[0].function.name, "glob");
+        assert_eq!(parsed.content, "");
+    }
+
+    #[test]
+    fn a_tool_call_after_closed_reasoning() {
+        let reply = "[THINK]Need files.[/THINK][TOOL_CALLS]glob[ARGS]{\"pattern\": \"*\"}";
+        assert_reply(
+            reply,
+            "Need files.",
+            "[TOOL_CALLS]glob[ARGS]{\"pattern\": \"*\"}",
+        );
+        let calls = parse_assistant_format_with_state(reply, FORMAT, false)
+            .tool_calls
+            .expect("a tool call");
+        assert_eq!(calls[0].function.name, "glob");
+    }
+
+    /// Reasoning markers in a tool call's arguments are argument data.
+    #[test]
+    fn reasoning_markers_in_tool_arguments_are_data() {
+        let call =
+            "[TOOL_CALLS]write_file[ARGS]{\"path\": \"a.md\", \"content\": \"[THINK]x[/THINK]\"}";
+        let reply = format!("[THINK]Write it.[/THINK]{call}");
+        assert_reply(&reply, "Write it.", call);
+        let calls = parse_assistant_format_with_state(&reply, FORMAT, false)
+            .tool_calls
+            .expect("a tool call");
+        let args: serde_json::Value = serde_json::from_str(&calls[0].function.arguments).unwrap();
+        assert_eq!(args["content"], "[THINK]x[/THINK]");
+    }
+
+    #[test]
+    fn the_budget_closes_reasoning_with_the_end_token() {
+        let mut budget = ThinkingBudget::with_state(2, FORMAT, false);
+        assert_eq!(budget.observe("[THINK]"), None);
+        assert_eq!(budget.observe("a"), None);
+        assert_eq!(budget.observe("b"), Some("[/THINK]"));
+    }
+
+    #[test]
+    fn counts_reasoning_tokens_up_to_the_tool_call() {
+        let mut counter = ReasoningTokenCounter::new(FORMAT, false)
+            .with_tool_triggers(vec![mistral::TOOL_CALLS.to_string()]);
+        for piece in ["[THINK]", "a", "b", "[TOOL_CALLS]", "glob", "[ARGS]", "{}"] {
+            counter.observe(piece);
+        }
+        assert_eq!(counter.split(7), (4, 3));
+    }
+
+    #[test]
+    fn the_prompt_does_not_start_in_reasoning() {
+        let prompt = "[INST]hi[/INST][THINK]hm[/THINK]Hello.</s>[INST]again[/INST]";
+        assert!(!prompt_starts_in_thinking(prompt, FORMAT));
     }
 }
 

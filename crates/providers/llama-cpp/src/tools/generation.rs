@@ -9,6 +9,7 @@ use crate::generation::{
 use crate::lora::Models;
 use crate::multimodal::MediaInputs;
 use crate::response::{GeneratedText, GenerationTermination};
+use crate::reuse::Cancel;
 use crate::text_context::TargetSlot;
 use crate::tools::prefill::prefill_for_tool_generation;
 use crate::tools::sampler::{SamplingParams, build_request_sampler};
@@ -65,7 +66,7 @@ fn generate_with_tools_inner<'m>(
                 sampler: Some(sampler),
             },
             slot,
-            &|| false,
+            Cancel::never(),
             |token| {
                 let piece = decode_token_piece(model, &mut decoder, &preserved, token)?;
                 reasoning.observe(&piece);
@@ -104,7 +105,7 @@ fn generate_with_tools_inner<'m>(
         max_tokens,
         media,
         slot,
-        &|| false,
+        Cancel::never(),
     )?;
 
     log::debug!(

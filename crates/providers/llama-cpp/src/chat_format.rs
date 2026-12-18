@@ -168,6 +168,9 @@ fn extract_reasoning_blocks(
 ) -> (Option<String>, String) {
     let open_tag = reasoning_format.open_tag();
     let close_tag = reasoning_format.close_tag();
+    // Ends an unclosed reasoning block; from it on the text is tool calls, kept whole.
+    let tool_tag = reasoning_format.tool_calls_tag();
+    let find_tool = |text: &str| tool_tag.and_then(|tag| text.find(tag));
     let mut rest = text;
     let mut output = String::with_capacity(text.len());
     let mut reasoning = String::new();
@@ -181,34 +184,46 @@ fn extract_reasoning_blocks(
         rest = rest.strip_prefix("thought\n").unwrap_or(rest);
     }
 
+    let mut push_reasoning = |block: &str| {
+        let block = reasoning_format.strip_reasoning_prefix(block.trim());
+        if !reasoning.is_empty() && !block.is_empty() {
+            reasoning.push('\n');
+        }
+        reasoning.push_str(block.trim());
+    };
+
     while !rest.is_empty() {
         if in_thinking {
-            if let Some(end) = rest.find(close_tag) {
-                let block = reasoning_format.strip_reasoning_prefix(rest[..end].trim());
-                if !reasoning.is_empty() && !block.is_empty() {
-                    reasoning.push('\n');
+            let close = rest.find(close_tag);
+            match (close, find_tool(rest)) {
+                (Some(end), tool) if tool.is_none_or(|tool| end < tool) => {
+                    push_reasoning(&rest[..end]);
+                    rest = &rest[end + close_tag.len()..];
+                    in_thinking = false;
                 }
-                reasoning.push_str(block.trim());
-                rest = &rest[end + close_tag.len()..];
-                in_thinking = false;
-            } else {
-                let block = reasoning_format.strip_reasoning_prefix(rest.trim());
-                if !reasoning.is_empty() && !block.is_empty() {
-                    reasoning.push('\n');
+                (_, Some(tool)) => {
+                    push_reasoning(&rest[..tool]);
+                    output.push_str(&rest[tool..]);
+                    rest = "";
                 }
-                reasoning.push_str(block.trim());
-                rest = "";
+                _ => {
+                    push_reasoning(rest);
+                    rest = "";
+                }
             }
             continue;
         }
 
-        if let Some(start) = rest.find(open_tag) {
-            output.push_str(&rest[..start]);
-            rest = &rest[start + open_tag.len()..];
-            in_thinking = true;
-        } else {
-            output.push_str(rest);
-            break;
+        match (rest.find(open_tag), find_tool(rest)) {
+            (Some(start), tool) if tool.is_none_or(|tool| start < tool) => {
+                output.push_str(&rest[..start]);
+                rest = &rest[start + open_tag.len()..];
+                in_thinking = true;
+            }
+            _ => {
+                output.push_str(rest);
+                break;
+            }
         }
     }
 

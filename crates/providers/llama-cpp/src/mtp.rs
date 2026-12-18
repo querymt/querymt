@@ -5,7 +5,7 @@ use crate::generation::OutputParams;
 use crate::lora::{Models, new_target_context};
 use crate::pair::{Pair, SpecPair, finish_run};
 use crate::response::GenerationTermination;
-use crate::reuse::{Kept, PrepareError, PrepareOpts, Prepared, prepare};
+use crate::reuse::{Cancel, Kept, PrepareError, PrepareOpts, Prepared, prepare};
 use crate::slot::ContextKey;
 use crate::text_context::{PairKept, TargetSlot, caps_of, next_task_id};
 use crate::tools::prefill::prefill_bounds;
@@ -44,31 +44,22 @@ fn clear_from(ctx: &mut LlamaContext<'_>, pos: i32, which: &str) -> Result<(), L
         .map_err(|e| LLMError::ProviderError(format!("MTP {which} rollback at {pos} failed: {e}")))
 }
 
-fn draft_head_layers(model: &LlamaModel) -> u32 {
-    let Ok(arch) = model.meta_val_str("general.architecture") else {
-        return 0;
-    };
-    model
-        .meta_val_str(&format!("{arch}.nextn_predict_layers"))
-        .ok()
-        .and_then(|value| value.trim().parse().ok())
-        .unwrap_or(0)
-}
-
 fn validate_models(target: &LlamaModel, draft: &LlamaModel) -> Result<(), LLMError> {
-    if draft_head_layers(draft) == 0 {
+    // The loaded `{arch}.nextn_predict_layers`.
+    if draft.n_layer_nextn() == 0 {
         return Err(LLMError::InvalidRequest(
             "MTP was requested, but the selected bundled model or sidecar has no nextn_predict_layers metadata"
                 .into(),
         ));
     }
-    // Compare output widths on both sides, as llama.cpp does: models with hyper-connections
-    // (Qwen4) have `n_embd_out` larger than `n_embd`.
-    if draft.n_embd_out() != target.n_embd_out() {
+    // Compare the width of the hidden state the MTP head reads, as llama.cpp does. It is
+    // not `n_embd_out`: models with hyper-connections (Qwen4, DeepSeek-V4) pass all
+    // residual streams, so it is a multiple of `n_embd`.
+    if draft.n_embd_nextn() != target.n_embd_nextn() {
         return Err(LLMError::InvalidRequest(format!(
-            "MTP draft embedding width {} does not match target width {}",
-            draft.n_embd_out(),
-            target.n_embd_out()
+            "MTP draft hidden state width {} does not match target width {}",
+            draft.n_embd_nextn(),
+            target.n_embd_nextn()
         )));
     }
     if !std::ptr::eq(target, draft) && draft.n_vocab() != target.n_vocab() {
@@ -98,7 +89,7 @@ pub(crate) fn run_mtp<'m>(
     cfg: &LlamaCppConfig,
     request: MtpRequest<'_>,
     slot: Option<&mut TargetSlot<'m>>,
-    cancelled: &dyn Fn() -> bool,
+    cancelled: Cancel<'_>,
     mut on_token: impl FnMut(LlamaToken) -> Result<Option<GenerationTermination>, LLMError>,
 ) -> Result<MtpRunStats, LLMError> {
     let MtpRequest {
@@ -243,7 +234,7 @@ pub(crate) fn run_mtp<'m>(
         stats.termination = GenerationTermination::ConsumerClosed;
         return Ok(stats);
     }
-    if cancelled() {
+    if cancelled.is_cancelled() {
         // The consumer went away after the prompt was processed: nothing is sampled,
         // and the kept pair holds the prompt.
         stats.termination = GenerationTermination::ConsumerClosed;
@@ -270,7 +261,7 @@ pub(crate) fn run_mtp<'m>(
     'generate: while stats.output_tokens < max_tokens {
         // Checked at every round, whether or not the callback had anything to send:
         // no draft is made for a consumer that is gone. The committed prefix stays.
-        if cancelled() {
+        if cancelled.is_cancelled() {
             stats.termination = GenerationTermination::ConsumerClosed;
             break;
         }
