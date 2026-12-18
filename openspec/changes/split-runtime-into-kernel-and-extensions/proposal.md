@@ -58,7 +58,7 @@ The newest feature shows the cost. Model recipes (`add-model-recipes`, groups 1 
 | Package | Change | Features whose code changes |
 |---|---|---|
 | `querymt-agent-kernel` | New | `test-support` |
-| `querymt-agent-config` | New | `test-support` |
+| `querymt-agent-config` | New | none (as built: the package has no features; it is exempt from the `test-support` feature sets, deviations.md DEV-196) |
 | `querymt-agent-testkit` (not built in this change; deviations.md DEV-195, Q2) | Deferred | none |
 | `querymt-agent-mesh` | New; depends on `querymt-remote` with `kameo-mesh`, `qr` | `remote-metrics`, `test-support` |
 | `querymt-agent-delegation`, `querymt-agent-worktree`, `querymt-agent-skills`, `querymt-agent-dotagents`, `querymt-agent-hooks`, `querymt-agent-scheduler`, `querymt-agent-middleware`, `querymt-agent-acp` | New | `test-support` where other packages use their helpers |
