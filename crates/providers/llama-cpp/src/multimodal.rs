@@ -720,6 +720,120 @@ mod tests {
         assert_eq!(markers, 0);
     }
 
+    /// For each media marker of the prompt `messages` render to, in order, the label of the
+    /// media it stands for: the last `<<label>>` text before it in the prompt (`start`
+    /// before any label).
+    fn marker_owners(messages: &[ChatMessage]) -> Vec<String> {
+        const MARKER: &str = "<__media__>";
+        let cfg = LlamaCppConfig {
+            model: "test.gguf".to_string(),
+            ..Default::default()
+        };
+        let (json, count) =
+            crate::messages::messages_to_json(&cfg, messages, Some(MARKER)).unwrap();
+        let json: Vec<serde_json::Value> = serde_json::from_str(&json).unwrap();
+        let prompt: String = json
+            .iter()
+            .filter_map(|message| message["content"].as_str())
+            .collect::<Vec<_>>()
+            .join("\n");
+        let mut owners = Vec::new();
+        let mut label = "start".to_string();
+        let mut rest = prompt.as_str();
+        loop {
+            let next_label = rest.find("<<");
+            let next_marker = rest.find(MARKER);
+            match (next_label, next_marker) {
+                (Some(l), Some(m)) if l < m => {
+                    let end = rest[l..].find(">>").unwrap() + l;
+                    label = rest[l + 2..end].to_string();
+                    rest = &rest[end + 2..];
+                }
+                (_, Some(m)) => {
+                    owners.push(label.clone());
+                    rest = &rest[m + MARKER.len()..];
+                }
+                (Some(l), None) => {
+                    let end = rest[l..].find(">>").unwrap() + l;
+                    label = rest[l + 2..end].to_string();
+                    rest = &rest[end + 2..];
+                }
+                (None, None) => break,
+            }
+        }
+        assert_eq!(owners.len(), count, "every marker is counted");
+        owners
+    }
+
+    fn labelled_result(call: &str, label: &str, data: Vec<u8>) -> ChatInputPart {
+        tool_result_msg(
+            call,
+            Some("screenshot"),
+            vec![
+                ToolResultPart::Text {
+                    text: format!("<<{label}>>"),
+                },
+                image_result_part("image/png", data),
+            ],
+        )
+    }
+
+    /// The n-th marker of the prompt stands for the n-th bitmap of extract_media(): a
+    /// message's own media before a tool result in it come before the result's images.
+    #[test]
+    fn media_markers_follow_the_bitmap_order() {
+        let png = |byte: u8| vec![0x89, b'P', b'N', b'G', byte];
+        let mut audio = wav_header();
+        audio.push(0xA1);
+        let label_of = |media: &[MediaAttachment], table: &[(&[u8], &str)]| -> Vec<String> {
+            media
+                .iter()
+                .map(|m| {
+                    let (_, label) = table.iter().find(|(data, _)| *data == m.data).unwrap();
+                    label.to_string()
+                })
+                .collect()
+        };
+
+        // Audio, then a tool result with an image (the reviewed case).
+        let messages = vec![user_msg(vec![
+            attach(MediaKind::Audio, "audio/wav", audio.clone()),
+            labelled_result("call_1", "I", png(1)),
+        ])];
+        let bitmaps = label_of(
+            &extract_media(&messages),
+            &[(&audio, "start"), (&png(1), "I")],
+        );
+        assert_eq!(bitmaps, ["start", "I"]);
+        assert_eq!(marker_owners(&messages), bitmaps);
+
+        // Text, media and tool results mixed, in one message and across messages.
+        let messages = vec![
+            user_msg(vec![
+                ChatInputPart::text("<<X>> look at this"),
+                attach(MediaKind::Image, "image/png", png(2)),
+                labelled_result("call_2", "J", png(3)),
+                ChatInputPart::text("<<B>> and listen"),
+                attach(MediaKind::Audio, "audio/wav", audio.clone()),
+                labelled_result("call_3", "K", png(4)),
+            ]),
+            user_msg(vec![
+                ChatInputPart::text("<<Y>>"),
+                attach(MediaKind::Image, "image/png", png(5)),
+            ]),
+        ];
+        let table: [(&[u8], &str); 5] = [
+            (&png(2), "X"),
+            (&png(3), "J"),
+            (&audio, "B"),
+            (&png(4), "K"),
+            (&png(5), "Y"),
+        ];
+        let bitmaps = label_of(&extract_media(&messages), &table);
+        assert_eq!(bitmaps, ["X", "J", "B", "K", "Y"]);
+        assert_eq!(marker_owners(&messages), bitmaps);
+    }
+
     /// The provider accepts as audio what qmt detects as audio: the shared rules of
     /// `audio_file_mime`, so text that starts like an mp3 is refused, not decoded.
     #[test]
