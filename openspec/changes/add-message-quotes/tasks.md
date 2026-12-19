@@ -107,7 +107,21 @@ Scenarios are `desktop-message-quotes / <Scenario name>`.
 
 ## 8. Docs and integration checks
 
-- [ ] 8.1 Document quoting in `knowledge/ui.md`: the pill, the menu items, the dock pill and list, the prompt format (D1) and where quotes live (D3). Then run `cargo run -p querymt-agent --example repository_knowledge -- --root . check` from the repository root. Re-acknowledge only the records it flags, and the check must exit 0.
-- [ ] 8.2 Run `cargo check -p querymt-gpui`, then `cargo t-gpui`, then `cargo fmt -p querymt-gpui -- --check`, then `cargo cl-gpui`. Record the pass/fail/skip counts here. No other package changes, so no downstream packages need testing (`querymt-gpui` has no dependents).
+- [x] 8.1 Document quoting in `knowledge/ui.md`: the pill, the menu items, the dock pill and list, the prompt format (D1) and where quotes live (D3). Then run `cargo run -p querymt-agent --example repository_knowledge -- --root . check` from the repository root. Re-acknowledge only the records it flags, and the check must exit 0.
+
+  Result:
+  - **ui.md.** A "Quoting agent replies" section was added. The `ComposerState` and `ChromeState` rows and the Files table now cover the new files.
+  - **development.md.** It documents the `drag`, `right_click` and `alt` film steps.
+  - **README.md.** The `store.rs` row now names the pending quotes.
+  - **Knowledge check.** It flagged 39 records whose sources or text this change touched (README 9, agent-connection 5, development 1, sessions 1, ui 23). After a read for accuracy, exactly those were re-acknowledged; the check then reports "ok: no findings" (exit 0).
+- [x] 8.2 Run `cargo check -p querymt-gpui`, then `cargo t-gpui`, then `cargo fmt -p querymt-gpui -- --check`, then `cargo cl-gpui`. Record the pass/fail/skip counts here. No other package changes, so no downstream packages need testing (`querymt-gpui` has no dependents).
+
+  Result (Linux, nix devShell):
+  - `cargo nextest run -p querymt-gpui --bins`: 1867 passed, 10 skipped (the ignored film tests).
+  - `cargo fmt --all -- --check`: clean.
+  - `cargo clippy -p querymt-gpui --all-targets -- -D warnings`: clean.
+  - wasm check: as in 6.3.
 - [ ] 8.3 Check by hand on macOS against a live agent: the scenarios of groups 3–5 with a long reply, a selection scrolled half out of view, and a steer while running. Record the result here.
-- [ ] 8.4 Run `openspec validate add-message-quotes --strict`, which must report the change valid.
+- [x] 8.4 Run `openspec validate add-message-quotes --strict`, which must report the change valid.
+
+  Result: "Change 'add-message-quotes' is valid".
