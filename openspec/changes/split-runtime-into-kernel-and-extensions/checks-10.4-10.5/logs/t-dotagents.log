@@ -1,0 +1,246 @@
+   Compiling querymt-agent-skills v0.6.0 (/Users/wiking/.qmt/worktrees/f75e5920a7749002/01a28925-a9fa-7401-b6d3-194034b07926/crates/agent-skills)
+   Compiling querymt-agent-dotagents v0.6.0 (/Users/wiking/.qmt/worktrees/f75e5920a7749002/01a28925-a9fa-7401-b6d3-194034b07926/crates/agent-dotagents)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 5.81s
+────────────
+ Nextest run ID c86bae87-55f8-4b11-9561-53bd99bb59b6 with nextest profile: default
+    Starting 238 tests across 1 binary
+        PASS [   0.017s] (  1/238) querymt-agent-dotagents confine::tests::for_layer_returns_none_for_missing_root
+        PASS [   0.018s] (  2/238) querymt-agent-dotagents confine::tests::rejects_absolute_paths_in_is_lexically_confined
+        PASS [   0.019s] (  3/238) querymt-agent-dotagents confine::tests::resolves_regular_relative_file
+        PASS [   0.019s] (  4/238) querymt-agent-dotagents automation::tests::binding_key_is_stable_and_distinguishes_scopes
+        PASS [   0.019s] (  5/238) querymt-agent-dotagents confine::tests::is_within_allowed_accepts_root_and_children
+        PASS [   0.019s] (  6/238) querymt-agent-dotagents confine::tests::missing_file_reports_io_error
+        PASS [   0.019s] (  7/238) querymt-agent-dotagents confine::tests::allows_symlink_when_target_root_is_trusted
+        PASS [   0.019s] (  8/238) querymt-agent-dotagents confine::tests::allows_symlink_staying_inside_root
+        PASS [   0.020s] (  9/238) querymt-agent-dotagents confine::tests::rejects_directory_where_file_required
+        PASS [   0.020s] ( 10/238) querymt-agent-dotagents confine::tests::rejects_parent_traversal_without_reading
+        PASS [   0.020s] ( 11/238) querymt-agent-dotagents confine::tests::rejects_symlink_escape
+        PASS [   0.012s] ( 12/238) querymt-agent-dotagents discovery::tests::disabled_layer_is_not_discovered
+        PASS [   0.011s] ( 13/238) querymt-agent-dotagents discovery::tests::enabled_options_with_overrides_resolve_but_report_nonexistence
+        PASS [   0.014s] ( 14/238) querymt-agent-dotagents discovery::tests::both_layers_discovered_global_first
+        PASS [   0.011s] ( 15/238) querymt-agent-dotagents discovery::tests::global_override_is_used_verbatim
+        PASS [   0.011s] ( 16/238) querymt-agent-dotagents discovery::tests::nonexistent_root_is_reported_but_not_created
+        PASS [   0.012s] ( 17/238) querymt-agent-dotagents discovery::tests::workspace_derives_dot_agents_suffix
+        PASS [   0.014s] ( 18/238) querymt-agent-dotagents discovery::tests::default_workspace_root_appends_protocol_dir
+        PASS [   0.013s] ( 19/238) querymt-agent-dotagents discovery::tests::disabled_options_discover_no_layers
+        PASS [   0.013s] ( 20/238) querymt-agent-dotagents discovery::tests::existing_root_is_reported_as_existing
+        PASS [   0.013s] ( 21/238) querymt-agent-dotagents discovery::tests::disabled_options_with_overrides_still_discover_nothing
+        PASS [   0.016s] ( 22/238) querymt-agent-dotagents discovery::tests::workspace_override_wins_over_derived_root
+        PASS [   0.011s] ( 23/238) querymt-agent-dotagents discovery::tests::workspace_without_workspace_is_skipped
+        PASS [   0.011s] ( 24/238) querymt-agent-dotagents loader::tests::compose_prompt_orders_explicit_system_then_protocol_singletons
+        PASS [   0.011s] ( 25/238) querymt-agent-dotagents loader::tests::compose_prompt_ignores_empty_protocol_bodies
+        PASS [   0.015s] ( 26/238) querymt-agent-dotagents loader::tests::agents_md_frontmatter_does_not_leak_into_prompt_body
+        PASS [   0.016s] ( 27/238) querymt-agent-dotagents loader::tests::absent_root_yields_empty_content_without_side_effects
+        PASS [   0.015s] ( 28/238) querymt-agent-dotagents loader::tests::invalid_sibling_is_isolated
+        PASS [   0.017s] ( 29/238) querymt-agent-dotagents loader::tests::assembly_is_stable_across_repeated_runs
+        PASS [   0.017s] ( 30/238) querymt-agent-dotagents loader::tests::compatibility_mode_keeps_valid_siblings_with_diagnostics
+        PASS [   0.012s] ( 31/238) querymt-agent-dotagents loader::tests::memories_directory_is_flat_files_only
+        PASS [   0.016s] ( 32/238) querymt-agent-dotagents loader::tests::invalid_workspace_singleton_blocks_only_that_activation
+        PASS [   0.017s] ( 33/238) querymt-agent-dotagents loader::tests::invalid_workspace_json_blocks_only_its_section
+        PASS [   0.012s] ( 34/238) querymt-agent-dotagents loader::tests::normalized_mcp_and_model_ids_report_duplicates
+        PASS [   0.013s] ( 35/238) querymt-agent-dotagents loader::tests::reads_collections_deterministically
+        PASS [   0.014s] ( 36/238) querymt-agent-dotagents loader::tests::reads_singletons_and_json
+        PASS [   0.011s] ( 37/238) querymt-agent-dotagents log_target_tests::env_logger_filters_match_dotagents_targets
+        PASS [   0.013s] ( 38/238) querymt-agent-dotagents loader::tests::unsupported_top_level_entries_are_recorded_as_warnings
+        PASS [   0.013s] ( 39/238) querymt-agent-dotagents log_target_tests::tracing_env_filters_match_dotagents_targets
+        PASS [   0.013s] ( 40/238) querymt-agent-dotagents memory::tests::body_is_used_as_primary_text
+        PASS [   0.015s] ( 41/238) querymt-agent-dotagents log_target_tests::agent_log_targets_keep_querymt_agent_prefix
+        PASS [   0.012s] ( 42/238) querymt-agent-dotagents memory::tests::content_metadata_is_used_when_body_is_empty
+        PASS [   0.019s] ( 43/238) querymt-agent-dotagents loader::tests::strict_mode_returns_manifest_with_all_diagnostics
+        PASS [   0.011s] ( 44/238) querymt-agent-dotagents memory::tests::deactivated_entry_is_reactivated
+        PASS [   0.010s] ( 45/238) querymt-agent-dotagents memory::tests::disabled_memories_are_skipped_without_conversion
+        PASS [   0.010s] ( 46/238) querymt-agent-dotagents memory::tests::disabled_source_is_deactivated_with_a_disabled_reason
+        PASS [   0.011s] ( 47/238) querymt-agent-dotagents memory::tests::each_named_importance_form_is_accepted
+        PASS [   0.011s] ( 48/238) querymt-agent-dotagents memory::tests::edited_memory_updates_its_own_entry
+        PASS [   0.011s] ( 49/238) querymt-agent-dotagents memory::tests::importance_defaults_when_absent
+        PASS [   0.014s] ( 50/238) querymt-agent-dotagents memory::tests::fingerprint_is_carried_from_the_memory
+        PASS [   0.011s] ( 51/238) querymt-agent-dotagents memory::tests::inactive_entries_are_not_repeatedly_deactivated
+        PASS [   0.012s] ( 52/238) querymt-agent-dotagents memory::tests::memory_without_any_text_is_rejected
+        PASS [   0.028s] ( 53/238) querymt-agent-dotagents memory::tests::available_store_imports_and_reports_counts
+        PASS [   0.016s] ( 54/238) querymt-agent-dotagents memory::tests::first_import_creates_an_entry
+        PASS [   0.013s] ( 55/238) querymt-agent-dotagents memory::tests::missing_store_reports_diagnostic_and_keeps_memories_inspectable
+        PASS [   0.013s] ( 56/238) querymt-agent-dotagents memory::tests::missing_store_with_no_memories_reports_nothing
+        PASS [   0.010s] ( 57/238) querymt-agent-dotagents memory::tests::plan_reconciliation_marks_removed_sources_for_deactivation
+        PASS [   0.010s] ( 58/238) querymt-agent-dotagents memory::tests::numeric_importance_is_accepted_within_range
+        PASS [   0.082s] ( 59/238) querymt-agent-dotagents automation::tests::ensure_tags_session_kind_and_binds_profile
+        PASS [   0.082s] ( 60/238) querymt-agent-dotagents automation::tests::find_does_not_create
+        PASS [   0.010s] ( 61/238) querymt-agent-dotagents memory::tests::reconciliation_orders_deactivations_deterministically
+        PASS [   0.024s] ( 62/238) querymt-agent-dotagents memory::tests::empty_plan_deactivates_stale_protocol_memories
+        PASS [   0.086s] ( 63/238) querymt-agent-dotagents automation::tests::ensure_creates_once_and_reuses_across_restarts
+        PASS [   0.011s] ( 64/238) querymt-agent-dotagents memory::tests::source_key_is_stable_and_layer_scoped
+        PASS [   0.010s] ( 65/238) querymt-agent-dotagents memory::tests::summary_fallback_is_bounded_and_collapses_whitespace
+        PASS [   0.011s] ( 66/238) querymt-agent-dotagents memory::tests::stored_memory_view_ignores_user_entries
+        PASS [   0.011s] ( 67/238) querymt-agent-dotagents memory::tests::summary_prefers_title_over_body_fallback
+        PASS [   0.012s] ( 68/238) querymt-agent-dotagents memory::tests::tags_map_to_topics
+        PASS [   0.010s] ( 69/238) querymt-agent-dotagents memory::tests::unchanged_reload_does_not_write_or_duplicate
+        PASS [   0.012s] ( 70/238) querymt-agent-dotagents memory::tests::unsupported_importance_falls_back_with_a_diagnostic
+        PASS [   0.010s] ( 71/238) querymt-agent-dotagents merge::tests::global_singleton_survives_when_workspace_absent
+        PASS [   0.012s] ( 72/238) querymt-agent-dotagents memory::tests::unsupported_numeric_importance_is_reported
+        PASS [   0.013s] ( 73/238) querymt-agent-dotagents merge::tests::collection_entries_merge_by_id
+        PASS [   0.010s] ( 74/238) querymt-agent-dotagents merge::tests::json_keys_merge_and_workspace_wins_per_key
+        PASS [   0.013s] ( 75/238) querymt-agent-dotagents merge::tests::duplicate_check_is_first_wins_and_deterministic
+        PASS [   0.013s] ( 76/238) querymt-agent-dotagents merge::tests::duplicate_within_layer_is_error_and_first_wins
+        PASS [   0.011s] ( 77/238) querymt-agent-dotagents merge::tests::merged_collections_are_stable_across_layer_orders_of_equal_content
+        PASS [   0.011s] ( 78/238) querymt-agent-dotagents merge::tests::model_presets_merge_by_key
+        PASS [   0.010s] ( 79/238) querymt-agent-dotagents merge::tests::normalize_id_is_case_and_whitespace_insensitive
+        PASS [   0.013s] ( 80/238) querymt-agent-dotagents merge::tests::merged_manifest_orders_diagnostics_deterministically
+        PASS [   0.011s] ( 81/238) querymt-agent-dotagents parsers::tests::agent_config_accepts_mcp_alias
+        PASS [   0.012s] ( 82/238) querymt-agent-dotagents merge::tests::singleton_and_collection_provenance_is_independent
+        PASS [   0.012s] ( 83/238) querymt-agent-dotagents merge::tests::workspace_singleton_replaces_global_singleton
+        PASS [   0.010s] ( 84/238) querymt-agent-dotagents parsers::tests::agent_config_minimal_and_full_parse
+        PASS [   0.012s] ( 85/238) querymt-agent-dotagents parsers::tests::agent_config_malformed_json_is_an_error
+        PASS [   0.012s] ( 86/238) querymt-agent-dotagents parsers::tests::agent_profile_disabled_is_retained
+        PASS [   0.011s] ( 87/238) querymt-agent-dotagents parsers::tests::agent_profile_without_frontmatter_is_body_only
+        PASS [   0.011s] ( 88/238) querymt-agent-dotagents parsers::tests::agent_profile_with_scalar_connection_parses
+        PASS [   0.012s] ( 89/238) querymt-agent-dotagents parsers::tests::agent_profile_with_connection_type_only_is_unsupported
+        PASS [   0.012s] ( 90/238) querymt-agent-dotagents parsers::tests::agent_profile_without_description_warns_but_parses
+        PASS [   0.009s] ( 91/238) querymt-agent-dotagents parsers::tests::full_mcp_document_preserves_env_headers_and_extensions
+        PASS [   0.011s] ( 92/238) querymt-agent-dotagents parsers::tests::empty_prompt_document_is_reported_empty
+        PASS [   0.010s] ( 93/238) querymt-agent-dotagents parsers::tests::full_agent_profile_parses_role_connection_and_capabilities
+        PASS [   0.010s] ( 94/238) querymt-agent-dotagents parsers::tests::full_memory_parses_metadata
+        PASS [   0.011s] ( 95/238) querymt-agent-dotagents parsers::tests::full_prompt_document_excludes_frontmatter_from_body
+        PASS [   0.010s] ( 96/238) querymt-agent-dotagents parsers::tests::full_task_parses_all_fields
+        PASS [   0.013s] ( 97/238) querymt-agent-dotagents parsers::tests::full_model_preset_parses_credential_and_parameters
+        PASS [   0.011s] ( 98/238) querymt-agent-dotagents parsers::tests::malformed_prompt_reports_source
+        PASS [   0.010s] ( 99/238) querymt-agent-dotagents parsers::tests::mcp_conflicting_command_and_url_is_rejected
+        PASS [   0.013s] (100/238) querymt-agent-dotagents parsers::tests::invalid_model_sibling_is_isolated
+        PASS [   0.010s] (101/238) querymt-agent-dotagents parsers::tests::mcp_malformed_json_is_an_error
+        PASS [   0.010s] (102/238) querymt-agent-dotagents parsers::tests::mcp_invalid_sibling_is_isolated_from_valid_entry
+        PASS [   0.012s] (103/238) querymt-agent-dotagents parsers::tests::mcp_disabled_entry_is_retained_but_not_supported
+        PASS [   0.012s] (104/238) querymt-agent-dotagents parsers::tests::mcp_document_without_servers_key_is_empty_not_error
+        PASS [   0.009s] (105/238) querymt-agent-dotagents parsers::tests::mcp_omitted_transport_with_neither_command_nor_url_is_rejected
+        PASS [   0.011s] (106/238) querymt-agent-dotagents parsers::tests::mcp_missing_http_url_is_rejected
+        PASS [   0.011s] (107/238) querymt-agent-dotagents parsers::tests::mcp_missing_stdio_command_is_rejected
+        PASS [   0.011s] (108/238) querymt-agent-dotagents parsers::tests::mcp_non_object_top_level_is_an_error
+        PASS [   0.010s] (109/238) querymt-agent-dotagents parsers::tests::mcp_websocket_transport_is_rejected_with_diagnostic
+        PASS [   0.009s] (110/238) querymt-agent-dotagents parsers::tests::memory_disabled_is_retained
+        PASS [   0.013s] (111/238) querymt-agent-dotagents parsers::tests::mcp_unknown_transport_is_rejected_with_diagnostic
+        PASS [   0.011s] (112/238) querymt-agent-dotagents parsers::tests::memory_csv_tags_are_accepted
+        PASS [   0.011s] (113/238) querymt-agent-dotagents parsers::tests::memory_with_content_only_and_no_body_parses
+        PASS [   0.012s] (114/238) querymt-agent-dotagents parsers::tests::minimal_agent_profile_uses_directory_id
+        PASS [   0.012s] (115/238) querymt-agent-dotagents parsers::tests::minimal_mcp_document_infers_http_from_url
+        PASS [   0.013s] (116/238) querymt-agent-dotagents parsers::tests::memory_without_body_or_content_is_rejected
+        PASS [   0.011s] (117/238) querymt-agent-dotagents parsers::tests::minimal_mcp_document_infers_stdio_from_command
+        PASS [   0.010s] (118/238) querymt-agent-dotagents parsers::tests::minimal_prompt_document_parses_body
+        PASS [   0.011s] (119/238) querymt-agent-dotagents parsers::tests::minimal_model_preset_parses
+        PASS [   0.011s] (120/238) querymt-agent-dotagents parsers::tests::mixed_case_api_key_is_a_known_model_field
+        PASS [   0.014s] (121/238) querymt-agent-dotagents parsers::tests::minimal_memory_parses_from_body
+        PASS [   0.011s] (122/238) querymt-agent-dotagents parsers::tests::model_malformed_json_is_an_error
+        PASS [   0.014s] (123/238) querymt-agent-dotagents parsers::tests::minimal_task_parses_with_body_prompt
+        PASS [   0.012s] (124/238) querymt-agent-dotagents parsers::tests::prompt_fingerprint_is_stable_and_content_sensitive
+        PASS [   0.012s] (125/238) querymt-agent-dotagents parsers::tests::model_preset_missing_provider_is_rejected
+        PASS [   0.013s] (126/238) querymt-agent-dotagents parsers::tests::model_preset_missing_model_is_rejected
+        PASS [   0.011s] (127/238) querymt-agent-dotagents parsers::tests::task_defaults_kind_to_task_when_absent
+        PASS [   0.009s] (128/238) querymt-agent-dotagents parsers::tests::top_level_model_presets_are_accepted
+        PASS [   0.012s] (129/238) querymt-agent-dotagents parsers::tests::task_empty_prompt_is_rejected
+        PASS [   0.012s] (130/238) querymt-agent-dotagents parsers::tests::task_kind_other_is_retained
+        PASS [   0.012s] (131/238) querymt-agent-dotagents parsers::tests::task_zero_interval_is_rejected
+        PASS [   0.013s] (132/238) querymt-agent-dotagents parsers::tests::task_without_frontmatter_uses_directory_id
+        PASS [   0.011s] (133/238) querymt-agent-dotagents settings::tests::toml_round_trip_preserves_all_settings
+        PASS [   0.012s] (134/238) querymt-agent-dotagents settings::tests::default_is_disabled_with_both_layers_available_when_enabled
+        PASS [   0.011s] (135/238) querymt-agent-dotagents tasks::tests::approval_request_discloses_source_schedule_startup_profile_and_prompt
+        PASS [   0.010s] (136/238) querymt-agent-dotagents tasks::tests::approval_request_without_profile_or_interval_discloses_none
+        PASS [   0.010s] (137/238) querymt-agent-dotagents tasks::tests::compatibility_mode_reports_unavailable_facilities_without_failing
+        PASS [   0.009s] (138/238) querymt-agent-dotagents tasks::tests::disabled_task_is_not_activated
+        PASS [   0.012s] (139/238) querymt-agent-dotagents tasks::tests::deny_policy_never_calls_host_and_denies
+        PASS [   0.012s] (140/238) querymt-agent-dotagents tasks::tests::disabled_source_is_paused_not_deleted
+        PASS [   0.011s] (141/238) querymt-agent-dotagents tasks::tests::empty_prompt_is_rejected
+        PASS [   0.011s] (142/238) querymt-agent-dotagents tasks::tests::execution_fingerprint_changes_only_with_effective_execution_fields
+        PASS [   0.011s] (143/238) querymt-agent-dotagents tasks::tests::execution_relevant_change_with_renewed_approval_updates_in_place
+        PASS [   0.009s] (144/238) querymt-agent-dotagents tasks::tests::interval_overflow_is_rejected_rather_than_wrapped
+        PASS [   0.012s] (145/238) querymt-agent-dotagents tasks::tests::execution_relevant_change_without_renewed_approval_awaits_approval
+        PASS [   0.010s] (146/238) querymt-agent-dotagents tasks::tests::interval_minutes_convert_to_seconds_with_checked_multiplication
+        PASS [   0.011s] (147/238) querymt-agent-dotagents tasks::tests::first_reconciliation_creates_records
+        PASS [   0.025s] (148/238) querymt-agent-dotagents repo_knowledge_independence_tests::the_protocol_loader_and_repository_indexing_read_one_memory_independently
+        PASS [   0.011s] (149/238) querymt-agent-dotagents tasks::tests::headless_prompt_remains_pending
+        PASS [   0.011s] (150/238) querymt-agent-dotagents tasks::tests::keys_are_stable_normalized_and_separate_for_task_and_schedule
+        PASS [   0.011s] (151/238) querymt-agent-dotagents tasks::tests::missing_interval_is_rejected
+        PASS [   0.011s] (152/238) querymt-agent-dotagents tasks::tests::mismatched_ownership_does_not_fire
+        PASS [   0.013s] (153/238) querymt-agent-dotagents tasks::tests::live_sources_are_left_alone
+        PASS [   0.022s] (154/238) querymt-agent-dotagents tasks::tests::evaluating_trust_persists_nothing
+        PASS [   0.013s] (155/238) querymt-agent-dotagents tasks::tests::non_execution_field_change_does_not_require_reapproval
+        PASS [   0.010s] (156/238) querymt-agent-dotagents tasks::tests::retirement_plan_is_deterministic
+        PASS [   0.010s] (157/238) querymt-agent-dotagents tasks::tests::prompt_uses_host_approval_response
+        PASS [   0.011s] (158/238) querymt-agent-dotagents tasks::tests::removed_source_is_retired
+        PASS [   0.011s] (159/238) querymt-agent-dotagents tasks::tests::same_id_in_two_layers_is_tracked_independently
+        PASS [   0.013s] (160/238) querymt-agent-dotagents tasks::tests::prompt_summary_collapses_whitespace_and_bounds_length
+        PASS [   0.014s] (161/238) querymt-agent-dotagents tasks::tests::non_task_kind_is_rejected
+        PASS [   0.012s] (162/238) querymt-agent-dotagents tasks::tests::startup_fire_does_not_alter_interval_activation
+        PASS [   0.009s] (163/238) querymt-agent-dotagents tasks::tests::startup_task_without_schedule_does_not_fire
+        PASS [   0.011s] (164/238) querymt-agent-dotagents tasks::tests::strict_mode_fails_on_unavailable_facilities
+        PASS [   0.011s] (165/238) querymt-agent-dotagents tasks::tests::task_without_profile_and_without_binding_default_resolves_none
+        PASS [   0.012s] (166/238) querymt-agent-dotagents tasks::tests::task_without_run_on_startup_does_not_fire
+        PASS [   0.022s] (167/238) querymt-agent-dotagents tasks::tests::reconciliation_persists_one_record_and_is_idempotent_across_restarts
+        PASS [   0.010s] (168/238) querymt-agent-dotagents tasks::tests::unavailable_facility_diagnostic_preserves_detail
+        PASS [   0.013s] (169/238) querymt-agent-dotagents tasks::tests::task_without_profile_inherits_the_binding_default_profile
+        PASS [   0.021s] (170/238) querymt-agent-dotagents tasks::tests::sqlite_state_is_fingerprint_bound_and_separate_from_user_records
+        PASS [   0.012s] (171/238) querymt-agent-dotagents tasks::tests::trusted_enabled_task_converts_to_recurring_task_and_interval_schedule
+        PASS [   0.013s] (172/238) querymt-agent-dotagents tasks::tests::trust_revoked_source_is_paused_not_deleted
+        PASS [   0.011s] (173/238) querymt-agent-dotagents tasks::tests::trusted_startup_task_fires_exactly_once_per_startup
+        PASS [   0.012s] (174/238) querymt-agent-dotagents tasks::tests::unchanged_restart_is_a_no_op
+        PASS [   0.010s] (175/238) querymt-agent-dotagents tasks::tests::unknown_referenced_profile_is_rejected_with_the_referring_task
+        PASS [   0.010s] (176/238) querymt-agent-dotagents tasks::tests::unsafe_allow_emits_prominent_diagnostic
+        PASS [   0.012s] (177/238) querymt-agent-dotagents tasks::tests::unresolved_binding_default_profile_is_rejected
+        PASS [   0.023s] (178/238) querymt-agent-dotagents tasks::tests::sweep_retires_only_protocol_records_and_preserves_user_schedules
+        PASS [   0.011s] (179/238) querymt-agent-dotagents tasks::tests::untrusted_headless_startup_task_remains_pending_and_does_not_fire
+        PASS [   0.010s] (180/238) querymt-agent-dotagents tests::diagnostics_never_require_secret_values
+        PASS [   0.010s] (181/238) querymt-agent-dotagents tests::layer_precedence_orders_workspace_above_global
+        PASS [   0.011s] (182/238) querymt-agent-dotagents tests::global_mcp_stdio_conversion_does_not_require_workspace_approval
+        PASS [   0.012s] (183/238) querymt-agent-dotagents tests::http_mcp_conversion_carries_oauth_auth_extension
+        PASS [   0.012s] (184/238) querymt-agent-dotagents tests::dotagents_sections_count_as_system_sections
+        PASS [   0.011s] (185/238) querymt-agent-dotagents tests::load_options_builders_round_trip
+        PASS [   0.014s] (186/238) querymt-agent-dotagents tasks::tests::zero_interval_is_rejected_as_non_positive
+        PASS [   0.011s] (187/238) querymt-agent-dotagents tests::load_options_default_is_disabled
+        PASS [   0.014s] (188/238) querymt-agent-dotagents tasks::tests::untrusted_startup_task_never_fires
+        PASS [   0.014s] (189/238) querymt-agent-dotagents tests::approved_workspace_mcp_stdio_conversion_uses_existing_process_config
+        PASS [   0.011s] (190/238) querymt-agent-dotagents tests::manifest_debug_hides_protocol_secrets_recursively
+        PASS [   0.012s] (191/238) querymt-agent-dotagents tests::manifest_empty_has_no_content_or_errors
+        PASS [   0.010s] (192/238) querymt-agent-dotagents tests::manifest_exposes_every_supported_collection
+        PASS [   0.013s] (193/238) querymt-agent-dotagents tests::manifest_has_errors_only_for_error_severity
+        PASS [   0.011s] (194/238) querymt-agent-dotagents tests::manifest_layers_report_existence
+        PASS [   0.011s] (195/238) querymt-agent-dotagents tests::manifest_sort_is_deterministic
+        PASS [   0.011s] (196/238) querymt-agent-dotagents tests::mcp_conversion_reports_unsupported_transports_instead_of_starting
+        PASS [   0.010s] (197/238) querymt-agent-dotagents tests::mcp_plan_converts_enabled_servers_and_orders_by_name
+        PASS [   0.011s] (198/238) querymt-agent-dotagents tests::mcp_activation_supports_default_fallback
+        PASS [   0.011s] (199/238) querymt-agent-dotagents tests::mcp_conversion_skips_disabled_entries_without_error
+        PASS [   0.014s] (200/238) querymt-agent-dotagents tests::mcp_plan_isolates_missing_environment_failures
+        PASS [   0.017s] (201/238) querymt-agent-dotagents tests::mcp_activation_interpolates_env_and_headers
+        PASS [   0.012s] (202/238) querymt-agent-dotagents tests::mcp_streamable_http_conversion_uses_existing_http_config
+        PASS [   0.009s] (203/238) querymt-agent-dotagents tests::model_preset_invalid_typed_parameter_is_rejected
+        PASS [   0.015s] (204/238) querymt-agent-dotagents tests::mcp_plan_rejects_non_loopback_http_headers
+        PASS [   0.018s] (205/238) querymt-agent-dotagents tests::mcp_plan_does_not_warn_for_safe_http_header_cases
+        PASS [   0.014s] (206/238) querymt-agent-dotagents tests::model_preset_credential_missing_env_is_actionable
+        PASS [   0.019s] (207/238) querymt-agent-dotagents tests::mcp_missing_variable_error_is_actionable
+        PASS [   0.011s] (208/238) querymt-agent-dotagents tests::model_preset_overlay_preserves_unrelated_base_params
+        PASS [   0.012s] (209/238) querymt-agent-dotagents tests::model_preset_provider_availability_is_validated
+        PASS [   0.011s] (210/238) querymt-agent-dotagents tests::model_preset_selection_unknown_preset_is_actionable
+        PASS [   0.013s] (211/238) querymt-agent-dotagents tests::model_preset_selection_converts_to_overlay
+        PASS [   0.012s] (212/238) querymt-agent-dotagents tests::raw_mcp_server_debug_and_display_hide_secret_values
+        PASS [   0.015s] (213/238) querymt-agent-dotagents tests::protocol_knowledge_scope_normalizes_nonexistent_workspace
+        PASS [   0.010s] (214/238) querymt-agent-dotagents tests::redacted_model_preset_view_hides_credential_and_parameters
+        PASS [   0.011s] (215/238) querymt-agent-dotagents tests::raw_model_preset_debug_and_display_hide_secret_values
+        PASS [   0.009s] (216/238) querymt-agent-dotagents tests::role_and_connection_parsing
+        PASS [   0.013s] (217/238) querymt-agent-dotagents tests::redacted_mcp_view_hides_secret_values
+        PASS [   0.011s] (218/238) querymt-agent-dotagents tests::skill_inventory::disabled_scan_lists_no_skills
+        PASS [   0.013s] (219/238) querymt-agent-dotagents tests::skill_inventory::disabled_skill_is_not_listed_in_the_manifest
+        PASS [   0.014s] (220/238) querymt-agent-dotagents tests::skill_inventory::linked_skill_folder_outside_the_layer_is_accepted
+        PASS [   0.015s] (221/238) querymt-agent-dotagents tests::skill_inventory::linked_skill_entry_records_its_target
+        PASS [   0.015s] (222/238) querymt-agent-dotagents tests::skill_inventory::malformed_skill_yields_a_manifest_warning
+        PASS [   0.011s] (223/238) querymt-agent-dotagents tests::strictness_is_strict
+        PASS [   0.014s] (224/238) querymt-agent-dotagents tests::skill_inventory::skill_from_a_non_protocol_folder_is_listed_in_the_manifest
+        PASS [   0.013s] (225/238) querymt-agent-dotagents tests::skill_inventory::strict_resolution_succeeds_despite_a_skill_problem
+        PASS [   0.014s] (226/238) querymt-agent-dotagents tests::skill_inventory::resolution_without_skill_settings_uses_the_defaults
+        PASS [   0.011s] (227/238) querymt-agent-dotagents tests::subagent_plan_maps_metadata_prompt_and_supported_config
+        PASS [   0.012s] (228/238) querymt-agent-dotagents tests::subagent_plan_includes_all_enabled_mcp_servers_when_unrestricted
+        PASS [   0.012s] (229/238) querymt-agent-dotagents tests::subagent_plan_is_isolated_per_target
+        PASS [   0.011s] (230/238) querymt-agent-dotagents tests::subagent_plan_rejects_unknown_connection_type
+        PASS [   0.010s] (231/238) querymt-agent-dotagents tests::subagent_plan_reports_unknown_preset_and_keeps_target
+        PASS [   0.014s] (232/238) querymt-agent-dotagents tests::subagent_plan_rejects_executable_connection_without_launching
+        PASS [   0.009s] (233/238) querymt-agent-dotagents tests::subagent_plan_reports_unresolved_mcp_reference
+        PASS [   0.009s] (234/238) querymt-agent-dotagents tests::transport_parsing_and_support
+        PASS [   0.010s] (235/238) querymt-agent-dotagents tests::subagent_plan_skips_disabled_profiles_without_diagnostics
+        PASS [   0.009s] (236/238) querymt-agent-dotagents tests::subagent_plan_skips_non_delegation_roles
+        PASS [   0.010s] (237/238) querymt-agent-dotagents tests::subagent_plan_reports_unsupported_config_fields
+        PASS [   0.009s] (238/238) querymt-agent-dotagents tests::workspace_mcp_stdio_conversion_requires_approval
+────────────
+     Summary [   0.234s] 238 tests run: 238 passed, 0 skipped

@@ -1,5 +1,5 @@
 # The embedded QueryMT manifest: the `_querymt/*` extension methods that have no typed qmacp
-# command (mirrors crates/agent-runtime/src/agent/handle/ext.rs `handle_ext_method`). Typed
+# command (mirrors crates/agent-kernel/src/agent/handle/ext.rs `handle_ext_method`). Typed
 # commands (models, profiles, pin, steer, queue, lifecycle, runtime, account, mesh access) are not
 # repeated here. Every command is gated on `_querymt/capabilities` advertising its method.
 #

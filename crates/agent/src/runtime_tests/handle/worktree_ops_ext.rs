@@ -6,7 +6,7 @@
 use super::*;
 
 async fn native_command(
-    handle: &LocalAgentHandle,
+    handle: &AgentRuntime,
     session_id: &str,
     text: &str,
 ) -> Result<serde_json::Value, crate::acp::protocol::Error> {
@@ -196,7 +196,7 @@ async fn managed_session_views_group_repository_without_losing_execution_paths()
 }
 
 struct WorktreeExtFixture {
-    handle: LocalAgentHandle,
+    handle: AgentRuntime,
     service: std::sync::Arc<crate::worktree::WorkspaceService>,
     storage: std::sync::Arc<crate::session::sqlite_storage::SqliteStorage>,
     repo: tempfile::TempDir,
@@ -347,7 +347,9 @@ async fn worktree_fixture_inner(
 
 /// Like [`worktree_fixture`] with a service, after `tweak` edited the built
 /// agent configuration (its execution policy, its middleware).
-async fn worktree_fixture_with_config(tweak: impl FnOnce(&mut AgentConfig)) -> WorktreeExtFixture {
+async fn worktree_fixture_with_config(
+    tweak: impl FnOnce(&mut KernelContext),
+) -> WorktreeExtFixture {
     worktree_fixture_tweaked(true, crate::worktree::BaselineMode::Commit, false, tweak).await
 }
 
@@ -355,7 +357,7 @@ async fn worktree_fixture_tweaked(
     configure_service: bool,
     default_baseline: crate::worktree::BaselineMode,
     reject_announcements: bool,
-    tweak: impl FnOnce(&mut AgentConfig),
+    tweak: impl FnOnce(&mut KernelContext),
 ) -> WorktreeExtFixture {
     worktree_fixture_built(
         configure_service,
@@ -374,7 +376,44 @@ async fn worktree_fixture_built(
     default_baseline: crate::worktree::BaselineMode,
     reject_announcements: bool,
     factory_override: Option<Arc<dyn querymt::plugin::LLMProviderFactory>>,
-    tweak: impl FnOnce(&mut AgentConfig),
+    tweak: impl FnOnce(&mut KernelContext),
+) -> WorktreeExtFixture {
+    worktree_fixture_composed(
+        configure_service,
+        default_baseline,
+        reject_announcements,
+        factory_override,
+        Vec::new(),
+        tweak,
+    )
+    .await
+}
+
+/// A fixture whose handle has the production composition (what
+/// `crate::local_handle` installs) with the hooks extension in front of it,
+/// as the agent builder lists it: the way a real command hook reaches a
+/// handle.
+async fn worktree_fixture_with_hooks(hooks: crate::hooks::Hooks) -> WorktreeExtFixture {
+    worktree_fixture_composed(
+        true,
+        crate::worktree::BaselineMode::Commit,
+        false,
+        None,
+        vec![crate::hooks::extension::factory(hooks)],
+        |_| {},
+    )
+    .await
+}
+
+/// [`worktree_fixture_built`] with `first` installed before the build's
+/// extensions (`crate::local_handle_with_extensions`).
+async fn worktree_fixture_composed(
+    configure_service: bool,
+    default_baseline: crate::worktree::BaselineMode,
+    reject_announcements: bool,
+    factory_override: Option<Arc<dyn querymt::plugin::LLMProviderFactory>>,
+    first: Vec<querymt_agent_kernel::extension::ExtensionFactory>,
+    tweak: impl FnOnce(&mut KernelContext),
 ) -> WorktreeExtFixture {
     let provider = Arc::new(Mutex::new(MockLlmProvider::new()));
     let llm = provider.clone();
@@ -403,7 +442,7 @@ async fn worktree_fixture_built(
     } else {
         storage.clone()
     };
-    let mut builder = AgentConfigBuilder::new(
+    let builder = AgentConfigBuilder::new(
         Arc::new(plugin_registry),
         builder_storage,
         LLMParams::new().provider("mock").model("mock-model"),
@@ -429,12 +468,13 @@ async fn worktree_fixture_built(
         )
         .with_default_baseline(default_baseline),
     );
-    if configure_service {
-        builder = builder.with_workspace_service(service.clone());
-    }
     let mut config = builder.build();
     tweak(&mut config);
-    let handle = LocalAgentHandle::from_config(Arc::new(config));
+    let (handle, _schedules) = crate::local_handle_with_workspace(
+        Arc::new(config),
+        first,
+        configure_service.then(|| service.clone()),
+    );
     WorktreeExtFixture {
         handle,
         service,
@@ -2168,7 +2208,7 @@ fn hook_input(dir: &tempfile::TempDir, file: &str) -> Option<serde_json::Value> 
 
 /// A fixture whose agent runs `hooks`, and a handoff-ready owner with history.
 async fn hooked_owner(hooks: crate::hooks::Hooks) -> (WorktreeExtFixture, String) {
-    let f = worktree_fixture_with_config(|config| config.hooks = hooks).await;
+    let f = worktree_fixture_with_hooks(hooks).await;
     let owner = isolated_session(&f, f.repo.path()).await;
     seed_history(&f, &owner).await;
     (f, owner)
@@ -2436,7 +2476,7 @@ async fn handoff_right_after_a_compaction() {
     use crate::worktree::{HandoffHost as _, HandoffSummary};
 
     let (hook_dir, hooks) = recording_compaction_hooks("{}", "{}");
-    let f = worktree_fixture_with_config(|config| config.hooks = hooks).await;
+    let f = worktree_fixture_with_hooks(hooks).await;
     f.llm.lock().await.expect_chat().times(0);
     let owner = isolated_session(&f, f.repo.path()).await;
     store_compacted_history(
@@ -2500,7 +2540,7 @@ async fn work_after_the_compaction() {
     use crate::worktree::{HandoffOptions, WorkspaceTarget, WorktreeOps};
 
     let (hook_dir, hooks) = recording_compaction_hooks("{}", "{}");
-    let f = worktree_fixture_with_config(|config| config.hooks = hooks).await;
+    let f = worktree_fixture_with_hooks(hooks).await;
     f.llm.lock().await.expect_chat().returning(|_| {
         Ok(crate::test_utils::MockChatResponse::text_only("summary after more work").into())
     });
@@ -3438,7 +3478,7 @@ async fn actorless_replay_is_refused_for_sessions_that_never_handed_off() {
 
 /// A native `/worktree` prompt, returning the whole prompt response.
 async fn native_prompt(
-    handle: &LocalAgentHandle,
+    handle: &AgentRuntime,
     session_id: &str,
     text: &str,
 ) -> crate::acp::protocol::PromptResponse {
@@ -3475,7 +3515,7 @@ async fn journal_of(f: &WorktreeExtFixture, session_id: &str) -> Vec<crate::even
 
 /// Updates of a load-with-replay of `session_id`, as JSON.
 async fn replayed_updates(
-    handle: &Arc<LocalAgentHandle>,
+    handle: &Arc<AgentRuntime>,
     session_id: &str,
     cwd: &std::path::Path,
 ) -> Vec<serde_json::Value> {
@@ -4759,7 +4799,7 @@ async fn self_archiving_merge_reply() {
 /// Send a native prompt, optionally with a client prompt id, and return its
 /// response with every event published meanwhile as `(session, kind)`.
 async fn command_events(
-    handle: &LocalAgentHandle,
+    handle: &AgentRuntime,
     session_id: &str,
     text: &str,
     client_prompt_id: Option<&str>,

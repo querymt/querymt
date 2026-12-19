@@ -1,0 +1,354 @@
+   Compiling querymt-agent-acp v0.6.0 (/Users/wiking/.qmt/worktrees/f75e5920a7749002/01a28925-a9fa-7401-b6d3-194034b07926/crates/agent-acp)
+warning: linker stderr: ld: __eh_frame section too large (max 16MB) to encode dwarf unwind offsets in compact unwind table, performance of exception handling might be affected
+  |
+  = note: `#[warn(linker_messages)]` on by default
+
+warning: `querymt-agent-acp` (lib test) generated 1 warning
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 8.24s
+────────────
+ Nextest run ID e2efc8f3-f5ea-4276-9457-85b7bb964db9 with nextest profile: default
+    Starting 342 tests across 1 binary (1 test skipped)
+        PASS [   0.032s] (  1/342) querymt-agent-acp delivery::tests::an_abandoned_load_stops_holding
+        PASS [   0.032s] (  2/342) querymt-agent-acp delivery::tests::cut_comes_from_a_snapshot_or_replayed_events
+        PASS [   0.034s] (  3/342) querymt-agent-acp delivery::tests::event_before_the_cut_point_is_not_delivered_again
+        PASS [   0.035s] (  4/342) querymt-agent-acp cursor_updates_tests::replay_announces_only_the_returned_window
+        PASS [   0.035s] (  5/342) querymt-agent-acp cursor_updates_tests::an_anchor_is_announced_once
+        PASS [   0.036s] (  6/342) querymt-agent-acp cursor_updates_tests::compaction_announces_a_cursor
+        PASS [   0.037s] (  7/342) querymt-agent-acp cursor_updates_tests::client_without_the_cursors_capability
+        PASS [   0.037s] (  8/342) querymt-agent-acp cursor_updates_tests::structured_prompt_cursor_follows_all_of_its_blocks
+        PASS [   0.037s] (  9/342) querymt-agent-acp cursor_updates_tests::compaction_cursor_needs_the_compaction_capability
+        PASS [   0.038s] ( 10/342) querymt-agent-acp cursor_updates_tests::replay_reproduces_the_same_cursor_ids
+        PASS [   0.039s] ( 11/342) querymt-agent-acp cursor_updates_tests::live_turn_announces_cursors_after_its_entities
+        PASS [   0.015s] ( 12/342) querymt-agent-acp delivery::tests::event_during_the_load_is_delivered_once
+        PASS [   0.016s] ( 13/342) querymt-agent-acp delivery::tests::event_tip_round_trips_through_prompt_response_meta
+        PASS [   0.050s] ( 14/342) querymt-agent-acp cursor_updates_tests::announced_cursor_memory_is_bounded
+        PASS [   0.016s] ( 15/342) querymt-agent-acp delivery::tests::events_after_the_answer_keep_their_order_behind_the_held_ones
+        PASS [   0.015s] ( 16/342) querymt-agent-acp delivery::tests::guard_advances_delivered_position_on_drop
+        PASS [   0.015s] ( 17/342) querymt-agent-acp delivery::tests::in_order_events_pass_and_older_unrecovered_events_are_kept
+        PASS [   0.018s] ( 18/342) querymt-agent-acp delivery::tests::failed_recovery_releases_waiters_with_recovery_failed
+        PASS [   0.016s] ( 19/342) querymt-agent-acp delivery::tests::inflight_floor_drops_only_streamed_deltas
+        PASS [   0.015s] ( 20/342) querymt-agent-acp delivery::tests::other_sessions_are_not_held
+        PASS [   0.013s] ( 21/342) querymt-agent-acp delivery::tests::relay_disconnect_releases_waiters_after_it_was_delivered
+        PASS [   0.062s] ( 22/342) querymt-agent-acp delivery::tests::a_slow_connection_does_not_delay_another_connections_wait
+        PASS [   0.015s] ( 23/342) querymt-agent-acp delivery::tests::streamed_deltas_in_the_inflight_text_are_not_sent_again
+        PASS [   0.013s] ( 24/342) querymt-agent-acp delivery::tests::unsequenced_events_are_not_tracked
+        PASS [   0.015s] ( 25/342) querymt-agent-acp delivery::tests::too_many_held_events_fail_the_load
+        PASS [   0.012s] ( 26/342) querymt-agent-acp elicitation_recovery::tests::authority_list_and_attach_fixtures_match_the_v1_contract
+        PASS [   0.018s] ( 27/342) querymt-agent-acp delivery::tests::wait_returns_when_the_tip_is_delivered
+        PASS [   0.016s] ( 28/342) querymt-agent-acp elicitation_recovery::tests::contract_fixture_has_stable_versioned_method_names
+        PASS [   0.043s] ( 29/342) querymt-agent-acp delivery::tests::lag_recovery_returns_missed_durable_events_and_later_live_ones_continue
+        PASS [   0.046s] ( 30/342) querymt-agent-acp delivery::tests::gap_before_an_ephemeral_event_recovers_durable_then_delivers_it
+        PASS [   0.046s] ( 31/342) querymt-agent-acp delivery::tests::gap_is_filled_from_the_journal_in_order
+        PASS [   0.038s] ( 32/342) querymt-agent-acp delivery::tests::wait_is_released_on_close_timeout_and_lag
+        PASS [   0.106s] ( 33/342) querymt-agent-acp cursor_updates_tests::cursor_ids_survive_an_agent_restart
+        PASS [   0.052s] ( 34/342) querymt-agent-acp elicitation_recovery::tests::capability_mismatch_and_insecure_transport_are_denied
+        PASS [   0.058s] ( 35/342) querymt-agent-acp elicitation_recovery::tests::authority_discovers_and_attaches_only_its_pending_session
+        PASS [   0.058s] ( 36/342) querymt-agent-acp elicitation_recovery::tests::authority_issue_revalidates_connection_after_pending_scan
+        PASS [   0.048s] ( 37/342) querymt-agent-acp elicitation_recovery::tests::final_question_retires_authority_before_a_later_question
+        PASS [   0.049s] ( 38/342) querymt-agent-acp elicitation_recovery::tests::guessed_or_stolen_session_id_is_denied
+        PASS [   0.054s] ( 39/342) querymt-agent-acp elicitation_recovery::tests::concurrent_authority_issue_keeps_the_question_deliverable
+        PASS [   0.054s] ( 40/342) querymt-agent-acp elicitation_recovery::tests::disconnect_removes_live_authorization_but_preserves_recovery
+        PASS [   0.046s] ( 41/342) querymt-agent-acp elicitation_recovery::tests::idle_scan_does_not_remove_replaced_authority
+        PASS [   0.043s] ( 42/342) querymt-agent-acp elicitation_recovery::tests::permission_only_session_still_requires_secure_transport
+        PASS [   0.046s] ( 43/342) querymt-agent-acp elicitation_recovery::tests::live_owner_authorization_requires_ownership_secure_transport_and_form_support
+        PASS [   0.015s] ( 44/342) querymt-agent-acp elicitation_recovery::tests::unauthorized_denial_fixture_reveals_no_session_or_authority
+        PASS [   0.047s] ( 45/342) querymt-agent-acp elicitation_recovery::tests::permission_only_session_gets_authority_without_form_support
+        PASS [   0.016s] ( 46/342) querymt-agent-acp log_target_tests::env_logger_filters_match_acp_targets
+        PASS [   0.020s] ( 47/342) querymt-agent-acp log_target_tests::agent_log_targets_keep_querymt_agent_prefix
+        PASS [   0.056s] ( 48/342) querymt-agent-acp elicitation_recovery::tests::mixed_session_still_requires_form_support
+        PASS [   0.050s] ( 49/342) querymt-agent-acp elicitation_recovery::tests::recovery_scan_cannot_expire_authority_during_waiter_binding
+        PASS [   0.044s] ( 50/342) querymt-agent-acp extension_tests::recovery_method_called_outside_a_client_connection
+        PASS [   0.051s] ( 51/342) querymt-agent-acp elicitation_recovery::tests::stale_authority_is_denied_after_pending_entry_finishes
+        PASS [   0.040s] ( 52/342) querymt-agent-acp plans::plans_changed_tests::announcer_stops_when_delivery_fails_or_it_is_cancelled
+        PASS [   0.049s] ( 53/342) querymt-agent-acp plans::plans_changed_tests::active_connection_patch_and_notification_carry_the_same_plans
+        PASS [   0.048s] ( 54/342) querymt-agent-acp plans::plans_changed_tests::capability_is_advertised
+        PASS [   0.040s] ( 55/342) querymt-agent-acp plans::plans_changed_tests::emptying_the_list_announces_empty_plans
+        PASS [   0.015s] ( 56/342) querymt-agent-acp relocated_tests::delegation_notifications_load_tests::live_translator_emits_camel_case_extension_notification
+        PASS [   0.032s] ( 57/342) querymt-agent-acp recorded_replay_tests::recorded_session_replays_to_the_same_updates
+        PASS [   0.018s] ( 58/342) querymt-agent-acp recorded_replay_tests::the_replay_fixture_covers_the_kinds_the_translator_matches
+        PASS [   0.061s] ( 59/342) querymt-agent-acp plans::plans_changed_tests::a_rewind_is_announced_even_though_its_event_is_ephemeral
+        PASS [   0.051s] ( 60/342) querymt-agent-acp plans::plans_changed_tests::lag_announces_a_plan_emptied_meanwhile
+        PASS [   0.055s] ( 61/342) querymt-agent-acp plans::plans_changed_tests::each_session_is_announced_independently
+        PASS [   0.016s] ( 62/342) querymt-agent-acp relocated_tests::delegation_notifications_load_tests::seeding_connection_history_preserves_live_delegation_completion
+        PASS [   0.057s] ( 63/342) querymt-agent-acp plans::plans_changed_tests::changed_plans_are_announced_once_and_repeats_are_skipped
+        PASS [   0.057s] ( 64/342) querymt-agent-acp plans::plans_changed_tests::events_that_are_not_a_todo_list_announce_nothing
+        PASS [   0.021s] ( 65/342) querymt-agent-acp relocated_tests::delegation_notifications_load_tests::seeding_history_enriches_lifecycle_behind_live_stage_watermark
+        PASS [   0.061s] ( 66/342) querymt-agent-acp plans::plans_changed_tests::lag_announces_the_plan_that_changed_meanwhile_and_not_the_replayed_past
+        PASS [   0.079s] ( 67/342) querymt-agent-acp relocated_tests::accounting_e2e_tests::mixed_scenario_agrees_across_runtime_restart_acp_and_export
+        PASS [   0.064s] ( 68/342) querymt-agent-acp relocated_tests::load_snapshot_tests::full_snapshot_carries_the_cursors_history_replay_announces
+        PASS [   0.073s] ( 69/342) querymt-agent-acp relocated_tests::load_snapshot_tests::snapshot_carries_the_windows_cursors
+        PASS [   0.157s] ( 70/342) querymt-agent-acp plans::plans_changed_tests::lag_without_a_plan_source_forgets_what_was_announced
+        PASS [   0.096s] ( 71/342) querymt-agent-acp session_core_conformance::cancelled_queued_delegation_agrees_live_and_after_a_load
+        PASS [   0.100s] ( 72/342) querymt-agent-acp session_core_conformance::delegations_agree_live_and_after_a_load
+        PASS [   0.183s] ( 73/342) querymt-agent-acp relocated_tests::prompt_usage_tests::fitted_size_announced_after_the_model_loads
+        PASS [   0.203s] ( 74/342) querymt-agent-acp relocated_tests::history_replay_tests::replay_keeps_the_id
+        PASS [   0.221s] ( 75/342) querymt-agent-acp relocated_tests::delegation_notifications_load_tests::load_delivers_completion_buffered_before_history_once
+        PASS [   0.017s] ( 76/342) querymt-agent-acp shared::cursor_scope_tests::client_with_cursors_and_compaction_keeps_every_cursor
+        PASS [   0.194s] ( 77/342) querymt-agent-acp relocated_tests::prompt_usage_tests::second_run_announces_the_window_again
+        PASS [   0.016s] ( 78/342) querymt-agent-acp shared::cursor_scope_tests::client_without_compaction_gets_no_compaction_cursor
+        PASS [   0.012s] ( 79/342) querymt-agent-acp shared::cursor_scope_tests::client_without_cursor_support_gets_no_cursor_key
+        PASS [   0.013s] ( 80/342) querymt-agent-acp shared::cursor_scope_tests::load_snapshot_is_scoped_inside_the_response_meta
+        PASS [   0.012s] ( 81/342) querymt-agent-acp shared::cursor_scope_tests::only_compaction_cursors_leave_no_empty_key
+        PASS [   0.014s] ( 82/342) querymt-agent-acp shared::cursor_scope_tests::other_extension_responses_are_untouched
+        PASS [   0.225s] ( 83/342) querymt-agent-acp relocated_tests::mcp_resume_tests::tools_changed::tool_settings_changed_between_turns
+        PASS [   0.013s] ( 84/342) querymt-agent-acp shared::session_update_tests::cancelled_and_stopped_runs_map_their_stop_reason
+        PASS [   0.013s] ( 85/342) querymt-agent-acp shared::session_update_tests::auxiliary_settlement_reuses_valid_main_context_and_keeps_usage_v1
+        PASS [   0.234s] ( 86/342) querymt-agent-acp relocated_tests::mcp_resume_tests::tools_changed::resume_without_a_server_change
+        PASS [   0.016s] ( 87/342) querymt-agent-acp shared::session_update_tests::attempt_start_alone_publishes_nothing
+        PASS [   0.123s] ( 88/342) querymt-agent-acp session_core_conformance::pending_stage_agrees_live_and_after_a_load
+        PASS [   0.015s] ( 89/342) querymt-agent-acp shared::session_update_tests::capability_is_omitted_or_null
+        PASS [   0.013s] ( 90/342) querymt-agent-acp shared::session_update_tests::capability_snapshot_covers_every_combination
+        PASS [   0.011s] ( 91/342) querymt-agent-acp shared::session_update_tests::capability_snapshot_treats_omitted_and_null_as_unsupported
+        PASS [   0.015s] ( 92/342) querymt-agent-acp shared::session_update_tests::capability_snapshot_is_isolated_between_connections
+        PASS [   0.016s] ( 93/342) querymt-agent-acp shared::session_update_tests::capability_snapshot_matches_documented_client_capabilities_json
+        PASS [   0.016s] ( 94/342) querymt-agent-acp shared::session_update_tests::capable_client_plan_lifecycle_create_update_remove_recreate
+        PASS [   0.014s] ( 95/342) querymt-agent-acp shared::session_update_tests::client_without_notice_support_receives_no_skill_notice
+        PASS [   0.250s] ( 96/342) querymt-agent-acp relocated_tests::mcp_resume_tests::tools_changed::servers_replaced_through_resume
+        PASS [   0.012s] ( 97/342) querymt-agent-acp shared::session_update_tests::clients_without_notice_support_get_no_stop_or_recovery_notice
+        PASS [   0.016s] ( 98/342) querymt-agent-acp shared::session_update_tests::clients_advertise_different_preview_capabilities
+        PASS [   0.014s] ( 99/342) querymt-agent-acp shared::session_update_tests::compaction_between_two_prompts
+        PASS [   0.015s] (100/342) querymt-agent-acp shared::session_update_tests::compaction_completion_projects_reduced_usage
+        PASS [   0.014s] (101/342) querymt-agent-acp shared::session_update_tests::compaction_events_round_trip_new_and_legacy_records
+        PASS [   0.013s] (102/342) querymt-agent-acp shared::session_update_tests::compaction_updates_require_capability_and_valid_ordering
+        PASS [   0.013s] (103/342) querymt-agent-acp shared::session_update_tests::duplicate_settlement_delivery_publishes_once
+        PASS [   0.014s] (104/342) querymt-agent-acp shared::session_update_tests::compaction_without_an_id
+        PASS [   0.015s] (105/342) querymt-agent-acp shared::session_update_tests::current_state_reflects_a_run_in_progress
+        PASS [   0.012s] (106/342) querymt-agent-acp shared::session_update_tests::emptied_todo_plan_patches_plans_to_null_and_unchanged_is_not_repeated
+        PASS [   0.014s] (107/342) querymt-agent-acp shared::session_update_tests::excluded_only_session_has_no_standard_cost
+        PASS [   0.012s] (108/342) querymt-agent-acp shared::session_update_tests::failed_and_cancelled_compactions_carry_only_valid_fields
+        PASS [   0.014s] (109/342) querymt-agent-acp shared::session_update_tests::existing_querymt_meta_keys_survive_the_run_id
+        PASS [   0.013s] (110/342) querymt-agent-acp shared::session_update_tests::history_ending_with_an_emptied_list_has_no_plan_to_remove_or_patch
+        PASS [   0.012s] (111/342) querymt-agent-acp shared::session_update_tests::legacy_client_keeps_full_replacement_plan_and_empty_plan
+        PASS [   0.013s] (112/342) querymt-agent-acp shared::session_update_tests::live_compaction_end_is_a_measurement_without_a_prior_usage_entry
+        PASS [   0.279s] (113/342) querymt-agent-acp relocated_tests::mcp_resume_tests::tools_changed::no_change_no_notification
+        PASS [   0.013s] (114/342) querymt-agent-acp shared::session_update_tests::live_compaction_reports_its_counts
+        PASS [   0.013s] (115/342) querymt-agent-acp shared::session_update_tests::live_terminal_compaction_carries_its_summary
+        PASS [   0.013s] (116/342) querymt-agent-acp shared::session_update_tests::live_updates_carry_the_run_id
+        PASS [   0.013s] (117/342) querymt-agent-acp shared::session_update_tests::live_updates_outside_a_run_carry_no_run_id
+        PASS [   0.011s] (118/342) querymt-agent-acp shared::session_update_tests::malformed_todowrite_does_not_patch_plans
+        PASS [   0.012s] (119/342) querymt-agent-acp shared::session_update_tests::long_problem_list_is_shortened_in_the_description_only
+        PASS [   0.012s] (120/342) querymt-agent-acp shared::session_update_tests::message_cursors_are_forkable
+        PASS [   0.012s] (121/342) querymt-agent-acp shared::session_update_tests::metadata_patches_cover_title_timestamp_omission_and_clear
+        PASS [   0.015s] (122/342) querymt-agent-acp shared::session_update_tests::malformed_todowrite_emits_nothing
+        PASS [   0.013s] (123/342) querymt-agent-acp shared::session_update_tests::manual_compaction_record_is_stamped_live_and_on_replay
+        PASS [   0.011s] (124/342) querymt-agent-acp shared::session_update_tests::mode_change_orders_current_mode_before_config_replacements
+        PASS [   0.013s] (125/342) querymt-agent-acp shared::session_update_tests::mixed_capability_clients_receive_only_supported_preview_variants
+        PASS [   0.307s] (126/342) querymt-agent-acp relocated_tests::mcp_resume_tests::second_client_replaces_the_list
+        PASS [   0.015s] (127/342) querymt-agent-acp shared::session_update_tests::model_switch_invalidates_prior_context_measurement
+        PASS [   0.015s] (128/342) querymt-agent-acp shared::session_update_tests::model_change_after_a_request
+        PASS [   0.012s] (129/342) querymt-agent-acp shared::session_update_tests::notices_are_gated_and_map_severity
+        PASS [   0.012s] (130/342) querymt-agent-acp shared::session_update_tests::notice_text_names_each_problem_path
+        PASS [   0.014s] (131/342) querymt-agent-acp shared::session_update_tests::multiple_updates_retain_order
+        PASS [   0.014s] (132/342) querymt-agent-acp shared::session_update_tests::no_measurement_before_the_compaction
+        PASS [   0.013s] (133/342) querymt-agent-acp shared::session_update_tests::output_limit_stop_and_recovery_become_live_notices_for_capable_clients
+        PASS [   0.012s] (134/342) querymt-agent-acp shared::session_update_tests::overlapping_waits_resolve_to_running_once
+        PASS [   0.013s] (135/342) querymt-agent-acp shared::session_update_tests::output_limit_stop_reports_max_tokens_without_querymt_meta
+        PASS [   0.012s] (136/342) querymt-agent-acp shared::session_update_tests::partial_budget_warning_follows_notice_capability_but_accounting_always_arrives
+        PASS [   0.011s] (137/342) querymt-agent-acp shared::session_update_tests::plan_replayed_from_history_is_removed_when_the_list_is_emptied
+        PASS [   0.018s] (138/342) querymt-agent-acp shared::session_update_tests::older_snapshot_cannot_resurrect_a_cleared_complete_total
+        PASS [   0.012s] (139/342) querymt-agent-acp shared::session_update_tests::prompted_run_reports_running_and_idle
+        PASS [   0.012s] (140/342) querymt-agent-acp shared::session_update_tests::provider_change_projects_model_identity_to_all_clients
+        PASS [   0.013s] (141/342) querymt-agent-acp shared::session_update_tests::prior_usage_adds_live_requests_inside_the_window_and_excludes_earlier_ones
+        PASS [   0.050s] (142/342) querymt-agent-acp shared::session_update_tests::load_snapshot_carries_authoritative_accounting_without_context_or_replay
+        PASS [   0.014s] (143/342) querymt-agent-acp shared::session_update_tests::reconcile_announces_a_changed_plan_and_nothing_else
+        PASS [   0.012s] (144/342) querymt-agent-acp shared::session_update_tests::replay_accounting_matches_live_for_the_same_records
+        PASS [   0.012s] (145/342) querymt-agent-acp shared::session_update_tests::replay_carries_the_same_run_id
+        PASS [   0.012s] (146/342) querymt-agent-acp shared::session_update_tests::reconcile_says_nothing_for_a_session_without_a_plan
+        PASS [   0.013s] (147/342) querymt-agent-acp shared::session_update_tests::repeated_window_announcement_keeps_the_measurement
+        PASS [   0.013s] (148/342) querymt-agent-acp shared::session_update_tests::replay_does_not_repeat_the_signal
+        PASS [   0.014s] (149/342) querymt-agent-acp shared::session_update_tests::replay_drops_obsolete_in_progress_compaction
+        PASS [   0.014s] (150/342) querymt-agent-acp shared::session_update_tests::replay_excludes_unsupported_preview_variants
+        PASS [   0.014s] (151/342) querymt-agent-acp shared::session_update_tests::replay_keeps_the_measurement_across_the_same_model
+        PASS [   0.012s] (152/342) querymt-agent-acp shared::session_update_tests::replay_pairs_legacy_compaction_terminal_with_stable_id
+        PASS [   0.011s] (153/342) querymt-agent-acp shared::session_update_tests::rewind_to_no_plan_removes_it_and_clears_the_patch
+        PASS [   0.013s] (154/342) querymt-agent-acp shared::session_update_tests::replay_materializes_only_current_state_with_stable_ids
+        PASS [   0.014s] (155/342) querymt-agent-acp shared::session_update_tests::replay_without_context_still_carries_accounting
+        PASS [   0.013s] (156/342) querymt-agent-acp shared::session_update_tests::rewind_to_the_plan_the_connection_already_has_is_not_patched_again
+        PASS [   0.015s] (157/342) querymt-agent-acp shared::session_update_tests::replay_sends_the_todo_plan_once
+        PASS [   0.015s] (158/342) querymt-agent-acp shared::session_update_tests::replay_reports_the_same_counts
+        PASS [   0.011s] (159/342) querymt-agent-acp shared::session_update_tests::scheduled_run_is_reported
+        PASS [   0.012s] (160/342) querymt-agent-acp shared::session_update_tests::seeded_history_keeps_the_context_a_compaction_reported
+        PASS [   0.013s] (161/342) querymt-agent-acp shared::session_update_tests::rewound_plan_replaces_the_plan_and_patches_plans_like_a_todowrite
+        PASS [   0.013s] (162/342) querymt-agent-acp shared::session_update_tests::seeding_history_keeps_a_plan_already_observed_live
+        PASS [   0.014s] (163/342) querymt-agent-acp shared::session_update_tests::selecting_the_same_model_again_keeps_the_measurement
+        PASS [   0.014s] (164/342) querymt-agent-acp shared::session_update_tests::seeding_from_load_snapshot_restores_reducer_accounting
+        PASS [   0.012s] (165/342) querymt-agent-acp shared::session_update_tests::slash_commands_changed_becomes_available_commands_update
+        PASS [   0.012s] (166/342) querymt-agent-acp shared::session_update_tests::skill_notice_carries_severity_and_the_complete_list
+        PASS [   0.012s] (167/342) querymt-agent-acp shared::session_update_tests::state_updates_carry_the_host_time_of_the_event
+        PASS [   0.013s] (168/342) querymt-agent-acp shared::session_update_tests::steering_prompt_joins_the_running_run
+        PASS [   0.015s] (169/342) querymt-agent-acp shared::session_update_tests::session_update_discriminators_match_acp_v1_wire_shape
+        PASS [   0.015s] (170/342) querymt-agent-acp shared::session_update_tests::short_run_is_not_coalesced
+        PASS [   0.013s] (171/342) querymt-agent-acp shared::session_update_tests::stop_and_recovery_notices_are_not_replayed
+        PASS [   0.012s] (172/342) querymt-agent-acp shared::session_update_tests::usage_is_suppressed_when_limit_is_unknown
+        PASS [   0.013s] (173/342) querymt-agent-acp shared::session_update_tests::unknown_context_delivers_accounting_through_metadata_only_session_info
+        PASS [   0.014s] (174/342) querymt-agent-acp shared::session_update_tests::todowrite_patches_only_the_plans_key_on_an_active_session
+        PASS [   0.014s] (175/342) querymt-agent-acp shared::session_update_tests::tool_call_cursors_are_not_forkable
+        PASS [   0.013s] (176/342) querymt-agent-acp shared::session_update_tests::usage_materialized_replay_matches_live_metadata_and_marks_missing_requests
+        PASS [   0.011s] (177/342) querymt-agent-acp shared::session_update_tests::usage_metadata_separates_normalized_categories_and_replaces_totals
+        PASS [   0.012s] (178/342) querymt-agent-acp shared::session_update_tests::usage_restores_from_load_snapshot_without_resetting_live_state
+        PASS [   0.015s] (179/342) querymt-agent-acp shared::session_update_tests::untransferred_history_limit_survives_live_accounting_updates
+        PASS [   0.015s] (180/342) querymt-agent-acp shared::session_update_tests::usage_seed_merges_history_and_live_events_without_double_counting
+        PASS [   0.012s] (181/342) querymt-agent-acp shared::session_update_tests::waiting_for_permission
+        PASS [   0.013s] (182/342) querymt-agent-acp shared::session_update_tests::usage_state_is_cleared_on_session_close
+        PASS [   0.011s] (183/342) querymt-agent-acp shared::tests::cancelled_todos_are_omitted_from_plan
+        PASS [   0.012s] (184/342) querymt-agent-acp shared::tests::assistant_updates_preserve_message_id
+        PASS [   0.014s] (185/342) querymt-agent-acp shared::session_update_tests::usage_uses_latest_limit_and_includes_cost_and_cached_tokens
+        PASS [   0.011s] (186/342) querymt-agent-acp shared::tests::elicitation_resolved_produces_no_acp_notification_or_replay_update
+        PASS [   0.011s] (187/342) querymt-agent-acp shared::tests::elicitation_request_rejects_unknown_property_types
+        PASS [   0.012s] (188/342) querymt-agent-acp shared::tests::elicitation_request_accepts_supported_property_types
+        PASS [   0.013s] (189/342) querymt-agent-acp shared::tests::input_lifecycle_events_translate_to_input_state_notifications
+        PASS [   0.403s] (190/342) querymt-agent-acp relocated_tests::mcp_tool_tests::is_error_result_is_a_failed_tool_call_with_server_text
+        PASS [   0.039s] (191/342) querymt-agent-acp shared::tests::failed_remote_attachment_hook_rolls_back_only_new_ownership
+        PASS [   0.014s] (192/342) querymt-agent-acp shared::tests::live_prompt_blocks_preserve_order_and_share_message_id
+        PASS [   0.055s] (193/342) querymt-agent-acp shared::session_update_tests::windowed_load_seeds_whole_session_usage_and_live_requests_add_to_it
+        PASS [   0.038s] (194/342) querymt-agent-acp shared::tests::failed_session_load_hook_rolls_back_only_new_ownership
+        PASS [   0.013s] (195/342) querymt-agent-acp shared::tests::live_translator_forwards_non_streaming_stored_message
+        PASS [   0.064s] (196/342) querymt-agent-acp shared::tests::concurrent_input_extensions_keep_successful_session_ownership
+        PASS [   0.011s] (197/342) querymt-agent-acp shared::tests::live_translator_skips_empty_thinking_delta
+        PASS [   0.014s] (198/342) querymt-agent-acp shared::tests::live_translator_forwards_thinking_delta_as_agent_thought_chunk
+        PASS [   0.068s] (199/342) querymt-agent-acp shared::tests::concurrent_dispatch_keeps_cancel_unblocked_by_prompt
+        PASS [   0.011s] (200/342) querymt-agent-acp shared::tests::live_translator_suppresses_stored_message_after_streaming_delta
+        PASS [   0.040s] (201/342) querymt-agent-acp shared::tests::lifecycle_response_survives_bridge_attachment_failure
+        PASS [   0.014s] (202/342) querymt-agent-acp shared::tests::malformed_todowrite_arguments_do_not_emit_update
+        PASS [   0.014s] (203/342) querymt-agent-acp shared::tests::mode_config_option_contains_expected_shape
+        PASS [   0.014s] (204/342) querymt-agent-acp shared::tests::mesh_notification_builders_use_expected_methods
+        PASS [   0.014s] (205/342) querymt-agent-acp shared::tests::non_todo_tools_still_emit_tool_call_updates
+        PASS [   0.020s] (206/342) querymt-agent-acp shared::tests::otel_trace_tests::run_with_acp_span_extension
+        PASS [   0.021s] (207/342) querymt-agent-acp shared::tests::otel_trace_tests::run_with_acp_span_has_rpc_attributes
+        PASS [   0.017s] (208/342) querymt-agent-acp shared::tests::otel_trace_tests::run_with_acp_span_new_session
+        PASS [   0.022s] (209/342) querymt-agent-acp shared::tests::otel_trace_tests::run_with_acp_span_load_session
+        PASS [   0.017s] (210/342) querymt-agent-acp shared::tests::otel_trace_tests::run_with_acp_span_traceparent_sets_parent
+        PASS [   0.012s] (211/342) querymt-agent-acp shared::tests::progress_text_formats
+        PASS [   0.022s] (212/342) querymt-agent-acp shared::tests::otel_trace_tests::run_with_acp_span_no_traceparent_creates_root_span
+        PASS [   0.013s] (213/342) querymt-agent-acp shared::tests::prompt_received_preserves_message_id
+        PASS [   0.012s] (214/342) querymt-agent-acp shared::tests::prompt_response_json::cancelled_serializes_to_acp_json
+        PASS [   0.033s] (215/342) querymt-agent-acp shared::tests::otel_trace_tests::run_with_acp_span_marks_failed_requests
+        PASS [   0.012s] (216/342) querymt-agent-acp shared::tests::prompt_response_json::end_turn_serializes_to_acp_json
+        PASS [   0.013s] (217/342) querymt-agent-acp shared::tests::prompt_response_json::max_tokens_serializes_to_acp_json
+        PASS [   0.013s] (218/342) querymt-agent-acp shared::tests::prompt_response_json::max_turn_requests_serializes_to_acp_json
+        PASS [   0.017s] (219/342) querymt-agent-acp shared::tests::prompt_response_json::refusal_serializes_to_acp_json
+        PASS [   0.013s] (220/342) querymt-agent-acp shared::tests::querymt_ext_request_keeps_params
+        PASS [   0.012s] (221/342) querymt-agent-acp shared::tests::reasoning_effort_config_option_auto_when_none
+        PASS [   0.015s] (222/342) querymt-agent-acp shared::tests::querymt_ext_request_drops_the_wire_underscore_only_for_querymt
+        PASS [   0.015s] (223/342) querymt-agent-acp shared::tests::rejected_input_extension_rolls_back_only_new_session_ownership
+        PASS [   0.015s] (224/342) querymt-agent-acp shared::tests::reasoning_effort_config_option_contains_expected_shape
+        PASS [   0.015s] (225/342) querymt-agent-acp shared::tests::remote_attach_extension_records_session_owner_with_snake_case_payload
+        PASS [   0.015s] (226/342) querymt-agent-acp shared::tests::remote_create_session_records_session_owner_from_snake_case_response
+        PASS [   0.016s] (227/342) querymt-agent-acp shared::tests::remote_attached_session_id_covers_attach_and_attached_create_only
+        PASS [   0.011s] (228/342) querymt-agent-acp shared::tests::replay_projects_each_summary_part_as_its_own_thought_chunk
+        PASS [   0.012s] (229/342) querymt-agent-acp shared::tests::replay_agent_events_emit_session_notifications
+        PASS [   0.012s] (230/342) querymt-agent-acp shared::tests::replay_translation_skips_streaming_deltas
+        PASS [   0.011s] (231/342) querymt-agent-acp shared::tests::replayed_prompt_command_keeps_its_record
+        PASS [   0.011s] (232/342) querymt-agent-acp shared::tests::rpc_error_response_omits_result_field
+        PASS [   0.010s] (233/342) querymt-agent-acp shared::tests::rpc_message_deserializes_notification_without_id
+        PASS [   0.013s] (234/342) querymt-agent-acp shared::tests::replay_uses_persisted_structured_prompt_blocks_when_available
+        PASS [   0.037s] (235/342) querymt-agent-acp shared::tests::remote_create_without_attach_skips_remote_attach_hook
+        PASS [   0.012s] (236/342) querymt-agent-acp shared::tests::session_load_records_session_owner_for_live_updates
+        PASS [   0.014s] (237/342) querymt-agent-acp shared::tests::session_close_rpc_forwards_to_send_agent
+        PASS [   0.015s] (238/342) querymt-agent-acp shared::tests::session_cancel_notification_dispatches_without_response
+        PASS [   0.011s] (239/342) querymt-agent-acp shared::tests::session_load_snapshot_capability::omitted_capability_defaults_to_replay
+        PASS [   0.014s] (240/342) querymt-agent-acp shared::tests::session_load_snapshot_capability::legacy_version_key_is_accepted
+        PASS [   0.013s] (241/342) querymt-agent-acp shared::tests::session_load_snapshot_capability::unknown_or_malformed_epochs_fall_back_to_replay
+        PASS [   0.015s] (242/342) querymt-agent-acp shared::tests::session_load_snapshot_capability::supported_epoch_opts_into_snapshot_history
+        PASS [   0.096s] (243/342) querymt-agent-acp shared::tests::prompt_rejects_bridge_attachment_failure_before_execution
+        PASS [   0.041s] (244/342) querymt-agent-acp shared::tests::session_ext_requests_register_session_ownership
+        PASS [   0.198s] (245/342) querymt-agent-acp shared::tests::dispatch_rpc_message_replays_load_history_before_response
+        PASS [   0.184s] (246/342) querymt-agent-acp shared::tests::idle_runtime_reply_waits_for_ordered_session_updates
+        PASS [   0.014s] (247/342) querymt-agent-acp shared::tests::session_subscriptions_support_multiple_connections_and_cleanup
+        PASS [   0.014s] (248/342) querymt-agent-acp shared::tests::set_config_option_rpc_forwards_to_send_agent
+        PASS [   0.015s] (249/342) querymt-agent-acp shared::tests::session_new_rpc_dispatches_to_agent_new_session
+        PASS [   0.012s] (250/342) querymt-agent-acp shared::tests::todo_tool_start_translates_to_plan_update
+        PASS [   0.012s] (251/342) querymt-agent-acp shared::tests::tool_call_progress_maps_to_in_progress_update_and_is_not_replayed
+        PASS [   0.013s] (252/342) querymt-agent-acp shared::tests::unknown_session_errors_are_recognized
+        PASS [   0.014s] (253/342) querymt-agent-acp shared::tests::todo_tools_do_not_emit_tool_call_end_updates
+        PASS [   0.015s] (254/342) querymt-agent-acp snapshot_view::tests::a_response_without_a_snapshot_has_no_view
+        PASS [   0.017s] (255/342) querymt-agent-acp snapshot_view::tests::a_run_id_is_absent_when_the_session_is_idle
+        PASS [   0.018s] (256/342) querymt-agent-acp snapshot_view::tests::a_snapshot_without_events_has_no_history_but_still_a_cut_and_run
+        PASS [   0.013s] (257/342) querymt-agent-acp snapshot_view::tests::an_undecodable_seeding_event_makes_the_history_partial
+        PASS [   0.012s] (258/342) querymt-agent-acp snapshot_view::tests::delegate_stages_are_read_from_the_tool_call_updates
+        PASS [   0.562s] (259/342) querymt-agent-acp session_core_conformance::active_time_agrees_live_and_after_a_load
+        PASS [   0.012s] (260/342) querymt-agent-acp snapshot_view::tests::only_seeding_kinds_are_decoded
+        PASS [   0.012s] (261/342) querymt-agent-acp snapshot_view::tests::the_cut_is_the_newest_event_of_every_kind
+        PASS [   0.012s] (262/342) querymt-agent-acp snapshot_view::tests::untransferred_history_is_read_from_the_accounting_reasons
+        PASS [   0.013s] (263/342) querymt-agent-acp snapshot_view::tests::the_summary_is_read_only_for_a_partial_window
+        PASS [   0.478s] (264/342) querymt-agent-acp session_core_conformance::snapshot_and_replay_produce_the_same_turns
+        PASS [   0.046s] (265/342) querymt-agent-acp stdio::stdio_tests::a_held_event_before_the_cut_is_not_sent
+        PASS [   0.045s] (266/342) querymt-agent-acp stdio::stdio_tests::current_state_after_a_load
+        PASS [   0.047s] (267/342) querymt-agent-acp stdio::stdio_tests::delegate_assignment_invalidation_uses_typed_stdio_bridge
+        PASS [   0.528s] (268/342) querymt-agent-acp session_core_conformance::snapshot_and_live_stream_produce_the_same_turns
+        PASS [   0.053s] (269/342) querymt-agent-acp stdio::stdio_tests::corrupt_tool_result_does_not_fail_session_update_replay
+        PASS [   0.043s] (270/342) querymt-agent-acp stdio::stdio_tests::delegation_update_uses_typed_ext_notification_bridge
+        PASS [   0.012s] (271/342) querymt-agent-acp stdio::stdio_tests::native_elicitation_preserves_decline_and_cancel_actions
+        PASS [   0.015s] (272/342) querymt-agent-acp stdio::stdio_tests::native_elicitation_rejects_invalid_schema
+        PASS [   0.014s] (273/342) querymt-agent-acp stdio::stdio_tests::native_elicitation_request_preserves_scope_schema_and_metadata
+        PASS [   0.122s] (274/342) querymt-agent-acp shutdown::tests::test_signal_does_not_complete_immediately
+        PASS [   0.333s] (275/342) querymt-agent-acp shared::tests::dispatch_rpc_message_sends_slash_catalog_after_response
+        PASS [   0.050s] (276/342) querymt-agent-acp stdio::stdio_tests::input_state_uses_typed_ext_notification_bridge
+        PASS [   0.015s] (277/342) querymt-agent-acp stdio::stdio_tests::outbound_workspace_query_preserves_wire_extension_method
+        PASS [   0.051s] (278/342) querymt-agent-acp stdio::stdio_tests::message_streaming_at_the_load_arrives_in_full
+        PASS [   0.011s] (279/342) querymt-agent-acp stdio::stdio_tests::session_load_replay_preserves_structured_prompt_order_and_message_id
+        PASS [   0.029s] (280/342) querymt-agent-acp stdio::stdio_tests::native_elicitation_round_trip_uses_typed_acp_request
+        PASS [   0.014s] (281/342) querymt-agent-acp stdio::stdio_tests::session_load_replay_preserves_structured_steering_order_and_message_id
+        PASS [   0.014s] (282/342) querymt-agent-acp stdio::stdio_tests::spawned_prompt_handler_keeps_cancel_unblocked
+        PASS [   0.217s] (283/342) querymt-agent-acp shared::tests::session_load_replays_materialized_updates_for_connection_capabilities
+        PASS [   0.018s] (284/342) querymt-agent-acp stdio::stdio_tests::stdin_eof_ends_the_connection_while_the_bridge_is_open
+        PASS [   0.041s] (285/342) querymt-agent-acp stdio::stdio_tests::run_state_updates_arrive_in_order_through_the_bridge
+        PASS [   0.049s] (286/342) querymt-agent-acp stdio::stdio_tests::reasoning_streaming_at_the_load_arrives_in_full
+        PASS [   0.012s] (287/342) querymt-agent-acp stdio::stdio_tests::stdio_forwards_mesh_invalidation_after_lag_without_forwarding_unrelated_updates
+        PASS [   0.012s] (288/342) querymt-agent-acp subagent_updates_tests::cancel_capability_is_withdrawn_after_completion
+        PASS [   0.051s] (289/342) querymt-agent-acp stdio::stdio_tests::replay_corrects_stale_metadata_without_adding_patches
+        PASS [   0.093s] (290/342) querymt-agent-acp stdio::stdio_tests::load_during_a_run_continues_seamlessly
+        PASS [   0.012s] (291/342) querymt-agent-acp subagent_updates_tests::child_announced_before_the_tool_call_id_is_known
+        PASS [   0.017s] (292/342) querymt-agent-acp subagent_updates_tests::cancellation_reports_idle_and_a_failed_tool_call
+        PASS [   0.015s] (293/342) querymt-agent-acp subagent_updates_tests::child_is_announced_before_its_events
+        PASS [   0.012s] (294/342) querymt-agent-acp subagent_updates_tests::client_without_the_subagents_capability
+        PASS [   0.013s] (295/342) querymt-agent-acp subagent_updates_tests::child_is_announced_before_its_events_when_its_first_event_comes_first
+        PASS [   0.012s] (296/342) querymt-agent-acp subagent_updates_tests::client_without_the_subagents_capability_gets_no_delegation_stage
+        PASS [   0.012s] (297/342) querymt-agent-acp subagent_updates_tests::clients_advertise_different_preview_capabilities_for_subagents
+        PASS [   0.038s] (298/342) querymt-agent-acp stdio::stdio_tests::stdio_transport_error_keeps_original_elicitation_waiter_pending
+        PASS [   0.013s] (299/342) querymt-agent-acp subagent_updates_tests::completion_reports_idle
+        PASS [   0.014s] (300/342) querymt-agent-acp subagent_updates_tests::completion_leaves_the_tool_call_completed
+        PASS [   0.012s] (301/342) querymt-agent-acp subagent_updates_tests::delegation_cancelled_while_queued_clears_its_stage
+        PASS [   0.012s] (302/342) querymt-agent-acp subagent_updates_tests::delegation_before_its_fork_has_no_subagent_update
+        PASS [   0.011s] (303/342) querymt-agent-acp subagent_updates_tests::delegation_that_ends_without_a_reported_stage_sends_nothing
+        PASS [   0.012s] (304/342) querymt-agent-acp subagent_updates_tests::delegation_that_fails_before_its_child_clears_its_stage
+        PASS [   0.012s] (305/342) querymt-agent-acp subagent_updates_tests::delegation_without_a_tool_call_reports_no_stage
+        PASS [   0.011s] (306/342) querymt-agent-acp subagent_updates_tests::failure_without_the_subagents_capability_leaves_the_tool_call_alone
+        PASS [   0.013s] (307/342) querymt-agent-acp subagent_updates_tests::failure_reports_idle_and_a_failed_tool_call
+        PASS [   0.229s] (308/342) querymt-agent-acp shared::tests::skill_problem_notice_is_not_replayed_on_session_load
+        PASS [   0.013s] (309/342) querymt-agent-acp subagent_updates_tests::lag_recovery_clears_the_stage_of_a_delegation_that_ended_meanwhile
+        PASS [   0.011s] (310/342) querymt-agent-acp subagent_updates_tests::lag_recovery_without_the_subagents_capability_sends_no_stage
+        PASS [   0.013s] (311/342) querymt-agent-acp subagent_updates_tests::queued_delegation_is_reported_on_its_tool_call
+        PASS [   0.011s] (312/342) querymt-agent-acp subagent_updates_tests::replay_fails_the_tool_call_of_a_failed_or_cancelled_delegation
+        PASS [   0.014s] (313/342) querymt-agent-acp subagent_updates_tests::repeated_stage_is_sent_once
+        PASS [   0.013s] (314/342) querymt-agent-acp subagent_updates_tests::selected_model_is_reported_in_metadata
+        PASS [   0.012s] (315/342) querymt-agent-acp subagent_updates_tests::slot_acquired_is_reported_before_the_child_exists
+        PASS [   0.014s] (316/342) querymt-agent-acp subagent_updates_tests::replay_restores_completed_delegations
+        PASS [   0.013s] (317/342) querymt-agent-acp subagent_updates_tests::stage_from_a_load_is_cleared_for_a_delegation_requested_before_the_window
+        PASS [   0.013s] (318/342) querymt-agent-acp subagent_updates_tests::stage_from_a_load_is_cleared_when_the_delegation_is_cancelled
+        PASS [   0.013s] (319/342) querymt-agent-acp subagent_updates_tests::stage_from_a_load_is_not_sent_again
+        PASS [   0.044s] (320/342) querymt-agent-acp subagent_updates_tests::full_load_of_a_queued_delegation_then_cancel_clears_the_stage
+        PASS [   0.013s] (321/342) querymt-agent-acp subagent_updates_tests::verification_is_reported_as_running_with_a_stage
+        PASS [   0.014s] (322/342) querymt-agent-acp subagent_updates_tests::tool_call_gains_a_session_reference
+        PASS [   0.017s] (323/342) querymt-agent-acp subagent_updates_tests::stage_from_a_load_without_events_is_recorded_too
+        PASS [   0.013s] (324/342) querymt-agent-acp transport::tests::test_display
+        PASS [   0.043s] (325/342) querymt-agent-acp subagent_updates_tests::snapshot_omits_a_delegation_that_ended_without_a_child
+        PASS [   0.042s] (326/342) querymt-agent-acp subagent_updates_tests::snapshot_shows_a_queued_delegation
+        PASS [   0.011s] (327/342) querymt-agent-acp transport::tests::test_is_stdio
+        PASS [   0.045s] (328/342) querymt-agent-acp subagent_updates_tests::snapshot_omits_delegations_that_have_a_child
+        PASS [   0.332s] (329/342) querymt-agent-acp shared::tests::session_fork_advertises_slash_commands_for_the_new_session
+        PASS [   0.043s] (330/342) querymt-agent-acp subagent_updates_tests::snapshot_shows_a_running_delegation
+        PASS [   0.015s] (331/342) querymt-agent-acp transport::tests::test_is_websocket
+        PASS [   0.013s] (332/342) querymt-agent-acp transport::tests::test_parse_empty_websocket
+        PASS [   0.012s] (333/342) querymt-agent-acp transport::tests::test_parse_invalid
+        PASS [   0.014s] (334/342) querymt-agent-acp transport::tests::test_parse_stdio
+        PASS [   0.011s] (335/342) querymt-agent-acp transport::tests::test_websocket_addr
+        PASS [   0.011s] (336/342) querymt-agent-acp transport::tests::test_parse_wss_not_supported
+        PASS [   0.012s] (337/342) querymt-agent-acp transport::tests::test_parse_websocket
+        PASS [   0.131s] (338/342) querymt-agent-acp stdio::stdio_tests::stdio_forwarder_recovers_from_broadcast_lag_in_order
+        PASS [   0.317s] (339/342) querymt-agent-acp shared::tests::session_new_load_and_resume_advertise_slash_commands
+        PASS [   0.308s] (340/342) querymt-agent-acp stdio::stdio_tests::live_and_replayed_metadata_agree_with_persisted_titles
+        PASS [   0.777s] (341/342) querymt-agent-acp shared::session_update_tests::usage_snapshot_includes_requests_beyond_old_journal_cap
+        PASS [  14.986s] (342/342) querymt-agent-acp shared::tests::session_load_snapshot_capability::snapshot_capable_load_skips_history_replay_and_returns_snapshot
+────────────
+     Summary [  15.702s] 342 tests run: 342 passed, 1 skipped

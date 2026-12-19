@@ -41,7 +41,18 @@ jobs:
       knowledge: ${{ steps.affected.outputs.knowledge }}
       sqlite: ${{ steps.affected.outputs.sqlite }}
       services: ${{ steps.affected.outputs.services }}
-      runtime: ${{ steps.affected.outputs.runtime }}
+      config: ${{ steps.affected.outputs.config }}
+      kernel: ${{ steps.affected.outputs.kernel }}
+      mesh: ${{ steps.affected.outputs.mesh }}
+      scheduler: ${{ steps.affected.outputs.scheduler }}
+      hooks: ${{ steps.affected.outputs.hooks }}
+      worktree: ${{ steps.affected.outputs.worktree }}
+      delegation: ${{ steps.affected.outputs.delegation }}
+      acp: ${{ steps.affected.outputs.acp }}
+      middleware: ${{ steps.affected.outputs.middleware }}
+      skills: ${{ steps.affected.outputs.skills }}
+      dotagents: ${{ steps.affected.outputs.dotagents }}
+      providers: ${{ steps.affected.outputs.providers }}
       agent: ${{ steps.affected.outputs.agent }}
       test_args: ${{ steps.affected.outputs.test_args }}
       features: ${{ steps.affected.outputs.features }}
@@ -82,14 +93,38 @@ jobs:
             services:
               - 'crates/agent-services/**'
               - 'crates/querymt-utils/**'
-            runtime:
-              - 'crates/agent-runtime/**'
+            config:
+              - 'crates/agent-config/**'
+              # config depends on querymt-remote (config/mesh.rs)
+              - 'crates/querymt-remote/**'
+            kernel:
+              - 'crates/agent-kernel/**'
               - 'crates/querymt-remote/**'
               - 'crates/provider-common/**'
+            mesh:
+              - 'crates/agent-mesh/**'
+            scheduler:
+              - 'crates/agent-scheduler/**'
+            delegation:
+              - 'crates/agent-delegation/**'
+            acp:
+              - 'crates/agent-acp/**'
+            middleware:
+              - 'crates/agent-middleware/**'
+            skills:
+              - 'crates/agent-skills/**'
+            dotagents:
+              - 'crates/agent-dotagents/**'
+            providers:
+              - 'crates/agent-providers/**'
+            hooks:
+              - 'crates/agent-hooks/**'
+            worktree:
+              - 'crates/agent-worktree/**'
             agent:
               - 'crates/agent/**'
             agent_read:
-              # runtime tests read these by relative path
+              # kernel tests read these by relative path
               - 'crates/agent/src/**'
               - 'crates/agent/examples/**'
             corpus:
@@ -97,7 +132,7 @@ jobs:
               - 'crates/*/knowledge/**'
               - 'openspec/specs/**'
             docs:
-              # doc-sync tests in services/runtime read these by relative path
+              # doc-sync tests in services/kernel read these by relative path
               - 'docs/docs/agent/**'
               - 'scripts/testdata/**'
 
@@ -112,12 +147,35 @@ jobs:
           F_KNOWLEDGE: ${{ steps.filter.outputs.knowledge }}
           F_SQLITE: ${{ steps.filter.outputs.sqlite }}
           F_SERVICES: ${{ steps.filter.outputs.services }}
-          F_RUNTIME: ${{ steps.filter.outputs.runtime }}
+          F_CONFIG: ${{ steps.filter.outputs.config }}
+          F_KERNEL: ${{ steps.filter.outputs.kernel }}
+          F_MESH: ${{ steps.filter.outputs.mesh }}
+          F_SCHEDULER: ${{ steps.filter.outputs.scheduler }}
+          F_HOOKS: ${{ steps.filter.outputs.hooks }}
+          F_WORKTREE: ${{ steps.filter.outputs.worktree }}
+          F_DELEGATION: ${{ steps.filter.outputs.delegation }}
+          F_ACP: ${{ steps.filter.outputs.acp }}
+          F_MIDDLEWARE: ${{ steps.filter.outputs.middleware }}
+          F_SKILLS: ${{ steps.filter.outputs.skills }}
+          F_DOTAGENTS: ${{ steps.filter.outputs.dotagents }}
+          F_PROVIDERS: ${{ steps.filter.outputs.providers }}
           F_AGENT: ${{ steps.filter.outputs.agent }}
           F_AGENT_READ: ${{ steps.filter.outputs.agent_read }}
           F_CORPUS: ${{ steps.filter.outputs.corpus }}
           F_DOCS: ${{ steps.filter.outputs.docs }}
+        # `-eo pipefail`: a failing script is not masked by `tee`.
+        shell: bash
         run: bash scripts/ci-agent-affected.sh | tee -a "$GITHUB_STEP_SUMMARY"
+
+      # The kernel boundary (design D15 of split-runtime-into-kernel-and-extensions):
+      # line budget, package edges, the committed list of the kernel's public items
+      # and the test-support items. Plain Python, no
+      # build, so it runs on every change and not only for the packages affected.
+      - name: Check the agent kernel boundary
+        # `shell: bash` runs with `-eo pipefail`, so a failing check is not
+        # masked by `tee` (the default shell has no pipefail).
+        shell: bash
+        run: python3 scripts/check-agent-kernel.py | tee -a "$GITHUB_STEP_SUMMARY"
 
   # One clippy run over every affected package with the same package and feature
   # selection as the test job. A single job (instead of one per layer group) pays
@@ -150,8 +208,8 @@ jobs:
   # Each package must build on its own with only the features it declares. The
   # workspace-hack crate unifies third-party features across the stack and would
   # hide a missing feature, so it is disabled here (only in this job's checkout).
-  # Packages are grouped into two jobs (`lower`: protocol..services, `upper`:
-  # runtime and agent; see scripts/ci-agent-affected.sh) so the setup and the
+  # Packages are grouped into two jobs (`lower`: protocol..config, `upper`:
+  # kernel, scheduler and agent; see scripts/ci-agent-affected.sh) so the setup and the
   # `cargo hakari disable` are paid twice, not once per package.
   standalone:
     name: Standalone (${{ matrix.name }})
@@ -171,7 +229,7 @@ jobs:
         with:
           cache-key: agent-standalone
           # Both groups share this entry and whichever finishes first would save
-          # it. `upper` (runtime + agent) builds most of the shared dependencies,
+          # it. `upper` (kernel + agent) builds most of the shared dependencies,
           # and on main pushes every group runs, so let only `upper` write it.
           save-cache: ${{ matrix.name == 'upper' }}
 
@@ -208,6 +266,29 @@ jobs:
               exit 1
             fi
           done
+
+      # The kernel and the configuration must not reach the mesh transport (task
+      # 10.8: querymt-remote keeps kameo's `remote` behind `kameo-mesh`, and the
+      # kernel leaves the stop reason of a lost peer to kameo's default). The
+      # workspace-hack lists these crates, so it is pruned; with it disabled here,
+      # this is the check that no normal edge of either package leads to them.
+      # It runs once, in `upper`: a config change also marks the kernel
+      # (scripts/ci-agent-affected.sh), so `upper` is in the matrix whenever
+      # either package is.
+      - name: Check querymt-agent-kernel and querymt-agent-config dependency exclusions
+        if: ${{ matrix.name == 'upper' && (needs.detect.outputs.kernel == 'true' || needs.detect.outputs.config == 'true') }}
+        run: |
+          failed=0
+          for package in querymt-agent-kernel querymt-agent-config; do
+            tree="$(cargo tree --package "$package" --edges normal --prune querymt-workspace-hack)"
+            for forbidden in libp2p libp2p-iroh iroh iroh-relay iroh-metrics noq noq-proto; do
+              if [[ "$tree" == *"── ${forbidden} v"* ]]; then
+                echo "$package must not depend on ${forbidden}" >&2
+                failed=1
+              fi
+            done
+          done
+          exit "$failed"
 
       - name: Check standalone builds
         env:
@@ -369,13 +450,112 @@ jobs:
           flags: agent-services
           fail_ci_if_error: false
 
-      - name: Upload coverage (runtime)
-        if: ${{ needs.detect.outputs.runtime == 'true' }}
+      - name: Upload coverage (config)
+        if: ${{ needs.detect.outputs.config == 'true' }}
         uses: codecov/codecov-action@v7
         with:
           token: ${{ secrets.CODECOV_TOKEN }}
-          files: ./coverage/codecov-querymt-agent-runtime.json
-          flags: agent-runtime
+          files: ./coverage/codecov-querymt-agent-config.json
+          flags: agent-config
+          fail_ci_if_error: false
+
+      - name: Upload coverage (kernel)
+        if: ${{ needs.detect.outputs.kernel == 'true' }}
+        uses: codecov/codecov-action@v7
+        with:
+          token: ${{ secrets.CODECOV_TOKEN }}
+          files: ./coverage/codecov-querymt-agent-kernel.json
+          flags: agent-kernel
+          fail_ci_if_error: false
+
+      - name: Upload coverage (mesh)
+        if: ${{ needs.detect.outputs.mesh == 'true' }}
+        uses: codecov/codecov-action@v7
+        with:
+          token: ${{ secrets.CODECOV_TOKEN }}
+          files: ./coverage/codecov-querymt-agent-mesh.json
+          flags: agent-mesh
+          fail_ci_if_error: false
+
+      - name: Upload coverage (scheduler)
+        if: ${{ needs.detect.outputs.scheduler == 'true' }}
+        uses: codecov/codecov-action@v7
+        with:
+          token: ${{ secrets.CODECOV_TOKEN }}
+          files: ./coverage/codecov-querymt-agent-scheduler.json
+          flags: agent-scheduler
+          fail_ci_if_error: false
+
+      - name: Upload coverage (hooks)
+        if: ${{ needs.detect.outputs.hooks == 'true' }}
+        uses: codecov/codecov-action@v7
+        with:
+          token: ${{ secrets.CODECOV_TOKEN }}
+          files: ./coverage/codecov-querymt-agent-hooks.json
+          flags: agent-hooks
+          fail_ci_if_error: false
+
+      - name: Upload coverage (worktree)
+        if: ${{ needs.detect.outputs.worktree == 'true' }}
+        uses: codecov/codecov-action@v7
+        with:
+          token: ${{ secrets.CODECOV_TOKEN }}
+          files: ./coverage/codecov-querymt-agent-worktree.json
+          flags: agent-worktree
+          fail_ci_if_error: false
+
+      - name: Upload coverage (delegation)
+        if: ${{ needs.detect.outputs.delegation == 'true' }}
+        uses: codecov/codecov-action@v7
+        with:
+          token: ${{ secrets.CODECOV_TOKEN }}
+          files: ./coverage/codecov-querymt-agent-delegation.json
+          flags: agent-delegation
+          fail_ci_if_error: false
+
+      - name: Upload coverage (acp)
+        if: ${{ needs.detect.outputs.acp == 'true' }}
+        uses: codecov/codecov-action@v7
+        with:
+          token: ${{ secrets.CODECOV_TOKEN }}
+          files: ./coverage/codecov-querymt-agent-acp.json
+          flags: agent-acp
+          fail_ci_if_error: false
+
+      - name: Upload coverage (middleware)
+        if: ${{ needs.detect.outputs.middleware == 'true' }}
+        uses: codecov/codecov-action@v7
+        with:
+          token: ${{ secrets.CODECOV_TOKEN }}
+          files: ./coverage/codecov-querymt-agent-middleware.json
+          flags: agent-middleware
+          fail_ci_if_error: false
+
+      - name: Upload coverage (skills)
+        if: ${{ needs.detect.outputs.skills == 'true' }}
+        uses: codecov/codecov-action@v7
+        with:
+          token: ${{ secrets.CODECOV_TOKEN }}
+          files: ./coverage/codecov-querymt-agent-skills.json
+          flags: agent-skills
+          fail_ci_if_error: false
+
+      - name: Upload coverage (dotagents)
+        if: ${{ needs.detect.outputs.dotagents == 'true' }}
+        uses: codecov/codecov-action@v7
+        with:
+          token: ${{ secrets.CODECOV_TOKEN }}
+          files: ./coverage/codecov-querymt-agent-dotagents.json
+          flags: agent-dotagents
+          fail_ci_if_error: false
+
+      - name: Upload coverage (providers)
+        if: ${{ needs.detect.outputs.providers == 'true' }}
+        uses: codecov/codecov-action@v7
+        with:
+          token: ${{ secrets.CODECOV_TOKEN }}
+          files: ./coverage/codecov-querymt-agent-providers.json
+          flags: agent-providers
           fail_ci_if_error: false
 
       - name: Upload coverage (agent)

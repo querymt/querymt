@@ -281,7 +281,8 @@ impl SessionPane {
         cx: &mut Context<Self>,
     ) {
         let text = self.composer.prompt.read(cx).value().trim().to_string();
-        if text.is_empty() && self.composer.attachments.is_empty() {
+        let has_quotes = self.has_quotes(cx);
+        if text.is_empty() && self.composer.attachments.is_empty() && !has_quotes {
             return;
         }
         let command = recognise(&text, self.slash_commands(cx)).cloned();
@@ -296,6 +297,15 @@ impl SessionPane {
         let Some(session) = self.session.clone() else {
             return;
         };
+        // The session's pending quotes go after the typed text; a command
+        // is sent alone and leaves them for the next prompt.
+        let text = if command.is_none() && has_quotes {
+            let key = session.read(cx).key.clone();
+            let quotes = self.store.update(cx, |s, cx| s.take_quotes(&key, cx));
+            crate::session::quotes::compose_prompt(&text, &quotes)
+        } else {
+            text
+        };
         let attachments = std::mem::take(&mut self.composer.attachments);
         self.composer.attach_error = None;
         let delivery = delivery.unwrap_or(self.composer.delivery);
@@ -307,6 +317,13 @@ impl SessionPane {
             .update(cx, |s, cx| s.set_value(SharedString::default(), window, cx));
         self.transcript.list.set_follow_mode(FollowMode::Tail);
         self.transcript.list.scroll_to_end();
+    }
+
+    /// The shown session has pending quotes (they make a draft too).
+    pub(crate) fn has_quotes(&self, cx: &App) -> bool {
+        self.session
+            .as_ref()
+            .is_some_and(|session| !self.store.read(cx).quotes(&session.read(cx).key).is_empty())
     }
 
     /// Set how the draft goes to a working agent (the split send button's
@@ -408,7 +425,7 @@ impl SessionPane {
         let running = view.running();
         let loading = view.loading;
         let has_text = !self.composer.prompt.read(cx).value().trim().is_empty();
-        let has_draft = has_text || !self.composer.attachments.is_empty();
+        let has_draft = has_text || !self.composer.attachments.is_empty() || self.has_quotes(cx);
         let connected = self
             .store
             .read(cx)

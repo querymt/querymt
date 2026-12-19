@@ -1,0 +1,73 @@
+group	label	defined_at	declaration	prod_users	test_users	facade_reexport	impl_or_kernel_internal
+K93	1 NotificationForwardingState	acp/client_bridge.rs:114	pub struct NotificationForwardingState {	acp:2	-	-	kernel-internal:1,kernel-internal/test:2
+K93	2 record_result	acp/client_bridge.rs:120	pub fn record_result<E: std::fmt::Debug>(&mut self, result: Result<(), E>) {	acp:1	-	-	kernel-internal/test:3
+K93	3 take_flush_result	acp/client_bridge.rs:129	pub fn take_flush_result(&mut self) -> Result<(), String> {	acp:1	-	-	kernel-internal/test:3
+K93	4 session_config_options	agent/handle/core.rs:383	pub async fn session_config_options(	acp:2	-	-	kernel-internal:4
+K93	5 bound_session_handle	agent/handle/session_control.rs:189	pub async fn bound_session_handle(	acp:1	-	-	kernel-internal:10
+K93	6 persisted_session_title	agent/handle/core.rs:1173	pub async fn persisted_session_title(	acp:1	-	-	kernel-internal:1
+K93	7 owned_session_ref	agent/handle/session_control.rs:235	pub async fn owned_session_ref(&self, id: &str) -> Option<Arc<dyn SessionEndpoint>> {	acp:3	delegation:1	-	kernel-internal:2
+K93	8 SessionConfigProjection.options (field)	session/config_projection.rs:16	pub options: Vec<SessionConfigOption>,	acp:2	-	-	kernel-internal:4,kernel-internal/test:1
+K93	8 SessionConfigProjection.options (field)	session/config_projection.rs:140	pub fn options(&self) -> &[SessionConfigOption] {	-	providers:1	-	-
+K93	9 session_delivery_barrier	agent/handle/ext_methods.rs:187	pub async fn session_delivery_barrier(	acp:1,root:1	-	-	-
+K96	SessionPrepared	extension/hook_stages.rs:81	pub struct SessionPrepared {	root:4	-	-	kernel-internal:2
+K96	SessionPreparedOutcome	extension/hook_stages.rs:86	pub struct SessionPreparedOutcome;	root:2	-	-	kernel-internal:2
+K96	SessionPrepared::session_id	extension/hook_stages.rs:82	pub session_id: String,	root:1	-	-	kernel-internal:1
+K96	StageCx::kernel	extension/stage.rs:35	kernel: Option<&'a crate::agent::agent_config::KernelContext>,	-	-	-	kernel-internal:4
+K96	StageCx::kernel	extension/stage.rs:201	pub fn kernel(&self) -> Option<&'a crate::agent::agent_config::KernelContext> {	root:3	-	-	-
+K96	StageCx::tools	extension/stage.rs:36	tools: Option<&'a super::SessionToolsCx<'a>>,	-	-	-	kernel-internal:5
+K96	StageCx::tools	extension/stage.rs:206	pub fn tools(&self) -> Option<&'a super::SessionToolsCx<'a>> {	root:2	-	-	-
+K96	KernelContext::another_agent_has_retrieval_tools	agent/agent_config.rs:412	pub fn another_agent_has_retrieval_tools(&self) -> bool {	root:1	-	-	-
+K96	list_for_acp_with_runtime	session/acp_listing.rs:193	pub async fn list_for_acp_with_runtime(	root:1	-	-	kernel-internal:1,kernel-internal/test:1
+K96	list_for_acp_from_view_store	session/acp_listing.rs:243	pub async fn list_for_acp_from_view_store(	root:1	-	-	kernel-internal:1
+K96	AgentRuntime::delete_session_owned	agent/handle/send_agent_lifecycle.rs:459	pub async fn delete_session_owned(	root:1	-	-	kernel-internal:1
+K96	error_message_of	agent/handle/utils.rs:20	pub fn error_message_of(error: &agent_client_protocol::Error) -> String {	root:1	-	-	kernel-internal:1
+X	MethodScope	extension/router.rs:173	pub struct MethodScope {	-	acp:4	-	kernel-internal:7
+X	MethodScope.session_id	extension/router.rs:175	pub session_id: String,	acp:1	acp:2,root:1	-	kernel-internal:1,kernel-internal/test:1
+X	MethodScope.attach_first	extension/router.rs:177	pub attach_first: bool,	acp:1	acp:2,root:1	-	kernel-internal:1,kernel-internal/test:1
+PLANS	SessionPlansChanged (registered notification)	agent/handle/ext_methods.rs:127	SessionPlansChanged,	-	-	-	kernel-internal:1
+TS6	TestHarness.config	agent/execution/turn_harness_tests.rs:35	pub config: Arc<KernelContext>,	root:24	-	-	kernel-internal/test:53
+TS6	TestHarness.config	agent/execution/turn_harness_tests.rs:94	pub fn config(&self) -> &Arc<KernelContext> {	-	middleware:4	-	-
+TS6	TestHarness.env	agent/execution/turn_harness_tests.rs:36	pub env: TurnEnv,	root:15	-	-	kernel-internal/test:20
+TS6	TestHarness.turn	agent/execution/turn_harness_tests.rs:37	pub turn: Turn,	root:5	-	-	kernel-internal/test:10
+TS6	TestHarness.stored_messages	agent/execution/turn_harness_tests.rs:41	pub stored_messages: Arc<StdMutex<Vec<querymt_agent_core::model::AgentMessage>>>,	root:2	-	-	kernel-internal/test:6
+TS6	TurnEnv::cwd	agent/execution/turn.rs:195	pub fn cwd(&self) -> Option<&Path> {	root:2	-	-	kernel-internal:13,kernel-internal/test:2
+TS6	expect_tool_batch_then_done	agent/execution/turn_harness_tests.rs:49	pub async fn expect_tool_batch_then_done(	root:16	-	-	kernel-internal/test:11
+TFT	tool_state_for_tests	extension/scripted_commands_tests.rs:117	pub fn tool_state_for_tests(	root:3	-	-	-
+D140	1 ModelSelectionRequest::new	extension/model_selection.rs:122	pub fn new(	-	providers:1	-	-
+D140	2 SessionConfigProjection::options()	session/config_projection.rs:16	pub options: Vec<SessionConfigOption>,	acp:2	-	-	kernel-internal:4,kernel-internal/test:1
+D140	2 SessionConfigProjection::options()	session/config_projection.rs:140	pub fn options(&self) -> &[SessionConfigOption] {	-	providers:1	-	-
+D140	3 reported_model_id_for_tests	extension/scripted_commands_tests.rs:106	pub fn reported_model_id_for_tests<'a>(	-	providers:1	-	-
+D140	4 model_config_option_for_tests	agent/session_registry.rs:796	pub fn model_config_option_for_tests(	-	providers:2	-	-
+D140	5 announce_reported_window_for_tests	agent/session_actor.rs:8121	pub async fn announce_reported_window_for_tests(	-	providers:1	-	-
+D140	6 build_mcp_state_for_tests	agent/protocol.rs:2110	pub async fn build_mcp_state_for_tests(	-	providers:1	-	-
+D140	7 runtime_config_for_tests	session/provider_config.rs:644	pub async fn runtime_config_for_tests(	-	providers:1	-	-
+D108	KernelContext.stages (AgentConfig::stages)	agent/agent_config.rs:171	pub stages: crate::extension::StageSlot,	-	delegation:1	-	kernel-internal:8,kernel-internal/test:1
+D108	StageSlot	extension/stage.rs:77	pub struct StageSlot(arc_swap::ArcSwap<StageTable>);	-	-	-	kernel-internal:5
+D108	StageSlot::load	extension/stage.rs:89	pub fn load(&self) -> Arc<StageTable> {	-	delegation:1	-	kernel-internal:6
+D108	StageTable::handles	extension/stage.rs:301	pub fn handles<S: Stage>(&self) -> bool {	-	delegation:1	-	kernel-internal:3
+D108	KernelContext::handles	agent/agent_config.rs	NOT FOUND (handles)				
+D108	AgentRuntime::extension_stages	extension/runtime.rs:43	pub fn extension_stages(&self) -> Arc<StageTable> {	-	delegation:2	-	kernel-internal:3
+D108	AgentConfigBuilder::with_context_window_override	agent/agent_config_builder.rs:187	pub fn with_context_window_override(mut self, window: u32) -> Self {	-	delegation:1	-	kernel-internal/test:1
+D108	ResolvedModel	session/provider.rs:971	pub struct ResolvedModel {	-	-	-	kernel-internal:12,kernel-internal/test:4
+D209	ProfileRuntimeHost	profile_host.rs:29	pub trait ProfileRuntimeHost: Send + Sync {	root:2	-	root:1	kernel-internal:5,kernel-internal/test:3
+D209	ProfileRuntimeHost::active_profile_id	profile_host.rs:31	async fn active_profile_id(&self) -> String;	root:4	-	-	impl:root/prod:1,kernel-internal:2
+D209	ProfileRuntimeHost::active_runtime	profile_host.rs:33	async fn active_runtime(&self) -> Result<Arc<ProfileRuntimeView>>;	-	root:1	-	impl:root/prod:1
+D209	ProfileRuntimeHost::adopt_unbound_session	profile_host.rs:46	async fn adopt_unbound_session(	-	-	-	impl:root/prod:1,kernel-internal:1
+D209	ProfileRuntimeHost::bind_session_to_runtime	profile_host.rs:35	async fn bind_session_to_runtime(	-	-	-	impl:root/prod:1
+D209	ProfileRuntimeHost::forget_session_binding	profile_host.rs:55	async fn forget_session_binding(&self, session_id: &str) -> Option<SessionProfileBinding>;	root:1	-	-	impl:root/prod:1,kernel-internal:1
+D209	ProfileRuntimeHost::list_profiles	profile_host.rs:30	async fn list_profiles(&self) -> Result<Vec<ProfileMetadata>>;	-	-	-	impl:root/prod:1,kernel-internal:2
+D209	ProfileRuntimeHost::materialized_runtimes	profile_host.rs:50	async fn materialized_runtimes(&self) -> Vec<Arc<ProfileRuntimeView>>;	-	-	-	impl:root/prod:1,kernel-internal:4
+D209	ProfileRuntimeHost::mcp_servers	profile_host.rs:51	async fn mcp_servers(&self) -> Vec<(String, crate::config::McpServerConfig)>;	providers:1	-	-	impl:root/prod:1
+D209	ProfileRuntimeHost::runtime_for_profile	profile_host.rs:34	async fn runtime_for_profile(&self, profile_id: &str) -> Result<Arc<ProfileRuntimeView>>;	delegation:1,root:28	root:1	-	impl:root/prod:1,kernel-internal:4
+D209	ProfileRuntimeHost::session_binding	profile_host.rs:45	async fn session_binding(&self, session_id: &str) -> Option<SessionProfileBinding>;	root:10	-	-	impl:root/prod:1,kernel-internal:5
+D209	ProfileRuntimeHost::set_active_profile	profile_host.rs:32	async fn set_active_profile(&self, profile_id: &str) -> Result<()>;	root:2	-	-	impl:root/prod:1
+D209	ProfileRuntimeHost::set_session_binding	profile_host.rs:40	async fn set_session_binding(	root:4	-	-	impl:root/prod:1,kernel-internal:1
+D209	ProfileRuntimeHost::shutdown	profile_host.rs:56	async fn shutdown(&self);	root:4	root:1	-	impl:root/prod:1
+D209	ProfileRuntimeHost::workspace_profiles	profile_host.rs:54	async fn workspace_profiles(&self) -> Vec<(String, crate::config::WorkspaceSettings)>;	-	-	-	impl:root/prod:1,kernel-internal:1
+D209	ProfileRuntimeHandle	profile_host.rs:60	pub type ProfileRuntimeHandle = Arc<dyn ProfileRuntimeHost>;	root:16	-	root:3	kernel-internal:1
+D209	ProfileRuntimeView::delegate	profile_host.rs:21	pub fn delegate(&self, id: &str) -> Option<Arc<crate::agent::AgentRuntime>> {	root:3	-	-	-
+D209	raise_prompt_submit	agent/repository_delivery.rs:126	pub async fn raise_prompt_submit(	root:3	-	-	kernel-internal:1
+D209	SharedRepositoryKnowledge	agent/member_installers.rs:19	pub type SharedRepositoryKnowledge = Arc<querymt_agent_knowledge::RepositoryKnowledgeRegis	delegation:1	-	-	kernel-internal:1
+N185	McpAuthRequiredNotification	control/notifications.rs:90	pub struct McpAuthRequiredNotification {	acp:1	-	-	kernel-internal/test:3
+N185	SkippedMcpServer	control/notifications.rs:30	pub struct SkippedMcpServer {	-	-	-	kernel-internal:18,kernel-internal/test:10
+N185	ReportParts.elicitation_recovery	extension/report.rs:26	pub elicitation_recovery: Option<ElicitationRecoveryCapability>,	acp:1	-	-	kernel-internal:2

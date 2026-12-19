@@ -1,0 +1,153 @@
+# cargo hakari verify at Y (head 4b9098c2a + y-exclusion.patch), full entries for tokio, serde, iroh
+# cargo-hakari 0.9.39; rc 1 ("querymt-workspace-hack didn't work correctly"); 108 entries in the report
+
+for dependency registry+https://github.com/rust-lang/crates.io-index#iroh@1.3.0:
+
+         package        |  include dev?  features  platform
+
+  on the target platform, feature set metrics, tls-ring was built by:
+
+      querymt-remote    |       no         all        *
+            "           |      yes         all        *
+    querymt-agent-mesh  |       no         all        *
+            "           |      yes         all        *
+      querymt-agent     |       no         all        *
+            "           |      yes         all        *
+
+  on the target platform, feature set tls-ring was built by:
+
+      querymt-remote    |      yes         none       *
+            "           |      yes       default      *
+    querymt-agent-mesh  |       no         none       *
+            "           |       no       default      *
+            "           |      yes         none       *
+            "           |      yes       default      *
+      querymt-agent     |      yes         none       *
+            "           |      yes       default      *
+
+for dependency registry+https://github.com/rust-lang/crates.io-index#serde@1.0.229:
+
+               package             |  include dev?  features          platform
+
+  on the target platform, feature set alloc, default, derive, rc, serde_derive, std was built by:
+
+        querymt-keyring-store      |       no       default   x86_64-unknown-linux-gnu
+                  "                |       no         all     x86_64-unknown-linux-gnu
+                  "                |      yes         none      aarch64-apple-darwin
+                  "                |      yes         none    x86_64-unknown-linux-gnu
+                  "                |      yes       default     aarch64-apple-darwin
+                  "                |      yes       default   x86_64-unknown-linux-gnu
+                  "                |      yes         all       aarch64-apple-darwin
+                  "                |      yes         all     x86_64-unknown-linux-gnu
+       querymt-workspace-hack      |       *           *                 *
+            querymt-utils          |       *           *                 *
+       querymt-service-client      |       *           *                 *
+               querymt             |       *           *                 *
+           querymt-recipes         |       *           *                 *
+    querymt-native-plugin-fixture  |       *           *                 *
+    querymt-agent-protocol-types   |       *           *                 *
+     querymt-agent-session-core    |       *           *                 *
+           querymt-remote          |       *           *                 *
+         querymt-agent-core        |       *           *                 *
+        querymt-agent-sqlite       |       *           *                 *
+         querymt-agent-index       |       *           *                 *
+       querymt-agent-knowledge     |       *           *                 *
+       querymt-agent-services      |       *           *                 *
+        querymt-agent-config       |       *           *                 *
+        querymt-agent-kernel       |       *           *                 *
+       querymt-agent-worktree      |       *           *                 *
+        querymt-agent-skills       |       *           *                 *
+       querymt-agent-scheduler     |       *           *                 *
+       querymt-agent-providers     |       *           *                 *
+      querymt-agent-middleware     |       *           *                 *
+         querymt-agent-mesh        |       *           *                 *
+         querymt-agent-hooks       |       *           *                 *
+       querymt-agent-dotagents     |       *           *                 *
+      querymt-agent-delegation     |       *           *                 *
+          querymt-agent-acp        |       *           *                 *
+            querymt-agent          |       *           *                 *
+
+  on the host platform, feature set (no features) was built by:
+
+         post-compute fixup        |       -           -                 *
+
+  on the host platform, feature set alloc, default, derive, rc, serde_derive, std was built by:
+
+        querymt-keyring-store      |       no       default   x86_64-unknown-linux-gnu
+                  "                |       no         all     x86_64-unknown-linux-gnu
+                  "                |      yes       default   x86_64-unknown-linux-gnu
+                  "                |      yes         all     x86_64-unknown-linux-gnu
+       querymt-workspace-hack      |       *           *                 *
+            querymt-utils          |       *           *                 *
+       querymt-service-client      |       *           *                 *
+               querymt             |       no       default              *
+                  "                |       no         all                *
+                  "                |      yes       default              *
+                  "                |      yes         all                *
+           querymt-recipes         |       *           *                 *
+    querymt-native-plugin-fixture  |       *           *                 *
+           querymt-remote          |       *           *                 *
+         querymt-agent-core        |       *           *                 *
+        querymt-agent-sqlite       |       *           *                 *
+         querymt-agent-index       |       *           *                 *
+       querymt-agent-knowledge     |       *           *                 *
+       querymt-agent-services      |       *           *                 *
+        querymt-agent-config       |       *           *                 *
+        querymt-agent-kernel       |       *           *                 *
+       querymt-agent-worktree      |       *           *                 *
+        querymt-agent-skills       |       *           *                 *
+       querymt-agent-scheduler     |       *           *                 *
+       querymt-agent-providers     |       *           *                 *
+      querymt-agent-middleware     |       *           *                 *
+         querymt-agent-mesh        |       *           *                 *
+         querymt-agent-hooks       |       *           *                 *
+       querymt-agent-dotagents     |       *           *                 *
+      querymt-agent-delegation     |       *           *                 *
+          querymt-agent-acp        |       *           *                 *
+            querymt-agent          |       *           *                 *
+
+for dependency registry+https://github.com/rust-lang/crates.io-index#tokio@1.54.1:
+
+               package             |  include dev?  features          platform
+
+  on the target platform, feature set bytes, default, fs, full, io-std, io-util, libc, macros, mio, net, parking_lot, process, rt, rt-multi-thread, signal, signal-hook-registry, socket2, sync, test-util, time, tokio-macros, tracing was built by:
+
+       querymt-workspace-hack      |       *           *                 *
+            querymt-utils          |       *           *                 *
+       querymt-service-client      |       *           *                 *
+               querymt             |       no       default              *
+                  "                |       no         all                *
+                  "                |      yes          *                 *
+           querymt-recipes         |       *           *                 *
+    querymt-native-plugin-fixture  |       *           *                 *
+     querymt-agent-session-core    |      yes          *                 *
+           querymt-remote          |       *           *                 *
+         querymt-agent-core        |       *           *                 *
+        querymt-agent-sqlite       |       *           *                 *
+         querymt-agent-index       |       *           *                 *
+       querymt-agent-knowledge     |       *           *                 *
+       querymt-agent-services      |       *           *                 *
+        querymt-agent-config       |       *           *                 *
+        querymt-agent-kernel       |       *           *                 *
+       querymt-agent-worktree      |       *           *                 *
+        querymt-agent-skills       |       *           *                 *
+       querymt-agent-scheduler     |       *           *                 *
+       querymt-agent-providers     |       *           *                 *
+      querymt-agent-middleware     |       *           *                 *
+         querymt-agent-mesh        |       *           *                 *
+         querymt-agent-hooks       |       *           *                 *
+       querymt-agent-dotagents     |       *           *                 *
+      querymt-agent-delegation     |       *           *                 *
+          querymt-agent-acp        |       *           *                 *
+            querymt-agent          |       *           *                 *
+
+  on the target platform, feature set bytes, default, fs, io-std, io-util, libc, macros, mio, net, rt, rt-multi-thread, signal, signal-hook-registry, socket2, sync, test-util, time, tokio-macros, tracing was built by:
+
+         post-compute fixup        |       -           -        aarch64-apple-darwin
+                  "                |       -           -      x86_64-unknown-linux-gnu
+
+  on the target platform, feature set bytes, default, fs, io-util, libc, macros, mio, net, rt, rt-multi-thread, signal, signal-hook-registry, socket2, sync, time, tokio-macros, tracing was built by:
+
+         post-compute fixup        |       -           -                all
+
+# entries found: tokio 1, serde 1, iroh 1

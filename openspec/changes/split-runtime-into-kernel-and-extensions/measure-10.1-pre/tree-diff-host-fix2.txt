@@ -1,0 +1,12 @@
+packages: kernel 856 mesh 1046 common 856
+== common packages whose feature sets differ (kernel tree vs mesh tree), path packages first ==
+querymt 0.6.0 [path]
+   only kernel: []
+   only mesh  : ['docker_credential', 'dynamic-plugins', 'extism_host', 'flate2', 'hex', 'libloading', 'native', 'oci-client', 'sha2', 'sigstore', 'tar', 'tempfile']
+querymt-agent-kernel 0.6.0 [path]
+   only kernel: []
+   only mesh  : ['test-support']
+querymt-remote 0.6.0 [path]
+   only kernel: []
+   only mesh  : ['kameo-mesh', 'qr']
+count differing: 3

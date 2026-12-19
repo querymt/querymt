@@ -2,7 +2,7 @@
 
 ## Why
 
-System prompt templates can only use the variables compiled into `querymt-agent-runtime` (`cwd`, `model`, `platform`, …; `KNOWN_TEMPLATE_VARS` in `crates/agent-runtime/src/template.rs`). Adding one means editing the allowlist, the context struct, the render call and the builder, then rebuilding and redeploying the agent. Profile authors need their own values (a team name, the current branch, a conventions file) in the system prompt without patching QueryMT.
+System prompt templates can only use the variables compiled into `querymt-agent-config` (`cwd`, `model`, `platform`, …; `KNOWN_TEMPLATE_VARS` in `crates/agent-config/src/template.rs`). Adding one means editing the allowlist, the context struct, the render call and the builder, then rebuilding and redeploying the agent. Profile authors need their own values (a team name, the current branch, a conventions file) in the system prompt without patching QueryMT.
 
 The workarounds do not fit. `${ENV}` interpolation only reads the environment: it cannot read a file or run a command in the session's directory, it only matches upper-case names, and an unset variable without a default fails the whole config load. A `session_start` hook adds context to the first user turn, not to the system prompt.
 
@@ -22,7 +22,7 @@ The workarounds do not fit. `${ENV}` interpolation only reads the environment: i
 - `querymt/agents/add` refuses an agent that carries `vars`, and an agent added that way does not receive the configuration's vars. A client can therefore not make the agent read a file, an environment variable or a command's output on its behalf.
 - Configuration and profile docs describe `[agent.vars]`, the sources, the failure behaviour and the trust model. JSON schema gains the new keys.
 - **BREAKING** (config): `vars` is a new key in `[agent]` and `[[delegates]]`. Existing configs keep loading, but `vars` becomes a reserved name in templates. A template that uses a top-level `{{ vars }}` today already fails validation, so no working config changes behaviour.
-- **BREAKING** (Rust API): `validate_template` takes the declared var names as a second argument. It is public as `querymt_agent_runtime::template::validate_template` and through the `querymt-agent` facade (`querymt_agent::template`).
+- **BREAKING** (Rust API): `validate_template` takes the declared var names as a second argument. It is public as `querymt_agent_config::template::validate_template` and through the `querymt-agent` facade (`querymt_agent::template`).
 
 ## Non-goals
 
@@ -57,7 +57,7 @@ The workarounds do not fit. `${ENV}` interpolation only reads the environment: i
   - `querymt-agent-py`: one new error code for the `agents/add` refusal in `crates/py/querymt-agent-py/src/lib.rs`. No other binding change.
   - `querymt-mobile-ffi`: no code change. iOS has no shell, so a `command` var always fails to start there and stays undefined.
 - **Feature flags:** none. The code is feature-independent; the `remote` mesh-session path uses the same session creation.
-- **Dependencies:** no new dependency. The MiniJinja feature `unstable_machinery` is enabled in `crates/agent-runtime/Cargo.toml` (crate-local) to read a template's token stream.
+- **Dependencies:** no new dependency. The MiniJinja feature `unstable_machinery` is enabled in `crates/agent-config/Cargo.toml` (crate-local) to read a template's token stream.
 - **Public Rust API:**
   - new `VarSource` config type and `TemplateVars`
   - new `vars(...)` method on `SessionTemplateContextBuilder` and `AgentConfigBuilder::with_template_vars`
@@ -66,4 +66,4 @@ The workarounds do not fit. `${ENV}` interpolation only reads the environment: i
 - **Config:** new `[agent.vars]` table and a `vars` key on `[[delegates]]` entries; JSON schema updated.
 - **ACP:** `querymt/agents/add` answers a request whose agent has `vars` with an invalid-params error naming the agent. Before this change the same request failed as an unknown key, so no working client changes behaviour. No other ACP change.
 - **Hooks, middleware, provider wire shapes, Extism contract, session DB schema, typeshare types:** unchanged. Rendered prompts are stored exactly as today.
-- **Docs:** `docs/docs/agent/configuration.md`, `docs/docs/agent/profiles.md`, `docs/docs/agent/delegation.md` (the `agents/add` refusal), `crates/agent-runtime/knowledge/config.md`, plus a CHANGELOG entry under "Unreleased".
+- **Docs:** `docs/docs/agent/configuration.md`, `docs/docs/agent/profiles.md`, `docs/docs/agent/delegation.md` (the `agents/add` refusal), `crates/agent-config/knowledge/config.md`, plus a CHANGELOG entry under "Unreleased".

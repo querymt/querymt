@@ -2,7 +2,7 @@
 id: gpui-ui
 title: UI shell, pages and the session pane
 description: How the main window is put together (QmtApp, pages, sidebar, modals), how one SessionPane renders a session in both the main window and the quick panel (density, RenderCtx, row cache), and the shared pieces (model picker, keys, themes, palette, accents, typography and font settings, fuzzy search).
-tags: ui, gpui, diff, diffs, turn diff, edit card, diffy, detached, reconnect, unreachable, navigation, history, back, forward, url, routes, deep link, f5, refresh, find, search in session, cmd-f, mermaid, diagrams, markdown, shell, pages, sidebar, session pane, composer, plus menu, transcript, rows, density, compact, render, model picker, keybindings, actions, theme, themes, palette, accent, appearance, typography, fonts, font size, code size, text settings, search
+tags: ui, gpui, quote, quotes, quoting, text menu, selection, diff, diffs, turn diff, edit card, diffy, detached, reconnect, unreachable, navigation, history, back, forward, url, routes, deep link, f5, refresh, find, search in session, cmd-f, mermaid, diagrams, markdown, shell, pages, sidebar, session pane, composer, plus menu, transcript, rows, density, compact, render, model picker, keybindings, actions, theme, themes, palette, accent, appearance, typography, fonts, font size, code size, text settings, search
 knowledge_paths: ["crates/querymt-gpui/src/ui/**", "crates/querymt-gpui/src/theme/**", "crates/querymt-gpui/src/search.rs", "crates/querymt-gpui/src/session/patch.rs"]
 knowledge_sources: ["crates/querymt-gpui/src/ui/mod.rs", "crates/querymt-gpui/src/ui/session_pane.rs", "crates/querymt-gpui/src/ui/model_picker.rs", "crates/querymt-gpui/src/ui/keys.rs#bind_keys", "crates/querymt-gpui/src/theme/mod.rs", "crates/querymt-gpui/src/theme/fonts.rs", "crates/querymt-gpui/src/ui/text_settings.rs", "crates/querymt-gpui/src/ui/diff_view.rs"]
 ---
@@ -181,8 +181,8 @@ never take `Context`):
 
 | Group (`SessionPane` field) | Owns | Logic on the group |
 |---|---|---|
-| `ComposerState` (`composer`) | the prompt input, its resting and maximum lines (`set_composer_bar`), attachments and their error, the options popover, the delivery mode, the slash list cursor, scroll and dismissal, why a command was not sent (`blocked`), the connector sign-in input (`oauth_code`) | `on_edit`: an edit resets the slash cursor, dismissal and `blocked` |
-| `ChromeState` (`chrome`) | the details panel, actions menu, plan and waiting list flags, the usage ring's totals, pin and hover | `close_popover` (waiting list, details, menu, first open one), `close_all` (details and menu) |
+| `ComposerState` (`composer`) | the prompt input, its resting and maximum lines (`set_composer_bar`), attachments and their error, the options popover, the delivery mode, the slash list cursor, scroll and dismissal, why a command was not sent (`blocked`), the connector sign-in input (`oauth_code`), the comment inputs of the pending quotes shown (`quote_comments`) | `on_edit`: an edit resets the slash cursor, dismissal and `blocked` |
+| `ChromeState` (`chrome`) | the details panel, actions menu, plan, waiting list and quotes list flags, the usage ring's totals, pin and hover | `close_popover` (quotes list, waiting list, details, menu, first open one), `close_all` (details and menu) |
 | `ItemsState` (`items`) | expanded rows (`expanded`), the copied marker, the find bar, the turn changes panel, the edit card viewers (`diff_cards`) | `retain_for_session`: the viewers belong to one session |
 
 What stays on `SessionPane` itself: the store, `density`, `glass`, `palette` (the only
@@ -313,6 +313,26 @@ send when idle) and leaves the selection as it is: `keys::AlternateSend` is boun
 `secondary` match the setting (`SendShortcut::is_exactly`), and not while the slash list is
 open. Settings → Keybindings, the main part's tooltip and the menu's hint read the same
 `SendShortcut::keys`, `newline_keys` and `alternate_keys`.
+
+## Quoting messages
+
+OpenSpec change `add-message-quotes`.
+
+**Where quotes live.** Pending quotes belong to a session, not to a pane. `AgentsStore` keeps them in memory per `SessionKey` (`store/quotes.rs`: `quotes`, `add_quote`, `set_quote_comment`, `remove_quote`, `take_quotes`). They are dropped when the session is deleted and are not kept across a restart. So they stay with their session when the pane shows another one, and the main window and the quick panel show the same ones.
+
+**Quoting a selection.**
+- Agent replies (`agent_message`) and the user's own messages mark their `KeptMarkdown` `quotable` (with the pane) when the session takes prompts (`RenderCtx::quotable`, `view.access` is `None`).
+- `Kept` records the quotable view the left button was last released in, and clears it on every left press (capture listeners on the view's wrapper). That view holds the end of the selection.
+- Its text menu (`text_menu::open`, given the pane) is Copy, Select all, **Quote**. Quote calls `SessionPane::quote` with the window's selected text read when the menu opened, trimmed (what Copy copies). That adds a pending quote without a comment, then clears the selection. The list stays as it was; a comment is written there.
+- Nothing floats over a selection. A floating Quote pill with an Alt+click shortcut, and a menu "Quote with comment", were tried and dropped.
+
+**The dock.** Beside the waiting bubble, `quotes_bubble` (`session_view/quotes.rs`, a `halo_pill` with the count) toggles `quotes_panel`. That panel is built like the waiting panel; each row has the quote (three lines at most), a comment `Textarea` (one per quote id, created on first render, written to the store on every change; Escape closes the list and returns to the composer), a copy button (the quote as it is sent) and remove. Only one dock list is open at a time.
+
+**Sending.**
+- `send_session_prompt_as` counts quotes as a draft, so the button sends, steers or queues a prompt made only of quotes.
+- After `readiness`, unless the text is a recognised command, the text becomes `compose_prompt(text, quotes)` (`session/quotes.rs`): each quote's lines prefixed with `> ` and its trimmed comment after a blank line, then a `---` rule and the trimmed typed text, parts separated by a blank line (the blank line keeps `---` a rule, not a heading underline).
+- `take_quotes` clears the quotes. A refused send keeps them, and a command is sent alone.
+- The prompt is still one text block; nothing is added on the wire. The user's own message shows the quotes as blockquotes above a rule, because user messages render Markdown.
 
 ## Dialogs and motion
 
@@ -998,7 +1018,10 @@ Settings > Appearance (font pickers, size inputs, presets).
 | `../src/ui/session_view/work.rs` | Work groups and reasoning: `WorkPlan`, `render_work`, `render_block`, `work_header`. |
 | `../src/ui/session_view/chrome.rs` | The title-bar chrome (`session_chrome`: title group, details panel, actions menu, plan; the delegates button and the model button are findable by id, `open-delegates` and `s-model`), the MCP and reconnect notices, run labels. |
 | `../src/ui/session_view/composer.rs` | The composer and its options panel, sending, the split send button and its delivery keys, the usage ring; the Options button's wrapper has the test-only id `composer-options-wrap`. |
-| `../src/ui/session_view/body.rs` | `render_session`: the page, its dock (activity bar, waiting messages with Copy for queued and accepted text, Remove for queued ones and, when the agent withdraws steering, for accepted steering, scroll-to-latest) and the floating bottom area. |
+| `../src/ui/session_view/body.rs` | `render_session`: the page, its dock (activity bar, waiting messages with Copy for queued and accepted text, Remove for queued ones and, when the agent withdraws steering, for accepted steering, the pending quotes, scroll-to-latest) and the floating bottom area. |
+| `../src/ui/session_view/quotes.rs` | Quoting into the pane (`SessionPane::quote`), the dock's quote count and the pending-quotes list with each quote's comment input. |
+| `../src/store/quotes.rs` | Pending quotes per session in `AgentsStore`. |
+| `../src/session/quotes.rs` | `PendingQuote` and `compose_prompt`, the text a prompt with quotes is sent as. |
 | `../src/ui/session_view/tool_cards.rs` | Tool argument and result cards (the generic card `tool_card`, the acceptance and question cards), the shell card, ANSI colour mapping, and the `/worktree` reply cards (`reply_card`); their text is `selectable`. |
 | `../src/ui/diff_view.rs` | `DiffView`: the kit diff viewer over a `TurnPatch` (files, headers, highlighter and size limits, layout, theme), the edit card's fitted and wrapped height, `PinRem`; `SessionPane::sync_diff_cards`. |
 | `../src/ui/selectable.rs` | Selectable card text: `block` (one selection participant per card) and the `text`/`styled` runs inside it. |

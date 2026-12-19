@@ -1,7 +1,11 @@
+#[cfg(feature = "kameo-mesh")]
 use crate::scope::{MeshScopeId, scoped_provider_host};
+#[cfg(feature = "kameo-mesh")]
 use kameo::Actor;
+#[cfg(feature = "kameo-mesh")]
 use kameo::message::{Context, Message};
 use serde::{Deserialize, Serialize};
+#[cfg(feature = "kameo-mesh")]
 use std::sync::Arc;
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -26,6 +30,7 @@ pub struct ProviderCatalogSnapshot {
     pub providers: Vec<ProviderCatalogEntry>,
 }
 
+#[cfg(feature = "kameo-mesh")]
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct GetProviderCatalog;
 
@@ -33,17 +38,20 @@ pub trait ProviderCatalogBackend: Send + Sync {
     fn snapshot(&self) -> ProviderCatalogSnapshot;
 }
 
+#[cfg(feature = "kameo-mesh")]
 #[derive(Actor)]
 pub struct ProviderCatalogActor {
     backend: Arc<dyn ProviderCatalogBackend>,
 }
 
+#[cfg(feature = "kameo-mesh")]
 impl ProviderCatalogActor {
     pub fn new(backend: Arc<dyn ProviderCatalogBackend>) -> Self {
         Self { backend }
     }
 }
 
+#[cfg(feature = "kameo-mesh")]
 impl Message<GetProviderCatalog> for ProviderCatalogActor {
     type Reply = Result<ProviderCatalogSnapshot, String>;
 
@@ -56,14 +64,17 @@ impl Message<GetProviderCatalog> for ProviderCatalogActor {
     }
 }
 
+#[cfg(feature = "kameo-mesh")]
 impl kameo::remote::RemoteActor for ProviderCatalogActor {
     const REMOTE_ID: &'static str = "querymt::ProviderCatalogActor";
 }
 
+#[cfg(feature = "kameo-mesh")]
 impl kameo::remote::RemoteMessage<GetProviderCatalog> for ProviderCatalogActor {
     const REMOTE_ID: &'static str = "querymt::GetProviderCatalog";
 }
 
+#[cfg(feature = "kameo-mesh")]
 pub fn fallback_provider_host_catalog(
     scope: &MeshScopeId,
     peer_id: &(impl std::fmt::Display + ?Sized),
@@ -71,7 +82,7 @@ pub fn fallback_provider_host_catalog(
     scoped_provider_host(scope, peer_id)
 }
 
-#[cfg(test)]
+#[cfg(all(test, feature = "kameo-mesh"))]
 mod tests {
     use super::*;
     use kameo::actor::Spawn;

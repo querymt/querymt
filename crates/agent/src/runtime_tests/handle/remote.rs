@@ -1,4 +1,8 @@
 use super::*;
+#[cfg(feature = "remote")]
+use querymt_agent_mesh::RemoteMeshExt as _;
+#[cfg(feature = "remote")]
+use querymt_agent_mesh::RemoteSessionsExt as _;
 
 #[tokio::test]
 async fn test_tool_registry_accessible() {
@@ -44,7 +48,10 @@ async fn test_set_mesh_does_not_trigger_background_model_refresh() {
     f.handle.set_mesh(mesh.clone());
     tokio::time::sleep(std::time::Duration::from_millis(100)).await;
 
-    let (_, meta) = f.handle.model_inventory.get_snapshot().await;
+    let (_, meta) = querymt_agent_providers::model_inventory::ModelInventory::of(&f.handle)
+        .unwrap()
+        .get_snapshot()
+        .await;
     assert!(
         meta.local_updated_at.is_none(),
         "attaching mesh alone should not eagerly refresh local models"
@@ -61,9 +68,9 @@ async fn test_remote_node_cache_expires_stale_entries() {
     let f = HandleFixture::new().await;
     let cache_key = "peer:test-peer".to_string();
 
-    f.handle.remote_node_cache.by_label.write().insert(
+    f.handle.remote_node_cache().by_label.write().insert(
         cache_key.clone(),
-        CachedNodeEntry::Ready {
+        querymt_agent_mesh::CachedNodeEntry::Ready {
             info: crate::agent::remote::NodeInfo {
                 node_id: crate::agent::remote::NodeId::from_peer_id(
                     libp2p::identity::Keypair::generate_ed25519()
@@ -82,7 +89,7 @@ async fn test_remote_node_cache_expires_stale_entries() {
     assert!(expired.is_none());
     assert!(
         !f.handle
-            .remote_node_cache
+            .remote_node_cache()
             .by_label
             .read()
             .contains_key(&cache_key)
@@ -92,13 +99,10 @@ async fn test_remote_node_cache_expires_stale_entries() {
 #[cfg(feature = "remote")]
 #[test]
 fn test_remote_node_lookup_config_defaults() {
-    assert_eq!(
-        LocalAgentHandle::remote_node_info_timeout().as_millis(),
-        3000
-    );
-    assert_eq!(LocalAgentHandle::remote_node_lookup_parallelism(), 8);
-    assert_eq!(LocalAgentHandle::remote_node_cache_ttl().as_millis(), 10000);
-    assert_eq!(LocalAgentHandle::stale_lan_probe_ttl().as_millis(), 1500);
+    assert_eq!(AgentRuntime::remote_node_info_timeout().as_millis(), 3000);
+    assert_eq!(AgentRuntime::remote_node_lookup_parallelism(), 8);
+    assert_eq!(AgentRuntime::remote_node_cache_ttl().as_millis(), 10000);
+    assert_eq!(AgentRuntime::stale_lan_probe_ttl().as_millis(), 1500);
 }
 
 #[cfg(feature = "remote")]
@@ -109,9 +113,9 @@ fn test_should_skip_stale_dht_record_keeps_lan_but_skips_iroh() {
         mesh_id: "mesh-a".to_string(),
     };
 
-    assert!(!LocalAgentHandle::should_skip_stale_dht_record(&lan, false));
-    assert!(LocalAgentHandle::should_skip_stale_dht_record(&iroh, false));
-    assert!(!LocalAgentHandle::should_skip_stale_dht_record(&iroh, true));
+    assert!(!AgentRuntime::should_skip_stale_dht_record(&lan, false));
+    assert!(AgentRuntime::should_skip_stale_dht_record(&iroh, false));
+    assert!(!AgentRuntime::should_skip_stale_dht_record(&iroh, true));
 }
 
 #[cfg(feature = "remote")]
@@ -132,7 +136,7 @@ async fn test_remote_node_negative_cache_marks_and_expires_unreachable_entries()
     assert!(!f.handle.is_remote_node_temporarily_unreachable(&cache_key));
     assert!(
         !f.handle
-            .remote_node_cache
+            .remote_node_cache()
             .by_label
             .read()
             .contains_key(&cache_key)

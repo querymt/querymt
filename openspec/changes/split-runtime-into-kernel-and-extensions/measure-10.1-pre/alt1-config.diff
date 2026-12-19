@@ -1,0 +1,13 @@
+diff --git a/.config/hakari.toml b/.config/hakari.toml
+index 87d7aadaf..2288286e0 100644
+--- a/.config/hakari.toml
++++ b/.config/hakari.toml
+@@ -32,7 +32,7 @@ workspace-members = [
+     "qmt-izwi", "qmt-kimi-code", "qmt-llama-cpp", "qmt-mistral", "qmt-moonshot", "qmt-mrs",
+     "qmt-ollama", "qmt-openai", "qmt-openrouter", "qmt-xai", "qmt-zai",
+     "querymt-agent-py", "querymt-py", "querymt-mobile-ffi", "querymt-extism-macros",
+-    "querymt-provider-common", "querymt-cli",
++    "querymt-cli",
+     # Standalone ACP/MCP client binaries: keep the agent stack out of their builds.
+     "qmacp", "qmcp",
+     # The GPUI desktop app also builds for wasm32-unknown-unknown and talks to

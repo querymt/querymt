@@ -96,6 +96,7 @@ impl AgentsStore {
                     if s.prefs.recent_sessions.len() != before {
                         s.save();
                     }
+                    s.forget_quotes(&SessionKey::new(&agent_id, &session_id));
                 }
                 let Some(rt) = s.runtime.get_mut(&agent_id) else {
                     return;

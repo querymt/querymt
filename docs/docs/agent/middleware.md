@@ -507,8 +507,7 @@ let agent = Agent::builder()
 For config-based middleware creation, implement the `MiddlewareFactory` trait:
 
 ```rust
-use querymt_agent::middleware::{Middleware, MiddlewareFactory};
-use querymt_agent::agent::agent_config::AgentConfig;
+use querymt_agent::middleware::{FactoryCx, Middleware, MiddlewareFactory};
 use serde_json::Value;
 use std::sync::Arc;
 
@@ -523,7 +522,7 @@ impl MiddlewareFactory for MyMiddlewareFactory {
     fn create(
         &self,
         config: &Value,
-        _agent_config: &AgentConfig,
+        _cx: &FactoryCx<'_>,
     ) -> anyhow::Result<Option<Arc<dyn Middleware>>> {
         let config: MyMiddlewareConfig = serde_json::from_value(config.clone())?;
         Ok(Some(Arc::new(MyMiddleware { config })))
@@ -531,7 +530,7 @@ impl MiddlewareFactory for MyMiddlewareFactory {
 }
 ```
 
-The registry holds the factories of the built-in middleware types. Middleware of your own is added in code with `AgentBuilder::middleware`.
+The built-in middleware live in the package `querymt-agent-middleware` (`crates/agent-middleware`); the trait, the driver and the state stay in the kernel (`querymt_agent_kernel::middleware`), and `querymt_agent::middleware` lists both. The table `querymt_agent_middleware::middleware_table()` (also `querymt_agent::middleware::middleware_table()`) holds the factories of the built-in middleware types and the three default drivers (context, output-limit recovery, parallel edit guard). `AgentBuilder::build` builds it once and gives the same value to the root and to its members; a runtime built with an empty `MiddlewareRegistry` has no named factory and no default, and every `[[middleware]]` entry fails with `unknown middleware type`. Middleware of your own is added in code with `AgentBuilder::middleware`.
 
 ## Middleware Execution Order
 
@@ -616,7 +615,7 @@ A hook returns `Result<Verdict>`. An `Err` ends the run with a middleware error 
 
 ### Middleware Not Running
 
-- Check middleware type is registered in `MIDDLEWARE_REGISTRY`
+- Check the middleware type is registered in the table (`querymt_agent::middleware::middleware_table()`)
 - Verify config has correct `type` field
 - Check for config parsing errors in logs
 

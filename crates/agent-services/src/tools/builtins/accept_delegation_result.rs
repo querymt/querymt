@@ -9,12 +9,15 @@ use crate::tools::{
     CapabilityRequirement, FileAccess, Tool as ToolTrait, ToolContext, ToolError,
     ToolExecutionClass,
 };
-use crate::worktree::{AcceptRequest, IntegrationOutcome, RetireOutcome, WorktreeOps};
+use crate::worktree::{
+    AcceptRequest, IntegrationOutcome, OwnerHostSlot, RetireOutcome, WorkspaceService, WorktreeOps,
+};
 use async_trait::async_trait;
 use querymt::chat::{FunctionTool, Tool, ToolResultPart};
 use querymt_agent_core::config::workspace::AfterAccept;
 use serde_json::{Value, json};
 use std::path::Path;
+use std::sync::Arc;
 
 pub struct AcceptDelegationResultTool;
 
@@ -169,13 +172,17 @@ impl ToolTrait for AcceptDelegationResultTool {
         let cwd = context.cwd().ok_or_else(|| {
             ToolError::InvalidRequest("no working directory is set for this session".into())
         })?;
-        let service = context.workspace_service().ok_or_else(|| {
-            ToolError::InvalidRequest(
+        let service = context
+            .extensions()
+            .get::<Arc<WorkspaceService>>()
+            .cloned()
+            .ok_or_else(|| {
+                ToolError::InvalidRequest(
                 "managed worktree workspaces are not enabled; delegates did not work in isolated \
                  checkouts, so there is nothing to integrate"
                     .into(),
             )
-        })?;
+            })?;
         let store = context
             .session_store()
             .ok_or_else(|| ToolError::SessionError("session store is unavailable".into()))?;
@@ -234,7 +241,11 @@ impl ToolTrait for AcceptDelegationResultTool {
             IntegrationOutcome::AlreadyIntegrated { commit } => Some(commit.as_str()),
             _ => None,
         };
-        let retired = match (commit, context.owner_host()) {
+        let owner = context
+            .extensions()
+            .get::<Arc<OwnerHostSlot>>()
+            .and_then(|slot| slot.host());
+        let retired = match (commit, owner) {
             (None, _) => RetireOutcome::Kept,
             (Some(commit), Some(host)) => {
                 WorktreeOps::new(service.clone())
@@ -242,20 +253,7 @@ impl ToolTrait for AcceptDelegationResultTool {
                     .await
             }
             // The session layer is needed to stop the worktree's session.
-            (Some(_), None) if service.after_accept() != AfterAccept::Keep => {
-                // Only a handle that registered itself as owner host (root
-                // and member runtimes do) can retire worktrees.
-                log::warn!(
-                    "after_accept = {:?} skipped for delegation {delegation_id}: \
-                     no owner host is bound to this runtime",
-                    service.after_accept()
-                );
-                RetireOutcome::Refused {
-                    archived: false,
-                    reason: "this runtime cannot stop the worktree's session".into(),
-                }
-            }
-            (Some(_), None) => RetireOutcome::Kept,
+            (Some(_), None) => without_owner(service.after_accept(), delegation_id),
         };
         let text = match retired {
             RetireOutcome::Kept | RetireOutcome::AlreadyRetired => text,
@@ -265,10 +263,73 @@ impl ToolTrait for AcceptDelegationResultTool {
     }
 }
 
+/// The answer when no owner host is reachable (a runtime without the
+/// worktree extension, or one whose slot was never filled): a worktree is
+/// kept as it is, unless `after_accept` asks for it to be retired, which
+/// needs the session layer to stop the worktree's session.
+fn without_owner(after_accept: AfterAccept, delegation_id: &str) -> RetireOutcome {
+    if after_accept == AfterAccept::Keep {
+        return RetireOutcome::Kept;
+    }
+    // Only a runtime that has an owner host (a root and a member with the
+    // worktree extension do) can retire worktrees.
+    log::warn!(
+        "after_accept = {after_accept:?} skipped for delegation {delegation_id}: \
+         no owner host is bound to this runtime"
+    );
+    RetireOutcome::Refused {
+        archived: false,
+        reason: "this runtime cannot stop the worktree's session".into(),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::worktree::Refusal;
+
+    /// A tool whose feature is not composed answers as it did when its
+    /// getters returned `None`: without a workspace service the tool says
+    /// worktrees are not enabled; without an owner, `after_accept = "keep"`
+    /// keeps the worktree and any other value refuses with the text that
+    /// names the missing session layer.
+    #[tokio::test]
+    async fn tool_of_an_absent_feature_answers_as_without_its_getter() {
+        let cwd = std::env::temp_dir();
+        let context =
+            crate::tools::context_impl::AgentToolContext::basic("session".to_string(), Some(cwd));
+        assert!(context.extensions().is_empty());
+        let error = AcceptDelegationResultTool::new()
+            .call(
+                json!({"delegation_id": "d", "result_commit": "c"}),
+                &context,
+            )
+            .await
+            .expect_err("no workspace service is composed");
+        assert_eq!(
+            error.to_string(),
+            ToolError::InvalidRequest(
+                "managed worktree workspaces are not enabled; delegates did not work in isolated \
+                 checkouts, so there is nothing to integrate"
+                    .into()
+            )
+            .to_string()
+        );
+
+        assert!(matches!(
+            without_owner(AfterAccept::Keep, "d"),
+            RetireOutcome::Kept
+        ));
+        for after_accept in [AfterAccept::Archive, AfterAccept::Remove] {
+            match without_owner(after_accept, "d") {
+                RetireOutcome::Refused { archived, reason } => {
+                    assert!(!archived);
+                    assert_eq!(reason, "this runtime cannot stop the worktree's session");
+                }
+                other => panic!("{other:?}"),
+            }
+        }
+    }
 
     #[test]
     fn schema_requires_both_identifiers_and_no_paths() {

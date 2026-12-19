@@ -1,0 +1,14 @@
+== /tmp/m10-inv
+qmt-llama-cpp: 2
+qmt-mrs: 1
+querymt-cli: 3
+querymt-agent-py: 22
+querymt-mobile-ffi: 22
+querymt-provider-common: 1
+== /tmp/m10-inv2
+qmt-llama-cpp: 1
+qmt-mrs: 0
+querymt-cli: 2
+querymt-agent-py: 21
+querymt-mobile-ffi: 21
+querymt-provider-common: 0

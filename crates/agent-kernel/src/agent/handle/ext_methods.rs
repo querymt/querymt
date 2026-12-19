@@ -1,0 +1,675 @@
+//! The extension methods of the runtime, registered with the method router
+//! (design D4), from in-place extension values.
+//!
+//! Each method is a [`Method`] type with its handler in a function of its own,
+//! so that only that handler's state is on the stack while its future is
+//! created (the property `ext_method_handler` documented). The handlers call
+//! the `handle_ext_*` functions of the sibling files, which parse their own
+//! parameters, so every method keeps the invalid-params answer it has today
+//! (deviations.md DEV-11): the router parses into [`RawParams`], which keeps
+//! the text and reads the session id the transport needs.
+//!
+//! The `when` predicates reproduce the conditions of
+//! `control/capabilities.rs` `get_capabilities`, which now lists what the
+//! router lists.
+
+use super::utils::format_prefixed_error_chain;
+use super::*;
+use crate::extension::{
+    AgentRuntimeBuilder, CallCx, Extension, ExtensionId, HostedSession, InstallError,
+    InstalledExtensions, Method, RawParams, RawReply, RuntimeState, SessionHost,
+};
+
+/// The state of the extensions that own some (see
+/// `AgentRuntime::feature_state`).
+pub(crate) struct FeatureState {
+    /// What extensions that the composition root adds keep in the runtime
+    /// (the mesh's state, its shutdown hook, the providers' services).
+    pub(crate) state: Arc<RuntimeState>,
+}
+
+impl FeatureState {
+    /// The profile slot is put in the state, where the auth extension finds it
+    /// when it is built (MCP logins also cover the servers of profiles
+    /// installed later).
+    pub(crate) fn new(profiles: &ProfileRuntimeSlot) -> Self {
+        let state = Arc::<RuntimeState>::default();
+        state.get_or_init(|| profiles.clone());
+        Self { state }
+    }
+}
+
+/// A [`Method`] type and the function that serves it.
+macro_rules! served {
+    ($ext:ty, $method:ident, $name:expr, $serve:ident, |$h:ident, $req:ident, $cx:ident| $call:expr) => {
+        pub(crate) struct $method;
+
+        impl Method for $method {
+            const NAME: &'static str = $name;
+            type Params = RawParams;
+            type Reply = RawReply;
+        }
+
+        async fn $serve(_: &$ext, cx: CallCx<'_>, params: RawParams) -> Result<RawReply, Error> {
+            let $h = cx.runtime();
+            let $cx = cx;
+            #[allow(unused_variables)]
+            let $req = params.into_request($name);
+            $call.await.map(RawReply::from)
+        }
+    };
+    ($ext:ty, $method:ident, $name:expr, $serve:ident, |$h:ident, $req:ident| $call:expr) => {
+        pub(crate) struct $method;
+
+        impl Method for $method {
+            const NAME: &'static str = $name;
+            type Params = RawParams;
+            type Reply = RawReply;
+        }
+
+        async fn $serve(_: &$ext, cx: CallCx<'_>, params: RawParams) -> Result<RawReply, Error> {
+            let $h = cx.runtime();
+            #[allow(unused_variables)]
+            let $req = params.into_request($name);
+            $call.await.map(RawReply::from)
+        }
+    };
+}
+
+pub(super) fn always(_: &AgentRuntime) -> bool {
+    true
+}
+
+pub(super) fn with_session_lifecycle(h: &AgentRuntime) -> bool {
+    h.supports_session_lifecycle_contract()
+}
+
+pub(super) fn with_session_pins(h: &AgentRuntime) -> bool {
+    h.config.provider.history_store().supports_session_pins()
+}
+
+pub(super) fn with_session_naming(h: &AgentRuntime) -> bool {
+    h.config.provider.history_store().supports_session_naming()
+}
+
+macro_rules! extension_value {
+    ($ty:ident, $id:literal) => {
+        pub(crate) struct $ty;
+
+        impl $ty {
+            const ID: ExtensionId = ExtensionId::new($id);
+        }
+    };
+}
+
+/// An extension notification type. The payload is open: senders still go
+/// through `notify_all_clients`, and registering the type is what lists it.
+macro_rules! announced {
+    ($ty:ident, $name:expr) => {
+        pub(crate) struct $ty;
+
+        impl crate::extension::Notification for $ty {
+            const NAME: &'static str = $name;
+            type Payload = serde_json::Value;
+        }
+    };
+}
+
+// The name is announced by Core; its only sender is `querymt-agent-acp` (`stdio.rs`, `shared.rs`);
+// a runtime without the ACP extension lists the name and sends nothing.
+announced!(
+    InputState,
+    querymt_agent_protocol_types::names::QMT_NOTIFICATION_INPUT_STATE
+);
+// The name is announced by Core; its only sender is `querymt-agent-acp` (`stdio.rs`, `shared.rs`);
+// a runtime without the ACP extension lists the name and sends nothing.
+announced!(
+    RuntimeChanged,
+    querymt_agent_protocol_types::names::QMT_NOTIFICATION_RUNTIME_CHANGED
+);
+// The name is announced by Core; its only sender is `querymt-agent-acp` (`plans.rs`, sent from
+// `stdio.rs`); a runtime without the ACP extension lists the name and sends nothing.
+announced!(
+    SessionPlansChanged,
+    querymt_agent_protocol_types::names::QMT_NOTIFICATION_SESSION_PLANS_CHANGED
+);
+// The name is announced by Core; its only sender is `querymt-agent-acp` (`stdio.rs`, `shared.rs`);
+// a runtime without the ACP extension lists the name and sends nothing.
+announced!(
+    McpAuthRequired,
+    querymt_agent_protocol_types::names::QMT_NOTIFICATION_MCP_AUTH_REQUIRED
+);
+// The name is announced by Core; its only sender is `querymt-agent-acp` (`stdio.rs`, `shared.rs`);
+// a runtime without the ACP extension lists the name and sends nothing.
+announced!(
+    ToolsChanged,
+    querymt_agent_protocol_types::names::QMT_NOTIFICATION_TOOLS_CHANGED
+);
+announced!(
+    SessionPinsChanged,
+    querymt_agent_protocol_types::names::QMT_NOTIFICATION_SESSION_PINS_CHANGED
+);
+
+// ── core ──────────────────────────────────────────────────────────────────
+
+/// The core methods, and the profile host's `SessionHost` and `ProfileHost`.
+pub(crate) struct Core {
+    session_host: Arc<ProfileSessionHost>,
+}
+
+impl Core {
+    const ID: ExtensionId = ExtensionId::new("core");
+}
+
+served!(
+    Core,
+    Capabilities,
+    "querymt/capabilities",
+    serve_capabilities,
+    |h, req| Core::handle_ext_capabilities(h)
+);
+
+impl Extension for Core {
+    fn id(&self) -> ExtensionId {
+        Self::ID
+    }
+
+    fn install(self: Arc<Self>, b: &mut AgentRuntimeBuilder) -> Result<(), InstallError> {
+        b.method::<Capabilities, _, _>(&self, serve_capabilities)
+            .when(always);
+        b.ports().session_host(self.session_host.clone());
+        b.ports().profile_host(self.session_host.clone())?;
+        Ok(())
+    }
+}
+
+// ── sessions ──────────────────────────────────────────────────────────────
+
+extension_value!(Sessions, "sessions");
+
+/// The delivery barrier of the transport's prompt wait
+/// (`Sessions::session_delivery_barrier`), called by the ACP package and by
+/// the tests of `querymt-agent` that pin it.
+///
+/// # Errors
+///
+/// Fails when the live owner of `session_id` cannot publish its marker.
+pub async fn session_delivery_barrier(
+    runtime_of: &AgentRuntime,
+    session_id: &str,
+    runtime: crate::agent::messages::SessionRuntimeStatus,
+) -> Result<crate::agent::messages::SessionDeliveryObservation, Error> {
+    Sessions::session_delivery_barrier(runtime_of, session_id, runtime).await
+}
+
+served!(
+    Sessions,
+    SessionSteer,
+    "querymt/session/steer",
+    serve_session_steer,
+    |h, req| Sessions::handle_ext_session_submit_input(
+        h,
+        req,
+        crate::agent::messages::InputDelivery::Steer
+    )
+);
+served!(
+    Sessions,
+    SessionQueue,
+    "querymt/session/queue",
+    serve_session_queue,
+    |h, req| Sessions::handle_ext_session_submit_input(
+        h,
+        req,
+        crate::agent::messages::InputDelivery::Queue
+    )
+);
+served!(
+    Sessions,
+    SessionDiscardQueuedInput,
+    "querymt/session/discardQueuedInput",
+    serve_session_discard_queued_input,
+    |h, req| Sessions::handle_ext_session_discard_queued_input(h, req)
+);
+served!(
+    Sessions,
+    SessionRuntimeState,
+    "querymt/session/runtimeState",
+    serve_session_runtime_state,
+    |h, req| Sessions::handle_ext_session_runtime_state(h, req)
+);
+served!(
+    Sessions,
+    SessionTools,
+    "querymt/session/tools",
+    serve_session_tools,
+    |h, req| Sessions::handle_ext_session_tools(h, req)
+);
+served!(
+    Sessions,
+    SessionHistory,
+    "querymt/session/history",
+    serve_session_history,
+    |h, req| Sessions::handle_ext_session_history(h, req)
+);
+served!(
+    Sessions,
+    SessionLookup,
+    querymt_agent_protocol_types::session::reference::LOOKUP_METHOD,
+    serve_session_lookup,
+    |h, req| Sessions::handle_ext_session_lookup(h, req)
+);
+served!(
+    Sessions,
+    SessionToolContent,
+    "querymt/session/toolContent",
+    serve_session_tool_content,
+    |h, req| Sessions::handle_ext_session_tool_content(h, req)
+);
+served!(
+    Sessions,
+    SessionUndo,
+    "querymt/session/undo",
+    serve_session_undo,
+    |h, req| Sessions::handle_ext_session_undo(h, req)
+);
+served!(
+    Sessions,
+    SessionRedo,
+    "querymt/session/redo",
+    serve_session_redo,
+    |h, req| Sessions::handle_ext_session_redo(h, req)
+);
+served!(
+    Sessions,
+    SessionUndoStack,
+    "querymt/session/undoStack",
+    serve_session_undo_stack,
+    |h, req| Sessions::handle_ext_session_undo_stack(h, req)
+);
+served!(
+    Sessions,
+    SessionGetLifecycle,
+    "querymt/session/getLifecycle",
+    serve_session_get_lifecycle,
+    |h, req| Sessions::handle_ext_session_get_lifecycle(h, req)
+);
+served!(
+    Sessions,
+    SessionSetLifecycle,
+    "querymt/session/setLifecycle",
+    serve_session_set_lifecycle,
+    |h, req| Sessions::handle_ext_session_set_lifecycle(h, req)
+);
+served!(
+    Sessions,
+    SessionSetPinned,
+    "querymt/session/setPinned",
+    serve_session_set_pinned,
+    |h, req| Sessions::handle_ext_session_set_pinned(h, req)
+);
+served!(
+    Sessions,
+    SessionSetTitle,
+    "querymt/session/setTitle",
+    serve_session_set_title,
+    |h, req| Sessions::handle_ext_session_set_title(h, req)
+);
+
+impl Extension for Sessions {
+    fn id(&self) -> ExtensionId {
+        Self::ID
+    }
+
+    fn install(self: Arc<Self>, b: &mut AgentRuntimeBuilder) -> Result<(), InstallError> {
+        // Session-scoped (design D4, task 3.1): the scope is for the
+        // transport. Like every call, these are served by the connection's
+        // runtime; each handler finds the owner of the session itself
+        // (`execute_session_operation`, `owned_session_ref`,
+        // `running_session_ref`, `observe_session_runtimes`).
+        b.method::<SessionSteer, _, _>(&self, serve_session_steer)
+            .when(always)
+            .session_scoped(|p| p.session_id())
+            .attach_first();
+        b.method::<SessionQueue, _, _>(&self, serve_session_queue)
+            .when(always)
+            .session_scoped(|p| p.session_id())
+            .attach_first();
+        b.method::<SessionDiscardQueuedInput, _, _>(&self, serve_session_discard_queued_input)
+            .when(always)
+            .session_scoped(|p| p.session_id())
+            .attach_first();
+        b.method::<SessionRuntimeState, _, _>(&self, serve_session_runtime_state)
+            .when(always)
+            .session_scoped(|p| p.session_id());
+        b.method::<SessionTools, _, _>(&self, serve_session_tools)
+            .when(always)
+            .session_scoped(|p| p.session_id());
+        b.method::<SessionHistory, _, _>(&self, serve_session_history)
+            .when(always);
+        b.method::<SessionLookup, _, _>(&self, serve_session_lookup)
+            .when(always);
+        b.method::<SessionToolContent, _, _>(&self, serve_session_tool_content)
+            .when(always);
+        b.method::<SessionUndo, _, _>(&self, serve_session_undo)
+            .when(always);
+        b.method::<SessionRedo, _, _>(&self, serve_session_redo)
+            .when(always);
+        b.method::<SessionUndoStack, _, _>(&self, serve_session_undo_stack)
+            .when(always);
+        b.method::<SessionGetLifecycle, _, _>(&self, serve_session_get_lifecycle)
+            .when(with_session_lifecycle);
+        b.method::<SessionSetLifecycle, _, _>(&self, serve_session_set_lifecycle)
+            .when(with_session_lifecycle);
+        b.method::<SessionSetPinned, _, _>(&self, serve_session_set_pinned)
+            .when(with_session_pins);
+        b.method::<SessionSetTitle, _, _>(&self, serve_session_set_title)
+            .when(with_session_naming);
+        let _ = b.notification::<InputState>();
+        let _ = b.notification::<RuntimeChanged>();
+        let _ = b.notification::<SessionPlansChanged>();
+        let _ = b.notification::<McpAuthRequired>();
+        let _ = b.notification::<ToolsChanged>();
+        let _ = b.notification_when::<SessionPinsChanged>(with_session_pins);
+        b.report(|parts, rt| {
+            let features = &mut parts.features;
+            features.session_lifecycle = rt.supports_session_lifecycle_contract();
+            features.session_pins = with_session_pins(rt);
+            features.session_source_listing = true;
+            features.session_history_window = true;
+            features.session_tool_content = true;
+            features.session_mcp_replace = true;
+            features.steering = true;
+            features.steering_discard = true;
+        });
+        Ok(())
+    }
+}
+
+// ── session hosts ─────────────────────────────────────────────────────────
+
+/// Resolves a session through the profile host: the runtime of the profile
+/// the session is bound to, or one of its delegates
+/// (`AgentRuntime::bound_session_handle`).
+pub(crate) struct ProfileSessionHost {
+    profiles: ProfileRuntimeSlot,
+    history: Arc<crate::agent::agent_config::KernelContext>,
+}
+
+#[async_trait::async_trait]
+impl SessionHost for ProfileSessionHost {
+    async fn resolve(&self, session_id: &str) -> Result<Option<HostedSession>, Error> {
+        let Some(profiles) = self.profiles.load_full().as_ref().clone() else {
+            return Ok(None);
+        };
+        let Some(binding) = profiles.session_binding(session_id).await else {
+            return Ok(None);
+        };
+        let runtime = profiles
+            .runtime_for_profile(&binding.profile_id)
+            .await
+            .map_err(|err| {
+                Error::internal_error().data(serde_json::json!({
+                    "message": utils::format_prefixed_error_chain(
+                        &format!("Failed to load profile '{}'", binding.profile_id),
+                        &err,
+                    ),
+                    "profileId": binding.profile_id,
+                    "sessionId": session_id,
+                }))
+            })?;
+        let handle = runtime
+            .session_handle(binding.agent_id.as_deref())
+            .ok_or_else(|| {
+                Error::invalid_params().data(serde_json::json!({
+                    "message": "session is bound to an unknown delegate",
+                    "sessionId": session_id,
+                    "profileId": binding.profile_id,
+                    "agentId": binding.agent_id,
+                }))
+            })?;
+        let mut hosted = HostedSession::new(handle);
+        hosted.profile_id = Some(binding.profile_id);
+        hosted.agent_id = binding.agent_id;
+        Ok(Some(hosted))
+    }
+
+    async fn resolve_loaded(&self, session_id: &str) -> Option<HostedSession> {
+        let profiles = self.profiles.load_full().as_ref().clone()?;
+        // Observe only: an unbuilt runtime holds no live actor.
+        for runtime in profiles.materialized_runtimes().await {
+            let handle = runtime.handle();
+            let agent_id = |h: &AgentRuntime| h.config.provider.agent_id.clone();
+            let delegates = handle.local_members();
+            for candidate in std::iter::once(handle.clone()).chain(delegates) {
+                if candidate.registry.lock().await.get(session_id).is_some() {
+                    let mut hosted = HostedSession::new(candidate.clone());
+                    hosted.profile_id = Some(runtime.metadata.id.clone());
+                    if !Arc::ptr_eq(&candidate, &handle) {
+                        hosted.agent_id = agent_id(&candidate);
+                    }
+                    return Some(hosted);
+                }
+            }
+        }
+        None
+    }
+
+    async fn adopt(&self, session_id: &str) -> Result<(), Error> {
+        let Some(profiles) = self.profiles.load_full().as_ref().clone() else {
+            return Ok(());
+        };
+        if profiles.session_binding(session_id).await.is_some() {
+            return Ok(());
+        }
+        let exists = self
+            .history
+            .provider
+            .history_store()
+            .get_session(session_id)
+            .await
+            .map_err(|err| Error::internal_error().data(err.to_string()))?
+            .is_some();
+        if !exists {
+            return Ok(());
+        }
+        profiles
+            .adopt_unbound_session(session_id)
+            .await
+            .map_err(|err| {
+                Error::internal_error().data(serde_json::json!({
+                    "message": utils::format_prefixed_error_chain(
+                        "Failed to bind session to a profile",
+                        &err,
+                    ),
+                    "sessionId": session_id,
+                }))
+            })?;
+        Ok(())
+    }
+
+    async fn forget(&self, session_id: &str) {
+        if let Some(profiles) = self.profiles.load_full().as_ref().clone() {
+            profiles.forget_session_binding(session_id).await;
+        }
+    }
+
+    async fn session_binding(
+        &self,
+        session_id: &str,
+    ) -> Option<crate::profile_host::SessionProfileBinding> {
+        self.host()?.session_binding(session_id).await
+    }
+}
+
+#[async_trait::async_trait]
+impl crate::extension::ProfileHost for ProfileSessionHost {
+    fn configured(&self) -> bool {
+        self.profiles.load().is_some()
+    }
+
+    async fn list_profiles(&self) -> anyhow::Result<Vec<crate::profile_host::ProfileMetadata>> {
+        match self.host() {
+            Some(profiles) => profiles.list_profiles().await,
+            None => Ok(Vec::new()),
+        }
+    }
+
+    async fn active_profile_id(&self) -> String {
+        match self.host() {
+            Some(profiles) => profiles.active_profile_id().await,
+            None => String::new(),
+        }
+    }
+
+    async fn runtime_for_profile(
+        &self,
+        profile_id: &str,
+    ) -> anyhow::Result<Arc<crate::profile_host::ProfileRuntimeView>> {
+        self.require()?.runtime_for_profile(profile_id).await
+    }
+
+    async fn set_session_binding(
+        &self,
+        session_id: &str,
+        binding: crate::profile_host::SessionProfileBinding,
+    ) -> anyhow::Result<()> {
+        self.require()?
+            .set_session_binding(session_id, binding)
+            .await
+    }
+
+    async fn materialized_runtimes(&self) -> Vec<Arc<crate::profile_host::ProfileRuntimeView>> {
+        match self.host() {
+            Some(profiles) => profiles.materialized_runtimes().await,
+            None => Vec::new(),
+        }
+    }
+
+    async fn workspace_profiles(&self) -> Vec<(String, crate::config::WorkspaceSettings)> {
+        match self.host() {
+            Some(profiles) => profiles.workspace_profiles().await,
+            None => Vec::new(),
+        }
+    }
+
+    async fn owner_profiles(&self) -> Result<serde_json::Value, Error> {
+        Self::owner_profiles(self.host().as_ref()).await
+    }
+}
+
+impl ProfileSessionHost {
+    fn host(&self) -> Option<ProfileRuntime> {
+        self.profiles.load_full().as_ref().clone()
+    }
+
+    fn require(&self) -> anyhow::Result<ProfileRuntime> {
+        self.host()
+            .ok_or_else(|| anyhow::anyhow!("profiles are not configured"))
+    }
+
+    async fn owner_profiles(profiles: Option<&ProfileRuntime>) -> Result<serde_json::Value, Error> {
+        let Some(profiles) = profiles else {
+            return Ok(serde_json::json!({
+                "profiles": [],
+                "active_profile_id": serde_json::Value::Null,
+            }));
+        };
+
+        let profile_infos: Vec<serde_json::Value> = profiles
+            .list_profiles()
+            .await
+            .map_err(|err| {
+                Error::internal_error().data(serde_json::json!({
+                    "message": format_prefixed_error_chain("Failed to list profiles", &err),
+                }))
+            })?
+            .into_iter()
+            .map(|metadata| {
+                serde_json::json!({
+                    "id": metadata.id,
+                    "name": metadata.name,
+                    "description": metadata.description,
+                    "tags": metadata.tags,
+                    "config_kind": metadata.config_kind.map(|kind| kind.storage_label()),
+                    "source": metadata.source.storage_label(),
+                    "fingerprint": metadata.fingerprint,
+                })
+            })
+            .collect();
+        let active_profile_id = profiles.active_profile_id().await;
+
+        Ok(serde_json::json!({
+            "profiles": profile_infos,
+            "active_profile_id": active_profile_id,
+        }))
+    }
+}
+
+impl Core {
+    /// The extensions of a runtime built from a configuration, composed in
+    /// place (design D14): the methods of every feature and the `SessionHost`
+    /// of the profile host. The built members' `SessionHost` and the
+    /// member-runtimes port come from the delegation extension of the
+    /// composition root (`delegation::members`).
+    pub(crate) fn default_extensions(
+        profiles: &ProfileRuntimeSlot,
+        config: &Arc<crate::agent::agent_config::KernelContext>,
+        extras: Vec<Arc<dyn Extension>>,
+    ) -> InstalledExtensions {
+        let mut builder = AgentRuntimeBuilder::new();
+        let profile_host = Arc::new(ProfileSessionHost {
+            profiles: profiles.clone(),
+            history: config.clone(),
+        });
+        // What a member of this runtime is derived with (task 7.8): the
+        // installers the extensions register on the `MemberInstaller` port,
+        // in installation order: repository knowledge delivery, then the
+        // parts of the composition root's extensions in the order it lists
+        // them (worktree, providers, mesh, skills, the middleware's last,
+        // task 8.8). The order is not behaviour: only the guard reads
+        // the tool registry, and `build` rebinds every driver to the final one.
+        use crate::agent::member_installers as members;
+        let derives = members::derives_members(&extras);
+        let mut installs: Vec<Arc<dyn Extension>> = vec![
+            Arc::new(Core {
+                session_host: profile_host,
+            }),
+            Arc::new(Sessions),
+        ];
+        installs.extend(members::knowledge_installs(derives, config));
+        // What the composition root adds: the features that are not part of
+        // the kernel (design D14).
+        installs.extend(extras);
+        for extension in installs {
+            builder
+                .extension(extension)
+                .expect("the in-place extensions do not clash");
+        }
+        builder.build().expect("the in-place composition builds")
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::test_utils::{TestAgent, call};
+
+    /// Covers agent-extensions / Unknown method name.
+    #[tokio::test]
+    async fn unknown_method_name() {
+        let agent = TestAgent::new().await;
+        let error = call(&agent, "querymt/doesNotExist").await.unwrap_err();
+        assert_eq!(i32::from(error.code), -32601);
+    }
+
+    /// Covers agent-extensions / Removed placeholder methods.
+    #[tokio::test]
+    async fn removed_placeholder_methods() {
+        let agent = TestAgent::new().await;
+        for method in ["querymt/chat", "querymt/tokenCount"] {
+            let error = call(&agent, method).await.unwrap_err();
+            assert_eq!(i32::from(error.code), -32601, "{method}");
+            assert!(!agent.handle.listed_extension_methods().contains(&method));
+        }
+    }
+}

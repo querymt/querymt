@@ -1,0 +1,82 @@
+# ab-runner.sh final; dry-run=0; worktree /Users/wiking/.qmt/worktrees/f75e5920a7749002/01a28855-bc14-7589-bef9-23b8419b0562; log /Users/wiking/.qmt/worktrees/f75e5920a7749002/01a28855-bc14-7589-bef9-23b8419b0562/openspec/changes/split-runtime-into-kernel-and-extensions/measure-10.1/raw-ab.tsv; keep directory /Users/wiking/m10-keep
+# RUSTC_WRAPPER=sccache
+# no .cargo in /tmp/.cargo, /private/.cargo, /private/tmp/.cargo
+# measuring worktree commit 71ca6ef17; git worktree list | wc -l = 39 (must be the same at the end)
+# build side final at 6a2b83714 (worktree /tmp/m10-ab/at-final, target /tmp/m10-ab/target-final)
+Filesystem      Size    Used   Avail Capacity iused ifree %iused  Mounted on
+/dev/disk3s5   926Gi   810Gi    87Gi    91%    9.4M  911M    1%   /System/Volumes/Data
+Preparing worktree (detached HEAD 6a2b83714)
+HEAD is now at 6a2b83714 Record the read-only inventory of the provider-common traversal-exclude…
+# build of side final (6a2b83714; output captured, shown only on a failure) starts 13:10:33
+c88040ba0af39b05f6a9eb9361e6d630a536d706210a44e69e38ecabadac282b  /tmp/m10-ab/target-final/release/build/querymt-agent/22d1df5bbf5b8680/out/turn_step-22d1df5bbf5b8680
+c88040ba0af39b05f6a9eb9361e6d630a536d706210a44e69e38ecabadac282b  /Users/wiking/m10-keep/turn_step-6a2b83714
+# reusing the kept binary of 52b6f4ca8
+# reusing the kept binary of 2f4898d83
+# three rounds, each side once per round, a different order each round (F = final head 6a2b83714, K = kept early head 52b6f4ca8, O = 2f4898d83)
+# wait_idle 13:15:33: load 42.24, processes: none, waited 0 s of 900 s
+# wait_idle 13:15:48: load 33.18, processes: none, waited 15 s of 900 s
+# wait_idle 13:16:03: load 26.26, processes: none, waited 30 s of 900 s
+# wait_idle 13:16:18: load 21.64, processes: none, waited 45 s of 900 s
+# wait_idle 13:16:33: load 17.14, processes: none, waited 60 s of 900 s
+# wait_idle 13:16:48: load 13.72, processes: none, waited 75 s of 900 s
+# wait_idle 13:17:03: load 11.39, processes: none, waited 90 s of 900 s
+# wait_idle 13:17:18: load 9.39, processes: none, waited 105 s of 900 s
+# wait_idle 13:17:33: load 8.13, processes: none, waited 120 s of 900 s
+# wait_idle 13:17:48: load 6.78, processes: none, waited 135 s of 900 s
+# wait_idle 13:18:03: load 5.73, processes: none, waited 150 s of 900 s
+# wait_idle 13:18:18: load 4.96, processes: none, waited 165 s of 900 s
+# wait_idle 13:18:33: load 4.22, processes: none, waited 180 s of 900 s
+# wait_idle 13:18:48: load 3.74, processes: none, waited 195 s of 900 s
+# wait_idle 13:19:04: load 3.33, processes: none, waited 210 s of 900 s
+# wait_idle 13:19:19: load 3.12, processes: none, waited 225 s of 900 s
+# run 1: side final (6a2b83714; output captured) starts 13:19:34
+# run 2: side early (52b6f4ca8; output captured) starts 13:19:57
+# run 3: side old (2f4898d83; output captured) starts 13:20:19
+# run 4: side old (2f4898d83; output captured) starts 13:20:37
+# run 5: side final (6a2b83714; output captured) starts 13:20:55
+# run 6: side early (52b6f4ca8; output captured) starts 13:21:16
+# wait_idle 13:21:37: load 4.02, processes: none, waited 0 s of 900 s
+# wait_idle 13:21:52: load 3.47, processes: none, waited 15 s of 900 s
+# wait_idle 13:22:07: load 4.11, processes: none, waited 30 s of 900 s
+# wait_idle 13:22:22: load 3.87, processes: none, waited 45 s of 900 s
+# wait_idle 13:22:37: load 3.46, processes: none, waited 60 s of 900 s
+# run 7: side early (52b6f4ca8; output captured) starts 13:22:52
+# run 8: side old (2f4898d83; output captured) starts 13:23:13
+# wait_idle 13:23:31: load 3.93, processes: none, waited 0 s of 900 s
+# wait_idle 13:23:46: load 3.27, processes: none, waited 15 s of 900 s
+# wait_idle 13:24:01: load 3.06, processes: none, waited 30 s of 900 s
+# run 9: side final (6a2b83714; output captured) starts 13:24:16
+side final: runs=3 mean=44.611 ms spread=3.11% runs(low/mid/high)=43.677/43.955/44.221; 45.174/45.344/45.575; 44.333/44.533/44.648
+side old: runs=3 mean=49.376 ms spread=2.06% runs(low/mid/high)=48.655/48.789/48.905; 49.351/49.533/49.629; 49.726/49.806/49.963
+gap (final - old) / old = -9.65% = -4.765 ms per run = -0.794 ms per model request
+RERUN=1
+SPREAD=1
+FIRE=0
+side final: runs=3 mean=44.611 ms spread=3.11% runs(low/mid/high)=43.677/43.955/44.221; 45.174/45.344/45.575; 44.333/44.533/44.648
+side early: runs=3 mean=44.781 ms spread=1.73% runs(low/mid/high)=44.034/44.271/44.484; 44.869/45.046/45.151; 44.708/45.026/45.228
+gap (final - early) / early = -0.38% = -0.170 ms per run = -0.028 ms per model request
+RERUN=1
+SPREAD=1
+FIRE=0
+# (only if RERUN=1 of final against 2f4898d83, or the kept early head's runs span more than 3%) three more rounds in the same session: F O K / K F O / O K F
+# run 10: side final (6a2b83714; output captured) starts 13:24:39
+# run 11: side old (2f4898d83; output captured) starts 13:24:59
+# run 12: side early (52b6f4ca8; output captured) starts 13:25:17
+# run 13: side early (52b6f4ca8; output captured) starts 13:25:37
+# run 14: side final (6a2b83714; output captured) starts 13:25:58
+# run 15: side old (2f4898d83; output captured) starts 13:26:18
+# run 16: side old (2f4898d83; output captured) starts 13:26:36
+# run 17: side early (52b6f4ca8; output captured) starts 13:26:54
+# run 18: side final (6a2b83714; output captured) starts 13:27:15
+side final: runs=6 mean=44.721 ms spread=3.11% runs(low/mid/high)=43.677/43.955/44.221; 45.174/45.344/45.575; 44.333/44.533/44.648; 44.499/44.632/44.706; 44.898/45.005/45.197; 44.779/44.860/44.918
+side old: runs=6 mean=49.406 ms spread=2.06% runs(low/mid/high)=48.655/48.789/48.905; 49.351/49.533/49.629; 49.726/49.806/49.963; 49.218/49.314/49.413; 49.327/49.438/49.511; 49.466/49.558/49.659
+gap (final - old) / old = -9.48% = -4.685 ms per run = -0.781 ms per model request
+RERUN=1
+SPREAD=1
+FIRE=0
+side final: runs=6 mean=44.721 ms spread=3.11% runs(low/mid/high)=43.677/43.955/44.221; 45.174/45.344/45.575; 44.333/44.533/44.648; 44.499/44.632/44.706; 44.898/45.005/45.197; 44.779/44.860/44.918
+side early: runs=6 mean=44.823 ms spread=1.73% runs(low/mid/high)=44.034/44.271/44.484; 44.869/45.046/45.151; 44.708/45.026/45.228; 44.637/44.754/44.883; 44.809/44.915/45.100; 44.776/44.925/45.075
+gap (final - early) / early = -0.23% = -0.101 ms per run = -0.017 ms per model request
+RERUN=1
+SPREAD=1
+FIRE=0

@@ -1,4 +1,23 @@
 use super::*;
+#[cfg(feature = "remote")]
+use querymt_agent_mesh::RemoteMeshExt as _;
+#[cfg(feature = "remote")]
+use querymt_agent_mesh::RemoteSessionsExt as _;
+#[cfg(feature = "remote")]
+use querymt_agent_mesh::SessionProviderMeshExt as _;
+
+/// The transport's delivery barrier for `session_id` (the production function
+/// of the prompt wait, reached under `test-support`).
+async fn delivery_barrier(
+    handle: &crate::agent::AgentRuntime,
+    session_id: &str,
+    runtime: crate::agent::messages::SessionRuntimeStatus,
+) -> Result<crate::agent::messages::SessionDeliveryObservation, crate::acp::protocol::Error> {
+    querymt_agent_kernel::agent::handle::ext_methods::session_delivery_barrier(
+        handle, session_id, runtime,
+    )
+    .await
+}
 
 #[tokio::test]
 async fn status_consistency_idle_actor_does_not_mask_external_lease() {
@@ -41,7 +60,7 @@ async fn status_consistency_idle_actor_does_not_mask_external_lease() {
     );
     let response = f
         .handle
-        .handle_ext_session_runtime_state(ExtRequest::new(
+        .ext_method(ExtRequest::new(
             "querymt/session/runtimeState",
             Arc::from(
                 serde_json::value::to_raw_value(&serde_json::json!({"session_id": sid})).unwrap(),
@@ -75,7 +94,7 @@ async fn status_consistency_idle_actor_does_not_mask_external_lease() {
     .await
     .unwrap();
     assert_eq!(snapshot.runtime_status, state);
-    let sdk_session = crate::api::AgentSession::new(Arc::new(f.handle), sid);
+    let sdk_session = crate::api::AgentSession::new(f.handle, sid);
     assert_eq!(sdk_session.runtime_state().await.unwrap(), state);
     drop(lease);
 }
@@ -357,7 +376,10 @@ async fn test_from_config_does_not_trigger_background_model_refresh() {
 
     tokio::time::sleep(std::time::Duration::from_millis(100)).await;
 
-    let (_, meta) = f.handle.model_inventory.get_snapshot().await;
+    let (_, meta) = querymt_agent_providers::model_inventory::ModelInventory::of(&f.handle)
+        .unwrap()
+        .get_snapshot()
+        .await;
     assert!(
         meta.local_updated_at.is_none(),
         "constructing a handle should not eagerly refresh models"
@@ -445,15 +467,24 @@ async fn test_acp_set_model_routes_local_provider_back_to_caller() {
             std::collections::HashMap::new(),
             crate::agent::core::McpToolState::empty(),
         ),
-    )
-    .with_mesh(Some(mesh.clone()));
+    );
+    host.handle.config.provider.set_mesh(Some(mesh.clone()));
     let local_ref = SessionActor::spawn(actor);
     local_ref.wait_for_startup().await;
     let dht_name = scoped_session(&MeshScopeId::lan_default(), &session.public_id);
-    mesh.register_actor(local_ref.clone(), dht_name.clone())
-        .await;
+    mesh.register_actor(
+        crate::agent::remote::test_helpers::fixtures::serve_session_with_events(
+            mesh,
+            &local_ref,
+            &host.handle.config,
+            &session.public_id,
+            Some(host.handle.config.event_sink.fanout().clone()),
+        ),
+        dht_name.clone(),
+    )
+    .await;
     let remote_ref = mesh
-        .lookup_actor::<SessionActor>(&dht_name)
+        .lookup_actor::<crate::agent::remote::session_gateway::SessionGateway>(&dht_name)
         .await
         .expect("DHT lookup")
         .expect("remote actor");
@@ -470,7 +501,7 @@ async fn test_acp_set_model_routes_local_provider_back_to_caller() {
         .expect("attach remote session");
 
     SendAgent::set_session_model(
-        &fixture.handle,
+        &*fixture.handle,
         crate::acp::protocol::SetSessionModelRequest::new(
             SessionId::from(session.public_id.clone()),
             crate::acp::protocol::ModelId::from("mock/local-only".to_string()),
@@ -518,16 +549,25 @@ async fn test_cancel_known_remote_session_routes_cancel_to_session_ref() {
             std::collections::HashMap::new(),
             crate::agent::core::McpToolState::empty(),
         ),
-    )
-    .with_mesh(Some(mesh.clone()));
+    );
+    f.handle.config.provider.set_mesh(Some(mesh.clone()));
     let local_ref = SessionActor::spawn(actor);
     local_ref.wait_for_startup().await;
     let dht_name = scoped_session(&MeshScopeId::lan_default(), &session_id);
-    mesh.register_actor(local_ref.clone(), dht_name.clone())
-        .await;
+    mesh.register_actor(
+        crate::agent::remote::test_helpers::fixtures::serve_session_with_events(
+            mesh,
+            &local_ref,
+            &f.handle.config,
+            &session_id,
+            Some(f.handle.config.event_sink.fanout().clone()),
+        ),
+        dht_name.clone(),
+    )
+    .await;
 
     let remote_ref = mesh
-        .lookup_actor::<SessionActor>(&dht_name)
+        .lookup_actor::<crate::agent::remote::session_gateway::SessionGateway>(&dht_name)
         .await
         .expect("DHT lookup should succeed")
         .expect("remote actor should be available");
@@ -560,7 +600,8 @@ async fn test_cancel_known_remote_session_routes_cancel_to_session_ref() {
 
     // A peer cancels only a run of its own: the owner session runs a turn that
     // the loopback peer (this node, attached as a remote member) started.
-    crate::agent::session_actor::seed_loopback_peer_run(&local_ref, mesh).await;
+    crate::agent::remote::test_helpers::seed_loopback_peer_run(&local_ref, &f.handle.config, mesh)
+        .await;
     let mut rx = f.handle.subscribe_events();
     let notif = CancelNotification::new(SessionId::from(session_id.clone()));
     SendAgent::cancel(&f.handle, notif)
@@ -615,8 +656,11 @@ async fn node_discovery_does_not_trust_a_dht_name_for_another_peer() {
     let node_manager = RemoteNodeManager::new(
         remote_cfg.handle.config.clone(),
         remote_cfg.handle.registry.clone(),
+        std::sync::Arc::new(crate::agent::SessionMaterializer::new(
+            remote_cfg.handle.config.clone(),
+        )),
         Some(mesh.clone()),
-        remote_cfg.handle.scheduler_handle.clone(),
+        remote_cfg.handle.ports().schedule_control().cloned(),
     )
     .with_node_name("peer-alpha".to_string());
     let node_manager_ref = RemoteNodeManager::spawn(node_manager);
@@ -964,7 +1008,7 @@ async fn deleting_a_profile_bound_session_discards_its_todo_list() {
         .await
         .unwrap();
     let owner = runtime.session_handle(None).unwrap();
-    let owner = owner.as_any().downcast_ref::<LocalAgentHandle>().unwrap();
+    let owner = owner.local().unwrap();
     assert!(!Arc::ptr_eq(
         &owner.config.todo_store,
         &f.handle.config.todo_store
@@ -1022,7 +1066,7 @@ async fn profile_reopen_preserves_the_owning_actor_and_event_sequence() {
         f.handle.set_profiles(profiles.clone());
         let runtime = profiles.runtime_for_profile(profile_id).await.unwrap();
         let owner = runtime.session_handle(agent_id).unwrap();
-        let owner = owner.as_any().downcast_ref::<LocalAgentHandle>().unwrap();
+        let owner = owner.local().unwrap();
         let created = owner
             .new_session(NewSessionRequest::new(std::path::PathBuf::new()))
             .await
@@ -1058,7 +1102,7 @@ async fn profile_reopen_preserves_the_owning_actor_and_event_sequence() {
             "direct bound-owner observation must use its own registered actor"
         );
         let own_response = owner
-            .handle_ext_session_runtime_state(ExtRequest::new(
+            .ext_method(ExtRequest::new(
                 "querymt/session/runtimeState",
                 Arc::from(
                     serde_json::value::to_raw_value(&serde_json::json!({"session_id": session_id}))
@@ -1119,7 +1163,7 @@ async fn profile_reopen_preserves_the_owning_actor_and_event_sequence() {
             .await
             .unwrap();
         let resumed = SendAgent::resume_session(
-            &f.handle,
+            &*f.handle,
             crate::acp::protocol::ResumeSessionRequest::new(
                 session_id.clone(),
                 std::path::PathBuf::new(),
@@ -1192,14 +1236,14 @@ async fn profile_reopen_preserves_the_owning_actor_and_event_sequence() {
                         std::path::PathBuf::new(),
                     )),
                     SendAgent::resume_session(
-                        &f.handle,
+                        &*f.handle,
                         crate::acp::protocol::ResumeSessionRequest::new(
                             session_id.clone(),
                             std::path::PathBuf::new(),
                         ),
                     ),
                     SendAgent::resume_session(
-                        &f.handle,
+                        &*f.handle,
                         crate::acp::protocol::ResumeSessionRequest::new(
                             session_id.clone(),
                             std::path::PathBuf::new(),
@@ -1273,7 +1317,10 @@ async fn register_profile_bound_delegate_session(
     f: &HandleFixture,
     runtime: &Arc<crate::profile_host::ProfileRuntimeView>,
     session_id: &str,
-) -> (Arc<LocalAgentHandle>, SessionActorRef) {
+) -> (
+    Arc<AgentRuntime>,
+    std::sync::Arc<dyn querymt_agent_kernel::extension::SessionEndpoint>,
+) {
     let delegate_handle = runtime.delegate("coder").expect("coder delegate");
     let local_handle = &*delegate_handle;
     let actor = SessionActor::new(
@@ -1285,7 +1332,10 @@ async fn register_profile_bound_delegate_session(
             crate::agent::core::McpToolState::empty(),
         ),
     );
-    let actor_ref: SessionActorRef = SessionActor::spawn(actor).into();
+    let actor_ref = querymt_agent_kernel::agent::local_endpoint::test_endpoint(
+        SessionActor::spawn(actor),
+        &local_handle.config,
+    );
     local_handle
         .registry
         .lock()
@@ -1355,8 +1405,7 @@ async fn test_clear_session_bridge_finds_profile_route_after_binding_is_forgotte
     let delegate_handle = runtime
         .delegate("coder")
         .expect("coder delegate")
-        .as_any()
-        .downcast_ref::<LocalAgentHandle>()
+        .local()
         .expect("local delegate")
         .config
         .clone();
@@ -1392,10 +1441,7 @@ async fn test_close_profile_bound_delegate_session_stops_delegate_actor() {
     .await
     .expect("close delegate session");
 
-    let delegate_handle = delegate_handle
-        .as_any()
-        .downcast_ref::<LocalAgentHandle>()
-        .expect("local delegate");
+    let delegate_handle = delegate_handle.local().expect("local delegate");
     assert!(
         delegate_handle
             .registry
@@ -1432,10 +1478,7 @@ async fn test_delete_profile_bound_delegate_session_releases_runtime() {
     .await
     .expect("delete delegate session");
 
-    let delegate_handle = delegate_handle
-        .as_any()
-        .downcast_ref::<LocalAgentHandle>()
-        .expect("local delegate");
+    let delegate_handle = delegate_handle.local().expect("local delegate");
     assert!(
         delegate_handle
             .registry
@@ -1560,14 +1603,13 @@ async fn loaded_profile_session_replays_through_the_top_level_handle() {
     .await
     .expect("profile-bound session replays after load");
 
-    let marker = f
-        .handle
-        .session_delivery_barrier(
-            &session_id,
-            crate::agent::messages::SessionRuntimeStatus::unavailable("stale snapshot"),
-        )
-        .await
-        .expect("profile-owned actor publishes the barrier");
+    let marker = delivery_barrier(
+        &f.handle,
+        &session_id,
+        crate::agent::messages::SessionRuntimeStatus::unavailable("stale snapshot"),
+    )
+    .await
+    .expect("profile-owned actor publishes the barrier");
     assert_eq!(
         marker.runtime.phase,
         crate::agent::messages::SessionRuntimePhase::Idle
@@ -1619,9 +1661,7 @@ async fn barrier_and_replay_do_not_materialize_an_unloaded_profile_runtime() {
     f.handle.set_profiles(profiles.clone());
 
     let idle = crate::agent::messages::SessionRuntimeStatus::Idle;
-    let marker = f
-        .handle
-        .session_delivery_barrier(&session_id, idle.clone())
+    let marker = delivery_barrier(&f.handle, &session_id, idle.clone())
         .await
         .unwrap();
     assert_eq!(marker.runtime, idle);
@@ -1837,7 +1877,8 @@ async fn test_reasoning_query_failure_falls_back_to_initial_config() {
             crate::agent::core::McpToolState::empty(),
         ),
     );
-    let session_ref = SessionActorRef::from(SessionActor::spawn(actor));
+    let session_ref =
+        crate::agent::local_endpoint::test_endpoint(SessionActor::spawn(actor), &f.handle.config);
     session_ref.shutdown().await.expect("shutdown actor");
 
     assert_eq!(
@@ -1885,6 +1926,23 @@ fn advertised_command_names(
         .collect()
 }
 
+/// A fixture whose agent has `registry` as its slash commands, through the real
+/// skills extension (the kernel's fixtures cannot build it, task 8.4). The
+/// extension is installed after the fixture's own handle: the one built on
+/// the config last is the one whose ports a turn asks.
+async fn with_slash_command_registry(
+    registry: crate::slash_commands::SlashCommandRegistry,
+) -> crate::test_utils::TestAgent {
+    crate::test_utils::TestAgent::new()
+        .await
+        .with_extensions(vec![
+            crate::profile_methods::Profiles::factory(),
+            crate::skills::extension::factory(
+                crate::skills::extension::SkillsSetup::with_registry(registry),
+            ),
+        ])
+}
+
 fn test_slash_command(name: &str, description: &str) -> crate::slash_commands::SlashCommand {
     crate::slash_commands::SlashCommand {
         arguments: None,
@@ -1904,7 +1962,7 @@ fn test_slash_command(name: &str, description: &str) -> crate::slash_commands::S
 async fn test_slash_command_catalog_uses_profile_registry_and_skips_failed_lookup() {
     let mut root_registry = crate::slash_commands::SlashCommandRegistry::new();
     root_registry.register(test_slash_command("root", "Root command"));
-    let fixture = crate::test_utils::TestAgent::with_slash_command_registry(root_registry).await;
+    let fixture = with_slash_command_registry(root_registry).await;
 
     let profile_dir = tempfile::TempDir::new().expect("profile dir");
     let commands = profile_dir.path().join("commands");
@@ -1994,7 +2052,7 @@ async fn catalog_without_workspace_service_lists_compact_but_not_worktree() {
     // so it can never be advertised as something that will not run.
     registry.register(test_slash_command("worktree", "Mine"));
     registry.register(test_slash_command("compact", "Mine"));
-    let fixture = crate::test_utils::TestAgent::with_slash_command_registry(registry).await;
+    let fixture = with_slash_command_registry(registry).await;
     let catalog = fixture.handle.slash_command_catalog("any-session").await;
     assert_eq!(
         advertised_command_names(&catalog),
@@ -2026,7 +2084,7 @@ async fn user_defined_command_descriptor() {
         crate::slash_commands::SlashCommandSource::Project(std::path::PathBuf::from("/proj"));
     explain.template = "Explain $ARGUMENTS".into();
     registry.register(explain);
-    let fixture = crate::test_utils::TestAgent::with_slash_command_registry(registry).await;
+    let fixture = with_slash_command_registry(registry).await;
     let catalog = fixture.handle.slash_command_catalog("any-session").await;
     assert_eq!(
         catalog_descriptor(&catalog, "explain"),
@@ -2073,7 +2131,7 @@ async fn overriding_command_reports_its_own_source() {
         &Default::default(),
     );
     assert!(diagnostics.is_empty(), "{diagnostics:?}");
-    let fixture = crate::test_utils::TestAgent::with_slash_command_registry(registry).await;
+    let fixture = with_slash_command_registry(registry).await;
     let catalog = fixture.handle.slash_command_catalog("any-session").await;
     let names = advertised_command_names(&catalog);
     assert_eq!(names.iter().filter(|name| *name == "explain").count(), 1);

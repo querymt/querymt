@@ -1,0 +1,9 @@
+# cargo tree -p querymt-agent-mesh -e normal,build,dev -i hf-hub --prefix none
+hf-hub v1.0.0
+querymt-provider-common v0.6.0 (/Users/wiking/.qmt/worktrees/f75e5920a7749002/01a28519-90a9-71c6-b694-348a6bd33656/crates/provider-common)
+querymt-agent-providers v0.6.0 (/Users/wiking/.qmt/worktrees/f75e5920a7749002/01a28519-90a9-71c6-b694-348a6bd33656/crates/agent-providers)
+querymt-agent-mesh v0.6.0 (/Users/wiking/.qmt/worktrees/f75e5920a7749002/01a28519-90a9-71c6-b694-348a6bd33656/crates/agent-mesh)
+querymt-recipes v0.6.0 (/Users/wiking/.qmt/worktrees/f75e5920a7749002/01a28519-90a9-71c6-b694-348a6bd33656/crates/recipes)
+querymt-agent-providers v0.6.0 (/Users/wiking/.qmt/worktrees/f75e5920a7749002/01a28519-90a9-71c6-b694-348a6bd33656/crates/agent-providers) (*)
+# cargo tree -p querymt-agent-kernel ... -i hf-hub
+error: package ID specification `hf-hub` did not match any packages

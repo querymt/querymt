@@ -3,7 +3,7 @@
 //! retry may help, and the raw error for "Copy with details". Its card sits
 //! under the failed prompt (`Overlay::failures`). The agent sends the
 //! provider's message, kind and retryability in the error's `data`
-//! (`agent-runtime` `error.rs`, code -32010); the error's own `message` is
+//! (`agent-kernel` `error.rs`, code -32010); the error's own `message` is
 //! only "Provider request failed". UI-free.
 
 use serde_json::Value;

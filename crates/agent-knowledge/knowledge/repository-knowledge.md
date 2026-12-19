@@ -3,7 +3,7 @@ id: pilot-repository-knowledge
 title: Repository knowledge delivery
 description: How repository documentation is indexed, retrieved, and delivered as orientation and index-context cards.
 tags: knowledge, retrieval, delivery, orientation, gate
-knowledge_paths: ["crates/agent-knowledge/src/**", "crates/agent-runtime/src/agent/repository_delivery.rs"]
+knowledge_paths: ["crates/agent-knowledge/src/**", "crates/agent-kernel/src/agent/repository_delivery.rs", "crates/agent/src/delivery.rs"]
 knowledge_sources: ["crates/agent-knowledge/src/gate.rs", "crates/agent-knowledge/src/delivery.rs", "crates/agent-knowledge/src/budget.rs", "crates/agent-knowledge/src/maintenance.rs"]
 ---
 
@@ -35,7 +35,13 @@ output.
 ## Automatic delivery
 
 Two independent host-enabled stages push short cited cards through the typed hook
-contribution path (`adapters.rs`, `crates/agent-runtime/src/agent/repository_delivery.rs`):
+contribution path. The `Delivery` extension of the composition root
+(`crates/agent/src/delivery.rs`) selects them: it handles `SessionPrepared` (attaching the
+retrieval policy), `UserPromptSubmitRequest` and `PostToolUseRequest` by running the
+in-process selectors in `adapters.rs`. The kernel
+(`crates/agent-kernel/src/agent/repository_delivery.rs`) admits what was selected: it
+restores and charges the turn budget, drops cards a pre-tool hook already attached and
+re-selects cards after a compaction.
 
 - **Orientation** runs at an accepted user prompt. `gate.rs` applies relevance gate v1:
   NFKC and lowercase, a 2 KiB cap, identifier splitting, at most 64 tokens, fixed
@@ -47,6 +53,13 @@ contribution path (`adapters.rs`, `crates/agent-runtime/src/agent/repository_del
   `path_knowledge.rs` selects File/Purpose rows, `knowledge_sources` documents and
   `knowledge_paths` matches for exactly that file. The tool result is never changed.
 
+Selection is bounded and fail-open (`run_bounded` in `delivery.rs`): it runs as blocking
+work with a `DELIVERY_TIMEOUT` deadline of 1.5 s (orientation gets up to 8 s while a
+session-start warm-up of the same checkout is still building the index). A timeout, an
+unbound or unavailable checkout, a selector error or a panic yields no cards and never fails
+the turn or the tool call; abandoned work finishes in the background, and the skip is logged
+at most once per 30 s.
+
 What may be delivered unasked is decided in `delivery.rs`, after selection and before any
 card cap: `draft` and `deprecated` documents never become automatic cards, and documents
 matching `[orientation] retrieval_only` in the manifest are served only by explicit
@@ -57,7 +70,7 @@ retrieval. Each cited record is labeled by its evidence against current sources:
 text). A failure to evaluate evidence reads as `unverified`.
 
 Delivery is decided per agent. The registry, index and limits are shared by a runtime, but each
-`AgentConfig` carries its effective delivery settings (`repository_delivery()`): the profile's
+`KernelContext` carries its effective delivery settings (`repository_delivery()`): the profile's
 `[agent.repository_knowledge.delivery]`, with a delegate's
 `RepositoryKnowledgeDeliveryOverride` (`settings.rs`, from
 `[delegates.repository_knowledge.delivery]`) applied by `apply`. Orientation, index context,
@@ -85,5 +98,5 @@ through a symlink and never as a commit. `acknowledge` writes
 changes to listed sources, and a document without evidence is never reported, only
 delivered as `unverified`.
 
-Related: [execution.md](../../agent-runtime/knowledge/execution.md) for the hooks these adapters join, and
+Related: [execution.md](../../agent-kernel/knowledge/execution.md) for the hooks these adapters join, and
 [sessions.md](../../agent-services/knowledge/sessions.md) for the effective-history and compaction rules delivery uses.

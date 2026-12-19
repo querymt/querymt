@@ -1,10 +1,9 @@
 # Standard local commands for the agent packages. They use the same package and
-# feature sets as CI (.github/workflows/test-agent.yml: `features` and
-# `runtime_features`), so local builds share artifacts with each other and
+# feature sets as CI (.github/workflows/test-agent.yml: `features`), so local
+# builds share artifacts with each other and
 # with CI's flags. Keep the feature lists below in sync with that file.
 #
 #   AGENT_FEATURES   = dashboard-server,oauth,zbus-secret-service,systemd-credentials,remote
-#   RUNTIME_FEATURES = remote,oauth,plugin-loaders,api
 #
 # Every `t-*` alias (except `t-gpui`, which runs the bin target) passes `--lib --tests`
 # like CI. Without it Cargo's test build also compiles the plain library for doctests,
@@ -17,18 +16,29 @@
 # t-agent/cl-agent never build the wasm UI and need no QMT_UI_DIST. The real
 # `dashboard` feature (embedded QueryMT Desktop web) is built by
 # .github/workflows/test-gpui.yml (dashboard-embed). Extra arguments are appended, for example
-#   cargo t-runtime -E 'test(/compaction/)'
+#   cargo t-kernel -E 'test(/compaction/)'
 #   cargo t-agent --no-run
 
 [alias]
 t-agent = "nextest run -p querymt-agent --lib --tests --features dashboard-server,oauth,zbus-secret-service,systemd-credentials,remote"
-t-runtime = "nextest run -p querymt-agent-runtime --lib --tests --features remote,oauth,plugin-loaders,api"
+t-kernel = "nextest run -p querymt-agent-kernel --lib --tests"
+t-mesh = "nextest run -p querymt-agent-mesh --lib --tests"
+t-scheduler = "nextest run -p querymt-agent-scheduler --lib --tests"
+t-hooks = "nextest run -p querymt-agent-hooks --lib --tests"
+t-delegation = "nextest run -p querymt-agent-delegation --lib --tests"
+t-acp = "nextest run -p querymt-agent-acp --lib --tests"
+t-middleware = "nextest run -p querymt-agent-middleware --lib --tests"
+t-dotagents = "nextest run -p querymt-agent-dotagents --lib --tests"
+t-providers = "nextest run -p querymt-agent-providers --lib --tests --features oauth,plugin-loaders"
+t-skills = "nextest run -p querymt-agent-skills --lib --tests"
+t-worktree = "nextest run -p querymt-agent-worktree --lib --tests"
 t-services = "nextest run -p querymt-agent-services --lib --tests"
 t-sqlite = "nextest run -p querymt-agent-sqlite --lib --tests"
 t-knowledge = "nextest run -p querymt-agent-knowledge --lib --tests"
 t-index = "nextest run -p querymt-agent-index --lib --tests"
 t-protocol = "nextest run -p querymt-agent-protocol-types --lib --tests --features test-support"
 t-core = "nextest run -p querymt-agent-core --lib --tests"
+t-config = "nextest run -p querymt-agent-config --lib --tests"
 # QueryMT Desktop (crates/querymt-gpui): its tests live in the bin target.
 t-gpui = "nextest run -p querymt-gpui --bins"
 # Run QueryMT Desktop as an optimized build (Cargo's default release profile:
@@ -42,11 +52,22 @@ r-gpui = "run -p querymt-gpui --release --"
 d-gpui = "run -p querymt-gpui --features driver --"
 
 cl-agent = "clippy -p querymt-agent --all-targets --features dashboard-server,oauth,zbus-secret-service,systemd-credentials,remote -- -D warnings"
-cl-runtime = "clippy -p querymt-agent-runtime --all-targets --features remote,oauth,plugin-loaders,api -- -D warnings"
+cl-kernel = "clippy -p querymt-agent-kernel --all-targets -- -D warnings"
+cl-mesh = "clippy -p querymt-agent-mesh --all-targets -- -D warnings"
+cl-scheduler = "clippy -p querymt-agent-scheduler --all-targets -- -D warnings"
+cl-hooks = "clippy -p querymt-agent-hooks --all-targets -- -D warnings"
+cl-delegation = "clippy -p querymt-agent-delegation --all-targets -- -D warnings"
+cl-acp = "clippy -p querymt-agent-acp --all-targets -- -D warnings"
+cl-middleware = "clippy -p querymt-agent-middleware --all-targets -- -D warnings"
+cl-dotagents = "clippy -p querymt-agent-dotagents --all-targets -- -D warnings"
+cl-providers = "clippy -p querymt-agent-providers --all-targets --features oauth,plugin-loaders -- -D warnings"
+cl-skills = "clippy -p querymt-agent-skills --all-targets -- -D warnings"
+cl-worktree = "clippy -p querymt-agent-worktree --all-targets -- -D warnings"
 cl-services = "clippy -p querymt-agent-services --all-targets -- -D warnings"
 cl-sqlite = "clippy -p querymt-agent-sqlite --all-targets -- -D warnings"
 cl-knowledge = "clippy -p querymt-agent-knowledge --all-targets -- -D warnings"
 cl-index = "clippy -p querymt-agent-index --all-targets -- -D warnings"
 cl-protocol = "clippy -p querymt-agent-protocol-types --all-targets --features test-support -- -D warnings"
 cl-core = "clippy -p querymt-agent-core --all-targets -- -D warnings"
+cl-config = "clippy -p querymt-agent-config --all-targets -- -D warnings"
 cl-gpui = "clippy -p querymt-gpui --all-targets -- -D warnings"

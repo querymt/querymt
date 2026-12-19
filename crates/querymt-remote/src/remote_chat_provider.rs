@@ -267,7 +267,7 @@ where
             "remote provider stream consumer ready"
         );
 
-        let relay_timeout = crate::provider_host_actor::STREAM_RELAY_TIMEOUT;
+        let relay_timeout = crate::provider_protocol::STREAM_RELAY_TIMEOUT;
         // Authorization and the first send can each consume a relay timeout
         // before the host detects a disconnect and starts its own grace.
         let lease_loss_grace = reconnect_grace

@@ -1,0 +1,366 @@
+# cell-driver.sh; dry-run=0; worktree /Users/wiking/.qmt/worktrees/f75e5920a7749002/01a28855-bc14-7589-bef9-23b8419b0562; log /Users/wiking/.qmt/worktrees/f75e5920a7749002/01a28855-bc14-7589-bef9-23b8419b0562/openspec/changes/split-runtime-into-kernel-and-extensions/measure-10.1/raw-cells.tsv; keep directory /Users/wiking/m10-keep
+# RUSTC_WRAPPER=sccache
+# each run: the warm-up (the command on the unmodified file), the load wait, then one call of scripts/measure-agent-edit-loop.sh with MEASURE_WARM=0: the probe edit (shift mode, one line inserted after PROBE_LINE), the command, the restore of the file; its result line is logged
+# CARGO_TARGET_DIR is unset: the edit loop uses this worktree's own target/
+# PYO3_PYTHON=/opt/homebrew/bin/python3.15 (as in 8.10)
+# commit 71ca6ef17; git worktree list | wc -l = 39 (must be the same at the end)
+probe kernel: crates/agent-kernel/src/agent/session_actor.rs:53: fn parse_transport_model_id(model_id: &str, fallback_provider: &str) -> (String, String) {
+  single-line fn ... {: True; names 'fn parse_transport_model_id(': True; inside a cfg(test)/test-support item (heuristic): no; file has 8112 lines
+# group kernel
+# cell kernel/t-kernel (probe kernel, crates/agent-kernel/src/agent/session_actor.rs:53)
+Filesystem      Size    Used   Avail Capacity iused ifree %iused  Mounted on
+/dev/disk3s5   926Gi   787Gi   110Gi    88%    9.4M  1.2G    1%   /System/Volumes/Data
+# wait_idle 12:09:53: load 9.45, processes: none, waited 0 s of 900 s
+# wait_idle 12:10:08: load 7.50, processes: none, waited 15 s of 900 s
+# wait_idle 12:10:23: load 6.35, processes: none, waited 30 s of 900 s
+# wait_idle 12:10:38: load 5.46, processes: none, waited 45 s of 900 s
+# wait_idle 12:10:53: load 4.78, processes: none, waited 60 s of 900 s
+# wait_idle 12:11:08: load 4.15, processes: none, waited 75 s of 900 s
+# wait_idle 12:11:23: load 3.74, processes: none, waited 90 s of 900 s
+# wait_idle 12:11:38: load 3.06, processes: none, waited 105 s of 900 s
+# wait_idle 12:11:53: load 3.04, processes: none, waited 120 s of 900 s
+# kernel/t-kernel/run1 (output captured) starts 12:12:08
+Filesystem      Size    Used   Avail Capacity iused ifree %iused  Mounted on
+/dev/disk3s5   926Gi   793Gi   104Gi    89%    9.4M  1.1G    1%   /System/Volumes/Data
+# kernel/t-kernel/run2 (output captured) starts 12:12:29
+# cell kernel/cl-kernel (probe kernel, crates/agent-kernel/src/agent/session_actor.rs:53)
+Filesystem      Size    Used   Avail Capacity iused ifree %iused  Mounted on
+/dev/disk3s5   926Gi   793Gi   104Gi    89%    9.4M  1.1G    1%   /System/Volumes/Data
+# wait_idle 12:13:42: load 6.43, processes: none, waited 0 s of 900 s
+# wait_idle 12:13:57: load 5.15, processes: none, waited 15 s of 900 s
+# wait_idle 12:14:12: load 4.31, processes: none, waited 30 s of 900 s
+# wait_idle 12:14:27: load 4.16, processes: none, waited 45 s of 900 s
+# wait_idle 12:14:42: load 3.44, processes: none, waited 60 s of 900 s
+# wait_idle 12:14:57: load 3.20, processes: none, waited 75 s of 900 s
+# kernel/cl-kernel/run1 (output captured) starts 12:15:12
+Filesystem      Size    Used   Avail Capacity iused ifree %iused  Mounted on
+/dev/disk3s5   926Gi   795Gi   102Gi    89%    9.4M  1.1G    1%   /System/Volumes/Data
+# wait_idle 12:15:22: load 3.04, processes: none, waited 0 s of 900 s
+# kernel/cl-kernel/run2 (output captured) starts 12:15:37
+# cell kernel/t-agent (probe kernel, crates/agent-kernel/src/agent/session_actor.rs:53)
+Filesystem      Size    Used   Avail Capacity iused ifree %iused  Mounted on
+/dev/disk3s5   926Gi   795Gi   102Gi    89%    9.4M  1.1G    1%   /System/Volumes/Data
+# wait_idle 12:18:05: load 5.79, processes: none, waited 0 s of 900 s
+# wait_idle 12:18:20: load 5.94, processes: none, waited 15 s of 900 s
+# wait_idle 12:18:35: load 5.19, processes: none, waited 30 s of 900 s
+# wait_idle 12:18:50: load 4.32, processes: none, waited 45 s of 900 s
+# wait_idle 12:19:05: load 3.90, processes: none, waited 60 s of 900 s
+# wait_idle 12:19:20: load 3.79, processes: none, waited 75 s of 900 s
+# wait_idle 12:19:35: load 3.97, processes: none, waited 90 s of 900 s
+# wait_idle 12:19:50: load 3.62, processes: none, waited 105 s of 900 s
+# wait_idle 12:20:05: load 3.41, processes: none, waited 120 s of 900 s
+# wait_idle 12:20:20: load 3.01, processes: none, waited 135 s of 900 s
+# kernel/t-agent/run1 (output captured) starts 12:20:36
+Filesystem      Size    Used   Avail Capacity iused ifree %iused  Mounted on
+/dev/disk3s5   926Gi   803Gi    94Gi    90%    9.4M  988M    1%   /System/Volumes/Data
+# wait_idle 12:21:08: load 5.74, processes: none, waited 0 s of 900 s
+# wait_idle 12:21:23: load 5.33, processes: none, waited 15 s of 900 s
+# wait_idle 12:21:38: load 4.50, processes: none, waited 30 s of 900 s
+# wait_idle 12:21:53: load 4.20, processes: none, waited 45 s of 900 s
+# wait_idle 12:22:08: load 3.65, processes: none, waited 60 s of 900 s
+# wait_idle 12:22:23: load 3.74, processes: none, waited 75 s of 900 s
+# wait_idle 12:22:38: load 3.22, processes: none, waited 90 s of 900 s
+# wait_idle 12:22:53: load 3.17, processes: none, waited 105 s of 900 s
+# kernel/t-agent/run2 (output captured) starts 12:23:08
+# cell kernel/t-mesh (probe kernel, crates/agent-kernel/src/agent/session_actor.rs:53)
+Filesystem      Size    Used   Avail Capacity iused ifree %iused  Mounted on
+/dev/disk3s5   926Gi   803Gi    94Gi    90%    9.4M  986M    1%   /System/Volumes/Data
+# wait_idle 12:24:06: load 4.20, processes: none, waited 0 s of 900 s
+# wait_idle 12:24:21: load 3.49, processes: none, waited 15 s of 900 s
+# wait_idle 12:24:36: load 3.54, processes: none, waited 30 s of 900 s
+# kernel/t-mesh/run1 (output captured) starts 12:24:51
+Filesystem      Size    Used   Avail Capacity iused ifree %iused  Mounted on
+/dev/disk3s5   926Gi   804Gi    93Gi    90%    9.4M  973M    1%   /System/Volumes/Data
+# kernel/t-mesh/run2 (output captured) starts 12:25:21
+# cell kernel/t-delegation (probe kernel, crates/agent-kernel/src/agent/session_actor.rs:53)
+Filesystem      Size    Used   Avail Capacity iused ifree %iused  Mounted on
+/dev/disk3s5   926Gi   804Gi    93Gi    90%    9.4M  970M    1%   /System/Volumes/Data
+# wait_idle 12:26:16: load 4.21, processes: none, waited 0 s of 900 s
+# wait_idle 12:26:31: load 3.86, processes: none, waited 15 s of 900 s
+# wait_idle 12:26:46: load 4.02, processes: none, waited 30 s of 900 s
+# wait_idle 12:27:01: load 3.94, processes: none, waited 45 s of 900 s
+# wait_idle 12:27:16: load 3.94, processes: none, waited 60 s of 900 s
+# wait_idle 12:27:31: load 3.38, processes: none, waited 75 s of 900 s
+# wait_idle 12:27:46: load 3.39, processes: none, waited 90 s of 900 s
+# wait_idle 12:28:01: load 3.15, processes: none, waited 105 s of 900 s
+# kernel/t-delegation/run1 (output captured) starts 12:28:17
+Filesystem      Size    Used   Avail Capacity iused ifree %iused  Mounted on
+/dev/disk3s5   926Gi   805Gi    92Gi    90%    9.4M  960M    1%   /System/Volumes/Data
+# kernel/t-delegation/run2 (output captured) starts 12:28:36
+# cell kernel/t-skills (probe kernel, crates/agent-kernel/src/agent/session_actor.rs:53)
+Filesystem      Size    Used   Avail Capacity iused ifree %iused  Mounted on
+/dev/disk3s5   926Gi   805Gi    92Gi    90%    9.4M  960M    1%   /System/Volumes/Data
+# wait_idle 12:28:55: load 3.67, processes: none, waited 0 s of 900 s
+# wait_idle 12:29:10: load 3.39, processes: none, waited 15 s of 900 s
+# kernel/t-skills/run1 (output captured) starts 12:29:25
+Filesystem      Size    Used   Avail Capacity iused ifree %iused  Mounted on
+/dev/disk3s5   926Gi   805Gi    91Gi    90%    9.4M  958M    1%   /System/Volumes/Data
+# wait_idle 12:29:40: load 3.06, processes: none, waited 0 s of 900 s
+# kernel/t-skills/run2 (output captured) starts 12:29:55
+# cell kernel/t-acp (probe kernel, crates/agent-kernel/src/agent/session_actor.rs:53)
+Filesystem      Size    Used   Avail Capacity iused ifree %iused  Mounted on
+/dev/disk3s5   926Gi   806Gi    91Gi    90%    9.4M  957M    1%   /System/Volumes/Data
+# wait_idle 12:30:16: load 4.39, processes: none, waited 0 s of 900 s
+# wait_idle 12:30:31: load 4.28, processes: none, waited 15 s of 900 s
+# wait_idle 12:30:46: load 3.47, processes: none, waited 30 s of 900 s
+# wait_idle 12:31:01: load 3.47, processes: none, waited 45 s of 900 s
+# kernel/t-acp/run1 (output captured) starts 12:31:16
+Filesystem      Size    Used   Avail Capacity iused ifree %iused  Mounted on
+/dev/disk3s5   926Gi   806Gi    91Gi    90%    9.4M  952M    1%   /System/Volumes/Data
+# kernel/t-acp/run2 (output captured) starts 12:31:36
+probe mesh: crates/agent-mesh/src/node_manager.rs:159:         pub(crate) const fn as_str(self) -> &'static str {
+  single-line fn ... {: True; names 'fn as_str(': True; inside a cfg(test)/test-support item (heuristic): no; file has 3199 lines
+# group mesh
+# cell mesh/t-mesh (probe mesh, crates/agent-mesh/src/node_manager.rs:159)
+Filesystem      Size    Used   Avail Capacity iused ifree %iused  Mounted on
+/dev/disk3s5   926Gi   806Gi    91Gi    90%    9.4M  951M    1%   /System/Volumes/Data
+# mesh/t-mesh/run1 (output captured) starts 12:32:00
+Filesystem      Size    Used   Avail Capacity iused ifree %iused  Mounted on
+/dev/disk3s5   926Gi   806Gi    91Gi    90%    9.4M  949M    1%   /System/Volumes/Data
+# mesh/t-mesh/run2 (output captured) starts 12:32:23
+# cell mesh/cl-mesh (probe mesh, crates/agent-mesh/src/node_manager.rs:159)
+Filesystem      Size    Used   Avail Capacity iused ifree %iused  Mounted on
+/dev/disk3s5   926Gi   806Gi    90Gi    90%    9.4M  949M    1%   /System/Volumes/Data
+# wait_idle 12:33:49: load 4.05, processes: none, waited 0 s of 900 s
+# wait_idle 12:34:04: load 3.84, processes: none, waited 15 s of 900 s
+# wait_idle 12:34:19: load 4.01, processes: none, waited 30 s of 900 s
+# wait_idle 12:34:34: load 3.95, processes: none, waited 45 s of 900 s
+# wait_idle 12:34:49: load 4.07, processes: none, waited 60 s of 900 s
+# wait_idle 12:35:04: load 3.54, processes: none, waited 75 s of 900 s
+# wait_idle 12:35:19: load 3.10, processes: none, waited 90 s of 900 s
+# mesh/cl-mesh/run1 (output captured) starts 12:35:34
+Filesystem      Size    Used   Avail Capacity iused ifree %iused  Mounted on
+/dev/disk3s5   926Gi   808Gi    89Gi    91%    9.4M  935M    1%   /System/Volumes/Data
+# wait_idle 12:35:41: load 3.11, processes: none, waited 0 s of 900 s
+# mesh/cl-mesh/run2 (output captured) starts 12:35:56
+# cell mesh/t-agent (probe mesh, crates/agent-mesh/src/node_manager.rs:159)
+Filesystem      Size    Used   Avail Capacity iused ifree %iused  Mounted on
+/dev/disk3s5   926Gi   808Gi    89Gi    91%    9.4M  935M    1%   /System/Volumes/Data
+# wait_idle 12:36:15: load 4.28, processes: none, waited 0 s of 900 s
+# wait_idle 12:36:30: load 4.78, processes: none, waited 15 s of 900 s
+# wait_idle 12:36:45: load 4.26, processes: none, waited 30 s of 900 s
+# wait_idle 12:37:00: load 3.85, processes: none, waited 45 s of 900 s
+# wait_idle 12:37:16: load 3.52, processes: none, waited 60 s of 900 s
+# wait_idle 12:37:31: load 3.99, processes: none, waited 75 s of 900 s
+# wait_idle 12:37:46: load 3.95, processes: none, waited 90 s of 900 s
+# wait_idle 12:38:01: load 3.58, processes: none, waited 105 s of 900 s
+# wait_idle 12:38:16: load 3.08, processes: none, waited 120 s of 900 s
+# mesh/t-agent/run1 (output captured) starts 12:38:31
+Filesystem      Size    Used   Avail Capacity iused ifree %iused  Mounted on
+/dev/disk3s5   926Gi   808Gi    89Gi    91%    9.4M  931M    1%   /System/Volumes/Data
+# wait_idle 12:39:04: load 3.50, processes: none, waited 0 s of 900 s
+# wait_idle 12:39:19: load 3.47, processes: none, waited 15 s of 900 s
+# wait_idle 12:39:34: load 3.30, processes: none, waited 30 s of 900 s
+# wait_idle 12:39:49: load 3.31, processes: none, waited 45 s of 900 s
+# mesh/t-agent/run2 (output captured) starts 12:40:04
+# cell mesh/t-kernel (probe mesh, crates/agent-mesh/src/node_manager.rs:159)
+Filesystem      Size    Used   Avail Capacity iused ifree %iused  Mounted on
+/dev/disk3s5   926Gi   808Gi    89Gi    91%    9.4M  932M    1%   /System/Volumes/Data
+# wait_idle 12:40:32: load 4.17, processes: none, waited 0 s of 900 s
+# wait_idle 12:40:47: load 3.63, processes: none, waited 15 s of 900 s
+# wait_idle 12:41:03: load 3.42, processes: none, waited 30 s of 900 s
+# wait_idle 12:41:18: load 3.26, processes: none, waited 45 s of 900 s
+# mesh/t-kernel/run1 (output captured) starts 12:41:33
+Filesystem      Size    Used   Avail Capacity iused ifree %iused  Mounted on
+/dev/disk3s5   926Gi   808Gi    89Gi    91%    9.4M  931M    1%   /System/Volumes/Data
+# mesh/t-kernel/run2 (output captured) starts 12:41:35
+probe delegation: crates/agent-delegation/src/core.rs:114:     fn linked(link: ForkLink) -> Self {
+  single-line fn ... {: True; names 'fn linked(': True; inside a cfg(test)/test-support item (heuristic): no; file has 5484 lines
+# group delegation
+# cell delegation/t-delegation (probe delegation, crates/agent-delegation/src/core.rs:114)
+Filesystem      Size    Used   Avail Capacity iused ifree %iused  Mounted on
+/dev/disk3s5   926Gi   808Gi    89Gi    91%    9.4M  931M    1%   /System/Volumes/Data
+# wait_idle 12:41:48: load 3.11, processes: none, waited 0 s of 900 s
+# delegation/t-delegation/run1 (output captured) starts 12:42:03
+Filesystem      Size    Used   Avail Capacity iused ifree %iused  Mounted on
+/dev/disk3s5   926Gi   808Gi    89Gi    91%    9.4M  931M    1%   /System/Volumes/Data
+# delegation/t-delegation/run2 (output captured) starts 12:42:15
+# cell delegation/cl-delegation (probe delegation, crates/agent-delegation/src/core.rs:114)
+Filesystem      Size    Used   Avail Capacity iused ifree %iused  Mounted on
+/dev/disk3s5   926Gi   808Gi    89Gi    91%    9.4M  931M    1%   /System/Volumes/Data
+# delegation/cl-delegation/run1 (output captured) starts 12:42:42
+Filesystem      Size    Used   Avail Capacity iused ifree %iused  Mounted on
+/dev/disk3s5   926Gi   808Gi    88Gi    91%    9.4M  927M    1%   /System/Volumes/Data
+# wait_idle 12:42:46: load 3.06, processes: none, waited 0 s of 900 s
+# delegation/cl-delegation/run2 (output captured) starts 12:43:01
+# cell delegation/t-agent (probe delegation, crates/agent-delegation/src/core.rs:114)
+Filesystem      Size    Used   Avail Capacity iused ifree %iused  Mounted on
+/dev/disk3s5   926Gi   809Gi    88Gi    91%    9.4M  923M    1%   /System/Volumes/Data
+# wait_idle 12:43:21: load 3.18, processes: none, waited 0 s of 900 s
+# wait_idle 12:43:36: load 3.00, processes: none, waited 15 s of 900 s
+# delegation/t-agent/run1 (output captured) starts 12:43:51
+Filesystem      Size    Used   Avail Capacity iused ifree %iused  Mounted on
+/dev/disk3s5   926Gi   809Gi    88Gi    91%    9.4M  919M    1%   /System/Volumes/Data
+# wait_idle 12:44:13: load 4.51, processes: none, waited 0 s of 900 s
+# wait_idle 12:44:28: load 4.33, processes: none, waited 15 s of 900 s
+# wait_idle 12:44:43: load 3.79, processes: none, waited 30 s of 900 s
+# wait_idle 12:44:58: load 3.23, processes: none, waited 45 s of 900 s
+# delegation/t-agent/run2 (output captured) starts 12:45:13
+# cell delegation/t-kernel (probe delegation, crates/agent-delegation/src/core.rs:114)
+Filesystem      Size    Used   Avail Capacity iused ifree %iused  Mounted on
+/dev/disk3s5   926Gi   809Gi    88Gi    91%    9.4M  919M    1%   /System/Volumes/Data
+# wait_idle 12:45:25: load 3.24, processes: none, waited 0 s of 900 s
+# wait_idle 12:45:40: load 3.32, processes: none, waited 15 s of 900 s
+# wait_idle 12:45:55: load 3.04, processes: none, waited 30 s of 900 s
+# delegation/t-kernel/run1 (output captured) starts 12:46:11
+Filesystem      Size    Used   Avail Capacity iused ifree %iused  Mounted on
+/dev/disk3s5   926Gi   809Gi    88Gi    91%    9.4M  919M    1%   /System/Volumes/Data
+# delegation/t-kernel/run2 (output captured) starts 12:46:13
+probe acp: crates/agent-acp/src/shared.rs:55:     pub async fn lock(&self) -> tokio::sync::MutexGuard<'_, HashMap<String, HashSet<String>>> {
+  single-line fn ... {: True; names 'fn lock(': True; inside a cfg(test)/test-support item (heuristic): no; file has 12526 lines
+# group acp
+# cell acp/t-acp (probe acp, crates/agent-acp/src/shared.rs:55)
+Filesystem      Size    Used   Avail Capacity iused ifree %iused  Mounted on
+/dev/disk3s5   926Gi   809Gi    88Gi    91%    9.4M  918M    1%   /System/Volumes/Data
+# wait_idle 12:46:21: load 3.51, processes: none, waited 0 s of 900 s
+# wait_idle 12:46:36: load 3.26, processes: none, waited 15 s of 900 s
+# wait_idle 12:46:51: load 3.07, processes: none, waited 30 s of 900 s
+# wait_idle 12:47:07: load 3.08, processes: none, waited 45 s of 900 s
+# acp/t-acp/run1 (output captured) starts 12:47:22
+Filesystem      Size    Used   Avail Capacity iused ifree %iused  Mounted on
+/dev/disk3s5   926Gi   809Gi    88Gi    91%    9.4M  918M    1%   /System/Volumes/Data
+# wait_idle 12:47:35: load 3.19, processes: none, waited 0 s of 900 s
+# wait_idle 12:47:50: load 3.07, processes: none, waited 15 s of 900 s
+# wait_idle 12:48:05: load 3.21, processes: none, waited 30 s of 900 s
+# wait_idle 12:48:20: load 3.43, processes: none, waited 45 s of 900 s
+# wait_idle 12:48:35: load 3.09, processes: none, waited 60 s of 900 s
+# acp/t-acp/run2 (output captured) starts 12:48:51
+# cell acp/cl-acp (probe acp, crates/agent-acp/src/shared.rs:55)
+Filesystem      Size    Used   Avail Capacity iused ifree %iused  Mounted on
+/dev/disk3s5   926Gi   809Gi    88Gi    91%    9.4M  919M    1%   /System/Volumes/Data
+# wait_idle 12:49:02: load 3.17, processes: none, waited 0 s of 900 s
+# acp/cl-acp/run1 (output captured) starts 12:49:17
+Filesystem      Size    Used   Avail Capacity iused ifree %iused  Mounted on
+/dev/disk3s5   926Gi   809Gi    88Gi    91%    9.4M  919M    1%   /System/Volumes/Data
+# acp/cl-acp/run2 (output captured) starts 12:49:22
+# cell acp/t-agent (probe acp, crates/agent-acp/src/shared.rs:55)
+Filesystem      Size    Used   Avail Capacity iused ifree %iused  Mounted on
+/dev/disk3s5   926Gi   809Gi    88Gi    91%    9.4M  919M    1%   /System/Volumes/Data
+# wait_idle 12:49:35: load 3.07, processes: none, waited 0 s of 900 s
+# wait_idle 12:49:50: load 3.04, processes: none, waited 15 s of 900 s
+# wait_idle 12:50:05: load 3.08, processes: none, waited 30 s of 900 s
+# wait_idle 12:50:20: load 3.29, processes: none, waited 45 s of 900 s
+# acp/t-agent/run1 (output captured) starts 12:50:36
+Filesystem      Size    Used   Avail Capacity iused ifree %iused  Mounted on
+/dev/disk3s5   926Gi   809Gi    88Gi    91%    9.4M  918M    1%   /System/Volumes/Data
+# wait_idle 12:51:00: load 5.79, processes: none, waited 0 s of 900 s
+# wait_idle 12:51:15: load 5.23, processes: none, waited 15 s of 900 s
+# wait_idle 12:51:31: load 4.50, processes: none, waited 30 s of 900 s
+# wait_idle 12:51:46: load 4.09, processes: none, waited 45 s of 900 s
+# wait_idle 12:52:01: load 4.09, processes: none, waited 60 s of 900 s
+# wait_idle 12:52:16: load 3.59, processes: none, waited 75 s of 900 s
+# acp/t-agent/run2 (output captured) starts 12:52:31
+# cell acp/t-kernel (probe acp, crates/agent-acp/src/shared.rs:55)
+Filesystem      Size    Used   Avail Capacity iused ifree %iused  Mounted on
+/dev/disk3s5   926Gi   809Gi    87Gi    91%    9.4M  917M    1%   /System/Volumes/Data
+# acp/t-kernel/run1 (output captured) starts 12:52:44
+Filesystem      Size    Used   Avail Capacity iused ifree %iused  Mounted on
+/dev/disk3s5   926Gi   809Gi    87Gi    91%    9.4M  917M    1%   /System/Volumes/Data
+# wait_idle 12:52:47: load 3.23, processes: none, waited 0 s of 900 s
+# wait_idle 12:53:02: load 3.04, processes: none, waited 15 s of 900 s
+# acp/t-kernel/run2 (output captured) starts 12:53:17
+probe core: crates/agent-core/src/model.rs:149: pub fn validate_prompt_blocks(blocks: &[ContentBlock]) -> Result<(), PromptContentError> {
+  single-line fn ... {: True; names 'fn validate_prompt_blocks(': True; inside a cfg(test)/test-support item (heuristic): no; file has 2696 lines
+# group core
+# cell core/t-agent (probe core, crates/agent-core/src/model.rs:149)
+Filesystem      Size    Used   Avail Capacity iused ifree %iused  Mounted on
+/dev/disk3s5   926Gi   809Gi    87Gi    91%    9.4M  917M    1%   /System/Volumes/Data
+# wait_idle 12:53:31: load 5.17, processes: none, waited 0 s of 900 s
+# wait_idle 12:53:46: load 4.71, processes: none, waited 15 s of 900 s
+# wait_idle 12:54:01: load 4.53, processes: none, waited 30 s of 900 s
+# wait_idle 12:54:16: load 4.13, processes: none, waited 45 s of 900 s
+# wait_idle 12:54:31: load 3.74, processes: none, waited 60 s of 900 s
+# wait_idle 12:54:46: load 3.40, processes: none, waited 75 s of 900 s
+# core/t-agent/run1 (output captured) starts 12:55:01
+Filesystem      Size    Used   Avail Capacity iused ifree %iused  Mounted on
+/dev/disk3s5   926Gi   809Gi    87Gi    91%    9.4M  917M    1%   /System/Volumes/Data
+# wait_idle 12:55:43: load 4.01, processes: none, waited 0 s of 900 s
+# wait_idle 12:55:58: load 3.73, processes: none, waited 15 s of 900 s
+# wait_idle 12:56:13: load 3.19, processes: none, waited 30 s of 900 s
+# core/t-agent/run2 (output captured) starts 12:56:29
+probe sqlite: crates/agent-sqlite/src/session/sqlite_storage/session_store.rs:258: fn map_task_lifecycle_error(error: SessionError) -> SessionError {
+  single-line fn ... {: True; names 'fn map_task_lifecycle_error(': True; inside a cfg(test)/test-support item (heuristic): no; file has 3170 lines
+# group sqlite
+# cell sqlite/t-agent (probe sqlite, crates/agent-sqlite/src/session/sqlite_storage/session_store.rs:258)
+Filesystem      Size    Used   Avail Capacity iused ifree %iused  Mounted on
+/dev/disk3s5   926Gi   809Gi    87Gi    91%    9.4M  916M    1%   /System/Volumes/Data
+# wait_idle 12:57:10: load 4.31, processes: none, waited 0 s of 900 s
+# wait_idle 12:57:25: load 3.72, processes: none, waited 15 s of 900 s
+# wait_idle 12:57:40: load 3.65, processes: none, waited 30 s of 900 s
+# wait_idle 12:57:55: load 3.24, processes: none, waited 45 s of 900 s
+# sqlite/t-agent/run1 (output captured) starts 12:58:10
+Filesystem      Size    Used   Avail Capacity iused ifree %iused  Mounted on
+/dev/disk3s5   926Gi   809Gi    87Gi    91%    9.4M  916M    1%   /System/Volumes/Data
+# wait_idle 12:58:44: load 4.03, processes: none, waited 0 s of 900 s
+# wait_idle 12:58:59: load 3.44, processes: none, waited 15 s of 900 s
+# wait_idle 12:59:14: load 3.47, processes: none, waited 30 s of 900 s
+# sqlite/t-agent/run2 (output captured) starts 12:59:29
+probe services: crates/agent-services/src/worktree/service.rs:103:     pub fn fresh(binding: WorkspaceBinding) -> Self {
+  single-line fn ... {: True; names 'fn fresh(': True; inside a cfg(test)/test-support item (heuristic): no; file has 4065 lines
+# group services
+# cell services/t-agent (probe services, crates/agent-services/src/worktree/service.rs:103)
+Filesystem      Size    Used   Avail Capacity iused ifree %iused  Mounted on
+/dev/disk3s5   926Gi   809Gi    87Gi    91%    9.4M  916M    1%   /System/Volumes/Data
+# wait_idle 13:00:00: load 6.88, processes: none, waited 0 s of 900 s
+# wait_idle 13:00:15: load 5.72, processes: none, waited 15 s of 900 s
+# wait_idle 13:00:30: load 4.88, processes: none, waited 30 s of 900 s
+# wait_idle 13:00:45: load 4.17, processes: none, waited 45 s of 900 s
+# wait_idle 13:01:01: load 3.62, processes: none, waited 60 s of 900 s
+# services/t-agent/run1 (output captured) starts 13:01:16
+Filesystem      Size    Used   Avail Capacity iused ifree %iused  Mounted on
+/dev/disk3s5   926Gi   809Gi    87Gi    91%    9.4M  916M    1%   /System/Volumes/Data
+# wait_idle 13:01:50: load 6.35, processes: none, waited 0 s of 900 s
+# wait_idle 13:02:05: load 5.20, processes: none, waited 15 s of 900 s
+# wait_idle 13:02:20: load 4.32, processes: none, waited 30 s of 900 s
+# wait_idle 13:02:35: load 3.66, processes: none, waited 45 s of 900 s
+# services/t-agent/run2 (output captured) starts 13:02:50
+probe agent: crates/agent/src/profiles.rs:160: pub fn embedded_coder_team_profile_toml() -> Result<String> {
+  single-line fn ... {: True; names 'fn embedded_coder_team_profile_toml(': True; inside a cfg(test)/test-support item (heuristic): no; file has 4187 lines
+# group agent
+# cell agent/t-agent (probe agent, crates/agent/src/profiles.rs:160)
+Filesystem      Size    Used   Avail Capacity iused ifree %iused  Mounted on
+/dev/disk3s5   926Gi   810Gi    87Gi    91%    9.4M  915M    1%   /System/Volumes/Data
+# wait_idle 13:03:24: load 4.94, processes: none, waited 0 s of 900 s
+# wait_idle 13:03:39: load 4.44, processes: none, waited 15 s of 900 s
+# wait_idle 13:03:54: load 3.89, processes: none, waited 30 s of 900 s
+# wait_idle 13:04:09: load 3.39, processes: none, waited 45 s of 900 s
+# wait_idle 13:04:25: load 3.03, processes: none, waited 60 s of 900 s
+# agent/t-agent/run1 (output captured) starts 13:04:40
+Filesystem      Size    Used   Avail Capacity iused ifree %iused  Mounted on
+/dev/disk3s5   926Gi   810Gi    87Gi    91%    9.4M  915M    1%   /System/Volumes/Data
+# wait_idle 13:05:14: load 4.01, processes: none, waited 0 s of 900 s
+# wait_idle 13:05:29: load 4.11, processes: none, waited 15 s of 900 s
+# wait_idle 13:05:44: load 4.51, processes: none, waited 30 s of 900 s
+# wait_idle 13:05:59: load 4.87, processes: none, waited 45 s of 900 s
+# wait_idle 13:06:14: load 4.51, processes: none, waited 60 s of 900 s
+# wait_idle 13:06:29: load 4.10, processes: none, waited 75 s of 900 s
+# wait_idle 13:06:44: load 3.48, processes: none, waited 90 s of 900 s
+# wait_idle 13:06:59: load 3.45, processes: none, waited 105 s of 900 s
+# wait_idle 13:07:14: load 3.49, processes: none, waited 120 s of 900 s
+# wait_idle 13:07:29: load 3.42, processes: none, waited 135 s of 900 s
+# wait_idle 13:07:44: load 3.03, processes: none, waited 150 s of 900 s
+# agent/t-agent/run2 (output captured) starts 13:08:00
+# Q10: once, no edit: does the cargo test form build nothing after cargo t-kernel --no-run
+# wait_idle 13:08:17: load 4.14, processes: none, waited 0 s of 900 s
+# wait_idle 13:08:32: load 3.73, processes: none, waited 15 s of 900 s
+# wait_idle 13:08:47: load 3.06, processes: none, waited 30 s of 900 s
+# the Q10 form check starts 13:09:02
+probe kernel: crates/agent-kernel/src/agent/session_actor.rs:53: fn parse_transport_model_id(model_id: &str, fallback_provider: &str) -> (String, String) {
+  single-line fn ... {: True; names 'fn parse_transport_model_id(': True; inside a cfg(test)/test-support item (heuristic): no; file has 8112 lines
+# group timings (kernel probe)
+# cell timings/cargo-test-kernel (probe kernel, crates/agent-kernel/src/agent/session_actor.rs:53)
+Filesystem      Size    Used   Avail Capacity iused ifree %iused  Mounted on
+/dev/disk3s5   926Gi   810Gi    87Gi    91%    9.4M  915M    1%   /System/Volumes/Data
+# timings/cargo-test-kernel/run1 (output captured) starts 13:09:16
+Filesystem      Size    Used   Avail Capacity iused ifree %iused  Mounted on
+/dev/disk3s5   926Gi   810Gi    87Gi    91%    9.4M  915M    1%   /System/Volumes/Data
+# timings/cargo-test-kernel/run2 (output captured) starts 13:09:30
+# cell timings/cargo-test-mesh (probe kernel, crates/agent-kernel/src/agent/session_actor.rs:53)
+Filesystem      Size    Used   Avail Capacity iused ifree %iused  Mounted on
+/dev/disk3s5   926Gi   810Gi    87Gi    91%    9.4M  914M    1%   /System/Volumes/Data
+# timings/cargo-test-mesh/run1 (output captured) starts 13:09:49
+Filesystem      Size    Used   Avail Capacity iused ifree %iused  Mounted on
+/dev/disk3s5   926Gi   810Gi    87Gi    91%    9.4M  912M    1%   /System/Volumes/Data
+# timings/cargo-test-mesh/run2 (output captured) starts 13:10:11
+# git worktree list | wc -l = 39
+# done

@@ -2,7 +2,6 @@
 
 use async_trait::async_trait;
 use serde_json::json;
-use std::any::Any;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use tokio::sync::{mpsc, oneshot};
@@ -12,6 +11,7 @@ use crate::event_sink::EventSink;
 use crate::knowledge::{KnowledgeStore, ScopePolicy};
 use crate::tools::context::{Question, ToolContext, ToolError};
 use querymt_agent_core::elicitation::{ElicitationAction, ElicitationResponse};
+use querymt_agent_core::type_map::TypeMap;
 
 /// `source` of the question forms built-in tools send.
 pub const QUESTION_SOURCE: &str = "builtin:question";
@@ -126,8 +126,7 @@ pub struct AgentToolContext {
     event_sink: Option<Arc<EventSink>>,
     task_service: Option<crate::session::TaskService>,
     mutation_gate: Option<Arc<crate::worktree::gate::CheckoutMutationGate>>,
-    workspace_service: Option<Arc<crate::worktree::WorkspaceService>>,
-    owner_host: Option<Arc<dyn crate::worktree::OwnerHost>>,
+    extensions: Arc<TypeMap>,
     session_store: Option<Arc<dyn crate::session::store::SessionStore>>,
     todo_store: Option<Arc<crate::tools::builtins::todo::TodoStore>>,
     repository_knowledge: Option<Arc<crate::knowledge::repository::RepositoryKnowledgeRegistry>>,
@@ -151,8 +150,7 @@ impl AgentToolContext {
             event_sink: None,
             task_service: None,
             mutation_gate: None,
-            workspace_service: None,
-            owner_host: None,
+            extensions: Arc::default(),
             session_store: None,
             todo_store: None,
             repository_knowledge: None,
@@ -181,18 +179,10 @@ impl AgentToolContext {
         self
     }
 
-    /// Attach the managed worktree workspace service (when configured).
-    pub fn with_workspace_service(
-        mut self,
-        service: Option<Arc<crate::worktree::WorkspaceService>>,
-    ) -> Self {
-        self.workspace_service = service;
-        self
-    }
-
-    /// Attach the session layer worktree operations act through.
-    pub fn with_owner_host(mut self, host: Option<Arc<dyn crate::worktree::OwnerHost>>) -> Self {
-        self.owner_host = host;
+    /// Attach what the runtime's extensions registered for their tools (see
+    /// [`ToolContext::extensions`]).
+    pub fn with_extensions(mut self, extensions: Arc<TypeMap>) -> Self {
+        self.extensions = extensions;
         self
     }
 
@@ -368,12 +358,8 @@ impl ToolContext for AgentToolContext {
         self.mutation_gate.clone()
     }
 
-    fn workspace_service(&self) -> Option<Arc<crate::worktree::WorkspaceService>> {
-        self.workspace_service.clone()
-    }
-
-    fn owner_host(&self) -> Option<Arc<dyn crate::worktree::OwnerHost>> {
-        self.owner_host.clone()
+    fn extensions(&self) -> &TypeMap {
+        &self.extensions
     }
 
     fn session_store(&self) -> Option<Arc<dyn crate::session::store::SessionStore>> {
@@ -384,10 +370,6 @@ impl ToolContext for AgentToolContext {
         &self,
     ) -> Option<Arc<crate::knowledge::repository::RepositoryKnowledgeRegistry>> {
         self.repository_knowledge.clone()
-    }
-
-    fn as_any(&self) -> &dyn Any {
-        self
     }
 }
 

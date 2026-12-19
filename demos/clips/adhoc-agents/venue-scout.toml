@@ -2,7 +2,7 @@
 # same text in its `write_file` row (keep the two alike). It is a real profile:
 # drop it into `~/.qmt/profiles/` with `hooks/venue-sites.sh` beside it and
 # `qmacp prompt --new --profile venue-scout "..."` starts a session on it.
-# `the_demo_profile_loads` in `crates/agent-runtime/src/config/loader.rs` loads it
+# `the_demo_profile_loads` in `crates/agent-config/src/config/tests.rs` loads it
 # with the agent's own loader, so the clip never shows a profile that would not load.
 [profile]
 id = "venue-scout"

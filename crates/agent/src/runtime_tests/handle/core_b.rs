@@ -409,9 +409,8 @@ async fn delegate_assignments_custom_storage_uses_legacy_memory_without_false_no
         .unwrap_err();
     assert_eq!(error.code, agent_client_protocol::ErrorCode::INVALID_PARAMS);
 
-    handle
-        .config
-        .delegate_model_overrides
+    querymt_agent_delegation::members::model_overrides_of(&handle)
+        .expect("the profile runtime keeps an override store")
         .set(
             "legacy-parent",
             "removed-role",
@@ -442,9 +441,8 @@ async fn delegate_assignments_custom_storage_uses_legacy_memory_without_false_no
     )
     .await;
     assert!(
-        handle
-            .config
-            .delegate_model_overrides
+        querymt_agent_delegation::members::model_overrides_of(&handle)
+            .expect("the profile runtime keeps an override store")
             .get("legacy-parent", "removed-role")
             .await
             .is_none()
@@ -650,7 +648,7 @@ async fn delegate_assignment_readback_survives_reconnect_and_preserves_unavailab
         .await
         .unwrap();
     // A fresh handle has no loaded session actors or assignment cache.
-    let reconnected = LocalAgentHandle::from_config(f.handle.config.clone());
+    let reconnected = crate::local_handle(f.handle.config.clone());
     reconnected.set_profiles(f.handle.profiles().unwrap().clone());
     let response = ext_method_json(
         &reconnected,
@@ -981,7 +979,8 @@ async fn test_delegate_model_override_cleanup_clears_bound_runtime() {
         .runtime_for_profile("quorum")
         .await
         .unwrap();
-    let store = &runtime.handle().config.delegate_model_overrides;
+    let store = querymt_agent_delegation::members::model_overrides_of(&runtime.handle())
+        .expect("the profile runtime keeps an override store");
     store
         .set(
             "parent-1",
@@ -1130,5 +1129,5 @@ async fn test_event_subscribe_works() {
 #[tokio::test]
 async fn test_roster_absent_without_build_root() {
     let f = HandleFixture::new().await;
-    assert!(f.handle.config.roster().is_none());
+    assert!(querymt_agent_delegation::members::roster_of(&f.handle).is_none());
 }

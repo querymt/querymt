@@ -648,7 +648,10 @@ fn render_user_message(
                                                             text.clone(),
                                                             p,
                                                         )
-                                                        .session_references(rc.references.clone()),
+                                                        .session_references(rc.references.clone())
+                                                        .quotable(
+                                                            rc.quotable.then(|| rc.weak.clone()),
+                                                        ),
                                                 ),
                                             )
                                         }),
@@ -665,7 +668,8 @@ fn render_user_message(
                                                 text.clone(),
                                                 p,
                                             )
-                                            .session_references(rc.references.clone()),
+                                            .session_references(rc.references.clone())
+                                            .quotable(rc.quotable.then(|| rc.weak.clone())),
                                     )
                                 },
                             ),
@@ -857,6 +861,7 @@ pub(super) fn agent_message(
                 } else {
                     rc.references.clone()
                 })
+                .quotable(rc.quotable.then(|| rc.weak.clone()))
                 .motion(md::stream_motion(rc.stream_fade)),
         )
         .when_some(actions, |el, stats| {

@@ -1,0 +1,12 @@
+== crates/agent/Cargo.toml
+[dependencies]: querymt-provider-common = { path = "../provider-common" }
+== crates/agent-providers/Cargo.toml
+[dependencies]: querymt-provider-common = { path = "../provider-common" }
+== crates/recipes/Cargo.toml
+[dependencies]: querymt-provider-common = { path = "../provider-common" }
+== crates/cli/Cargo.toml
+[dependencies]: querymt-provider-common = { path = "../provider-common" }
+== crates/providers/llama-cpp/Cargo.toml
+[dependencies]: querymt-provider-common = { path = "../../provider-common" }
+== crates/providers/mrs/Cargo.toml
+[dependencies]: querymt-provider-common = { path = "../../provider-common" }

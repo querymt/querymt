@@ -1,0 +1,41 @@
+== heck kernel (distinct [features] strings as printed, '-' = line shown once per distinct)
+heck v0.5.0 []
+== heck mesh (distinct [features] strings as printed, '-' = line shown once per distinct)
+heck v0.5.0 []
+== strum kernel (distinct [features] strings as printed, '-' = line shown once per distinct)
+strum v0.28.0 [default,derive,std,strum_macros]
+== strum mesh (distinct [features] strings as printed, '-' = line shown once per distinct)
+strum v0.27.2 [default,std]
+strum v0.28.0 [default,derive,std,strum_macros]
+== strum_macros kernel (distinct [features] strings as printed, '-' = line shown once per distinct)
+strum_macros v0.28.0 (proc-macro) []
+== strum_macros mesh (distinct [features] strings as printed, '-' = line shown once per distinct)
+strum_macros v0.27.2 (proc-macro) []
+strum_macros v0.28.0 (proc-macro) []
+== prost kernel (distinct [features] strings as printed, '-' = line shown once per distinct)
+prost v0.14.4 [default,derive,std]
+== prost mesh (distinct [features] strings as printed, '-' = line shown once per distinct)
+prost v0.14.4 [default,derive,std]
+== itertools kernel (distinct [features] strings as printed, '-' = line shown once per distinct)
+itertools v0.13.0 [default,use_alloc,use_std]
+itertools v0.14.0 [default,use_alloc,use_std]
+== itertools mesh (distinct [features] strings as printed, '-' = line shown once per distinct)
+itertools v0.10.5 [default,use_alloc,use_std]
+itertools v0.13.0 [default,use_alloc,use_std]
+itertools v0.14.0 [default,use_alloc,use_std]
+== clap kernel (distinct [features] strings as printed, '-' = line shown once per distinct)
+clap v4.6.9 [color,default,derive,env,error-context,help,std,suggestions,usage]
+== clap mesh (distinct [features] strings as printed, '-' = line shown once per distinct)
+clap v4.6.9 [color,default,derive,env,error-context,help,std,suggestions,usage]
+== kameo kernel (distinct [features] strings as printed, '-' = line shown once per distinct)
+kameo v0.22.2 [default,macros,remote,tracing]
+== kameo mesh (distinct [features] strings as printed, '-' = line shown once per distinct)
+kameo v0.22.2 [default,macros,remote,tracing]
+== libp2p-core kernel (distinct [features] strings as printed, '-' = line shown once per distinct)
+libp2p-core v0.43.2 []
+== libp2p-core mesh (distinct [features] strings as printed, '-' = line shown once per distinct)
+libp2p-core v0.43.2 []
+== multiaddr kernel (distinct [features] strings as printed, '-' = line shown once per distinct)
+multiaddr v0.18.2 [default,url]
+== multiaddr mesh (distinct [features] strings as printed, '-' = line shown once per distinct)
+multiaddr v0.18.2 [default,url]

@@ -8,7 +8,7 @@ fn local(id: &str) -> Value {
 }
 
 async fn call(
-    handle: &LocalAgentHandle,
+    handle: &AgentRuntime,
     method: &str,
     params: Value,
 ) -> Result<Value, agent_client_protocol::Error> {
@@ -21,7 +21,7 @@ async fn call(
     Ok(serde_json::from_str(response.0.get()).expect("valid JSON"))
 }
 
-async fn list(handle: &LocalAgentHandle, profile: &str) -> (u64, Vec<String>) {
+async fn list(handle: &AgentRuntime, profile: &str) -> (u64, Vec<String>) {
     let list = call(handle, "querymt/agents/list", json!({"profileId": profile}))
         .await
         .expect("list");
@@ -105,7 +105,7 @@ async fn adding_a_member_to_one_profile_leaves_another_unchanged() {
     );
     assert_eq!(list(&f.handle, "beta").await, (0, vec![]));
     // The root of the connection is untouched as well.
-    assert!(f.handle.config.roster().is_none());
+    assert!(querymt_agent_delegation::members::roster_of(&f.handle).is_none());
 
     let notification = notifications.try_recv().expect("clients are told");
     assert_eq!(notification.method.as_ref(), "querymt/agents/changed");

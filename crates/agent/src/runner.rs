@@ -171,6 +171,12 @@ impl AgentRunner {
         self
     }
 
+    /// Makes every profile runtime join `mesh`.
+    #[cfg(feature = "remote")]
+    pub async fn set_profiles_mesh(&self, mesh: crate::agent::remote::MeshHandle) {
+        self.0.set_profiles_mesh(mesh).await;
+    }
+
     pub fn profiles(&self) -> Option<ProfileRuntimeHandle> {
         self.0.profiles()
     }
@@ -180,7 +186,7 @@ impl AgentRunner {
     }
 
     /// Access the underlying `AgentHandle` for advanced use cases.
-    pub fn handle(&self) -> std::sync::Arc<crate::agent::LocalAgentHandle> {
+    pub fn handle(&self) -> std::sync::Arc<crate::agent::AgentRuntime> {
         self.0.handle()
     }
 

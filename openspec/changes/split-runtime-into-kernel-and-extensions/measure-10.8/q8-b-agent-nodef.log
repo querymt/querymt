@@ -1,0 +1,104 @@
+### agent-nodef: cargo check -p querymt-agent --no-default-features
+    Checking tokio-util v0.7.20
+    Checking tokio-rustls v0.26.6
+    Checking chrono v0.4.45
+    Checking objc2-core-foundation v0.3.2
+    Checking tracing-serde v0.2.0
+    Checking either v1.19.0
+    Checking process-wrap v10.0.1
+    Checking tokio-tungstenite v0.29.0
+    Checking kameo v0.22.2
+    Checking const-str v1.1.0
+    Checking approx v0.5.1
+    Checking bytemuck v1.25.2
+    Checking crc-fast v1.10.0
+    Checking tokio-retry v0.3.2
+    Checking tracing-subscriber v0.3.23
+    Checking rayon v1.12.0
+    Checking itertools v0.14.0
+    Checking statrs v0.18.0
+   Compiling regex-syntax v0.8.11
+    Checking yaml-rust2 v0.10.4
+    Checking indicatif v0.18.6
+    Checking rust-embed-utils v8.13.0
+    Checking h2 v0.4.20
+    Checking tower v0.5.3
+    Checking tokio-stream v0.1.19
+    Checking gray_matter v0.3.2
+   Compiling querymt-agent v0.6.0 (/private/tmp/m10-hd/crates/agent)
+    Checking schemars v1.2.3
+    Checking typeshare v1.0.5
+    Checking objc2-foundation v0.3.2
+    Checking objc2-core-services v0.3.2
+    Checking objc2-system-configuration v0.3.2
+    Checking objc2-io-kit v0.3.2
+    Checking opentelemetry-appender-tracing v0.33.1
+    Checking tracing-opentelemetry v0.34.0
+    Checking tracing-appender v0.2.5
+    Checking notify v9.0.0
+    Checking whoami v2.1.3
+    Checking tower-http v0.6.11
+    Checking kameo_actors v0.8.1
+   Compiling regex-automata v0.4.18
+    Checking serde_with v3.24.0
+    Checking similarity-core v0.5.1 (https://github.com/querymt/similarity.git?branch=tree_sitter_update#3449f8ed)
+    Checking objc2-app-kit v0.3.2
+    Checking objc2-open-directory v0.3.2
+    Checking sysinfo v0.39.6
+    Checking webbrowser v1.2.4
+    Checking similarity-rs v0.5.1 (https://github.com/querymt/similarity.git?branch=tree_sitter_update#3449f8ed)
+    Checking similarity-py v0.5.1 (https://github.com/querymt/similarity.git?branch=tree_sitter_update#3449f8ed)
+    Checking agent-client-protocol-schema v1.22.0
+   Compiling globset v0.4.22
+    Checking hyper v1.12.0
+   Compiling rust-embed-impl v8.13.0
+    Checking hyper-util v0.1.21
+    Checking hyper-rustls v0.27.10
+    Checking hyper-timeout v0.5.2
+    Checking axum v0.8.9
+    Checking reqwest v0.13.5
+    Checking reqwest v0.12.28
+    Checking tonic v0.14.9
+    Checking oauth2 v5.0.0
+    Checking kimi-auth v0.1.0 (https://github.com/querymt/kimi-auth?tag=v0.1.0#6efe8f27)
+    Checking openai-auth v1.0.0
+    Checking jsonschema v0.61.2
+    Checking opentelemetry-http v0.33.1
+    Checking xet-runtime v1.8.1
+    Checking reqwest-middleware v0.5.2
+    Checking tonic-prost v0.14.6
+    Checking tonic-types v0.14.6
+    Checking opentelemetry-proto v0.33.1
+    Checking rmcp v3.11.0
+    Checking opentelemetry-otlp v0.33.1
+    Checking anthropic-auth v0.2.1
+    Checking rust-embed v8.13.0
+    Checking querymt-utils v0.6.0 (/private/tmp/m10-hd/crates/querymt-utils)
+    Checking xet-core-structures v1.8.1
+    Checking xet-client v1.8.1
+    Checking agent-client-protocol v5.6.1
+    Checking xet-data v1.8.1
+    Checking querymt v0.6.0 (/private/tmp/m10-hd/crates/querymt)
+    Checking hf-xet v1.8.1
+    Checking hf-hub v1.0.0
+    Checking querymt-agent-protocol-types v0.6.0 (/private/tmp/m10-hd/crates/agent-protocol-types)
+    Checking querymt-remote v0.6.0 (/private/tmp/m10-hd/crates/querymt-remote)
+    Checking querymt-provider-common v0.6.0 (/private/tmp/m10-hd/crates/provider-common)
+    Checking querymt-recipes v0.6.0 (/private/tmp/m10-hd/crates/recipes)
+    Checking querymt-agent-core v0.6.0 (/private/tmp/m10-hd/crates/agent-core)
+    Checking querymt-agent-index v0.6.0 (/private/tmp/m10-hd/crates/agent-index)
+    Checking querymt-agent-sqlite v0.6.0 (/private/tmp/m10-hd/crates/agent-sqlite)
+    Checking querymt-agent-knowledge v0.6.0 (/private/tmp/m10-hd/crates/agent-knowledge)
+    Checking querymt-agent-services v0.6.0 (/private/tmp/m10-hd/crates/agent-services)
+    Checking querymt-agent-config v0.6.0 (/private/tmp/m10-hd/crates/agent-config)
+    Checking querymt-agent-kernel v0.6.0 (/private/tmp/m10-hd/crates/agent-kernel)
+    Checking querymt-agent-skills v0.6.0 (/private/tmp/m10-hd/crates/agent-skills)
+    Checking querymt-agent-scheduler v0.6.0 (/private/tmp/m10-hd/crates/agent-scheduler)
+    Checking querymt-agent-acp v0.6.0 (/private/tmp/m10-hd/crates/agent-acp)
+    Checking querymt-agent-delegation v0.6.0 (/private/tmp/m10-hd/crates/agent-delegation)
+    Checking querymt-agent-hooks v0.6.0 (/private/tmp/m10-hd/crates/agent-hooks)
+    Checking querymt-agent-providers v0.6.0 (/private/tmp/m10-hd/crates/agent-providers)
+    Checking querymt-agent-middleware v0.6.0 (/private/tmp/m10-hd/crates/agent-middleware)
+    Checking querymt-agent-worktree v0.6.0 (/private/tmp/m10-hd/crates/agent-worktree)
+    Checking querymt-agent-dotagents v0.6.0 (/private/tmp/m10-hd/crates/agent-dotagents)
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 39.06s

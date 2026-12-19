@@ -1,0 +1,59 @@
+   Compiling querymt-agent-hooks v0.6.0 (/Users/wiking/.qmt/worktrees/f75e5920a7749002/01a28925-a9fa-7401-b6d3-194034b07926/crates/agent-hooks)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 4.01s
+────────────
+ Nextest run ID b8fe6b4b-fe64-4c0a-bfbc-d8cd84364a73 with nextest profile: default
+    Starting 52 tests across 1 binary (1 test skipped)
+        PASS [   0.025s] ( 1/52) querymt-agent-hooks output_parser::tests::parse_json_reports_helpful_error_for_non_json_output
+        PASS [   0.026s] ( 2/52) querymt-agent-hooks log_target_tests::agent_log_targets_keep_querymt_agent_prefix
+        PASS [   0.026s] ( 3/52) querymt-agent-hooks output_parser::tests::parse_json_reports_helpful_error_for_invalid_json_output
+        PASS [   0.026s] ( 4/52) querymt-agent-hooks log_target_tests::env_logger_filters_match_hook_targets
+        PASS [   0.027s] ( 5/52) querymt-agent-hooks output_parser::tests::parse_post_delegation_supports_additional_context
+        PASS [   0.027s] ( 6/52) querymt-agent-hooks error::tests::empty_group_is_a_typed_config_error
+        PASS [   0.028s] ( 7/52) querymt-agent-hooks output_parser::tests::parse_permission_request_supports_allow_and_deny
+        PASS [   0.028s] ( 8/52) querymt-agent-hooks engine::token_estimate_tests::tool_result_and_generated_images_are_counted_once
+        PASS [   0.028s] ( 9/52) querymt-agent-hooks engine::token_estimate_tests::enabled_and_disabled_context_hooks_use_semantic_estimates
+        PASS [   0.028s] (10/52) querymt-agent-hooks log_target_tests::tracing_env_filters_match_hook_targets
+        PASS [   0.029s] (11/52) querymt-agent-hooks error::tests::invalid_matcher_keeps_its_regex_source
+        PASS [   0.029s] (12/52) querymt-agent-hooks output_parser::tests::parse_pre_compaction_supports_block
+        PASS [   0.028s] (13/52) querymt-agent-hooks output_parser::tests::parse_pre_delegation_supports_rewrite
+        PASS [   0.029s] (14/52) querymt-agent-hooks engine::token_estimate_tests::image_estimates_do_not_depend_on_payload_size_or_representation
+        PASS [   0.017s] (15/52) querymt-agent-hooks output_parser::tests::parse_pre_tool_use_supports_block_and_rewrite
+        PASS [   0.019s] (16/52) querymt-agent-hooks output_parser::tests::parse_stop_supports_continue_override
+        PASS [   0.019s] (17/52) querymt-agent-hooks tests::a_command_hook_that_cannot_start_fails_the_run
+        PASS [   0.023s] (18/52) querymt-agent-hooks tests::context_hook_without_additional_context_returns_none
+        PASS [   0.023s] (19/52) querymt-agent-hooks tests::context_replacement_that_drops_a_tool_change_is_ignored
+        PASS [   0.024s] (20/52) querymt-agent-hooks tests::context_replacement_is_request_only_and_chained
+        PASS [   0.024s] (21/52) querymt-agent-hooks tests::context_replacement_ending_on_an_assistant_message_is_ignored
+        PASS [   0.024s] (22/52) querymt-agent-hooks tests::context_replacement_that_keeps_the_tool_change_is_applied
+        PASS [   0.025s] (23/52) querymt-agent-hooks tests::ask_decision_carries_the_hook_reason
+        PASS [   0.029s] (24/52) querymt-agent-hooks runner::tests::early_stdin_close_preserves_output_and_exit_status
+        PASS [   0.029s] (25/52) querymt-agent-hooks runner::tests::hook_receives_complete_input_and_eof
+        PASS [   0.021s] (26/52) querymt-agent-hooks tests::exit_two_blocks_with_stderr_and_surfaces_system_message
+        PASS [   0.012s] (27/52) querymt-agent-hooks tests::hook_event_labels_are_stable
+        PASS [   0.011s] (28/52) querymt-agent-hooks tests::hooks_config_accepts_mcp_tool_hooks
+        PASS [   0.019s] (29/52) querymt-agent-hooks tests::failing_post_tool_hook_keeps_the_tool_result
+        PASS [   0.012s] (30/52) querymt-agent-hooks tests::hooks_config_accepts_command_hooks
+        PASS [   0.012s] (31/52) querymt-agent-hooks tests::invalid_matcher_regex_is_rejected_at_load
+        PASS [   0.015s] (32/52) querymt-agent-hooks tests::hooks_are_enabled_unless_switched_off
+        PASS [   0.015s] (33/52) querymt-agent-hooks tests::hooks_config_rejects_empty_groups
+        PASS [   0.023s] (34/52) querymt-agent-hooks tests::hook_commands_see_profile_dir_and_mcp_server
+        PASS [   0.046s] (35/52) querymt-agent-hooks tests::compaction_hooks_receive_provider_model_and_summary_source
+        PASS [   0.020s] (36/52) querymt-agent-hooks tests::invalid_hook_json_is_ignored_fail_open
+        PASS [   0.047s] (37/52) querymt-agent-hooks tests::delegation_hooks_disclose_parent_and_execute_in_allocated_child
+        PASS [   0.014s] (38/52) querymt-agent-hooks tests::mcp_input_templates_only_resolve_explicit_event_paths
+        PASS [   0.032s] (39/52) querymt-agent-hooks tests::generated_hook_schemas_match_expected_fixtures
+        PASS [   0.016s] (40/52) querymt-agent-hooks tests::schema_examples_validate_against_generated_json_schemas
+        PASS [   0.019s] (41/52) querymt-agent-hooks tests::pre_compaction_accepts_custom_summary
+        PASS [   0.013s] (42/52) querymt-agent-hooks tests::subagent_events_have_labels_and_reject_mcp_handlers
+        PASS [   0.020s] (43/52) querymt-agent-hooks tests::session_end_system_message_becomes_notice
+        PASS [   0.022s] (44/52) querymt-agent-hooks tests::pre_tool_use_hook_script_can_block
+        PASS [   0.028s] (45/52) querymt-agent-hooks tests::post_tool_patches_chain_and_preserve_execution_truth
+        PASS [   0.027s] (46/52) querymt-agent-hooks tests::pre_tool_rewrites_chain_in_order
+        PASS [   0.030s] (47/52) querymt-agent-hooks tests::matcher_accepts_plain_and_server_qualified_tool_names
+        PASS [   0.021s] (48/52) querymt-agent-hooks tests::stop_hook_script_can_request_continuation
+        PASS [   0.020s] (49/52) querymt-agent-hooks tests::subagent_hook_messages_become_notices_and_blocks_are_ignored
+        PASS [   0.028s] (50/52) querymt-agent-hooks tests::subagent_hooks_receive_the_change_and_match_on_the_id
+        PASS [   0.065s] (51/52) querymt-agent-hooks tests::the_hooks_extension_states_both_facts_while_the_engine_is_enabled
+        PASS [   1.025s] (52/52) querymt-agent-hooks runner::tests::a_hook_that_ignores_its_input_times_out_and_is_killed
+────────────
+     Summary [   1.051s] 52 tests run: 52 passed, 1 skipped

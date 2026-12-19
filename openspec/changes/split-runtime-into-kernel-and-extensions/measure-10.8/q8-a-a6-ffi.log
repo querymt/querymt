@@ -1,0 +1,264 @@
+### a6-ffi: cargo check -p querymt-mobile-ffi
+    Checking querymt-workspace-hack v0.1.0 (/Users/wiking/.qmt/worktrees/f75e5920a7749002/01a28519-90a9-71c6-b694-348a6bd33656/crates/workspace-hack)
+warning: unreachable expression
+    --> crates/providers/google/src/lib.rs:1157:9
+     |
+1156 |         unimplemented!();
+     |         ---------------- any code following this expression is unreachable
+1157 |         Err(LLMError::ProviderError("asd".to_string()))
+     |         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ unreachable expression
+     |
+     = note: `#[warn(unreachable_code)]` (part of `#[warn(unused)]`) on by default
+
+warning: unreachable expression
+    --> crates/providers/google/src/lib.rs:1172:9
+     |
+1171 |         todo!("finish google embedding");
+     |         -------------------------------- any code following this expression is unreachable
+1172 |         Err(LLMError::ProviderError("asd".to_string()))
+     |         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ unreachable expression
+
+warning: variable `json_body` is assigned to, but never used
+    --> crates/providers/google/src/lib.rs:1138:13
+     |
+1138 |         let mut json_body;
+     |             ^^^^^^^^^^^^^
+     |
+     = note: consider using `_json_body` instead
+     = note: `#[warn(unused_variables)]` (part of `#[warn(unused)]`) on by default
+
+warning: value assigned to `json_body` is never read
+    --> crates/providers/google/src/lib.rs:1146:13
+     |
+1146 |             json_body = serde_json::to_vec(&req_body)?;
+     |             ^^^^^^^^^
+     |
+     = help: maybe it is overwritten before being read?
+     = note: `#[warn(unused_assignments)]` (part of `#[warn(unused)]`) on by default
+
+warning: field `index` is never read
+   --> crates/providers/google/src/lib.rs:401:5
+    |
+395 | struct GoogleCandidate {
+    |        --------------- field in this struct
+...
+401 |     index: usize,
+    |     ^^^^^
+    |
+    = note: `GoogleCandidate` has a derived impl for the trait `Debug`, but this is intentionally ignored during dead code analysis
+    = note: `#[warn(dead_code)]` (part of `#[warn(unused)]`) on by default
+
+warning: `qmt-google` (lib) generated 5 warnings
+warning: unused import: `ChatMessage`
+  --> crates/providers/deepseek/src/lib.rs:10:37
+   |
+10 |         ChatCall, ChatCapabilities, ChatMessage, ChatOutput, StreamChunk, StructuredOutputFormat,
+   |                                     ^^^^^^^^^^^
+   |
+   = note: `#[warn(unused_imports)]` (part of `#[warn(unused)]`) on by default
+
+warning: unreachable expression
+   --> crates/providers/deepseek/src/lib.rs:215:9
+    |
+215 |         !unimplemented!("feature is missing!")
+    |         ^-------------------------------------
+    |         ||
+    |         |any code following this expression is unreachable
+    |         unreachable expression
+    |
+    = note: `#[warn(unreachable_code)]` (part of `#[warn(unused)]`) on by default
+
+warning: unreachable expression
+   --> crates/providers/deepseek/src/lib.rs:219:9
+    |
+219 |         !unimplemented!("feature is missing!")
+    |         ^-------------------------------------
+    |         ||
+    |         |any code following this expression is unreachable
+    |         unreachable expression
+
+warning: `qmt-deepseek` (lib) generated 3 warnings (run `cargo fix --lib -p qmt-deepseek` to apply 1 suggestion)
+    Checking querymt-agent-core v0.6.0 (/Users/wiking/.qmt/worktrees/f75e5920a7749002/01a28519-90a9-71c6-b694-348a6bd33656/crates/agent-core)
+    Checking querymt-utils v0.6.0 (/Users/wiking/.qmt/worktrees/f75e5920a7749002/01a28519-90a9-71c6-b694-348a6bd33656/crates/querymt-utils)
+    Checking querymt-remote v0.6.0 (/Users/wiking/.qmt/worktrees/f75e5920a7749002/01a28519-90a9-71c6-b694-348a6bd33656/crates/querymt-remote)
+    Checking querymt-recipes v0.6.0 (/Users/wiking/.qmt/worktrees/f75e5920a7749002/01a28519-90a9-71c6-b694-348a6bd33656/crates/recipes)
+    Checking querymt-agent-index v0.6.0 (/Users/wiking/.qmt/worktrees/f75e5920a7749002/01a28519-90a9-71c6-b694-348a6bd33656/crates/agent-index)
+    Checking querymt-agent-sqlite v0.6.0 (/Users/wiking/.qmt/worktrees/f75e5920a7749002/01a28519-90a9-71c6-b694-348a6bd33656/crates/agent-sqlite)
+    Checking querymt-agent-knowledge v0.6.0 (/Users/wiking/.qmt/worktrees/f75e5920a7749002/01a28519-90a9-71c6-b694-348a6bd33656/crates/agent-knowledge)
+    Checking querymt-agent-services v0.6.0 (/Users/wiking/.qmt/worktrees/f75e5920a7749002/01a28519-90a9-71c6-b694-348a6bd33656/crates/agent-services)
+    Checking querymt-agent-config v0.6.0 (/Users/wiking/.qmt/worktrees/f75e5920a7749002/01a28519-90a9-71c6-b694-348a6bd33656/crates/agent-config)
+    Checking querymt-agent-kernel v0.6.0 (/Users/wiking/.qmt/worktrees/f75e5920a7749002/01a28519-90a9-71c6-b694-348a6bd33656/crates/agent-kernel)
+    Checking querymt-agent-skills v0.6.0 (/Users/wiking/.qmt/worktrees/f75e5920a7749002/01a28519-90a9-71c6-b694-348a6bd33656/crates/agent-skills)
+    Checking querymt-agent-mesh v0.6.0 (/Users/wiking/.qmt/worktrees/f75e5920a7749002/01a28519-90a9-71c6-b694-348a6bd33656/crates/agent-mesh)
+    Checking querymt-agent-scheduler v0.6.0 (/Users/wiking/.qmt/worktrees/f75e5920a7749002/01a28519-90a9-71c6-b694-348a6bd33656/crates/agent-scheduler)
+    Checking querymt-agent-middleware v0.6.0 (/Users/wiking/.qmt/worktrees/f75e5920a7749002/01a28519-90a9-71c6-b694-348a6bd33656/crates/agent-middleware)
+    Checking querymt-agent-worktree v0.6.0 (/Users/wiking/.qmt/worktrees/f75e5920a7749002/01a28519-90a9-71c6-b694-348a6bd33656/crates/agent-worktree)
+    Checking querymt-agent-acp v0.6.0 (/Users/wiking/.qmt/worktrees/f75e5920a7749002/01a28519-90a9-71c6-b694-348a6bd33656/crates/agent-acp)
+    Checking querymt-agent-providers v0.6.0 (/Users/wiking/.qmt/worktrees/f75e5920a7749002/01a28519-90a9-71c6-b694-348a6bd33656/crates/agent-providers)
+    Checking querymt-agent-delegation v0.6.0 (/Users/wiking/.qmt/worktrees/f75e5920a7749002/01a28519-90a9-71c6-b694-348a6bd33656/crates/agent-delegation)
+    Checking querymt-agent-hooks v0.6.0 (/Users/wiking/.qmt/worktrees/f75e5920a7749002/01a28519-90a9-71c6-b694-348a6bd33656/crates/agent-hooks)
+    Checking querymt-agent-dotagents v0.6.0 (/Users/wiking/.qmt/worktrees/f75e5920a7749002/01a28519-90a9-71c6-b694-348a6bd33656/crates/agent-dotagents)
+    Checking querymt-agent v0.6.0 (/Users/wiking/.qmt/worktrees/f75e5920a7749002/01a28519-90a9-71c6-b694-348a6bd33656/crates/agent)
+    Checking querymt-mobile-ffi v0.6.0 (/Users/wiking/.qmt/worktrees/f75e5920a7749002/01a28519-90a9-71c6-b694-348a6bd33656/crates/querymt-mobile-ffi)
+warning: unused import: `CredentialStore`
+ --> crates/querymt-mobile-ffi/src/storage.rs:2:40
+  |
+2 |     Credential, CredentialPersistence, CredentialStore, Entry, Error as KeyringError,
+  |                                        ^^^^^^^^^^^^^^^
+  |
+  = note: `#[warn(unused_imports)]` (part of `#[warn(unused)]`) on by default
+
+warning: variable does not need to be mutable
+   --> crates/querymt-mobile-ffi/src/lib.rs:806:13
+    |
+806 |         let mut connection = connection.lock().await;
+    |             ----^^^^^^^^^^
+    |             |
+    |             help: remove this `mut`
+    |
+    = note: `#[warn(unused_mut)]` (part of `#[warn(unused)]`) on by default
+
+warning: constant `STORAGE_OK` is never used
+  --> crates/querymt-mobile-ffi/src/storage.rs:11:7
+   |
+11 | const STORAGE_OK: i32 = 0;
+   |       ^^^^^^^^^^
+   |
+   = note: `#[warn(dead_code)]` (part of `#[warn(unused)]`) on by default
+
+warning: constant `STORAGE_INVALID` is never used
+  --> crates/querymt-mobile-ffi/src/storage.rs:12:7
+   |
+12 | const STORAGE_INVALID: i32 = 1;
+   |       ^^^^^^^^^^^^^^^
+
+warning: constant `STORAGE_NOT_FOUND` is never used
+  --> crates/querymt-mobile-ffi/src/storage.rs:13:7
+   |
+13 | const STORAGE_NOT_FOUND: i32 = 2;
+   |       ^^^^^^^^^^^^^^^^^
+
+warning: constant `STORAGE_BACKEND_ERROR` is never used
+  --> crates/querymt-mobile-ffi/src/storage.rs:14:7
+   |
+14 | const STORAGE_BACKEND_ERROR: i32 = 3;
+   |       ^^^^^^^^^^^^^^^^^^^^^
+
+warning: constant `STORAGE_BUFFER_TOO_SMALL` is never used
+  --> crates/querymt-mobile-ffi/src/storage.rs:15:7
+   |
+15 | const STORAGE_BUFFER_TOO_SMALL: i32 = 8;
+   |       ^^^^^^^^^^^^^^^^^^^^^^^^
+
+warning: constant `MAX_SERVICE_KEY_BYTES` is never used
+  --> crates/querymt-mobile-ffi/src/storage.rs:16:7
+   |
+16 | const MAX_SERVICE_KEY_BYTES: usize = 256;
+   |       ^^^^^^^^^^^^^^^^^^^^^
+
+warning: constant `MAX_SECRET_VALUE_BYTES` is never used
+  --> crates/querymt-mobile-ffi/src/storage.rs:17:7
+   |
+17 | const MAX_SECRET_VALUE_BYTES: usize = 1024 * 1024;
+   |       ^^^^^^^^^^^^^^^^^^^^^^
+
+warning: constant `QUERYMT_SERVICE` is never used
+  --> crates/querymt-mobile-ffi/src/storage.rs:18:7
+   |
+18 | const QUERYMT_SERVICE: &str = "querymt";
+   |       ^^^^^^^^^^^^^^^
+
+warning: fields `user_data`, `get`, `set`, and `remove` are never read
+  --> crates/querymt-mobile-ffi/src/storage.rs:60:5
+   |
+59 | struct RegisteredCallbacks {
+   |        ------------------- fields in this struct
+60 |     user_data: usize,
+   |     ^^^^^^^^^
+61 |     get: StorageGetFn,
+   |     ^^^
+62 |     set: StorageSetFn,
+   |     ^^^
+63 |     remove: StorageRemoveFn,
+   |     ^^^^^^
+   |
+   = note: `RegisteredCallbacks` has a derived impl for the trait `Clone`, but this is intentionally ignored during dead code analysis
+
+warning: function `current_generation` is never used
+   --> crates/querymt-mobile-ffi/src/storage.rs:227:4
+    |
+227 | fn current_generation(registry: &Registry) -> Result<u64, KeyringError> {
+    |    ^^^^^^^^^^^^^^^^^^
+
+warning: struct `CallbackLease` is never constructed
+   --> crates/querymt-mobile-ffi/src/storage.rs:238:8
+    |
+238 | struct CallbackLease {
+    |        ^^^^^^^^^^^^^
+
+warning: method `enter` is never used
+   --> crates/querymt-mobile-ffi/src/storage.rs:255:8
+    |
+254 | impl Registry {
+    | ------------- method in this implementation
+255 |     fn enter(self: &Arc<Self>, generation: u64) -> Result<CallbackLease, KeyringError> {
+    |        ^^^^^
+
+warning: function `no_storage` is never used
+   --> crates/querymt-mobile-ffi/src/storage.rs:276:4
+    |
+276 | fn no_storage(message: &'static str) -> KeyringError {
+    |    ^^^^^^^^^^
+
+warning: function `callback_error` is never used
+   --> crates/querymt-mobile-ffi/src/storage.rs:280:4
+    |
+280 | fn callback_error(operation: &str, status: i32) -> KeyringError {
+    |    ^^^^^^^^^^^^^^
+
+warning: function `validate_specifier` is never used
+   --> crates/querymt-mobile-ffi/src/storage.rs:295:4
+    |
+295 | fn validate_specifier(service: &str, key: &str) -> Result<(), KeyringError> {
+    |    ^^^^^^^^^^^^^^^^^^
+
+warning: function `callback_get` is never used
+   --> crates/querymt-mobile-ffi/src/storage.rs:312:4
+    |
+312 | fn callback_get(
+    |    ^^^^^^^^^^^^
+
+warning: function `callback_set` is never used
+   --> crates/querymt-mobile-ffi/src/storage.rs:411:4
+    |
+411 | fn callback_set(
+    |    ^^^^^^^^^^^^
+
+warning: function `callback_remove` is never used
+   --> crates/querymt-mobile-ffi/src/storage.rs:447:4
+    |
+447 | fn callback_remove(
+    |    ^^^^^^^^^^^^^^^
+
+warning: struct `MobileCredentialStore` is never constructed
+   --> crates/querymt-mobile-ffi/src/storage.rs:471:8
+    |
+471 | struct MobileCredentialStore {
+    |        ^^^^^^^^^^^^^^^^^^^^^
+
+warning: associated function `new` is never used
+   --> crates/querymt-mobile-ffi/src/storage.rs:476:8
+    |
+475 | impl MobileCredentialStore {
+    | -------------------------- associated function in this implementation
+476 |     fn new(registry: Arc<Registry>) -> Self {
+    |        ^^^
+
+warning: struct `MobileCredential` is never constructed
+   --> crates/querymt-mobile-ffi/src/storage.rs:527:8
+    |
+527 | struct MobileCredential {
+    |        ^^^^^^^^^^^^^^^^
+
+warning: `querymt-mobile-ffi` (lib) generated 23 warnings (run `cargo fix --lib -p querymt-mobile-ffi` to apply 2 suggestions)
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 39.54s

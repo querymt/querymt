@@ -1,0 +1,5 @@
+ .config/hakari.toml               |  2 +-
+ Cargo.lock                        |  7 +++++++
+ crates/provider-common/Cargo.toml |  1 +
+ crates/workspace-hack/Cargo.toml  | 22 ++++++++++++++++------
+ 4 files changed, 25 insertions(+), 7 deletions(-)

@@ -1,0 +1,43 @@
+[package]
+name = "querymt-agent-hooks"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Hooks extension of the querymt agent: the command-hook engine and its handlers of the hook stages"
+
+[lints]
+workspace = true
+
+[lib]
+name = "querymt_agent_hooks"
+path = "src/lib.rs"
+
+[dependencies]
+querymt = { path = "../querymt", default-features = false, features = ["runtime"] }
+querymt-agent-kernel = { path = "../agent-kernel" }
+querymt-agent-core = { path = "../agent-core" }
+querymt-agent-config = { path = "../agent-config" }
+querymt-agent-services = { path = "../agent-services" }
+async-trait.workspace = true
+anyhow.workspace = true
+thiserror.workspace = true
+log.workspace = true
+tracing = "0.1"
+serde.workspace = true
+serde_json.workspace = true
+schemars.workspace = true
+jsonschema = { workspace = true, features = ["default"] }
+tokio = { version = "1.0", features = ["full"] }
+time.workspace = true
+regex.workspace = true
+querymt-workspace-hack = { version = "0.1", path = "../workspace-hack" }
+
+[dev-dependencies]
+tempfile = "3.0"
+querymt-agent-kernel = { path = "../agent-kernel", features = ["test-support"] }
+querymt-agent-core = { path = "../agent-core", features = ["test-support"] }
+env_logger = "0.11"
+tracing-subscriber = { version = "0.3", features = ["env-filter"] }
+
+[target.'cfg(unix)'.dev-dependencies]
+libc = "0.2"

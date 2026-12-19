@@ -1,0 +1,72 @@
+[package]
+name = "querymt-agent-mesh"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Mesh extension of the querymt agent: remote sessions, peers, the node manager, invites and the mesh control methods"
+
+[lints]
+workspace = true
+
+[lib]
+name = "querymt_agent_mesh"
+path = "src/lib.rs"
+
+[features]
+# Collect relay and address-lookup counters in mesh diagnostics.
+remote-metrics = ["querymt-remote/iroh-metrics"]
+# Test helpers for the packages above the mesh (design D6).
+test-support = ["querymt-agent-kernel/test-support", "querymt-remote/test-support"]
+
+[dependencies]
+querymt-agent-kernel = { path = "../agent-kernel" }
+querymt = { path = "../querymt", default-features = false, features = ["runtime"] }
+querymt-remote = { path = "../querymt-remote", features = ["kameo-mesh", "qr"] }
+querymt-agent-core = { path = "../agent-core" }
+querymt-agent-config = { path = "../agent-config" }
+querymt-agent-index = { path = "../agent-index" }
+querymt-agent-services = { path = "../agent-services" }
+querymt-agent-protocol-types = { path = "../agent-protocol-types" }
+agent-client-protocol.workspace = true
+kameo = { version = "0.22", features = ["remote"] }
+rmp-serde = "1.3"
+libp2p = { version = "0.56", default-features = false }
+async-trait.workspace = true
+http.workspace = true
+anyhow.workspace = true
+thiserror.workspace = true
+log.workspace = true
+tracing = { version = "0.1", features = ["attributes", "release_max_level_debug"] }
+serde.workspace = true
+serde_json.workspace = true
+tokio = { version = "1.0", features = ["full"] }
+reqwest = { version = "0.13", default-features = false, features = ["rustls", "stream", "gzip", "brotli", "deflate"] }
+time.workspace = true
+uuid.workspace = true
+url.workspace = true
+ignore = "0.4.25"
+arc-swap = "1.7"
+parking_lot = "0.13"
+moka = { version = "0.12", features = ["future", "sync"] }
+axum = { version = "0.8", features = ["macros", "ws"] }
+futures-util = "0.3"
+toml.workspace = true
+tokio-util = { version = "0.7", features = ["compat", "rt"] }
+tempfile = "3.0"
+typeshare.workspace = true
+querymt-workspace-hack = { version = "0.1", path = "../workspace-hack" }
+
+[dev-dependencies]
+# `api`: the capabilities golden tests compare against the baseline of a build with it.
+querymt-agent-kernel = { path = "../agent-kernel", features = ["test-support"] }
+# The providers package is a test-only dev-dependency (DEV-135, design D1): seven tests build a runtime with the providers extensions. No production code of the mesh names it.
+querymt-agent-providers = { path = "../agent-providers", features = ["test-support", "oauth", "plugin-loaders"] }
+querymt-remote = { path = "../querymt-remote", features = ["test-support"] }
+querymt-agent-core = { path = "../agent-core", features = ["test-support"] }
+querymt-agent-services = { path = "../agent-services", features = ["test-support"] }
+querymt-agent-sqlite = { path = "../agent-sqlite", features = ["test-support"] }
+querymt-agent-session-core = { path = "../agent-session-core", features = ["test-support"] }
+rusqlite = { workspace = true, features = ["uuid", "time"] }
+mockall.workspace = true
+env_logger = "0.11"
+tracing-subscriber = { version = "0.3", features = ["env-filter"] }

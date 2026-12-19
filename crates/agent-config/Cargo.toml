@@ -1,0 +1,47 @@
+[package]
+name = "querymt-agent-config"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Configuration of the querymt agent: every section type, loading, validation, the JSON schema and session templates"
+
+[lints]
+workspace = true
+
+[lib]
+name = "querymt_agent_config"
+path = "src/lib.rs"
+
+[dependencies]
+querymt = { path = "../querymt", default-features = false, features = ["runtime"] }
+querymt-remote = { path = "../querymt-remote" }
+querymt-agent-core = { path = "../agent-core" }
+querymt-agent-knowledge = { path = "../agent-knowledge" }
+querymt-agent-services = { path = "../agent-services" }
+anyhow.workspace = true
+thiserror.workspace = true
+log.workspace = true
+tracing = { version = "0.1", features = ["attributes", "release_max_level_debug"] }
+serde.workspace = true
+serde_json.workspace = true
+schemars.workspace = true
+tokio = { version = "1.0", features = ["full"] }
+uuid.workspace = true
+time.workspace = true
+parking_lot = "0.13"
+futures-util = "0.3"
+toml.workspace = true
+minijinja = { version = "3", default-features = false, features = ["builtins", "serde", "unstable_machinery"] }
+iana-time-zone = "0.1"
+regex.workspace = true
+gix = { version = "0.90", default-features = false, features = ["basic", "worktree-mutation", "attributes", "sha1", "status", "merge"] }
+querymt-workspace-hack = { version = "0.1", path = "../workspace-hack" }
+
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"
+
+[dev-dependencies]
+querymt-agent-services = { path = "../agent-services", features = ["test-support"] }
+tempfile = "3.0"
+tracing-subscriber = { version = "0.3", features = ["env-filter"] }
+env_logger = "0.11"

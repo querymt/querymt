@@ -1,0 +1,398 @@
+   Compiling derive_more-impl v2.1.1
+   Compiling querymt v0.6.0 (/Users/wiking/.qmt/worktrees/f75e5920a7749002/01a28925-a9fa-7401-b6d3-194034b07926/crates/querymt)
+   Compiling derive_more v2.1.1
+   Compiling querymt-workspace-hack v0.1.0 (/Users/wiking/.qmt/worktrees/f75e5920a7749002/01a28925-a9fa-7401-b6d3-194034b07926/crates/workspace-hack)
+   Compiling n0-future v0.3.2
+   Compiling noq-proto v1.4.0
+   Compiling iroh-base v1.3.0
+   Compiling agent-client-protocol-schema v1.22.0
+   Compiling n0-dns-resolver v0.1.0
+   Compiling n0-watcher v1.0.0
+   Compiling netwatch v0.19.3
+   Compiling iroh-dns v1.3.0
+   Compiling noq v1.3.0
+   Compiling iroh-relay v1.3.0
+   Compiling iroh v1.3.0
+   Compiling agent-client-protocol v5.6.1
+   Compiling querymt-agent-protocol-types v0.6.0 (/Users/wiking/.qmt/worktrees/f75e5920a7749002/01a28925-a9fa-7401-b6d3-194034b07926/crates/agent-protocol-types)
+   Compiling libp2p-iroh v0.1.3 (https://github.com/querymt/libp2p-iroh.git?branch=iroh_v1#e8fa6c2f)
+   Compiling querymt-agent-core v0.6.0 (/Users/wiking/.qmt/worktrees/f75e5920a7749002/01a28925-a9fa-7401-b6d3-194034b07926/crates/agent-core)
+   Compiling querymt-agent-sqlite v0.6.0 (/Users/wiking/.qmt/worktrees/f75e5920a7749002/01a28925-a9fa-7401-b6d3-194034b07926/crates/agent-sqlite)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 24.59s
+────────────
+ Nextest run ID 02e5873c-300e-4a4a-9cb2-8877403f74bc with nextest profile: default
+    Starting 372 tests across 1 binary (1 test skipped)
+        PASS [   0.015s] (  1/372) querymt-agent-sqlite error::tests::sqlite_error_classification_is_preserved
+        PASS [   0.017s] (  2/372) querymt-agent-sqlite error::tests::is_transient_only_for_busy_and_locked
+        PASS [   0.018s] (  3/372) querymt-agent-sqlite error::tests::storage_error_converted_for_a_provider_caller_keeps_its_source
+        PASS [   0.019s] (  4/372) querymt-agent-sqlite knowledge::sqlite::tests::extract_keywords_returns_empty_for_only_stop_words
+        PASS [   0.019s] (  5/372) querymt-agent-sqlite knowledge::sqlite::tests::extract_keywords_filters_stop_words
+        PASS [   0.019s] (  6/372) querymt-agent-sqlite knowledge::sqlite::tests::extract_keywords_handles_punctuation
+        PASS [   0.021s] (  7/372) querymt-agent-sqlite knowledge::sqlite::tests::extract_keywords_returns_stemmed_forms
+        PASS [   0.032s] (  8/372) querymt-agent-sqlite knowledge::sqlite::tests::ingest_is_atomic_when_junction_insert_fails
+        PASS [   0.034s] (  9/372) querymt-agent-sqlite knowledge::sqlite::tests::ingest_creates_entry_with_public_id
+        PASS [   0.035s] ( 10/372) querymt-agent-sqlite knowledge::sqlite::tests::consolidate_marks_entries_and_creates_consolidation
+        PASS [   0.024s] ( 11/372) querymt-agent-sqlite knowledge::sqlite::tests::ingestion_dedup_prevents_reprocessing
+        PASS [   0.040s] ( 12/372) querymt-agent-sqlite knowledge::sqlite::tests::deactivate_marks_removed_sources_and_preserves_user_entries
+        PASS [   0.027s] ( 13/372) querymt-agent-sqlite knowledge::sqlite::tests::list_unconsolidated_respects_scope
+        PASS [   0.044s] ( 14/372) querymt-agent-sqlite knowledge::sqlite::tests::deactivated_protocol_memory_is_excluded_from_live_retrieval
+        PASS [   0.027s] ( 15/372) querymt-agent-sqlite knowledge::sqlite::tests::mark_source_ingested_is_idempotent
+        PASS [   0.030s] ( 16/372) querymt-agent-sqlite knowledge::sqlite::tests::list_with_topic_filter
+        PASS [   0.032s] ( 17/372) querymt-agent-sqlite knowledge::sqlite::tests::list_unconsolidated_returns_only_unconsolidated
+        PASS [   0.030s] ( 18/372) querymt-agent-sqlite knowledge::sqlite::tests::protocol_upsert_creates_then_updates_in_place
+        PASS [   0.032s] ( 19/372) querymt-agent-sqlite knowledge::sqlite::tests::protocol_upsert_changed_content_becomes_unconsolidated
+        PASS [   0.054s] ( 20/372) querymt-agent-sqlite delegation_override_tests::durable_delegate_assignments_override_memory_and_propagate_failures
+        PASS [   0.032s] ( 21/372) querymt-agent-sqlite knowledge::sqlite::tests::protocol_upsert_never_adopts_user_entries
+        PASS [   0.032s] ( 22/372) querymt-agent-sqlite knowledge::sqlite::tests::query_empty_question_returns_recent
+        PASS [   0.033s] ( 23/372) querymt-agent-sqlite knowledge::sqlite::tests::query_hybrid_mode_boosts_entities
+        PASS [   0.029s] ( 24/372) querymt-agent-sqlite knowledge::sqlite::tests::query_keyword_matches_summary
+        PASS [   0.028s] ( 25/372) querymt-agent-sqlite knowledge::sqlite::tests::query_results_use_public_ids_not_row_ids
+        PASS [   0.028s] ( 26/372) querymt-agent-sqlite knowledge::sqlite::tests::query_returns_consolidations_when_enabled
+        PASS [   0.028s] ( 27/372) querymt-agent-sqlite knowledge::sqlite::tests::reactivating_a_source_restores_it
+        PASS [   0.028s] ( 28/372) querymt-agent-sqlite knowledge::sqlite::tests::retention_archive_sets_raw_text_null
+        PASS [   0.024s] ( 29/372) querymt-agent-sqlite knowledge::sqlite::tests::stats_empty_scope
+        PASS [   0.030s] ( 30/372) querymt-agent-sqlite knowledge::sqlite::tests::retention_delete_removes_entries
+        PASS [   0.028s] ( 31/372) querymt-agent-sqlite knowledge::sqlite::tests::stats_returns_correct_counts
+        PASS [   0.033s] ( 32/372) querymt-agent-sqlite knowledge::sqlite::tests::retention_max_entries_caps_count
+        PASS [   0.095s] ( 33/372) querymt-agent-sqlite backend::tests::sqlite_backend_exposes_run_lease_root_beside_database
+        PASS [   0.023s] ( 34/372) querymt-agent-sqlite repo_schedule::tests::delete_nonexistent_schedule_errors
+        PASS [   0.028s] ( 35/372) querymt-agent-sqlite repo_schedule::tests::cas_update_schedule_state
+        PASS [   0.029s] ( 36/372) querymt-agent-sqlite repo_schedule::tests::create_and_get_schedule
+        PASS [   0.048s] ( 37/372) querymt-agent-sqlite location_tests::batch_resolution_preserves_local_remote_conflict_and_missing_states
+        PASS [   0.028s] ( 38/372) querymt-agent-sqlite repo_schedule::tests::delete_schedule
+        PASS [   0.036s] ( 39/372) querymt-agent-sqlite location_tests::neither_local_nor_bookmark_is_not_found
+        PASS [   0.038s] ( 40/372) querymt-agent-sqlite location_tests::bookmark_plus_local_row_is_typed_conflict
+        PASS [   0.030s] ( 41/372) querymt-agent-sqlite repo_schedule::tests::get_schedule_for_task
+        PASS [   0.028s] ( 42/372) querymt-agent-sqlite repo_schedule::tests::list_schedules_by_session
+        PASS [   0.043s] ( 43/372) querymt-agent-sqlite location_tests::only_local_row_is_local
+        PASS [   0.033s] ( 44/372) querymt-agent-sqlite repo_schedule::tests::list_running_schedules_older_than
+        PASS [   0.034s] ( 45/372) querymt-agent-sqlite repo_schedule::tests::list_all_armed_schedules
+        PASS [   0.047s] ( 46/372) querymt-agent-sqlite location_tests::only_bookmark_is_remote_even_without_registry_attachment
+        PASS [   0.023s] ( 47/372) querymt-agent-sqlite repo_schedule::tests::trigger_serialization_roundtrip_in_db
+        PASS [   0.026s] ( 48/372) querymt-agent-sqlite repo_schedule::tests::scheduler_lease_acquire_and_renew
+        PASS [   0.025s] ( 49/372) querymt-agent-sqlite repo_schedule::tests::update_schedule_full
+        PASS [   0.027s] ( 50/372) querymt-agent-sqlite repo_workspace::tests::bind_baseline_is_immutable_and_conflicts_are_refused
+        PASS [   0.027s] ( 51/372) querymt-agent-sqlite repo_workspace::tests::bind_baseline_persists_capture
+        PASS [   0.028s] ( 52/372) querymt-agent-sqlite repo_workspace::tests::attach_owner_enforces_single_writable_owner
+        PASS [   0.029s] ( 53/372) querymt-agent-sqlite repo_workspace::tests::attach_owner_to_missing_workspace_errors
+        PASS [   0.029s] ( 54/372) querymt-agent-sqlite repo_workspace::tests::checkout_paths_are_unique
+        PASS [   0.024s] ( 55/372) querymt-agent-sqlite repo_workspace::tests::get_by_checkout_path
+        PASS [   0.025s] ( 56/372) querymt-agent-sqlite repo_workspace::tests::get_by_owner_session_returns_the_binding
+        PASS [   0.026s] ( 57/372) querymt-agent-sqlite repo_workspace::tests::lifecycle_transition_is_cas
+        PASS [   0.032s] ( 58/372) querymt-agent-sqlite repo_workspace::tests::insert_and_get_roundtrip
+        PASS [   0.028s] ( 59/372) querymt-agent-sqlite repo_workspace::tests::lists_group_by_repository_identity_and_batch
+        PASS [   0.040s] ( 60/372) querymt-agent-sqlite repo_workspace::tests::concurrent_transfers_from_one_owner_have_exactly_one_winner
+        PASS [   0.024s] ( 61/372) querymt-agent-sqlite repo_workspace::tests::results_are_recorded_and_listed_newest_first
+        PASS [   0.027s] ( 62/372) querymt-agent-sqlite repo_workspace::tests::revert_transfer_restores_a_writable_previous_owner
+        PASS [   0.029s] ( 63/372) querymt-agent-sqlite repo_workspace::tests::transfer_owner_moves_ownership_and_marks_the_previous_owner
+        PASS [   0.034s] ( 64/372) querymt-agent-sqlite repo_workspace::tests::provisioning_phase_advances_forward_only
+        PASS [   0.031s] ( 65/372) querymt-agent-sqlite repo_workspace::tests::transfer_owner_rejects_a_wrong_from_without_changes
+        PASS [   0.030s] ( 66/372) querymt-agent-sqlite repo_workspace::tests::transfer_owner_requires_a_ready_workspace
+        PASS [   0.029s] ( 67/372) querymt-agent-sqlite repo_workspace::tests::update_workspace_roundtrip_and_missing_errors
+        PASS [   0.043s] ( 68/372) querymt-agent-sqlite session::repo_tests::tests::repo_artifact::get_artifact_by_id
+        PASS [   0.089s] ( 69/372) querymt-agent-sqlite repo_schedule::tests::peer_schedule_origin_survives_reopening_the_database
+        PASS [   0.040s] ( 70/372) querymt-agent-sqlite session::repo_tests::tests::repo_artifact::list_artifacts_empty
+        PASS [   0.081s] ( 71/372) querymt-agent-sqlite repo_workspace::tests::first_persisted_intent_round_trips_without_a_baseline
+        PASS [   0.043s] ( 72/372) querymt-agent-sqlite session::repo_tests::tests::repo_decision::list_decisions_empty
+        PASS [   0.037s] ( 73/372) querymt-agent-sqlite session::repo_tests::tests::repo_decision::update_alternative_status
+        PASS [   0.049s] ( 74/372) querymt-agent-sqlite session::repo_tests::tests::repo_artifact::list_artifacts_by_kind
+        PASS [   0.042s] ( 75/372) querymt-agent-sqlite session::repo_tests::tests::repo_decision::record_and_list_alternatives
+        PASS [   0.047s] ( 76/372) querymt-agent-sqlite session::repo_tests::tests::repo_artifact::record_and_list_artifacts
+        PASS [   0.038s] ( 77/372) querymt-agent-sqlite session::repo_tests::tests::repo_delegation::concurrent_delegation_claim_has_one_winner
+        PASS [   0.045s] ( 78/372) querymt-agent-sqlite session::repo_tests::tests::repo_decision::record_and_list_decisions
+        PASS [   0.053s] ( 79/372) querymt-agent-sqlite session::repo_tests::tests::repo_decision::update_decision_status
+        PASS [   0.049s] ( 80/372) querymt-agent-sqlite session::repo_tests::tests::repo_delegation::create_and_get_delegation
+        PASS [   0.048s] ( 81/372) querymt-agent-sqlite session::repo_tests::tests::repo_delegation::delegation_claim_distinguishes_claimed_and_already_running
+        PASS [   0.042s] ( 82/372) querymt-agent-sqlite session::repo_tests::tests::repo_delegation::delegation_claim_reports_missing_and_terminal_rows
+        PASS [   0.044s] ( 83/372) querymt-agent-sqlite session::repo_tests::tests::repo_delegation::delegation_isolation_round_trips_and_legacy_rows_inherit
+        PASS [   0.042s] ( 84/372) querymt-agent-sqlite session::repo_tests::tests::repo_delegation::get_nonexistent_delegation_returns_none
+        PASS [   0.038s] ( 85/372) querymt-agent-sqlite session::repo_tests::tests::repo_delegation::planning_summary_update_preserves_running_status
+        PASS [   0.042s] ( 86/372) querymt-agent-sqlite session::repo_tests::tests::repo_delegation::guarded_transition_rejects_stale_terminal_update
+        PASS [   0.040s] ( 87/372) querymt-agent-sqlite session::repo_tests::tests::repo_intent::create_and_list_intent_snapshots
+        PASS [   0.042s] ( 88/372) querymt-agent-sqlite session::repo_tests::tests::repo_delegation::peer_delegation_origin_survives_claim_and_updates
+        PASS [   0.042s] ( 89/372) querymt-agent-sqlite session::repo_tests::tests::repo_delegation::list_delegations_for_session
+        PASS [   0.044s] ( 90/372) querymt-agent-sqlite session::repo_tests::tests::repo_delegation::list_delegations_empty
+        PASS [   0.049s] ( 91/372) querymt-agent-sqlite session::repo_tests::tests::repo_intent::get_current_intent_snapshot_returns_latest
+        PASS [   0.049s] ( 92/372) querymt-agent-sqlite session::repo_tests::tests::repo_intent::list_intent_snapshots_empty
+        PASS [   0.041s] ( 93/372) querymt-agent-sqlite session::repo_tests::tests::repo_progress::append_and_list_progress_entries
+        PASS [   0.041s] ( 94/372) querymt-agent-sqlite session::repo_tests::tests::repo_progress::list_progress_by_kind_filters_correctly
+        PASS [   0.044s] ( 95/372) querymt-agent-sqlite session::repo_tests::tests::repo_session::create_and_get_session
+        PASS [   0.054s] ( 96/372) querymt-agent-sqlite session::repo_tests::tests::repo_progress::list_progress_entries_empty
+        PASS [   0.050s] ( 97/372) querymt-agent-sqlite session::repo_tests::tests::repo_session::create_session_normalizes_cwd_without_requiring_it_to_exist
+        PASS [   0.048s] ( 98/372) querymt-agent-sqlite session::repo_tests::tests::repo_session::create_session_resolves_relative_cwd
+        PASS [   0.043s] ( 99/372) querymt-agent-sqlite session::repo_tests::tests::repo_session::delete_nonexistent_session_errors
+        PASS [   0.046s] (100/372) querymt-agent-sqlite session::repo_tests::tests::repo_session::create_session_with_cwd
+        PASS [   0.043s] (101/372) querymt-agent-sqlite session::repo_tests::tests::repo_session::delete_session
+        PASS [   0.044s] (102/372) querymt-agent-sqlite session::repo_tests::tests::repo_session::get_nonexistent_session_returns_none
+        PASS [   0.044s] (103/372) querymt-agent-sqlite session::repo_tests::tests::repo_session::get_session_fork_info_for_fork
+        PASS [   0.048s] (104/372) querymt-agent-sqlite session::repo_tests::tests::repo_session::fork_session_creates_child
+        PASS [   0.013s] (105/372) querymt-agent-sqlite session::sqlite_storage::content_store::decode::tests::scan_counts_only_opening_quotes
+        PASS [   0.045s] (106/372) querymt-agent-sqlite session::repo_tests::tests::repo_session::list_child_sessions
+        PASS [   0.043s] (107/372) querymt-agent-sqlite session::repo_tests::tests::repo_session::list_sessions_empty
+        PASS [   0.052s] (108/372) querymt-agent-sqlite session::repo_tests::tests::repo_session::get_session_fork_info_for_non_fork_returns_none
+        PASS [   0.048s] (109/372) querymt-agent-sqlite session::repo_tests::tests::repo_session::list_sessions_returns_all
+        PASS [   0.038s] (110/372) querymt-agent-sqlite session::repo_tests::tests::repo_session::unknown_session_or_task_ids_map_to_not_found
+        PASS [   0.026s] (111/372) querymt-agent-sqlite session::schema::fts_trigger_tests::consolidation_delete_removes_summary_and_insight_postings
+        PASS [   0.046s] (112/372) querymt-agent-sqlite session::repo_tests::tests::repo_session::set_session_name_persists_and_clears_title
+        PASS [   0.043s] (113/372) querymt-agent-sqlite session::repo_tests::tests::repo_task::delete_task
+        PASS [   0.041s] (114/372) querymt-agent-sqlite session::repo_tests::tests::repo_task::update_task_status
+        PASS [   0.045s] (115/372) querymt-agent-sqlite session::repo_tests::tests::repo_task::create_and_get_task
+        PASS [   0.049s] (116/372) querymt-agent-sqlite session::repo_tests::tests::repo_task::get_nonexistent_task_returns_none
+        PASS [   0.048s] (117/372) querymt-agent-sqlite session::repo_tests::tests::repo_task::list_tasks_for_session
+        PASS [   0.043s] (118/372) querymt-agent-sqlite session::sqlite_storage::content_store::tests::a_compacted_part_keeps_the_one_pass_decoding
+        PASS [   0.039s] (119/372) querymt-agent-sqlite session::sqlite_storage::content_store::tests::a_failed_row_does_not_break_the_others
+        PASS [   0.045s] (120/372) querymt-agent-sqlite session::sqlite_storage::content_store::tests::decoding_a_row_with_a_missing_blob_names_it
+        PASS [   0.040s] (121/372) querymt-agent-sqlite session::sqlite_storage::content_store::tests::missing_blob_is_an_error_naming_it
+        PASS [   0.051s] (122/372) querymt-agent-sqlite session::sqlite_storage::content_store::tests::interning_known_content_writes_nothing_to_the_blob
+        PASS [   0.048s] (123/372) querymt-agent-sqlite session::sqlite_storage::content_store::tests::projection_events_share_only_from_the_spec_bound
+        PASS [   0.046s] (124/372) querymt-agent-sqlite session::sqlite_storage::content_store::tests::protected_fields_stay_inline
+        PASS [   0.047s] (125/372) querymt-agent-sqlite session::sqlite_storage::content_store::tests::repeated_references_resolve_in_every_row_and_place
+        PASS [   0.042s] (126/372) querymt-agent-sqlite session::sqlite_storage::content_store::tests::rows_the_decoder_cannot_follow_take_the_reference_path
+        PASS [   0.044s] (127/372) querymt-agent-sqlite session::sqlite_storage::content_store::tests::shared_content_round_trips
+        PASS [   0.048s] (128/372) querymt-agent-sqlite session::sqlite_storage::content_store::tests::short_text_stays_inline
+        PASS [   0.044s] (129/372) querymt-agent-sqlite session::sqlite_storage::content_store::tests::text_that_looks_like_a_reference_is_preserved
+        PASS [   0.043s] (130/372) querymt-agent-sqlite session::sqlite_storage::content_store::tests::tool_definitions_are_shared_one_element_at_a_time
+        PASS [   0.050s] (131/372) querymt-agent-sqlite session::sqlite_storage::content_store::tests::threshold_counts_bytes
+        PASS [   0.046s] (132/372) querymt-agent-sqlite session::sqlite_storage::content_store::tests::typed_parts_decode_in_one_pass
+        PASS [   0.052s] (133/372) querymt-agent-sqlite session::sqlite_storage::content_store::tests::typed_events_decode_in_one_pass
+        PASS [   0.015s] (134/372) querymt-agent-sqlite session::sqlite_storage::tests::connect_with_options_without_migration_keeps_db_unmodified
+        PASS [   0.043s] (135/372) querymt-agent-sqlite session::sqlite_storage::tests::a_b_a_replay_scopes_opaque_state_to_its_origin
+        PASS [   0.051s] (136/372) querymt-agent-sqlite session::sqlite_storage::tests::a_b_a_replay_does_not_resurrect_compacted_group
+        PASS [   0.050s] (137/372) querymt-agent-sqlite session::sqlite_storage::tests::batch_and_source_appends_project_todowrite_into_the_plan
+        PASS [   0.046s] (138/372) querymt-agent-sqlite session::sqlite_storage::tests::batch_fallback_appends_each_event_atomically_with_its_plan
+        PASS [   0.048s] (139/372) querymt-agent-sqlite session::sqlite_storage::tests::batch_stops_when_sqlite_rolls_back_the_whole_transaction
+        PASS [   0.042s] (140/372) querymt-agent-sqlite session::sqlite_storage::tests::canonical_output_part_round_trips_through_sqlite_reload
+        PASS [   0.046s] (141/372) querymt-agent-sqlite session::sqlite_storage::tests::browse_session_groups_marks_only_user_forks_as_children
+        PASS [   0.058s] (142/372) querymt-agent-sqlite session::sqlite_storage::tests::browse_session_groups_filters_by_scope_and_counts_after_filtering
+        PASS [   0.045s] (143/372) querymt-agent-sqlite session::sqlite_storage::tests::content_sharing::assistant_reply_is_shared_between_its_part_and_its_event
+        PASS [   0.047s] (144/372) querymt-agent-sqlite session::sqlite_storage::tests::content_sharing::content_with_a_remaining_reference_is_kept
+        PASS [   0.054s] (145/372) querymt-agent-sqlite session::sqlite_storage::tests::content_sharing::a_changed_definition_is_stored_separately
+        PASS [   0.048s] (146/372) querymt-agent-sqlite session::sqlite_storage::tests::content_sharing::differently_written_arguments_are_stored_separately
+        PASS [   0.052s] (147/372) querymt-agent-sqlite session::sqlite_storage::tests::content_sharing::deleting_the_source_keeps_the_fork_readable
+        PASS [   0.044s] (148/372) querymt-agent-sqlite session::sqlite_storage::tests::content_sharing::fork_fails_on_an_event_with_missing_content
+        PASS [   0.046s] (149/372) querymt-agent-sqlite session::sqlite_storage::tests::content_sharing::last_reference_removes_the_content
+        PASS [   0.012s] (150/372) querymt-agent-sqlite session::sqlite_storage::tests::content_sharing::report_fixture_database
+        PASS [   0.049s] (151/372) querymt-agent-sqlite session::sqlite_storage::tests::content_sharing::marking_results_compacted_in_a_fork_leaves_the_source_unchanged
+        PASS [   0.081s] (152/372) querymt-agent-sqlite session::sqlite_storage::tests::content_sharing::database_without_the_content_store_reads_and_upgrades
+        PASS [   0.047s] (153/372) querymt-agent-sqlite session::sqlite_storage::tests::content_sharing::missing_part_content_names_the_part
+        PASS [   0.036s] (154/372) querymt-agent-sqlite session::sqlite_storage::tests::content_sharing::provider_and_model_stay_inline
+        PASS [   0.055s] (155/372) querymt-agent-sqlite session::sqlite_storage::tests::content_sharing::reloading_a_session_stores_no_further_definitions
+        PASS [   0.048s] (156/372) querymt-agent-sqlite session::sqlite_storage::tests::content_sharing::tool_list_and_tools_available_event_share_definitions
+        PASS [   0.056s] (157/372) querymt-agent-sqlite session::sqlite_storage::tests::content_sharing::tool_call_content_is_shared_between_parts_and_events
+        PASS [   0.045s] (158/372) querymt-agent-sqlite session::sqlite_storage::tests::content_sharing::unconverted_rows_read_back_exactly
+        PASS [   0.053s] (159/372) querymt-agent-sqlite session::sqlite_storage::tests::content_sharing::two_sessions_with_the_same_tools_share_their_definitions
+        PASS [   0.045s] (160/372) querymt-agent-sqlite session::sqlite_storage::tests::corrupt_tool_result_does_not_fail_prompt_records
+        PASS [   0.038s] (161/372) querymt-agent-sqlite session::sqlite_storage::tests::custom_model_crud_round_trip
+        PASS [   0.034s] (162/372) querymt-agent-sqlite session::sqlite_storage::tests::delegate_assignment_migration_creates_normalized_schema_and_preserves_sessions
+        PASS [   0.047s] (163/372) querymt-agent-sqlite session::sqlite_storage::tests::delegate_assignments_are_read_only_revisioned_and_session_scoped
+        PASS [   0.136s] (164/372) querymt-agent-sqlite session::sqlite_storage::tests::content_sharing::preview_tail_budget_counts_each_reference
+        PASS [   0.050s] (165/372) querymt-agent-sqlite session::sqlite_storage::tests::delegate_assignments_rollback_failed_writes_and_do_not_hide_corruption
+        PASS [   0.142s] (166/372) querymt-agent-sqlite session::sqlite_storage::tests::content_sharing::preview_tail_budget_counts_escaped_size
+        PASS [   0.064s] (167/372) querymt-agent-sqlite session::sqlite_storage::tests::database_file_uses_read_cache
+        PASS [   0.174s] (168/372) querymt-agent-sqlite session::sqlite_storage::tests::content_sharing::long_reads_resolve_every_batch
+        PASS [   0.045s] (169/372) querymt-agent-sqlite session::sqlite_storage::tests::delegate_assignments_user_forks_inherit_but_delegate_children_do_not
+        PASS [   0.144s] (170/372) querymt-agent-sqlite session::sqlite_storage::tests::content_sharing::preview_tail_budget_counts_shared_content
+        PASS [   0.072s] (171/372) querymt-agent-sqlite session::sqlite_storage::tests::delegate_assignments_survive_reopen_and_detect_cross_connection_conflicts
+        PASS [   0.049s] (172/372) querymt-agent-sqlite session::sqlite_storage::tests::delegated_session_without_a_parent_is_not_a_root_session
+        PASS [   0.039s] (173/372) querymt-agent-sqlite session::sqlite_storage::tests::deleting_a_session_removes_its_todo_plan
+        PASS [   0.039s] (174/372) querymt-agent-sqlite session::sqlite_storage::tests::edit_removes_structured_authority_without_resurrection
+        PASS [   0.050s] (175/372) querymt-agent-sqlite session::sqlite_storage::tests::every_session_listing_carries_the_todo_plan
+        PASS [   0.038s] (176/372) querymt-agent-sqlite session::sqlite_storage::tests::fork_copies_session_control_bindings_independently
+        PASS [   0.042s] (177/372) querymt-agent-sqlite session::sqlite_storage::tests::fork_copies_events_that_point_at_the_forks_own_messages
+        PASS [   0.049s] (178/372) querymt-agent-sqlite session::sqlite_storage::tests::existing_database_opens_after_crate_split
+        PASS [   0.037s] (179/372) querymt-agent-sqlite session::sqlite_storage::tests::full_history_read_emits_a_span
+        PASS [   0.037s] (180/372) querymt-agent-sqlite session::sqlite_storage::tests::history_cuts::fork_at_another_sessions_message_is_rejected
+        PASS [   0.064s] (181/372) querymt-agent-sqlite session::sqlite_storage::tests::file_databases_use_wal_with_normal_synchronous
+        PASS [   0.045s] (182/372) querymt-agent-sqlite session::sqlite_storage::tests::history_cuts::delete_message_removes_only_the_named_message
+        PASS [   0.050s] (183/372) querymt-agent-sqlite session::sqlite_storage::tests::group_sessions_scope_filtering_respects_cursors_and_counts
+        PASS [   0.072s] (184/372) querymt-agent-sqlite session::sqlite_storage::tests::fork_isolation_intent_is_atomic_and_survives_reopen
+        PASS [   0.305s] (185/372) querymt-agent-sqlite session::sqlite_storage::tests::blocked_journal_batch_bounds_its_lock_wait
+        PASS [   0.039s] (186/372) querymt-agent-sqlite session::sqlite_storage::tests::history_cuts::fork_holds_the_history_up_to_the_fork_point
+        PASS [   0.042s] (187/372) querymt-agent-sqlite session::sqlite_storage::tests::history_cuts::fork_follows_history_order_when_storage_order_differs
+        PASS [   0.039s] (188/372) querymt-agent-sqlite session::sqlite_storage::tests::history_cuts::rewind_follows_history_order_when_storage_order_differs
+        PASS [   0.009s] (189/372) querymt-agent-sqlite session::sqlite_storage::tests::history_timing_on_the_50_mib_fixture
+        PASS [   0.054s] (190/372) querymt-agent-sqlite session::sqlite_storage::tests::history_cuts::rewind_removes_the_target_and_later_messages
+        PASS [   0.048s] (191/372) querymt-agent-sqlite session::sqlite_storage::tests::history_cuts::unknown_message_id_is_rejected
+        PASS [   0.049s] (192/372) querymt-agent-sqlite session::sqlite_storage::tests::history_cuts::rewind_to_another_sessions_message_is_rejected
+        PASS [   0.041s] (193/372) querymt-agent-sqlite session::sqlite_storage::tests::history_paging_local_returns_each_event_once_in_both_directions
+        PASS [   0.012s] (194/372) querymt-agent-sqlite session::sqlite_storage::tests::journal_durable_event_never_replayed_for_ephemeral_kind
+        PASS [   0.044s] (195/372) querymt-agent-sqlite session::sqlite_storage::tests::index_cleanup::index_without_its_cover_is_kept
+        PASS [   0.046s] (196/372) querymt-agent-sqlite session::sqlite_storage::tests::intent_projection_insert_and_binding_are_atomic
+        PASS [   0.039s] (197/372) querymt-agent-sqlite session::sqlite_storage::tests::intent_projection_rolls_back_when_fts_refresh_fails
+        PASS [   0.058s] (198/372) querymt-agent-sqlite session::sqlite_storage::tests::history_paging_default_impl_matches_override
+        PASS [   0.066s] (199/372) querymt-agent-sqlite session::sqlite_storage::tests::history_paging_remote_uses_source_positions_and_covered_ranges_only
+        PASS [   0.038s] (200/372) querymt-agent-sqlite session::sqlite_storage::tests::journal_append_durable_assigns_monotonic_seq
+        PASS [   0.039s] (201/372) querymt-agent-sqlite session::sqlite_storage::tests::journal_batch_append_keeps_order_and_isolates_failures
+        PASS [   0.046s] (202/372) querymt-agent-sqlite session::sqlite_storage::tests::journal_append_durable_returns_correct_fields
+        PASS [   0.033s] (203/372) querymt-agent-sqlite session::sqlite_storage::tests::journal_legacy_rows_without_source_cursor_remain_readable
+        PASS [   0.043s] (204/372) querymt-agent-sqlite session::sqlite_storage::tests::journal_empty_session_returns_empty_vec
+        PASS [   0.041s] (205/372) querymt-agent-sqlite session::sqlite_storage::tests::journal_last_unfinished_run_sqlite_override
+        PASS [   0.048s] (206/372) querymt-agent-sqlite session::sqlite_storage::tests::journal_last_unfinished_run_default_impl
+        PASS [   0.037s] (207/372) querymt-agent-sqlite session::sqlite_storage::tests::journal_load_global_stream_respects_cursor
+        PASS [   0.100s] (208/372) querymt-agent-sqlite session::sqlite_storage::tests::index_cleanup::upgraded_schema_equals_fresh_schema
+        PASS [   0.044s] (209/372) querymt-agent-sqlite session::sqlite_storage::tests::journal_load_global_stream_returns_all_sessions
+        PASS [   0.042s] (210/372) querymt-agent-sqlite session::sqlite_storage::tests::journal_load_session_stream_respects_after_seq_cursor
+        PASS [   0.041s] (211/372) querymt-agent-sqlite session::sqlite_storage::tests::journal_load_session_stream_returns_only_matching_session
+        PASS [   0.037s] (212/372) querymt-agent-sqlite session::sqlite_storage::tests::journal_page_is_raw_stream_seq_order_while_replay_restores_production_order
+        PASS [   0.051s] (213/372) querymt-agent-sqlite session::sqlite_storage::tests::journal_load_session_stream_respects_limit
+        PASS [   0.047s] (214/372) querymt-agent-sqlite session::sqlite_storage::tests::journal_ordering_is_monotonic_per_stream
+        PASS [   0.038s] (215/372) querymt-agent-sqlite session::sqlite_storage::tests::journal_preserves_remote_origin_and_source_node
+        PASS [   0.041s] (216/372) querymt-agent-sqlite session::sqlite_storage::tests::journal_queries::highest_remote_number_is_read_from_the_source_index
+        PASS [   0.042s] (217/372) querymt-agent-sqlite session::sqlite_storage::tests::journal_queries::last_used_time_is_the_selection_time
+        PASS [   0.047s] (218/372) querymt-agent-sqlite session::sqlite_storage::tests::journal_queries::limit_applies_per_workspace
+        PASS [   0.057s] (219/372) querymt-agent-sqlite session::sqlite_storage::tests::journal_queries::latest_finish_reason_reads_one_row_per_listed_session
+        PASS [   0.039s] (220/372) querymt-agent-sqlite session::sqlite_storage::tests::journal_queries::pairs_are_ordered_by_latest_selection
+        PASS [   0.043s] (221/372) querymt-agent-sqlite session::sqlite_storage::tests::journal_queries::no_selections_yields_an_empty_report
+        PASS [   0.049s] (222/372) querymt-agent-sqlite session::sqlite_storage::tests::journal_queries::model_selections_are_read_from_their_own_index
+        PASS [   0.049s] (223/372) querymt-agent-sqlite session::sqlite_storage::tests::journal_queries::range_read_returns_local_and_relayed_events_in_order
+        PASS [   0.039s] (224/372) querymt-agent-sqlite session::sqlite_storage::tests::journal_rejects_duplicate_session_seq_but_allows_unsequenced_rows
+        PASS [   0.050s] (225/372) querymt-agent-sqlite session::sqlite_storage::tests::journal_queries::range_read_uses_the_per_session_order_indexes
+        PASS [   0.042s] (226/372) querymt-agent-sqlite session::sqlite_storage::tests::journal_queries::use_count_counts_selections
+        PASS [   0.041s] (227/372) querymt-agent-sqlite session::sqlite_storage::tests::journal_relayed_events_keep_host_session_seq_and_dedup
+        PASS [   0.039s] (228/372) querymt-agent-sqlite session::sqlite_storage::tests::journal_replay_keeps_unsequenced_rows_in_their_slot
+        PASS [   0.473s] (229/372) querymt-agent-sqlite session::sqlite_storage::tests::content_sharing::fork_adds_no_content_copy
+        PASS [   0.048s] (230/372) querymt-agent-sqlite session::sqlite_storage::tests::journal_relayed_session_seq_does_not_collide_with_local_numbering
+        PASS [   0.048s] (231/372) querymt-agent-sqlite session::sqlite_storage::tests::journal_remote_source_insert_is_idempotent
+        PASS [   0.044s] (232/372) querymt-agent-sqlite session::sqlite_storage::tests::journal_replay_orders_by_producer_session_seq
+        PASS [   0.041s] (233/372) querymt-agent-sqlite session::sqlite_storage::tests::journal_source_cursor_is_per_session_and_node
+        PASS [   0.048s] (234/372) querymt-agent-sqlite session::sqlite_storage::tests::journal_upgrade::content_store_is_added_to_a_database_that_recorded_0046_without_0045
+        PASS [   0.052s] (235/372) querymt-agent-sqlite session::sqlite_storage::tests::journal_upgrade::bookmarked_remote_session_is_kept
+        PASS [   0.057s] (236/372) querymt-agent-sqlite session::sqlite_storage::tests::journal_upgrade::existing_session_is_kept_by_the_cleanup
+        PASS [   0.046s] (237/372) querymt-agent-sqlite session::sqlite_storage::tests::journal_upgrade::journal_of_a_previously_deleted_session_is_removed
+        PASS [   0.039s] (238/372) querymt-agent-sqlite session::sqlite_storage::tests::journaled_todowrite_upserts_replaces_and_empties_the_plan
+        PASS [   0.044s] (239/372) querymt-agent-sqlite session::sqlite_storage::tests::knowledge_junction_migration_backfills_entities_when_topics_malformed
+        PASS [   0.035s] (240/372) querymt-agent-sqlite session::sqlite_storage::tests::knowledge_junction_migration_creates_tables_and_backfills_entries
+        PASS [   0.038s] (241/372) querymt-agent-sqlite session::sqlite_storage::tests::knowledge_junction_migration_backfills_topics_when_entities_malformed
+        PASS [   0.039s] (242/372) querymt-agent-sqlite session::sqlite_storage::tests::knowledge_junction_migration_is_idempotent_and_skips_malformed_json
+        PASS [   0.069s] (243/372) querymt-agent-sqlite session::sqlite_storage::tests::journal_upgrade::relayed_events_without_a_bookmark_are_kept
+        PASS [   0.044s] (244/372) querymt-agent-sqlite session::sqlite_storage::tests::knowledge_query_finds_backfilled_entries_after_upgrade
+        PASS [   0.037s] (245/372) querymt-agent-sqlite session::sqlite_storage::tests::last_unfinished_run_query_uses_run_lifecycle_index
+        PASS [   0.047s] (246/372) querymt-agent-sqlite session::sqlite_storage::tests::legacy_reasoning_row_resaves_as_canonical_persistence
+        PASS [   0.039s] (247/372) querymt-agent-sqlite session::sqlite_storage::tests::list_session_children_returns_empty_group_for_missing_parent
+        PASS [   0.041s] (248/372) querymt-agent-sqlite session::sqlite_storage::tests::list_session_children_returns_user_forks_and_excludes_delegates
+        PASS [   0.060s] (249/372) querymt-agent-sqlite session::sqlite_storage::tests::lifecycle_filters_apply_before_pages_counts_and_activity
+        PASS [   0.089s] (250/372) querymt-agent-sqlite session::sqlite_storage::tests::legacy_baseline_upgrade_matches_fresh_install
+        PASS [   0.078s] (251/372) querymt-agent-sqlite session::sqlite_storage::tests::maintenance_tests::connection_reports_the_log_limit
+        PASS [   0.067s] (252/372) querymt-agent-sqlite session::sqlite_storage::tests::maintenance_tests::conversion_removes_existing_duplicates
+        PASS [   0.210s] (253/372) querymt-agent-sqlite session::sqlite_storage::tests::journal_upgrade::numbering_continues_past_deleted_events
+        PASS [   0.215s] (254/372) querymt-agent-sqlite session::sqlite_storage::tests::journal_upgrade::journal_survives_the_upgrade
+        PASS [   0.216s] (255/372) querymt-agent-sqlite session::sqlite_storage::tests::journal_upgrade::remote_sync_progress_survives_the_upgrade
+        PASS [   0.123s] (256/372) querymt-agent-sqlite session::sqlite_storage::tests::maintenance_tests::converted_database_is_compacted_once
+        PASS [   0.066s] (257/372) querymt-agent-sqlite session::sqlite_storage::tests::maintenance_tests::fresh_database_skips_the_compaction
+        PASS [   0.066s] (258/372) querymt-agent-sqlite session::sqlite_storage::tests::maintenance_tests::maintenance_task_stops_when_the_store_is_dropped
+        PASS [   0.010s] (259/372) querymt-agent-sqlite session::sqlite_storage::tests::maintenance_tests::report_fixture_before_and_after_conversion
+        PASS [   0.166s] (260/372) querymt-agent-sqlite session::sqlite_storage::tests::maintenance_tests::failed_step_changes_nothing
+        PASS [   0.599s] (261/372) querymt-agent-sqlite session::sqlite_storage::tests::history_cuts::message_added_during_a_rewind_is_not_half_removed
+        PASS [   0.234s] (262/372) querymt-agent-sqlite session::sqlite_storage::tests::maintenance_tests::deleting_a_session_wakes_the_maintenance_task
+        PASS [   0.078s] (263/372) querymt-agent-sqlite session::sqlite_storage::tests::maintenance_tests::sessions_are_usable_before_conversion_starts
+        PASS [   0.038s] (264/372) querymt-agent-sqlite session::sqlite_storage::tests::malformed_or_foreign_todowrite_leaves_the_plan_unchanged
+        PASS [   0.164s] (265/372) querymt-agent-sqlite session::sqlite_storage::tests::maintenance_tests::one_time_vacuum_failure_is_not_fatal_and_runs_once
+        PASS [   0.035s] (266/372) querymt-agent-sqlite session::sqlite_storage::tests::migration_0001_is_recorded
+        PASS [   0.033s] (267/372) querymt-agent-sqlite session::sqlite_storage::tests::migration_0002_drops_legacy_events_table
+        PASS [   0.260s] (268/372) querymt-agent-sqlite session::sqlite_storage::tests::maintenance_tests::interrupted_conversion_resumes
+        PASS [   0.033s] (269/372) querymt-agent-sqlite session::sqlite_storage::tests::migration_0003_adds_message_source_columns
+        PASS [   0.032s] (270/372) querymt-agent-sqlite session::sqlite_storage::tests::migration_0012_adds_task_and_intent_revision_columns
+        PASS [   0.033s] (271/372) querymt-agent-sqlite session::sqlite_storage::tests::migration_0004_adds_session_kind_column
+        PASS [   0.360s] (272/372) querymt-agent-sqlite session::sqlite_storage::tests::maintenance_tests::failed_compaction_is_not_fatal_and_is_retried
+        PASS [   0.352s] (273/372) querymt-agent-sqlite session::sqlite_storage::tests::maintenance_tests::failed_compaction_is_retried_on_the_next_open
+        PASS [   0.162s] (274/372) querymt-agent-sqlite session::sqlite_storage::tests::maintenance_tests::writes_during_conversion_are_kept
+        PASS [   0.038s] (275/372) querymt-agent-sqlite session::sqlite_storage::tests::migration_0014_adds_session_control_tables
+        PASS [   0.033s] (276/372) querymt-agent-sqlite session::sqlite_storage::tests::migration_0024_backfills_local_rows_from_stream_order_and_leaves_relayed_null
+        PASS [   0.037s] (277/372) querymt-agent-sqlite session::sqlite_storage::tests::migration_0023_persists_revert_workspace_provenance
+        PASS [   0.013s] (278/372) querymt-agent-sqlite session::sqlite_storage::tests::migration_runner::interrupted_upgrade_completes_on_the_next_open
+        PASS [   0.046s] (279/372) querymt-agent-sqlite session::sqlite_storage::tests::migration_0018_separates_protocol_task_ownership_and_approvals
+        PASS [   0.011s] (280/372) querymt-agent-sqlite session::sqlite_storage::tests::migration_runner::missing_lower_version_is_applied_after_a_higher_one
+        PASS [   0.012s] (281/372) querymt-agent-sqlite session::sqlite_storage::tests::migration_runner::step_that_fails_partway_leaves_no_trace
+        PASS [   0.029s] (282/372) querymt-agent-sqlite session::sqlite_storage::tests::migration_runner::open_without_migrations_refuses_a_journal_before_the_rekey
+        PASS [   0.072s] (283/372) querymt-agent-sqlite session::sqlite_storage::tests::migration_merges_legacy_noncanonical_workspace_groups
+        PASS [   0.042s] (284/372) querymt-agent-sqlite session::sqlite_storage::tests::migration_runner::unrecorded_table_creating_step_is_accepted
+        PASS [   0.012s] (285/372) querymt-agent-sqlite session::sqlite_storage::tests::migration_versions_are_unique_and_well_formed
+        PASS [   0.297s] (286/372) querymt-agent-sqlite session::sqlite_storage::tests::maintenance_tests::step_stays_within_the_byte_limit
+        PASS [   0.086s] (287/372) querymt-agent-sqlite session::sqlite_storage::tests::migration_runner::two_opens_race_on_an_old_database
+        PASS [   0.038s] (288/372) querymt-agent-sqlite session::sqlite_storage::tests::migrations_are_idempotent
+        PASS [   0.036s] (289/372) querymt-agent-sqlite session::sqlite_storage::tests::panicked_storage_task_is_reported_as_a_task_failure
+        PASS [   0.295s] (290/372) querymt-agent-sqlite session::sqlite_storage::tests::maintenance_tests::upgraded_database_returns_freed_space
+        PASS [   0.034s] (291/372) querymt-agent-sqlite session::sqlite_storage::tests::prompt_and_steering_messages_produce_records
+        PASS [   0.036s] (292/372) querymt-agent-sqlite session::sqlite_storage::tests::prompt_blocks_round_trip_through_persistence_and_fork
+        PASS [   0.037s] (293/372) querymt-agent-sqlite session::sqlite_storage::tests::prompt_record_read_emits_a_span
+        PASS [   0.035s] (294/372) querymt-agent-sqlite session::sqlite_storage::tests::prompt_row_decoding_to_another_part_is_skipped_but_counted
+        PASS [   0.038s] (295/372) querymt-agent-sqlite session::sqlite_storage::tests::provisioning_intent_migration_upgrades_existing_database
+        PASS [   0.033s] (296/372) querymt-agent-sqlite session::sqlite_storage::tests::pruning_keeps_call_result_mapping_for_structured_turns
+        PASS [   0.035s] (297/372) querymt-agent-sqlite session::sqlite_storage::tests::recent_models_view_respects_limit_per_workspace
+        PASS [   0.037s] (298/372) querymt-agent-sqlite session::sqlite_storage::tests::recent_models_view_reads_from_event_journal
+        PASS [   0.036s] (299/372) querymt-agent-sqlite session::sqlite_storage::tests::recent_models_view_returns_empty_when_no_provider_changed_events
+        PASS [   0.057s] (300/372) querymt-agent-sqlite session::sqlite_storage::tests::read_only_storage_reads_the_content_store_and_writes_nothing
+        PASS [   0.040s] (301/372) querymt-agent-sqlite session::sqlite_storage::tests::record_position_counts_every_message
+        PASS [   0.035s] (302/372) querymt-agent-sqlite session::sqlite_storage::tests::reliability::corrupt_event_names_itself
+        PASS [   0.032s] (303/372) querymt-agent-sqlite session::sqlite_storage::tests::reliability::only_named_results_are_marked
+        PASS [   0.038s] (304/372) querymt-agent-sqlite session::sqlite_storage::tests::reliability::already_marked_results_are_not_counted_again
+        PASS [   0.537s] (305/372) querymt-agent-sqlite session::sqlite_storage::tests::maintenance_tests::maintenance_task_converts_without_being_called
+        PASS [   0.039s] (306/372) querymt-agent-sqlite session::sqlite_storage::tests::reliability::unrelated_corrupt_result_does_not_fail_marking
+        PASS [   0.036s] (307/372) querymt-agent-sqlite session::sqlite_storage::tests::remote_bookmark_fork_origin_round_trips_and_survives_later_saves
+        PASS [   0.032s] (308/372) querymt-agent-sqlite session::sqlite_storage::tests::remote_bookmark_point_lookup_round_trip
+        PASS [   0.037s] (309/372) querymt-agent-sqlite session::sqlite_storage::tests::remote_snapshot_orders_host_events_and_preserves_legacy_storage
+        PASS [   0.038s] (310/372) querymt-agent-sqlite session::sqlite_storage::tests::remote_bookmark_point_lookup_missing_returns_none
+        PASS [   0.040s] (311/372) querymt-agent-sqlite session::sqlite_storage::tests::request_without_ids_returns_every_prompt
+        PASS [   0.058s] (312/372) querymt-agent-sqlite session::sqlite_storage::tests::remote_sync_checkpoint_survives_restart_and_live_events_cannot_advance_it
+        PASS [   0.036s] (313/372) querymt-agent-sqlite session::sqlite_storage::tests::revert_state_snapshot_id_round_trips_through_sqlite
+        PASS [   0.036s] (314/372) querymt-agent-sqlite session::sqlite_storage::tests::rewinding_past_the_last_todowrite_restores_the_previous_plan
+        PASS [   0.048s] (315/372) querymt-agent-sqlite session::sqlite_storage::tests::requested_ids_select_their_records
+        PASS [   0.044s] (316/372) querymt-agent-sqlite session::sqlite_storage::tests::rewinding_past_every_todowrite_removes_the_plan
+        PASS [   0.039s] (317/372) querymt-agent-sqlite session::sqlite_storage::tests::same_second_messages_keep_insertion_order
+        PASS [   0.042s] (318/372) querymt-agent-sqlite session::sqlite_storage::tests::search_sessions_filters_by_scope
+        PASS [   0.039s] (319/372) querymt-agent-sqlite session::sqlite_storage::tests::session_control_commit_is_revisioned_and_session_scoped
+        PASS [   0.034s] (320/372) querymt-agent-sqlite session::sqlite_storage::tests::session_deletion::deleted_session_leaves_no_cost_records
+        PASS [   1.029s] (321/372) querymt-agent-sqlite session::sqlite_storage::tests::journal_full_history_is_not_capped_and_explicit_limits_remain_bounded
+        PASS [   0.039s] (322/372) querymt-agent-sqlite session::sqlite_storage::tests::session_deletion::attaching_again_transfers_the_history_again
+        PASS [   0.036s] (323/372) querymt-agent-sqlite session::sqlite_storage::tests::session_deletion::deleted_session_leaves_no_per_session_state
+        PASS [   0.055s] (324/372) querymt-agent-sqlite session::sqlite_storage::tests::session_deletion::deleted_session_leaves_no_journal_events
+        PASS [   0.037s] (325/372) querymt-agent-sqlite session::sqlite_storage::tests::session_deletion::deleted_sessions_selection_disappears
+        PASS [   0.035s] (326/372) querymt-agent-sqlite session::sqlite_storage::tests::session_deletion::other_sessions_are_untouched_by_a_delete
+        PASS [   0.039s] (327/372) querymt-agent-sqlite session::sqlite_storage::tests::session_deletion::failed_delete_keeps_the_session
+        PASS [   0.038s] (328/372) querymt-agent-sqlite session::sqlite_storage::tests::session_deletion::failed_dismissal_keeps_the_bookmark
+        PASS [   0.050s] (329/372) querymt-agent-sqlite session::sqlite_storage::tests::session_deletion::dismissed_remote_session_leaves_no_local_copy
+        PASS [   0.040s] (330/372) querymt-agent-sqlite session::sqlite_storage::tests::session_deletion::recreated_session_id_starts_with_an_empty_journal
+        PASS [   0.035s] (331/372) querymt-agent-sqlite session::sqlite_storage::tests::session_deletion::unknown_session_id_is_not_found
+        PASS [   0.043s] (332/372) querymt-agent-sqlite session::sqlite_storage::tests::session_deletion::removing_a_bookmark_keeps_a_local_sessions_history
+        PASS [   0.039s] (333/372) querymt-agent-sqlite session::sqlite_storage::tests::session_lifecycle_storage_defaults_patches_and_cascades
+        PASS [   0.037s] (334/372) querymt-agent-sqlite session::sqlite_storage::tests::session_message_reads_use_indexes
+        PASS [   0.037s] (335/372) querymt-agent-sqlite session::sqlite_storage::tests::session_runtime_binding_transaction_rolls_back_on_failure
+        PASS [   0.042s] (336/372) querymt-agent-sqlite session::sqlite_storage::tests::session_pins_are_idempotent_and_cascade_without_activity_writes
+        PASS [   0.068s] (337/372) querymt-agent-sqlite session::sqlite_storage::tests::session_lifecycle_state_survives_reopening_storage
+        PASS [   0.045s] (338/372) querymt-agent-sqlite session::sqlite_storage::tests::session_runtime_binding_round_trips_profile_and_delegate
+        PASS [   0.036s] (339/372) querymt-agent-sqlite session::sqlite_storage::tests::session_search::deleted_session_is_not_found
+        PASS [   0.044s] (340/372) querymt-agent-sqlite session::sqlite_storage::tests::session_search::changed_working_directory_replaces_the_old_one
+        PASS [   0.038s] (341/372) querymt-agent-sqlite session::sqlite_storage::tests::session_search::renamed_session_is_found_by_its_new_name_only
+        PASS [   0.042s] (342/372) querymt-agent-sqlite session::sqlite_storage::tests::session_search::new_session_does_not_inherit_a_deleted_sessions_text
+        PASS [   0.047s] (343/372) querymt-agent-sqlite session::sqlite_storage::tests::session_search::messages_do_not_affect_matching
+        PASS [   0.116s] (344/372) querymt-agent-sqlite session::sqlite_storage::tests::session_lifecycle_migration_upgrades_legacy_database_without_backfill
+        PASS [   0.045s] (345/372) querymt-agent-sqlite session::sqlite_storage::tests::session_search::session_is_found_by_its_title_once_it_has_one
+        PASS [   0.039s] (346/372) querymt-agent-sqlite session::sqlite_storage::tests::session_search::storage_failure_is_not_an_empty_result
+        PASS [   0.044s] (347/372) querymt-agent-sqlite session::sqlite_storage::tests::session_search::stale_search_text_is_gone_after_upgrade
+        PASS [   0.037s] (348/372) querymt-agent-sqlite session::sqlite_storage::tests::storage_keeps_working_after_an_operation_panics
+        PASS [   0.033s] (349/372) querymt-agent-sqlite session::sqlite_storage::tests::structured_output_media_round_trips_through_sqlite_reload
+        PASS [   0.035s] (350/372) querymt-agent-sqlite session::sqlite_storage::tests::storage_keeps_working_after_an_operation_returns_an_error
+        PASS [   0.043s] (351/372) querymt-agent-sqlite session::sqlite_storage::tests::set_session_llm_config_rejects_changes_after_control_initialization
+        PASS [   0.034s] (352/372) querymt-agent-sqlite session::sqlite_storage::tests::structured_response_persist_reload_then_second_request_round_trips
+        PASS [   0.034s] (353/372) querymt-agent-sqlite session::sqlite_storage::tests::task_lifecycle_is_atomic_revisioned_and_explicit
+        PASS [   0.032s] (354/372) querymt-agent-sqlite session::sqlite_storage::tests::todo_plan_migration_is_empty_on_a_fresh_install
+        PASS [   0.039s] (355/372) querymt-agent-sqlite session::sqlite_storage::tests::todo_plan_migration_backfills_the_last_todowrite_of_each_session
+        PASS [   0.036s] (356/372) querymt-agent-sqlite session::sqlite_storage::tests::user_prompts_for_unknown_session_is_not_found
+        PASS [   0.063s] (357/372) querymt-agent-sqlite session::sqlite_storage::tests::the_renamed_title_persists_and_is_searchable
+        PASS [   0.043s] (358/372) querymt-agent-sqlite session::sqlite_storage::tests::todowrite_for_an_unknown_session_is_journaled_without_a_plan_row
+        PASS [   0.040s] (359/372) querymt-agent-sqlite session::sqlite_storage::tests::view_store_reports_the_current_plans_of_the_asked_sessions_only
+        PASS [   0.046s] (360/372) querymt-agent-sqlite session::sqlite_storage::tests::workspace_archival_migration_preserves_additive_columns
+        PASS [   0.038s] (361/372) querymt-agent-sqlite session::sqlite_storage::tests::workspace_archival_migration_preserves_bindings_and_results
+        PASS [   0.039s] (362/372) querymt-agent-sqlite session::sqlite_storage::tests::workspace_handoff_migration_upgrades_existing_database
+        PASS [   0.036s] (363/372) querymt-agent-sqlite session::sqlite_storage::tests::workspace_source_cwd_migration_backfills_existing_rows
+        PASS [   0.037s] (364/372) querymt-agent-sqlite session::sqlite_storage::tests::worktree_workspace_migration_upgrades_existing_database
+        PASS [   0.048s] (365/372) querymt-agent-sqlite session::sqlite_storage::tests::workspace_less_peer_create_and_fork_keep_their_origins_after_reopen
+        PASS [   0.642s] (366/372) querymt-agent-sqlite session::sqlite_storage::tests::migration_runner::every_earlier_step_can_be_repeated
+        PASS [   0.600s] (367/372) querymt-agent-sqlite session::sqlite_storage::tests::migration_runner::upgrade_lock_serializes_runners
+        PASS [   1.900s] (368/372) querymt-agent-sqlite session::sqlite_storage::content_store::tests::typed_decoder_decodes_every_ordinary_row_itself
+        PASS [   1.453s] (369/372) querymt-agent-sqlite session::sqlite_storage::tests::large_tool_output_does_not_slow_prompt_records
+        PASS [   1.575s] (370/372) querymt-agent-sqlite session::sqlite_storage::tests::maintenance_tests::database_file_shrinks_after_a_large_session_is_deleted
+        PASS [   2.350s] (371/372) querymt-agent-sqlite session::sqlite_storage::content_store::tests::intern_then_resolve_returns_the_input
+        PASS [   5.625s] (372/372) querymt-agent-sqlite session::sqlite_storage::tests::migration_runner::open_waits_for_a_running_upgrade
+────────────
+     Summary [   7.051s] 372 tests run: 372 passed, 1 skipped

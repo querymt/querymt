@@ -1,0 +1,8 @@
+crates/agent-kernel/src/agent/session_actor.rs:53 | fn parse_transport_model_id(model_id: &str, fallback_provider: &str) -> (String, String) { | wc=    8111
+crates/agent-mesh/src/node_manager.rs:159 |         pub(crate) const fn as_str(self) -> &'static str { | wc=    3198
+crates/agent-delegation/src/core.rs:114 |     fn linked(link: ForkLink) -> Self { | wc=    5483
+crates/agent-acp/src/shared.rs:55 |     pub async fn lock(&self) -> tokio::sync::MutexGuard<'_, HashMap<String, HashSet<String>>> { | wc=   12525
+crates/agent-core/src/model.rs:149 | pub fn validate_prompt_blocks(blocks: &[ContentBlock]) -> Result<(), PromptContentError> { | wc=    2695
+crates/agent-sqlite/src/session/sqlite_storage/session_store.rs:258 | fn map_task_lifecycle_error(error: SessionError) -> SessionError { | wc=    3169
+crates/agent-services/src/worktree/service.rs:103 |     pub fn fresh(binding: WorkspaceBinding) -> Self { | wc=    4064
+crates/agent/src/profiles.rs:160 | pub fn embedded_coder_team_profile_toml() -> Result<String> { | wc=    4186

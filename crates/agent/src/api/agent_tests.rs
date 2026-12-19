@@ -20,6 +20,7 @@ use crate::test_utils::helpers::empty_plugin_registry;
 use anyhow::Result;
 use async_trait::async_trait;
 use querymt::chat::{ChatRole, FinishReason};
+use querymt_agent_delegation::DelegationHandle as _;
 use std::path::PathBuf;
 use std::sync::Arc;
 
@@ -341,14 +342,7 @@ async fn disabled_guard_config_yields_no_guard() -> Result<()> {
 #[tokio::test]
 async fn programmatic_builder_does_not_discover_slash_commands_by_default() -> Result<()> {
     let agent = test_agent().await?;
-    assert!(
-        agent
-            .handle()
-            .config
-            .slash_command_registry
-            .load()
-            .is_empty()
-    );
+    assert!(slash_registry_of(&agent.handle()).load().is_empty());
     Ok(())
 }
 
@@ -371,14 +365,7 @@ async fn slash_commands_config_disabled_does_not_scan_filesystem() -> Result<()>
         global_dir: None,
     })
     .await?;
-    assert!(
-        agent
-            .handle()
-            .config
-            .slash_command_registry
-            .load()
-            .is_empty()
-    );
+    assert!(slash_registry_of(&agent.handle()).load().is_empty());
     Ok(())
 }
 
@@ -402,10 +389,7 @@ async fn slash_commands_config_enabled_discovers_configured_paths() -> Result<()
     })
     .await?;
     assert!(
-        agent
-            .handle()
-            .config
-            .slash_command_registry
+        slash_registry_of(&agent.handle())
             .load()
             .get("docs")
             .is_some()
@@ -464,19 +448,13 @@ paths = ["{extra}"]
     );
     let extra_only_agent = agent_from_single_config(&extra_only).await?;
     assert!(
-        extra_only_agent
-            .handle()
-            .config
-            .slash_command_registry
+        slash_registry_of(&extra_only_agent.handle())
             .load()
             .get("docs")
             .is_some()
     );
     assert!(
-        extra_only_agent
-            .handle()
-            .config
-            .slash_command_registry
+        slash_registry_of(&extra_only_agent.handle())
             .load()
             .get("project")
             .is_none(),
@@ -499,19 +477,13 @@ include_project = true
     );
     let project_only_agent = agent_from_single_config(&project_only).await?;
     assert!(
-        project_only_agent
-            .handle()
-            .config
-            .slash_command_registry
+        slash_registry_of(&project_only_agent.handle())
             .load()
             .get("project")
             .is_some()
     );
     assert!(
-        project_only_agent
-            .handle()
-            .config
-            .slash_command_registry
+        slash_registry_of(&project_only_agent.handle())
             .load()
             .get("docs")
             .is_none()
@@ -647,10 +619,8 @@ async fn list_sessions_groups_and_children_use_shared_api() -> Result<()> {
 async fn delete_session_clears_delegate_model_overrides() -> Result<()> {
     let agent = test_agent().await?;
     let session_id = agent.create_session().await?;
-    agent
-        .inner
-        .config
-        .delegate_model_overrides
+    querymt_agent_delegation::members::model_overrides_of(&agent.inner)
+        .expect("the root keeps an override store")
         .set(
             &session_id,
             "coder",
@@ -664,10 +634,8 @@ async fn delete_session_clears_delegate_model_overrides() -> Result<()> {
     agent.sessions().delete(&session_id).await?;
 
     assert!(
-        agent
-            .inner
-            .config
-            .delegate_model_overrides
+        querymt_agent_delegation::members::model_overrides_of(&agent.inner)
+            .expect("the root keeps an override store")
             .get(&session_id, "coder")
             .await
             .is_none()
@@ -714,6 +682,45 @@ async fn delete_loaded_idle_session_does_not_wait_for_stop_grace() -> Result<()>
         "delete took {:?}",
         started.elapsed()
     );
+    Ok(())
+}
+
+/// `AgentSession::steer` needs a run in progress, so an idle local session
+/// refuses it; `AgentSession::queue` hands the prompt to the session, whose
+/// event stream shows it.
+#[tokio::test]
+async fn agent_session_steer_on_an_idle_session_is_refused_and_queue_delivers_the_prompt()
+-> Result<()> {
+    let agent = test_agent().await?;
+    let session = agent.sessions().create(None).await?;
+    let session_id = session.id().to_string();
+    let mut events = agent.handle().subscribe_events();
+
+    let error = session
+        .steer("no-such-run", "steer me")
+        .await
+        .expect_err("an idle session refuses to steer");
+    assert!(
+        !error.to_string().is_empty(),
+        "the refusal carries its reason"
+    );
+
+    session.queue("queued through the api").await?;
+    let saw_prompt = tokio::time::timeout(std::time::Duration::from_secs(10), async {
+        loop {
+            let event = events.recv().await.expect("event stream");
+            if event.session_id() != session_id {
+                continue;
+            }
+            if let crate::events::AgentEventKind::PromptReceived { content, .. } = event.kind()
+                && content.contains("queued through the api")
+            {
+                return;
+            }
+        }
+    })
+    .await;
+    assert!(saw_prompt.is_ok(), "the session received the queued prompt");
     Ok(())
 }
 
@@ -1364,9 +1371,10 @@ async fn acp_session_list_marks_scheduled_recurring_session() -> Result<()> {
         )
         .await?;
 
-    crate::control::schedules::create_schedule(
+    querymt_agent_scheduler::schedules::create_schedule(
+        &agent.schedules,
         &agent.handle(),
-        crate::control::schedules::CreateScheduleControlRequest {
+        querymt_agent_scheduler::schedules::CreateScheduleControlRequest {
             node_id: None,
             session_id: session.public_id.clone(),
             prompt: "daily summary".to_string(),
@@ -1654,8 +1662,127 @@ tools = []
     Ok(())
 }
 
+/// Shutdown order (design D2, task 2.3, 3.11): the scheduler extension stops
+/// first, before delegation and its delegates; shutdown waits for it.
+#[tokio::test]
+async fn shutdown_stops_the_scheduler_before_delegation_and_its_delegates() -> Result<()> {
+    let dir = tempfile::TempDir::new()?;
+    std::fs::write(
+        dir.path().join("team.toml"),
+        r#"
+[quorum]
+delegation = true
+verification = false
+snapshot_policy = "none"
+
+[planner]
+provider = "test"
+model = "test-planner"
+tools = ["delegate"]
+
+[[delegates]]
+id = "coder"
+provider = "test"
+model = "test-coder"
+tools = []
+"#,
+    )?;
+    let storage =
+        Arc::new(crate::session::sqlite_storage::SqliteStorage::connect(":memory:".into()).await?);
+    let agent = build_test_profile_multi_agent(storage, dir.path()).await?;
+
+    let scheduler = agent
+        .schedules
+        .scheduler()
+        .expect("the root started its scheduler");
+    assert!(scheduler.list_schedules(None).await.is_ok());
+    let delegate = agent.delegate("coder").expect("delegate present");
+    let orchestrator = agent
+        .handle()
+        .delegation_orchestrator()
+        .expect("the root has the delegation service");
+
+    // The first moment at which delegation or a delegate is stopping, the
+    // scheduler must already be gone.
+    let observer = tokio::spawn({
+        let scheduler = scheduler.clone();
+        async move {
+            while !delegate.is_shutdown() && !orchestrator.is_shutting_down() {
+                tokio::task::yield_now().await;
+            }
+            scheduler.list_schedules(None).await.is_err()
+        }
+    });
+    agent.shutdown().await;
+
+    assert!(
+        observer.await?,
+        "the scheduler was still running when delegation began to stop"
+    );
+    assert!(agent.schedules.scheduler().is_none());
+    Ok(())
+}
+
+/// agent-extensions, Second profile: each profile's runtime has its own
+/// scheduler extension, and shutting one runtime down stops only its own.
+#[tokio::test]
+async fn second_profile_has_its_own_scheduler_extension_and_shuts_down_alone() -> Result<()> {
+    let dir = tempfile::TempDir::new()?;
+    for id in ["alpha", "beta"] {
+        std::fs::write(
+            dir.path().join(format!("{id}.toml")),
+            "[agent]\nprovider = \"test\"\nmodel = \"test-model\"\nsystem = \"inline\"\n",
+        )?;
+    }
+    let storage =
+        Arc::new(crate::session::sqlite_storage::SqliteStorage::connect(":memory:".into()).await?);
+    let (registry, _temp_dir) = empty_plugin_registry()?;
+    let catalog: Arc<dyn ProfileCatalog> = Arc::new(
+        LocalProfileCatalog::builder()
+            .include_embedded_default(false)
+            .local_dir(dir.path())
+            .build(),
+    );
+    let infra = AgentInfra {
+        plugin_registry: Arc::new(registry),
+        storage: Some(storage),
+        session_mcp_attachment_source: None,
+        event_fanout: Some(Arc::new(crate::event_fanout::EventFanout::new())),
+    };
+    let profiles = AgentProfiles::new(catalog, "alpha", infra);
+    let manager = profiles.concrete_manager();
+    let alpha = manager.runtime_for_profile("alpha").await?;
+    let beta = manager.runtime_for_profile("beta").await?;
+    let (alpha, beta) = (alpha.agent().handle(), beta.agent().handle());
+    assert!(!Arc::ptr_eq(&alpha, &beta));
+
+    let control = |handle: &Arc<crate::agent::AgentRuntime>| {
+        handle
+            .ports()
+            .schedule_control()
+            .cloned()
+            .expect("the profile runtime has the scheduler extension")
+    };
+    let (alpha_control, beta_control) = (control(&alpha), control(&beta));
+    assert!(
+        !std::ptr::addr_eq(Arc::as_ptr(&alpha_control), Arc::as_ptr(&beta_control)),
+        "each runtime has its own scheduler extension"
+    );
+    assert!(alpha_control.available().await);
+    // The profiles share one storage, so the schedule lease is held once: the
+    // second runtime's scheduler waits for it, as it did before the
+    // extraction (the lease is per repository, not per runtime).
+    assert!(!beta_control.available().await);
+
+    beta.shutdown().await;
+    assert!(alpha_control.list(None).await.is_ok());
+    assert!(alpha_control.available().await);
+    alpha.shutdown().await;
+    Ok(())
+}
+
 // ---------------------------------------------------------------------------
-// 6.1 Protocol overlays applied before final single-agent AgentConfig
+// 6.1 Protocol overlays applied before final single-agent KernelContext
 // ---------------------------------------------------------------------------
 
 /// Write a `.agents` tree with a `system-prompt.md` and return the temp dir.
@@ -2815,7 +2942,7 @@ mod workspace_api {
     async fn agent_without_workspace_settings_has_no_service() {
         let f = fixture(None).await;
         assert!(f.agent.worktrees().is_none());
-        assert!(f.agent.handle().config.workspace_service().is_none());
+        assert!(querymt_agent_worktree::WorktreeExtension::service_of(&f.agent.handle()).is_none());
         let err = f
             .agent
             .chat_session_with(SessionOptions::worktree())
@@ -3077,6 +3204,125 @@ mod workspace_api {
         assert_eq!(
             with_snapshot.session.workspace().expect("binding")["workspaceId"],
             created["workspaceId"]
+        );
+    }
+
+    /// Pins today's answers of `AgentSessions::load` and `load_with_snapshot`
+    /// (deviations.md DEV-180 answer 5, taken before the load route changes,
+    /// DEV-181): the handed-off previous owner answers `Ok` with no
+    /// disclosed workspace, because the session is still live and the kernel's
+    /// read-only exclusion leaves the disclosure out; the archived session
+    /// answers an error from the second registry lookup of `AgentSessions`,
+    /// which does not exclude read-only sessions.
+    #[tokio::test]
+    async fn load_answers_for_a_handed_off_and_an_archived_session() {
+        let f = fixture(Some(WorkspaceSettings::enabled())).await;
+        let worktrees = f.agent.worktrees().expect("service enabled");
+        let sessions = f.agent.sessions();
+
+        let handed_off = f
+            .agent
+            .chat_session_with(SessionOptions::worktree())
+            .await
+            .unwrap();
+        let handoff = worktrees
+            .handoff(
+                WorkspaceTarget::Session(handed_off.id().to_string()),
+                Default::default(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(handoff.previous_session_id, handed_off.id());
+        let loaded = sessions.load(handed_off.id()).await.expect("answers Ok");
+        assert!(loaded.workspace().is_none(), "no disclosed workspace");
+        let loaded = sessions
+            .load_with_snapshot(handed_off.id())
+            .await
+            .expect("answers Ok");
+        assert!(
+            loaded.session.workspace().is_none(),
+            "no disclosed workspace"
+        );
+
+        let archived = f
+            .agent
+            .chat_session_with(SessionOptions::worktree())
+            .await
+            .unwrap();
+        worktrees
+            .archive(WorkspaceTarget::Session(archived.id().to_string()))
+            .await
+            .unwrap();
+        let load = sessions.load(archived.id()).await.err().expect("archived");
+        let snapshot = sessions
+            .load_with_snapshot(archived.id())
+            .await
+            .err()
+            .expect("archived");
+        for answer in [load.to_string(), snapshot.to_string()] {
+            assert!(
+                answer.starts_with(
+                    "failed to resolve workspace binding: invalid workspace operation: workspace "
+                ) && answer.ends_with("is archived and cannot be attached"),
+                "{answer}"
+            );
+        }
+    }
+
+    /// `session/load` of a live session whose workspace is no longer ready and
+    /// not retired fails with an internal error whose payload is a string, the
+    /// text of the workspace error (deviations.md DEV-182, the user's answer
+    /// (A narrowed): the load meta reads through the provider's `resolve_bound`,
+    /// whose error carries `{code, message}`; the payload stays today's string).
+    #[tokio::test]
+    async fn load_of_a_live_session_with_a_workspace_that_is_no_longer_ready_keeps_the_string_payload()
+     {
+        use crate::acp::protocol::{LoadSessionRequest, SessionId};
+
+        let f = fixture(Some(WorkspaceSettings::enabled())).await;
+        let session = f
+            .agent
+            .chat_session_with(SessionOptions::worktree())
+            .await
+            .unwrap();
+        let workspace_id = session.workspace().expect("isolated")["workspaceId"]
+            .as_str()
+            .expect("workspace id")
+            .to_owned();
+        let service = querymt_agent_worktree::WorktreeExtension::service_of(&f.agent.handle())
+            .expect("service");
+        // Failed is neither ready nor retired: the session stays writable.
+        assert!(
+            service
+                .registry()
+                .transition_lifecycle(
+                    &crate::worktree::WorkspaceId::from_raw(&workspace_id),
+                    crate::worktree::WorkspaceLifecycle::Ready,
+                    crate::worktree::WorkspaceLifecycle::Failed,
+                )
+                .await
+                .unwrap()
+        );
+
+        let err = f
+            .agent
+            .handle()
+            .load_session(LoadSessionRequest::new(
+                SessionId::from(session.id().to_string()),
+                std::path::PathBuf::new(),
+            ))
+            .await
+            .expect_err("a workspace that is no longer ready fails the load");
+        assert_eq!(err.code, crate::acp::protocol::Error::internal_error().code);
+        let data = err.data.expect("a payload");
+        let text = data
+            .as_str()
+            .expect("the payload is a string, not an object");
+        assert!(
+            text.starts_with("invalid workspace operation: workspace ")
+                && text.contains(&workspace_id)
+                && text.ends_with("and cannot be attached"),
+            "{text}"
         );
     }
 
@@ -3347,7 +3593,7 @@ async fn agent_with_skills(enabled: bool, tools: &[&str]) -> Result<Agent> {
 
 #[tokio::test]
 async fn standalone_skill_catalog_only_when_enabled_and_admitted_by_tools() -> Result<()> {
-    let has_catalog = |a: &Agent| a.handle().config.skill_catalog.is_some();
+    let has_catalog = |a: &Agent| skill_catalog_of(&a.handle()).is_some();
     assert!(has_catalog(&agent_with_skills(true, &[]).await?));
     assert!(has_catalog(
         &agent_with_skills(true, &["skill", "shell"]).await?
@@ -3418,7 +3664,7 @@ async fn manifest_and_skill_tool_list_the_same_local_skills() -> Result<()> {
     }
 
     let handle = agent.handle();
-    let catalog = handle.config.skill_catalog.clone().expect("catalog");
+    let catalog = skill_catalog_of(&handle).clone().expect("catalog");
     let tool = catalog.bind(
         Some(workspace.path()),
         crate::agent::core::McpToolState::empty(),
@@ -3457,9 +3703,6 @@ impl crate::tools::ToolContext for NoPromptCtx {
         _: &[crate::tools::Question],
     ) -> Result<Vec<Vec<String>>, crate::tools::ToolError> {
         panic!("no prompt expected");
-    }
-    fn as_any(&self) -> &dyn std::any::Any {
-        self
     }
 }
 
@@ -3523,7 +3766,7 @@ async fn target_sees_only_its_server_skills_and_parent_sees_both() -> Result<()>
     let manifest = crate::dotagents::DotagentsLoader::new(options.clone())
         .load()
         .expect("manifest");
-    let plans = crate::dotagents::DotagentsSubAgentPlans::from_manifest(&manifest);
+    let plans = crate::dotagents::plans_from_manifest(&manifest);
     let plan = plans.get("writer").expect("writer plan");
     assert_eq!(
         plan.mcp_servers
@@ -3542,12 +3785,15 @@ async fn target_sees_only_its_server_skills_and_parent_sees_both() -> Result<()>
         crate::delegation::member::DelegateBuildParams {
             plugin_registry: Arc::new(registry),
             snapshot_policy: crate::agent::SnapshotPolicy::None,
-            skills_project_root: dir.path().to_path_buf(),
             workspace_service: None,
             repository_knowledge: None,
-            repository_retrieval_usable: Default::default(),
         },
+        dir.path().to_path_buf(),
         storage,
+        querymt_agent_middleware::member_factory(std::sync::Arc::new(
+            querymt_agent_middleware::middleware_table(),
+        )),
+        vec![querymt_agent_skills::extension::member_factory()],
     )
     .expect("target");
     let target = &*target;
@@ -3557,7 +3803,7 @@ async fn target_sees_only_its_server_skills_and_parent_sees_both() -> Result<()>
         .prepare_new_session(req)
         .await
         .unwrap();
-    let catalog = target.config.skill_catalog.clone().expect("catalog");
+    let catalog = skill_catalog_of(target).expect("catalog");
     let tool = catalog.bind(
         Some(dir.path()),
         prepared.runtime.mcp_tool_state.clone(),
@@ -3605,7 +3851,7 @@ async fn target_sees_only_its_server_skills_and_parent_sees_both() -> Result<()>
         .prepare_new_session(req)
         .await
         .unwrap();
-    let catalog = parent.config.skill_catalog.clone().expect("parent catalog");
+    let catalog = skill_catalog_of(&parent).clone().expect("parent catalog");
     let tool = catalog.bind(
         Some(dir.path()),
         prepared.runtime.mcp_tool_state.clone(),
@@ -3629,7 +3875,7 @@ struct AgentShape {
     has_snapshot_backend: bool,
 }
 
-fn agent_shape(handle: &crate::agent::LocalAgentHandle) -> AgentShape {
+fn agent_shape(handle: &crate::agent::AgentRuntime) -> AgentShape {
     let mut tools = handle.tool_registry().names();
     tools.sort();
     AgentShape {
@@ -3806,7 +4052,7 @@ async fn quorum_profiles_keep_their_runtime_shape() -> Result<()> {
                     .await?
             };
             let name = format!("{name} ({form})");
-            let local = |h: &Arc<crate::agent::LocalAgentHandle>| agent_shape(h);
+            let local = |h: &Arc<crate::agent::AgentRuntime>| agent_shape(h);
 
             assert_eq!(
                 agent_shape(&agent.handle()),
@@ -4003,7 +4249,9 @@ fn writer_dotagents_workspace() -> tempfile::TempDir {
 #[tokio::test]
 async fn delegation_from_a_plain_agent_runs() -> Result<()> {
     use crate::session::domain::DelegationStatus;
-    use crate::test_utils::delegation::{DelegateBehavior, agent_info, build_delegate_handle};
+    use querymt_agent_delegation::test_utils::{
+        DelegateBehavior, agent_info, build_delegate_handle,
+    };
 
     let (registry, _dir) = scripted_text_registry()?;
     let storage =
@@ -4044,7 +4292,9 @@ async fn delegation_from_a_plain_agent_runs() -> Result<()> {
 #[tokio::test]
 async fn deprecated_quorum_parallel_limit_applies_per_session() -> Result<()> {
     use crate::session::domain::DelegationStatus;
-    use crate::test_utils::delegation::{DelegateBehavior, agent_info, build_delegate_handle};
+    use querymt_agent_delegation::test_utils::{
+        DelegateBehavior, agent_info, build_delegate_handle,
+    };
     use tokio::sync::Notify;
 
     let config: crate::config::QuorumConfig = toml::from_str(
@@ -4130,6 +4380,195 @@ tools = []
 
     release.notify_waiters();
     agent.shutdown().await;
+    Ok(())
+}
+
+/// A root from the builder runs the delegation service (its extensions are
+/// started), and `shutdown` stops the service: the listener ends and the
+/// delegation that is running is cancelled (deviations.md DEV-97).
+#[tokio::test]
+async fn shutdown_of_a_started_root_cancels_its_running_delegation() -> Result<()> {
+    use crate::session::domain::DelegationStatus;
+    use querymt_agent_delegation::test_utils::{
+        DelegateBehavior, agent_info, build_delegate_handle,
+    };
+    use tokio::sync::Notify;
+
+    let config: crate::config::QuorumConfig = toml::from_str(
+        r#"
+[quorum]
+delegation = true
+snapshot_policy = "none"
+
+[planner]
+provider = "mock"
+model = "mock-model"
+tools = ["delegate"]
+
+[[delegates]]
+id = "coder"
+provider = "mock"
+model = "mock-model"
+tools = []
+"#,
+    )?;
+    let (registry, _dir) = scripted_text_registry()?;
+    let storage =
+        Arc::new(crate::session::sqlite_storage::SqliteStorage::connect(":memory:".into()).await?);
+    let store: Arc<dyn crate::session::store::SessionStore> = storage.clone();
+
+    let release = Arc::new(Notify::new());
+    let entered = Arc::new(Notify::new());
+    let mut builder = Agent::lower_quorum_config(config)?;
+    builder.preregistered.push(local_member(
+        agent_info("gated"),
+        build_delegate_handle(
+            DelegateBehavior::PauseBeforeLlmCall {
+                entered: entered.clone(),
+                release,
+            },
+            store.clone(),
+            None,
+        )
+        .await,
+    ));
+    let agent = builder
+        .infra(AgentInfra {
+            plugin_registry: registry,
+            storage: Some(storage),
+            session_mcp_attachment_source: None,
+            event_fanout: None,
+        })
+        .build()
+        .await?;
+    let orchestrator = agent
+        .handle()
+        .delegation_orchestrator()
+        .expect("a root from the builder runs the delegation service");
+
+    let session = agent.create_session().await?;
+    let id = start_delegation(&agent, &session, "gated").await;
+    tokio::time::timeout(std::time::Duration::from_secs(10), entered.notified())
+        .await
+        .expect("the delegation executes");
+    assert_eq!(
+        store.get_delegation(&id).await?.expect("row").status,
+        DelegationStatus::Running
+    );
+
+    agent.shutdown().await;
+
+    assert!(orchestrator.is_shutting_down());
+    assert!(agent.handle().delegation_orchestrator().is_none());
+    assert_eq!(
+        store.get_delegation(&id).await?.expect("row").status,
+        DelegationStatus::Cancelled,
+        "shutdown cancels the running delegation"
+    );
+    Ok(())
+}
+
+/// Five running delegations (the default `max_parallel_delegations`) that do
+/// not end within a second of being cancelled (each delegate's session
+/// creation waits on a gate file that nothing creates, and the run does not
+/// look at its cancellation meanwhile): the delegation extension's `stop`
+/// ends within the lifecycle's 5 s deadline, and every delegation is
+/// `Cancelled` in the store when `shutdown` returns (deviations.md DEV-99).
+#[tokio::test]
+async fn shutdown_with_five_stuck_delegations_ends_within_the_stop_deadline() -> Result<()> {
+    use crate::session::domain::DelegationStatus;
+    use querymt_agent_delegation::test_utils::{
+        DelegateBehavior, agent_info, build_delegate_handle,
+    };
+
+    let (registry, _dir) = scripted_text_registry()?;
+    let storage =
+        Arc::new(crate::session::sqlite_storage::SqliteStorage::connect(":memory:".into()).await?);
+    let store: Arc<dyn crate::session::store::SessionStore> = storage.clone();
+
+    let gates = tempfile::tempdir()?;
+    let release = gates.path().join("release");
+    let mut entered = Vec::new();
+    let mut members = Vec::new();
+    for index in 0..5 {
+        let entered_file = gates.path().join(format!("entered-{index}"));
+        entered.push(entered_file.clone());
+        members.push(local_member(
+            agent_info(&format!("stuck-{index}")),
+            build_delegate_handle(
+                DelegateBehavior::SessionStartGate {
+                    entered: entered_file,
+                    release: release.clone(),
+                },
+                store.clone(),
+                None,
+            )
+            .await,
+        ));
+    }
+    let mut builder = Agent::builder()
+        .provider("mock", "mock-model")
+        .tools(["delegate"]);
+    builder.preregistered = members;
+    let agent = builder
+        .infra(AgentInfra {
+            plugin_registry: registry,
+            storage: Some(storage),
+            session_mcp_attachment_source: None,
+            event_fanout: None,
+        })
+        .build()
+        .await?;
+    assert_eq!(
+        agent
+            .handle()
+            .delegation_orchestrator()
+            .expect("orchestrator")
+            .config()
+            .max_parallel_delegations
+            .get(),
+        5,
+        "the default parallel limit"
+    );
+
+    let session = agent.create_session().await?;
+    let mut ids = Vec::new();
+    for index in 0..5 {
+        ids.push(start_delegation(&agent, &session, &format!("stuck-{index}")).await);
+    }
+    tokio::time::timeout(std::time::Duration::from_secs(10), async {
+        while !entered.iter().all(|file| file.exists()) {
+            tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+        }
+    })
+    .await
+    .expect("all five delegations execute");
+    for id in &ids {
+        assert_eq!(
+            store.get_delegation(id).await?.expect("row").status,
+            DelegationStatus::Running
+        );
+    }
+
+    let started = std::time::Instant::now();
+    agent.shutdown().await;
+    let stopped_after = started.elapsed();
+    // Measured (DEV-99): 2.0 s (the listener's 1 s, then one second for the
+    // five together); 5.0 s (the deadline, two still `Running`) and 6.0 s in
+    // all when each delegation was waited for in turn.
+    assert!(
+        stopped_after < std::time::Duration::from_secs(5),
+        "the stop overran its deadline: {stopped_after:?}"
+    );
+    for id in &ids {
+        assert_eq!(
+            store.get_delegation(id).await?.expect("row").status,
+            DelegationStatus::Cancelled,
+            "every delegation is Cancelled when shutdown returns"
+        );
+    }
+    // The gated session creations of the aborted runs end.
+    std::fs::write(&release, b"")?;
     Ok(())
 }
 
@@ -4268,10 +4707,7 @@ global_enabled = false
     ids.sort();
     assert_eq!(ids, ["coder", "writer"]);
     assert_eq!(
-        agent
-            .handle()
-            .config
-            .roster()
+        querymt_agent_delegation::members::roster_of(&agent.handle())
             .unwrap()
             .snapshot()
             .get("coder")
@@ -4353,7 +4789,9 @@ async fn session_bound_to_a_protocol_member_loads_after_restart() -> Result<()> 
 #[tokio::test]
 async fn two_profiles_delegate_at_the_same_time() -> Result<()> {
     use crate::session::domain::DelegationStatus;
-    use crate::test_utils::delegation::{DelegateBehavior, agent_info, build_delegate_handle};
+    use querymt_agent_delegation::test_utils::{
+        DelegateBehavior, agent_info, build_delegate_handle,
+    };
 
     // Profile runtimes share one storage and one event stream.
     let (registry, _dir) = scripted_text_registry()?;
@@ -4499,9 +4937,7 @@ async fn parent_clock_keeps_three_shell_delegations_terminal_on_wire() {
                 meta: None,
                 isolation: Default::default(),
             },
-            Arc::new(crate::agent::LocalAgentHandle::from_config(Arc::new(
-                config,
-            ))),
+            Arc::new(crate::local_handle(Arc::new(config))),
         ));
     }
     // The root's plugin registry also serves the delegation summarizer.
@@ -4723,7 +5159,7 @@ async fn parent_clock_keeps_three_shell_delegations_terminal_on_wire() {
 /// A pre-built local member for `AgentBuilder::preregistered`.
 fn local_member(
     info: crate::delegation::AgentInfo,
-    handle: Arc<crate::agent::LocalAgentHandle>,
+    handle: Arc<crate::agent::AgentRuntime>,
 ) -> crate::delegation::roster::Member {
     crate::delegation::roster::Member::built(
         info,
@@ -4734,10 +5170,7 @@ fn local_member(
 
 /// Ids of the root's roster, in roster order.
 fn roster_ids(agent: &Agent) -> Vec<String> {
-    agent
-        .handle()
-        .config
-        .roster()
+    querymt_agent_delegation::members::roster_of(&agent.handle())
         .map(|roster| {
             roster
                 .snapshot()
@@ -4752,11 +5185,11 @@ fn roster_ids(agent: &Agent) -> Vec<String> {
 
 mod lowering {
     use super::*;
-    use crate::agent::LocalAgentHandle;
+    use crate::agent::AgentRuntime;
     use crate::agent::core::{AgentMode, ToolPolicy};
     use crate::config::{McpServerConfig, QuorumConfig, ToolSpec};
 
-    fn local(handle: Arc<LocalAgentHandle>) -> Arc<LocalAgentHandle> {
+    fn local(handle: Arc<AgentRuntime>) -> Arc<AgentRuntime> {
         handle
     }
 
@@ -4930,13 +5363,18 @@ tools = ["read_tool", "stdio-tool.fetch"]
             .build()
             .await
             .expect("skill quorum should build");
-        for config in [
-            agent.handle().config.clone(),
-            local(agent.delegate("coder").expect("coder"))
-                .config
-                .clone(),
+        let delegate = local(agent.delegate("coder").expect("coder"));
+        for (config, has_catalog) in [
+            (
+                agent.handle().config.clone(),
+                skill_catalog_of(&agent.handle()).is_some(),
+            ),
+            (
+                delegate.config.clone(),
+                skill_catalog_of(&delegate).is_some(),
+            ),
         ] {
-            assert!(config.skill_catalog.is_some());
+            assert!(has_catalog);
             assert!(
                 config
                     .tool_registry
@@ -5010,7 +5448,7 @@ model = "gpt-4"
             let builder = Agent::lower_quorum_config(config).unwrap();
             assert_eq!(
                 builder.peer_delegates,
-                vec![crate::delegation::PeerRoute {
+                vec![crate::agent::remote::peer_routing::PeerRoute {
                     delegate: crate::delegation::roster::AgentId::try_from("coder").unwrap(),
                     peer: "gpu-node".to_string(),
                 }]
@@ -5185,7 +5623,7 @@ model = "gpt-4"
             .build()
             .await
             .expect("builds");
-        let mode = |config: &crate::agent::AgentConfig| *config.default_mode.lock().unwrap();
+        let mode = |config: &crate::agent::KernelContext| *config.default_mode.lock().unwrap();
         assert_eq!(mode(&agent.handle().config), AgentMode::Plan);
         assert_eq!(
             mode(&local(agent.delegate("coder").unwrap()).config),
@@ -5226,6 +5664,69 @@ model = "gpt-4"
         );
     }
 
+    /// The configured delegates are built once the root's handle exists
+    /// (deviations.md DEV-92 (B), point 3); a bad delegate is still reported
+    /// before a bad entry of the root's own middleware, as when the delegates
+    /// were built first.
+    #[tokio::test]
+    async fn a_bad_delegate_is_reported_before_a_bad_root_middleware_entry() {
+        let (infra, _dir) = test_infra().await;
+        let bad = "type = \"limits\"\ncache_write_cost_per_million = -2.0\n";
+        let err = Agent::lower_quorum_config(mode_config(
+            &format!("[[planner.middleware]]\n{bad}"),
+            &format!("[[delegates.middleware]]\n{bad}"),
+        ))
+        .unwrap()
+        .infra(infra)
+        .build()
+        .await
+        .err()
+        .expect("invalid middleware must fail the build");
+        let text = format!("{err:#}");
+        assert!(
+            text.contains("delegate 'coder'") && text.contains("middleware 'limits'"),
+            "{text}"
+        );
+    }
+
+    /// A build that fails after the root's handle exists shuts the members
+    /// built so far down, although the root's extensions were never started
+    /// (deviations.md DEV-97, point 4).
+    #[tokio::test]
+    async fn a_failed_build_shuts_the_members_built_so_far_down() {
+        use querymt_agent_delegation::test_utils::{
+            DelegateBehavior, agent_info, build_delegate_handle,
+        };
+        let (infra, _dir) = test_infra().await;
+        let store = infra
+            .storage
+            .as_ref()
+            .expect("the test infra has storage")
+            .session_store();
+        let member = build_delegate_handle(DelegateBehavior::AlwaysOk, store, None).await;
+        let bad = "type = \"limits\"\ncache_write_cost_per_million = -2.0\n";
+        let mut builder =
+            Agent::lower_quorum_config(mode_config(&format!("[[planner.middleware]]\n{bad}"), ""))
+                .unwrap();
+        builder
+            .preregistered
+            .push(local_member(agent_info("built"), member.clone()));
+        let err = builder
+            .infra(infra)
+            .build()
+            .await
+            .err()
+            .expect("the root's bad middleware entry fails the build");
+        assert!(
+            format!("{err:#}").contains("middleware 'limits'"),
+            "{err:#}"
+        );
+        assert!(
+            member.is_shutdown(),
+            "the member built before the failure is shut down"
+        );
+    }
+
     fn workspace_config(root: &std::path::Path, isolation: &str) -> QuorumConfig {
         quorum(&format!(
             r#"
@@ -5251,6 +5752,170 @@ model = "gpt-4"
         ))
     }
 
+    /// The ACP `initialize` `_meta` of a root with the delegate `coder`: the
+    /// delegation block lists the roster, with delegation enabled and with it
+    /// disabled (the roster and its block are the members extension's, which
+    /// every root installs), and the JSON is the one the kernel built before
+    /// the block moved to the extension, key and field order included.
+    #[tokio::test]
+    async fn initialize_meta_lists_the_delegation_targets() -> Result<()> {
+        use crate::acp::protocol::{InitializeRequest, ProtocolVersion};
+
+        for tools in [vec!["delegate"], vec!["shell"]] {
+            let enabled = tools.contains(&"delegate");
+            let (infra, _dir) = test_infra().await;
+            let agent = Agent::builder()
+                .cwd("/tmp")
+                .provider("openai", "gpt-4")
+                .tools(tools)
+                .delegate("coder", |d| {
+                    d.provider("openai", "gpt-4").description("Writes code")
+                })
+                .infra(infra)
+                .build()
+                .await?;
+            let response = agent
+                .inner()
+                .initialize(InitializeRequest::new(ProtocolVersion::LATEST))
+                .await?;
+            let meta = response
+                .agent_capabilities
+                .meta
+                .expect("the delegation targets are in _meta");
+            assert_eq!(
+                serde_json::to_string(&meta)?,
+                r#"{"mt.query.agent.delegation":{"version":"1","available":true,"agents":[{"id":"coder","name":"coder","description":"Writes code","capabilities":[]}]}}"#,
+                "delegation enabled: {enabled}"
+            );
+            agent.shutdown().await;
+        }
+
+        // A root with no delegate has no block, and so no `_meta` at all.
+        let (infra, _dir) = test_infra().await;
+        let agent = Agent::builder()
+            .cwd("/tmp")
+            .provider("openai", "gpt-4")
+            .tools(["delegate"])
+            .infra(infra)
+            .build()
+            .await?;
+        let response = agent
+            .inner()
+            .initialize(InitializeRequest::new(ProtocolVersion::LATEST))
+            .await?;
+        assert!(response.agent_capabilities.meta.is_none());
+        agent.shutdown().await;
+        Ok(())
+    }
+
+    /// A root with a roster and a workspace service answers `initialize` with
+    /// both entries, the delegation block first and `querymt` (the worktree
+    /// extension's contribution, taken out and inserted last by the kernel)
+    /// after it (task 8.11 part 3).
+    #[tokio::test]
+    async fn initialize_meta_has_the_delegation_block_then_the_workspace_entry() -> Result<()> {
+        use crate::acp::protocol::{InitializeRequest, ProtocolVersion};
+
+        let root = tempfile::TempDir::new()?;
+        let (infra, _dir) = test_infra().await;
+        let agent = Agent::builder()
+            .cwd("/tmp")
+            .provider("openai", "gpt-4")
+            .tools(["delegate"])
+            .delegate("coder", |d| d.provider("openai", "gpt-4"))
+            .workspace(crate::config::WorkspaceSettings {
+                storage_root: Some(root.path().to_path_buf()),
+                ..crate::config::WorkspaceSettings::enabled()
+            })
+            .infra(infra)
+            .build()
+            .await?;
+        let service = querymt_agent_worktree::WorktreeExtension::service_of(&agent.inner())
+            .expect("the service");
+        let response = agent
+            .inner()
+            .initialize(InitializeRequest::new(ProtocolVersion::LATEST))
+            .await?;
+        let meta = response.agent_capabilities.meta.expect("_meta");
+        assert_eq!(
+            meta.keys().map(String::as_str).collect::<Vec<_>>(),
+            ["mt.query.agent.delegation", "querymt"],
+            "delegation first, `querymt` last"
+        );
+        assert_eq!(
+            meta["querymt"],
+            serde_json::json!({ "workspace": service.capability_meta() })
+        );
+        agent.shutdown().await;
+        Ok(())
+    }
+
+    /// The root's delegate model overrides, read through its member-runtimes
+    /// port, are cleared for a session that is closed or deleted, and kept
+    /// for a session that is only unloaded (deviations.md DEV-100 point 4).
+    #[tokio::test]
+    async fn delegate_model_overrides_of_the_root_are_cleared_on_close_and_delete_not_on_unload()
+    -> Result<()> {
+        use crate::acp::protocol::{CloseSessionRequest, DeleteSessionRequest, NewSessionRequest};
+
+        let (infra, _dir) = test_infra().await;
+        let cwd = tempfile::TempDir::new()?;
+        let agent = Agent::builder()
+            .cwd(cwd.path())
+            .provider("openai", "gpt-4")
+            .tools(["delegate"])
+            .delegate("coder", |d| d.provider("openai", "gpt-4"))
+            .infra(infra)
+            .build()
+            .await?;
+        let root = agent.inner();
+        let store = querymt_agent_delegation::members::model_overrides_of(&root)
+            .expect("the root keeps an override store");
+        let set = |session: String| {
+            let store = store.clone();
+            async move {
+                store
+                    .set(
+                        &session,
+                        "coder",
+                        crate::delegation::DelegateModelOverride {
+                            model_id: "openai/gpt-4".into(),
+                            node_id: None,
+                        },
+                    )
+                    .await;
+            }
+        };
+        let new_session = || async {
+            root.new_session(NewSessionRequest::new(cwd.path().to_path_buf()))
+                .await
+                .map(|response| response.session_id.to_string())
+        };
+
+        let unloaded = new_session().await?;
+        set(unloaded.clone()).await;
+        assert!(
+            !root.unload_session_if_idle(&unloaded).await?,
+            "the idle session is unloaded"
+        );
+        assert!(store.get(&unloaded, "coder").await.is_some(), "unload");
+
+        let closed = new_session().await?;
+        set(closed.clone()).await;
+        root.close_session(CloseSessionRequest::new(closed.clone()))
+            .await?;
+        assert!(store.get(&closed, "coder").await.is_none(), "close");
+
+        let deleted = new_session().await?;
+        set(deleted.clone()).await;
+        root.delete_session(DeleteSessionRequest::new(deleted.clone()))
+            .await?;
+        assert!(store.get(&deleted, "coder").await.is_none(), "delete");
+
+        agent.shutdown().await;
+        Ok(())
+    }
+
     #[tokio::test]
     async fn members_share_one_workspace_service_and_carry_their_isolation() {
         let root = tempfile::TempDir::new().unwrap();
@@ -5262,14 +5927,17 @@ model = "gpt-4"
                 .build()
                 .await
                 .expect("builds");
-        let service =
-            |config: &crate::agent::AgentConfig| config.workspace_service().expect("service");
-        let root_service = service(&agent.handle().config);
-        let coder = service(&local(agent.delegate("coder").unwrap()).config);
-        let reviewer = service(&local(agent.delegate("reviewer").unwrap()).config);
+        let service = |runtime: &crate::agent::AgentRuntime| {
+            querymt_agent_worktree::WorktreeExtension::service_of(runtime).expect("service")
+        };
+        let root_service = service(&agent.handle());
+        let coder = service(&local(agent.delegate("coder").unwrap()));
+        let reviewer = service(&local(agent.delegate("reviewer").unwrap()));
         assert!(Arc::ptr_eq(&root_service, &coder) && Arc::ptr_eq(&root_service, &reviewer));
         assert_eq!(root_service.storage_root(), root.path());
-        let snapshot = agent.handle().config.roster().unwrap().snapshot();
+        let snapshot = querymt_agent_delegation::members::roster_of(&agent.handle())
+            .unwrap()
+            .snapshot();
         let isolation = |id: &str| snapshot.get(id).expect("registered").info().isolation;
         assert_eq!(
             isolation("coder"),
@@ -5295,7 +5963,7 @@ model = "gpt-4"
                     .repository_knowledge(crate::config::RepositoryKnowledgeSettings::enabled());
             }
             let agent = builder.build().await.expect("builds");
-            let registry_of = |config: &crate::agent::AgentConfig| config.repository_knowledge();
+            let registry_of = |config: &crate::agent::KernelContext| config.repository_knowledge();
             let root_registry = registry_of(&agent.handle().config);
             let coder = registry_of(&local(agent.delegate("coder").unwrap()).config);
             let reviewer = registry_of(&local(agent.delegate("reviewer").unwrap()).config);
@@ -5308,13 +5976,9 @@ model = "gpt-4"
             }
             // The root's explicit `tools = ["delegate"]` stays authoritative; unrestricted
             // delegates follow the host setting.
-            assert!(!crate::agent::repository_delivery::policy_applies(
-                &agent.handle().config
-            ));
+            assert!(!crate::delivery::policy_applies(&agent.handle().config));
             assert_eq!(
-                crate::agent::repository_delivery::policy_applies(
-                    &local(agent.delegate("coder").unwrap()).config
-                ),
+                crate::delivery::policy_applies(&local(agent.delegate("coder").unwrap()).config),
                 enabled
             );
             agent.shutdown().await;
@@ -5332,7 +5996,7 @@ model = "gpt-4"
             .build()
             .await
             .expect("builds without a service");
-        assert!(agent.handle().config.workspace_service().is_none());
+        assert!(querymt_agent_worktree::WorktreeExtension::service_of(&agent.handle()).is_none());
         agent.shutdown().await;
 
         let (infra, _dir) = test_infra().await;
@@ -5359,7 +6023,7 @@ model = "gpt-4"
             config.quorum.snapshot_policy = p.map(str::to_string);
             Agent::lower_quorum_config(config).map(|b| b.snapshot_policy)
         };
-        use crate::agent::core::SnapshotPolicy;
+        use crate::agent::SnapshotPolicy;
         assert_eq!(parse(None).unwrap(), SnapshotPolicy::None);
         assert_eq!(parse(Some("metadata")).unwrap(), SnapshotPolicy::Metadata);
         assert_eq!(parse(Some("diff")).unwrap(), SnapshotPolicy::Diff);
@@ -5403,7 +6067,7 @@ model = "gpt-4"
                 "protocol instructions".to_string(),
             ]
         };
-        let system = |config: &crate::agent::AgentConfig| {
+        let system = |config: &crate::agent::KernelContext| {
             config
                 .provider
                 .initial_config()
@@ -5931,14 +6595,7 @@ async fn built_agent_reads_global_command_files_without_a_restart() -> Result<()
             break;
         }
     }
-    assert!(
-        handle
-            .config
-            .slash_command_registry
-            .load()
-            .get("standup")
-            .is_some()
-    );
+    assert!(slash_registry_of(&handle).load().get("standup").is_some());
     Ok(())
 }
 
@@ -6113,9 +6770,9 @@ identity_file = "{identity}"
         identity = identity.display(),
     ))
     .await?;
-    let info = querymt_agent_runtime::control::mesh::inspect_invite(
+    let info = querymt_agent_mesh::control::mesh::inspect_invite(
         &agent.handle(),
-        querymt_agent_runtime::control::mesh::InspectMeshInviteRequest {
+        querymt_agent_mesh::control::mesh::InspectMeshInviteRequest {
             invite: invite.to_url(),
         },
     )
@@ -6123,4 +6780,31 @@ identity_file = "{identity}"
     .map_err(|e| anyhow::anyhow!("{e:?}"))?;
     assert!(info.already_joined);
     Ok(())
+}
+
+/// The agent-level slash registry the skills extension holds; empty when the
+/// agent has none (the extension is installed only when something is
+/// configured).
+fn slash_registry_of(
+    handle: &crate::agent::AgentRuntime,
+) -> Arc<arc_swap::ArcSwap<crate::slash_commands::SlashCommandRegistry>> {
+    handle
+        .runtime_state()
+        .get::<querymt_agent_skills::extension::SkillsState>()
+        .map(|state| state.registry.clone())
+        .unwrap_or_else(|| {
+            Arc::new(arc_swap::ArcSwap::from_pointee(
+                crate::slash_commands::SlashCommandRegistry::empty(),
+            ))
+        })
+}
+
+/// The skill catalog the skills extension holds, if the agent has one.
+fn skill_catalog_of(
+    handle: &crate::agent::AgentRuntime,
+) -> Option<Arc<crate::skills::SkillCatalog>> {
+    handle
+        .runtime_state()
+        .get::<querymt_agent_skills::extension::SkillsState>()
+        .and_then(|state| state.catalog.clone())
 }

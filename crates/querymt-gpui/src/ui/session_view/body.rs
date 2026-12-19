@@ -73,6 +73,7 @@ impl SessionPane {
                 pane: cx.entity().downgrade(),
                 session: skey,
             }),
+            quotable: view.access.is_none(),
             tool_content: open.supports_tool_content(),
             developer: store.prefs().developer_mode,
             rem: window.rem_size(),
@@ -421,6 +422,9 @@ impl SessionPane {
                 )
                 .on_click(cx.listener(|this, _, _, cx| {
                     this.chrome.waiting_open = !this.chrome.waiting_open;
+                    if this.chrome.waiting_open {
+                        this.chrome.quotes_open = false;
+                    }
                     cx.notify();
                 }))
         })
@@ -867,6 +871,16 @@ impl SessionPane {
             p,
             cx,
         );
+        // The session's pending quotes: a pill beside the waiting bubble and
+        // their list, one dock list open at a time.
+        let quote_key = SessionKey::new(&agent_id, &session_id);
+        let quotes = self.store.read(cx).quotes(&quote_key).to_vec();
+        if quotes.is_empty() {
+            self.chrome.quotes_open = false;
+        }
+        let quotes_bubble =
+            Self::quotes_bubble(quotes.len(), self.chrome.quotes_open, p, glass, cx);
+        let quotes_panel = self.quotes_panel(&quote_key, &quotes, p, window, cx);
         // Desktop `SessionScrollToBottomPill`: pinned to the dock's right end,
         // on the same row (and baseline) as the activity bar and bubbles.
         let scroll_pill = (!at_bottom).then(|| {
@@ -905,12 +919,14 @@ impl SessionPane {
                     .bottom_0()
                     .gap_2()
                     .children(waiting_panel)
+                    .children(quotes_panel)
                     .child(
                         h_flex()
                             .px_1()
                             .gap(px(6.4))
                             .min_w_0()
                             .children(waiting_bubble)
+                            .children(quotes_bubble)
                             .children(activity_bar)
                             .children(scroll_pill),
                     ),
@@ -963,7 +979,7 @@ impl SessionPane {
 
 /// The pill of the dock row: a page-coloured fill with a feathered glow, or, over
 /// a material, the composer's faint pill (`dock_fill`).
-fn halo_pill(el: Stateful<Div>, p: &Palette, glass: bool) -> Stateful<Div> {
+pub(super) fn halo_pill(el: Stateful<Div>, p: &Palette, glass: bool) -> Stateful<Div> {
     let el = el
         .flex_none()
         .h(kit::rpx(DOCK_ROW_H))

@@ -26,6 +26,9 @@ pub mod session;
 pub mod session_event_stream;
 pub mod snapshot;
 pub mod tasks;
+#[cfg(any(test, feature = "test-support"))]
+#[doc(hidden)]
+pub mod test_helpers;
 pub mod tools;
 pub mod verification;
 pub mod workspace_query;

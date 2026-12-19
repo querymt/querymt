@@ -1,0 +1,303 @@
+   Compiling querymt-agent-middleware v0.6.0 (/Users/wiking/.qmt/worktrees/f75e5920a7749002/01a28925-a9fa-7401-b6d3-194034b07926/crates/agent-middleware)
+   Compiling querymt-agent-worktree v0.6.0 (/Users/wiking/.qmt/worktrees/f75e5920a7749002/01a28925-a9fa-7401-b6d3-194034b07926/crates/agent-worktree)
+   Compiling querymt-agent-delegation v0.6.0 (/Users/wiking/.qmt/worktrees/f75e5920a7749002/01a28925-a9fa-7401-b6d3-194034b07926/crates/agent-delegation)
+warning: linker stderr: ld: __eh_frame section too large (max 16MB) to encode dwarf unwind offsets in compact unwind table, performance of exception handling might be affected
+  |
+  = note: `#[warn(linker_messages)]` on by default
+
+warning: `querymt-agent-delegation` (lib test) generated 1 warning
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 16.86s
+────────────
+ Nextest run ID 12247a21-92c0-4331-b003-524a1e80d08d with nextest profile: default
+    Starting 289 tests across 1 binary
+        PASS [   0.031s] (  1/289) querymt-agent-delegation core::tests::delegate_summary_counts_tool_calls_and_keeps_the_report
+        PASS [   0.031s] (  2/289) querymt-agent-delegation core::tests::huge_wait_timeout_is_capped
+        PASS [   0.031s] (  3/289) querymt-agent-delegation core::tests::finished_prompt_wins_over_a_simultaneous_stall
+        PASS [   0.033s] (  4/289) querymt-agent-delegation core::tests::idle_slots_are_released
+        PASS [   0.033s] (  5/289) querymt-agent-delegation core::tests::creation_settles_when_its_task_ends_and_is_given_up_on_after_the_limit
+        PASS [   0.073s] (  6/289) querymt-agent-delegation core::tests::locked_profile_delegation_persists_restorable_provider_lock
+        PASS [   0.023s] (  7/289) querymt-agent-delegation core::tests::slots_are_created_per_session
+        PASS [   0.066s] (  8/289) querymt-agent-delegation core::tests::protocol_target_that_cannot_be_built_fails_the_delegation
+        PASS [   0.111s] (  9/289) querymt-agent-delegation core::tests::claim_error_does_not_fail_running_winner
+        PASS [   0.015s] ( 10/289) querymt-agent-delegation core::tests::slots_in_use_are_kept
+        PASS [   0.014s] ( 11/289) querymt-agent-delegation core::tests::test_agent_info_meta_none_omitted_in_json
+        PASS [   0.113s] ( 12/289) querymt-agent-delegation core::tests::busy_database_claim_is_retried
+        PASS [   0.083s] ( 13/289) querymt-agent-delegation core::tests::missing_delegation_is_a_claim_outcome_not_a_failure
+        PASS [   0.085s] ( 14/289) querymt-agent-delegation core::tests::non_transient_claim_failure_is_not_retried
+        PASS [   0.012s] ( 15/289) querymt-agent-delegation core::tests::test_agent_info_serde_round_trip
+        PASS [   0.013s] ( 16/289) querymt-agent-delegation core::tests::test_orchestrator_config_defaults
+        PASS [   0.016s] ( 17/289) querymt-agent-delegation core::tests::test_orchestrator_config_with_cwd
+        PASS [   0.017s] ( 18/289) querymt-agent-delegation core::tests::the_supervisor_reports_what_the_cancellation_caused
+        PASS [   0.130s] ( 19/289) querymt-agent-delegation core::tests::isolated_delegation_rejects_remote_execution_before_allocation
+        PASS [   0.133s] ( 20/289) querymt-agent-delegation core::tests::a_delegation_cancelled_while_queued_is_reported_cancelled
+        PASS [   0.136s] ( 21/289) querymt-agent-delegation core::tests::isolated_delegation_fails_closed_without_workspace_service
+        PASS [   0.016s] ( 22/289) querymt-agent-delegation core::tests::workspace_note_is_empty_for_shared_execution
+        PASS [   0.140s] ( 23/289) querymt-agent-delegation core::tests::busy_database_claim_gives_up_after_three_attempts
+        PASS [   0.015s] ( 24/289) querymt-agent-delegation core::tests::workspace_retention_note_follows_the_workspace_state
+        PASS [   0.014s] ( 25/289) querymt-agent-delegation core::tests::zero_wait_timeout_is_none
+        PASS [   0.048s] ( 26/289) querymt-agent-delegation core::tests::unbound_profile_delegation_persists_null_provider_lock
+        PASS [   0.131s] ( 27/289) querymt-agent-delegation core::tests::shutdown_waits_for_claimed_delegation_registration
+        PASS [   0.043s] ( 28/289) querymt-agent-delegation delegate::tests::delegate_tool_lists_members_ordered_by_id
+        PASS [   0.044s] ( 29/289) querymt-agent-delegation delegate::tests::handoff_from_must_be_a_non_empty_string
+        PASS [   0.043s] ( 30/289) querymt-agent-delegation delegate::tests::schema_exposes_handoff_from_as_a_string
+        PASS [   0.060s] ( 31/289) querymt-agent-delegation core::tests::workspace_note_reports_a_vanished_checkout_as_missing
+        PASS [   0.042s] ( 32/289) querymt-agent-delegation delegate::tests::shared_isolation_with_handoff
+        PASS [   0.053s] ( 33/289) querymt-agent-delegation delegate::tests::known_isolation_values_pass_validation
+        PASS [   0.050s] ( 34/289) querymt-agent-delegation delegate::tests::schema_exposes_isolation_enum
+        PASS [   0.050s] ( 35/289) querymt-agent-delegation delegate::tests::unchanged_roster_keeps_the_tool_definition_unchanged
+        PASS [   0.044s] ( 36/289) querymt-agent-delegation delegate::tests::unknown_agent_is_rejected
+        PASS [   0.044s] ( 37/289) querymt-agent-delegation delegate::tests::unknown_isolation_value_is_rejected
+        PASS [   0.233s] ( 38/289) querymt-agent-delegation core::tests::cancelled_child_finalization_uses_owner_once
+        PASS [   0.173s] ( 39/289) querymt-agent-delegation core::tests::workflow_producer_orders_stages_and_keeps_cleanup_visible_with_idle_parent
+        PASS [   0.334s] ( 40/289) querymt-agent-delegation core::tests::shutdown_settles_a_child_created_after_the_abort
+        PASS [   0.374s] ( 41/289) querymt-agent-delegation core::tests::a_creation_that_outlasts_the_terminal_step_is_settled_afterwards
+        PASS [   0.287s] ( 42/289) querymt-agent-delegation delegation_loop_tests::delegate_setup_failure_removes_inherited_bridge_route
+        PASS [   0.292s] ( 43/289) querymt-agent-delegation delegation_loop_tests::duplicate_orchestrators_create_one_child_for_one_request
+        PASS [   0.300s] ( 44/289) querymt-agent-delegation delegation_loop_tests::cancelled_delegation_resolves_child_after_terminal_claim
+        PASS [   0.307s] ( 45/289) querymt-agent-delegation delegation_loop_tests::delegate_session_inherits_parent_connection_bridge
+        PASS [   0.294s] ( 46/289) querymt-agent-delegation delegation_loop_tests::profile_orchestrator_does_not_poison_unbound_session
+        PASS [   0.301s] ( 47/289) querymt-agent-delegation delegation_loop_tests::missing_target_fails_and_unblocks_parent
+        PASS [   0.333s] ( 48/289) querymt-agent-delegation delegation_loop_tests::managed_verification_cancel_keeps_idle_child_and_live_cleanup_distinct
+        PASS [   0.293s] ( 49/289) querymt-agent-delegation delegation_loop_tests::request_after_a_provider_that_refuses_prefill
+        PASS [   0.332s] ( 50/289) querymt-agent-delegation delegation_loop_tests::request_after_a_provider_that_refuses_prefill_over_the_window
+        PASS [   0.301s] ( 51/289) querymt-agent-delegation delegation_loop_tests::test_delegate_inherits_parent_auto_reasoning_effort
+        PASS [   0.318s] ( 52/289) querymt-agent-delegation delegation_loop_tests::test_delegate_explicit_auto_reasoning_overrides_parent
+        PASS [   0.297s] ( 53/289) querymt-agent-delegation delegation_loop_tests::test_delegate_inherits_parent_reasoning_effort
+        PASS [   0.307s] ( 54/289) querymt-agent-delegation delegation_loop_tests::test_delegate_model_override_applies_before_prompt
+        PASS [   0.301s] ( 55/289) querymt-agent-delegation delegation_loop_tests::test_delegation_compaction_failure_is_delegation_failure
+        PASS [   0.316s] ( 56/289) querymt-agent-delegation delegation_loop_tests::test_delegate_reasoning_override_wins_over_parent
+        PASS [   0.607s] ( 57/289) querymt-agent-delegation delegation_loop_tests::genai_delegation_absent_remote_and_replayed_events_do_not_inherit_consumer_context
+        PASS [   0.296s] ( 58/289) querymt-agent-delegation delegation_loop_tests::test_delegation_failure_recovery
+        PASS [   0.635s] ( 59/289) querymt-agent-delegation delegation_loop_tests::genai_delegation_concurrent_parent_prompts_reach_child_agents_without_persisting_context
+        PASS [   0.310s] ( 60/289) querymt-agent-delegation delegation_loop_tests::test_delegation_failure_message_format
+        PASS [   0.336s] ( 61/289) querymt-agent-delegation delegation_loop_tests::test_delegation_compaction_success_continues
+        PASS [   0.351s] ( 62/289) querymt-agent-delegation delegation_loop_tests::test_delegation_completion_message_format_and_replay_safety
+        PASS [   0.325s] ( 63/289) querymt-agent-delegation delegation_loop_tests::test_delegation_premature_stop_is_failure
+        PASS [   0.312s] ( 64/289) querymt-agent-delegation delegation_loop_tests::unrelated_profile_orchestrator_does_not_claim_delegation
+        PASS [   0.348s] ( 65/289) querymt-agent-delegation delegation_loop_tests::test_multiple_sequential_delegations
+        PASS [   0.292s] ( 66/289) querymt-agent-delegation delegation_loop_tests::verification_failure_resolves_terminal_delegate_child
+        PASS [   0.298s] ( 67/289) querymt-agent-delegation delegation_loop_tests::watchdog::a_sessions_second_delegation_waits_for_its_first
+        PASS [   0.296s] ( 68/289) querymt-agent-delegation delegation_loop_tests::watchdog::delegations_of_different_sessions_run_at_the_same_time
+        PASS [   0.334s] ( 69/289) querymt-agent-delegation delegation_loop_tests::watchdog::a_waiting_session_is_not_held_up_by_another_sessions_delegations
+        PASS [   0.064s] ( 70/289) querymt-agent-delegation forwarding_tests::elicitation_tests::recovered_elicitation_routes_to_delegate
+        PASS [   0.061s] ( 71/289) querymt-agent-delegation forwarding_tests::elicitation_tests::take_sender_resolves_delegate_pending_elicitation
+        PASS [   0.226s] ( 72/289) querymt-agent-delegation delegation_loop_tests::watchdog::user_cancellation_has_no_reason
+        PASS [   0.560s] ( 73/289) querymt-agent-delegation delegation_loop_tests::watchdog::reason_names_the_limit_and_last_event
+        PASS [   0.534s] ( 74/289) querymt-agent-delegation delegation_loop_tests::watchdog::stalled_delegate_under_wait_policy_any
+        PASS [   0.598s] ( 75/289) querymt-agent-delegation delegation_loop_tests::watchdog::silent_delegate_is_cancelled_and_keeps_worktree
+        PASS [   0.329s] ( 76/289) querymt-agent-delegation handoff_announcement_tests::delegation_handoff_announcement_retires_the_previous_owners_stream
+        PASS [   1.295s] ( 77/289) querymt-agent-delegation delegation_loop_tests::a_run_cut_off_after_its_grace_period_is_still_reported_cancelled
+        PASS [   0.374s] ( 78/289) querymt-agent-delegation handoff_tests::accept_after_a_failed_coder
+        PASS [   0.543s] ( 79/289) querymt-agent-delegation delegation_loop_tests::watchdog_cancellation_resolves_child_and_preserves_reopen
+        PASS [   0.267s] ( 80/289) querymt-agent-delegation handoff_tests::cancelling_an_unchanged_delegate_removes_its_worktree
+        PASS [   0.397s] ( 81/289) querymt-agent-delegation handoff_tests::accept_coder_work_plus_reviewer_fixes
+        PASS [   0.324s] ( 82/289) querymt-agent-delegation handoff_tests::completion_names_the_worktrees_delegation
+        PASS [   0.814s] ( 83/289) querymt-agent-delegation delegation_loop_tests::watchdog::watchdog_adds_nothing_to_model_context
+        PASS [   0.426s] ( 84/289) querymt-agent-delegation handoff_tests::accept_removes_the_worktree_under_a_loaded_reviewer
+        PASS [   0.318s] ( 85/289) querymt-agent-delegation handoff_tests::delegate_handoff_successor_keeps_delegation_lineage
+        PASS [   0.329s] ( 86/289) querymt-agent-delegation handoff_tests::delegate_successor_fails_after_its_actor_started
+        PASS [   1.144s] ( 87/289) querymt-agent-delegation delegation_loop_tests::watchdog::stall_does_not_overwrite_a_terminal_delegation
+        PASS [   0.274s] ( 88/289) querymt-agent-delegation handoff_tests::delegate_successor_fails_to_start
+        PASS [   1.221s] ( 89/289) querymt-agent-delegation delegation_loop_tests::watchdog::one_stalled_delegation_in_a_batch
+        PASS [   0.303s] ( 90/289) querymt-agent-delegation handoff_tests::delegation_handoff_seeds_the_previous_owners_compaction_summary
+        PASS [   0.280s] ( 91/289) querymt-agent-delegation handoff_tests::failure_report_follows_the_worktrees_actual_state
+        PASS [   0.333s] ( 92/289) querymt-agent-delegation handoff_tests::delegation_handoff_to_a_delegate_session
+        PASS [   1.105s] ( 93/289) querymt-agent-delegation delegation_loop_tests::watchdog::watchdog_turned_off
+        PASS [   0.332s] ( 94/289) querymt-agent-delegation handoff_tests::different_agent_after_a_completed_delegation
+        PASS [   0.297s] ( 95/289) querymt-agent-delegation handoff_tests::handoff_from_a_delegate_that_failed_after_compacting
+        PASS [   0.228s] ( 96/289) querymt-agent-delegation handoff_tests::handoff_is_disclosed_to_the_caller_and_hooks
+        PASS [   0.269s] ( 97/289) querymt-agent-delegation handoff_tests::handoff_from_a_shared_delegation
+        PASS [   0.316s] ( 98/289) querymt-agent-delegation handoff_tests::handoff_from_another_sessions_delegation
+        PASS [   0.278s] ( 99/289) querymt-agent-delegation handoff_tests::owner_still_running
+        PASS [   0.334s] (100/289) querymt-agent-delegation handoff_tests::handoff_unloads_an_idle_delegate_owner_in_a_config_runtime
+        PASS [   1.280s] (101/289) querymt-agent-delegation handoff_tests::a_fresh_delegation_cut_off_during_session_creation_is_cleaned_up
+        PASS [   0.333s] (102/289) querymt-agent-delegation handoff_tests::reviewer_after_a_completed_coder_is_not_seeded
+        PASS [   0.012s] (103/289) querymt-agent-delegation log_target_tests::agent_log_targets_keep_querymt_agent_prefix
+        PASS [   0.014s] (104/289) querymt-agent-delegation log_target_tests::env_logger_filters_match_delegation_targets
+        PASS [   0.390s] (105/289) querymt-agent-delegation handoff_tests::handoff_waits_for_a_finishing_delegation
+        PASS [   0.014s] (106/289) querymt-agent-delegation log_target_tests::tracing_env_filters_match_delegation_targets
+        PASS [   0.378s] (107/289) querymt-agent-delegation handoff_tests::reviewer_takes_over_a_coders_worktree
+        PASS [   1.375s] (108/289) querymt-agent-delegation handoff_tests::a_handoff_cut_off_during_session_creation_leaves_a_usable_worktree
+        PASS [   0.369s] (109/289) querymt-agent-delegation handoff_tests::same_agent_continues_a_completed_delegation
+        PASS [   0.016s] (110/289) querymt-agent-delegation member_tests::member_spec::api_key_placeholder_is_not_expanded
+        PASS [   0.014s] (111/289) querymt-agent-delegation member_tests::member_spec::file_prompt_part_is_not_accepted_from_a_client
+        PASS [   0.013s] (112/289) querymt-agent-delegation member_tests::member_spec::local_member_parses
+        PASS [   0.013s] (113/289) querymt-agent-delegation member_tests::member_spec::member_without_or_with_unknown_kind_is_rejected
+        PASS [   0.042s] (114/289) querymt-agent-delegation member_tests::invalid_member_middleware_fails_with_the_assembly_error_alone
+        PASS [   0.013s] (115/289) querymt-agent-delegation member_tests::member_spec::remote_member_parses
+        PASS [   0.144s] (116/289) querymt-agent-delegation handoff_tests::unknown_delegation_handoff
+        PASS [   0.012s] (117/289) querymt-agent-delegation member_tests::member_spec::unknown_field_is_rejected_inside_a_tagged_member
+        PASS [   0.343s] (118/289) querymt-agent-delegation handoff_tests::seeded_summary_after_a_continuation_notice_is_current
+        PASS [   0.038s] (119/289) querymt-agent-delegation member_tests::repository_knowledge::delegate_with_listed_repository_tools_is_offered_them
+        PASS [   0.037s] (120/289) querymt-agent-delegation member_tests::repository_knowledge::delegate_without_a_delivery_override_inherits_the_profiles_delivery_settings
+        PASS [   0.040s] (121/289) querymt-agent-delegation member_tests::repository_knowledge::delegate_delivery_override_replaces_only_the_keys_it_sets
+        PASS [   0.047s] (122/289) querymt-agent-delegation member_tests::repository_knowledge::delegate_answers_a_repository_query_from_its_own_checkout
+        PASS [   0.115s] (123/289) querymt-agent-delegation member_tests::a_member_without_the_worktree_member_factory_reports_false_while_its_root_has_a_provider
+        PASS [   0.321s] (124/289) querymt-agent-delegation handoff_tests::seeded_summary_from_a_pre_fix_session
+        PASS [   0.042s] (125/289) querymt-agent-delegation member_tests::repository_knowledge::delegate_without_listed_repository_tools_is_not_offered_them
+        PASS [   0.038s] (126/289) querymt-agent-delegation member_tests::restricted_target_without_servers_is_builtin_only
+        PASS [   0.036s] (127/289) querymt-agent-delegation members::tests::a_runtime_with_an_empty_roster_lists_no_member_and_has_an_empty_store
+        PASS [   0.038s] (128/289) querymt-agent-delegation member_tests::restricted_target_with_mcp_servers_keeps_only_listed_tools
+        PASS [   0.042s] (129/289) querymt-agent-delegation member_tests::repository_knowledge::delivery_override_above_the_caps_is_lowered_to_the_caps
+        PASS [   0.039s] (130/289) querymt-agent-delegation members::tests::a_runtime_without_the_member_runtimes_port_answers_as_an_empty_roster_and_store
+        PASS [   1.831s] (131/289) querymt-agent-delegation delegation_loop_tests::watchdog::queued_delegation_is_not_charged_for_its_queue_time
+        PASS [   0.419s] (132/289) querymt-agent-delegation handoff_tests::second_round_after_a_review
+        PASS [   0.039s] (133/289) querymt-agent-delegation members::tests::agent_without_roster_has_none
+        PASS [   1.242s] (134/289) querymt-agent-delegation handoff_tests::cancellation_is_published_when_cleanup_outlasts_the_grace_period
+        PASS [   0.047s] (135/289) querymt-agent-delegation members::tests::build_delegation_meta_empty_registry_returns_none
+        PASS [   0.041s] (136/289) querymt-agent-delegation root_middleware_tests::a_bad_root_entry_is_reported_when_the_delegates_are_good
+        PASS [   0.041s] (137/289) querymt-agent-delegation members::tests::infos_list_every_member_in_roster_order_and_build_none
+        PASS [   0.042s] (138/289) querymt-agent-delegation root_middleware_tests::a_bad_delegate_is_reported_before_a_bad_root_entry
+        PASS [   0.043s] (139/289) querymt-agent-delegation root_middleware_tests::a_bad_root_entry_without_delegates_fails_the_build_with_the_same_text
+        PASS [   0.040s] (140/289) querymt-agent-delegation root_middleware_tests::a_member_has_its_entry_and_the_three_defaults_in_order
+        PASS [   0.039s] (141/289) querymt-agent-delegation root_middleware_tests::root_without_a_step_limit_has_no_limits_driver
+        PASS [   0.042s] (142/289) querymt-agent-delegation root_middleware_tests::root_drivers_are_the_step_limit_the_entry_and_the_three_defaults_in_order
+        PASS [   0.066s] (143/289) querymt-agent-delegation root_middleware_tests::a_root_built_without_the_table_has_no_defaults_and_no_named_factories
+        PASS [   0.038s] (144/289) querymt-agent-delegation root_tests::agent_whose_tools_exclude_delegate_cannot_delegate
+        PASS [   0.043s] (145/289) querymt-agent-delegation root_middleware_tests::the_step_limit_comes_before_a_limits_entry
+        PASS [   0.046s] (146/289) querymt-agent-delegation root_tests::delegation_is_disabled
+        PASS [   0.326s] (147/289) querymt-agent-delegation handoff_tests::seeding_fails
+        PASS [   0.824s] (148/289) querymt-agent-delegation handoff_tests::handoff_from_a_failed_or_cancelled_delegation
+        PASS [   0.094s] (149/289) querymt-agent-delegation root_middleware_tests::a_root_whose_max_steps_nothing_enforces_is_refused
+        PASS [   0.355s] (150/289) querymt-agent-delegation handoff_tests::seeded_summary_is_older_than_the_previous_owners_last_work
+        PASS [   0.298s] (151/289) querymt-agent-delegation mcp_tool_tests::protocol_target_tool_permission_request_reaches_the_user
+        PASS [   0.038s] (152/289) querymt-agent-delegation root_tests::service_lifecycle::shutdown_of_a_never_started_root_shuts_its_members_down
+        PASS [   1.048s] (153/289) querymt-agent-delegation root_tests::every_member_shares_the_runtime_event_stream
+        PASS [   1.044s] (154/289) querymt-agent-delegation root_tests::member_agents_are_not_offered_the_delegate_tool
+        PASS [   1.046s] (155/289) querymt-agent-delegation root_tests::installer_registered_on_the_port::is_run_for_a_configured_member_and_for_one_built_on_first_use
+        PASS [   1.042s] (156/289) querymt-agent-delegation root_tests::roster_changes::isolated_member_without_a_workspace_service_is_rejected
+        PASS [   1.041s] (157/289) querymt-agent-delegation root_tests::roster_changes::member_with_a_file_prompt_part_is_rejected
+        PASS [   1.045s] (158/289) querymt-agent-delegation root_tests::roster_changes::removed_member_is_no_longer_a_delegation_target
+        PASS [   1.039s] (159/289) querymt-agent-delegation root_tests::service_lifecycle::delegate_call_on_a_root_that_was_never_started_names_the_cause
+        PASS [   1.039s] (160/289) querymt-agent-delegation root_tests::roster_changes::runtime_added_member_lists_a_repository_tool_while_the_feature_is_disabled
+        PASS [   0.011s] (161/289) querymt-agent-delegation roster::tests::a_failed_build_is_retried_and_a_successful_one_runs_once
+        PASS [   0.035s] (162/289) querymt-agent-delegation roster::tests::a_member_that_cannot_be_lowered_reports_why_when_resolved
+        PASS [   1.041s] (163/289) querymt-agent-delegation root_tests::service_lifecycle::shutdown_of_a_started_root_stops_the_service_and_the_members
+        PASS [   0.011s] (164/289) querymt-agent-delegation roster::tests::agent_id_json_is_a_plain_string
+        PASS [   0.036s] (165/289) querymt-agent-delegation roster::tests::add_bumps_the_generation_by_one
+        PASS [   1.166s] (166/289) querymt-agent-delegation root_tests::member_hosted_session_is_unloaded_idle_and_kept_while_held
+        PASS [   0.009s] (167/289) querymt-agent-delegation roster::tests::empty_or_blank_id_is_rejected
+        PASS [   1.172s] (168/289) querymt-agent-delegation root_tests::roster_changes::root_agent_is_told_about_a_member_added_between_turns
+        PASS [   0.037s] (169/289) querymt-agent-delegation roster::tests::changes_are_published_in_order_and_only_when_they_succeed
+        PASS [   1.194s] (170/289) querymt-agent-delegation root_tests::roster_changes::member_added_to_a_plain_agent_can_be_delegated_to
+        PASS [   0.036s] (171/289) querymt-agent-delegation roster::tests::duplicate_and_unknown_ids_return_typed_errors_and_change_nothing
+        PASS [   1.177s] (172/289) querymt-agent-delegation root_tests::roster_changes::root_agent_is_told_when_a_member_was_removed
+        PASS [   0.036s] (173/289) querymt-agent-delegation roster::tests::iteration_is_in_id_order
+        PASS [   1.185s] (174/289) querymt-agent-delegation root_tests::roster_changes::running_delegation_survives_removal_of_its_member
+        PASS [   0.039s] (175/289) querymt-agent-delegation roster::tests::listing_does_not_build_a_pending_member
+        PASS [   0.040s] (176/289) querymt-agent-delegation roster_ext_tests::adding_a_member_while_delegation_is_disabled_is_rejected
+        PASS [   1.058s] (177/289) querymt-agent-delegation root_tests::stage_table::a_refused_composition_leaves_the_table_of_the_config
+        PASS [   1.062s] (178/289) querymt-agent-delegation root_tests::service_lifecycle::shutdown_stops_the_service_before_the_members
+        PASS [   1.044s] (179/289) querymt-agent-delegation root_tests::stage_table::root_member_and_lazy_handles_raise_through_the_table_of_their_config
+        PASS [   1.040s] (180/289) querymt-agent-delegation root_tests::unrestricted_agent_can_delegate
+        PASS [   1.170s] (181/289) querymt-agent-delegation root_tests::stage_table::a_blocking_hook_blocks_the_prompt_of_a_root_built_by_build_root
+        PASS [   0.013s] (182/289) querymt-agent-delegation roster_ext_tests::roster_docs_examples_parse
+        PASS [   1.170s] (183/289) querymt-agent-delegation root_tests::stage_table::a_turn_without_a_context_handler_keeps_its_messages
+        PASS [   1.157s] (184/289) querymt-agent-delegation root_tests::tool_inventory_of_a_member_hosted_session
+        PASS [   1.041s] (185/289) querymt-agent-delegation roster_ext_tests::client_added_agent_with_vars_is_refused
+        PASS [   1.041s] (186/289) querymt-agent-delegation roster_ext_tests::clients_are_notified_of_a_roster_change
+        PASS [   1.053s] (187/289) querymt-agent-delegation roster_ext_tests::client_added_agent_cannot_read_config_vars
+        PASS [   1.041s] (188/289) querymt-agent-delegation roster_ext_tests::duplicate_member_id_is_rejected
+        PASS [   1.039s] (189/289) querymt-agent-delegation roster_ext_tests::file_prompt_part_is_rejected_over_acp
+        PASS [   1.038s] (190/289) querymt-agent-delegation roster_ext_tests::invalid_member_is_rejected
+        PASS [   0.057s] (191/289) querymt-agent-delegation session_host_tests::member_host_skips_a_session_the_runtime_holds
+        PASS [   1.039s] (192/289) querymt-agent-delegation roster_ext_tests::peer_routing_is_not_accepted_for_a_member_added_at_runtime
+        PASS [   0.060s] (193/289) querymt-agent-delegation session_host_tests::session_hosts_answer_none_for_an_unknown_session
+        PASS [   1.060s] (194/289) querymt-agent-delegation roster_ext_tests::plain_agent_has_an_empty_roster
+        PASS [   1.051s] (195/289) querymt-agent-delegation roster_ext_tests::remote_member_without_a_mesh_is_rejected
+        PASS [   1.069s] (196/289) querymt-agent-delegation roster_ext_tests::protocol_profile_cannot_read_config_vars
+        PASS [   1.040s] (197/289) querymt-agent-delegation roster_ext_tests::removing_an_unknown_member_fails
+        PASS [   1.042s] (198/289) querymt-agent-delegation roster_ext_tests::roster_methods_are_advertised
+        PASS [   1.039s] (199/289) querymt-agent-delegation roster_ext_tests::runtime_added_member_with_an_unknown_delivery_key_is_rejected
+        PASS [   0.291s] (200/289) querymt-agent-delegation startup_span_tests::no_unattributed_startup_time
+        PASS [   0.019s] (201/289) querymt-agent-delegation summarizer::tests::accounting_tests::billing_basis_uses_the_summary_provider_not_the_parents
+        PASS [   0.044s] (202/289) querymt-agent-delegation summarizer::tests::accounting_tests::delegation_right_after_the_delegator_compacted
+        PASS [   0.047s] (203/289) querymt-agent-delegation summarizer::tests::accounting_tests::delegator_worked_after_its_compaction
+        PASS [   0.049s] (204/289) querymt-agent-delegation summarizer::tests::accounting_tests::shortcuts_that_dispatch_nothing_record_nothing
+        PASS [   0.052s] (205/289) querymt-agent-delegation summarizer::tests::accounting_tests::empty_summary_falls_back_but_retains_cost
+        PASS [   0.056s] (206/289) querymt-agent-delegation summarizer::tests::accounting_tests::a_reply_with_other_calls_after_the_compaction_is_not_current
+        PASS [   0.058s] (207/289) querymt-agent-delegation summarizer::tests::accounting_tests::budget_refusal_dispatches_nothing_and_is_identifiable
+        PASS [   0.058s] (208/289) querymt-agent-delegation summarizer::tests::accounting_tests::interrupted_stream_keeps_partial_usage_and_stays_uncertain
+        PASS [   0.066s] (209/289) querymt-agent-delegation summarizer::tests::accounting_tests::confirmed_rejection_adds_no_charge
+        PASS [   0.015s] (210/289) querymt-agent-delegation summarizer::tests::format_conversation_does_not_contain_llm_instructions
+        PASS [   0.081s] (211/289) querymt-agent-delegation summarizer::tests::accounting_tests::accounting_failure_prevents_the_provider_call
+        PASS [   0.040s] (212/289) querymt-agent-delegation summarizer::tests::accounting_tests::successful_summary_charges_the_requesting_cycle_with_cache_and_reasoning
+        PASS [   0.065s] (213/289) querymt-agent-delegation summarizer::tests::accounting_tests::streaming_summary_with_usage_is_charged_once
+        PASS [   0.047s] (214/289) querymt-agent-delegation summarizer::tests::genai_summary_accepts_legacy_status_none_with_stop
+        PASS [   0.110s] (215/289) querymt-agent-delegation summarizer::tests::accounting_tests::refusal_truncation_and_tool_calls_still_incur_their_cost
+        PASS [   0.064s] (216/289) querymt-agent-delegation summarizer::tests::accounting_tests::timeout_is_uncertain_not_free
+        PASS [   0.077s] (217/289) querymt-agent-delegation summarizer::tests::empty_response_uses_existing_fallback_for_both_transports
+        PASS [   0.013s] (218/289) querymt-agent-delegation summarizer::tests::prepare_llm_input_contains_instructions
+        PASS [   0.068s] (219/289) querymt-agent-delegation summarizer::tests::genai_summary_shortcuts_do_not_create_inference_spans
+        PASS [   0.043s] (220/289) querymt-agent-delegation summarizer::tests::non_streaming_provider_uses_chat_response
+        PASS [   0.052s] (221/289) querymt-agent-delegation summarizer::tests::non_streaming_error_is_propagated
+        PASS [   0.099s] (222/289) querymt-agent-delegation summarizer::tests::genai_summary_non_streaming_records_typed_metadata_without_content
+        PASS [   0.011s] (223/289) querymt-agent-delegation summarizer::tests::summarize_tool_args_extracts_canonical_file_path
+        PASS [   0.094s] (224/289) querymt-agent-delegation summarizer::tests::genai_summary_rejects_unsuccessful_streams_and_keeps_ready_billed_usage
+        PASS [   0.011s] (225/289) querymt-agent-delegation summarizer::tests::summarize_tool_args_extracts_historical_camel_case_file_path
+        PASS [   0.011s] (226/289) querymt-agent-delegation summarizer::tests::summarize_tool_args_extracts_command
+        PASS [   0.041s] (227/289) querymt-agent-delegation summarizer::tests::stream_error_is_propagated_without_non_streaming_fallback
+        PASS [   0.011s] (228/289) querymt-agent-delegation summarizer::tests::summarize_tool_args_extracts_path
+        PASS [   0.041s] (229/289) querymt-agent-delegation summarizer::tests::streaming_provider_collects_text_and_ignores_non_text_chunks
+        PASS [   0.011s] (230/289) querymt-agent-delegation summarizer::tests::summarize_tool_args_extracts_pattern
+        PASS [   0.039s] (231/289) querymt-agent-delegation summarizer::tests::streaming_provider_rejects_end_without_terminal_chunk
+        PASS [   0.011s] (232/289) querymt-agent-delegation summarizer::tests::summarize_tool_args_fallback_to_json
+        PASS [   0.012s] (233/289) querymt-agent-delegation summarizer::tests::summarize_tool_args_truncates_long_json
+        PASS [   0.014s] (234/289) querymt-agent-delegation summarizer::tests::summarize_tool_args_truncates_long_command
+        PASS [   0.012s] (235/289) querymt-agent-delegation summarizer::tests::summarize_tool_args_truncates_multibyte_json
+        PASS [   0.151s] (236/289) querymt-agent-delegation summarizer::tests::genai_summary_failure_timeout_cancel_and_drop_have_bounded_status
+        PASS [   0.197s] (237/289) querymt-agent-delegation summarizer::tests::accounting_tests::summary_settling_after_a_new_cycle_charges_its_original_cycle
+        PASS [   0.065s] (238/289) querymt-agent-delegation template_vars_tests::relative_file_path_is_read_next_to_the_profile
+        PASS [   0.066s] (239/289) querymt-agent-delegation template_vars_tests::failing_command_falls_back_through_the_default_filter
+        PASS [   0.073s] (240/289) querymt-agent-delegation template_vars_tests::environment_var_is_read_at_session_creation
+        PASS [   0.169s] (241/289) querymt-agent-delegation summarizer::tests::genai_summary_streams_merge_ready_usage_and_ignore_projections_without_waiting
+        PASS [   0.081s] (242/289) querymt-agent-delegation template_vars_tests::delegate_sees_agent_vars
+        PASS [   0.084s] (243/289) querymt-agent-delegation template_vars_tests::delegate_var_overrides_agent_var
+        PASS [   0.064s] (244/289) querymt-agent-delegation wait_driver_tests::all_wait_after_a_steer_does_not_wait_for_the_parked_delegations
+        PASS [   0.288s] (245/289) querymt-agent-delegation startup_span_tests::summarize_span_records_rejected_outcome
+        PASS [   0.227s] (246/289) querymt-agent-delegation summarizer::tests::genai_summary_rejects_unsuccessful_non_streaming_outputs_without_losing_metadata
+        PASS [   0.318s] (247/289) querymt-agent-delegation startup_span_tests::shared_delegation_has_no_allocation_spans
+        PASS [   0.083s] (248/289) querymt-agent-delegation wait_driver_tests::any_wait_after_a_steer_keeps_the_parked_delegations_owed
+        PASS [   0.097s] (249/289) querymt-agent-delegation wait_driver_tests::live_completion_still_propagates_real_wait_message_write_failure
+        PASS [   0.086s] (250/289) querymt-agent-delegation wait_driver_tests::parked_notice_names_the_delegations_of_the_interrupted_wait
+        PASS [   0.153s] (251/289) querymt-agent-delegation wait_driver_tests::delayed_durable_recovery_preserves_cancellation_and_cancelled_outcome
+        PASS [   0.141s] (252/289) querymt-agent-delegation wait_driver_tests::outcome_of_a_first_read_is_reported_while_the_follow_up_read_is_slow
+        PASS [   0.076s] (253/289) querymt-agent-delegation wait_driver_tests::reconcile_read_slower_than_its_budget_finishes_in_a_later_pass
+        PASS [   0.473s] (254/289) querymt-agent-delegation startup_span_tests::queued_delegation_shows_its_wait
+        PASS [   0.222s] (255/289) querymt-agent-delegation wait_driver_tests::delegation_wait_recovers_lag_after_wait_entry
+        PASS [   0.224s] (256/289) querymt-agent-delegation wait_driver_tests::duplicate_live_and_recovered_outcomes_are_summarised_once
+        PASS [   0.220s] (257/289) querymt-agent-delegation wait_driver_tests::live_all_outcomes_are_consumed_while_recovery_is_pending
+        PASS [   0.228s] (258/289) querymt-agent-delegation wait_driver_tests::lag_during_captured_recovery_requests_a_followup_read
+        PASS [   0.075s] (259/289) querymt-agent-delegation wait_driver_tests::stalled_delegate_that_is_not_being_waited_for
+        PASS [   0.142s] (260/289) querymt-agent-delegation wait_driver_tests::recovered_cancellation_keeps_reason
+        PASS [   0.286s] (261/289) querymt-agent-delegation wait_driver_tests::delegation_wait_recovers_terminal_after_broadcast_lag_or_late_entry
+        PASS [   0.146s] (262/289) querymt-agent-delegation wait_driver_tests::run_end_wait_under_any_hands_back_the_unreported_delegations
+        PASS [   0.089s] (263/289) querymt-agent-delegation wait_driver_tests::suspended_delegation_recovery_does_not_depend_on_live_receiver
+        PASS [   0.093s] (264/289) querymt-agent-delegation wait_driver_tests::suspended_live_progress_does_not_wait_for_stalled_recovery
+        PASS [   0.096s] (265/289) querymt-agent-delegation wait_driver_tests::test_wait_condition_merge
+        PASS [   0.082s] (266/289) querymt-agent-delegation wait_driver_tests::tickets_of_one_waiter_share_one_set
+        PASS [   0.013s] (267/289) querymt-agent-delegation watchdog::tests::busy_delegate_outlives_the_limit
+        PASS [   0.076s] (268/289) querymt-agent-delegation wait_driver_tests::wait_resumes_at_run_end
+        PASS [   0.012s] (269/289) querymt-agent-delegation watchdog::tests::closed_fanout_never_reports
+        PASS [   0.072s] (270/289) querymt-agent-delegation wait_driver_tests::wait_set_is_parked_on_a_steer
+        PASS [   0.011s] (271/289) querymt-agent-delegation watchdog::tests::lag_counts_as_activity
+        PASS [   0.010s] (272/289) querymt-agent-delegation watchdog::tests::other_sessions_do_not_reset_the_clock
+        PASS [   0.174s] (273/289) querymt-agent-delegation wait_driver_tests::steering_during_recovery_suspends_only_pending_ids_for_reconciliation
+        PASS [   0.011s] (274/289) querymt-agent-delegation watchdog::tests::silent_long_tool_call_is_cancelled
+        PASS [   0.072s] (275/289) querymt-agent-delegation wait_driver_tests::waiting_does_not_cancel_an_active_delegate
+        PASS [   0.011s] (276/289) querymt-agent-delegation watchdog::tests::stall_reason_names_the_limit_and_last_event
+        PASS [   0.010s] (277/289) querymt-agent-delegation watchdog::tests::stall_reason_without_any_event
+        PASS [   0.012s] (278/289) querymt-agent-delegation watchdog::tests::tool_progress_keeps_a_long_call_alive
+        PASS [   0.011s] (279/289) querymt-agent-delegation watchdog::tests::unanswered_permission_request
+        PASS [   0.010s] (280/289) querymt-agent-delegation watchdog::tests::unanswered_question
+        PASS [   0.209s] (281/289) querymt-agent-delegation wait_driver_tests::suspended_recovery_retains_new_ids_and_lag_during_a_captured_read
+        PASS [   0.423s] (282/289) querymt-agent-delegation wait_driver_tests::live_terminal_is_consumed_during_retained_recovery_entry_and_lag
+        PASS [   0.280s] (283/289) querymt-agent-delegation wait_driver_tests::steer_drops_what_an_all_wait_collected
+        PASS [   0.164s] (284/289) querymt-agent-delegation wait_turn_tests::a_run_ending_after_a_steer_waits_for_its_suspended_delegation
+        PASS [   0.160s] (285/289) querymt-agent-delegation wait_turn_tests::test_waiting_for_event_delegation
+        PASS [   0.707s] (286/289) querymt-agent-delegation wait_driver_tests::persistent_recovery_errors_keep_cancel_and_pending_ids
+        PASS [   1.046s] (287/289) querymt-agent-delegation summarizer::tests::configured_timeout_covers_stream_consumption
+        PASS [   0.566s] (288/289) querymt-agent-delegation wait_driver_tests::transient_recovery_error_is_nonfatal_for_any_all_and_suspended
+        PASS [   1.083s] (289/289) querymt-agent-delegation template_vars_tests::timed_out_command_does_not_block_the_session
+────────────
+     Summary [   7.548s] 289 tests run: 289 passed, 0 skipped

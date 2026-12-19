@@ -18,8 +18,18 @@ pub const DEFAULT_PRUNE_PROTECT_TOKENS: usize = 40_000;
 /// Default minimum tokens required before pruning
 pub const DEFAULT_PRUNE_MINIMUM_TOKENS: usize = 20_000;
 
+/// Name of the tool that loads a skill. The skills feature defines the tool;
+/// the name is here so that configuration (the tool names a member may
+/// select) does not depend on that feature.
+pub const SKILL_TOOL_NAME: &str = "skill";
+
+/// Name of the tool that starts a delegation. The delegation feature defines
+/// the tool; the name is here so that the kernel's list of built-in tool names
+/// does not depend on that feature.
+pub const DELEGATE_TOOL_NAME: &str = "delegate";
+
 /// Default protected tools that should never be pruned
-pub const DEFAULT_PROTECTED_TOOLS: &[&str] = &["skill"];
+pub const DEFAULT_PROTECTED_TOOLS: &[&str] = &[SKILL_TOOL_NAME];
 
 /// Default maximum retry attempts for compaction
 pub const DEFAULT_MAX_RETRIES: usize = 3;
@@ -735,7 +745,7 @@ impl Default for ExecutionPolicy {
     }
 }
 
-/// Runtime execution policy — the configs that survive to `AgentConfig`
+/// Runtime execution policy — the configs that survive to `KernelContext`
 /// (excludes `SnapshotBackendConfig` which is consumed at build time).
 #[derive(Debug, Clone)]
 pub struct RuntimeExecutionPolicy {
@@ -778,6 +788,40 @@ impl From<&ExecutionPolicy> for RuntimeExecutionPolicy {
             max_stop_hook_continuations: ep.max_stop_hook_continuations,
             run_objective: ep.run_objective,
             prompt_cache: ep.prompt_cache,
+        }
+    }
+}
+
+/// Policy for filesystem snapshotting.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SnapshotPolicy {
+    None,
+    Metadata,
+    Diff,
+}
+
+impl std::fmt::Display for SnapshotPolicy {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let value = match self {
+            SnapshotPolicy::None => "none",
+            SnapshotPolicy::Metadata => "metadata",
+            SnapshotPolicy::Diff => "diff",
+        };
+        write!(f, "{}", value)
+    }
+}
+
+impl std::str::FromStr for SnapshotPolicy {
+    type Err = String;
+
+    fn from_str(value: &str) -> Result<Self, Self::Err> {
+        match value {
+            "none" => Ok(Self::None),
+            "metadata" => Ok(Self::Metadata),
+            "diff" => Ok(Self::Diff),
+            other => Err(format!(
+                "Invalid snapshot_policy '{other}'. Valid options: 'none', 'metadata', 'diff'"
+            )),
         }
     }
 }

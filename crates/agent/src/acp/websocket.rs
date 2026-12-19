@@ -45,6 +45,8 @@ use axum::{
     routing::get,
 };
 use futures_util::{sink::SinkExt, stream::StreamExt as FuturesStreamExt};
+#[cfg(feature = "remote")]
+use querymt_agent_mesh::RemoteMeshExt as _;
 use serde::Deserialize;
 use std::collections::{HashMap, HashSet};
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -57,7 +59,7 @@ use uuid::Uuid;
 /// State for standalone WebSocket ACP server
 #[derive(Clone)]
 pub(crate) struct WsServerState {
-    pub(crate) agent: Arc<crate::agent::LocalAgentHandle>,
+    pub(crate) agent: Arc<crate::agent::AgentRuntime>,
     pub(crate) pending_elicitations: PendingElicitationMap,
     pub(crate) event_source: Arc<EventFanout>,
     pub(crate) session_owners: SessionOwnerMap,
@@ -68,7 +70,7 @@ pub(crate) struct WsServerState {
 }
 
 impl WsServerState {
-    pub(crate) fn new(agent: Arc<crate::agent::LocalAgentHandle>) -> Self {
+    pub(crate) fn new(agent: Arc<crate::agent::AgentRuntime>) -> Self {
         Self {
             event_source: agent.config.event_sink.fanout().clone(),
             pending_elicitations: agent.pending_elicitations(),
@@ -108,7 +110,7 @@ pub struct EmbeddedAcpConnection {
 
 impl EmbeddedAcpServer {
     /// Create a server that shares session ownership across its connections.
-    pub fn new(agent: Arc<crate::agent::LocalAgentHandle>) -> Self {
+    pub fn new(agent: Arc<crate::agent::AgentRuntime>) -> Self {
         Self {
             state: WsServerState::new(agent),
         }
@@ -185,7 +187,7 @@ impl EmbeddedAcpConnection {
     /// For multiple connections sharing an agent, reuse [`EmbeddedAcpServer`]
     /// instead so session bridge fallback can find surviving connections.
     pub async fn open(
-        agent: Arc<crate::agent::LocalAgentHandle>,
+        agent: Arc<crate::agent::AgentRuntime>,
         session_hooks: Option<Arc<dyn crate::acp::shared::AcpSessionHooks>>,
     ) -> (Self, mpsc::Receiver<String>) {
         EmbeddedAcpServer::new(agent).open(session_hooks).await
@@ -689,7 +691,7 @@ pub(crate) const MAX_VALIDATION_REDELIVERIES: u32 = 5;
 /// `cancel_claimed_elicitation`), so a delivery re-claimed by another
 /// connection is never cancelled. Returns the terminal outcome to report.
 async fn cancel_unredeliverable_elicitation(
-    agent: &crate::agent::LocalAgentHandle,
+    agent: &crate::agent::AgentRuntime,
     recovery: &crate::control::elicitation_recovery::ElicitationRecoveryRegistry,
     session_id: &str,
     elicitation_id: &str,
@@ -723,7 +725,7 @@ async fn cancel_unredeliverable_elicitation(
 /// re-delivered to the next eligible client. Only an explicitly selected option
 /// resolves it.
 pub(crate) async fn deliver_claimed_websocket_permission(
-    agent: Arc<crate::agent::LocalAgentHandle>,
+    agent: Arc<crate::agent::AgentRuntime>,
     claim: crate::elicitation::ClaimedElicitationDelivery,
     connection: ConnectionEventState,
 ) -> Result<(), Error> {
@@ -848,7 +850,7 @@ pub(crate) async fn deliver_claimed_websocket_permission(
 /// `conn_id` does not already hold. Called when a connection attaches to a
 /// session so a request raised while no client was attached is not lost.
 pub(crate) async fn redeliver_pending_permissions(
-    agent: &Arc<crate::agent::LocalAgentHandle>,
+    agent: &Arc<crate::agent::AgentRuntime>,
     session_id: &str,
     connection: &ConnectionEventState,
 ) {
@@ -886,7 +888,7 @@ pub(crate) async fn redeliver_pending_permissions(
 /// `session/request_permission`; sending it through the question sender would
 /// fail to build a form and silently drop it, leaving the tool waiting.
 pub(crate) async fn deliver_attached_interactions(
-    agent: &Arc<crate::agent::LocalAgentHandle>,
+    agent: &Arc<crate::agent::AgentRuntime>,
     recovery: &crate::control::elicitation_recovery::ElicitationRecoveryRegistry,
     session_id: &str,
     connection: &ConnectionEventState,
@@ -919,7 +921,7 @@ pub(crate) async fn deliver_attached_interactions(
 }
 
 pub(crate) async fn deliver_claimed_websocket_elicitation(
-    agent: Arc<crate::agent::LocalAgentHandle>,
+    agent: Arc<crate::agent::AgentRuntime>,
     recovery: crate::control::elicitation_recovery::ElicitationRecoveryRegistry,
     claim: crate::elicitation::ClaimedElicitationDelivery,
     connection: ConnectionEventState,
@@ -1164,7 +1166,7 @@ pub(crate) async fn deliver_claimed_websocket_elicitation(
 /// The server handles SIGTERM and SIGINT (Ctrl+C) for graceful shutdown.
 /// Active connections are gracefully closed before exit.
 pub async fn serve_websocket(
-    agent: Arc<crate::agent::LocalAgentHandle>,
+    agent: Arc<crate::agent::AgentRuntime>,
     addr: &str,
 ) -> anyhow::Result<()> {
     log::info!("Starting standalone WebSocket ACP server on {}", addr);
@@ -1188,12 +1190,12 @@ pub async fn serve_websocket(
 }
 
 /// WebSocket upgrade handler mounted at the canonical ACP endpoint.
-pub(crate) fn router(agent: Arc<crate::agent::LocalAgentHandle>) -> Router {
+pub(crate) fn router(agent: Arc<crate::agent::AgentRuntime>) -> Router {
     Router::new().nest("/acp", websocket_router(WsServerState::new(agent)))
 }
 
 #[cfg(feature = "dashboard-server")]
-pub(crate) fn same_origin_router(agent: Arc<crate::agent::LocalAgentHandle>) -> Router {
+pub(crate) fn same_origin_router(agent: Arc<crate::agent::AgentRuntime>) -> Router {
     Router::new().nest(
         "/acp",
         websocket_router(WsServerState::new(agent))
@@ -1583,8 +1585,8 @@ fn spawn_global_notification_forwarders(state: WsServerState, connection: Connec
                         // A skipped `querymt/models/changed` would leave this
                         // client's catalog stale for good: announce it again
                         // (a spurious one only costs the client a re-read).
-                        let params = crate::control::notifications::ModelsChangedNotification {
-                            reason: crate::control::notifications::MODELS_CHANGED_REASON_REFRESH_COMPLETED
+                        let params = querymt_agent_providers::ModelsChangedNotification {
+                            reason: querymt_agent_providers::MODELS_CHANGED_REASON_REFRESH_COMPLETED
                                 .to_string(),
                         };
                         if send_websocket_notification(
@@ -1613,21 +1615,19 @@ fn spawn_global_notification_forwarders(state: WsServerState, connection: Connec
 
     // Plan changes of sessions this connection does not follow (session list).
     let plans_tx = connection.tx.clone();
-    tokio::spawn(
-        querymt_agent_runtime::control::notifications::announce_session_plans(
-            state.agent.config.event_sink.fanout().subscribe(),
-            connection.connection_cancel.clone(),
-            state.agent.config.storage.view_store(),
-            move |notification| {
-                let tx = plans_tx.clone();
-                async move {
-                    send_websocket_ext_notification(&tx, notification)
-                        .await
-                        .is_ok()
-                }
-            },
-        ),
-    );
+    tokio::spawn(querymt_agent_acp::plans::announce_session_plans(
+        state.agent.config.event_sink.fanout().subscribe(),
+        connection.connection_cancel.clone(),
+        state.agent.config.storage.view_store(),
+        move |notification| {
+            let tx = plans_tx.clone();
+            async move {
+                send_websocket_ext_notification(&tx, notification)
+                    .await
+                    .is_ok()
+            }
+        },
+    ));
 
     // `querymt/models/changed` reaches this connection through the broadcast
     // above: the agent announces catalog refreshes once for every transport,
@@ -1650,7 +1650,7 @@ fn spawn_global_notification_forwarders(state: WsServerState, connection: Connec
                 };
                 let result = match event {
                     crate::agent::remote::mesh::PeerEvent::Discovered(peer_id) => {
-                        let params = crate::control::notifications::MeshNodesChangedNotification {
+                        let params = querymt_agent_protocol_types::mesh_notifications::MeshNodesChangedNotification {
                             peer_id: peer_id.to_string(),
                             change: "discovered".to_string(),
                         };
@@ -1662,7 +1662,7 @@ fn spawn_global_notification_forwarders(state: WsServerState, connection: Connec
                         .await
                     }
                     crate::agent::remote::mesh::PeerEvent::Expired(peer_id) => {
-                        let params = crate::control::notifications::MeshPeerExpiredNotification {
+                        let params = querymt_agent_protocol_types::mesh_notifications::MeshPeerExpiredNotification {
                             peer_id: peer_id.to_string(),
                         };
                         send_websocket_notification(

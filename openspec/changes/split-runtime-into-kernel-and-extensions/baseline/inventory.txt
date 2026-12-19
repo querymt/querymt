@@ -1,0 +1,80 @@
+crate sizes (non-blank lines)   prod    test
+  config       14413   18195   uses: 
+  execution    22546   33326   uses: config
+  actors       14583   13429   uses: execution
+  runtime      32764   43684   uses: actors
+
+prod upward items: 60 distinct in 5 pairs
+  execution->runtime      21
+        acp/mod.rs::protocol                                                   <- agent_config, agent_config_builder, core, elicitation, execution/(mod), execution/stage, e
+        agent/handle/mod.rs::LocalAgentHandle                                  <- agent_config, elicitation, slash_reload
+        agent/handle/mod.rs::ProfileRuntimeSlot                                <- auth
+        agent/remote/node_manager.rs::RemoteNodeManager                        <- model_inventory
+        agent/remote/provider_host_backend.rs::hosted_provider                 <- session/provider
+        control/notifications.rs::SkippedMcpServer                             <- core
+        control/tool_inventory.rs::InventoryServer                             <- session_tool_inventory
+        control/tool_inventory.rs::InventoryTool                               <- session_tool_inventory
+        control/tool_inventory.rs::LeftOutReason                               <- agent_config
+        control/tool_inventory.rs::LeftOutTool                                 <- agent_config
+        control/tool_inventory.rs::ServerOrigin                                <- session_tool_inventory
+        control/tool_inventory.rs::ServerStatus                                <- session_tool_inventory
+        control/tool_inventory.rs::ToolInventoryResponse                       <- session_tool_inventory
+        control/tool_inventory.rs::ToolSource                                  <- agent_config
+        delegation/core.rs::AgentInfo                                          <- agent_config
+        delegation/core.rs::format_delegation_completion_message               <- execution/wait
+        delegation/core.rs::format_delegation_failure_message                  <- execution/wait
+        delegation/roster.rs::AgentRoster                                      <- agent_config, agent_config_builder, builtin_tools
+        delegation/roster.rs::MemberLocation                                   <- execution/tool_calls
+        delegation/roster.rs::RosterSnapshot                                   <- builtin_tools
+        profile_host.rs::ProfileRuntimeHandle                                  <- elicitation
+  actors->runtime         13
+        acp/mod.rs::protocol                                                   <- acp/client_bridge, acp/cwd, acp/delivery, messages, protocol, remote/actor_ref, session/lo
+        acp/shared.rs::QUERYMT_META_NAMESPACE                                  <- acp/delivery, session_materializer
+        acp/shared.rs::subagent_update_from_snapshot                           <- session/load_snapshot
+        acp/snapshot_view.rs::LoadSnapshotView                                 <- acp/delivery
+        agent/handle/ext_mesh.rs::model_node_reports_access                    <- remote/actor_ref
+        agent/handle/mod.rs::LocalAgentHandle                                  <- session/load_snapshot
+        agent/remote/event_backfill.rs::recover_source_gap                     <- remote/event_relay
+        agent/remote/remote_call.rs::CallTimeouts                              <- remote/actor_ref, remote/remote_actor_impl
+        agent/remote/remote_call.rs::RemoteCallError                           <- remote/actor_ref, remote/remote_actor_impl
+        agent/remote/test_helpers.rs::fixtures::existing_test_mesh             <- remote/event_relay, session_actor
+        control/notifications.rs::SkippedMcpServer                             <- protocol
+        control/tool_inventory.rs::ToolInventoryResponse                       <- messages, remote/actor_ref
+        profile_host.rs::ProfileMetadata                                       <- session_registry
+  execution->actors       11
+        acp/client_bridge.rs::ClientBridgeSender                               <- agent_config, execution/turn
+        agent/file_proxy.rs::is_shareable_path                                 <- execution/tool_calls
+        agent/remote/actor_ref.rs::SessionActorRef                             <- elicitation
+        agent/remote/routing.rs::RouteTarget                                   <- builtin_tools
+        agent/remote/routing.rs::RoutingActor                                  <- builtin_tools
+        agent/remote/routing.rs::SetProviderTarget                             <- builtin_tools
+        agent/remote/routing.rs::SetSessionTarget                              <- builtin_tools
+        agent/session_actor.rs::PeerTurn                                       <- session/provider
+        agent/session_actor.rs::TurnAuthority                                  <- execution/maintenance, execution/transitions, execution/turn, session/compaction
+        agent/session_actor.rs::ensure_pre_turn_snapshot_ready                 <- execution/transitions
+        agent/session_registry.rs::SessionRegistry                             <- elicitation
+  config->execution       10
+        agent/core.rs::AgentMode                                               <- config, hooks
+        agent/core.rs::McpToolSnapshot                                         <- config
+        agent/core.rs::McpToolState                                            <- hooks, skills
+        agent/core.rs::SnapshotPolicy                                          <- config
+        agent/core.rs::ToolConfig                                              <- skills
+        agent/core.rs::ToolPolicy                                              <- skills
+        agent/mcp.rs::validate_mcp_server                                      <- config, dotagents
+        agent/tools.rs::is_mcp_server_visible                                  <- skills
+        agent/turn_control.rs::InputDelivery                                   <- slash_commands
+        agent/utils.rs::genai::skill_name                                      <- skills
+  config->runtime          5
+        acp/mod.rs::protocol                                                   <- slash_commands
+        acp/shared.rs::QUERYMT_META_NAMESPACE                                  <- slash_commands
+        delegation/core.rs::AgentInfo                                          <- dotagents
+        delegation/roster.rs::AgentId                                          <- dotagents
+        delegation/roster.rs::RosterSnapshot                                   <- dotagents
+
+test-only upward items (tests that must move up or need test-support): 116 distinct
+  config->execution       55   from: test_utils(52), config(4), skills(4)
+  execution->runtime      19   from: execution/tool_calls(12), model_inventory(4), agent_config(3), builtin_tools(3), tools(1), execution/maintenance(1)
+  config->runtime         16   from: test_utils(11), dotagents(8), config(1), slash_commands(1), skills(1)
+  actors->runtime         13   from: session_actor(9), session/load_snapshot(4), session_registry(3), acp/delivery(2), acp/client_bridge(2), session_materializer(2)
+  config->actors           7   from: test_utils(7), skills(1)
+  execution->actors        6   from: execution/tool_calls(3), builtin_tools(2), auth(1), error(1)

@@ -6,10 +6,10 @@ See proposal.md for motivation and measurements. The current state that shapes t
 
 - **Request assembly.** `ConversationContext::request_messages` (`crates/agent-runtime/src/middleware/state.rs:286`) combines stored history with "fragments": text rebuilt for every request under the keys `run_objective`, `agent_mode` and `output_limit_recovery`. When the last message carries tool results, the fragments are appended to that message as extra parts. Otherwise they are inserted before the latest user message, or appended after a trailing assistant message.
 - **Notices.** Other harness text is appended to the in-memory message list with `ConversationContext::inject_message` and never stored: Stop-hook continuations and the task-completion reminder (`crates/agent-runtime/src/agent/execution/mod.rs:832`, `:858`, `:982`), the duplicate tool-call warning (`middleware/tasks.rs:90`), the duplicate-code review (`middleware/dedup_check.rs:773`), the parallel-edit note (`middleware/parallel_edit_guard.rs`) and the context-usage warning (`middleware/context.rs:229`). The next turn loads history from the store, so its first request lacks them. This is read from the call sites; no test shows it yet.
-- **Run objective.** `RunObjective::render` (`crates/agent-runtime/src/agent/objective.rs:167`) produces the prompt verbatim, later steering and clarification answers, the active task's deliverable and criteria, a progress-review paragraph at step 7 and every 4 steps after, and one closing sentence. The prompt and steering are stored messages already, clarification answers are tool results, and compaction carries the last three prompts verbatim (`crates/agent-runtime/src/session/compaction.rs:61`).
-- **Tool order.** Built-in tool definitions are listed from a `HashMap` (`crates/agent-services/src/tools/registry.rs:33`), and an MCP refresh re-appends that server's tools (`crates/agent-runtime/src/agent/core.rs:129`).
-- **Hints.** `apply_cache_breakpoints` (`crates/agent-runtime/src/agent/execution/transitions.rs:271`) marks the last two messages of that combined list, for every provider. The Anthropic adapter puts the marker on the last block of a marked message (`crates/providers/anthropic/src/request.rs:266`), which after a tool batch is the fragment text. On the next request the fragment has moved to a newer message, so the content before that marker no longer matches.
-- **Context hooks.** `run_context` (`crates/agent-runtime/src/hooks/engine.rs:905`) receives the combined list, may replace it, and may add request-only `additional_context`. Hints are computed after the hook.
+- **Run objective.** `RunObjective::render` (`crates/agent-kernel/src/agent/objective.rs:167`) produces the prompt verbatim, later steering and clarification answers, the active task's deliverable and criteria, a progress-review paragraph at step 7 and every 4 steps after, and one closing sentence. The prompt and steering are stored messages already, clarification answers are tool results, and compaction carries the last three prompts verbatim (`crates/agent-kernel/src/session/compaction.rs`).
+- **Tool order.** Built-in tool definitions are listed from a `HashMap` (`crates/agent-services/src/tools/registry.rs:33`), and an MCP refresh re-appends that server's tools (`crates/agent-kernel/src/agent/core.rs`).
+- **Hints.** `apply_cache_breakpoints` (`crates/agent-kernel/src/agent/execution/transitions.rs`) marks the last two messages of that combined list, for every provider. The Anthropic adapter puts the marker on the last block of a marked message (`crates/providers/anthropic/src/request.rs:266`), which after a tool batch is the fragment text. On the next request the fragment has moved to a newer message, so the content before that marker no longer matches.
+- **Context hooks.** `run_context` (`crates/agent-hooks/src/engine.rs`) receives the combined list, may replace it, and may add request-only `additional_context`. Hints are computed after the hook.
 - **System hints.** `crates/agent-services/src/model_heuristics.rs:157` adds default system hints when the provider name is `anthropic` or `codex`, or `openai` with `api_mode = "responses"`. This happens on the parameter JSON, before a provider instance exists.
 - **Capabilities.** `ChatCapabilities` (`crates/querymt/src/chat/mod.rs:839`) is `Copy`, has two fields (`streaming`, `options`) and is read from a built provider. Extism plugins return it as JSON from a `capabilities` export; missing fields default.
 - **Shell.** `crates/agent-services/src/tools/builtins/shell.rs` waits on `wait_with_output`, so it returns only when every holder of the output pipes has exited, and it buffers the whole output in memory.
@@ -144,7 +144,7 @@ The foreground limit moved to `add-background-commands`. See D7.
 
 An earlier revision had `shell` keep the first and last part of each stream, write the complete output to a file in the overflow directory, and bypass the shared truncation step. It was dropped: it changes what the tool returns, which the model has learned to work with, and how much output to keep is already the model's choice (2,048 of 2,115 cargo invocations filter through `tail`, `head` or `grep`).
 
-The known defect stays: the shared step (`crates/agent-runtime/src/agent/execution/tool_calls.rs`) keeps the head of a result, so an oversized `shell` result loses the end of its output and `stderr` and is no longer valid JSON. The tool description, its truncation hint and `crates/agent/examples/prompts/coder.md` are unchanged.
+The known defect stays: the shared step (`crates/agent-kernel/src/agent/execution/tool_calls.rs`) keeps the head of a result, so an oversized `shell` result loses the end of its output and `stderr` and is no longer valid JSON. The tool description, its truncation hint and `crates/agent/examples/prompts/coder.md` are unchanged.
 
 ### D10. (moved)
 
@@ -156,7 +156,7 @@ Dedicated-tool hints moved to `add-background-commands`. See D7.
 
 ### D12. Retry wait depends on who reported the failure
 
-`retry_delay_secs` (`crates/agent-runtime/src/agent/execution/llm_retry.rs:92`) uses one base wait, `default_wait_secs = 60`, for every retryable error without a provider hint. In the window the first retry waited 50 to 72 s and the second 98 to 134 s, and 18 of the 33 retries followed a failure the provider never answered (network timeout 7, body decoding 6, dial failure 2, timeout 2, send error 1).
+`retry_delay_secs` (`crates/agent-kernel/src/agent/execution/llm_retry.rs`) uses one base wait, `default_wait_secs = 60`, for every retryable error without a provider hint. In the window the first retry waited 50 to 72 s and the second 98 to 134 s, and 18 of the 33 retries followed a failure the provider never answered (network timeout 7, body decoding 6, dial failure 2, timeout 2, send error 1).
 
 The base wait is chosen by error class:
 
@@ -169,21 +169,21 @@ Backoff multiplier, jitter, `max_wait_secs` and the shared attempt budget are un
 
 ### D13. The initial output cap reads the reasoning effort
 
-`ModelDefaults::output_caps` (`crates/agent-services/src/model_heuristics.rs:85`) is called while the provider configuration is resolved (`crates/agent-runtime/src/session/provider_config.rs:124`), where `reasoning_effort` is already in the configuration. It uses 64,000 instead of 32,000 when the effort is `high` or `max`. The ceiling and the escalation rule do not change.
+`ModelDefaults::output_caps` (`crates/agent-services/src/model_heuristics.rs:85`) is called while the provider configuration is resolved (`crates/agent-kernel/src/session/provider_config.rs`), where `reasoning_effort` is already in the configuration. It uses 64,000 instead of 32,000 when the effort is `high` or `max`. The ceiling and the escalation rule do not change.
 
 Evidence: 15 of 16 escalations were at `high` or `max`, and the largest retried reply was 55,242 tokens (output plus reasoning). A higher cap has no direct cost; it only reduces the output room check, which is already clamped to the context window.
 
 ### D14. Journal content
 
-- **Progress records.** The two `record_progress` call sites (`crates/agent-runtime/src/agent/execution/tool_calls.rs:446` for tool calls, `transitions.rs:1648` for model responses) are removed. They write a `progress_entries` row and a `progress_recorded` event each. Load snapshots already send an empty `progress_entries` list, so no client receives them through a load. The `ProgressKind` values and the event kind stay, because other callers and existing journals use them.
+- **Progress records.** The two `record_progress` call sites (`crates/agent-kernel/src/agent/execution/tool_calls.rs` for tool calls, `transitions.rs:1648` for model responses) are removed. They write a `progress_entries` row and a `progress_recorded` event each. Load snapshots already send an empty `progress_entries` list, so no client receives them through a load. The `ProgressKind` values and the event kind stay, because other callers and existing journals use them.
 - **Snapshot events.** `snapshot_start` and `snapshot_end` are classified as ephemeral in `classify_durability` (`crates/agent-core/src/events.rs:1382`). Undo reads `TurnSnapshotStart`/`TurnSnapshotPatch` message parts, not these events; the remaining readers are an example and a benchmark.
-- **`provider_changed` on load.** The materializer emits it on every load (`crates/agent-runtime/src/agent/session_materializer.rs:1609`). It will emit only when the selection differs from the session's most recent one. The task picks the cheapest source for "most recent" (the whole-session state a load already computes is the first candidate).
+- **`provider_changed` on load.** The materializer emits it on every load (`crates/agent-kernel/src/agent/session_materializer.rs`). It will emit only when the selection differs from the session's most recent one. The task picks the cheapest source for "most recent" (the whole-session state a load already computes is the first candidate).
 
 No code is added to read old journals: the event kinds remain defined, so existing sessions deserialize as before.
 
 ### D15. Notifications follow the pins pattern
 
-`emit_session_pins_changed_notification` (`crates/agent-runtime/src/control/notifications.rs:45`) broadcasts to every connection and to the bridge. `lifecycleChanged` and `sessions/changed` use the same path. The lifecycle update needs to know whether anything changed; the store call for pins already returns that flag, and the lifecycle call gets the same.
+`emit_session_pins_changed_notification` (`crates/agent-kernel/src/control/notifications.rs`) broadcasts to every connection and to the bridge. `lifecycleChanged` and `sessions/changed` use the same path. The lifecycle update needs to know whether anything changed; the store call for pins already returns that flag, and the lifecycle call gets the same.
 
 Lifecycle requests for a session owned by a node that is not connected: 73 calls in the window took 10 s, the remote request timeout, and 67 of them failed. The likely cause is asking an unreachable owner, but the logs do not show where the 10 s is spent (owner lookup or the request itself). The task first confirms this with a test against an offline peer, then checks `is_peer_alive` before asking.
 

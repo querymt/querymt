@@ -1,0 +1,50 @@
+evidence_changed	crates/agent-runtime/knowledge/execution.md	line 10: record section:["Agent execution loop"] relies on source that changed since acknowledgement
+evidence_changed	crates/agent-runtime/knowledge/execution.md	line 102: record section:["Agent execution loop","Run state: one owner per lifetime"] relies on source that changed since acknowledgement
+evidence_changed	crates/agent-runtime/knowledge/execution.md	line 153: record section:["Agent execution loop","History: one writer, one projection"] relies on source that changed since acknowledgement
+evidence_changed	crates/agent-runtime/knowledge/execution.md	line 201: record section:["Agent execution loop","Tool-call lifecycle"] relies on source that changed since acknowledgement
+evidence_changed	crates/agent-runtime/knowledge/execution.md	line 226: record section:["Agent execution loop","Parallel waves"] relies on source that changed since acknowledgement
+evidence_changed	crates/agent-runtime/knowledge/execution.md	line 234: record section:["Agent execution loop","Retry"] relies on source that changed since acknowledgement
+evidence_changed	crates/agent-runtime/knowledge/execution.md	line 268: record section:["Agent execution loop","Compaction"] relies on source that changed since acknowledgement
+evidence_changed	crates/agent-runtime/knowledge/execution.md	line 83: record section:["Agent execution loop","Run slot"] relies on source that changed since acknowledgement
+evidence_changed	crates/agent-runtime/knowledge/README.md	line 19: record row:crates/agent-runtime/knowledge/execution.md relies on source that changed since acknowledgement
+evidence_changed	crates/agent-runtime/knowledge/README.md	line 21: record row:crates/agent-services/knowledge/sessions.md relies on source that changed since acknowledgement
+evidence_changed	crates/agent-runtime/knowledge/README.md	line 24: record row:crates/agent/knowledge/profiles.md relies on source that changed since acknowledgement
+evidence_changed	crates/agent-runtime/knowledge/README.md	line 26: record row:crates/agent-knowledge/knowledge/repository-knowledge.md relies on source that changed since acknowledgement
+evidence_changed	crates/agent-services/knowledge/sessions.md	line 10: record section:["Session storage and history"] relies on source that changed since acknowledgement
+evidence_changed	crates/agent-services/knowledge/sessions.md	line 104: record section:["Session storage and history","Where a session lives"] relies on source that changed since acknowledgement
+evidence_changed	crates/agent-services/knowledge/sessions.md	line 12: record section:["Session storage and history","Storage traits"] relies on source that changed since acknowledgement
+evidence_changed	crates/agent-services/knowledge/sessions.md	line 34: record section:["Session storage and history","Storage traits","Content store, journal keys and maintenance"] relies on source that changed since acknowledgement
+evidence_changed	crates/agent-services/knowledge/sessions.md	line 60: record section:["Session storage and history","Storage traits","Deleting a session and its stored copy"] relies on source that changed since acknowledgement
+evidence_changed	crates/agent-services/knowledge/sessions.md	line 82: record section:["Session storage and history","Three compaction layers"] relies on source that changed since acknowledgement
+evidence_changed	crates/agent-services/knowledge/sessions.md	line 96: record section:["Session storage and history","Run leases and abandoned runs"] relies on source that changed since acknowledgement
+evidence_changed	crates/agent-services/knowledge/tools.md	line 10: record section:["Tool system"] relies on source that changed since acknowledgement
+evidence_changed	crates/agent-services/knowledge/tools.md	line 12: record section:["Tool system","The Tool trait"] relies on source that changed since acknowledgement
+evidence_changed	crates/agent-services/knowledge/tools.md	line 35: record section:["Tool system","Effective arguments"] relies on source that changed since acknowledgement
+evidence_changed	crates/agent-services/knowledge/tools.md	line 45: record section:["Tool system","Validation"] relies on source that changed since acknowledgement
+evidence_changed	crates/agent-services/knowledge/tools.md	line 52: record section:["Tool system","File access and scheduling"] relies on source that changed since acknowledgement
+evidence_changed	crates/agent-services/knowledge/tools.md	line 65: record section:["Tool system","Tools worth knowing"] relies on source that changed since acknowledgement
+evidence_changed	crates/agent/knowledge/profiles.md	line 101: record section:["Agent profiles","Materialization and the runtime manager"] relies on source that changed since acknowledgement
+evidence_changed	crates/agent/knowledge/profiles.md	line 120: record section:["Agent profiles","Reload"] relies on source that changed since acknowledgement
+evidence_changed	crates/agent/knowledge/profiles.md	line 131: record section:["Agent profiles","Session binding"] relies on source that changed since acknowledgement
+evidence_changed	crates/agent/knowledge/profiles.md	line 17: record section:["Agent profiles","Where the code lives"] relies on source that changed since acknowledgement
+evidence_changed	crates/agent/knowledge/profiles.md	line 36: record section:["Agent profiles","Catalog sources and listing"] relies on source that changed since acknowledgement
+evidence_changed	crates/agent/knowledge/profiles.md	line 57: record section:["Agent profiles","Fingerprints"] relies on source that changed since acknowledgement
+evidence_changed	crates/agent/knowledge/profiles.md	line 64: record section:["Agent profiles","Provider modes and locks"] relies on source that changed since acknowledgement
+evidence_entry_orphaned	crates/agent-runtime/knowledge/README.md	evidence entry row:crates/agent-runtime/knowledge/config.md matches no record in the document
+evidence_entry_orphaned	crates/agent-runtime/knowledge/README.md	evidence entry row:crates/agent-runtime/knowledge/delegation.md matches no record in the document
+evidence_file_orphaned	crates/agent-runtime/knowledge/config.md	an evidence file exists for a document that is not indexed (moved, deleted or excluded)
+evidence_file_orphaned	crates/agent-runtime/knowledge/delegation.md	an evidence file exists for a document that is not indexed (moved, deleted or excluded)
+evidence_unverified	crates/agent-knowledge/knowledge/repository-knowledge.md	line 35: record section:["Repository knowledge delivery","Automatic delivery"] changed since it was acknowledged
+evidence_unverified	crates/agent-runtime/knowledge/execution.md	line 16: record section:["Agent execution loop","Stages and steps"] changed since it was acknowledged
+evidence_unverified	crates/agent-runtime/knowledge/README.md	line 8: record section:["querymt-agent knowledge map"] changed since it was acknowledged
+evidence_unverified	crates/agent-services/knowledge/sessions.md	line 112: record section:["Session storage and history","Providers"] changed since it was acknowledged
+evidence_unverified	crates/agent/knowledge/profiles.md	line 10: record section:["Agent profiles"] changed since it was acknowledged
+evidence_unverified	crates/agent/knowledge/profiles.md	line 147: record section:["Agent profiles","Invariants"] changed since it was acknowledged
+evidence_unverified	crates/agent/knowledge/profiles.md	line 26: record section:["Agent profiles","Profile file format"] changed since it was acknowledged
+knowledge_path_unmatched	crates/agent-mesh/knowledge/mesh.md	`crates/agent-mesh/src/api/*.rs` matches no indexed file
+knowledge_path_unmatched	crates/agent-mesh/knowledge/mesh.md	`crates/agent-mesh/src/control/*.rs` matches no indexed file
+knowledge_path_unmatched	crates/agent-mesh/knowledge/mesh.md	`crates/agent-mesh/src/handle/*.rs` matches no indexed file
+knowledge_path_unmatched	crates/agent-providers/knowledge/providers.md	`crates/agent-providers/src/*.rs` matches no indexed file
+knowledge_path_unmatched	crates/agent-providers/knowledge/providers.md	`crates/agent-providers/src/auth/*.rs` matches no indexed file
+knowledge_path_unmatched	crates/agent-providers/knowledge/providers.md	`crates/agent-providers/src/auth/service/*.rs` matches no indexed file
+knowledge_path_unmatched	crates/agent-providers/knowledge/providers.md	`crates/agent-providers/src/recipes/*.rs` matches no indexed file

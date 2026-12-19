@@ -19,7 +19,7 @@ gate_fingerprint = "985e6fcb143a079c9aea1a8fe6ef8e00"
 
 # Directories whose rendered map size the replay reports.
 map_scopes = [
-  "crates/agent-runtime/src/agent/execution",
+  "crates/agent-kernel/src/agent/execution",
   "crates/agent-core/src/session",
   "crates/agent-services/src/tools",
 ]
@@ -46,7 +46,7 @@ id = "dev-nav-waves"
 split = "dev"
 class = "navigation"
 text = "where is plan_waves defined"
-expect = ["crates/agent-runtime/src/agent/execution/wave_plan.rs", "crates/agent-runtime/knowledge/execution.md"]
+expect = ["crates/agent-kernel/src/agent/execution/wave_plan.rs", "crates/agent-kernel/knowledge/execution.md"]
 
 [[question]]
 id = "dev-nav-lease"
@@ -69,7 +69,7 @@ id = "dev-con-retry"
 split = "dev"
 class = "conceptual"
 text = "how does the execution loop retry transient provider errors"
-expect = ["crates/agent-runtime/knowledge/execution.md"]
+expect = ["crates/agent-kernel/knowledge/execution.md"]
 
 [[question]]
 id = "dev-con-prune"
@@ -92,7 +92,7 @@ id = "dev-free-parallel"
 split = "dev"
 class = "path_free"
 text = "make independent tool calls from one model response run at the same time but keep conflicting file writes ordered"
-expect = ["crates/agent-runtime/knowledge/execution.md", "crates/agent-runtime/src/agent/execution/wave_plan.rs"]
+expect = ["crates/agent-kernel/knowledge/execution.md", "crates/agent-kernel/src/agent/execution/wave_plan.rs"]
 
 [[question]]
 id = "dev-free-args"
@@ -161,7 +161,7 @@ id = "ho-nav-compaction-boundary"
 split = "held_out"
 class = "navigation"
 text = "find filter_to_effective_history"
-expect = ["crates/agent-runtime/src/session/compaction.rs", "crates/agent-services/knowledge/sessions.md"]
+expect = ["crates/agent-kernel/src/session/compaction.rs", "crates/agent-services/knowledge/sessions.md"]
 
 # --- held-out: conceptual -------------------------------------------------
 
@@ -170,7 +170,7 @@ id = "ho-con-permission"
 split = "held_out"
 class = "conceptual"
 text = "in what order do hooks, validation and permission checks run for a tool call"
-expect = ["crates/agent-runtime/knowledge/execution.md"]
+expect = ["crates/agent-kernel/knowledge/execution.md"]
 
 [[question]]
 id = "ho-con-lease-death"
@@ -191,7 +191,7 @@ id = "ho-con-scope"
 split = "held_out"
 class = "conceptual"
 text = "why does a directory search wait only for some writes in the tool scheduler"
-expect = ["crates/agent-services/knowledge/tools.md", "crates/agent-runtime/knowledge/execution.md"]
+expect = ["crates/agent-services/knowledge/tools.md", "crates/agent-kernel/knowledge/execution.md"]
 
 # --- held-out: path-free --------------------------------------------------
 
@@ -200,7 +200,7 @@ id = "ho-free-compaction"
 split = "held_out"
 class = "path_free"
 text = "when the context window fills up, summarize the conversation but never loop forever without progress"
-expect = ["crates/agent-runtime/knowledge/execution.md", "crates/agent-services/knowledge/sessions.md"]
+expect = ["crates/agent-kernel/knowledge/execution.md", "crates/agent-services/knowledge/sessions.md"]
 
 [[question]]
 id = "ho-free-lock"
@@ -261,14 +261,14 @@ id = "dev-parallel"
 split = "dev"
 kind = "parallel"
 prompt = "make independent tool calls from one model response run at the same time but keep conflicting file writes ordered"
-files = ["crates/agent-runtime/src/agent/execution/wave_plan.rs", "crates/agent-services/src/tools/args.rs", "crates/agent-services/src/session/run_lease.rs"]
+files = ["crates/agent-kernel/src/agent/execution/wave_plan.rs", "crates/agent-services/src/tools/args.rs", "crates/agent-services/src/session/run_lease.rs"]
 
 [[scenario]]
 id = "dev-repeat"
 split = "dev"
 kind = "repeat"
 prompt = "how does the execution loop retry transient provider errors"
-files = ["crates/agent-runtime/src/agent/execution/wave_plan.rs"]
+files = ["crates/agent-kernel/src/agent/execution/wave_plan.rs"]
 
 [[scenario]]
 id = "dev-compaction"
@@ -296,4 +296,4 @@ id = "ho-compaction"
 split = "held_out"
 kind = "compaction"
 prompt = "what happens to a run whose process died without completing"
-files = ["crates/agent-runtime/src/agent/execution/wave_plan.rs"]
+files = ["crates/agent-kernel/src/agent/execution/wave_plan.rs"]

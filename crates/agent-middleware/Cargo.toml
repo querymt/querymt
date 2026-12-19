@@ -1,0 +1,41 @@
+[package]
+name = "querymt-agent-middleware"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Built-in middleware of the querymt agent: limits, context management, output-limit recovery, duplicate-call check, parallel-edit guard and agent modes, with their factories and the middleware table"
+
+[lints]
+workspace = true
+
+[lib]
+name = "querymt_agent_middleware"
+path = "src/lib.rs"
+
+[dependencies]
+querymt-agent-kernel = { path = "../agent-kernel" }
+querymt-agent-core = { path = "../agent-core" }
+querymt-agent-config = { path = "../agent-config" }
+querymt-agent-index = { path = "../agent-index" }
+querymt-agent-services = { path = "../agent-services" }
+querymt = { path = "../querymt", default-features = false, features = ["runtime"] }
+anyhow.workspace = true
+arc-swap = "1.7"
+async-trait.workspace = true
+dunce = "1"
+log.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+tokio = { version = "1.0", features = ["full"] }
+tracing = "0.1"
+querymt-workspace-hack = { version = "0.1", path = "../workspace-hack" }
+
+[dev-dependencies]
+querymt-agent-kernel = { path = "../agent-kernel", features = ["test-support"] }
+querymt-agent-core = { path = "../agent-core", features = ["test-support"] }
+querymt-agent-services = { path = "../agent-services", features = ["test-support"] }
+querymt-agent-sqlite = { path = "../agent-sqlite", features = ["test-support"] }
+mockall.workspace = true
+tempfile = "3.0"
+env_logger = "0.11"
+toml.workspace = true

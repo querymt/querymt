@@ -1,0 +1,176 @@
+# runner.sh deciding all; dry-run=0; measuring worktree /Users/wiking/.qmt/worktrees/f75e5920a7749002/01a28519-90a9-71c6-b694-348a6bd33656; log /Users/wiking/.qmt/worktrees/f75e5920a7749002/01a28519-90a9-71c6-b694-348a6bd33656/openspec/changes/split-runtime-into-kernel-and-extensions/measure-10.8/raw-deciding.tsv
+# PYO3_PYTHON=/opt/homebrew/bin/python3.15 (as in 10.1 and 8.10)
+# X = commit ca4852a41; git worktree list | wc -l = 39 (must be the same at the end)
+# session order: 1 X, 2 Y, 3 Y, 4 X
+# session d1: variant X, commit ca4852a41, no compiler cache (env -u RUSTC_WRAPPER -u CARGO_BUILD_RUSTC_WRAPPER on every measured command)
+# worktree /tmp/m10-8-d1-X, empty target /tmp/m10-8-d1-X-target
+# no .cargo in /tmp/.cargo, /private/.cargo, /private/tmp/.cargo
+# CARGO_INCREMENTAL must be unset (exit 7 otherwise)
+# CARGO_BUILD_BUILD_DIR must be unset (exit 7 otherwise)
+# the environment's RUSTC_WRAPPER is not used: every measured command removes it with env -u
+# RUSTC_WORKSPACE_WRAPPER and CARGO_BUILD_RUSTC_WORKSPACE_WRAPPER must be unset (exit 7 otherwise)
+Filesystem      Size    Used   Avail Capacity iused ifree %iused  Mounted on
+/dev/disk3s5   926Gi   779Gi   121Gi    87%    9.4M  1.3G    1%   /System/Volumes/Data
+Preparing worktree (detached HEAD ca4852a41)
+HEAD is now at ca4852a41 Add the measure-10.8 scripts, the Y patch and the dry-run output (task 10.8)
+cargo configs read: /private/tmp/m10-8-d1-X/.cargo/config.toml
+# d1-X cold/t-kernel (output captured) starts 23:17:12
+# wait_idle 23:18:52: load 5.38, processes: none, waited 0 s of 900 s
+# wait_idle 23:19:07: load 4.33, processes: none, waited 15 s of 900 s
+# wait_idle 23:19:22: load 3.74, processes: none, waited 30 s of 900 s
+# wait_idle 23:19:37: load 3.58, processes: none, waited 45 s of 900 s
+# wait_idle 23:19:52: load 4.31, processes: none, waited 60 s of 900 s
+# wait_idle 23:20:07: load 3.79, processes: none, waited 75 s of 900 s
+# wait_idle 23:20:22: load 3.16, processes: none, waited 90 s of 900 s
+# d1-X cold/t-mesh (output captured) starts 23:20:37
+# wait_idle 23:22:36: load 4.77, processes: none, waited 0 s of 900 s
+# wait_idle 23:22:51: load 4.22, processes: none, waited 15 s of 900 s
+# wait_idle 23:23:06: load 3.73, processes: none, waited 30 s of 900 s
+# wait_idle 23:23:21: load 3.11, processes: none, waited 45 s of 900 s
+# wait_idle 23:23:36: load 6.07, processes: none, waited 60 s of 900 s
+# wait_idle 23:23:51: load 5.25, processes: none, waited 75 s of 900 s
+# wait_idle 23:24:06: load 4.29, processes: none, waited 90 s of 900 s
+# wait_idle 23:24:21: load 3.49, processes: none, waited 105 s of 900 s
+# wait_idle 23:24:36: load 3.02, processes: none, waited 120 s of 900 s
+# d1-X cold/t-agent (output captured) starts 23:24:52
+# warm cell: the kernel probe, then t-kernel --no-run and t-mesh --no-run (summed wall is Wk); the probe is reverted after both
+probe kernel: /tmp/m10-8-d1-X/crates/agent-kernel/src/agent/session_actor.rs:53: fn parse_transport_model_id(model_id: &str, fallback_provider: &str) -> (String, String) {
+  single-line fn ... {: True; names 'fn parse_transport_model_id(': True; inside a cfg(test)/test-support item (heuristic): no; file has 8112 lines
+# d1-X probe-kernel/t-kernel (output captured) starts 23:25:59
+# wait_idle 23:26:14: load 3.01, processes: none, waited 0 s of 900 s
+# d1-X probe-kernel/t-mesh (output captured) starts 23:26:29
+# warm-up (Wk-revert; outside Wk and Ws, not used by the Q4 rule): t-kernel --no-run then t-mesh --no-run, nothing edited, before the services probe
+# d1-X Wk-revert/t-kernel (output captured) starts 23:26:45
+# wait_idle 23:26:55: load 3.66, processes: none, waited 0 s of 900 s
+# wait_idle 23:27:10: load 3.19, processes: none, waited 15 s of 900 s
+# d1-X Wk-revert/t-mesh (output captured) starts 23:27:25
+# warm cell: the services probe, then t-kernel --no-run and t-mesh --no-run (summed wall is Ws); the probe is reverted after both
+probe services: /tmp/m10-8-d1-X/crates/agent-services/src/worktree/service.rs:103:     pub fn fresh(binding: WorkspaceBinding) -> Self {
+  single-line fn ... {: True; names 'fn fresh(': True; inside a cfg(test)/test-support item (heuristic): no; file has 4065 lines
+# wait_idle 23:27:39: load 3.06, processes: none, waited 0 s of 900 s
+# d1-X probe-services/t-kernel (output captured) starts 23:27:54
+# d1-X probe-services/t-mesh (output captured) starts 23:28:03
+# no warm-up after the services probe is reverted: the session ends here
+# session d2: variant Y, commit ca4852a41 + y-exclusion.patch, no compiler cache (env -u RUSTC_WRAPPER -u CARGO_BUILD_RUSTC_WRAPPER on every measured command)
+# worktree /tmp/m10-8-d2-Y, empty target /tmp/m10-8-d2-Y-target
+# no .cargo in /tmp/.cargo, /private/.cargo, /private/tmp/.cargo
+# CARGO_INCREMENTAL must be unset (exit 7 otherwise)
+# CARGO_BUILD_BUILD_DIR must be unset (exit 7 otherwise)
+# the environment's RUSTC_WRAPPER is not used: every measured command removes it with env -u
+# RUSTC_WORKSPACE_WRAPPER and CARGO_BUILD_RUSTC_WORKSPACE_WRAPPER must be unset (exit 7 otherwise)
+Filesystem      Size    Used   Avail Capacity iused ifree %iused  Mounted on
+/dev/disk3s5   926Gi   779Gi   121Gi    87%    9.4M  1.3G    1%   /System/Volumes/Data
+# wait_idle 23:28:19: load 3.69, processes: none, waited 0 s of 900 s
+# wait_idle 23:28:35: load 3.54, processes: none, waited 15 s of 900 s
+Preparing worktree (detached HEAD ca4852a41)
+HEAD is now at ca4852a41 Add the measure-10.8 scripts, the Y patch and the dry-run output (task 10.8)
+cargo configs read: /private/tmp/m10-8-d2-Y/.cargo/config.toml
+# d2-Y cold/t-kernel (output captured) starts 23:28:50
+# wait_idle 23:30:23: load 4.36, processes: none, waited 0 s of 900 s
+# wait_idle 23:30:38: load 3.61, processes: none, waited 15 s of 900 s
+# wait_idle 23:30:53: load 3.11, processes: none, waited 30 s of 900 s
+# wait_idle 23:31:09: load 3.10, processes: none, waited 45 s of 900 s
+# wait_idle 23:31:24: load 3.07, processes: none, waited 60 s of 900 s
+# d2-Y cold/t-mesh (output captured) starts 23:31:39
+# wait_idle 23:33:34: load 4.60, processes: none, waited 0 s of 900 s
+# wait_idle 23:33:49: load 3.80, processes: none, waited 15 s of 900 s
+# wait_idle 23:34:04: load 3.69, processes: none, waited 30 s of 900 s
+# wait_idle 23:34:19: load 3.02, processes: none, waited 45 s of 900 s
+# d2-Y cold/t-agent (output captured) starts 23:34:34
+# warm cell: the kernel probe, then t-kernel --no-run and t-mesh --no-run (summed wall is Wk); the probe is reverted after both
+probe kernel: /tmp/m10-8-d2-Y/crates/agent-kernel/src/agent/session_actor.rs:53: fn parse_transport_model_id(model_id: &str, fallback_provider: &str) -> (String, String) {
+  single-line fn ... {: True; names 'fn parse_transport_model_id(': True; inside a cfg(test)/test-support item (heuristic): no; file has 8112 lines
+# wait_idle 23:35:48: load 13.90, processes: cargo-nextest cargo rustc, waited 0 s of 900 s
+# wait_idle 23:36:03: load 11.49, processes: none, waited 15 s of 900 s
+# wait_idle 23:36:18: load 9.38, processes: none, waited 30 s of 900 s
+# wait_idle 23:36:33: load 7.85, processes: none, waited 45 s of 900 s
+# wait_idle 23:36:48: load 9.23, processes: none, waited 60 s of 900 s
+# wait_idle 23:37:03: load 7.41, processes: none, waited 75 s of 900 s
+# wait_idle 23:37:18: load 6.06, processes: none, waited 90 s of 900 s
+# wait_idle 23:37:33: load 5.32, processes: none, waited 105 s of 900 s
+# wait_idle 23:37:48: load 4.52, processes: none, waited 120 s of 900 s
+# wait_idle 23:38:04: load 4.21, processes: none, waited 135 s of 900 s
+# wait_idle 23:38:19: load 4.04, processes: none, waited 150 s of 900 s
+# wait_idle 23:38:34: load 3.60, processes: none, waited 165 s of 900 s
+# wait_idle 23:38:49: load 3.16, processes: none, waited 180 s of 900 s
+# wait_idle 23:39:04: load 3.32, processes: none, waited 195 s of 900 s
+# wait_idle 23:39:19: load 3.14, processes: cargo-nextest, waited 210 s of 900 s
+# wait_idle 23:39:34: load 3.04, processes: cargo-nextest, waited 225 s of 900 s
+# wait_idle 23:39:49: load 2.75, processes: cargo-nextest, waited 240 s of 900 s
+# wait_idle 23:40:04: load 2.73, processes: cargo-nextest, waited 255 s of 900 s
+# wait_idle 23:40:19: load 2.94, processes: cargo-nextest, waited 270 s of 900 s
+# wait_idle 23:40:34: load 2.65, processes: cargo-nextest, waited 285 s of 900 s
+# wait_idle 23:40:49: load 2.59, processes: cargo-nextest, waited 300 s of 900 s
+# d2-Y probe-kernel/t-kernel (output captured) starts 23:41:04
+# wait_idle 23:41:21: load 9.11, processes: cargo rustc, waited 0 s of 900 s
+# wait_idle 23:41:36: load 9.46, processes: none, waited 15 s of 900 s
+# wait_idle 23:41:51: load 7.52, processes: none, waited 30 s of 900 s
+# wait_idle 23:42:06: load 6.61, processes: none, waited 45 s of 900 s
+# wait_idle 23:42:21: load 5.61, processes: none, waited 60 s of 900 s
+# wait_idle 23:42:36: load 4.74, processes: none, waited 75 s of 900 s
+# wait_idle 23:42:51: load 3.84, processes: none, waited 90 s of 900 s
+# wait_idle 23:43:06: load 3.31, processes: cargo-nextest cargo, waited 105 s of 900 s
+# wait_idle 23:43:21: load 3.72, processes: cargo-nextest, waited 120 s of 900 s
+# wait_idle 23:43:36: load 3.34, processes: cargo-nextest, waited 135 s of 900 s
+# wait_idle 23:43:51: load 3.23, processes: cargo-nextest, waited 150 s of 900 s
+# d2-Y probe-kernel/t-mesh (output captured) starts 23:44:06
+# warm-up (Wk-revert; outside Wk and Ws, not used by the Q4 rule): t-kernel --no-run then t-mesh --no-run, nothing edited, before the services probe
+# wait_idle 23:44:26: load 4.43, processes: cargo-nextest cargo rustc, waited 0 s of 900 s
+# wait_idle 23:44:41: load 4.06, processes: none, waited 15 s of 900 s
+# wait_idle 23:44:56: load 4.09, processes: cargo-nextest cargo rustc, waited 30 s of 900 s
+# wait_idle 23:45:11: load 3.84, processes: cargo-nextest, waited 45 s of 900 s
+# wait_idle 23:45:26: load 3.60, processes: cargo-nextest, waited 60 s of 900 s
+# wait_idle 23:45:41: load 3.33, processes: cargo-nextest, waited 75 s of 900 s
+# wait_idle 23:45:56: load 3.23, processes: none, waited 90 s of 900 s
+# d2-Y Wk-revert/t-kernel (output captured) starts 23:46:11
+# d2-Y Wk-revert/t-mesh (output captured) starts 23:46:23
+# warm cell: the services probe, then t-kernel --no-run and t-mesh --no-run (summed wall is Ws); the probe is reverted after both
+probe services: /tmp/m10-8-d2-Y/crates/agent-services/src/worktree/service.rs:103:     pub fn fresh(binding: WorkspaceBinding) -> Self {
+  single-line fn ... {: True; names 'fn fresh(': True; inside a cfg(test)/test-support item (heuristic): no; file has 4065 lines
+# wait_idle 23:46:38: load 3.24, processes: cargo-nextest cargo, waited 0 s of 900 s
+# wait_idle 23:46:53: load 3.86, processes: cargo-nextest, waited 15 s of 900 s
+# wait_idle 23:47:08: load 3.75, processes: cargo-nextest, waited 30 s of 900 s
+# wait_idle 23:47:24: load 3.74, processes: cargo-nextest, waited 45 s of 900 s
+# wait_idle 23:47:39: load 3.50, processes: cargo-nextest, waited 60 s of 900 s
+# wait_idle 23:47:54: load 3.46, processes: cargo-nextest, waited 75 s of 900 s
+# wait_idle 23:48:09: load 4.15, processes: cargo-nextest, waited 90 s of 900 s
+# wait_idle 23:48:24: load 3.45, processes: cargo-nextest, waited 105 s of 900 s
+# wait_idle 23:48:39: load 3.71, processes: none, waited 120 s of 900 s
+# wait_idle 23:48:54: load 4.26, processes: cargo-nextest, waited 135 s of 900 s
+# wait_idle 23:49:09: load 3.89, processes: cargo-nextest, waited 150 s of 900 s
+# wait_idle 23:49:24: load 3.91, processes: cargo-nextest, waited 165 s of 900 s
+# wait_idle 23:49:39: load 3.73, processes: cargo-nextest, waited 180 s of 900 s
+# wait_idle 23:49:54: load 3.63, processes: cargo-nextest, waited 195 s of 900 s
+# wait_idle 23:50:09: load 3.49, processes: cargo-nextest, waited 210 s of 900 s
+# wait_idle 23:50:24: load 3.15, processes: cargo-nextest, waited 225 s of 900 s
+# wait_idle 23:50:39: load 3.70, processes: none, waited 240 s of 900 s
+# wait_idle 23:50:54: load 4.52, processes: none, waited 255 s of 900 s
+# wait_idle 23:51:09: load 4.04, processes: none, waited 270 s of 900 s
+# wait_idle 23:51:25: load 3.53, processes: none, waited 285 s of 900 s
+# wait_idle 23:51:40: load 3.18, processes: none, waited 300 s of 900 s
+# wait_idle 23:51:55: load 2.92, processes: cargo-nextest cargo rustc, waited 315 s of 900 s
+# wait_idle 23:52:10: load 2.95, processes: cargo-nextest, waited 330 s of 900 s
+# wait_idle 23:52:25: load 3.04, processes: cargo-nextest, waited 345 s of 900 s
+# wait_idle 23:52:40: load 2.79, processes: cargo-nextest, waited 360 s of 900 s
+# wait_idle 23:52:55: load 2.68, processes: cargo-nextest, waited 375 s of 900 s
+# wait_idle 23:53:10: load 2.61, processes: cargo-nextest, waited 390 s of 900 s
+# wait_idle 23:53:25: load 2.90, processes: cargo-nextest, waited 405 s of 900 s
+# wait_idle 23:53:40: load 2.84, processes: cargo-nextest, waited 420 s of 900 s
+# wait_idle 23:53:55: load 2.72, processes: cargo-nextest, waited 435 s of 900 s
+# wait_idle 23:54:10: load 5.53, processes: none, waited 450 s of 900 s
+# wait_idle 23:54:25: load 4.81, processes: none, waited 465 s of 900 s
+# wait_idle 23:54:40: load 6.82, processes: none, waited 480 s of 900 s
+# wait_idle 23:54:55: load 6.18, processes: none, waited 495 s of 900 s
+# wait_idle 23:55:11: load 5.19, processes: none, waited 510 s of 900 s
+# wait_idle 23:55:26: load 5.02, processes: cargo-nextest, waited 525 s of 900 s
+# wait_idle 23:55:41: load 4.64, processes: cargo-nextest, waited 540 s of 900 s
+# wait_idle 23:55:56: load 3.84, processes: cargo-nextest, waited 555 s of 900 s
+# wait_idle 23:56:11: load 3.37, processes: cargo-nextest, waited 570 s of 900 s
+# wait_idle 23:56:26: load 2.84, processes: cargo-nextest, waited 585 s of 900 s
+# wait_idle 23:56:41: load 2.67, processes: cargo-nextest, waited 600 s of 900 s
+# wait_idle 23:56:56: load 2.37, processes: cargo-nextest, waited 615 s of 900 s
+# d2-Y probe-services/t-kernel (output captured) starts 23:57:11
+# d2-Y probe-services/t-mesh (output captured) starts 23:57:25
+# no warm-up after the services probe is reverted: the session ends here
+STOP (9): Compile requests of sccache moved during d2 (before: Compile requests 0); the session is not valid; stopping
+cleanup after the stop (exit 9): the paths this run created

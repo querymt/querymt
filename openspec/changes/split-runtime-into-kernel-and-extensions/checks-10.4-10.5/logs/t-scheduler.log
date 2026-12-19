@@ -1,0 +1,53 @@
+   Compiling kameo_actors v0.8.1
+   Compiling querymt-agent-kernel v0.6.0 (/Users/wiking/.qmt/worktrees/f75e5920a7749002/01a28925-a9fa-7401-b6d3-194034b07926/crates/agent-kernel)
+   Compiling querymt-agent-scheduler v0.6.0 (/Users/wiking/.qmt/worktrees/f75e5920a7749002/01a28925-a9fa-7401-b6d3-194034b07926/crates/agent-scheduler)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 29.84s
+────────────
+ Nextest run ID 1ff9de8f-494c-425e-9805-6ebea9f6119c with nextest profile: default
+    Starting 44 tests across 1 binary
+        PASS [   0.023s] ( 1/44) querymt-agent-scheduler log_target_tests::env_logger_filters_match_scheduler_targets
+        PASS [   0.023s] ( 2/44) querymt-agent-scheduler log_target_tests::agent_log_targets_keep_querymt_agent_prefix
+        PASS [   0.023s] ( 3/44) querymt-agent-scheduler scheduler::messages::tests::trigger_now_construction
+        PASS [   0.024s] ( 4/44) querymt-agent-scheduler scheduler::messages::tests::list_schedules_construction
+        PASS [   0.024s] ( 5/44) querymt-agent-scheduler scheduler::messages::tests::add_schedule_construction
+        PASS [   0.024s] ( 6/44) querymt-agent-scheduler scheduler::messages::tests::pause_resume_construction
+        PASS [   0.024s] ( 7/44) querymt-agent-scheduler scheduler::messages::tests::remove_schedule_construction
+        PASS [   0.024s] ( 8/44) querymt-agent-scheduler scheduler::messages::tests::cycle_failed_construction
+        PASS [   0.024s] ( 9/44) querymt-agent-scheduler scheduler::messages::tests::cycle_completed_construction
+        PASS [   0.027s] (10/44) querymt-agent-scheduler log_target_tests::tracing_env_filters_match_scheduler_targets
+        PASS [   0.027s] (11/44) querymt-agent-scheduler scheduler::messages::tests::deadline_reached_construction
+        PASS [   0.014s] (12/44) querymt-agent-scheduler scheduler::unit_tests::event_kind_name_extracts_tag
+        PASS [   0.015s] (13/44) querymt-agent-scheduler scheduler::unit_tests::event_kind_name_works_for_schedule_events
+        PASS [   0.040s] (14/44) querymt-agent-scheduler scheduler::tests::schedule_state_transitions
+        PASS [   0.041s] (15/44) querymt-agent-scheduler scheduler::tests::once_at_schedule_storage_and_max_runs
+        PASS [   0.041s] (16/44) querymt-agent-scheduler scheduler::tests::event_driven_schedule_storage
+        PASS [   0.022s] (17/44) querymt-agent-scheduler scheduler::unit_tests::background_loop_exits_on_token_cancellation
+        PASS [   0.027s] (18/44) querymt-agent-scheduler scheduler::tests::scheduler_lease_acquisition
+        PASS [   0.017s] (19/44) querymt-agent-scheduler scheduler::unit_tests::scheduler_config_defaults
+        PASS [   0.015s] (20/44) querymt-agent-scheduler scheduler::wake::tests::compute_backoff_caps_at_3600
+        PASS [   0.056s] (21/44) querymt-agent-scheduler scheduler::unit_tests::a_late_completion_of_an_earlier_cycle_leaves_the_current_cycle_alone
+        PASS [   0.056s] (22/44) querymt-agent-scheduler scheduler::unit_tests::a_late_failure_of_an_earlier_cycle_leaves_the_current_cycle_alone
+        PASS [   0.029s] (23/44) querymt-agent-scheduler scheduler::unit_tests::timer_scheduler_sends_timeout_message
+        PASS [   0.057s] (24/44) querymt-agent-scheduler scheduler::unit_tests::a_started_cycle_clears_its_deferred_entry_before_backoff
+        PASS [   0.058s] (25/44) querymt-agent-scheduler scheduler::unit_tests::failures_that_name_no_run_are_each_applied
+        PASS [   0.015s] (26/44) querymt-agent-scheduler scheduler::wake::tests::compute_backoff_increases_exponentially
+        PASS [   0.011s] (27/44) querymt-agent-scheduler scheduler::wake::tests::compute_next_run_at_with_jitter_stays_reasonable
+        PASS [   0.012s] (28/44) querymt-agent-scheduler scheduler::wake::tests::compute_next_run_at_minimum_one_second
+        PASS [   0.012s] (29/44) querymt-agent-scheduler scheduler::wake::tests::deadline_queue_insert_and_peek
+        PASS [   0.016s] (30/44) querymt-agent-scheduler scheduler::wake::tests::compute_next_run_at_no_jitter
+        PASS [   0.049s] (31/44) querymt-agent-scheduler scheduler::unit_tests::the_terminal_event_of_a_cycle_is_applied_once
+        PASS [   0.059s] (32/44) querymt-agent-scheduler scheduler::unit_tests::queued_deadline_does_not_fire_before_the_new_deadline
+        PASS [   0.059s] (33/44) querymt-agent-scheduler scheduler::unit_tests::shutdown_token_is_cancelled_on_abort
+        PASS [   0.074s] (34/44) querymt-agent-scheduler scheduler::unit_tests::pause_survives_active_cycle_completion_and_failure_until_resumed
+        PASS [   0.017s] (35/44) querymt-agent-scheduler scheduler::wake::tests::deadline_queue_remove_by_id
+        PASS [   0.062s] (36/44) querymt-agent-scheduler scheduler::unit_tests::peer_pause_and_resume_report_write_errors_without_treating_noops_as_errors
+        PASS [   0.010s] (37/44) querymt-agent-scheduler scheduler::wake::tests::event_accumulator_debounce
+        PASS [   0.078s] (38/44) querymt-agent-scheduler scheduler::unit_tests::deferred_lookup_failure_preserves_firing_and_reports_storage_error
+        PASS [   0.011s] (39/44) querymt-agent-scheduler scheduler::wake::tests::event_accumulator_increment_and_threshold
+        PASS [   0.013s] (40/44) querymt-agent-scheduler scheduler::wake::tests::deadline_queue_remove_nonexistent_is_noop
+        PASS [   0.064s] (41/44) querymt-agent-scheduler scheduler::unit_tests::queued_peer_schedule_mutation_rechecks_authority_and_preserves_storage_errors
+        PASS [   0.013s] (42/44) querymt-agent-scheduler scheduler::wake::tests::event_accumulator_reset
+        PASS [   0.010s] (43/44) querymt-agent-scheduler schedules::tests::typed_state_fields_serialize_unchanged
+        PASS [   0.097s] (44/44) querymt-agent-scheduler scheduler::unit_tests::deferred_peer_delete_blocks_firing_and_rechecks_authority_on_retry
+────────────
+     Summary [   0.122s] 44 tests run: 44 passed, 0 skipped

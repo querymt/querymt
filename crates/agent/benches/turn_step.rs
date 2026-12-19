@@ -26,12 +26,12 @@ use querymt::chat::{ChatMessage, ChatRole, Tool};
 use querymt_agent::acp::protocol::{
     ContentBlock, ImageContent, NewSessionRequest, PromptRequest, TextContent,
 };
-use querymt_agent::agent::{AgentConfigBuilder, LocalAgentHandle, ToolPolicy};
+use querymt_agent::agent::{AgentConfigBuilder, AgentRuntime, ToolPolicy};
 use querymt_agent::model::{AgentMessage, MessagePart};
 use querymt_agent::send_agent::SendAgent;
 use querymt_agent::session::SqliteStorage;
 use querymt_agent::session::store::SessionStore;
-use querymt_agent_runtime::test_utils::{
+use querymt_agent_kernel::test_utils::{
     MockChatResponse, MockLlmProvider, SharedLlmProvider, TestProviderFactory,
     mock_plugin_registry, mock_querymt_tool_call,
 };
@@ -127,7 +127,7 @@ fn provider() -> SharedLlmProvider {
 }
 
 struct Bench {
-    handle: LocalAgentHandle,
+    handle: AgentRuntime,
     store: Arc<dyn SessionStore>,
     cwd: tempfile::TempDir,
     _registry_dir: tempfile::TempDir,
@@ -153,7 +153,7 @@ async fn bench_agent() -> Bench {
     );
     let store = config.provider.history_store();
     Bench {
-        handle: LocalAgentHandle::from_config(config),
+        handle: querymt_agent::local_handle(config),
         store,
         cwd: tempfile::tempdir().expect("cwd"),
         _registry_dir: registry_dir,

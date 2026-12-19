@@ -1900,6 +1900,47 @@ fn escape_closes_the_model_picker_before_the_panel(cx: &mut TestAppContext) {
     assert!(!picker.read_with(cx, |p, _| p.is_open()));
 }
 
+/// The session pane's open list (here the pending quotes) closes on Escape
+/// before the panel does.
+#[gpui_kit::test]
+fn escape_closes_the_quotes_list_before_the_panel(cx: &mut TestAppContext) {
+    let rig = rig(cx);
+    let a = summary("a", "Session A", "idle", "2");
+    rig.summaries(cx, vec![a.clone()]);
+    let key = SessionKey::new("test-agent", "a");
+    cx.update(|cx| {
+        rig.store
+            .update(cx, |s, cx| s.add_quote(&key, "Use SQLite?".into(), cx))
+    });
+    let (window, panel) = rig.open_panel(cx);
+    pick(cx, window, &panel, &a);
+    rig.pump(cx);
+    finish_opening(cx, window);
+    let shown = |cx: &mut TestAppContext, selector: &'static str| {
+        cx.update_window(window, |_, window, cx| window.render_frame(cx))
+            .unwrap();
+        VisualTestContext::from_window(window, cx)
+            .debug_bounds(selector)
+            .is_some()
+    };
+    assert!(shown(cx, "quotes-bubble"));
+    let at = centre(bounds_of(cx, window, "quotes-bubble").expect("the quote count"));
+    VisualTestContext::from_window(window, cx).simulate_click(at, gpui_kit::Modifiers::none());
+    cx.run_until_parked();
+    assert!(shown(cx, "quotes-panel"), "the list is open");
+    cx.update_window(window, |_, window, cx| window.press("escape", cx))
+        .unwrap();
+    cx.run_until_parked();
+    assert!(!closed(cx, &rig), "the first Esc closes the list only");
+    assert!(!shown(cx, "quotes-panel"));
+    assert!(shown(cx, "quotes-bubble"), "the quote is still pending");
+    // With nothing open, Escape closes the panel as before.
+    cx.update_window(window, |_, window, cx| window.press("escape", cx))
+        .unwrap();
+    cx.run_until_parked();
+    assert!(closed(cx, &rig));
+}
+
 fn with_many_models(rig: &Rig, cx: &mut TestAppContext, n: usize) {
     cx.update(|cx| {
         rig.store.update(cx, |s, _| {
@@ -5334,4 +5375,29 @@ mod recipe_details {
             "the sheet stays as it was"
         );
     }
+}
+
+// ---- quotes (change `add-message-quotes`) ----------------------------------
+
+/// Pending quotes belong to their session: the panel shows the same count
+/// the main window would (desktop-message-quotes / Same session in the
+/// quick panel).
+#[gpui_kit::test]
+fn same_session_in_the_quick_panel_shows_its_quotes(cx: &mut TestAppContext) {
+    let rig = rig(cx);
+    let a = summary("a", "Session A", "idle", "2");
+    rig.summaries(cx, vec![a.clone()]);
+    let key = SessionKey::new("test-agent", "a");
+    cx.update(|cx| {
+        rig.store
+            .update(cx, |s, cx| s.add_quote(&key, "Use SQLite?".into(), cx))
+    });
+    let (window, panel) = rig.open_panel(cx);
+    pick(cx, window, &panel, &a);
+    rig.pump(cx);
+    cx.update_window(window, |_, window, cx| window.render_frame(cx))
+        .unwrap();
+    let mut vcx = VisualTestContext::from_window(window, cx);
+    assert!(vcx.debug_bounds("quotes-bubble").is_some());
+    assert!(vcx.debug_bounds("quotes-count-1").is_some());
 }

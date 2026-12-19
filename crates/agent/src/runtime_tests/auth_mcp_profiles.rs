@@ -1,5 +1,5 @@
 #![cfg(feature = "oauth")]
-use crate::auth::service::mcp::tests::{
+use crate::auth::service::mcp::fixtures::{
     MemoryBackend, redirect_query, serve_auth_server, status_of,
 };
 use crate::auth::service::*;

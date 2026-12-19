@@ -3,7 +3,8 @@ use crate::provider_protocol::{
     CancelProviderStreamRequest, GetProviderContractInfo, GetProviderStreamStatus,
     ITEM_AWARE_CHAT_CONTRACT_VERSION, ProviderChatRequest, ProviderChatResponse,
     ProviderContractInfo, ProviderStreamRequest, ProviderStreamStatus, RenewProviderStreamLease,
-    StreamRelayMessage, keep_stream_message_buffered, messages_require_item_aware_contract,
+    STREAM_RELAY_TIMEOUT, StreamRelayMessage, keep_stream_message_buffered,
+    messages_require_item_aware_contract,
 };
 use crate::{RemoteProviderBackend, build_provider_for_request};
 use kameo::Actor;
@@ -17,7 +18,6 @@ use tokio_util::sync::CancellationToken;
 
 mod streams;
 
-pub(crate) const STREAM_RELAY_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(3);
 use streams::{LiveStreams, Owner, Relay, StreamRequest, matching};
 
 #[cfg(feature = "kameo-mesh")]
