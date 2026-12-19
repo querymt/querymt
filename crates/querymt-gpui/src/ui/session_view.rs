@@ -37,6 +37,8 @@ mod chrome;
 mod composer;
 mod items;
 mod quotes;
+#[cfg(test)]
+mod quotes_tests;
 mod render_ctx;
 #[cfg(test)]
 mod split_send_tests;
