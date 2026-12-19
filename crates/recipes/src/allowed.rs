@@ -103,6 +103,9 @@ pub const LOAD_KEYS: &[(&str, Kind)] = &[
     ("moe_cache_cpu_share", Kind::Float),
     ("moe_cache_fit", Kind::Bool),
     ("mmproj_use_gpu", Kind::Bool),
+    // Never load a projector, also not one found in the model's repository: llama.cpp's
+    // `--no-mmproj`. For a model whose projector this provider build cannot load.
+    ("text_only", Kind::Bool),
     ("speculative", Kind::Speculative),
 ];
 

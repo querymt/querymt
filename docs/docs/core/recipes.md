@@ -81,7 +81,7 @@ Measured results are shown with the recipe and never change how it runs.
 - **Sampling:** `temperature`, `top_p`, `min_p`, `top_k`, `repeat_penalty`, `presence_penalty`, `frequency_penalty`, `penalty_last_n`, `max_tokens`.
 - **Reasoning:** `enable_thinking`, `preserve_reasoning`, `thinking_budget`. Not `reasoning_effort`: that is the session's, set in the client for any model, and it replaces a recipe's value, so a recipe is refused when it sets it.
 - **Context and cache:** `n_ctx`, `n_batch`, `n_ubatch`, `flash_attention`, `kv_cache_type_k`, `kv_cache_type_v`, `swa_full`.
-- **Load:** `n_gpu_layers`, `fit`, `fit_min_ctx`, `fit_margin_mib`, `load_mode`, `lazy_mode`, `override_tensor`, `moe_cache_mib`, `moe_cache_cpu_share`, `moe_cache_fit`, `mmproj_use_gpu`.
+- **Load:** `n_gpu_layers`, `fit`, `fit_min_ctx`, `fit_margin_mib`, `load_mode`, `lazy_mode`, `override_tensor`, `moe_cache_mib`, `moe_cache_cpu_share`, `moe_cache_fit`, `mmproj_use_gpu`, `text_only` (never load a projector, also not one found in the model's repository: llama.cpp's `--no-mmproj`).
 - **Speculative decoding:** `speculative` (table) with `type`, `n_max`, `n_min`, `p_min`. The draft model is `model.draft`, never `speculative.model`.
 
 Any other key (for example `model`, `revision`, `system`, `chat_template`, `mmproj_path`, `shards`, `lora`, `devices`, `main_gpu`, `tensor_split`, `n_threads`, `seed`, `log`) is refused, and so is a value of the wrong type. The error names the key, for example `config.system`.
