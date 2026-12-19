@@ -1,13 +1,14 @@
 //! Runtime adapters for post-construction `.agents` activation.
 //!
-//! Delegation target construction lives in runtime `dotagents::target_factory`; this module is
+//! Delegation targets come from `dotagents::plans_from_manifest` and
+//! `querymt_agent_delegation::protocol_targets`; this module is
 //! intentionally separate because activation targets and startup triggering are
 //! runtime lifecycle concerns, not delegation registry concerns.
 
 use std::sync::{Arc, Weak};
 
 use super::profiles::ProfileRuntimeHandle;
-use crate::agent::LocalAgentHandle as AgentHandle;
+use crate::agent::AgentRuntime as AgentHandle;
 use crate::dotagents::{
     DotagentsExecutionTarget, DotagentsExecutionTargetResolver, DotagentsStartupTrigger,
 };
@@ -34,7 +35,7 @@ impl DotagentsExecutionTargetResolver for SingleAgentTargetResolver {
         };
         Some(DotagentsExecutionTarget::new(
             profile_id,
-            handle.scheduler().is_some(),
+            scheduler_available(&handle).await,
         ))
     }
 
@@ -44,8 +45,17 @@ impl DotagentsExecutionTargetResolver for SingleAgentTargetResolver {
         let runtime = profiles.runtime_for_profile(profile_id).await.ok()?;
         Some(DotagentsExecutionTarget::new(
             Some(profile_id.to_string()),
-            runtime.handle().scheduler().is_some(),
+            scheduler_available(&runtime.handle()).await,
         ))
+    }
+}
+
+/// Whether the runtime has a scheduler that can run its schedules, asked of
+/// the runtime's `ScheduleControl` port.
+async fn scheduler_available(handle: &AgentHandle) -> bool {
+    match handle.ports().schedule_control() {
+        Some(control) => control.available().await,
+        None => false,
     }
 }
 
@@ -63,8 +73,13 @@ impl SchedulerStartupTrigger {
 #[async_trait::async_trait]
 impl DotagentsStartupTrigger for SchedulerStartupTrigger {
     async fn trigger_schedule(&self, schedule_public_id: &str) -> Result<(), String> {
-        self.handle
-            .trigger_schedule_now(schedule_public_id)
+        let control = self
+            .handle
+            .ports()
+            .schedule_control()
+            .ok_or_else(|| "scheduler unavailable".to_string())?;
+        control
+            .trigger(None, schedule_public_id)
             .await
             .map_err(|error| error.to_string())
     }

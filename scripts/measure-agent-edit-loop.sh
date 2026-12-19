@@ -13,7 +13,7 @@
 #
 #   <command...> is either one quoted string (run with `bash -c`) or a plain
 #   argument vector, e.g.
-#     scripts/measure-agent-edit-loop.sh crates/agent-runtime/src/session/compaction.rs \
+#     scripts/measure-agent-edit-loop.sh crates/agent-kernel/src/session/compaction.rs \
 #       shift runtime-shift cargo test -p querymt-agent --features "$AGENT_FEATURES" --lib --tests --no-run
 #
 # Environment:

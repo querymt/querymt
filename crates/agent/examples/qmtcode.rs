@@ -43,6 +43,8 @@
 //! ```
 
 use clap::{ArgAction, ArgGroup, Parser};
+#[cfg(feature = "remote")]
+use querymt_agent::agent::remote::RemoteMeshExt as _;
 use querymt_agent::prelude::*;
 use querymt_agent::profiles::{
     DEFAULT_EMBEDDED_PROFILE_KEY, LocalProfileCatalog, ProfileCatalog, ProfileConfigKind,
@@ -759,9 +761,7 @@ async fn run(
                 eprintln!("Joined mesh: peer_id={}", mesh.peer_id());
                 register_mesh_actors(&runner, &mesh).await;
                 runner.handle().set_mesh(mesh.clone());
-                if let Some(manager) = runner.profiles() {
-                    manager.set_mesh(mesh).await;
-                }
+                runner.set_profiles_mesh(mesh).await;
                 mesh_runtime = Some(runtime);
             }
             Err(e) => {
@@ -934,9 +934,7 @@ async fn run(
 
                 register_mesh_actors(&runner, &mesh).await;
                 runner.handle().set_mesh(mesh.clone());
-                if let Some(manager) = runner.profiles() {
-                    manager.set_mesh(mesh).await;
-                }
+                runner.set_profiles_mesh(mesh).await;
                 mesh_runtime = Some(runtime);
             }
             Err(e) => {

@@ -1,0 +1,45 @@
+   Compiling querymt-agent-worktree v0.6.0 (/Users/wiking/.qmt/worktrees/f75e5920a7749002/01a28925-a9fa-7401-b6d3-194034b07926/crates/agent-worktree)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 6.13s
+────────────
+ Nextest run ID 83f191a8-7a26-434e-af13-10a2efd83ba2 with nextest profile: default
+    Starting 38 tests across 1 binary
+        PASS [   0.025s] ( 1/38) querymt-agent-worktree native_command_tests::rejects_malformed_merge_commands
+        PASS [   0.025s] ( 2/38) querymt-agent-worktree native_command_tests::archive_and_remove_together_are_rejected
+        PASS [   0.025s] ( 3/38) querymt-agent-worktree native_command_tests::parses_merge_commands
+        PASS [   0.026s] ( 4/38) querymt-agent-worktree native_command_tests::advertised_subcommands_are_accepted
+        PASS [   0.026s] ( 5/38) querymt-agent-worktree log_target_tests::agent_log_targets_keep_querymt_agent_prefix
+        PASS [   0.026s] ( 6/38) querymt-agent-worktree native_command_tests::parses_every_supported_command
+        PASS [   0.026s] ( 7/38) querymt-agent-worktree native_command_tests::rejects_malformed_and_forced_commands
+        PASS [   0.103s] ( 8/38) querymt-agent-worktree worktree_binding_tests::invalid_fork_request_copies_no_conversation
+        PASS [   0.129s] ( 9/38) querymt-agent-worktree worktree_binding_tests::failed_isolated_new_session_cannot_resume_in_the_source_checkout
+        PASS [   0.152s] (10/38) querymt-agent-worktree worktree_binding_tests::duplicate_writable_owner_fails_closed
+        PASS [   0.129s] (11/38) querymt-agent-worktree worktree_binding_tests::isolated_new_session_binds_the_worktree_cwd_and_persists_the_association
+        PASS [   0.144s] (12/38) querymt-agent-worktree worktree_binding_tests::injected_owner_binding_failure_compensates_and_stays_non_runnable
+        PASS [   0.143s] (13/38) querymt-agent-worktree worktree_binding_tests::isolated_fork_from_local_source_uses_the_source_checkout
+        PASS [   0.171s] (14/38) querymt-agent-worktree worktree_binding_tests::crash_after_owner_binding_is_recovered_without_duplicate_owners
+        PASS [   0.164s] (15/38) querymt-agent-worktree worktree_binding_tests::isolated_fork_inherits_isolation_without_metadata
+        PASS [   0.174s] (16/38) querymt-agent-worktree worktree_binding_tests::isolated_fork_allocates_its_own_workspace_with_current_contents
+        PASS [   0.202s] (17/38) querymt-agent-worktree worktree_binding_tests::failed_fork_creation_recovers_through_the_retry_path
+        PASS [   0.215s] (18/38) querymt-agent-worktree worktree_binding_tests::fork_persists_execution_cwd_consistently_with_its_workspace_binding
+        PASS [   0.220s] (19/38) querymt-agent-worktree worktree_binding_tests::indexes_are_scoped_per_workspace_not_repository
+        PASS [   0.108s] (20/38) querymt-agent-worktree worktree_binding_tests::legacy_local_fork_stays_local
+        PASS [   0.242s] (21/38) querymt-agent-worktree worktree_binding_tests::fork_workspace_supplies_its_own_cwd_and_files_to_consumers
+        PASS [   0.218s] (22/38) querymt-agent-worktree worktree_binding_tests::isolated_delegate_store_links_to_source_objects
+        PASS [   0.133s] (23/38) querymt-agent-worktree worktree_binding_tests::isolated_new_session_can_include_current_working_tree_changes
+        PASS [   0.113s] (24/38) querymt-agent-worktree worktree_binding_tests::load_uses_the_persisted_binding_and_rejects_conflicting_cwd
+        PASS [   0.107s] (25/38) querymt-agent-worktree worktree_binding_tests::local_fork_of_managed_source_fails_before_copy
+        PASS [   0.109s] (26/38) querymt-agent-worktree worktree_binding_tests::local_creation_cannot_attach_to_owned_managed_checkout
+        PASS [   0.114s] (27/38) querymt-agent-worktree worktree_binding_tests::local_requests_preserve_existing_behavior
+        PASS [   0.101s] (28/38) querymt-agent-worktree worktree_binding_tests::mcp_root_mismatch_rejects_startup_and_releases_the_workspace
+        PASS [   0.102s] (29/38) querymt-agent-worktree worktree_binding_tests::missing_checkout_fails_closed_on_load_and_resume
+        PASS [   0.168s] (30/38) querymt-agent-worktree worktree_binding_tests::lineage_source_nests_the_session_without_granting_checkout_sharing
+        PASS [   0.091s] (31/38) querymt-agent-worktree worktree_binding_tests::resume_uses_the_persisted_binding_and_rejects_conflicting_cwd
+        PASS [   0.082s] (32/38) querymt-agent-worktree worktree_binding_tests::successful_isolated_new_session_releases_its_barrier
+        PASS [   0.131s] (33/38) querymt-agent-worktree worktree_binding_tests::preallocated_delegate_is_bound_before_runtime_startup
+        PASS [   0.150s] (34/38) querymt-agent-worktree worktree_binding_tests::nested_shared_delegation_attaches_through_the_owner_chain
+        PASS [   0.129s] (35/38) querymt-agent-worktree worktree_binding_tests::shared_children_validate_mcp_roots_inside_managed_checkouts
+        PASS [   0.105s] (36/38) querymt-agent-worktree worktree_binding_tests::two_sessions_resolve_identical_relative_paths_differently
+        PASS [   0.135s] (37/38) querymt-agent-worktree worktree_binding_tests::resumed_delegate_session_links_its_store
+        PASS [   0.165s] (38/38) querymt-agent-worktree worktree_binding_tests::parent_undo_excludes_isolated_fork_and_fork_undo_redo_works_after_restart
+────────────
+     Summary [   0.381s] 38 tests run: 38 passed, 0 skipped

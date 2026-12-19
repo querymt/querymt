@@ -1,0 +1,12 @@
+# runner.sh deciding all; dry-run=0; measuring worktree /Users/wiking/.qmt/worktrees/f75e5920a7749002/01a28519-90a9-71c6-b694-348a6bd33656; log /Users/wiking/.qmt/worktrees/f75e5920a7749002/01a28519-90a9-71c6-b694-348a6bd33656/openspec/changes/split-runtime-into-kernel-and-extensions/measure-10.8/raw-deciding.tsv
+# PYO3_PYTHON=/opt/homebrew/bin/python3.15 (as in 10.1 and 8.10)
+# X = commit ca4852a41; git worktree list | wc -l = 39 (must be the same at the end)
+# session order: 1 X, 2 Y, 3 Y, 4 X
+# session d1: variant X, commit ca4852a41, no compiler cache (env -u RUSTC_WRAPPER -u CARGO_BUILD_RUSTC_WRAPPER on every measured command)
+# worktree /tmp/m10-8-d1-X, empty target /tmp/m10-8-d1-X-target
+# no .cargo in /tmp/.cargo, /private/.cargo, /private/tmp/.cargo
+# CARGO_INCREMENTAL must be unset (exit 7 otherwise)
+# CARGO_BUILD_BUILD_DIR must be unset (exit 7 otherwise)
+# the environment's RUSTC_WRAPPER is not used: every measured command removes it with env -u
+# RUSTC_WORKSPACE_WRAPPER and CARGO_BUILD_RUSTC_WORKSPACE_WRAPPER must be unset (exit 7 otherwise)
+STOP (7): no sccache process in ps: the server is not running and this script does not start it

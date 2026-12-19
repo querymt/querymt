@@ -1,0 +1,135 @@
+# Previews of quoting a message (change `add-message-quotes`): the text
+# menu with Quote, and the list of pending quotes with one commented and one
+# plain quote.
+version = 1
+name = "message-quotes"
+fps = 30
+size = [1280, 800]
+theme = "dark"
+accent = "orange"
+# 120: the text menu (Copy, Select all, Quote); 240: the quotes list; 300: the
+# sent message, quotes first, then a rule and the typed text.
+stills = [120, 240, 300]
+
+[world]
+kind = "fixture"
+agent_title = "qmtcode"
+cwd = "/workspace/demo"
+model = "anthropic:claude-sonnet-4-5"
+models = [{ id = "anthropic:claude-sonnet-4-5", label = "Claude Sonnet 4.5", provider = "anthropic" }]
+session = { id = "film", title = "Cache store" }
+
+[[step]]
+at = 0.3
+click = "composer-input"
+
+[[step]]
+after = 0.1
+type = "Which store should the cache layer use?"
+cps = 60
+
+[[step]]
+after = 0.1
+press = "enter"
+
+[[step]]
+after = 0.1
+state = "running"
+
+[[step]]
+after = 0.1
+stream = """Should the cache live in SQLite or in Postgres?
+
+SQLite keeps everything in one file and needs no server.
+
+Postgres handles many writers at once and is already deployed."""
+wps = 40
+
+[[step]]
+after = 0.1
+end_turn = "end_turn"
+
+[[step]]
+at = 3.0
+drag = { from = { at = [356, 158] }, to = { at = [641, 158] } }
+caption = "Select part of a reply"
+
+[[step]]
+at = 3.4
+right_click = { at = [500, 158] }
+caption = "Quote it from the text menu"
+
+[[step]]
+at = 4.3
+press = "down"
+
+[[step]]
+at = 4.4
+press = "down"
+
+[[step]]
+at = 4.5
+press = "down"
+
+[[step]]
+at = 4.6
+press = "enter"
+
+[[step]]
+at = 5.0
+drag = { from = { at = [356, 192] }, to = { at = [702, 192] } }
+
+[[step]]
+at = 5.3
+right_click = { at = [500, 192] }
+
+[[step]]
+at = 5.6
+press = "down"
+
+[[step]]
+at = 5.7
+press = "down"
+
+[[step]]
+at = 5.8
+press = "down"
+
+[[step]]
+at = 5.9
+press = "enter"
+
+[[step]]
+at = 6.3
+# The count pill by the composer opens the list.
+click = { at = [378, 635] }
+caption = "Comment on a quote in the list"
+
+[[step]]
+at = 6.6
+# The first quote's comment field.
+click = { at = [430, 512] }
+
+[[step]]
+at = 6.8
+type = "No server to run, so SQLite fits."
+cps = 40
+
+[[step]]
+at = 8.3
+# Escape leaves the comment for the composer.
+press = "escape"
+
+[[step]]
+at = 8.5
+type = "Either is fine for a first version?"
+cps = 80
+
+[[step]]
+at = 9.2
+press = "enter"
+caption = "Quotes go first, then the message"
+
+[[step]]
+at = 10.5
+end = true

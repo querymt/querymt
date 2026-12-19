@@ -14476,7 +14476,7 @@ dependencies = [
 
 [[package]]
 name = "qmacp"
-version = "1.2.0"
+version = "2.0.0"
 dependencies = [
  "agent-client-protocol",
  "anyhow",
@@ -14499,7 +14499,7 @@ dependencies = [
 
 [[package]]
 name = "qmcp"
-version = "1.2.0"
+version = "2.0.0"
 dependencies = [
  "anyhow",
  "axum",
@@ -14527,7 +14527,7 @@ dependencies = [
 
 [[package]]
 name = "qmt-alibaba"
-version = "1.2.0"
+version = "2.0.0"
 dependencies = [
  "extism-pdk",
  "http 1.6.0",
@@ -14542,7 +14542,7 @@ dependencies = [
 
 [[package]]
 name = "qmt-anthropic"
-version = "1.2.0"
+version = "2.0.0"
 dependencies = [
  "base64 0.23.1",
  "extism-pdk",
@@ -14559,7 +14559,7 @@ dependencies = [
 
 [[package]]
 name = "qmt-codex"
-version = "1.2.0"
+version = "2.0.0"
 dependencies = [
  "base64 0.23.1",
  "extism-pdk",
@@ -14578,7 +14578,7 @@ dependencies = [
 
 [[package]]
 name = "qmt-deepseek"
-version = "1.2.0"
+version = "2.0.0"
 dependencies = [
  "extism-pdk",
  "http 1.6.0",
@@ -14593,7 +14593,7 @@ dependencies = [
 
 [[package]]
 name = "qmt-google"
-version = "1.2.0"
+version = "2.0.0"
 dependencies = [
  "base64 0.23.1",
  "extism-pdk",
@@ -14609,7 +14609,7 @@ dependencies = [
 
 [[package]]
 name = "qmt-groq"
-version = "1.2.0"
+version = "2.0.0"
 dependencies = [
  "extism-pdk",
  "http 1.6.0",
@@ -14624,7 +14624,7 @@ dependencies = [
 
 [[package]]
 name = "qmt-izwi"
-version = "1.2.0"
+version = "2.0.0"
 dependencies = [
  "async-trait",
  "base64 0.23.1",
@@ -14640,7 +14640,7 @@ dependencies = [
 
 [[package]]
 name = "qmt-kimi-code"
-version = "1.2.0"
+version = "2.0.0"
 dependencies = [
  "extism-pdk",
  "http 1.6.0",
@@ -14657,7 +14657,7 @@ dependencies = [
 
 [[package]]
 name = "qmt-llama-cpp"
-version = "1.2.0"
+version = "2.0.0"
 dependencies = [
  "async-trait",
  "chrono",
@@ -14689,7 +14689,7 @@ dependencies = [
 
 [[package]]
 name = "qmt-mistral"
-version = "1.2.0"
+version = "2.0.0"
 dependencies = [
  "extism-pdk",
  "http 1.6.0",
@@ -14704,7 +14704,7 @@ dependencies = [
 
 [[package]]
 name = "qmt-moonshot"
-version = "1.2.0"
+version = "2.0.0"
 dependencies = [
  "extism-pdk",
  "http 1.6.0",
@@ -14719,7 +14719,7 @@ dependencies = [
 
 [[package]]
 name = "qmt-mrs"
-version = "1.2.0"
+version = "2.0.0"
 dependencies = [
  "async-trait",
  "futures",
@@ -14737,7 +14737,7 @@ dependencies = [
 
 [[package]]
 name = "qmt-ollama"
-version = "1.2.0"
+version = "2.0.0"
 dependencies = [
  "base64 0.23.1",
  "extism-pdk",
@@ -14752,7 +14752,7 @@ dependencies = [
 
 [[package]]
 name = "qmt-openai"
-version = "1.2.0"
+version = "2.0.0"
 dependencies = [
  "base64 0.23.1",
  "either",
@@ -14770,7 +14770,7 @@ dependencies = [
 
 [[package]]
 name = "qmt-openrouter"
-version = "1.2.0"
+version = "2.0.0"
 dependencies = [
  "extism-pdk",
  "http 1.6.0",
@@ -14785,7 +14785,7 @@ dependencies = [
 
 [[package]]
 name = "qmt-xai"
-version = "1.2.0"
+version = "2.0.0"
 dependencies = [
  "base64 0.23.1",
  "extism-pdk",
@@ -14802,7 +14802,7 @@ dependencies = [
 
 [[package]]
 name = "qmt-zai"
-version = "1.2.0"
+version = "2.0.0"
 dependencies = [
  "extism-pdk",
  "http 1.6.0",
@@ -14835,7 +14835,7 @@ dependencies = [
 
 [[package]]
 name = "querymt"
-version = "1.2.0"
+version = "2.0.0"
 dependencies = [
  "anyhow",
  "async-trait",
@@ -14882,7 +14882,7 @@ dependencies = [
 
 [[package]]
 name = "querymt-agent"
-version = "1.2.0"
+version = "2.0.0"
 dependencies = [
  "agent-client-protocol",
  "anyhow",
@@ -14903,19 +14903,35 @@ dependencies = [
  "libp2p",
  "log",
  "mime_guess",
+ "mockall",
  "notify",
  "once_cell",
+ "opentelemetry",
  "parking_lot 0.13.0",
  "querymt",
+ "querymt-agent-acp",
+ "querymt-agent-config",
  "querymt-agent-core",
+ "querymt-agent-delegation",
+ "querymt-agent-dotagents",
+ "querymt-agent-hooks",
  "querymt-agent-index",
- "querymt-agent-runtime",
+ "querymt-agent-kernel",
+ "querymt-agent-knowledge",
+ "querymt-agent-mesh",
+ "querymt-agent-middleware",
+ "querymt-agent-protocol-types",
+ "querymt-agent-providers",
+ "querymt-agent-scheduler",
  "querymt-agent-services",
+ "querymt-agent-skills",
  "querymt-agent-sqlite",
+ "querymt-agent-worktree",
  "querymt-provider-common",
  "querymt-remote",
  "querymt-utils",
  "querymt-workspace-hack",
+ "rmp-serde",
  "rusqlite",
  "rust-embed",
  "serde",
@@ -14931,14 +14947,88 @@ dependencies = [
  "toml 1.2.3+spec-1.1.0",
  "tower",
  "tracing",
+ "tracing-subscriber",
+ "typeshare",
  "url",
  "uuid 1.29.3",
  "wasm-bindgen-cli-support",
 ]
 
 [[package]]
+name = "querymt-agent-acp"
+version = "2.0.0"
+dependencies = [
+ "agent-client-protocol",
+ "anyhow",
+ "async-trait",
+ "axum",
+ "env_logger",
+ "futures-util",
+ "hex",
+ "kameo",
+ "log",
+ "opentelemetry",
+ "opentelemetry-semantic-conventions",
+ "opentelemetry_sdk",
+ "querymt",
+ "querymt-agent-core",
+ "querymt-agent-kernel",
+ "querymt-agent-protocol-types",
+ "querymt-agent-services",
+ "querymt-agent-session-core",
+ "querymt-agent-sqlite",
+ "querymt-workspace-hack",
+ "rand 0.10.4",
+ "rusqlite",
+ "serde",
+ "serde_json",
+ "sha2 0.11.1",
+ "tempfile",
+ "time",
+ "tokio",
+ "tokio-util",
+ "tracing",
+ "tracing-opentelemetry",
+ "tracing-subscriber",
+ "typeshare",
+]
+
+[[package]]
+name = "querymt-agent-config"
+version = "2.0.0"
+dependencies = [
+ "anyhow",
+ "env_logger",
+ "futures-util",
+ "gix",
+ "iana-time-zone",
+ "libc",
+ "log",
+ "minijinja 3.1.0",
+ "parking_lot 0.13.0",
+ "querymt",
+ "querymt-agent-core",
+ "querymt-agent-knowledge",
+ "querymt-agent-services",
+ "querymt-remote",
+ "querymt-workspace-hack",
+ "regex",
+ "schemars 1.2.3",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "thiserror 2.0.21",
+ "time",
+ "tokio",
+ "toml 1.2.3+spec-1.1.0",
+ "tracing",
+ "tracing-subscriber",
+ "uuid 1.29.3",
+]
+
+[[package]]
 name = "querymt-agent-core"
-version = "1.2.0"
+version = "2.0.0"
 dependencies = [
  "agent-client-protocol",
  "anyhow",
@@ -14971,8 +15061,115 @@ dependencies = [
 ]
 
 [[package]]
+name = "querymt-agent-delegation"
+version = "2.0.0"
+dependencies = [
+ "agent-client-protocol",
+ "anyhow",
+ "arc-swap",
+ "async-trait",
+ "env_logger",
+ "futures-util",
+ "kameo",
+ "log",
+ "mockall",
+ "once_cell",
+ "opentelemetry",
+ "opentelemetry_sdk",
+ "parking_lot 0.13.0",
+ "querymt",
+ "querymt-agent-config",
+ "querymt-agent-core",
+ "querymt-agent-kernel",
+ "querymt-agent-knowledge",
+ "querymt-agent-middleware",
+ "querymt-agent-protocol-types",
+ "querymt-agent-services",
+ "querymt-agent-sqlite",
+ "querymt-agent-worktree",
+ "querymt-remote",
+ "querymt-workspace-hack",
+ "rmcp",
+ "rusqlite",
+ "schemars 1.2.3",
+ "serde",
+ "serde_json",
+ "sync_wrapper 1.0.2",
+ "tempfile",
+ "thiserror 2.0.21",
+ "time",
+ "tokio",
+ "tokio-stream",
+ "tokio-util",
+ "toml 1.2.3+spec-1.1.0",
+ "tracing",
+ "tracing-opentelemetry",
+ "tracing-subscriber",
+ "uuid 1.29.3",
+]
+
+[[package]]
+name = "querymt-agent-dotagents"
+version = "2.0.0"
+dependencies = [
+ "async-trait",
+ "dirs 7.0.0",
+ "env_logger",
+ "hex",
+ "log",
+ "parking_lot 0.13.0",
+ "querymt",
+ "querymt-agent-config",
+ "querymt-agent-core",
+ "querymt-agent-kernel",
+ "querymt-agent-knowledge",
+ "querymt-agent-services",
+ "querymt-agent-skills",
+ "querymt-agent-sqlite",
+ "querymt-workspace-hack",
+ "rusqlite",
+ "serde_json",
+ "sha2 0.11.1",
+ "tempfile",
+ "time",
+ "tokio",
+ "toml 1.2.3+spec-1.1.0",
+ "tracing",
+ "tracing-subscriber",
+ "uuid 1.29.3",
+]
+
+[[package]]
+name = "querymt-agent-hooks"
+version = "2.0.0"
+dependencies = [
+ "anyhow",
+ "async-trait",
+ "env_logger",
+ "jsonschema",
+ "libc",
+ "log",
+ "querymt",
+ "querymt-agent-config",
+ "querymt-agent-core",
+ "querymt-agent-kernel",
+ "querymt-agent-services",
+ "querymt-workspace-hack",
+ "regex",
+ "schemars 1.2.3",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "thiserror 2.0.21",
+ "time",
+ "tokio",
+ "tracing",
+ "tracing-subscriber",
+]
+
+[[package]]
 name = "querymt-agent-index"
-version = "1.2.0"
+version = "2.0.0"
 dependencies = [
  "arc-swap",
  "gix",
@@ -15024,59 +15221,8 @@ dependencies = [
 ]
 
 [[package]]
-name = "querymt-agent-knowledge"
-version = "1.2.0"
-dependencies = [
- "glob",
- "hex",
- "ignore",
- "libc",
- "querymt-agent-core",
- "querymt-agent-index",
- "querymt-workspace-hack",
- "rusqlite",
- "schemars 1.2.3",
- "serde",
- "serde_json",
- "sha2 0.11.1",
- "tempfile",
- "thiserror 2.0.21",
- "tokio",
- "toml 1.2.3+spec-1.1.0",
- "tracing",
- "unicode-normalization",
-]
-
-[[package]]
-name = "querymt-agent-protocol-types"
-version = "1.2.0"
-dependencies = [
- "agent-client-protocol-schema",
- "querymt",
- "rapidhash",
- "schemars 1.2.3",
- "serde",
- "serde_json",
- "time",
- "typeshare",
-]
-
-[[package]]
-name = "querymt-agent-py"
-version = "1.2.0"
-dependencies = [
- "anyhow",
- "pyo3",
- "pyo3-async-runtimes",
- "querymt-agent",
- "serde",
- "serde_json",
- "tokio",
-]
-
-[[package]]
-name = "querymt-agent-runtime"
-version = "1.2.0"
+name = "querymt-agent-kernel"
+version = "2.0.0"
 dependencies = [
  "agent-client-protocol",
  "anyhow",
@@ -15090,7 +15236,6 @@ dependencies = [
  "futures-util",
  "gix",
  "glob",
- "gray_matter",
  "hex",
  "http 1.6.0",
  "iana-time-zone",
@@ -15098,9 +15243,7 @@ dependencies = [
  "infer",
  "jsonschema",
  "kameo",
- "kameo_actors",
  "libc",
- "libp2p",
  "log",
  "mdq",
  "minijinja 3.1.0",
@@ -15112,6 +15255,7 @@ dependencies = [
  "opentelemetry_sdk",
  "parking_lot 0.13.0",
  "querymt",
+ "querymt-agent-config",
  "querymt-agent-core",
  "querymt-agent-index",
  "querymt-agent-knowledge",
@@ -15119,8 +15263,6 @@ dependencies = [
  "querymt-agent-services",
  "querymt-agent-session-core",
  "querymt-agent-sqlite",
- "querymt-provider-common",
- "querymt-recipes",
  "querymt-remote",
  "querymt-utils",
  "querymt-workspace-hack",
@@ -15153,8 +15295,216 @@ dependencies = [
 ]
 
 [[package]]
+name = "querymt-agent-knowledge"
+version = "2.0.0"
+dependencies = [
+ "glob",
+ "hex",
+ "ignore",
+ "libc",
+ "querymt-agent-core",
+ "querymt-agent-index",
+ "querymt-workspace-hack",
+ "rusqlite",
+ "schemars 1.2.3",
+ "serde",
+ "serde_json",
+ "sha2 0.11.1",
+ "tempfile",
+ "thiserror 2.0.21",
+ "tokio",
+ "toml 1.2.3+spec-1.1.0",
+ "tracing",
+ "unicode-normalization",
+]
+
+[[package]]
+name = "querymt-agent-mesh"
+version = "2.0.0"
+dependencies = [
+ "agent-client-protocol",
+ "anyhow",
+ "arc-swap",
+ "async-trait",
+ "axum",
+ "env_logger",
+ "futures-util",
+ "http 1.6.0",
+ "ignore",
+ "kameo",
+ "libp2p",
+ "log",
+ "mockall",
+ "moka",
+ "parking_lot 0.13.0",
+ "querymt",
+ "querymt-agent-config",
+ "querymt-agent-core",
+ "querymt-agent-index",
+ "querymt-agent-kernel",
+ "querymt-agent-protocol-types",
+ "querymt-agent-providers",
+ "querymt-agent-services",
+ "querymt-agent-session-core",
+ "querymt-agent-sqlite",
+ "querymt-remote",
+ "querymt-workspace-hack",
+ "reqwest 0.13.5",
+ "rmp-serde",
+ "rusqlite",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "thiserror 2.0.21",
+ "time",
+ "tokio",
+ "tokio-util",
+ "toml 1.2.3+spec-1.1.0",
+ "tracing",
+ "tracing-subscriber",
+ "typeshare",
+ "url",
+ "uuid 1.29.3",
+]
+
+[[package]]
+name = "querymt-agent-middleware"
+version = "2.0.0"
+dependencies = [
+ "anyhow",
+ "arc-swap",
+ "async-trait",
+ "dunce",
+ "env_logger",
+ "log",
+ "mockall",
+ "querymt",
+ "querymt-agent-config",
+ "querymt-agent-core",
+ "querymt-agent-index",
+ "querymt-agent-kernel",
+ "querymt-agent-services",
+ "querymt-agent-sqlite",
+ "querymt-workspace-hack",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "tokio",
+ "toml 1.2.3+spec-1.1.0",
+ "tracing",
+]
+
+[[package]]
+name = "querymt-agent-protocol-types"
+version = "2.0.0"
+dependencies = [
+ "agent-client-protocol-schema",
+ "querymt",
+ "rapidhash",
+ "schemars 1.2.3",
+ "serde",
+ "serde_json",
+ "time",
+ "typeshare",
+]
+
+[[package]]
+name = "querymt-agent-providers"
+version = "2.0.0"
+dependencies = [
+ "agent-client-protocol",
+ "anyhow",
+ "arc-swap",
+ "async-trait",
+ "axum",
+ "base64 0.23.1",
+ "dirs 7.0.0",
+ "env_logger",
+ "futures-util",
+ "hex",
+ "http 1.6.0",
+ "kameo",
+ "log",
+ "moka",
+ "opentelemetry",
+ "parking_lot 0.13.0",
+ "querymt",
+ "querymt-agent-config",
+ "querymt-agent-core",
+ "querymt-agent-kernel",
+ "querymt-agent-protocol-types",
+ "querymt-agent-services",
+ "querymt-agent-sqlite",
+ "querymt-provider-common",
+ "querymt-recipes",
+ "querymt-utils",
+ "querymt-workspace-hack",
+ "reqwest 0.13.5",
+ "rmcp",
+ "serde",
+ "serde_json",
+ "sha2 0.11.1",
+ "tempfile",
+ "thiserror 2.0.21",
+ "time",
+ "tokio",
+ "tokio-util",
+ "toml 1.2.3+spec-1.1.0",
+ "tracing",
+ "tracing-opentelemetry",
+ "tracing-subscriber",
+ "typeshare",
+ "url",
+ "uuid 1.29.3",
+]
+
+[[package]]
+name = "querymt-agent-py"
+version = "2.0.0"
+dependencies = [
+ "anyhow",
+ "pyo3",
+ "pyo3-async-runtimes",
+ "querymt-agent",
+ "serde",
+ "serde_json",
+ "tokio",
+]
+
+[[package]]
+name = "querymt-agent-scheduler"
+version = "2.0.0"
+dependencies = [
+ "agent-client-protocol",
+ "async-trait",
+ "env_logger",
+ "futures-util",
+ "kameo",
+ "kameo_actors",
+ "log",
+ "parking_lot 0.13.0",
+ "querymt",
+ "querymt-agent-core",
+ "querymt-agent-kernel",
+ "querymt-agent-protocol-types",
+ "querymt-agent-sqlite",
+ "querymt-workspace-hack",
+ "rusqlite",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "time",
+ "tokio",
+ "tokio-util",
+ "tracing",
+ "tracing-subscriber",
+ "typeshare",
+ "uuid 1.29.3",
+]
+
+[[package]]
 name = "querymt-agent-services"
-version = "1.2.0"
+version = "2.0.0"
 dependencies = [
  "agent-client-protocol",
  "anyhow",
@@ -15216,7 +15566,7 @@ dependencies = [
 
 [[package]]
 name = "querymt-agent-session-core"
-version = "1.2.0"
+version = "2.0.0"
 dependencies = [
  "criterion",
  "proptest",
@@ -15227,8 +15577,43 @@ dependencies = [
 ]
 
 [[package]]
+name = "querymt-agent-skills"
+version = "2.0.0"
+dependencies = [
+ "anyhow",
+ "arc-swap",
+ "async-trait",
+ "base64 0.23.1",
+ "dirs 7.0.0",
+ "env_logger",
+ "gray_matter",
+ "ignore",
+ "jsonschema",
+ "kameo",
+ "log",
+ "parking_lot 0.13.0",
+ "querymt",
+ "querymt-agent-config",
+ "querymt-agent-core",
+ "querymt-agent-index",
+ "querymt-agent-kernel",
+ "querymt-agent-services",
+ "querymt-utils",
+ "querymt-workspace-hack",
+ "rmcp",
+ "serde",
+ "serde_json",
+ "serde_path_to_error",
+ "tempfile",
+ "tokio",
+ "tracing",
+ "tracing-subscriber",
+ "uuid 1.29.3",
+]
+
+[[package]]
 name = "querymt-agent-sqlite"
-version = "1.2.0"
+version = "2.0.0"
 dependencies = [
  "async-trait",
  "log",
@@ -15249,8 +15634,30 @@ dependencies = [
 ]
 
 [[package]]
+name = "querymt-agent-worktree"
+version = "2.0.0"
+dependencies = [
+ "async-trait",
+ "querymt",
+ "querymt-agent-config",
+ "querymt-agent-core",
+ "querymt-agent-index",
+ "querymt-agent-kernel",
+ "querymt-agent-services",
+ "querymt-workspace-hack",
+ "serde",
+ "serde_json",
+ "strum 0.28.0",
+ "tempfile",
+ "time",
+ "tokio",
+ "tracing",
+ "uuid 1.29.3",
+]
+
+[[package]]
 name = "querymt-cli"
-version = "1.2.0"
+version = "2.0.0"
 dependencies = [
  "anyhow",
  "async-trait",
@@ -15280,7 +15687,7 @@ dependencies = [
 
 [[package]]
 name = "querymt-extism-macros"
-version = "1.2.0"
+version = "2.0.0"
 dependencies = [
  "base64 0.23.1",
  "extism-pdk",
@@ -15294,7 +15701,7 @@ dependencies = [
 
 [[package]]
 name = "querymt-gpui"
-version = "1.2.0"
+version = "2.0.0"
 dependencies = [
  "anstyle-parse",
  "ashpd 0.13.13",
@@ -15371,7 +15778,7 @@ dependencies = [
 
 [[package]]
 name = "querymt-keyring-store"
-version = "1.2.0"
+version = "2.0.0"
 dependencies = [
  "apple-native-keyring-store",
  "async-io",
@@ -15395,7 +15802,7 @@ dependencies = [
 
 [[package]]
 name = "querymt-mobile-ffi"
-version = "1.2.0"
+version = "2.0.0"
 dependencies = [
  "anyhow",
  "async-trait",
@@ -15424,7 +15831,7 @@ dependencies = [
 
 [[package]]
 name = "querymt-native-plugin-fixture"
-version = "1.2.0"
+version = "2.0.0"
 dependencies = [
  "async-trait",
  "base64 0.23.1",
@@ -15441,7 +15848,7 @@ dependencies = [
 
 [[package]]
 name = "querymt-provider-common"
-version = "1.2.0"
+version = "2.0.0"
 dependencies = [
  "dirs 7.0.0",
  "hf-hub 1.0.0",
@@ -15456,7 +15863,7 @@ dependencies = [
 
 [[package]]
 name = "querymt-py"
-version = "1.2.0"
+version = "2.0.0"
 dependencies = [
  "anyhow",
  "async-trait",
@@ -15476,7 +15883,7 @@ dependencies = [
 
 [[package]]
 name = "querymt-recipes"
-version = "1.2.0"
+version = "2.0.0"
 dependencies = [
  "async-trait",
  "base64 0.23.1",
@@ -15499,7 +15906,7 @@ dependencies = [
 
 [[package]]
 name = "querymt-remote"
-version = "1.2.0"
+version = "2.0.0"
 dependencies = [
  "anyhow",
  "async-trait",
@@ -15537,7 +15944,7 @@ dependencies = [
 
 [[package]]
 name = "querymt-service-client"
-version = "1.2.0"
+version = "2.0.0"
 dependencies = [
  "oauth2",
  "querymt-utils",
@@ -15551,7 +15958,7 @@ dependencies = [
 
 [[package]]
 name = "querymt-utils"
-version = "1.2.0"
+version = "2.0.0"
 dependencies = [
  "anthropic-auth",
  "anyhow",
@@ -15672,7 +16079,6 @@ dependencies = [
  "kameo",
  "lazy_static",
  "libc",
- "libp2p",
  "libp2p-iroh",
  "linux-raw-sys 0.12.1",
  "litemap",
@@ -15681,7 +16087,6 @@ dependencies = [
  "mime_guess",
  "mio",
  "moka",
- "netlink-proto",
  "noq",
  "noq-proto",
  "num",
@@ -15742,6 +16147,7 @@ dependencies = [
  "siphasher",
  "slab",
  "smallvec 1.16.5",
+ "socket2 0.5.10",
  "spki 0.8.1",
  "stable_deref_trait",
  "subtle",

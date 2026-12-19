@@ -1,0 +1,229 @@
+# runner.sh sccache all; dry-run=1; measuring worktree /Users/wiking/.qmt/worktrees/f75e5920a7749002/01a28519-90a9-71c6-b694-348a6bd33656; log /Users/wiking/.qmt/worktrees/f75e5920a7749002/01a28519-90a9-71c6-b694-348a6bd33656/openspec/changes/split-runtime-into-kernel-and-extensions/measure-10.8/raw-sccache.tsv
+# PYO3_PYTHON=/opt/homebrew/bin/python3.15 (as in 10.1 and 8.10)
++ cargo hakari --version
++ cargo nextest --version
+# stop (exit 7) if either fails
+# X = commit ca4852a41; git worktree list | wc -l = 39 (must be the same at the end)
++ git worktree list
+# session order: 1 X, 2 Y, 3 Y, 4 X (the first of each variant is the warm-up, the second is the measured one)
+# session s1: variant X, commit ca4852a41, wrapper as the environment has it; cold commands only
+# worktree /tmp/m10-8-s1-X, empty target /tmp/m10-8-s1-X-target
++ rustc -V
++ git status --short -- . :\(exclude,glob\)openspec/changes/split-runtime-into-kernel-and-extensions/measure-10.8/raw-\*
+# stop (exit 5) if that output is not empty
+# no .cargo in /tmp/.cargo, /private/.cargo, /private/tmp/.cargo
+# CARGO_INCREMENTAL must be unset (exit 7 otherwise)
+# CARGO_BUILD_BUILD_DIR must be unset (exit 7 otherwise)
+# RUSTC_WRAPPER=sccache
+# stop (exit 7) unless a process named sccache is in ps (the server is not started, stopped, restarted or reconfigured by this script)
++ df -h /tmp
+# stop (exit 6) if the Avail column of df -k /tmp is below 60 GiB (62914560 KiB)
+# wait_idle: uptime 1-minute load < 3 and no cargo/rustc/rustdoc/cargo-nextest in ps; poll 15 s, cap 900 s, then exit 4, nothing measured; each poll that waits prints one progress line (time, load, the blocking processes, seconds waited) to stdout, not to the log
++ pmset -g batt
++ pmset -g
+# stop (exit 7) unless 'pmset -g batt' says 'AC Power' and 'pmset -g' has neither 'lowpowermode 1' nor 'powermode 1' (low power)
++ append to openspec/changes/split-runtime-into-kernel-and-extensions/measure-10.8/raw-sccache.tsv: <date>	<rustc -V>	<load>	ca4852a41	X	session/pmset-batt	<pmset -g batt>
++ append to openspec/changes/split-runtime-into-kernel-and-extensions/measure-10.8/raw-sccache.tsv: <date>	<rustc -V>	<load>	ca4852a41	X	session/pmset-g	<pmset -g, low power mode and power mode lines>
++ append to openspec/changes/split-runtime-into-kernel-and-extensions/measure-10.8/raw-sccache.tsv: <date>	<rustc -V>	<load>	ca4852a41	X	session/start	session=s1 commit=ca4852a41 worktrees=39 no_cache=0
++ git worktree add --detach /tmp/m10-8-s1-X ca4852a41
++ git -C /tmp/m10-8-s1-X status --short
+# stop (exit 5) if that output is not empty
+# stop (exit 7) if a cargo config names build-dir: .cargo/config.toml or .cargo/config of the session worktree and of every parent directory up to /, $CARGO_HOME (default ~/.cargo) config.toml and config; the patterns are build[-_]dir, read by python3
++ sccache --show-stats
++ append the full text to openspec/changes/split-runtime-into-kernel-and-extensions/measure-10.8/raw-sccache-stats.txt under the header "== s1-X before"
++ append to openspec/changes/split-runtime-into-kernel-and-extensions/measure-10.8/raw-sccache.tsv: <date>	<rustc -V>	<load>	ca4852a41	X	sccache/before	<Compile requests, Cache hits, Cache misses, Cache hits rate, Cache errors>
+# wait_idle: uptime 1-minute load < 3 and no cargo/rustc/rustdoc/cargo-nextest in ps; poll 15 s, cap 900 s, then exit 4, nothing measured; each poll that waits prints one progress line (time, load, the blocking processes, seconds waited) to stdout, not to the log
+# power: stop (exit 7) unless pmset -g batt says 'AC Power' and pmset -g has no 'powermode 1' / 'lowpowermode 1'
+# s1-X cold/t-kernel (output captured) starts <HH:MM:SS>
++ bash -c 'cd "$1" && shift && exec /usr/bin/time -l "$@"' _ /tmp/m10-8-s1-X env CARGO_TARGET_DIR=/tmp/m10-8-s1-X-target CARGO_NET_OFFLINE=true cargo t-kernel --no-run 
++ append to openspec/changes/split-runtime-into-kernel-and-extensions/measure-10.8/raw-sccache.tsv: <date>	<rustc -V>	<load>	ca4852a41	X	s1/cold/t-kernel	wall=<s> user=<s> sys=<s> max_rss_bytes=<bytes> compiled_total=<n> querymt_compiled=<n> [<Compiling querymt-* names>] compiling=[<every Compiling line, name@version>] third=[<those without a path>] exit=0
+# wait_idle: uptime 1-minute load < 3 and no cargo/rustc/rustdoc/cargo-nextest in ps; poll 15 s, cap 900 s, then exit 4, nothing measured; each poll that waits prints one progress line (time, load, the blocking processes, seconds waited) to stdout, not to the log
+# power: stop (exit 7) unless pmset -g batt says 'AC Power' and pmset -g has no 'powermode 1' / 'lowpowermode 1'
+# s1-X cold/t-mesh (output captured) starts <HH:MM:SS>
++ bash -c 'cd "$1" && shift && exec /usr/bin/time -l "$@"' _ /tmp/m10-8-s1-X env CARGO_TARGET_DIR=/tmp/m10-8-s1-X-target CARGO_NET_OFFLINE=true cargo t-mesh --no-run 
++ append to openspec/changes/split-runtime-into-kernel-and-extensions/measure-10.8/raw-sccache.tsv: <date>	<rustc -V>	<load>	ca4852a41	X	s1/cold/t-mesh	wall=<s> user=<s> sys=<s> max_rss_bytes=<bytes> compiled_total=<n> querymt_compiled=<n> [<Compiling querymt-* names>] compiling=[<every Compiling line, name@version>] third=[<those without a path>] exit=0
+# wait_idle: uptime 1-minute load < 3 and no cargo/rustc/rustdoc/cargo-nextest in ps; poll 15 s, cap 900 s, then exit 4, nothing measured; each poll that waits prints one progress line (time, load, the blocking processes, seconds waited) to stdout, not to the log
+# power: stop (exit 7) unless pmset -g batt says 'AC Power' and pmset -g has no 'powermode 1' / 'lowpowermode 1'
+# s1-X cold/t-agent (output captured) starts <HH:MM:SS>
++ bash -c 'cd "$1" && shift && exec /usr/bin/time -l "$@"' _ /tmp/m10-8-s1-X env CARGO_TARGET_DIR=/tmp/m10-8-s1-X-target CARGO_NET_OFFLINE=true cargo t-agent --no-run 
++ append to openspec/changes/split-runtime-into-kernel-and-extensions/measure-10.8/raw-sccache.tsv: <date>	<rustc -V>	<load>	ca4852a41	X	s1/cold/t-agent	wall=<s> user=<s> sys=<s> max_rss_bytes=<bytes> compiled_total=<n> querymt_compiled=<n> [<Compiling querymt-* names>] compiling=[<every Compiling line, name@version>] third=[<those without a path>] exit=0
++ du -sh /tmp/m10-8-s1-X-target
++ append to openspec/changes/split-runtime-into-kernel-and-extensions/measure-10.8/raw-sccache.tsv: <date>	<rustc -V>	<load>	ca4852a41	X	size/s1-target	<du -sh /tmp/m10-8-s1-X-target>
++ sccache --show-stats
++ append the full text to openspec/changes/split-runtime-into-kernel-and-extensions/measure-10.8/raw-sccache-stats.txt under the header "== s1-X after"
++ append to openspec/changes/split-runtime-into-kernel-and-extensions/measure-10.8/raw-sccache.tsv: <date>	<rustc -V>	<load>	ca4852a41	X	sccache/after	<Compile requests, Cache hits, Cache misses, Cache hits rate, Cache errors>
++ rm -rf /tmp/m10-8-s1-X-target
++ git worktree remove --force /tmp/m10-8-s1-X
++ rm -rf /tmp/m10-8-s1-X
++ append to openspec/changes/split-runtime-into-kernel-and-extensions/measure-10.8/raw-sccache.tsv: <date>	<rustc -V>	<load>	ca4852a41	X	session/end	session=s1
++ df -k /tmp
+# stop (exit 6) if the available space after the removal minus this session's du of the target (du -sk, in KiB) is below 60 GiB (62914560 KiB)
+# session s2: variant Y, commit ca4852a41 + y-exclusion.patch, wrapper as the environment has it; cold commands only
+# worktree /tmp/m10-8-s2-Y, empty target /tmp/m10-8-s2-Y-target
++ rustc -V
++ git status --short -- . :\(exclude,glob\)openspec/changes/split-runtime-into-kernel-and-extensions/measure-10.8/raw-\*
+# stop (exit 5) if that output is not empty
+# no .cargo in /tmp/.cargo, /private/.cargo, /private/tmp/.cargo
+# CARGO_INCREMENTAL must be unset (exit 7 otherwise)
+# CARGO_BUILD_BUILD_DIR must be unset (exit 7 otherwise)
+# RUSTC_WRAPPER=sccache
+# stop (exit 7) unless a process named sccache is in ps (the server is not started, stopped, restarted or reconfigured by this script)
++ df -h /tmp
+# stop (exit 6) if the Avail column of df -k /tmp is below 60 GiB (62914560 KiB)
+# wait_idle: uptime 1-minute load < 3 and no cargo/rustc/rustdoc/cargo-nextest in ps; poll 15 s, cap 900 s, then exit 4, nothing measured; each poll that waits prints one progress line (time, load, the blocking processes, seconds waited) to stdout, not to the log
++ pmset -g batt
++ pmset -g
+# stop (exit 7) unless 'pmset -g batt' says 'AC Power' and 'pmset -g' has neither 'lowpowermode 1' nor 'powermode 1' (low power)
++ append to openspec/changes/split-runtime-into-kernel-and-extensions/measure-10.8/raw-sccache.tsv: <date>	<rustc -V>	<load>	ca4852a41	Y	session/pmset-batt	<pmset -g batt>
++ append to openspec/changes/split-runtime-into-kernel-and-extensions/measure-10.8/raw-sccache.tsv: <date>	<rustc -V>	<load>	ca4852a41	Y	session/pmset-g	<pmset -g, low power mode and power mode lines>
++ append to openspec/changes/split-runtime-into-kernel-and-extensions/measure-10.8/raw-sccache.tsv: <date>	<rustc -V>	<load>	ca4852a41	Y	session/start	session=s2 commit=ca4852a41 worktrees=39 no_cache=0
++ git worktree add --detach /tmp/m10-8-s2-Y ca4852a41
++ shasum -a 256 /Users/wiking/.qmt/worktrees/f75e5920a7749002/01a28519-90a9-71c6-b694-348a6bd33656/openspec/changes/split-runtime-into-kernel-and-extensions/measure-10.8/y-exclusion.patch
+# stop (exit 7) unless the sha256 equals Y_PATCH_SHA256 = 4d6ff8bcc94afedf8817ead1a068ab20cbac5e0063a9a931fda01f895e54f322 (this dry run computed it: 4d6ff8bcc94afedf8817ead1a068ab20cbac5e0063a9a931fda01f895e54f322)
++ append to openspec/changes/split-runtime-into-kernel-and-extensions/measure-10.8/raw-sccache.tsv: <date>	<rustc -V>	<load>	ca4852a41	Y	patch/sha256	<sha256 of y-exclusion.patch> (expected 4d6ff8bcc94afedf8817ead1a068ab20cbac5e0063a9a931fda01f895e54f322)
++ git -C /tmp/m10-8-s2-Y apply /Users/wiking/.qmt/worktrees/f75e5920a7749002/01a28519-90a9-71c6-b694-348a6bd33656/openspec/changes/split-runtime-into-kernel-and-extensions/measure-10.8/y-exclusion.patch
++ git -C /tmp/m10-8-s2-Y diff --stat
++ append to openspec/changes/split-runtime-into-kernel-and-extensions/measure-10.8/raw-sccache.tsv: <date>	<rustc -V>	<load>	ca4852a41	Y	patch/diffstat	<git diff --stat of the worktree>
++ git -C /tmp/m10-8-s2-Y status --short
+# stop (exit 5) unless that output is exactly the three lines of the patch:  M .config/hakari.toml |  M Cargo.lock |  M crates/workspace-hack/Cargo.toml
+# stop (exit 7) if a cargo config names build-dir: .cargo/config.toml or .cargo/config of the session worktree and of every parent directory up to /, $CARGO_HOME (default ~/.cargo) config.toml and config; the patterns are build[-_]dir, read by python3
++ sccache --show-stats
++ append the full text to openspec/changes/split-runtime-into-kernel-and-extensions/measure-10.8/raw-sccache-stats.txt under the header "== s2-Y before"
++ append to openspec/changes/split-runtime-into-kernel-and-extensions/measure-10.8/raw-sccache.tsv: <date>	<rustc -V>	<load>	ca4852a41	Y	sccache/before	<Compile requests, Cache hits, Cache misses, Cache hits rate, Cache errors>
+# wait_idle: uptime 1-minute load < 3 and no cargo/rustc/rustdoc/cargo-nextest in ps; poll 15 s, cap 900 s, then exit 4, nothing measured; each poll that waits prints one progress line (time, load, the blocking processes, seconds waited) to stdout, not to the log
+# power: stop (exit 7) unless pmset -g batt says 'AC Power' and pmset -g has no 'powermode 1' / 'lowpowermode 1'
+# s2-Y cold/t-kernel (output captured) starts <HH:MM:SS>
++ bash -c 'cd "$1" && shift && exec /usr/bin/time -l "$@"' _ /tmp/m10-8-s2-Y env CARGO_TARGET_DIR=/tmp/m10-8-s2-Y-target CARGO_NET_OFFLINE=true cargo t-kernel --no-run 
++ append to openspec/changes/split-runtime-into-kernel-and-extensions/measure-10.8/raw-sccache.tsv: <date>	<rustc -V>	<load>	ca4852a41	Y	s2/cold/t-kernel	wall=<s> user=<s> sys=<s> max_rss_bytes=<bytes> compiled_total=<n> querymt_compiled=<n> [<Compiling querymt-* names>] compiling=[<every Compiling line, name@version>] third=[<those without a path>] exit=0
+# wait_idle: uptime 1-minute load < 3 and no cargo/rustc/rustdoc/cargo-nextest in ps; poll 15 s, cap 900 s, then exit 4, nothing measured; each poll that waits prints one progress line (time, load, the blocking processes, seconds waited) to stdout, not to the log
+# power: stop (exit 7) unless pmset -g batt says 'AC Power' and pmset -g has no 'powermode 1' / 'lowpowermode 1'
+# s2-Y cold/t-mesh (output captured) starts <HH:MM:SS>
++ bash -c 'cd "$1" && shift && exec /usr/bin/time -l "$@"' _ /tmp/m10-8-s2-Y env CARGO_TARGET_DIR=/tmp/m10-8-s2-Y-target CARGO_NET_OFFLINE=true cargo t-mesh --no-run 
++ append to openspec/changes/split-runtime-into-kernel-and-extensions/measure-10.8/raw-sccache.tsv: <date>	<rustc -V>	<load>	ca4852a41	Y	s2/cold/t-mesh	wall=<s> user=<s> sys=<s> max_rss_bytes=<bytes> compiled_total=<n> querymt_compiled=<n> [<Compiling querymt-* names>] compiling=[<every Compiling line, name@version>] third=[<those without a path>] exit=0
+# wait_idle: uptime 1-minute load < 3 and no cargo/rustc/rustdoc/cargo-nextest in ps; poll 15 s, cap 900 s, then exit 4, nothing measured; each poll that waits prints one progress line (time, load, the blocking processes, seconds waited) to stdout, not to the log
+# power: stop (exit 7) unless pmset -g batt says 'AC Power' and pmset -g has no 'powermode 1' / 'lowpowermode 1'
+# s2-Y cold/t-agent (output captured) starts <HH:MM:SS>
++ bash -c 'cd "$1" && shift && exec /usr/bin/time -l "$@"' _ /tmp/m10-8-s2-Y env CARGO_TARGET_DIR=/tmp/m10-8-s2-Y-target CARGO_NET_OFFLINE=true cargo t-agent --no-run 
++ append to openspec/changes/split-runtime-into-kernel-and-extensions/measure-10.8/raw-sccache.tsv: <date>	<rustc -V>	<load>	ca4852a41	Y	s2/cold/t-agent	wall=<s> user=<s> sys=<s> max_rss_bytes=<bytes> compiled_total=<n> querymt_compiled=<n> [<Compiling querymt-* names>] compiling=[<every Compiling line, name@version>] third=[<those without a path>] exit=0
++ du -sh /tmp/m10-8-s2-Y-target
++ append to openspec/changes/split-runtime-into-kernel-and-extensions/measure-10.8/raw-sccache.tsv: <date>	<rustc -V>	<load>	ca4852a41	Y	size/s2-target	<du -sh /tmp/m10-8-s2-Y-target>
++ sccache --show-stats
++ append the full text to openspec/changes/split-runtime-into-kernel-and-extensions/measure-10.8/raw-sccache-stats.txt under the header "== s2-Y after"
++ append to openspec/changes/split-runtime-into-kernel-and-extensions/measure-10.8/raw-sccache.tsv: <date>	<rustc -V>	<load>	ca4852a41	Y	sccache/after	<Compile requests, Cache hits, Cache misses, Cache hits rate, Cache errors>
++ rm -rf /tmp/m10-8-s2-Y-target
++ git worktree remove --force /tmp/m10-8-s2-Y
++ rm -rf /tmp/m10-8-s2-Y
++ append to openspec/changes/split-runtime-into-kernel-and-extensions/measure-10.8/raw-sccache.tsv: <date>	<rustc -V>	<load>	ca4852a41	Y	session/end	session=s2
++ df -k /tmp
+# stop (exit 6) if the available space after the removal minus this session's du of the target (du -sk, in KiB) is below 60 GiB (62914560 KiB)
+# session s3: variant Y, commit ca4852a41 + y-exclusion.patch, wrapper as the environment has it; cold commands only
+# worktree /tmp/m10-8-s3-Y, empty target /tmp/m10-8-s3-Y-target
++ rustc -V
++ git status --short -- . :\(exclude,glob\)openspec/changes/split-runtime-into-kernel-and-extensions/measure-10.8/raw-\*
+# stop (exit 5) if that output is not empty
+# no .cargo in /tmp/.cargo, /private/.cargo, /private/tmp/.cargo
+# CARGO_INCREMENTAL must be unset (exit 7 otherwise)
+# CARGO_BUILD_BUILD_DIR must be unset (exit 7 otherwise)
+# RUSTC_WRAPPER=sccache
+# stop (exit 7) unless a process named sccache is in ps (the server is not started, stopped, restarted or reconfigured by this script)
++ df -h /tmp
+# stop (exit 6) if the Avail column of df -k /tmp is below 60 GiB (62914560 KiB)
+# wait_idle: uptime 1-minute load < 3 and no cargo/rustc/rustdoc/cargo-nextest in ps; poll 15 s, cap 900 s, then exit 4, nothing measured; each poll that waits prints one progress line (time, load, the blocking processes, seconds waited) to stdout, not to the log
++ pmset -g batt
++ pmset -g
+# stop (exit 7) unless 'pmset -g batt' says 'AC Power' and 'pmset -g' has neither 'lowpowermode 1' nor 'powermode 1' (low power)
++ append to openspec/changes/split-runtime-into-kernel-and-extensions/measure-10.8/raw-sccache.tsv: <date>	<rustc -V>	<load>	ca4852a41	Y	session/pmset-batt	<pmset -g batt>
++ append to openspec/changes/split-runtime-into-kernel-and-extensions/measure-10.8/raw-sccache.tsv: <date>	<rustc -V>	<load>	ca4852a41	Y	session/pmset-g	<pmset -g, low power mode and power mode lines>
++ append to openspec/changes/split-runtime-into-kernel-and-extensions/measure-10.8/raw-sccache.tsv: <date>	<rustc -V>	<load>	ca4852a41	Y	session/start	session=s3 commit=ca4852a41 worktrees=39 no_cache=0
++ git worktree add --detach /tmp/m10-8-s3-Y ca4852a41
++ shasum -a 256 /Users/wiking/.qmt/worktrees/f75e5920a7749002/01a28519-90a9-71c6-b694-348a6bd33656/openspec/changes/split-runtime-into-kernel-and-extensions/measure-10.8/y-exclusion.patch
+# stop (exit 7) unless the sha256 equals Y_PATCH_SHA256 = 4d6ff8bcc94afedf8817ead1a068ab20cbac5e0063a9a931fda01f895e54f322 (this dry run computed it: 4d6ff8bcc94afedf8817ead1a068ab20cbac5e0063a9a931fda01f895e54f322)
++ append to openspec/changes/split-runtime-into-kernel-and-extensions/measure-10.8/raw-sccache.tsv: <date>	<rustc -V>	<load>	ca4852a41	Y	patch/sha256	<sha256 of y-exclusion.patch> (expected 4d6ff8bcc94afedf8817ead1a068ab20cbac5e0063a9a931fda01f895e54f322)
++ git -C /tmp/m10-8-s3-Y apply /Users/wiking/.qmt/worktrees/f75e5920a7749002/01a28519-90a9-71c6-b694-348a6bd33656/openspec/changes/split-runtime-into-kernel-and-extensions/measure-10.8/y-exclusion.patch
++ git -C /tmp/m10-8-s3-Y diff --stat
++ append to openspec/changes/split-runtime-into-kernel-and-extensions/measure-10.8/raw-sccache.tsv: <date>	<rustc -V>	<load>	ca4852a41	Y	patch/diffstat	<git diff --stat of the worktree>
++ git -C /tmp/m10-8-s3-Y status --short
+# stop (exit 5) unless that output is exactly the three lines of the patch:  M .config/hakari.toml |  M Cargo.lock |  M crates/workspace-hack/Cargo.toml
+# stop (exit 7) if a cargo config names build-dir: .cargo/config.toml or .cargo/config of the session worktree and of every parent directory up to /, $CARGO_HOME (default ~/.cargo) config.toml and config; the patterns are build[-_]dir, read by python3
++ sccache --show-stats
++ append the full text to openspec/changes/split-runtime-into-kernel-and-extensions/measure-10.8/raw-sccache-stats.txt under the header "== s3-Y before"
++ append to openspec/changes/split-runtime-into-kernel-and-extensions/measure-10.8/raw-sccache.tsv: <date>	<rustc -V>	<load>	ca4852a41	Y	sccache/before	<Compile requests, Cache hits, Cache misses, Cache hits rate, Cache errors>
+# wait_idle: uptime 1-minute load < 3 and no cargo/rustc/rustdoc/cargo-nextest in ps; poll 15 s, cap 900 s, then exit 4, nothing measured; each poll that waits prints one progress line (time, load, the blocking processes, seconds waited) to stdout, not to the log
+# power: stop (exit 7) unless pmset -g batt says 'AC Power' and pmset -g has no 'powermode 1' / 'lowpowermode 1'
+# s3-Y cold/t-kernel (output captured) starts <HH:MM:SS>
++ bash -c 'cd "$1" && shift && exec /usr/bin/time -l "$@"' _ /tmp/m10-8-s3-Y env CARGO_TARGET_DIR=/tmp/m10-8-s3-Y-target CARGO_NET_OFFLINE=true cargo t-kernel --no-run 
++ append to openspec/changes/split-runtime-into-kernel-and-extensions/measure-10.8/raw-sccache.tsv: <date>	<rustc -V>	<load>	ca4852a41	Y	s3/cold/t-kernel	wall=<s> user=<s> sys=<s> max_rss_bytes=<bytes> compiled_total=<n> querymt_compiled=<n> [<Compiling querymt-* names>] compiling=[<every Compiling line, name@version>] third=[<those without a path>] exit=0
+# wait_idle: uptime 1-minute load < 3 and no cargo/rustc/rustdoc/cargo-nextest in ps; poll 15 s, cap 900 s, then exit 4, nothing measured; each poll that waits prints one progress line (time, load, the blocking processes, seconds waited) to stdout, not to the log
+# power: stop (exit 7) unless pmset -g batt says 'AC Power' and pmset -g has no 'powermode 1' / 'lowpowermode 1'
+# s3-Y cold/t-mesh (output captured) starts <HH:MM:SS>
++ bash -c 'cd "$1" && shift && exec /usr/bin/time -l "$@"' _ /tmp/m10-8-s3-Y env CARGO_TARGET_DIR=/tmp/m10-8-s3-Y-target CARGO_NET_OFFLINE=true cargo t-mesh --no-run 
++ append to openspec/changes/split-runtime-into-kernel-and-extensions/measure-10.8/raw-sccache.tsv: <date>	<rustc -V>	<load>	ca4852a41	Y	s3/cold/t-mesh	wall=<s> user=<s> sys=<s> max_rss_bytes=<bytes> compiled_total=<n> querymt_compiled=<n> [<Compiling querymt-* names>] compiling=[<every Compiling line, name@version>] third=[<those without a path>] exit=0
+# wait_idle: uptime 1-minute load < 3 and no cargo/rustc/rustdoc/cargo-nextest in ps; poll 15 s, cap 900 s, then exit 4, nothing measured; each poll that waits prints one progress line (time, load, the blocking processes, seconds waited) to stdout, not to the log
+# power: stop (exit 7) unless pmset -g batt says 'AC Power' and pmset -g has no 'powermode 1' / 'lowpowermode 1'
+# s3-Y cold/t-agent (output captured) starts <HH:MM:SS>
++ bash -c 'cd "$1" && shift && exec /usr/bin/time -l "$@"' _ /tmp/m10-8-s3-Y env CARGO_TARGET_DIR=/tmp/m10-8-s3-Y-target CARGO_NET_OFFLINE=true cargo t-agent --no-run 
++ append to openspec/changes/split-runtime-into-kernel-and-extensions/measure-10.8/raw-sccache.tsv: <date>	<rustc -V>	<load>	ca4852a41	Y	s3/cold/t-agent	wall=<s> user=<s> sys=<s> max_rss_bytes=<bytes> compiled_total=<n> querymt_compiled=<n> [<Compiling querymt-* names>] compiling=[<every Compiling line, name@version>] third=[<those without a path>] exit=0
++ du -sh /tmp/m10-8-s3-Y-target
++ append to openspec/changes/split-runtime-into-kernel-and-extensions/measure-10.8/raw-sccache.tsv: <date>	<rustc -V>	<load>	ca4852a41	Y	size/s3-target	<du -sh /tmp/m10-8-s3-Y-target>
++ sccache --show-stats
++ append the full text to openspec/changes/split-runtime-into-kernel-and-extensions/measure-10.8/raw-sccache-stats.txt under the header "== s3-Y after"
++ append to openspec/changes/split-runtime-into-kernel-and-extensions/measure-10.8/raw-sccache.tsv: <date>	<rustc -V>	<load>	ca4852a41	Y	sccache/after	<Compile requests, Cache hits, Cache misses, Cache hits rate, Cache errors>
++ rm -rf /tmp/m10-8-s3-Y-target
++ git worktree remove --force /tmp/m10-8-s3-Y
++ rm -rf /tmp/m10-8-s3-Y
++ append to openspec/changes/split-runtime-into-kernel-and-extensions/measure-10.8/raw-sccache.tsv: <date>	<rustc -V>	<load>	ca4852a41	Y	session/end	session=s3
++ df -k /tmp
+# stop (exit 6) if the available space after the removal minus this session's du of the target (du -sk, in KiB) is below 60 GiB (62914560 KiB)
+# session s4: variant X, commit ca4852a41, wrapper as the environment has it; cold commands only
+# worktree /tmp/m10-8-s4-X, empty target /tmp/m10-8-s4-X-target
++ rustc -V
++ git status --short -- . :\(exclude,glob\)openspec/changes/split-runtime-into-kernel-and-extensions/measure-10.8/raw-\*
+# stop (exit 5) if that output is not empty
+# no .cargo in /tmp/.cargo, /private/.cargo, /private/tmp/.cargo
+# CARGO_INCREMENTAL must be unset (exit 7 otherwise)
+# CARGO_BUILD_BUILD_DIR must be unset (exit 7 otherwise)
+# RUSTC_WRAPPER=sccache
+# stop (exit 7) unless a process named sccache is in ps (the server is not started, stopped, restarted or reconfigured by this script)
++ df -h /tmp
+# stop (exit 6) if the Avail column of df -k /tmp is below 60 GiB (62914560 KiB)
+# wait_idle: uptime 1-minute load < 3 and no cargo/rustc/rustdoc/cargo-nextest in ps; poll 15 s, cap 900 s, then exit 4, nothing measured; each poll that waits prints one progress line (time, load, the blocking processes, seconds waited) to stdout, not to the log
++ pmset -g batt
++ pmset -g
+# stop (exit 7) unless 'pmset -g batt' says 'AC Power' and 'pmset -g' has neither 'lowpowermode 1' nor 'powermode 1' (low power)
++ append to openspec/changes/split-runtime-into-kernel-and-extensions/measure-10.8/raw-sccache.tsv: <date>	<rustc -V>	<load>	ca4852a41	X	session/pmset-batt	<pmset -g batt>
++ append to openspec/changes/split-runtime-into-kernel-and-extensions/measure-10.8/raw-sccache.tsv: <date>	<rustc -V>	<load>	ca4852a41	X	session/pmset-g	<pmset -g, low power mode and power mode lines>
++ append to openspec/changes/split-runtime-into-kernel-and-extensions/measure-10.8/raw-sccache.tsv: <date>	<rustc -V>	<load>	ca4852a41	X	session/start	session=s4 commit=ca4852a41 worktrees=39 no_cache=0
++ git worktree add --detach /tmp/m10-8-s4-X ca4852a41
++ git -C /tmp/m10-8-s4-X status --short
+# stop (exit 5) if that output is not empty
+# stop (exit 7) if a cargo config names build-dir: .cargo/config.toml or .cargo/config of the session worktree and of every parent directory up to /, $CARGO_HOME (default ~/.cargo) config.toml and config; the patterns are build[-_]dir, read by python3
++ sccache --show-stats
++ append the full text to openspec/changes/split-runtime-into-kernel-and-extensions/measure-10.8/raw-sccache-stats.txt under the header "== s4-X before"
++ append to openspec/changes/split-runtime-into-kernel-and-extensions/measure-10.8/raw-sccache.tsv: <date>	<rustc -V>	<load>	ca4852a41	X	sccache/before	<Compile requests, Cache hits, Cache misses, Cache hits rate, Cache errors>
+# wait_idle: uptime 1-minute load < 3 and no cargo/rustc/rustdoc/cargo-nextest in ps; poll 15 s, cap 900 s, then exit 4, nothing measured; each poll that waits prints one progress line (time, load, the blocking processes, seconds waited) to stdout, not to the log
+# power: stop (exit 7) unless pmset -g batt says 'AC Power' and pmset -g has no 'powermode 1' / 'lowpowermode 1'
+# s4-X cold/t-kernel (output captured) starts <HH:MM:SS>
++ bash -c 'cd "$1" && shift && exec /usr/bin/time -l "$@"' _ /tmp/m10-8-s4-X env CARGO_TARGET_DIR=/tmp/m10-8-s4-X-target CARGO_NET_OFFLINE=true cargo t-kernel --no-run 
++ append to openspec/changes/split-runtime-into-kernel-and-extensions/measure-10.8/raw-sccache.tsv: <date>	<rustc -V>	<load>	ca4852a41	X	s4/cold/t-kernel	wall=<s> user=<s> sys=<s> max_rss_bytes=<bytes> compiled_total=<n> querymt_compiled=<n> [<Compiling querymt-* names>] compiling=[<every Compiling line, name@version>] third=[<those without a path>] exit=0
+# wait_idle: uptime 1-minute load < 3 and no cargo/rustc/rustdoc/cargo-nextest in ps; poll 15 s, cap 900 s, then exit 4, nothing measured; each poll that waits prints one progress line (time, load, the blocking processes, seconds waited) to stdout, not to the log
+# power: stop (exit 7) unless pmset -g batt says 'AC Power' and pmset -g has no 'powermode 1' / 'lowpowermode 1'
+# s4-X cold/t-mesh (output captured) starts <HH:MM:SS>
++ bash -c 'cd "$1" && shift && exec /usr/bin/time -l "$@"' _ /tmp/m10-8-s4-X env CARGO_TARGET_DIR=/tmp/m10-8-s4-X-target CARGO_NET_OFFLINE=true cargo t-mesh --no-run 
++ append to openspec/changes/split-runtime-into-kernel-and-extensions/measure-10.8/raw-sccache.tsv: <date>	<rustc -V>	<load>	ca4852a41	X	s4/cold/t-mesh	wall=<s> user=<s> sys=<s> max_rss_bytes=<bytes> compiled_total=<n> querymt_compiled=<n> [<Compiling querymt-* names>] compiling=[<every Compiling line, name@version>] third=[<those without a path>] exit=0
+# wait_idle: uptime 1-minute load < 3 and no cargo/rustc/rustdoc/cargo-nextest in ps; poll 15 s, cap 900 s, then exit 4, nothing measured; each poll that waits prints one progress line (time, load, the blocking processes, seconds waited) to stdout, not to the log
+# power: stop (exit 7) unless pmset -g batt says 'AC Power' and pmset -g has no 'powermode 1' / 'lowpowermode 1'
+# s4-X cold/t-agent (output captured) starts <HH:MM:SS>
++ bash -c 'cd "$1" && shift && exec /usr/bin/time -l "$@"' _ /tmp/m10-8-s4-X env CARGO_TARGET_DIR=/tmp/m10-8-s4-X-target CARGO_NET_OFFLINE=true cargo t-agent --no-run 
++ append to openspec/changes/split-runtime-into-kernel-and-extensions/measure-10.8/raw-sccache.tsv: <date>	<rustc -V>	<load>	ca4852a41	X	s4/cold/t-agent	wall=<s> user=<s> sys=<s> max_rss_bytes=<bytes> compiled_total=<n> querymt_compiled=<n> [<Compiling querymt-* names>] compiling=[<every Compiling line, name@version>] third=[<those without a path>] exit=0
++ du -sh /tmp/m10-8-s4-X-target
++ append to openspec/changes/split-runtime-into-kernel-and-extensions/measure-10.8/raw-sccache.tsv: <date>	<rustc -V>	<load>	ca4852a41	X	size/s4-target	<du -sh /tmp/m10-8-s4-X-target>
++ sccache --show-stats
++ append the full text to openspec/changes/split-runtime-into-kernel-and-extensions/measure-10.8/raw-sccache-stats.txt under the header "== s4-X after"
++ append to openspec/changes/split-runtime-into-kernel-and-extensions/measure-10.8/raw-sccache.tsv: <date>	<rustc -V>	<load>	ca4852a41	X	sccache/after	<Compile requests, Cache hits, Cache misses, Cache hits rate, Cache errors>
++ rm -rf /tmp/m10-8-s4-X-target
++ git worktree remove --force /tmp/m10-8-s4-X
++ rm -rf /tmp/m10-8-s4-X
++ append to openspec/changes/split-runtime-into-kernel-and-extensions/measure-10.8/raw-sccache.tsv: <date>	<rustc -V>	<load>	ca4852a41	X	session/end	session=s4
++ git worktree list
+# stop (exit 7) if 'git worktree list | wc -l' is not 39
+# done

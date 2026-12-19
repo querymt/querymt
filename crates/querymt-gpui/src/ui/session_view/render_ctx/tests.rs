@@ -678,6 +678,7 @@ fn agent_reply(
         stream_fade: false,
         md: Default::default(),
         references: None,
+        quotable: false,
         tool_content: false,
         developer: false,
         rem: gpui_kit::px(16.),

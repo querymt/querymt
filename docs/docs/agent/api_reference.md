@@ -12,7 +12,7 @@ querymt_agent
 │   ├── AgentSession # Per-session interface
 │   ── callbacks    # Callback types
 ── agent            # Agent core types
-│   ├── AgentConfig  # Shared configuration
+│   ├── KernelContext  # Shared configuration
 │   ├── SessionActor # Session runtime
 │   ── handle       # AgentHandle trait
 ── acp              # Agent Client Protocol
@@ -580,10 +580,10 @@ impl ToolRegistry {
 
 ## Configuration Types
 
-### AgentConfig
+### KernelContext
 
 ```rust
-pub struct AgentConfig {
+pub struct KernelContext {
     pub provider: Arc<SessionProvider>,
     pub event_sink: Arc<EventSink>,
     pub agent_registry: Arc<dyn AgentRegistry>,
@@ -671,10 +671,10 @@ pub enum AgentError {
 
 ```rust
 // Stdio transport
-pub async fn serve_stdio(agent: Arc<LocalAgentHandle>) -> Result<()>;
+pub async fn serve_stdio(agent: Arc<AgentRuntime>) -> Result<()>;
 
 // WebSocket transport
-pub async fn serve_websocket(agent: Arc<LocalAgentHandle>, addr: &str) -> Result<()>;
+pub async fn serve_websocket(agent: Arc<AgentRuntime>, addr: &str) -> Result<()>;
 ```
 
 ### RPC Messages
@@ -692,6 +692,16 @@ pub struct RpcResponse {
     pub error: Option<RpcError>,
 }
 ```
+
+### Capabilities and extension methods
+
+`querymt/capabilities` is derived from the features that are part of the runtime and from their current state. `methods` and `notifications` list what the runtime's method router has registered and reports as available, so every listed method is served: a call to it with valid parameters never answers method-not-found (`-32601`). The other fields (`querymt_control_version`, `agent`, `transport`, `features`, `mesh_access_version`, `elicitation_recovery`) are filled by the features that own them. Lists come in registration order; clients should treat them as sets.
+
+- **Worktree methods are listed.** A runtime that manages worktrees (it has a workspace service) lists all ten `querymt/worktree/*` methods: `create`, `list`, `status`, `result`, `publish`, `merge`, `handoff`, `remove`, `recover` and `archive`. Before, only `handoff` and `merge` were listed and the other eight were served without being listed. A runtime that does not manage worktrees lists none.
+- **`querymt/updatePlugins` is listed** in a build with the plugin loaders.
+- **`querymt/chat` and `querymt/tokenCount` are removed.** They only answered "not implemented"; they now answer method-not-found like any unknown name.
+- **A feature that is not part of the build serves no methods.** In a build without the mesh feature, every `querymt/mesh/*` and `querymt/remote/*` method answers method-not-found (`-32601`) and no `querymt/mesh/*` notification is listed. Before, `querymt/mesh/status`, `querymt/mesh/nodes` and the methods that read their parameters answered something else there. A method of a feature that is part of the build but not usable in its current state (for example `querymt/mesh/nodes` while no mesh is running) keeps its answer.
+- **The elicitation recovery methods** (`querymt/elicitation/listPendingSessions`, `querymt/elicitation/attachSession`) are listed and served over a client connection. Called through the Rust API, without a connection, they answer the recovery-denied error that a connection without recovery support gets, not method-not-found.
 
 ### Turn usage on `session/prompt`
 

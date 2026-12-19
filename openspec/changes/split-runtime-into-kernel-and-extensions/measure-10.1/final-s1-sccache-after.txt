@@ -1,0 +1,51 @@
+Compile requests                  12944
+Compile requests executed         10980
+Cache hits                         7790
+Cache hits (Assembler)             1112
+Cache hits (C/C++)                 3431
+Cache hits (Rust)                  3247
+Direct cache hits                  3828
+Direct cache hits (Assembler)       761
+Direct cache hits (C/C++)          3067
+Cache misses                       3168
+Cache misses (Assembler)            156
+Cache misses (C/C++)                556
+Cache misses (Rust)                2456
+Direct cache misses                 920
+Direct cache misses (C/C++)         920
+Cache hits rate                   71.09 %
+Direct cache hits rate            80.62 %
+Cache hits rate (Assembler)       87.70 %
+Cache hits rate (C/C++)           86.05 %
+Cache hits rate (Rust)            56.93 %
+Cache timeouts                        0
+Cache read errors                     0
+Forced recaches                       0
+Cache write errors                    0
+Cache errors                          0
+Compilations                       3168
+Compilation failures                 22
+Non-cacheable compilations            0
+Non-cacheable calls                1944
+Non-compilation calls                20
+Unsupported compiler calls            0
+Average cache write               0.001 s
+Average compiler                  0.757 s
+Average cache read hit            0.001 s
+Failed distributed compilations       0
+
+Non-cacheable reasons:
+crate-type (bin)                    732
+crate-type (proc-macro)             478
+incremental                         470
+crate-type (cdylib)                  78
+missing input                        78
+-                                    73
+-o                                   35
+
+Cache location                  Local disk: "/Users/wiking/Library/Caches/Mozilla.sccache"
+Base directories                (none)
+Use direct/preprocessor mode?   yes
+Version (client)                0.21.0
+Cache size                           20 GiB
+Max cache size                       20 GiB

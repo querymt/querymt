@@ -1,0 +1,180 @@
+//! Tool-call paths that need a delegate: a skill approval raised in a
+//! delegate's session is answerable through the planner, and the same for a
+//! built protocol target. Moved from `agent/execution/tool_calls.rs`
+//! (`mcp_tool_tests`) with the extraction of delegation (task 8.3).
+
+use querymt_agent_core::events::{AgentEventKind, EventEnvelope};
+use querymt_agent_kernel::agent::execution::tool_calls::execute_tool_call;
+use querymt_agent_kernel::test_utils::mcp_harness::{HarnessOptions, McpHarness};
+use querymt_agent_kernel::test_utils::{
+    MockLlmProvider, SharedLlmProvider, TestAgent, mock_tool_call,
+};
+use serde_json::json;
+use std::sync::Arc;
+use std::time::Duration;
+use tokio::sync::broadcast;
+
+/// Everything published within `window`, in order.
+async fn collect(
+    rx: &mut broadcast::Receiver<Arc<EventEnvelope>>,
+    window: Duration,
+) -> Vec<EventEnvelope> {
+    let deadline = tokio::time::Instant::now() + window;
+    let mut out = Vec::new();
+    while let Ok(received) = tokio::time::timeout_at(deadline, rx.recv()).await {
+        match received {
+            Ok(envelope) => out.push(Arc::unwrap_or_clone(envelope)),
+            Err(broadcast::error::RecvError::Lagged(_)) => {}
+            Err(broadcast::error::RecvError::Closed) => break,
+        }
+    }
+    out
+}
+
+/// A root and a built protocol target on one event stream and one store,
+/// as `build_root` wires them. The target is in the root's roster.
+struct ProtocolTargetFixture {
+    agent: TestAgent,
+    root: querymt_agent_kernel::agent::AgentRuntime,
+    target: Arc<querymt_agent_kernel::agent::AgentRuntime>,
+    _harness: McpHarness,
+    _dir: tempfile::TempDir,
+}
+
+async fn protocol_target_fixture() -> ProtocolTargetFixture {
+    use crate::member::{DelegateBuildParams, MemberBuildSpec, MemberContext, build_local_member};
+    use crate::roster::{Member, MemberAgent, MemberOrigin, test_roster_on};
+    use querymt_agent_config::config::{DotagentsSubAgentPlan, SkillsConfig};
+    use querymt_agent_core::dotagents::layer::{DotagentsLayer, DotagentsSource};
+    use querymt_agent_kernel::test_utils::mcp_harness::ScriptedSkill;
+
+    let harness = McpHarness::start(HarnessOptions {
+        skills: Some(vec![ScriptedSkill::new("a", "A")]),
+        ..HarnessOptions::default()
+    })
+    .await;
+    let agent =
+        TestAgent::with_mock_provider(SharedLlmProvider::new(MockLlmProvider::new(), vec![])).await;
+    let (plugins, dir) =
+        querymt_agent_kernel::test_utils::helpers::empty_plugin_registry().unwrap();
+    let plugins = Arc::new(plugins);
+
+    let plan = DotagentsSubAgentPlan {
+        id: "writer".into(),
+        info: crate::test_utils::agent_info("writer"),
+        system_prompt: String::new(),
+        model: None,
+        tools: None,
+        mcp_servers: vec![],
+        source: DotagentsSource::entry(DotagentsLayer::Workspace, "a.md", "writer"),
+        diagnostics: vec![],
+    };
+    let spec =
+        MemberBuildSpec::from_protocol_plan(&plan, Some(&SkillsConfig::default())).expect("lowers");
+    let ctx = MemberContext::new(
+        DelegateBuildParams {
+            plugin_registry: plugins.clone(),
+            snapshot_policy: querymt_agent_core::config::execution::SnapshotPolicy::None,
+            workspace_service: None,
+            repository_knowledge: None,
+        },
+        Default::default(),
+        agent.storage.clone(),
+        agent.config.event_sink.fanout().clone(),
+    );
+    let target = build_local_member(&spec, &ctx).expect("target builds");
+    assert!(
+        Arc::ptr_eq(target.event_fanout(), agent.config.event_sink.fanout()),
+        "the target uses the root's event stream"
+    );
+
+    let roster = test_roster_on(plugins, agent.storage.clone());
+    roster
+        .add(Member::built(
+            plan.info,
+            MemberOrigin::Protocol,
+            MemberAgent::Local(target.clone()),
+        ))
+        .unwrap();
+    let root_config = agent.config.as_ref().clone();
+    let root = querymt_agent_kernel::agent::AgentRuntime::from_config_with(
+        Arc::new(root_config),
+        vec![crate::members::members_factory(roster)],
+    );
+    ProtocolTargetFixture {
+        agent,
+        root,
+        target,
+        _harness: harness,
+        _dir: dir,
+    }
+}
+
+/// Covers agent-delegation / Protocol target tool permission request
+/// reaches the user.
+#[tokio::test]
+async fn protocol_target_tool_permission_request_reaches_the_user() {
+    use querymt_agent_kernel::elicitation::ElicitationResponse;
+
+    let fx = protocol_target_fixture().await;
+    let mut config = fx.target.config.as_ref().clone();
+    config.permissions = querymt_agent_config::config::Permissions::new()
+        .always_ask(["read_tool".parse().unwrap()])
+        .timeout(Duration::from_secs(10));
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("note.txt");
+    std::fs::write(&file, "hello").unwrap();
+    let (exec, turn) = fx.agent.turn_in(dir.path().to_path_buf()).await;
+    let exec = exec.tools_from(&config);
+    let mut events = fx.agent.config.event_sink.fanout().subscribe();
+    let call = mock_tool_call(
+        "call-q",
+        "read_tool",
+        &json!({"path": file.display().to_string()}).to_string(),
+    );
+    let run = execute_tool_call(&config, &call, &exec, &turn);
+    let answer = async {
+        let id = loop {
+            let envelope = tokio::time::timeout(Duration::from_secs(5), events.recv())
+                .await
+                .expect("permission event within 5s")
+                .expect("fanout open");
+            if let AgentEventKind::PermissionRequested {
+                permission_id,
+                tool_name,
+                ..
+            } = envelope.kind()
+            {
+                assert_eq!(tool_name, "read_tool");
+                break permission_id.clone();
+            }
+        };
+        let resolution = querymt_agent_kernel::elicitation::resolve_elicitation_from_connection(
+            &fx.root,
+            Some(&exec.session_id),
+            &id,
+            "conn",
+            ElicitationResponse::permission_selected("allow_once"),
+        )
+        .await
+        .expect("answer accepted");
+        assert_eq!(
+            resolution,
+            querymt_agent_kernel::elicitation::ElicitationResolution::Resolved
+        );
+        id
+    };
+    let (result, id) = tokio::join!(run, answer);
+    let result = result.unwrap();
+    assert!(
+        !result.is_error,
+        "the decision was applied: {:?}",
+        result.content
+    );
+    // The decision is on the stream too.
+    let granted = collect(&mut events, Duration::from_millis(200)).await;
+    assert!(granted.iter().any(|e| matches!(
+        e.kind(),
+        AgentEventKind::PermissionGranted { permission_id, granted: true } if *permission_id == id
+    )));
+}

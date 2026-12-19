@@ -12,7 +12,7 @@
 # Needs the Dioxus CLI 0.7.10 (the version of gpui's `subsecond`):
 #   cargo binstall dioxus-cli@0.7.10
 #
-# QMT_DX overrides the CLI path. The default is $CARGO_HOME/bin/dx, never a bare
+# QMT_DX overrides the CLI path. The default is $CARGO_HOME/bin/dx, before a bare
 # `dx`: another tool's `dx` (Deno's) can come first on PATH. See
 # crates/querymt-gpui/knowledge/development.md ("Hot-patching the UI").
 set -euo pipefail
@@ -20,6 +20,9 @@ set -euo pipefail
 DX_VERSION="0.7.10"
 
 dx="${QMT_DX:-${CARGO_HOME:-$HOME/.cargo}/bin/dx}"
+if [ -z "${QMT_DX:-}" ] && [ ! -x "$dx" ] && command -v dx >/dev/null; then
+  dx="$(command -v dx)"
+fi
 
 install_hint() {
   echo "install it with: cargo binstall dioxus-cli@${DX_VERSION}" >&2

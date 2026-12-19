@@ -521,6 +521,14 @@ impl Target {
     }
 }
 
+/// A drag of the left button, as selecting text takes.
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct DragSpec {
+    pub from: Target,
+    pub to: Target,
+}
+
 #[derive(Debug, Clone, PartialEq, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(super) struct ScrollSpec {
@@ -588,6 +596,10 @@ pub(super) struct RawStep {
     pub press: Option<String>,
     pub click: Option<Target>,
     pub hover: Option<Target>,
+    /// Press the left button at `from`, move to `to` and release it there.
+    pub drag: Option<DragSpec>,
+    /// Press and release the right button (the text menu).
+    pub right_click: Option<Target>,
     pub scroll: Option<ScrollSpec>,
     pub quick_open: Option<bool>,
     pub quick_close: Option<bool>,
@@ -671,6 +683,8 @@ pub(super) enum Action {
     Press(String),
     Click(Target),
     Hover(Target),
+    Drag(DragSpec),
+    RightClick(Target),
     Scroll(ScrollSpec),
     QuickOpen,
     QuickClose,
@@ -827,6 +841,12 @@ fn action_of(index: usize, raw: &RawStep) -> Result<(&'static str, Action, f64),
     }
     if let Some(t) = &raw.hover {
         found.push(("hover", Action::Hover(t.clone()), 0.0));
+    }
+    if let Some(d) = &raw.drag {
+        found.push(("drag", Action::Drag(d.clone()), 0.0));
+    }
+    if let Some(t) = &raw.right_click {
+        found.push(("right_click", Action::RightClick(t.clone()), 0.0));
     }
     if let Some(s) = &raw.scroll {
         found.push(("scroll", Action::Scroll(s.clone()), 0.0));
@@ -1520,6 +1540,49 @@ end = true
         assert!(r.steps[0].zoom, "zoom is on unless a click says otherwise");
         let e = err(&steps("hover = \"a\"\nzoom = false"));
         assert!(e.contains("zoom") && e.contains("click"), "{e}");
+    }
+
+    /// `first` as the step before an `end` (change `add-message-quotes`).
+    fn one_step(first: &str) -> String {
+        with_steps(&format!(
+            "[[step]]\nat = 1.0\n{first}\n[[step]]\nat = 2.0\nend = true"
+        ))
+    }
+
+    #[test]
+    fn a_drag_step_parses_and_validates() {
+        let r = parse(
+            &one_step("drag = { from = { at = [10, 20] }, to = \"composer-input\" }"),
+            None,
+        )
+        .unwrap();
+        assert_eq!(
+            r.steps[0].action,
+            Action::Drag(DragSpec {
+                from: Target::Point { point: [10., 20.] },
+                to: Target::Id("composer-input".into()),
+            })
+        );
+        let e = err(&one_step("drag = { from = \"a\" }"));
+        assert!(e.contains("to"), "{e}");
+        let e = err(&one_step(
+            "drag = { from = \"a\", to = \"b\" }\nclick = \"c\"",
+        ));
+        assert!(e.contains("only one action"), "{e}");
+    }
+
+    #[test]
+    fn right_click_takes_a_target() {
+        let r = parse(&one_step("right_click = { at = [5, 6] }"), None).unwrap();
+        assert_eq!(
+            r.steps[0].action,
+            Action::RightClick(Target::Point { point: [5., 6.] })
+        );
+        let r = parse(&one_step("right_click = 'label:\"Quote\"'"), None).unwrap();
+        assert_eq!(
+            r.steps[0].action,
+            Action::RightClick(Target::Selector("label:\"Quote\"".into()))
+        );
     }
 
     #[test]

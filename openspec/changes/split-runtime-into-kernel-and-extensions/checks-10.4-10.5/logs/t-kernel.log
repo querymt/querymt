@@ -1,0 +1,1317 @@
+   Compiling querymt-agent-kernel v0.6.0 (/Users/wiking/.qmt/worktrees/f75e5920a7749002/01a28925-a9fa-7401-b6d3-194034b07926/crates/agent-kernel)
+warning: linker stderr: ld: __eh_frame section too large (max 16MB) to encode dwarf unwind offsets in compact unwind table, performance of exception handling might be affected
+  |
+  = note: `#[warn(linker_messages)]` on by default
+
+warning: `querymt-agent-kernel` (lib test) generated 1 warning
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 39.81s
+────────────
+ Nextest run ID ddf3dde7-a990-443a-98f7-c725959531bc with nextest profile: default
+    Starting 1305 tests across 1 binary (8 tests skipped)
+        PASS [   0.022s] (   1/1305) querymt-agent-kernel acp::cwd::tests::real_absolute_path_maps_to_some
+        PASS [   0.023s] (   2/1305) querymt-agent-kernel acp::trace_context::tests::malformed_typed_acp_meta_is_ignored
+        PASS [   0.023s] (   3/1305) querymt-agent-kernel acp::cwd::tests::no_cwd_path_is_absolute
+        PASS [   0.022s] (   4/1305) querymt-agent-kernel acp::cwd::tests::sentinel_is_no_cwd
+        PASS [   0.024s] (   5/1305) querymt-agent-kernel acp::cwd::tests::empty_path_maps_to_none
+        PASS [   0.024s] (   6/1305) querymt-agent-kernel acp::cwd::tests::relative_path_errors
+        PASS [   0.024s] (   7/1305) querymt-agent-kernel acp::client_bridge::tests::fully_forwarded_notifications_keep_flush_successful
+        PASS [   0.024s] (   8/1305) querymt-agent-kernel acp::cwd::tests::empty_path_is_no_cwd
+        PASS [   0.024s] (   9/1305) querymt-agent-kernel acp::cwd::tests::absolute_path_with_trailing_slash_is_normalized
+        PASS [   0.026s] (  10/1305) querymt-agent-kernel acp::trace_context::tests::typed_acp_meta_extracts_w3c_parent_and_tracestate
+        PASS [   0.027s] (  11/1305) querymt-agent-kernel acp::cwd::tests::sentinel_maps_to_none
+        PASS [   0.028s] (  12/1305) querymt-agent-kernel acp::client_bridge::tests::flush_is_ordered_after_preceding_notifications
+        PASS [   0.028s] (  13/1305) querymt-agent-kernel acp::client_bridge::tests::forwarding_failure_is_returned_by_next_flush
+        PASS [   0.030s] (  14/1305) querymt-agent-kernel acp::trace_context::tests::genai_injection_round_trips_tracestate_and_is_noop_without_telemetry
+        PASS [   0.049s] (  15/1305) querymt-agent-kernel agent::agent_config::tests::create_driver_with_no_steps
+        PASS [   0.048s] (  16/1305) querymt-agent-kernel agent::agent_config::tests::execution_config_snapshot_has_defaults
+        PASS [   0.054s] (  17/1305) querymt-agent-kernel agent::accounting_e2e_tests::runtime_projection::session_runtime_owns_the_projection_and_retirement_releases_it
+        PASS [   0.056s] (  18/1305) querymt-agent-kernel agent::agent_config::tests::event_sink_returns_shared_instance
+        PASS [   0.059s] (  19/1305) querymt-agent-kernel agent::agent_config::tests::back_to_back_tool_events_keep_production_order_in_journal
+        PASS [   0.059s] (  20/1305) querymt-agent-kernel agent::agent_config::tests::denied_tool_does_not_let_a_same_named_provider_tool_through
+        PASS [   0.079s] (  21/1305) querymt-agent-kernel agent::agent_config::tests::inventory::denied_mcp_tool
+        PASS [   0.084s] (  22/1305) querymt-agent-kernel agent::agent_config::tests::inventory::built_in_and_mcp_tools_are_listed
+        PASS [   0.084s] (  23/1305) querymt-agent-kernel agent::agent_config::tests::inventory::attached_server_past_allow_list_and_policy
+        PASS [   0.086s] (  24/1305) querymt-agent-kernel agent::agent_config::tests::inventory::denied_built_in_still_shadows
+        PASS [   0.085s] (  25/1305) querymt-agent-kernel agent::agent_config::tests::inventory::shadowed_mcp_tool
+        PASS [   0.045s] (  26/1305) querymt-agent-kernel agent::agent_config::tests::is_tool_allowed_defaults_all_allowed
+        PASS [   0.042s] (  27/1305) querymt-agent-kernel agent::agent_config::tests::pending_elicitations_returns_map
+        PASS [   0.050s] (  28/1305) querymt-agent-kernel agent::agent_config::tests::is_tool_allowed_with_allowlist
+        PASS [   0.049s] (  29/1305) querymt-agent-kernel agent::agent_config::tests::is_tool_allowed_with_denylist
+        PASS [   0.100s] (  30/1305) querymt-agent-kernel agent::agent_config::tests::inventory::mcp_tools_excluded_by_tool_policy
+        PASS [   0.047s] (  31/1305) querymt-agent-kernel agent::agent_config::tests::prepare_snapshot_no_cwd_returns_none
+        PASS [   0.104s] (  32/1305) querymt-agent-kernel agent::agent_config::tests::inventory::same_precedence_after_a_server_was_attached_later
+        PASS [   0.056s] (  33/1305) querymt-agent-kernel agent::agent_config::tests::prepare_snapshot_policy_none_returns_none_even_with_cwd
+        PASS [   0.118s] (  34/1305) querymt-agent-kernel agent::agent_config::tests::inventory::two_mcp_servers_with_the_same_tool_name
+        PASS [   0.044s] (  35/1305) querymt-agent-kernel agent::agent_config::tests::subscribe_events_returns_receiver
+        PASS [   0.042s] (  36/1305) querymt-agent-kernel agent::agent_config::tests::workspace_manager_actor_returns_ref
+        PASS [   0.045s] (  37/1305) querymt-agent-kernel agent::agent_config::tests::tool_config_snapshot_returns_current_config
+        PASS [   0.047s] (  38/1305) querymt-agent-kernel agent::agent_config_builder::tests::an_allowlist_of_repository_tools_keeps_session_memory_tools_unavailable
+        PASS [   0.043s] (  39/1305) querymt-agent-kernel agent::agent_config_builder::tests::build_produces_valid_config_with_defaults
+        PASS [   0.046s] (  40/1305) querymt-agent-kernel agent::agent_config_builder::tests::create_driver_from_config_with_max_steps
+        PASS [   0.043s] (  41/1305) querymt-agent-kernel agent::agent_config_builder::tests::default_tool_registry_has_builtin_tools
+        PASS [   0.046s] (  42/1305) querymt-agent-kernel agent::agent_config_builder::tests::default_mode_is_build
+        PASS [   0.070s] (  43/1305) querymt-agent-kernel agent::agent_config::tests::request_tool_list_offers_each_name_once_in_dispatch_precedence
+        PASS [   0.047s] (  44/1305) querymt-agent-kernel agent::agent_config_builder::tests::event_journal_accessor_works
+        PASS [   0.042s] (  45/1305) querymt-agent-kernel agent::agent_config_builder::tests::mcp_servers_empty_by_default
+        PASS [   0.076s] (  46/1305) querymt-agent-kernel agent::agent_config::tests::request_tool_list_is_ordered_by_name_and_survives_an_mcp_refresh
+        PASS [   0.045s] (  47/1305) querymt-agent-kernel agent::agent_config_builder::tests::prompt_cache_lifetime_reaches_the_session_provider
+        PASS [   0.070s] (  48/1305) querymt-agent-kernel agent::agent_config_builder::tests::configured_retention_reaches_the_snapshot_store
+        PASS [   0.043s] (  49/1305) querymt-agent-kernel agent::agent_config_builder::tests::provider_accessor_works
+        PASS [   0.044s] (  50/1305) querymt-agent-kernel agent::agent_config_builder::tests::with_agent_mode_overrides_default
+        PASS [   0.046s] (  51/1305) querymt-agent-kernel agent::agent_config_builder::tests::with_allowed_tools_sets_allowlist
+        PASS [   0.045s] (  52/1305) querymt-agent-kernel agent::agent_config_builder::tests::with_compaction_enabled_sets_defaults
+        PASS [   0.042s] (  53/1305) querymt-agent-kernel agent::agent_config_builder::tests::with_max_prompt_bytes_sets_value
+        PASS [   0.018s] (  54/1305) querymt-agent-kernel agent::builtin_tools::anthropic_strict_defaults_tests::default_strict_tool_names_exist_and_builtins_are_not_marked_strict
+        PASS [   0.040s] (  55/1305) querymt-agent-kernel agent::agent_config_builder::tests::with_middleware_adds_to_chain
+        PASS [   0.041s] (  56/1305) querymt-agent-kernel agent::agent_config_builder::tests::with_mcp_servers_stores_and_builds
+        PASS [   0.049s] (  57/1305) querymt-agent-kernel agent::agent_config_builder::tests::with_max_steps_sets_value
+        PASS [   0.042s] (  58/1305) querymt-agent-kernel agent::agent_config_builder::tests::with_middlewares_adds_multiple
+        PASS [   0.051s] (  59/1305) querymt-agent-kernel agent::agent_config_builder::tests::with_denied_tools_sets_denylist
+        PASS [   0.015s] (  60/1305) querymt-agent-kernel agent::builtin_tools::name_list_tests::builtin_tool_names_unchanged_after_split
+        PASS [   0.015s] (  61/1305) querymt-agent-kernel agent::builtin_tools::read_only_tests::mutating_builtins_are_not_read_only
+        PASS [   0.012s] (  62/1305) querymt-agent-kernel agent::builtin_tools::read_only_tests::only_accept_delegation_result_demands_approval_by_default
+        PASS [   0.045s] (  63/1305) querymt-agent-kernel agent::agent_config_builder::tests::with_permissions_sets_policy
+        PASS [   0.014s] (  64/1305) querymt-agent-kernel agent::builtin_tools::read_only_tests::read_only_set_is_exactly_the_documented_one
+        PASS [   0.013s] (  65/1305) querymt-agent-kernel agent::builtin_tools::schema_guard_tests::builtin_schemas_are_snake_case_and_closed
+        PASS [   0.013s] (  66/1305) querymt-agent-kernel agent::dispatch_coverage_tests::recorded_sites_require_a_ledger_by_signature
+        PASS [   0.044s] (  67/1305) querymt-agent-kernel agent::agent_config_builder::tests::with_pruning_config_sets_value
+        PASS [   0.045s] (  68/1305) querymt-agent-kernel agent::agent_config_builder::tests::with_tool_policy_changes_policy
+        PASS [   0.015s] (  69/1305) querymt-agent-kernel agent::event_chunk::tests::limits_are_clamped_to_protocol_maxima_and_floor_of_one
+        PASS [   0.051s] (  70/1305) querymt-agent-kernel agent::agent_config_builder::tests::with_snapshot_policy_sets_value
+        PASS [   0.096s] (  71/1305) querymt-agent-kernel agent::agent_config_builder::tests::repository_tools_are_registered_only_when_the_feature_is_enabled
+        PASS [   0.014s] (  72/1305) querymt-agent-kernel agent::execution::cache_hints::tests::hints_go_on_the_last_two_conversation_messages
+        PASS [   0.019s] (  73/1305) querymt-agent-kernel agent::execution::cache_hints::tests::a_hint_already_on_a_message_is_kept
+        PASS [   0.018s] (  74/1305) querymt-agent-kernel agent::execution::cache_hints::tests::a_request_with_fewer_than_two_conversation_messages_gets_no_hint
+        PASS [   0.012s] (  75/1305) querymt-agent-kernel agent::execution::label_tests::wire_labels_are_unchanged
+        PASS [   0.014s] (  76/1305) querymt-agent-kernel agent::execution::error::tests::rendering_is_pinned
+        PASS [   0.043s] (  77/1305) querymt-agent-kernel agent::core::tests::test_all_builtin_tools_registered
+        PASS [   0.042s] (  78/1305) querymt-agent-kernel agent::event_chunk::tests::backward_chunk_is_ascending_and_ends_before_the_bound
+        PASS [   0.015s] (  79/1305) querymt-agent-kernel agent::execution::llm_retry::tests::any_stage_stream_retry_is_allowed_but_reported_as_post_output
+        PASS [   0.012s] (  80/1305) querymt-agent-kernel agent::execution::llm_retry::tests::deterministic_request_errors_are_not_retryable
+        PASS [   0.012s] (  81/1305) querymt-agent-kernel agent::execution::llm_retry::tests::explicit_stream_retry_cap_still_limits_recreations
+        PASS [   0.044s] (  82/1305) querymt-agent-kernel agent::event_chunk::tests::byte_limit_splits_transfer
+        PASS [   0.046s] (  83/1305) querymt-agent-kernel agent::event_chunk::tests::backward_chunk_starts_at_a_run_boundary
+        PASS [   0.051s] (  84/1305) querymt-agent-kernel agent::event_chunk::tests::event_limit_splits_forward_transfer_without_gaps
+        PASS [   0.045s] (  85/1305) querymt-agent-kernel agent::event_chunk::tests::typical_session_is_one_complete_forward_chunk
+        PASS [   0.016s] (  86/1305) querymt-agent-kernel agent::execution::llm_retry::tests::malformed_terminal_can_consume_the_same_stream_retry_budget
+        PASS [   0.014s] (  87/1305) querymt-agent-kernel agent::execution::llm_retry::tests::next_stream_chunk_turns_unexpected_eof_into_retryable_error
+        PASS [   0.052s] (  88/1305) querymt-agent-kernel agent::event_chunk::tests::single_oversized_event_still_advances
+        PASS [   0.041s] (  89/1305) querymt-agent-kernel agent::execution::llm_retry::tests::exhausted_stream_budget_returns_the_original_typed_error
+        PASS [   0.043s] (  90/1305) querymt-agent-kernel agent::execution::llm_retry::tests::broken_stream_and_io_failures_use_the_transport_wait
+        PASS [   0.047s] (  91/1305) querymt-agent-kernel agent::execution::llm_retry::tests::first_retry_after_a_network_timeout_uses_the_transport_wait
+        PASS [   0.014s] (  92/1305) querymt-agent-kernel agent::execution::llm_retry::tests::stream_budget_reserves_only_configured_attempts
+        PASS [   0.014s] (  93/1305) querymt-agent-kernel agent::execution::llm_retry::tests::stream_chunk_commit_policy_tracks_main_compatibility_warning_boundary
+        PASS [   0.042s] (  94/1305) querymt-agent-kernel agent::execution::llm_retry::tests::parser_retry_uses_ordered_wait_and_resume_events
+        PASS [   0.044s] (  95/1305) querymt-agent-kernel agent::execution::llm_retry::tests::mixed_failures_exhaust_one_attempt_budget
+        PASS [   0.041s] (  96/1305) querymt-agent-kernel agent::execution::llm_retry::tests::provider_hint_is_used_and_capped_whatever_the_transport_wait
+        PASS [   0.012s] (  97/1305) querymt-agent-kernel agent::execution::llm_retry::tests::test_calculated_jitter_is_bounded_and_deterministic
+        PASS [   0.102s] (  98/1305) querymt-agent-kernel agent::dispatch_coverage_tests::every_dispatch_site_is_recorded_or_classified
+        PASS [   0.048s] (  99/1305) querymt-agent-kernel agent::execution::llm_retry::tests::protocol_mismatch_is_not_retried
+        PASS [   0.042s] ( 100/1305) querymt-agent-kernel agent::execution::llm_retry::tests::rate_limit_wait_event_uses_clamped_provider_hint
+        PASS [   0.044s] ( 101/1305) querymt-agent-kernel agent::execution::llm_retry::tests::provider_overload_without_a_hint_keeps_the_provider_wait
+        PASS [   0.042s] ( 102/1305) querymt-agent-kernel agent::execution::llm_retry::tests::second_transport_retry_backs_off
+        PASS [   0.010s] ( 103/1305) querymt-agent-kernel agent::execution::llm_retry::tests::test_is_retryable_http_error_generic
+        PASS [   0.011s] ( 104/1305) querymt-agent-kernel agent::execution::llm_retry::tests::test_is_retryable_http_status_503
+        PASS [   0.039s] ( 105/1305) querymt-agent-kernel agent::execution::llm_retry::tests::test_call_with_retry_auth_error_is_called_exactly_once
+        PASS [   0.040s] ( 106/1305) querymt-agent-kernel agent::execution::llm_retry::tests::test_calculated_retry_delay_does_not_exceed_max_wait
+        PASS [   0.043s] ( 107/1305) querymt-agent-kernel agent::execution::llm_retry::tests::stream_setup_and_parser_failures_share_one_physical_request_budget
+        PASS [   0.037s] ( 108/1305) querymt-agent-kernel agent::execution::llm_retry::tests::test_call_with_retry_cancelled_before_start
+        PASS [   0.011s] ( 109/1305) querymt-agent-kernel agent::execution::llm_retry::tests::test_is_retryable_non_transient
+        PASS [   0.036s] ( 110/1305) querymt-agent-kernel agent::execution::llm_retry::tests::test_call_with_retry_permanent_quota_is_called_exactly_once
+        PASS [   0.105s] ( 111/1305) querymt-agent-kernel agent::execution::llm_retry::tests::cancellation_during_generic_retry_wait_emits_no_resume_event
+        PASS [   0.037s] ( 112/1305) querymt-agent-kernel agent::execution::llm_retry::tests::test_call_with_retry_fails_non_rate_limit
+        PASS [   0.010s] ( 113/1305) querymt-agent-kernel agent::execution::llm_retry::tests::test_is_retryable_plugin_error
+        PASS [   0.011s] ( 114/1305) querymt-agent-kernel agent::execution::llm_retry::tests::test_is_retryable_transport
+        PASS [   0.037s] ( 115/1305) querymt-agent-kernel agent::execution::llm_retry::tests::test_call_with_retry_succeeds_first_attempt
+        PASS [   0.010s] ( 116/1305) querymt-agent-kernel agent::execution::llm_retry::tests::test_is_retryable_transport_body
+        PASS [   0.040s] ( 117/1305) querymt-agent-kernel agent::execution::llm_retry::tests::test_call_with_retry_retries_transient_setup_errors
+        PASS [   0.041s] ( 118/1305) querymt-agent-kernel agent::execution::llm_retry::tests::test_call_with_retry_rate_limit_exhausted
+        PASS [   0.055s] ( 119/1305) querymt-agent-kernel agent::execution::llm_retry::tests::test_call_with_retry_cancellation_during_delay_starts_no_retry
+        PASS [   0.099s] ( 120/1305) querymt-agent-kernel agent::execution::llm_retry::tests::permanent_error_emits_no_retry_events
+        PASS [   0.012s] ( 121/1305) querymt-agent-kernel agent::execution::llm_retry::tests::test_rate_limit_info_non_rate_limit_returns_none
+        PASS [   0.011s] ( 122/1305) querymt-agent-kernel agent::execution::llm_retry::tests::test_rate_limit_info_rate_limited_with_retry_after
+        PASS [   0.012s] ( 123/1305) querymt-agent-kernel agent::execution::llm_retry::tests::test_rate_limit_info_rate_limited_no_retry_after
+        PASS [   0.012s] ( 124/1305) querymt-agent-kernel agent::execution::llm_retry::tests::test_rate_limit_info_unified_rate_limited_kind
+        PASS [   0.013s] ( 125/1305) querymt-agent-kernel agent::execution::llm_retry::tests::test_wait_for_retry_delay_completes_normally
+        PASS [   0.014s] ( 126/1305) querymt-agent-kernel agent::execution::llm_retry::tests::test_wait_for_retry_delay_cancelled_early
+        PASS [   0.025s] ( 127/1305) querymt-agent-kernel agent::execution::llm_retry::tests::test_wait_for_retry_delay_cancelled_during_wait
+        PASS [   0.038s] ( 128/1305) querymt-agent-kernel agent::execution::llm_retry::tests::test_provider_retry_hint_is_capped_by_max_wait
+        PASS [   0.038s] ( 129/1305) querymt-agent-kernel agent::execution::llm_retry::tests::test_retry_delay_uses_retry_after
+        PASS [   0.038s] ( 130/1305) querymt-agent-kernel agent::execution::llm_retry::tests::test_retry_delay_uses_retry_ordinal_for_exponential_backoff
+        PASS [   0.039s] ( 131/1305) querymt-agent-kernel agent::execution::llm_retry::tests::transport_wait_of_zero_retries_immediately
+        PASS [   0.043s] ( 132/1305) querymt-agent-kernel agent::execution::llm_retry::tests::transport_wait_is_capped_by_max_wait
+        PASS [   0.049s] ( 133/1305) querymt-agent-kernel agent::execution::llm_retry::tests::two_parser_overloads_can_use_the_full_shared_request_budget
+        PASS [   0.060s] ( 134/1305) querymt-agent-kernel agent::execution::maintenance::tests::accounting_tests::hook_provided_summary_dispatches_nothing_and_charges_nothing
+        PASS [   0.057s] ( 135/1305) querymt-agent-kernel agent::execution::maintenance::tests::automatic_compaction_carries_no_record
+        PASS [   0.093s] ( 136/1305) querymt-agent-kernel agent::execution::llm_retry::tests::test_retryable_overload_emits_wait_and_resume_events_in_order
+        PASS [   0.069s] ( 137/1305) querymt-agent-kernel agent::execution::maintenance::tests::changed_and_removed_documents_are_not_resurrected_from_old_payloads
+        PASS [   0.063s] ( 138/1305) querymt-agent-kernel agent::execution::maintenance::tests::compaction_drops_a_tool_baseline_the_history_no_longer_holds
+        PASS [   0.099s] ( 139/1305) querymt-agent-kernel agent::execution::maintenance::tests::blank_custom_summary_fails_without_provider_fallback_or_post_hook_rescue
+        PASS [   0.071s] ( 140/1305) querymt-agent-kernel agent::execution::maintenance::tests::compaction_figure_equals_the_request_estimate
+        PASS [   0.073s] ( 141/1305) querymt-agent-kernel agent::execution::maintenance::tests::compaction_figure_leaves_out_tool_records_for_a_provider_without_tool_updates
+        PASS [   0.160s] ( 142/1305) querymt-agent-kernel agent::execution::maintenance::tests::accounting_tests::auxiliary_tokens_are_a_separate_purpose_total
+        PASS [   0.162s] ( 143/1305) querymt-agent-kernel agent::execution::maintenance::tests::accounting_tests::compaction_reduces_effective_context_while_increasing_spend
+        PASS [   0.167s] ( 144/1305) querymt-agent-kernel agent::execution::maintenance::tests::accounting_tests::maintenance_cycle_has_its_own_identity_and_session_totals
+        PASS [   0.177s] ( 145/1305) querymt-agent-kernel agent::execution::maintenance::tests::accounting_tests::budget_refusal_ends_compaction_as_a_price_limit_stop
+        PASS [   0.157s] ( 146/1305) querymt-agent-kernel agent::execution::maintenance::tests::accounting_tests::successful_compaction_charges_the_initiating_cycle_as_compaction_purpose
+        PASS [   0.061s] ( 147/1305) querymt-agent-kernel agent::execution::maintenance::tests::compaction_start_counts_stored_notices
+        PASS [   0.177s] ( 148/1305) querymt-agent-kernel agent::execution::maintenance::tests::accounting_tests::rejected_summary_and_retry_both_settle_before_failure
+        PASS [   0.167s] ( 149/1305) querymt-agent-kernel agent::execution::maintenance::tests::automatic_compaction_failure_stops_the_run_without_reentering_inference
+        PASS [   0.082s] ( 150/1305) querymt-agent-kernel agent::execution::maintenance::tests::compaction_redelivers_recent_cards_under_the_new_epoch_from_current_sources
+        PASS [   0.063s] ( 151/1305) querymt-agent-kernel agent::execution::maintenance::tests::compaction_target_tests::a_compaction_provider_needs_a_model
+        PASS [   0.065s] ( 152/1305) querymt-agent-kernel agent::execution::maintenance::tests::compaction_target_tests::a_compaction_provider_with_the_sessions_own_name_still_needs_a_model
+        PASS [   0.064s] ( 153/1305) querymt-agent-kernel agent::execution::maintenance::tests::compaction_target_tests::a_hook_summary_builds_no_provider_and_is_marked_as_the_hooks
+        PASS [   0.059s] ( 154/1305) querymt-agent-kernel agent::execution::maintenance::tests::compaction_target_tests::an_unknown_compaction_provider_fails_the_compaction_without_a_request
+        PASS [   0.220s] ( 155/1305) querymt-agent-kernel agent::execution::maintenance::tests::blank_provider_summary_emits_failure_without_writing_a_boundary
+        PASS [   0.058s] ( 156/1305) querymt-agent-kernel agent::execution::maintenance::tests::continuation_tests::a_notice_already_queued_is_not_queued_twice
+        PASS [   0.062s] ( 157/1305) querymt-agent-kernel agent::execution::maintenance::tests::continuation_tests::manual_compaction_stores_no_continuation
+        PASS [   0.065s] ( 158/1305) querymt-agent-kernel agent::execution::maintenance::tests::continuation_tests::mode_reminder_is_not_duplicated
+        PASS [   0.076s] ( 159/1305) querymt-agent-kernel agent::execution::maintenance::tests::continuation_tests::notices_after_restored_cards_survive_a_second_compaction
+        PASS [   0.166s] ( 160/1305) querymt-agent-kernel agent::execution::maintenance::tests::compaction_target_tests::a_compaction_model_is_what_the_request_runs_on_and_is_recorded
+        PASS [   0.079s] ( 161/1305) querymt-agent-kernel agent::execution::maintenance::tests::continuation_tests::repository_cards_and_continuation_after_an_automatic_compaction
+        PASS [   0.167s] ( 162/1305) querymt-agent-kernel agent::execution::maintenance::tests::compaction_target_tests::a_compaction_provider_and_model_are_resolved_and_recorded_together
+        PASS [   0.078s] ( 163/1305) querymt-agent-kernel agent::execution::maintenance::tests::continuation_tests::restored_cards_after_a_manual_compaction
+        PASS [   0.078s] ( 164/1305) querymt-agent-kernel agent::execution::maintenance::tests::continuation_tests::restored_cards_are_committed_with_the_boundary_not_the_queue
+        PASS [   0.058s] ( 165/1305) querymt-agent-kernel agent::execution::maintenance::tests::continuation_tests::run_ai_compaction_carries_a_stored_stop_hook_reason
+        PASS [   0.168s] ( 166/1305) querymt-agent-kernel agent::execution::maintenance::tests::compaction_target_tests::the_hooks_name_the_compaction_model
+        PASS [   0.165s] ( 167/1305) querymt-agent-kernel agent::execution::maintenance::tests::compaction_target_tests::the_hooks_name_the_compaction_provider_and_model
+        PASS [   0.165s] ( 168/1305) querymt-agent-kernel agent::execution::maintenance::tests::compaction_target_tests::the_hooks_name_the_session_model_without_a_policy
+        PASS [   0.067s] ( 169/1305) querymt-agent-kernel agent::execution::maintenance::tests::hook_summary_is_stored_when_the_session_provider_cannot_be_built
+        PASS [   0.058s] ( 170/1305) querymt-agent-kernel agent::execution::maintenance::tests::invalid_stored_attachment_prevents_model_request_preparation
+        PASS [   0.168s] ( 171/1305) querymt-agent-kernel agent::execution::maintenance::tests::compaction_target_tests::the_session_model_is_unchanged_after_a_compaction_model_ran
+        PASS [   0.012s] ( 172/1305) querymt-agent-kernel agent::execution::prefix::tests::commit_without_a_prepared_request_is_ignored
+        PASS [   0.177s] ( 173/1305) querymt-agent-kernel agent::execution::maintenance::tests::compaction_target_tests::without_a_policy_the_request_runs_on_the_session_model
+        PASS [   0.012s] ( 174/1305) querymt-agent-kernel agent::execution::prefix::tests::failed_request_does_not_become_the_reference
+        PASS [   0.063s] ( 175/1305) querymt-agent-kernel agent::execution::maintenance::tests::manual_compaction_carries_its_instructions
+        PASS [   0.014s] ( 176/1305) querymt-agent-kernel agent::execution::prefix::tests::first_difference_wins_in_the_documented_order
+        PASS [   0.014s] ( 177/1305) querymt-agent-kernel agent::execution::prefix::tests::first_request_has_no_idle
+        PASS [   0.014s] ( 178/1305) querymt-agent-kernel agent::execution::prefix::tests::labels_match_the_spec
+        PASS [   0.012s] ( 179/1305) querymt-agent-kernel agent::execution::prefix::tests::long_wait_with_unchanged_prefix_is_none
+        PASS [   0.057s] ( 180/1305) querymt-agent-kernel agent::execution::maintenance::tests::provider_failure_is_reported_before_the_compaction_starts
+        PASS [   0.072s] ( 181/1305) querymt-agent-kernel agent::execution::maintenance::tests::only_index_calls_that_received_a_native_card_are_re_evaluated
+        PASS [   0.013s] ( 182/1305) querymt-agent-kernel agent::execution::prefix::tests::moving_cache_hints_is_not_a_change
+        PASS [   0.012s] ( 183/1305) querymt-agent-kernel agent::execution::prefix::tests::offered_tools_change_is_tools
+        PASS [   0.013s] ( 184/1305) querymt-agent-kernel agent::execution::prefix::tests::model_switch_is_model
+        PASS [   0.012s] ( 185/1305) querymt-agent-kernel agent::execution::prefix::tests::provider_switch_is_model
+        PASS [   0.065s] ( 186/1305) querymt-agent-kernel agent::execution::maintenance::tests::restore_counts_only_native_cards_and_reads_history_once
+        PASS [   0.012s] ( 187/1305) querymt-agent-kernel agent::execution::prefix::tests::removed_history_is_history
+        PASS [   0.011s] ( 188/1305) querymt-agent-kernel agent::execution::prefix::tests::rewritten_history_is_history
+        PASS [   0.061s] ( 189/1305) querymt-agent-kernel agent::execution::maintenance::tests::tool_change_definitions_are_counted
+        PASS [   0.012s] ( 190/1305) querymt-agent-kernel agent::execution::prefix::tests::unchanged_prefix_with_appended_history_is_none
+        PASS [   0.013s] ( 191/1305) querymt-agent-kernel agent::execution::prefix::tests::system_prompt_change_is_system
+        PASS [   0.013s] ( 192/1305) querymt-agent-kernel agent::execution::progress_sink::tests::burst_emits_first_then_latest_after_window
+        PASS [   0.073s] ( 193/1305) querymt-agent-kernel agent::execution::maintenance::tests::retained_cards_are_not_duplicated_by_a_second_evaluation
+        PASS [   0.012s] ( 194/1305) querymt-agent-kernel agent::execution::progress_sink::tests::closing_discards_pending_and_blocks_later_reports
+        PASS [   0.057s] ( 195/1305) querymt-agent-kernel agent::execution::maintenance::tests::without_repository_knowledge_compaction_adds_no_context
+        PASS [   0.014s] ( 196/1305) querymt-agent-kernel agent::execution::progress_sink::tests::spaced_updates_all_emit
+        PASS [   0.060s] ( 197/1305) querymt-agent-kernel agent::execution::maintenance::tests::valid_custom_summary_is_stored_and_emitted_as_success
+        PASS [   0.014s] ( 198/1305) querymt-agent-kernel agent::execution::request_shape_tests::only_a_summary_or_a_reply_without_calls_is_repaired
+        PASS [   0.014s] ( 199/1305) querymt-agent-kernel agent::execution::tests::completion_guard_requires_complete_task_in_effective_tools
+        PASS [   0.042s] ( 200/1305) querymt-agent-kernel agent::execution::tests::applied_steering_persists_a_replayable_user_message_before_lifecycle_completion
+        PASS [   0.053s] ( 201/1305) querymt-agent-kernel agent::execution::tests::notice_is_reported_in_loaded_history
+        PASS [   0.168s] ( 202/1305) querymt-agent-kernel agent::execution::maintenance::tests::incomplete_provider_summary_emits_failure_and_preserves_history
+        PASS [   0.055s] ( 203/1305) querymt-agent-kernel agent::execution::tests::notice_for_a_request_that_is_never_sent_is_not_stored
+        PASS [   0.056s] ( 204/1305) querymt-agent-kernel agent::execution::tests::notice_follows_tool_results
+        PASS [   0.063s] ( 205/1305) querymt-agent-kernel agent::execution::tests::each_warning_kind_has_its_own_source
+        PASS [   0.059s] ( 206/1305) querymt-agent-kernel agent::execution::tests::notice_is_stored_once
+        PASS [   0.053s] ( 207/1305) querymt-agent-kernel agent::execution::tests::notice_survives_into_the_next_turn
+        PASS [   0.011s] ( 208/1305) querymt-agent-kernel agent::execution::tests::progress_review_with_the_objective_enabled_keeps_it_out_of_the_objective
+        PASS [   0.010s] ( 209/1305) querymt-agent-kernel agent::execution::tests::stop_hook_continuation_message_is_labeled
+        PASS [   0.053s] ( 210/1305) querymt-agent-kernel agent::execution::tests::prefix_is_stable_when_a_notice_is_stored
+        PASS [   0.156s] ( 211/1305) querymt-agent-kernel agent::execution::maintenance::tests::retry_wait_during_compaction_is_reported
+        PASS [   0.050s] ( 212/1305) querymt-agent-kernel agent::execution::tests::restored_turns_do_not_count_stored_notices
+        PASS [   0.051s] ( 213/1305) querymt-agent-kernel agent::execution::tests::progress_review_at_step_seven_is_stored_once_before_the_request
+        PASS [   0.049s] ( 214/1305) querymt-agent-kernel agent::execution::tests::several_notices_are_stored_as_one_message
+        PASS [   0.048s] ( 215/1305) querymt-agent-kernel agent::execution::tests::tool_results_stay_ahead_of_steering_in_live_and_reloaded_history
+        PASS [   0.047s] ( 216/1305) querymt-agent-kernel agent::execution::tool_calls::genai_trace_tests::genai_pre_tool_hook_spawn_failure_is_not_tool_execution
+        PASS [   0.058s] ( 217/1305) querymt-agent-kernel agent::execution::tool_calls::genai_trace_tests::provider_tool_named_like_a_builtin_gets_the_generic_cut
+        PASS [   0.081s] ( 218/1305) querymt-agent-kernel agent::execution::tool_calls::genai_trace_tests::genai_tool_status_uses_execution_truth_not_post_hook_projection
+        PASS [   0.068s] ( 219/1305) querymt-agent-kernel agent::execution::tool_calls::genai_trace_tests::long_shell_output_keeps_its_end_and_saves_plain_text
+        PASS [   0.106s] ( 220/1305) querymt-agent-kernel agent::execution::tool_calls::genai_trace_tests::genai_rejected_tools_are_distinguished_from_execution
+        PASS [   0.077s] ( 221/1305) querymt-agent-kernel agent::execution::tool_calls::mcp_tool_tests::call_runs_on_the_server_it_was_offered_from
+        PASS [   0.075s] ( 222/1305) querymt-agent-kernel agent::execution::tool_calls::mcp_tool_tests::cancelled_run_records_the_pending_question_as_cancelled
+        PASS [   0.087s] ( 223/1305) querymt-agent-kernel agent::execution::tool_calls::mcp_tool_tests::approved_mcp_tool_reaches_the_server
+        PASS [   0.210s] ( 224/1305) querymt-agent-kernel agent::execution::tests::budget_warning_tests::a_new_missing_category_warns_again
+        PASS [   0.205s] ( 225/1305) querymt-agent-kernel agent::execution::tests::budget_warning_tests::no_price_cap_means_no_budget_warning
+        PASS [   0.206s] ( 226/1305) querymt-agent-kernel agent::execution::tests::budget_warning_tests::repeated_snapshots_publish_one_warning_without_any_context_size
+        PASS [   0.211s] ( 227/1305) querymt-agent-kernel agent::execution::tests::budget_warning_tests::a_normal_in_flight_attempt_does_not_warn
+        PASS [   0.153s] ( 228/1305) querymt-agent-kernel agent::execution::tests::run_objective_is_off_by_default_and_sent_when_enabled
+        PASS [   0.093s] ( 229/1305) querymt-agent-kernel agent::execution::tool_calls::mcp_tool_tests::declined_question_is_recorded
+        PASS [   0.057s] ( 230/1305) querymt-agent-kernel agent::execution::tool_calls::permission_interaction_tests::answer_before_the_timeout_wins
+        PASS [   0.063s] ( 231/1305) querymt-agent-kernel agent::execution::tool_calls::permission_interaction_tests::allow_session_is_per_server_qualified_tool
+        PASS [   0.071s] ( 232/1305) querymt-agent-kernel agent::execution::tool_calls::permission_interaction_tests::allow_session_does_not_cover_every_call_needs
+        PASS [   0.064s] ( 233/1305) querymt-agent-kernel agent::execution::tool_calls::permission_interaction_tests::allow_session_skips_later_prompts_for_the_same_tool
+        PASS [   0.083s] ( 234/1305) querymt-agent-kernel agent::execution::tool_calls::mcp_tool_tests::transport_errors_keep_the_error_prefix
+        PASS [   0.079s] ( 235/1305) querymt-agent-kernel agent::execution::tool_calls::permission_interaction_tests::allow_session_does_not_leak_into_a_new_session
+        PASS [   0.051s] ( 236/1305) querymt-agent-kernel agent::execution::tool_calls::permission_interaction_tests::cancel_while_waiting_does_not_grant
+        PASS [   0.249s] ( 237/1305) querymt-agent-kernel agent::execution::tests::steering_reaches_the_model_once_and_objective_events_fire_without_the_objective
+        PASS [   0.153s] ( 238/1305) querymt-agent-kernel agent::execution::tool_calls::mcp_tool_tests::listed_mcp_tool_is_not_called_until_approved
+        PASS [   0.054s] ( 239/1305) querymt-agent-kernel agent::execution::tool_calls::permission_interaction_tests::hook_reason_is_the_request_title
+        PASS [   0.054s] ( 240/1305) querymt-agent-kernel agent::execution::tool_calls::permission_interaction_tests::every_call_never_records_a_session_grant
+        PASS [   0.053s] ( 241/1305) querymt-agent-kernel agent::execution::tool_calls::permission_interaction_tests::no_need_is_granted_without_a_prompt
+        PASS [   0.055s] ( 242/1305) querymt-agent-kernel agent::execution::tool_calls::permission_interaction_tests::options_follow_the_need
+        PASS [   0.051s] ( 243/1305) querymt-agent-kernel agent::execution::tool_calls::permission_interaction_tests::paused_task_denies_without_prompting
+        PASS [   0.051s] ( 244/1305) querymt-agent-kernel agent::execution::tool_calls::permission_interaction_tests::permission_request_hook_decision_skips_prompt
+        PASS [   0.053s] ( 245/1305) querymt-agent-kernel agent::execution::tool_calls::permission_interaction_tests::reject_option_denies_call_and_is_not_remembered
+        PASS [   0.055s] ( 246/1305) querymt-agent-kernel agent::execution::tool_calls::permission_interaction_tests::request_carries_its_interaction_id_in_meta
+        PASS [   0.051s] ( 247/1305) querymt-agent-kernel agent::execution::tool_calls::permission_interaction_tests::unanswered_request_times_out_and_is_retired
+        PASS [   0.051s] ( 248/1305) querymt-agent-kernel agent::execution::tool_calls::permission_interaction_tests::unknown_option_stays_pending
+        PASS [   0.052s] ( 249/1305) querymt-agent-kernel agent::execution::tool_calls::permission_interaction_tests::timeout_applies_to_every_call_needs_with_empty_lists
+        PASS [   0.057s] ( 250/1305) querymt-agent-kernel agent::execution::tool_calls::prepared_call_tests::a_nested_unrepaired_string_is_validation_not_invalid_input
+        PASS [   0.189s] ( 251/1305) querymt-agent-kernel agent::execution::tool_calls::mcp_tool_tests::skill_approval_answer_is_recorded
+        PASS [   0.055s] ( 252/1305) querymt-agent-kernel agent::execution::tool_calls::prepared_call_tests::alias_repairs_are_counted_per_mutation_and_listed_on_the_span
+        PASS [   0.060s] ( 253/1305) querymt-agent-kernel agent::execution::tool_calls::prepared_call_tests::baseline_failure_shapes_replay_through_preparation_validation_and_execution
+        PASS [   0.055s] ( 254/1305) querymt-agent-kernel agent::execution::tool_calls::prepared_call_tests::clean_calls_record_no_repair
+        PASS [   0.052s] ( 255/1305) querymt-agent-kernel agent::execution::tool_calls::prepared_call_tests::conflict_inside_hook_replacement_rejects_without_invoking_the_tool
+        PASS [   0.052s] ( 256/1305) querymt-agent-kernel agent::execution::tool_calls::prepared_call_tests::conflicting_spellings_reject_before_hooks_and_tool
+        PASS [   0.060s] ( 257/1305) querymt-agent-kernel agent::execution::tool_calls::prepared_call_tests::diff_snapshot_reuses_the_previous_tree_and_reports_new_changes
+        PASS [   0.012s] ( 258/1305) querymt-agent-kernel agent::execution::tool_calls::prepared_call_tests::invalid_json_diagnostic_is_bounded_and_unicode_safe
+        PASS [   0.052s] ( 259/1305) querymt-agent-kernel agent::execution::tool_calls::prepared_call_tests::hook_block_rejects_the_call_without_invoking_the_tool
+        PASS [   0.105s] ( 260/1305) querymt-agent-kernel agent::execution::tool_calls::prepared_call_tests::always_ask_overrides_a_session_grant_of_a_session_default
+        PASS [   0.056s] ( 261/1305) querymt-agent-kernel agent::execution::tool_calls::prepared_call_tests::hook_receives_canonical_names_and_runs_exactly_once
+        PASS [   0.048s] ( 262/1305) querymt-agent-kernel agent::execution::tool_calls::prepared_call_tests::invalid_outer_json_never_executes
+        PASS [   0.054s] ( 263/1305) querymt-agent-kernel agent::execution::tool_calls::prepared_call_tests::hook_replacement_is_normalised_without_rerunning_the_hook
+        PASS [   0.054s] ( 264/1305) querymt-agent-kernel agent::execution::tool_calls::prepared_call_tests::hook_replacement_repairs_count_once_and_canonical_replacement_adds_none
+        PASS [   0.157s] ( 265/1305) querymt-agent-kernel agent::execution::tool_calls::permission_interaction_tests::waits_without_client_then_answer_decides
+        PASS [   0.011s] ( 266/1305) querymt-agent-kernel agent::execution::tool_calls::prepared_call_tests::provider_fallback_and_missing_tools_take_no_snapshot
+        PASS [   0.052s] ( 267/1305) querymt-agent-kernel agent::execution::tool_calls::prepared_call_tests::malformed_outer_json_is_rejected_before_hooks_and_tool
+        PASS [   0.109s] ( 268/1305) querymt-agent-kernel agent::execution::tool_calls::prepared_call_tests::hook_ask_requires_confirmation_before_the_tool_runs
+        PASS [   0.057s] ( 269/1305) querymt-agent-kernel agent::execution::tool_calls::prepared_call_tests::pre_tool_use_allow_skips_the_tool_declared_approval
+        PASS [   0.059s] ( 270/1305) querymt-agent-kernel agent::execution::tool_calls::prepared_call_tests::mutating_tool_takes_a_snapshot_when_the_policy_is_enabled
+        PASS [   0.055s] ( 271/1305) querymt-agent-kernel agent::execution::tool_calls::prepared_call_tests::prepare_returns_one_rejection_and_effective_arguments
+        PASS [   1.040s] ( 272/1305) querymt-agent-kernel agent::execution::llm_retry::tests::generic_call_with_retry_supports_provider_initialization
+        PASS [   0.049s] ( 273/1305) querymt-agent-kernel agent::execution::tool_calls::prepared_call_tests::provider_marker_overrides_valid_syntax
+        PASS [   0.053s] ( 274/1305) querymt-agent-kernel agent::execution::tool_calls::prepared_call_tests::read_only_declaration_takes_no_snapshot_in_a_workspace
+        PASS [   0.095s] ( 275/1305) querymt-agent-kernel agent::execution::tool_calls::prepared_call_tests::non_object_outer_arguments_are_rejected
+        PASS [   0.055s] ( 276/1305) querymt-agent-kernel agent::execution::tool_calls::prepared_call_tests::read_only_tool_takes_no_snapshot
+        PASS [   0.053s] ( 277/1305) querymt-agent-kernel agent::execution::tool_calls::prepared_call_tests::scheduling_does_not_double_count_repairs
+        PASS [   0.056s] ( 278/1305) querymt-agent-kernel agent::execution::tool_calls::prepared_call_tests::repaired_calls_that_succeed_and_fail_are_distinguishable
+        PASS [   0.011s] ( 279/1305) querymt-agent-kernel agent::execution::tool_calls::result_order_tests::only_the_last_assistant_message_defines_order
+        PASS [   0.011s] ( 280/1305) querymt-agent-kernel agent::execution::tool_calls::result_order_tests::prefilled_out_of_order_results_follow_call_order
+        PASS [   0.055s] ( 281/1305) querymt-agent-kernel agent::execution::tool_calls::prepared_call_tests::unknown_keys_are_rejected_by_the_closed_schema
+        PASS [   0.010s] ( 282/1305) querymt-agent-kernel agent::execution::tool_calls::result_order_tests::unknown_ids_keep_relative_order_at_the_end
+        PASS [   0.010s] ( 283/1305) querymt-agent-kernel agent::execution::tool_calls::result_order_tests::without_an_assistant_message_order_is_unchanged
+        PASS [   0.052s] ( 284/1305) querymt-agent-kernel agent::execution::tool_calls::prepared_call_tests::unlisted_tool_runs_without_confirmation
+        PASS [   0.050s] ( 285/1305) querymt-agent-kernel agent::execution::tool_calls::prepared_call_tests::validation_error_lists_all_missing_required_fields
+        PASS [   0.051s] ( 286/1305) querymt-agent-kernel agent::execution::tool_calls::prepared_call_tests::validation_error_lists_every_violation_with_bounded_echo
+        PASS [   0.051s] ( 287/1305) querymt-agent-kernel agent::execution::tool_calls::prepared_call_tests::validation_failure_runs_the_hook_once_and_never_the_tool
+        PASS [   0.052s] ( 288/1305) querymt-agent-kernel agent::execution::tool_calls::prepared_call_tests::zero_argument_empty_object_is_valid_input
+        PASS [   0.010s] ( 289/1305) querymt-agent-kernel agent::execution::tool_history::tests::changes_are_applied_in_order_to_the_baseline_list
+        PASS [   0.010s] ( 290/1305) querymt-agent-kernel agent::execution::tool_history::tests::changes_before_the_latest_baseline_are_part_of_its_list
+        PASS [   0.010s] ( 291/1305) querymt-agent-kernel agent::execution::tool_history::tests::diff_of_equal_lists_is_none
+        PASS [   0.048s] ( 292/1305) querymt-agent-kernel agent::execution::tool_history::tests::baseline_is_renewed_after_a_model_switch_and_old_changes_are_not_sent
+        PASS [   0.011s] ( 293/1305) querymt-agent-kernel agent::execution::tool_history::tests::diff_reports_added_redefined_and_removed_in_name_order
+        PASS [   0.108s] ( 294/1305) querymt-agent-kernel agent::execution::tool_calls::prepared_call_tests::tool_declared_approval_prompts_without_any_config
+        PASS [   0.109s] ( 295/1305) querymt-agent-kernel agent::execution::tool_calls::prepared_call_tests::session_default_approval_prompts_until_granted_for_the_session
+        PASS [   0.110s] ( 296/1305) querymt-agent-kernel agent::execution::tool_calls::prepared_call_tests::unanswered_approval_keeps_a_listed_tool_from_running
+        PASS [   0.050s] ( 297/1305) querymt-agent-kernel agent::execution::tool_history::tests::baseline_is_renewed_after_compaction
+        PASS [   0.050s] ( 298/1305) querymt-agent-kernel agent::execution::tool_history::tests::baseline_is_stored_once_the_result_has_arrived
+        PASS [   0.012s] ( 299/1305) querymt-agent-kernel agent::execution::tool_history::tests::history_without_changes_offers_the_baseline_list
+        PASS [   0.422s] ( 300/1305) querymt-agent-kernel agent::execution::tool_calls::mcp_tool_tests::oauth_tokens_never_reach_events_or_results
+        PASS [   0.053s] ( 301/1305) querymt-agent-kernel agent::execution::tool_history::tests::change_waits_while_the_newest_message_is_an_assistant_reply
+        PASS [   0.054s] ( 302/1305) querymt-agent-kernel agent::execution::tool_history::tests::changed_definition_is_a_change_and_is_then_remembered
+        PASS [   0.011s] ( 303/1305) querymt-agent-kernel agent::execution::tool_history::tests::tools_can_be_offered_by_a_change_alone
+        PASS [   0.054s] ( 304/1305) querymt-agent-kernel agent::execution::tool_history::tests::first_request_stores_a_baseline_and_sends_the_tools_as_the_list
+        PASS [   0.052s] ( 305/1305) querymt-agent-kernel agent::execution::tool_history::tests::provider_without_tool_updates_gets_the_current_list_and_stores_nothing
+        PASS [   0.054s] ( 306/1305) querymt-agent-kernel agent::execution::tool_history::tests::nothing_is_stored_while_a_tool_call_awaits_its_result
+        PASS [   0.056s] ( 307/1305) querymt-agent-kernel agent::execution::tool_history::tests::switching_away_and_back_reuses_the_baseline_built_for_that_model
+        PASS [   0.055s] ( 308/1305) querymt-agent-kernel agent::execution::tool_history::tests::tool_added_between_requests_is_a_change_and_the_list_stays
+        PASS [   0.058s] ( 309/1305) querymt-agent-kernel agent::execution::tool_history::tests::switching_to_a_provider_without_tool_updates_leaves_the_records_out
+        PASS [   0.055s] ( 310/1305) querymt-agent-kernel agent::execution::tool_history::tests::tool_change_follows_the_tool_results
+        PASS [   0.057s] ( 311/1305) querymt-agent-kernel agent::execution::tool_history::tests::tool_change_sent_as_a_message_reports_no_prefix_change
+        PASS [   0.054s] ( 312/1305) querymt-agent-kernel agent::execution::tool_history::tests::tool_removed_between_requests_is_a_change
+        PASS [   0.070s] ( 313/1305) querymt-agent-kernel agent::execution::tool_history::tests::tool_list_and_change_survive_a_restart
+        PASS [   0.057s] ( 314/1305) querymt-agent-kernel agent::execution::tool_history::tests::unchanged_tools_store_nothing
+        PASS [   0.050s] ( 315/1305) querymt-agent-kernel agent::execution::transitions::tests::attempt_accounting_tests::cancelled_before_dispatch_creates_no_paid_attempt
+        PASS [   0.053s] ( 316/1305) querymt-agent-kernel agent::execution::transitions::tests::attempt_accounting_tests::history_save_failure_after_settlement_keeps_the_recorded_charge
+        PASS [   0.061s] ( 317/1305) querymt-agent-kernel agent::execution::transitions::tests::attempt_accounting_tests::catalog_refresh_and_model_switch_never_reprice_earlier_attempts
+        PASS [   0.053s] ( 318/1305) querymt-agent-kernel agent::execution::transitions::tests::attempt_accounting_tests::non_streaming_with_tools_is_recorded_on_the_same_boundary
+        PASS [   0.057s] ( 319/1305) querymt-agent-kernel agent::execution::transitions::tests::attempt_accounting_tests::non_streaming_retry_records_two_attempts_and_prices_only_the_success
+        PASS [   0.010s] ( 320/1305) querymt-agent-kernel agent::execution::transitions::tests::cache_defaults_preserve_explicit_hints_and_ttls
+        PASS [   0.047s] ( 321/1305) querymt-agent-kernel agent::execution::transitions::tests::attempt_accounting_tests::unpriced_model_is_recorded_as_incomplete_not_free
+        PASS [   0.010s] ( 322/1305) querymt-agent-kernel agent::execution::transitions::tests::default_hints_request_the_given_lifetime_and_keep_explicit_ones
+        PASS [   0.046s] ( 323/1305) querymt-agent-kernel agent::execution::transitions::tests::cost_accounting_tests::request_end_costs_price_reasoning_once_and_keep_cache_and_history
+        PASS [   0.153s] ( 324/1305) querymt-agent-kernel agent::execution::transitions::tests::attempt_accounting_tests::accounting_storage_failure_is_an_execution_error_not_a_budget_outcome
+        PASS [   0.011s] ( 325/1305) querymt-agent-kernel agent::execution::transitions::tests::drained_usage_merges_fieldwise_without_double_counting
+        PASS [   0.010s] ( 326/1305) querymt-agent-kernel agent::execution::transitions::tests::duplicate_call_identities_dispatch_once
+        PASS [   0.082s] ( 327/1305) querymt-agent-kernel agent::execution::transitions::tests::attempt_accounting_tests::unconfirmed_failure_stays_uncertain_and_confirmed_rejection_does_not
+        PASS [   0.011s] ( 328/1305) querymt-agent-kernel agent::execution::transitions::tests::fitting_tool_definitions_pass_the_fixed_overhead_guard
+        PASS [   0.011s] ( 329/1305) querymt-agent-kernel agent::execution::transitions::tests::existing_history_hints_are_kept
+        PASS [   0.186s] ( 330/1305) querymt-agent-kernel agent::execution::transitions::tests::attempt_accounting_tests::budget_refusal_ends_the_main_path_as_a_price_limit_stop
+        PASS [   0.158s] ( 331/1305) querymt-agent-kernel agent::execution::transitions::tests::attempt_accounting_tests::streaming_failure_after_usage_is_partial_and_priced
+        PASS [   0.182s] ( 332/1305) querymt-agent-kernel agent::execution::transitions::tests::attempt_accounting_tests::request_end_cost_spans_retries_and_includes_cache_charges
+        PASS [   0.181s] ( 333/1305) querymt-agent-kernel agent::execution::transitions::tests::attempt_accounting_tests::streaming_retry_after_setup_rejection_keeps_separate_accumulators
+        PASS [   0.181s] ( 334/1305) querymt-agent-kernel agent::execution::transitions::tests::attempt_accounting_tests::usage_bearing_retry_counts_once_and_marks_operation_partial
+        PASS [   0.802s] ( 335/1305) querymt-agent-kernel agent::execution::tool_calls::mcp_tool_tests::no_progress_follows_tool_call_end
+        PASS [   0.146s] ( 336/1305) querymt-agent-kernel agent::execution::transitions::tests::genai_trace_tests::cancelled_request_adds_no_attempt_event
+        PASS [   0.226s] ( 337/1305) querymt-agent-kernel agent::execution::transitions::tests::genai_trace_tests::before_llm_call_copies_context_overrides_into_the_request
+        PASS [   0.241s] ( 338/1305) querymt-agent-kernel agent::execution::transitions::tests::genai_trace_tests::cloned_session_handles_share_one_provider_build
+        PASS [   0.313s] ( 339/1305) querymt-agent-kernel agent::execution::transitions::tests::genai_trace_tests::anthropic_max_tokens_with_open_tool_block_reaches_output_limit_recovery
+        PASS [   0.275s] ( 340/1305) querymt-agent-kernel agent::execution::transitions::tests::genai_trace_tests::chat_span_records_the_escalated_max_tokens
+        PASS [   0.327s] ( 341/1305) querymt-agent-kernel agent::execution::transitions::tests::genai_trace_tests::anthropic_structured_stream_dispatches_local_calls_once_and_stores_history
+        PASS [   0.325s] ( 342/1305) querymt-agent-kernel agent::execution::transitions::tests::genai_trace_tests::anthropic_structured_stream_projects_text_and_thinking_to_the_ui
+        PASS [   0.227s] ( 343/1305) querymt-agent-kernel agent::execution::transitions::tests::genai_trace_tests::context_after_a_tool_batch_leaves_the_tool_result_message_unchanged
+        PASS [   0.308s] ( 344/1305) querymt-agent-kernel agent::execution::transitions::tests::genai_trace_tests::completed_length_reply_with_flushed_invalid_call_answers_it
+        PASS [   0.227s] ( 345/1305) querymt-agent-kernel agent::execution::transitions::tests::genai_trace_tests::context_after_the_user_prompt_follows_it
+        PASS [   0.545s] ( 346/1305) querymt-agent-kernel agent::execution::transitions::tests::attempt_accounting_tests::dropped_streaming_request_settles_instead_of_staying_unresolved
+        PASS [   0.226s] ( 347/1305) querymt-agent-kernel agent::execution::transitions::tests::genai_trace_tests::context_hook_contribution_is_request_scoped
+        PASS [   0.533s] ( 348/1305) querymt-agent-kernel agent::execution::transitions::tests::attempt_accounting_tests::streaming_cancellation_preserves_available_partial_usage
+        PASS [   0.011s] ( 349/1305) querymt-agent-kernel agent::execution::transitions::tests::genai_trace_tests::ensure_user_turn_completes_a_request_that_ends_on_an_assistant_message
+        PASS [   1.023s] ( 350/1305) querymt-agent-kernel agent::execution::tool_calls::mcp_tool_tests::progress_burst_is_throttled_and_the_latest_update_is_delivered
+        PASS [   0.010s] ( 351/1305) querymt-agent-kernel agent::execution::transitions::tests::genai_trace_tests::ensure_user_turn_leaves_a_request_that_ends_on_a_user_message
+        PASS [   0.009s] ( 352/1305) querymt-agent-kernel agent::execution::transitions::tests::genai_trace_tests::ensure_user_turn_leaves_an_empty_request
+        PASS [   0.130s] ( 353/1305) querymt-agent-kernel agent::execution::transitions::tests::genai_trace_tests::context_hooks_see_the_reported_window
+        PASS [   0.230s] ( 354/1305) querymt-agent-kernel agent::execution::transitions::tests::genai_trace_tests::context_hook_sees_durable_history_only
+        PASS [   0.227s] ( 355/1305) querymt-agent-kernel agent::execution::transitions::tests::genai_trace_tests::durable_prefix_is_stable_across_a_mode_switch
+        PASS [   0.232s] ( 356/1305) querymt-agent-kernel agent::execution::transitions::tests::genai_trace_tests::durable_prefix_is_stable_across_a_tool_step
+        PASS [   0.230s] ( 357/1305) querymt-agent-kernel agent::execution::transitions::tests::genai_trace_tests::durable_prefix_is_stable_across_turns
+        PASS [   0.232s] ( 358/1305) querymt-agent-kernel agent::execution::transitions::tests::genai_trace_tests::durable_prefix_is_stable_for_a_provider_without_breakpoints
+        PASS [   0.227s] ( 359/1305) querymt-agent-kernel agent::execution::transitions::tests::genai_trace_tests::durable_prefix_is_stable_from_prompt_to_first_tool_step
+        PASS [   0.011s] ( 360/1305) querymt-agent-kernel agent::execution::transitions::tests::genai_trace_tests::length_cutoff_is_classified_by_finish_reason_only
+        PASS [   0.159s] ( 361/1305) querymt-agent-kernel agent::execution::transitions::tests::genai_trace_tests::genai_nonstream_retry_exports_one_logical_chat_and_typed_totals
+        PASS [   0.155s] ( 362/1305) querymt-agent-kernel agent::execution::transitions::tests::genai_trace_tests::genai_polled_then_dropped_request_closes_unset
+        PASS [   0.201s] ( 363/1305) querymt-agent-kernel agent::execution::transitions::tests::genai_trace_tests::genai_error_and_early_cancel_close_without_error_messages
+        PASS [   0.012s] ( 364/1305) querymt-agent-kernel agent::execution::transitions::tests::genai_trace_tests::non_length_incomplete_tool_call_keeps_the_generic_skip_text
+        PASS [   0.237s] ( 365/1305) querymt-agent-kernel agent::execution::transitions::tests::genai_trace_tests::existing_history_hints_are_kept_and_hinting_is_idempotent
+        PASS [   0.239s] ( 366/1305) querymt-agent-kernel agent::execution::transitions::tests::genai_trace_tests::first_request_after_automatic_compaction
+        PASS [   0.112s] ( 367/1305) querymt-agent-kernel agent::execution::transitions::tests::genai_trace_tests::mixed_length_reply_with_text_is_still_stored
+        PASS [   0.839s] ( 368/1305) querymt-agent-kernel agent::execution::transitions::tests::attempt_accounting_tests::cancelled_execution_is_accounted_without_a_request_end_event
+        PASS [   0.354s] ( 369/1305) querymt-agent-kernel agent::execution::transitions::tests::genai_trace_tests::durable_prefix_is_stable_with_the_run_objective_enabled
+        PASS [   0.240s] ( 370/1305) querymt-agent-kernel agent::execution::transitions::tests::genai_trace_tests::last_two_durable_messages_are_hinted_and_the_tail_is_not
+        PASS [   0.269s] ( 371/1305) querymt-agent-kernel agent::execution::transitions::tests::genai_trace_tests::mcp_tool_added_mid_session_changes_the_list_without_tool_updates
+        PASS [   0.223s] ( 372/1305) querymt-agent-kernel agent::execution::transitions::tests::genai_trace_tests::model_switch_replaces_the_profile
+        PASS [   0.273s] ( 373/1305) querymt-agent-kernel agent::execution::transitions::tests::genai_trace_tests::mcp_tool_added_mid_session_is_sent_as_a_change_when_the_provider_declares_it
+        PASS [   0.240s] ( 374/1305) querymt-agent-kernel agent::execution::transitions::tests::genai_trace_tests::notice_after_a_tool_batch_keeps_the_after_tool_batch_trigger
+        PASS [   0.326s] ( 375/1305) querymt-agent-kernel agent::execution::transitions::tests::genai_trace_tests::length_cutoff_inside_tool_call_skips_the_call_and_stops_without_retry
+        PASS [   0.014s] ( 376/1305) querymt-agent-kernel agent::execution::transitions::tests::genai_trace_tests::request_attempts_helper_skips_cancellation
+        PASS [   0.137s] ( 377/1305) querymt-agent-kernel agent::execution::transitions::tests::genai_trace_tests::oversized_request_stopped_before_sending
+        PASS [   0.242s] ( 378/1305) querymt-agent-kernel agent::execution::transitions::tests::genai_trace_tests::objective_and_hook_text_share_one_message_objective_first
+        PASS [   0.259s] ( 379/1305) querymt-agent-kernel agent::execution::transitions::tests::genai_trace_tests::override_is_skipped_for_providers_that_do_not_support_it
+        PASS [   0.282s] ( 380/1305) querymt-agent-kernel agent::execution::transitions::tests::genai_trace_tests::override_applies_to_exactly_one_request
+        PASS [   0.237s] ( 381/1305) querymt-agent-kernel agent::execution::transitions::tests::genai_trace_tests::pre_request_phases_are_traced_and_resolve_no_provider
+        PASS [   0.154s] ( 382/1305) querymt-agent-kernel agent::execution::transitions::tests::genai_trace_tests::request_without_a_retry_reports_one_attempt
+        PASS [   0.163s] ( 383/1305) querymt-agent-kernel agent::execution::transitions::tests::genai_trace_tests::request_failing_every_attempt_reports_all_three_and_error_status
+        PASS [   0.391s] ( 384/1305) querymt-agent-kernel agent::execution::transitions::tests::genai_trace_tests::outgoing_request_ending_on_an_assistant_message_is_completed_and_reported
+        PASS [   0.156s] ( 385/1305) querymt-agent-kernel agent::execution::transitions::tests::genai_trace_tests::retry_after_an_overloaded_error_reports_two_attempts
+        PASS [   0.015s] ( 386/1305) querymt-agent-kernel agent::execution::transitions::tests::genai_trace_tests::thinking_only_classification_requires_length_and_no_visible_output
+        PASS [   0.244s] ( 387/1305) querymt-agent-kernel agent::execution::transitions::tests::genai_trace_tests::recovery_cap_is_clamped_after_preparing_the_request
+        PASS [   0.658s] ( 388/1305) querymt-agent-kernel agent::execution::transitions::tests::genai_trace_tests::genai_compacted_requires_retained_typed_effective_summary
+        PASS [   0.237s] ( 389/1305) querymt-agent-kernel agent::execution::transitions::tests::genai_trace_tests::request_after_tool_results
+        PASS [   0.244s] ( 390/1305) querymt-agent-kernel agent::execution::transitions::tests::genai_trace_tests::request_after_a_prompt_following_a_compaction
+        PASS [   0.133s] ( 391/1305) querymt-agent-kernel agent::execution::transitions::tests::genai_trace_tests::session_profile_carries_caps_capabilities_and_effort
+        PASS [   0.012s] ( 392/1305) querymt-agent-kernel agent::execution::transitions::tests::invalid_argument_calls_are_gated_not_executed
+        PASS [   0.011s] ( 393/1305) querymt-agent-kernel agent::execution::transitions::tests::invalid_marker_survives_assembly_even_when_the_buffer_is_valid_json
+        PASS [   0.011s] ( 394/1305) querymt-agent-kernel agent::execution::transitions::tests::last_two_messages_are_hinted
+        PASS [   0.011s] ( 395/1305) querymt-agent-kernel agent::execution::transitions::tests::mixed_structured_legacy_stream_projects_each_call_once
+        PASS [   0.012s] ( 396/1305) querymt-agent-kernel agent::execution::transitions::tests::opaque_items_never_enter_the_executor_projection
+        PASS [   0.237s] ( 397/1305) querymt-agent-kernel agent::execution::transitions::tests::genai_trace_tests::request_without_request_scoped_context_ends_with_a_durable_message
+        PASS [   0.011s] ( 398/1305) querymt-agent-kernel agent::execution::transitions::tests::ordered_items_survive_accumulation_without_flattening
+        PASS [   0.011s] ( 399/1305) querymt-agent-kernel agent::execution::transitions::tests::oversized_tool_definitions_fail_without_compaction
+        PASS [   0.010s] ( 400/1305) querymt-agent-kernel agent::execution::transitions::tests::pinned_reasoning_part_id_does_not_change_after_item_id_arrives
+        PASS [   0.050s] ( 401/1305) querymt-agent-kernel agent::execution::transitions::tests::llm_failures_add_operation_and_model_context_without_erasing_source
+        PASS [   0.105s] ( 402/1305) querymt-agent-kernel agent::execution::transitions::tests::genai_trace_tests::thinking_only_length_reply_is_not_stored_but_is_counted
+        PASS [   0.013s] ( 403/1305) querymt-agent-kernel agent::execution::transitions::tests::reasoning_parts_keep_summary_and_content_identity
+        PASS [   0.163s] ( 404/1305) querymt-agent-kernel agent::execution::transitions::tests::genai_trace_tests::stored_history_that_ends_on_a_compaction_summary_trips_the_assertion
+        PASS [   0.056s] ( 405/1305) querymt-agent-kernel agent::execution::transitions::tests::setup_cancel_maps_to_cancelled_not_error
+        PASS [   0.227s] ( 406/1305) querymt-agent-kernel agent::execution::transitions::tests::genai_trace_tests::tools_offered_only_by_a_change_are_sent_with_a_tool_list
+        PASS [   0.163s] ( 407/1305) querymt-agent-kernel agent::execution::transitions::tests::prefix_attribution_tests::the_model_request_span_carries_the_attribution
+        PASS [   0.176s] ( 408/1305) querymt-agent-kernel agent::execution::transitions::tests::prefix_attribution_tests::request_end_attributes_each_prefix_change
+        PASS [   0.182s] ( 409/1305) querymt-agent-kernel agent::execution::transitions::tests::prefix_attribution_tests::a_new_runtime_reports_first_request_again
+        PASS [   0.053s] ( 410/1305) querymt-agent-kernel agent::execution::transitions::tests::snapshot_wait_tests::mutating_tool_call_resolves_the_snapshot_first
+        PASS [   0.046s] ( 411/1305) querymt-agent-kernel agent::execution::transitions::tests::snapshot_wait_tests::read_only_check_matches_snapshot_preparation
+        PASS [   0.308s] ( 412/1305) querymt-agent-kernel agent::execution::transitions::tests::genai_trace_tests::stream_failing_every_attempt_reports_all_three_and_error_status
+        PASS [   0.010s] ( 413/1305) querymt-agent-kernel agent::execution::transitions::tests::summary_part_change_flushes_the_previous_part
+        PASS [   0.010s] ( 414/1305) querymt-agent-kernel agent::execution::transitions::tests::structured_deltas_map_onto_ui_buffers
+        PASS [   0.053s] ( 415/1305) querymt-agent-kernel agent::execution::transitions::tests::snapshot_wait_tests::read_only_tool_call_leaves_the_snapshot_pending
+        PASS [   0.050s] ( 416/1305) querymt-agent-kernel agent::execution::transitions::tests::snapshot_wait_tests::read_only_tool_call_resolves_the_snapshot_first_when_hooks_are_active
+        PASS [   0.011s] ( 417/1305) querymt-agent-kernel agent::execution::transitions::tests::test_cache_breakpoints_empty_slice
+        PASS [   0.011s] ( 418/1305) querymt-agent-kernel agent::execution::transitions::tests::test_cache_breakpoints_cache_hint_is_ephemeral
+        PASS [   0.396s] ( 419/1305) querymt-agent-kernel agent::execution::transitions::tests::genai_trace_tests::stored_history_that_ends_on_a_compaction_summary_is_completed_and_reported
+        PASS [   0.010s] ( 420/1305) querymt-agent-kernel agent::execution::transitions::tests::test_cache_breakpoints_preserves_content
+        PASS [   0.010s] ( 421/1305) querymt-agent-kernel agent::execution::transitions::tests::test_cache_breakpoints_single_message_gets_cache_hint
+        PASS [   0.011s] ( 422/1305) querymt-agent-kernel agent::execution::transitions::tests::test_cache_breakpoints_two_messages_both_cached
+        PASS [   0.011s] ( 423/1305) querymt-agent-kernel agent::execution::transitions::tests::test_cache_breakpoints_three_messages_last_two_cached
+        PASS [   0.010s] ( 424/1305) querymt-agent-kernel agent::execution::transitions::tests::tool_calls_finish_without_completed_calls_is_rejected
+        PASS [   0.010s] ( 425/1305) querymt-agent-kernel agent::execution::transitions::tests::tool_change_message_is_not_hinted_and_does_not_count
+        PASS [   0.010s] ( 426/1305) querymt-agent-kernel agent::execution::transitions::tests::unmarked_valid_call_is_executable_and_marker_is_per_call
+        PASS [   0.010s] ( 427/1305) querymt-agent-kernel agent::execution::turn::tests::automatic_compaction_is_allowed_after_a_new_model_request
+        PASS [   0.010s] ( 428/1305) querymt-agent-kernel agent::execution::turn::tests::automatic_compaction_requires_model_request_progress
+        PASS [   0.048s] ( 429/1305) querymt-agent-kernel agent::execution::transitions::tests::snapshot_wait_tests::text_only_reply_does_not_wait_for_the_snapshot
+        PASS [   0.319s] ( 430/1305) querymt-agent-kernel agent::execution::transitions::tests::genai_trace_tests::valid_call_before_a_length_cutoff_is_skipped_not_run
+        PASS [   0.011s] ( 431/1305) querymt-agent-kernel agent::execution::turn::tests::counters_saturate_instead_of_wrapping
+        PASS [   0.047s] ( 432/1305) querymt-agent-kernel agent::execution::turn::tests::env_tests::cwd_is_the_runtime_workspace
+        PASS [   0.049s] ( 433/1305) querymt-agent-kernel agent::execution::turn::tests::env_tests::cwd_is_none_without_a_workspace
+        PASS [   0.046s] ( 434/1305) querymt-agent-kernel agent::execution::turn::tests::env_tests::tool_context_has_no_knowledge_store_when_not_set
+        PASS [   0.047s] ( 435/1305) querymt-agent-kernel agent::execution::turn::tests::env_tests::llm_config_is_the_one_pinned_to_the_session
+        PASS [   0.047s] ( 436/1305) querymt-agent-kernel agent::execution::turn::tests::env_tests::tool_context_propagates_checkout_mutation_gate
+        PASS [   0.047s] ( 437/1305) querymt-agent-kernel agent::execution::turn::tests::env_tests::tool_context_propagates_repository_knowledge_only_when_set
+        PASS [   0.011s] ( 438/1305) querymt-agent-kernel agent::execution::turn::tests::stop_hook_budgets_are_counted_per_kind
+        PASS [   0.010s] ( 439/1305) querymt-agent-kernel agent::execution::wave_plan::tests::any_access_runs_alongside_calls_without_file_access
+        PASS [   0.011s] ( 440/1305) querymt-agent-kernel agent::execution::wave_plan::tests::any_access_conflicts_with_reads_writes_unknown_and_any
+        PASS [   0.011s] ( 441/1305) querymt-agent-kernel agent::execution::wave_plan::tests::barrier_runs_alone_and_orders_surrounding_calls
+        PASS [   0.010s] ( 442/1305) querymt-agent-kernel agent::execution::wave_plan::tests::calls_are_never_hoisted_across_a_barrier
+        PASS [   0.011s] ( 443/1305) querymt-agent-kernel agent::execution::wave_plan::tests::conflicting_pairs_keep_model_order_across_waves
+        PASS [   0.010s] ( 444/1305) querymt-agent-kernel agent::execution::wave_plan::tests::deleting_a_searched_directory_ignores_the_filter
+        PASS [   0.010s] ( 445/1305) querymt-agent-kernel agent::execution::wave_plan::tests::different_file_edits_share_one_wave
+        PASS [   0.010s] ( 446/1305) querymt-agent-kernel agent::execution::wave_plan::tests::conflicts_are_only_tracked_after_the_last_barrier
+        PASS [   0.010s] ( 447/1305) querymt-agent-kernel agent::execution::wave_plan::tests::directory_read_ignores_sibling_with_common_name_prefix
+        PASS [   0.010s] ( 448/1305) querymt-agent-kernel agent::execution::wave_plan::tests::directory_read_waits_for_write_beneath_it
+        PASS [   0.417s] ( 449/1305) querymt-agent-kernel agent::execution::transitions::tests::genai_trace_tests::stream_recreated_after_a_failure_reports_two_attempts
+        PASS [   0.072s] ( 450/1305) querymt-agent-kernel agent::execution::turn::tests::env_tests::tool_context_propagates_knowledge_store
+        PASS [   0.011s] ( 451/1305) querymt-agent-kernel agent::execution::wave_plan::tests::edit_waits_for_preceding_shell
+        PASS [   0.011s] ( 452/1305) querymt-agent-kernel agent::execution::wave_plan::tests::every_call_is_planned_exactly_once
+        PASS [   0.011s] ( 453/1305) querymt-agent-kernel agent::execution::wave_plan::tests::empty_batch_has_no_waves
+        PASS [   0.012s] ( 454/1305) querymt-agent-kernel agent::execution::wave_plan::tests::excluded_and_typed_searches_skip_unrelated_writes
+        PASS [   0.010s] ( 455/1305) querymt-agent-kernel agent::execution::wave_plan::tests::filtered_search_ignores_writes_its_filter_excludes
+        PASS [   0.012s] ( 456/1305) querymt-agent-kernel agent::execution::wave_plan::tests::filtered_search_waits_for_writes_its_filter_matches
+        PASS [   0.010s] ( 457/1305) querymt-agent-kernel agent::execution::wave_plan::tests::grouped_edits_then_reads_take_two_waves
+        PASS [   0.010s] ( 458/1305) querymt-agent-kernel agent::execution::wave_plan::tests::interleaved_reads_and_edits_follow_the_dependency_chain
+        PASS [   0.011s] ( 459/1305) querymt-agent-kernel agent::execution::wave_plan::tests::grouped_reads_then_edits_take_two_waves
+        PASS [   0.011s] ( 460/1305) querymt-agent-kernel agent::execution::wave_plan::tests::multi_file_replace_symbol_conflicts_with_single_edit
+        PASS [   0.010s] ( 461/1305) querymt-agent-kernel agent::execution::wave_plan::tests::multi_file_replace_symbol_does_not_block_disjoint_edit
+        PASS [   0.011s] ( 462/1305) querymt-agent-kernel agent::execution::wave_plan::tests::read_after_write_runs_after_the_write
+        PASS [   0.011s] ( 463/1305) querymt-agent-kernel agent::execution::wave_plan::tests::parallel_reads_of_one_file_share_a_wave
+        PASS [   0.010s] ( 464/1305) querymt-agent-kernel agent::execution::wave_plan::tests::read_of_other_file_does_not_wait_for_write
+        PASS [   0.011s] ( 465/1305) querymt-agent-kernel agent::execution::wave_plan::tests::removing_a_directory_beneath_a_filtered_search_is_ordered
+        PASS [   0.010s] ( 466/1305) querymt-agent-kernel agent::execution::wave_plan::tests::same_file_edits_are_split_into_ordered_waves
+        PASS [   0.010s] ( 467/1305) querymt-agent-kernel agent::execution::wave_plan::tests::serialized_call_count_counts_only_conflicting_calls
+        PASS [   0.010s] ( 468/1305) querymt-agent-kernel agent::execution::wave_plan::tests::shell_runs_alongside_reads_and_other_shells
+        PASS [   0.011s] ( 469/1305) querymt-agent-kernel agent::execution::wave_plan::tests::serialized_call_count_ignores_barriers_and_first_waves
+        PASS [   0.010s] ( 470/1305) querymt-agent-kernel agent::execution::wave_plan::tests::shell_waits_for_preceding_edit
+        PASS [   0.010s] ( 471/1305) querymt-agent-kernel agent::execution::wave_plan::tests::tool_without_declared_access_runs_alongside_edit
+        PASS [   0.011s] ( 472/1305) querymt-agent-kernel agent::execution::wave_plan::tests::unrelated_call_after_conflict_joins_earliest_wave
+        PASS [   0.011s] ( 473/1305) querymt-agent-kernel agent::execution::wave_plan::tests::write_after_read_runs_after_the_read
+        PASS [   0.010s] ( 474/1305) querymt-agent-kernel agent::execution::wave_plan::tests::write_beneath_directory_read_waits_for_the_read
+        PASS [   0.387s] ( 475/1305) querymt-agent-kernel agent::execution::transitions::tests::shell_cancel_tests::call_cancelled_before_its_command_started_has_no_events
+        PASS [   0.143s] ( 476/1305) querymt-agent-kernel agent::execution_tests::cancellation_leaves_later_calls_unprepared_with_ordered_results
+        PASS [   0.143s] ( 477/1305) querymt-agent-kernel agent::execution_tests::completion_guard_continues_exactly_once_in_execution_flow
+        PASS [   0.147s] ( 478/1305) querymt-agent-kernel agent::execution_tests::aliased_and_canonical_edits_on_one_file_run_in_order
+        PASS [   0.144s] ( 479/1305) querymt-agent-kernel agent::execution_tests::cancellation_while_conflicting_call_waits_yields_one_result_per_call
+        PASS [   0.145s] ( 480/1305) querymt-agent-kernel agent::execution_tests::clarification_skips_later_calls_without_running_their_hooks
+        PASS [   0.139s] ( 481/1305) querymt-agent-kernel agent::execution_tests::completion_guard_does_not_continue_when_disabled
+        PASS [   0.165s] ( 482/1305) querymt-agent-kernel agent::execution_tests::completion_guard_does_not_continue_for_non_finite_task
+        PASS [   0.192s] ( 483/1305) querymt-agent-kernel agent::execution_tests::completion_guard_does_not_continue_for_non_active_task
+        PASS [   0.037s] ( 484/1305) querymt-agent-kernel agent::execution_tests::invalid_steering_conversion_does_not_persist_history
+        PASS [   0.139s] ( 485/1305) querymt-agent-kernel agent::execution_tests::completion_guard_does_not_continue_without_complete_task
+        PASS [   0.040s] ( 486/1305) querymt-agent-kernel agent::execution_tests::middleware_error_keeps_its_source
+        PASS [   0.142s] ( 487/1305) querymt-agent-kernel agent::execution_tests::continuation_at_the_end_of_a_run_sends_another_request
+        PASS [   0.142s] ( 488/1305) querymt-agent-kernel agent::execution_tests::durable_prefix_is_stable_after_a_reload
+        PASS [   0.143s] ( 489/1305) querymt-agent-kernel agent::execution_tests::default_level_omits_bookkeeping_spans_and_keeps_work_spans
+        PASS [   0.144s] ( 490/1305) querymt-agent-kernel agent::execution_tests::debug_level_exports_bookkeeping_spans
+        PASS [   0.144s] ( 491/1305) querymt-agent-kernel agent::execution_tests::dependent_same_file_edits_run_in_model_order
+        PASS [   0.145s] ( 492/1305) querymt-agent-kernel agent::execution_tests::hooks_of_calls_after_a_stateful_barrier_observe_its_effects
+        PASS [   0.185s] ( 493/1305) querymt-agent-kernel agent::execution_tests::hook_redirected_disjoint_writes_never_run_concurrently
+        PASS [   0.142s] ( 494/1305) querymt-agent-kernel agent::execution_tests::mixed_scheduler_cancellation_stores_one_result_per_call
+        PASS [   0.091s] ( 495/1305) querymt-agent-kernel agent::execution_tests::recovery_guard_publishes_the_stop_after_the_limit
+        PASS [   0.037s] ( 496/1305) querymt-agent-kernel agent::execution_tests::resolve_model_for_a_cancelled_run_is_cancelled
+        PASS [   0.136s] ( 497/1305) querymt-agent-kernel agent::execution_tests::notices_queued_before_a_stop_are_stored_when_the_stop_is_recovered
+        PASS [   0.143s] ( 498/1305) querymt-agent-kernel agent::execution_tests::mixed_scheduler_skips_suffix_after_clarification_boundary
+        PASS [   0.142s] ( 499/1305) querymt-agent-kernel agent::execution_tests::raw_arguments_stay_in_history_while_execution_uses_effective_arguments
+        PASS [   0.038s] ( 500/1305) querymt-agent-kernel agent::execution_tests::resolve_model_is_traced_as_provider_init_and_is_not_a_chat_retry
+        PASS [   0.175s] ( 501/1305) querymt-agent-kernel agent::execution_tests::mixed_scheduler_runs_contiguous_parallel_groups_before_stateful_boundaries
+        PASS [   0.173s] ( 502/1305) querymt-agent-kernel agent::execution_tests::non_conflicting_writes_still_overlap_while_conflicting_ones_serialize
+        PASS [   0.035s] ( 503/1305) querymt-agent-kernel agent::execution_tests::stop_at_run_start_sends_no_model_request
+        PASS [   0.138s] ( 504/1305) querymt-agent-kernel agent::execution_tests::repository_delivery::a_tool_the_provider_does_not_list_is_unavailable
+        PASS [   0.189s] ( 505/1305) querymt-agent-kernel agent::execution_tests::recovering_middleware_suppresses_the_stop_and_the_run_continues
+        PASS [   0.040s] ( 506/1305) querymt-agent-kernel agent::execution_tests::test_cancel_before_llm_call
+        PASS [   0.933s] ( 507/1305) querymt-agent-kernel agent::execution::transitions::tests::mcp_cancel_tests::mcp_cancel_during_a_task_sends_tasks_cancel
+        PASS [   0.934s] ( 508/1305) querymt-agent-kernel agent::execution::transitions::tests::mcp_cancel_tests::mcp_cancel_sends_notifications_cancelled_and_one_error_result
+        PASS [   0.089s] ( 509/1305) querymt-agent-kernel agent::execution_tests::stop_without_a_recovering_middleware_is_published_immediately
+        PASS [   0.149s] ( 510/1305) querymt-agent-kernel agent::execution_tests::same_file_edits_in_one_batch_all_persist
+        PASS [   0.141s] ( 511/1305) querymt-agent-kernel agent::execution_tests::same_turn_tool_loop_keeps_encrypted_reasoning_on_second_request
+        PASS [   0.140s] ( 512/1305) querymt-agent-kernel agent::execution_tests::stop_hook_can_continue_after_unrecovered_token_limit_stop
+        PASS [   0.039s] ( 513/1305) querymt-agent-kernel agent::execution_tests::test_middleware_stops_execution
+        PASS [   0.147s] ( 514/1305) querymt-agent-kernel agent::execution_tests::storing_an_assistant_reply_fails
+        PASS [   0.195s] ( 515/1305) querymt-agent-kernel agent::execution_tests::stop_hook_continues_once_by_default
+        PASS [   0.197s] ( 516/1305) querymt-agent-kernel agent::execution_tests::stop_hook_continuations_follow_configured_cap
+        PASS [   0.192s] ( 517/1305) querymt-agent-kernel agent::execution_tests::stop_hook_is_advisory_when_cap_is_zero
+        PASS [   0.011s] ( 518/1305) querymt-agent-kernel agent::handle::admin_cancel::tests::a_finished_step_is_no_longer_cancellable
+        PASS [   0.014s] ( 519/1305) querymt-agent-kernel agent::handle::admin_cancel::tests::a_finished_step_does_not_deregister_a_later_one
+        PASS [   0.142s] ( 520/1305) querymt-agent-kernel agent::execution_tests::test_llm_error_returns_err
+        PASS [   0.012s] ( 521/1305) querymt-agent-kernel agent::handle::admin_cancel::tests::cancel_reaches_the_registered_step_only
+        PASS [   0.011s] ( 522/1305) querymt-agent-kernel agent::handle::core::skipped_mcp_meta_tests::no_skipped_servers_leaves_meta_untouched
+        PASS [   0.141s] ( 523/1305) querymt-agent-kernel agent::execution_tests::test_multiple_tool_calls_batch
+        PASS [   0.013s] ( 524/1305) querymt-agent-kernel agent::handle::core::skipped_mcp_meta_tests::skipped_servers_are_disclosed_and_existing_meta_is_kept
+        PASS [   0.038s] ( 525/1305) querymt-agent-kernel agent::handle::core::notify_all_clients_tests::reaches_the_broadcast_and_the_bridge_once_each
+        PASS [   0.039s] ( 526/1305) querymt-agent-kernel agent::handle::core::notify_all_clients_tests::without_a_bridge_it_still_broadcasts
+        PASS [   0.143s] ( 527/1305) querymt-agent-kernel agent::execution_tests::test_parallel_tool_results_in_single_user_message
+        PASS [   0.137s] ( 528/1305) querymt-agent-kernel agent::execution_tests::test_provider_tools_passed_to_llm
+        PASS [   0.144s] ( 529/1305) querymt-agent-kernel agent::execution_tests::test_simple_completion_no_tools
+        PASS [   0.040s] ( 530/1305) querymt-agent-kernel agent::handle::core::unenforced_step_limit_tests::from_config_is_quiet_when_a_driver_enforces_max_steps
+        PASS [   0.141s] ( 531/1305) querymt-agent-kernel agent::execution_tests::test_single_tool_call_cycle
+        PASS [   0.140s] ( 532/1305) querymt-agent-kernel agent::execution_tests::test_tool_binary_output_survives_follow_up_turn_until_compaction
+        PASS [   0.038s] ( 533/1305) querymt-agent-kernel agent::handle::core::unenforced_step_limit_tests::from_config_warns_once_when_nothing_enforces_max_steps
+        PASS [   0.042s] ( 534/1305) querymt-agent-kernel agent::handle::ext_methods::tests::removed_placeholder_methods
+        PASS [   0.041s] ( 535/1305) querymt-agent-kernel agent::handle::ext_methods::tests::unknown_method_name
+        PASS [   0.144s] ( 536/1305) querymt-agent-kernel agent::execution_tests::test_tool_error_continues
+        PASS [   0.182s] ( 537/1305) querymt-agent-kernel agent::handle::mcp_resume_tests::change_during_a_turn
+        PASS [   0.188s] ( 538/1305) querymt-agent-kernel agent::handle::mcp_resume_tests::access::session_not_loaded
+        PASS [   0.202s] ( 539/1305) querymt-agent-kernel agent::handle::mcp_resume_tests::invalid_server_on_resume
+        PASS [   0.222s] ( 540/1305) querymt-agent-kernel agent::handle::mcp_resume_tests::access::session_of_a_profile
+        PASS [   0.212s] ( 541/1305) querymt-agent-kernel agent::handle::mcp_resume_tests::conversation_continues_after_a_server_change
+        PASS [   0.210s] ( 542/1305) querymt-agent-kernel agent::handle::mcp_resume_tests::duplicate_names_on_resume_of_a_running_session
+        PASS [   0.241s] ( 543/1305) querymt-agent-kernel agent::handle::mcp_resume_tests::empty_list_keeps_configured_servers
+        PASS [   0.250s] ( 544/1305) querymt-agent-kernel agent::handle::mcp_resume_tests::disconnected_server_reconnected
+        PASS [   0.234s] ( 545/1305) querymt-agent-kernel agent::handle::mcp_resume_tests::inventory::connected_and_skipped_servers
+        PASS [   0.290s] ( 546/1305) querymt-agent-kernel agent::handle::mcp_resume_tests::inventory::attached_server_with_an_allow_list
+        PASS [   0.201s] ( 547/1305) querymt-agent-kernel agent::handle::mcp_resume_tests::inventory::inventory_matches_the_next_turn
+        PASS [   0.217s] ( 548/1305) querymt-agent-kernel agent::handle::mcp_resume_tests::inventory::disconnected_server
+        PASS [   0.188s] ( 549/1305) querymt-agent-kernel agent::handle::mcp_resume_tests::inventory::secrets_are_not_reported
+        PASS [   2.185s] ( 550/1305) querymt-agent-kernel agent::execution::transitions::tests::genai_trace_tests::genai_effective_settings_stay_bound_to_the_actual_cached_provider
+        PASS [   0.199s] ( 551/1305) querymt-agent-kernel agent::handle::mcp_resume_tests::override_removed
+        PASS [   0.406s] ( 552/1305) querymt-agent-kernel agent::handle::mcp_resume_tests::inventory::a_call_runs_the_offered_tool
+        PASS [   0.210s] ( 553/1305) querymt-agent-kernel agent::handle::mcp_resume_tests::no_hook_runs_for_a_server_change
+        PASS [   0.201s] ( 554/1305) querymt-agent-kernel agent::handle::mcp_resume_tests::reopen_with_an_empty_list
+        PASS [   0.208s] ( 555/1305) querymt-agent-kernel agent::handle::mcp_resume_tests::reload_after_the_session_was_unloaded
+        PASS [   0.215s] ( 556/1305) querymt-agent-kernel agent::handle::mcp_resume_tests::restoring_the_agent_provided_server_fails
+        PASS [   0.201s] ( 557/1305) querymt-agent-kernel agent::handle::mcp_resume_tests::resume_reports_a_failing_added_server
+        PASS [   0.043s] ( 558/1305) querymt-agent-kernel agent::handle::runtime_observation::probe_workers_serialize_canonical_roots_before_trying_the_lease
+        PASS [   0.012s] ( 559/1305) querymt-agent-kernel agent::handle::send_agent_config::tests::config_option_request_maps_auto_effort_to_none
+        PASS [   0.206s] ( 560/1305) querymt-agent-kernel agent::handle::mcp_resume_tests::resume_without_a_change_still_reports_skipped_servers
+        PASS [   0.012s] ( 561/1305) querymt-agent-kernel agent::handle::send_agent_config::tests::config_option_request_parses_model_with_node
+        PASS [   0.200s] ( 562/1305) querymt-agent-kernel agent::handle::mcp_resume_tests::same_list_again
+        PASS [   0.012s] ( 563/1305) querymt-agent-kernel agent::handle::send_agent_config::tests::config_option_request_rejects_invalid_effort
+        PASS [   0.011s] ( 564/1305) querymt-agent-kernel agent::handle::send_agent_config::tests::config_option_request_rejects_unknown_config_id
+        PASS [   0.011s] ( 565/1305) querymt-agent-kernel agent::handle::session_holds::tests::a_hold_ends_with_its_guard_or_an_early_release
+        PASS [   0.208s] ( 566/1305) querymt-agent-kernel agent::handle::mcp_resume_tests::same_list_in_another_order
+        PASS [   0.012s] ( 567/1305) querymt-agent-kernel agent::handle::session_holds::tests::the_lease_is_kept_until_the_hold_ends
+        PASS [   0.012s] ( 568/1305) querymt-agent-kernel agent::handle::session_operation::tests::final_retry_preserves_ambiguity_from_either_attempt
+        PASS [   0.211s] ( 569/1305) querymt-agent-kernel agent::handle::mcp_resume_tests::server_added_on_resume
+        PASS [   0.210s] ( 570/1305) querymt-agent-kernel agent::handle::mcp_resume_tests::server_settings_changed_on_resume
+        PASS [   0.013s] ( 571/1305) querymt-agent-kernel agent::handle::session_operation::tests::operation_safety_is_conservative
+        PASS [   0.040s] ( 572/1305) querymt-agent-kernel agent::handle::session_operation::tests::cancel_for_a_stored_session_that_is_not_loaded
+        PASS [   0.037s] ( 573/1305) querymt-agent-kernel agent::handle::session_operation::tests::cancel_for_an_unknown_session_is_accepted
+        PASS [   0.037s] ( 574/1305) querymt-agent-kernel agent::handle::session_operation::tests::mode_change_for_a_stored_session_that_is_not_loaded
+        PASS [   0.010s] ( 575/1305) querymt-agent-kernel agent::handle::session_operation::tests::retry_after_actor_replacement_requires_receipt_only_for_ambiguous_keyed_input
+        PASS [   0.241s] ( 576/1305) querymt-agent-kernel agent::handle::mcp_resume_tests::server_removed_on_resume
+        PASS [   0.010s] ( 577/1305) querymt-agent-kernel agent::handle::session_operation::tests::retry_policy_rejects_ambiguous_non_idempotent_and_protocol_failures
+        PASS [   0.037s] ( 578/1305) querymt-agent-kernel agent::handle::session_operation::tests::prompt_for_an_unknown_session_without_mesh_support
+        PASS [   0.242s] ( 579/1305) querymt-agent-kernel agent::handle::mcp_resume_tests::session_approvals_are_kept
+        PASS [   0.037s] ( 580/1305) querymt-agent-kernel agent::handle::session_operation::tests::resolver_reports_durable_location_conflict
+        PASS [   0.039s] ( 581/1305) querymt-agent-kernel agent::handle::session_operation::tests::remote_bookmark_without_mesh_support_is_unsupported
+        PASS [   0.037s] ( 582/1305) querymt-agent-kernel agent::handle::session_operation::tests::resolver_returns_local_reference_without_remote_attachment
+        PASS [   0.237s] ( 583/1305) querymt-agent-kernel agent::handle::mcp_resume_tests::tools_changed::server_tool_list_changed_during_a_session
+        PASS [   0.062s] ( 584/1305) querymt-agent-kernel agent::handle::session_operation_delegate_tests::cancel_for_a_session_bound_to_an_unknown_delegate_fails
+        PASS [   0.072s] ( 585/1305) querymt-agent-kernel agent::history_consistency_tests::a_panicking_scheduled_run_emits_scheduled_failed
+        PASS [   0.261s] ( 586/1305) querymt-agent-kernel agent::handle::mcp_resume_tests::unchanged_servers_keep_their_connection
+        PASS [   0.054s] ( 587/1305) querymt-agent-kernel agent::history_consistency_tests::history_in_the_old_steering_order_still_loads
+        PASS [   0.046s] ( 588/1305) querymt-agent-kernel agent::history_consistency_tests::provider_failure_at_run_start_is_reported_after_the_prompt_is_stored
+        PASS [   0.355s] ( 589/1305) querymt-agent-kernel agent::handle::mcp_resume_tests::skipped_server_retried
+        PASS [   0.190s] ( 590/1305) querymt-agent-kernel agent::history_consistency_tests::a_panicking_run_fails_and_the_session_takes_the_next_prompt
+        PASS [   0.187s] ( 591/1305) querymt-agent-kernel agent::history_consistency_tests::a_panicking_run_still_records_its_workspace_changes
+        PASS [   0.192s] ( 592/1305) querymt-agent-kernel agent::history_consistency_tests::a_panicking_run_hands_over_to_the_queued_prompt
+        PASS [   0.175s] ( 593/1305) querymt-agent-kernel agent::history_consistency_tests::continuation_notice_after_automatic_compaction
+        PASS [   0.188s] ( 594/1305) querymt-agent-kernel agent::history_consistency_tests::baseline_compacted_away_is_stored_again
+        PASS [   0.182s] ( 595/1305) querymt-agent-kernel agent::history_consistency_tests::first_request_of_the_next_run_continues_the_previous_one
+        PASS [   0.201s] ( 596/1305) querymt-agent-kernel agent::history_consistency_tests::mcp_tools_change_between_two_requests_of_one_run
+        PASS [   0.184s] ( 597/1305) querymt-agent-kernel agent::history_consistency_tests::reply_stamped_at_another_endpoint_is_sent_in_portable_form
+        PASS [   0.168s] ( 598/1305) querymt-agent-kernel agent::history_consistency_tests::request_after_a_reply_from_a_provider_that_states_its_provenance_matches_a_reload
+        PASS [   0.309s] ( 599/1305) querymt-agent-kernel agent::history_consistency_tests::context_hook_that_ends_the_request_on_an_assistant_message
+        PASS [   0.169s] ( 600/1305) querymt-agent-kernel agent::history_consistency_tests::request_after_a_mid_run_compaction_matches_a_reload
+        PASS [   0.181s] ( 601/1305) querymt-agent-kernel agent::history_consistency_tests::request_after_a_reply_with_legacy_reasoning_matches_a_reload
+        PASS [   0.178s] ( 602/1305) querymt-agent-kernel agent::history_consistency_tests::request_after_a_stored_notice_matches_a_reload
+        PASS [   0.186s] ( 603/1305) querymt-agent-kernel agent::history_consistency_tests::request_after_a_reply_with_provider_reasoning_matches_a_reload
+        PASS [   0.175s] ( 604/1305) querymt-agent-kernel agent::history_consistency_tests::request_after_a_tool_step_matches_a_reload
+        PASS [   0.013s] ( 605/1305) querymt-agent-kernel agent::load_telemetry::tests::probe_reports_the_delta_since_start
+        PASS [   0.208s] ( 606/1305) querymt-agent-kernel agent::history_consistency_tests::request_after_a_stored_tool_change_matches_a_reload
+        PASS [   0.195s] ( 607/1305) querymt-agent-kernel agent::history_consistency_tests::request_after_automatic_compaction_ends_with_a_user_turn
+        PASS [   0.162s] ( 608/1305) querymt-agent-kernel agent::history_consistency_tests::response_matches_the_echo
+        PASS [   0.158s] ( 609/1305) querymt-agent-kernel agent::history_consistency_tests::steering_arrives_before_a_tool_batch
+        PASS [   0.178s] ( 610/1305) querymt-agent-kernel agent::history_consistency_tests::steering_a_failed_run_did_not_apply_is_discarded
+        PASS [   0.206s] ( 611/1305) querymt-agent-kernel agent::history_consistency_tests::restored_cards_survive_a_run_that_ends_before_its_next_request
+        PASS [   0.117s] ( 612/1305) querymt-agent-kernel agent::local_session::tests::local_session_call_errors_map_to_delivery_certainty
+        PASS [   0.058s] ( 613/1305) querymt-agent-kernel agent::local_session_concurrency_tests::tests::test_concurrent_load_same_session_with_registry_creates_only_one_actor
+        PASS [   0.011s] ( 614/1305) querymt-agent-kernel agent::mcp::tests::accepts_valid_servers
+        PASS [   0.049s] ( 615/1305) querymt-agent-kernel agent::local_session_concurrency_tests::tests::test_concurrent_load_same_session_without_prior_registration_creates_only_one_actor
+        PASS [   0.106s] ( 616/1305) querymt-agent-kernel agent::local_session_concurrency_tests::tests::test_concurrent_load_different_sessions_create_different_actors
+        PASS [   0.178s] ( 617/1305) querymt-agent-kernel agent::history_consistency_tests::stop_hook_continuation_survives_a_compaction_before_notices_are_stored
+        PASS [   0.183s] ( 618/1305) querymt-agent-kernel agent::history_consistency_tests::stop_hook_continuation_survives_a_compaction_after_notices_are_stored
+        PASS [   0.054s] ( 619/1305) querymt-agent-kernel agent::local_session_concurrency_tests::tests::test_load_session_prefers_stored_cwd_over_request_cwd
+        PASS [   0.188s] ( 620/1305) querymt-agent-kernel agent::history_consistency_tests::steering_arrives_while_tools_run
+        PASS [   0.011s] ( 621/1305) querymt-agent-kernel agent::mcp::tests::different_url_override_carrying_auth_connects_without_oauth
+        PASS [   0.011s] ( 622/1305) querymt-agent-kernel agent::mcp::tests::different_url_override_connects_without_oauth
+        PASS [   0.013s] ( 623/1305) querymt-agent-kernel agent::mcp::tests::client_supplied_oauth_without_a_match_fails_naming_the_server
+        PASS [   0.012s] ( 624/1305) querymt-agent-kernel agent::mcp::tests::headers_without_auth_are_fine
+        PASS [   0.012s] ( 625/1305) querymt-agent-kernel agent::mcp::tests::oauth_server_matching_name_and_url_uses_agent_config_settings
+        PASS [   0.013s] ( 626/1305) querymt-agent-kernel agent::mcp::tests::profiles_disagree
+        PASS [   0.013s] ( 627/1305) querymt-agent-kernel agent::mcp::tests::rejects_auth_with_authorization_header_case_insensitively
+        PASS [   0.012s] ( 628/1305) querymt-agent-kernel agent::mcp::tests::rejects_non_utf8_socket_path
+        PASS [   0.012s] ( 629/1305) querymt-agent-kernel agent::mcp::tests::rejects_empty_and_bare_at_socket_path
+        PASS [   0.011s] ( 630/1305) querymt-agent-kernel agent::mcp::tests::rejects_socket_path_with_auth
+        PASS [   0.012s] ( 631/1305) querymt-agent-kernel agent::mcp::tests::scrub_leaves_short_values
+        PASS [   0.012s] ( 632/1305) querymt-agent-kernel agent::mcp::tests::scrub_reduces_the_url
+        PASS [   0.011s] ( 633/1305) querymt-agent-kernel agent::mcp::tests::server_declared_by_another_profile
+        PASS [   0.012s] ( 634/1305) querymt-agent-kernel agent::mcp::tests::scrub_removes_each_query_value
+        PASS [   0.011s] ( 635/1305) querymt-agent-kernel agent::mcp::tests::servers_without_oauth_get_none
+        PASS [   0.011s] ( 636/1305) querymt-agent-kernel agent::mcp::tests::shared_oauth_servers_keep_oauth_declarations_only
+        PASS [   0.012s] ( 637/1305) querymt-agent-kernel agent::mcp::tests::strict_scopes_need_scopes
+        PASS [   0.011s] ( 638/1305) querymt-agent-kernel agent::mcp_server_change::tests::server_change_plan_adds_and_removes_by_name
+        PASS [   0.011s] ( 639/1305) querymt-agent-kernel agent::mcp_server_change::tests::server_change_plan_changed_header_value_reconnects_that_server_only
+        PASS [   0.010s] ( 640/1305) querymt-agent-kernel agent::mcp_server_change::tests::server_change_plan_removed_override_connects_the_agent_server_again
+        PASS [   0.012s] ( 641/1305) querymt-agent-kernel agent::mcp_server_change::tests::server_change_plan_argument_order_matters
+        PASS [   0.011s] ( 642/1305) querymt-agent-kernel agent::mcp_server_change::tests::server_change_plan_ignores_the_order_of_servers_env_and_headers
+        PASS [   0.011s] ( 643/1305) querymt-agent-kernel agent::mcp_server_change::tests::server_change_plan_retries_skipped_and_closed_client_servers_only
+        PASS [   0.012s] ( 644/1305) querymt-agent-kernel agent::mcp_server_change::tests::server_change_plan_same_list_is_empty
+        PASS [   0.012s] ( 645/1305) querymt-agent-kernel agent::mcp_server_set::tests::effective_servers_puts_agent_provided_before_client_supplied
+        PASS [   0.012s] ( 646/1305) querymt-agent-kernel agent::mcp_skills::tests::filter_keeps_the_first_of_two_entries_with_the_same_name
+        PASS [   0.012s] ( 647/1305) querymt-agent-kernel agent::mcp_server_set::tests::set_records_sources_and_derives_the_effective_list
+        PASS [   0.013s] ( 648/1305) querymt-agent-kernel agent::mcp_skills::tests::filter_drops_invalid_entries_and_keeps_valid_siblings
+        PASS [   0.011s] ( 649/1305) querymt-agent-kernel agent::mcp_skills::tests::sanitize_collapses_whitespace_and_strips_controls
+        PASS [   0.012s] ( 650/1305) querymt-agent-kernel agent::mcp_skills::tests::sanitize_truncates_to_the_limit
+        PASS [   0.010s] ( 651/1305) querymt-agent-kernel agent::objective::tests::progress_review_is_due_at_step_seven_then_every_fourth_step
+        PASS [   0.011s] ( 652/1305) querymt-agent-kernel agent::objective::tests::later_user_updates_render_in_order_without_historical_intent
+        PASS [   0.012s] ( 653/1305) querymt-agent-kernel agent::messages::tests::event_stream_chunk_msgpack_roundtrip_keeps_epoch_and_events
+        PASS [   0.011s] ( 654/1305) querymt-agent-kernel agent::objective::tests::progress_review_notice_does_not_narrow_scope
+        PASS [   0.044s] ( 655/1305) querymt-agent-kernel agent::mcp::tests::unmatched_reports_specific_entries_without_a_discovered_tool
+        PASS [   0.011s] ( 656/1305) querymt-agent-kernel agent::objective::tests::rendered_objective_has_no_progress_review_text
+        PASS [   0.011s] ( 657/1305) querymt-agent-kernel agent::objective::tests::unchanged_task_does_not_create_an_objective_revision
+        PASS [   0.150s] ( 658/1305) querymt-agent-kernel agent::local_session_concurrency_tests::tests::test_concurrent_resume_same_session_returns_success_for_all_callers
+        PASS [   0.040s] ( 659/1305) querymt-agent-kernel agent::prompt_usage_tests::unreadable_control_state_is_not_announced
+        PASS [   0.307s] ( 660/1305) querymt-agent-kernel agent::local_session::tests::session_state_is_created_once_and_dropped_with_the_session
+        PASS [   0.319s] ( 661/1305) querymt-agent-kernel agent::local_session::tests::plain_reads_of_a_stopped_actor_answer_actor_not_running
+        PASS [   0.142s] ( 662/1305) querymt-agent-kernel agent::mcp_skills::tests::stalled_skill_listing_times_out_instead_of_blocking
+        PASS [   0.065s] ( 663/1305) querymt-agent-kernel agent::protocol::tests::client_connect::client_supplied_server_fails_to_connect
+        PASS [   0.038s] ( 664/1305) querymt-agent-kernel agent::protocol::tests::client_connect::failing_http_server_with_a_key_in_the_url
+        PASS [   1.201s] ( 665/1305) querymt-agent-kernel agent::handle::mcp_resume_tests::prompt_during_a_server_change
+        PASS [   0.145s] ( 666/1305) querymt-agent-kernel agent::prompt_usage_tests::superseded_binding_is_not_announced
+        PASS [   0.156s] ( 667/1305) querymt-agent-kernel agent::prompt_usage_tests::cancelled_turn_reports_usage_incurred_so_far
+        PASS [   0.158s] ( 668/1305) querymt-agent-kernel agent::prompt_usage_tests::no_announcement_when_the_provider_reports_none
+        PASS [   0.159s] ( 669/1305) querymt-agent-kernel agent::prompt_usage_tests::completed_turn_reports_its_usage
+        PASS [   0.153s] ( 670/1305) querymt-agent-kernel agent::prompt_usage_tests::turn_without_reported_usage
+        PASS [   0.165s] ( 671/1305) querymt-agent-kernel agent::prompt_usage_tests::turn_usage_excludes_earlier_cycles
+        PASS [   0.047s] ( 672/1305) querymt-agent-kernel agent::protocol::tests::client_connect::failing_stdio_server_with_a_secret_environment_value
+        PASS [   0.036s] ( 673/1305) querymt-agent-kernel agent::protocol::tests::client_supplied_empty_socket_path_fails_that_server_without_panicking
+        PASS [   0.042s] ( 674/1305) querymt-agent-kernel agent::protocol::tests::client_connect::kinds_of_skipped_servers
+        PASS [   0.039s] ( 675/1305) querymt-agent-kernel agent::protocol::tests::client_supplied_oauth_without_config_match_fails_that_server
+        PASS [   0.036s] ( 676/1305) querymt-agent-kernel agent::protocol::tests::oauth_connect::auth_required_server_is_recorded_without_an_error_text
+        PASS [   0.043s] ( 677/1305) querymt-agent-kernel agent::protocol::tests::http_server_connects_over_unix_socket_with_host_and_headers
+        PASS [   0.038s] ( 678/1305) querymt-agent-kernel agent::protocol::tests::oauth_connect::credentials_for_another_url_yield_auth_required
+        PASS [   0.036s] ( 679/1305) querymt-agent-kernel agent::protocol::tests::oauth_connect::missing_credentials_yield_auth_required
+        PASS [   0.058s] ( 680/1305) querymt-agent-kernel agent::protocol::tests::oauth_connect::authorization_cannot_be_checked
+        PASS [   0.035s] ( 681/1305) querymt-agent-kernel agent::protocol::tests::oauth_connect::ordinary_call_failures_are_not_login_required
+        PASS [   0.011s] ( 682/1305) querymt-agent-kernel agent::protocol::tests::relisting_warning_is_scrubbed_for_client_supplied_servers
+        PASS [   0.122s] ( 683/1305) querymt-agent-kernel agent::protocol::tests::client_connect::client_supplied_server_never_answers
+        PASS [   0.036s] ( 684/1305) querymt-agent-kernel agent::protocol::tests::oauth_connect::other_connection_failure
+        PASS [   0.011s] ( 685/1305) querymt-agent-kernel agent::protocol::tests::stdio_command_runs_inside_the_session_workspace
+        PASS [   0.062s] ( 686/1305) querymt-agent-kernel agent::protocol::tests::oauth_connect::no_credentials_yet
+        PASS [   0.010s] ( 687/1305) querymt-agent-kernel agent::protocol::tests::unsupported_platform_error_names_the_server
+        PASS [   0.077s] ( 688/1305) querymt-agent-kernel agent::protocol::tests::oauth_connect::expired_access_token_is_refreshed_and_persisted
+        PASS [   0.040s] ( 689/1305) querymt-agent-kernel agent::protocol::tests::server_declaring_tools_is_still_listed
+        PASS [   0.037s] ( 690/1305) querymt-agent-kernel agent::protocol::tests::skills_only_server_connects_without_a_tools_listing
+        PASS [   0.063s] ( 691/1305) querymt-agent-kernel agent::protocol::tests::oauth_connect::stored_valid_credentials_connect
+        PASS [   0.041s] ( 692/1305) querymt-agent-kernel agent::protocol::tests::tools_are_published_before_skill_discovery_and_survive_it
+        PASS [   0.048s] ( 693/1305) querymt-agent-kernel agent::provider_resolution_tests::manual_compaction_with_a_provider_that_cannot_be_built
+        PASS [   0.043s] ( 694/1305) querymt-agent-kernel agent::provider_resolution_tests::provider_cannot_be_built
+        PASS [   0.107s] ( 695/1305) querymt-agent-kernel agent::protocol::tests::oauth_connect::oauth_applied_servers_are_marked_on_the_tool_state
+        PASS [   0.095s] ( 696/1305) querymt-agent-kernel agent::protocol::tests::oauth_connect::rejected_refresh_during_a_call_reports_login_required
+        PASS [   0.044s] ( 697/1305) querymt-agent-kernel agent::provider_resolution_tests::run_cancelled_while_its_provider_is_opened
+        PASS [   0.043s] ( 698/1305) querymt-agent-kernel agent::provider_resolution_tests::run_cancelled_while_its_provider_is_resolved
+        PASS [   0.036s] ( 699/1305) querymt-agent-kernel agent::registry_lock_tests::tests::test_concurrent_registry_reads_fast
+        PASS [   0.037s] ( 700/1305) querymt-agent-kernel agent::registry_lock_tests::tests::test_multiple_session_insertions_fast
+        PASS [   0.037s] ( 701/1305) querymt-agent-kernel agent::registry_lock_tests::tests::test_registry_lock_hold_time_minimal
+        PASS [   0.039s] ( 702/1305) querymt-agent-kernel agent::registry_lock_tests::tests::test_registry_lock_wait_times
+        PASS [   0.037s] ( 703/1305) querymt-agent-kernel agent::registry_lock_tests::tests::test_session_insertion_is_fast
+        PASS [   0.038s] ( 704/1305) querymt-agent-kernel agent::registry_lock_tests::tests::test_session_lookups_fast
+        PASS [   0.010s] ( 705/1305) querymt-agent-kernel agent::session_actor::tests::cancel_flag_allows_new_prompt_while_old_task_winds_down
+        PASS [   0.037s] ( 706/1305) querymt-agent-kernel agent::registry_lock_tests::tests::test_session_removal_is_fast
+        PASS [   0.011s] ( 707/1305) querymt-agent-kernel agent::session_actor::tests::cancel_reaches_running_task_when_second_prompt_queued
+        PASS [   0.011s] ( 708/1305) querymt-agent-kernel agent::session_actor::tests::client_prompt_id_uses_querymt_metadata_namespace
+        PASS [   0.039s] ( 709/1305) querymt-agent-kernel agent::session_actor::tests::compact_on_an_empty_conversation_replies
+        PASS [   0.152s] ( 710/1305) querymt-agent-kernel agent::provider_resolution_tests::provider_is_built_after_a_transient_failure
+        PASS [   0.155s] ( 711/1305) querymt-agent-kernel agent::provider_resolution_tests::provider_is_built_once_for_a_run_with_several_requests
+        PASS [   0.158s] ( 712/1305) querymt-agent-kernel agent::provider_resolution_tests::turn_start_hook_sees_the_models_capabilities
+        PASS [   0.298s] ( 713/1305) querymt-agent-kernel agent::protocol::tests::client_connect::server_announcing_changes_while_connecting_is_published
+        PASS [   0.011s] ( 714/1305) querymt-agent-kernel agent::session_actor::tests::editor_bridge_is_disabled_for_workspace_bound_sessions
+        PASS [   0.038s] ( 715/1305) querymt-agent-kernel agent::session_actor::tests::discard_queued_input_removes_only_pending_input_and_is_idempotent
+        PASS [   0.036s] ( 716/1305) querymt-agent-kernel agent::session_actor::tests::duplicate_client_input_id_returns_original_receipt
+        PASS [   0.061s] ( 717/1305) querymt-agent-kernel agent::session_actor::tests::crashed_scheduled_run_is_reconciled
+        PASS [   0.152s] ( 718/1305) querymt-agent-kernel agent::session_actor::tests::attachment_chunks_of_a_prompt_command_carry_the_record
+        PASS [   0.139s] ( 719/1305) querymt-agent-kernel agent::session_actor::tests::cancel_during_live_run_does_not_reconcile
+        PASS [   0.037s] ( 720/1305) querymt-agent-kernel agent::session_actor::tests::failed_command_prompt_carries_no_record
+        PASS [   0.038s] ( 721/1305) querymt-agent-kernel agent::session_actor::tests::genai_detached_agent_uses_each_request_parent_and_closes_on_early_exits
+        PASS [   0.038s] ( 722/1305) querymt-agent-kernel agent::session_actor::tests::get_event_stream_since_returns_page_and_tip
+        PASS [   0.153s] ( 723/1305) querymt-agent-kernel agent::session_actor::tests::compact_blocked_by_a_hook_replies
+        PASS [   0.038s] ( 724/1305) querymt-agent-kernel agent::session_actor::tests::intent_projection_initializes_summary_without_next_step
+        PASS [   0.157s] ( 725/1305) querymt-agent-kernel agent::session_actor::tests::command_name_case_must_match
+        PASS [   0.039s] ( 726/1305) querymt-agent-kernel agent::session_actor::tests::intent_projection_preserves_summary_constraints_and_updates_next_step
+        PASS [   0.037s] ( 727/1305) querymt-agent-kernel agent::session_actor::tests::intent_projection_skips_duplicate_summary_and_next_step
+        PASS [   0.140s] ( 728/1305) querymt-agent-kernel agent::session_actor::tests::deleted_session_does_not_start_a_run_or_keep_the_lease
+        PASS [   0.041s] ( 729/1305) querymt-agent-kernel agent::session_actor::tests::interaction_messages_claim_generation_and_single_winner_resolve
+        PASS [   0.010s] ( 730/1305) querymt-agent-kernel agent::session_actor::tests::model_id_with_build_type_round_trips
+        PASS [   0.036s] ( 731/1305) querymt-agent-kernel agent::session_actor::tests::invalid_scheduled_task_does_not_write_history_or_intent
+        PASS [   0.011s] ( 732/1305) querymt-agent-kernel agent::session_actor::tests::model_image_capability_allows_unknown_and_rejects_known_text_only
+        PASS [   0.011s] ( 733/1305) querymt-agent-kernel agent::session_actor::tests::normalized_run_instruction_preserves_text_beyond_16_kib
+        PASS [   0.044s] ( 734/1305) querymt-agent-kernel agent::session_actor::tests::last_phase_is_published_after_a_burst
+        PASS [   0.010s] ( 735/1305) querymt-agent-kernel agent::session_actor::tests::panic_message_reads_str_and_string_payloads
+        PASS [   0.010s] ( 736/1305) querymt-agent-kernel agent::session_actor::tests::parse_transport_model_id_splits_on_first_slash
+        PASS [   0.010s] ( 737/1305) querymt-agent-kernel agent::session_actor::tests::parse_transport_model_id_uses_fallback_for_legacy_bare_ids
+        PASS [   0.038s] ( 738/1305) querymt-agent-kernel agent::session_actor::tests::malformed_selector_leaves_session_lists_unchanged
+        PASS [   0.139s] ( 739/1305) querymt-agent-kernel agent::session_actor::tests::explicit_llm_config_survives_reselecting_the_same_model
+        PASS [   0.035s] ( 740/1305) querymt-agent-kernel agent::session_actor::tests::prompt_finished_with_a_stop_emits_run_completed_stopped
+        PASS [   0.038s] ( 741/1305) querymt-agent-kernel agent::session_actor::tests::provider_failure_classifies_the_typed_provider_error
+        PASS [   0.035s] ( 742/1305) querymt-agent-kernel agent::session_actor::tests::provider_failure_ignores_non_llm_error_chain
+        PASS [   0.037s] ( 743/1305) querymt-agent-kernel agent::session_actor::tests::provider_failure_recovers_contextualized_llm_error
+        PASS [   0.160s] ( 744/1305) querymt-agent-kernel agent::session_actor::tests::hook_fired_inside_a_run_gets_the_runs_id
+        PASS [   0.039s] ( 745/1305) querymt-agent-kernel agent::session_actor::tests::queued_input_mutations_wait_for_durable_events
+        PASS [   0.037s] ( 746/1305) querymt-agent-kernel agent::session_actor::tests::queueing_worktree_is_rejected_before_a_receipt_is_issued
+        PASS [   0.163s] ( 747/1305) querymt-agent-kernel agent::session_actor::tests::interactive_run_start_is_unchanged
+        PASS [   0.043s] ( 748/1305) querymt-agent-kernel agent::session_actor::tests::reselecting_current_binding_is_noop_for_every_local_node_spelling
+        PASS [   0.016s] ( 749/1305) querymt-agent-kernel agent::session_actor::tests::run_disposition_reports_stops_without_touching_the_response
+        PASS [   0.158s] ( 750/1305) querymt-agent-kernel agent::session_actor::tests::prompt_command_user_message_carries_the_record
+        PASS [   0.173s] ( 751/1305) querymt-agent-kernel agent::session_actor::tests::native_compact_hook_gets_that_prompts_run_id
+        PASS [   0.476s] ( 752/1305) querymt-agent-kernel agent::provider_resolution_tests::next_open_waits_for_a_cancelled_open
+        PASS [   0.144s] ( 753/1305) querymt-agent-kernel agent::session_actor::tests::provider_is_built_with_profile_parameters_after_model_selection
+        PASS [   0.156s] ( 754/1305) querymt-agent-kernel agent::session_actor::tests::queued_command_record_has_no_client_prompt_id
+        PASS [   0.043s] ( 755/1305) querymt-agent-kernel agent::session_actor::tests::runtime_deny_uses_the_shared_selector_rule
+        PASS [   0.169s] ( 756/1305) querymt-agent-kernel agent::session_actor::tests::queued_prompt_run_start_is_unchanged
+        PASS [   0.091s] ( 757/1305) querymt-agent-kernel agent::session_actor::tests::run_lease_is_handed_over_to_queued_prompt_without_release
+        PASS [   0.163s] ( 758/1305) querymt-agent-kernel agent::session_actor::tests::reconcile_on_cancel_of_idle_actor_closes_orphaned_run_once
+        PASS [   0.039s] ( 759/1305) querymt-agent-kernel agent::session_actor::tests::scheduled_prompt_with_unverifiable_peer_origin_cannot_run_as_owner
+        PASS [   0.168s] ( 760/1305) querymt-agent-kernel agent::session_actor::tests::required_input_is_not_enforced
+        PASS [   0.040s] ( 761/1305) querymt-agent-kernel agent::session_actor::tests::shutdown_releases_run_lease_before_returning
+        PASS [   0.038s] ( 762/1305) querymt-agent-kernel agent::session_actor::tests::stale_prompt_finished_leaves_the_running_run_in_place
+        PASS [   0.179s] ( 763/1305) querymt-agent-kernel agent::session_actor::tests::run_events_hooks_and_snapshot_records_share_the_run_id
+        PASS [   0.151s] ( 764/1305) querymt-agent-kernel agent::session_actor::tests::run_lease_is_held_for_the_run_and_released_after_prompt_finished
+        PASS [   0.151s] ( 765/1305) querymt-agent-kernel agent::session_actor::tests::run_lease_momentary_holder_delays_but_does_not_reject_prompt
+        PASS [   0.038s] ( 766/1305) querymt-agent-kernel agent::session_actor::tests::steered_unknown_slash_text_is_accepted
+        PASS [   1.180s] ( 767/1305) querymt-agent-kernel agent::history_consistency_tests::same_request_shape_for_every_provider
+        PASS [   0.058s] ( 768/1305) querymt-agent-kernel agent::session_actor::tests::status_consistency_steering_drain_publishes_new_revision_without_phase_change
+        PASS [   0.014s] ( 769/1305) querymt-agent-kernel agent::session_actor::tests::summarize_intent_candidate_ignores_empty_and_attachment_placeholder
+        PASS [   0.014s] ( 770/1305) querymt-agent-kernel agent::session_actor::tests::summarize_intent_candidate_cjk_no_panic
+        PASS [   0.041s] ( 771/1305) querymt-agent-kernel agent::session_actor::tests::steering_a_builtin_is_rejected_by_the_actor
+        PASS [   0.043s] ( 772/1305) querymt-agent-kernel agent::session_actor::tests::steered_user_defined_command_is_rejected
+        PASS [   0.042s] ( 773/1305) querymt-agent-kernel agent::session_actor::tests::steering_reports_the_active_runs_id
+        PASS [   0.013s] ( 774/1305) querymt-agent-kernel agent::session_actor::tests::summarize_intent_candidate_ukrainian_no_panic
+        PASS [   0.165s] ( 775/1305) querymt-agent-kernel agent::session_actor::tests::scheduled_execution_rejected_while_a_run_is_active
+        PASS [   0.139s] ( 776/1305) querymt-agent-kernel agent::session_actor::tests::selecting_profile_model_restores_profile_parameters_and_first_use_config
+        PASS [   0.039s] ( 777/1305) querymt-agent-kernel agent::session_actor::tests::test_get_llm_config
+        PASS [   0.168s] ( 778/1305) querymt-agent-kernel agent::session_actor::tests::scheduled_run_has_a_start_and_a_completion
+        PASS [   0.144s] ( 779/1305) querymt-agent-kernel agent::session_actor::tests::set_provider_message_uses_selection_semantics
+        PASS [   0.036s] ( 780/1305) querymt-agent-kernel agent::session_actor::tests::test_get_runtime_status_idle_when_not_running
+        PASS [   0.039s] ( 781/1305) querymt-agent-kernel agent::session_actor::tests::test_get_runtime_status_remains_idle_after_cancel_without_running_prompt
+        PASS [   0.040s] ( 782/1305) querymt-agent-kernel agent::session_actor::tests::test_get_session_limits_returns_ok
+        PASS [   0.062s] ( 783/1305) querymt-agent-kernel agent::session_actor::tests::test_get_runtime_status_cancel_requested_when_prompt_running_and_cancelled
+        PASS [   0.647s] ( 784/1305) querymt-agent-kernel agent::session_actor::tests::busy_run_lease_rejects_prompt_without_run_started
+        PASS [   0.037s] ( 785/1305) querymt-agent-kernel agent::session_actor::tests::test_set_provider_unknown_fails
+        PASS [   0.049s] ( 786/1305) querymt-agent-kernel agent::session_actor::tests::test_prompt_finished_resets_state
+        PASS [   0.049s] ( 787/1305) querymt-agent-kernel agent::session_actor::tests::test_set_and_get_mode
+        PASS [   0.093s] ( 788/1305) querymt-agent-kernel agent::session_actor::tests::test_cancel_emits_event
+        PASS [   0.074s] ( 789/1305) querymt-agent-kernel agent::session_actor::tests::test_multiple_sessions_independent
+        PASS [   0.051s] ( 790/1305) querymt-agent-kernel agent::session_actor::tests::test_set_denied_tools
+        PASS [   0.011s] ( 791/1305) querymt-agent-kernel agent::session_materializer::fork_meta_tests::fork_message_id_from_meta_accepts_snake_and_camel_case
+        PASS [   0.094s] ( 792/1305) querymt-agent-kernel agent::session_actor::tests::test_mode_change_emits_config_snapshot_once
+        PASS [   0.058s] ( 793/1305) querymt-agent-kernel agent::session_actor::tests::test_set_tool_policy
+        PASS [   0.041s] ( 794/1305) querymt-agent-kernel agent::session_materializer::fork_meta_tests::prepare_fork_session_uses_querymt_message_id_meta
+        PASS [   0.040s] ( 795/1305) querymt-agent-kernel agent::session_materializer::fork_meta_tests::prepare_fork_session_without_meta_uses_latest_message
+        PASS [   0.040s] ( 796/1305) querymt-agent-kernel agent::session_materializer::fork_meta_tests::restricted_cold_resume_is_unsupported_when_owner_hooks_are_enabled
+        PASS [   0.090s] ( 797/1305) querymt-agent-kernel agent::session_actor::tests::test_set_mode_emits_event
+        PASS [   0.141s] ( 798/1305) querymt-agent-kernel agent::session_actor::tests::test_noop_mode_change_emits_no_config_snapshot
+        PASS [   0.049s] ( 799/1305) querymt-agent-kernel agent::session_materializer::worktree_binding_tests::duplicate_names_on_new_session
+        PASS [   0.099s] ( 800/1305) querymt-agent-kernel agent::session_actor::tests::test_shutdown_stops_actor
+        PASS [   0.060s] ( 801/1305) querymt-agent-kernel agent::session_materializer::worktree_binding_tests::client_supplied_server_requests_oauth
+        PASS [   0.073s] ( 802/1305) querymt-agent-kernel agent::session_materializer::worktree_binding_tests::cursor_takes_precedence_over_the_message_id_hint
+        PASS [   0.142s] ( 803/1305) querymt-agent-kernel agent::session_actor::tests::test_set_reasoning_effort_allows_remote_only_provider
+        PASS [   0.077s] ( 804/1305) querymt-agent-kernel agent::session_materializer::worktree_binding_tests::failed_fork_allocation_retains_pending_intent
+        PASS [   0.090s] ( 805/1305) querymt-agent-kernel agent::session_materializer::worktree_binding_tests::cursor_from_another_session_is_rejected
+        PASS [   0.168s] ( 806/1305) querymt-agent-kernel agent::session_actor::tests::unknown_slash_text_carries_no_record
+        PASS [   0.081s] ( 807/1305) querymt-agent-kernel agent::session_materializer::worktree_binding_tests::fork_at_an_agent_message_cursor
+        PASS [   0.074s] ( 808/1305) querymt-agent-kernel agent::session_materializer::worktree_binding_tests::isolated_fork_without_a_workspace_service_fails_closed
+        PASS [   0.173s] ( 809/1305) querymt-agent-kernel agent::session_materializer::repository_warmup_tests::delegate_with_orientation_warms_its_checkout
+        PASS [   0.076s] ( 810/1305) querymt-agent-kernel agent::session_materializer::worktree_binding_tests::load_reconciles_orphaned_run_before_registering_actor
+        PASS [   0.088s] ( 811/1305) querymt-agent-kernel agent::session_materializer::worktree_binding_tests::message_id_hint_from_another_session_is_rejected
+        PASS [   0.079s] ( 812/1305) querymt-agent-kernel agent::session_materializer::worktree_binding_tests::message_id_hint_still_works
+        PASS [   0.134s] ( 813/1305) querymt-agent-kernel agent::session_materializer::worktree_binding_tests::invalid_client_supplied_server
+        PASS [   0.073s] ( 814/1305) querymt-agent-kernel agent::session_materializer::worktree_binding_tests::non_forkable_cursor_is_rejected
+        PASS [   0.052s] ( 815/1305) querymt-agent-kernel agent::session_materializer::worktree_binding_tests::requested_isolation_fails_closed_without_a_workspace_service
+        PASS [   0.074s] ( 816/1305) querymt-agent-kernel agent::session_materializer::worktree_binding_tests::pending_fork_provisioning_is_not_runnable_as_local
+        PASS [   0.018s] ( 817/1305) querymt-agent-kernel agent::session_mcp::tests::workspace_independent_mcp_servers_are_accepted
+        PASS [   0.069s] ( 818/1305) querymt-agent-kernel agent::session_materializer::worktree_binding_tests::resume_without_cwd_uses_the_stored_session_cwd
+        PASS [   0.053s] ( 819/1305) querymt-agent-kernel agent::session_materializer::worktree_binding_tests::unknown_lineage_source_is_rejected_before_allocation
+        PASS [   0.012s] ( 820/1305) querymt-agent-kernel agent::session_registry::tests::test_config_options_include_mode_selector
+        PASS [   0.033s] ( 821/1305) querymt-agent-kernel agent::session_mcp::tests::fixed_root_in_another_checkout_of_the_repository_is_rejected
+        PASS [   0.037s] ( 822/1305) querymt-agent-kernel agent::session_registry::tests::stopped_actor_cleanup_does_not_evict_replacement
+        PASS [   0.186s] ( 823/1305) querymt-agent-kernel agent::session_materializer::worktree_binding_tests::http_server_in_the_session_event
+        PASS [   0.192s] ( 824/1305) querymt-agent-kernel agent::session_materializer::worktree_binding_tests::finalize_session_persists_setup_events_before_returning
+        PASS [   0.073s] ( 825/1305) querymt-agent-kernel agent::session_materializer::worktree_binding_tests::unknown_cursor_is_rejected
+        PASS [   0.038s] ( 826/1305) querymt-agent-kernel agent::session_registry::tests::stopped_actor_inserted_without_side_index_is_removed
+        PASS [   0.014s] ( 827/1305) querymt-agent-kernel agent::session_registry::tests::test_mode_state_contains_all_supported_modes
+        PASS [   0.550s] ( 828/1305) querymt-agent-kernel agent::session_actor::tests::scheduled_execution_rejected_by_the_run_lease
+        PASS [   0.037s] ( 829/1305) querymt-agent-kernel agent::session_registry::tests::test_insert_and_get_session
+        PASS [   0.041s] ( 830/1305) querymt-agent-kernel agent::session_registry::tests::test_get_nonexistent_session_returns_none
+        PASS [   0.040s] ( 831/1305) querymt-agent-kernel agent::session_registry::tests::test_insert_multiple_sessions
+        PASS [   0.045s] ( 832/1305) querymt-agent-kernel agent::session_registry::tests::test_list_sessions_empty_store
+        PASS [   0.014s] ( 833/1305) querymt-agent-kernel agent::snapshots::tests::test_snapshot_metadata
+        PASS [   0.036s] ( 834/1305) querymt-agent-kernel agent::session_registry::tests::test_overwrite_existing_session_id
+        PASS [   0.015s] ( 835/1305) querymt-agent-kernel agent::snapshots::tests::test_snapshot_state_diff
+        PASS [   0.013s] ( 836/1305) querymt-agent-kernel agent::tools::tests::allow_list_without_mcp_entries
+        PASS [   0.042s] ( 837/1305) querymt-agent-kernel agent::session_registry::tests::test_new_registry_is_empty
+        PASS [   0.038s] ( 838/1305) querymt-agent-kernel agent::session_registry::tests::test_remove_existing_session
+        PASS [   0.037s] ( 839/1305) querymt-agent-kernel agent::session_registry::tests::test_remove_nonexistent_session_returns_none
+        PASS [   0.012s] ( 840/1305) querymt-agent-kernel agent::tools::tests::bare_builtin_entry_does_not_admit_mcp_tool
+        PASS [   0.012s] ( 841/1305) querymt-agent-kernel agent::tools::tests::bare_deny_does_not_hide_an_mcp_tool
+        PASS [   0.011s] ( 842/1305) querymt-agent-kernel agent::tools::tests::deny_wins_over_allow_with_the_same_rule
+        PASS [   0.012s] ( 843/1305) querymt-agent-kernel agent::tools::tests::deny_list_still_wins_for_attached
+        PASS [   0.040s] ( 844/1305) querymt-agent-kernel agent::session_registry::tests::test_session_ids_reflects_inserts_and_removes
+        PASS [   0.040s] ( 845/1305) querymt-agent-kernel agent::session_registry::tests::unindexed_actor_cleanup_does_not_evict_replacement
+        PASS [   0.011s] ( 846/1305) querymt-agent-kernel agent::tools::tests::missing_allowlist_admits_all_tools
+        PASS [   0.012s] ( 847/1305) querymt-agent-kernel agent::tools::tests::detached_server_not_admitted
+        PASS [   0.012s] ( 848/1305) querymt-agent-kernel agent::tools::tests::override_of_a_profile_server_keeps_profile_rules
+        PASS [   0.011s] ( 849/1305) querymt-agent-kernel agent::tools::tests::restricted_policy_attached_servers_without_selectors
+        PASS [   0.012s] ( 850/1305) querymt-agent-kernel agent::tools::tests::restricted_policy_bare_attached_server_name_includes_mcp
+        PASS [   0.011s] ( 851/1305) querymt-agent-kernel agent::tools::tests::restricted_policy_dot_selector_includes_mcp
+        PASS [   0.012s] ( 852/1305) querymt-agent-kernel agent::tools::tests::restricted_policy_builtins_only
+        PASS [   0.011s] ( 853/1305) querymt-agent-kernel agent::tools::tests::server_visibility_requires_every_condition
+        PASS [   0.010s] ( 854/1305) querymt-agent-kernel agent::turn_control::tests::delivery_maps_onto_submission
+        PASS [   0.012s] ( 855/1305) querymt-agent-kernel agent::tools::tests::server_wildcard_deny_hides_every_tool_of_the_server
+        PASS [   0.012s] ( 856/1305) querymt-agent-kernel agent::tools::tests::strict_tools_opts_out
+        PASS [   0.011s] ( 857/1305) querymt-agent-kernel agent::tools::tests::wildcard_selector_is_server_scoped
+        PASS [   0.013s] ( 858/1305) querymt-agent-kernel agent::tools::tests::specific_mcp_selector_is_server_scoped
+        PASS [   0.012s] ( 859/1305) querymt-agent-kernel agent::turn_control::tests::inbox_preserves_order_and_closes_atomically
+        PASS [   0.010s] ( 860/1305) querymt-agent-kernel agent::undo::routed_tests::undo_error_into_routed_keeps_domain_errors
+        PASS [   0.184s] ( 861/1305) querymt-agent-kernel agent::session_materializer::worktree_binding_tests::stdio_server_in_the_session_event
+        PASS [   0.064s] ( 862/1305) querymt-agent-kernel agent::undo_integration_tests::test_cleanup_revert_keeps_run_lifecycle_and_the_new_runs_events
+        PASS [   0.065s] ( 863/1305) querymt-agent-kernel agent::undo_integration_tests::test_cleanup_revert_keeps_accounting_for_undone_turn
+        PASS [   0.074s] ( 864/1305) querymt-agent-kernel agent::undo_integration_tests::failed_delete_fails_the_restore
+        PASS [   0.076s] ( 865/1305) querymt-agent-kernel agent::undo_integration_tests::failed_undo_keeps_history_but_its_frame_is_discarded_by_the_next_prompt
+        PASS [   0.076s] ( 866/1305) querymt-agent-kernel agent::undo_integration_tests::redo_of_a_moved_file_moves_it_back
+        PASS [   0.085s] ( 867/1305) querymt-agent-kernel agent::undo_integration_tests::failed_undo_then_successful_retry_leaves_no_stale_frame_after_the_next_prompt
+        PASS [   3.658s] ( 868/1305) querymt-agent-kernel agent::execution::transitions::tests::shell_cancel_tests::cancelled_while_running_has_one_end_event
+        PASS [   0.085s] ( 869/1305) querymt-agent-kernel agent::undo_integration_tests::redo_that_fails_keeps_its_frame
+        PASS [   0.055s] ( 870/1305) querymt-agent-kernel agent::undo_integration_tests::test_cleanup_revert_prunes_event_journal
+        PASS [   0.054s] ( 871/1305) querymt-agent-kernel agent::undo_integration_tests::test_cleanup_revert_without_current_run_start_keeps_lifecycle
+        PASS [   0.057s] ( 872/1305) querymt-agent-kernel agent::undo_integration_tests::test_cleanup_revert_removes_undone_messages_from_history
+        PASS [   0.133s] ( 873/1305) querymt-agent-kernel agent::undo_integration_tests::redo_to_a_pruned_snapshot_keeps_its_frame
+        PASS [   0.073s] ( 874/1305) querymt-agent-kernel agent::undo_integration_tests::test_fork_undo_from_subdirectory_cwd_is_context_only
+        PASS [   0.072s] ( 875/1305) querymt-agent-kernel agent::undo_integration_tests::test_legacy_local_fork_undo_still_restores_inherited_history
+        PASS [   0.073s] ( 876/1305) querymt-agent-kernel agent::undo_integration_tests::test_redo_restores_file_creation
+        PASS [   0.079s] ( 877/1305) querymt-agent-kernel agent::undo_integration_tests::test_parent_undo_skips_isolated_child
+        PASS [   0.073s] ( 878/1305) querymt-agent-kernel agent::undo_integration_tests::test_redo_restores_file_deletion
+        PASS [   0.040s] ( 879/1305) querymt-agent-kernel agent::undo_integration_tests::test_redo_with_no_revert_state_fails
+        PASS [   0.094s] ( 880/1305) querymt-agent-kernel agent::undo_integration_tests::test_fork_undo_treats_inherited_foreign_snapshots_as_context_only
+        PASS [   0.103s] ( 881/1305) querymt-agent-kernel agent::undo_integration_tests::test_delete_two_files_full_undo_redo_cycle_tracks_stack_depth
+        PASS [   0.056s] ( 882/1305) querymt-agent-kernel agent::undo_integration_tests::test_undo_cleanup_bumps_history_epoch_and_appends_do_not
+        PASS [   0.080s] ( 883/1305) querymt-agent-kernel agent::undo_integration_tests::test_redo_restores_file_modification
+        PASS [   0.065s] ( 884/1305) querymt-agent-kernel agent::undo_integration_tests::test_undo_cross_session_delegation
+        PASS [   0.070s] ( 885/1305) querymt-agent-kernel agent::undo_integration_tests::test_undo_file_deletion
+        PASS [   0.067s] ( 886/1305) querymt-agent-kernel agent::undo_integration_tests::test_undo_rejects_foreign_snapshot_before_any_restore
+        PASS [   0.076s] ( 887/1305) querymt-agent-kernel agent::undo_integration_tests::test_undo_multiple_files
+        PASS [   0.077s] ( 888/1305) querymt-agent-kernel agent::undo_integration_tests::test_undo_nested_directory_file_changes
+        PASS [   0.069s] ( 889/1305) querymt-agent-kernel agent::undo_integration_tests::test_undo_single_agent_with_file_changes
+        PASS [   0.082s] ( 890/1305) querymt-agent-kernel agent::undo_integration_tests::test_undo_multiple_child_sessions
+        PASS [   0.066s] ( 891/1305) querymt-agent-kernel agent::undo_integration_tests::test_undo_without_snapshot_backend_reports_unavailable_backend
+        PASS [   0.056s] ( 892/1305) querymt-agent-kernel agent::undo_integration_tests::todo_rewind::a_rewound_todowrite_that_changed_only_cancelled_items_resets_the_store_quietly
+        PASS [   0.057s] ( 893/1305) querymt-agent-kernel agent::undo_integration_tests::todo_rewind::rewinding_a_turn_without_a_todowrite_leaves_the_list_alone
+        PASS [   0.098s] ( 894/1305) querymt-agent-kernel agent::undo_integration_tests::test_undo_twice_then_redo_once_restores_latest_undone_step
+        PASS [   0.058s] ( 895/1305) querymt-agent-kernel agent::undo_integration_tests::todo_rewind::rewinding_past_a_todowrite_restores_the_earlier_list_everywhere
+        PASS [   0.059s] ( 896/1305) querymt-agent-kernel agent::undo_integration_tests::todo_rewind::rewinding_past_the_only_todowrite_empties_the_list
+        PASS [   0.057s] ( 897/1305) querymt-agent-kernel agent::undo_integration_tests::turn_records::turn_that_changed_no_files_does_not_block_undo
+        PASS [   0.066s] ( 898/1305) querymt-agent-kernel agent::undo_integration_tests::turn_records::earlier_format_turn_is_undone_through_its_start_record
+        PASS [   0.071s] ( 899/1305) querymt-agent-kernel agent::undo_integration_tests::turn_records::patch_with_its_own_base_ignores_an_unrelated_preceding_start
+        PASS [   0.076s] ( 900/1305) querymt-agent-kernel agent::undo_integration_tests::turn_records::overlapping_turns_are_paired_by_turn_id
+        PASS [   0.058s] ( 901/1305) querymt-agent-kernel agent::undo_integration_tests::turn_records::turn_without_a_pre_turn_record_fails_undo_without_changes
+        PASS [   0.066s] ( 902/1305) querymt-agent-kernel agent::undo_integration_tests::turn_records::turn_whose_records_disagree_on_turn_id_is_undone_by_position
+        PASS [   0.066s] ( 903/1305) querymt-agent-kernel agent::undo_integration_tests::turn_records::undo_to_a_message_inside_a_turn_is_refused
+        PASS [   0.065s] ( 904/1305) querymt-agent-kernel agent::undo_integration_tests::turn_records::undo_works_without_the_turns_start_record
+        PASS [   0.669s] ( 905/1305) querymt-agent-kernel agent::session_materializer::repository_warmup_tests::delegate_that_opted_out_does_not_warm_its_checkout
+        PASS [   0.062s] ( 906/1305) querymt-agent-kernel agent::undo_integration_tests::undo_leaves_ignored_files_alone
+        PASS [   0.064s] ( 907/1305) querymt-agent-kernel agent::undo_integration_tests::undo_of_a_moved_file_restores_the_original_path
+        PASS [   0.014s] ( 908/1305) querymt-agent-kernel agent::undo_tests::redo_accepts_same_workspace_and_legacy_frames
+        PASS [   0.015s] ( 909/1305) querymt-agent-kernel agent::undo_tests::redo_rejects_cross_workspace_frames_without_restoring
+        PASS [   0.072s] ( 910/1305) querymt-agent-kernel agent::undo_integration_tests::undo_refuses_to_overwrite_a_file_ignored_since_the_turn
+        PASS [   0.079s] ( 911/1305) querymt-agent-kernel agent::undo_integration_tests::undo_that_fails_while_restoring_can_be_redone
+        PASS [   0.033s] ( 912/1305) querymt-agent-kernel agent::undo_tests::test_git_backend_file_deletion
+        PASS [   0.031s] ( 913/1305) querymt-agent-kernel agent::undo_tests::test_git_backend_multiple_files
+        PASS [   0.017s] ( 914/1305) querymt-agent-kernel agent::utils::tests::chat_timer_records_duration_with_outcome
+        PASS [   0.043s] ( 915/1305) querymt-agent-kernel agent::undo_tests::test_git_backend_full_restore
+        PASS [   0.012s] ( 916/1305) querymt-agent-kernel agent::utils::tests::extract_locations_includes_file_path_path_and_root
+        PASS [   0.034s] ( 917/1305) querymt-agent-kernel agent::undo_tests::test_git_backend_track_and_restore_paths
+        PASS [   0.015s] ( 918/1305) querymt-agent-kernel agent::utils::tests::genai_effort_omits_unverified_config_and_google_budgets
+        PASS [   0.016s] ( 919/1305) querymt-agent-kernel agent::utils::tests::genai_generation_settings_are_typed_bounded_and_provider_specific
+        PASS [   0.014s] ( 920/1305) querymt-agent-kernel agent::utils::tests::genai_missing_finish_reason_is_unknown_only_for_completed_output
+        PASS [   0.011s] ( 921/1305) querymt-agent-kernel agent::utils::tests::genai_provider_names_use_actual_provider_ids
+        PASS [   0.013s] ( 922/1305) querymt-agent-kernel agent::utils::tests::genai_reasoning_usage_alias_and_cache_inclusive_totals_are_typed_and_widened
+        PASS [   0.014s] ( 923/1305) querymt-agent-kernel agent::utils::tests::genai_tool_scope_is_future_local_and_does_not_survive_drop
+        PASS [   0.014s] ( 924/1305) querymt-agent-kernel agent::utils::tests::stream_timing_without_chunks_records_no_aggregates
+        PASS [   0.133s] ( 925/1305) querymt-agent-kernel agent::undo_integration_tests::undo_to_a_pruned_snapshot_changes_no_files
+        PASS [   0.011s] ( 926/1305) querymt-agent-kernel agent::utils::tests::ttft_predicate_ignores_metadata_framing_and_empty_deltas
+        PASS [   0.468s] ( 927/1305) querymt-agent-kernel agent::undo_integration_tests::test_cleanup_revert_flushes_queued_run_start_before_pruning
+        PASS [   0.037s] ( 928/1305) querymt-agent-kernel control::capabilities::tests::capability_is_advertised
+        PASS [   0.192s] ( 929/1305) querymt-agent-kernel agent::undo_integration_tests::undo_of_a_prompt_that_deleted_a_file_restores_it
+        PASS [   0.044s] ( 930/1305) querymt-agent-kernel control::capabilities::tests::inventory_is_advertised
+        PASS [   0.041s] ( 931/1305) querymt-agent-kernel control::capabilities_baseline_tests::mesh_method_in_a_build_without_the_mesh_feature
+        PASS [   0.044s] ( 932/1305) querymt-agent-kernel control::capabilities_baseline_tests::listed_method_is_served
+        PASS [   0.014s] ( 933/1305) querymt-agent-kernel control::capabilities_ownership::tests::owned_and_kernel_parts_partition_a_report
+        PASS [   0.082s] ( 934/1305) querymt-agent-kernel agent::utils::tests::stream_timing_records_ordered_ttfb_chunk_and_token_once
+        PASS [   0.207s] ( 935/1305) querymt-agent-kernel agent::undo_integration_tests::undo_then_new_prompt_keeps_every_runs_lifecycle_in_the_journal
+        PASS [   0.041s] ( 936/1305) querymt-agent-kernel control::capabilities_baseline_tests::report_is_otherwise_unchanged_c_plain
+        PASS [   0.019s] ( 937/1305) querymt-agent-kernel control::delegate_models::tests::camel_case_null_model_id_clears
+        PASS [   0.015s] ( 938/1305) querymt-agent-kernel control::delegate_models::tests::explicit_null_model_id_clears
+        PASS [   0.015s] ( 939/1305) querymt-agent-kernel control::delegate_models::tests::omitted_model_id_is_rejected
+        PASS [   0.013s] ( 940/1305) querymt-agent-kernel control::delegate_models::tests::present_model_id_is_some
+        PASS [   0.044s] ( 941/1305) querymt-agent-kernel control::capabilities_baseline_tests::report_is_otherwise_unchanged_c_profiles
+        PASS [   0.043s] ( 942/1305) querymt-agent-kernel control::capabilities_baseline_tests::report_is_otherwise_unchanged_c_workspace_profiles
+        PASS [   0.016s] ( 943/1305) querymt-agent-kernel control::delegate_models::tests::reasoning_effort_distinguishes_missing_null_and_value
+        PASS [   0.015s] ( 944/1305) querymt-agent-kernel control::notifications::mcp_auth_tests::auth_required_params_keep_their_wire_format
+        PASS [   0.052s] ( 945/1305) querymt-agent-kernel control::capabilities_baseline_tests::report_is_otherwise_unchanged_c_workspace
+        PASS [   0.218s] ( 946/1305) querymt-agent-kernel agent::undo_integration_tests::undo_without_limits_reaches_the_first_turn
+        PASS [   0.014s] ( 947/1305) querymt-agent-kernel control::notifications::mcp_auth_tests::skipped_server_wire_format
+        PASS [   0.017s] ( 948/1305) querymt-agent-kernel control::notifications::mcp_auth_tests::payload_without_kind
+        PASS [   0.016s] ( 949/1305) querymt-agent-kernel elicitation::tests::all_elicitation_actions_round_trip
+        PASS [   0.229s] ( 950/1305) querymt-agent-kernel agent::undo_integration_tests::unmanaged_checkout_keeps_a_self_contained_store
+        PASS [   0.017s] ( 951/1305) querymt-agent-kernel elicitation::tests::builtin_question_accepts_custom_multi_answer
+        PASS [   0.016s] ( 952/1305) querymt-agent-kernel elicitation::tests::builtin_question_accepts_custom_single_answer
+        PASS [   0.018s] ( 953/1305) querymt-agent-kernel elicitation::tests::cancelling_session_resolves_only_its_pending_elicitations
+        PASS [   0.018s] ( 954/1305) querymt-agent-kernel elicitation::tests::custom_forms_still_reject_missing_required_and_wrong_types
+        PASS [   0.014s] ( 955/1305) querymt-agent-kernel elicitation::tests::dropped_mcp_waiter_cleans_up_its_pending_entry
+        PASS [   0.014s] ( 956/1305) querymt-agent-kernel elicitation::tests::elicitation_action_accept_converts_to_rmcp_accept
+        PASS [   0.015s] ( 957/1305) querymt-agent-kernel elicitation::tests::elicitation_action_accept_serializes_as_lowercase
+        PASS [   0.016s] ( 958/1305) querymt-agent-kernel elicitation::tests::elicitation_action_cancel_converts_to_rmcp_cancel
+        PASS [   0.124s] ( 959/1305) querymt-agent-kernel control::capabilities_baseline_tests::notifications_of_an_absent_feature_are_not_listed
+        PASS [   0.015s] ( 960/1305) querymt-agent-kernel elicitation::tests::elicitation_action_cancel_serializes_as_lowercase
+        PASS [   0.015s] ( 961/1305) querymt-agent-kernel elicitation::tests::elicitation_action_decline_converts_to_rmcp_decline
+        PASS [   0.044s] ( 962/1305) querymt-agent-kernel elicitation::tests::cancel_claimed_elicitation_releases_waiter_and_removes_entry
+        PASS [   0.043s] ( 963/1305) querymt-agent-kernel elicitation::tests::concurrent_cancel_and_resolve_settle_exactly_once
+        PASS [   0.012s] ( 964/1305) querymt-agent-kernel elicitation::tests::elicitation_action_decline_serializes_as_lowercase
+        PASS [   0.050s] ( 965/1305) querymt-agent-kernel elicitation::tests::cancel_claimed_elicitation_ignores_stale_or_reclaimed_delivery
+        PASS [   0.268s] ( 966/1305) querymt-agent-kernel agent::undo_tests::linked_worktree_undo_redo_preserves_siblings_refs_and_git_markers
+        PASS [   0.013s] ( 967/1305) querymt-agent-kernel elicitation::tests::elicitation_action_deserializes_from_lowercase
+        PASS [   0.042s] ( 968/1305) querymt-agent-kernel elicitation::tests::custom_question_answer_resolves_the_waiting_tool
+        PASS [   0.012s] ( 969/1305) querymt-agent-kernel elicitation::tests::elicitation_response_with_content
+        PASS [   0.013s] ( 970/1305) querymt-agent-kernel elicitation::tests::elicitation_response_without_content
+        PASS [   0.014s] ( 971/1305) querymt-agent-kernel elicitation::tests::form_meta_is_merged_into_schema_and_enables_custom
+        PASS [   0.015s] ( 972/1305) querymt-agent-kernel elicitation::tests::form_without_meta_is_unchanged
+        PASS [   0.017s] ( 973/1305) querymt-agent-kernel elicitation::tests::explicit_allow_custom_meta_relaxes_validation
+        PASS [   0.013s] ( 974/1305) querymt-agent-kernel elicitation::tests::pending_elicitation_map_insert_and_retrieve
+        PASS [   0.013s] ( 975/1305) querymt-agent-kernel elicitation::tests::pending_elicitation_map_remove_on_response
+        PASS [   0.013s] ( 976/1305) querymt-agent-kernel elicitation::tests::pending_elicitation_map_tracks_session_membership
+        PASS [   0.014s] ( 977/1305) querymt-agent-kernel elicitation::tests::pending_elicitation_registration_snapshots_recovery_metadata
+        PASS [   0.021s] ( 978/1305) querymt-agent-kernel elicitation::tests::non_custom_forms_keep_strict_option_validation
+        PASS [   0.014s] ( 979/1305) querymt-agent-kernel elicitation::tests::permission_answers_must_select_a_listed_option
+        PASS [   0.012s] ( 980/1305) querymt-agent-kernel elicitation::tests::rmcp_accept_converts_to_elicitation_action_accept
+        PASS [   0.011s] ( 981/1305) querymt-agent-kernel elicitation::tests::rmcp_decline_converts_to_elicitation_action_decline
+        PASS [   0.012s] ( 982/1305) querymt-agent-kernel elicitation::tests::rmcp_cancel_converts_to_elicitation_action_cancel
+        PASS [   0.014s] ( 983/1305) querymt-agent-kernel elicitation::tests::session_cancel_and_tool_exit_retire_both_interaction_kinds
+        PASS [   0.014s] ( 984/1305) querymt-agent-kernel elicitation::tests::tool_exit_removes_only_its_invocation_waiters
+        PASS [   0.015s] ( 985/1305) querymt-agent-kernel error::tests::agent_error_serde_round_trip
+        PASS [   0.015s] ( 986/1305) querymt-agent-kernel error::tests::client_bridge_closed_maps_to_internal_error
+        PASS [   0.013s] ( 987/1305) querymt-agent-kernel error::tests::display_messages_are_human_readable
+        PASS [   0.017s] ( 988/1305) querymt-agent-kernel error::tests::agent_error_provider_chat_serde_round_trip
+        PASS [   0.014s] ( 989/1305) querymt-agent-kernel error::tests::empty_session_fork_maps_to_internal_error
+        PASS [   0.015s] ( 990/1305) querymt-agent-kernel error::tests::fork_rejected_keeps_the_owners_code_and_data_across_the_wire
+        PASS [   0.016s] ( 991/1305) querymt-agent-kernel error::tests::fork_rejected_without_data_maps_to_a_bare_error
+        PASS [   0.013s] ( 992/1305) querymt-agent-kernel error::tests::from_serde_json_error
+        PASS [   0.017s] ( 993/1305) querymt-agent-kernel error::tests::from_anyhow_error
+        PASS [   0.012s] ( 994/1305) querymt-agent-kernel error::tests::from_session_error_other_wraps_as_internal
+        PASS [   0.014s] ( 995/1305) querymt-agent-kernel error::tests::from_middleware_error_wraps_as_internal
+        PASS [   0.014s] ( 996/1305) querymt-agent-kernel error::tests::from_session_error_revision_conflict_is_typed
+        PASS [   0.044s] ( 997/1305) querymt-agent-kernel elicitation::tests::recovery_generation_allows_one_valid_winner
+        PASS [   0.014s] ( 998/1305) querymt-agent-kernel error::tests::internal_maps_to_internal_error
+        PASS [   0.016s] ( 999/1305) querymt-agent-kernel error::tests::from_session_error_session_not_found
+        PASS [   0.044s] (1000/1305) querymt-agent-kernel elicitation::tests::server_elicitation_content_is_not_recorded
+        PASS [   0.013s] (1001/1305) querymt-agent-kernel error::tests::invalid_operation_conflict_text_is_not_a_typed_conflict
+        PASS [   0.012s] (1002/1305) querymt-agent-kernel error::tests::mcp_server_failed_maps_to_internal_error
+        PASS [   0.013s] (1003/1305) querymt-agent-kernel error::tests::invalid_prompt_content_maps_to_invalid_params
+        PASS [   0.014s] (1004/1305) querymt-agent-kernel error::tests::method_not_implemented_maps_to_method_not_found
+        PASS [   0.015s] (1005/1305) querymt-agent-kernel error::tests::mesh_not_bootstrapped_maps_to_internal_error
+        PASS [   0.013s] (1006/1305) querymt-agent-kernel error::tests::permission_channel_dropped_maps_to_internal_error
+        PASS [   0.014s] (1007/1305) querymt-agent-kernel error::tests::permission_cancelled_maps_to_internal_error
+        PASS [   0.011s] (1008/1305) querymt-agent-kernel error::tests::provider_required_maps_to_internal_error
+        PASS [   0.013s] (1009/1305) querymt-agent-kernel error::tests::provider_chat_maps_to_internal_error
+        PASS [   0.012s] (1010/1305) querymt-agent-kernel error::tests::remote_session_not_found_maps_to_resource_not_found
+        PASS [   0.015s] (1011/1305) querymt-agent-kernel error::tests::remote_actor_maps_to_internal_error
+        PASS [   0.013s] (1012/1305) querymt-agent-kernel error::tests::remote_transport_serde_roundtrip
+        PASS [   0.016s] (1013/1305) querymt-agent-kernel error::tests::remote_transport_maps_to_structured_acp_error
+        PASS [   0.017s] (1014/1305) querymt-agent-kernel error::tests::remote_transport_failure_accessor_roundtrips
+        PASS [   0.013s] (1015/1305) querymt-agent-kernel error::tests::session_timeout_maps_to_internal_error
+        PASS [   0.015s] (1016/1305) querymt-agent-kernel error::tests::session_control_revision_conflict_maps_to_internal_error
+        PASS [   0.015s] (1017/1305) querymt-agent-kernel error::tests::session_running_elsewhere_maps_to_descriptive_acp_error
+        PASS [   0.015s] (1018/1305) querymt-agent-kernel error::tests::structured_auth_failure_maps_to_provider_acp_error
+        PASS [   0.016s] (1019/1305) querymt-agent-kernel error::tests::session_not_found_maps_to_resource_not_found
+        PASS [   0.012s] (1020/1305) querymt-agent-kernel error::tests::structured_unsupported_operation_maps_to_provider_acp_error
+        PASS [   0.014s] (1021/1305) querymt-agent-kernel error::tests::structured_quota_failure_maps_to_provider_acp_error
+        PASS [   0.012s] (1022/1305) querymt-agent-kernel error::tests::swarm_lookup_failed_maps_to_internal_error
+        PASS [   0.012s] (1023/1305) querymt-agent-kernel extension::builder::tests::compact_stays_kernel_code
+        PASS [   0.013s] (1024/1305) querymt-agent-kernel error::tests::unknown_provider_maps_to_internal_error
+        PASS [   0.014s] (1025/1305) querymt-agent-kernel extension::builder::tests::feature_composed_without_the_one_it_needs
+        PASS [   0.014s] (1026/1305) querymt-agent-kernel extension::builder::tests::list_port_keeps_contribution_order
+        PASS [   0.013s] (1027/1305) querymt-agent-kernel extension::builder::tests::port_nobody_provides_is_none
+        PASS [   0.014s] (1028/1305) querymt-agent-kernel extension::builder::tests::two_features_decide_where_sessions_live
+        PASS [   0.015s] (1029/1305) querymt-agent-kernel extension::builder::tests::two_features_handle_the_same_builtin_command
+        PASS [   0.013s] (1030/1305) querymt-agent-kernel extension::lifecycle::tests::feature_listed_before_the_one_it_depends_on
+        PASS [   0.015s] (1031/1305) querymt-agent-kernel extension::ids::tests::all_port_ids_are_listed
+        PASS [   0.013s] (1032/1305) querymt-agent-kernel extension::lifecycle::tests::features_that_depend_on_each_other
+        PASS [   0.012s] (1033/1305) querymt-agent-kernel extension::lifecycle::tests::list_order_breaks_ties_and_unknown_dependencies_add_nothing
+        PASS [   0.013s] (1034/1305) querymt-agent-kernel extension::lifecycle::tests::one_feature_fails_to_stop
+        PASS [   0.014s] (1035/1305) querymt-agent-kernel extension::lifecycle::tests::one_feature_does_not_stop_in_time
+        PASS [   0.013s] (1036/1305) querymt-agent-kernel extension::lifecycle::tests::several_features_do_not_stop_in_time
+        PASS [   0.014s] (1037/1305) querymt-agent-kernel extension::lifecycle::tests::port_called_after_stop_answers_without_waiting
+        PASS [   0.013s] (1038/1305) querymt-agent-kernel extension::lifecycle::tests::shutdown_order
+        PASS [   0.012s] (1039/1305) querymt-agent-kernel extension::prompt_expansion::tests::steer_rejection_message_text_is_unchanged
+        PASS [   0.016s] (1040/1305) querymt-agent-kernel extension::lifecycle::tests::shutdown_requested_twice
+        PASS [   0.012s] (1041/1305) querymt-agent-kernel extension::router::tests::duplicate_notification_registration
+        PASS [   0.016s] (1042/1305) querymt-agent-kernel extension::lifecycle::tests::startup_aborted_by_the_second_feature
+        PASS [   0.016s] (1043/1305) querymt-agent-kernel extension::router::tests::duplicate_method_registration
+        PASS [   0.010s] (1044/1305) querymt-agent-kernel extension::scripted_stage_handler_tests::the_handler_records_the_request_and_answers_what_was_scripted
+        PASS [   0.194s] (1045/1305) querymt-agent-kernel elicitation::tests::assigning_a_conflicting_authority_does_not_report_success
+        PASS [   0.037s] (1046/1305) querymt-agent-kernel extension::router::tests::router_answers_invalid_params_itself
+        PASS [   0.042s] (1047/1305) querymt-agent-kernel extension::router::tests::method_states_its_own_invalid_params_answer
+        PASS [   0.015s] (1048/1305) querymt-agent-kernel extension::stage::tests::restricted_cold_resume_is_allowed_without_a_predicate_and_refused_when_any_says_no
+        PASS [   0.039s] (1049/1305) querymt-agent-kernel extension::stage::tests::decide_handlers_run_before_enrich_handlers_and_see_the_outcome_so_far
+        PASS [   0.046s] (1050/1305) querymt-agent-kernel extension::router::tests::unavailable_method_is_served_and_not_listed
+        PASS [   0.043s] (1051/1305) querymt-agent-kernel extension::stage::tests::decide_handler_error_fails_the_raise
+        PASS [   0.012s] (1052/1305) querymt-agent-kernel extension::stage::tests::the_two_facts_are_false_without_a_predicate_and_true_when_any_answers_true
+        PASS [   0.012s] (1053/1305) querymt-agent-kernel log_target_tests::agent_log_targets_keep_querymt_agent_prefix
+        PASS [   0.012s] (1054/1305) querymt-agent-kernel mcp_auth::store::tests::clear_and_refresh_rejection_delete_the_entry
+        PASS [   0.014s] (1055/1305) querymt-agent-kernel log_target_tests::env_logger_filters_match_kernel_targets
+        PASS [   0.045s] (1056/1305) querymt-agent-kernel extension::stage::tests::enrich_handlers_do_not_run_after_a_block
+        PASS [   0.051s] (1057/1305) querymt-agent-kernel extension::stage::tests::enrich_handler_error_is_logged_and_skipped
+        PASS [   0.013s] (1058/1305) querymt-agent-kernel mcp_auth::store::tests::connection_saves_keep_the_registered_redirect_uri
+        PASS [   0.013s] (1059/1305) querymt-agent-kernel mcp_auth::store::tests::credentials_are_not_returned_for_a_different_url
+        PASS [   0.061s] (1060/1305) querymt-agent-kernel extension::router::tests::unregistered_name_is_not_found
+        PASS [   0.013s] (1061/1305) querymt-agent-kernel mcp_auth::store::tests::debug_never_prints_tokens
+        PASS [   0.014s] (1062/1305) querymt-agent-kernel mcp_auth::store::tests::restricted_store_refuses_and_hides_wider_grants
+        PASS [   0.074s] (1063/1305) querymt-agent-kernel extension::router::tests::session_nobody_claims_is_served_by_the_connection_runtime
+        PASS [   0.073s] (1064/1305) querymt-agent-kernel extension::router::tests::session_scoped_call_is_served_by_the_connection_runtime
+        PASS [   0.013s] (1065/1305) querymt-agent-kernel mcp_auth::store::tests::save_then_load_round_trips
+        PASS [   0.016s] (1066/1305) querymt-agent-kernel mcp_auth::store::tests::excess_scopes_reads_response_scope_and_jwt_claims
+        PASS [   0.014s] (1067/1305) querymt-agent-kernel mcp_auth::store::tests::unreadable_entry_is_treated_as_absent
+        PASS [   0.014s] (1068/1305) querymt-agent-kernel mcp_auth::tests::provider_ids_and_redirects
+        PASS [   0.042s] (1069/1305) querymt-agent-kernel extension::stage::tests::stage_without_a_handler_gives_the_default_outcome
+        PASS [   0.015s] (1070/1305) querymt-agent-kernel middleware::driver_tests::an_empty_stack_passes_every_stage
+        PASS [   0.016s] (1071/1305) querymt-agent-kernel middleware::driver_tests::already_cancelled_run_consults_nobody
+        PASS [   0.016s] (1072/1305) querymt-agent-kernel middleware::driver_tests::cancel_while_a_middleware_is_running
+        PASS [   0.038s] (1073/1305) querymt-agent-kernel middleware::assembly::tests::defaults_are_added_without_entries
+        PASS [   0.040s] (1074/1305) querymt-agent-kernel middleware::assembly::tests::an_enabled_entry_of_the_type_takes_the_place_of_its_default
+        PASS [   0.013s] (1075/1305) querymt-agent-kernel middleware::driver_tests::continuation_at_the_end_of_a_run
+        PASS [   0.016s] (1076/1305) querymt-agent-kernel middleware::driver_tests::composite_driver_len_and_is_empty
+        PASS [   0.015s] (1077/1305) querymt-agent-kernel middleware::driver_tests::earlier_stop_skips_later_middleware
+        PASS [   0.045s] (1078/1305) querymt-agent-kernel middleware::assembly::tests::entries_come_first_then_the_defaults_in_order
+        PASS [   0.041s] (1079/1305) querymt-agent-kernel middleware::assembly::tests::unknown_type_fails
+        PASS [   0.013s] (1080/1305) querymt-agent-kernel middleware::driver_tests::every_middleware_is_consulted_when_all_pass
+        PASS [   0.014s] (1081/1305) querymt-agent-kernel middleware::driver_tests::notices_queued_before_a_published_stop_are_not_stored
+        PASS [   0.016s] (1082/1305) querymt-agent-kernel middleware::driver_tests::middleware_error_propagates
+        PASS [   0.049s] (1083/1305) querymt-agent-kernel middleware::assembly::tests::existing_context_and_guard_suppress_their_defaults
+        PASS [   0.049s] (1084/1305) querymt-agent-kernel middleware::assembly::tests::no_context_default_without_automatic_compaction
+        PASS [   0.016s] (1085/1305) querymt-agent-kernel middleware::driver_tests::notices_queued_before_a_stop_survive_a_recovery
+        PASS [   0.052s] (1086/1305) querymt-agent-kernel middleware::assembly::tests::existing_driver_suppresses_the_matching_default
+        PASS [   0.015s] (1087/1305) querymt-agent-kernel middleware::driver_tests::recovery_ends_the_stop_stage
+        PASS [   0.051s] (1088/1305) querymt-agent-kernel middleware::assembly::tests::turned_off_entry_is_skipped_and_suppresses_its_default
+        PASS [   0.012s] (1089/1305) querymt-agent-kernel middleware::driver_tests::reply_discarded_and_retried_by_middleware
+        PASS [   0.014s] (1090/1305) querymt-agent-kernel middleware::driver_tests::stop_at_run_start_ends_the_stage
+        PASS [   0.013s] (1091/1305) querymt-agent-kernel middleware::driver_tests::stop_before_a_model_request
+        PASS [   0.012s] (1092/1305) querymt-agent-kernel middleware::flow_tests::a_hook_queues_notices_without_touching_the_history
+        PASS [   0.012s] (1093/1305) querymt-agent-kernel middleware::flow_tests::every_hook_is_called_in_run_order
+        PASS [   0.013s] (1094/1305) querymt-agent-kernel middleware::driver_tests::stop_passed_on_by_every_middleware
+        PASS [   0.014s] (1095/1305) querymt-agent-kernel middleware::factory::tests::test_unknown_middleware_type
+        PASS [   0.012s] (1096/1305) querymt-agent-kernel middleware::flow_tests::test_message_injection_flow
+        PASS [   0.012s] (1097/1305) querymt-agent-kernel middleware::flow_tests::test_middleware_can_transform_to_stopped
+        PASS [   0.013s] (1098/1305) querymt-agent-kernel middleware::flow_tests::test_multiple_middleware_interaction
+        PASS [   0.014s] (1099/1305) querymt-agent-kernel middleware::flow_tests::test_stats_propagate_through_middleware
+        PASS [   0.012s] (1100/1305) querymt-agent-kernel middleware::state::tests::provider_reported_window_wins_over_the_catalog
+        PASS [   0.013s] (1101/1305) querymt-agent-kernel middleware::state::tests::catalog_window_used_when_the_provider_reports_none
+        PASS [   0.011s] (1102/1305) querymt-agent-kernel middleware::state::tests::test_calculate_context_tokens_no_reasoning
+        PASS [   0.014s] (1103/1305) querymt-agent-kernel middleware::state::tests::cache_write_tier_detail_is_not_added_to_context_total
+        PASS [   0.011s] (1104/1305) querymt-agent-kernel middleware::state::tests::test_calculate_context_tokens_with_cache
+        PASS [   0.013s] (1105/1305) querymt-agent-kernel middleware::state::tests::test_calculate_context_tokens_none
+        PASS [   0.012s] (1106/1305) querymt-agent-kernel middleware::state::tests::test_calculate_context_tokens_with_reasoning
+        PASS [   0.012s] (1107/1305) querymt-agent-kernel middleware::state::tests::test_tool_result_with_snapshot
+        PASS [   0.011s] (1108/1305) querymt-agent-kernel middleware::state_tests::stage_names_all_variants
+        PASS [   0.012s] (1109/1305) querymt-agent-kernel middleware::state::tests::window_unknown_when_no_source_has_one
+        PASS [   0.012s] (1110/1305) querymt-agent-kernel middleware::state_tests::recorded_costs_view_reports_components_without_repricing
+        PASS [   0.014s] (1111/1305) querymt-agent-kernel middleware::state_tests::test_agent_stats_default
+        PASS [   0.013s] (1112/1305) querymt-agent-kernel middleware::state_tests::test_llm_response_has_tool_calls
+        PASS [   0.013s] (1113/1305) querymt-agent-kernel middleware::state_tests::test_tool_result_with_snapshot
+        PASS [   0.012s] (1114/1305) querymt-agent-kernel session::acp_listing::listed_plans_tests::plans_key_is_top_level_and_leaves_the_querymt_namespace_alone
+        PASS [   0.013s] (1115/1305) querymt-agent-kernel session::acp_listing::listed_plans_tests::plans_key_holds_one_items_plan_with_the_todo_entries
+        PASS [   0.014s] (1116/1305) querymt-agent-kernel session::acp_listing::listed_plans_tests::sessions_without_or_with_an_empty_plan_omit_the_key
+        PASS [   0.012s] (1117/1305) querymt-agent-kernel session::acp_listing::session_source_tests::session_source_defaults_to_all_only_when_absent
+        PASS [   0.012s] (1118/1305) querymt-agent-kernel session::acp_listing::session_source_tests::session_source_prefers_nested_key_and_rejects_non_strings
+        PASS [   0.012s] (1119/1305) querymt-agent-kernel session::backend::db_path::tests::default_agent_db_path_points_to_qmt_dir
+        PASS [   0.012s] (1120/1305) querymt-agent-kernel session::backend::db_path::tests::resolve_agent_db_path_ignores_empty_env
+        PASS [   0.016s] (1121/1305) querymt-agent-kernel session::backend::db_path::tests::resolve_agent_db_path_uses_non_empty_env
+        PASS [   0.017s] (1122/1305) querymt-agent-kernel session::backend::db_path::tests::resolve_agent_db_path_prefers_override
+        PASS [   0.047s] (1123/1305) querymt-agent-kernel session::acp_listing::listed_plans_tests::session_with_todos_lists_its_plan_and_cancelled_todos_are_left_out
+        PASS [   0.055s] (1124/1305) querymt-agent-kernel session::acp_listing::listed_plans_tests::session_without_todos_and_emptied_list_omit_the_key
+        PASS [   0.053s] (1125/1305) querymt-agent-kernel session::acp_listing::remote_page_tests::acp_hydration_preserves_nonlocal_metadata_and_local_statistics
+        PASS [   0.083s] (1126/1305) querymt-agent-kernel session::compaction::tests::a_stream_closed_before_its_terminal_event_recovers_on_the_next_request
+        PASS [   0.071s] (1127/1305) querymt-agent-kernel session::compaction::tests::accounting_tests::excluded_billing_records_usage_without_catalog_charges
+        PASS [   0.078s] (1128/1305) querymt-agent-kernel session::compaction::tests::accounting_tests::exhausted_retries_keep_every_available_charge
+        PASS [   0.079s] (1129/1305) querymt-agent-kernel session::compaction::tests::accounting_tests::interrupted_stream_keeps_partial_usage_and_stays_uncertain
+        PASS [   0.074s] (1130/1305) querymt-agent-kernel session::compaction::tests::accounting_tests::non_streaming_rejected_summary_retries_and_both_attempts_are_charged
+        PASS [   0.082s] (1131/1305) querymt-agent-kernel session::compaction::tests::accounting_tests::ownership_comes_from_the_ledger_not_from_history
+        PASS [   0.012s] (1132/1305) querymt-agent-kernel session::compaction::tests::cancel_before_the_request_is_polled_reports_it_unsent
+        PASS [   0.124s] (1133/1305) querymt-agent-kernel session::compaction::tests::accounting_tests::accounting_failure_prevents_the_provider_call
+        PASS [   0.015s] (1134/1305) querymt-agent-kernel session::compaction::tests::cancel_after_the_request_was_polled_reports_it_possibly_sent
+        PASS [   0.133s] (1135/1305) querymt-agent-kernel session::compaction::tests::accounting_tests::confirmed_rejection_adds_no_charge_and_transport_failure_is_uncertain
+        PASS [   0.016s] (1136/1305) querymt-agent-kernel session::compaction::tests::compaction_request_leaves_out_tool_baselines_and_changes
+        PASS [   0.068s] (1137/1305) querymt-agent-kernel session::compaction::tests::blank_compaction_can_retry_to_a_valid_summary
+        PASS [   0.078s] (1138/1305) querymt-agent-kernel session::compaction::tests::accounting_tests::streaming_rejected_summary_retries_and_both_attempts_are_charged
+        PASS [   0.212s] (1139/1305) querymt-agent-kernel middleware::run_state_tests::cancelled_run_leaves_no_middleware_state_behind
+        PASS [   0.209s] (1140/1305) querymt-agent-kernel middleware::run_state_tests::middleware_state_does_not_carry_into_the_next_run
+        PASS [   0.015s] (1141/1305) querymt-agent-kernel session::compaction::tests::compaction_with_an_active_task_carries_its_identifier_and_criteria
+        PASS [   0.219s] (1142/1305) querymt-agent-kernel middleware::run_state_tests::concurrent_sessions_do_not_share_middleware_state
+        PASS [   0.017s] (1143/1305) querymt-agent-kernel session::compaction::tests::compaction_without_an_active_task_has_no_task_section
+        PASS [   0.066s] (1144/1305) querymt-agent-kernel session::compaction::tests::compaction_rejects_tool_calls_even_when_text_and_status_look_successful
+        PASS [   0.070s] (1145/1305) querymt-agent-kernel session::compaction::tests::compaction_appends_verbatim_user_prompts_after_the_summary
+        PASS [   0.073s] (1146/1305) querymt-agent-kernel session::compaction::tests::cancelling_stops_a_stream_that_is_blocked_before_its_terminal_chunk
+        PASS [   0.071s] (1147/1305) querymt-agent-kernel session::compaction::tests::compaction_request_retried_once
+        PASS [   0.064s] (1148/1305) querymt-agent-kernel session::compaction::tests::compaction_request_without_a_retry
+        PASS [   5.362s] (1149/1305) querymt-agent-kernel agent::execution::transitions::tests::genai_trace_tests::genai_stream_first_chunk_counts_setup_and_retries_but_not_provider_resolution
+        PASS [   0.015s] (1150/1305) querymt-agent-kernel session::compaction::tests::notice_is_estimated_like_text_of_the_same_content
+        PASS [   0.074s] (1151/1305) querymt-agent-kernel session::compaction::tests::failed_stream_retry_discards_previous_partial_text
+        PASS [   0.077s] (1152/1305) querymt-agent-kernel session::compaction::tests::genai_compaction_failed_stream_records_sanitized_terminal_error
+        PASS [   0.072s] (1153/1305) querymt-agent-kernel session::compaction::tests::legacy_compaction_collects_text_without_thinking
+        PASS [   0.080s] (1154/1305) querymt-agent-kernel session::compaction::tests::genai_compaction_timeout_is_a_failed_attempt_and_is_not_retried
+        PASS [   0.074s] (1155/1305) querymt-agent-kernel session::compaction::tests::rejected_summary_attempt_is_reported_as_rejected_output
+        PASS [   0.068s] (1156/1305) querymt-agent-kernel session::compaction::tests::retry_rules_tests::connection_failure_during_compaction
+        PASS [   0.083s] (1157/1305) querymt-agent-kernel session::compaction::tests::retry_rules_tests::each_summary_attempt_has_its_own_provider_retries
+        PASS [   0.242s] (1158/1305) querymt-agent-kernel session::compaction::tests::blank_compaction_retries_are_bounded_for_both_formats
+        PASS [   0.130s] (1159/1305) querymt-agent-kernel session::compaction::tests::reasoning_and_refusal_are_not_compaction_summaries
+        PASS [   0.126s] (1160/1305) querymt-agent-kernel session::compaction::tests::retry_rules_tests::cancelled_while_compaction_waits_to_retry
+        PASS [   0.078s] (1161/1305) querymt-agent-kernel session::compaction::tests::retry_rules_tests::overloaded_provider_during_compaction
+        PASS [   0.068s] (1162/1305) querymt-agent-kernel session::compaction::tests::retry_rules_tests::provider_error_with_the_summary_budget_at_zero
+        PASS [   0.084s] (1163/1305) querymt-agent-kernel session::compaction::tests::retry_rules_tests::empty_summary_is_retried
+        PASS [   0.016s] (1164/1305) querymt-agent-kernel session::compaction::tests::test_build_compaction_messages_appends_prompt
+        PASS [   0.017s] (1165/1305) querymt-agent-kernel session::compaction::tests::test_build_compaction_messages_preserves_pdf_content
+        PASS [   0.073s] (1166/1305) querymt-agent-kernel session::compaction::tests::retry_rules_tests::provider_errors_on_every_compaction_attempt
+        PASS [   0.014s] (1167/1305) querymt-agent-kernel session::compaction::tests::test_build_compaction_messages_preserves_roles
+        PASS [   0.013s] (1168/1305) querymt-agent-kernel session::compaction::tests::test_build_compaction_messages_with_instructions_carries_focus
+        PASS [   0.011s] (1169/1305) querymt-agent-kernel session::compaction::tests::test_compaction_prompt_without_instructions_is_unchanged
+        PASS [   0.015s] (1170/1305) querymt-agent-kernel session::compaction::tests::test_compaction_message_to_chat_has_no_trailing_whitespace
+        PASS [   0.013s] (1171/1305) querymt-agent-kernel session::compaction::tests::test_compaction_prompt_includes_user_focus
+        PASS [   0.068s] (1172/1305) querymt-agent-kernel session::compaction::tests::retry_rules_tests::rejected_credential_during_compaction
+        PASS [   0.066s] (1173/1305) querymt-agent-kernel session::compaction::tests::retry_rules_tests::retry_events_go_to_the_initiating_session_not_the_histories
+        PASS [   0.242s] (1174/1305) querymt-agent-kernel session::compaction::tests::genai_compaction_drains_buffered_usage_without_waiting_or_revalidating
+        PASS [   0.015s] (1175/1305) querymt-agent-kernel session::compaction::tests::test_create_compaction_messages
+        PASS [   0.014s] (1176/1305) querymt-agent-kernel session::compaction::tests::test_create_compaction_messages_structure
+        PASS [   0.013s] (1177/1305) querymt-agent-kernel session::compaction::tests::test_create_compaction_messages_with_different_summaries
+        PASS [   0.014s] (1178/1305) querymt-agent-kernel session::compaction::tests::test_estimate_counts_structured_output_parts
+        PASS [   0.077s] (1179/1305) querymt-agent-kernel session::compaction::tests::retry_rules_tests::summary_rejected_on_every_attempt
+        PASS [   0.013s] (1180/1305) querymt-agent-kernel session::compaction::tests::test_estimate_messages_tokens_empty
+        PASS [   0.012s] (1181/1305) querymt-agent-kernel session::compaction::tests::test_estimate_messages_tokens_long_conversation
+        PASS [   0.073s] (1182/1305) querymt-agent-kernel session::compaction::tests::retry_rules_tests::timeout_during_compaction
+        PASS [   0.012s] (1183/1305) querymt-agent-kernel session::compaction::tests::test_estimate_messages_tokens_tool_results
+        PASS [   0.012s] (1184/1305) querymt-agent-kernel session::compaction::tests::test_estimate_messages_tokens_text_parts
+        PASS [   0.011s] (1185/1305) querymt-agent-kernel session::compaction::tests::test_has_compaction
+        PASS [   0.017s] (1186/1305) querymt-agent-kernel session::compaction::tests::test_estimate_messages_tokens_mixed_parts
+        PASS [   0.012s] (1187/1305) querymt-agent-kernel session::compaction::tests::test_get_last_compaction
+        PASS [   0.012s] (1188/1305) querymt-agent-kernel session::compaction::tests::test_mesh_timeout_connection_closed_is_not_timeout
+        PASS [   0.013s] (1189/1305) querymt-agent-kernel session::compaction::tests::test_mesh_timeout_dial_failure_is_not_timeout
+        PASS [   0.011s] (1190/1305) querymt-agent-kernel session::compaction::tests::test_mesh_timeout_eof_error
+        PASS [   0.011s] (1191/1305) querymt-agent-kernel session::compaction::tests::test_mesh_timeout_generic_error_is_not_timeout
+        PASS [   0.013s] (1192/1305) querymt-agent-kernel session::compaction::tests::test_mesh_timeout_network_timeout
+        PASS [   0.015s] (1193/1305) querymt-agent-kernel session::compaction::tests::test_message_fixture_creates_text_messages
+        PASS [   0.015s] (1194/1305) querymt-agent-kernel session::compaction::tests::test_message_fixture_simple_conversation
+        PASS [   0.246s] (1195/1305) querymt-agent-kernel session::compaction::tests::incomplete_failed_and_unterminated_streams_cannot_replace_history
+        PASS [   0.012s] (1196/1305) querymt-agent-kernel session::compaction::tests::test_process_message_order_preserved
+        PASS [   0.118s] (1197/1305) querymt-agent-kernel session::compaction::tests::structured_compaction_collects_deltas_and_final_snapshots_once
+        PASS [   0.295s] (1198/1305) querymt-agent-kernel session::compaction::tests::genai_compaction_stream_retry_records_one_canonical_output_without_content
+        PASS [   0.067s] (1199/1305) querymt-agent-kernel session::compaction::tests::test_process_fails_after_max_retries
+        PASS [   0.071s] (1200/1305) querymt-agent-kernel session::compaction::tests::test_process_aborts_on_mesh_timeout
+        PASS [   0.067s] (1201/1305) querymt-agent-kernel session::compaction::tests::test_process_invalid_attachment_does_not_call_provider
+        PASS [   0.323s] (1202/1305) querymt-agent-kernel session::compaction::tests::genai_compaction_first_chunk_is_logical_across_retry_helper_spans
+        PASS [   0.068s] (1203/1305) querymt-agent-kernel session::compaction::tests::test_process_returns_correct_token_counts
+        PASS [   0.067s] (1204/1305) querymt-agent-kernel session::compaction::tests::test_process_success_with_tools
+        PASS [   0.078s] (1205/1305) querymt-agent-kernel session::compaction::tests::test_process_retries_on_llm_error
+        PASS [   0.015s] (1206/1305) querymt-agent-kernel session::config_projection::tests::complete_projection_holds_the_last_values
+        PASS [   0.015s] (1207/1305) querymt-agent-kernel session::config_projection::tests::partial_projection_has_no_snapshot
+        PASS [   0.072s] (1208/1305) querymt-agent-kernel session::compaction::tests::test_process_with_empty_messages
+        PASS [   0.074s] (1209/1305) querymt-agent-kernel session::compaction::tests::test_process_with_custom_retry_config
+        PASS [   0.076s] (1210/1305) querymt-agent-kernel session::compaction::tests::test_process_success_simple
+        PASS [   0.012s] (1211/1305) querymt-agent-kernel session::load_snapshot::tests::old_snapshot_without_user_prompts_deserializes
+        PASS [   0.038s] (1212/1305) querymt-agent-kernel session::load_snapshot::tests::bookmarked_unattached_session_tolerates_missing_history
+        PASS [   0.077s] (1213/1305) querymt-agent-kernel session::compaction::tests::unfinished_structured_items_are_rejected_even_with_a_success_terminal
+        PASS [   0.044s] (1214/1305) querymt-agent-kernel session::load_snapshot::tests::load_snapshot_keeps_the_record_of_a_prompt_command
+        PASS [   0.058s] (1215/1305) querymt-agent-kernel session::load_snapshot::tests::corrupt_tool_result_does_not_fail_a_load
+        PASS [   0.045s] (1216/1305) querymt-agent-kernel session::load_snapshot::tests::snapshot_history_failure_is_propagated
+        PASS [   0.052s] (1217/1305) querymt-agent-kernel session::load_snapshot::tests::load_without_a_window_has_a_summary
+        PASS [   0.060s] (1218/1305) querymt-agent-kernel session::load_snapshot::tests::full_load_includes_every_prompt
+        PASS [   0.049s] (1219/1305) querymt-agent-kernel session::load_snapshot::tests::same_summary_with_and_without_a_window
+        PASS [   0.058s] (1220/1305) querymt-agent-kernel session::load_snapshot::tests::remote_snapshot_is_owner_ordered_covered_only_with_history_positions
+        PASS [   0.055s] (1221/1305) querymt-agent-kernel session::load_snapshot::tests::snapshot_reconciles_orphaned_run_unless_lease_is_held
+        PASS [   0.048s] (1222/1305) querymt-agent-kernel session::load_snapshot::tests::snapshot_without_history_has_no_cursor_key
+        PASS [   0.016s] (1223/1305) querymt-agent-kernel session::provider::tests::billing_basis_excludes_subscription_providers_without_catalog_pricing
+        PASS [   0.055s] (1224/1305) querymt-agent-kernel session::load_snapshot::tests::window_first_prompt_shares_a_second_with_an_older_prompt
+        PASS [   0.042s] (1225/1305) querymt-agent-kernel session::local_copy::tests::a_failed_delete_reopens_the_stream
+        PASS [   0.041s] (1226/1305) querymt-agent-kernel session::local_copy::tests::deleting_a_local_session_also_removes_its_bookmark_and_stops_relays
+        PASS [   0.047s] (1227/1305) querymt-agent-kernel session::load_snapshot::tests::windowed_load_of_a_short_session_includes_every_prompt
+        PASS [   0.043s] (1228/1305) querymt-agent-kernel session::local_copy::tests::deleting_a_relayed_copy_succeeds_and_an_unknown_id_does_not
+        PASS [   0.045s] (1229/1305) querymt-agent-kernel session::local_copy::tests::dismissal_reports_a_kept_local_session
+        PASS [   0.062s] (1230/1305) querymt-agent-kernel session::load_snapshot::tests::windowed_load_of_a_fork_includes_inherited_prompt_records
+        PASS [   0.068s] (1231/1305) querymt-agent-kernel session::load_snapshot::tests::windowed_load_includes_only_window_prompts
+        PASS [   0.043s] (1232/1305) querymt-agent-kernel session::provider::tests::build_provider_preserves_typed_factory_error
+        PASS [   0.012s] (1233/1305) querymt-agent-kernel session::provider::tests::helper_marks_non_billable_oauth_providers
+        PASS [   0.048s] (1234/1305) querymt-agent-kernel session::local_copy::tests::queued_local_writes_do_not_recreate_a_deleted_session
+        PASS [   0.017s] (1235/1305) querymt-agent-kernel session::provider::tests::handle_construction_uses_atomic_control_snapshot_during_model_transition
+        PASS [   0.012s] (1236/1305) querymt-agent-kernel session::provider::tests::output_target_is_completed_from_the_latest_output_of_the_same_model
+        PASS [   0.011s] (1237/1305) querymt-agent-kernel session::provider::tests::resolve_env_fallback_or_first_storage_error
+        PASS [   0.012s] (1238/1305) querymt-agent-kernel session::provider::tests::resolve_oauth_after_preference_error
+        PASS [   0.012s] (1239/1305) querymt-agent-kernel session::provider::tests::resolve_oauth_refresh_failure_does_not_fall_back
+        PASS [   0.040s] (1240/1305) querymt-agent-kernel session::provider::tests::configured_lifetime_is_requested_up_to_the_declared_maximum
+        PASS [   0.014s] (1241/1305) querymt-agent-kernel session::provider::tests::resolve_preference_order_and_short_circuit
+        PASS [   0.049s] (1242/1305) querymt-agent-kernel session::provider::tests::configuration_without_a_system_prompt_is_not_probed
+        PASS [   0.017s] (1243/1305) querymt-agent-kernel session::provider::tests::resolve_records_auth_source_on_current_span
+        PASS [   0.036s] (1244/1305) querymt-agent-kernel session::provider::tests::declaring_provider_gets_hints_on_first_and_last_section_only
+        PASS [   0.015s] (1245/1305) querymt-agent-kernel session::provider::tests::static_pricing_omits_non_billable_oauth_providers
+        PASS [   0.045s] (1246/1305) querymt-agent-kernel session::provider::tests::known_configuration_skips_the_probe
+        PASS [   0.014s] (1247/1305) querymt-agent-kernel session::provider_config::tests::catalog_listing_applies_active_base_url_override
+        PASS [   0.041s] (1248/1305) querymt-agent-kernel session::provider::tests::provider_without_a_declaration_is_untouched_and_built_once
+        PASS [   0.041s] (1249/1305) querymt-agent-kernel session::provider::tests::providers_with_the_same_pruned_configuration_keep_their_own_declaration
+        PASS [   0.016s] (1250/1305) querymt-agent-kernel session::provider_config::tests::catalog_listing_merges_static_config_and_preserves_inline_api_key
+        PASS [   0.016s] (1251/1305) querymt-agent-kernel session::provider_config::tests::genai_reasoning_effort_is_omitted_after_schema_pruning
+        PASS [   0.040s] (1252/1305) querymt-agent-kernel session::provider::tests::selection_params_drops_profile_parameters_for_other_model
+        PASS [   0.014s] (1253/1305) querymt-agent-kernel session::provider_config::tests::runtime_mode_uses_api_key_override_before_static_key
+        PASS [   0.037s] (1254/1305) querymt-agent-kernel session::provider::tests::single_section_gets_one_hint
+        PASS [   0.017s] (1255/1305) querymt-agent-kernel session::provider_config::tests::provider_with_another_configured_name
+        PASS [   0.043s] (1256/1305) querymt-agent-kernel session::provider::tests::selection_params_keeps_profile_parameters_for_profile_model
+        PASS [   0.045s] (1257/1305) querymt-agent-kernel session::provider::tests::selection_params_drops_profile_parameters_for_other_provider
+        PASS [   0.042s] (1258/1305) querymt-agent-kernel session::provider::tests::unpinned_request_falls_back_through_the_route
+        PASS [   0.047s] (1259/1305) querymt-agent-kernel session::run_reconcile::tests::all_orphans_are_closed_in_one_call
+        PASS [   0.047s] (1260/1305) querymt-agent-kernel session::run_reconcile::tests::call_open_when_the_process_died_is_closed_once
+        PASS [   0.049s] (1261/1305) querymt-agent-kernel session::run_reconcile::tests::held_lease_or_no_runs_writes_nothing
+        PASS [   0.051s] (1262/1305) querymt-agent-kernel session::run_reconcile::tests::concurrent_reconcilers_record_exactly_one_event
+        PASS [   0.049s] (1263/1305) querymt-agent-kernel session::run_reconcile::tests::orphan_is_closed_once_and_repeat_is_noop
+        PASS [   0.045s] (1264/1305) querymt-agent-kernel session::run_reconcile::tests::remote_bookmarked_session_is_not_reconciled
+        PASS [   0.060s] (1265/1305) querymt-agent-kernel session::run_reconcile::tests::mirrored_remote_runs_are_not_reconciled_without_a_bookmark
+        PASS [   0.068s] (1266/1305) querymt-agent-kernel session::run_reconcile::tests::no_lease_root_disables_reconciliation
+        PASS [   0.047s] (1267/1305) querymt-agent-kernel test_utils::mcp_harness::tests::cache_disabled_fetches_every_listing_including_the_first
+        PASS [   0.049s] (1268/1305) querymt-agent-kernel test_utils::mcp_harness::tests::attached_server_skills_are_session_scoped
+        PASS [   0.088s] (1269/1305) querymt-agent-kernel session::run_reconcile::tests::concurrent_processes_record_exactly_one_event
+        PASS [   0.097s] (1270/1305) querymt-agent-kernel session::run_reconcile::tests::killed_run_is_closed_as_interrupted_on_load
+        PASS [   0.049s] (1271/1305) querymt-agent-kernel test_utils::mcp_harness::tests::dotted_server_name_gets_no_skills_request_but_keeps_tools
+        PASS [   0.058s] (1272/1305) querymt-agent-kernel test_utils::mcp_harness::tests::cache_honours_ttl_when_enabled
+        PASS [   0.126s] (1273/1305) querymt-agent-kernel session::provider_config::tests::genai_settings_follow_binding_session_defaults_and_schema_pruning
+        PASS [   0.052s] (1274/1305) querymt-agent-kernel test_utils::mcp_harness::tests::failing_skills_listing_keeps_the_servers_tools
+        PASS [   0.044s] (1275/1305) querymt-agent-kernel test_utils::mcp_harness::tests::input_required_fails_with_explicit_error
+        PASS [   0.048s] (1276/1305) querymt-agent-kernel test_utils::mcp_harness::tests::is_error_and_structured_results
+        PASS [   0.045s] (1277/1305) querymt-agent-kernel test_utils::mcp_harness::tests::list_changed_bypasses_the_cache_and_updates_tool_state
+        PASS [   0.047s] (1278/1305) querymt-agent-kernel test_utils::mcp_harness::tests::overlapping_attempts_for_one_name_publish_the_latest_only
+        PASS [   0.044s] (1279/1305) querymt-agent-kernel test_utils::mcp_harness::tests::oversized_multiline_description_is_listed_as_one_bounded_line
+        PASS [   0.066s] (1280/1305) querymt-agent-kernel test_utils::mcp_harness::tests::overlapping_tool_and_skill_refreshes_both_survive
+        PASS [   0.045s] (1281/1305) querymt-agent-kernel test_utils::mcp_harness::tests::resource_list_changed_adds_and_removes_skills_over_2026_07_28
+        PASS [   0.068s] (1282/1305) querymt-agent-kernel test_utils::mcp_harness::tests::remove_server_drops_everything_of_that_server
+        PASS [   0.041s] (1283/1305) querymt-agent-kernel test_utils::mcp_harness::tests::server_without_skills_mode_records_no_skills_requests
+        PASS [   0.070s] (1284/1305) querymt-agent-kernel test_utils::mcp_harness::tests::replace_server_leaves_other_servers_untouched
+        PASS [   0.148s] (1285/1305) querymt-agent-kernel test_utils::mcp_harness::tests::failed_skills_refresh_keeps_previous_skills
+        PASS [   0.098s] (1286/1305) querymt-agent-kernel test_utils::mcp_harness::tests::progress_is_not_forwarded_without_sink_or_router
+        PASS [   0.044s] (1287/1305) querymt-agent-kernel test_utils::mcp_harness::tests::server_without_the_extension_gets_no_skills_request
+        PASS [   0.065s] (1288/1305) querymt-agent-kernel test_utils::mcp_harness::tests::server_order_decides_duplicate_names
+        PASS [   0.163s] (1289/1305) querymt-agent-kernel test_utils::mcp_harness::tests::dropping_a_task_call_cancels_the_task_on_the_server
+        PASS [   0.047s] (1290/1305) querymt-agent-kernel test_utils::mcp_harness::tests::skills_are_listed_on_connect
+        PASS [   0.043s] (1291/1305) querymt-agent-kernel test_utils::mcp_harness::tests::skills_mode_lists_scripted_skills_and_logs_requests
+        PASS [   0.045s] (1292/1305) querymt-agent-kernel test_utils::mcp_harness::tests::skills_mode_switches_and_notification
+        PASS [   0.067s] (1293/1305) querymt-agent-kernel test_utils::mcp_harness::tests::shadowed_name_returns_when_the_winner_leaves
+        PASS [   0.046s] (1294/1305) querymt-agent-kernel test_utils::mcp_harness::tests::smoke_lists_and_calls_echo
+        PASS [   0.146s] (1295/1305) querymt-agent-kernel test_utils::mcp_harness::tests::progress_notifications_reach_the_sink_and_late_ones_do_not
+        PASS [   0.068s] (1296/1305) querymt-agent-kernel test_utils::mcp_harness::tests::task_completed_with_is_error_is_reported
+        PASS [   0.068s] (1297/1305) querymt-agent-kernel test_utils::mcp_harness::tests::task_failed_and_cancelled
+        PASS [   0.061s] (1298/1305) querymt-agent-kernel test_utils::mcp_harness::tests::task_input_required_cancels_the_task
+        PASS [   0.082s] (1299/1305) querymt-agent-kernel test_utils::mcp_harness::tests::task_working_then_completed_reports_progress
+        PASS [   1.597s] (1300/1305) querymt-agent-kernel agent::undo_integration_tests::undo_and_redo_of_a_file_that_grew_restore_both_versions
+        PASS [   0.149s] (1301/1305) querymt-agent-kernel test_utils::mcp_harness::tests::status_push_wakes_poller_before_the_interval
+        PASS [   0.588s] (1302/1305) querymt-agent-kernel session::compaction::tests::unsuccessful_non_streaming_and_legacy_finishes_are_rejected
+        PASS [   0.170s] (1303/1305) querymt-agent-kernel test_utils::mcp_harness::tests::tasks_extension_is_declared_only_when_enabled
+        PASS [   1.994s] (1304/1305) querymt-agent-kernel agent::undo_integration_tests::large_file_is_captured_and_undone
+        PASS [   0.660s] (1305/1305) querymt-agent-kernel test_utils::mcp_harness::tests::late_list_changed_of_a_replaced_or_removed_connection_is_dropped
+────────────
+     Summary [   8.677s] 1305 tests run: 1305 passed, 8 skipped

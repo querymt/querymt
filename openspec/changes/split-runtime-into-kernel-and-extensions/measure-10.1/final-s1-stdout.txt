@@ -1,0 +1,25 @@
+# fresh-worktree.sh; dry-run=0; worktree /Users/wiking/.qmt/worktrees/f75e5920a7749002/01a28855-bc14-7589-bef9-23b8419b0562; log /Users/wiking/.qmt/worktrees/f75e5920a7749002/01a28855-bc14-7589-bef9-23b8419b0562/openspec/changes/split-runtime-into-kernel-and-extensions/measure-10.1/raw-fresh.tsv; sccache log /Users/wiking/.qmt/worktrees/f75e5920a7749002/01a28855-bc14-7589-bef9-23b8419b0562/openspec/changes/split-runtime-into-kernel-and-extensions/measure-10.1/raw-fresh-sccache.txt
+# RUSTC_WRAPPER=sccache
+# no .cargo in /tmp/.cargo, /private/.cargo, /private/tmp/.cargo
+# PYO3_PYTHON=/opt/homebrew/bin/python3.15 (as in 8.10)
+# measuring worktree commit 71ca6ef17; git worktree list | wc -l = 39 (must be the same at the end)
+# empty-target --timings record: one empty target /tmp/m10-timings-target, three commands in this order, run from the measuring worktree (commit 71ca6ef17)
+Filesystem      Size    Used   Avail Capacity iused ifree %iused  Mounted on
+/dev/disk3s5   926Gi   787Gi   109Gi    88%    9.4M  1.1G    1%   /System/Volumes/Data
+# timings command 1 (kernel-lib; output captured) starts 11:40:28
+Filesystem      Size    Used   Avail Capacity iused ifree %iused  Mounted on
+/dev/disk3s5   926Gi   791Gi   105Gi    89%    9.4M  1.1G    1%   /System/Volumes/Data
+# wait_idle 11:41:39: load 11.50, processes: none, waited 0 s of 900 s
+# wait_idle 11:41:54: load 9.64, processes: none, waited 15 s of 900 s
+# wait_idle 11:42:10: load 7.79, processes: none, waited 30 s of 900 s
+# wait_idle 11:42:25: load 6.66, processes: none, waited 45 s of 900 s
+# wait_idle 11:42:40: load 5.78, processes: none, waited 60 s of 900 s
+# wait_idle 11:42:55: load 4.72, processes: none, waited 75 s of 900 s
+# wait_idle 11:43:10: load 4.13, processes: none, waited 90 s of 900 s
+# wait_idle 11:43:25: load 3.56, processes: none, waited 105 s of 900 s
+# wait_idle 11:43:40: load 3.09, processes: none, waited 120 s of 900 s
+# timings command 2 (kernel-test; output captured) starts 11:43:55
+Filesystem      Size    Used   Avail Capacity iused ifree %iused  Mounted on
+/dev/disk3s5   926Gi   794Gi   102Gi    89%    9.4M  1.1G    1%   /System/Volumes/Data
+# timings command 3 (mesh-test; output captured) starts 11:44:49
+# done

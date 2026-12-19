@@ -1,0 +1,77 @@
+[package]
+name = "querymt-agent-providers"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Providers extension of the querymt agent: provider accounts and OAuth, the model inventory and catalog, and model recipes with their downloads"
+
+[lints]
+workspace = true
+
+[lib]
+name = "querymt_agent_providers"
+path = "src/lib.rs"
+
+[features]
+# OAuth token support (keyring) and rmcp's OAuth client.
+oauth = ["querymt-utils/oauth", "rmcp/auth"]
+# Dynamic provider plugin loading.
+plugin-loaders = ["querymt/dynamic-plugins"]
+# The kernel's fixtures that the tests of the packages that name the providers use.
+test-support = [
+    "querymt-agent-kernel/test-support",
+    "querymt-agent-core/test-support",
+    "querymt-agent-services/test-support",
+]
+
+[dependencies]
+querymt = { path = "../querymt", default-features = false, features = ["runtime"] }
+querymt-agent-kernel = { path = "../agent-kernel" }
+querymt-agent-core = { path = "../agent-core" }
+querymt-agent-config = { path = "../agent-config" }
+querymt-agent-services = { path = "../agent-services" }
+querymt-agent-protocol-types = { path = "../agent-protocol-types" }
+querymt-provider-common = { path = "../provider-common" }
+querymt-recipes = { path = "../recipes" }
+querymt-utils = { path = "../querymt-utils", features = ["providers", "serde", "secret-store"] }
+agent-client-protocol.workspace = true
+kameo = "0.22"
+async-trait.workspace = true
+http.workspace = true
+anyhow.workspace = true
+thiserror.workspace = true
+log.workspace = true
+tracing = { version = "0.1", features = ["attributes", "release_max_level_debug"] }
+serde.workspace = true
+serde_json.workspace = true
+tokio = { version = "1.0", features = ["full"] }
+reqwest = { version = "0.13", default-features = false, features = ["rustls", "stream", "gzip", "brotli", "deflate"] }
+time.workspace = true
+uuid.workspace = true
+url.workspace = true
+arc-swap = "1.7"
+parking_lot = "0.13"
+moka = { version = "0.12", features = ["future", "sync"] }
+rmcp = { version = "3.11", features = ["client", "transport-child-process", "transport-streamable-http-client-reqwest", "transport-async-rw", "elicitation", "reqwest"] }
+axum = { version = "0.8", features = ["macros", "ws"] }
+futures-util = "0.3"
+toml.workspace = true
+tokio-util = { version = "0.7", features = ["compat", "rt"] }
+base64.workspace = true
+hex = "0.4"
+sha2 = "0.11"
+dirs.workspace = true
+opentelemetry = "0.33"
+tracing-opentelemetry = "0.34"
+tempfile = "3.0"
+typeshare.workspace = true
+querymt-workspace-hack = { version = "0.1", path = "../workspace-hack" }
+
+[dev-dependencies]
+querymt-recipes = { path = "../recipes", features = ["test-support"] }
+querymt-agent-kernel = { path = "../agent-kernel", features = ["test-support"] }
+querymt-agent-core = { path = "../agent-core", features = ["test-support"] }
+querymt-agent-services = { path = "../agent-services", features = ["test-support"] }
+querymt-agent-sqlite = { path = "../agent-sqlite", features = ["test-support"] }
+env_logger = "0.11"
+tracing-subscriber = { version = "0.3", features = ["env-filter"] }

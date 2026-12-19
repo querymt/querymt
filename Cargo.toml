@@ -2,12 +2,23 @@
 resolver = "2"
 members = [
     "crates/agent",
+    "crates/agent-config",
     "crates/agent-core",
+    "crates/agent-delegation",
+    "crates/agent-dotagents",
+    "crates/agent-hooks",
     "crates/agent-index",
     "crates/agent-protocol-types",
     "crates/agent-session-core",
     "crates/agent-knowledge",
-    "crates/agent-runtime",
+    "crates/agent-kernel",
+    "crates/agent-mesh",
+    "crates/agent-acp",
+    "crates/agent-middleware",
+    "crates/agent-providers",
+    "crates/agent-scheduler",
+    "crates/agent-skills",
+    "crates/agent-worktree",
     "crates/agent-services",
     "crates/agent-sqlite",
     "crates/querymt",
@@ -41,12 +52,23 @@ members = [
 # explicitly.
 default-members = [
     "crates/agent",
+    "crates/agent-config",
     "crates/agent-core",
+    "crates/agent-delegation",
+    "crates/agent-dotagents",
+    "crates/agent-hooks",
     "crates/agent-index",
     "crates/agent-protocol-types",
     "crates/agent-session-core",
     "crates/agent-knowledge",
-    "crates/agent-runtime",
+    "crates/agent-kernel",
+    "crates/agent-mesh",
+    "crates/agent-acp",
+    "crates/agent-middleware",
+    "crates/agent-providers",
+    "crates/agent-scheduler",
+    "crates/agent-skills",
+    "crates/agent-worktree",
     "crates/agent-services",
     "crates/agent-sqlite",
     "crates/querymt",
@@ -61,7 +83,7 @@ default-members = [
 ]
 
 [workspace.package]
-version = "1.2.0"
+version = "2.0.0"
 edition = "2024"
 license = "MIT"
 
@@ -71,9 +93,9 @@ license = "MIT"
 # Deliberately NOT enabled:
 # - `needless_pass_by_ref_mut`: unreliable around `async fn`. Taking `&self`
 #   instead of `&mut self` can make the future non-`Send` (the type is not
-#   `Sync`), which it did in agent-runtime.
+#   `Sync`), which it did in agent-kernel.
 # - `clone_on_ref_ptr`: `x.clone()` on an `Arc` is only a refcount bump, so it
-#   finds no real copies and flags ~1000 call sites in agent-runtime.
+#   finds no real copies and flags ~1000 call sites in agent-kernel.
 # - `redundant_clone`: in clippy's experimental `nursery` group. CI installs
 #   the latest stable toolchain, so a new clippy release could change what it
 #   flags and fail unrelated PRs. Run it as an occasional sweep instead:

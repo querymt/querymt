@@ -1,0 +1,46 @@
+t-gpui	0	cargo t-gpui --no-fail-fast	77s
+cl-gpui	0	cargo cl-gpui	38s
+wasm	0	cargo build -p qmt-openai --release --target wasm32-wasip1	12s
+check-py	0	cargo check -p querymt-agent-py	88s
+check-ffi	0	cargo check -p querymt-mobile-ffi	44s
+check-nodefault	0	cargo check -p querymt-agent --no-default-features	28s
+doctest-kernel	0	cargo test -p querymt-agent-kernel --doc	78s
+t-agent	0	cargo t-agent --no-fail-fast	172s
+cl-agent	0	cargo cl-agent	60s
+t-kernel	0	cargo t-kernel --no-fail-fast	52s
+cl-kernel	0	cargo cl-kernel	39s
+t-mesh	0	cargo t-mesh --no-fail-fast	65s
+cl-mesh	0	cargo cl-mesh	21s
+t-scheduler	0	cargo t-scheduler --no-fail-fast	33s
+cl-scheduler	0	cargo cl-scheduler	15s
+t-hooks	0	cargo t-hooks --no-fail-fast	7s
+cl-hooks	0	cargo cl-hooks	2s
+t-delegation	0	cargo t-delegation --no-fail-fast	28s
+cl-delegation	0	cargo cl-delegation	9s
+t-acp	0	cargo t-acp --no-fail-fast	27s
+cl-acp	0	cargo cl-acp	5s
+t-middleware	0	cargo t-middleware --no-fail-fast	14s
+cl-middleware	0	cargo cl-middleware	5s
+t-dotagents	0	cargo t-dotagents --no-fail-fast	8s
+cl-dotagents	0	cargo cl-dotagents	3s
+t-providers	0	cargo t-providers --no-fail-fast	41s
+cl-providers	0	cargo cl-providers	21s
+t-skills	0	cargo t-skills --no-fail-fast	6s
+cl-skills	0	cargo cl-skills	3s
+t-worktree	0	cargo t-worktree --no-fail-fast	9s
+cl-worktree	0	cargo cl-worktree	3s
+t-services	0	cargo t-services --no-fail-fast	43s
+cl-services	0	cargo cl-services	15s
+t-sqlite	0	cargo t-sqlite --no-fail-fast	33s
+cl-sqlite	0	cargo cl-sqlite	12s
+t-knowledge	0	cargo t-knowledge --no-fail-fast	13s
+cl-knowledge	0	cargo cl-knowledge	7s
+t-index	0	cargo t-index --no-fail-fast	4s
+cl-index	0	cargo cl-index	2s
+t-protocol	0	cargo t-protocol --no-fail-fast	13s
+cl-protocol	0	cargo cl-protocol	6s
+t-core	0	cargo t-core --no-fail-fast	14s
+cl-core	0	cargo cl-core	5s
+t-config	0	cargo t-config --no-fail-fast	15s
+cl-config	0	cargo cl-config	6s
+DONE

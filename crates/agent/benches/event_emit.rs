@@ -6,7 +6,7 @@
 //! writers live in this file only; production code adopts the winner.
 //!
 //! Variants
-//! - `baseline`      : `AgentConfig::emit_event` as it exists in the crate.
+//! - `baseline`      : `KernelContext::emit_event` as it exists in the crate.
 //! - `per_session`   : one ordered writer task per session; durable and
 //!   ephemeral events share the queue; supports `drain`.
 //! - `global`        : a single ordered writer task for all sessions.
@@ -19,7 +19,7 @@
 //! - `production`    : the shipped implementation, driven directly through
 //!   `EventSink::session_stream` (per-session `SessionEventStream`).
 //!
-//! Since `ordered-session-events`, `baseline` (`AgentConfig::emit_event`) also
+//! Since `ordered-session-events`, `baseline` (`KernelContext::emit_event`) also
 //! runs the shipped implementation. The pre-change numbers are recorded in the
 //! openspec change's design.md.
 //!
@@ -45,7 +45,7 @@
 use criterion::{BenchmarkId, Criterion, Throughput, criterion_group, criterion_main};
 use querymt::LLMParams;
 use querymt::plugin::host::PluginRegistry;
-use querymt_agent::agent::{AgentConfig, AgentConfigBuilder};
+use querymt_agent::agent::{AgentConfigBuilder, KernelContext};
 use querymt_agent::event_fanout::EventFanout;
 use querymt_agent::event_sink::EventSink;
 use querymt_agent::events::{
@@ -521,7 +521,7 @@ impl SplitWriters {
 }
 
 enum Emitter {
-    Baseline(Arc<AgentConfig>),
+    Baseline(Arc<KernelContext>),
     Production(Arc<EventSink>),
     Ordered(Writers),
     Split(SplitWriters),
@@ -556,7 +556,7 @@ struct Env {
     _tmp: TempDir,
 }
 
-fn make_agent_config(tmp_dir: &TempDir, store: Arc<SqliteStorage>) -> Arc<AgentConfig> {
+fn make_agent_config(tmp_dir: &TempDir, store: Arc<SqliteStorage>) -> Arc<KernelContext> {
     let providers_path = tmp_dir.path().join("providers.toml");
     std::fs::write(&providers_path, "providers = []\n").expect("write provider config");
     let registry =

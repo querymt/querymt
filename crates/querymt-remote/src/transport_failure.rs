@@ -3,7 +3,8 @@
 //! Remote send errors must not be flattened to strings before the operation
 //! layer can decide whether a retry is safe. This module provides the shared
 //! classification used by session commands, node-manager calls, and any other
-//! capability-bearing remote RPCs.
+//! capability-bearing remote RPCs. The classification functions need the
+//! `kameo-mesh` feature.
 //!
 //! # Classification rules (kameo 0.22 `RemoteSendError`)
 //!
@@ -194,6 +195,7 @@ impl std::error::Error for RemoteTransportFailure {}
 /// longer exists on the destination: the actor is not running, the reference
 /// is unknown, or the destination does not serve the message. Failures that
 /// leave this open, such as a timeout or a closed connection, are not "gone".
+#[cfg(feature = "kameo-mesh")]
 pub fn destination_is_gone<E>(error: &kameo::error::RemoteSendError<E>) -> bool {
     use kameo::error::RemoteSendError;
     matches!(
@@ -212,6 +214,7 @@ pub fn destination_is_gone<E>(error: &kameo::error::RemoteSendError<E>) -> bool 
 /// the remote handler and must be preserved separately from transport
 /// failures (callers, e.g. session control, depend on structured handler
 /// payloads such as provider errors and validation rejections).
+#[cfg(feature = "kameo-mesh")]
 pub fn classify_remote_send_error<E: fmt::Display>(
     error: kameo::error::RemoteSendError<E>,
 ) -> Result<RemoteTransportFailure, E> {
@@ -258,6 +261,7 @@ pub fn classify_remote_send_error<E: fmt::Display>(
 ///
 /// Convenience wrapper for fire-and-forget messages that cannot produce a
 /// handler error.
+#[cfg(feature = "kameo-mesh")]
 pub fn classify_infallible_remote_send_error(
     error: kameo::error::RemoteSendError<kameo::error::Infallible>,
 ) -> RemoteTransportFailure {
@@ -272,6 +276,7 @@ pub fn classify_infallible_remote_send_error(
 /// Session-control callers know which operation timed out (and the configured
 /// bounds); that context is more useful than the generic kameo text. Delivery
 /// certainty and kind are unaffected — a reply timeout stays `Unknown`.
+#[cfg(feature = "kameo-mesh")]
 pub fn classify_remote_send_error_with_timeout_message<E: fmt::Display>(
     error: kameo::error::RemoteSendError<E>,
     timeout_message: impl Into<String>,
@@ -285,7 +290,7 @@ pub fn classify_remote_send_error_with_timeout_message<E: fmt::Display>(
     })
 }
 
-#[cfg(test)]
+#[cfg(all(test, feature = "kameo-mesh"))]
 mod tests {
     use super::*;
     use kameo::error::RemoteSendError;
@@ -477,6 +482,11 @@ mod tests {
         assert_eq!(failure.kind, Klass::ConnectionClosed);
         assert_ne!(failure.message, "SubmitInput timed out on remote session");
     }
+}
+
+#[cfg(test)]
+mod wire_tests {
+    use super::*;
 
     #[test]
     fn serde_roundtrip_uses_stable_snake_case_codes() {

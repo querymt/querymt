@@ -447,10 +447,6 @@ mod tests {
             None
         }
 
-        fn as_any(&self) -> &dyn std::any::Any {
-            self
-        }
-
         async fn record_progress(
             &self,
             _kind: &str,

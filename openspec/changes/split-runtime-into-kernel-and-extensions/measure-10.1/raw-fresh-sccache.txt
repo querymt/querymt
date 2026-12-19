@@ -1,0 +1,424 @@
+== old1 before (2026-12-18T11:48:28+0100, rustc 1.100.1 (20ddd0171 2026-11-25))
+Compile requests                  12944
+Compile requests executed         10980
+Cache hits                         7790
+Cache hits (Assembler)             1112
+Cache hits (C/C++)                 3431
+Cache hits (Rust)                  3247
+Direct cache hits                  3828
+Direct cache hits (Assembler)       761
+Direct cache hits (C/C++)          3067
+Cache misses                       3168
+Cache misses (Assembler)            156
+Cache misses (C/C++)                556
+Cache misses (Rust)                2456
+Direct cache misses                 920
+Direct cache misses (C/C++)         920
+Cache hits rate                   71.09 %
+Direct cache hits rate            80.62 %
+Cache hits rate (Assembler)       87.70 %
+Cache hits rate (C/C++)           86.05 %
+Cache hits rate (Rust)            56.93 %
+Cache timeouts                        0
+Cache read errors                     0
+Forced recaches                       0
+Cache write errors                    0
+Cache errors                          0
+Compilations                       3168
+Compilation failures                 22
+Non-cacheable compilations            0
+Non-cacheable calls                1944
+Non-compilation calls                20
+Unsupported compiler calls            0
+Average cache write               0.001 s
+Average compiler                  0.757 s
+Average cache read hit            0.001 s
+Failed distributed compilations       0
+
+Non-cacheable reasons:
+crate-type (bin)                    732
+crate-type (proc-macro)             478
+incremental                         470
+crate-type (cdylib)                  78
+missing input                        78
+-                                    73
+-o                                   35
+
+Cache location                  Local disk: "/Users/wiking/Library/Caches/Mozilla.sccache"
+Base directories                (none)
+Use direct/preprocessor mode?   yes
+Version (client)                0.21.0
+Cache size                           20 GiB
+Max cache size                       20 GiB
+
+== old1 after (2026-12-18T11:51:56+0100, rustc 1.100.1 (20ddd0171 2026-11-25))
+Compile requests                  14641
+Compile requests executed         12416
+Cache hits                         8898
+Cache hits (Assembler)             1239
+Cache hits (C/C++)                 3783
+Cache hits (Rust)                  3876
+Direct cache hits                  4306
+Direct cache hits (Assembler)       888
+Direct cache hits (C/C++)          3418
+Cache misses                       3492
+Cache misses (Assembler)            156
+Cache misses (C/C++)                557
+Cache misses (Rust)                2779
+Direct cache misses                 922
+Direct cache misses (C/C++)         922
+Cache hits rate                   71.82 %
+Direct cache hits rate            82.36 %
+Cache hits rate (Assembler)       88.82 %
+Cache hits rate (C/C++)           87.17 %
+Cache hits rate (Rust)            58.24 %
+Cache timeouts                        0
+Cache read errors                     0
+Forced recaches                       0
+Cache write errors                    0
+Cache errors                          0
+Compilations                       3492
+Compilation failures                 26
+Non-cacheable compilations            0
+Non-cacheable calls                2201
+Non-compilation calls                24
+Unsupported compiler calls            0
+Average cache write               0.001 s
+Average compiler                  0.768 s
+Average cache read hit            0.001 s
+Failed distributed compilations       0
+
+Non-cacheable reasons:
+crate-type (bin)                    863
+crate-type (proc-macro)             556
+incremental                         487
+missing input                        87
+-                                    83
+crate-type (cdylib)                  83
+-o                                   42
+
+Cache location                  Local disk: "/Users/wiking/Library/Caches/Mozilla.sccache"
+Base directories                (none)
+Use direct/preprocessor mode?   yes
+Version (client)                0.21.0
+Cache size                           20 GiB
+Max cache size                       20 GiB
+
+== old2 before (2026-12-18T11:53:14+0100, rustc 1.100.1 (20ddd0171 2026-11-25))
+Compile requests                  14641
+Compile requests executed         12416
+Cache hits                         8898
+Cache hits (Assembler)             1239
+Cache hits (C/C++)                 3783
+Cache hits (Rust)                  3876
+Direct cache hits                  4306
+Direct cache hits (Assembler)       888
+Direct cache hits (C/C++)          3418
+Cache misses                       3492
+Cache misses (Assembler)            156
+Cache misses (C/C++)                557
+Cache misses (Rust)                2779
+Direct cache misses                 922
+Direct cache misses (C/C++)         922
+Cache hits rate                   71.82 %
+Direct cache hits rate            82.36 %
+Cache hits rate (Assembler)       88.82 %
+Cache hits rate (C/C++)           87.17 %
+Cache hits rate (Rust)            58.24 %
+Cache timeouts                        0
+Cache read errors                     0
+Forced recaches                       0
+Cache write errors                    0
+Cache errors                          0
+Compilations                       3492
+Compilation failures                 26
+Non-cacheable compilations            0
+Non-cacheable calls                2201
+Non-compilation calls                24
+Unsupported compiler calls            0
+Average cache write               0.001 s
+Average compiler                  0.768 s
+Average cache read hit            0.001 s
+Failed distributed compilations       0
+
+Non-cacheable reasons:
+crate-type (bin)                    863
+crate-type (proc-macro)             556
+incremental                         487
+missing input                        87
+-                                    83
+crate-type (cdylib)                  83
+-o                                   42
+
+Cache location                  Local disk: "/Users/wiking/Library/Caches/Mozilla.sccache"
+Base directories                (none)
+Use direct/preprocessor mode?   yes
+Version (client)                0.21.0
+Cache size                           20 GiB
+Max cache size                       20 GiB
+
+== old2 after (2026-12-18T11:56:42+0100, rustc 1.100.1 (20ddd0171 2026-11-25))
+Compile requests                  16338
+Compile requests executed         13852
+Cache hits                        10006
+Cache hits (Assembler)             1366
+Cache hits (C/C++)                 4135
+Cache hits (Rust)                  4505
+Direct cache hits                  4784
+Direct cache hits (Assembler)      1015
+Direct cache hits (C/C++)          3769
+Cache misses                       3816
+Cache misses (Assembler)            156
+Cache misses (C/C++)                558
+Cache misses (Rust)                3102
+Direct cache misses                 924
+Direct cache misses (C/C++)         924
+Cache hits rate                   72.39 %
+Direct cache hits rate            83.81 %
+Cache hits rate (Assembler)       89.75 %
+Cache hits rate (C/C++)           88.11 %
+Cache hits rate (Rust)            59.22 %
+Cache timeouts                        0
+Cache read errors                     0
+Forced recaches                       0
+Cache write errors                    0
+Cache errors                          0
+Compilations                       3816
+Compilation failures                 30
+Non-cacheable compilations            0
+Non-cacheable calls                2458
+Non-compilation calls                28
+Unsupported compiler calls            0
+Average cache write               0.001 s
+Average compiler                  0.776 s
+Average cache read hit            0.000 s
+Failed distributed compilations       0
+
+Non-cacheable reasons:
+crate-type (bin)                    994
+crate-type (proc-macro)             634
+incremental                         504
+missing input                        96
+-                                    93
+crate-type (cdylib)                  88
+-o                                   49
+
+Cache location                  Local disk: "/Users/wiking/Library/Caches/Mozilla.sccache"
+Base directories                (none)
+Use direct/preprocessor mode?   yes
+Version (client)                0.21.0
+Cache size                           20 GiB
+Max cache size                       20 GiB
+
+== head1 before (2026-12-18T12:00:30+0100, rustc 1.100.1 (20ddd0171 2026-11-25))
+Compile requests                  16338
+Compile requests executed         13852
+Cache hits                        10006
+Cache hits (Assembler)             1366
+Cache hits (C/C++)                 4135
+Cache hits (Rust)                  4505
+Direct cache hits                  4784
+Direct cache hits (Assembler)      1015
+Direct cache hits (C/C++)          3769
+Cache misses                       3816
+Cache misses (Assembler)            156
+Cache misses (C/C++)                558
+Cache misses (Rust)                3102
+Direct cache misses                 924
+Direct cache misses (C/C++)         924
+Cache hits rate                   72.39 %
+Direct cache hits rate            83.81 %
+Cache hits rate (Assembler)       89.75 %
+Cache hits rate (C/C++)           88.11 %
+Cache hits rate (Rust)            59.22 %
+Cache timeouts                        0
+Cache read errors                     0
+Forced recaches                       0
+Cache write errors                    0
+Cache errors                          0
+Compilations                       3816
+Compilation failures                 30
+Non-cacheable compilations            0
+Non-cacheable calls                2458
+Non-compilation calls                28
+Unsupported compiler calls            0
+Average cache write               0.001 s
+Average compiler                  0.776 s
+Average cache read hit            0.000 s
+Failed distributed compilations       0
+
+Non-cacheable reasons:
+crate-type (bin)                    994
+crate-type (proc-macro)             634
+incremental                         504
+missing input                        96
+-                                    93
+crate-type (cdylib)                  88
+-o                                   49
+
+Cache location                  Local disk: "/Users/wiking/Library/Caches/Mozilla.sccache"
+Base directories                (none)
+Use direct/preprocessor mode?   yes
+Version (client)                0.21.0
+Cache size                           20 GiB
+Max cache size                       20 GiB
+
+== head1 after (2026-12-18T12:03:09+0100, rustc 1.100.1 (20ddd0171 2026-11-25))
+Compile requests                  18046
+Compile requests executed         15288
+Cache hits                        11114
+Cache hits (Assembler)             1493
+Cache hits (C/C++)                 4487
+Cache hits (Rust)                  5134
+Direct cache hits                  5262
+Direct cache hits (Assembler)      1142
+Direct cache hits (C/C++)          4120
+Cache misses                       4140
+Cache misses (Assembler)            156
+Cache misses (C/C++)                559
+Cache misses (Rust)                3425
+Direct cache misses                 926
+Direct cache misses (C/C++)         926
+Cache hits rate                   72.86 %
+Direct cache hits rate            85.04 %
+Cache hits rate (Assembler)       90.54 %
+Cache hits rate (C/C++)           88.92 %
+Cache hits rate (Rust)            59.98 %
+Cache timeouts                        0
+Cache read errors                     0
+Forced recaches                       0
+Cache write errors                    0
+Cache errors                          0
+Compilations                       4140
+Compilation failures                 34
+Non-cacheable compilations            0
+Non-cacheable calls                2726
+Non-compilation calls                32
+Unsupported compiler calls            0
+Average cache write               0.001 s
+Average compiler                  0.779 s
+Average cache read hit            0.000 s
+Failed distributed compilations       0
+
+Non-cacheable reasons:
+crate-type (bin)                   1125
+crate-type (proc-macro)             712
+incremental                         532
+missing input                       105
+-                                   103
+crate-type (cdylib)                  93
+-o                                   56
+
+Cache location                  Local disk: "/Users/wiking/Library/Caches/Mozilla.sccache"
+Base directories                (none)
+Use direct/preprocessor mode?   yes
+Version (client)                0.21.0
+Cache size                           20 GiB
+Max cache size                       20 GiB
+
+== head2 before (2026-12-18T12:04:58+0100, rustc 1.100.1 (20ddd0171 2026-11-25))
+Compile requests                  18046
+Compile requests executed         15288
+Cache hits                        11114
+Cache hits (Assembler)             1493
+Cache hits (C/C++)                 4487
+Cache hits (Rust)                  5134
+Direct cache hits                  5262
+Direct cache hits (Assembler)      1142
+Direct cache hits (C/C++)          4120
+Cache misses                       4140
+Cache misses (Assembler)            156
+Cache misses (C/C++)                559
+Cache misses (Rust)                3425
+Direct cache misses                 926
+Direct cache misses (C/C++)         926
+Cache hits rate                   72.86 %
+Direct cache hits rate            85.04 %
+Cache hits rate (Assembler)       90.54 %
+Cache hits rate (C/C++)           88.92 %
+Cache hits rate (Rust)            59.98 %
+Cache timeouts                        0
+Cache read errors                     0
+Forced recaches                       0
+Cache write errors                    0
+Cache errors                          0
+Compilations                       4140
+Compilation failures                 34
+Non-cacheable compilations            0
+Non-cacheable calls                2726
+Non-compilation calls                32
+Unsupported compiler calls            0
+Average cache write               0.001 s
+Average compiler                  0.779 s
+Average cache read hit            0.000 s
+Failed distributed compilations       0
+
+Non-cacheable reasons:
+crate-type (bin)                   1125
+crate-type (proc-macro)             712
+incremental                         532
+missing input                       105
+-                                   103
+crate-type (cdylib)                  93
+-o                                   56
+
+Cache location                  Local disk: "/Users/wiking/Library/Caches/Mozilla.sccache"
+Base directories                (none)
+Use direct/preprocessor mode?   yes
+Version (client)                0.21.0
+Cache size                           20 GiB
+Max cache size                       20 GiB
+
+== head2 after (2026-12-18T12:07:39+0100, rustc 1.100.1 (20ddd0171 2026-11-25))
+Compile requests                  19754
+Compile requests executed         16724
+Cache hits                        12222
+Cache hits (Assembler)             1620
+Cache hits (C/C++)                 4839
+Cache hits (Rust)                  5763
+Direct cache hits                  5740
+Direct cache hits (Assembler)      1269
+Direct cache hits (C/C++)          4471
+Cache misses                       4464
+Cache misses (Assembler)            156
+Cache misses (C/C++)                560
+Cache misses (Rust)                3748
+Direct cache misses                 928
+Direct cache misses (C/C++)         928
+Cache hits rate                   73.25 %
+Direct cache hits rate            86.08 %
+Cache hits rate (Assembler)       91.22 %
+Cache hits rate (C/C++)           89.63 %
+Cache hits rate (Rust)            60.59 %
+Cache timeouts                        0
+Cache read errors                     0
+Forced recaches                       0
+Cache write errors                    0
+Cache errors                          0
+Compilations                       4464
+Compilation failures                 38
+Non-cacheable compilations            0
+Non-cacheable calls                2994
+Non-compilation calls                36
+Unsupported compiler calls            0
+Average cache write               0.001 s
+Average compiler                  0.784 s
+Average cache read hit            0.000 s
+Failed distributed compilations       0
+
+Non-cacheable reasons:
+crate-type (bin)                   1256
+crate-type (proc-macro)             790
+incremental                         560
+missing input                       114
+-                                   113
+crate-type (cdylib)                  98
+-o                                   63
+
+Cache location                  Local disk: "/Users/wiking/Library/Caches/Mozilla.sccache"
+Base directories                (none)
+Use direct/preprocessor mode?   yes
+Version (client)                0.21.0
+Cache size                           20 GiB
+Max cache size                       20 GiB
+

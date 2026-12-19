@@ -1,0 +1,1419 @@
+[
+  {
+    "type": "durable",
+    "data": {
+      "event_id": "evt-1",
+      "stream_seq": 1,
+      "session_seq": 1,
+      "session_id": "s-1",
+      "timestamp": 1700000001,
+      "origin": "local",
+      "kind": {
+        "type": "provider_changed",
+        "data": {
+          "provider": "provider",
+          "model": "model-a",
+          "config_id": 1,
+          "context_limit": 200000
+        }
+      }
+    }
+  },
+  {
+    "type": "durable",
+    "data": {
+      "event_id": "evt-2",
+      "stream_seq": 2,
+      "session_seq": 2,
+      "session_id": "s-1",
+      "timestamp": 1700000002,
+      "origin": "local",
+      "kind": {
+        "type": "session_mode_changed",
+        "data": {
+          "mode": "plan"
+        }
+      }
+    }
+  },
+  {
+    "type": "durable",
+    "data": {
+      "event_id": "evt-3",
+      "stream_seq": 3,
+      "session_seq": 3,
+      "session_id": "s-1",
+      "timestamp": 1700000003,
+      "origin": "local",
+      "kind": {
+        "type": "session_config_changed",
+        "data": {
+          "mode": "build",
+          "reasoning_effort": "high"
+        }
+      }
+    }
+  },
+  {
+    "type": "durable",
+    "data": {
+      "event_id": "evt-4",
+      "stream_seq": 4,
+      "session_seq": 4,
+      "session_id": "s-1",
+      "timestamp": 1700000004,
+      "origin": "local",
+      "kind": {
+        "type": "session_metadata_updated",
+        "data": {
+          "title": "Recorded session",
+          "updated_at": "2024-01-02T03:04:05Z"
+        }
+      }
+    }
+  },
+  {
+    "type": "ephemeral",
+    "data": {
+      "session_id": "s-1",
+      "session_seq": 5,
+      "timestamp": 1700000005,
+      "origin": "local",
+      "kind": {
+        "type": "slash_commands_changed",
+        "data": {
+          "commands": [
+            {
+              "name": "compact",
+              "description": "Compact the context"
+            }
+          ]
+        }
+      }
+    }
+  },
+  {
+    "type": "ephemeral",
+    "data": {
+      "session_id": "s-1",
+      "session_seq": 6,
+      "timestamp": 1700000006,
+      "origin": "local",
+      "kind": {
+        "type": "skill_problems_changed",
+        "data": {
+          "problems": [
+            {
+              "path": "/skills/broken/SKILL.md",
+              "source": "/skills",
+              "kind": "invalid_definition",
+              "message": "missing name"
+            }
+          ]
+        }
+      }
+    }
+  },
+  {
+    "type": "ephemeral",
+    "data": {
+      "session_id": "s-1",
+      "session_seq": 7,
+      "timestamp": 1700000007,
+      "origin": "local",
+      "kind": {
+        "type": "tools_changed"
+      }
+    }
+  },
+  {
+    "type": "ephemeral",
+    "data": {
+      "session_id": "s-1",
+      "session_seq": 8,
+      "timestamp": 1700000008,
+      "origin": "local",
+      "kind": {
+        "type": "runtime_changed",
+        "data": {
+          "runtime": {
+            "phase": "idle",
+            "active_run_id": null,
+            "steerable": false,
+            "pending_steering_count": 0,
+            "queued_input_count": 0,
+            "run_started_at_ms": null,
+            "observation": {
+              "availability": "live",
+              "epoch": "epoch-1",
+              "revision": 1
+            },
+            "delegation_activity": []
+          }
+        }
+      }
+    }
+  },
+  {
+    "type": "ephemeral",
+    "data": {
+      "session_id": "s-1",
+      "session_seq": 9,
+      "timestamp": 1700000009,
+      "origin": "local",
+      "kind": {
+        "type": "delegate_models_changed",
+        "data": {
+          "revision": 3
+        }
+      }
+    }
+  },
+  {
+    "type": "ephemeral",
+    "data": {
+      "session_id": "s-1",
+      "session_seq": 10,
+      "timestamp": 1700000010,
+      "origin": "local",
+      "kind": {
+        "type": "mcp_server_auth_required",
+        "data": {
+          "server_name": "docs",
+          "provider_id": "docs-oauth",
+          "error": "token expired",
+          "kind": "auth_required"
+        }
+      }
+    }
+  },
+  {
+    "type": "durable",
+    "data": {
+      "event_id": "evt-11",
+      "stream_seq": 11,
+      "session_seq": 11,
+      "session_id": "s-1",
+      "timestamp": 1700000011,
+      "origin": "local",
+      "kind": {
+        "type": "prompt_received",
+        "data": {
+          "content": "fix the build",
+          "message_id": "user-1"
+        }
+      }
+    }
+  },
+  {
+    "type": "ephemeral",
+    "data": {
+      "session_id": "s-1",
+      "session_seq": 12,
+      "timestamp": 1700000012,
+      "origin": "local",
+      "kind": {
+        "type": "user_prompt_block",
+        "data": {
+          "message_id": "user-2",
+          "client_prompt_id": "client-1",
+          "block": {
+            "type": "text",
+            "text": "and run the tests"
+          }
+        }
+      }
+    }
+  },
+  {
+    "type": "durable",
+    "data": {
+      "event_id": "evt-13",
+      "stream_seq": 13,
+      "session_seq": 13,
+      "session_id": "s-1",
+      "timestamp": 1700000013,
+      "origin": "local",
+      "kind": {
+        "type": "prompt_received",
+        "data": {
+          "content": "and run the tests",
+          "message_id": "user-2"
+        }
+      }
+    }
+  },
+  {
+    "type": "durable",
+    "data": {
+      "event_id": "evt-14",
+      "stream_seq": 14,
+      "session_seq": 14,
+      "session_id": "s-1",
+      "timestamp": 1700000014,
+      "origin": "local",
+      "kind": {
+        "type": "run_started",
+        "data": {
+          "run_id": "run-1",
+          "origin": "user"
+        }
+      }
+    }
+  },
+  {
+    "type": "durable",
+    "data": {
+      "event_id": "evt-15",
+      "stream_seq": 15,
+      "session_seq": 15,
+      "session_id": "s-1",
+      "timestamp": 1700000015,
+      "origin": "local",
+      "kind": {
+        "type": "input_queued",
+        "data": {
+          "input_id": "input-1",
+          "position": 1,
+          "blocks": [
+            {
+              "type": "text",
+              "text": "then lint"
+            }
+          ],
+          "accepted_at_ms": 1700000001000
+        }
+      }
+    }
+  },
+  {
+    "type": "durable",
+    "data": {
+      "event_id": "evt-16",
+      "stream_seq": 16,
+      "session_seq": 16,
+      "session_id": "s-1",
+      "timestamp": 1700000016,
+      "origin": "local",
+      "kind": {
+        "type": "steering_accepted",
+        "data": {
+          "run_id": "run-1",
+          "input_id": "steer-1",
+          "position": 1,
+          "blocks": [
+            {
+              "type": "text",
+              "text": "use cargo check"
+            }
+          ],
+          "accepted_at_ms": 1700000002000
+        }
+      }
+    }
+  },
+  {
+    "type": "durable",
+    "data": {
+      "event_id": "evt-17",
+      "stream_seq": 17,
+      "session_seq": 17,
+      "session_id": "s-1",
+      "timestamp": 1700000017,
+      "origin": "local",
+      "kind": {
+        "type": "steering_applied",
+        "data": {
+          "run_id": "run-1",
+          "input_id": "steer-1",
+          "boundary": "tool_result",
+          "latency_ms": 40
+        }
+      }
+    }
+  },
+  {
+    "type": "durable",
+    "data": {
+      "event_id": "evt-18",
+      "stream_seq": 18,
+      "session_seq": 18,
+      "session_id": "s-1",
+      "timestamp": 1700000018,
+      "origin": "local",
+      "kind": {
+        "type": "steering_accepted",
+        "data": {
+          "run_id": "run-1",
+          "input_id": "steer-2",
+          "position": 1,
+          "blocks": [
+            {
+              "type": "text",
+              "text": "never mind"
+            }
+          ]
+        }
+      }
+    }
+  },
+  {
+    "type": "durable",
+    "data": {
+      "event_id": "evt-19",
+      "stream_seq": 19,
+      "session_seq": 19,
+      "session_id": "s-1",
+      "timestamp": 1700000019,
+      "origin": "local",
+      "kind": {
+        "type": "steering_discarded",
+        "data": {
+          "run_id": "run-1",
+          "input_id": "steer-2",
+          "reason": "run_ended"
+        }
+      }
+    }
+  },
+  {
+    "type": "durable",
+    "data": {
+      "event_id": "evt-20",
+      "stream_seq": 20,
+      "session_seq": 20,
+      "session_id": "s-1",
+      "timestamp": 1700000020,
+      "origin": "local",
+      "kind": {
+        "type": "input_queued",
+        "data": {
+          "input_id": "input-2",
+          "position": 2,
+          "blocks": [
+            {
+              "type": "text",
+              "text": "drop me"
+            }
+          ]
+        }
+      }
+    }
+  },
+  {
+    "type": "durable",
+    "data": {
+      "event_id": "evt-21",
+      "stream_seq": 21,
+      "session_seq": 21,
+      "session_id": "s-1",
+      "timestamp": 1700000021,
+      "origin": "local",
+      "kind": {
+        "type": "queued_input_discarded",
+        "data": {
+          "input_id": "input-2",
+          "reason": "cleared"
+        }
+      }
+    }
+  },
+  {
+    "type": "durable",
+    "data": {
+      "event_id": "evt-22",
+      "stream_seq": 22,
+      "session_seq": 22,
+      "session_id": "s-1",
+      "timestamp": 1700000022,
+      "origin": "local",
+      "kind": {
+        "type": "llm_attempt_started",
+        "data": {
+          "start": {
+            "attempt": {
+              "operation_id": "op-1",
+              "attempt_id": "attempt-1",
+              "attempt_index": 0,
+              "session_id": "s-1",
+              "cycle_id": "cycle-1",
+              "purpose": "main_response"
+            },
+            "mode": "streaming",
+            "provider": "anthropic",
+            "model": "claude-sonnet",
+            "route": "https://api.example.com",
+            "billing": "metered",
+            "pricing": {
+              "input": 3.0,
+              "output": 15.0,
+              "cache_read": 0.3,
+              "cache_write": 3.75
+            }
+          }
+        }
+      }
+    }
+  },
+  {
+    "type": "durable",
+    "data": {
+      "event_id": "evt-23",
+      "stream_seq": 23,
+      "session_seq": 23,
+      "session_id": "s-1",
+      "timestamp": 1700000023,
+      "origin": "local",
+      "kind": {
+        "type": "llm_request_start",
+        "data": {
+          "message_count": 2
+        }
+      }
+    }
+  },
+  {
+    "type": "ephemeral",
+    "data": {
+      "session_id": "s-1",
+      "session_seq": 24,
+      "timestamp": 1700000024,
+      "origin": "local",
+      "kind": {
+        "type": "assistant_content_delta",
+        "data": {
+          "content": "Looking at ",
+          "message_id": "asst-1"
+        }
+      }
+    }
+  },
+  {
+    "type": "ephemeral",
+    "data": {
+      "session_id": "s-1",
+      "session_seq": 25,
+      "timestamp": 1700000025,
+      "origin": "local",
+      "kind": {
+        "type": "assistant_content_delta",
+        "data": {
+          "content": "the build.",
+          "message_id": "asst-1"
+        }
+      }
+    }
+  },
+  {
+    "type": "durable",
+    "data": {
+      "event_id": "evt-26",
+      "stream_seq": 26,
+      "session_seq": 26,
+      "session_id": "s-1",
+      "timestamp": 1700000026,
+      "origin": "local",
+      "kind": {
+        "type": "assistant_message_stored",
+        "data": {
+          "content": "Looking at the build.",
+          "message_id": "asst-1"
+        }
+      }
+    }
+  },
+  {
+    "type": "durable",
+    "data": {
+      "event_id": "evt-27",
+      "stream_seq": 27,
+      "session_seq": 27,
+      "session_id": "s-1",
+      "timestamp": 1700000027,
+      "origin": "local",
+      "kind": {
+        "type": "llm_attempt_settled",
+        "data": {
+          "settlement": {
+            "attempt": {
+              "operation_id": "op-1",
+              "attempt_id": "attempt-1",
+              "attempt_index": 0,
+              "session_id": "s-1",
+              "cycle_id": "cycle-1",
+              "purpose": "main_response"
+            },
+            "disposition": "final",
+            "outcome": "succeeded",
+            "usage": {
+              "input_tokens": 100,
+              "output_tokens": 10,
+              "reasoning_tokens": 5,
+              "cache_read": 50,
+              "cache_write": 20
+            },
+            "effective_model": "claude-sonnet",
+            "pricing_applicability": "selected",
+            "pricing": {
+              "input": 3.0,
+              "output": 15.0,
+              "cache_read": 0.3,
+              "cache_write": 3.75
+            },
+            "valuation": {
+              "billing": "metered",
+              "components": {
+                "input_usd": 0.00030000000000000003,
+                "output_usd": 0.000225,
+                "cache_read_usd": 0.000014999999999999999,
+                "cache_write_usd": 0.00007500000000000001,
+                "cache_write_1h_usd": 0.0
+              },
+              "known_subtotal_usd": 0.0006150000000000001,
+              "complete_total_usd": 0.0006150000000000001,
+              "incomplete": []
+            }
+          }
+        }
+      }
+    }
+  },
+  {
+    "type": "durable",
+    "data": {
+      "event_id": "evt-28",
+      "stream_seq": 28,
+      "session_seq": 28,
+      "session_id": "s-1",
+      "timestamp": 1700000028,
+      "origin": "local",
+      "kind": {
+        "type": "llm_request_end",
+        "data": {
+          "usage": null,
+          "tool_calls": 2,
+          "finish_reason": null,
+          "cost_usd": null,
+          "cumulative_cost_usd": 0.01,
+          "context_tokens": 4200,
+          "metrics": {
+            "steps": 1,
+            "turns": 1
+          }
+        }
+      }
+    }
+  },
+  {
+    "type": "durable",
+    "data": {
+      "event_id": "evt-29",
+      "stream_seq": 29,
+      "session_seq": 29,
+      "session_id": "s-1",
+      "timestamp": 1700000029,
+      "origin": "local",
+      "kind": {
+        "type": "tool_call_start",
+        "data": {
+          "tool_call_id": "call-todo",
+          "tool_name": "todowrite",
+          "arguments": "{\"todos\":[{\"content\":\"fix the build\",\"status\":\"in_progress\",\"priority\":\"high\"},{\"content\":\"run the tests\",\"status\":\"pending\",\"priority\":\"medium\"}]}"
+        }
+      }
+    }
+  },
+  {
+    "type": "durable",
+    "data": {
+      "event_id": "evt-30",
+      "stream_seq": 30,
+      "session_seq": 30,
+      "session_id": "s-1",
+      "timestamp": 1700000030,
+      "origin": "local",
+      "kind": {
+        "type": "tool_call_end",
+        "data": {
+          "tool_call_id": "call-todo",
+          "tool_name": "todowrite",
+          "is_error": false,
+          "result": "ok"
+        }
+      }
+    }
+  },
+  {
+    "type": "durable",
+    "data": {
+      "event_id": "evt-31",
+      "stream_seq": 31,
+      "session_seq": 31,
+      "session_id": "s-1",
+      "timestamp": 1700000031,
+      "origin": "local",
+      "kind": {
+        "type": "tool_call_start",
+        "data": {
+          "tool_call_id": "call-shell",
+          "tool_name": "shell",
+          "arguments": "{\"command\":\"cargo check\"}"
+        }
+      }
+    }
+  },
+  {
+    "type": "ephemeral",
+    "data": {
+      "session_id": "s-1",
+      "session_seq": 32,
+      "timestamp": 1700000032,
+      "origin": "local",
+      "kind": {
+        "type": "tool_call_progress",
+        "data": {
+          "tool_call_id": "call-shell",
+          "tool_name": "shell",
+          "progress": 1.0,
+          "total": 2.0,
+          "message": "compiling"
+        }
+      }
+    }
+  },
+  {
+    "type": "durable",
+    "data": {
+      "event_id": "evt-33",
+      "stream_seq": 33,
+      "session_seq": 33,
+      "session_id": "s-1",
+      "timestamp": 1700000033,
+      "origin": "local",
+      "kind": {
+        "type": "permission_requested",
+        "data": {
+          "permission_id": "perm-1",
+          "task_id": null,
+          "tool_name": "shell",
+          "reason": "run a command",
+          "tool_call_id": "call-shell"
+        }
+      }
+    }
+  },
+  {
+    "type": "durable",
+    "data": {
+      "event_id": "evt-34",
+      "stream_seq": 34,
+      "session_seq": 34,
+      "session_id": "s-1",
+      "timestamp": 1700000034,
+      "origin": "local",
+      "kind": {
+        "type": "permission_granted",
+        "data": {
+          "permission_id": "perm-1",
+          "granted": true
+        }
+      }
+    }
+  },
+  {
+    "type": "durable",
+    "data": {
+      "event_id": "evt-35",
+      "stream_seq": 35,
+      "session_seq": 35,
+      "session_id": "s-1",
+      "timestamp": 1700000035,
+      "origin": "local",
+      "kind": {
+        "type": "tool_call_end",
+        "data": {
+          "tool_call_id": "call-shell",
+          "tool_name": "shell",
+          "is_error": false,
+          "result": "Finished dev"
+        }
+      }
+    }
+  },
+  {
+    "type": "durable",
+    "data": {
+      "event_id": "evt-36",
+      "stream_seq": 36,
+      "session_seq": 36,
+      "session_id": "s-1",
+      "timestamp": 1700000036,
+      "origin": "local",
+      "kind": {
+        "type": "elicitation_requested",
+        "data": {
+          "elicitation_id": "elicit-1",
+          "session_id": "s-1",
+          "message": "Which target?",
+          "requested_schema": {
+            "type": "object",
+            "properties": {
+              "target": {
+                "type": "string"
+              }
+            }
+          },
+          "source": "mcp:docs"
+        }
+      }
+    }
+  },
+  {
+    "type": "durable",
+    "data": {
+      "event_id": "evt-37",
+      "stream_seq": 37,
+      "session_seq": 37,
+      "session_id": "s-1",
+      "timestamp": 1700000037,
+      "origin": "local",
+      "kind": {
+        "type": "elicitation_resolved",
+        "data": {
+          "elicitation_id": "elicit-1",
+          "session_id": "s-1",
+          "outcome": "accepted",
+          "selection": [
+            "debug"
+          ]
+        }
+      }
+    }
+  },
+  {
+    "type": "ephemeral",
+    "data": {
+      "session_id": "s-1",
+      "session_seq": 38,
+      "timestamp": 1700000038,
+      "origin": "local",
+      "kind": {
+        "type": "todo_plan_restored",
+        "data": {
+          "entries": [
+            {
+              "content": "fix the build",
+              "priority": "high",
+              "status": "completed"
+            },
+            {
+              "content": "run the tests",
+              "priority": "medium",
+              "status": "in_progress"
+            }
+          ]
+        }
+      }
+    }
+  },
+  {
+    "type": "durable",
+    "data": {
+      "event_id": "evt-39",
+      "stream_seq": 39,
+      "session_seq": 39,
+      "session_id": "s-1",
+      "timestamp": 1700000039,
+      "origin": "local",
+      "kind": {
+        "type": "hook_notice",
+        "data": {
+          "event_name": "post_tool",
+          "message": "formatted 2 files",
+          "is_error": false
+        }
+      }
+    }
+  },
+  {
+    "type": "durable",
+    "data": {
+      "event_id": "evt-40",
+      "stream_seq": 40,
+      "session_seq": 40,
+      "session_id": "s-1",
+      "timestamp": 1700000040,
+      "origin": "local",
+      "kind": {
+        "type": "output_limit_recovery",
+        "data": {
+          "turn": 1,
+          "attempt": 1,
+          "action": "escalate",
+          "from_max_tokens": 8192,
+          "to_max_tokens": 64000,
+          "thinking_only": false
+        }
+      }
+    }
+  },
+  {
+    "type": "durable",
+    "data": {
+      "event_id": "evt-41",
+      "stream_seq": 41,
+      "session_seq": 41,
+      "session_id": "s-1",
+      "timestamp": 1700000041,
+      "origin": "local",
+      "kind": {
+        "type": "compaction_start",
+        "data": {
+          "token_estimate": 150000,
+          "compaction_id": "compaction-1"
+        }
+      }
+    }
+  },
+  {
+    "type": "durable",
+    "data": {
+      "event_id": "evt-42",
+      "stream_seq": 42,
+      "session_seq": 42,
+      "session_id": "s-1",
+      "timestamp": 1700000042,
+      "origin": "local",
+      "kind": {
+        "type": "compaction_summary_chunk",
+        "data": {
+          "compaction_id": "compaction-1",
+          "content": "The build was fixed."
+        }
+      }
+    }
+  },
+  {
+    "type": "durable",
+    "data": {
+      "event_id": "evt-43",
+      "stream_seq": 43,
+      "session_seq": 43,
+      "session_id": "s-1",
+      "timestamp": 1700000043,
+      "origin": "local",
+      "kind": {
+        "type": "compaction_end",
+        "data": {
+          "summary": "The build was fixed.",
+          "summary_len": 20,
+          "compaction_id": "compaction-1",
+          "context_tokens": 900
+        }
+      }
+    }
+  },
+  {
+    "type": "durable",
+    "data": {
+      "event_id": "evt-44",
+      "stream_seq": 44,
+      "session_seq": 44,
+      "session_id": "s-1",
+      "timestamp": 1700000044,
+      "origin": "local",
+      "kind": {
+        "type": "compaction_start",
+        "data": {
+          "token_estimate": 160000,
+          "compaction_id": "compaction-2"
+        }
+      }
+    }
+  },
+  {
+    "type": "durable",
+    "data": {
+      "event_id": "evt-45",
+      "stream_seq": 45,
+      "session_seq": 45,
+      "session_id": "s-1",
+      "timestamp": 1700000045,
+      "origin": "local",
+      "kind": {
+        "type": "compaction_failed",
+        "data": {
+          "compaction_id": "compaction-2",
+          "reason": "provider error",
+          "cancelled": false
+        }
+      }
+    }
+  },
+  {
+    "type": "durable",
+    "data": {
+      "event_id": "evt-46",
+      "stream_seq": 46,
+      "session_seq": 46,
+      "session_id": "s-1",
+      "timestamp": 1700000046,
+      "origin": "local",
+      "kind": {
+        "type": "tool_call_start",
+        "data": {
+          "tool_call_id": "call-delegate-1",
+          "tool_name": "delegate",
+          "arguments": "{\"target_agent_id\":\"coder\",\"objective\":\"fix the lint\"}"
+        }
+      }
+    }
+  },
+  {
+    "type": "durable",
+    "data": {
+      "event_id": "evt-47",
+      "stream_seq": 47,
+      "session_seq": 47,
+      "session_id": "s-1",
+      "timestamp": 1700000047,
+      "origin": "local",
+      "kind": {
+        "type": "delegation_requested",
+        "data": {
+          "delegation": {
+            "public_id": "delegation-1",
+            "target_agent_id": "coder",
+            "objective": "fix the lint",
+            "objective_hash": "0000000000000000",
+            "context": null,
+            "constraints": null,
+            "expected_output": null,
+            "verification_spec": null,
+            "planning_summary": null,
+            "isolation": "inherit",
+            "status": "requested",
+            "retry_count": 0,
+            "created_at": "1970-01-01T00:00:00Z",
+            "completed_at": null
+          },
+          "tool_call_id": "call-delegate-1"
+        }
+      }
+    }
+  },
+  {
+    "type": "ephemeral",
+    "data": {
+      "session_id": "s-1",
+      "session_seq": 48,
+      "timestamp": 1700000048,
+      "origin": "local",
+      "kind": {
+        "type": "delegation_stage_changed",
+        "data": {
+          "delegation_id": "delegation-1",
+          "stage": "queued",
+          "source_epoch": "workflow-1"
+        }
+      }
+    }
+  },
+  {
+    "type": "durable",
+    "data": {
+      "event_id": "evt-49",
+      "stream_seq": 49,
+      "session_seq": 49,
+      "session_id": "s-1",
+      "timestamp": 1700000049,
+      "origin": "local",
+      "kind": {
+        "type": "session_forked",
+        "data": {
+          "parent_session_id": "s-1",
+          "child_session_id": "c-1",
+          "target_agent_id": "coder",
+          "origin": "delegation",
+          "fork_point_type": "progress_entry",
+          "fork_point_ref": "delegation-1",
+          "instructions": null,
+          "selected_model_id": "provider/model-a"
+        }
+      }
+    }
+  },
+  {
+    "type": "ephemeral",
+    "data": {
+      "session_id": "c-1",
+      "session_seq": 50,
+      "timestamp": 1700000050,
+      "origin": "local",
+      "kind": {
+        "type": "assistant_content_delta",
+        "data": {
+          "content": "working on it",
+          "message_id": "child-msg-1"
+        }
+      }
+    }
+  },
+  {
+    "type": "durable",
+    "data": {
+      "event_id": "evt-51",
+      "stream_seq": 51,
+      "session_seq": 51,
+      "session_id": "s-1",
+      "timestamp": 1700000051,
+      "origin": "local",
+      "kind": {
+        "type": "delegation_failed",
+        "data": {
+          "delegation_id": "delegation-1",
+          "error": "lint still fails"
+        }
+      }
+    }
+  },
+  {
+    "type": "durable",
+    "data": {
+      "event_id": "evt-52",
+      "stream_seq": 52,
+      "session_seq": 52,
+      "session_id": "s-1",
+      "timestamp": 1700000052,
+      "origin": "local",
+      "kind": {
+        "type": "tool_call_start",
+        "data": {
+          "tool_call_id": "call-delegate-2",
+          "tool_name": "delegate",
+          "arguments": "{\"target_agent_id\":\"coder\",\"objective\":\"update the docs\"}"
+        }
+      }
+    }
+  },
+  {
+    "type": "durable",
+    "data": {
+      "event_id": "evt-53",
+      "stream_seq": 53,
+      "session_seq": 53,
+      "session_id": "s-1",
+      "timestamp": 1700000053,
+      "origin": "local",
+      "kind": {
+        "type": "delegation_requested",
+        "data": {
+          "delegation": {
+            "public_id": "delegation-2",
+            "target_agent_id": "coder",
+            "objective": "update the docs",
+            "objective_hash": "0000000000000000",
+            "context": null,
+            "constraints": null,
+            "expected_output": null,
+            "verification_spec": null,
+            "planning_summary": null,
+            "isolation": "inherit",
+            "status": "requested",
+            "retry_count": 0,
+            "created_at": "1970-01-01T00:00:00Z",
+            "completed_at": null
+          },
+          "tool_call_id": "call-delegate-2"
+        }
+      }
+    }
+  },
+  {
+    "type": "durable",
+    "data": {
+      "event_id": "evt-54",
+      "stream_seq": 54,
+      "session_seq": 54,
+      "session_id": "s-1",
+      "timestamp": 1700000054,
+      "origin": "local",
+      "kind": {
+        "type": "session_forked",
+        "data": {
+          "parent_session_id": "s-1",
+          "child_session_id": "c-2",
+          "target_agent_id": "coder",
+          "origin": "delegation",
+          "fork_point_type": "progress_entry",
+          "fork_point_ref": "delegation-2",
+          "instructions": null,
+          "selected_model_id": "provider/model-a"
+        }
+      }
+    }
+  },
+  {
+    "type": "durable",
+    "data": {
+      "event_id": "evt-55",
+      "stream_seq": 55,
+      "session_seq": 55,
+      "session_id": "s-1",
+      "timestamp": 1700000055,
+      "origin": "local",
+      "kind": {
+        "type": "delegation_cancelled",
+        "data": {
+          "delegation_id": "delegation-2",
+          "reason": "not needed"
+        }
+      }
+    }
+  },
+  {
+    "type": "durable",
+    "data": {
+      "event_id": "evt-56",
+      "stream_seq": 56,
+      "session_seq": 56,
+      "session_id": "s-1",
+      "timestamp": 1700000056,
+      "origin": "local",
+      "kind": {
+        "type": "delegation_requested",
+        "data": {
+          "delegation": {
+            "public_id": "delegation-3",
+            "target_agent_id": "coder",
+            "objective": "review the change",
+            "objective_hash": "0000000000000000",
+            "context": null,
+            "constraints": null,
+            "expected_output": null,
+            "verification_spec": null,
+            "planning_summary": null,
+            "isolation": "inherit",
+            "status": "requested",
+            "retry_count": 0,
+            "created_at": "1970-01-01T00:00:00Z",
+            "completed_at": null
+          }
+        }
+      }
+    }
+  },
+  {
+    "type": "durable",
+    "data": {
+      "event_id": "evt-57",
+      "stream_seq": 57,
+      "session_seq": 57,
+      "session_id": "s-1",
+      "timestamp": 1700000057,
+      "origin": "local",
+      "kind": {
+        "type": "session_forked",
+        "data": {
+          "parent_session_id": "s-1",
+          "child_session_id": "c-3",
+          "target_agent_id": "coder",
+          "origin": "delegation",
+          "fork_point_type": "progress_entry",
+          "fork_point_ref": "delegation-3",
+          "instructions": null,
+          "selected_model_id": "provider/model-a"
+        }
+      }
+    }
+  },
+  {
+    "type": "durable",
+    "data": {
+      "event_id": "evt-58",
+      "stream_seq": 58,
+      "session_seq": 58,
+      "session_id": "s-1",
+      "timestamp": 1700000058,
+      "origin": "local",
+      "kind": {
+        "type": "delegation_completed",
+        "data": {
+          "delegation_id": "delegation-3",
+          "result": "looks good"
+        }
+      }
+    }
+  },
+  {
+    "type": "ephemeral",
+    "data": {
+      "session_id": "s-1",
+      "session_seq": 59,
+      "timestamp": 1700000059,
+      "origin": "local",
+      "kind": {
+        "type": "assistant_thinking_delta",
+        "data": {
+          "content": "weighing options",
+          "message_id": "asst-2",
+          "part_id": "rs_1:summary:0"
+        }
+      }
+    }
+  },
+  {
+    "type": "ephemeral",
+    "data": {
+      "session_id": "s-1",
+      "session_seq": 60,
+      "timestamp": 1700000060,
+      "origin": "local",
+      "kind": {
+        "type": "slash_command_reply",
+        "data": {
+          "slash_command": {
+            "name": "status",
+            "arguments": "",
+            "source": "builtin",
+            "effect": "action"
+          },
+          "text": "all good"
+        }
+      }
+    }
+  },
+  {
+    "type": "ephemeral",
+    "data": {
+      "session_id": "s-1",
+      "session_seq": 61,
+      "timestamp": 1700000061,
+      "origin": "local",
+      "kind": {
+        "type": "worktree_command_output",
+        "data": {
+          "text": "created worktree",
+          "code": "worktree_created"
+        }
+      }
+    }
+  },
+  {
+    "type": "durable",
+    "data": {
+      "event_id": "evt-62",
+      "stream_seq": 62,
+      "session_seq": 62,
+      "session_id": "s-1",
+      "timestamp": 1700000062,
+      "origin": "local",
+      "kind": {
+        "type": "worktree_command_completed",
+        "data": {
+          "id": "wt-cmd-1",
+          "command": "new",
+          "code": "worktree_created",
+          "text": "worktree ready"
+        }
+      }
+    }
+  },
+  {
+    "type": "durable",
+    "data": {
+      "event_id": "evt-63",
+      "stream_seq": 63,
+      "session_seq": 63,
+      "session_id": "s-1",
+      "timestamp": 1700000063,
+      "origin": "local",
+      "kind": {
+        "type": "worktree_ownership_transferred",
+        "data": {
+          "workspace_id": "ws-1",
+          "successor_session_id": "s-2",
+          "summary_seeded": true
+        }
+      }
+    }
+  },
+  {
+    "type": "durable",
+    "data": {
+      "event_id": "evt-64",
+      "stream_seq": 64,
+      "session_seq": 64,
+      "session_id": "s-1",
+      "timestamp": 1700000064,
+      "origin": "local",
+      "kind": {
+        "type": "worktree_archived",
+        "data": {
+          "workspace_id": "ws-1",
+          "by_session_id": "s-1"
+        }
+      }
+    }
+  },
+  {
+    "type": "durable",
+    "data": {
+      "event_id": "evt-65",
+      "stream_seq": 65,
+      "session_seq": 65,
+      "session_id": "s-1",
+      "timestamp": 1700000065,
+      "origin": "local",
+      "kind": {
+        "type": "middleware_stopped",
+        "data": {
+          "stop_type": "step_limit",
+          "reason": "step limit of 50 reached",
+          "metrics": {
+            "steps": 50,
+            "turns": 3
+          }
+        }
+      }
+    }
+  },
+  {
+    "type": "durable",
+    "data": {
+      "event_id": "evt-66",
+      "stream_seq": 66,
+      "session_seq": 66,
+      "session_id": "s-1",
+      "timestamp": 1700000066,
+      "origin": "local",
+      "kind": {
+        "type": "queued_input_started",
+        "data": {
+          "input_id": "input-1",
+          "run_id": "run-2"
+        }
+      }
+    }
+  },
+  {
+    "type": "durable",
+    "data": {
+      "event_id": "evt-67",
+      "stream_seq": 67,
+      "session_seq": 67,
+      "session_id": "s-1",
+      "timestamp": 1700000067,
+      "origin": "local",
+      "kind": {
+        "type": "run_completed",
+        "data": {
+          "run_id": "run-1",
+          "outcome": "stopped",
+          "stop_type": "step_limit",
+          "reason": "step limit of 50 reached"
+        }
+      }
+    }
+  }
+]

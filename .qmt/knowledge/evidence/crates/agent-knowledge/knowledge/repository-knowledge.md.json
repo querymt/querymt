@@ -4,25 +4,25 @@
     "section:[\"Repository knowledge delivery\",\"Automatic delivery\"]": {
       "dependencies": {
         "crates/agent-knowledge/src/budget.rs": "sha256-v1:42d8381abc0014992b98b1f8ad9e8f8eadd76a85dc0e7cff9c6a0d7fc07f9da3",
-        "crates/agent-knowledge/src/delivery.rs": "sha256-v1:5230f10734ca70de92c95d73f4c7c8e29229560ae52d21d352d15c3ad962ffd2",
+        "crates/agent-knowledge/src/delivery.rs": "sha256-v1:4fc3d8b00cbfa86511cc099c20291e174fd77bf707d1cbf444d8fc5e1fd1801d",
         "crates/agent-knowledge/src/gate.rs": "sha256-v1:70949ee383740554625bb5c6eab15de464351a2598db19f27c3efdeaa1cb4b7b",
         "crates/agent-knowledge/src/maintenance.rs": "sha256-v1:a35f1dd3f6e76b02c1549f7394f2d98c09dc17d363e1ecfacaab06d3e14cac02"
       },
-      "text": "sha256-v1:f5059b4c60c714c7679abe6814e15942ad5068dd6be6c3016bbca6938499b533"
+      "text": "sha256-v1:31886dc645de206f1c5d6d759f673a56d402cb34db898119b10fe7fb20c1b137"
     },
     "section:[\"Repository knowledge delivery\",\"Maintenance\"]": {
       "dependencies": {
         "crates/agent-knowledge/src/budget.rs": "sha256-v1:42d8381abc0014992b98b1f8ad9e8f8eadd76a85dc0e7cff9c6a0d7fc07f9da3",
-        "crates/agent-knowledge/src/delivery.rs": "sha256-v1:5230f10734ca70de92c95d73f4c7c8e29229560ae52d21d352d15c3ad962ffd2",
+        "crates/agent-knowledge/src/delivery.rs": "sha256-v1:4fc3d8b00cbfa86511cc099c20291e174fd77bf707d1cbf444d8fc5e1fd1801d",
         "crates/agent-knowledge/src/gate.rs": "sha256-v1:70949ee383740554625bb5c6eab15de464351a2598db19f27c3efdeaa1cb4b7b",
         "crates/agent-knowledge/src/maintenance.rs": "sha256-v1:a35f1dd3f6e76b02c1549f7394f2d98c09dc17d363e1ecfacaab06d3e14cac02"
       },
-      "text": "sha256-v1:8143fded4c0859f199b0950f285ec994723de9bf9e8f49af78cacf2403a6ee23"
+      "text": "sha256-v1:abde552b621d23534965daf5550b6c45d811491fbd896e7681563567fdc34cd1"
     },
     "section:[\"Repository knowledge delivery\",\"Pull retrieval\"]": {
       "dependencies": {
         "crates/agent-knowledge/src/budget.rs": "sha256-v1:42d8381abc0014992b98b1f8ad9e8f8eadd76a85dc0e7cff9c6a0d7fc07f9da3",
-        "crates/agent-knowledge/src/delivery.rs": "sha256-v1:5230f10734ca70de92c95d73f4c7c8e29229560ae52d21d352d15c3ad962ffd2",
+        "crates/agent-knowledge/src/delivery.rs": "sha256-v1:4fc3d8b00cbfa86511cc099c20291e174fd77bf707d1cbf444d8fc5e1fd1801d",
         "crates/agent-knowledge/src/gate.rs": "sha256-v1:70949ee383740554625bb5c6eab15de464351a2598db19f27c3efdeaa1cb4b7b",
         "crates/agent-knowledge/src/maintenance.rs": "sha256-v1:a35f1dd3f6e76b02c1549f7394f2d98c09dc17d363e1ecfacaab06d3e14cac02"
       },
@@ -31,7 +31,7 @@
     "section:[\"Repository knowledge delivery\",\"Selection and refresh\"]": {
       "dependencies": {
         "crates/agent-knowledge/src/budget.rs": "sha256-v1:42d8381abc0014992b98b1f8ad9e8f8eadd76a85dc0e7cff9c6a0d7fc07f9da3",
-        "crates/agent-knowledge/src/delivery.rs": "sha256-v1:5230f10734ca70de92c95d73f4c7c8e29229560ae52d21d352d15c3ad962ffd2",
+        "crates/agent-knowledge/src/delivery.rs": "sha256-v1:4fc3d8b00cbfa86511cc099c20291e174fd77bf707d1cbf444d8fc5e1fd1801d",
         "crates/agent-knowledge/src/gate.rs": "sha256-v1:70949ee383740554625bb5c6eab15de464351a2598db19f27c3efdeaa1cb4b7b",
         "crates/agent-knowledge/src/maintenance.rs": "sha256-v1:a35f1dd3f6e76b02c1549f7394f2d98c09dc17d363e1ecfacaab06d3e14cac02"
       },
@@ -40,7 +40,7 @@
     "section:[\"Repository knowledge delivery\"]": {
       "dependencies": {
         "crates/agent-knowledge/src/budget.rs": "sha256-v1:42d8381abc0014992b98b1f8ad9e8f8eadd76a85dc0e7cff9c6a0d7fc07f9da3",
-        "crates/agent-knowledge/src/delivery.rs": "sha256-v1:5230f10734ca70de92c95d73f4c7c8e29229560ae52d21d352d15c3ad962ffd2",
+        "crates/agent-knowledge/src/delivery.rs": "sha256-v1:4fc3d8b00cbfa86511cc099c20291e174fd77bf707d1cbf444d8fc5e1fd1801d",
         "crates/agent-knowledge/src/gate.rs": "sha256-v1:70949ee383740554625bb5c6eab15de464351a2598db19f27c3efdeaa1cb4b7b",
         "crates/agent-knowledge/src/maintenance.rs": "sha256-v1:a35f1dd3f6e76b02c1549f7394f2d98c09dc17d363e1ecfacaab06d3e14cac02"
       },

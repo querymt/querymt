@@ -6,14 +6,14 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let mut args = std::env::args().skip(1);
     let config_path = args.next().unwrap_or_else(|| {
         eprintln!("Usage: cargo run -p querymt-agent --example from_config <config_file>");
-        eprintln!("Add `--features oauth` to authenticate with a stored OAuth login;");
-        eprintln!("without it the example falls back to API keys.");
+        eprintln!("The example uses a stored OAuth login in every build;");
+        eprintln!("without a stored login it falls back to API keys.");
         eprintln!("Examples:");
         eprintln!(
-            "  cargo run -p querymt-agent --features oauth --example from_config -- crates/agent/examples/confs/single_agent.toml"
+            "  cargo run -p querymt-agent --example from_config -- crates/agent/examples/confs/single_agent.toml"
         );
         eprintln!(
-            "  cargo run -p querymt-agent --features oauth --example from_config -- crates/agent/examples/confs/multi_agent.toml"
+            "  cargo run -p querymt-agent --example from_config -- crates/agent/examples/confs/multi_agent.toml"
         );
         std::process::exit(1);
     });

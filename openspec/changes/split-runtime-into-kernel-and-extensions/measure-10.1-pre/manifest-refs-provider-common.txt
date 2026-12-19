@@ -1,0 +1,9 @@
+crates/agent-providers/Cargo.toml:34:querymt-provider-common = { path = "../provider-common" }
+crates/agent/Cargo.toml:49:querymt-provider-common = { path = "../provider-common" }
+crates/cli/Cargo.toml:25:querymt-provider-common = { path = "../provider-common" }
+crates/provider-common/Cargo.toml:2:name = "querymt-provider-common"
+crates/recipes/Cargo.toml:17:querymt-provider-common = { path = "../provider-common" }
+crates/providers/llama-cpp/Cargo.toml:38:querymt-provider-common = { path = "../../provider-common" }
+crates/providers/mrs/Cargo.toml:43:querymt-provider-common = { path = "../../provider-common" }
+Cargo.toml:27:    "crates/provider-common",
+Cargo.toml:77:    "crates/provider-common",

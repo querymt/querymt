@@ -1,0 +1,59 @@
+# Loading and starting a configuration with a [mesh] section, build without the `remote` feature
+source:
+
+[agent]
+provider = "mock"
+model = "mock"
+tools = ["read_tool", "shell", "delegate"]
+mode = "build"
+system = ["You are a baseline agent."]
+
+[[mcp]]
+name = "docs"
+transport = "stdio"
+command = "docs-server"
+args = ["--stdio"]
+
+[[middleware]]
+type = "limits"
+max_steps = 50
+
+[[middleware]]
+type = "context"
+warn_at_percent = 80
+compact_at_percent = 90
+
+[mesh]
+enabled = true
+listen = "/ip4/127.0.0.1/tcp/0"
+discovery = "none"
+node_name = "baseline-node"
+
+[[mesh.peers]]
+name = "studio"
+addr = "/ip4/127.0.0.1/tcp/9000"
+
+[[remote_agents]]
+id = "gpu-box"
+name = "GPU box"
+description = "Runs the big models"
+peer = "studio"
+capabilities = ["gpu"]
+
+[dotagents]
+enabled = true
+strictness = "compatibility"
+
+[[delegates]]
+id = "coder"
+provider = "mock"
+model = "mock"
+description = "Writes code"
+capabilities = ["rust"]
+tools = ["read_tool", "shell"]
+
+load: ok, mesh.enabled = true, remote_agents = 1
+start: with agent.cwd set to a temporary directory
+start: ok
+capabilities: transport.mesh = false, transport.mesh_transport = "none", features.mesh = false, features.remote_sessions = false, agent.kind = "local"
+capabilities: mesh and remote methods listed = []

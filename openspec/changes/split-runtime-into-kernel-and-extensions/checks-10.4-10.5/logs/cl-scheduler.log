@@ -1,0 +1,3 @@
+    Checking querymt-agent-kernel v0.6.0 (/Users/wiking/.qmt/worktrees/f75e5920a7749002/01a28925-a9fa-7401-b6d3-194034b07926/crates/agent-kernel)
+    Checking querymt-agent-scheduler v0.6.0 (/Users/wiking/.qmt/worktrees/f75e5920a7749002/01a28925-a9fa-7401-b6d3-194034b07926/crates/agent-scheduler)
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 15.05s

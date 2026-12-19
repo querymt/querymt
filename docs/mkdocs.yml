@@ -100,6 +100,7 @@ nav:
     - Export & Fine-Tuning: agent/export.md
     - API Reference: agent/api_reference.md
     - Examples: agent/examples.md
+    - 'Extension Packages (Internals)': agent/extensions.md
   - CLI: 'cli/index.md'
   - Blog: https://log.query.mt
 

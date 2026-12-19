@@ -1,0 +1,15 @@
+.github/workflows/test-agent.yml -> none
+.github/workflows/test-querymt-remote.yml -> none
+CHANGELOG.md -> none
+Cargo.lock -> crates/querymt-gpui/knowledge/development.md 
+crates/agent-kernel/src/agent/session_actor.rs -> crates/agent-kernel/knowledge/execution.md 
+crates/querymt-remote/Cargo.toml -> none
+crates/querymt-remote/src/lib.rs -> none
+crates/querymt-remote/src/provider_catalog.rs -> none
+crates/querymt-remote/src/provider_client_runtime.rs -> none
+crates/querymt-remote/src/provider_host_actor.rs -> none
+crates/querymt-remote/src/provider_protocol.rs -> none
+crates/querymt-remote/src/remote_chat_provider.rs -> none
+crates/querymt-remote/src/transport_failure.rs -> none
+crates/workspace-hack/Cargo.toml -> none
+scripts/agent-kernel-allowance.json -> none

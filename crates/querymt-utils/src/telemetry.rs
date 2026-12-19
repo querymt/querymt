@@ -657,7 +657,7 @@ mod tests {
                 // Work spans of the agent are unaffected, and so is kameo's own
                 // warning output.
                 assert!(
-                    tracing::enabled!(target: "querymt_agent_runtime", tracing::Level::INFO),
+                    tracing::enabled!(target: "querymt_agent_kernel", tracing::Level::INFO),
                     "{level}"
                 );
                 assert!(
@@ -696,7 +696,7 @@ mod tests {
                     "{rust_log}"
                 );
                 assert!(
-                    tracing::enabled!(target: "querymt_agent_runtime", tracing::Level::INFO),
+                    tracing::enabled!(target: "querymt_agent_kernel", tracing::Level::INFO),
                     "{rust_log}"
                 );
             });
@@ -738,7 +738,7 @@ mod tests {
         let subscriber = tracing_subscriber::registry().with(telemetry_trace_filter("error"));
         tracing::subscriber::with_default(subscriber, || {
             assert!(!tracing::enabled!(target: "kameo::actor::kind", tracing::Level::INFO));
-            assert!(!tracing::enabled!(target: "querymt_agent_runtime", tracing::Level::INFO));
+            assert!(!tracing::enabled!(target: "querymt_agent_kernel", tracing::Level::INFO));
         });
     }
 

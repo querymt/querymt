@@ -1,0 +1,5 @@
+### a4: python3 scripts/check-agent-kernel.py
+agent kernel check passed: 144 files, 48259 production lines (budget 48259), 2190 public items
+references from the kernel list into the ACP package: 0; acp/mod.rs exception (declarations and re-exports of moving modules, gone in 9.3): 0 lines
+test-support items (list agent-kernel-test-support.txt): single items 31, macro entries 29, fixture modules 65, gated test files 42; total 167 (allowance 167)
+test support that stays in the kernel (not in production_lines): 6302 lines in 4 entries

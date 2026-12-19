@@ -376,6 +376,7 @@ mod gpui_fixtures {
             undo(),
             snapshot_steering(),
             input_cases(),
+            quotes(),
         ]
         .into_iter()
         .flatten()
@@ -659,6 +660,39 @@ mod gpui_fixtures {
         ]
     }
 
+    /// Scenarios of the `quotes:` group (change `add-message-quotes`): a prompt
+    /// made with quotes is a user message with the whole text, while it waits,
+    /// once the agent echoes it and after a reload.
+    fn quotes() -> Scenarios {
+        let text = crate::session::quotes::compose_prompt(
+            "See below",
+            &[crate::session::quotes::PendingQuote {
+                id: 1,
+                text: "Use SQLite?".into(),
+                comment: "No".into(),
+            }],
+        );
+        vec![(
+            "quotes: a prompt with a quote keeps its text",
+            vec![
+                vec![optimistic("p1", &text)],
+                vec![live(
+                    json!({ "sessionUpdate": "user_message_chunk", "messageId": "u1",
+                    "content": { "type": "text", "text": text },
+                    "_meta": { "querymt": { "client_prompt_id": "p1" } } }),
+                )],
+                vec![snapshot(
+                    vec![hev(
+                        1,
+                        "prompt_received",
+                        json!({ "message_id": "u1", "content": text }),
+                    )],
+                    json!({}),
+                )],
+            ],
+        )]
+    }
+
     /// Scenarios of the `snapshot:` group that load a transcript.
     fn snapshot_transcripts() -> Scenarios {
         vec![
@@ -754,7 +788,7 @@ mod tests {
     #[test]
     fn golden_fixtures() {
         let ported = gpui_fixtures::all();
-        assert_eq!(ported.len(), 19, "every ported gpui scenario runs");
+        assert_eq!(ported.len(), 20, "every ported gpui scenario runs");
         let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/golden/session");
         let update = std::env::var_os("UPDATE_GOLDEN").is_some();
         let mut failures = Vec::new();

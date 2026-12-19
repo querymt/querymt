@@ -1,0 +1,27 @@
+=== querymt-agent-kernel
+error: package ID specification `querymt-provider-common` did not match any packages
+=== querymt-agent-mesh
+0querymt-provider-common v0.6.0 (/private/tmp/m10-inv/crates/provider-common)
+1querymt-agent-providers v0.6.0 (/private/tmp/m10-inv/crates/agent-providers)
+2querymt-agent-mesh v0.6.0 (/private/tmp/m10-inv/crates/agent-mesh)
+1querymt-recipes v0.6.0 (/private/tmp/m10-inv/crates/recipes)
+2querymt-agent-providers v0.6.0 (/private/tmp/m10-inv/crates/agent-providers) (*)
+=== querymt-agent-config
+error: package ID specification `querymt-provider-common` did not match any packages
+=== querymt-agent
+0querymt-provider-common v0.6.0 (/private/tmp/m10-inv/crates/provider-common)
+1querymt-agent v0.6.0 (/private/tmp/m10-inv/crates/agent)
+1querymt-agent-providers v0.6.0 (/private/tmp/m10-inv/crates/agent-providers)
+2querymt-agent v0.6.0 (/private/tmp/m10-inv/crates/agent)
+2querymt-agent v0.6.0 (/private/tmp/m10-inv/crates/agent)
+1querymt-recipes v0.6.0 (/private/tmp/m10-inv/crates/recipes)
+2querymt-agent-providers v0.6.0 (/private/tmp/m10-inv/crates/agent-providers) (*)
+=== querymt-agent-providers
+0querymt-provider-common v0.6.0 (/private/tmp/m10-inv/crates/provider-common)
+1querymt-agent-providers v0.6.0 (/private/tmp/m10-inv/crates/agent-providers)
+1querymt-recipes v0.6.0 (/private/tmp/m10-inv/crates/recipes)
+2querymt-agent-providers v0.6.0 (/private/tmp/m10-inv/crates/agent-providers)
+2querymt-agent-providers v0.6.0 (/private/tmp/m10-inv/crates/agent-providers)
+=== querymt-recipes
+0querymt-provider-common v0.6.0 (/private/tmp/m10-inv/crates/provider-common)
+1querymt-recipes v0.6.0 (/private/tmp/m10-inv/crates/recipes)

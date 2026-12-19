@@ -35,13 +35,18 @@ pub mod provider_backend_helpers;
 pub mod provider_catalog;
 pub mod provider_client;
 pub mod provider_client_runtime;
+#[cfg(feature = "kameo-mesh")]
 pub mod provider_host_actor;
 pub mod provider_host_error;
+#[cfg(feature = "kameo-mesh")]
 pub mod provider_host_support;
 pub mod provider_protocol;
+#[cfg(feature = "kameo-mesh")]
 pub mod provider_share;
+#[cfg(feature = "kameo-mesh")]
 pub mod provider_stream_router;
 pub mod provider_stream_state;
+#[cfg(feature = "kameo-mesh")]
 pub mod provider_transport;
 #[cfg(feature = "qr")]
 pub mod qr;
@@ -94,17 +99,22 @@ pub use provider_backend_helpers::{
     ClosureProviderBackend, ModelAllowlistBackend, RegistryProviderBackend, StaticCatalogBackend,
     StaticProviderBackend,
 };
+#[cfg(feature = "kameo-mesh")]
 pub use provider_catalog::{
-    GetProviderCatalog, ProviderCatalogActor, ProviderCatalogBackend, ProviderCatalogEntry,
-    ProviderCatalogNodeInfo, ProviderCatalogSnapshot, fallback_provider_host_catalog,
+    GetProviderCatalog, ProviderCatalogActor, fallback_provider_host_catalog,
+};
+pub use provider_catalog::{
+    ProviderCatalogBackend, ProviderCatalogEntry, ProviderCatalogNodeInfo, ProviderCatalogSnapshot,
 };
 pub use provider_client::RemoteProviderClientConfig;
 pub use provider_client_runtime::{
     CancelStreamFuture, PeerAliveFuture, PollStreamContext, RemoteProviderClientCore,
     RemoteProviderClientTransport, RenewLeaseFuture, StreamPeerAliveFn, StreamRenewFn,
 };
+#[cfg(feature = "kameo-mesh")]
 pub use provider_host_actor::ProviderHostActor;
 pub use provider_host_error::RemoteProviderHostError;
+#[cfg(feature = "kameo-mesh")]
 pub use provider_host_support::{
     StreamReceiverActor, build_provider_for_request, merge_remote_provider_params,
     params_for_remote_provider,
@@ -117,12 +127,15 @@ pub use provider_protocol::{
     default_stream_heartbeat_secs, default_stream_lease_ttl_secs, keep_stream_message_buffered,
     messages_require_item_aware_contract, relay_message_is_terminal, should_ack_relay_message,
 };
+#[cfg(feature = "kameo-mesh")]
 pub use provider_share::ProviderShare;
+#[cfg(feature = "kameo-mesh")]
 pub use provider_stream_router::{
     AttachStreamConsumer, DetachStreamConsumer, ProviderStreamRouterActor, RegisterRequest,
     RouterError,
 };
 pub use provider_stream_state::RemoteProviderStreamState;
+#[cfg(feature = "kameo-mesh")]
 pub use provider_transport::{
     remote_send_error_base, remote_send_error_to_llm_error_no_handler, should_retry_remote_send,
 };
@@ -141,6 +154,9 @@ pub use stream_router_protocol::{
 };
 pub use transport_failure::{
     DeliveryCertainty, RemoteTransportFailure, RemoteTransportFailureKind,
+};
+#[cfg(feature = "kameo-mesh")]
+pub use transport_failure::{
     classify_infallible_remote_send_error, classify_remote_send_error,
     classify_remote_send_error_with_timeout_message, destination_is_gone,
 };

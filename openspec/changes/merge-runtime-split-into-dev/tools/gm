@@ -1,0 +1,27 @@
+#!/usr/bin/env bash
+# git with the merge settings of design D2, passed as -c options.
+# Writes no configuration; other worktrees are not affected.
+#
+#   tools/gm merge --no-ff --no-commit -X find-renames=30 <point>
+#   GM_NO_MERGIRAF=1 tools/gm merge ...   # fallback of D2: without the mergiraf driver
+set -euo pipefail
+
+here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+
+args=(
+  -c rerere.enabled=true
+  -c rerere.autoUpdate=false
+  -c merge.conflictStyle=zdiff3
+  -c merge.renameLimit=20000
+  -c diff.renameLimit=20000
+)
+
+if [[ -z "${GM_NO_MERGIRAF:-}" ]]; then
+  args+=(
+    -c "merge.mergiraf.name=mergiraf"
+    -c "merge.mergiraf.driver=mergiraf merge --git %O %A %B -s %S -x %X -y %Y -p %P -l %L"
+    -c "core.attributesFile=${here}/mergiraf.gitattributes"
+  )
+fi
+
+exec git "${args[@]}" "$@"

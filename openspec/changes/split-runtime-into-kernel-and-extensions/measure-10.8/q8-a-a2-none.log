@@ -1,0 +1,140 @@
+### a2-none: cargo nextest run -p querymt-remote --lib --tests
+   Compiling querymt-remote v0.6.0 (/Users/wiking/.qmt/worktrees/f75e5920a7749002/01a28519-90a9-71c6-b694-348a6bd33656/crates/querymt-remote)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 4.31s
+────────────
+ Nextest run ID 3b1746cc-ebd0-4645-8fd1-4654d9687268 with nextest profile: default
+    Starting 132 tests across 1 binary
+        PASS [   0.016s] (  1/132) querymt-remote invite::tests::a_mesh_id_carries_its_name
+        PASS [   0.016s] (  2/132) querymt-remote invite::tests::list_pending_omits_consumed_and_revoked_records
+        PASS [   0.017s] (  3/132) querymt-remote mesh_runtime_config::tests::disabled_config_skips_transport_validation
+        PASS [   0.017s] (  4/132) querymt-remote invite::tests::format_duration_prefers_largest_exact_unit
+        PASS [   0.017s] (  5/132) querymt-remote invite::tests::parse_duration_supports_suffixes_and_none
+        PASS [   0.017s] (  6/132) querymt-remote iroh_config::tests::defaults_preserve_system_dns_and_deferred_fallback
+        PASS [   0.017s] (  7/132) querymt-remote mesh_runtime_config::tests::active_scopes_include_lan_then_each_iroh_scope
+        PASS [   0.018s] (  8/132) querymt-remote invite::tests::mesh_id_defaults_to_anon_without_mesh_name
+        PASS [   0.018s] (  9/132) querymt-remote mesh_runtime_config::tests::duplicate_iroh_mesh_ids_are_rejected
+        PASS [   0.018s] ( 10/132) querymt-remote iroh_config::tests::strict_policy_requires_a_primary_resolver
+        PASS [   0.018s] ( 11/132) querymt-remote mesh_runtime_config::tests::empty_iroh_mesh_id_is_rejected
+        PASS [   0.018s] ( 12/132) querymt-remote invite::tests::revoke_prevents_future_consumption
+        PASS [   0.019s] ( 13/132) querymt-remote iroh_config::tests::policies_and_nameservers_round_trip
+        PASS [   0.019s] ( 14/132) querymt-remote invite::tests::validate_and_consume_tracks_uses_and_persists_state
+        PASS [   0.013s] ( 15/132) querymt-remote mesh_runtime_config::tests::enabled_config_requires_at_least_one_transport
+        PASS [   0.013s] ( 16/132) querymt-remote mesh_runtime_config::tests::invalid_access_defaults_are_rejected
+        PASS [   0.014s] ( 17/132) querymt-remote mesh_runtime_config::tests::enabled_transport_queries_reflect_config
+        PASS [   0.011s] ( 18/132) querymt-remote mesh_state::tests::in_memory_grants_do_not_survive_a_restart
+        PASS [   0.014s] ( 19/132) querymt-remote mesh_state::tests::forgetting_a_peer_removes_it_from_managed_peers_and_announces_it
+        PASS [   0.010s] ( 20/132) querymt-remote mesh_state::tests::only_a_peer_of_left_meshes_alone_is_forgotten_on_leave
+        PASS [   0.010s] ( 21/132) querymt-remote mesh_state::tests::only_confirmed_members_of_a_left_mesh_are_forgettable
+        PASS [   0.009s] ( 22/132) querymt-remote mesh_state::tests::peers_only_in_a_left_mesh_are_told_apart_from_shared_ones
+        PASS [   0.007s] ( 23/132) querymt-remote mesh_state::tests::role_merge_escalates_host_and_member_to_both
+        PASS [   0.066s] ( 24/132) querymt-remote mesh_state::tests::failed_save_does_not_commit_or_publish_grant
+        PASS [   0.008s] ( 25/132) querymt-remote names::tests::name_builders_use_canonical_formats
+        PASS [   0.111s] ( 26/132) querymt-remote mesh_state::tests::a_failed_save_leaves_no_membership_in_memory
+        PASS [   0.119s] ( 27/132) querymt-remote mesh_state::tests::a_leave_that_cannot_be_saved_keeps_the_mesh_active
+        PASS [   0.181s] ( 28/132) querymt-remote mesh_state::tests::hosted_mesh_deduplicates_and_sorts_invite_ids
+        PASS [   0.182s] ( 29/132) querymt-remote mesh_state::tests::hosted_and_joined_mesh_merge_into_both_role_and_persist
+        PASS [   0.217s] ( 30/132) querymt-remote mesh_state::tests::inactive_meshes_are_excluded_from_active_and_reconnect_views
+        PASS [   0.183s] ( 31/132) querymt-remote mesh_state::tests::update_and_remove_known_peers_round_trip
+        PASS [   0.253s] ( 32/132) querymt-remote mesh_state::tests::a_lan_record_whose_save_failed_is_kept_and_saved_later
+        PASS [   0.273s] ( 33/132) querymt-remote mesh_state::tests::lan_peers_and_late_observations_do_not_change_what_a_leave_forgets
+        PASS [   0.293s] ( 34/132) querymt-remote mesh_state::tests::host_defaults_apply_until_the_owner_saves_a_grant
+        PASS [   0.312s] ( 35/132) querymt-remote mesh_state::tests::all_reconnect_peers_returns_entries_per_active_mesh
+        PASS [   0.299s] ( 36/132) querymt-remote mesh_state::tests::mesh_ids_for_host_only_returns_active_hosted_meshes_for_prefix
+        PASS [   0.303s] ( 37/132) querymt-remote mesh_state::tests::migrates_v1_and_shares_membership_and_policy_writes
+        PASS [   0.298s] ( 38/132) querymt-remote mesh_state::tests::reconnect_peers_include_known_and_admitted_without_duplicates
+        PASS [   0.170s] ( 39/132) querymt-remote peer_access::quota::ledger::tests::grant_edit_does_not_commit_or_publish_when_snapshot_rollover_fails
+        PASS [   0.296s] ( 40/132) querymt-remote peer_access::quota::ledger::tests::settlement_validates_transitions_and_notifies_once_without_advancing_revision
+        PASS [   0.389s] ( 41/132) querymt-remote peer_access::quota::ledger::tests::overshoot_saturates_totals_without_reopening_admission
+        PASS [   0.365s] ( 42/132) querymt-remote peer_access::quota::ledger::tests::release_hints_only_for_committed_active_finite_reservations
+        PASS [   0.396s] ( 43/132) querymt-remote peer_access::quota::ledger::tests::parallel_admission_allows_last_request_to_cross_both_caps
+        PASS [   0.008s] ( 44/132) querymt-remote peer_access::quota::tests::quota_denial_details_survive_the_provider_wire_and_stay_bound_to_the_error_code
+        PASS [   0.008s] ( 45/132) querymt-remote peer_access::quota::tests::quota_store_failures_hide_backend_diagnostics_without_hiding_replays
+        PASS [   0.010s] ( 46/132) querymt-remote peer_access::quota::tests::stream_meter_distinguishes_start_metadata_from_authoritative_zero_output
+        PASS [   0.008s] ( 47/132) querymt-remote peer_access::tests::peer_access_defaults_to_no_access
+        PASS [   0.008s] ( 48/132) querymt-remote peer_access::tests::peer_access_distinguishes_selected_and_all_models
+        PASS [   0.627s] ( 49/132) querymt-remote peer_access::quota::ledger::tests::cleanup_retries_the_exact_settlement_after_a_failed_save
+        PASS [   0.010s] ( 50/132) querymt-remote peer_access::tests::peer_access_validates_restricted_capability_combinations
+        PASS [   0.009s] ( 51/132) querymt-remote provider_backend::tests::backend_default_host_params_are_available
+        PASS [   0.008s] ( 52/132) querymt-remote provider_backend::tests::host_quota_capped_at_the_reported_window
+        PASS [   0.576s] ( 53/132) querymt-remote peer_access::quota::ledger::tests::dropped_leases_release_undispatched_work_and_charge_unknown_dispatched_work
+        PASS [   0.008s] ( 54/132) querymt-remote provider_backend::tests::host_quota_keeps_the_catalog_ceiling
+        PASS [   0.009s] ( 55/132) querymt-remote provider_backend::tests::provider_build_request_attaches_params
+        PASS [   0.008s] ( 56/132) querymt-remote provider_backend::tests::reservation_uses_model_limits_and_the_effective_output_cap
+        PASS [   0.007s] ( 57/132) querymt-remote provider_backend::tests::reservation_uses_profile_fallback_only_for_a_model_missing_from_models_dev
+        PASS [   0.008s] ( 58/132) querymt-remote provider_backend_helpers::tests::closure_backend_invokes_builder_with_request
+        PASS [   0.008s] ( 59/132) querymt-remote provider_backend_helpers::tests::model_allowlist_backend_accepts_allowed_models_and_rejects_others
+        PASS [   0.701s] ( 60/132) querymt-remote peer_access::quota::ledger::tests::actual_usage_above_the_estimate_does_not_suspend_the_binding
+        PASS [   0.658s] ( 61/132) querymt-remote peer_access::quota::ledger::tests::deferred_quota_admission_uses_binding_history_not_the_edit_revision
+        PASS [   0.008s] ( 62/132) querymt-remote provider_backend_helpers::tests::static_catalog_backend_builders_populate_snapshot
+        PASS [   0.008s] ( 63/132) querymt-remote provider_backend_helpers::tests::static_provider_backend_returns_same_provider_arc
+        PASS [   0.008s] ( 64/132) querymt-remote provider_client::tests::build_requests_copy_provider_state
+        PASS [   0.008s] ( 65/132) querymt-remote provider_client::tests::config_tracks_target_locator_and_session_id
+        PASS [   0.009s] ( 66/132) querymt-remote provider_client::tests::stream_controls_are_clamped_and_renew_window_is_derived
+        PASS [   0.008s] ( 67/132) querymt-remote provider_client_runtime::tests::chat_handshake_transport_failure_evicts_host_and_preserves_error
+        PASS [   0.009s] ( 68/132) querymt-remote provider_client_runtime::tests::cached_chat_refreshes_and_renegotiates_after_a_host_is_withdrawn
+        PASS [   0.009s] ( 69/132) querymt-remote provider_client_runtime::tests::a_model_node_without_pass_support_is_not_used
+        PASS [   0.009s] ( 70/132) querymt-remote provider_client_runtime::tests::contract_handshake_is_cached_after_success
+        PASS [   0.008s] ( 71/132) querymt-remote provider_client_runtime::tests::failed_handshake_is_not_cached_so_a_later_attempt_can_negotiate
+        PASS [   0.008s] ( 72/132) querymt-remote provider_client_runtime::tests::mismatched_protocol_version_is_not_cached_so_a_later_attempt_can_negotiate
+        PASS [   0.009s] ( 73/132) querymt-remote provider_client_runtime::tests::missing_protocol_version_fails_with_upgrade_guidance
+        PASS [   0.592s] ( 74/132) querymt-remote peer_access::quota::ledger::tests::edits_share_revision_and_reset_only_the_target_without_moving_renewal
+        PASS [   0.009s] ( 75/132) querymt-remote provider_client_runtime::tests::relay_sequence_gap_failure_maps_to_retryable_transport_error
+        PASS [   0.009s] ( 76/132) querymt-remote provider_client_runtime::tests::negotiation_resolves_recovery_profile_before_any_chat
+        PASS [   0.009s] ( 77/132) querymt-remote provider_client_runtime::tests::remote_chat_provider_reports_no_output_provenance
+        PASS [   0.009s] ( 78/132) querymt-remote provider_client_runtime::tests::queued_terminal_wins_when_consumer_polls_after_lease_loss_deadline
+        PASS [   0.008s] ( 79/132) querymt-remote provider_host_error::tests::provider_chat_message_is_not_reported_as_a_serde_failure
+        PASS [   0.008s] ( 80/132) querymt-remote provider_host_error::tests::provider_chat_preserves_original_payload_verbatim
+        PASS [   0.009s] ( 81/132) querymt-remote provider_client_runtime::tests::stream_setup_span_is_not_entered_between_polls
+        PASS [   0.009s] ( 82/132) querymt-remote provider_host_error::tests::payload_survives_the_mesh_wire_round_trip
+        PASS [   0.008s] ( 83/132) querymt-remote provider_protocol::item_aware_tests::requests_advertise_item_aware_contract_only_when_needed
+        PASS [   0.008s] ( 84/132) querymt-remote provider_protocol::item_aware_tests::structured_remote_history_round_trips_into_second_request
+        PASS [   0.009s] ( 85/132) querymt-remote provider_protocol::item_aware_tests::legacy_remote_payloads_default_item_aware_fields
+        PASS [   0.009s] ( 86/132) querymt-remote provider_protocol::item_aware_tests::anthropic_shaped_structured_stream_terminates_on_response_terminal
+        PASS [   0.440s] ( 87/132) querymt-remote peer_access::quota::ledger::tests::startup_prunes_history_retained_for_pre_restart_reservations
+        PASS [   0.009s] ( 88/132) querymt-remote provider_protocol::rmp_wire_tests::chat_request_with_mixed_cache_hints_round_trips_over_rmp
+        PASS [   0.009s] ( 89/132) querymt-remote provider_protocol::item_aware_tests::structured_remote_response_and_stream_event_round_trip
+        PASS [   0.009s] ( 90/132) querymt-remote provider_protocol::rmp_wire_tests::cache_write_tiers_survive_remote_response_and_stream_transport
+        PASS [   0.009s] ( 91/132) querymt-remote provider_protocol::rmp_wire_tests::chat_request_with_two_cache_less_messages_round_trips_over_rmp
+        PASS [   0.010s] ( 92/132) querymt-remote provider_protocol::rmp_wire_tests::contract_info_without_capabilities_reports_none
+        PASS [   0.009s] ( 93/132) querymt-remote provider_protocol::rmp_wire_tests::provider_contract_info_round_trips_and_legacy_payload_defaults_version
+        PASS [   0.009s] ( 94/132) querymt-remote provider_protocol::rmp_wire_tests::provider_chat_response_round_trips_over_rmp
+        PASS [   0.009s] ( 95/132) querymt-remote provider_protocol::rmp_wire_tests::legacy_usage_without_tiers_decodes_as_absent_over_the_remote_wire
+        PASS [   0.009s] ( 96/132) querymt-remote provider_protocol::rmp_wire_tests::instruction_and_message_hints_survive_remote_wire
+        PASS [   0.009s] ( 97/132) querymt-remote provider_protocol::rmp_wire_tests::requests_with_options_round_trip_over_rmp
+        PASS [   0.680s] ( 98/132) querymt-remote peer_access::quota::ledger::tests::dispatch_rechecks_permission_and_full_access_does_not_spend_custom_caps
+        PASS [   0.008s] ( 99/132) querymt-remote provider_protocol::rmp_wire_tests::requests_without_options_decode_and_omit_options_on_the_wire
+        PASS [   0.008s] (100/132) querymt-remote provider_protocol::rmp_wire_tests::single_chat_messages_round_trip_over_rmp
+        PASS [   0.008s] (101/132) querymt-remote provider_protocol::rmp_wire_tests::stream_relay_messages_round_trip_over_rmp
+        PASS [   0.008s] (102/132) querymt-remote provider_protocol::rmp_wire_tests::stream_request_with_cache_less_messages_round_trips_over_rmp
+        PASS [   0.236s] (103/132) querymt-remote peer_access::quota::ledger::tests::unlimited_unknown_usage_does_not_carry_into_a_reconfigured_period
+        PASS [   0.008s] (104/132) querymt-remote provider_stream_state::tests::canonical_structured_terminal_marks_stream_finished_without_legacy_done
+        PASS [   0.616s] (105/132) querymt-remote peer_access::quota::ledger::tests::independent_limits_do_not_leave_partial_reservations_on_denial
+        PASS [   0.009s] (106/132) querymt-remote provider_stream_state::tests::push_batch_returns_first_chunk_and_buffers_remaining_order
+        PASS [   0.009s] (107/132) querymt-remote provider_stream_state::tests::reconnect_tracking_sets_and_clears_disconnect_state
+        PASS [   0.009s] (108/132) querymt-remote provider_stream_state::tests::note_chunk_received_only_reports_first_chunk_latency_once
+        PASS [   0.009s] (109/132) querymt-remote provider_stream_state::tests::closed_error_reports_pre_terminal_close
+        PASS [   0.109s] (110/132) querymt-remote provider_backend::tests::standalone_backend_counts_configured_system_and_ignores_an_unsupported_cap
+        PASS [   0.008s] (111/132) querymt-remote provider_stream_state::tests::terminal_batch_drains_trailing_usage_before_finished
+        PASS [   0.008s] (112/132) querymt-remote provider_stream_state::tests::single_done_marks_stream_finished
+        PASS [   0.008s] (113/132) querymt-remote runtime_helpers::tests::mode_has_transport_checks_membership
+        PASS [   0.008s] (114/132) querymt-remote runtime_helpers::tests::scoped_actor_name_prefixes_scope
+        PASS [   0.008s] (115/132) querymt-remote runtime_helpers::tests::enabled_transports_match_mode
+        PASS [   0.009s] (116/132) querymt-remote remote_chat_provider::tests::a_finished_stream_sends_no_cancellation
+        PASS [   0.009s] (117/132) querymt-remote remote_chat_provider::tests::dropping_an_unfinished_stream_cancels_it_on_the_host
+        PASS [   0.019s] (118/132) querymt-remote provider_stream_state::tests::reconnect_remaining_saturates_at_zero
+        PASS [   0.008s] (119/132) querymt-remote scope::tests::lan_default_uses_expected_display_and_prefix
+        PASS [   0.008s] (120/132) querymt-remote scope::tests::scoped_names_use_expected_prefixes
+        PASS [   0.008s] (121/132) querymt-remote scope::tests::iroh_scope_encodes_special_characters_in_prefix
+        PASS [   0.008s] (122/132) querymt-remote scope::tests::transport_kind_display_is_stable
+        PASS [   0.008s] (123/132) querymt-remote stream_router_protocol::tests::new_payload_round_trips_seq
+        PASS [   0.008s] (124/132) querymt-remote stream_router_protocol::tests::old_payload_decodes_with_no_seq
+        PASS [   0.008s] (125/132) querymt-remote transport_failure::wire_tests::display_format_is_stable_for_logs_and_user_messages
+        PASS [   0.007s] (126/132) querymt-remote transport_failure::wire_tests::serde_roundtrip_uses_stable_snake_case_codes
+        PASS [   0.008s] (127/132) querymt-remote stream_router_protocol::tests::new_payload_decodes_into_old_shape
+        PASS [   0.615s] (128/132) querymt-remote peer_access::quota::ledger::tests::replay_expires_only_after_both_scopes_age_out_and_old_open_periods_survive
+        PASS [   0.283s] (129/132) querymt-remote peer_access::quota::ledger::tests::utc_windows_do_not_reopen_and_late_settlement_charges_original_periods
+        PASS [   0.656s] (130/132) querymt-remote peer_access::quota::ledger::tests::restart_keeps_settled_usage_and_replay_but_forgets_open_attempts
+        PASS [   0.725s] (131/132) querymt-remote peer_access::quota::ledger::tests::unrelated_policy_burst_preserves_peer_watch_and_pending_quota
+        PASS [   9.014s] (132/132) querymt-remote provider_client_runtime::tests::remote_stream_waits_for_an_in_flight_terminal_but_ends_if_it_is_lost
+────────────
+     Summary [   9.843s] 132 tests run: 132 passed, 0 skipped

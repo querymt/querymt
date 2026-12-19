@@ -21,6 +21,8 @@ use axum::{
     body::Body,
     http::{HeaderMap, HeaderValue, Request, StatusCode, header},
 };
+#[cfg(feature = "remote")]
+use querymt_agent_mesh::RemoteMeshExt as _;
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 use std::sync::atomic::AtomicU64;
@@ -114,7 +116,9 @@ async fn plain_websocket_connections_share_the_mesh_access_contract() {
         response["result"].clone()
     }
 
-    let fixture = crate::test_utils::TestAgent::new().await;
+    let fixture = crate::test_utils::TestAgent::new()
+        .await
+        .with_extensions(querymt_agent_mesh::extension::factories());
     let mesh = bootstrap_mesh_runtime(&MeshRuntimeConfig {
         enabled: true,
         lan: Some(LanMeshConfig {
@@ -1413,7 +1417,10 @@ async fn websocket_connections_receive_global_extension_notifications() {
 
 #[tokio::test]
 async fn websocket_connections_receive_model_refresh_notifications() {
-    let fixture = crate::test_utils::TestAgent::new().await;
+    let fixture = crate::test_utils::TestAgent::new()
+        .await
+        .with_extensions(querymt_agent_providers::extensions());
+    fixture.handle.start_extensions().await.unwrap();
     let state = WsServerState::new(fixture.handle.clone());
     let (wire_tx, mut wire_rx) = mpsc::channel::<String>(4);
     let cancel = CancellationToken::new();
@@ -1431,7 +1438,10 @@ async fn websocket_connections_receive_model_refresh_notifications() {
         test_translator(),
     );
 
-    let refresh = fixture.handle.model_inventory.trigger_refresh().await;
+    let refresh = querymt_agent_providers::model_inventory::ModelInventory::of(&fixture.handle)
+        .unwrap()
+        .trigger_refresh()
+        .await;
     refresh.wait().await;
     let wire = timeout(Duration::from_secs(2), wire_rx.recv())
         .await
@@ -2357,7 +2367,9 @@ async fn websocket_bridge_forwards_notifications_elicitations_and_control_messag
 
 #[tokio::test]
 async fn authorized_recovery_rpc_discovers_and_attaches_pending_session() {
-    let fixture = crate::test_utils::TestAgent::new().await;
+    let fixture = crate::test_utils::TestAgent::new()
+        .await
+        .with_extensions(vec![crate::acp::extension::factory()]);
     let state = WsServerState::new(fixture.handle.clone());
     let session_id = fixture
         .handle
@@ -3378,7 +3390,7 @@ async fn slow_second_connection_does_not_delay_the_prompt_response() {
 /// event forwarders attached, and assert every assistant update precedes the
 /// response on the wire.
 pub(crate) async fn assert_prompt_updates_precede_response(
-    agent: Arc<crate::agent::LocalAgentHandle>,
+    agent: Arc<crate::agent::AgentRuntime>,
     session_id: &str,
 ) {
     assert_prompt_text_updates_precede_response(agent, session_id, "hello").await;
@@ -3387,7 +3399,7 @@ pub(crate) async fn assert_prompt_updates_precede_response(
 /// Same as [`assert_prompt_updates_precede_response`] for an arbitrary prompt
 /// text (for example a native `/worktree` command).
 pub(crate) async fn assert_prompt_text_updates_precede_response(
-    agent: Arc<crate::agent::LocalAgentHandle>,
+    agent: Arc<crate::agent::AgentRuntime>,
     session_id: &str,
     text: &str,
 ) {

@@ -1,0 +1,180 @@
+diff --git a/.config/hakari.toml b/.config/hakari.toml
+index 87d7aadaf..2288286e0 100644
+--- a/.config/hakari.toml
++++ b/.config/hakari.toml
+@@ -32,7 +32,7 @@ workspace-members = [
+     "qmt-izwi", "qmt-kimi-code", "qmt-llama-cpp", "qmt-mistral", "qmt-moonshot", "qmt-mrs",
+     "qmt-ollama", "qmt-openai", "qmt-openrouter", "qmt-xai", "qmt-zai",
+     "querymt-agent-py", "querymt-py", "querymt-mobile-ffi", "querymt-extism-macros",
+-    "querymt-provider-common", "querymt-cli",
++    "querymt-cli",
+     # Standalone ACP/MCP client binaries: keep the agent stack out of their builds.
+     "qmacp", "qmcp",
+     # The GPUI desktop app also builds for wasm32-unknown-unknown and talks to
+diff --git a/Cargo.lock b/Cargo.lock
+index bb79f5c0b..61f69f67c 100644
+--- a/Cargo.lock
++++ b/Cargo.lock
+@@ -15860,6 +15860,7 @@ dependencies = [
+  "hf-hub 1.0.0",
+  "indicatif 0.18.6",
+  "log",
++ "querymt-workspace-hack",
+  "reqwest 0.13.5",
+  "serde",
+  "serde_json",
+@@ -16022,6 +16023,7 @@ dependencies = [
+  "clap",
+  "clap_builder",
+  "const-oid 0.10.2",
++ "const-str 1.1.0",
+  "crc32fast",
+  "criterion",
+  "crossbeam-channel",
+@@ -16102,6 +16104,8 @@ dependencies = [
+  "oauth2",
+  "objc2 0.6.5",
+  "objc2-core-foundation",
++ "objc2-foundation 0.3.2",
++ "objc2-system-configuration",
+  "object",
+  "once_cell",
+  "opentelemetry",
+@@ -16148,12 +16152,14 @@ dependencies = [
+  "serde_with_macros",
+  "sha1 0.11.0",
+  "sha2 0.10.9",
++ "shellexpand",
+  "signature 2.2.0",
+  "signature 3.0.0",
+  "simdutf8",
+  "siphasher",
+  "slab",
+  "smallvec 1.16.5",
++ "spin 0.10.1",
+  "spki 0.8.1",
+  "stable_deref_trait",
+  "subtle",
+@@ -16178,6 +16184,7 @@ dependencies = [
+  "tracing-subscriber",
+  "typenum",
+  "unicode-normalization",
++ "url",
+  "uuid 1.29.3",
+  "wasm-encoder 0.258.3",
+  "wasmparser 0.258.3",
+diff --git a/crates/provider-common/Cargo.toml b/crates/provider-common/Cargo.toml
+index a4686cca3..9bd71b7f9 100644
+--- a/crates/provider-common/Cargo.toml
++++ b/crates/provider-common/Cargo.toml
+@@ -17,6 +17,7 @@ reqwest = { version = "0.13", default-features = false, features = ["blocking",
+ serde.workspace = true
+ serde_json.workspace = true
+ tokio = { version = "1.0", features = ["rt-multi-thread", "time", "net"] }
++querymt-workspace-hack = { version = "0.1", path = "../workspace-hack" }
+ 
+ [dev-dependencies]
+ tempfile = "3.0"
+diff --git a/crates/workspace-hack/Cargo.toml b/crates/workspace-hack/Cargo.toml
+index cee397a7e..b403a01ba 100644
+--- a/crates/workspace-hack/Cargo.toml
++++ b/crates/workspace-hack/Cargo.toml
+@@ -33,6 +33,7 @@ cipher-9fbad63c4bcf4a8f = { package = "cipher", version = "0.4", default-feature
+ clap = { version = "4", features = ["derive", "env"] }
+ clap_builder = { version = "4", default-features = false, features = ["color", "env", "help", "std", "suggestions", "usage"] }
+ const-oid = { version = "0.10", default-features = false, features = ["db"] }
++const-str = { version = "1", features = ["proc"] }
+ crc32fast = { version = "1" }
+ criterion = { version = "0.8", features = ["async_tokio"] }
+ crossbeam-channel = { version = "0.5" }
+@@ -125,7 +126,7 @@ rand_core = { version = "0.6", default-features = false, features = ["std"] }
+ regex = { version = "1" }
+ regex-automata = { version = "0.4" }
+ regex-syntax = { version = "0.8" }
+-reqwest-594e8ee84c453af0 = { package = "reqwest", version = "0.13", default-features = false, features = ["blocking", "brotli", "deflate", "gzip", "json", "multipart", "query", "rustls", "rustls-no-provider", "stream"] }
++reqwest-594e8ee84c453af0 = { package = "reqwest", version = "0.13", features = ["blocking", "brotli", "deflate", "gzip", "json", "multipart", "query", "rustls-no-provider", "socks", "stream"] }
+ reqwest-5ef9efb8ec2df382 = { package = "reqwest", version = "0.12", default-features = false, features = ["json", "rustls-tls"] }
+ ring = { version = "0.17", features = ["std"] }
+ rmcp = { version = "3", features = ["auth", "client", "elicitation", "reqwest", "transport-child-process", "transport-streamable-http-client-reqwest", "transport-streamable-http-server"] }
+@@ -166,9 +167,10 @@ tower = { version = "0.5", default-features = false, features = ["balance", "buf
+ tracing = { version = "0.1", features = ["log", "release_max_level_debug"] }
+ tracing-core = { version = "0.1" }
+ tracing-log = { version = "0.2" }
+-tracing-subscriber = { version = "0.3", features = ["env-filter"] }
++tracing-subscriber = { version = "0.3", features = ["env-filter", "json"] }
+ typenum = { version = "1", default-features = false, features = ["const-generics"] }
+ unicode-normalization = { version = "0.1" }
++url = { version = "2", features = ["serde"] }
+ uuid = { version = "1", features = ["serde", "v4", "v5", "v7"] }
+ wasm-encoder = { version = "0.258", features = ["wasmparser"] }
+ wasmparser = { version = "0.258", default-features = false, features = ["component-model", "features", "hash-collections", "serde", "simd", "std", "validate"] }
+@@ -260,31 +262,37 @@ zeroize = { version = "1", features = ["derive"] }
+ [target.aarch64-apple-darwin.dependencies]
+ bitflags = { version = "2", default-features = false, features = ["std"] }
+ byteorder = { version = "1" }
++crossbeam-utils = { version = "0.8" }
+ errno = { version = "0.3" }
+ hyper-rustls = { version = "0.27", default-features = false, features = ["aws-lc-rs", "http1", "http2", "ring", "tls12", "webpki-tokio"] }
+-hyper-util = { version = "0.1", default-features = false, features = ["client-proxy"] }
++hyper-util = { version = "0.1", default-features = false, features = ["client-proxy", "client-proxy-system"] }
+ libc = { version = "0.2", features = ["extra_traits"] }
+ objc2 = { version = "0.6" }
+ objc2-core-foundation = { version = "0.3", features = ["CFBase"] }
++objc2-foundation = { version = "0.3", default-features = false, features = ["NSAppleEventDescriptor", "NSArray", "NSDate", "NSDictionary", "NSError", "NSFileManager", "NSGeometry", "NSNotification", "NSObject", "NSString", "NSURL", "NSValue", "objc2-core-foundation", "std"] }
++objc2-system-configuration = { version = "0.3" }
+ once_cell = { version = "1", default-features = false, features = ["critical-section"] }
+-reqwest-594e8ee84c453af0 = { package = "reqwest", version = "0.13", default-features = false, features = ["http2"] }
+ rmcp = { version = "3", default-features = false, features = ["transport-streamable-http-client-unix-socket"] }
+ rustix = { version = "1", features = ["event", "fs", "mm", "net", "param", "process", "termios", "thread", "time"] }
+ rustls-webpki = { version = "0.103" }
+ security-framework-sys = { version = "2" }
++shellexpand = { version = "3", features = ["path"] }
+ simdutf8 = { version = "0.1", default-features = false, features = ["public_imp"] }
+ siphasher = { version = "1" }
++spin = { version = "0.10", default-features = false, features = ["once", "rwlock", "spin_mutex"] }
+ tokio-rustls = { version = "0.26", default-features = false, features = ["aws-lc-rs", "logging", "ring", "tls12"] }
+ tower = { version = "0.5", default-features = false, features = ["retry", "timeout"] }
+ tower-http = { version = "0.6", default-features = false, features = ["decompression-br", "decompression-deflate", "decompression-gzip", "follow-redirect"] }
+ 
+ [target.aarch64-apple-darwin.build-dependencies]
+ bitflags = { version = "2", default-features = false, features = ["std"] }
++crossbeam-utils = { version = "0.8" }
+ errno = { version = "0.3" }
+ libc = { version = "0.2", features = ["extra_traits"] }
+ once_cell = { version = "1", default-features = false, features = ["critical-section"] }
+ portable-atomic = { version = "1", features = ["serde"] }
+ rustix = { version = "1", features = ["event", "fs", "mm", "net", "param", "process", "termios", "thread", "time"] }
++shellexpand = { version = "3", features = ["path"] }
+ siphasher = { version = "1" }
+ 
+ [target.x86_64-unknown-linux-gnu.dependencies]
+@@ -295,18 +303,19 @@ cipher-d8f496e17d97b5cb = { package = "cipher", version = "0.5", default-feature
+ crossbeam-utils = { version = "0.8" }
+ event-listener-strategy = { version = "0.5" }
+ hyper-rustls = { version = "0.27", default-features = false, features = ["aws-lc-rs", "http1", "http2", "ring", "tls12", "webpki-tokio"] }
+-hyper-util = { version = "0.1", default-features = false, features = ["client-proxy"] }
++hyper-util = { version = "0.1", default-features = false, features = ["client-proxy", "client-proxy-system"] }
+ libc = { version = "0.2", features = ["extra_traits"] }
+ linux-raw-sys = { version = "0.12", default-features = false, features = ["auxvec", "elf", "errno", "general", "if_ether", "ioctl", "net", "netlink", "no_std", "prctl", "xdp"] }
+ mio = { version = "1", features = ["net", "os-ext"] }
+ num = { version = "0.4" }
+ once_cell = { version = "1", default-features = false, features = ["critical-section"] }
+-reqwest-594e8ee84c453af0 = { package = "reqwest", version = "0.13", default-features = false, features = ["http2"] }
+ rmcp = { version = "3", default-features = false, features = ["transport-streamable-http-client-unix-socket"] }
+ rustix = { version = "1", features = ["event", "fs", "mm", "net", "param", "pipe", "process", "termios", "thread", "time"] }
+ rustls-webpki = { version = "0.103" }
++shellexpand = { version = "3", features = ["path"] }
+ simdutf8 = { version = "0.1", default-features = false, features = ["public_imp"] }
+ siphasher = { version = "1" }
++spin = { version = "0.10", default-features = false, features = ["once", "rwlock", "spin_mutex"] }
+ syn-7b89eefb6aaa9bf3 = { package = "syn", version = "3", features = ["extra-traits", "fold", "full", "visit", "visit-mut"] }
+ tokio-rustls = { version = "0.26", default-features = false, features = ["aws-lc-rs", "logging", "ring", "tls12"] }
+ tower = { version = "0.5", default-features = false, features = ["retry", "timeout"] }
+@@ -320,6 +329,7 @@ linux-raw-sys = { version = "0.12", default-features = false, features = ["auxve
+ once_cell = { version = "1", default-features = false, features = ["critical-section"] }
+ portable-atomic = { version = "1", features = ["serde"] }
+ rustix = { version = "1", features = ["event", "fs", "mm", "net", "param", "pipe", "process", "termios", "thread", "time"] }
++shellexpand = { version = "3", features = ["path"] }
+ siphasher = { version = "1" }
+ 
+ ### END HAKARI SECTION

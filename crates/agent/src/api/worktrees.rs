@@ -10,7 +10,7 @@
 //! [`SessionOptions`] is a plain local session, whether or not the workspace
 //! service is enabled.
 
-use crate::agent::LocalAgentHandle;
+use crate::agent::AgentRuntime;
 use crate::worktree::{
     BaselineMode, ExecutionMode, HandoffOptions, MergeOptions, WorkspaceTarget,
     WorktreeCreateRequest, WorktreeCreateResponse, WorktreeHandoffResponse, WorktreeListResponse,
@@ -146,7 +146,7 @@ impl SessionOptions {
         );
         let mut meta = serde_json::Map::new();
         meta.insert(
-            crate::acp::shared::QUERYMT_META_NAMESPACE.to_string(),
+            querymt_agent_core::meta::QUERYMT_META_NAMESPACE.to_string(),
             querymt.into(),
         );
         Some(meta)
@@ -158,7 +158,7 @@ pub(crate) fn disclosed_workspace(
     meta: Option<&serde_json::Map<String, serde_json::Value>>,
 ) -> Option<serde_json::Value> {
     meta?
-        .get(crate::acp::shared::QUERYMT_META_NAMESPACE)?
+        .get(querymt_agent_core::meta::QUERYMT_META_NAMESPACE)?
         .get(crate::worktree::SESSION_WORKSPACE_META_KEY)
         .cloned()
 }
@@ -171,14 +171,14 @@ pub(crate) fn disclosed_workspace(
 #[derive(Clone)]
 pub struct AgentWorktrees {
     ops: WorktreeOps,
-    handle: Arc<LocalAgentHandle>,
+    handle: Arc<AgentRuntime>,
     default_cwd: Option<PathBuf>,
 }
 
 impl AgentWorktrees {
     pub(super) fn new(
         ops: WorktreeOps,
-        handle: Arc<LocalAgentHandle>,
+        handle: Arc<AgentRuntime>,
         default_cwd: Option<PathBuf>,
     ) -> Self {
         Self {
@@ -215,7 +215,8 @@ impl AgentWorktrees {
         }
         // Same path as `querymt/worktree/create`: the session is created and
         // bound in the runtime hosting its source.
-        self.handle.create_worktree_session(request).await
+        querymt_agent_worktree::WorktreeExtension::create_worktree_session(&self.handle, request)
+            .await
     }
 
     /// Hand ownership of a ready workspace to a new session in the same

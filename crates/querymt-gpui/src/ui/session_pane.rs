@@ -7,7 +7,7 @@
 //! What belongs to the app (dialogs, the image viewer, other pages) leaves as
 //! a [`SessionPaneEvent`].
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 use gpui_kit::component::input::{InputEvent, InputState, TextareaState};
 use gpui_kit::prelude::FluentBuilder as _;
@@ -78,6 +78,8 @@ pub(super) struct ComposerState {
     /// Composer text at which Esc closed the slash command list; the list
     /// stays closed until the text changes.
     pub(super) slash_dismissed: Option<String>,
+    /// Comment inputs of the pending quotes shown, by quote id.
+    pub(super) quote_comments: HashMap<u64, super::session_view::QuoteComment>,
     pub(super) slash_scroll: ScrollHandle,
     /// Why the command the user last sent from the composer was not sent;
     /// shown in the hint row until the text changes.
@@ -114,6 +116,7 @@ impl ComposerState {
             oauth_code,
             slash_cursor: 0,
             slash_dismissed: None,
+            quote_comments: HashMap::new(),
             slash_scroll: ScrollHandle::new(),
             blocked: None,
         }
@@ -127,16 +130,19 @@ pub(super) struct ChromeState {
     pub(super) menu_open: bool,
     pub(super) plan_open: bool,
     pub(super) waiting_open: bool,
+    /// The list of pending quotes is open (one dock list at a time).
+    pub(super) quotes_open: bool,
     pub(super) usage_totals: bool,
     pub(super) usage_pinned: Option<TokenKey>,
     pub(super) usage_hovered: Option<TokenKey>,
 }
 
 impl ChromeState {
-    /// Close the popover that is open (the waiting list, the details panel or
-    /// the actions menu, in that order); true when one was.
+    /// Close the popover that is open (the quotes list, the waiting list, the
+    /// details panel or the actions menu, in that order); true when one was.
     pub(super) fn close_popover(&mut self) -> bool {
-        std::mem::take(&mut self.waiting_open)
+        std::mem::take(&mut self.quotes_open)
+            || std::mem::take(&mut self.waiting_open)
             || std::mem::take(&mut self.details_open)
             || std::mem::take(&mut self.menu_open)
     }
@@ -623,7 +629,7 @@ impl SessionPane {
     }
 
     /// Close the popover of the pane that is open; true when one was.
-    pub(super) fn close_popover(&mut self) -> bool {
+    pub(crate) fn close_popover(&mut self) -> bool {
         std::mem::take(&mut self.composer.options_open) || self.chrome.close_popover()
     }
 

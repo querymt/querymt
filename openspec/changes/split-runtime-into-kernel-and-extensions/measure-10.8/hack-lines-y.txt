@@ -1,0 +1,104 @@
+# Q9 point 4 at Y (patch applied in /tmp/m10-8-patch at a1696c847): hack lines outside a package's closure
+# closure = cargo tree -p <pkg> -e normal,build,dev --target <triple> --prune querymt-workspace-hack; line = a hack dependency line applicable to that platform (the [dependencies] and [build-dependencies] sections and the [target.<triple>.*] sections); renamed lines are shown by their package name; matching is by package name, not version
+
+## package querymt-agent-kernel
+triple aarch64-apple-darwin: closure of the package (normal,build,dev, hack pruned) 584 packages; hack lines applicable 255; outside the closure 37
+  [dependencies] aead
+  [dependencies] base16ct
+  [dependencies] bytemuck
+  [dependencies] cipher
+  [dependencies] criterion
+  [dependencies] curve25519-dalek
+  [dependencies] der
+  [dependencies] ed25519
+  [dependencies] ed25519-dalek
+  [dependencies] gimli
+  [dependencies] hmac
+  [dependencies] id-arena
+  [dependencies] object
+  [dependencies] pkcs8
+  [dependencies] postcard
+  [dependencies] pulley-interpreter
+  [dependencies] rust-embed-utils
+  [dependencies] rustc-demangle
+  [dependencies] scrypt
+  [dependencies] signature
+  [dependencies] signature
+  [dependencies] spki
+  [dependencies] wasm-encoder
+  [dependencies] wasmparser
+  [dependencies] wasmtime-environ
+  [dependencies] wasmtime-internal-core
+  [build-dependencies] gimli
+  [build-dependencies] id-arena
+  [build-dependencies] object
+  [build-dependencies] postcard
+  [build-dependencies] pulley-interpreter
+  [build-dependencies] rust-embed-utils
+  [build-dependencies] rustc-demangle
+  [build-dependencies] wasm-encoder
+  [build-dependencies] wasmparser
+  [build-dependencies] wasmtime-environ
+  [build-dependencies] wasmtime-internal-core
+
+## package querymt-agent-kernel
+triple x86_64-unknown-linux-gnu: closure of the package (normal,build,dev, hack pruned) 614 packages; hack lines applicable 260; outside the closure 35
+  [dependencies] aead
+  [dependencies] base16ct
+  [dependencies] bytemuck
+  [dependencies] criterion
+  [dependencies] curve25519-dalek
+  [dependencies] der
+  [dependencies] ed25519
+  [dependencies] ed25519-dalek
+  [dependencies] gimli
+  [dependencies] id-arena
+  [dependencies] object
+  [dependencies] pkcs8
+  [dependencies] postcard
+  [dependencies] pulley-interpreter
+  [dependencies] rust-embed-utils
+  [dependencies] rustc-demangle
+  [dependencies] scrypt
+  [dependencies] signature
+  [dependencies] signature
+  [dependencies] spki
+  [dependencies] wasm-encoder
+  [dependencies] wasmparser
+  [dependencies] wasmtime-environ
+  [dependencies] wasmtime-internal-core
+  [build-dependencies] gimli
+  [build-dependencies] id-arena
+  [build-dependencies] object
+  [build-dependencies] postcard
+  [build-dependencies] pulley-interpreter
+  [build-dependencies] rust-embed-utils
+  [build-dependencies] rustc-demangle
+  [build-dependencies] wasm-encoder
+  [build-dependencies] wasmparser
+  [build-dependencies] wasmtime-environ
+  [build-dependencies] wasmtime-internal-core
+
+## package querymt-agent-mesh
+triple aarch64-apple-darwin: closure of the package (normal,build,dev, hack pruned) 922 packages; hack lines applicable 255; outside the closure 3
+  [dependencies] criterion
+  [dependencies] rust-embed-utils
+  [build-dependencies] rust-embed-utils
+
+## package querymt-agent-mesh
+triple x86_64-unknown-linux-gnu: closure of the package (normal,build,dev, hack pruned) 939 packages; hack lines applicable 260; outside the closure 3
+  [dependencies] criterion
+  [dependencies] rust-embed-utils
+  [build-dependencies] rust-embed-utils
+
+# netlink-proto (Q9 point 2), run in the 10.8 worktree (X tree, Cargo.lock of X): cargo tree --workspace -i <crate> -e normal --target x86_64-unknown-linux-gnu --depth 1 --prefix none (direct dependents):
+-- if-watch: libp2p-mdns v0.48.0 libp2p-quic v0.13.1 libp2p-tcp v0.44.1 
+-- netwatch: iroh v1.3.0 
+-- rtnetlink: if-watch v3.2.2 
+-- netlink-proto: if-watch v3.2.2 netwatch v0.19.3 rtnetlink v0.20.0 
+# the same four with --prune kameo --prune libp2p --prune libp2p-iroh --prune iroh --prune iroh-relay --prune iroh-metrics --prune noq --prune noq-proto --prune querymt-workspace-hack (the first name is the crate itself; no workspace member is left above them):
+-- netlink-proto: if-watch v3.2.2 libp2p-mdns v0.48.0 libp2p-quic v0.13.1 libp2p-tcp v0.44.1 netlink-proto v0.12.2 netwatch v0.19.3 rtnetlink v0.20.0 
+-- if-watch: if-watch v3.2.2 libp2p-mdns v0.48.0 libp2p-quic v0.13.1 libp2p-tcp v0.44.1 
+-- netwatch: netwatch v0.19.3 
+-- rtnetlink: if-watch v3.2.2 libp2p-mdns v0.48.0 libp2p-quic v0.13.1 libp2p-tcp v0.44.1 rtnetlink v0.20.0 
+# Result: every path from a workspace member to if-watch, netwatch, rtnetlink and netlink-proto passes through an excluded crate (libp2p, iroh); with the eight pruned only libp2p-mdns, libp2p-quic and libp2p-tcp remain above if-watch and nothing above those. The regeneration with the eight excluded does not list netlink-proto (see y-exclusion.patch: seven hack lines), so by E3 point 8 the point is moot: it is not added to the exclusion.

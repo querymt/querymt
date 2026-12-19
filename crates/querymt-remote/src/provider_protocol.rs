@@ -9,6 +9,8 @@ use querymt::error::LLMErrorPayload;
 use serde::{Deserialize, Serialize};
 use std::fmt;
 
+pub(crate) const STREAM_RELAY_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(3);
+
 /// Asks a provider host for its contract and the capabilities of the provider
 /// it would build for this `(provider, model, params)`.
 #[derive(Debug, Clone, Serialize, Deserialize)]

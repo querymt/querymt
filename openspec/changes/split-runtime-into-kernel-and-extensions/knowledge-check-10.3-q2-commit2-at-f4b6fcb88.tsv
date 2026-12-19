@@ -1,0 +1,55 @@
+state	file	line	item	kernel_internal_refs_scip	reason
+narrowed	agent/core.rs	705	struct SessionRuntime::ext	2	narrowed to pub(crate)
+narrowed	agent/handle/ext_session_history.rs	77	struct HistorySource::bookmark	5	narrowed to pub(crate)
+narrowed	agent/local_endpoint.rs	89	impl LocalSession::tool_inventory	2	narrowed to pub(crate)
+narrowed	agent/objective.rs	4	ObjectiveRevision	3	narrowed to pub(crate)
+narrowed	agent/objective.rs	67	PROGRESS_REVIEW_NOTICE	5	narrowed to pub(crate)
+narrowed	agent/objective.rs	71	progress_review_due	7	narrowed to pub(crate)
+narrowed	extension/ids.rs	19	impl ExtensionId::as_str	1	narrowed to pub(crate)
+narrowed	extension/ids.rs	97	impl PortId::name	1	narrowed to pub(crate)
+narrowed	extension/model_selection.rs	64	struct SelectionRejection::error	2	narrowed to pub(crate)
+narrowed	extension/ports.rs	80	impl Ports::member_runtimes	5	narrowed to pub(crate)
+narrowed	extension/ports.rs	92	impl Ports::session_observers	2	narrowed to pub(crate)
+narrowed	extension/router.rs	220	impl  MethodRegistration<'_, M>::attach_first	4	narrowed to pub(crate)
+narrowed	extension/runtime.rs	114	impl AgentRuntime::stop_extensions	1	narrowed to pub(crate)
+narrowed	extension/session_host.rs	14	struct HostedSession::profile_id	4	narrowed to pub(crate)
+narrowed	extension/session_placement.rs	18	struct Placement::working_directory	9	narrowed to pub(crate)
+narrowed	extension/session_placement.rs	20	struct Placement::execution	3	narrowed to pub(crate)
+narrowed	extension/session_placement.rs	34	struct Placement::workspace_view	4	narrowed to pub(crate)
+narrowed	extension/session_tools.rs	183	impl SessionEmitter::emit	1	narrowed to pub(crate)
+narrowed	extension/session_tools.rs	23	impl SessionExt::get	1	narrowed to pub(crate)
+narrowed	extension/state.rs	51	impl RuntimeState::endpoints	1	narrowed to pub(crate)
+narrowed	extension/turn_ports.rs	35	impl TurnPorts::session_tools	2	narrowed to pub(crate)
+narrowed	extension/turn_ports.rs	41	impl TurnPorts::prompt_expansion	2	narrowed to pub(crate)
+narrowed	extension/turn_ports.rs	47	impl TurnPorts::command_catalogs	5	narrowed to pub(crate)
+not_a_candidate	mcp_auth.rs	292	store::impl SecretStoreCredentialStore::restrict_scopes	2	pub on main and at 1.0.0 (mcp_auth.rs:359); narrowed in f4b6fcb88, restored to pub by the user's dead_co answer in ef1e2b035
+not_a_candidate	mcp_auth.rs	311	store::impl SecretStoreCredentialStore::for_connection	2	pub on main and at 1.0.0 (mcp_auth.rs:378); narrowed in f4b6fcb88, restored to pub by the user's dead_co answer in ef1e2b035
+not_a_candidate	mcp_auth.rs	90	store::credential_key	1	pub on main and at 1.0.0 (mcp_auth.rs:135); narrowed in f4b6fcb88, restored to pub by the user's dead_co answer in ef1e2b035
+restored	agent/handle/session_operation.rs	97	ResolvedSession	13	E1 private_interfaces: named by a pub signature (point 4)
+restored	agent/session_registry.rs	204	SessionObservers	5	E1 private_interfaces: named by a pub signature (point 4)
+restored	agent/utils.rs	342	mod genai::GenerationSettings	8	E1 private_interfaces: named by a pub signature (point 4)
+restored	extension/builder.rs	189	impl AgentRuntimeBuilder::stop_deadline	1	dead_code if narrowed; stays pub (user's dead_co answer): no deletion, no allow, no gate; the item has a doc line, none added; follow-up keep or delete: callable only from an extension's install once the builder is gated
+restored	extension/builder.rs	197	impl AgentRuntimeBuilder::shutdown_cap	1	dead_code if narrowed; stays pub (user's dead_co answer): no deletion, no allow, no gate; the item has a doc line, none added; follow-up keep or delete: callable only from an extension's install once the builder is gated
+restored	extension/error.rs	144	impl ExtensionError::from_source	0	dead_code if narrowed; stays pub (user's dead_co answer): no deletion, no allow, no gate; the item has a doc line, none added; follow-up keep or delete
+restored	extension/model_selection.rs	16	struct ModelSelectionRequest::provider_node_id	2	dead_code if narrowed (field never read); stays pub (user's dead_co answer): no deletion, no allow, no gate; the item has a doc line, none added; follow-up keep or delete: no provider reads it
+restored	extension/ports.rs	105	impl Ports::provider_route	0	dead_code if narrowed; stays pub (user's dead_co answer): no deletion, no allow, no gate; the item has a doc line, none added; follow-up keep or delete (one of the four Ports getters)
+restored	extension/ports.rs	118	impl Ports::prompt_expansion	0	dead_code if narrowed; stays pub (user's dead_co answer): no deletion, no allow, no gate; the item has a doc line, none added; follow-up keep or delete (one of the four Ports getters)
+restored	extension/ports.rs	124	impl Ports::command_catalogs	0	dead_code if narrowed; stays pub (user's dead_co answer): no deletion, no allow, no gate; the item has a doc line, none added; follow-up keep or delete (one of the four Ports getters)
+not_a_candidate	extension/ports.rs	182	PortsMut	5	E1 (user's re-export answer): the return type of AgentRuntimeBuilder::ports(); stays pub; also re-exported by a pub use (E0365)
+narrowed	extension/ports.rs	291	impl PortsMut<'_>::profile_host	1	narrowed to pub(crate) after the user's re-export and reflow answers (rustfmt wraps the signature: 3 counted lines, allowance raised)
+restored	extension/ports.rs	62	impl Ports::session_tools	1	dead_code if narrowed; stays pub (user's dead_co answer): no deletion, no allow, no gate; the item has a doc line, none added; follow-up keep or delete (one of the four Ports getters)
+restored	extension/raw.rs	24	impl RawParams::into_request	0	production user missed by the index, macro expansion (point 5): querymt-agent-worktree lib.rs:1239, querymt-agent-mesh extension.rs:36, querymt-agent-delegation ext_roster.rs:203, querymt-agent profile_methods.rs:37,:53
+not_a_candidate	extension/router.rs	182	MethodRegistration	5	E1 (user's re-export answer): the return type of AgentRuntimeBuilder::method(); stays pub; also re-exported by a pub use (E0365)
+restored	extension/runtime.rs	166	impl AgentRuntime::handles_stage	0	gated at the item (cfg(any(test, feature = test-support))): a test-support single item, not narrowed by Q2
+restored	extension/runtime.rs	172	impl AgentRuntime::extension_handler_calls	2	gated at the item (cfg(any(test, feature = test-support))): a test-support single item, not narrowed by Q2
+restored	extension/session_tools.rs	105	impl  SessionToolsCx<'a>::session_id	0	dead_code if narrowed; stays pub (user's dead_co answer): no deletion, no allow, no gate; the item has a doc line, none added; follow-up keep or delete
+narrowed	extension/session_tools.rs	18	SessionExt	6	struct narrowed to pub(crate) and removed from the pub use at extension/mod.rs (a pub(crate) use stays: kernel code names crate::extension::SessionExt); no user in another package (cl builds)
+narrowed	extension/session_tools.rs	30	impl SessionExt::get_or_insert_with	1	narrowed to pub(crate) after the user's re-export and reflow answers (rustfmt wraps the signature: 3 counted lines, allowance raised)
+restored	extension/stage.rs	187	impl  StageCx<'a>::with_session	0	dead_code if narrowed; stays pub (user's dead_co answer): no deletion, no allow, no gate; the item has a doc line, none added; follow-up keep or delete: the session is never set (StageCx::{with_session, session})
+restored	extension/stage.rs	251	StageTable	26	re-exported by a pub use of extension/mod.rs (E0365: a pub(crate) type cannot be re-exported)
+restored	extension/stage.rs	77	StageSlot	5	re-exported by a pub use of extension/mod.rs (E0365: a pub(crate) type cannot be re-exported)
+restored	extension/turn_ports.rs	21	TurnPorts	17	re-exported by a pub use of extension/mod.rs (E0365: a pub(crate) type cannot be re-exported)
+restored	extension/turn_ports.rs	85	TurnPortsSlot	5	re-exported by a pub use of extension/mod.rs (E0365: a pub(crate) type cannot be re-exported)
+not_a_candidate	mcp_auth.rs	182	store::excess_scopes	6	user's dead_co answer, point 2 (not a reflow case): pub on main and at 1.0.0 (mcp_auth.rs:249), a querymt_agent::mcp_auth path; stays pub
+not_a_candidate	mcp_auth.rs	244	store::impl SecretStoreCredentialStore::new	1	user's dead_co answer: it was pub on main and at 1.0.0, so not a candidate; stays pub (it was listed as a dead_code stop by mistake)
+restored	session/provider.rs	971	ResolvedModel	16	E1 private_interfaces: named by a pub signature (point 4)

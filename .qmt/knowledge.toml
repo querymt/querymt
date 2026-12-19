@@ -1,7 +1,7 @@
 version = 1
 
 # Reviewed concept notes kept next to the crate they describe (execution, tools,
-# sessions, repository knowledge, profiles, config, delegation), plus the source
+# sessions, repository knowledge, profiles, config, delegation, mesh, providers), plus the source
 # files those notes explain. No exhaustive per-file inventory is
 # selected here; that is an optional comparison arm (see
 # crates/agent-knowledge/pilot/README.md).
@@ -12,7 +12,11 @@ version = 1
 
 [documents]
 include = [
-  "crates/agent-runtime/knowledge/*.md",
+  "crates/agent-kernel/knowledge/*.md",
+  "crates/agent-config/knowledge/*.md",
+  "crates/agent-mesh/knowledge/*.md",
+  "crates/agent-providers/knowledge/*.md",
+  "crates/agent-delegation/knowledge/*.md",
   "crates/agent-services/knowledge/*.md",
   "crates/agent-knowledge/knowledge/*.md",
   "crates/agent/knowledge/*.md",
@@ -23,10 +27,9 @@ exclude = []
 
 [code]
 include = [
-  "crates/agent-runtime/src/agent/execution/*.rs",
-  "crates/agent-runtime/src/agent/repository_delivery.rs",
-  "crates/agent-runtime/src/knowledge/*.rs",
-  "crates/agent-runtime/src/session/*.rs",
+  "crates/agent-kernel/src/agent/execution/*.rs",
+  "crates/agent-kernel/src/agent/repository_delivery.rs",
+  "crates/agent-kernel/src/session/*.rs",
   "crates/agent-core/src/session/*.rs",
   "crates/agent-services/src/session/*.rs",
   "crates/agent-services/src/tools/*.rs",
@@ -34,11 +37,30 @@ include = [
   "crates/agent-sqlite/src/session/sqlite_storage/*.rs",
   "crates/agent-knowledge/src/*.rs",
   "crates/agent/src/profiles.rs",
-  "crates/agent-runtime/src/profile_host.rs",
+  "crates/agent/src/profile_host.rs",
+  "crates/agent-kernel/src/profile_host.rs",
+  "crates/agent-kernel/src/extension/profile_binding.rs",
+  # The composition root's repository knowledge delivery extension.
+  "crates/agent/src/delivery.rs",
   "crates/agent-core/src/config/*.rs",
-  "crates/agent-runtime/src/config/*.rs",
+  "crates/agent-config/src/config/*.rs",
   "crates/agent-core/src/delegation/*.rs",
-  "crates/agent-runtime/src/delegation/*.rs",
+  "crates/agent-delegation/src/*.rs",
+  "crates/agent-mesh/src/lib.rs",
+  "crates/agent-mesh/src/extension.rs",
+  "crates/agent-mesh/src/node_manager.rs",
+  "crates/agent-mesh/src/endpoints.rs",
+  "crates/agent-mesh/src/peer_turn.rs",
+  "crates/agent-mesh/src/mesh_provider.rs",
+  "crates/agent-mesh/src/session_gateway.rs",
+  # The providers package: the seven files its note (providers.md) names as sources.
+  "crates/agent-providers/src/lib.rs",
+  "crates/agent-providers/src/ext_auth.rs",
+  "crates/agent-providers/src/ext_models.rs",
+  "crates/agent-providers/src/ext_recipes.rs",
+  "crates/agent-providers/src/model_inventory.rs",
+  "crates/agent-providers/src/recipes.rs",
+  "crates/agent-providers/src/recipe_downloads.rs",
   # querymt-gpui (the desktop app). src/ui alone is ~40k lines, so only the files
   # its notes explain are selected.
   "crates/querymt-gpui/Cargo.toml",
@@ -96,7 +118,7 @@ include = [
 # the config test module is large enough to bury the config note in search results.
 exclude = [
   "crates/agent-knowledge/src/evaluation.rs",
-  "crates/agent-runtime/src/config/tests.rs",
+  "crates/agent-config/src/config/tests.rs",
   # querymt-gpui test modules are large and would bury its notes.
   "crates/querymt-gpui/src/store/open_tests.rs",
   "crates/querymt-gpui/src/session/golden.rs",
@@ -107,7 +129,7 @@ exclude = [
 ]
 
 [orientation]
-entrypoints = ["crates/agent-runtime/knowledge/README.md", "crates/querymt-gpui/knowledge/README.md"]
+entrypoints = ["crates/agent-kernel/knowledge/README.md", "crates/querymt-gpui/knowledge/README.md"]
 # Specs stay searchable but are never attached unasked: their normative
 # wording matches ordinary requests and produced false cards.
 retrieval_only = ["openspec/specs/**"]

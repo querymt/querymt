@@ -1,0 +1,5 @@
+info: operations to perform:
+
+* add or update dependency querymt-workspace-hack v0.1.0 (at path crates/workspace-hack) to packages:
+   - querymt-provider-common (at path crates/provider-common)
+

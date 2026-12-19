@@ -1,0 +1,63 @@
+# fresh-worktree.sh; dry-run=0; worktree /Users/wiking/.qmt/worktrees/f75e5920a7749002/01a28855-bc14-7589-bef9-23b8419b0562; log /Users/wiking/.qmt/worktrees/f75e5920a7749002/01a28855-bc14-7589-bef9-23b8419b0562/openspec/changes/split-runtime-into-kernel-and-extensions/measure-10.1/raw-fresh.tsv; sccache log /Users/wiking/.qmt/worktrees/f75e5920a7749002/01a28855-bc14-7589-bef9-23b8419b0562/openspec/changes/split-runtime-into-kernel-and-extensions/measure-10.1/raw-fresh-sccache.txt
+# RUSTC_WRAPPER=sccache
+# no .cargo in /tmp/.cargo, /private/.cargo, /private/tmp/.cargo
+# PYO3_PYTHON=/opt/homebrew/bin/python3.15 (as in 8.10)
+# measuring worktree commit 71ca6ef17; git worktree list | wc -l = 39 (must be the same at the end)
+# pair old at 063141420
+# fresh build old1 at 063141420: worktree /tmp/m10-fresh-old1, empty target /tmp/m10-fresh-old1-target
+Filesystem      Size    Used   Avail Capacity iused ifree %iused  Mounted on
+/dev/disk3s5   926Gi   787Gi   109Gi    88%    9.4M  1.1G    1%   /System/Volumes/Data
+# wait_idle 11:47:28: load 3.96, processes: none, waited 0 s of 900 s
+# wait_idle 11:47:43: load 3.94, processes: none, waited 15 s of 900 s
+# wait_idle 11:47:58: load 3.53, processes: none, waited 30 s of 900 s
+# wait_idle 11:48:13: load 3.11, processes: none, waited 45 s of 900 s
+Preparing worktree (detached HEAD 063141420)
+HEAD is now at 063141420 QueryMT private baseline
+# fresh build old1 (063141420; output captured) starts 11:48:28
+# fresh build old2 at 063141420: worktree /tmp/m10-fresh-old2, empty target /tmp/m10-fresh-old2-target
+Filesystem      Size    Used   Avail Capacity iused ifree %iused  Mounted on
+/dev/disk3s5   926Gi   787Gi   109Gi    88%    9.4M  1.1G    1%   /System/Volumes/Data
+# wait_idle 11:51:59: load 5.33, processes: none, waited 0 s of 900 s
+# wait_idle 11:52:14: load 4.51, processes: none, waited 15 s of 900 s
+# wait_idle 11:52:29: load 3.95, processes: none, waited 30 s of 900 s
+# wait_idle 11:52:44: load 3.39, processes: none, waited 45 s of 900 s
+# wait_idle 11:52:59: load 3.16, processes: none, waited 60 s of 900 s
+Preparing worktree (detached HEAD 063141420)
+HEAD is now at 063141420 QueryMT private baseline
+# fresh build old2 (063141420; output captured) starts 11:53:14
+# pair head at 6a2b83714
+# fresh build head1 at 6a2b83714: worktree /tmp/m10-fresh-head1, empty target /tmp/m10-fresh-head1-target
+Filesystem      Size    Used   Avail Capacity iused ifree %iused  Mounted on
+/dev/disk3s5   926Gi   787Gi   110Gi    88%    9.4M  1.2G    1%   /System/Volumes/Data
+# wait_idle 11:56:44: load 5.71, processes: none, waited 0 s of 900 s
+# wait_idle 11:56:59: load 5.43, processes: none, waited 15 s of 900 s
+# wait_idle 11:57:14: load 5.28, processes: none, waited 30 s of 900 s
+# wait_idle 11:57:29: load 5.13, processes: none, waited 45 s of 900 s
+# wait_idle 11:57:44: load 4.52, processes: none, waited 60 s of 900 s
+# wait_idle 11:57:59: load 3.88, processes: none, waited 75 s of 900 s
+# wait_idle 11:58:14: load 3.92, processes: none, waited 90 s of 900 s
+# wait_idle 11:58:30: load 3.75, processes: none, waited 105 s of 900 s
+# wait_idle 11:58:45: load 3.44, processes: none, waited 120 s of 900 s
+# wait_idle 11:59:00: load 3.45, processes: none, waited 135 s of 900 s
+# wait_idle 11:59:15: load 3.28, processes: none, waited 150 s of 900 s
+# wait_idle 11:59:30: load 3.80, processes: none, waited 165 s of 900 s
+# wait_idle 11:59:45: load 3.26, processes: none, waited 180 s of 900 s
+# wait_idle 12:00:00: load 3.00, processes: none, waited 195 s of 900 s
+# wait_idle 12:00:15: load 3.12, processes: none, waited 210 s of 900 s
+Preparing worktree (detached HEAD 6a2b83714)
+HEAD is now at 6a2b83714 Record the read-only inventory of the provider-common traversal-exclude…
+# fresh build head1 (6a2b83714; output captured) starts 12:00:30
+# fresh build head2 at 6a2b83714: worktree /tmp/m10-fresh-head2, empty target /tmp/m10-fresh-head2-target
+Filesystem      Size    Used   Avail Capacity iused ifree %iused  Mounted on
+/dev/disk3s5   926Gi   787Gi   110Gi    88%    9.4M  1.2G    1%   /System/Volumes/Data
+# wait_idle 12:03:12: load 7.23, processes: none, waited 0 s of 900 s
+# wait_idle 12:03:27: load 5.92, processes: none, waited 15 s of 900 s
+# wait_idle 12:03:42: load 4.83, processes: none, waited 30 s of 900 s
+# wait_idle 12:03:57: load 4.51, processes: none, waited 45 s of 900 s
+# wait_idle 12:04:12: load 3.87, processes: none, waited 60 s of 900 s
+# wait_idle 12:04:27: load 3.37, processes: none, waited 75 s of 900 s
+# wait_idle 12:04:42: load 3.01, processes: none, waited 90 s of 900 s
+Preparing worktree (detached HEAD 6a2b83714)
+HEAD is now at 6a2b83714 Record the read-only inventory of the provider-common traversal-exclude…
+# fresh build head2 (6a2b83714; output captured) starts 12:04:58
+# done

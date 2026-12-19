@@ -3,8 +3,8 @@ id: pilot-sessions
 title: Session storage and history
 description: Session persistence traits, the SQLite backend, the three compaction layers, run leases and session location.
 tags: sessions, storage, sqlite, compaction, pruning, leases
-knowledge_paths: ["crates/agent-core/src/session/**", "crates/agent-runtime/src/session/**", "crates/agent-services/src/session/**", "crates/agent-sqlite/src/session/**"]
-knowledge_sources: ["crates/agent-services/src/session/run_lease.rs", "crates/agent-core/src/session/storage_backend.rs", "crates/agent-services/src/session/pruning.rs", "crates/agent-core/src/session/location.rs", "crates/agent-runtime/src/session/provider.rs"]
+knowledge_paths: ["crates/agent-core/src/session/**", "crates/agent-kernel/src/session/**", "crates/agent-services/src/session/**", "crates/agent-sqlite/src/session/**"]
+knowledge_sources: ["crates/agent-services/src/session/run_lease.rs", "crates/agent-core/src/session/storage_backend.rs", "crates/agent-services/src/session/pruning.rs", "crates/agent-core/src/session/location.rs", "crates/agent-kernel/src/session/provider.rs"]
 ---
 
 # Session storage and history
@@ -68,7 +68,7 @@ this node's journal copy and per-session rows; it returns a `RemoteCopyRemoval`
 bookmark, the local row and the journal copy in one transaction (`remove_session_journal_state`
 in `sqlite_storage/mod.rs`). `SessionStore::delete_message` deletes one message by id regardless of
 position. Both removal paths run through `remove_stored_copy`
-(`crates/agent-runtime/src/session/local_copy.rs`), which holds the session's remote-sync lock
+(`crates/agent-kernel/src/session/local_copy.rs`), which holds the session's remote-sync lock
 (`EventSink::lock_remote_sync`) in one spawned task, so a cancelled caller cannot release the lock
 mid-transaction. For a permanent delete it closes the ordered event stream first and reopens it
 if the delete fails; afterwards it drops the cached sync state, which also stops live appends
@@ -87,11 +87,11 @@ flight can write afterwards and recreate the local journal and cursor for the id
    40,000 tokens are protected (`PRUNE_PROTECT_TOKENS`), pruning happens only when at least
    20,000 tokens are prunable (`PRUNE_MINIMUM_TOKENS`), and the `skill` tool's outputs are
    never pruned (`PRUNE_PROTECTED_TOOLS`).
-3. **AI compaction** (`crates/agent-runtime/src/session/compaction.rs`) asks the model for a continuation
+3. **AI compaction** (`crates/agent-kernel/src/session/compaction.rs`) asks the model for a continuation
    summary when a request would pass the compaction ceiling (`session/context_budget.rs`) or the provider
    refuses one as too long; the summary request is itself shortened to fit the summarizing model's window
    (`session/summary_fit.rs`). Both are described in
-   [execution.md](../../agent-runtime/knowledge/execution.md), "Stages and steps" and "Compaction". `filter_to_effective_history`
+   [execution.md](../../agent-kernel/knowledge/execution.md), "Stages and steps" and "Compaction". `filter_to_effective_history`
    (`crates/agent-core/src/history.rs`) returns
    the messages from the last compaction onward; that suffix is what the model sees and
    what delivery state is rebuilt from.
@@ -100,7 +100,7 @@ flight can write afterwards and recreate the local journal and cursor for the id
 
 A local run holds an exclusive OS file lock on `<root>/<session_id>.lock`
 (`crates/agent-services/src/session/run_lease.rs`). The operating system releases it when the process dies, so
-an acquirable lease means no live process runs that session. `crates/agent-runtime/src/session/run_reconcile.rs`
+an acquirable lease means no live process runs that session. `crates/agent-kernel/src/session/run_reconcile.rs`
 closes a run that started but never completed, and whose lease is free, by journaling
 `run_completed` with outcome `interrupted` while holding the lease.
 
@@ -114,7 +114,7 @@ reference metadata; it does not attach to a session or read its history.
 
 ## Providers
 
-`SessionProvider` (`crates/agent-runtime/src/session/provider.rs`) builds the model provider.
+`SessionProvider` (`crates/agent-kernel/src/session/provider.rs`) builds the model provider.
 `build_provider_for_session` keeps a shared single-entry cache keyed by LLM config ID,
 provider node and mesh-fallback policy. Each `SessionHandle` has its own per-handle cache: it
 builds its provider once through `snapshot()` and `build_provider_snapshot`, without reading the
@@ -131,15 +131,27 @@ shared by every `SessionProvider`) that the open holds until `from_config` retur
 the future was dropped, so a run started after a cancelled one waits (cancellably) for that
 open instead of loading the same model a second time. The cache-hint probe
 (`with_default_cache_hints`) opens through the same path. The native-HTTP fallback that
-attaches the key resolver still calls `from_config` directly. The mesh quota estimate for a request (`ProviderSnapshot::quota_inputs`,
-`QuotaEstimate::for_chat` in `querymt-remote`) caps its reservation at the window the built provider
+attaches the key resolver still calls `from_config` directly.
+
+The kernel's provider has no mesh code of its own. Routing to another node goes through the
+`ProviderRoute` port (`crates/agent-kernel/src/extension/provider_route.rs`), installed with
+`set_provider_route`; the mesh package installs its `MeshRoute` the first time it reads its
+shared state (`crates/agent-mesh/src/mesh_provider.rs`). Without a route every build is local.
+With one, `is_local_node` decides whether `provider_node_id` names this node, `build_on_node`
+builds on the named peer, `fallback` looks for a provider missing locally on the mesh (only when
+`fallback_enabled`), and `has_mesh` sets the template's mesh flag. The mesh quota estimate for a
+request (`quota_inputs` on `ProviderSnapshot`, in `crates/agent-mesh/src/mesh_provider.rs`,
+and `QuotaEstimate::for_chat` in `querymt-remote`) caps its reservation at the window the built provider
 reports in its capabilities, else the catalog's limit (the profile fallback applies only when the
 catalog has no entry for the model); never at a value
 read from the provider's name or its raw configuration.
 
-The agent builder gives the provider its recipe service (`set_recipes`, shared by clones),
-which registers the trusted pinned builds as providers up front. A session on such a
-host-added provider whose trust was later withdrawn does not resolve: `explain_pinned_failure`
+Model selection is a port too: the recipes extension (`crates/agent-providers/src/ext_recipes.rs`)
+registers the trusted pinned builds as providers at install, before any session resolves a
+provider, and hands itself to the provider as its `ModelSelection`
+(`set_model_selection`, shared by clones; `crates/agent-kernel/src/extension/model_selection.rs`).
+The provider asks it which pinned artifact a host-added provider stands for
+(`pinned_artifact_of`). A session on such a host-added provider whose trust was later withdrawn does not resolve: `explain_pinned_failure`
 turns the unknown-provider error into one naming the pinned artifact and asking to trust it
 again, and `withdrawn_pin` also keeps that session from falling back to a mesh peer, since a
 pinned build runs nowhere else. `is_profile_model` tells whether a provider and model are the
@@ -163,6 +175,6 @@ user-declared `vars` (`SessionProvider::template_vars`, from `[agent.vars]`) tha
 configured prompt parts reference are resolved on the async side
 (`template::resolve_template_vars`: env, file and command sources) and handed to the template
 context; parts appended after the configured ones do not see them. See
-[config.md](../../agent-runtime/knowledge/config.md), "System prompts".
+[config.md](../../agent-config/knowledge/config.md), "System prompts".
 
-Related: [execution.md](../../agent-runtime/knowledge/execution.md) for when pruning and compaction run.
+Related: [execution.md](../../agent-kernel/knowledge/execution.md) for when pruning and compaction run.
