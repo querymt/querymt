@@ -883,6 +883,10 @@ impl LlamaCppConfig {
         let invalid = |msg: String| querymt::error::LLMError::InvalidRequest(msg);
         // A config parsed from JSON is checked while deserializing; one built in code is not.
         parse_override_tensor(&self.override_tensor).map_err(invalid)?;
+        if let Some(revision) = &self.revision {
+            querymt_provider_common::validate_hf_revision(revision)
+                .map_err(|e| invalid(e.to_string()))?;
+        }
         if let Some(speculative) = &self.speculative {
             speculative.params().map_err(invalid)?;
         }
@@ -1476,6 +1480,23 @@ fit_margin_mib = 2816
             properties.get("shards"),
             "`ple` is declared like `shards`, so pruning keeps it"
         );
+    }
+
+    /// `revision` becomes a path in the Hugging Face cache: it is checked before anything is
+    /// resolved or downloaded.
+    #[test]
+    fn revision_is_validated_before_loading() {
+        let with = |revision: &str| LlamaCppConfig {
+            model: "m.gguf".into(),
+            revision: Some(revision.into()),
+            ..LlamaCppConfig::default()
+        };
+        let err = with("../../etc")
+            .validate_load_options()
+            .unwrap_err()
+            .to_string();
+        assert!(err.contains("invalid Hugging Face revision"), "{err}");
+        assert!(with("refs/pr/5").validate_load_options().is_ok());
     }
 
     #[test]

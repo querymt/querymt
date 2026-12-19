@@ -66,15 +66,25 @@ fn repo_dir(root: &Path, repo: &str) -> PathBuf {
 
 /// The commit `revision` names in the cache at `root`: the revision itself when it is a full
 /// commit hash, else the commit the cache records in `refs/<revision>`. `None` when the cache
-/// has no such ref.
+/// has no such ref, when `revision` is not a valid revision ([`crate::validate_hf_revision`]:
+/// it is joined to the cache path) or when the ref holds anything but a full commit hash (it
+/// names the snapshot directory).
 pub(crate) fn cached_commit(root: &Path, repo: &str, revision: &str) -> Option<String> {
-    let is_commit = revision.len() == 40 && revision.bytes().all(|b| b.is_ascii_hexdigit());
-    if is_commit {
+    if crate::is_commit_hash(revision) {
         return Some(revision.to_string());
+    }
+    if let Err(err) = crate::validate_hf_revision(revision) {
+        log::warn!("not reading the cache of {repo}: {err}");
+        return None;
     }
     let recorded =
         std::fs::read_to_string(repo_dir(root, repo).join("refs").join(revision)).ok()?;
-    Some(recorded.trim().to_string())
+    let commit = recorded.trim();
+    if !crate::is_commit_hash(commit) {
+        log::warn!("ignoring refs/{revision} of {repo} in the Hugging Face cache: not a commit");
+        return None;
+    }
+    Some(commit.to_string())
 }
 
 /// Repository-relative paths of the files in the cached snapshot of `revision` (`main` when
@@ -445,6 +455,49 @@ mod tests {
         assert!(found.ends_with("snapshots/abc/sub/m.gguf"));
         assert!(cached_hf_file_in(root.path(), "o/r", "other.gguf").is_none());
         assert!(cached_hf_file_in(root.path(), "o/other", "sub/m.gguf").is_none());
+    }
+
+    /// A revision is joined to the cache path: one that could leave the repository's `refs`
+    /// folder is not read, and a ref is used as a snapshot directory only when it holds a
+    /// commit.
+    #[test]
+    fn revisions_and_refs_are_checked_before_they_become_paths() {
+        let commit = "29b3d2c34632b7d5f2df1a915c00cba1657d00b2";
+        let root = tempfile::tempdir().unwrap();
+        let repo = root.path().join("models--o--r");
+        std::fs::create_dir_all(repo.join("snapshots").join(commit)).unwrap();
+        std::fs::write(repo.join("snapshots").join(commit).join("m.gguf"), b"x").unwrap();
+        std::fs::create_dir_all(repo.join("refs/pr")).unwrap();
+        std::fs::write(repo.join("refs/pr/5"), format!("{commit}\n")).unwrap();
+        // A file outside `refs` that a `..` revision would reach.
+        std::fs::write(repo.join("outside"), commit).unwrap();
+        std::fs::write(repo.join("refs/bad"), "../../../etc").unwrap();
+
+        let commit_of = |revision| cached_commit(root.path(), "o/r", revision);
+        assert_eq!(
+            commit_of("pr/5").as_deref(),
+            Some(commit),
+            "`/` inside is a ref name"
+        );
+        assert_eq!(commit_of(commit).as_deref(), Some(commit));
+        for bad in [
+            "../outside",
+            "pr/../../outside",
+            "/etc/passwd",
+            "a\\b",
+            "a\0b",
+            "",
+            "pr//5",
+        ] {
+            assert_eq!(commit_of(bad), None, "{bad:?}");
+            assert!(crate::validate_hf_revision(bad).is_err(), "{bad:?}");
+        }
+        assert_eq!(commit_of("bad"), None, "a ref that holds no commit");
+        assert!(cached_hf_file_at(root.path(), "o/r", "m.gguf", Some("bad")).is_none());
+        assert!(cached_hf_file_at(root.path(), "o/r", "m.gguf", Some("pr/5")).is_some());
+        for good in ["main", "v1.2", "refs/pr/5", "release/2026-12", commit] {
+            assert!(crate::validate_hf_revision(good).is_ok(), "{good}");
+        }
     }
 
     #[test]

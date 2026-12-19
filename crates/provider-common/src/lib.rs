@@ -68,6 +68,29 @@ pub fn validate_hf_tag(tag: &str) -> Result<(), ModelRefError> {
     }
 }
 
+/// Check a Hugging Face revision (branch, tag or commit) before it is used as a path in the
+/// cache, where a branch or tag is read from `refs/<revision>`. Git ref names may contain `/`
+/// (`refs/pr/5`), so `/` is allowed inside; a revision that is empty, starts with `/`, has an
+/// empty, `.` or `..` component, or contains a backslash or a NUL is refused.
+pub fn validate_hf_revision(revision: &str) -> Result<(), ModelRefError> {
+    let bad_component = revision
+        .split('/')
+        .any(|part| part.is_empty() || part == "." || part == "..");
+    if revision.is_empty() || bad_component || revision.contains(['\\', '\0']) {
+        return Err(ModelRefError::Invalid(format!(
+            "invalid Hugging Face revision {revision:?}: a branch, tag or commit may not be \
+             empty, start with '/', contain an empty, '.' or '..' path component, a backslash \
+             or a NUL"
+        )));
+    }
+    Ok(())
+}
+
+/// Whether `text` is a full commit hash: 40 hexadecimal digits.
+pub fn is_commit_hash(text: &str) -> bool {
+    text.len() == 40 && text.bytes().all(|b| b.is_ascii_hexdigit())
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct HfFileRef {
     pub repo: String,

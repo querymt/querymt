@@ -586,6 +586,11 @@ fn parse_model(table: &mut Table) -> Result<ModelSpec, RecipeError> {
         }
     };
     let revision = take_string(&mut model, "model", "revision", 1, 256)?;
+    if let Some(revision) = &revision
+        && let Err(err) = querymt_provider_common::validate_hf_revision(revision)
+    {
+        return Err(RecipeError::new("model.revision", err.to_string()));
+    }
     let size_bytes = take_positive_int(&mut model, "model", "size_bytes")?;
     expect_no_keys(&model, "model")?;
     Ok(ModelSpec {
@@ -1184,6 +1189,30 @@ mod variant_tests {
             e.message.contains("fast") && e.message.contains("instruct"),
             "{e}"
         );
+    }
+
+    /// `[model] revision` becomes a path in the Hugging Face cache (`refs/<revision>`): one that
+    /// could leave it is refused; ref names with `/` are not.
+    #[test]
+    fn revision_that_could_leave_the_cache_is_refused() {
+        let with = |revision: &str| {
+            Recipe::parse(&doc("").replace(
+                "[model]\n",
+                &format!("[model]\nrevision = {}\n", toml::Value::from(revision)),
+            ))
+        };
+        for bad in ["../x", "a/../../b", "/abs", "a\\b", "a\u{0}b"] {
+            let err = with(bad).unwrap_err();
+            assert_eq!(err.key, "model.revision", "{bad:?}");
+        }
+        for good in [
+            "main",
+            "refs/pr/5",
+            "v1.0",
+            "29b3d2c34632b7d5f2df1a915c00cba1657d00b2",
+        ] {
+            assert!(with(good).is_ok(), "{good}");
+        }
     }
 
     #[test]
