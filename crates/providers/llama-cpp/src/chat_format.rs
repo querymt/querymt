@@ -247,13 +247,18 @@ fn extract_tool_calls(text: &str, tools: &[Tool]) -> (Option<Vec<ToolCall>>, Str
     }
     remaining.push_str(&text[cursor..]);
 
+    // FunctionGemma and Gemma 4 calls are cut out where their parsers end them: a value may
+    // hold the closing marker, which `strip_tool_blocks` would take for the end of the call.
+    let (function_gemma_calls, remaining) = extract_function_gemma_tool_calls(&remaining, tools);
+    let (gemma4_calls, remaining) = extract_gemma4_tool_calls(&remaining);
+
     let mut calls = Vec::new();
     calls.extend(extract_qwen_json_tool_calls(&remaining));
     calls.extend(qwen_calls);
     calls.extend(extract_ministral_tool_calls(&remaining));
     calls.extend(extract_lfm2_tool_calls(&remaining));
-    calls.extend(extract_function_gemma_tool_calls(&remaining, tools));
-    calls.extend(extract_gemma4_tool_calls(&remaining));
+    calls.extend(function_gemma_calls);
+    calls.extend(gemma4_calls);
     ((!calls.is_empty()).then_some(calls), remaining)
 }
 
@@ -590,6 +595,9 @@ pub(crate) mod muse {
     pub(crate) const SELF: &str = "self";
     /// The recipient of the answer; a message without one is for the user too.
     pub(crate) const USER: &str = "user";
+    /// The recipient of user-visible updates written while the turn goes on, before or between
+    /// tool calls (Muse Glimmer 1.5; llama.cpp's Muse Spark parser reads them as content).
+    pub(crate) const COMMENTARY: &str = "commentary";
 
     /// Whether a chat template is Muse Glimmer's, by llama.cpp's test in `common/chat.cpp`.
     pub(crate) fn is_muse(template: &str) -> bool {
@@ -1264,13 +1272,17 @@ fn parse_lfm2_call(raw: &str) -> Option<ToolCall> {
 }
 
 /// Extract complete `<start_function_call>..<end_function_call>` calls.
-fn extract_function_gemma_tool_calls(text: &str, tools: &[Tool]) -> Vec<ToolCall> {
+/// The FunctionGemma calls in `text`, and `text` without them.
+fn extract_function_gemma_tool_calls(text: &str, tools: &[Tool]) -> (Vec<ToolCall>, String) {
     const OPEN: &str = "<start_function_call>";
     const CLOSE: &str = "<end_function_call>";
     let mut calls = Vec::new();
+    let mut remaining = String::with_capacity(text.len());
+    let mut kept = 0;
     let mut pos = 0;
     while let Some(rel) = text[pos..].find(OPEN) {
-        let body_start = pos + rel + OPEN.len();
+        let open_at = pos + rel;
+        let body_start = open_at + OPEN.len();
         let Some((call, end)) = parse_gemma_call_body(text, body_start, tools) else {
             pos = body_start;
             continue;
@@ -1281,9 +1293,12 @@ fn extract_function_gemma_tool_calls(text: &str, tools: &[Tool]) -> Vec<ToolCall
             continue;
         }
         calls.push(call);
+        remaining.push_str(&text[kept..open_at]);
         pos = close_at + CLOSE.len();
+        kept = pos;
     }
-    calls
+    remaining.push_str(&text[kept..]);
+    (calls, remaining)
 }
 
 /// Parse `call:NAME{key:<escape>VALUE<escape>,..}` starting at `start`.
@@ -1346,13 +1361,17 @@ fn parse_gemma_call_body(text: &str, start: usize, tools: &[Tool]) -> Option<(To
     ))
 }
 
-fn extract_gemma4_tool_calls(text: &str) -> Vec<ToolCall> {
+/// The Gemma 4 calls in `text`, and `text` without them.
+fn extract_gemma4_tool_calls(text: &str) -> (Vec<ToolCall>, String) {
     const OPEN: &str = "<|tool_call>";
     const CLOSE: &str = "<tool_call|>";
     let mut calls = Vec::new();
+    let mut remaining = String::with_capacity(text.len());
+    let mut kept = 0;
     let mut pos = 0;
     while let Some(rel) = text[pos..].find(OPEN) {
-        let body_start = pos + rel + OPEN.len();
+        let open_at = pos + rel;
+        let body_start = open_at + OPEN.len();
         pos = body_start;
         let at = skip_ws(text, body_start);
         let Some(rest) = text[at..].strip_prefix("call:") else {
@@ -1379,9 +1398,12 @@ fn extract_gemma4_tool_calls(text: &str) -> Vec<ToolCall> {
                 arguments: args.to_string(),
             },
         });
+        remaining.push_str(&text[kept..open_at]);
         pos = close_at + CLOSE.len();
+        kept = pos;
     }
-    calls
+    remaining.push_str(&text[kept..]);
+    (calls, remaining)
 }
 
 fn strip_tool_blocks(text: &str) -> String {
@@ -1696,12 +1718,17 @@ mod tests {
 
     #[test]
     fn detects_muse_glimmer_from_gguf_template() {
-        // tokenizer.chat_template from unsloth/Muse-Glimmer-30B-GGUF, revision faa5b025.
-        let template = include_str!("../tests/fixtures/muse-glimmer-30b.jinja");
-        assert_eq!(
-            ToolFormat::detect(template, None, None),
-            Some(ToolFormat::MuseGlimmer)
-        );
+        // tokenizer.chat_template from unsloth/Muse-Glimmer-30B-GGUF, revision faa5b025, and
+        // from unsloth/Muse-Glimmer-1.5-30B-GGUF, revision 29b3d2c3 (adds `to=commentary`).
+        for template in [
+            include_str!("../tests/fixtures/muse-glimmer-30b.jinja"),
+            include_str!("../tests/fixtures/muse-glimmer-1.5-30b.jinja"),
+        ] {
+            assert_eq!(
+                ToolFormat::detect(template, None, None),
+                Some(ToolFormat::MuseGlimmer)
+            );
+        }
     }
 
     #[test]
@@ -1749,6 +1776,26 @@ mod tests {
         assert_eq!(answer.thinking.as_deref(), Some("Easy."));
         assert_eq!(answer.content, "391");
         assert!(answer.tool_calls.is_none());
+
+        // Muse Glimmer 1.5 tells the user what it is doing before a call: that is content.
+        let commentary = parse_assistant_format_with_tools(
+            concat!(
+                " to=self<|message|>List it.<|eom|>",
+                "<|start|>assistant to=commentary<|message|>Listing the directory.<|eom|>",
+                "<|start|>assistant to=glob<|message|><atem:function_calls>\n",
+                "<atem:invoke name=\"glob\">\n</atem:invoke>\n</atem:function_calls>",
+            ),
+            ReasoningFormat::MuseGlimmer,
+            false,
+            &[sample_tool()],
+        );
+        assert_eq!(commentary.thinking.as_deref(), Some("List it."));
+        assert_eq!(commentary.content, "Listing the directory.");
+        let calls = commentary
+            .tool_calls
+            .expect("the call after the commentary");
+        assert_eq!(calls.len(), 1);
+        assert_eq!(calls[0].function.name, "glob");
     }
 
     #[test]
@@ -2086,6 +2133,44 @@ mod tests {
         let args: Value = serde_json::from_str(&calls[0].function.arguments).unwrap();
         assert_eq!(args["path"], "a.py");
         assert_eq!(args["content"], "if a < b, c: {d}");
+    }
+
+    #[test]
+    fn text_next_to_calls_keeps_no_call_syntax_when_a_value_holds_the_closing_marker() {
+        let function_gemma = concat!(
+            "Writing it.",
+            "<start_function_call>call:write_file{path:<escape>a.md<escape>,",
+            "content:<escape>ends with <end_function_call> here<escape>}<end_function_call>",
+            " Done.",
+        );
+        let parsed = parse_assistant_format_with_tools(
+            function_gemma,
+            ReasoningFormat::ThinkTags,
+            false,
+            &[write_file_tool()],
+        );
+        assert_eq!(parsed.content, "Writing it. Done.");
+        let calls = parsed.tool_calls.unwrap();
+        let args: Value = serde_json::from_str(&calls[0].function.arguments).unwrap();
+        assert_eq!(args["content"], "ends with <end_function_call> here");
+
+        let gemma4 = concat!(
+            "Writing it.",
+            "<|tool_call>call:write_file{path:<|\"|>a.md<|\"|>,",
+            "content:<|\"|>ends with <tool_call|> here<|\"|>}<tool_call|>",
+            " Done.",
+        );
+        let parsed = parse_assistant_format_with_state(
+            gemma4,
+            ReasoningFormat::GemmaChannel {
+                implicit_leading_reasoning_prefix: false,
+            },
+            false,
+        );
+        assert_eq!(parsed.content, "Writing it. Done.");
+        let calls = parsed.tool_calls.unwrap();
+        let args: Value = serde_json::from_str(&calls[0].function.arguments).unwrap();
+        assert_eq!(args["content"], "ends with <tool_call|> here");
     }
 
     #[test]
