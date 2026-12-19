@@ -29,7 +29,6 @@ pub(crate) mod model_picker;
 mod nav;
 mod preview;
 mod profile_select;
-mod quote_pill;
 pub(crate) mod segment_bar;
 mod selectable;
 mod session_pane;

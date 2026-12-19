@@ -899,8 +899,8 @@ struct KeptInner {
     /// Bumped whenever `find` changes, so views repaint their highlights.
     find_generation: u64,
     /// The quotable view the left button was last released in, since the
-    /// last press: it holds the end of the selection and draws the Quote
-    /// pill (design D4).
+    /// last press: it holds the end of the selection, and its text menu
+    /// offers Quote (design D4).
     quote_end: Option<SharedString>,
 }
 
@@ -1031,7 +1031,7 @@ impl Kept {
         }
     }
 
-    /// The view that draws the Quote pill: `id` holds the end of the
+    /// The view whose text menu offers Quote: `id` holds the end of the
     /// selection, or none does.
     fn set_quote_end(&self, id: Option<SharedString>) {
         self.0.borrow_mut().quote_end = id;
@@ -1253,8 +1253,8 @@ pub struct KeptMarkdown {
     motion: Option<TextViewMotion>,
     sources: SourceShown,
     references: Option<ReferenceLinks>,
-    /// The pane that quotes a selection of this view (an agent reply in a
-    /// session that takes prompts).
+    /// The pane that quotes a selection of this view (an agent reply or a
+    /// user message, in a session that takes prompts).
     quote: Option<WeakEntity<super::session_pane::SessionPane>>,
 }
 
@@ -1275,8 +1275,8 @@ impl KeptMarkdown {
         self
     }
 
-    /// Its selection can be quoted into `pane`'s session (Quote pill and
-    /// menu items); `None` keeps it plain.
+    /// Its selection can be quoted into `pane`'s session (the text menu's
+    /// Quote); `None` keeps it plain.
     pub(super) fn quotable(
         mut self,
         pane: Option<WeakEntity<super::session_pane::SessionPane>>,
@@ -1313,15 +1313,6 @@ impl RenderOnce for KeptMarkdown {
         let state = self.kept.state(&self.id, text, cx);
         let menu = super::text_menu::menu_for(&self.id, window, cx);
         let quote = self.quote.clone();
-        if quote.is_some() {
-            // The pill sits at the caret box of the selection's end, which
-            // only a hit-testable view keeps.
-            state.update(cx, |state, cx| state.set_hit_testable(true, cx));
-        }
-        let pill = quote
-            .clone()
-            .filter(|_| self.kept.is_quote_end(&self.id))
-            .and_then(|pane| super::quote_pill::pill(&state, pane, &self.p, cx));
         let (kept, end_id) = (self.kept.clone(), self.id.clone());
         // The state stores the link handler: it holds the state weakly.
         let id = self.id.clone();
@@ -1362,10 +1353,9 @@ impl RenderOnce for KeptMarkdown {
                     kept.set_quote_end(None);
                 }
             })
-            .capture_any_mouse_up(move |ev, window, _| {
+            .capture_any_mouse_up(move |ev, _, _| {
                 if ev.button == MouseButton::Left && quotable {
                     quote_kept.set_quote_end(Some(end_id.clone()));
-                    window.refresh();
                 }
             })
             .on_mouse_up(MouseButton::Right, move |ev, window, cx| {
@@ -1381,7 +1371,6 @@ impl RenderOnce for KeptMarkdown {
                 );
             })
             .children(menu)
-            .children(pill)
     }
 }
 

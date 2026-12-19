@@ -1,4 +1,4 @@
-//! Quotes of agent replies in the session pane (change `add-message-quotes`):
+//! Quotes of messages in the session pane (change `add-message-quotes`):
 //! adding one from a selection, the dock's count pill and the list of
 //! pending quotes with their comments (design D6).
 
@@ -14,26 +14,11 @@ pub(crate) struct QuoteComment {
     _edits: Subscription,
 }
 
-impl QuoteComment {
-    /// The comment input has the keyboard (tests).
-    #[cfg(test)]
-    pub(crate) fn is_focused(&self, window: &Window, cx: &App) -> bool {
-        Focusable::focus_handle(&self.input, cx).is_focused(window)
-    }
-}
-
 impl SessionPane {
-    /// Add `text` as a pending quote of the shown session. With `comment`,
-    /// the quotes list opens with the new quote's comment focused; without,
-    /// nothing else changes. Nothing for a blank text or a session that
-    /// takes no prompts.
-    pub(crate) fn quote(
-        &mut self,
-        text: &str,
-        comment: bool,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
+    /// Add `text` as a pending quote of the shown session, without a comment
+    /// (it is written in the quotes list). Nothing for a blank text or a
+    /// session that takes no prompts.
+    pub(crate) fn quote(&mut self, text: &str, cx: &mut Context<Self>) {
         let text = text.trim();
         if text.is_empty() || !self.takes_quotes(cx) {
             return;
@@ -41,15 +26,8 @@ impl SessionPane {
         let Some(key) = self.key(cx) else {
             return;
         };
-        let id = self
-            .store
+        self.store
             .update(cx, |s, cx| s.add_quote(&key, text.to_owned(), cx));
-        if comment {
-            self.chrome.quotes_open = true;
-            self.chrome.waiting_open = false;
-            let input = self.comment_input(&key, id, window, cx);
-            input.update(cx, |s, cx| s.focus(window, cx));
-        }
         cx.notify();
     }
 

@@ -1,15 +1,14 @@
-# Previews of quoting an agent reply (change `add-message-quotes`): the
-# Quote pill with its tooltip, the text menu with the Quote items, and the
-# list of pending quotes with one commented and one plain quote.
+# Previews of quoting a message (change `add-message-quotes`): the text
+# menu with Quote, and the list of pending quotes with one commented and one
+# plain quote.
 version = 1
 name = "message-quotes"
 fps = 30
 size = [1280, 800]
 theme = "dark"
 accent = "orange"
-# 129: the pill and its tooltip; 210: the list with a commented and a plain
-# quote; 258: the text menu with the Quote items.
-stills = [129, 210, 258]
+# 120: the text menu (Copy, Select all, Quote); 240: the quotes list.
+stills = [120, 240]
 
 [world]
 kind = "fixture"
@@ -55,43 +54,66 @@ drag = { from = { at = [356, 158] }, to = { at = [641, 158] } }
 caption = "Select part of a reply"
 
 [[step]]
-at = 3.3
-hover = "quote-pill"
+at = 3.4
+right_click = { at = [500, 158] }
+caption = "Quote it from the text menu"
+
+[[step]]
+at = 4.3
+press = "down"
+
+[[step]]
+at = 4.4
+press = "down"
 
 [[step]]
 at = 4.5
-click = "quote-pill"
-alt = true
-caption = "Alt+click: a quote without a comment"
+press = "down"
+
+[[step]]
+at = 4.6
+press = "enter"
 
 [[step]]
 at = 5.0
 drag = { from = { at = [356, 192] }, to = { at = [702, 192] } }
 
 [[step]]
-at = 5.4
-# A raw click: the pill is drawn under the end of the selection.
-click = { at = [741, 221] }
-caption = "Click: a quote with a comment"
+at = 5.3
+right_click = { at = [500, 192] }
 
 [[step]]
 at = 5.6
+press = "down"
+
+[[step]]
+at = 5.7
+press = "down"
+
+[[step]]
+at = 5.8
+press = "down"
+
+[[step]]
+at = 5.9
+press = "enter"
+
+[[step]]
+at = 6.3
+# The count pill by the composer opens the list.
+click = { at = [378, 635] }
+caption = "Comment on a quote in the list"
+
+[[step]]
+at = 6.6
+# The first quote's comment field.
+click = { at = [430, 512] }
+
+[[step]]
+at = 6.8
 type = "No server to run, so SQLite fits."
 cps = 40
 
 [[step]]
-at = 7.2
-press = "escape"
-
-[[step]]
-at = 7.5
-drag = { from = { at = [356, 227] }, to = { at = [751, 227] } }
-
-[[step]]
-at = 7.9
-right_click = { at = [550, 227] }
-caption = "Or from the text menu"
-
-[[step]]
-at = 9.0
+at = 8.5
 end = true

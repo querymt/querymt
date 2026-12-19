@@ -585,8 +585,6 @@ pub(super) struct RawStep {
     /// `false` on a `click`: the cursor goes there and clicks, but the
     /// composition does not zoom to it (a click that only navigates).
     pub zoom: Option<bool>,
-    /// `true` on a `click`: Alt (Option) is held.
-    pub alt: Option<bool>,
 
     pub wait: Option<f64>,
     #[serde(rename = "type")]
@@ -721,8 +719,6 @@ pub(super) struct Step {
     pub caption: Option<String>,
     /// Whether a click is zoomed to (`true` unless the step says `zoom = false`).
     pub zoom: bool,
-    /// Whether a click holds Alt (Option) (`alt = true`).
-    pub alt: bool,
     /// Seconds from the start.
     pub start: f64,
     /// Seconds from the start, when a `wait`, `type` or `stream` ends.
@@ -1035,9 +1031,6 @@ fn resolve(scene: Scene, agent_env: Option<&str>) -> Result<Resolved, String> {
         if raw.zoom.is_some() && !matches!(action, Action::Click(_)) {
             return Err(step_err(index, "zoom", "only goes with `click`"));
         }
-        if raw.alt.is_some() && !matches!(action, Action::Click(_)) {
-            return Err(step_err(index, "alt", "only goes with `click`"));
-        }
         let window = raw.window.unwrap_or_default();
         match action {
             Action::QuickOpen => panel_open = true,
@@ -1077,7 +1070,6 @@ fn resolve(scene: Scene, agent_env: Option<&str>) -> Result<Resolved, String> {
             window,
             caption: raw.caption.clone(),
             zoom: raw.zoom.unwrap_or(true),
-            alt: raw.alt.unwrap_or(false),
             start,
             end,
             frame: to_frame(start, scene.fps),
@@ -1591,18 +1583,6 @@ end = true
             r.steps[0].action,
             Action::RightClick(Target::Selector("label:\"Quote\"".into()))
         );
-    }
-
-    #[test]
-    fn alt_only_goes_with_click() {
-        let r = parse(&one_step("click = \"a\"\nalt = true"), None).unwrap();
-        assert!(r.steps[0].alt);
-        let r = parse(&one_step("click = \"a\""), None).unwrap();
-        assert!(!r.steps[0].alt, "no Alt unless a click says so");
-        for other in ["hover = \"a\"", "right_click = \"a\"", "press = \"enter\""] {
-            let e = err(&one_step(&format!("{other}\nalt = true")));
-            assert!(e.contains("alt") && e.contains("click"), "{e}");
-        }
     }
 
     #[test]

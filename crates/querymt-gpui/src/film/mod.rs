@@ -1157,19 +1157,10 @@ fn drag(film: &mut Film, handle: AnyWindowHandle, from: [f32; 2], to: [f32; 2]) 
     }
 }
 
-/// A click, right click, hover or scroll at a point, as raw mouse events;
-/// `alt`: Alt (Option) is held.
-fn dispatch_at(
-    window: &mut gpui_kit::Window,
-    cx: &mut gpui_kit::App,
-    (at, alt): ([f32; 2], bool),
-    what: &Action,
-) {
+/// A click, right click, hover or scroll at a point, as raw mouse events.
+fn dispatch_at(window: &mut gpui_kit::Window, cx: &mut gpui_kit::App, at: [f32; 2], what: &Action) {
     let position = point(px(at[0]), px(at[1]));
-    let modifiers = Modifiers {
-        alt,
-        ..Modifiers::default()
-    };
+    let modifiers = Modifiers::default();
     let mut send = |event: PlatformInput| {
         window.dispatch_event(event, cx);
     };
@@ -1505,14 +1496,11 @@ fn apply_step(
             let (rect, placement) = resolve(film, target);
             event = place_event(event, target, rect, placement);
             let handle = film.handle_of(step.window);
-            let alt = step.alt;
             film.with_window(handle, |window, cx| match target {
-                // Alt needs the modifiers of raw events.
-                Target::Id(_) if alt => dispatch_at(window, cx, (centre(rect), alt), &step.action),
                 Target::Id(id) if click => window.click(element_id(id), cx),
                 Target::Id(id) => window.hover(element_id(id), cx),
-                Target::Selector(_) => dispatch_at(window, cx, (centre(rect), alt), &step.action),
-                Target::Point { point } => dispatch_at(window, cx, (*point, alt), &step.action),
+                Target::Selector(_) => dispatch_at(window, cx, centre(rect), &step.action),
+                Target::Point { point } => dispatch_at(window, cx, *point, &step.action),
             });
         }
         Action::RightClick(target) => {
@@ -1525,7 +1513,7 @@ fn apply_step(
             };
             let handle = film.handle_of(step.window);
             film.with_window(handle, |window, cx| {
-                dispatch_at(window, cx, (at, false), &step.action)
+                dispatch_at(window, cx, at, &step.action)
             });
         }
         Action::Drag(spec) => {
@@ -1551,8 +1539,8 @@ fn apply_step(
                     ScrollDelta::Pixels(point(px(spec.dx), px(spec.dy))),
                     cx,
                 ),
-                Target::Selector(_) => dispatch_at(window, cx, (centre(rect), false), &step.action),
-                Target::Point { point } => dispatch_at(window, cx, (*point, false), &step.action),
+                Target::Selector(_) => dispatch_at(window, cx, centre(rect), &step.action),
+                Target::Point { point } => dispatch_at(window, cx, *point, &step.action),
             });
         }
         Action::QuickOpen => {

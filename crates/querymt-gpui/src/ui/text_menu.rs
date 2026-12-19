@@ -1,6 +1,6 @@
-//! The transcript's right-click menu: Copy (with a selection), Quote and
-//! Quote with comment (with a selection that ends in an agent reply) and
-//! Select all on text, and Open link / Copy link on a link.
+//! The transcript's right-click menu: Copy (with a selection), Select all
+//! and Quote (with a selection that ends in a message) on text, and
+//! Open link / Copy link on a link.
 //!
 //! It opens on the right button's release: a link only reports itself then
 //! (to [`TextView::on_link_click`]), and the menu needs to know whether it
@@ -42,7 +42,7 @@ pub(super) enum MenuLink {
 
 /// Open the menu of text view `view` (whose state is `state`) at `at`; `link`
 /// is the link it was opened on, `quote` the pane that quotes the selection
-/// when it ends in this view and the view is an agent reply.
+/// when it ends in this view and the view is a message (agent or user).
 pub(crate) fn open(
     view: SharedString,
     state: Entity<TextViewState>,
@@ -95,7 +95,8 @@ pub(crate) fn open(
                 )
                 .separator();
         }
-        if !selected.trim().is_empty() {
+        let blank = selected.trim().is_empty();
+        if !blank {
             let copy = selected.clone();
             menu = menu.item(
                 PopupMenuItem::new("Copy")
@@ -104,32 +105,28 @@ pub(crate) fn open(
                         cx.write_to_clipboard(ClipboardItem::new_string(copy.clone()))
                     }),
             );
-            if let Some(pane) = &quote {
-                // "Quote" as Alt+click on the pill, "Quote with comment"
-                // as a plain click.
-                let item = |label: &'static str, comment: bool| {
-                    let (pane, text) = (pane.clone(), selected.clone());
-                    PopupMenuItem::new(label)
-                        .icon(Icon::new(IconName::Quote))
-                        .on_click(move |_, window, cx| {
-                            let _ =
-                                pane.update(cx, |pane, cx| pane.quote(&text, comment, window, cx));
-                            TextSelection::clear(window, cx);
-                        })
-                };
-                menu = menu
-                    .item(item("Quote", false))
-                    .item(item("Quote with comment", true));
-            }
         }
-        menu.item(
+        menu = menu.item(
             PopupMenuItem::new("Select all")
                 .icon(Icon::new(IconName::TextCursor))
                 .on_click(move |_, window, cx| {
                     TextSelection::clear(window, cx);
                     let _ = state.update(cx, |state, cx| state.select_all(cx));
                 }),
-        )
+        );
+        // Quote adds the selection to the session's pending quotes; its
+        // comment is written in their list.
+        if let Some(pane) = quote.filter(|_| !blank) {
+            menu = menu.item(
+                PopupMenuItem::new("Quote")
+                    .icon(Icon::new(IconName::Quote))
+                    .on_click(move |_, window, cx| {
+                        let _ = pane.update(cx, |pane, cx| pane.quote(&selected, cx));
+                        TextSelection::clear(window, cx);
+                    }),
+            );
+        }
+        menu
     });
     menu.focus_handle(cx).focus(window, cx);
     let dismiss = window.subscribe(&menu, cx, |menu, _: &DismissEvent, window, cx| {
