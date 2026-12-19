@@ -94,10 +94,11 @@ Install the Dioxus CLI, exactly version 0.7.10 (the version of `subsecond` that 
 
 ```bash
 cargo binstall dioxus-cli@0.7.10        # or: cargo install dioxus-cli@0.7.10 --locked
+nix profile install nixpkgs#dioxus-cli
 ```
 
 A bare `dx` on `PATH` can be another tool (Deno installs a `dx`). The script therefore uses
-`$QMT_DX`, else `~/.cargo/bin/dx`, and exits with the install hint if that is not 0.7.10.
+`$QMT_DX`, else `~/.cargo/bin/dx`, else `dx` on PATH, and exits with the install hint if that is not 0.7.10.
 
 Run it from the repository root; arguments go to the app, like `cargo r-gpui`:
 
