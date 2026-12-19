@@ -26,7 +26,7 @@ See proposal.md (Why). All of the work is in `querymt-gpui`. The current code al
 ## Goals / Non-Goals
 
 **Goals:**
-- Reuse the app's own controls: the `halo_pill` dock bubble, the waiting-list row layout, `kit::copy_button`, `kit::wrap_tip` with a key hint, and the `PopupMenu` of `text_menu`.
+- Reuse the app's own controls: the `halo_pill` dock bubble, the waiting-list row layout, `kit::copy_button`, `kit::wrap_tip`, and the `PopupMenu` of `text_menu`.
 - Keep the whole feature client-side. The prompt keeps its wire shape (one text block).
 
 **Non-Goals:**
@@ -57,7 +57,7 @@ A pure function, `compose_prompt(text, &[PendingQuote]) -> String` in a new `src
 
 ### D2. The quoted text is what Copy copies
 
-A quote's text is `TextSelection::selected_text`, trimmed: the same plain text the menu's Copy and Ctrl+C give. The text is read when the pill is pressed, or when the menu opens (as `text_menu::open` does for Copy), because the press clears the selection.
+A quote's text is `TextSelection::selected_text`, trimmed: the same plain text the menu's Copy and Ctrl+C give. The text is read when the menu opens (as `text_menu::open` does for Copy), because pressing the menu clears the selection.
 
 Alternative: quote the Markdown source (`selected_source_range`). That keeps code blocks and emphasis. But a partial selection's range can start inside a code fence or emphasis run, and an unbalanced fence would swallow the rest of the prompt, including the typed text. Plain text is always safe. See Open questions.
 
@@ -78,30 +78,19 @@ Each one notifies observers.
 
 Comment editing needs a window-bound input. The pane keeps a `TextareaState` per quote id that it shows, created when its row is first rendered, and writes each change to the store with `set_quote_comment`. Entries for ids that no longer exist are dropped on render.
 
-### D4. The floating Quote pill is drawn by the reply view that holds the selection's end
+### D4. The menu offers Quote only when the selection ends in a reply
 
-`agent_message` marks its `KeptMarkdown` as quotable, giving it the session key. `Kept` already tracks every transcript Markdown view by row. For each frame it records the views that have a non-empty selection in row order (`TextViewState::selected_source_range`). The selection's end is in the last of these views.
+`agent_message` and the user message mark their `KeptMarkdown` quotable when the session takes prompts (`RenderCtx::quotable`), and passes the pane to quote into. `Kept` records the quotable view the left button was last released in, and clears it on every left press. Capture listeners on the view's wrapper do this, so the text view's own handling does not hide the events. That view holds the end of the selection. A release anywhere else leaves no view: a tool card, reasoning or blank space. So `selectable` blocks need no tracking.
 
-That view draws the pill, provided four conditions hold:
+A first version also drew a floating Quote pill at the caret box of the selection's end, with an Alt+click shortcut. The owner dropped it: the menu is enough, and the list already gives every quote its comment.
 
-- the view is quotable;
-- no drag is in progress (`!is_selecting()`);
-- the session takes prompts;
-- the caret box at the range's end (`bounds_for_source_offset(end, Upstream)`) is painted.
+### D5. Text menu
 
-The pill is drawn the same way as `text_menu::menu_for`: `deferred(anchored().position(caret.bottom_left() + 4px))`, snapped to the window with a margin and wrapped in `keep_text_selection`. That way the press does not clear the selection before the click reads it. A selection whose end is scrolled away has no caret box, so the pill is hidden until the end comes back into view. The owner of the end is decided from the previous frame's ranges. These settle when the drag ends, so a one-frame lag cannot be seen.
+`text_menu::open` takes the pane to quote into, `Option<WeakEntity<SessionPane>>`. `KeptMarkdown` passes it when its view is quotable and holds the end of the selection (D4). With a pane and a non-blank selection, the menu is Copy, Select all, Quote. Link items keep their place above the separator.
 
-The pill itself:
+Quote calls `SessionPane::quote` with the text read when the menu opened (D2), and then clears the selection. That adds a pending quote without a comment and leaves the quotes list as it was. "Quote with comment" was dropped with the pill: a quote's comment is written in the list.
 
-- **Look and content:** `kit::button` ghost style in a `halo_pill`, with the quote icon (`IconName::Quote`; gpui-kit-assets 1.0 ships `icons/quote.svg`) and the label "Quote".
-- **Tooltip:** `kit::tip_with_stroke("Quote without comment", "alt")`, which is not desktop-only, so the web build gets it too.
-- **Click:** reads `ClickEvent::modifiers().alt`. With Alt it calls `add_quote` and nothing else. Without Alt it also opens the quotes list and focuses the new row's comment. Either way it then calls `TextSelection::clear`.
-
-### D5. Context menu items
-
-`text_menu::open` takes an optional `QuoteTarget` (store handle and session key). `KeptMarkdown` passes it when its view is quotable, the session takes prompts and the selection's end is in this view (D4). With a target and a non-blank selection, the menu inserts "Quote" (D2 text, no comment) and "Quote with comment" (same text, opens the list, focuses the comment) after "Copy" and before "Select all". Link items keep their place above the separator.
-
-### D6. Count pill and list reuse the waiting bubble and panel
+### D6. The quote count and list reuse the waiting bubble and panel
 
 The dock row gets a `quotes_bubble` beside `waiting_bubble`: the same `halo_pill`, a quote icon and the count, with the tooltip "N pending quote(s)". The list is a `quotes_panel` with the same frame as `waiting_panel` (border, overlay fill, `max_h(256)` smooth-scroll region).
 
@@ -136,32 +125,29 @@ flowchart TD
 
 ### D8. Web build
 
-All of the above is shared code. The pill, menu, list and send work for mouse selections in the browser, and `cx.write_to_clipboard` is what the existing web copy buttons use. Touch selections (long press) keep their own edit menu and get no Quote action in this change (Open questions). No new `cfg(target_family = "wasm")` branches are needed. `kit::tip_with_key` is desktop-only, which is why D4 uses `tip_with_stroke`.
+All of the above is shared code. The menu, list and send work for mouse selections in the browser, and `cx.write_to_clipboard` is what the existing web copy buttons use. Touch selections (long press) keep their own edit menu and get no Quote action in this change (Open questions). No new `cfg(target_family = "wasm")` branches are needed.
 
 ### D9. Previews
 
-The film harness (`src/film/scene.rs` `RawStep` and `Action`) has no way to select text, press the right button or hold Alt. It gets three step options:
+The film harness (`src/film/scene.rs` `RawStep` and `Action`) has no way to select text or press the right button. It gets two step options:
 
 - `drag = { from, to }` (targets or `{ at = [x, y] }`), delivered as raw mouse down, move and up events;
-- `right_click = <target>`;
-- `alt = true` on a `click`.
+- `right_click = <target>`.
 
-A harness scene, `film/scenes/message-quotes.toml`, films a fixture session with a streamed reply and writes stills of the pill with its tooltip, the context menu and the open quotes list with one commented and one plain quote.
+A harness scene, `film/scenes/message-quotes.toml`, films a fixture session with a streamed reply and writes stills of the text menu with Quote and of the open quotes list with one commented and one plain quote.
 
 ## Risks / Trade-offs
 
-- [A selection that ends in non-Markdown content (a `selectable::Block` in a tool card) is not tracked by `Kept`, so a reply earlier in the same selection could claim the end] → `Kept` also records `selectable` blocks with a selection, as non-quotable. A test covers a selection from a reply into a tool card.
 - [Quotes are cleared when the prompt is handed over. If delivery then fails, they are lost, as the typed text is today] → This matches the composer's behaviour. Restoring both is listed as an open question rather than special-cased for quotes.
 - [Long quotes make long prompts] → No limit is added (no new knobs). The list clamps the display only.
-- [The pill can cover the line under the selection] → It sits under the caret box of the end. Pressing it does not clear the selection, and pressing elsewhere clears both.
 
 ## Open questions
 
 1. **Plain text or Markdown source.** Should a quote keep the reply's Markdown (code blocks, emphasis) when the selection covers whole blocks, falling back to plain text for partial ones? (D2)
 2. **Order.** Quotes after the typed text was chosen to keep comments unambiguous (D1). Does the owner want them before?
-3. **Labels.** The pill is labelled "Quote" and its plain click adds a quote *with* a comment, while the menu's "Quote" adds one *without*. Should the pill read "Quote…" or the menu item "Quote without comment", so that one word means one thing?
-4. **Scope of quotable content.** Should quoting also work in the user's own messages, reasoning, tool output and the diff view?
-5. **Touch.** Should the touch selection's edit menu (web on tablets) get Quote and Quote with comment?
+3. **Floating comment input.** The owner would consider a comment input that floats over the selection, instead of writing the comment in the list. It is not built; the list is the only place a comment is written.
+4. **Scope of quotable content.** Agent replies and the user's own messages can be quoted. Should reasoning, tool output and the diff view be too? And should a drag that ends past the text, outside the message, still offer Quote? Today the drag must end inside the message.
+5. **Touch.** Should the touch selection's edit menu (web on tablets) get Quote?
 6. **Restart.** Should pending quotes survive an app restart? Drafts do not today.
 7. **Failed delivery.** Should a failed send put the typed text and the quotes back? That would be a composer change for both.
 8. **Slash commands.** Quotes stay pending when a command is sent (D7). Should a prompt-template command take them as arguments instead?

@@ -2,20 +2,19 @@
 
 ## Why
 
-Agent replies are often long. To answer one of their questions or comment on one point, the user now has to select it, copy it and paste it into the composer as a quote by hand. A tester asked to quote a selection in one step and to add a separate comment to each quote, outside the main input. The owner specified the controls: a floating Quote button, two context-menu items and a pending-quotes list.
+Agent replies are often long. To answer one of their questions or comment on one point, the user now has to select it, copy it and paste it into the composer as a quote by hand. A tester asked to quote a selection in one step and to add a separate comment to each quote, outside the main input. The owner specified the controls: a Quote item in the text menu and a pending-quotes list where each quote is commented. A floating Quote button and a separate "Quote with comment" were tried and dropped: the list already gives every quote its comment.
 
 ## What Changes
 
-- Selecting text in an agent reply in QueryMT Desktop (GPUI) shows a floating **Quote** pill under the end of the selection. A click adds a quote and opens its comment; Alt+click (Option on macOS) adds it without one. The tooltip reads "Quote without comment" with the Alt key hint.
-- The transcript's right-click menu (today **Copy** and **Select all**) gains **Quote** and **Quote with comment** when the selection is in an agent reply.
-- Pending quotes are counted in a pill in the dock row next to the composer, beside the waiting-messages bubble. Clicking the pill opens the list of quotes, built like the waiting-messages list. Each row can be copied and removed. A quote's comment is edited in its row, not in the composer.
+- In QueryMT Desktop (GPUI), the transcript's right-click menu on a selection that ends in a message (an agent reply or the user's own) becomes **Copy**, **Select all**, **Quote**. Quote adds the selection to the session's pending quotes. Nothing floats over the selection.
+- Pending quotes are counted next to the composer, beside the waiting-messages bubble. Clicking the count opens the list of quotes, built like the waiting-messages list. Each row can be copied and removed. A quote's comment is edited in its row, not in the composer.
 - When the user sends a prompt (including a steer or queue while the agent works), the session's pending quotes are appended to the typed text as Markdown blockquotes, each followed by its comment. The quotes are then cleared. A prompt can be only quotes.
 - Pending quotes belong to the session they were taken from, and stay with it while the app runs.
 
 ## Non-goals
 
 - Any new ACP method, field or `_meta` key. The quotes travel as ordinary prompt text, so agents and other clients need no change.
-- Quoting from user messages, reasoning, tool output, the diff view or the log view.
+- Quoting from reasoning, tool output, the diff view or the log view.
 - Keeping quotes across an app restart, or syncing them to other clients or mesh peers.
 - A quote-specific rendering of the sent message. It shows as the Markdown it is.
 - New settings, limits on the number or length of quotes, or keyboard shortcuts for quoting.
@@ -25,7 +24,7 @@ Agent replies are often long. To answer one of their questions or comment on one
 
 ### New Capabilities
 
-- `desktop-message-quotes`: Quoting a selection of an agent reply in QueryMT Desktop: the floating Quote button, the context-menu items, the pending-quotes count and list, the comment, and how the quotes become part of the sent prompt.
+- `desktop-message-quotes`: Quoting a selection of a message in QueryMT Desktop: the text menu's Quote, the pending-quotes count and list, the comment, and how the quotes become part of the sent prompt.
 
 ### Modified Capabilities
 
@@ -40,4 +39,4 @@ None.
 
 ## Open questions
 
-Listed in design.md, "Open questions": plain text or Markdown source; quotes before or after the typed text; the pill's and the menu's labels; quoting other content; touch; keeping quotes across a restart; failed delivery; slash commands; a shortcut; structured quotes for agents.
+Listed in design.md, "Open questions": plain text or Markdown source; quotes before or after the typed text; a floating comment input on the selection; quoting other content; touch; keeping quotes across a restart; failed delivery; slash commands; a shortcut; structured quotes for agents.

@@ -1,94 +1,64 @@
 ## Purpose
 
-Lets the user of QueryMT Desktop quote parts of an agent's reply, with or without a comment on each, and send the quotes with their next prompt. The user does not need to copy and paste them into the composer.
+Lets the user of QueryMT Desktop quote parts of a message (an agent reply or their own message) from the text menu, comment on each quote in the list of pending quotes, and send the quotes with their next prompt. The user does not need to copy and paste them into the composer.
 
 ## ADDED Requirements
 
-### Requirement: Quote button on a selection in an agent reply
-When a pointer selection ends in an agent reply and the drag is over, the app SHALL show a floating pill with a quote icon and the label "Quote" just below the end of the selection. The pill SHALL NOT show while the drag is in progress, when the selection is cleared, or when the end of the selection is not on screen. It SHALL NOT show for a selection that ends outside an agent reply.
+### Requirement: Quote in the transcript's text menu
+When the selection ends in a message (an agent reply or the user's own message), the transcript's right-click menu SHALL list "Copy", "Select all" and "Quote", in that order. Without a selection, or when the selection ends outside a message, the menu SHALL hold no Quote item.
 
-#### Scenario: Selecting part of a reply shows the Quote button
-- **GIVEN** an open session whose transcript holds an agent reply
-- **WHEN** the user drags across words of the reply and releases the button
-- **THEN** a pill labelled "Quote" shows below the end of the selection
-
-#### Scenario: No Quote button while dragging
-- **WHEN** the user is still dragging across a reply
-- **THEN** no Quote pill shows
-
-#### Scenario: No Quote button for a user message
-- **WHEN** the user selects text in one of their own messages
-- **THEN** no Quote pill shows
-
-#### Scenario: Quote button goes with the selection
-- **GIVEN** the Quote pill shows
-- **WHEN** the user clicks elsewhere in the transcript and the selection is cleared
-- **THEN** the pill is gone
-
-### Requirement: Quote button tooltip names the Alt action
-Hovering the Quote pill SHALL show a tooltip with the text "Quote without comment" and the Alt key hint in the platform's notation: ⌥ on macOS and Alt elsewhere.
-
-#### Scenario: Tooltip on the Quote button
-- **GIVEN** the Quote pill shows
-- **WHEN** the pointer rests on it
-- **THEN** a tooltip reads "Quote without comment" with the Alt key hint
-
-### Requirement: Click quotes with a comment
-A click on the Quote pill without Alt SHALL add the selected text as a pending quote of the session. It SHALL then clear the selection, open the pending-quotes list and put keyboard focus in the new quote's comment field. The quoted text SHALL be what Copy copies for the same selection, without its leading and trailing whitespace.
-
-#### Scenario: Click on the Quote button
-- **GIVEN** the user selected "Which database should I use?" in an agent reply
-- **WHEN** they click the Quote pill
-- **THEN** the session has one pending quote "Which database should I use?", the quotes list is open and its comment field has focus
-
-### Requirement: Alt+click quotes without a comment
-A click on the Quote pill with Alt held (Option on macOS) SHALL add the selected text as a pending quote with no comment and clear the selection. It SHALL NOT open the quotes list or move the focus.
-
-#### Scenario: Alt+click on the Quote button
-- **GIVEN** the session has no pending quotes and the user selected text in an agent reply
-- **WHEN** they click the Quote pill with Alt held
-- **THEN** the pending-quotes count shows 1, the quotes list stays closed and the focus stays where it was
-
-### Requirement: Quote items in the transcript's context menu
-When the selection ends in an agent reply, the transcript's right-click menu SHALL list "Copy", "Quote", "Quote with comment" and "Select all", in that order. "Quote" SHALL act as Alt+click on the Quote pill and "Quote with comment" as a plain click. Without a selection, or when the selection ends outside an agent reply, the menu SHALL hold no Quote items.
-
-#### Scenario: Context menu on a selected reply
+#### Scenario: Text menu on a selected reply
 - **GIVEN** the user selected text in an agent reply
 - **WHEN** they right-click the selection
-- **THEN** the menu lists Copy, Quote, Quote with comment and Select all
+- **THEN** the menu lists Copy, Select all and Quote
 
-#### Scenario: Quote from the context menu
-- **GIVEN** the context menu is open on a selection in an agent reply
-- **WHEN** the user picks "Quote"
-- **THEN** a pending quote without a comment is added and the quotes list stays closed
+#### Scenario: Quote from the user's own message
+- **GIVEN** the user selected part of one of their own messages
+- **WHEN** they right-click the selection
+- **THEN** the menu lists Copy, Select all and Quote
 
-#### Scenario: Quote with comment from the context menu
-- **GIVEN** the context menu is open on a selection in an agent reply
-- **WHEN** the user picks "Quote with comment"
-- **THEN** a pending quote is added, the quotes list opens and the new quote's comment field has focus
+#### Scenario: Text menu without a selection
+- **WHEN** the user right-clicks a message with no selection
+- **THEN** the menu holds Select all and no Quote item
 
-#### Scenario: Context menu without a reply selection
-- **WHEN** the user right-clicks a user message with no selection
-- **THEN** the menu holds Select all and no Quote items
+#### Scenario: Selection ending outside a message
+- **GIVEN** the user dragged from their own message down past the agent reply into the empty transcript below it
+- **WHEN** they right-click the reply
+- **THEN** the menu holds no Quote item
+
+### Requirement: Quote adds a pending quote
+Picking "Quote" SHALL add the selected text to the session's pending quotes, without a comment, and clear the selection. The quoted text SHALL be what Copy copies for the same selection, without its leading and trailing whitespace. The quotes list SHALL stay open or closed as it was; the quote's comment is written in that list.
+
+#### Scenario: Quote from the text menu
+- **GIVEN** the user selected "Which database should I use?" in an agent reply and the session has no pending quotes
+- **WHEN** they pick "Quote" in the text menu
+- **THEN** the session has one pending quote "Which database should I use?" without a comment, the quote count shows 1 and the selection is cleared
+
+### Requirement: No floating quote control
+Selecting text in the transcript SHALL NOT show a floating control over it: quoting is offered only in the text menu.
+
+#### Scenario: Selecting part of a reply
+- **WHEN** the user drags across words of a message and releases the button
+- **THEN** the text is selected and no button or input appears next to it
 
 ### Requirement: Pending-quotes count by the composer
-While the session has pending quotes, the dock row above the composer SHALL show a pill with a quote icon and the number of pending quotes, next to the waiting-messages bubble and with the same look. Its tooltip SHALL read "N pending quote" or "N pending quotes". With no pending quotes the pill SHALL NOT show.
+While the session has pending quotes, the dock row above the composer SHALL show a quote count: a quote icon and the number of pending quotes, next to the waiting-messages bubble and with the same look. Its tooltip SHALL read "N pending quote" or "N pending quotes". With no pending quotes the count SHALL NOT show.
 
 #### Scenario: Count of pending quotes
 - **GIVEN** the user added two quotes in the open session
 - **WHEN** the session view is shown
-- **THEN** the dock row shows a quote pill with the count 2
+- **THEN** the dock row shows a quote count of 2
 
-#### Scenario: No pending quotes, no pill
+#### Scenario: No pending quotes, no count
 - **WHEN** the session has no pending quotes
-- **THEN** the dock row shows no quote pill
+- **THEN** the dock row shows no quote count
 
 ### Requirement: Pending-quotes list
-Clicking the quote pill SHALL toggle a list above the dock row, built like the waiting-messages list. It SHALL have one row per pending quote, in the order added, showing the quote, its comment field, a copy button and a remove button. At most one of this list and the waiting-messages list SHALL be open, and Escape SHALL close it. Removing the last quote SHALL close the list.
+Clicking the quote count SHALL toggle a list above the dock row, built like the waiting-messages list. It SHALL have one row per pending quote, in the order added, showing the quote, its comment field, a copy button and a remove button. At most one of this list and the waiting-messages list SHALL be open, and Escape SHALL close it. Removing the last quote SHALL close the list.
 
 #### Scenario: List rows in the order added
 - **GIVEN** the user quoted "A" and then "B"
-- **WHEN** they click the quote pill
+- **WHEN** they click the quote count
 - **THEN** the list shows a row for "A" above a row for "B"
 
 #### Scenario: Copy a pending quote
@@ -104,11 +74,11 @@ Clicking the quote pill SHALL toggle a list above the dock row, built like the w
 #### Scenario: Removing the last quote closes the list
 - **GIVEN** the quotes list is open with one quote
 - **WHEN** the user removes it
-- **THEN** the list closes and the quote pill is gone
+- **THEN** the list closes and the quote count is gone
 
 #### Scenario: One dock list at a time
 - **GIVEN** the waiting-messages list is open
-- **WHEN** the user clicks the quote pill
+- **WHEN** the user clicks the quote count
 - **THEN** the quotes list opens and the waiting-messages list closes
 
 ### Requirement: Comments are separate from the composer
@@ -146,7 +116,7 @@ The pending quotes of a session SHALL be cleared when a prompt that carries them
 #### Scenario: Quotes cleared after sending
 - **GIVEN** two pending quotes
 - **WHEN** the user sends a prompt
-- **THEN** the session has no pending quotes and the quote pill is gone
+- **THEN** the session has no pending quotes and the quote count is gone
 
 #### Scenario: Refused send keeps quotes
 - **GIVEN** one pending quote and the agent is disconnected
@@ -180,15 +150,15 @@ Pending quotes SHALL belong to the session they were quoted from. Opening anothe
 #### Scenario: Same session in the quick panel
 - **GIVEN** session A has one pending quote in the main window
 - **WHEN** the user shows A in the quick panel
-- **THEN** the quick panel's dock shows a quote pill with the count 1
+- **THEN** the quick panel's dock shows a quote count of 1
 
 ### Requirement: No quoting in a read-only session
-A session that takes no prompts (archived or handed off) SHALL offer neither the Quote pill nor the Quote items of the context menu.
+A session that takes no prompts (archived or handed off) SHALL NOT offer Quote in the text menu.
 
 #### Scenario: Read-only session
 - **GIVEN** an archived session is open
-- **WHEN** the user selects text in an agent reply
-- **THEN** no Quote pill shows and the context menu holds no Quote items
+- **WHEN** the user selects text in an agent reply and right-clicks it
+- **THEN** the text menu holds no Quote item
 
 ### Requirement: Sent quotes show as blockquotes in the transcript
 The user's own message SHALL show the sent text as Markdown, as every user message does, so each quote shows as a blockquote with its comment under it. This SHALL hold while the message waits, in the transcript once the agent echoes it, and after the session is reloaded.
@@ -199,9 +169,9 @@ The user's own message SHALL show the sent text as Markdown, as every user messa
 - **THEN** the user message shows "See below", a blockquote "Use SQLite?" and the paragraph "No"
 
 ### Requirement: Quoting in the web build
-The web build SHALL offer the same Quote pill, tooltip, context-menu items, quotes list and send behaviour as the native app for pointer selections. Copying a quote SHALL use the clipboard the web build's other copy buttons use.
+The web build SHALL offer the same text-menu Quote, quotes list and send behaviour as the native app for pointer selections. Copying a quote SHALL use the clipboard the web build's other copy buttons use.
 
 #### Scenario: Quote in the browser
 - **GIVEN** the web build is open on a session with an agent reply
-- **WHEN** the user selects text in the reply with the mouse and clicks the Quote pill
-- **THEN** the quote is pending and the quotes list opens with its comment field focused
+- **WHEN** the user selects text in the reply with the mouse, right-clicks it and picks "Quote"
+- **THEN** the quote is pending and the quote count shows 1
