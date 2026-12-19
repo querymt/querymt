@@ -11,7 +11,7 @@ Scenarios are `desktop-message-quotes / <Scenario name>`.
 
 ## 2. Sending
 
-- [ ] 2.1 In `SessionPane::send_session_prompt_as` (`src/ui/session_view/composer.rs`), follow design D7: count quotes in the empty check, leave quotes out of recognised commands, compose after `readiness`, and `take_quotes` when the composer is cleared. In `composer_actions` and the split-send condition, use `has_draft || has_quotes`. Add a pane test module `src/ui/session_view/quotes_tests.rs` with a rig like `split_send_tests::rig` that records the agent's requests. Covers:
+- [x] 2.1 In `SessionPane::send_session_prompt_as` (`src/ui/session_view/composer.rs`), follow design D7: count quotes in the empty check, leave quotes out of recognised commands, compose after `readiness`, and `take_quotes` when the composer is cleared. In `composer_actions` and the split-send condition, use `has_draft || has_quotes`. Add a pane test module `src/ui/session_view/quotes_tests.rs` with a rig like `split_send_tests::rig` that records the agent's requests. Covers:
   - "Typed text with a plain and a commented quote" (through the pane: the `session/prompt` text);
   - "Attachments go with quotes";
   - "Send only quotes" (send button enabled, send keys send);
@@ -21,11 +21,11 @@ Scenarios are `desktop-message-quotes / <Scenario name>`.
   - "Steer with quotes" (running rig: the `_querymt/session/steer` text and the waiting row's text).
 
   Verify with tests of the same names in snake_case (`typed_text_with_a_plain_and_a_commented_quote_is_sent`, `attachments_go_with_quotes`, `send_only_quotes_from_the_composer`, `quotes_cleared_after_sending`, `refused_send_keeps_quotes`, `command_sent_without_quotes`, `steer_with_quotes`). Then confirm that `split_send_tests` still passes unchanged.
-- [ ] 2.2 Cover "Switching sessions keeps quotes with their session": open A, add a quote, open B, send, then open A again. Assert B's prompt text has no quote and A's count is 1. Verify with `switching_sessions_keeps_quotes_with_their_session`.
+- [x] 2.2 Cover "Switching sessions keeps quotes with their session": open A, add a quote, open B, send, then open A again. Assert B's prompt text has no quote and A's count is 1. Verify with `switching_sessions_keeps_quotes_with_their_session`.
 
 ## 3. Count pill and quotes list
 
-- [ ] 3.1 Add `quotes_bubble` and `quotes_panel` to `src/ui/session_view/body.rs`, next to `waiting_bubble` and `waiting_panel` (design D6). Each row shows the quote clamped to three lines, its comment `Textarea`, `kit::copy_button` and remove. Add `ChromeState::quotes_open`, with one list open at a time and `close_popover` closing it. Give the elements `debug_selector`s (`quotes-bubble`, `quotes-panel`, `quote-row-<id>`, `quote-copy-<id>`, `quote-rm-<id>`, `quote-comment-<id>`). Covers:
+- [x] 3.1 Add `quotes_bubble` and `quotes_panel` to `src/ui/session_view/body.rs`, next to `waiting_bubble` and `waiting_panel` (design D6). Each row shows the quote clamped to three lines, its comment `Textarea`, `kit::copy_button` and remove. Add `ChromeState::quotes_open`, with one list open at a time and `close_popover` closing it. Give the elements `debug_selector`s (`quotes-bubble`, `quotes-panel`, `quote-row-<id>`, `quote-copy-<id>`, `quote-rm-<id>`, `quote-comment-<id>`). Covers:
   - "Count of pending quotes";
   - "No pending quotes, no pill";
   - "List rows in the order added";
@@ -35,7 +35,7 @@ Scenarios are `desktop-message-quotes / <Scenario name>`.
   - "One dock list at a time".
 
   Verify with pane tests of the same names in snake_case in `quotes_tests.rs`.
-- [ ] 3.2 Keep each comment in a pane-owned `TextareaState` per quote id, written to the store on change, with Escape returning focus to the composer. Covers "Typing a comment leaves the draft alone". Verify with `typing_a_comment_leaves_the_draft_alone`: type into `quote-comment-<id>`, then assert the store's comment and the unchanged composer value.
+- [x] 3.2 Keep each comment in a pane-owned `TextareaState` per quote id, written to the store on change, with Escape returning focus to the composer. Covers "Typing a comment leaves the draft alone". Verify with `typing_a_comment_leaves_the_draft_alone`: type into `quote-comment-<id>`, then assert the store's comment and the unchanged composer value.
 
 ## 4. Floating Quote pill
 

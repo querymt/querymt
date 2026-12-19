@@ -36,6 +36,7 @@ mod body;
 mod chrome;
 mod composer;
 mod items;
+mod quotes;
 mod render_ctx;
 #[cfg(test)]
 mod split_send_tests;
@@ -57,6 +58,7 @@ use items::{
     copied_badge, copy_tooltip, expansion_key, front_matter_key, render_item, row_frame,
     toggle_expanded, turn_actions, turn_actions_of, turn_group,
 };
+pub(crate) use quotes::QuoteComment;
 pub(crate) use render_ctx::Density;
 use render_ctx::RenderCtx;
 pub(super) use tools::workspace_relative;
