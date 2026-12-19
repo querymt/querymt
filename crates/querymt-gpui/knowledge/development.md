@@ -320,8 +320,13 @@ end = true                         # the last frame; required, and last
 - One action key per step: `wait` (seconds), `type`, `press`, `click`, `hover`, `scroll`
   (`{ target, dx, dy }`), `quick_open`, `quick_close`, `stream`, `tool_call` (`{ id, title,
   kind, status, content }`), `state` (`"running"` or `"idle"`), `end_turn`, `notify` (`{ method,
-  params }`, raw JSON), `mark` (`{ name, target }`) and `end`.
-- Targets (`click`, `hover`, `scroll`, `mark`, and `type`'s `into`): an element id
+  params }`, raw JSON), `mark` (`{ name, target }`), `drag` (`{ from, to }`), `right_click` and `end`.
+- `drag` presses the left button at `from`, moves to `to` and releases it there, as raw
+  events with a frame after each (a text selection hit-tests what the last frame painted);
+  `right_click` presses and releases the right button (the text menu); `alt = true` goes only
+  on a `click` and holds Alt (Option), sent as raw events at the target's centre
+  (`film/scenes/message-quotes.toml` uses all three).
+- Targets (`click`, `hover`, `scroll`, `mark`, `drag`'s ends, `right_click`, and `type`'s `into`): an element id
   (`"composer-input"`, `"find-close"`), resolved with `TestWindowExt::find` in the step's window;
   a **driver selector**, a string that starts with `id:`, `label:` or `role:`, in the grammar of
   the Kit driver below (`'label:"Search models"'`, `'role:listboxoption label:docs'`,
