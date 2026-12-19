@@ -286,6 +286,12 @@ impl ChatStreamingState {
     pub(crate) fn finish(&mut self) -> Vec<ParsedDelta> {
         self.update("", false)
     }
+
+    /// Whether the content deltas never hold tool-call syntax, so a tool-enabled stream can send
+    /// them as they come: the Muse Glimmer parser holds every call body back.
+    pub(crate) fn content_is_call_free(&self) -> bool {
+        matches!(self.parser, StreamParser::Muse(_))
+    }
 }
 
 /// Splits a Muse Glimmer reply into its messages. The prompt ends with `<|start|>assistant`, so
