@@ -32,7 +32,9 @@ servers are not hidden by the agent's tool allow-list); its delta specs
   `Missing` or `Unavailable(reason)`.
 - The browser build has no credential store: every call fails and the MCP items are hidden.
 - `save_mcp_server(editing, McpForm)` validates (`validate` → `FormErrors` per field), writes
-  the secret first, then the list. When the edit dialog could not read the stored secrets
+  the secret first, then the list, and reports the save only after `persist::flush_saves`
+  (native, on the background executor) has put the list on disk: the command is in
+  `state.json` and its arguments are in the credential store, so the two must agree. When the edit dialog could not read the stored secrets
   (`McpForm.secrets_unread`, set by `form_of` without a secret), `validate` refuses a blank
   variable or header value, so those are never replaced with nothing (a blank URL is refused
   anyway). Arguments are not protected: `state.json` does not record them, so the form opens

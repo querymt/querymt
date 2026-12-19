@@ -75,7 +75,9 @@ generation, so any connect or disconnect in between makes it moot.
   `Log` (agent stderr), `Note` (transport notes) or `Closed(reason)`. `exit`
   (`Exit`, `None` for a WebSocket) is marked once a local process has exited and been reaped;
   `has_exited` and `wait(timeout)` read it. Closing the outgoing sender tears the transport
-  down (a local process is then killed and reaped). In test builds `transport::connect` asks
+  down (a local process is then killed and reaped). The native `incoming` queue is bounded
+  (`INBOUND_CAPACITY`, 1024): when the UI falls behind, the reader threads wait
+  (`send_blocking`), which slows the peer down instead of letting the queue grow. In test builds `transport::connect` asks
   `transport::fake` first: a connector installed on the thread (`fake::install`, used by the
   film harness) can hand back a scripted `Connection` instead of starting a process; `None`
   falls through to the real transport.
@@ -200,7 +202,10 @@ across hovers.
 on the web. Natively `AgentsStore::save` only queues the state: a writer thread
 (`persist::writer`) serializes and writes it, merging saves queued meanwhile (the newest
 wins) and skipping a state the file already holds. `flush_saves` waits for the writes, and
-the app calls it as it quits (`on_app_quit`) and before a failed start exits. New fields (in `Persisted` and in `Prefs`) must use `#[serde(default)]` so older
+the app calls it as it quits (`on_app_quit`), before a failed start exits, before the
+new version starts on a restart to update, and when a saved MCP server is reported saved.
+Sets of agent-chosen ids (`merge_sessions`, the older catalog page in `DetailsLoad`) use the
+standard randomized `HashSet`, not `util::FastSet`, which is for keys the app makes itself. New fields (in `Persisted` and in `Prefs`) must use `#[serde(default)]` so older
 files still load (tests: `old_prefs_load_with_quick_defaults`). `mcp_servers` holds saved MCP
 servers without any secret value, and `session_mcp` the server ids attached to each session;
 secrets are in the OS credential store ([mcp-servers.md](mcp-servers.md)).

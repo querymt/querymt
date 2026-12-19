@@ -161,7 +161,10 @@ minisign signature and the installer digest above. The attestation is for users 
   switch, instead of silently offering the same update again.
 - `install/restart.rs`: frees the single-instance socket **before** starting the new
   process (else the new process hands its request to the old one and exits, leaving
-  nothing running), then quits. The effects are injected so the order is tested.
+  nothing running), then flushes the saved state (`persist::flush_saves`: the new process
+  reads it as it starts, the usage data choice first), starts the new version and quits.
+  The effects are injected so the order (`drop_listener`, `flush_state`, `spawn`, quit) is
+  tested.
 
 ## Bundled qmtcode
 
@@ -203,7 +206,7 @@ card and the sidebar item.
 | `../src/update/verify.rs` | Manifest signature and installer checks. |
 | `../src/update/install_kind.rs` | How the app was installed; self-replace or notify only. |
 | `../src/update/install/mod.rs` | Installers per install kind. |
-| `../src/update/install/restart.rs` | Free the instance socket, start the new version, quit. |
+| `../src/update/install/restart.rs` | Free the instance socket, flush saved state, start the new version, quit. |
 | `../src/store/updates.rs` | Update state, scheduler, check/install/restart on `AgentsStore`. |
 | `../src/ui/updates.rs` | Settings Updates card and sidebar item. |
 | `../src/usage_data.rs` | The Usage data choice: upgrade default, effective value, environment override. |

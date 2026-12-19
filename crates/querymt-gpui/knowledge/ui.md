@@ -35,7 +35,8 @@ matching versions). The design and coding rules for GPUI Kit apps are in the
     the rows shown (Start, the quick picker, Workspaces), and frame signatures use
     `util::FastHasher` / `FastMap` instead of SipHash. `note_render_rate` logs
     `busy app renders` (debug) once a second while the window renders more than 20 times a
-    second, which "slow app render" (one render over 16 ms) cannot see.
+    second (it compares the rate, not the count, since the window lasts as long as the app
+    idled), which "slow app render" (one render over 16 ms) cannot see.
 - `ui::open_main_window(store, cx)` starts opening the main window and returns a
   `Task<Result<(AnyWindowHandle, Entity<QmtApp>)>>` (windows open asynchronously since
   gpui-kit 1.0). Every caller awaits it: `open_at_startup` in `main.rs` at start (native:

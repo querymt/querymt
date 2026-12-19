@@ -87,7 +87,7 @@
     },
     "row:crates/querymt-gpui/src/transport.rs": {
       "dependencies": {
-        "crates/querymt-gpui/src/transport.rs": "sha256-v1:e5fc140e308a0640cf8193e4373f9d0ed6e6af71ac41c5c898447fbb9455a145"
+        "crates/querymt-gpui/src/transport.rs": "sha256-v1:ca6a816d8451385429f88e93d75cfa32c4b71848f945ac815c7b601678a90521"
       },
       "text": "sha256-v1:ebd88a5317b404abd566a70cf6b02247414e68506ccec6fecb33cd8f6d0731d4"
     },
