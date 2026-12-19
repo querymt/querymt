@@ -5335,3 +5335,28 @@ mod recipe_details {
         );
     }
 }
+
+// ---- quotes (change `add-message-quotes`) ----------------------------------
+
+/// Pending quotes belong to their session: the panel shows the same count
+/// the main window would (desktop-message-quotes / Same session in the
+/// quick panel).
+#[gpui_kit::test]
+fn same_session_in_the_quick_panel_shows_its_quotes(cx: &mut TestAppContext) {
+    let rig = rig(cx);
+    let a = summary("a", "Session A", "idle", "2");
+    rig.summaries(cx, vec![a.clone()]);
+    let key = SessionKey::new("test-agent", "a");
+    cx.update(|cx| {
+        rig.store
+            .update(cx, |s, cx| s.add_quote(&key, "Use SQLite?".into(), cx))
+    });
+    let (window, panel) = rig.open_panel(cx);
+    pick(cx, window, &panel, &a);
+    rig.pump(cx);
+    cx.update_window(window, |_, window, cx| window.render_frame(cx))
+        .unwrap();
+    let mut vcx = VisualTestContext::from_window(window, cx);
+    assert!(vcx.debug_bounds("quotes-bubble").is_some());
+    assert!(vcx.debug_bounds("quotes-count-1").is_some());
+}

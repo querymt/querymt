@@ -833,3 +833,30 @@ fn read_only_session_menu_has_no_quote_items(cx: &mut TestAppContext) {
     assert!(pending(cx, &rig).is_empty());
     assert_eq!(selected(cx, &rig).trim(), REPLY);
 }
+
+// ---- the user's own message (task 6.1) --------------------------------------
+
+#[gpui_kit::test]
+fn own_message_with_a_quote(cx: &mut TestAppContext) {
+    let rig = rig(cx, false);
+    quote(cx, &rig, "Use SQLite?", "No");
+    type_text(cx, &rig, "See below");
+    keys(cx, &rig, "enter");
+    let _ = sent(cx, &rig);
+    render(cx, &rig);
+    // The newest user message renders the sent Markdown: the quote is a
+    // blockquote (its `>` is markup, not text), the comment a paragraph.
+    let shown = rig.app.read_with(cx, |app, cx| {
+        let md = &app.pane.read(cx).transcript.md;
+        md.built()
+            .into_iter()
+            .filter(|(id, text)| id.starts_with("umd-") && text.contains("See below"))
+            .filter_map(|(id, _)| md.rendered(&id, cx))
+            .next()
+            .expect("the sent message is shown")
+    });
+    assert!(shown.contains("See below"), "{shown:?}");
+    assert!(shown.contains("Use SQLite?"), "{shown:?}");
+    assert!(shown.contains("No"), "{shown:?}");
+    assert!(!shown.contains('>'), "the quote is a blockquote: {shown:?}");
+}
