@@ -5,8 +5,6 @@
 //! the agent runs on this machine, with the system folder picker. Saved
 //! folders also lead the completion on Start and in New automation.
 
-use std::collections::HashMap;
-
 use gpui_kit::assets::IconName;
 use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::component::{StyledExt as _, h_flex, v_flex};
@@ -84,8 +82,10 @@ struct Row {
 }
 
 /// Session count and latest activity per workspace, from local sessions.
-fn usage(store: &AgentsStore) -> HashMap<String, (usize, String)> {
-    let mut out: HashMap<String, (usize, String)> = HashMap::new();
+/// Borrowed from the catalog: the page reads it every frame, and only the
+/// rows shown are copied out.
+fn usage(store: &AgentsStore) -> crate::util::FastMap<&str, (usize, &str)> {
+    let mut out: crate::util::FastMap<&str, (usize, &str)> = Default::default();
     for s in store
         .all_sessions()
         .into_iter()
@@ -95,10 +95,10 @@ fn usage(store: &AgentsStore) -> HashMap<String, (usize, String)> {
         if cwd.trim().is_empty() {
             continue;
         }
-        let entry = out.entry(cwd.to_owned()).or_default();
+        let entry = out.entry(cwd).or_default();
         entry.0 += 1;
-        if s.updated_at > entry.1 {
-            entry.1 = s.updated_at.clone();
+        if s.updated_at.as_str() > entry.1 {
+            entry.1 = s.updated_at.as_str();
         }
     }
     out
@@ -109,12 +109,12 @@ fn usage(store: &AgentsStore) -> HashMap<String, (usize, String)> {
 fn rows(store: &AgentsStore) -> (Vec<Row>, Vec<Row>) {
     let usage = usage(store);
     let row = |path: &str, saved: bool| {
-        let (sessions, last) = usage.get(path).cloned().unwrap_or_default();
+        let (sessions, last) = usage.get(path).copied().unwrap_or_default();
         Row {
             path: path.to_owned(),
             saved,
             sessions,
-            last_used: (!last.is_empty()).then_some(last),
+            last_used: (!last.is_empty()).then(|| last.to_owned()),
         }
     };
     let saved: Vec<Row> = store
@@ -123,17 +123,20 @@ fn rows(store: &AgentsStore) -> (Vec<Row>, Vec<Row>) {
         .iter()
         .map(|p| row(p, true))
         .collect();
-    let mut recent: Vec<Row> = usage
-        .keys()
-        .filter(|p| !store.prefs().workspaces.contains(p))
-        .map(|p| row(p, false))
+    let mut recent: Vec<(&str, &str)> = usage
+        .iter()
+        .filter(|(p, _)| !store.prefs().workspaces.iter().any(|w| w == *p))
+        .map(|(p, (_, last))| (*p, *last))
         .collect();
-    recent.sort_by(|a, b| {
-        b.last_used
-            .cmp(&a.last_used)
-            .then_with(|| a.path.cmp(&b.path))
+    recent.sort_by(|(a_path, a_last), (b_path, b_last)| {
+        // An empty time sorts last, as `None` did.
+        b_last.cmp(a_last).then_with(|| a_path.cmp(b_path))
     });
-    recent.truncate(RECENT_MAX);
+    let recent = recent
+        .into_iter()
+        .take(RECENT_MAX)
+        .map(|(p, _)| row(p, false))
+        .collect();
     (saved, recent)
 }
 

@@ -179,6 +179,12 @@ impl RpcClient {
         let parse_started = crate::util::now_ms();
         let message: Value = serde_json::from_str(text).ok()?;
         let parse_ms = crate::util::now_ms() - parse_started;
+        self.handle_parsed(text, message, parse_ms)
+    }
+
+    /// [`Self::handle`] of a line the transport already parsed into
+    /// `message` (taking `parse_ms` on its own thread).
+    pub fn handle_parsed(&self, text: &str, message: Value, parse_ms: f64) -> Option<Incoming> {
         // Preview text is ephemeral, including responses that arrive after timeout.
         let contains_excerpt = message
             .pointer("/result/sessions")

@@ -2070,9 +2070,67 @@ impl SpinnerClock {
     }
 }
 
+/// A render of the view that asked, once its interval has passed
+/// ([`request_frame_after`]).
+#[derive(Default)]
+#[cfg_attr(
+    target_family = "wasm",
+    allow(dead_code, reason = "used by the desktop-only quick panel")
+)]
+struct FrameTick {
+    pending: Option<Task<()>>,
+}
+
+/// Interval of a decorative animation that must re-render its view: about
+/// 30 frames per second, instead of one render per display refresh.
+#[cfg_attr(
+    target_family = "wasm",
+    allow(dead_code, reason = "used by the desktop-only quick panel")
+)]
+pub const ANIMATION_FRAME: std::time::Duration = std::time::Duration::from_millis(33);
+
+/// Like `window.request_animation_frame()`, but renders the current view
+/// again only after `after`, however often it renders before then. For
+/// motion that has to be re-rendered (not an SVG, which
+/// `Svg::with_timed_transformation` moves without rendering), so it does not
+/// rebuild the view at the display's refresh rate. `id` keys the pending
+/// frame; it is dropped when a render no longer asks for it.
+#[cfg_attr(
+    target_family = "wasm",
+    allow(dead_code, reason = "used by the desktop-only quick panel")
+)]
+pub fn request_frame_after(
+    id: impl Into<ElementId>,
+    after: std::time::Duration,
+    window: &mut Window,
+    cx: &mut App,
+) {
+    let tick = window.use_keyed_state(id, cx, |_, _| FrameTick::default());
+    tick.update(cx, |tick, cx| {
+        if tick.pending.is_some() {
+            return;
+        }
+        tick.pending = Some(cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(after).await;
+            // Keyed state notifies the view that asked.
+            let _ = this.update(cx, |tick, cx| {
+                tick.pending = None;
+                cx.notify();
+            });
+        }));
+    });
+}
+
+/// One turn of an activity spinner.
+const SPINNER_PERIOD: std::time::Duration = std::time::Duration::from_millis(900);
+
+/// Frames per second a window presents while only spinners move.
+const SPINNER_FPS: f32 = 30.;
+
 fn spinner_phase(elapsed: std::time::Duration) -> f32 {
     // Reduce before converting to f32 so long-running sessions keep smooth motion.
-    (elapsed.as_nanos() % 900_000_000) as f32 / 900_000_000.
+    let period = SPINNER_PERIOD.as_nanos();
+    (elapsed.as_nanos() % period) as f32 / period as f32
 }
 
 #[derive(IntoElement)]
@@ -2084,16 +2142,26 @@ struct ActivitySpinner {
 
 impl RenderOnce for ActivitySpinner {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
-        // Activity indicators must remain distinguishable from idle icons even
-        // under reduced motion. Do not change the app's decorative-motion policy.
-        // Keyed state drops the timer when the spinner leaves the rendered tree.
-        let clock = window.use_keyed_state(self.id, cx, |_, cx| SpinnerClock::new(cx));
-        svg()
+        let icon = svg()
             .path("icons/loader-circle.svg")
             .flex_none()
             .size(px(self.size))
-            .text_color(self.color.unwrap_or_else(|| window.text_style().color))
-            .with_transformation(Transformation::rotate(percentage(clock.read(cx).phase)))
+            .text_color(self.color.unwrap_or_else(|| window.text_style().color));
+        if !cx.reduce_motion() {
+            // Painted once; the window turns it in the scene it already has,
+            // so a spinner never renders its view again (a ticking clock
+            // re-rendered the whole window 30 times a second).
+            return icon.with_timed_transformation(
+                TimedTransformation::rotation(SPINNER_PERIOD, Transformation::default())
+                    .with_max_fps(SPINNER_FPS),
+            );
+        }
+        // Activity indicators must remain distinguishable from idle icons even
+        // under reduced motion, which stops GPUI's timed transformations. Do
+        // not change the app's decorative-motion policy. Keyed state drops the
+        // timer when the spinner leaves the rendered tree.
+        let clock = window.use_keyed_state(self.id, cx, |_, cx| SpinnerClock::new(cx));
+        icon.with_transformation(Transformation::rotate(percentage(clock.read(cx).phase)))
     }
 }
 
@@ -2152,6 +2220,7 @@ mod tests {
     };
     use crate::quick::hud::hud_palette;
     use crate::theme::Palette;
+    use gpui_kit::test::TestWindowExt as _;
 
     fn over_glass_overlay_is_see_through() {
         for user in [Palette::dark(), Palette::light()] {
@@ -2219,6 +2288,118 @@ mod tests {
         let tip = context_tip(50_000, 100_000);
         assert!(tip.starts_with("Context: "), "{tip}");
         assert!(tip.ends_with("(50%)"), "{tip}");
+    }
+
+    /// A view showing a spinner (`ticking` false) or asking
+    /// [`super::request_frame_after`] on every render (`ticking` true).
+    struct Animated {
+        ticking: bool,
+    }
+
+    impl gpui_kit::Render for Animated {
+        fn render(
+            &mut self,
+            window: &mut gpui_kit::Window,
+            cx: &mut gpui_kit::Context<Self>,
+        ) -> impl gpui_kit::IntoElement {
+            use gpui_kit::IntoElement as _;
+            if self.ticking {
+                super::request_frame_after("tick", super::ANIMATION_FRAME, window, cx);
+                return gpui_kit::div().into_any_element();
+            }
+            super::spinner("spin", 16., gpui_kit::black()).into_any_element()
+        }
+    }
+
+    /// A window on [`Animated`], counting how often the view asks to be
+    /// rendered again (a real window redraws everything on each).
+    struct Probe {
+        handle: gpui_kit::AnyWindowHandle,
+        view: gpui_kit::Entity<Animated>,
+        count: std::rc::Rc<std::cell::Cell<usize>>,
+        _observing: gpui_kit::Subscription,
+    }
+
+    impl Probe {
+        fn open(ticking: bool, reduce_motion: bool, cx: &mut gpui_kit::TestAppContext) -> Self {
+            use gpui_kit::AppContext as _;
+            cx.update(|cx| {
+                gpui_kit::init(cx);
+                cx.set_reduce_motion(reduce_motion);
+            });
+            let (handle, view) =
+                crate::ui::test_window::open(cx, None, |_, cx| cx.new(|_| Animated { ticking }));
+            let count = std::rc::Rc::new(std::cell::Cell::new(0usize));
+            let observing = cx.update(|cx| {
+                let count = count.clone();
+                cx.observe(&view, move |_, _| count.set(count.get() + 1))
+            });
+            let probe = Self {
+                handle,
+                view,
+                count,
+                _observing: observing,
+            };
+            probe.draw(cx);
+            probe
+        }
+
+        fn draw(&self, cx: &mut gpui_kit::TestAppContext) {
+            use gpui_kit::AppContext as _;
+            cx.update_window(self.handle, |_, window, cx| window.render_frame(cx))
+                .unwrap();
+        }
+
+        /// Advance the clock by `step`, `steps` times, drawing after each;
+        /// the requests to render meanwhile.
+        fn run(
+            &self,
+            step: std::time::Duration,
+            steps: usize,
+            cx: &mut gpui_kit::TestAppContext,
+        ) -> usize {
+            let before = self.count.get();
+            for _ in 0..steps {
+                cx.executor().advance_clock(step);
+                cx.run_until_parked();
+                self.draw(cx);
+            }
+            self.count.get() - before
+        }
+    }
+
+    // A running session's spinner turns in the scene: it never asks for its
+    // view again (it re-rendered the whole window 30 times a second).
+    #[gpui_kit::test]
+    fn a_spinner_turns_without_rendering_its_view(cx: &mut gpui_kit::TestAppContext) {
+        let probe = Probe::open(false, false, cx);
+        assert_eq!(probe.run(std::time::Duration::from_millis(34), 30, cx), 0);
+    }
+
+    // Under reduced motion GPUI stops timed transformations; an activity
+    // spinner still turns, by rendering.
+    #[gpui_kit::test]
+    fn a_spinner_still_turns_under_reduced_motion(cx: &mut gpui_kit::TestAppContext) {
+        let probe = Probe::open(false, true, cx);
+        assert!(probe.run(std::time::Duration::from_millis(34), 30, cx) > 10);
+    }
+
+    // However often the view renders, the frames it asks for come one per
+    // interval: an extra render does not start a second chain of them.
+    #[gpui_kit::test]
+    fn frames_asked_after_an_interval_do_not_pile_up(cx: &mut gpui_kit::TestAppContext) {
+        let probe = Probe::open(true, false, cx);
+        // Renders of its own, as other changes cause, between two ticks.
+        for _ in 0..5 {
+            probe.view.update(cx, |_, cx| cx.notify());
+            probe.draw(cx);
+        }
+        let ticks = probe.run(super::ANIMATION_FRAME, 10, cx);
+        assert!((9..=11).contains(&ticks), "{ticks} frames in 10 intervals");
+        // Half the interval asks for nothing yet.
+        let half = super::ANIMATION_FRAME / 2;
+        let early = probe.run(half, 1, cx);
+        assert_eq!(early + probe.run(half, 1, cx), 1);
     }
 
     #[test]

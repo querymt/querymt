@@ -167,6 +167,11 @@ impl AgentsStore {
                                     let _ = this.update(cx, |s, cx| s.on_incoming(&id, generation, incoming, cx));
                                 }
                             }
+                            Inbound::Parsed { text, message, parse_ms } => {
+                                if let Some(incoming) = rpc.handle_parsed(&text, message, parse_ms) {
+                                    let _ = this.update(cx, |s, cx| s.on_incoming(&id, generation, incoming, cx));
+                                }
+                            }
                             Inbound::Log(line) => {
                                 let _ = this.update(cx, |s, cx| {
                                     if let Some(rt) = s.live(&id, generation) {
@@ -622,7 +627,7 @@ impl AgentsStore {
                 }
                 if method.contains("runtimeChanged")
                     || method.contains("lifecycle")
-                    || method.ends_with("session/update")
+                    || (method.ends_with("session/update") && !is_streamed_update(&params))
                 {
                     self.schedule_sessions_refresh(id, Duration::from_millis(1200), cx);
                 } else if method.trim_start_matches('_') == "querymt/session/pinsChanged" {
@@ -896,6 +901,7 @@ impl DetailsLoad {
                     return false;
                 };
                 // Entries listed meanwhile (a refresh) are newer: keep them.
+                // Agent-chosen ids: a randomized hasher, not `FastSet`.
                 let known: std::collections::HashSet<&str> =
                     rt.catalog.sessions.iter().map(|s| s.id.as_str()).collect();
                 let older: Vec<SessionSummary> = page
@@ -942,6 +948,29 @@ impl DetailsLoad {
             rt.log(summary);
         })
     }
+}
+
+/// A `session/update` that streams a turn's content: text, thoughts, a
+/// running call's progress, usage. Nothing the session list shows changes
+/// with these (its phase, plans and title come with their own
+/// notifications), so they do not re-read the list; re-reading it on every
+/// chunk kept a `session/list` going every 1.2 s for as long as anything
+/// streamed.
+pub(super) fn is_streamed_update(params: &Value) -> bool {
+    matches!(
+        params
+            .pointer("/update/sessionUpdate")
+            .and_then(Value::as_str),
+        Some(
+            "agent_message_chunk"
+                | "agent_thought_chunk"
+                | "user_message_chunk"
+                | "tool_call_update"
+                | "usage_update"
+                | "plan"
+                | "available_commands_update"
+        )
+    )
 }
 
 /// Delay before automatic reconnect attempt `attempt` (0-based): doubling

@@ -70,10 +70,14 @@ generation, so any connect or disconnect in between makes it moot.
 
 - **Transport** (`src/transport.rs`): every backend returns the same `Connection { outgoing:
   Sender<String>, incoming: Receiver<Inbound>, pid, exit }`. `Inbound` is `Message` (a JSON-RPC
-  line), `Log` (agent stderr), `Note` (transport notes) or `Closed(reason)`. `exit`
+  line), `Parsed` (the same, already parsed on the native transport's thread, so a large
+  catalog page or history window is not parsed on the UI thread; `RpcClient::handle_parsed`),
+  `Log` (agent stderr), `Note` (transport notes) or `Closed(reason)`. `exit`
   (`Exit`, `None` for a WebSocket) is marked once a local process has exited and been reaped;
   `has_exited` and `wait(timeout)` read it. Closing the outgoing sender tears the transport
-  down (a local process is then killed and reaped). In test builds `transport::connect` asks
+  down (a local process is then killed and reaped). The native `incoming` queue is bounded
+  (`INBOUND_CAPACITY`, 1024): when the UI falls behind, the reader threads wait
+  (`send_blocking`), which slows the peer down instead of letting the queue grow. In test builds `transport::connect` asks
   `transport::fake` first: a connector installed on the thread (`fake::install`, used by the
   film harness) can hand back a scripted `Connection` instead of starting a process; `None`
   falls through to the real transport.
@@ -86,7 +90,8 @@ generation, so any connect or disconnect in between makes it moot.
   [updates.md](updates.md#usage-data).
 - **RPC** (`src/rpc.rs`): `RpcClient::request` returns a future for the response;
   `handle(text)` matches responses to pending requests and returns `Incoming::{Request,
-  Notification}` for everything else; `fail_all` fails pending requests when the transport
+  Notification}` for everything else (`handle_parsed` does the same for a message the
+  transport already parsed); `fail_all` fails pending requests when the transport
   closes. Dropping a request future removes its pending entry. Incoming lookup responses
   carrying a turn excerpt are excluded from wire recording and debug printing.
 - **`initialize` capabilities** matter for what the agent sends: `plan`, `subagents`,
@@ -152,7 +157,11 @@ mark, which a disconnect does not clear.
   title too. An omitted title follows normal routing without changing the title; explicit
   null clears it.
 - **Other list-level notifications** (runtime/lifecycle/update) schedule a debounced
-  `session/list` refresh of the first page (1.2 s), so the sidebar phase stays current;
+  `session/list` refresh of the first page (1.2 s), so the sidebar phase stays current.
+  Streamed `session/update`s (message, thought and user chunks, `tool_call_update`,
+  `usage_update`, `plan`, `available_commands_update`; `is_streamed_update`) do not: they
+  change nothing the list shows, and re-reading on each chunk kept a `session/list` going
+  every 1.2 s for as long as anything streamed;
   pins, plans, mesh membership, MCP auth (`querymt/session/mcpAuthRequired`), tool
   inventory hints (`querymt/session/toolsChanged`), plugin updates, schedules, delegate
   models, model catalog changes and recipe download progress
@@ -190,7 +199,13 @@ across hovers.
 
 `Persisted { configs, prefs, mcp_servers, session_mcp }` is saved as JSON to
 `<config_dir>/querymt-gpui/state.json` natively and to `localStorage["querymt-gpui:state"]`
-on the web. New fields (in `Persisted` and in `Prefs`) must use `#[serde(default)]` so older
+on the web. Natively `AgentsStore::save` only queues the state: a writer thread
+(`persist::writer`) serializes and writes it, merging saves queued meanwhile (the newest
+wins) and skipping a state the file already holds. `flush_saves` waits for the writes, and
+the app calls it as it quits (`on_app_quit`), before a failed start exits, before the
+new version starts on a restart to update, and when a saved MCP server is reported saved.
+Sets of agent-chosen ids (`merge_sessions`, the older catalog page in `DetailsLoad`) use the
+standard randomized `HashSet`, not `util::FastSet`, which is for keys the app makes itself. New fields (in `Persisted` and in `Prefs`) must use `#[serde(default)]` so older
 files still load (tests: `old_prefs_load_with_quick_defaults`). `mcp_servers` holds saved MCP
 servers without any secret value, and `session_mcp` the server ids attached to each session;
 secrets are in the OS credential store ([mcp-servers.md](mcp-servers.md)).

@@ -1,5 +1,27 @@
 use super::*;
 
+/// Streamed content does not re-read the session list; an update that may
+/// change a listed session (a title, a new tool call) still does.
+#[test]
+fn streamed_updates_do_not_re_read_the_session_list() {
+    let update = |kind: &str| json!({ "sessionId": "s", "update": { "sessionUpdate": kind } });
+    for kind in [
+        "agent_message_chunk",
+        "agent_thought_chunk",
+        "user_message_chunk",
+        "tool_call_update",
+        "usage_update",
+        "plan",
+        "available_commands_update",
+    ] {
+        assert!(is_streamed_update(&update(kind)), "{kind}");
+    }
+    for kind in ["tool_call", "session_info_update", "current_mode_update"] {
+        assert!(!is_streamed_update(&update(kind)), "{kind}");
+    }
+    assert!(!is_streamed_update(&json!({ "sessionId": "s" })));
+}
+
 #[test]
 fn reconnect_backs_off_like_the_web_client() {
     let ms: Vec<u128> = (0..8).map(|a| reconnect_delay(a).as_millis()).collect();

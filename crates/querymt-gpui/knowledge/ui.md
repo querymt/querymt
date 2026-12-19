@@ -19,6 +19,24 @@ matching versions). The design and coding rules for GPUI Kit apps are in the
   `Entity<AgentsStore>`, the current `Page` (`Start`, `Inbox`, `Sessions`, `Automations`,
   `Agents`, `Mesh`, `Settings`, `Session`, `Setup`, `Workspaces`), page state, and the main
   `SessionPane`. It observes the store and re-renders on list-level changes.
+- **Render cost.** No view is `.cached()`, so any notify of any view re-renders the whole
+  window, sidebar and transcript included. Two rules follow:
+  - Motion must not notify at the display rate. `kit::spinner` (and `loading_button`)
+    turns its SVG with `Svg::with_timed_transformation`: painted once, moved in the scene
+    without a render (`a_spinner_turns_without_rendering_its_view`). Only under reduced
+    motion, where GPUI stops timed transformations, does it fall back to a 30 Hz clock (the
+    indicator must still move). Motion that must be re-rendered asks for frames with
+    `kit::request_frame_after(id, kit::ANIMATION_FRAME, ..)` (about 30 a second, one
+    pending frame per id), not `window.request_animation_frame()`; the quick panel's session
+    bars do. A ticking spinner clock once kept the window at 30 renders a second (30% CPU
+    with a few thousand sessions listed).
+  - Per-frame work must not grow with the catalog faster than one pass. Sorts compute
+    each row's key once (`sidebar_sessions`, the palette's `session_rows`), lists clone only
+    the rows shown (Start, the quick picker, Workspaces), and frame signatures use
+    `util::FastHasher` / `FastMap` instead of SipHash. `note_render_rate` logs
+    `busy app renders` (debug) once a second while the window renders more than 20 times a
+    second (it compares the rate, not the count, since the window lasts as long as the app
+    idled), which "slow app render" (one render over 16 ms) cannot see.
 - `ui::open_main_window(store, cx)` starts opening the main window and returns a
   `Task<Result<(AnyWindowHandle, Entity<QmtApp>)>>` (windows open asynchronously since
   gpui-kit 1.0). Every caller awaits it: `open_at_startup` in `main.rs` at start (native:

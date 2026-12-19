@@ -159,7 +159,7 @@ impl VirtualSide {
         let sigs: Vec<u64> = items
             .iter()
             .map(|item| {
-                let mut h = std::collections::hash_map::DefaultHasher::new();
+                let mut h = crate::util::FastHasher::default();
                 match *item {
                     SideItem::Empty(text) => (0u8, text).hash(&mut h),
                     SideItem::PinnedSection => 1u8.hash(&mut h),

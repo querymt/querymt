@@ -31,6 +31,13 @@ pub enum Target {
 )]
 pub enum Inbound {
     Message(String),
+    /// A message parsed on the transport's thread, so a large one (a
+    /// catalog page, a session's history) is not parsed on the UI thread.
+    Parsed {
+        text: String,
+        message: serde_json::Value,
+        parse_ms: f64,
+    },
     /// A line the agent process wrote to stderr.
     Log(String),
     /// Something the transport itself reports (the process it started).
@@ -143,9 +150,28 @@ mod native {
     use std::time::Duration;
     use tungstenite::{Message, stream::MaybeTlsStream};
 
+    /// `text` as it goes to the UI thread: parsed here when it is JSON.
+    fn inbound(text: String) -> Inbound {
+        let started = crate::util::now_ms();
+        match serde_json::from_str(&text) {
+            Ok(message) => Inbound::Parsed {
+                text,
+                message,
+                parse_ms: crate::util::now_ms() - started,
+            },
+            Err(_) => Inbound::Message(text),
+        }
+    }
+
+    /// Inbound messages waiting for the UI thread. Each holds its text and
+    /// its parsed value; when the UI falls behind, the reader threads wait
+    /// (`send_blocking`) and the peer is slowed down instead of the queue
+    /// growing without limit.
+    const INBOUND_CAPACITY: usize = 1024;
+
     pub async fn connect(target: Target) -> Result<Connection, String> {
         let (out_tx, out_rx) = async_channel::unbounded::<String>();
-        let (in_tx, in_rx) = async_channel::unbounded::<Inbound>();
+        let (in_tx, in_rx) = async_channel::bounded::<Inbound>(INBOUND_CAPACITY);
         match target {
             Target::WebSocket(url) => {
                 let (ready_tx, ready_rx) = futures::channel::oneshot::channel();
@@ -223,7 +249,7 @@ mod native {
             match socket.read() {
                 Ok(Message::Text(text)) => {
                     if in_tx
-                        .send_blocking(Inbound::Message(text.as_str().to_owned()))
+                        .send_blocking(inbound(text.as_str().to_owned()))
                         .is_err()
                     {
                         return;
@@ -231,7 +257,7 @@ mod native {
                 }
                 Ok(Message::Binary(bytes)) => {
                     if let Ok(text) = String::from_utf8(bytes.to_vec()) {
-                        let _ = in_tx.send_blocking(Inbound::Message(text));
+                        let _ = in_tx.send_blocking(inbound(text));
                     }
                 }
                 Ok(Message::Close(frame)) => {
@@ -346,7 +372,7 @@ mod native {
                 match line {
                     Ok(line) if line.trim().is_empty() => {}
                     Ok(line) => {
-                        if tx.send_blocking(Inbound::Message(line)).is_err() {
+                        if tx.send_blocking(inbound(line)).is_err() {
                             return;
                         }
                     }

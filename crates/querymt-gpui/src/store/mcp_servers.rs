@@ -878,6 +878,12 @@ impl AgentsStore {
                 cx.notify();
             })
             .map_err(|_| Box::new(FormErrors::secrets("the app closed".into())))?;
+            // The command is in the state file and its arguments are in the
+            // credential store: report the save only once the file holds the
+            // command that goes with the secret just written.
+            #[cfg(not(target_family = "wasm"))]
+            cx.background_spawn(async { super::persist::flush_saves() })
+                .await;
             Ok(id)
         })
     }

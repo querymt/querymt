@@ -1298,7 +1298,7 @@ impl QuickPanel {
         &mut self,
         sheet: Sheet,
         session: bool,
-        window: &Window,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
         match sheet {
@@ -2221,7 +2221,7 @@ impl QuickPanel {
     /// no card, border or shadow, rows straight on the panel's surface. In a
     /// new quick chat it lies above the bar. The search row stays in view and
     /// the rows scroll under it once the window cannot be taller.
-    fn render_picker(&mut self, window: &Window, cx: &mut Context<Self>) -> AnyElement {
+    fn render_picker(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let p = self.hud(cx);
         let layout = self.picker_layout(cx);
         let rows = self.picker_rows(cx);
@@ -2236,7 +2236,9 @@ impl QuickPanel {
             animate,
         } = bar_motion(&rows, moving, crate::util::now_ms());
         if animate {
-            window.request_animation_frame();
+            // A breath and a slide over more than a second: 30 renders a
+            // second are enough, and not one per display refresh.
+            kit::request_frame_after("quick-picker-bars", kit::ANIMATION_FRAME, window, cx);
         }
         let look = RowLook {
             alpha,
@@ -3738,49 +3740,47 @@ pub(crate) fn picker_rows(store: &AgentsStore, query: &str, cx: &App) -> Vec<Pic
         .filter(|r| r.is_pending() && !r.offline)
         .filter_map(|r| Some((r.agent_id.as_str(), r.session_id.as_deref()?)))
         .collect();
-    let agent_name = |id: &str| {
+    fn name_of<'a>(store: &'a AgentsStore, id: &'a str) -> &'a str {
         store
             .configs()
             .iter()
             .find(|c| c.id == id)
-            .map_or_else(|| id.to_owned(), |c| c.name.clone())
-    };
-    let mut rows: Vec<PickerRow> = store
+            .map_or(id, |c| c.name.as_str())
+    }
+    let agent_name = |id| name_of(store, id);
+    // Ranked and cut by reference: the list is built every frame it is open,
+    // and only the rows shown are cloned and given their plan.
+    let mut ranked: Vec<(u8, bool, &SessionSummary)> = store
         .all_sessions()
         .into_iter()
         .filter(|s| s.root && !s.archived)
-        .filter_map(|s| {
-            let name = agent_name(&s.agent_id);
-            if !crate::ui::matches_query(s, &name, query) {
-                return None;
-            }
-            Some(PickerRow {
-                agent_id: s.agent_id.clone(),
-                id: s.id.clone(),
-                title: s.display_title(),
-                workspace: crate::util::workspace_name(&s.cwd),
-                waiting: waiting.contains(&(s.agent_id.as_str(), s.id.as_str())),
-                running: s.running(),
-                plan: store.plan_digest(s, cx),
-                agent_name: name,
-                summary: s.clone(),
-            })
-        })
-        .collect();
-    rows.sort_by(|a, b| {
-        let rank = |r: &PickerRow| {
-            if r.waiting {
+        .filter(|s| crate::ui::matches_query(s, agent_name(&s.agent_id), query))
+        .map(|s| {
+            let waiting = waiting.contains(&(s.agent_id.as_str(), s.id.as_str()));
+            let rank = if waiting {
                 0
-            } else if r.running {
+            } else if s.running() {
                 1
             } else {
                 2
-            }
-        };
-        rank(a)
-            .cmp(&rank(b))
-            .then_with(|| b.summary.updated_at.cmp(&a.summary.updated_at))
-    });
-    rows.truncate(PICKER_ROWS);
-    rows
+            };
+            (rank, waiting, s)
+        })
+        .collect();
+    ranked.sort_by(|(x, _, a), (y, _, b)| x.cmp(y).then_with(|| b.updated_at.cmp(&a.updated_at)));
+    ranked
+        .into_iter()
+        .take(PICKER_ROWS)
+        .map(|(_, waiting, s)| PickerRow {
+            agent_id: s.agent_id.clone(),
+            id: s.id.clone(),
+            title: s.display_title(),
+            workspace: crate::util::workspace_name(&s.cwd),
+            waiting,
+            running: s.running(),
+            plan: store.plan_digest(s, cx),
+            agent_name: agent_name(&s.agent_id).to_owned(),
+            summary: s.clone(),
+        })
+        .collect()
 }

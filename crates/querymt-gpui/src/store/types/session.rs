@@ -34,7 +34,7 @@ pub struct SessionSummary {
 }
 
 /// Managed Git worktree a session runs in (`_meta.querymt.workspace`).
-#[derive(Clone, Debug, Default, PartialEq)]
+#[derive(Clone, Debug, Default, PartialEq, Hash)]
 pub struct Worktree {
     pub branch: Option<String>,
     pub checkout_path: Option<String>,

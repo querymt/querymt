@@ -1,7 +1,7 @@
 //! Sessions page: search, lifecycle tabs, pinned group, sessions grouped by
 //! workspace, nested forks and worktree children, and per-session actions.
 
-use std::collections::{BTreeSet, HashMap, HashSet};
+use std::collections::{BTreeSet, HashMap};
 use std::hash::{Hash, Hasher};
 use std::rc::Rc;
 
@@ -194,8 +194,8 @@ pub(super) struct GroupHead {
     copied: bool,
 }
 
-fn hash_of(f: impl FnOnce(&mut std::collections::hash_map::DefaultHasher)) -> u64 {
-    let mut h = std::collections::hash_map::DefaultHasher::new();
+fn hash_of(f: impl FnOnce(&mut crate::util::FastHasher)) -> u64 {
+    let mut h = crate::util::FastHasher::default();
     f(&mut h);
     h.finish()
 }
@@ -270,7 +270,7 @@ fn hash_summary(s: &SessionSummary, h: &mut impl Hasher) {
         .hash(h);
     (s.messages, s.has_errors, s.fork_count, s.has_children).hash(h);
     (&s.parent, &s.fork_origin).hash(h);
-    s.worktree.as_ref().map(|w| format!("{w:?}")).hash(h);
+    s.worktree.hash(h);
     s.remote
         .as_ref()
         .map(|r| (&r.node_id, &r.label, r.connected))

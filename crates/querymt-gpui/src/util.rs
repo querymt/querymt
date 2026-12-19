@@ -4,6 +4,88 @@
 /// `QMT_VERSION` at build time, else the crate version (see `build.rs`).
 pub const APP_VERSION: &str = env!("QMT_BUILD_VERSION");
 
+/// A fast hasher for signatures a frame computes over many values (the
+/// catalog, the transcript's rows): eight bytes per step, as rustc's
+/// `FxHasher`. Not for maps that hold untrusted keys; it does not resist
+/// collisions crafted on purpose. SipHash (`DefaultHasher`) cost a third of
+/// a busy frame on a large catalog.
+#[derive(Default, Clone, Copy)]
+pub(crate) struct FastHasher(u64);
+
+/// A `HashMap` with [`FastHasher`], for maps a frame builds and drops.
+pub(crate) type FastMap<K, V> =
+    std::collections::HashMap<K, V, std::hash::BuildHasherDefault<FastHasher>>;
+
+/// A `HashSet` with [`FastHasher`].
+pub(crate) type FastSet<K> =
+    std::collections::HashSet<K, std::hash::BuildHasherDefault<FastHasher>>;
+
+impl FastHasher {
+    const SEED: u64 = 0x51_7c_c1_b7_27_22_0a_95;
+
+    fn add(&mut self, word: u64) {
+        self.0 = (self.0.rotate_left(5) ^ word).wrapping_mul(Self::SEED);
+    }
+}
+
+impl std::hash::Hasher for FastHasher {
+    fn write(&mut self, bytes: &[u8]) {
+        let (words, rest) = bytes.as_chunks::<8>();
+        for word in words {
+            self.add(u64::from_le_bytes(*word));
+        }
+        if !rest.is_empty() {
+            let mut word = [0; 8];
+            word[..rest.len()].copy_from_slice(rest);
+            self.add(u64::from_le_bytes(word));
+        }
+    }
+
+    fn write_u8(&mut self, n: u8) {
+        self.add(u64::from(n));
+    }
+
+    fn write_u32(&mut self, n: u32) {
+        self.add(u64::from(n));
+    }
+
+    fn write_u64(&mut self, n: u64) {
+        self.add(n);
+    }
+
+    fn write_usize(&mut self, n: usize) {
+        self.add(n as u64);
+    }
+
+    fn finish(&self) -> u64 {
+        self.0
+    }
+}
+
+#[cfg(test)]
+mod fast_hasher_tests {
+    use super::FastHasher;
+    use std::hash::{Hash, Hasher};
+
+    fn hash(value: impl Hash) -> u64 {
+        let mut h = FastHasher::default();
+        value.hash(&mut h);
+        h.finish()
+    }
+
+    // Row signatures rely on it: any one changed value changes the hash,
+    // including in the tail of a string that is not a multiple of 8 bytes.
+    #[test]
+    fn one_changed_value_changes_the_hash() {
+        assert_eq!(hash(("a/1", 3u64, true)), hash(("a/1", 3u64, true)));
+        assert_ne!(hash(("a/1", 3u64, true)), hash(("a/1", 4u64, true)));
+        assert_ne!(hash(("a/1", 3u64, true)), hash(("a/1", 3u64, false)));
+        assert_ne!(hash("0123456789"), hash("0123456788"));
+        assert_ne!(hash(("ab", "c")), hash(("a", "bc")));
+        assert_ne!(hash(0u64), hash(1u64));
+    }
+}
+
 pub fn now_ms() -> f64 {
     #[cfg(target_family = "wasm")]
     {

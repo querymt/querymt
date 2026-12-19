@@ -14,7 +14,7 @@ impl SessionPane {
         let (running, loading) = (view.running(), view.loading);
         let skey = SessionKey::new(&view.agent_id, &view.session_id);
         let turn_end = view.turn_ends();
-        let reverted_from = view.reverted_from();
+        let (turn_user, undoable, reverted_from) = view.undo_rows();
         // Desktop: forks only from settled, live turns while nothing else runs.
         let fork_ready = store.session_supports_fork(&skey, cx)
             && !store.fork_pending(&skey)
@@ -57,9 +57,9 @@ impl SessionPane {
             diff_card_h,
             diff_cards: self.items.diff_cards.clone(),
             cwd: view.cwd.clone(),
-            turn_user: view.turn_users(),
+            turn_user,
             undo_ready: open.supports_undo() && !running && !loading && !view.undo_pending,
-            undoable: view.undoable(),
+            undoable,
             redo_target: view.redo_target().map(str::to_owned),
             fork_points,
             diff_open,

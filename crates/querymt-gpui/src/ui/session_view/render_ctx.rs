@@ -249,7 +249,7 @@ impl RenderCtx {
     }
 
     fn sig(&self, ix: usize, item: &Item) -> u64 {
-        let mut h = DefaultHasher::new();
+        let mut h = crate::util::FastHasher::default();
         item.rev.hash(&mut h);
         match &item.kind {
             ItemKind::Work(entries) => {
@@ -304,7 +304,7 @@ impl RenderCtx {
     }
 
     /// Expansion state of work entries.
-    fn hash_entries(&self, entries: &[WorkEntry], h: &mut DefaultHasher) {
+    fn hash_entries(&self, entries: &[WorkEntry], h: &mut crate::util::FastHasher) {
         for e in entries {
             self.expanded.contains(e.id()).hash(h);
             if let WorkEntry::Tool(call) = e {
@@ -335,7 +335,7 @@ impl RenderCtx {
 
     /// What the closing row of a turn shows besides its content: response
     /// actions, undo/redo, dimming after an undo, the copied flash, theme.
-    fn hash_turn(&self, ix: usize, item: &Item, h: &mut DefaultHasher) {
+    fn hash_turn(&self, ix: usize, item: &Item, h: &mut crate::util::FastHasher) {
         self.turn_end.get(&ix).hash(h);
         self.live_turn(ix).hash(h);
         if let Some(user) = self.turn_user.get(&ix) {
@@ -351,7 +351,7 @@ impl RenderCtx {
     }
 
     /// What every row depends on: theme and agent abilities.
-    pub(super) fn hash_globals(&self, h: &mut DefaultHasher) {
+    pub(super) fn hash_globals(&self, h: &mut crate::util::FastHasher) {
         self.density.hash(h);
         // A pane with a palette of its own (the quick panel) can change it
         // while the rows stay: the accent follows the user's setting.
@@ -376,7 +376,7 @@ impl RenderCtx {
         let ItemKind::Work(entries) = &item.kind else {
             return self.sig(ix, item);
         };
-        let mut h = DefaultHasher::new();
+        let mut h = crate::util::FastHasher::default();
         match &row.part {
             Part::Whole => return self.sig(ix, item),
             Part::Head => {

@@ -544,11 +544,11 @@ impl QmtApp {
             self.nav.note_shown(&r.key);
             self.nav.refs.insert(r.key.clone(), r);
         }
-        let path = route.path();
+        // The path is formatted only for a step, not every frame.
         match self.nav.history.record(route) {
             Recorded::Same => {}
-            Recorded::Pushed(id) => browser::push(id, &path),
-            Recorded::Replaced(id) => browser::replace(id, &path),
+            Recorded::Pushed(id) => browser::push(id, &self.nav.history.current().path()),
+            Recorded::Replaced(id) => browser::replace(id, &self.nav.history.current().path()),
         }
     }
 
