@@ -51,4 +51,13 @@ The gates ran with `CARGO_INCREMENTAL=0`, as in stage 5.
 
 ## Commit, remerge diff, CI (task 7.5)
 
-(pending)
+Merge commit `a682a767f`, tag `merge-stage-6` (local), pushed. `git merge-base --is-ancestor origin/dev HEAD`: succeeds. `gh pr view 1400 --json mergeable`: `MERGEABLE` (head `a682a767f`). `git show --remerge-diff HEAD --stat --format=`: 24 files, +335 -332 (`CHANGELOG.md` 392: the branch's blocks out of `dev`'s `1.1.0` into "Unreleased"; `Cargo.lock` 162; the version in `Cargo.toml`, the two `pyproject.toml` and the 12 fixtures; the two comments of 7.4 and the evidence hash; the records, tasks, DEV-252 and the allowance).
+
+| Run | ID | Result |
+|---|---|---|
+| Lint at `a682a767f` | [50417367328](https://github.com/querymt/querymt/actions/runs/50417367328) | success |
+| Test Agent at `a682a767f` | [50417364443](https://github.com/querymt/querymt/actions/runs/50417364443) | Detect, Clippy, Standalone (upper, lower) success. Tests: `7079 tests run: 7079 passed, 29 skipped` (stage 5: 7078; +1, `the_demo_profile_loads`); doctests success; fails only in the knowledge check, with the 29 findings of the local run (the stage 5 list). No failure the baseline does not have. |
+
+The push also started the pull-request workflows of PR #1400 (task 8.6 reads them on the final head). At the time of this record: Lint, Nix, Test Providers, Test Native Providers, Test Python Packages, Test querymt, Test querymt-remote, Test querymt-gpui, Test qmacp and qmcp, Test querymt-utils/service-client/cli and Documentation Preview success; the native ABI (extended) and Renovate hakari skipped; Test Agent still running.
+
+The user's go for the final gates (task group 8): (pending)
