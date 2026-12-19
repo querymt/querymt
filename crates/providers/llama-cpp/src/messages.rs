@@ -89,7 +89,8 @@ pub(crate) fn messages_to_json(
             .unwrap_or_default();
 
         let mut tool_calls_array: Vec<Value> = Vec::new();
-        // Count only inline images. This must exactly match what extract_media() collects.
+        // Count only inline images and audio (in tool results: images). This must exactly
+        // match what extract_media() collects.
         let mut image_count: usize = 0;
 
         // Generated function calls are replayed from structured output.
@@ -125,7 +126,7 @@ pub(crate) fn messages_to_json(
                     text_parts.push(text.clone());
                 }
                 ChatInputPart::Attachment(media) => match (&media.kind, media.source()) {
-                    (MediaKind::Image, MediaSource::Inline { .. }) => {
+                    (MediaKind::Image | MediaKind::Audio, MediaSource::Inline { .. }) => {
                         image_count += 1;
                         pending_markers += 1;
                     }
