@@ -60,4 +60,4 @@ Merge commit `a682a767f`, tag `merge-stage-6` (local), pushed. `git merge-base -
 
 The push also started the pull-request workflows of PR #1400 (task 8.6 reads them on the final head). At the time of this record: Lint, Nix, Test Providers, Test Native Providers, Test Python Packages, Test querymt, Test querymt-remote, Test querymt-gpui, Test qmacp and qmcp, Test querymt-utils/service-client/cli and Documentation Preview success; the native ABI (extended) and Renovate hakari skipped; Test Agent still running.
 
-The user's go for the final gates (task group 8): (pending)
+The user's go for the final gates (task group 8): given ("go ahead").
