@@ -8,7 +8,7 @@ Agent replies are often long. To answer one of their questions or comment on one
 
 - In QueryMT Desktop (GPUI), the transcript's right-click menu on a selection that ends in a message (an agent reply or the user's own) becomes **Copy**, **Select all**, **Quote**. Quote adds the selection to the session's pending quotes. Nothing floats over the selection.
 - Pending quotes are counted next to the composer, beside the waiting-messages bubble. Clicking the count opens the list of quotes, built like the waiting-messages list. Each row can be copied and removed. A quote's comment is edited in its row, not in the composer.
-- When the user sends a prompt (including a steer or queue while the agent works), the session's pending quotes are appended to the typed text as Markdown blockquotes, each followed by its comment. The quotes are then cleared. A prompt can be only quotes.
+- When the user sends a prompt (including a steer or queue while the agent works), the session's pending quotes go first as Markdown blockquotes, each followed by its comment, then a `---` rule and the typed text. The quotes are then cleared. A prompt can be only quotes.
 - Pending quotes belong to the session they were taken from, and stay with it while the app runs.
 
 ## Non-goals
@@ -39,4 +39,4 @@ None.
 
 ## Open questions
 
-Listed in design.md, "Open questions": plain text or Markdown source; quotes before or after the typed text; a floating comment input on the selection; quoting other content; touch; keeping quotes across a restart; failed delivery; slash commands; a shortcut; structured quotes for agents.
+Listed in design.md, "Open questions": plain text or Markdown source; a floating comment input on the selection; quoting other content; touch; keeping quotes across a restart; failed delivery; slash commands; a shortcut; structured quotes for agents.

@@ -6,7 +6,9 @@ Scenarios are `desktop-message-quotes / <Scenario name>`.
 
 ## 1. Prompt format and pending quotes in the store
 
-- [x] 1.1 Add `src/session/quotes.rs` with `PendingQuote { id, text, comment }` and `compose_prompt(text, &[PendingQuote]) -> String` (design D1: typed text first, `> `-prefixed lines, `>` for empty lines, the trimmed comment after a blank line, parts separated by one blank line, blank comments dropped). Covers "Typed text with a plain and a commented quote" and "Send only quotes". Verify with unit tests `typed_text_with_a_plain_and_a_commented_quote` and `send_only_quotes` (exact strings from the scenarios), plus `an_empty_line_in_a_quote_keeps_the_quote_open` and `a_blank_comment_is_no_comment`.
+- [x] 1.1 Add `src/session/quotes.rs` with `PendingQuote { id, text, comment }` and `compose_prompt(text, &[PendingQuote]) -> String` (design D1: quotes first, then `---` and the typed text; `> `-prefixed lines, `>` for empty lines, the trimmed comment after a blank line, parts separated by one blank line, blank comments dropped). Covers "Typed text with a plain and a commented quote" and "Send only quotes". Verify with unit tests `typed_text_with_a_plain_and_a_commented_quote` and `send_only_quotes` (exact strings from the scenarios), plus `no_quotes_no_rule`, `an_empty_line_in_a_quote_keeps_the_quote_open` and `a_blank_comment_is_no_comment`.
+
+  Result: on the owner's review the order became quotes first, then a `---` rule and the typed text (it was typed text first); the tests pin the new strings.
 - [x] 1.2 Add the per-session quote map to `AgentsStore` (design D3): `add_quote`, `set_quote_comment`, `remove_quote`, `quotes`, `take_quotes`. Drop a session's entry when the session is deleted. Verify with store unit tests `quotes_are_kept_per_session` (add to A, read B empty, read A) and `deleting_a_session_drops_its_quotes`.
 
 ## 2. Sending
@@ -71,7 +73,7 @@ Scenarios are `desktop-message-quotes / <Scenario name>`.
 
   Result:
   - **Golden case.** "quotes: a prompt with a quote keeps its text" feeds the optimistic prompt, the agent's echo and a reload. `tests/golden/session/quotes-a-prompt-with-a-quote-keeps-its-text.txt` holds one user row with the whole text. No other golden file changed.
-  - **Render test.** `own_message_with_a_quote` checks the rendered user message: it has the typed text, the quote and the comment, and no `>`, so the quote was parsed as a blockquote.
+  - **Render test.** `own_message_with_a_quote` checks the rendered user message: it has the quote, the comment and then the typed text, and neither `>` nor `---`, so the quote is a blockquote and the rule is drawn.
 - [x] 6.2 Cover "Same session in the quick panel": add a quote to session A in the main pane, show A in the quick panel, and assert its `quotes-bubble` count is 1. This is a desktop-only quick test (`src/quick/tests.rs`), named `same_session_in_the_quick_panel_shows_its_quotes`.
 - [ ] 6.3 Cover "Quote in the browser". `cargo check -p querymt-gpui --target wasm32-unknown-unknown` must succeed with no new warnings, and `web/build.sh --release` must pass its artifact check. Then check by hand in a browser: select reply text with the mouse, pick Quote in the text menu, open the list and add a comment, copy a row, send. Record the result under this task.
 
@@ -87,11 +89,11 @@ Scenarios are `desktop-message-quotes / <Scenario name>`.
   Result:
   - **Drag.** A drag sends raw mouse move, down, move and up events, drawing a frame after each: a drag hit-tests what the last frame painted.
   - **Tests.** The `film::` tests (53) pass.
-- [x] 7.2 Add `film/scenes/message-quotes.toml`, a fixture session with a streamed reply. It drags across one sentence and right-clicks it (still: the text menu with Quote) and picks Quote; does the same with a second sentence; opens the list from the quote count and types a comment on the first quote (still: list with one commented and one plain quote). Verify by running `QMT_FILM_SCENE=crates/querymt-gpui/film/scenes/message-quotes.toml cargo nextest run -p querymt-gpui --bins --run-ignored only -E 'test(=film::film_scene)' --no-capture` and reviewing the two `still-<frame>.png` files in light and dark (`theme`). Record the frames under this task. This is a manual review; the film test is ignored in CI.
+- [x] 7.2 Add `film/scenes/message-quotes.toml`, a fixture session with a streamed reply. It drags across one sentence and right-clicks it (still: the text menu with Quote) and picks Quote; does the same with a second sentence; opens the list from the quote count and types a comment on the first quote (still: list with one commented and one plain quote), then types a message and sends it (still: the sent message, quotes first, then a rule and the typed text). Verify by running `QMT_FILM_SCENE=crates/querymt-gpui/film/scenes/message-quotes.toml cargo nextest run -p querymt-gpui --bins --run-ignored only -E 'test(=film::film_scene)' --no-capture` and reviewing the three `still-<frame>.png` files in light and dark (`theme`). Record the frames under this task. This is a manual review; the film test is ignored in CI.
 
   Result:
   - **Clicks.** The menu items are picked with the keyboard (down, enter). The quote count and the comment field are clicked at their points: they have no test ids.
-  - **Stills.** Frame 120 shows the text menu with Copy, Select all and Quote. Frame 240 shows the list with the first quote commented and the second plain, and the quote count at 2. Both were reviewed in dark and light (a light copy of the scene was filmed from `/tmp`).
+  - **Stills.** Frame 120 shows the text menu with Copy, Select all and Quote. Frame 240 shows the list with the first quote commented and the second plain, and the quote count at 2. Frame 300 shows the sent message: both quotes, the first with its comment, then a rule and the typed text. All three were reviewed in dark and light (a light copy of the scene was filmed from `/tmp`).
 
 ## 8. Docs and integration checks
 

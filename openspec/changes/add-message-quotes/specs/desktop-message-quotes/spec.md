@@ -89,13 +89,13 @@ Each pending quote SHALL have its own comment, edited in its row of the quotes l
 - **WHEN** the user types "Use Postgres"
 - **THEN** the quote's comment is "Use Postgres" and the composer still holds "Thanks"
 
-### Requirement: Quotes are sent as Markdown after the typed text
-When a prompt is sent, the text SHALL be the trimmed typed text, then each pending quote in the order added, parts separated by one blank line. A quote SHALL be its text with each line prefixed by `> ` (an empty line by `>`), followed, if it has a comment, by a blank line and the trimmed comment. The prompt SHALL go out as today, in one text content block with any attachments.
+### Requirement: Quotes are sent as Markdown before the typed text
+When a prompt is sent, the text SHALL be each pending quote in the order added, then, if there are quotes and typed text, a `---` rule and the trimmed typed text, parts separated by one blank line. Without quotes the text SHALL be sent as typed, with no rule. A quote SHALL be its text with each line prefixed by `> ` (an empty line by `>`), followed, if it has a comment, by a blank line and the trimmed comment. The prompt SHALL go out as today, in one text content block with any attachments.
 
 #### Scenario: Typed text with a plain and a commented quote
 - **GIVEN** the composer holds "See below", pending quotes are "Use SQLite?" with the comment "No, Postgres" and then "Step 2\nStep 3" without a comment
 - **WHEN** the user sends
-- **THEN** the prompt text is "See below\n\n> Use SQLite?\n\nNo, Postgres\n\n> Step 2\n> Step 3"
+- **THEN** the prompt text is "> Use SQLite?\n\nNo, Postgres\n\n> Step 2\n> Step 3\n\n---\n\nSee below"
 
 #### Scenario: Attachments go with quotes
 - **GIVEN** the composer holds an attached file and one pending quote
@@ -137,7 +137,7 @@ While the agent works, a message sent as a steer or queued SHALL carry the pendi
 #### Scenario: Steer with quotes
 - **GIVEN** the agent is running, delivery is Steer, the composer holds "Stop here" and one pending quote "Step 3"
 - **WHEN** the user sends
-- **THEN** the steer's text is "Stop here\n\n> Step 3", the waiting-messages list shows that text, and no quote is pending
+- **THEN** the steer's text is "> Step 3\n\n---\n\nStop here", the waiting-messages list shows that text, and no quote is pending
 
 ### Requirement: Pending quotes belong to their session
 Pending quotes SHALL belong to the session they were quoted from. Opening another session SHALL show that session's own quotes. Returning SHALL show the first session's quotes again, as long as the app runs. Every view showing the same session SHALL show the same pending quotes. Pending quotes SHALL NOT be saved across an app restart.
@@ -161,12 +161,12 @@ A session that takes no prompts (archived or handed off) SHALL NOT offer Quote i
 - **THEN** the text menu holds no Quote item
 
 ### Requirement: Sent quotes show as blockquotes in the transcript
-The user's own message SHALL show the sent text as Markdown, as every user message does, so each quote shows as a blockquote with its comment under it. This SHALL hold while the message waits, in the transcript once the agent echoes it, and after the session is reloaded.
+The user's own message SHALL show the sent text as Markdown, as every user message does, so each quote shows as a blockquote with its comment under it, and a rule sets the typed text apart below them. This SHALL hold while the message waits, in the transcript once the agent echoes it, and after the session is reloaded.
 
 #### Scenario: Own message with a quote
 - **GIVEN** the user sent "See below" with a quote "Use SQLite?" commented "No"
 - **WHEN** the agent echoes the message into the transcript
-- **THEN** the user message shows "See below", a blockquote "Use SQLite?" and the paragraph "No"
+- **THEN** the user message shows a blockquote "Use SQLite?", the paragraph "No", a horizontal rule and then "See below"
 
 ### Requirement: Quoting in the web build
 The web build SHALL offer the same text-menu Quote, quotes list and send behaviour as the native app for pointer selections. Copying a quote SHALL use the clipboard the web build's other copy buttons use.

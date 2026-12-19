@@ -35,24 +35,27 @@ See proposal.md (Why). All of the work is in `querymt-gpui`. The current code al
 
 ## Decisions
 
-### D1. Quotes are appended to the typed text as Markdown blockquotes
+### D1. Quotes go before the typed text, which a `---` rule sets apart
 
-The sent text is: the trimmed typed text, then one part per quote, in the order added, with one blank line between parts. Each quote is its lines prefixed with `> ` (an empty line with `>`). If the quote has a comment, the part continues with a blank line and the trimmed comment. Example:
+The sent text is one part per quote, in the order added, then, when there are quotes and typed text, a `---` rule and the trimmed typed text. Parts are separated by one blank line. Each quote is its lines prefixed with `> ` (an empty line with `>`). If the quote has a comment, the part continues with a blank line and the trimmed comment. Example:
 
 ```text
-See below
-
 > Use SQLite?
 
 No, Postgres
 
 > Step 2
 > Step 3
+
+---
+
+See below
 ```
 
-A pure function, `compose_prompt(text, &[PendingQuote]) -> String` in a new `src/session/quotes.rs`, builds it, and its unit tests pin the format.
+A pure function, `compose_prompt(text, &[PendingQuote]) -> String` in a new `src/session/quotes.rs`, builds it, and its unit tests pin the format. Without quotes the text is sent as typed, with no rule; with only quotes there is no rule either.
 
-- **Why after the typed text.** Every paragraph between one quote and the next is unambiguously that quote's comment. With quotes first, the last quote's comment and the typed text would be two plain paragraphs that neither the reader nor the model could tell apart. The typed text then reads as the message, and the quotes as point-by-point replies, which is how the tester described using it.
+- **Why quotes first, then a rule.** The owner's choice: the quotes read as what the message answers, and the typed text closes it. The rule keeps the last quote's comment and the typed text apart; without it they would be two plain paragraphs that neither the reader nor the model could tell apart. Every paragraph between one quote and the next stays that quote's comment.
+- **Why a blank line before `---`.** A `---` right under a line of text makes that line a heading (a setext heading), not a rule.
 - **Why Markdown text.** The user's own message is already rendered as Markdown (`render_user_message`), so quotes show as blockquotes with no new UI. History, other clients and models all get plain, readable text. ACP `resource` blocks or `_meta` fields would add wire surface. Clients would also have to render them, and other ACP agents ignore `_meta`.
 
 ### D2. The quoted text is what Copy copies
@@ -144,12 +147,11 @@ A harness scene, `film/scenes/message-quotes.toml`, films a fixture session with
 ## Open questions
 
 1. **Plain text or Markdown source.** Should a quote keep the reply's Markdown (code blocks, emphasis) when the selection covers whole blocks, falling back to plain text for partial ones? (D2)
-2. **Order.** Quotes after the typed text was chosen to keep comments unambiguous (D1). Does the owner want them before?
-3. **Floating comment input.** The owner would consider a comment input that floats over the selection, instead of writing the comment in the list. It is not built; the list is the only place a comment is written.
-4. **Scope of quotable content.** Agent replies and the user's own messages can be quoted. Should reasoning, tool output and the diff view be too? And should a drag that ends past the text, outside the message, still offer Quote? Today the drag must end inside the message.
-5. **Touch.** Should the touch selection's edit menu (web on tablets) get Quote?
-6. **Restart.** Should pending quotes survive an app restart? Drafts do not today.
-7. **Failed delivery.** Should a failed send put the typed text and the quotes back? That would be a composer change for both.
-8. **Slash commands.** Quotes stay pending when a command is sent (D7). Should a prompt-template command take them as arguments instead?
-9. **Shortcut.** Should there be a key to quote the current selection? None is added.
-10. **Agent awareness.** If agents should see quotes as structured data (for example to answer each one separately), that needs an ACP `_meta` or content-block convention. It would be a protocol change outside this client-only change.
+2. **Floating comment input.** The owner would consider a comment input that floats over the selection, instead of writing the comment in the list. It is not built; the list is the only place a comment is written.
+3. **Scope of quotable content.** Agent replies and the user's own messages can be quoted. Should reasoning, tool output and the diff view be too? And should a drag that ends past the text, outside the message, still offer Quote? Today the drag must end inside the message.
+4. **Touch.** Should the touch selection's edit menu (web on tablets) get Quote?
+5. **Restart.** Should pending quotes survive an app restart? Drafts do not today.
+6. **Failed delivery.** Should a failed send put the typed text and the quotes back? That would be a composer change for both.
+7. **Slash commands.** Quotes stay pending when a command is sent (D7). Should a prompt-template command take them as arguments instead?
+8. **Shortcut.** Should there be a key to quote the current selection? None is added.
+9. **Agent awareness.** If agents should see quotes as structured data (for example to answer each one separately), that needs an ACP `_meta` or content-block convention. It would be a protocol change outside this client-only change.
