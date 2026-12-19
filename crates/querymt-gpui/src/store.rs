@@ -25,6 +25,7 @@ pub(crate) mod mesh_toggle;
 mod pins;
 mod plans;
 pub(crate) mod plugins;
+mod quotes;
 pub(crate) mod recipes;
 pub(crate) mod remote_usage;
 pub(crate) mod request_help;
@@ -181,6 +182,8 @@ pub struct AgentsStore {
     /// Slash commands advertised for sessions that have no view yet, until
     /// a view takes them (design D3).
     early_commands: early_commands::EarlyCommands,
+    /// Quotes of agent replies waiting for each session's next prompt.
+    quotes: quotes::Quotes,
     /// Self-update: what the last check found and the schedule (native only).
     #[cfg(not(target_family = "wasm"))]
     pub(crate) updates: updates::Updates,

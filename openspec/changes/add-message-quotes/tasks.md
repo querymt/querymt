@@ -6,8 +6,8 @@ Scenarios are `desktop-message-quotes / <Scenario name>`.
 
 ## 1. Prompt format and pending quotes in the store
 
-- [ ] 1.1 Add `src/session/quotes.rs` with `PendingQuote { id, text, comment }` and `compose_prompt(text, &[PendingQuote]) -> String` (design D1: typed text first, `> `-prefixed lines, `>` for empty lines, the trimmed comment after a blank line, parts separated by one blank line, blank comments dropped). Covers "Typed text with a plain and a commented quote" and "Send only quotes". Verify with unit tests `typed_text_with_a_plain_and_a_commented_quote` and `send_only_quotes` (exact strings from the scenarios), plus `an_empty_line_in_a_quote_keeps_the_quote_open` and `a_blank_comment_is_no_comment`.
-- [ ] 1.2 Add the per-session quote map to `AgentsStore` (design D3): `add_quote`, `set_quote_comment`, `remove_quote`, `quotes`, `take_quotes`. Drop a session's entry when the session is deleted. Verify with store unit tests `quotes_are_kept_per_session` (add to A, read B empty, read A) and `deleting_a_session_drops_its_quotes`.
+- [x] 1.1 Add `src/session/quotes.rs` with `PendingQuote { id, text, comment }` and `compose_prompt(text, &[PendingQuote]) -> String` (design D1: typed text first, `> `-prefixed lines, `>` for empty lines, the trimmed comment after a blank line, parts separated by one blank line, blank comments dropped). Covers "Typed text with a plain and a commented quote" and "Send only quotes". Verify with unit tests `typed_text_with_a_plain_and_a_commented_quote` and `send_only_quotes` (exact strings from the scenarios), plus `an_empty_line_in_a_quote_keeps_the_quote_open` and `a_blank_comment_is_no_comment`.
+- [x] 1.2 Add the per-session quote map to `AgentsStore` (design D3): `add_quote`, `set_quote_comment`, `remove_quote`, `quotes`, `take_quotes`. Drop a session's entry when the session is deleted. Verify with store unit tests `quotes_are_kept_per_session` (add to A, read B empty, read A) and `deleting_a_session_drops_its_quotes`.
 
 ## 2. Sending
 
