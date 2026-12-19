@@ -1353,6 +1353,76 @@ mod tests {
     }
 
     #[test]
+    fn muse_glimmer_1_5_replays_commentary_and_reads_it_back() {
+        // tokenizer.chat_template from unsloth/Muse-Glimmer-1.5-30B-GGUF, revision 29b3d2c3.
+        let template = include_str!("../tests/fixtures/muse-glimmer-1.5-30b.jinja");
+        let tools = serde_json::json!([{
+            "type": "function",
+            "function": {
+                "name": "read_tool",
+                "description": "Read a file",
+                "parameters": {"type": "object", "properties": {"path": {"type": "string"}}}
+            }
+        }]);
+        let messages = serde_json::json!([
+            {"role": "user", "content": "Read input.txt"},
+            {
+                "role": "assistant",
+                "content": "Reading the file.",
+                "reasoning_content": "Need the file.",
+                "tool_calls": [{
+                    "id": "call_1",
+                    "type": "function",
+                    "function": {"name": "read_tool", "arguments": {"path": "/w/input.txt"}}
+                }]
+            },
+            {"role": "tool", "tool_call_id": "call_1", "name": "read_tool", "content": "cobalt"}
+        ]);
+        let mut ctx = context(true, Some("low"), Some(tools), None);
+        ctx.messages = messages;
+        // As `render_template` does: the template marks the assistant turn with `{% generation %}`.
+        let rendered = render_template_source(&rewrite_generation_tags(template), &ctx)
+            .expect("muse 1.5 template renders");
+        // An assistant message with content and tool calls goes back as commentary.
+        let turn = concat!(
+            "<|start|>assistant to=self<|message|>Need the file.<|eom|>",
+            "<|start|>assistant to=commentary<|message|>Reading the file.<|eom|>",
+            "<|start|>assistant to=read_tool<|message|><atem:function_calls>\n",
+            "<atem:invoke name=\"read_tool\">\n",
+            "<atem:parameter name=\"path\">/w/input.txt</atem:parameter>\n",
+            "</atem:invoke>\n</atem:function_calls><|eot|>",
+        );
+        assert!(rendered.contains(turn), "{rendered}");
+        assert!(rendered.ends_with("<|start|>assistant"), "{rendered}");
+
+        // The reply the model writes in that shape parses back to the same message.
+        let reply = turn
+            .strip_prefix("<|start|>assistant")
+            .and_then(|reply| reply.strip_suffix("<|eot|>"))
+            .unwrap();
+        let tool = querymt::chat::Tool {
+            tool_type: "function".into(),
+            function: querymt::chat::FunctionTool {
+                name: "read_tool".into(),
+                description: "Read a file".into(),
+                parameters: serde_json::json!({"properties": {"path": {"type": "string"}}}),
+                strict: None,
+            },
+        };
+        let parsed = crate::chat_format::parse_assistant_format_with_tools(
+            reply,
+            ReasoningFormat::MuseGlimmer,
+            false,
+            &[tool],
+        );
+        assert_eq!(parsed.thinking.as_deref(), Some("Need the file."));
+        assert_eq!(parsed.content, "Reading the file.");
+        let calls = parsed.tool_calls.expect("the call");
+        assert_eq!(calls[0].function.name, "read_tool");
+        assert_eq!(calls[0].function.arguments, r#"{"path":"/w/input.txt"}"#);
+    }
+
+    #[test]
     fn muse_glimmer_effort_goes_to_reasoning_strength() {
         let template = include_str!("../tests/fixtures/muse-glimmer-30b.jinja");
         // Every level reaches the system prompt as written, so llama.cpp's probe keeps them all.

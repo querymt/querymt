@@ -590,6 +590,9 @@ pub(crate) mod muse {
     pub(crate) const SELF: &str = "self";
     /// The recipient of the answer; a message without one is for the user too.
     pub(crate) const USER: &str = "user";
+    /// The recipient of user-visible updates written while the turn goes on, before or between
+    /// tool calls (Muse Glimmer 1.5; llama.cpp's Muse Spark parser reads them as content).
+    pub(crate) const COMMENTARY: &str = "commentary";
 
     /// Whether a chat template is Muse Glimmer's, by llama.cpp's test in `common/chat.cpp`.
     pub(crate) fn is_muse(template: &str) -> bool {
@@ -1696,12 +1699,17 @@ mod tests {
 
     #[test]
     fn detects_muse_glimmer_from_gguf_template() {
-        // tokenizer.chat_template from unsloth/Muse-Glimmer-30B-GGUF, revision faa5b025.
-        let template = include_str!("../tests/fixtures/muse-glimmer-30b.jinja");
-        assert_eq!(
-            ToolFormat::detect(template, None, None),
-            Some(ToolFormat::MuseGlimmer)
-        );
+        // tokenizer.chat_template from unsloth/Muse-Glimmer-30B-GGUF, revision faa5b025, and
+        // from unsloth/Muse-Glimmer-1.5-30B-GGUF, revision 29b3d2c3 (adds `to=commentary`).
+        for template in [
+            include_str!("../tests/fixtures/muse-glimmer-30b.jinja"),
+            include_str!("../tests/fixtures/muse-glimmer-1.5-30b.jinja"),
+        ] {
+            assert_eq!(
+                ToolFormat::detect(template, None, None),
+                Some(ToolFormat::MuseGlimmer)
+            );
+        }
     }
 
     #[test]
@@ -1749,6 +1757,26 @@ mod tests {
         assert_eq!(answer.thinking.as_deref(), Some("Easy."));
         assert_eq!(answer.content, "391");
         assert!(answer.tool_calls.is_none());
+
+        // Muse Glimmer 1.5 tells the user what it is doing before a call: that is content.
+        let commentary = parse_assistant_format_with_tools(
+            concat!(
+                " to=self<|message|>List it.<|eom|>",
+                "<|start|>assistant to=commentary<|message|>Listing the directory.<|eom|>",
+                "<|start|>assistant to=glob<|message|><atem:function_calls>\n",
+                "<atem:invoke name=\"glob\">\n</atem:invoke>\n</atem:function_calls>",
+            ),
+            ReasoningFormat::MuseGlimmer,
+            false,
+            &[sample_tool()],
+        );
+        assert_eq!(commentary.thinking.as_deref(), Some("List it."));
+        assert_eq!(commentary.content, "Listing the directory.");
+        let calls = commentary
+            .tool_calls
+            .expect("the call after the commentary");
+        assert_eq!(calls.len(), 1);
+        assert_eq!(calls[0].function.name, "glob");
     }
 
     #[test]

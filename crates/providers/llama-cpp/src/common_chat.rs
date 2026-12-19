@@ -290,8 +290,9 @@ impl ChatStreamingState {
 
 /// Splits a Muse Glimmer reply into its messages. The prompt ends with `<|start|>assistant`, so
 /// the reply starts with the first message's header (` to=self<|message|>`); a `to=self` body is
-/// reasoning, a `to=user` body (or one without a recipient) is the answer, and any other
-/// recipient's body is a tool call, returned whole. A body ends at `<|eom|>`, `<|eot|>`, the next
+/// reasoning, a `to=user` body (or one without a recipient) is the answer, a `to=commentary`
+/// body is content too (Muse Glimmer 1.5's updates before or between tool calls, as llama.cpp's
+/// Muse Spark parser reads them), and any other recipient's body is a tool call, returned whole. A body ends at `<|eom|>`, `<|eot|>`, the next
 /// `<|start|>` or the end of the reply, as `<|eot|>` ends generation before it reaches the text.
 #[derive(Debug, Default)]
 pub(crate) struct MuseStreamParser {
@@ -325,7 +326,7 @@ impl MuseStreamParser {
                     .map_or(muse::USER, |(_, recipient)| recipient.trim());
                 self.body = Some(match recipient {
                     muse::SELF => MuseBody::Thinking,
-                    muse::USER => MuseBody::Content,
+                    muse::USER | muse::COMMENTARY => MuseBody::Content,
                     _ => MuseBody::Call,
                 });
                 self.pending.drain(..pos + muse::MESSAGE.len());
@@ -1331,7 +1332,7 @@ mod tests {
     fn muse_stream_handles_every_split() {
         let call = "<atem:function_calls>\n<atem:invoke name=\"ls\">\n<atem:parameter name=\"path\">/tmp/é</atem:parameter>\n</atem:invoke>\n</atem:function_calls>";
         let reply = format!(
-            " to=self<|message|>Plan é.<|eom|><|start|>assistant to=user<|message|>A<|eom|><|start|>assistant to=ls<|message|>{call}<|eom|><|start|>assistant to=user<|message|>B"
+            " to=self<|message|>Plan é.<|eom|><|start|>assistant to=commentary<|message|>A<|eom|><|start|>assistant to=ls<|message|>{call}<|eom|><|start|>assistant to=user<|message|>B"
         );
         for (split, _) in reply
             .char_indices()
