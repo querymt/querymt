@@ -146,17 +146,17 @@ impl ContextSettings {
     /// because tokens are processed causally and can be split across multiple
     /// ubatches.
     ///
-    /// Vision models (Qwen-VL, LLaVA, etc.) switch to **non-causal** attention
-    /// while decoding image embeddings. In non-causal mode llama.cpp requires
-    /// that *all* image tokens fit inside a single ubatch. A screenshot at
-    /// typical resolution produces ~3 000 tokens for Qwen3-VL, far exceeding
-    /// the 512 default.
+    /// A few projectors (Gemma 3, the larger Gemma 4, ...; llama.cpp's
+    /// `mtmd_decode_use_non_causal`) switch to **non-causal** attention while
+    /// decoding image embeddings, which needs *all* tokens of an image inside
+    /// one ubatch. Causal projectors (Qwen-VL, LLaVA, ...) are split across
+    /// batches like text.
     ///
     /// Strategy (first match wins):
-    /// 1. Explicit `n_ubatch` from config.
-    /// 2. If a multimodal projection is active: use `n_batch`, guaranteeing
-    ///    that any image that fits in the logical batch also fits in one
-    ///    ubatch.
+    /// 1. Explicit `n_ubatch` from config. The load caps a non-causal
+    ///    projector's image token budget at it (see [`crate::multimodal`]).
+    /// 2. If a multimodal projection is active: use `n_batch`, so that any
+    ///    image that fits in the logical batch also fits in one ubatch.
     /// 3. The ubatch size a MoE cache fit chose (`moe_cache_fit`), at most `n_batch`.
     /// 4. Default (llama.cpp built-in): 512.
     pub(crate) fn n_ubatch(&self, n_batch: u32, has_multimodal: bool) -> u32 {

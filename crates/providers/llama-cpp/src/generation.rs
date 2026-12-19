@@ -9,7 +9,7 @@ use crate::multimodal::MediaInputs;
 use crate::response::{GeneratedText, GenerationTermination};
 use crate::reuse::{AbortProbe, Cancel};
 use crate::text_context::{Holder, TargetKept, TargetSlot, TextContext, TextRequest, acquire_text};
-use crate::tools::prefill::prefill_bounds;
+use crate::tools::prefill::{PrefillBounds, prefill_bounds};
 use crate::tools::sampler::{SamplingParams, build_fallback_sampler, build_standard_sampler};
 use futures::channel::mpsc;
 use llama_cpp_2::context::params::LlamaContextParams;
@@ -170,16 +170,18 @@ pub(crate) struct RequestContext {
     pub(crate) params: LlamaContextParams,
     pub(crate) n_ctx: u32,
     pub(crate) n_batch: u32,
-    /// The output budget the context was sized for.
+    /// The output budget the context was sized for: `max_tokens`, capped at what the
+    /// context has left after the prompt (see [`prefill_bounds`]).
     pub(crate) max_tokens: u32,
     /// The positions the request may fill: prompt plus `max_tokens`.
     pub(crate) n_len_total: i32,
 }
 
 /// Size a context for a prompt of `input` tokens and `max_tokens`: the configured
-/// `n_ctx`, which must hold both, or else the request's size capped by the model's
-/// trained size, as tool prefill does. A kept context that is already large enough
-/// is reused regardless (see [`crate::slot::Slot::acquire`]).
+/// `n_ctx`, or else the request's size capped by the model's trained size, as tool
+/// prefill does. `max_tokens` is capped at what is left after the prompt
+/// ([`prefill_bounds`]). A kept context that is already large enough is reused
+/// regardless (see [`crate::slot::Slot::acquire`]).
 pub(crate) fn request_context(
     cfg: &LlamaCppConfig,
     model: &LlamaModel,
@@ -188,8 +190,11 @@ pub(crate) fn request_context(
     max_tokens: u32,
     has_multimodal: bool,
 ) -> Result<RequestContext, LLMError> {
-    let (_, n_len_total, n_ctx) =
-        prefill_bounds(input, max_tokens, cfg.n_ctx, model.n_ctx_train())?;
+    let PrefillBounds {
+        n_ctx,
+        max_tokens,
+        n_len_total,
+    } = prefill_bounds(input, max_tokens, cfg.n_ctx, model.n_ctx_train())?;
     let n_batch = settings.n_batch(n_ctx.get());
     let n_ubatch = settings.n_ubatch(n_batch, has_multimodal);
     let params = crate::context::with_target_threads(
@@ -243,21 +248,33 @@ pub(crate) fn tokenize_media(
         .map_err(|e| LLMError::ProviderError(format!("MTMD tokenization failed: {}", e)))
 }
 
-/// Vision models (Qwen-VL, LLaVA, etc.) decode media chunks with non-causal
-/// attention, which requires each media chunk to fit in one physical micro-batch.
+/// Refuse an image that cannot be decoded: a projector that needs non-causal attention
+/// on its images (`mtmd_decode_use_non_causal`: Gemma 3, the larger Gemma 4 and a few
+/// others) must have each image in one physical micro-batch. Every other projector
+/// (Qwen-VL, LLaVA, the Gemma 4 E2B/E4B, ...) decodes causally, and llama.cpp splits
+/// its images across batches, so they have no limit here.
+///
+/// The load caps the image token budget of a non-causal projector at `n_ubatch` (see
+/// [`crate::multimodal`]), as llama-server does, so this only catches images that
+/// budget cannot shrink. Audio chunks decode causally with every projector llama.cpp has.
 pub(crate) fn check_media_chunks(
+    mm: &MtmdContext,
     chunks: &MtmdInputChunks,
     n_ubatch: usize,
 ) -> Result<(), LLMError> {
+    if !mm.decode_use_non_causal() {
+        return Ok(());
+    }
     for i in 0..chunks.len() {
         if let Some(chunk) = chunks.get(i)
-            && chunk.chunk_type() != MtmdInputChunkType::Text
+            && chunk.chunk_type() == MtmdInputChunkType::Image
         {
             let media_tokens = chunk.n_tokens();
             if media_tokens > n_ubatch {
                 return Err(LLMError::InvalidRequest(format!(
-                    "Image produces {media_tokens} tokens but n_ubatch is {n_ubatch}. \
-                     Increase n_batch/n_ubatch or use a lower-resolution image."
+                    "Image produces {media_tokens} tokens but n_ubatch is {n_ubatch}, and this \
+                     model needs the whole image in one ubatch. Increase n_ubatch or use a \
+                     lower-resolution image."
                 )));
             }
         }
@@ -507,6 +524,8 @@ fn generate_inner<'a, 'm>(
     let backend_sampling = cfg.backend_sampling.unwrap_or(false);
     let media_run = mm_ctx.is_some() && !bitmaps.is_empty();
     let n_batch: usize;
+    // `max_tokens`, capped at what the context has left after the prompt.
+    let output_budget: u32;
     let n_past: i32;
     let input_tokens: usize;
     let cache_read: usize;
@@ -554,8 +573,9 @@ fn generate_inner<'a, 'm>(
             max_tokens,
             mm_ctx.is_some(),
         )?;
-        if let Some(chunks) = &chunks {
-            check_media_chunks(chunks, settings.n_ubatch(own.n_batch, true) as usize)?;
+        output_budget = own.max_tokens;
+        if let (Some(chunks), Some(mm)) = (&chunks, mm_guard.as_deref()) {
+            check_media_chunks(mm, chunks, settings.n_ubatch(own.n_batch, true) as usize)?;
         }
         if let Some(slot) = slot {
             slot.release();
@@ -613,6 +633,7 @@ fn generate_inner<'a, 'm>(
             max_tokens,
             mm_ctx.is_some(),
         )?;
+        output_budget = own.max_tokens;
         let text =
             acquire_text_context(models, cfg, &backend, own, &tokens, slot, Cancel::never())?;
         n_batch = text.n_batch;
@@ -631,7 +652,7 @@ fn generate_inner<'a, 'm>(
 
     let kept = holder.kept();
     let mut n_cur = n_past;
-    let n_len_total = n_cur + max_tokens as i32;
+    let n_len_total = n_cur + output_budget as i32;
     let mut batch = LlamaBatch::new(n_batch, 1);
     let mut output_tokens = 0u32;
     let mut output = String::new();
@@ -822,6 +843,8 @@ fn generate_streaming_inner<'a, 'm>(
 
     let settings = ContextSettings::from_config(cfg);
     let n_batch: usize;
+    // `max_tokens`, capped at what the context has left after the prompt.
+    let output_budget: u32;
     let n_past: i32;
     let input_tokens: usize;
     let cache_read: usize;
@@ -858,7 +881,12 @@ fn generate_streaming_inner<'a, 'm>(
         }
 
         let own = request_context(cfg, model, &settings, total_tokens, max_tokens, true)?;
-        check_media_chunks(&chunks, settings.n_ubatch(own.n_batch, true) as usize)?;
+        output_budget = own.max_tokens;
+        check_media_chunks(
+            &mm_ctx,
+            &chunks,
+            settings.n_ubatch(own.n_batch, true) as usize,
+        )?;
         if let Some(slot) = slot {
             slot.release();
         }
@@ -906,6 +934,7 @@ fn generate_streaming_inner<'a, 'm>(
             max_tokens,
             mm_ctx.is_some(),
         )?;
+        output_budget = own.max_tokens;
         let text = acquire_text_context(
             models,
             cfg,
@@ -948,14 +977,18 @@ fn generate_streaming_inner<'a, 'm>(
 
     let kept = holder.kept();
     let mut n_cur = n_past;
-    let n_len_total = n_past + max_tokens as i32;
+    let n_len_total = n_past + output_budget as i32;
     let mut output_tokens = 0u32;
     let mut reasoning = result.reasoning_counter();
     let mut termination = GenerationTermination::MaxTokens;
     let mut decoder = encoding_rs::UTF_8.new_decoder();
     let preserved = preserved_token_set(model, &result.preserved_tokens);
-    let mut thinking_budget =
-        thinking_budget_for(model, cfg.effective_thinking_budget(), result, max_tokens);
+    let mut thinking_budget = thinking_budget_for(
+        model,
+        cfg.effective_thinking_budget(),
+        result,
+        output_budget,
+    );
 
     while n_cur < n_len_total {
         // Checked at every token, not only when the parser has text to send: tokens
