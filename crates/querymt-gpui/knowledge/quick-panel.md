@@ -78,7 +78,8 @@ macOS, Ctrl+Alt+Space elsewhere), off by default (`Prefs.quick.enabled`). Everyt
 `src/quick/panel.rs` picks the window kind: `PopUp` on macOS and Windows; on Wayland a
 `LayerShell` surface where the compositor offers it, else `Normal` (GNOME); `Floating` on X11
 (override-redirect `PopUp` windows get no keyboard focus there). Dismissal is on
-deactivation, Esc (captured before the composer) or the shortcut. The window grows with
+deactivation, Esc (captured before the composer; it first closes the command list, an open
+sheet or the session pane's open list or popover, such as the pending quotes) or the shortcut. The window grows with
 the conversation (bottom edge fixed on macOS via AppKit; top-left fixed on Windows/X11)
 and can be dragged; its position is remembered per display in `Prefs.quick.positions`.
 

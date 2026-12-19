@@ -482,6 +482,7 @@ pub(crate) fn schedule_ui_fixture() -> AgentsStore {
         runtime: HashMap::from([(id, runtime)]),
         sidebar: Default::default(),
         early_commands: Default::default(),
+        quotes: Default::default(),
         #[cfg(not(target_family = "wasm"))]
         updates: Default::default(),
         #[cfg(not(target_family = "wasm"))]
