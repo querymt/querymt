@@ -166,7 +166,9 @@ for clip in "${clips[@]}"; do
   web="$DEMOS_OUT/web/$clip"
   meta="$web/web.json"
 
-  if [ ! -f "$meta" ] || [ "$(jq -r .master_sha256 "$meta")" != "$(sha256 "$master")" ]; then
+  # Encodes made before the footage range and captions existed are made again.
+  if [ ! -f "$meta" ] || [ "$(jq -r .master_sha256 "$meta")" != "$(sha256 "$master")" ] \
+    || [ "$(jq -r 'has("footage") and has("captions")' "$meta")" != true ]; then
     demos/web.sh "$clip" || die "encoding $clip failed"
   fi
 
@@ -202,6 +204,8 @@ for clip in "${clips[@]}"; do
       width: $m.width,
       height: $m.height,
       duration: $m.duration,
+      footage: $m.footage,
+      captions: $m.captions,
       poster: $poster,
       sources: [
         { src: $av1, type: $m.files.av1.type, bytes: $av1_bytes },

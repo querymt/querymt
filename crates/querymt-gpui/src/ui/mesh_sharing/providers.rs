@@ -451,6 +451,7 @@ impl QmtApp {
                             p,
                         )
                     }
+                    .test_support()
                     .when(saving, |el| {
                         el.child(kit::spinner(
                             kit::keyed("save-spin", peer.id.to_owned()),

@@ -1,26 +1,23 @@
-# Starting a mesh from the Mesh page (the "mesh off" state offers Start or Join). The clip opens on a chat, the user opens
-# Mesh from the sidebar (no zoom for that click), the view zooms in on "Turn
-# mesh on" and its restart confirmation (a session is open, so it asks), and
-# zooms out while the agent restarts with `--mesh`; the page then fills with
-# this machine's mesh identity and its peers. The clicks go through the app's
-# real path (`set_mesh_enabled`, the command-line rewrite, `connect`); only the
-# restarted process is scripted (`world.process` / `world.mesh`), so no
-# `qmtcode` is started and the peers are the same on every run.
+# Turning mesh on. A chat is open, the user opens Mesh from the sidebar (Mesh is off),
+# presses Start, and confirms the restart (an open session is named first). The
+# bundled agent restarts with --mesh (scripted: `world.process`, `world.mesh`) and the
+# page fills in with this machine's mesh and its two peers. Every click goes through the
+# app's real path (`set_mesh_enabled`); nothing starts a real `qmtcode`.
 version = 1
 name = "mesh-enable"
 fps = 30
 size = [1280, 800]
 theme = "dark"
 accent = "orange"
-stills = [10, 90, 190, 250, 330]
+stills = [10, 90, 190, 250, 330, 400]
 
 [world]
 kind = "fixture"
 agent_title = "qmtcode"
 process = "qmtcode --acp"
 cwd = "/workspace/demo"
-model = "anthropic:claude-sonnet-4-5"
-models = [{ id = "anthropic:claude-sonnet-4-5", label = "Claude Sonnet 4.5", provider = "anthropic" }]
+model = "anthropic:claude-sonnet-5-5"
+models = [{ id = "anthropic:claude-sonnet-5-5", label = "Claude Sonnet 5.5", provider = "anthropic", context = 1000000 }]
 sessions = [
   { id = "s-1", title = "Refactor the parser", cwd = "/workspace/demo", updated = "2026-11-20T10:00:00Z", phase = "idle" },
   { id = "s-2", title = "Fix the flaky login test", cwd = "/workspace/demo", updated = "2026-11-19T16:30:00Z", phase = "idle" },
@@ -28,25 +25,32 @@ sessions = [
 session = { id = "film", title = "Refactor the parser" }
 
 [world.mesh]
-hostname = "studio.local"
-peer_id = "12D3KooWQmTdemoStudio7vF2k9HnZrYxLbA4cEuJ5pS"
+hostname = "laptop.local"
+peer_id = "12D3KooWQmTdemoLaptop3zRtYv8KbN5xWcFhA2sLqJe"
 transport = "iroh"
 relays = ["https://relay.query.mt/"]
 restart_delay = 2.0
 nodes = [
-  { id = "12D3KooWThorLaptop8aXcV3nQmRtYz1BsWdKe6HfGjP", label = "thor", active_sessions = 2, capabilities = ["sessions", "models"] },
+  { id = "12D3KooWQmTdemoStudio7vF2k9HnZrYxLbA4cEuJ5pS", label = "studio.local", active_sessions = 1, capabilities = ["sessions", "models"] },
   { id = "12D3KooWOdinGpuBox4mHwNs7LpQeUy9TcZvA2dXrFbK", label = "odin-gpu", active_sessions = 0, capabilities = ["sessions", "models"] },
 ]
 
+[world.mesh.share]
+# Only what runs on this machine can be shared: the local providers, never a cloud account.
+providers = [
+  { id = "llama-cpp", models = ["qwen3-coder-30b-a3b", "llama-3.3-70b-instruct", "gemma-3-27b-it"] },
+  { id = "ollama", models = ["qwen2.5-coder:7b", "llama3.2:3b"] },
+]
+
+# A settled chat in the first frame.
 [[step]]
 at = 0.0
-notify = { method = "session/update", params = { sessionId = "film", update = { sessionUpdate = "user_message_chunk", messageId = "u1", content = { type = "text", text = "Can you split the tokenizer out of parser.rs? It has grown past 1,200 lines." } }, _meta = { querymt = { runId = "r1" } } } }
+notify = { method = "session/update", params = { sessionId = "film", update = { sessionUpdate = "user_message_chunk", messageId = "u0", content = { type = "text", text = "Can you split the tokenizer out of parser.rs? It has grown past 1,200 lines." } }, _meta = { querymt = { runId = "r0" } } } }
 
 [[step]]
 at = 0.0
 state = "running"
 
-# So fast it lands in the first frame: the clip opens on a finished chat.
 [[step]]
 at = 0.0
 wps = 5000
@@ -58,67 +62,47 @@ Yes. I would move it in three small steps:
 - make `Parser` take a `Lexer` instead of a `&str`
 - keep the public `parse()` function as it is
 
-```rust
-pub struct Parser<'a> {
-    lexer: Lexer<'a>,
-}
-```
-
 Nothing outside `parser.rs` has to change.'''
 
 [[step]]
 at = 0.04
 end_turn = "end_turn"
 
-# The sidebar click only navigates: the cursor goes there, the view stays wide.
 [[step]]
 at = 2.0
 hover = "Mesh"
-caption = "Open the Mesh page"
 
 [[step]]
 at = 2.8
 click = "Mesh"
 zoom = false
-
-# A spotlight (a mark named `spot@<seconds>:<label>`) dims the page around the button
-# without zooming; it clears as the zoom on the click begins.
-[[step]]
-at = 3.1
-mark = { name = "spot@1.6:Start or join a mesh", target = "mesh-start" }
 caption = "Mesh is off: start one"
 
 [[step]]
-at = 4.3
+at = 4.4
 hover = "mesh-start"
 
-# The three zoom triggers are within 1.2 s of each other, so one push holds
-# through the dialog and returns once the restart is under way.
 [[step]]
-at = 5.1
+at = 5.2
 click = "mesh-start"
+zoom = false
+
+# The confirmation names the open session, then the agent restarts.
+[[step]]
+at = 7.0
+hover = "mesh-confirm-ok"
+caption = "Open sessions are named before the agent restarts"
 
 [[step]]
-after = 1.0
-mark = { name = "confirm", target = "mesh-confirm-ok-target" }
-caption = "Open sessions are named before the restart"
-
-# A callout (`call@<seconds>:<label>`) outlines the target and names it.
-[[step]]
-at = 6.3
-mark = { name = "call@0.9:Restarts the agent", target = "mesh-confirm-ok-target" }
+at = 7.8
+click = "mesh-confirm-ok"
+zoom = false
 
 [[step]]
-at = 7.2
-click = "mesh-confirm-ok-target"
-caption = "The agent restarts with --mesh"
-
-# The restarted agent answers 2 s after the click (`restart_delay`).
-[[step]]
-at = 9.4
+at = 10.4
 wait = 0.1
 caption = "Mesh is on: this machine and its peers"
 
 [[step]]
-at = 12.5
+at = 13.5
 end = true

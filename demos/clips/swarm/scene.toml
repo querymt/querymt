@@ -1,0 +1,523 @@
+# One prompt, a swarm of agents. A lead session gets one request and fans it out
+# over the mesh: 28 sessions on a second machine (`thor`), each in its own git
+# worktree, started with `qmacp` from the lead's shell tool. They appear in the
+# sidebar as they start, finish in no particular order, are archived, and a
+# writer turns their 28 reports into one. The numbers are those of a real run
+# (2026-12-16); everything the agent says here is scripted.
+#
+# The sidebar is the app's own: the sessions come and go through the scripted
+# agent's `session/list` (`appears`, `done`, `archived` on each session, and
+# `node` for the machine that owns it), which the app re-reads as it does with a
+# real agent. The 28 batches below follow one pattern.
+version = 1
+name = "swarm"
+fps = 30
+size = [1280, 800]
+theme = "dark"
+accent = "orange"
+stills = [10, 100, 180, 240, 300, 345, 390, 430, 470, 560, 640]
+
+[world]
+kind = "fixture"
+agent_title = "qmtcode"
+cwd = "/workspace/querymt"
+model = "anthropic:claude-opus-5-5"
+models = [
+  { id = "anthropic:claude-opus-5-5", label = "Claude Opus 5.5", provider = "anthropic", context = 1000000 },
+  { id = "anthropic:claude-sonnet-5-5", label = "Claude Sonnet 5.5", provider = "anthropic", context = 1000000 },
+]
+sessions = [
+  { id = "s-1", title = "Refactor the parser", cwd = "/workspace/demo", updated = "2026-11-20T10:00:00Z" },
+  { id = "s-2", title = "Speed up the nightly build", cwd = "/workspace/demo", updated = "2026-11-21T09:00:00Z" },
+  # The lead's own session, as the agent lists it once it runs.
+  { id = "q1", title = "Triage all open QueryMT issues", cwd = "/workspace/querymt", appears = 3.3, done = 20.6 },
+  # The 28 sessions on the second machine: 26 issue batches, the open PRs, recent activity.
+  { id = "019b3f6e-0a01-7d2c-8e11-3c5a9f2b7e01", title = "Issues batch 01", cwd = "/home/qmt/wt/triage-01", node = { id = "12D3KooWLhThorQmXb7e41", label = "thor" }, appears = 6.35, done = 12.03, archived = 12.73 },
+  { id = "019b3f6e-0a02-7d2c-8e11-3c5a9f2b7e02", title = "Issues batch 02", cwd = "/home/qmt/wt/triage-02", node = { id = "12D3KooWLhThorQmXb7e41", label = "thor" }, appears = 6.50, done = 11.79, archived = 12.49 },
+  { id = "019b3f6e-0a03-7d2c-8e11-3c5a9f2b7e03", title = "Issues batch 03", cwd = "/home/qmt/wt/triage-03", node = { id = "12D3KooWLhThorQmXb7e41", label = "thor" }, appears = 6.65, done = 12.86, archived = 13.56 },
+  { id = "019b3f6e-0a04-7d2c-8e11-3c5a9f2b7e04", title = "Issues batch 04", cwd = "/home/qmt/wt/triage-04", node = { id = "12D3KooWLhThorQmXb7e41", label = "thor" }, appears = 6.80, done = 14.40, archived = 15.10 },
+  { id = "019b3f6e-0a05-7d2c-8e11-3c5a9f2b7e05", title = "Issues batch 05", cwd = "/home/qmt/wt/triage-05", node = { id = "12D3KooWLhThorQmXb7e41", label = "thor" }, appears = 6.95, done = 14.16, archived = 14.86 },
+  { id = "019b3f6e-0a06-7d2c-8e11-3c5a9f2b7e06", title = "Issues batch 06", cwd = "/home/qmt/wt/triage-06", node = { id = "12D3KooWLhThorQmXb7e41", label = "thor" }, appears = 7.10, done = 13.69, archived = 14.39 },
+  { id = "019b3f6e-0a07-7d2c-8e11-3c5a9f2b7e07", title = "Issues batch 07", cwd = "/home/qmt/wt/triage-07", node = { id = "12D3KooWLhThorQmXb7e41", label = "thor" }, appears = 7.25, done = 13.10, archived = 13.80 },
+  { id = "019b3f6e-0a08-7d2c-8e11-3c5a9f2b7e08", title = "Issues batch 08", cwd = "/home/qmt/wt/triage-08", node = { id = "12D3KooWLhThorQmXb7e41", label = "thor" }, appears = 7.40, done = 13.57, archived = 14.27 },
+  { id = "019b3f6e-0a09-7d2c-8e11-3c5a9f2b7e09", title = "Issues batch 09", cwd = "/home/qmt/wt/triage-09", node = { id = "12D3KooWLhThorQmXb7e41", label = "thor" }, appears = 7.55, done = 11.91, archived = 12.61 },
+  { id = "019b3f6e-0a0a-7d2c-8e11-3c5a9f2b7e0a", title = "Issues batch 10", cwd = "/home/qmt/wt/triage-10", node = { id = "12D3KooWLhThorQmXb7e41", label = "thor" }, appears = 7.70, done = 12.39, archived = 13.09 },
+  { id = "019b3f6e-0a0b-7d2c-8e11-3c5a9f2b7e0b", title = "Issues batch 11", cwd = "/home/qmt/wt/triage-11", node = { id = "12D3KooWLhThorQmXb7e41", label = "thor" }, appears = 7.85, done = 12.15, archived = 12.85 },
+  { id = "019b3f6e-0a0c-7d2c-8e11-3c5a9f2b7e0c", title = "Issues batch 12", cwd = "/home/qmt/wt/triage-12", node = { id = "12D3KooWLhThorQmXb7e41", label = "thor" }, appears = 8.00, done = 11.32, archived = 12.02 },
+  { id = "019b3f6e-0a0d-7d2c-8e11-3c5a9f2b7e0d", title = "Issues batch 13", cwd = "/home/qmt/wt/triage-13", node = { id = "12D3KooWLhThorQmXb7e41", label = "thor" }, appears = 8.15, done = 12.50, archived = 13.20 },
+  { id = "019b3f6e-0a0e-7d2c-8e11-3c5a9f2b7e0e", title = "Issues batch 14", cwd = "/home/qmt/wt/triage-14", node = { id = "12D3KooWLhThorQmXb7e41", label = "thor" }, appears = 8.30, done = 13.21, archived = 13.91 },
+  { id = "019b3f6e-0a0f-7d2c-8e11-3c5a9f2b7e0f", title = "Issues batch 15", cwd = "/home/qmt/wt/triage-15", node = { id = "12D3KooWLhThorQmXb7e41", label = "thor" }, appears = 8.45, done = 13.33, archived = 14.03 },
+  { id = "019b3f6e-0a10-7d2c-8e11-3c5a9f2b7e10", title = "Issues batch 16", cwd = "/home/qmt/wt/triage-16", node = { id = "12D3KooWLhThorQmXb7e41", label = "thor" }, appears = 8.60, done = 12.74, archived = 13.44 },
+  { id = "019b3f6e-0a11-7d2c-8e11-3c5a9f2b7e11", title = "Issues batch 17", cwd = "/home/qmt/wt/triage-17", node = { id = "12D3KooWLhThorQmXb7e41", label = "thor" }, appears = 8.75, done = 12.98, archived = 13.68 },
+  { id = "019b3f6e-0a12-7d2c-8e11-3c5a9f2b7e12", title = "Issues batch 18", cwd = "/home/qmt/wt/triage-18", node = { id = "12D3KooWLhThorQmXb7e41", label = "thor" }, appears = 8.90, done = 14.04, archived = 14.74 },
+  { id = "019b3f6e-0a13-7d2c-8e11-3c5a9f2b7e13", title = "Issues batch 19", cwd = "/home/qmt/wt/triage-19", node = { id = "12D3KooWLhThorQmXb7e41", label = "thor" }, appears = 9.05, done = 12.62, archived = 13.32 },
+  { id = "019b3f6e-0a14-7d2c-8e11-3c5a9f2b7e14", title = "Issues batch 20", cwd = "/home/qmt/wt/triage-20", node = { id = "12D3KooWLhThorQmXb7e41", label = "thor" }, appears = 9.20, done = 13.93, archived = 14.63 },
+  { id = "019b3f6e-0a15-7d2c-8e11-3c5a9f2b7e15", title = "Issues batch 21", cwd = "/home/qmt/wt/triage-21", node = { id = "12D3KooWLhThorQmXb7e41", label = "thor" }, appears = 9.35, done = 11.67, archived = 12.37 },
+  { id = "019b3f6e-0a16-7d2c-8e11-3c5a9f2b7e16", title = "Issues batch 22", cwd = "/home/qmt/wt/triage-22", node = { id = "12D3KooWLhThorQmXb7e41", label = "thor" }, appears = 9.50, done = 11.44, archived = 12.14 },
+  { id = "019b3f6e-0a17-7d2c-8e11-3c5a9f2b7e17", title = "Issues batch 23", cwd = "/home/qmt/wt/triage-23", node = { id = "12D3KooWLhThorQmXb7e41", label = "thor" }, appears = 9.65, done = 13.81, archived = 14.51 },
+  { id = "019b3f6e-0a18-7d2c-8e11-3c5a9f2b7e18", title = "Issues batch 24", cwd = "/home/qmt/wt/triage-24", node = { id = "12D3KooWLhThorQmXb7e41", label = "thor" }, appears = 9.80, done = 14.28, archived = 14.98 },
+  { id = "019b3f6e-0a19-7d2c-8e11-3c5a9f2b7e19", title = "Issues batch 25", cwd = "/home/qmt/wt/triage-25", node = { id = "12D3KooWLhThorQmXb7e41", label = "thor" }, appears = 9.95, done = 11.20, archived = 11.90 },
+  { id = "019b3f6e-0a1a-7d2c-8e11-3c5a9f2b7e1a", title = "Issues batch 26", cwd = "/home/qmt/wt/triage-26", node = { id = "12D3KooWLhThorQmXb7e41", label = "thor" }, appears = 10.10, done = 13.45, archived = 14.15 },
+  { id = "019b3f6e-0a1b-7d2c-8e11-3c5a9f2b7e1b", title = "Review the 46 open PRs", cwd = "/home/qmt/wt/triage-prs", node = { id = "12D3KooWLhThorQmXb7e41", label = "thor" }, appears = 10.25, done = 11.56, archived = 12.26 },
+  { id = "019b3f6e-0a1c-7d2c-8e11-3c5a9f2b7e1c", title = "Recent repo activity", cwd = "/home/qmt/wt/triage-activity", node = { id = "12D3KooWLhThorQmXb7e41", label = "thor" }, appears = 10.40, done = 12.27, archived = 12.97 },
+  # The writer, on this machine.
+  { id = "019b3f6e-0b00-7d2c-8e11-3c5a9f2b7eff", title = "Write the triage report", cwd = "/workspace/querymt", appears = 15.75, done = 17.9 },
+]
+
+# Beat 1: one prompt, typed on the Start page and sent with the button.
+[[step]]
+at = 0.6
+click = "start-prompt"
+zoom = false
+caption = "One prompt to one lead agent"
+
+[[step]]
+at = 0.8
+type = "Triage all open QueryMT issues. SWARM IT."
+cps = 28
+
+[[step]]
+at = 2.5
+hover = "start-launch"
+
+[[step]]
+at = 3.1
+click = "start-launch"
+zoom = false
+
+[[step]]
+at = 3.3
+state = "running"
+
+[[step]]
+at = 3.6
+wps = 14
+stream = "77 open issues and 46 open PRs. I will split them into 28 batches and run each as its own session on `thor`, in its own worktree of `dev`."
+
+# In, once: the left of the window, which holds the open sessions and the
+# start of every tool row. It stays there while the list fills and empties.
+[[step]]
+at = 4.6
+mark = { name = "cam@1.35/1.0:the session list and the tool rows", target = { at = [526, 504] } }
+
+# Beat 2: the fan-out. Per session two calls, as on the mesh: create it on the
+# node, then prompt it. A prompt call waits for its session, so its row stays
+# open until that session is done (beat 3).
+[[step]]
+at = 5.8
+notify = { method = "session/update", params = { sessionId = "q1", update = { sessionUpdate = "tool_call", toolCallId = "m1", title = "Run shell", kind = "execute", status = "completed", rawInput = { command = 'qmacp --quiet mesh nodes' }, rawOutput = '{"exit_code":0,"stdout":"[{\"id\":\"12D3KooWLhThorQmXb7e41\",\"label\":\"thor\",\"capabilities\":[\"sessions\"]}]","stderr":""}' }, _meta = { querymt = { runId = "r1" } } } }
+
+# The pointer goes to the session list, and keeps it at its top: the app holds a
+# list's place when rows arrive above it, so each scroll follows a new batch.
+[[step]]
+at = 5.9
+hover = { at = [120, 520] }
+
+[[step]]
+at = 6.3
+notify = { method = "session/update", params = { sessionId = "q1", update = { sessionUpdate = "tool_call", toolCallId = "c01", title = "Run shell", kind = "execute", status = "completed", rawInput = { command = 'qmacp --quiet ext querymt remote create-session 12D3KooWLhThorQmXb7e41 --cwd ~/wt/triage-01' }, rawOutput = '{"exit_code":0,"stdout":"{\"session_id\":\"019b3f6e-0a01-7d2c-8e11-3c5a9f2b7e01\",\"node_id\":\"12D3KooWLhThorQmXb7e41\",\"attached\":true}","stderr":""}' }, _meta = { querymt = { runId = "r1" } } } }
+caption = "28 agents start in parallel on a second machine"
+
+[[step]]
+at = 6.35
+notify = { method = "session/update", params = { sessionId = "q1", update = { sessionUpdate = "tool_call", toolCallId = "p01", title = "Run shell", kind = "execute", status = "in_progress", rawInput = { command = 'qmacp --quiet prompt --model xai/grok-4.7 --timeout 900 019b3f6e-0a01-7d2c-8e11-3c5a9f2b7e01 "$(cat batches/issues-01.md)"' } }, _meta = { querymt = { runId = "r1" } } } }
+
+[[step]]
+at = 6.45
+notify = { method = "session/update", params = { sessionId = "q1", update = { sessionUpdate = "tool_call", toolCallId = "c02", title = "Run shell", kind = "execute", status = "completed", rawInput = { command = 'qmacp --quiet ext querymt remote create-session 12D3KooWLhThorQmXb7e41 --cwd ~/wt/triage-02' }, rawOutput = '{"exit_code":0,"stdout":"{\"session_id\":\"019b3f6e-0a02-7d2c-8e11-3c5a9f2b7e02\",\"node_id\":\"12D3KooWLhThorQmXb7e41\",\"attached\":true}","stderr":""}' }, _meta = { querymt = { runId = "r1" } } } }
+
+[[step]]
+at = 6.5
+notify = { method = "session/update", params = { sessionId = "q1", update = { sessionUpdate = "tool_call", toolCallId = "p02", title = "Run shell", kind = "execute", status = "in_progress", rawInput = { command = 'qmacp --quiet prompt --model xai/grok-4.7 --timeout 900 019b3f6e-0a02-7d2c-8e11-3c5a9f2b7e02 "$(cat batches/issues-02.md)"' } }, _meta = { querymt = { runId = "r1" } } } }
+
+[[step]]
+at = 6.6
+notify = { method = "session/update", params = { sessionId = "q1", update = { sessionUpdate = "tool_call", toolCallId = "c03", title = "Run shell", kind = "execute", status = "completed", rawInput = { command = 'qmacp --quiet ext querymt remote create-session 12D3KooWLhThorQmXb7e41 --cwd ~/wt/triage-03' }, rawOutput = '{"exit_code":0,"stdout":"{\"session_id\":\"019b3f6e-0a03-7d2c-8e11-3c5a9f2b7e03\",\"node_id\":\"12D3KooWLhThorQmXb7e41\",\"attached\":true}","stderr":""}' }, _meta = { querymt = { runId = "r1" } } } }
+
+[[step]]
+at = 6.65
+notify = { method = "session/update", params = { sessionId = "q1", update = { sessionUpdate = "tool_call", toolCallId = "p03", title = "Run shell", kind = "execute", status = "in_progress", rawInput = { command = 'qmacp --quiet prompt --model xai/grok-4.7 --timeout 900 019b3f6e-0a03-7d2c-8e11-3c5a9f2b7e03 "$(cat batches/issues-03.md)"' } }, _meta = { querymt = { runId = "r1" } } } }
+
+[[step]]
+at = 6.75
+notify = { method = "session/update", params = { sessionId = "q1", update = { sessionUpdate = "tool_call", toolCallId = "c04", title = "Run shell", kind = "execute", status = "completed", rawInput = { command = 'qmacp --quiet ext querymt remote create-session 12D3KooWLhThorQmXb7e41 --cwd ~/wt/triage-04' }, rawOutput = '{"exit_code":0,"stdout":"{\"session_id\":\"019b3f6e-0a04-7d2c-8e11-3c5a9f2b7e04\",\"node_id\":\"12D3KooWLhThorQmXb7e41\",\"attached\":true}","stderr":""}' }, _meta = { querymt = { runId = "r1" } } } }
+
+[[step]]
+at = 6.8
+notify = { method = "session/update", params = { sessionId = "q1", update = { sessionUpdate = "tool_call", toolCallId = "p04", title = "Run shell", kind = "execute", status = "in_progress", rawInput = { command = 'qmacp --quiet prompt --model xai/grok-4.7 --timeout 900 019b3f6e-0a04-7d2c-8e11-3c5a9f2b7e04 "$(cat batches/issues-04.md)"' } }, _meta = { querymt = { runId = "r1" } } } }
+
+[[step]]
+at = 6.9
+notify = { method = "session/update", params = { sessionId = "q1", update = { sessionUpdate = "tool_call", toolCallId = "c05", title = "Run shell", kind = "execute", status = "completed", rawInput = { command = 'qmacp --quiet ext querymt remote create-session 12D3KooWLhThorQmXb7e41 --cwd ~/wt/triage-05' }, rawOutput = '{"exit_code":0,"stdout":"{\"session_id\":\"019b3f6e-0a05-7d2c-8e11-3c5a9f2b7e05\",\"node_id\":\"12D3KooWLhThorQmXb7e41\",\"attached\":true}","stderr":""}' }, _meta = { querymt = { runId = "r1" } } } }
+
+[[step]]
+at = 6.95
+notify = { method = "session/update", params = { sessionId = "q1", update = { sessionUpdate = "tool_call", toolCallId = "p05", title = "Run shell", kind = "execute", status = "in_progress", rawInput = { command = 'qmacp --quiet prompt --model xai/grok-4.7 --timeout 900 019b3f6e-0a05-7d2c-8e11-3c5a9f2b7e05 "$(cat batches/issues-05.md)"' } }, _meta = { querymt = { runId = "r1" } } } }
+
+[[step]]
+at = 7.05
+notify = { method = "session/update", params = { sessionId = "q1", update = { sessionUpdate = "tool_call", toolCallId = "c06", title = "Run shell", kind = "execute", status = "completed", rawInput = { command = 'qmacp --quiet ext querymt remote create-session 12D3KooWLhThorQmXb7e41 --cwd ~/wt/triage-06' }, rawOutput = '{"exit_code":0,"stdout":"{\"session_id\":\"019b3f6e-0a06-7d2c-8e11-3c5a9f2b7e06\",\"node_id\":\"12D3KooWLhThorQmXb7e41\",\"attached\":true}","stderr":""}' }, _meta = { querymt = { runId = "r1" } } } }
+
+[[step]]
+at = 7.1
+notify = { method = "session/update", params = { sessionId = "q1", update = { sessionUpdate = "tool_call", toolCallId = "p06", title = "Run shell", kind = "execute", status = "in_progress", rawInput = { command = 'qmacp --quiet prompt --model xai/grok-4.7 --timeout 900 019b3f6e-0a06-7d2c-8e11-3c5a9f2b7e06 "$(cat batches/issues-06.md)"' } }, _meta = { querymt = { runId = "r1" } } } }
+
+[[step]]
+at = 7.2
+notify = { method = "session/update", params = { sessionId = "q1", update = { sessionUpdate = "tool_call", toolCallId = "c07", title = "Run shell", kind = "execute", status = "completed", rawInput = { command = 'qmacp --quiet ext querymt remote create-session 12D3KooWLhThorQmXb7e41 --cwd ~/wt/triage-07' }, rawOutput = '{"exit_code":0,"stdout":"{\"session_id\":\"019b3f6e-0a07-7d2c-8e11-3c5a9f2b7e07\",\"node_id\":\"12D3KooWLhThorQmXb7e41\",\"attached\":true}","stderr":""}' }, _meta = { querymt = { runId = "r1" } } } }
+
+[[step]]
+at = 7.25
+notify = { method = "session/update", params = { sessionId = "q1", update = { sessionUpdate = "tool_call", toolCallId = "p07", title = "Run shell", kind = "execute", status = "in_progress", rawInput = { command = 'qmacp --quiet prompt --model xai/grok-4.7 --timeout 900 019b3f6e-0a07-7d2c-8e11-3c5a9f2b7e07 "$(cat batches/issues-07.md)"' } }, _meta = { querymt = { runId = "r1" } } } }
+
+[[step]]
+at = 7.35
+notify = { method = "session/update", params = { sessionId = "q1", update = { sessionUpdate = "tool_call", toolCallId = "c08", title = "Run shell", kind = "execute", status = "completed", rawInput = { command = 'qmacp --quiet ext querymt remote create-session 12D3KooWLhThorQmXb7e41 --cwd ~/wt/triage-08' }, rawOutput = '{"exit_code":0,"stdout":"{\"session_id\":\"019b3f6e-0a08-7d2c-8e11-3c5a9f2b7e08\",\"node_id\":\"12D3KooWLhThorQmXb7e41\",\"attached\":true}","stderr":""}' }, _meta = { querymt = { runId = "r1" } } } }
+
+[[step]]
+at = 7.4
+notify = { method = "session/update", params = { sessionId = "q1", update = { sessionUpdate = "tool_call", toolCallId = "p08", title = "Run shell", kind = "execute", status = "in_progress", rawInput = { command = 'qmacp --quiet prompt --model xai/grok-4.7 --timeout 900 019b3f6e-0a08-7d2c-8e11-3c5a9f2b7e08 "$(cat batches/issues-08.md)"' } }, _meta = { querymt = { runId = "r1" } } } }
+
+[[step]]
+at = 7.5
+notify = { method = "session/update", params = { sessionId = "q1", update = { sessionUpdate = "tool_call", toolCallId = "c09", title = "Run shell", kind = "execute", status = "completed", rawInput = { command = 'qmacp --quiet ext querymt remote create-session 12D3KooWLhThorQmXb7e41 --cwd ~/wt/triage-09' }, rawOutput = '{"exit_code":0,"stdout":"{\"session_id\":\"019b3f6e-0a09-7d2c-8e11-3c5a9f2b7e09\",\"node_id\":\"12D3KooWLhThorQmXb7e41\",\"attached\":true}","stderr":""}' }, _meta = { querymt = { runId = "r1" } } } }
+
+[[step]]
+at = 7.55
+notify = { method = "session/update", params = { sessionId = "q1", update = { sessionUpdate = "tool_call", toolCallId = "p09", title = "Run shell", kind = "execute", status = "in_progress", rawInput = { command = 'qmacp --quiet prompt --model xai/grok-4.7 --timeout 900 019b3f6e-0a09-7d2c-8e11-3c5a9f2b7e09 "$(cat batches/issues-09.md)"' } }, _meta = { querymt = { runId = "r1" } } } }
+
+[[step]]
+at = 7.55
+scroll = { target = { at = [120, 520] }, dx = 0.0, dy = 4000.0 }
+
+[[step]]
+at = 7.65
+notify = { method = "session/update", params = { sessionId = "q1", update = { sessionUpdate = "tool_call", toolCallId = "c10", title = "Run shell", kind = "execute", status = "completed", rawInput = { command = 'qmacp --quiet ext querymt remote create-session 12D3KooWLhThorQmXb7e41 --cwd ~/wt/triage-10' }, rawOutput = '{"exit_code":0,"stdout":"{\"session_id\":\"019b3f6e-0a0a-7d2c-8e11-3c5a9f2b7e0a\",\"node_id\":\"12D3KooWLhThorQmXb7e41\",\"attached\":true}","stderr":""}' }, _meta = { querymt = { runId = "r1" } } } }
+
+[[step]]
+at = 7.7
+notify = { method = "session/update", params = { sessionId = "q1", update = { sessionUpdate = "tool_call", toolCallId = "p10", title = "Run shell", kind = "execute", status = "in_progress", rawInput = { command = 'qmacp --quiet prompt --model xai/grok-4.7 --timeout 900 019b3f6e-0a0a-7d2c-8e11-3c5a9f2b7e0a "$(cat batches/issues-10.md)"' } }, _meta = { querymt = { runId = "r1" } } } }
+
+[[step]]
+at = 7.8
+notify = { method = "session/update", params = { sessionId = "q1", update = { sessionUpdate = "tool_call", toolCallId = "c11", title = "Run shell", kind = "execute", status = "completed", rawInput = { command = 'qmacp --quiet ext querymt remote create-session 12D3KooWLhThorQmXb7e41 --cwd ~/wt/triage-11' }, rawOutput = '{"exit_code":0,"stdout":"{\"session_id\":\"019b3f6e-0a0b-7d2c-8e11-3c5a9f2b7e0b\",\"node_id\":\"12D3KooWLhThorQmXb7e41\",\"attached\":true}","stderr":""}' }, _meta = { querymt = { runId = "r1" } } } }
+
+[[step]]
+at = 7.85
+notify = { method = "session/update", params = { sessionId = "q1", update = { sessionUpdate = "tool_call", toolCallId = "p11", title = "Run shell", kind = "execute", status = "in_progress", rawInput = { command = 'qmacp --quiet prompt --model xai/grok-4.7 --timeout 900 019b3f6e-0a0b-7d2c-8e11-3c5a9f2b7e0b "$(cat batches/issues-11.md)"' } }, _meta = { querymt = { runId = "r1" } } } }
+
+[[step]]
+at = 7.95
+notify = { method = "session/update", params = { sessionId = "q1", update = { sessionUpdate = "tool_call", toolCallId = "c12", title = "Run shell", kind = "execute", status = "completed", rawInput = { command = 'qmacp --quiet ext querymt remote create-session 12D3KooWLhThorQmXb7e41 --cwd ~/wt/triage-12' }, rawOutput = '{"exit_code":0,"stdout":"{\"session_id\":\"019b3f6e-0a0c-7d2c-8e11-3c5a9f2b7e0c\",\"node_id\":\"12D3KooWLhThorQmXb7e41\",\"attached\":true}","stderr":""}' }, _meta = { querymt = { runId = "r1" } } } }
+
+[[step]]
+at = 8
+notify = { method = "session/update", params = { sessionId = "q1", update = { sessionUpdate = "tool_call", toolCallId = "p12", title = "Run shell", kind = "execute", status = "in_progress", rawInput = { command = 'qmacp --quiet prompt --model xai/grok-4.7 --timeout 900 019b3f6e-0a0c-7d2c-8e11-3c5a9f2b7e0c "$(cat batches/issues-12.md)"' } }, _meta = { querymt = { runId = "r1" } } } }
+
+[[step]]
+at = 8.1
+notify = { method = "session/update", params = { sessionId = "q1", update = { sessionUpdate = "tool_call", toolCallId = "c13", title = "Run shell", kind = "execute", status = "completed", rawInput = { command = 'qmacp --quiet ext querymt remote create-session 12D3KooWLhThorQmXb7e41 --cwd ~/wt/triage-13' }, rawOutput = '{"exit_code":0,"stdout":"{\"session_id\":\"019b3f6e-0a0d-7d2c-8e11-3c5a9f2b7e0d\",\"node_id\":\"12D3KooWLhThorQmXb7e41\",\"attached\":true}","stderr":""}' }, _meta = { querymt = { runId = "r1" } } } }
+
+[[step]]
+at = 8.15
+notify = { method = "session/update", params = { sessionId = "q1", update = { sessionUpdate = "tool_call", toolCallId = "p13", title = "Run shell", kind = "execute", status = "in_progress", rawInput = { command = 'qmacp --quiet prompt --model xai/grok-4.7 --timeout 900 019b3f6e-0a0d-7d2c-8e11-3c5a9f2b7e0d "$(cat batches/issues-13.md)"' } }, _meta = { querymt = { runId = "r1" } } } }
+
+[[step]]
+at = 8.25
+notify = { method = "session/update", params = { sessionId = "q1", update = { sessionUpdate = "tool_call", toolCallId = "c14", title = "Run shell", kind = "execute", status = "completed", rawInput = { command = 'qmacp --quiet ext querymt remote create-session 12D3KooWLhThorQmXb7e41 --cwd ~/wt/triage-14' }, rawOutput = '{"exit_code":0,"stdout":"{\"session_id\":\"019b3f6e-0a0e-7d2c-8e11-3c5a9f2b7e0e\",\"node_id\":\"12D3KooWLhThorQmXb7e41\",\"attached\":true}","stderr":""}' }, _meta = { querymt = { runId = "r1" } } } }
+
+[[step]]
+at = 8.3
+notify = { method = "session/update", params = { sessionId = "q1", update = { sessionUpdate = "tool_call", toolCallId = "p14", title = "Run shell", kind = "execute", status = "in_progress", rawInput = { command = 'qmacp --quiet prompt --model xai/grok-4.7 --timeout 900 019b3f6e-0a0e-7d2c-8e11-3c5a9f2b7e0e "$(cat batches/issues-14.md)"' } }, _meta = { querymt = { runId = "r1" } } } }
+
+[[step]]
+at = 8.4
+notify = { method = "session/update", params = { sessionId = "q1", update = { sessionUpdate = "tool_call", toolCallId = "c15", title = "Run shell", kind = "execute", status = "completed", rawInput = { command = 'qmacp --quiet ext querymt remote create-session 12D3KooWLhThorQmXb7e41 --cwd ~/wt/triage-15' }, rawOutput = '{"exit_code":0,"stdout":"{\"session_id\":\"019b3f6e-0a0f-7d2c-8e11-3c5a9f2b7e0f\",\"node_id\":\"12D3KooWLhThorQmXb7e41\",\"attached\":true}","stderr":""}' }, _meta = { querymt = { runId = "r1" } } } }
+
+[[step]]
+at = 8.45
+notify = { method = "session/update", params = { sessionId = "q1", update = { sessionUpdate = "tool_call", toolCallId = "p15", title = "Run shell", kind = "execute", status = "in_progress", rawInput = { command = 'qmacp --quiet prompt --model xai/grok-4.7 --timeout 900 019b3f6e-0a0f-7d2c-8e11-3c5a9f2b7e0f "$(cat batches/issues-15.md)"' } }, _meta = { querymt = { runId = "r1" } } } }
+
+[[step]]
+at = 8.55
+notify = { method = "session/update", params = { sessionId = "q1", update = { sessionUpdate = "tool_call", toolCallId = "c16", title = "Run shell", kind = "execute", status = "completed", rawInput = { command = 'qmacp --quiet ext querymt remote create-session 12D3KooWLhThorQmXb7e41 --cwd ~/wt/triage-16' }, rawOutput = '{"exit_code":0,"stdout":"{\"session_id\":\"019b3f6e-0a10-7d2c-8e11-3c5a9f2b7e10\",\"node_id\":\"12D3KooWLhThorQmXb7e41\",\"attached\":true}","stderr":""}' }, _meta = { querymt = { runId = "r1" } } } }
+
+[[step]]
+at = 8.6
+notify = { method = "session/update", params = { sessionId = "q1", update = { sessionUpdate = "tool_call", toolCallId = "p16", title = "Run shell", kind = "execute", status = "in_progress", rawInput = { command = 'qmacp --quiet prompt --model xai/grok-4.7 --timeout 900 019b3f6e-0a10-7d2c-8e11-3c5a9f2b7e10 "$(cat batches/issues-16.md)"' } }, _meta = { querymt = { runId = "r1" } } } }
+
+[[step]]
+at = 8.7
+notify = { method = "session/update", params = { sessionId = "q1", update = { sessionUpdate = "tool_call", toolCallId = "c17", title = "Run shell", kind = "execute", status = "completed", rawInput = { command = 'qmacp --quiet ext querymt remote create-session 12D3KooWLhThorQmXb7e41 --cwd ~/wt/triage-17' }, rawOutput = '{"exit_code":0,"stdout":"{\"session_id\":\"019b3f6e-0a11-7d2c-8e11-3c5a9f2b7e11\",\"node_id\":\"12D3KooWLhThorQmXb7e41\",\"attached\":true}","stderr":""}' }, _meta = { querymt = { runId = "r1" } } } }
+
+[[step]]
+at = 8.75
+notify = { method = "session/update", params = { sessionId = "q1", update = { sessionUpdate = "tool_call", toolCallId = "p17", title = "Run shell", kind = "execute", status = "in_progress", rawInput = { command = 'qmacp --quiet prompt --model xai/grok-4.7 --timeout 900 019b3f6e-0a11-7d2c-8e11-3c5a9f2b7e11 "$(cat batches/issues-17.md)"' } }, _meta = { querymt = { runId = "r1" } } } }
+
+[[step]]
+at = 8.75
+scroll = { target = { at = [120, 520] }, dx = 0.0, dy = 4000.0 }
+
+[[step]]
+at = 8.85
+notify = { method = "session/update", params = { sessionId = "q1", update = { sessionUpdate = "tool_call", toolCallId = "c18", title = "Run shell", kind = "execute", status = "completed", rawInput = { command = 'qmacp --quiet ext querymt remote create-session 12D3KooWLhThorQmXb7e41 --cwd ~/wt/triage-18' }, rawOutput = '{"exit_code":0,"stdout":"{\"session_id\":\"019b3f6e-0a12-7d2c-8e11-3c5a9f2b7e12\",\"node_id\":\"12D3KooWLhThorQmXb7e41\",\"attached\":true}","stderr":""}' }, _meta = { querymt = { runId = "r1" } } } }
+
+[[step]]
+at = 8.9
+notify = { method = "session/update", params = { sessionId = "q1", update = { sessionUpdate = "tool_call", toolCallId = "p18", title = "Run shell", kind = "execute", status = "in_progress", rawInput = { command = 'qmacp --quiet prompt --model xai/grok-4.7 --timeout 900 019b3f6e-0a12-7d2c-8e11-3c5a9f2b7e12 "$(cat batches/issues-18.md)"' } }, _meta = { querymt = { runId = "r1" } } } }
+
+[[step]]
+at = 9
+notify = { method = "session/update", params = { sessionId = "q1", update = { sessionUpdate = "tool_call", toolCallId = "c19", title = "Run shell", kind = "execute", status = "completed", rawInput = { command = 'qmacp --quiet ext querymt remote create-session 12D3KooWLhThorQmXb7e41 --cwd ~/wt/triage-19' }, rawOutput = '{"exit_code":0,"stdout":"{\"session_id\":\"019b3f6e-0a13-7d2c-8e11-3c5a9f2b7e13\",\"node_id\":\"12D3KooWLhThorQmXb7e41\",\"attached\":true}","stderr":""}' }, _meta = { querymt = { runId = "r1" } } } }
+
+[[step]]
+at = 9.05
+notify = { method = "session/update", params = { sessionId = "q1", update = { sessionUpdate = "tool_call", toolCallId = "p19", title = "Run shell", kind = "execute", status = "in_progress", rawInput = { command = 'qmacp --quiet prompt --model xai/grok-4.7 --timeout 900 019b3f6e-0a13-7d2c-8e11-3c5a9f2b7e13 "$(cat batches/issues-19.md)"' } }, _meta = { querymt = { runId = "r1" } } } }
+
+[[step]]
+at = 9.15
+notify = { method = "session/update", params = { sessionId = "q1", update = { sessionUpdate = "tool_call", toolCallId = "c20", title = "Run shell", kind = "execute", status = "completed", rawInput = { command = 'qmacp --quiet ext querymt remote create-session 12D3KooWLhThorQmXb7e41 --cwd ~/wt/triage-20' }, rawOutput = '{"exit_code":0,"stdout":"{\"session_id\":\"019b3f6e-0a14-7d2c-8e11-3c5a9f2b7e14\",\"node_id\":\"12D3KooWLhThorQmXb7e41\",\"attached\":true}","stderr":""}' }, _meta = { querymt = { runId = "r1" } } } }
+
+[[step]]
+at = 9.2
+notify = { method = "session/update", params = { sessionId = "q1", update = { sessionUpdate = "tool_call", toolCallId = "p20", title = "Run shell", kind = "execute", status = "in_progress", rawInput = { command = 'qmacp --quiet prompt --model xai/grok-4.7 --timeout 900 019b3f6e-0a14-7d2c-8e11-3c5a9f2b7e14 "$(cat batches/issues-20.md)"' } }, _meta = { querymt = { runId = "r1" } } } }
+
+[[step]]
+at = 9.3
+notify = { method = "session/update", params = { sessionId = "q1", update = { sessionUpdate = "tool_call", toolCallId = "c21", title = "Run shell", kind = "execute", status = "completed", rawInput = { command = 'qmacp --quiet ext querymt remote create-session 12D3KooWLhThorQmXb7e41 --cwd ~/wt/triage-21' }, rawOutput = '{"exit_code":0,"stdout":"{\"session_id\":\"019b3f6e-0a15-7d2c-8e11-3c5a9f2b7e15\",\"node_id\":\"12D3KooWLhThorQmXb7e41\",\"attached\":true}","stderr":""}' }, _meta = { querymt = { runId = "r1" } } } }
+
+[[step]]
+at = 9.35
+notify = { method = "session/update", params = { sessionId = "q1", update = { sessionUpdate = "tool_call", toolCallId = "p21", title = "Run shell", kind = "execute", status = "in_progress", rawInput = { command = 'qmacp --quiet prompt --model xai/grok-4.7 --timeout 900 019b3f6e-0a15-7d2c-8e11-3c5a9f2b7e15 "$(cat batches/issues-21.md)"' } }, _meta = { querymt = { runId = "r1" } } } }
+
+[[step]]
+at = 9.45
+notify = { method = "session/update", params = { sessionId = "q1", update = { sessionUpdate = "tool_call", toolCallId = "c22", title = "Run shell", kind = "execute", status = "completed", rawInput = { command = 'qmacp --quiet ext querymt remote create-session 12D3KooWLhThorQmXb7e41 --cwd ~/wt/triage-22' }, rawOutput = '{"exit_code":0,"stdout":"{\"session_id\":\"019b3f6e-0a16-7d2c-8e11-3c5a9f2b7e16\",\"node_id\":\"12D3KooWLhThorQmXb7e41\",\"attached\":true}","stderr":""}' }, _meta = { querymt = { runId = "r1" } } } }
+
+[[step]]
+at = 9.5
+notify = { method = "session/update", params = { sessionId = "q1", update = { sessionUpdate = "tool_call", toolCallId = "p22", title = "Run shell", kind = "execute", status = "in_progress", rawInput = { command = 'qmacp --quiet prompt --model xai/grok-4.7 --timeout 900 019b3f6e-0a16-7d2c-8e11-3c5a9f2b7e16 "$(cat batches/issues-22.md)"' } }, _meta = { querymt = { runId = "r1" } } } }
+
+[[step]]
+at = 9.6
+notify = { method = "session/update", params = { sessionId = "q1", update = { sessionUpdate = "tool_call", toolCallId = "c23", title = "Run shell", kind = "execute", status = "completed", rawInput = { command = 'qmacp --quiet ext querymt remote create-session 12D3KooWLhThorQmXb7e41 --cwd ~/wt/triage-23' }, rawOutput = '{"exit_code":0,"stdout":"{\"session_id\":\"019b3f6e-0a17-7d2c-8e11-3c5a9f2b7e17\",\"node_id\":\"12D3KooWLhThorQmXb7e41\",\"attached\":true}","stderr":""}' }, _meta = { querymt = { runId = "r1" } } } }
+
+[[step]]
+at = 9.65
+notify = { method = "session/update", params = { sessionId = "q1", update = { sessionUpdate = "tool_call", toolCallId = "p23", title = "Run shell", kind = "execute", status = "in_progress", rawInput = { command = 'qmacp --quiet prompt --model xai/grok-4.7 --timeout 900 019b3f6e-0a17-7d2c-8e11-3c5a9f2b7e17 "$(cat batches/issues-23.md)"' } }, _meta = { querymt = { runId = "r1" } } } }
+
+[[step]]
+at = 9.75
+notify = { method = "session/update", params = { sessionId = "q1", update = { sessionUpdate = "tool_call", toolCallId = "c24", title = "Run shell", kind = "execute", status = "completed", rawInput = { command = 'qmacp --quiet ext querymt remote create-session 12D3KooWLhThorQmXb7e41 --cwd ~/wt/triage-24' }, rawOutput = '{"exit_code":0,"stdout":"{\"session_id\":\"019b3f6e-0a18-7d2c-8e11-3c5a9f2b7e18\",\"node_id\":\"12D3KooWLhThorQmXb7e41\",\"attached\":true}","stderr":""}' }, _meta = { querymt = { runId = "r1" } } } }
+
+[[step]]
+at = 9.8
+notify = { method = "session/update", params = { sessionId = "q1", update = { sessionUpdate = "tool_call", toolCallId = "p24", title = "Run shell", kind = "execute", status = "in_progress", rawInput = { command = 'qmacp --quiet prompt --model xai/grok-4.7 --timeout 900 019b3f6e-0a18-7d2c-8e11-3c5a9f2b7e18 "$(cat batches/issues-24.md)"' } }, _meta = { querymt = { runId = "r1" } } } }
+
+[[step]]
+at = 9.9
+notify = { method = "session/update", params = { sessionId = "q1", update = { sessionUpdate = "tool_call", toolCallId = "c25", title = "Run shell", kind = "execute", status = "completed", rawInput = { command = 'qmacp --quiet ext querymt remote create-session 12D3KooWLhThorQmXb7e41 --cwd ~/wt/triage-25' }, rawOutput = '{"exit_code":0,"stdout":"{\"session_id\":\"019b3f6e-0a19-7d2c-8e11-3c5a9f2b7e19\",\"node_id\":\"12D3KooWLhThorQmXb7e41\",\"attached\":true}","stderr":""}' }, _meta = { querymt = { runId = "r1" } } } }
+
+[[step]]
+at = 9.95
+scroll = { target = { at = [120, 520] }, dx = 0.0, dy = 4000.0 }
+
+[[step]]
+at = 9.95
+notify = { method = "session/update", params = { sessionId = "q1", update = { sessionUpdate = "tool_call", toolCallId = "p25", title = "Run shell", kind = "execute", status = "in_progress", rawInput = { command = 'qmacp --quiet prompt --model xai/grok-4.7 --timeout 900 019b3f6e-0a19-7d2c-8e11-3c5a9f2b7e19 "$(cat batches/issues-25.md)"' } }, _meta = { querymt = { runId = "r1" } } } }
+
+[[step]]
+at = 10.05
+notify = { method = "session/update", params = { sessionId = "q1", update = { sessionUpdate = "tool_call", toolCallId = "c26", title = "Run shell", kind = "execute", status = "completed", rawInput = { command = 'qmacp --quiet ext querymt remote create-session 12D3KooWLhThorQmXb7e41 --cwd ~/wt/triage-26' }, rawOutput = '{"exit_code":0,"stdout":"{\"session_id\":\"019b3f6e-0a1a-7d2c-8e11-3c5a9f2b7e1a\",\"node_id\":\"12D3KooWLhThorQmXb7e41\",\"attached\":true}","stderr":""}' }, _meta = { querymt = { runId = "r1" } } } }
+
+[[step]]
+at = 10.1
+notify = { method = "session/update", params = { sessionId = "q1", update = { sessionUpdate = "tool_call", toolCallId = "p26", title = "Run shell", kind = "execute", status = "in_progress", rawInput = { command = 'qmacp --quiet prompt --model xai/grok-4.7 --timeout 900 019b3f6e-0a1a-7d2c-8e11-3c5a9f2b7e1a "$(cat batches/issues-26.md)"' } }, _meta = { querymt = { runId = "r1" } } } }
+
+[[step]]
+at = 10.2
+notify = { method = "session/update", params = { sessionId = "q1", update = { sessionUpdate = "tool_call", toolCallId = "c27", title = "Run shell", kind = "execute", status = "completed", rawInput = { command = 'qmacp --quiet ext querymt remote create-session 12D3KooWLhThorQmXb7e41 --cwd ~/wt/triage-prs' }, rawOutput = '{"exit_code":0,"stdout":"{\"session_id\":\"019b3f6e-0a1b-7d2c-8e11-3c5a9f2b7e1b\",\"node_id\":\"12D3KooWLhThorQmXb7e41\",\"attached\":true}","stderr":""}' }, _meta = { querymt = { runId = "r1" } } } }
+
+[[step]]
+at = 10.25
+notify = { method = "session/update", params = { sessionId = "q1", update = { sessionUpdate = "tool_call", toolCallId = "p27", title = "Run shell", kind = "execute", status = "in_progress", rawInput = { command = 'qmacp --quiet prompt --model xai/grok-4.7 --timeout 900 019b3f6e-0a1b-7d2c-8e11-3c5a9f2b7e1b "$(cat batches/open-prs.md)"' } }, _meta = { querymt = { runId = "r1" } } } }
+
+[[step]]
+at = 10.35
+notify = { method = "session/update", params = { sessionId = "q1", update = { sessionUpdate = "tool_call", toolCallId = "c28", title = "Run shell", kind = "execute", status = "completed", rawInput = { command = 'qmacp --quiet ext querymt remote create-session 12D3KooWLhThorQmXb7e41 --cwd ~/wt/triage-activity' }, rawOutput = '{"exit_code":0,"stdout":"{\"session_id\":\"019b3f6e-0a1c-7d2c-8e11-3c5a9f2b7e1c\",\"node_id\":\"12D3KooWLhThorQmXb7e41\",\"attached\":true}","stderr":""}' }, _meta = { querymt = { runId = "r1" } } } }
+
+[[step]]
+at = 10.4
+notify = { method = "session/update", params = { sessionId = "q1", update = { sessionUpdate = "tool_call", toolCallId = "p28", title = "Run shell", kind = "execute", status = "in_progress", rawInput = { command = 'qmacp --quiet prompt --model xai/grok-4.7 --timeout 900 019b3f6e-0a1c-7d2c-8e11-3c5a9f2b7e1c "$(cat batches/activity.md)"' } }, _meta = { querymt = { runId = "r1" } } } }
+
+[[step]]
+at = 11.15
+scroll = { target = { at = [120, 520] }, dx = 0.0, dy = 4000.0 }
+
+# Beat 3: the fan-in. They finish in no particular order, and each is archived
+# shortly after (the session list reports it; the row leaves the sidebar).
+[[step]]
+at = 11.2
+notify = { method = "session/update", params = { sessionId = "q1", update = { sessionUpdate = "tool_call_update", toolCallId = "p25", status = "completed", rawOutput = '{"exit_code":0,"stdout":"{\"stop_reason\":\"end_turn\"}","stderr":""}' }, _meta = { querymt = { runId = "r1" } } } }
+caption = "All 28 report back in about 10 minutes"
+
+[[step]]
+at = 11.32
+notify = { method = "session/update", params = { sessionId = "q1", update = { sessionUpdate = "tool_call_update", toolCallId = "p12", status = "completed", rawOutput = '{"exit_code":0,"stdout":"{\"stop_reason\":\"end_turn\"}","stderr":""}' }, _meta = { querymt = { runId = "r1" } } } }
+
+[[step]]
+at = 11.44
+notify = { method = "session/update", params = { sessionId = "q1", update = { sessionUpdate = "tool_call_update", toolCallId = "p22", status = "completed", rawOutput = '{"exit_code":0,"stdout":"{\"stop_reason\":\"end_turn\"}","stderr":""}' }, _meta = { querymt = { runId = "r1" } } } }
+
+[[step]]
+at = 11.56
+notify = { method = "session/update", params = { sessionId = "q1", update = { sessionUpdate = "tool_call_update", toolCallId = "p27", status = "completed", rawOutput = '{"exit_code":0,"stdout":"{\"stop_reason\":\"end_turn\"}","stderr":""}' }, _meta = { querymt = { runId = "r1" } } } }
+
+[[step]]
+at = 11.67
+notify = { method = "session/update", params = { sessionId = "q1", update = { sessionUpdate = "tool_call_update", toolCallId = "p21", status = "completed", rawOutput = '{"exit_code":0,"stdout":"{\"stop_reason\":\"end_turn\"}","stderr":""}' }, _meta = { querymt = { runId = "r1" } } } }
+
+[[step]]
+at = 11.79
+notify = { method = "session/update", params = { sessionId = "q1", update = { sessionUpdate = "tool_call_update", toolCallId = "p02", status = "completed", rawOutput = '{"exit_code":0,"stdout":"{\"stop_reason\":\"end_turn\"}","stderr":""}' }, _meta = { querymt = { runId = "r1" } } } }
+
+[[step]]
+at = 11.91
+notify = { method = "session/update", params = { sessionId = "q1", update = { sessionUpdate = "tool_call_update", toolCallId = "p09", status = "completed", rawOutput = '{"exit_code":0,"stdout":"{\"stop_reason\":\"end_turn\"}","stderr":""}' }, _meta = { querymt = { runId = "r1" } } } }
+
+[[step]]
+at = 12.03
+notify = { method = "session/update", params = { sessionId = "q1", update = { sessionUpdate = "tool_call_update", toolCallId = "p01", status = "completed", rawOutput = '{"exit_code":0,"stdout":"{\"stop_reason\":\"end_turn\"}","stderr":""}' }, _meta = { querymt = { runId = "r1" } } } }
+
+[[step]]
+at = 12.15
+notify = { method = "session/update", params = { sessionId = "q1", update = { sessionUpdate = "tool_call_update", toolCallId = "p11", status = "completed", rawOutput = '{"exit_code":0,"stdout":"{\"stop_reason\":\"end_turn\"}","stderr":""}' }, _meta = { querymt = { runId = "r1" } } } }
+
+[[step]]
+at = 12.27
+notify = { method = "session/update", params = { sessionId = "q1", update = { sessionUpdate = "tool_call_update", toolCallId = "p28", status = "completed", rawOutput = '{"exit_code":0,"stdout":"{\"stop_reason\":\"end_turn\"}","stderr":""}' }, _meta = { querymt = { runId = "r1" } } } }
+
+[[step]]
+at = 12.39
+notify = { method = "session/update", params = { sessionId = "q1", update = { sessionUpdate = "tool_call_update", toolCallId = "p10", status = "completed", rawOutput = '{"exit_code":0,"stdout":"{\"stop_reason\":\"end_turn\"}","stderr":""}' }, _meta = { querymt = { runId = "r1" } } } }
+
+[[step]]
+at = 12.45
+scroll = { target = { at = [120, 520] }, dx = 0.0, dy = 4000.0 }
+
+[[step]]
+at = 12.5
+notify = { method = "session/update", params = { sessionId = "q1", update = { sessionUpdate = "tool_call_update", toolCallId = "p13", status = "completed", rawOutput = '{"exit_code":0,"stdout":"{\"stop_reason\":\"end_turn\"}","stderr":""}' }, _meta = { querymt = { runId = "r1" } } } }
+
+[[step]]
+at = 12.62
+notify = { method = "session/update", params = { sessionId = "q1", update = { sessionUpdate = "tool_call_update", toolCallId = "p19", status = "completed", rawOutput = '{"exit_code":0,"stdout":"{\"stop_reason\":\"end_turn\"}","stderr":""}' }, _meta = { querymt = { runId = "r1" } } } }
+
+[[step]]
+at = 12.74
+notify = { method = "session/update", params = { sessionId = "q1", update = { sessionUpdate = "tool_call_update", toolCallId = "p16", status = "completed", rawOutput = '{"exit_code":0,"stdout":"{\"stop_reason\":\"end_turn\"}","stderr":""}' }, _meta = { querymt = { runId = "r1" } } } }
+
+[[step]]
+at = 12.86
+notify = { method = "session/update", params = { sessionId = "q1", update = { sessionUpdate = "tool_call_update", toolCallId = "p03", status = "completed", rawOutput = '{"exit_code":0,"stdout":"{\"stop_reason\":\"end_turn\"}","stderr":""}' }, _meta = { querymt = { runId = "r1" } } } }
+
+[[step]]
+at = 12.98
+notify = { method = "session/update", params = { sessionId = "q1", update = { sessionUpdate = "tool_call_update", toolCallId = "p17", status = "completed", rawOutput = '{"exit_code":0,"stdout":"{\"stop_reason\":\"end_turn\"}","stderr":""}' }, _meta = { querymt = { runId = "r1" } } } }
+
+[[step]]
+at = 13.1
+notify = { method = "session/update", params = { sessionId = "q1", update = { sessionUpdate = "tool_call_update", toolCallId = "p07", status = "completed", rawOutput = '{"exit_code":0,"stdout":"{\"stop_reason\":\"end_turn\"}","stderr":""}' }, _meta = { querymt = { runId = "r1" } } } }
+
+[[step]]
+at = 13.21
+notify = { method = "session/update", params = { sessionId = "q1", update = { sessionUpdate = "tool_call_update", toolCallId = "p14", status = "completed", rawOutput = '{"exit_code":0,"stdout":"{\"stop_reason\":\"end_turn\"}","stderr":""}' }, _meta = { querymt = { runId = "r1" } } } }
+
+[[step]]
+at = 13.33
+notify = { method = "session/update", params = { sessionId = "q1", update = { sessionUpdate = "tool_call_update", toolCallId = "p15", status = "completed", rawOutput = '{"exit_code":0,"stdout":"{\"stop_reason\":\"end_turn\"}","stderr":""}' }, _meta = { querymt = { runId = "r1" } } } }
+
+[[step]]
+at = 13.45
+notify = { method = "session/update", params = { sessionId = "q1", update = { sessionUpdate = "tool_call_update", toolCallId = "p26", status = "completed", rawOutput = '{"exit_code":0,"stdout":"{\"stop_reason\":\"end_turn\"}","stderr":""}' }, _meta = { querymt = { runId = "r1" } } } }
+
+[[step]]
+at = 13.57
+notify = { method = "session/update", params = { sessionId = "q1", update = { sessionUpdate = "tool_call_update", toolCallId = "p08", status = "completed", rawOutput = '{"exit_code":0,"stdout":"{\"stop_reason\":\"end_turn\"}","stderr":""}' }, _meta = { querymt = { runId = "r1" } } } }
+
+[[step]]
+at = 13.65
+scroll = { target = { at = [120, 520] }, dx = 0.0, dy = 4000.0 }
+
+[[step]]
+at = 13.69
+notify = { method = "session/update", params = { sessionId = "q1", update = { sessionUpdate = "tool_call_update", toolCallId = "p06", status = "completed", rawOutput = '{"exit_code":0,"stdout":"{\"stop_reason\":\"end_turn\"}","stderr":""}' }, _meta = { querymt = { runId = "r1" } } } }
+
+[[step]]
+at = 13.81
+notify = { method = "session/update", params = { sessionId = "q1", update = { sessionUpdate = "tool_call_update", toolCallId = "p23", status = "completed", rawOutput = '{"exit_code":0,"stdout":"{\"stop_reason\":\"end_turn\"}","stderr":""}' }, _meta = { querymt = { runId = "r1" } } } }
+
+[[step]]
+at = 13.93
+notify = { method = "session/update", params = { sessionId = "q1", update = { sessionUpdate = "tool_call_update", toolCallId = "p20", status = "completed", rawOutput = '{"exit_code":0,"stdout":"{\"stop_reason\":\"end_turn\"}","stderr":""}' }, _meta = { querymt = { runId = "r1" } } } }
+
+[[step]]
+at = 14.04
+notify = { method = "session/update", params = { sessionId = "q1", update = { sessionUpdate = "tool_call_update", toolCallId = "p18", status = "completed", rawOutput = '{"exit_code":0,"stdout":"{\"stop_reason\":\"end_turn\"}","stderr":""}' }, _meta = { querymt = { runId = "r1" } } } }
+
+[[step]]
+at = 14.16
+notify = { method = "session/update", params = { sessionId = "q1", update = { sessionUpdate = "tool_call_update", toolCallId = "p05", status = "completed", rawOutput = '{"exit_code":0,"stdout":"{\"stop_reason\":\"end_turn\"}","stderr":""}' }, _meta = { querymt = { runId = "r1" } } } }
+
+[[step]]
+at = 14.28
+notify = { method = "session/update", params = { sessionId = "q1", update = { sessionUpdate = "tool_call_update", toolCallId = "p24", status = "completed", rawOutput = '{"exit_code":0,"stdout":"{\"stop_reason\":\"end_turn\"}","stderr":""}' }, _meta = { querymt = { runId = "r1" } } } }
+
+[[step]]
+at = 14.4
+notify = { method = "session/update", params = { sessionId = "q1", update = { sessionUpdate = "tool_call_update", toolCallId = "p04", status = "completed", rawOutput = '{"exit_code":0,"stdout":"{\"stop_reason\":\"end_turn\"}","stderr":""}' }, _meta = { querymt = { runId = "r1" } } } }
+
+# Out, once, for the report.
+[[step]]
+at = 14.6
+mark = { name = "cam@1/1.0:wide", target = { at = [640, 400] } }
+
+[[step]]
+at = 14.95
+scroll = { target = { at = [120, 520] }, dx = 0.0, dy = 4000.0 }
+
+# Beat 4: one more session, on this machine, turns 28 reports into one.
+[[step]]
+at = 15.3
+notify = { method = "session/update", params = { sessionId = "q1", update = { sessionUpdate = "agent_message_chunk", messageId = "a1-writer", content = { type = "text", text = "All 28 reports are in. A writer checks them against the evidence." } }, _meta = { querymt = { runId = "r1" } } } }
+caption = "A writer checks the evidence and writes one report"
+
+# The pointer leaves the list.
+[[step]]
+at = 15.6
+hover = "composer-input"
+
+[[step]]
+at = 15.7
+notify = { method = "session/update", params = { sessionId = "q1", update = { sessionUpdate = "tool_call", toolCallId = "w1", title = "Run shell", kind = "execute", status = "in_progress", rawInput = { command = 'qmacp --quiet prompt --new --model anthropic/claude-sonnet-5-5 "$(cat write-report.md)"' } }, _meta = { querymt = { runId = "r1" } } } }
+
+[[step]]
+at = 17.9
+notify = { method = "session/update", params = { sessionId = "q1", update = { sessionUpdate = "tool_call_update", toolCallId = "w1", status = "completed", rawOutput = '{"exit_code":0,"stdout":"{\"session_id\":\"019b3f6e-0b00-7d2c-8e11-3c5a9f2b7eff\",\"stop_reason\":\"end_turn\"}","stderr":""}' }, _meta = { querymt = { runId = "r1" } } } }
+
+# The answer, as a message of its own below the tool rows.
+[[step]]
+at = 18.1
+notify = { method = "session/update", params = { sessionId = "q1", update = { sessionUpdate = "agent_message_chunk", messageId = "a1-final", content = { type = "text", text = "The writer corrected 11 verdicts. Its report on the open issues:\n\n- **9** can be closed now\n- **13** are easy fixes\n- **22** need your decision\n\n" } }, _meta = { querymt = { runId = "r1" } } } }
+
+[[step]]
+at = 19.6
+notify = { method = "session/update", params = { sessionId = "q1", update = { sessionUpdate = "agent_message_chunk", messageId = "a1-final", content = { type = "text", text = "The full report is in `triage-report.md`." } }, _meta = { querymt = { runId = "r1" } } } }
+
+[[step]]
+at = 20.6
+end_turn = "end_turn"
+
+[[step]]
+at = 22
+end = true

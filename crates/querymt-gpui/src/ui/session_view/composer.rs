@@ -625,7 +625,7 @@ impl SessionPane {
         pending: &HashSet<String>,
         p: &Palette,
         cx: &mut Context<Self>,
-    ) -> Div {
+    ) -> AnyElement {
         let options_button = toolbar_button("s-options", p)
             .child(kit::icon(IconName::Settings2, 14., p.muted))
             .child("Options")
@@ -649,6 +649,10 @@ impl SessionPane {
                 None => options_button.into_any_element(),
             };
         div()
+            // Findable by a film scene or a test (inert in a release build): a click on
+            // the wrapper lands on the button.
+            .id("composer-options-wrap")
+            .test_support()
             .debug_selector(|| "composer-options".into())
             .relative()
             .child(options_button)
@@ -657,6 +661,7 @@ impl SessionPane {
                     deferred(self.session_options_panel(mode, pending, p, cx)).with_priority(1),
                 )
             })
+            .into_any_element()
     }
 
     /// The send button while the agent works and there is a draft: one

@@ -1,0 +1,229 @@
+<!--
+  The desktop behind the quick panel: a browser on a pull request page, nothing of QueryMT.
+  The panel is "accessible from anywhere", so the clip shows it over another app. This is
+  a presentation backdrop (neutral, no brand marks), not the product's UI. build.mjs inlines
+  this file into the composition when the clip folder has one, and the template then hides
+  the main window's footage. Everything is scoped under #backdrop.
+-->
+<style>
+  #backdrop {
+    position: absolute;
+    inset: 0;
+    overflow: hidden;
+    font-family: -apple-system, "SF Pro Text", "Inter", "Helvetica Neue", Arial, sans-serif;
+    color: #1f2328;
+    background: linear-gradient(135deg, #3b4a6b 0%, #5b4b7a 50%, #8a5a6a 100%);
+  }
+  #backdrop .bd-menubar {
+    position: absolute;
+    left: 0;
+    right: 0;
+    top: 0;
+    height: 34px;
+    display: flex;
+    align-items: center;
+    gap: 26px;
+    padding: 0 22px;
+    font-size: 17px;
+    color: #fff;
+    background: rgba(20, 20, 28, 0.35);
+  }
+  #backdrop .bd-menubar b {
+    font-weight: 700;
+  }
+  #backdrop .bd-menubar .bd-right {
+    margin-left: auto;
+    opacity: 0.9;
+  }
+  #backdrop .bd-window {
+    position: absolute;
+    left: 110px;
+    right: 110px;
+    top: 74px;
+    bottom: 70px;
+    border-radius: 14px;
+    overflow: hidden;
+    background: #fff;
+    box-shadow:
+      0 40px 90px rgba(0, 0, 0, 0.4),
+      0 0 0 1px rgba(0, 0, 0, 0.2);
+  }
+  #backdrop .bd-chrome {
+    height: 64px;
+    display: flex;
+    align-items: center;
+    gap: 14px;
+    padding: 0 20px;
+    background: #e9eaee;
+    border-bottom: 1px solid #d3d5db;
+  }
+  #backdrop .bd-dot {
+    width: 14px;
+    height: 14px;
+    border-radius: 50%;
+  }
+  #backdrop .bd-url {
+    flex: 1;
+    max-width: 760px;
+    margin: 0 auto;
+    padding: 8px 18px;
+    border-radius: 9px;
+    background: #fff;
+    font-size: 17px;
+    color: #57606a;
+    text-align: center;
+  }
+  #backdrop .bd-page {
+    padding: 34px 90px;
+  }
+  #backdrop .bd-title {
+    font-size: 38px;
+    font-weight: 600;
+    letter-spacing: -0.01em;
+  }
+  #backdrop .bd-title span {
+    color: #8c959f;
+    font-weight: 400;
+  }
+  #backdrop .bd-meta {
+    display: flex;
+    align-items: center;
+    gap: 14px;
+    margin-top: 14px;
+    font-size: 19px;
+    color: #57606a;
+  }
+  #backdrop .bd-pill {
+    padding: 5px 16px;
+    border-radius: 20px;
+    color: #fff;
+    font-weight: 600;
+    background: #1f883d;
+  }
+  #backdrop .bd-tabs {
+    display: flex;
+    gap: 34px;
+    margin: 26px 0 22px;
+    border-bottom: 1px solid #d8dee4;
+    font-size: 19px;
+    color: #57606a;
+  }
+  #backdrop .bd-tabs div {
+    padding-bottom: 12px;
+  }
+  #backdrop .bd-tabs .bd-on {
+    color: #1f2328;
+    font-weight: 600;
+    border-bottom: 3px solid #fd8c73;
+  }
+  #backdrop .bd-body {
+    display: flex;
+    gap: 40px;
+  }
+  #backdrop .bd-main {
+    flex: 1;
+    min-width: 0;
+  }
+  #backdrop .bd-file {
+    border: 1px solid #d0d7de;
+    border-radius: 10px;
+    overflow: hidden;
+    margin-bottom: 22px;
+  }
+  #backdrop .bd-file-head {
+    padding: 11px 18px;
+    font: 600 17px ui-monospace, "SF Mono", Menlo, monospace;
+    background: #f6f8fa;
+    border-bottom: 1px solid #d0d7de;
+  }
+  #backdrop .bd-line {
+    display: flex;
+    font: 17px/30px ui-monospace, "SF Mono", Menlo, monospace;
+    white-space: pre;
+  }
+  #backdrop .bd-line i {
+    width: 64px;
+    flex: none;
+    text-align: right;
+    padding-right: 16px;
+    font-style: normal;
+    color: #8c959f;
+  }
+  #backdrop .bd-add {
+    background: #dafbe1;
+  }
+  #backdrop .bd-del {
+    background: #ffebe9;
+  }
+  #backdrop .bd-side {
+    width: 300px;
+    flex: none;
+    font-size: 18px;
+    color: #57606a;
+  }
+  #backdrop .bd-side h4 {
+    margin: 0 0 10px;
+    font-size: 17px;
+    font-weight: 600;
+    color: #1f2328;
+  }
+  #backdrop .bd-side p {
+    margin: 0 0 26px;
+  }
+</style>
+<div id="backdrop">
+  <div class="bd-menubar">
+    <b>Browser</b><span>File</span><span>Edit</span><span>View</span><span>History</span><span>Window</span>
+    <span class="bd-right">Thu 10:42</span>
+  </div>
+  <div class="bd-window">
+    <div class="bd-chrome">
+      <span class="bd-dot" style="background: #ff5f57"></span>
+      <span class="bd-dot" style="background: #febc2e"></span>
+      <span class="bd-dot" style="background: #28c840"></span>
+      <div class="bd-url">git.example.dev/acme/demo/pull/482</div>
+    </div>
+    <div class="bd-page">
+      <div class="bd-title">Add the film harness <span>#482</span></div>
+      <div class="bd-meta"><span class="bd-pill">Open</span> mara wants to merge 3 commits into main</div>
+      <div class="bd-tabs">
+        <div>Conversation</div>
+        <div>Commits</div>
+        <div class="bd-on">Files changed</div>
+        <div>Checks</div>
+      </div>
+      <div class="bd-body">
+        <div class="bd-main">
+          <div class="bd-file">
+            <div class="bd-file-head">src/film/scene.rs</div>
+            <div class="bd-line"><i>12</i>  pub struct Scene {</div>
+            <div class="bd-line bd-add"><i>13</i>+     pub version: u32,</div>
+            <div class="bd-line bd-add"><i>14</i>+     pub name: String,</div>
+            <div class="bd-line bd-add"><i>15</i>+     pub fps: u32,</div>
+            <div class="bd-line"><i>16</i>  }</div>
+            <div class="bd-line bd-del"><i>17</i>-     fn parse(text: &amp;str) -&gt; Scene {</div>
+            <div class="bd-line bd-add"><i>18</i>+     fn parse(text: &amp;str) -&gt; Result&lt;Scene, Error&gt; {</div>
+            <div class="bd-line"><i>19</i>          toml::from_str(text)</div>
+          </div>
+          <div class="bd-file">
+            <div class="bd-file-head">src/film/mod.rs</div>
+            <div class="bd-line"><i>40</i>  pub fn run(scene: Scene) {</div>
+            <div class="bd-line bd-add"><i>41</i>+     let frames = scene.frames();</div>
+            <div class="bd-line bd-add"><i>42</i>+     for frame in 0..frames {</div>
+            <div class="bd-line bd-add"><i>43</i>+         step(&amp;scene, frame);</div>
+            <div class="bd-line bd-add"><i>44</i>+     }</div>
+            <div class="bd-line"><i>45</i>  }</div>
+          </div>
+        </div>
+        <div class="bd-side">
+          <h4>Reviewers</h4>
+          <p>jonas &mdash; approved<br />priya &mdash; requested</p>
+          <h4>Labels</h4>
+          <p>tooling, demos</p>
+          <h4>Checks</h4>
+          <p>12 passing, 1 pending</p>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>

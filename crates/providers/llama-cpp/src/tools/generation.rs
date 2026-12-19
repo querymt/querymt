@@ -1,4 +1,6 @@
-use crate::chat_format::parse_assistant_format_with_tools;
+use crate::chat_format::{
+    ParsedFormat, ToolFormat, parse_assistant_format_with_tools, parse_flint_reply,
+};
 use crate::common_chat::ChatTemplateResult;
 use crate::config::LlamaCppConfig;
 use crate::generation::{
@@ -276,27 +278,24 @@ pub(crate) fn parse_tool_response(
     log::debug!("Parsing tool response: text_len={}", text.len());
     log::debug!("Raw generated text: {}", text);
 
-    extract_parsed_response(
-        text,
-        result.reasoning_format,
-        result.starts_in_thinking,
-        &result.tools,
-    )
+    let parsed = if result
+        .grammar
+        .as_ref()
+        .is_some_and(|g| g.format == ToolFormat::Flint)
+    {
+        parse_flint_reply(text, result.starts_in_thinking, &result.tools)
+    } else {
+        parse_assistant_format_with_tools(
+            text,
+            result.reasoning_format,
+            result.starts_in_thinking,
+            &result.tools,
+        )
+    };
+    parsed_tool_response(parsed)
 }
 
-/// Extract content, thinking, tool calls and finish reason from a parsed
-/// OAI-compat JSON value.
-///
-/// Separated from [`parse_tool_response`] so the JSON-processing logic can be
-/// unit-tested without requiring a live `ChatTemplateResult` / FFI context.
-fn extract_parsed_response(
-    text: &str,
-    reasoning_format: crate::common_chat::ReasoningFormat,
-    starts_in_thinking: bool,
-    tools: &[querymt::chat::Tool],
-) -> Result<ParsedToolResponse, LLMError> {
-    let parsed =
-        parse_assistant_format_with_tools(text, reasoning_format, starts_in_thinking, tools);
+fn parsed_tool_response(parsed: ParsedFormat) -> Result<ParsedToolResponse, LLMError> {
     let finish_reason = if parsed.tool_calls.is_some() {
         querymt::chat::FinishReason::ToolCalls
     } else {
@@ -327,6 +326,20 @@ fn extract_parsed_response(
 mod tests {
     use super::*;
     use querymt::chat::FinishReason;
+
+    fn extract_parsed_response(
+        text: &str,
+        reasoning_format: crate::common_chat::ReasoningFormat,
+        starts_in_thinking: bool,
+        tools: &[querymt::chat::Tool],
+    ) -> Result<ParsedToolResponse, LLMError> {
+        parsed_tool_response(parse_assistant_format_with_tools(
+            text,
+            reasoning_format,
+            starts_in_thinking,
+            tools,
+        ))
+    }
 
     #[test]
     fn parses_plain_text_response() {

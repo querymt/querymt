@@ -23,8 +23,8 @@ A demo video is two layers, and they must stay separate:
   only the far side of the boundary: the agent's answers (`stream`, `notify`, a scripted
   process). Never start a real `qmtcode`, a provider or the network. The clip must come out the
   same on every run.
-- **Keep production code unchanged.** Test hooks (element ids, wrappers, seams) go behind
-  `#[cfg(test)]`.
+- **Keep production code unchanged.** Test hooks (element ids, seams) go behind
+  `#[cfg(test)]` or are inert (`test_support()`, an accessible name); never an extra element.
 - **Look at the result before calling it done.** Check frames from the final MP4, not just
   the stills (see "Checking" below). A clip that rendered is not necessarily a clip that tells
   the story.
@@ -38,11 +38,12 @@ A demo video is two layers, and they must stay separate:
    feature passes through, and work out what the agent must answer for each state. Read the
    feature's UI module and its tests (they usually already build the world you need).
 3. **Make it filmable if needed** ([making-filmable.md](making-filmable.md)): `test_support`
-   ids, a `#[cfg(test)]` wrapper for kit buttons, harness world options, scripted agent
-   answers.
+   ids or accessible names (a role and an `aria_label` on a row), harness world options,
+   scripted agent answers.
 4. **Write the clip**: `demos/clips/<clip>/scene.toml` and `clip.json`. Copy the nearest
-   existing clip (`prompt-and-reply`, `quick-chat`, `mesh-enable`). The scene's `name` must
-   equal the folder name.
+   existing clip (`switch-model` for a chat, `quick-status` for the quick panel, `mesh-enable`,
+   `swarm` for sessions that come and go in the sidebar, `adhoc-agents` for an agent that acts on
+   other apps). The scene's `name` must equal the folder name.
 5. **Film and render**: `demos/film.sh <clip>` (film, assemble, lint, render, about a minute).
    Use `demos/film.sh --no-film <clip>` when only `clip.json` or the template changed.
 6. **Check** (below), then adjust the timing and re-run. The scene file is read at run time,
@@ -75,21 +76,31 @@ stills = [10, 120]               # frame numbers, each < the end frame
 kind = "fixture"                 # scripted agent; "agent" = a real qmtcode (not reproducible)
 agent_title = "qmtcode"
 cwd = "/workspace/demo"
-model = "anthropic:claude-sonnet-4-5"
-models = [{ id = "anthropic:claude-sonnet-4-5", label = "Claude Sonnet 4.5", provider = "anthropic" }]
+model = "anthropic:claude-sonnet-5-5"
+models = [{ id = "anthropic:claude-sonnet-5-5", label = "Claude Sonnet 5.5", provider = "anthropic" }]
 sessions = [{ id = "s-1", title = "Refactor the parser", cwd = "/workspace/demo", updated = "2026-11-20T10:00:00Z", phase = "idle" }]
 session = { id = "film", title = "Refactor the parser" }   # open in the main pane
 # page = "mesh"                  # open on a page instead (session stays open behind it)
 
 [[step]]
 at = 0.3                         # or `after = 0.5` (after the previous step ends)
-click = "composer-input"         # element id, or { at = [x, y] } in logical px
+click = "composer-input"         # element id, 'label:Save' (driver selector), or { at = [x, y] } in logical px
 caption = "Shown until the next caption"
 ```
 
 Step actions (one per step): `wait`, `type` (+`cps`), `press`, `click` (+`zoom = false`),
 `hover`, `scroll`, `mark`, `quick_open`, `quick_close`, `stream` (+`wps`), `tool_call`,
 `state`, `end_turn`, `notify`, `end` (required, last).
+
+## House style
+
+Every clip but the `readme-ask` family looks alike: `clip.json` has `frame` 0.9, `zoom` 1.0 and
+`caption_position` `top`; the camera stays wide (a picker and the composer are further apart than
+a 1.55x view holds); at most four captions; the chat starts settled (a scripted opener with
+`runId = "r0"`, later notifies of turn 1 use `r1`); few transitions; the default model is Claude
+Sonnet 5.5 (`claude-sonnet-5-5`), never 4.5, with `context = 1000000` (the picker shows `1M`; Haiku 5.5 too). Local models (llama.cpp) leave `context` out and show `UNK`. Keep the title and end cards. Mesh sharing lists
+only local providers. A clip about the quick panel floats over another app: give it a
+`backdrop.html` (see `demos/clips/quick-chat/`), never the QueryMT window.
 
 ## Directing: cursor, zoom, captions
 
@@ -112,6 +123,15 @@ Step actions (one per step): `wait`, `type` (+`cps`), `press`, `click` (+`zoom =
 - **Halo and spotlight:** a `mark` named `call:<label>` puts a halo on the target; `spot:<label>` dims
   everything else. Neither zooms. `call@0.3:` sets how long it stays (seconds). Clear a halo before a
   click that reflows the page.
+- **Sessions other clients start:** give a listed session `appears`, `done` and `archived` (seconds)
+  and `node = { id, label }` for a mesh peer's; the scripted agent then lists them as a real one does
+  and the sidebar fills and empties through the app's own refresh, in batches about 1.2 s apart. The
+  list keeps its place when rows arrive above it, so scroll it after each batch (`demos/clips/swarm`).
+- **The agent acts on other apps** (it opens a browser window): the windows are a `backdrop.html`, and
+  `"desktop": true` in `clip.json` keeps the app window in front of that desktop. The clip opens framed
+  on the app, `cam@1` shows the desktop, and a `mark` named `show:<id>` brings in the backdrop's
+  `data-show="<id>"` elements. Put each `show:` where the app shows the work that causes it, never
+  before. Read "A desktop around the window" in `demos/README.md`; `demos/clips/adhoc-agents` is the model.
 - **Key caps** appear by themselves on `press` steps (`"keycaps": false` in `clip.json` turns them off).
 - **The cursor** hides while text is typed and when idle, by itself.
 - **Opening on the Start page:** leave `session` out of `[world]`, click `start-prompt`, type, then
@@ -147,8 +167,9 @@ rectangle, which helps when a target was not found or the cursor lands in the wr
 
 ## Pitfalls
 
-- *"no element … found"*: the id isn't registered for `find`. A plain `.id()` and
-  `debug_selector` are invisible to it. See [making-filmable.md](making-filmable.md).
+- *"no element … found"* or *"target label:…: no element matches"*: the id isn't registered for
+  `find`, or the selector names nothing. A plain `.id()` and `debug_selector` are invisible to
+  it; a label must match the accessible name exactly. See [making-filmable.md](making-filmable.md).
 - **Validation errors name the step and key.** Times must not go back, `end` must be last, and
   every still must be < the end frame.
 - **A change to a harness or UI `cfg(test)` file seems ignored:** `cargo check` may be cached.

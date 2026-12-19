@@ -349,6 +349,7 @@ pub(super) fn servers_button<T: McpHost>(
     };
     Some(
         super::start::toolbar_button(id, p)
+            .test_support()
             .debug_selector(|| "mcp-servers-button".into())
             .child(kit::mcp_icon(14., colour))
             .child(div().text_color(colour).child(count.to_string()))

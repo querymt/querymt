@@ -1,0 +1,255 @@
+# An agent that writes the agents it needs. The request is not about code: find a
+# venue for a team offsite. No profile on the machine can use a browser, so the
+# lead writes one: `venue-scout`, a small model with the Playwright MCP server
+# and a `pre_tool_use` hook that lets the browser open the three venue sites and
+# nothing else. It then starts three sessions on that profile with `qmacp`, one
+# per venue. Each drives its own browser window, and the lead answers with the
+# comparison.
+#
+# The app is real and so is every part of the profile (`[[mcp]]`, `[agent.vars]`,
+# `[agent.hooks]`, `qmacp prompt --new --profile`); what the agents say and do is
+# scripted. The browser windows are the clip's `backdrop.html`, not QueryMT:
+# `"desktop": true` in clip.json keeps the app window in front of that desktop, and
+# each `show:<id>` mark below brings in one of its windows, pages or findings. The
+# clip opens framed on the app; `cam@1` is the whole desktop.
+version = 1
+name = "adhoc-agents"
+fps = 30
+size = [1280, 800]
+theme = "dark"
+accent = "orange"
+stills = [10, 120, 200, 260, 330, 400, 470, 560, 640]
+
+[world]
+kind = "fixture"
+agent_title = "qmtcode"
+cwd = "/workspace/offsite"
+model = "anthropic:claude-sonnet-5-5"
+models = [
+  { id = "anthropic:claude-sonnet-5-5", label = "Claude Sonnet 5.5", provider = "anthropic", context = 1000000 },
+  { id = "anthropic:claude-haiku-5-5", label = "Claude Haiku 5.5", provider = "anthropic", context = 1000000 },
+]
+sessions = [
+  { id = "s-1", title = "Plan the Q2 roadmap review", cwd = "/workspace/planning", updated = "2026-11-21T09:00:00Z" },
+  # The lead's own session, as the agent lists it once it runs.
+  { id = "q1", title = "Find a venue for the team offsite", cwd = "/workspace/offsite", appears = 4.3, done = 23.0 },
+  # The three scouts, on the profile the lead wrote.
+  { id = "019b41a2-0c01-7a10-9d2e-51f0a7c3e101", title = "Scout: Quinta do Vale", cwd = "/workspace/offsite", appears = 12.25, done = 16.80 },
+  { id = "019b41a2-0c02-7a10-9d2e-51f0a7c3e102", title = "Scout: Armazém 16", cwd = "/workspace/offsite", appears = 12.55, done = 17.50 },
+  { id = "019b41a2-0c03-7a10-9d2e-51f0a7c3e103", title = "Scout: Casa da Ribeira", cwd = "/workspace/offsite", appears = 12.85, done = 18.20 },
+]
+
+# Beat 1: the ask, typed on the Start page and sent with the button.
+[[step]]
+at = 0.5
+click = "start-prompt"
+zoom = false
+caption = "A request that is not about code"
+
+[[step]]
+at = 0.7
+type = "Find a venue for the team offsite in Lisbon: 40 people, 12-14 March, under €5,000."
+cps = 32
+
+[[step]]
+at = 3.5
+hover = "start-launch"
+
+[[step]]
+at = 4.1
+click = "start-launch"
+zoom = false
+
+[[step]]
+at = 4.3
+state = "running"
+
+[[step]]
+at = 4.6
+wps = 14
+stream = "None of the profiles here can use a browser, so I will write one: a scout that may open the three venue sites and nothing else."
+
+# Beat 2: the lead writes the profile, and the script its hook runs. The profile
+# is the one in `venue-scout.toml` beside this file.
+[[step]]
+at = 6.6
+caption = "The lead writes the agent it needs: a model, a browser, a guard hook"
+[step.notify]
+method = "session/update"
+[step.notify.params]
+sessionId = "q1"
+_meta = { querymt = { runId = "r1" } }
+[step.notify.params.update]
+sessionUpdate = "tool_call"
+toolCallId = "e1"
+title = "write_file"
+kind = "edit"
+status = "completed"
+rawInput = { path = "/Users/mara/.qmt/profiles/venue-scout.toml" }
+[[step.notify.params.update.content]]
+type = "diff"
+path = "/Users/mara/.qmt/profiles/venue-scout.toml"
+oldText = ""
+newText = '''
+[profile]
+id = "venue-scout"
+name = "Venue scout"
+description = "Checks one venue in a browser, on the venue sites only."
+
+[agent]
+provider = "anthropic"
+model = "claude-haiku-5-5"
+tools = ["playwright.*"]
+system = ["Check one venue for {{ vars.event }}. Report price, capacity and dates."]
+
+[agent.vars]
+event = "a team offsite: 40 people, 12-14 March, under EUR 5,000"
+
+[[mcp]]
+name = "playwright"
+transport = "stdio"
+command = "npx"
+args = ["@playwright/mcp@latest", "--isolated"]
+
+[[agent.hooks.pre_tool_use]]
+matcher = "^browser_navigate$"
+
+[[agent.hooks.pre_tool_use.hooks]]
+type = "command"
+command = "sh \"$QMT_PROFILE_DIR/hooks/venue-sites.sh\""
+'''
+
+[[step]]
+at = 7.2
+[step.notify]
+method = "session/update"
+[step.notify.params]
+sessionId = "q1"
+_meta = { querymt = { runId = "r1" } }
+[step.notify.params.update]
+sessionUpdate = "tool_call"
+toolCallId = "e2"
+title = "write_file"
+kind = "edit"
+status = "completed"
+rawInput = { path = "/Users/mara/.qmt/profiles/hooks/venue-sites.sh" }
+[[step.notify.params.update.content]]
+type = "diff"
+path = "/Users/mara/.qmt/profiles/hooks/venue-sites.sh"
+oldText = ""
+newText = '''
+#!/bin/sh
+# Let the browser open the three venue sites, and nothing else.
+host=$(jq -r '.tool_input.url' | sed -E 's#^[a-z]+://([^/:?]+).*#\1#')
+case "$host" in
+  quintadovale.example|armazem16.example|casadaribeira.example)
+    printf '{}' ;;
+  *)
+    printf '{"decision":"block","reason":"Not one of the venue sites"}' ;;
+esac
+'''
+
+# The turn's changes open beside the chat: the whole profile, to read.
+[[step]]
+at = 7.7
+hover = "turn-diff-pill"
+
+[[step]]
+at = 8.3
+click = "turn-diff-pill"
+zoom = false
+
+[[step]]
+at = 11.6
+press = "escape"
+
+# Beat 3: three sessions on the new profile, one per venue. A prompt call waits
+# for its session, so its row stays open until that scout is done.
+[[step]]
+at = 12.2
+notify = { method = "session/update", params = { sessionId = "q1", update = { sessionUpdate = "tool_call", toolCallId = "p1", title = "Run shell", kind = "execute", status = "in_progress", rawInput = { command = 'qmacp --quiet prompt --new --profile venue-scout "Quinta do Vale, quintadovale.example"' } }, _meta = { querymt = { runId = "r1" } } } }
+caption = "Three sessions start on that profile, each with its own browser"
+
+[[step]]
+at = 12.5
+notify = { method = "session/update", params = { sessionId = "q1", update = { sessionUpdate = "tool_call", toolCallId = "p2", title = "Run shell", kind = "execute", status = "in_progress", rawInput = { command = 'qmacp --quiet prompt --new --profile venue-scout "Armazém 16, armazem16.example"' } }, _meta = { querymt = { runId = "r1" } } } }
+
+[[step]]
+at = 12.8
+notify = { method = "session/update", params = { sessionId = "q1", update = { sessionUpdate = "tool_call", toolCallId = "p3", title = "Run shell", kind = "execute", status = "in_progress", rawInput = { command = 'qmacp --quiet prompt --new --profile venue-scout "Casa da Ribeira, casadaribeira.example"' } }, _meta = { querymt = { runId = "r1" } } } }
+
+# Beat 4: out to the desktop. Each scout opens its own browser window, loads the
+# venue's page and reads the facts off it; then its session is done.
+[[step]]
+at = 13.5
+mark = { name = "cam@1/1.2:the desktop", target = { at = [640, 400] } }
+
+[[step]]
+at = 14.8
+mark = { name = "show:win-1", target = { at = [640, 400] } }
+
+[[step]]
+at = 15.1
+mark = { name = "show:win-2", target = { at = [640, 400] } }
+
+[[step]]
+at = 15.4
+mark = { name = "show:win-3", target = { at = [640, 400] } }
+
+[[step]]
+at = 15.6
+mark = { name = "show:page-1", target = { at = [640, 400] } }
+
+[[step]]
+at = 16.0
+mark = { name = "show:page-2", target = { at = [640, 400] } }
+
+[[step]]
+at = 16.4
+mark = { name = "show:page-3", target = { at = [640, 400] } }
+
+[[step]]
+at = 16.6
+mark = { name = "show:found-1", target = { at = [640, 400] } }
+
+[[step]]
+at = 16.8
+notify = { method = "session/update", params = { sessionId = "q1", update = { sessionUpdate = "tool_call_update", toolCallId = "p1", status = "completed", rawOutput = '{"exit_code":0,"stdout":"{\"stop_reason\":\"end_turn\"}","stderr":""}' }, _meta = { querymt = { runId = "r1" } } } }
+
+[[step]]
+at = 17.3
+mark = { name = "show:found-2", target = { at = [640, 400] } }
+
+[[step]]
+at = 17.5
+notify = { method = "session/update", params = { sessionId = "q1", update = { sessionUpdate = "tool_call_update", toolCallId = "p2", status = "completed", rawOutput = '{"exit_code":0,"stdout":"{\"stop_reason\":\"end_turn\"}","stderr":""}' }, _meta = { querymt = { runId = "r1" } } } }
+
+[[step]]
+at = 18.0
+mark = { name = "show:found-3", target = { at = [640, 400] } }
+
+[[step]]
+at = 18.2
+notify = { method = "session/update", params = { sessionId = "q1", update = { sessionUpdate = "tool_call_update", toolCallId = "p3", status = "completed", rawOutput = '{"exit_code":0,"stdout":"{\"stop_reason\":\"end_turn\"}","stderr":""}' }, _meta = { querymt = { runId = "r1" } } } }
+
+# Beat 5: back to the app for the answer, a message of its own below the rows.
+[[step]]
+at = 19.0
+mark = { name = "cam@1.5/1.2:the app", target = { at = [640, 400] } }
+caption = "The lead brings three reports back as one answer"
+
+[[step]]
+at = 20.4
+notify = { method = "session/update", params = { sessionId = "q1", update = { sessionUpdate = "agent_message_chunk", messageId = "a1-final", content = { type = "text", text = "**Quinta do Vale** is the one to book: room for 60, €4,200 for the three days, and free on 12-14 March.\n\n" } }, _meta = { querymt = { runId = "r1" } } } }
+
+[[step]]
+at = 21.5
+notify = { method = "session/update", params = { sessionId = "q1", update = { sessionUpdate = "agent_message_chunk", messageId = "a1-final", content = { type = "text", text = "- Armazém 16 also fits: 45 guests, €4,800\n- Casa da Ribeira is €600 over budget" } }, _meta = { querymt = { runId = "r1" } } } }
+
+[[step]]
+at = 23.0
+end_turn = "end_turn"
+
+[[step]]
+at = 24.6
+end = true

@@ -7,8 +7,9 @@
 # Writes target/demos/web/<clip>/
 #          <clip>.av1.mp4    AV1, for browsers that decode it (listed first)
 #          <clip>.h264.mp4   H.264 High, plays everywhere (the fallback)
-#          <clip>.jpg        poster: the first frame, what the video opens on
-#          web.json          sizes, duration, codec strings and the master's hash
+#          <clip>.jpg        poster: the first frame of the footage (after the title card)
+#          web.json          sizes, duration, codec strings, the footage range, the
+#                            captions and the master's hash
 #
 # Both videos are faststart MP4s (the index first, so playback starts before
 # the download ends) with a keyframe every 2 s (quick seeking), no audio.
@@ -107,6 +108,16 @@ codec_string() {
   esac
 }
 
+# The cards that frame every master (held frames when a card is switched off),
+# from demos/build.mjs: the footage is what lies between them.
+const_of() {
+  sed -n "s/^export const $1 = \([0-9.]*\);.*/\1/p" demos/build.mjs
+}
+TITLE_S="$(const_of TITLE_S)"
+END_S="$(const_of END_S)"
+[ -n "$TITLE_S" ] && [ -n "$END_S" ] || die "could not read TITLE_S and END_S from demos/build.mjs"
+FILM_BASE="${QMT_FILM_OUT:-target/film}"
+
 for clip in "${clips[@]}"; do
   master="$DEMOS_OUT/$clip.mp4"
   out="$DEMOS_OUT/web/$clip"
@@ -127,14 +138,27 @@ for clip in "${clips[@]}"; do
     -g "$gop" -movflags +faststart \
     "$out/$clip.av1.mp4" || die "AV1 encode of $clip failed"
 
-  ffmpeg -v error -y -i "$master" -frames:v 1 -q:v 3 "$out/$clip.jpg" \
+  # The poster is the first frame of the footage, not the title card: pages
+  # play the footage alone, and the poster is what they show before it.
+  ffmpeg -v error -y -ss "$TITLE_S" -i "$master" -frames:v 1 -q:v 3 "$out/$clip.jpg" \
     || die "poster of $clip failed"
+
+  # Captions of the scene, on the master's timeline (the footage starts after
+  # the title card). A clip filmed without them has none.
+  captions='[]'
+  if [ -f "$FILM_BASE/$clip/$clip.film.json" ]; then
+    captions="$(jq -c --argjson t "$TITLE_S" \
+      '[(.captions // [])[] | { text, from: ((.from + $t) * 100 | round / 100), to: ((.to + $t) * 100 | round / 100) }]' \
+      "$FILM_BASE/$clip/$clip.film.json")" || die "reading the captions of $clip failed"
+  fi
 
   probe="$(ffprobe -v error -select_streams v:0 -show_entries stream=width,height -show_entries format=duration -of json "$out/$clip.h264.mp4")"
   jq -n \
     --arg clip "$clip" \
     --argjson probe "$probe" \
     --arg master_sha256 "$(sha256 "$master")" \
+    --argjson title_s "$TITLE_S" --argjson end_s "$END_S" \
+    --argjson captions "$captions" \
     --arg h264_type "video/mp4; codecs=\"$(codec_string "$out/$clip.h264.mp4")\"" \
     --arg av1_type "video/mp4; codecs=\"$(codec_string "$out/$clip.av1.mp4")\"" \
     '{
@@ -143,6 +167,8 @@ for clip in "${clips[@]}"; do
       width: $probe.streams[0].width,
       height: $probe.streams[0].height,
       duration: ($probe.format.duration | tonumber),
+      footage: { start: $title_s, end: ((($probe.format.duration | tonumber) - $end_s) * 1000 | round / 1000) },
+      captions: $captions,
       files: {
         av1: { file: "\($clip).av1.mp4", type: $av1_type },
         h264: { file: "\($clip).h264.mp4", type: $h264_type },

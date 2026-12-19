@@ -15,9 +15,9 @@
     },
     "row:crates/querymt-gpui/src/film/mod.rs": {
       "dependencies": {
-        "crates/querymt-gpui/src/film/mod.rs": "sha256-v1:e8bec50978f241b6f36fc070ed34c9c4f3831423dbe1a25d963292740dae745d"
+        "crates/querymt-gpui/src/film/mod.rs": "sha256-v1:8a6ca2642e70a5d749391c21ddfc8b1e76a3d4a2bd3afc5e44f55a6a3ef204f1"
       },
-      "text": "sha256-v1:0b8cb9be3a48881c5c3fc6546614bebe6df0e92ec70ce88b562f8887c6abfb74"
+      "text": "sha256-v1:071e757837fd1e87d7a26f45a09833f97435d706e4e3512a942d81786fe74c9d"
     },
     "row:crates/querymt-gpui/src/highlight.rs": {
       "dependencies": {
@@ -131,7 +131,7 @@
       "dependencies": {
         "crates/querymt-gpui/src/main.rs": "sha256-v1:3b2e2ea4d566cb6781e9673a9ef3ab479637aaba379793a0bdeec3d6a0c4a9b3"
       },
-      "text": "sha256-v1:c2f7476b492fd5e67fc042ce06c1833d0157173c465a8b6d78e2412a2b9a4fda"
+      "text": "sha256-v1:10592bea8a56929d7788868785b49d959435f862c553260d944a99102ccfafce"
     },
     "section:[\"querymt-gpui repository map\",\"Where decisions are written down\"]": {
       "dependencies": {

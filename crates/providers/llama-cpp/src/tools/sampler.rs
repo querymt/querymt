@@ -993,10 +993,12 @@ mod grammar_tests {
             ToolFormat::Lfm2 => Vocab::Lfm2,
             ToolFormat::FunctionGemma => Vocab::FunctionGemma,
             ToolFormat::Inkling => Vocab::Inkling,
+            ToolFormat::Flint => Vocab::Flint,
+            ToolFormat::MuseGlimmer => Vocab::MuseGlimmer,
         }
     }
 
-    const ALL_FORMATS: [ToolFormat; 7] = [
+    const ALL_FORMATS: [ToolFormat; 9] = [
         ToolFormat::Qwen3,
         ToolFormat::QwenFunction,
         ToolFormat::Ministral3,
@@ -1004,6 +1006,8 @@ mod grammar_tests {
         ToolFormat::FunctionGemma,
         ToolFormat::Gemma4,
         ToolFormat::Inkling,
+        ToolFormat::Flint,
+        ToolFormat::MuseGlimmer,
     ];
 
     /// Llguidance sampler for `format`'s grammar over `tools`.
@@ -1090,7 +1094,7 @@ mod grammar_tests {
     /// Positions (text fed after the start of the call) where GBNF and the
     /// generic grammar are compared, per format: right after the trigger,
     /// inside the call head, and inside a value.
-    const PARITY: [(ToolFormat, &[&str]); 7] = [
+    const PARITY: [(ToolFormat, &[&str]); 9] = [
         (
             ToolFormat::Qwen3,
             &[
@@ -1149,6 +1153,23 @@ mod grammar_tests {
                 "<|content_invoke_tool_json|>{\"name\":\"write_file\",\"args\":{\"path\":\"a\",\"content\":\"x\"}}<|end_message|>",
             ],
         ),
+        (
+            ToolFormat::Flint,
+            &[
+                "<tool_call>",
+                "<tool_call>write_file",
+                "<tool_call>write_file<arg_key>path</arg_key><arg_value>a.py</arg_value>",
+                "<tool_call>write_file<arg_key>path</arg_key><arg_value>a.py</arg_value><arg_key>content</arg_key><arg_value>x < y",
+            ],
+        ),
+        (
+            ToolFormat::MuseGlimmer,
+            &[
+                "<atem:function_calls>",
+                "<atem:function_calls>\n<atem:invoke name=\"write_file\">\n",
+                "<atem:function_calls>\n<atem:invoke name=\"write_file\">\n<atem:parameter name=\"path\">x < y",
+            ],
+        ),
     ];
 
     #[test]
@@ -1192,6 +1213,8 @@ mod grammar_tests {
                 ToolFormat::Lfm2 => Vocab::Lfm2,
                 ToolFormat::FunctionGemma => Vocab::FunctionGemma,
                 ToolFormat::Inkling => Vocab::Inkling,
+                ToolFormat::Flint => Vocab::Flint,
+                ToolFormat::MuseGlimmer => Vocab::MuseGlimmer,
             };
             assert_eq!(vocab_for(format), expected, "{format:?}");
         }
@@ -1313,7 +1336,7 @@ mod grammar_tests {
     }
 
     /// One complete call per format, starting with the trigger.
-    const COMPLETE_CALLS: [(ToolFormat, &str); 7] = [
+    const COMPLETE_CALLS: [(ToolFormat, &str); 9] = [
         (
             ToolFormat::Qwen3,
             "<tool_call>\n{\"name\": \"write_file\", \"arguments\": {\"path\": \"a.py\", \"content\": \"x\"}}\n</tool_call>",
@@ -1341,6 +1364,14 @@ mod grammar_tests {
         (
             ToolFormat::Inkling,
             "<|content_invoke_tool_json|>{\"name\":\"write_file\",\"args\":{\"path\":\"a\",\"content\":\"x\"}}<|end_message|>",
+        ),
+        (
+            ToolFormat::Flint,
+            "<tool_call>write_file<arg_key>path</arg_key><arg_value>a</arg_value><arg_key>content</arg_key><arg_value>x</arg_value></tool_call>",
+        ),
+        (
+            ToolFormat::MuseGlimmer,
+            "<atem:function_calls>\n<atem:invoke name=\"write_file\">\n<atem:parameter name=\"path\">a</atem:parameter>\n<atem:parameter name=\"content\">x</atem:parameter>\n</atem:invoke>\n</atem:function_calls>",
         ),
     ];
 

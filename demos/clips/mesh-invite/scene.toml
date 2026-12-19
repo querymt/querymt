@@ -1,9 +1,6 @@
-# Inviting a machine to the mesh (change redesign-gpui-mesh-page). Mesh is
-# already on. The user opens Mesh from the sidebar (no zoom for that click),
-# chooses "Invite machine", creates a single-use link and copies it; the QR
-# code is on screen for the other machine to scan. The clicks go through the
-# app's real path (`_querymt/mesh/createInvite`, the clipboard); only the
-# agent's answers are scripted (`world.mesh`).
+# Inviting a machine into the mesh. Mesh is on; the user presses Invite machine, creates a
+# single-use link (24 hours), and copies it (or scans its QR code on the other machine).
+# `createInvite` is the app's real call; the agent's answer is scripted.
 version = 1
 name = "mesh-invite"
 fps = 30
@@ -17,8 +14,8 @@ kind = "fixture"
 agent_title = "qmtcode"
 process = "qmtcode --acp --mesh"
 cwd = "/workspace/demo"
-model = "anthropic:claude-sonnet-4-5"
-models = [{ id = "anthropic:claude-sonnet-4-5", label = "Claude Sonnet 4.5", provider = "anthropic" }]
+model = "anthropic:claude-sonnet-5-5"
+models = [{ id = "anthropic:claude-sonnet-5-5", label = "Claude Sonnet 5.5", provider = "anthropic", context = 1000000 }]
 sessions = [
   { id = "s-1", title = "Refactor the parser", cwd = "/workspace/demo", updated = "2026-11-20T10:00:00Z", phase = "idle" },
   { id = "s-2", title = "Fix the flaky login test", cwd = "/workspace/demo", updated = "2026-11-19T16:30:00Z", phase = "idle" },
@@ -26,19 +23,27 @@ sessions = [
 session = { id = "film", title = "Refactor the parser" }
 
 [world.mesh]
-hostname = "studio.local"
-peer_id = "12D3KooWQmTdemoStudio7vF2k9HnZrYxLbA4cEuJ5pS"
+hostname = "laptop.local"
+peer_id = "12D3KooWQmTdemoLaptop3zRtYv8KbN5xWcFhA2sLqJe"
 transport = "iroh"
 relays = ["https://relay.query.mt/"]
 created_url = "qmt://mesh/join/Q21vZGVtb0ludml0ZVN0dWRpb0xvY2FsMTIzNDU2Nzg5MEFCQ0RFRkdISUpLTE1OT1BRUlNUVVZXWFla"
 nodes = [
-  { id = "12D3KooWThorLaptop8aXcV3nQmRtYz1BsWdKe6HfGjP", label = "thor", active_sessions = 2, capabilities = ["sessions", "models"] },
+  { id = "12D3KooWQmTdemoStudio7vF2k9HnZrYxLbA4cEuJ5pS", label = "studio.local", active_sessions = 1, capabilities = ["sessions", "models"] },
   { id = "12D3KooWOdinGpuBox4mHwNs7LpQeUy9TcZvA2dXrFbK", label = "odin-gpu", active_sessions = 0, capabilities = ["sessions", "models"] },
 ]
 
+[world.mesh.share]
+# Only what runs on this machine can be shared: the local providers, never a cloud account.
+providers = [
+  { id = "llama-cpp", models = ["qwen3-coder-30b-a3b", "llama-3.3-70b-instruct", "gemma-3-27b-it"] },
+  { id = "ollama", models = ["qwen2.5-coder:7b", "llama3.2:3b"] },
+]
+
+# A settled chat in the first frame.
 [[step]]
 at = 0.0
-notify = { method = "session/update", params = { sessionId = "film", update = { sessionUpdate = "user_message_chunk", messageId = "u1", content = { type = "text", text = "Can you split the tokenizer out of parser.rs? It has grown past 1,200 lines." } }, _meta = { querymt = { runId = "r1" } } } }
+notify = { method = "session/update", params = { sessionId = "film", update = { sessionUpdate = "user_message_chunk", messageId = "u0", content = { type = "text", text = "Can you split the tokenizer out of parser.rs? It has grown past 1,200 lines." } }, _meta = { querymt = { runId = "r0" } } } }
 
 [[step]]
 at = 0.0
@@ -64,45 +69,42 @@ end_turn = "end_turn"
 [[step]]
 at = 2.0
 hover = "Mesh"
-caption = "Your mesh is on. Add another machine"
 
 [[step]]
 at = 2.8
 click = "Mesh"
 zoom = false
+caption = "Your mesh is on. Add another machine"
 
 [[step]]
 at = 4.6
 hover = "mesh-invite-open"
-caption = "Invite machine"
 
 [[step]]
 at = 5.4
 click = "mesh-invite-open"
+zoom = false
 
 [[step]]
-at = 6.4
-hover = "invite-create-target"
+at = 6.6
+hover = "invite-create"
 caption = "The link works once and expires in 24 hours"
 
 [[step]]
-at = 7.3
-click = "invite-create-target"
+at = 7.4
+click = "invite-create"
+zoom = false
 
 [[step]]
-at = 9.0
-mark = { name = "link", target = "invite-copy" }
+at = 9.6
+hover = "invite-copy"
 caption = "Send the link, or scan the code on the other machine"
 
 [[step]]
-at = 11.2
-hover = "invite-copy"
-
-[[step]]
-at = 12.0
+at = 10.6
 click = "invite-copy"
-caption = "Copy the link"
+zoom = false
 
 [[step]]
-at = 14.0
+at = 13.5
 end = true

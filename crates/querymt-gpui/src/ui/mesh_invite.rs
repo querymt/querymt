@@ -10,7 +10,7 @@ use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
 use super::agents::modal_scrim;
-use super::mesh::{INVITE_TTLS, findable, findable_button};
+use super::mesh::{INVITE_TTLS, findable};
 use super::{QmtApp, kit};
 use crate::theme::palette;
 
@@ -199,8 +199,7 @@ impl QmtApp {
                                 cx.notify();
                             })),
                     )
-                    .child(findable_button(
-                        "invite-create-target",
+                    .child(
                         kit::button("invite-create")
                             .debug_selector(|| "invite-create".into())
                             .primary()
@@ -211,7 +210,7 @@ impl QmtApp {
                                 let agent = agent.to_owned();
                                 move |this, _, _, cx| this.create_invite(&agent, cx)
                             })),
-                    )),
+                    ),
             )
         };
         Some(self.centered(modal_scrim("scrim-invite", radii, &p), card, cx))

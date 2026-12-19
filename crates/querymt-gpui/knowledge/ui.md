@@ -209,8 +209,11 @@ pane only through its methods.
   A question card (source `builtin:question`: the `question` tool, skill approval) has no title:
   the question heads it. A question form of two or more questions is stepped
   (`PendingRequest::stepped`): one question at a time, its text as the header line, and a
-  segmented progress bar (`step_bar`, `ui::segment_bar`, `STEP_BAR_WIDTH`) in the header's end
-  cluster before Copy, one section per question (done, current, pending; a click shows that
+  segmented progress bar (`step_bar`, the gaps of `ui::segment_bar`): a `STEP_BAR` (9 px) strip
+  along the card's top edge, its full width, absolutely placed by `request_card`, which adds
+  the strip's height to the card's top padding; the end sections are cut from fills as tall as
+  the card's corners (`CARD_RADIUS`), so they follow its rounded top corners. One section per
+  question (done, current, pending; a click shows that
   question, a tooltip names it). The buttons are Back (from the second question), Next or
   Submit on the last, and Decline; Enter in a typed answer does Next before the last. Submit
   with a question open shows the first such question and its error. The question on screen is
@@ -976,40 +979,40 @@ Settings > Appearance (font pickers, size inputs, presets).
 | `../src/ui/session_view/items.rs` | Item rendering: user messages, agent messages, commands, compaction, failures, attachments, front matter, the turn's diff pill (wrapped in the test-only id `turn-diff-pill` so a film scene can click it). |
 | `../src/ui/session_view/tools.rs` | Tool rows and cards (`render_tool`, `tool_card_frame`, `dock_fill`), with the skill and delegation cards in `tools/skill.rs` and `tools/delegation.rs`. |
 | `../src/ui/session_view/work.rs` | Work groups and reasoning: `WorkPlan`, `render_work`, `render_block`, `work_header`. |
-| `../src/ui/session_view/chrome.rs` | The title-bar chrome (`session_chrome`: title group, details panel, actions menu, plan), the MCP and reconnect notices, run labels. |
-| `../src/ui/session_view/composer.rs` | The composer and its options panel, sending, the split send button and its delivery keys, the usage ring. |
+| `../src/ui/session_view/chrome.rs` | The title-bar chrome (`session_chrome`: title group, details panel, actions menu, plan; the delegates button and the model button are findable by id, `open-delegates` and `s-model`), the MCP and reconnect notices, run labels. |
+| `../src/ui/session_view/composer.rs` | The composer and its options panel, sending, the split send button and its delivery keys, the usage ring; the Options button's wrapper has the test-only id `composer-options-wrap`. |
 | `../src/ui/session_view/body.rs` | `render_session`: the page, its dock (activity bar, waiting messages with Copy for queued and accepted text, Remove for queued ones and, when the agent withdraws steering, for accepted steering, scroll-to-latest) and the floating bottom area. |
 | `../src/ui/session_view/tool_cards.rs` | Tool argument and result cards (the generic card `tool_card`, the acceptance and question cards), the shell card, ANSI colour mapping, and the `/worktree` reply cards (`reply_card`); their text is `selectable`. |
 | `../src/ui/diff_view.rs` | `DiffView`: the kit diff viewer over a `TurnPatch` (files, headers, highlighter and size limits, layout, theme), the edit card's fitted and wrapped height, `PinRem`; `SessionPane::sync_diff_cards`. |
 | `../src/ui/selectable.rs` | Selectable card text: `block` (one selection participant per card) and the `text`/`styled` runs inside it. |
 | `../src/ui/turn_diff.rs` | The turn changes panel: frame, resize separator, header (counts, layout toggle, fold all, close), `TurnDiffView`; its viewer is at the code size (`CODE_PX`) under `PinRem`. |
 | `../src/session/patch.rs` | `TurnPatch`: patch text per changed file (`diffy`), anchors, unanchored marker, composition of successive edits. |
-| `../src/ui/sidebar.rs` | Session tabs in the sidebar: order, drag, context menu (including **Edit title** for supported local sessions), attention dots. |
+| `../src/ui/sidebar.rs` | Session tabs in the sidebar: order, drag, context menu (including **Edit title** for supported local sessions), attention dots; an open-session row is findable by `open-session|<session id>` in test builds (the film harness). |
 | `../src/ui/sessions/state.rs` | `SessionsUi`: the Sessions page state (search, filters, groups, list, delete confirmation); `sessions/regions.rs` is `render_sessions` by region. |
 | `../src/ui/settings/state.rs` | `SettingsUi`: the Settings page state; `settings/providers.rs` is the Providers section by card and region. |
 | `../src/ui/agents/state.rs` | `AgentsUi` and `AgentDialog`; `agents/row.rs` is one agent row, `agents/details.rs` the details sheet, and `agents.rs` the page and the modal overlays. |
 | `../src/ui/mesh/state.rs` | `MeshUi`: the Mesh page and dialogs state (`confirm_open`, `close_confirm`, `has_overlay`). |
-| `../src/ui/mesh_join/cards.rs` | The Join dialog's card per stage (`JoinView`, restart question, steps, form with preview). |
+| `../src/ui/mesh_join/cards.rs` | The Join dialog's card per stage (`JoinView`, restart question, steps, form with preview); its buttons are kit buttons found by their own ids (`join-submit`, `join-restart-ok`, ...). |
 | `../src/ui/start/state.rs` | `StartUi`: the Start page state, with the nested `OptionSelect`; `start/regions.rs` is `render_start` by region (`StartView`). |
-| `../src/ui/start.rs` | Start page composer and launch (`start_model`: the launch mode's model); opening the model picker (not for a session whose mode change is unconfirmed); the shared composer `+` menu (`add_menu`). |
+| `../src/ui/start.rs` | Start page composer and launch (`start_model`: the launch mode's model); opening the model picker (not for a session whose mode change is unconfirmed); the shared composer `+` menu (`add_menu`; its trigger is findable by id). |
 | `../src/ui/inbox.rs` | Permission and elicitation cards (Inbox page and inline), an elicitation's "Copy question" button, the stepped question card (`step_bar`, `RequestCards::steps`; `inbox_step_for_test` for the film harness); a permission's command summary fill (`summary_fill`). Its card tests are in `inbox/stepper_tests.rs`. |
 | `../src/ui/segment_bar.rs` | The segmented progress bar (one capsule cut into sections, rounded at its two ends) shared by the quick panel's session bars and the stepped question card. |
 | `../src/store/request_help.rs` | `request_text`: an elicitation as plain text (title, detail, fields with what they take, options; a detail or description repeating already-shown text is left out), what its card's Copy puts on the clipboard. |
 | `../src/ui/model_picker.rs` | Shared model picker: "Recent", provider groups, flat search by match quality, the highlight (kept on its model, revealed when it returns), reasoning effort. |
-| `../src/ui/model_picker/rows.rs` | The picker's sections and rows: `sections`, `rows`, `model_row`, the sticky heading, `pinned_list`. |
-| `../src/ui/model_picker/search.rs` | The picker's search line and the listing errors under it. |
+| `../src/ui/model_picker/rows.rs` | The picker's sections and rows: `sections`, `rows`, `model_row` (a listbox option named by the model's label, found by `role:listboxoption label:"..."`; a recipe row in `recipes.rs` the same by its title), the sticky heading, `pinned_list`. |
+| `../src/ui/model_picker/search.rs` | The picker's search line (its input is labelled `Search models`) and the listing errors under it. |
 | `../src/ui/model_picker/card.rs` | The picker's card, with the reasoning-effort footer. |
 | `../src/ui/mesh_sharing.rs` | The Sharing page's shared row helpers and constants; its parts are the modules below. |
 | `../src/ui/mesh_sharing/state.rs` | `SharingPage` (drafts, busy writes, errors, the open machine) and the writes it starts. |
 | `../src/ui/mesh_sharing/machines.rs` | The machine list rows and the machine dialog. |
-| `../src/ui/mesh_sharing/providers.rs` | The outgoing editor: capability rows, the provider list and its rows. |
-| `../src/ui/mesh_sharing/models_modal.rs` | The share-models dialog of one provider. |
+| `../src/ui/mesh_sharing/providers.rs` | The outgoing editor: capability rows, the provider list and its rows (the save button is findable by id). |
+| `../src/ui/mesh_sharing/models_modal.rs` | The share-models dialog of one provider (its model rows are findable by id). |
 | `../src/ui/mesh_sharing/quota.rs` | The limit lines, the limit editor and the saved limits that do not apply now. |
 | `../src/ui/mode_follow_tests.rs` | Tests: a session's model follows its mode (change `gpui-mode-models`): the mode's model, a mode without one, round trips (also before a model change is confirmed), quick and failed mode changes, a mode change reported by the agent, a pick during a mode change (busy) and one during a running turn. |
 | `../src/ui/keys.rs` | Key bindings (shared with the quick panel's root), `on_shortcuts`, the sidebar-session shortcuts and the composer's `AlternateSend`. |
 | `../src/ui/keys/palette.rs` | The palette (session, command and slash scopes): `PaletteUi` (its state), `PaletteTarget`, `Scope`, the groups and rows, theme preview, and its overlay. |
-| `../src/ui/mcp_composer.rs` | `McpHost`, the `+` menu's MCP section, the composer's MCP servers button and the notice line, with a held change's Replace / Keep theirs. |
-| `../src/ui/mcp_servers.rs` | MCP server picker, add/edit dialog, replace confirmation, saved-server rows. |
+| `../src/ui/mcp_composer.rs` | `McpHost`, the `+` menu's MCP section, the composer's MCP servers button (findable by id) and the notice line, with a held change's Replace / Keep theirs. |
+| `../src/ui/mcp_servers.rs` | MCP server picker (a row is a listbox option named by the server, `role:listboxoption label:docs`; its Done button is findable by id), add/edit dialog, replace confirmation, saved-server rows. |
 | `../src/ui/session_tools.rs` | A session's tools dialog (`querymt/session/tools`). |
 | `../src/ui/connectors.rs` | Settings → Connectors: saved MCP servers and the agent's OAuth connectors. |
 | `../src/ui/nav.rs` | `Route` and its URL paths, `initial_route` (URL, or `QMT_SESSION` / `--page` / `QMT_PAGE`), back/forward `History`, browser history, F5 refresh; `Nav::shown` (sessions shown, latest first). |

@@ -1,0 +1,140 @@
+# Running a local model from a recipe link. A chat runs on a cloud model. The user
+# opens the model picker (Cmd+M), pastes a `qmt://recipe/` link into its search,
+# reads the preview (the file, its size, whether it fits this machine), presses
+# Enter, watches the download and ends on the recipe's model, in use. The picker,
+# the preview and the download bar are the app's own; the agent's answers
+# (`recipes/preview`, `add`, `download`, and the model list after each) are
+# scripted in `[[world.reply]]`, so nothing is downloaded and the clip is the
+# same on every run.
+version = 1
+name = "recipe-paste"
+fps = 30
+size = [1280, 800]
+theme = "dark"
+accent = "orange"
+stills = [10, 90, 150, 210, 300, 400, 520]
+
+[world]
+kind = "fixture"
+agent_title = "qmtcode"
+cwd = "/workspace/demo"
+model = "anthropic:claude-sonnet-5-5"
+clipboard = "qmt://recipe/7Hk2mVq9XfEwT3nZ"
+models = [
+  { id = "anthropic:claude-sonnet-5-5", label = "Claude Sonnet 5.5", provider = "anthropic", context = 1000000 },
+  { id = "llama_cpp/recipe:gemma3-27b", label = "Gemma 3 27B", provider = "llama_cpp", extra = { model = "recipe:gemma3-27b" }, recipe = { id = "gemma3-27b", title = "Gemma 3 27B", status = "production", origin = "saved", fit = "yes", state = "ready", size_bytes = 16900000000, caveat_count = 0, model_file = "gemma-3-27b-it-Q4_K_M.gguf" } },
+]
+sessions = [
+  { id = "s-1", title = "Refactor the parser", cwd = "/workspace/demo", updated = "2026-11-20T10:00:00Z", phase = "idle" },
+  { id = "s-2", title = "Fix the flaky login test", cwd = "/workspace/demo", updated = "2026-11-19T16:30:00Z", phase = "idle" },
+]
+session = { id = "film", title = "Refactor the parser" }
+
+[world.capabilities]
+methods = [
+  "querymt/recipes/preview",
+  "querymt/recipes/add",
+  "querymt/recipes/get",
+  "querymt/recipes/remove",
+  "querymt/recipes/download",
+  "querymt/recipes/cancelDownload",
+]
+
+# The agent reads the link (a moment), and knows the recipe is not saved yet.
+[[world.reply]]
+method = "querymt/recipes/preview"
+delay = 0.7
+result = { digest = "sha256:9f2c41", origin = "link", fit = "yes", state = "missing", saved = false, recipe = { id = "qwen3-coder-30b", title = "Qwen3 Coder 30B A3B", status = "production", model = { file = "Qwen3-Coder-30B-A3B-Instruct-Q4_K_M.gguf", repo = "unsloth/Qwen3-Coder-30B-A3B-Instruct-GGUF", size_bytes = 18556000000 }, provider = { factory = "llama_cpp" }, caveats = [] }, targets = [{ provider = "llama_cpp", model_id = "llama_cpp/recipe:qwen3-coder-30b", support = "supported" }] }
+
+[[world.reply]]
+method = "querymt/recipes/add"
+delay = 0.4
+result = {}
+
+# The download: the answer comes when the file is there, with progress meanwhile.
+[[world.reply]]
+method = "querymt/recipes/download"
+delay = 6.0
+result = { state = "ready" }
+progress = { method = "_querymt/recipes/downloadProgress", params = { id = "qwen3-coder-30b", state = "downloading", bytes_total = 18556000000 }, field = "bytes_done", total = 18556000000 }
+
+# The model list after the download: the recipe is ready. (Listed first, so it wins
+# over the list that follows `add`.)
+[[world.reply]]
+method = "_querymt/models"
+after = "querymt/recipes/download"
+result = { models = [
+  { id = "anthropic:claude-sonnet-5-5", label = "Claude Sonnet 5.5", provider = "anthropic", context = 1000000 },
+  { id = "llama_cpp/recipe:gemma3-27b", label = "Gemma 3 27B", provider = "llama_cpp", model = "recipe:gemma3-27b", source = "recipe", recipe = { id = "gemma3-27b", title = "Gemma 3 27B", status = "production", origin = "saved", fit = "yes", state = "ready", size_bytes = 16900000000, caveat_count = 0, model_file = "gemma-3-27b-it-Q4_K_M.gguf" } },
+  { id = "llama_cpp/recipe:qwen3-coder-30b", label = "Qwen3 Coder 30B A3B", provider = "llama_cpp", model = "recipe:qwen3-coder-30b", source = "recipe", recipe = { id = "qwen3-coder-30b", title = "Qwen3 Coder 30B A3B", status = "production", origin = "link", fit = "yes", state = "ready", size_bytes = 18556000000, caveat_count = 0, model_file = "Qwen3-Coder-30B-A3B-Instruct-Q4_K_M.gguf" } },
+] }
+
+# The list after `add`: the recipe is saved, its file is not there yet.
+[[world.reply]]
+method = "_querymt/models"
+after = "querymt/recipes/add"
+result = { models = [
+  { id = "anthropic:claude-sonnet-5-5", label = "Claude Sonnet 5.5", provider = "anthropic", context = 1000000 },
+  { id = "llama_cpp/recipe:gemma3-27b", label = "Gemma 3 27B", provider = "llama_cpp", model = "recipe:gemma3-27b", source = "recipe", recipe = { id = "gemma3-27b", title = "Gemma 3 27B", status = "production", origin = "saved", fit = "yes", state = "ready", size_bytes = 16900000000, caveat_count = 0, model_file = "gemma-3-27b-it-Q4_K_M.gguf" } },
+  { id = "llama_cpp/recipe:qwen3-coder-30b", label = "Qwen3 Coder 30B A3B", provider = "llama_cpp", model = "recipe:qwen3-coder-30b", source = "recipe", recipe = { id = "qwen3-coder-30b", title = "Qwen3 Coder 30B A3B", status = "production", origin = "link", fit = "yes", state = "missing", size_bytes = 18556000000, caveat_count = 0, model_file = "Qwen3-Coder-30B-A3B-Instruct-Q4_K_M.gguf" } },
+] }
+
+# A settled chat in the first frame.
+[[step]]
+at = 0.0
+notify = { method = "session/update", params = { sessionId = "film", update = { sessionUpdate = "user_message_chunk", messageId = "u0", content = { type = "text", text = "Can you split the tokenizer out of parser.rs? It has grown past 1,200 lines." } }, _meta = { querymt = { runId = "r0" } } } }
+
+[[step]]
+at = 0.0
+state = "running"
+
+[[step]]
+at = 0.0
+wps = 5000
+stream = '''## Splitting the tokenizer
+
+Yes. I would move it in three small steps:
+
+- extract `Token` and `Lexer` into `lexer.rs`
+- make `Parser` take a `Lexer` instead of a `&str`
+- keep the public `parse()` function as it is
+
+Nothing outside `parser.rs` has to change.'''
+
+[[step]]
+at = 0.04
+end_turn = "end_turn"
+
+# Beat 1: open the picker and paste the link.
+[[step]]
+at = 1.6
+press = "cmd-m"
+caption = "Got a recipe link? Paste it into the model search"
+
+[[step]]
+at = 3.0
+hover = 'label:"Search models"'
+
+[[step]]
+at = 3.8
+press = "cmd-v"
+
+# Beat 2: the preview, then Enter.
+[[step]]
+at = 8.0
+press = "enter"
+caption = "Enter adds the recipe and starts the download"
+
+# Beat 3: the download ends (6 s after Enter) and the recipe is the session's model.
+[[step]]
+at = 15.0
+press = "escape"
+caption = "It is now the model of this chat"
+
+[[step]]
+at = 15.6
+mark = { name = "call@1.6:", target = "s-model" }
+
+[[step]]
+at = 18.0
+end = true

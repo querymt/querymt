@@ -19,7 +19,7 @@ classifiers = [
     "Programming Language :: Python :: 3.14",
     "Programming Language :: Rust",
 ]
-dependencies = ["querymt==1.1.0"]
+dependencies = ["querymt==2.0.0"]
 
 [tool.maturin]
 module-name = "querymt_agent"

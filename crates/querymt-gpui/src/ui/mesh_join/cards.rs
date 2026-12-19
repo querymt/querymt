@@ -12,7 +12,7 @@ use super::{Step, cancel_button, failure_text, step_row};
 use crate::store::AgentsStore;
 use crate::store::mesh_join::{JoinFailure, JoinStage, Preview};
 use crate::theme::Palette;
-use crate::ui::mesh::{expires_label, findable_button};
+use crate::ui::mesh::expires_label;
 use crate::ui::{Page, QmtApp, kit};
 use crate::util::short_peer;
 
@@ -113,15 +113,14 @@ pub(super) fn confirm_restart_card(
                         this.store.update(cx, |s, cx| s.cancel_join_restart(cx));
                     })),
             )
-            .child(findable_button(
-                "join-restart-ok-target",
+            .child(
                 kit::button("join-restart-ok")
                     .primary()
                     .label("Restart and join")
                     .on_click(cx.listener(|this, _, _, cx| {
                         this.store.update(cx, |s, cx| s.confirm_join_restart(cx));
                     })),
-            )),
+            ),
     )
 }
 
@@ -252,21 +251,19 @@ fn joined_next(card: Div, p: &Palette, cx: &mut Context<QmtApp>) -> Div {
         h_flex()
             .justify_end()
             .gap_2()
-            .child(findable_button(
-                "join-next-access-target",
+            .child(
                 kit::button("join-next-access")
                     .debug_selector(|| "join-next-access".into())
                     .label("Choose what they can use")
                     .on_click(cx.listener(|this, _, _, cx| this.join_next(false, cx))),
-            ))
-            .child(findable_button(
-                "join-next-sessions-target",
+            )
+            .child(
                 kit::button("join-next-sessions")
                     .debug_selector(|| "join-next-sessions".into())
                     .primary()
                     .label("Show their sessions")
                     .on_click(cx.listener(|this, _, _, cx| this.join_next(true, cx))),
-            )),
+            ),
     )
 }
 
@@ -352,28 +349,22 @@ fn editing_buttons(
         .gap_2()
         .child(cancel_button(cx))
         .child(if already_joined(v) {
-            findable_button(
-                "join-show-mesh-target",
-                kit::button("join-show-mesh")
-                    .primary()
-                    .label("Show mesh")
-                    .on_click(cx.listener(|this, _, _, cx| {
-                        this.close_join_dialog(cx);
-                        this.go(Page::Mesh, cx);
-                    })),
-            )
+            kit::button("join-show-mesh")
+                .primary()
+                .label("Show mesh")
+                .on_click(cx.listener(|this, _, _, cx| {
+                    this.close_join_dialog(cx);
+                    this.go(Page::Mesh, cx);
+                }))
         } else {
-            findable_button(
-                "join-submit-target",
-                kit::button("join-submit")
-                    .debug_selector(|| "join-submit".into())
-                    .primary()
-                    .label(join_label)
-                    .disabled(!v.can_join)
-                    .on_click(cx.listener(|this, _, _, cx| {
-                        this.store.update(cx, |s, cx| s.start_join(cx));
-                    })),
-            )
+            kit::button("join-submit")
+                .debug_selector(|| "join-submit".into())
+                .primary()
+                .label(join_label)
+                .disabled(!v.can_join)
+                .on_click(cx.listener(|this, _, _, cx| {
+                    this.store.update(cx, |s, cx| s.start_join(cx));
+                }))
         })
 }
 

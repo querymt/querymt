@@ -21,7 +21,7 @@ classifiers = [
 ]
 
 [project.optional-dependencies]
-agent = ["querymt-agent==1.1.0"]
+agent = ["querymt-agent==2.0.0"]
 
 [tool.maturin]
 module-name = "querymt"

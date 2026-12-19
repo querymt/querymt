@@ -1,0 +1,32 @@
+# The profile the lead writes in this clip, as a file: `scene.toml` shows the
+# same text in its `write_file` row (keep the two alike). It is a real profile:
+# drop it into `~/.qmt/profiles/` with `hooks/venue-sites.sh` beside it and
+# `qmacp prompt --new --profile venue-scout "..."` starts a session on it.
+# `the_demo_profile_loads` in `crates/agent-config/src/config/tests.rs` loads it
+# with the agent's own loader, so the clip never shows a profile that would not load.
+[profile]
+id = "venue-scout"
+name = "Venue scout"
+description = "Checks one venue in a browser, on the venue sites only."
+
+[agent]
+provider = "anthropic"
+model = "claude-haiku-5-5"
+tools = ["playwright.*"]
+system = ["Check one venue for {{ vars.event }}. Report price, capacity and dates."]
+
+[agent.vars]
+event = "a team offsite: 40 people, 12-14 March, under EUR 5,000"
+
+[[mcp]]
+name = "playwright"
+transport = "stdio"
+command = "npx"
+args = ["@playwright/mcp@latest", "--isolated"]
+
+[[agent.hooks.pre_tool_use]]
+matcher = "^browser_navigate$"
+
+[[agent.hooks.pre_tool_use.hooks]]
+type = "command"
+command = "sh \"$QMT_PROFILE_DIR/hooks/venue-sites.sh\""

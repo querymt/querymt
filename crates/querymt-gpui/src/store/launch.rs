@@ -606,6 +606,22 @@ pub(crate) fn add_models_for_test(store: &mut AgentsStore, models: Value) {
         .extend(super::parse_models(&json!({ "models": models })));
 }
 
+/// The context window `modelInfo` would report for the fixture agent's model `id` (on `node_id`).
+#[cfg(test)]
+pub(crate) fn set_model_context_for_test(
+    store: &mut AgentsStore,
+    id: &str,
+    node_id: Option<&str>,
+    context: u64,
+) {
+    let rt = store.runtime.get_mut("test-agent").expect("fixture agent");
+    for m in &mut rt.models_state.models {
+        if m.id == id && m.node_id.as_deref() == node_id {
+            m.context = Some(context);
+        }
+    }
+}
+
 /// The fixture agent's mesh: `(id, label)` per node.
 #[cfg(test)]
 pub(crate) fn set_mesh_nodes_for_test(store: &mut AgentsStore, nodes: &[(&str, &str)]) {

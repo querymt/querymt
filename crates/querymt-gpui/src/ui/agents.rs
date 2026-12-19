@@ -586,13 +586,6 @@ impl QmtApp {
                             this.store
                                 .update(cx, |s, cx| s.set_mesh_enabled(&agent, on, cx));
                         }));
-                    // A kit button is not found by id; the film harness
-                    // clicks it through this wrapper.
-                    #[cfg(test)]
-                    let ok = {
-                        use gpui_kit::test::TestSupportExt as _;
-                        div().id("mesh-confirm-ok-target").test_support().child(ok)
-                    };
                     h_flex()
                         .justify_end()
                         .gap_2()

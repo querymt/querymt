@@ -5,6 +5,9 @@ page: https://unsloth.ai/docs/models/qwen3.8
 repo: unsloth/Qwen3.8-27B-GGUF
 mmproj: mmproj-F16.gguf
 
+# No moe_cache_fit: a dense model has no experts.
+moe_cache_fit_reason: "A dense model: it has no experts to place in RAM or to cache."
+
 # Thinking mode. The reasoning effort is the session's, set in the client; unset, the chat
 # template's default (xhigh) applies.
 config:

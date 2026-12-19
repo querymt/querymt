@@ -346,6 +346,7 @@ impl SessionPane {
                 )
                 .child(
                     kit::flat_btn("open-delegates", !state.loading, true, p)
+                        .test_support()
                         .child(if state.loading {
                             kit::spinner("delegates-row-spin", 13., p.muted).into_any_element()
                         } else {
@@ -412,6 +413,7 @@ impl SessionPane {
         }
         let button =
             start::model_toolbar_button("s-model", label, model.as_ref(), pending, usage, p)
+                .test_support()
                 .when_some(tip, |el, tip| el.tooltip(tip))
                 .when(has_models && !pending, |el| {
                     el.on_click(cx.listener(|_, _, _, cx| cx.emit(SessionPaneEvent::ModelPicker)))

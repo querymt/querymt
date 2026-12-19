@@ -1,5 +1,7 @@
 {
   "title": "Invite a machine",
   "subtitle": "QueryMT Desktop",
-  "background": "accent"
+  "frame": 0.9,
+  "zoom": 1.0,
+  "caption_position": "top"
 }

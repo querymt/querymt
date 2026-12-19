@@ -229,7 +229,7 @@ renders the real `QmtApp` offscreen, frame by frame, on GPUI's `HeadlessAppConte
 stepped fake clock, and pipes the frames to `ffmpeg`. A clip is a **scene file** (TOML) read
 at run time, so editing one needs no recompile. The film tests are `#[ignore]`d, so
 `cargo t-gpui` and CI never run them; only the scene, agent, timing and mask unit tests and
-the composer-id test run there. That test opens a real (headless) window, so on Linux it needs a
+the composer-id, selector and kit-button-id tests run there. Those tests open a real (headless) window, so on Linux they need a
 Vulkan or GL driver; on a machine without a GPU, install Mesa's software Vulkan driver
 (`mesa-vulkan-drivers`, lavapipe), as the CI `test` job does.
 
@@ -244,10 +244,13 @@ QMT_FILM_SCENE=crates/querymt-gpui/film/scenes/smoke.toml \
   fails with a message when unset), `QMT_FILM_OUT` (output base, default `target/film/`),
   `QMT_FILM_AGENT` (`host:port` of a seeded world; overrides the scene's `address`),
   `QMT_FILM_PANEL_CODEC=prores` (panel track as ProRes 4444 `panel.mov` instead of VP9 alpha).
+- The harness needs gpui-kit's `driver` feature, which `Cargo.toml` enables on the
+  **dev-dependency** only (selector targets, below); the driver never starts there, because that
+  takes `GPUI_KIT_DRIVER`, and a packaged build does not get the feature.
 - Harness scenes live in `crates/querymt-gpui/film/scenes/`: `smoke.toml` (the harness's own
   check, also `film::smoke_scene`) and `smoke-panel.toml` (the quick panel). Scenes for demo
   videos live with their clip, in `demos/clips/<clip>/scene.toml`, for example
-  `demos/clips/prompt-and-reply/scene.toml` (the spike's clip).
+  `demos/clips/switch-model/scene.toml`.
 
 ### Demo videos
 
@@ -257,9 +260,11 @@ title cards) with HyperFrames: `demos/film.sh <clip>` films, assembles and rende
 `demos/webp.sh <clip>` turns a rendered clip into an animated WebP for the GitHub README, which
 cannot play video from another host (cards cut, 960 px, 15 fps, quality 75; `--var drift=false` for a
 smaller one); the `readme-ask` clip is made for it. A scene can click the turn's diff pill
-through the test-only id `turn-diff-pill`.
+through the test-only id `turn-diff-pill`. A clip with a `backdrop.html` shows that desktop instead
+of the app window (the quick panel over another app).
 `film.sh`'s MP4 is a near-lossless master. `demos/web.sh <clip>` encodes it for streaming (AV1 and
-H.264 faststart MP4s, a poster), and `demos/publish.sh <clip>` uploads those and the WebP under
+H.264 faststart MP4s, a poster of the first frame of the footage after the title card, and in
+`web.json` the footage range and the scene's captions on the master's timeline), and `demos/publish.sh <clip>` uploads those and the WebP under
 content-hashed names to Cloudflare R2 (`https://store.query.mt/demos/`) and updates
 `demos/manifest.json` there, which the website reads; videos are never committed. Setup and details:
 "Serving on the web" and "Publishing" in `demos/README.md`.
@@ -268,7 +273,7 @@ content-hashed names to Cloudflare R2 (`https://store.query.mt/demos/`) and upda
 
 ```toml
 version = 1
-name = "prompt-and-reply"          # output folder and file stem
+name = "switch-model"              # output folder and file stem
 fps = 30
 size = [1280, 800]                 # logical; captured at the test window's 2x
 theme = "dark"                     # "dark" | "light"
@@ -281,8 +286,8 @@ stills = [0, 90]                   # frames also written as still-<frame>.png
 kind = "fixture"                   # "fixture" | "agent" (seeded from a running qmtcode)
 agent_title = "qmtcode"
 cwd = "/workspace/demo"
-model = "anthropic:claude-sonnet-4-5"
-models = [{ id = "anthropic:claude-sonnet-4-5", label = "Claude Sonnet 4.5", provider = "anthropic" }]
+model = "anthropic:claude-sonnet-5-5"
+models = [{ id = "anthropic:claude-sonnet-5-5", label = "Claude Sonnet 5.5", provider = "anthropic" }]
 sessions = [{ id = "s-1", title = "Refactor the parser", cwd = "/workspace/demo", updated = "2026-11-20T10:00:00Z", phase = "idle" }]
 session = { id = "film", title = "Streaming replies" }   # open in the main pane; omit for the Start page
 
@@ -315,10 +320,17 @@ end = true                         # the last frame; required, and last
   (`{ target, dx, dy }`), `quick_open`, `quick_close`, `stream`, `tool_call` (`{ id, title,
   kind, status, content }`), `state` (`"running"` or `"idle"`), `end_turn`, `notify` (`{ method,
   params }`, raw JSON), `mark` (`{ name, target }`) and `end`.
-- Targets (`click`, `hover`, `scroll`, `mark`): an element id (`"composer-input"`,
-  `"find-close"`), resolved with `TestWindowExt::find` in the step's window, or `{ at = [x, y] }`
-  in logical window pixels, sent as raw mouse events. Debug selectors cannot be targeted: on a
-  `HeadlessAppContext` window their bounds are private to GPUI.
+- Targets (`click`, `hover`, `scroll`, `mark`, and `type`'s `into`): an element id
+  (`"composer-input"`, `"find-close"`), resolved with `TestWindowExt::find` in the step's window;
+  a **driver selector**, a string that starts with `id:`, `label:` or `role:`, in the grammar of
+  the Kit driver below (`'label:"Search models"'`, `'role:listboxoption label:docs'`,
+  `'role:button label:Save within=dialog'`, `nth=1`; quote a label that has spaces, and use a TOML
+  literal string to keep the quotes); or `{ at = [x, y] }` in logical window pixels. A selector
+  is resolved by `gpui_kit::driver::Session` (the same code as the running app's driver, so a
+  selector can be tried there first with `find`): the one match, else the one visible match,
+  else the film stops and lists the paths; the click goes to the match's centre as raw mouse
+  events. Debug selectors cannot be targeted: on a `HeadlessAppContext` window their bounds are
+  private to GPUI.
 - Validation runs before frame 0, and errors name the step index and key: times may not go
   back, one action per step, `end` last, a seeded world takes no agent steps, `window =
   "panel"` needs an earlier `quick_open` and no `quick_close` since. A step overlapping a
@@ -338,6 +350,69 @@ turns the app's "Sending prompt…" row into the user's message; everything else
 A prompt typed into the composer and sent with Enter therefore goes through the app's real send
 path. A seeded world (`kind = "agent"`) talks to the real agent instead and refuses agent steps.
 
+### Chat, models, MCP and replies in a scene
+
+More of the world is scripted for the clips of the picker, the recipes, MCP and the team:
+
+```toml
+type = "paste a link"             # a `type` step may say where: `into = "model-search"`
+[world]
+new_session = "q1"                 # what `session/new` answers when the world session must stay (the quick panel's chat)
+sessions = [{ id = "s-1", title = "Billing", phase = "tools",
+  plan = [{ content = "Port the tax rules", status = "completed" }],            # the todo list the session list reports
+  model = "anthropic:claude-sonnet-5-5",       # the model the load reports (the panel header and composer show it)
+  history = [{ user = "...", agent = "...", command = "cargo test", output = "ok" },
+             { user = "...", command = "make", live = true }] }]   # what `session/load` replays; `live` = still running
+models = [{ id = "...", label = "...", provider = "...", node_id = "n1", node = "odin-gpu", source = "...", recipe = "...",
+  context = 1000000 }]            # the picker's context size (`1M`); left out it shows `UNK`: right for a local model only
+[world.capabilities]               # merged into `_querymt/capabilities`
+[world.mcp]                        # saved MCP servers, with a mock credential store
+[[world.reply]]                    # answer a request: method, when (params subset), after (seconds), result or error,
+method = "..."                     # delay, times, and `progress` notifications every frame while it is held back
+```
+
+- A prompt's run id is per turn: `r0` before any prompt (a scripted opener), `r{n}` after the nth.
+- Keyed ids: a target written `name|key` is the element id `name` with that key:
+  `share-mode|<peer>-custom`, `save-grant|<peer>`. Rows of the pickers are found by their accessible
+  name, not an id: a model row is `role:listboxoption label:"<model label>"` (a recipe row, its
+  title), an MCP row `role:listboxoption label:<server name>`, the picker's search field
+  `label:"Search models"`. Button ids: `s-model`, `s-mcp`, `s-attach`, `composer-options-wrap`,
+  `open-delegates`, `mcp-picker-done`; mesh rows are `machine-<label>`. A kit `Button` registers
+  under its own id (`join-submit`, `mesh-confirm-ok`; pinned by
+  `a_kit_button_is_found_by_its_own_id`), but takes no `.test_support()` call: use its id as is.
+- A listed session whose `phase` is not `idle` loads as running (`runtimeStatus.phase`, run id `r-live`), so
+  the quick panel draws its edge light when it opens it; scripted notifies for it carry `runId = "r-live"`.
+  A `live` turn has a running command (no result) and its `agent` text as the streamed-so-far reply; a
+  `cam@` mark with `window = "panel"` and a point target frames the panel.
+- `plansChanged` notifications (`notify = { method = "_querymt/session/plansChanged", ... }`) advance a
+  listed session's plan, which the quick panel's session list draws as a progress bar.
+- Sessions that come and go while the clip runs (`film/sessions.rs`): a listed session takes
+  `appears`, `done` and `archived` (seconds of the clip, in that order) and `node = { id, label }`
+  (the mesh peer that owns it). With any of these in the world, the fixture agent answers the
+  catalog's `session/list` (root scope, not the pinned list or a parent's children) from the
+  sessions at that moment, as a real agent's default list does: a session is listed from
+  `appears` on, at work until `done` (its `phase`, or `model` when that is left at `idle`), and
+  `archived: true` from `archived` on, which takes its row out of the open sessions. The harness
+  also sends `_querymt/session/runtimeChanged` when a session starts and when it finishes, so the
+  app re-reads the list through its own debounced refresh (1.2 s after a notification; rows arrive
+  in batches) and a spinner stops at once. A session with `appears` and no `updated` is listed
+  with the current time, so its row says `now`. A `node` turns the app's "show sessions of this
+  peer" preference on for it. A scene without these keys is as before: the list is seeded once
+  and `session/list` gets `{}`. The session a scene starts itself (`q1`) can be listed too, with
+  `appears` at its launch: that gives its row a title and stops its spinner at `done`.
+- A sidebar session row is a target: `open-session|<session id>` (test builds only). The list
+  keeps its place when rows arrive above it (GPUI's list anchors on what is in view), so a scene
+  that wants the newest rows in view scrolls the list after each batch
+  (`scroll = { target = { at = [120, 520] }, dx = 0.0, dy = 4000.0 }`), as `demos/clips/swarm` does.
+- A file an agent writes shows its path with `rawInput = { path = "..." }` on the `write_file`
+  row, and the turn's diff pill (`turn-diff-pill`) is there while the turn still runs: clicking
+  it opens the changes beside the chat, and Escape closes them (`demos/clips/adhoc-agents`).
+- The panel window gets `simulate_next_frame` after each frame (`Film::draw`): it asks for its height
+  from a next-frame callback, which the headless platform otherwise never runs, so a sheet such as the
+  session list (Cmd+P) would stay in the bar's height.
+- The film test needs more than nextest's 120 s for a long clip: `.config/nextest.toml` gives
+  `film::film_scene` 60 s periods x 10.
+
 ### Clicks that do not zoom
 
 A `click` step with `zoom = false` moves the cursor and clicks, but the composition does not push in
@@ -353,6 +428,9 @@ dims the window around the target and `call:<label>` puts a halo on it; neither 
 `spot@1.6:<label>` keeps the annotation for 1.6 s (default 2.2 s). `cam@<zoom>[/<seconds>]` is a camera
 shot (frame the target at that zoom, taking that long; default 1 s) and `drift@...` the same shot
 marked as optional; a scene with camera marks directs every shot itself and the zoom rules are off.
+`show:<id>` brings in the elements of the clip's `backdrop.html` that have `data-show="<id>"` (a window
+another app opens), for a clip with `"desktop": true` in its `clip.json`, where the app window stays
+in front of that desktop ("A desktop around the window" in `demos/README.md`).
 `demos/README.md` ("Effects") has the rules for composing shots; the main one is to use few. `press` steps need nothing: the
 composition shows their `key` as key caps.
 
@@ -422,11 +500,12 @@ providers = [{ id = "llama-cpp", models = ["a", "b"] }]
 
 With an `invite`, `nodes` are reported only after the join, so peers appear after it. `leave` removes a
 mesh from `scopes` and, once none is left, the peers. Click/zoom targets (test-only ids): `mesh-invite-open`,
-`mesh-join-open`, `invite-create-target`, `invite-copy`, `join-submit-target`, `join-next-access-target`,
-`join-next-sessions-target`, `join-show-mesh-target`, `join-restart-ok-target`, `mesh-action-ok-target`
-(revoke and leave confirmations), `machine-<name>` rows. Targets for the clicks: `mesh-enable`, `mesh-disable`, `mesh-confirm-ok-target`
-(a test-only wrapper, a kit button is not found by id); the restart confirmation appears only
-when the world has an open `session`. See `demos/clips/mesh-enable/`.
+`mesh-join-open`, `invite-create`, `invite-copy`, `join-submit`, `join-next-access`,
+`join-next-sessions`, `join-show-mesh`, `join-restart-ok`, `mesh-action-ok`
+(revoke and leave confirmations), `machine-<name>` rows. Targets for the clicks: `mesh-enable`, `mesh-disable`, `mesh-confirm-ok`.
+These are kit buttons, found by their own id (the old `*-target` wrapper divs and `findable_button`
+are gone); the restart confirmation appears only when the world has an open `session`.
+See `demos/clips/mesh-enable/`.
 
 ### Outputs
 

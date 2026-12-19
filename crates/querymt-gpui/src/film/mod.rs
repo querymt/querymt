@@ -9,6 +9,7 @@
 
 mod agent;
 mod scene;
+mod sessions;
 mod timing;
 mod track;
 
@@ -84,14 +85,33 @@ struct Film {
     link_on: bool,
     /// Answers that wait for their delay: a join the inviter takes time over.
     later: Vec<Later>,
-    /// The sessions a process lists.
+    /// The sessions the agent lists.
     sessions: Vec<scene::SessionCfg>,
+    /// What the agent says as its sessions start and finish, in time order;
+    /// the ones already sent are gone.
+    timeline: std::collections::VecDeque<(f64, Out)>,
     /// A prompt a scripted process received that is still open: the request
     /// id, and the process's way back. Its answer (`end_turn`) goes there,
     /// not to the connection the fixture agent was started with.
     process_turn: Option<(serde_json::Value, async_channel::Sender<Inbound>)>,
     /// Film time at the end of the last advanced frame, in seconds.
     clock: f64,
+    /// The scene's scripted answers, with how many requests each has answered.
+    replies: Vec<(scene::ReplyCfg, u32)>,
+    /// Methods the fixture agent has answered, without a leading `_`.
+    seen: Vec<String>,
+    /// Finds the elements a selector target (`label:Save`) names, as the UI driver does.
+    driver: gpui_kit::driver::Session,
+}
+
+/// Does `have` contain everything `want` names (objects by key, the rest equal)?
+fn contains(have: &serde_json::Value, want: &serde_json::Value) -> bool {
+    match (have, want) {
+        (serde_json::Value::Object(have), serde_json::Value::Object(want)) => want
+            .iter()
+            .all(|(k, v)| have.get(k).is_some_and(|h| contains(h, v))),
+        _ => have == want,
+    }
 }
 
 /// A scripted agent process the app connected to: the app's requests arrive
@@ -117,6 +137,14 @@ struct Later {
     body: Result<serde_json::Value, String>,
     /// The join goes through when this is delivered.
     joins: bool,
+    /// A notification sent every frame until `due`.
+    progress: Option<Progress>,
+}
+
+/// The progress notification of a held-back answer.
+struct Progress {
+    start: f64,
+    cfg: scene::ProgressCfg,
 }
 
 struct Link {
@@ -178,6 +206,30 @@ fn seed(cx: &mut HeadlessAppContext, store: &Entity<AgentsStore>, address: &str)
     });
 }
 
+/// A model of the scene as the agent's `models` list has it.
+fn model_entry(m: &scene::ModelCfg) -> serde_json::Value {
+    let mut raw = json!({ "id": m.id, "label": m.label, "provider": m.provider });
+    if let Some(node) = &m.node_id {
+        raw["node_id"] = json!(node);
+    }
+    if let Some(node) = &m.node {
+        raw["node_label"] = json!(node);
+    }
+    if let Some(source) = &m.source {
+        raw["source"] = json!(source);
+    }
+    if let Some(recipe) = &m.recipe {
+        raw["recipe"] = recipe.clone();
+        raw["source"] = raw.get("source").cloned().unwrap_or(json!("recipe"));
+    }
+    if let Some(extra) = m.extra.as_ref().and_then(|e| e.as_object()) {
+        for (key, value) in extra {
+            raw[key] = value.clone();
+        }
+    }
+    raw
+}
+
 /// The store a scene starts from, and the fixture agent's link.
 fn build_store(
     scene: &Scene,
@@ -199,7 +251,11 @@ fn build_store(
                 link = Some(Link {
                     rpc,
                     requests,
-                    agent: FakeAgent::new(world.session.as_ref().map(|s| s.id.as_str())),
+                    agent: FakeAgent::new(
+                        world.session.as_ref().map(|s| s.id.as_str()),
+                        world.new_session.as_deref(),
+                    )
+                    .with_sessions(&world.sessions),
                 });
                 if let Some(title) = &world.agent_title {
                     // The Start page names the agent a new session runs on.
@@ -227,33 +283,69 @@ fn build_store(
                         command: command.clone(),
                     };
                 }
+                if let Some(caps) = &world.capabilities {
+                    // What the scene advertises joins what the mesh and the
+                    // process already set.
+                    let rt = store.runtime_mut_for_test(AGENT);
+                    let mut merged = rt
+                        .connection
+                        .capabilities
+                        .take()
+                        .unwrap_or_else(|| json!({ "methods": [] }));
+                    let methods = merged["methods"].as_array_mut().expect("methods");
+                    methods.extend(caps.methods.iter().map(|m| json!(m)));
+                    if let Some(features) = caps.features.as_ref().and_then(|f| f.as_object()) {
+                        for (key, value) in features {
+                            merged["features"][key] = value.clone();
+                        }
+                    }
+                    rt.connection.capabilities = Some(merged);
+                }
                 let rt = store.runtime_mut_for_test(AGENT);
+                // A session that appears later comes with the agent's list.
                 rt.catalog.sessions = world
                     .sessions
                     .iter()
+                    .filter(|s| s.listed_at(0.0))
                     .map(|s| crate::store::SessionSummary {
                         agent_id: AGENT.into(),
                         id: s.id.clone(),
                         cwd: s.cwd.clone(),
                         title: s.title.clone(),
                         updated_at: s.updated.clone(),
-                        phase: s.phase.clone(),
+                        phase: s.phase_at(0.0).to_owned(),
+                        plans: crate::session::ListedPlan::parse_all(Some(&s.plans_json())),
                         root: true,
                         open: true,
+                        remote: s.node.as_ref().map(|node| crate::store::RemoteOwner {
+                            node_id: node.id.clone(),
+                            label: node.label.clone(),
+                            connected: true,
+                        }),
                         ..Default::default()
                     })
                     .collect();
                 rt.catalog.sessions_loaded = true;
+                // The user chose to list the sessions of the scene's peers.
+                let peers = sessions::nodes(&world.sessions);
+                if !peers.is_empty() {
+                    store.prefs_mut().show_remote_sessions = true;
+                    store.prefs_mut().remote_session_peers = peers;
+                }
                 if !world.models.is_empty() {
-                    let models: Vec<_> = world
-                        .models
-                        .iter()
-                        .map(|m| json!({ "id": m.id, "label": m.label, "provider": m.provider }))
-                        .collect();
+                    let models: Vec<_> = world.models.iter().map(model_entry).collect();
                     crate::store::launch::add_models_for_test(
                         &mut store,
                         serde_json::Value::Array(models),
                     );
+                    for m in world.models.iter().filter(|m| m.context.is_some()) {
+                        crate::store::launch::set_model_context_for_test(
+                            &mut store,
+                            &m.id,
+                            m.node_id.as_deref(),
+                            m.context.unwrap_or_default(),
+                        );
+                    }
                     store.runtime_mut_for_test(AGENT).models_state.models_loaded = true;
                 }
                 store
@@ -304,7 +396,23 @@ fn open(resolved: &Resolved) -> Film {
         let text = text.clone();
         cx.update(|cx| cx.write_to_clipboard(gpui_kit::ClipboardItem::new_string(text)));
     }
+    // The credential store is the mock one, whatever the machine has.
+    if scene.world.mcp.is_some() {
+        crate::store::mcp_secrets::testing::install_mock();
+    }
     let (store, link) = cx.update(|cx| build_store(scene, resolved.address.as_deref(), cx));
+    for server in scene.world.mcp.iter().flat_map(|m| &m.servers) {
+        let form = crate::store::mcp_servers::McpForm {
+            name: server.name.clone(),
+            command: server.command.clone(),
+            args: server.args.clone(),
+            ..Default::default()
+        };
+        let saving = cx.update(|cx| store.update(cx, |s, cx| s.save_mcp_server(None, form, cx)));
+        cx.run_until_parked();
+        futures::executor::block_on(saving)
+            .unwrap_or_else(|_| panic!("save the MCP server {}", server.name));
+    }
     if let Some(address) = &resolved.address {
         seed(&mut cx, &store, address);
     }
@@ -416,8 +524,16 @@ fn open(resolved: &Resolved) -> Film {
             .is_some_and(|c| c.split_whitespace().any(|w| w == "--mesh")),
         later: Vec::new(),
         sessions: scene.world.sessions.clone(),
+        timeline: sessions::timeline(&scene.world.sessions).into(),
         process_turn: None,
         clock: 0.0,
+        replies: scene.world.reply.iter().cloned().map(|r| (r, 0)).collect(),
+        seen: Vec::new(),
+        driver: {
+            let mut driver = gpui_kit::driver::Session::new();
+            driver.add_window(main);
+            driver
+        },
     }
 }
 
@@ -520,6 +636,7 @@ impl Film {
                 id,
                 body: reply.body,
                 joins: reply.joins,
+                progress: None,
             });
             return false;
         }
@@ -538,6 +655,25 @@ impl Film {
     /// Deliver the answers whose delay has passed. Whether any was.
     fn flush_later(&mut self) -> bool {
         let now = self.clock;
+        // A held-back answer with progress says how far it is, every frame.
+        let mut notes = Vec::new();
+        for held in &self.later {
+            if let Some(p) = &held.progress
+                && held.due > now + 1e-9
+            {
+                let span = (held.due - p.start).max(1e-9);
+                let done = (((now - p.start) / span).clamp(0.0, 1.0) * p.cfg.total as f64) as u64;
+                let mut params = p.cfg.params.clone();
+                params[&p.cfg.field] = json!(done);
+                notes.push(Out::Notify {
+                    method: p.cfg.method.clone(),
+                    params,
+                });
+            }
+        }
+        for note in notes {
+            self.deliver(note);
+        }
         let (due, rest): (Vec<Later>, Vec<Later>) = std::mem::take(&mut self.later)
             .into_iter()
             .partition(|l| l.due <= now + 1e-9);
@@ -589,12 +725,15 @@ impl Film {
                     continue;
                 }
                 let mut world = self.world.as_ref().map(|w| w.borrow_mut());
-                let handled = agent::process_answer(
-                    &process.command,
-                    world.as_deref_mut(),
-                    &self.sessions,
-                    &request,
-                );
+                let handled = match sessions::answer(&self.sessions, &request, now) {
+                    Some(list) => Reply::ok(list),
+                    None => agent::process_answer(
+                        &process.command,
+                        world.as_deref_mut(),
+                        &self.sessions,
+                        &request,
+                    ),
+                };
                 drop(world);
                 let send = |id: &serde_json::Value, result: serde_json::Value| {
                     let reply = json!({ "jsonrpc": "2.0", "id": id, "result": result });
@@ -666,6 +805,21 @@ impl Film {
                     self.settle(None, request["id"].clone(), reply);
                     continue;
                 }
+                // Then the scene's own scripted answers.
+                if self.scripted(&request) {
+                    continue;
+                }
+                // Then the session list, when the scene scripts it.
+                if let Some(list) = sessions::answer(&self.sessions, &request, self.clock) {
+                    if let Some(link) = self.link.as_mut() {
+                        let method = request["method"].as_str().unwrap_or_default();
+                        link.agent
+                            .log
+                            .push((method.to_owned(), request["params"].clone()));
+                    }
+                    self.send_reply(None, &request["id"], &Ok(list));
+                    continue;
+                }
                 let out = self
                     .link
                     .as_mut()
@@ -678,6 +832,50 @@ impl Film {
         }
     }
 
+    /// Answer `request` from the scene's `[[world.reply]]` list. Whether one did.
+    fn scripted(&mut self, request: &serde_json::Value) -> bool {
+        let method = request["method"].as_str().unwrap_or_default();
+        let bare = method.trim_start_matches('_').to_owned();
+        let params = &request["params"];
+        let found = self.replies.iter().position(|(r, used)| {
+            r.method.trim_start_matches('_') == bare
+                && r.times.is_none_or(|t| *used < t)
+                && r.after
+                    .as_deref()
+                    .is_none_or(|a| self.seen.iter().any(|s| s == a.trim_start_matches('_')))
+                && r.when.as_ref().is_none_or(|w| contains(params, w))
+        });
+        let Some(ix) = found else {
+            // Notifications and unscripted methods are the agent's.
+            self.seen.push(bare);
+            return false;
+        };
+        self.replies[ix].1 += 1;
+        let cfg = self.replies[ix].0.clone();
+        let body = match &cfg.error {
+            Some(message) => Err(message.clone()),
+            None => Ok(cfg.result.clone()),
+        };
+        let id = request["id"].clone();
+        if cfg.delay > 0.0 {
+            self.later.push(Later {
+                due: self.clock + cfg.delay,
+                to: None,
+                id,
+                body,
+                joins: false,
+                progress: cfg.progress.map(|cfg| Progress {
+                    start: self.clock,
+                    cfg,
+                }),
+            });
+        } else {
+            self.send_reply(None, &id, &body);
+        }
+        self.seen.push(bare);
+        true
+    }
+
     /// Advance the fake clock to the end of frame `n`, settle tasks.
     fn advance(&mut self, n: u64, fps: u32) {
         let fps = u64::from(fps);
@@ -686,6 +884,15 @@ impl Film {
         let to = (n + 1) * 1_000_000_000 / fps;
         self.cx.advance_clock(Duration::from_nanos(to - from));
         self.clock = (n + 1) as f64 / fps as f64;
+        // The agent's sessions start and finish on their own schedule.
+        while self
+            .timeline
+            .front()
+            .is_some_and(|(at, _)| *at <= self.clock + 1e-9)
+        {
+            let (_, out) = self.timeline.pop_front().expect("checked above");
+            self.deliver(out);
+        }
         self.answer_requests();
     }
 
@@ -700,6 +907,10 @@ impl Film {
     }
 
     fn draw(&mut self, handle: AnyWindowHandle) {
+        // The panel asks for its height from a next-frame callback (`window.on_next_frame`);
+        // a real platform runs it after the frame, the headless one only when told to. The
+        // main window has no such callback that a clip depends on, and stays as filmed.
+        let panel = handle != self.main;
         self.with_window(handle, |window, cx| {
             // The headless platform window changes its size on `resize` but
             // never tells GPUI, which keeps laying out at the old viewport
@@ -708,7 +919,10 @@ impl Film {
             if window.viewport_size() != window.bounds().size {
                 window.bounds_changed(cx);
             }
-            window.render_frame(cx)
+            window.render_frame(cx);
+            if panel {
+                window.simulate_next_frame(cx);
+            }
         });
     }
 
@@ -733,6 +947,115 @@ impl Film {
             WindowName::Panel => self.panel().expect("the panel is open").0,
         }
     }
+
+    /// One line of the driver's protocol against the app's windows: its reply, or its error.
+    fn driver_line(&mut self, line: &str) -> Result<serde_json::Value, String> {
+        let driver = &mut self.driver;
+        let reply = self
+            .cx
+            .update(|cx| driver.execute(line, cx))
+            .ok_or_else(|| format!("the driver ignored {line:?}"))?;
+        let reply: serde_json::Value =
+            serde_json::from_str(&reply).map_err(|e| format!("driver reply {reply:?}: {e}"))?;
+        if reply["ok"].as_bool() == Some(true) {
+            Ok(reply)
+        } else {
+            Err(reply["error"]
+                .as_str()
+                .unwrap_or("the driver failed")
+                .to_owned())
+        }
+    }
+
+    /// The bounds `[x, y, width, height]`, in the window's logical pixels, of the one element a
+    /// driver selector names in `window`.
+    fn selector_bounds(&mut self, window: WindowName, selector: &str) -> Result<[f32; 4], String> {
+        let handle = self.handle_of(window);
+        // The panel is a new window each time it opens: the driver learns of it here.
+        self.driver.add_window(handle);
+        self.driver_line(&format!("target {}", handle.window_id().as_u64()))?;
+        let found = self.driver_line(&format!("find {selector}"))?;
+        pick_element(&found, selector)
+    }
+
+    /// The bounds of a target in `window`. A target that is not there fails the film: the scene
+    /// is wrong, or the app changed under it.
+    fn bounds_of(&mut self, window: WindowName, target: &Target) -> [f32; 4] {
+        match target {
+            Target::Id(id) => {
+                let handle = self.handle_of(window);
+                self.with_window(handle, |window, _| {
+                    rect_of(window.find(element_id(id)).bounds())
+                })
+            }
+            Target::Selector(selector) => self
+                .selector_bounds(window, selector)
+                .unwrap_or_else(|error| panic!("target {selector}: {error}")),
+            Target::Point { point } => [point[0], point[1], 0.0, 0.0],
+        }
+    }
+
+    /// [`Self::bounds_of`], or `None` when the target is not on screen (or is a point).
+    fn find_bounds(&mut self, window: WindowName, target: &Target) -> Option<[f32; 4]> {
+        match target {
+            Target::Id(id) => {
+                let handle = self.handle_of(window);
+                self.with_window(handle, |window, _| {
+                    window
+                        .try_find(element_id(id))
+                        .map(|found| rect_of(found.bounds()))
+                })
+            }
+            Target::Selector(selector) => self.selector_bounds(window, selector).ok(),
+            Target::Point { .. } => None,
+        }
+    }
+}
+
+/// The middle of `[x, y, width, height]`.
+fn centre(rect: [f32; 4]) -> [f32; 2] {
+    [rect[0] + rect[2] / 2.0, rect[1] + rect[3] / 2.0]
+}
+
+fn rect_of(b: gpui_kit::Bounds<gpui_kit::Pixels>) -> [f32; 4] {
+    [
+        f32::from(b.origin.x),
+        f32::from(b.origin.y),
+        f32::from(b.size.width),
+        f32::from(b.size.height),
+    ]
+}
+
+/// The element a driver `find` reply names, chosen as the driver chooses a click target: the
+/// only match, else the only visible one. Its bounds `[x, y, width, height]`.
+fn pick_element(found: &serde_json::Value, selector: &str) -> Result<[f32; 4], String> {
+    let elements = found["elements"].as_array().map_or(&[][..], Vec::as_slice);
+    let chosen = match elements {
+        [] => return Err("no element matches; try `find` in the driver for what is there".into()),
+        [one] => one,
+        many => {
+            let visible: Vec<_> = many
+                .iter()
+                .filter(|e| e["visible"].as_bool() == Some(true))
+                .collect();
+            match visible.as_slice() {
+                [one] => *one,
+                _ => {
+                    let paths: Vec<String> = many.iter().map(|e| e["path"].to_string()).collect();
+                    return Err(format!(
+                        "{} elements match `{selector}`; add role:, within= or nth=. Paths: {}",
+                        many.len(),
+                        paths.join(", ")
+                    ));
+                }
+            }
+        }
+    };
+    if chosen["visible"].as_bool() != Some(true) {
+        return Err(format!("`{selector}` is not visible"));
+    }
+    let number = |key: &str| chosen["bounds"][key].as_f64().unwrap_or_default() as f32;
+    Ok([number("x"), number("y"), number("width"), number("height")])
 }
 
 /// Where a window's canvas places it: logical offset, and the canvas size.
@@ -784,8 +1107,16 @@ impl Layout {
     }
 }
 
-fn element_id(id: &str) -> SharedString {
-    SharedString::from(id.to_owned())
+/// A scene's element id. `name|key` is a keyed id (`kit::keyed(name, key)`), as the
+/// rows of a list have; anything else is a plain name.
+fn element_id(id: &str) -> gpui_kit::ElementId {
+    match id.split_once('|') {
+        Some((name, key)) => gpui_kit::ElementId::from((
+            gpui_kit::ElementId::from(SharedString::from(name.to_owned())),
+            SharedString::from(key.to_owned()),
+        )),
+        None => gpui_kit::ElementId::from(SharedString::from(id.to_owned())),
+    }
 }
 
 /// A click, hover or scroll at a point, as raw mouse events.
@@ -1056,18 +1387,7 @@ fn apply_step(
     // The target's bounds, where the step has one, in canvas pixels.
     let resolve = |film: &mut Film, target: &Target| -> ([f32; 4], Placement) {
         let handle = film.handle_of(step.window);
-        let rect = film.with_window(handle, |window, _| match target {
-            Target::Id(id) => {
-                let b = window.find(element_id(id)).bounds();
-                [
-                    f32::from(b.origin.x),
-                    f32::from(b.origin.y),
-                    f32::from(b.size.width),
-                    f32::from(b.size.height),
-                ]
-            }
-            Target::Point { point } => [point[0], point[1], 0.0, 0.0],
-        });
+        let rect = film.bounds_of(step.window, target);
         let panel_size = (step.window == WindowName::Panel)
             .then(|| film.capture(handle))
             .map(|image| layout.panel_size(&image));
@@ -1085,28 +1405,20 @@ fn apply_step(
     };
     match &step.action {
         Action::Wait | Action::End => return,
-        Action::Type { text } => {
+        Action::Type { text, into } => {
             event.kind = "type".into();
             event.text = Some(text.clone());
             event.until = Some(step.end);
-            // The composer, when it can be found, is where the text goes.
+            // The composer, or the scene's field, when it can be found, is where
+            // the text goes.
+            let target = into
+                .clone()
+                .unwrap_or_else(|| Target::Id("composer-input".into()));
             let handle = film.handle_of(step.window);
-            let found = film.with_window(handle, |window, _| {
-                window
-                    .try_find(element_id("composer-input"))
-                    .map(|s| s.bounds())
-            });
-            if let Some(b) = found {
-                let target = Target::Id("composer-input".into());
+            if let Some(rect) = film.find_bounds(step.window, &target) {
                 let panel_size = (step.window == WindowName::Panel)
                     .then(|| film.capture(handle))
                     .map(|image| layout.panel_size(&image));
-                let rect = [
-                    f32::from(b.origin.x),
-                    f32::from(b.origin.y),
-                    f32::from(b.size.width),
-                    f32::from(b.size.height),
-                ];
                 event = place_event(
                     event,
                     &target,
@@ -1144,6 +1456,7 @@ fn apply_step(
             film.with_window(handle, |window, cx| match target {
                 Target::Id(id) if click => window.click(element_id(id), cx),
                 Target::Id(id) => window.hover(element_id(id), cx),
+                Target::Selector(_) => dispatch_at(window, cx, centre(rect), &step.action),
                 Target::Point { point } => dispatch_at(window, cx, *point, &step.action),
             });
         }
@@ -1158,6 +1471,7 @@ fn apply_step(
                     ScrollDelta::Pixels(point(px(spec.dx), px(spec.dy))),
                     cx,
                 ),
+                Target::Selector(_) => dispatch_at(window, cx, centre(rect), &step.action),
                 Target::Point { point } => dispatch_at(window, cx, *point, &step.action),
             });
         }
@@ -1272,6 +1586,60 @@ fn smoke_scene() {
     );
     // The prompt went out through the composer's real send path.
     assert!(report.requests.iter().any(|(m, _)| m == "session/prompt"));
+}
+
+/// A driver selector finds an element through the film harness, as it does in the running
+/// app: by id, and (the composer's input is labelled) by role; a miss is an error.
+#[test]
+fn a_selector_target_resolves_through_the_driver() {
+    let text = r#"
+version = 1
+name = "selector"
+[world]
+cwd = "/w"
+session = { id = "film", title = "Film" }
+[[step]]
+at = 1.0
+end = true
+"#;
+    let resolved = scene::parse(text, None).expect("valid");
+    let mut film = open(&resolved);
+    film.draw(film.main);
+    let by_id = film
+        .selector_bounds(WindowName::Main, "id:composer-input")
+        .expect("id:composer-input");
+    assert!(by_id[2] > 0.0 && by_id[3] > 0.0, "{by_id:?}");
+    let exact = film.with_window(film.main, |window, _| {
+        rect_of(window.find(element_id("composer-input")).bounds())
+    });
+    assert_eq!(by_id, exact, "the driver and the exact lookup agree");
+    let miss = film
+        .selector_bounds(WindowName::Main, "label:\"No such element\"")
+        .expect_err("nothing has that label");
+    assert!(miss.contains("no element matches"), "{miss}");
+}
+
+/// A kit `Button` registers itself under its own id: a scene or a test targets
+/// `mesh-confirm-ok`, not a wrapper div.
+#[gpui_kit::test]
+fn a_kit_button_is_found_by_its_own_id(cx: &mut gpui_kit::TestAppContext) {
+    struct Probe;
+    impl gpui_kit::Render for Probe {
+        fn render(
+            &mut self,
+            _: &mut gpui_kit::Window,
+            _: &mut gpui_kit::Context<Self>,
+        ) -> impl gpui_kit::IntoElement {
+            crate::ui::kit::button("probe").label("Go")
+        }
+    }
+    cx.update(gpui_kit::init);
+    let (handle, _) = crate::ui::test_window::open(cx, None, |_, cx| cx.new(|_| Probe));
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        assert!(window.try_find(element_id("probe")).is_some());
+    })
+    .expect("the window is open");
 }
 
 /// The composer can be targeted by id.
@@ -1415,5 +1783,58 @@ fn question_stepper_previews() {
             app.show_page_for_test(Page::Inbox, cx)
         });
         shoot(&mut film, &format!("inbox-single-{theme}"));
+
+        // Selected rows in the session pane: a single question with its
+        // choice, and a stepped card on its several-choices question.
+        let mut film = open(&resolved);
+        film.store.update(&mut film.cx, |s, cx| {
+            s.request_for_test(AGENT, 904, "elicitation/create", single.clone(), cx)
+        });
+        let key = film
+            .store
+            .read_with(&film.cx, |s, _| s.requests()[0].key.clone());
+        set(&mut film, &key, 0, json!("SQLite"));
+        shoot(&mut film, &format!("session-pane-single-selected-{theme}"));
+
+        let mut film = open(&resolved);
+        film.store.update(&mut film.cx, |s, cx| {
+            s.request_for_test(AGENT, 905, "elicitation/create", three.clone(), cx)
+        });
+        let key = film
+            .store
+            .read_with(&film.cx, |s, _| s.requests()[0].key.clone());
+        set(&mut film, &key, 0, json!("SQLite"));
+        set(&mut film, &key, 1, json!(["Linux", "Windows"]));
+        let app = film.app.clone();
+        app.update(&mut film.cx, |app, cx| {
+            app.session_step_for_test(&key, 1, cx)
+        });
+        shoot(&mut film, &format!("session-pane-multi-selected-{theme}"));
+
+        // A long question that wraps, in a narrow and a wide window: the
+        // progress bar stays above the text.
+        let mut long = three.clone();
+        long["requestedSchema"]["properties"]["q0"]["description"] = json!(
+            "Which database should the cache use, given that the service already talks to a \
+             shared Postgres server, runs on small machines with little memory, and has to keep \
+             working while the network is down for several minutes at a time?"
+        );
+        for (width, name) in [(720, "narrow"), (1440, "wide")] {
+            let scene = format!(
+                "version=1\nname=\"question-stepper\"\nsize=[{width},820]\ntheme=\"{theme}\"\n\
+                 [world]\ncwd=\"/fixture\"\nsession = {{ id = \"film\", title = \"Choose the cache\" }}\n\
+                 [[step]]\nat=1.0\nend=true"
+            );
+            let mut film = open(&scene::parse(&scene, None).unwrap());
+            film.store.update(&mut film.cx, |s, cx| {
+                s.request_for_test(AGENT, 903, "elicitation/create", long.clone(), cx)
+            });
+            shoot(&mut film, &format!("session-pane-long-{name}-{theme}"));
+            let app = film.app.clone();
+            app.update(&mut film.cx, |app, cx| {
+                app.show_page_for_test(Page::Inbox, cx)
+            });
+            shoot(&mut film, &format!("inbox-long-{name}-{theme}"));
+        }
     }
 }

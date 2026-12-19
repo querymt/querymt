@@ -493,8 +493,15 @@ impl ModelPicker {
         };
         let detail_color = if is_selected { p.muted } else { p.dim };
         let p = *p;
+        let name = m.label.clone();
         h_flex()
             .id(kit::keyed("model-row", row_key.clone()))
+            // A film scene or a test finds the row by its model's name:
+            // `role:listboxoption label:"<model label>"`. Inert in a release build.
+            .test_support()
+            .role(Role::ListBoxOption)
+            .aria_label(name)
+            .aria_selected(is_selected)
             .cursor_pointer()
             .gap_3()
             .px_2p5()

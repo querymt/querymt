@@ -105,6 +105,22 @@ test("build leaves the panel video out when there is no panel track", (t) => {
   assert.doesNotMatch(fs.readFileSync(path.join(out, "index.html"), "utf8"), /<video id="panel-video"/);
 });
 
+test("build inlines the clip's backdrop.html once, and only when the clip has one", (t) => {
+  const { dir, film, out } = fixture(t);
+  const clipDir = path.join(dir, "clip");
+  fs.mkdirSync(clipDir);
+  build("demo", { filmDir: film, outDir: out, clipDir, stills: false });
+  assert.doesNotMatch(fs.readFileSync(path.join(out, "index.html"), "utf8"), /id="backdrop"/);
+
+  // The fragment opens with a comment, as the real ones do: it must not leak out of the
+  // template's own header comment (a placeholder named there would be filled too).
+  fs.writeFileSync(path.join(clipDir, "backdrop.html"), '<!-- a desktop -->\n<div id="backdrop">x</div>\n');
+  build("demo", { filmDir: film, outDir: out, clipDir, stills: false });
+  const html = fs.readFileSync(path.join(out, "index.html"), "utf8");
+  assert.equal(html.split('id="backdrop"').length - 1, 1);
+  assert.ok(html.indexOf('id="backdrop"') > html.indexOf("<html"));
+});
+
 test("build without a timing file says how to make one", (t) => {
   const { dir } = fixture(t);
   assert.throws(() => build("nope", { filmDir: path.join(dir, "film/nope"), outDir: path.join(dir, "o"), stills: false }), /film the clip first/);
@@ -287,4 +303,31 @@ test("camShots: the camera marks in order, and they are not zoom triggers", () =
     { t: 3, zoom: 1.7, dur: 4, drift: true, x: 50, y: 50 },
   ]);
   assert.deepEqual(zoomTriggers(film), []);
+});
+
+test("markKind: show:<id> reveals a backdrop element, and neither zooms nor annotates", () => {
+  assert.deepEqual(markKind("show:win-1"), { kind: "show", label: "win-1", hold: 0 });
+  assert.deepEqual(markKind("show: page-2 "), { kind: "show", label: "page-2", hold: 0 });
+  assert.equal(markKind("show:").kind, "zoom", "a name is needed");
+  assert.equal(markKind("showcase").kind, "zoom");
+  const film = {
+    fps: 30,
+    canvas: { width: 1280, height: 800 },
+    tracks: [{ window: "main", file: "main.mp4", size: [1280, 800] }],
+    marks: [{ name: "show:win-1", frame: 30, window: "main", pct: [50, 50, 0, 0] }],
+    events: [],
+  };
+  assert.deepEqual(zoomTriggers(film), []);
+  assert.deepEqual(camShots(film), []);
+});
+
+test("the template declares its variables as JSON a single-quoted attribute can hold", () => {
+  const html = fs.readFileSync(path.join(here, "shared", "app-clip.html"), "utf8");
+  const declared = /data-composition-variables='([^']*)'/.exec(html);
+  assert.ok(declared, "the declaration is there");
+  const ids = JSON.parse(declared[1]).map((v) => v.id);
+  // An apostrophe in a label ends the attribute early: the list would stop short.
+  for (const id of ["title", "frame", "caption_position", "desktop", "window_x", "window_y", "accent"]) {
+    assert.ok(ids.includes(id), `declares ${id}`);
+  }
 });

@@ -4,6 +4,11 @@ title: DeepSeek-V4-Flash-0731
 page: https://unsloth.ai/docs/models/deepseek-v4
 repo: unsloth/DeepSeek-V4-Flash-0731-GGUF
 
+# Same shape as GLM-5.3-Flash: far larger than the GPU, n_ctx fixed, no tensor override. The
+# ctx-384k variant is fitted with its own context size.
+moe_cache_fit: true
+moe_cache_fit_reason: "Far larger than one 24 GB GPU with n_ctx fixed and no tensor override: the fit moves the experts to RAM and sizes the MoE cache. The ctx-384k variant is fitted with its own context size."
+
 caveats:
   - "Most weights live in system RAM, so speed depends on RAM bandwidth. The RAM figures are estimates for one 24 GB GPU, not measurements."
 

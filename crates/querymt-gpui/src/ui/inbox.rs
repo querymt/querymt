@@ -40,7 +40,6 @@ struct Tones {
     pill_hover: Hsla,
     row_hover: Hsla,
     selected: Hsla,
-    selected_border: Hsla,
     subtle: Hsla,
     danger_bg: Hsla,
     danger_border: Hsla,
@@ -100,7 +99,6 @@ fn tones(p: &Palette) -> Tones {
         pill_hover: neutral.opacity(if p.dark { 0.09 } else { 0.13 }),
         row_hover: ink.opacity(0.055),
         selected: p.accent.opacity(if p.dark { 0.10 } else { 0.13 }),
-        selected_border: p.accent.opacity(if p.dark { 0.28 } else { 0.32 }),
         subtle: ink.opacity(if p.dark { 0.075 } else { 0.09 }),
         danger_bg: p.danger.opacity(if p.dark { 0.08 } else { 0.10 }),
         danger_border: p.danger.opacity(0.24),
@@ -110,16 +108,12 @@ fn tones(p: &Palette) -> Tones {
 /// Files of an acceptance listed before "N more files".
 const ACCEPT_FILES: usize = 8;
 
-/// Height of a stepped question card's progress bar: taller than the quick
-/// panel's session bar, as its sections are clicked.
-const STEP_BAR: f32 = 6.;
+/// Corner radius of a request card.
+const CARD_RADIUS: f32 = 12.;
 
-/// Clickable space above and below the progress bar's sections.
-const STEP_HIT_PAD: f32 = 3.;
-
-/// Width of a stepped question card's progress bar, in the header's end
-/// cluster next to Copy.
-const STEP_BAR_WIDTH: f32 = 144.;
+/// Height of a stepped question card's progress bar, a strip along the
+/// card's top edge, the card's full width.
+const STEP_BAR: f32 = 9.;
 
 /// What an acceptance asks to merge: the delegation's objective and
 /// delegate (when the session knows them), the result commit, and the files
@@ -350,11 +344,8 @@ fn option_row(
                     })
             }
         });
-    let (checked_bg, checked_border) = if flat {
-        (t.pill_hover, transparent_black())
-    } else {
-        (t.selected, t.selected_border)
-    };
+    // A selected option is marked by its fill alone, without a border.
+    let checked_bg = if flat { t.pill_hover } else { t.selected };
     let hover_bg = if flat { t.pill_hover } else { t.row_hover };
     h_flex()
         .id(id)
@@ -367,7 +358,7 @@ fn option_row(
         .rounded(px(8.))
         .border_1()
         .border_color(transparent_black())
-        .when(checked, |el| el.bg(checked_bg).border_color(checked_border))
+        .when(checked, |el| el.bg(checked_bg))
         .map(|el| {
             if locked {
                 el.opacity(0.55)
@@ -907,6 +898,7 @@ impl RequestCards {
     fn step_bar(
         req: &PendingRequest,
         step: usize,
+        radius: f32,
         p: &Palette,
         cx: &mut Context<Self>,
     ) -> AnyElement {
@@ -926,23 +918,24 @@ impl RequestCards {
                 .unwrap_or_default();
             let key = req.key.clone();
             let current = state == StepState::Current;
+            // The fill is as tall as the card's corners and cut to the bar's
+            // height, so the two ends follow the card's rounded top corners.
+            let fill = div()
+                .h(px(2. * radius))
+                .w_full()
+                .bg(colour)
+                .group_hover(group.clone(), move |s| s.bg(hover))
+                .when(i == 0, |el| el.rounded_tl(px(radius)))
+                .when(i + 1 == n, |el| el.rounded_tr(px(radius)));
             div()
                 .id(kit::keyed("req-step", format!("{}/{i}", req.key)))
                 .debug_selector(move || format!("request-step:{i}:{}", state.as_str()))
-                .group(group.clone())
+                .group(group)
                 .flex_1()
                 .min_w_0()
-                // The visible bar is thin; the hit area around it is not.
-                .py(px(STEP_HIT_PAD))
-                .child(segment_bar::round_ends(
-                    div()
-                        .h(px(STEP_BAR))
-                        .w_full()
-                        .bg(colour)
-                        .group_hover(group, move |s| s.bg(hover)),
-                    i,
-                    n,
-                ))
+                .h(px(STEP_BAR))
+                .overflow_hidden()
+                .child(fill)
                 .tooltip(move |window, cx| kit::wrap_tip(header.clone()).build(window, cx))
                 .when(!current, |el| {
                     el.cursor_pointer()
@@ -951,8 +944,6 @@ impl RequestCards {
         });
         segment_bar::track(n)
             .debug_selector(|| "request-steps".into())
-            .flex_none()
-            .w(px(STEP_BAR_WIDTH))
             .children(sections)
             .into_any_element()
     }
@@ -975,13 +966,28 @@ impl RequestCards {
         let context = Self::card_context(&v);
         let body = self.card_body(&v, window, cx);
         let (p, t) = (v.p, v.t);
+        let pad = if !page || v.collapsed { 12. } else { 16. };
+        // A stepped card's progress bar is a strip along the card's top edge,
+        // its full width, inside the border; its ends follow the corners.
+        let border = if v.flat { 0. } else { 1. };
+        let bar = v.step.filter(|_| !v.collapsed).map(|step| {
+            div()
+                .absolute()
+                .top_0()
+                .left_0()
+                .right_0()
+                .child(Self::step_bar(&v.req, step, CARD_RADIUS - border, &p, cx))
+        });
 
         Some(
             v_flex()
+                .debug_selector(|| "request-card".into())
+                .relative()
                 .w_full()
                 .min_w_0()
-                .p(px(if !page || v.collapsed { 12. } else { 16. }))
-                .rounded(px(12.))
+                .p(px(pad))
+                .when(bar.is_some(), |el| el.pt(px(pad + STEP_BAR)))
+                .rounded(px(CARD_RADIUS))
                 .map(|el| {
                     if v.flat {
                         el.bg(t.pill)
@@ -992,6 +998,7 @@ impl RequestCards {
                 .when_some(context, |el, c| el.child(c.mb_3()))
                 .child(header)
                 .children(body)
+                .children(bar)
                 .into_any_element(),
         )
     }
@@ -1085,13 +1092,8 @@ impl RequestCards {
         let (summary, agent_name, show_agent) = (&v.summary, &v.agent_name, v.show_agent);
         let (p, t) = (v.p, v.t);
         // A question card is headed by the question alone, without the
-        // request's title; a stepped one shows its progress bar in the end
-        // cluster, next to Copy.
+        // request's title.
         let title = (!req.question).then(|| req.title.clone());
-        let bar = v
-            .step
-            .filter(|_| !collapsed)
-            .map(|step| Self::step_bar(req, step, &p, cx));
         let chevron = page.then(|| {
             let k = key.to_string();
             div()
@@ -1215,7 +1217,6 @@ impl RequestCards {
             .flex_none()
             .ml_auto()
             .gap_2()
-            .children(bar)
             .children(copy_text)
             .when(page && !collapsed && show_agent, |el| {
                 el.child(badge(agent_name.clone(), flat, &p, &t))
@@ -1428,6 +1429,14 @@ impl QmtApp {
     pub(crate) fn inbox_step_for_test(&mut self, key: &str, step: usize, cx: &mut Context<Self>) {
         self.inbox_cards
             .update(cx, |cards, cx| cards.go_to_step(key, step, cx));
+    }
+
+    /// Show question `step` of the session pane's card of `key` (the film
+    /// harness).
+    #[cfg(test)]
+    pub(crate) fn session_step_for_test(&mut self, key: &str, step: usize, cx: &mut Context<Self>) {
+        let cards = self.pane.read(cx).cards.clone();
+        cards.update(cx, |cards, cx| cards.go_to_step(key, step, cx));
     }
 
     pub(super) fn render_inbox(

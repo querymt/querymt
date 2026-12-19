@@ -77,17 +77,6 @@ pub(super) fn findable(el: Stateful<Div>) -> AnyElement {
     el.into_any_element()
 }
 
-/// A kit button, found through a wrapper with `id` (test builds only).
-pub(super) fn findable_button(id: &'static str, button: impl IntoElement) -> AnyElement {
-    #[cfg(test)]
-    return findable(div().id(id).child(button));
-    #[cfg(not(test))]
-    {
-        let _ = id;
-        button.into_any_element()
-    }
-}
-
 /// A row found by a name taken from the data (test builds only: the name
 /// is not even made otherwise).
 pub(super) fn findable_row(id: impl FnOnce() -> String, row: Stateful<Div>) -> AnyElement {
@@ -951,14 +940,13 @@ impl QmtApp {
                                 cx.notify();
                             })),
                     )
-                    .child(findable_button(
-                        "mesh-action-ok-target",
+                    .child(
                         kit::button("mesh-action-ok")
                             .danger()
                             .label(label)
                             .debug_selector(|| "mesh-action-ok".into())
                             .on_click(cx.listener(|this, _, _, cx| this.run_mesh_action(cx))),
-                    )),
+                    ),
             );
         Some(self.centered(
             super::agents::modal_scrim("scrim-mesh-action", radii, &p),
