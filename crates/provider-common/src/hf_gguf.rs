@@ -86,6 +86,11 @@ pub(crate) trait RepoLookup {
     fn offline(&self) -> bool {
         false
     }
+
+    /// Offline: the commit the local cache records for the repository's default branch.
+    fn cached_default_commit(&self, _repo: &str) -> Option<String> {
+        None
+    }
 }
 
 /// Lookup under `HF_HUB_OFFLINE`: never asks the Hub.
@@ -98,6 +103,10 @@ impl RepoLookup for OfflineLookup {
 
     fn offline(&self) -> bool {
         true
+    }
+
+    fn cached_default_commit(&self, repo: &str) -> Option<String> {
+        crate::hf_files::cached_commit(&hf_hub::resolve_cache_dir(), repo, "main")
     }
 }
 
@@ -249,8 +258,14 @@ fn expand_and_pin(
     let split = files.len() > 1;
     let loaded = if first_part_only { 1 } else { files.len() };
     let mut revision = None;
-    // Offline the cache resolves every part through the same branch pointer, so the parts still
-    // come from one commit.
+    // Offline the parts come from the cache: read the commit of the default branch once and
+    // fetch every part from that snapshot, so a branch pointer that moves between two parts
+    // cannot mix commits. A remembered pin (a tag's record) is used as it is.
+    if split && lookup.offline() {
+        revision = remembered
+            .map(str::to_string)
+            .or_else(|| lookup.cached_default_commit(repo));
+    }
     if (split || pin_single) && !lookup.offline() {
         match lookup.lookup(repo) {
             Ok(listing) => {
@@ -1540,18 +1555,100 @@ mod tests {
         assert!(hf.finish().is_empty(), "a request was sent offline");
         assert_eq!(offline, online);
 
-        // A split file is not looked up to be pinned: the cache reads every part at one commit.
+        // A split file is not looked up to be pinned: every part is read from the snapshot of
+        // the commit the cache records for the default branch, read once.
+        let cached = CachedOffline::at(Some("a".repeat(40)));
         let files = resolve_core(
             &file_ref(REPO, PART1),
             &unreachable_endpoint(),
             None,
             None,
-            &OfflineLookup,
+            &cached,
             false,
         )
         .unwrap();
         assert_eq!(files.files, [PART1, PART2]);
+        assert_eq!(files.revision, Some("a".repeat(40)));
+        assert_eq!(cached.reads.get(), 1, "the branch pointer is read once");
+        assert_eq!(cached.lookups.get(), 0);
+    }
+
+    /// An offline lookup over a cache whose default branch records `commit`.
+    struct CachedOffline {
+        commit: Option<String>,
+        reads: Cell<u32>,
+        lookups: Cell<u32>,
+    }
+
+    impl CachedOffline {
+        fn at(commit: Option<String>) -> Self {
+            Self {
+                commit,
+                reads: Cell::new(0),
+                lookups: Cell::new(0),
+            }
+        }
+    }
+
+    impl RepoLookup for CachedOffline {
+        fn lookup(&self, _repo: &str) -> Result<RepoListing, String> {
+            self.lookups.set(self.lookups.get() + 1);
+            Err("offline".into())
+        }
+        fn offline(&self) -> bool {
+            true
+        }
+        fn cached_default_commit(&self, _repo: &str) -> Option<String> {
+            self.reads.set(self.reads.get() + 1);
+            self.commit.clone()
+        }
+    }
+
+    #[test]
+    fn offline_split_parts_come_from_one_commit() {
+        // Every part is fetched at the commit read once, not through the branch per part.
+        let cached = CachedOffline::at(Some("b".repeat(40)));
+        let files = resolve_core(
+            &file_ref(REPO, PART2),
+            &unreachable_endpoint(),
+            None,
+            None,
+            &cached,
+            false,
+        )
+        .unwrap();
+        let mut fetched = Vec::new();
+        download_core(&files, &mut |f| {
+            fetched.push(f.revision.clone());
+            Ok(PathBuf::from(&f.file))
+        })
+        .unwrap();
+        assert_eq!(fetched, [Some("b".repeat(40)), Some("b".repeat(40))]);
+        // A cache without the branch pointer leaves the parts unpinned (they are not cached).
+        let empty = CachedOffline::at(None);
+        let files = resolve_core(
+            &file_ref(REPO, PART1),
+            &unreachable_endpoint(),
+            None,
+            None,
+            &empty,
+            false,
+        )
+        .unwrap();
         assert_eq!(files.revision, None);
+        // A single file needs no pin.
+        let single = CachedOffline::at(Some("b".repeat(40)));
+        let files = resolve_core(
+            &file_ref(REPO, "single.gguf"),
+            &unreachable_endpoint(),
+            None,
+            None,
+            &single,
+            false,
+        )
+        .unwrap();
+        assert_eq!(files.revision, None);
+        assert_eq!(single.reads.get(), 0);
     }
 
     #[test]

@@ -56,17 +56,25 @@ pub fn cached_hf_file_at(
 /// The snapshot directory of `revision` (the repository default, `main`, when `None`): the commit
 /// itself when `revision` is a full commit hash, else the commit `refs/<revision>` records.
 fn snapshot_dir(root: &Path, repo: &str, revision: &str) -> Option<PathBuf> {
-    let repo_dir = root.join(format!("models--{}", repo.replace('/', "--")));
+    let commit = cached_commit(root, repo, revision)?;
+    Some(repo_dir(root, repo).join("snapshots").join(commit))
+}
+
+fn repo_dir(root: &Path, repo: &str) -> PathBuf {
+    root.join(format!("models--{}", repo.replace('/', "--")))
+}
+
+/// The commit `revision` names in the cache at `root`: the revision itself when it is a full
+/// commit hash, else the commit the cache records in `refs/<revision>`. `None` when the cache
+/// has no such ref.
+pub(crate) fn cached_commit(root: &Path, repo: &str, revision: &str) -> Option<String> {
     let is_commit = revision.len() == 40 && revision.bytes().all(|b| b.is_ascii_hexdigit());
-    let commit = if is_commit {
-        revision.to_string()
-    } else {
-        std::fs::read_to_string(repo_dir.join("refs").join(revision))
-            .ok()?
-            .trim()
-            .to_string()
-    };
-    Some(repo_dir.join("snapshots").join(commit))
+    if is_commit {
+        return Some(revision.to_string());
+    }
+    let recorded =
+        std::fs::read_to_string(repo_dir(root, repo).join("refs").join(revision)).ok()?;
+    Some(recorded.trim().to_string())
 }
 
 /// Repository-relative paths of the files in the cached snapshot of `revision` (`main` when
