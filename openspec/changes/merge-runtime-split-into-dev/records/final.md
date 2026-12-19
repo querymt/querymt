@@ -78,4 +78,8 @@ macOS: the `zbus-secret-service` and `systemd-credentials` features take effect 
 
 ## Pull-request checks (task 8.6)
 
-(pending)
+Head `ad9736ac1` (pushed; PR #1400 `MERGEABLE`). `gh pr checks 1400`: 39 checks; 31 success, 7 skipped (the native ABI extended, native providers' three provider jobs, the hakari bot, the preview cleanup), 1 failure.
+
+- **The failure: Test Agent / Tests** ([run 50422786612](https://github.com/querymt/querymt/actions/runs/50422786612)). Its tests pass: `7079 tests run: 7079 passed, 29 skipped`, doctests ok. The failing step is "Check repository knowledge corpus", with the 29 findings of the baseline (`records/baseline.md` "Baseline CI"), identical to the local run of stage 6. Its fix is the split change's re-acknowledgement of the knowledge evidence, which the proposal places after this change (no code change may follow it). 8.6's "no failing check" therefore cannot hold for this step without that step; this waits for the user's decision.
+- Runner failures, re-run, not code: Documentation Preview / Deploy Preview failed in "Install dependencies" (`git clone https://github.com/squidfunk/mike.git` failed; it passed on `a682a767f`); re-run of the failed job: success. Test querymt-gpui / Tests and Test qmacp and qmcp / Tests hung in their test step for more than 100 minutes (both passed on `a682a767f`); runs cancelled and the failed jobs re-run: both success (8 and 6 minutes).
+- Linux-only paths (`zbus-secret-service`, `systemd-credentials`): the Linux jobs of Test Agent (Clippy, Standalone upper and lower, Tests) build them; no failure there, so no fix is listed.
