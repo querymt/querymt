@@ -199,6 +199,10 @@ pub(crate) struct ModelCacheKey {
     pub lora_paths: Box<[PathBuf]>,
     /// No projector is loaded (`text_only`): the cached multimodal context follows it.
     pub text_only: bool,
+    /// The `revision` a projector is fetched at (`mmproj_path` or the one found in the model's
+    /// repository). A model given by a local path keeps its path when only the revision
+    /// changes, so without this a cache hit would keep the projector of the old revision.
+    pub projector_revision: Option<String>,
 }
 
 /// Load params for the target model, and what a fit decided.
@@ -1307,6 +1311,10 @@ fn cache_key(
             .or(cfg.n_gpu_layers),
         lora_paths: lora_paths.into(),
         text_only: cfg.text_only.unwrap_or(false),
+        projector_revision: cfg
+            .revision
+            .clone()
+            .filter(|_| !cfg.text_only.unwrap_or(false)),
     }
 }
 
@@ -2536,6 +2544,7 @@ mod tests {
             load: LoadOptions::default(),
             shard_paths: Box::default(),
             text_only: false,
+            projector_revision: None,
         };
         let mut other = base.clone();
         other.placement = placement_for(r#""tensor_split":[1,1]"#);
@@ -2630,6 +2639,27 @@ mod tests {
         );
     }
 
+    /// A local model with a Hugging Face projector: only the revision tells the projectors of
+    /// two revisions apart, so it is part of the key; with `text_only` no projector is loaded
+    /// and the revision does not matter.
+    #[test]
+    fn cache_key_distinguishes_the_projector_revision() {
+        let with = |revision: Option<&str>, text_only: Option<bool>| {
+            let mut cfg = base_config();
+            cfg.model = "/models/local.gguf".into();
+            cfg.mmproj_path = Some("hf:o/r:mmproj-F16.gguf".into());
+            cfg.revision = revision.map(str::to_string);
+            cfg.text_only = text_only;
+            key_for(&cfg, &[])
+        };
+        let a = "29b3d2c34632b7d5f2df1a915c00cba1657d00b2";
+        let b = "8078d149286eec7193795413b9e0643da6d11fa1";
+        assert_ne!(with(Some(a), None), with(Some(b), None));
+        assert_ne!(with(Some(a), None), with(None, None));
+        assert_eq!(with(Some(a), None), with(Some(a), None));
+        assert_eq!(with(Some(a), Some(true)), with(Some(b), Some(true)));
+    }
+
     #[test]
     fn cache_key_distinguishes_bundled_mtp() {
         let base = ModelCacheKey {
@@ -2644,6 +2674,7 @@ mod tests {
             load: LoadOptions::default(),
             shard_paths: Box::default(),
             text_only: false,
+            projector_revision: None,
         };
         let mut with_mtp = base.clone();
         with_mtp.load_mtp = true;
