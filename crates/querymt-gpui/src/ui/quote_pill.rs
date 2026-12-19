@@ -37,6 +37,8 @@ pub(super) fn pill(
     let (hover, text) = (p.card_hover, p.text);
     let button = h_flex()
         .id("quote-pill")
+        // Findable by a film scene (inert in a release build).
+        .test_support()
         .debug_selector(|| "quote-pill".into())
         .h(px(28.))
         .px(px(10.))

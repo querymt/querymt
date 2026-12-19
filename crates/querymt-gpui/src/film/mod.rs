@@ -1119,10 +1119,57 @@ fn element_id(id: &str) -> gpui_kit::ElementId {
     }
 }
 
-/// A click, hover or scroll at a point, as raw mouse events.
-fn dispatch_at(window: &mut gpui_kit::Window, cx: &mut gpui_kit::App, at: [f32; 2], what: &Action) {
-    let position = point(px(at[0]), px(at[1]));
+/// A drag of the left button from `from` to `to`, as raw mouse events with a
+/// frame drawn after each: a drag hit-tests what the last frame painted.
+fn drag(film: &mut Film, handle: AnyWindowHandle, from: [f32; 2], to: [f32; 2]) {
+    let at = |p: [f32; 2]| point(px(p[0]), px(p[1]));
     let modifiers = Modifiers::default();
+    let events = [
+        PlatformInput::MouseMove(MouseMoveEvent {
+            position: at(from),
+            pressed_button: None,
+            modifiers,
+        }),
+        PlatformInput::MouseDown(MouseDownEvent {
+            button: MouseButton::Left,
+            position: at(from),
+            modifiers,
+            click_count: 1,
+            first_mouse: false,
+        }),
+        PlatformInput::MouseMove(MouseMoveEvent {
+            position: at(to),
+            pressed_button: Some(MouseButton::Left),
+            modifiers,
+        }),
+        PlatformInput::MouseUp(MouseUpEvent {
+            button: MouseButton::Left,
+            position: at(to),
+            modifiers,
+            click_count: 1,
+        }),
+    ];
+    for event in events {
+        film.with_window(handle, |window, cx| {
+            window.dispatch_event(event, cx);
+        });
+        film.draw(handle);
+    }
+}
+
+/// A click, right click, hover or scroll at a point, as raw mouse events;
+/// `alt`: Alt (Option) is held.
+fn dispatch_at(
+    window: &mut gpui_kit::Window,
+    cx: &mut gpui_kit::App,
+    (at, alt): ([f32; 2], bool),
+    what: &Action,
+) {
+    let position = point(px(at[0]), px(at[1]));
+    let modifiers = Modifiers {
+        alt,
+        ..Modifiers::default()
+    };
     let mut send = |event: PlatformInput| {
         window.dispatch_event(event, cx);
     };
@@ -1131,17 +1178,22 @@ fn dispatch_at(window: &mut gpui_kit::Window, cx: &mut gpui_kit::App, at: [f32; 
         pressed_button: None,
         modifiers,
     }));
+    let button = if matches!(what, Action::RightClick(_)) {
+        MouseButton::Right
+    } else {
+        MouseButton::Left
+    };
     match what {
-        Action::Click(_) => {
+        Action::Click(_) | Action::RightClick(_) => {
             send(PlatformInput::MouseDown(MouseDownEvent {
-                button: MouseButton::Left,
+                button,
                 position,
                 modifiers,
                 click_count: 1,
                 first_mouse: false,
             }));
             send(PlatformInput::MouseUp(MouseUpEvent {
-                button: MouseButton::Left,
+                button,
                 position,
                 modifiers,
                 click_count: 1,
@@ -1453,12 +1505,40 @@ fn apply_step(
             let (rect, placement) = resolve(film, target);
             event = place_event(event, target, rect, placement);
             let handle = film.handle_of(step.window);
+            let alt = step.alt;
             film.with_window(handle, |window, cx| match target {
+                // Alt needs the modifiers of raw events.
+                Target::Id(_) if alt => dispatch_at(window, cx, (centre(rect), alt), &step.action),
                 Target::Id(id) if click => window.click(element_id(id), cx),
                 Target::Id(id) => window.hover(element_id(id), cx),
-                Target::Selector(_) => dispatch_at(window, cx, centre(rect), &step.action),
-                Target::Point { point } => dispatch_at(window, cx, *point, &step.action),
+                Target::Selector(_) => dispatch_at(window, cx, (centre(rect), alt), &step.action),
+                Target::Point { point } => dispatch_at(window, cx, (*point, alt), &step.action),
             });
+        }
+        Action::RightClick(target) => {
+            event.kind = "right_click".into();
+            let (rect, placement) = resolve(film, target);
+            event = place_event(event, target, rect, placement);
+            let at = match target {
+                Target::Point { point } => *point,
+                _ => centre(rect),
+            };
+            let handle = film.handle_of(step.window);
+            film.with_window(handle, |window, cx| {
+                dispatch_at(window, cx, (at, false), &step.action)
+            });
+        }
+        Action::Drag(spec) => {
+            event.kind = "drag".into();
+            let (from, _) = resolve(film, &spec.from);
+            let (rect, placement) = resolve(film, &spec.to);
+            event = place_event(event, &spec.to, rect, placement);
+            let at = |target: &Target, rect: [f32; 4]| match target {
+                Target::Point { point } => *point,
+                _ => centre(rect),
+            };
+            let handle = film.handle_of(step.window);
+            drag(film, handle, at(&spec.from, from), at(&spec.to, rect));
         }
         Action::Scroll(spec) => {
             event.kind = "scroll".into();
@@ -1471,8 +1551,8 @@ fn apply_step(
                     ScrollDelta::Pixels(point(px(spec.dx), px(spec.dy))),
                     cx,
                 ),
-                Target::Selector(_) => dispatch_at(window, cx, centre(rect), &step.action),
-                Target::Point { point } => dispatch_at(window, cx, *point, &step.action),
+                Target::Selector(_) => dispatch_at(window, cx, (centre(rect), false), &step.action),
+                Target::Point { point } => dispatch_at(window, cx, (*point, false), &step.action),
             });
         }
         Action::QuickOpen => {

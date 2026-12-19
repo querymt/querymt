@@ -1,0 +1,97 @@
+# Previews of quoting an agent reply (change `add-message-quotes`): the
+# Quote pill with its tooltip, the text menu with the Quote items, and the
+# list of pending quotes with one commented and one plain quote.
+version = 1
+name = "message-quotes"
+fps = 30
+size = [1280, 800]
+theme = "dark"
+accent = "orange"
+# 129: the pill and its tooltip; 210: the list with a commented and a plain
+# quote; 258: the text menu with the Quote items.
+stills = [129, 210, 258]
+
+[world]
+kind = "fixture"
+agent_title = "qmtcode"
+cwd = "/workspace/demo"
+model = "anthropic:claude-sonnet-4-5"
+models = [{ id = "anthropic:claude-sonnet-4-5", label = "Claude Sonnet 4.5", provider = "anthropic" }]
+session = { id = "film", title = "Cache store" }
+
+[[step]]
+at = 0.3
+click = "composer-input"
+
+[[step]]
+after = 0.1
+type = "Which store should the cache layer use?"
+cps = 60
+
+[[step]]
+after = 0.1
+press = "enter"
+
+[[step]]
+after = 0.1
+state = "running"
+
+[[step]]
+after = 0.1
+stream = """Should the cache live in SQLite or in Postgres?
+
+SQLite keeps everything in one file and needs no server.
+
+Postgres handles many writers at once and is already deployed."""
+wps = 40
+
+[[step]]
+after = 0.1
+end_turn = "end_turn"
+
+[[step]]
+at = 3.0
+drag = { from = { at = [356, 158] }, to = { at = [641, 158] } }
+caption = "Select part of a reply"
+
+[[step]]
+at = 3.3
+hover = "quote-pill"
+
+[[step]]
+at = 4.5
+click = "quote-pill"
+alt = true
+caption = "Alt+click: a quote without a comment"
+
+[[step]]
+at = 5.0
+drag = { from = { at = [356, 192] }, to = { at = [702, 192] } }
+
+[[step]]
+at = 5.4
+# A raw click: the pill is drawn under the end of the selection.
+click = { at = [741, 221] }
+caption = "Click: a quote with a comment"
+
+[[step]]
+at = 5.6
+type = "No server to run, so SQLite fits."
+cps = 40
+
+[[step]]
+at = 7.2
+press = "escape"
+
+[[step]]
+at = 7.5
+drag = { from = { at = [356, 227] }, to = { at = [751, 227] } }
+
+[[step]]
+at = 7.9
+right_click = { at = [550, 227] }
+caption = "Or from the text menu"
+
+[[step]]
+at = 9.0
+end = true
