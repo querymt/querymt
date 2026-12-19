@@ -1,5 +1,6 @@
-//! The transcript's right-click menu: Copy (with a selection) and Select
-//! all on text, and Open link / Copy link on a link.
+//! The transcript's right-click menu: Copy (with a selection), Quote and
+//! Quote with comment (with a selection that ends in an agent reply) and
+//! Select all on text, and Open link / Copy link on a link.
 //!
 //! It opens on the right button's release: a link only reports itself then
 //! (to [`TextView::on_link_click`]), and the menu needs to know whether it
@@ -12,6 +13,8 @@ use gpui_kit::component::Icon;
 use gpui_kit::component::menu::{PopupMenu, PopupMenuItem};
 use gpui_kit::component::text::TextViewState;
 use gpui_kit::*;
+
+use super::session_pane::SessionPane;
 
 struct OpenMenu {
     /// The text view it belongs to, by its id in `window`.
@@ -38,12 +41,13 @@ pub(super) enum MenuLink {
 }
 
 /// Open the menu of text view `view` (whose state is `state`) at `at`; `link`
-/// is the link it was opened on.
+/// is the link it was opened on, `quote` the pane that quotes the selection
+/// when it ends in this view and the view is an agent reply.
 pub(crate) fn open(
     view: SharedString,
     state: Entity<TextViewState>,
     at: Point<Pixels>,
-    link: Option<MenuLink>,
+    (link, quote): (Option<MenuLink>, Option<WeakEntity<SessionPane>>),
     window: &mut Window,
     cx: &mut App,
 ) {
@@ -92,13 +96,31 @@ pub(crate) fn open(
                 .separator();
         }
         if !selected.trim().is_empty() {
+            let copy = selected.clone();
             menu = menu.item(
                 PopupMenuItem::new("Copy")
                     .icon(Icon::new(IconName::Copy))
                     .on_click(move |_, _, cx| {
-                        cx.write_to_clipboard(ClipboardItem::new_string(selected.clone()))
+                        cx.write_to_clipboard(ClipboardItem::new_string(copy.clone()))
                     }),
             );
+            if let Some(pane) = &quote {
+                // "Quote" as Alt+click on the pill, "Quote with comment"
+                // as a plain click.
+                let item = |label: &'static str, comment: bool| {
+                    let (pane, text) = (pane.clone(), selected.clone());
+                    PopupMenuItem::new(label)
+                        .icon(Icon::new(IconName::Quote))
+                        .on_click(move |_, window, cx| {
+                            let _ =
+                                pane.update(cx, |pane, cx| pane.quote(&text, comment, window, cx));
+                            TextSelection::clear(window, cx);
+                        })
+                };
+                menu = menu
+                    .item(item("Quote", false))
+                    .item(item("Quote with comment", true));
+            }
         }
         menu.item(
             PopupMenuItem::new("Select all")
@@ -171,7 +193,7 @@ pub(crate) fn link_click(
                     view.clone(),
                     state,
                     click.up.position,
-                    Some(MenuLink::Url(url.clone())),
+                    (Some(MenuLink::Url(url.clone())), None),
                     window,
                     cx,
                 );

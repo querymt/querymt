@@ -14,6 +14,14 @@ pub(crate) struct QuoteComment {
     _edits: Subscription,
 }
 
+impl QuoteComment {
+    /// The comment input has the keyboard (tests).
+    #[cfg(test)]
+    pub(crate) fn is_focused(&self, window: &Window, cx: &App) -> bool {
+        Focusable::focus_handle(&self.input, cx).is_focused(window)
+    }
+}
+
 impl SessionPane {
     /// Add `text` as a pending quote of the shown session. With `comment`,
     /// the quotes list opens with the new quote's comment focused; without,

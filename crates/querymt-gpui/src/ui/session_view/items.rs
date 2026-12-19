@@ -857,6 +857,7 @@ pub(super) fn agent_message(
                 } else {
                     rc.references.clone()
                 })
+                .quotable(rc.quotable.then(|| rc.weak.clone()))
                 .motion(md::stream_motion(rc.stream_fade)),
         )
         .when_some(actions, |el, stats| {

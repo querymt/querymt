@@ -247,21 +247,26 @@ impl LinkMenu {
                                 self.id.clone(),
                                 state,
                                 click.up.position,
-                                Some(MenuLink::Session {
-                                    id,
-                                    open: Box::new(move |cx| {
-                                        if references.summary(&open_id, cx).is_some_and(|target| {
-                                            target.agent_id == agent
-                                                && target
-                                                    .remote
-                                                    .as_ref()
-                                                    .map(|r| r.node_id.as_str())
-                                                    == owner.as_deref()
-                                        }) {
-                                            references.open(&open_id, cx);
-                                        }
+                                (
+                                    Some(MenuLink::Session {
+                                        id,
+                                        open: Box::new(move |cx| {
+                                            if references.summary(&open_id, cx).is_some_and(
+                                                |target| {
+                                                    target.agent_id == agent
+                                                        && target
+                                                            .remote
+                                                            .as_ref()
+                                                            .map(|r| r.node_id.as_str())
+                                                            == owner.as_deref()
+                                                },
+                                            ) {
+                                                references.open(&open_id, cx);
+                                            }
+                                        }),
                                     }),
-                                }),
+                                    None,
+                                ),
                                 window,
                                 cx,
                             );
@@ -893,6 +898,10 @@ struct KeptInner {
     find: Option<FindQuery>,
     /// Bumped whenever `find` changes, so views repaint their highlights.
     find_generation: u64,
+    /// The quotable view the left button was last released in, since the
+    /// last press: it holds the end of the selection and draws the Quote
+    /// pill (design D4).
+    quote_end: Option<SharedString>,
 }
 
 /// What find in session paints into the kept views (design D1).
@@ -1018,7 +1027,18 @@ impl Kept {
             motion: None,
             sources: self.0.borrow().sources.clone(),
             references: None,
+            quote: None,
         }
+    }
+
+    /// The view that draws the Quote pill: `id` holds the end of the
+    /// selection, or none does.
+    fn set_quote_end(&self, id: Option<SharedString>) {
+        self.0.borrow_mut().quote_end = id;
+    }
+
+    fn is_quote_end(&self, id: &str) -> bool {
+        self.0.borrow().quote_end.as_deref() == Some(id)
     }
 
     /// Paint `query` into every view, or remove every highlight with
@@ -1233,6 +1253,9 @@ pub struct KeptMarkdown {
     motion: Option<TextViewMotion>,
     sources: SourceShown,
     references: Option<ReferenceLinks>,
+    /// The pane that quotes a selection of this view (an agent reply in a
+    /// session that takes prompts).
+    quote: Option<WeakEntity<super::session_pane::SessionPane>>,
 }
 
 impl KeptMarkdown {
@@ -1249,6 +1272,16 @@ impl KeptMarkdown {
 
     pub(super) fn session_references(mut self, references: Option<ReferenceLinks>) -> Self {
         self.references = references;
+        self
+    }
+
+    /// Its selection can be quoted into `pane`'s session (Quote pill and
+    /// menu items); `None` keeps it plain.
+    pub(super) fn quotable(
+        mut self,
+        pane: Option<WeakEntity<super::session_pane::SessionPane>>,
+    ) -> Self {
+        self.quote = pane;
         self
     }
 }
@@ -1279,6 +1312,17 @@ impl RenderOnce for KeptMarkdown {
             .map_or(&self.text, |prepared| &prepared.markdown);
         let state = self.kept.state(&self.id, text, cx);
         let menu = super::text_menu::menu_for(&self.id, window, cx);
+        let quote = self.quote.clone();
+        if quote.is_some() {
+            // The pill sits at the caret box of the selection's end, which
+            // only a hit-testable view keeps.
+            state.update(cx, |state, cx| state.set_hit_testable(true, cx));
+        }
+        let pill = quote
+            .clone()
+            .filter(|_| self.kept.is_quote_end(&self.id))
+            .and_then(|pane| super::quote_pill::pill(&state, pane, &self.p, cx));
+        let (kept, end_id) = (self.kept.clone(), self.id.clone());
         // The state stores the link handler: it holds the state weakly.
         let id = self.id.clone();
         let links = LinkMenu {
@@ -1302,14 +1346,42 @@ impl RenderOnce for KeptMarkdown {
             Some(motion) => view.motion(motion),
             None => view,
         };
+        // A press starts a new selection; its release in a quotable view
+        // puts the end there (capture: the text view handles the events).
+        let quote_kept = kept.clone();
+        let quotable = quote.is_some();
+        // The menu quotes only a selection that ends in this view.
+        let (menu_kept, menu_id) = (kept.clone(), id.clone());
+        let selector = format!("md-{id}");
         // The right button elsewhere on the text opens it without one.
         div()
+            .debug_selector(move || selector)
             .child(view)
+            .capture_any_mouse_down(move |ev, _, _| {
+                if ev.button == MouseButton::Left {
+                    kept.set_quote_end(None);
+                }
+            })
+            .capture_any_mouse_up(move |ev, window, _| {
+                if ev.button == MouseButton::Left && quotable {
+                    quote_kept.set_quote_end(Some(end_id.clone()));
+                    window.refresh();
+                }
+            })
             .on_mouse_up(MouseButton::Right, move |ev, window, cx| {
                 cx.stop_propagation();
-                super::text_menu::open(id.clone(), state.clone(), ev.position, None, window, cx);
+                let quote = quote.clone().filter(|_| menu_kept.is_quote_end(&menu_id));
+                super::text_menu::open(
+                    id.clone(),
+                    state.clone(),
+                    ev.position,
+                    (None, quote),
+                    window,
+                    cx,
+                );
             })
             .children(menu)
+            .children(pill)
     }
 }
 

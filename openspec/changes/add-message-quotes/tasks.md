@@ -39,19 +39,19 @@ Scenarios are `desktop-message-quotes / <Scenario name>`.
 
 ## 4. Floating Quote pill
 
-- [ ] 4.1 Mark agent replies as quotable (`items::agent_message` -> `KeptMarkdown`, with the session key). In `Kept`, track per frame the views with a selection, including `selectable` blocks as non-quotable. Draw the pill from the view that holds the end, per design D4: `deferred(anchored())` at the end's caret box, `keep_text_selection`, hidden while `is_selecting`. Covers:
+- [x] 4.1 Mark agent replies as quotable (`items::agent_message` -> `KeptMarkdown`, with the session key). In `Kept`, track per frame the views with a selection, including `selectable` blocks as non-quotable. Draw the pill from the view that holds the end, per design D4: `deferred(anchored())` at the end's caret box, `keep_text_selection`, hidden while `is_selecting`. Covers:
   - "Selecting part of a reply shows the Quote button";
   - "No Quote button while dragging";
   - "No Quote button for a user message";
   - "Quote button goes with the selection".
 
   Verify with tests in `src/ui/md.rs`'s selection test module (`open_doc`-style rig with a quotable view and a plain one): `selecting_part_of_a_reply_shows_the_quote_button` (the `quote-pill` bounds sit below the selection's last line), `no_quote_button_while_dragging` (mouse down and move without up), `no_quote_button_for_a_user_message`, `quote_button_goes_with_the_selection`, and `a_selection_ending_in_a_tool_card_shows_no_quote_button`.
-- [ ] 4.2 Add the tooltip `kit::tip_with_stroke("Quote without comment", "alt")` (design D4) and check that `Keystroke::parse("alt")` gives a modifier-only hint. If it does not, build the `Kbd` from `Modifiers::alt()`. Covers "Tooltip on the Quote button". Verify with `tooltip_on_the_quote_button`, which hovers the pill and asserts the tooltip text and the Alt hint ("⌥" with the mac platform flag, "Alt" otherwise).
-- [ ] 4.3 Handle the click (design D4): without Alt, add the quote, open the list and focus the comment. With Alt, only add it. Both then clear the selection. Hide the pill in read-only sessions. Covers "Click on the Quote button", "Alt+click on the Quote button" and "Read-only session" (pill part). Verify with pane tests `click_on_the_quote_button` (store text equals `TextSelection::selected_text` trimmed, `quotes-panel` shown, comment focused), `alt_click_on_the_quote_button` (count 1, no panel, focus unchanged) and `read_only_session_offers_no_quote_pill`.
+- [x] 4.2 Add the tooltip `kit::tip_with_stroke("Quote without comment", "alt")` (design D4) and check that `Keystroke::parse("alt")` gives a modifier-only hint. If it does not, build the `Kbd` from `Modifiers::alt()`. Covers "Tooltip on the Quote button". Verify with `tooltip_on_the_quote_button`, which hovers the pill and asserts the tooltip text and the Alt hint ("⌥" with the mac platform flag, "Alt" otherwise).
+- [x] 4.3 Handle the click (design D4): without Alt, add the quote, open the list and focus the comment. With Alt, only add it. Both then clear the selection. Hide the pill in read-only sessions. Covers "Click on the Quote button", "Alt+click on the Quote button" and "Read-only session" (pill part). Verify with pane tests `click_on_the_quote_button` (store text equals `TextSelection::selected_text` trimmed, `quotes-panel` shown, comment focused), `alt_click_on_the_quote_button` (count 1, no panel, focus unchanged) and `read_only_session_offers_no_quote_pill`.
 
 ## 5. Context menu
 
-- [ ] 5.1 Pass a `QuoteTarget` to `text_menu::open` from quotable views (design D5). Insert "Quote" and "Quote with comment" after "Copy". Covers:
+- [x] 5.1 Pass a `QuoteTarget` to `text_menu::open` from quotable views (design D5). Insert "Quote" and "Quote with comment" after "Copy". Covers:
   - "Context menu on a selected reply";
   - "Quote from the context menu";
   - "Quote with comment from the context menu";

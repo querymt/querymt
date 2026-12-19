@@ -73,6 +73,7 @@ impl SessionPane {
                 pane: cx.entity().downgrade(),
                 session: skey,
             }),
+            quotable: view.access.is_none(),
             tool_content: open.supports_tool_content(),
             developer: store.prefs().developer_mode,
             rem: window.rem_size(),

@@ -200,6 +200,8 @@ pub(super) struct RenderCtx {
     pub(super) stream_fade: bool,
     pub(super) md: md::Kept,
     pub(super) references: Option<md::ReferenceLinks>,
+    /// The session takes prompts: agent replies can be quoted.
+    pub(super) quotable: bool,
     /// The agent returns complete tool content a load shortened.
     pub(super) tool_content: bool,
     /// Developer mode: message metadata, `exit 0` of shell calls.
