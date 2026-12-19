@@ -349,11 +349,12 @@ fn decode_webp_rgb(data: &[u8]) -> Result<(u32, u32, Vec<u8>), LLMError> {
 ///
 /// On Linux that is the number of physical cores: the distinct
 /// `/sys/devices/system/cpu/cpuN/topology/thread_siblings` sets
-/// (`common_cpu_get_num_physical_cores`). Elsewhere, or when sysfs cannot be read, it is
+/// (`common_cpu_get_num_physical_cores`), and on a hybrid Intel CPU only the performance
+/// cores, see [`linux_num_math`]. Elsewhere, or when sysfs cannot be read, it is
 /// llama.cpp's fallback: all logical CPUs up to 4, else half of them.
 fn cpu_num_math() -> i32 {
     #[cfg(target_os = "linux")]
-    if let Some(cores) = linux_physical_cores(std::path::Path::new("/sys/devices/system/cpu")) {
+    if let Some(cores) = linux_num_math(Path::new("/sys/devices")) {
         return cores;
     }
     let logical = std::thread::available_parallelism().map_or(0, usize::from);
@@ -369,19 +370,45 @@ fn fallback_num_math(logical: usize) -> i32 {
     }
 }
 
-/// Physical cores under `cpu_dir`: the distinct `thread_siblings` masks of `cpu0`, `cpu1`, ...
-/// up to the first CPU without one, as llama.cpp counts them. `None` when there is none.
+/// Math CPUs from sysfs under `devices` (`/sys/devices`). `None` when there are none.
+///
+/// A hybrid Intel CPU lists its performance and efficiency cores in `cpu_core/cpus` and
+/// `cpu_atom/cpus`. llama.cpp (x86-64 Linux, CPUID hybrid flag) pins itself to each CPU and
+/// counts the non-Atom cores, one per hyperthread pair: efficiency cores harm lockstep
+/// threading. Here that is the physical cores among the `cpu_core` CPUs. Every other CPU
+/// counts all physical cores (`common_cpu_get_num_physical_cores`).
 #[cfg(any(target_os = "linux", test))]
-fn linux_physical_cores(cpu_dir: &Path) -> Option<i32> {
+fn linux_num_math(devices: &Path) -> Option<i32> {
+    let cpu_dir = devices.join("system/cpu");
+    let read = |path: PathBuf| std::fs::read_to_string(path).ok();
+    let performance = read(devices.join("cpu_core/cpus"))
+        .filter(|_| devices.join("cpu_atom/cpus").exists())
+        .and_then(|list| parse_cpu_list(&list));
+    let cpus: Box<dyn Iterator<Item = usize>> = match performance {
+        Some(cpus) => Box::new(cpus.into_iter()),
+        // cpu0, cpu1, ... up to the first CPU without a topology, as llama.cpp reads them.
+        None => Box::new(0..),
+    };
     let mut siblings = std::collections::HashSet::new();
-    for cpu in 0.. {
-        let path = cpu_dir.join(format!("cpu{cpu}/topology/thread_siblings"));
-        let Ok(mask) = std::fs::read_to_string(path) else {
+    for cpu in cpus {
+        let Some(mask) = read(cpu_dir.join(format!("cpu{cpu}/topology/thread_siblings"))) else {
             break;
         };
         siblings.insert(mask.lines().next().unwrap_or_default().to_string());
     }
     i32::try_from(siblings.len()).ok().filter(|&n| n > 0)
+}
+
+/// A sysfs CPU list (`0-7,16,18-19`). `None` when it is malformed or empty.
+#[cfg(any(target_os = "linux", test))]
+fn parse_cpu_list(list: &str) -> Option<Vec<usize>> {
+    let mut cpus = Vec::new();
+    for range in list.trim().split(',').filter(|range| !range.is_empty()) {
+        let (first, last) = range.split_once('-').unwrap_or((range, range));
+        let (first, last) = (first.parse::<usize>().ok()?, last.parse::<usize>().ok()?);
+        cpus.extend(first..=last);
+    }
+    (!cpus.is_empty()).then_some(cpus)
 }
 
 /// The image token budget a projector that needs non-causal attention gets: `n_ubatch`, when
@@ -518,18 +545,73 @@ mod tests {
         ))
     }
 
-    /// A fake `/sys/devices/system/cpu` with one `thread_siblings` mask per CPU.
-    fn physical_cores_of(name: &str, masks: &[&str]) -> Option<i32> {
+    /// Math CPUs of a fake `/sys/devices` with one `thread_siblings` mask per CPU and,
+    /// for a hybrid CPU, the `cpu_core` and `cpu_atom` lists.
+    fn num_math_of(name: &str, masks: &[&str], hybrid: Option<(&str, &str)>) -> Option<i32> {
         let dir = std::env::temp_dir().join(format!("qmt-cpu-{name}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         for (cpu, mask) in masks.iter().enumerate() {
-            let topology = dir.join(format!("cpu{cpu}/topology"));
+            let topology = dir.join(format!("system/cpu/cpu{cpu}/topology"));
             std::fs::create_dir_all(&topology).unwrap();
             std::fs::write(topology.join("thread_siblings"), format!("{mask}\n")).unwrap();
         }
-        let cores = linux_physical_cores(&dir);
+        if let Some((core, atom)) = hybrid {
+            for (pmu, list) in [("cpu_core", core), ("cpu_atom", atom)] {
+                std::fs::create_dir_all(dir.join(pmu)).unwrap();
+                std::fs::write(dir.join(pmu).join("cpus"), format!("{list}\n")).unwrap();
+            }
+        }
+        let cores = linux_num_math(&dir);
         let _ = std::fs::remove_dir_all(&dir);
         cores
+    }
+
+    fn physical_cores_of(name: &str, masks: &[&str]) -> Option<i32> {
+        num_math_of(name, masks, None)
+    }
+
+    /// An Alder Lake i9-12900K: 8 performance cores with 2 threads (cpu0-15, siblings
+    /// adjacent) and 8 efficiency cores (cpu16-23). llama.cpp counts 8.
+    #[test]
+    fn hybrid_intel_counts_only_performance_cores() {
+        let mut masks: Vec<String> = (0..16)
+            .map(|cpu| format!("{:06x}", 3u32 << (cpu & !1)))
+            .collect();
+        masks.extend((16..24).map(|cpu| format!("{:06x}", 1u32 << cpu)));
+        let masks: Vec<&str> = masks.iter().map(String::as_str).collect();
+        assert_eq!(
+            num_math_of("hybrid", &masks, Some(("0-15", "16-23"))),
+            Some(8)
+        );
+        assert_eq!(
+            physical_cores_of("hybrid-all", &masks),
+            Some(16),
+            "all physical cores"
+        );
+        // Without an efficiency-core list the CPU is not hybrid.
+        let dir = std::env::temp_dir().join(format!("qmt-cpu-core-only-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("cpu_core")).unwrap();
+        std::fs::write(dir.join("cpu_core/cpus"), "0-1\n").unwrap();
+        for cpu in 0..4 {
+            let topology = dir.join(format!("system/cpu/cpu{cpu}/topology"));
+            std::fs::create_dir_all(&topology).unwrap();
+            std::fs::write(
+                topology.join("thread_siblings"),
+                format!("{:x}\n", 1 << cpu),
+            )
+            .unwrap();
+        }
+        assert_eq!(linux_num_math(&dir), Some(4));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn cpu_lists_parse_like_sysfs() {
+        assert_eq!(parse_cpu_list("0-3\n"), Some(vec![0, 1, 2, 3]));
+        assert_eq!(parse_cpu_list("0-1,4,6-7"), Some(vec![0, 1, 4, 6, 7]));
+        assert_eq!(parse_cpu_list("\n"), None);
+        assert_eq!(parse_cpu_list("0-x"), None);
     }
 
     #[test]
