@@ -1347,10 +1347,10 @@
       <ul class="md-nav__list">
         
           <li class="md-nav__item">
-  <a href="#1-agentconfig" class="md-nav__link">
+  <a href="#1-kernelcontext" class="md-nav__link">
     <span class="md-ellipsis">
       <span class="md-typeset">
-        1. AgentConfig
+        1. KernelContext
       </span>
     </span>
   </a>
@@ -2052,6 +2052,33 @@
 
                 
               
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="./extensions/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Extension Packages (Internals)
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
             </ul>
           </nav>
         
@@ -2149,7 +2176,7 @@
         SA1[Session Actor] &amp; SA2[Session Actor] &amp; SA3[Session Actor]
         SA1 &amp; SA2 &amp; SA3 --&gt; AC
 
-        AC["AgentConfig&lt;br/&gt;(Shared State)"]
+        AC["KernelContext&lt;br/&gt;(Shared State)"]
 
         AC --&gt; MW &amp; TR &amp; PS
 
@@ -2158,7 +2185,7 @@
         PS[Provider System]
     end</code></pre>
 <h3 id="core-components">Core Components</h3>
-<h4 id="1-agentconfig">1. AgentConfig</h4>
+<h4 id="1-kernelcontext">1. KernelContext</h4>
 <p>The central configuration structure containing:
 - <strong>Provider</strong>: LLM provider configuration (Anthropic, OpenAI, etc.)
 - <strong>Tool Registry</strong>: Available tools (built-in, MCP, provider-specific)

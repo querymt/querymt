@@ -2242,10 +2242,10 @@
       <ul class="md-nav__list">
         
           <li class="md-nav__item">
-  <a href="#agentconfig" class="md-nav__link">
+  <a href="#kernelcontext" class="md-nav__link">
     <span class="md-ellipsis">
       <span class="md-typeset">
-        AgentConfig
+        KernelContext
       </span>
     </span>
   </a>
@@ -2335,6 +2335,17 @@
     <span class="md-ellipsis">
       <span class="md-typeset">
         RPC Messages
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#capabilities-and-extension-methods" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Capabilities and extension methods
       </span>
     </span>
   </a>
@@ -2559,6 +2570,33 @@
 
                 
               
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../extensions/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Extension Packages (Internals)
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
             </ul>
           </nav>
         
@@ -2668,7 +2706,7 @@
 <a id="__codelineno-0-5" name="__codelineno-0-5"></a>│   ├── AgentSession # Per-session interface
 <a id="__codelineno-0-6" name="__codelineno-0-6"></a>│   ── callbacks    # Callback types
 <a id="__codelineno-0-7" name="__codelineno-0-7"></a>── agent            # Agent core types
-<a id="__codelineno-0-8" name="__codelineno-0-8"></a>│   ├── AgentConfig  # Shared configuration
+<a id="__codelineno-0-8" name="__codelineno-0-8"></a>│   ├── KernelContext  # Shared configuration
 <a id="__codelineno-0-9" name="__codelineno-0-9"></a>│   ├── SessionActor # Session runtime
 <a id="__codelineno-0-10" name="__codelineno-0-10"></a>│   ── handle       # AgentHandle trait
 <a id="__codelineno-0-11" name="__codelineno-0-11"></a>── acp              # Agent Client Protocol
@@ -3503,7 +3541,7 @@
 </tbody>
 </table>
 <h2 id="configuration-types">Configuration Types</h2>
-<h3 id="agentconfig">AgentConfig</h3>
+<h3 id="kernelcontext">KernelContext</h3>
 <div class="highlight"><table class="highlighttable"><tr><td class="linenos"><div class="linenodiv"><pre><span></span><span class="normal"><a href="#__codelineno-28-1"> 1</a></span>
 <span class="normal"><a href="#__codelineno-28-2"> 2</a></span>
 <span class="normal"><a href="#__codelineno-28-3"> 3</a></span>
@@ -3518,7 +3556,7 @@
 <span class="normal"><a href="#__codelineno-28-12">12</a></span>
 <span class="normal"><a href="#__codelineno-28-13">13</a></span>
 <span class="normal"><a href="#__codelineno-28-14">14</a></span>
-<span class="normal"><a href="#__codelineno-28-15">15</a></span></pre></div></td><td class="code"><div><pre><span></span><code><a id="__codelineno-28-1" name="__codelineno-28-1"></a><span class="k">pub</span><span class="w"> </span><span class="k">struct</span><span class="w"> </span><span class="nc">AgentConfig</span><span class="w"> </span><span class="p">{</span>
+<span class="normal"><a href="#__codelineno-28-15">15</a></span></pre></div></td><td class="code"><div><pre><span></span><code><a id="__codelineno-28-1" name="__codelineno-28-1"></a><span class="k">pub</span><span class="w"> </span><span class="k">struct</span><span class="w"> </span><span class="nc">KernelContext</span><span class="w"> </span><span class="p">{</span>
 <a id="__codelineno-28-2" name="__codelineno-28-2"></a><span class="w">    </span><span class="k">pub</span><span class="w"> </span><span class="n">provider</span><span class="p">:</span><span class="w"> </span><span class="nc">Arc</span><span class="o">&lt;</span><span class="n">SessionProvider</span><span class="o">&gt;</span><span class="p">,</span>
 <a id="__codelineno-28-3" name="__codelineno-28-3"></a><span class="w">    </span><span class="k">pub</span><span class="w"> </span><span class="n">event_sink</span><span class="p">:</span><span class="w"> </span><span class="nc">Arc</span><span class="o">&lt;</span><span class="n">EventSink</span><span class="o">&gt;</span><span class="p">,</span>
 <a id="__codelineno-28-4" name="__codelineno-28-4"></a><span class="w">    </span><span class="k">pub</span><span class="w"> </span><span class="n">agent_registry</span><span class="p">:</span><span class="w"> </span><span class="nc">Arc</span><span class="o">&lt;</span><span class="k">dyn</span><span class="w"> </span><span class="n">AgentRegistry</span><span class="o">&gt;</span><span class="p">,</span>
@@ -3641,10 +3679,10 @@
 <span class="normal"><a href="#__codelineno-32-3">3</a></span>
 <span class="normal"><a href="#__codelineno-32-4">4</a></span>
 <span class="normal"><a href="#__codelineno-32-5">5</a></span></pre></div></td><td class="code"><div><pre><span></span><code><a id="__codelineno-32-1" name="__codelineno-32-1"></a><span class="c1">// Stdio transport</span>
-<a id="__codelineno-32-2" name="__codelineno-32-2"></a><span class="k">pub</span><span class="w"> </span><span class="k">async</span><span class="w"> </span><span class="k">fn</span><span class="w"> </span><span class="nf">serve_stdio</span><span class="p">(</span><span class="n">agent</span><span class="p">:</span><span class="w"> </span><span class="nc">Arc</span><span class="o">&lt;</span><span class="n">LocalAgentHandle</span><span class="o">&gt;</span><span class="p">)</span><span class="w"> </span><span class="p">-&gt;</span><span class="w"> </span><span class="nb">Result</span><span class="o">&lt;</span><span class="p">()</span><span class="o">&gt;</span><span class="p">;</span>
+<a id="__codelineno-32-2" name="__codelineno-32-2"></a><span class="k">pub</span><span class="w"> </span><span class="k">async</span><span class="w"> </span><span class="k">fn</span><span class="w"> </span><span class="nf">serve_stdio</span><span class="p">(</span><span class="n">agent</span><span class="p">:</span><span class="w"> </span><span class="nc">Arc</span><span class="o">&lt;</span><span class="n">AgentRuntime</span><span class="o">&gt;</span><span class="p">)</span><span class="w"> </span><span class="p">-&gt;</span><span class="w"> </span><span class="nb">Result</span><span class="o">&lt;</span><span class="p">()</span><span class="o">&gt;</span><span class="p">;</span>
 <a id="__codelineno-32-3" name="__codelineno-32-3"></a>
 <a id="__codelineno-32-4" name="__codelineno-32-4"></a><span class="c1">// WebSocket transport</span>
-<a id="__codelineno-32-5" name="__codelineno-32-5"></a><span class="k">pub</span><span class="w"> </span><span class="k">async</span><span class="w"> </span><span class="k">fn</span><span class="w"> </span><span class="nf">serve_websocket</span><span class="p">(</span><span class="n">agent</span><span class="p">:</span><span class="w"> </span><span class="nc">Arc</span><span class="o">&lt;</span><span class="n">LocalAgentHandle</span><span class="o">&gt;</span><span class="p">,</span><span class="w"> </span><span class="n">addr</span><span class="p">:</span><span class="w"> </span><span class="kp">&amp;</span><span class="kt">str</span><span class="p">)</span><span class="w"> </span><span class="p">-&gt;</span><span class="w"> </span><span class="nb">Result</span><span class="o">&lt;</span><span class="p">()</span><span class="o">&gt;</span><span class="p">;</span>
+<a id="__codelineno-32-5" name="__codelineno-32-5"></a><span class="k">pub</span><span class="w"> </span><span class="k">async</span><span class="w"> </span><span class="k">fn</span><span class="w"> </span><span class="nf">serve_websocket</span><span class="p">(</span><span class="n">agent</span><span class="p">:</span><span class="w"> </span><span class="nc">Arc</span><span class="o">&lt;</span><span class="n">AgentRuntime</span><span class="o">&gt;</span><span class="p">,</span><span class="w"> </span><span class="n">addr</span><span class="p">:</span><span class="w"> </span><span class="kp">&amp;</span><span class="kt">str</span><span class="p">)</span><span class="w"> </span><span class="p">-&gt;</span><span class="w"> </span><span class="nb">Result</span><span class="o">&lt;</span><span class="p">()</span><span class="o">&gt;</span><span class="p">;</span>
 </code></pre></div></td></tr></table></div>
 <h3 id="rpc-messages">RPC Messages</h3>
 <div class="highlight"><table class="highlighttable"><tr><td class="linenos"><div class="linenodiv"><pre><span></span><span class="normal"><a href="#__codelineno-33-1"> 1</a></span>
@@ -3669,6 +3707,15 @@
 <a id="__codelineno-33-10" name="__codelineno-33-10"></a><span class="w">    </span><span class="k">pub</span><span class="w"> </span><span class="n">error</span><span class="p">:</span><span class="w"> </span><span class="nb">Option</span><span class="o">&lt;</span><span class="n">RpcError</span><span class="o">&gt;</span><span class="p">,</span>
 <a id="__codelineno-33-11" name="__codelineno-33-11"></a><span class="p">}</span>
 </code></pre></div></td></tr></table></div>
+<h3 id="capabilities-and-extension-methods">Capabilities and extension methods</h3>
+<p><code>querymt/capabilities</code> is derived from the features that are part of the runtime and from their current state. <code>methods</code> and <code>notifications</code> list what the runtime's method router has registered and reports as available, so every listed method is served: a call to it with valid parameters never answers method-not-found (<code>-32601</code>). The other fields (<code>querymt_control_version</code>, <code>agent</code>, <code>transport</code>, <code>features</code>, <code>mesh_access_version</code>, <code>elicitation_recovery</code>) are filled by the features that own them. Lists come in registration order; clients should treat them as sets.</p>
+<ul>
+<li><strong>Worktree methods are listed.</strong> A runtime that manages worktrees (it has a workspace service) lists all ten <code>querymt/worktree/*</code> methods: <code>create</code>, <code>list</code>, <code>status</code>, <code>result</code>, <code>publish</code>, <code>merge</code>, <code>handoff</code>, <code>remove</code>, <code>recover</code> and <code>archive</code>. Before, only <code>handoff</code> and <code>merge</code> were listed and the other eight were served without being listed. A runtime that does not manage worktrees lists none.</li>
+<li><strong><code>querymt/updatePlugins</code> is listed</strong> in a build with the plugin loaders.</li>
+<li><strong><code>querymt/chat</code> and <code>querymt/tokenCount</code> are removed.</strong> They only answered "not implemented"; they now answer method-not-found like any unknown name.</li>
+<li><strong>A feature that is not part of the build serves no methods.</strong> In a build without the mesh feature, every <code>querymt/mesh/*</code> and <code>querymt/remote/*</code> method answers method-not-found (<code>-32601</code>) and no <code>querymt/mesh/*</code> notification is listed. Before, <code>querymt/mesh/status</code>, <code>querymt/mesh/nodes</code> and the methods that read their parameters answered something else there. A method of a feature that is part of the build but not usable in its current state (for example <code>querymt/mesh/nodes</code> while no mesh is running) keeps its answer.</li>
+<li><strong>The elicitation recovery methods</strong> (<code>querymt/elicitation/listPendingSessions</code>, <code>querymt/elicitation/attachSession</code>) are listed and served over a client connection. Called through the Rust API, without a connection, they answer the recovery-denied error that a connection without recovery support gets, not method-not-found.</li>
+</ul>
 <h3 id="turn-usage-on-sessionprompt">Turn usage on <code>session/prompt</code></h3>
 <p>The <code>session/prompt</code> response carries <code>usage</code> with the token counts of the execution cycle that answered the prompt:</p>
 <table>

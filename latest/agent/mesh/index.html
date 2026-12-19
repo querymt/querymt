@@ -3430,6 +3430,33 @@
 
                 
               
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../extensions/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Extension Packages (Internals)
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
             </ul>
           </nav>
         
@@ -4886,6 +4913,7 @@ struct literals must add <code>iroh_dns: None</code> to preserve existing behavi
 <li>Protocol mismatch and serialization failures are never retried.</li>
 </ul>
 <p><strong>All nodes must be upgraded together.</strong> Session requests carry the id of the session they are meant for and are served only over the sharing protocol, and session history moves only through chunked transfer; the paged history request, the fallback to it and the memory of which owners support chunks are gone. Mixed-version meshes are not supported: a request that another node does not serve (an owner on an older build) fails with <code>RemoteNodeUpgradeRequired</code> naming that node, and is not retried, replaced or answered by another request. Legacy <code>LoadSession</code>/<code>AttachRemoteSession</code> remain supported wrappers over the unified open operation, and legacy <code>prompt</code> RPCs are fulfilled with acknowledged submissions.</p>
+<p><strong>All nodes of a mesh must run a build with the same session messages.</strong> Session messages travel under the ids <code>querymt::session::&lt;Name&gt;</code> (for example <code>querymt::session::Prompt</code>, <code>querymt::session::SubmitInput</code>, <code>querymt::session::Subscribe</code>); builds before this change used <code>querymt::&lt;Name&gt;</code>. Each request names its session, and an event subscription must carry a direct reference to the subscriber's event relay (a relay named only by its DHT name is not looked up any more). A node does not serve the ids of the other form: it answers "unknown message", and nothing runs. The attaching node reports this as the incompatible-build error <code>RemoteNodeUpgradeRequired</code>: an ACP error with code <code>-32603</code>, <code>data.category = "remote_upgrade_required"</code>, <code>data.node</code> set to the node to upgrade, and the message <code>remote node '&lt;node&gt;' must be upgraded: it runs an incompatible build</code>. The error is not retried and does not replace an existing attachment. Upgrade every node of the mesh to the same agent version. A model selection that the owner refuses is reported in session replies as <code>ModelSelectionRejected</code> (formerly <code>RecipeRejected</code>), with the same ACP error.</p>
 <h3 id="session-interactions">Session Interactions</h3>
 <p>Tool permission requests and form questions (elicitation) follow the same lifecycle whether a session runs on the local agent or on a remote mesh node. A client never needs location-specific handling.</p>
 <ol>
@@ -5245,8 +5273,8 @@ struct literals must add <code>iroh_dns: None</code> to preserve existing behavi
 <span class="normal"><a href="#__codelineno-62-5">5</a></span>
 <span class="normal"><a href="#__codelineno-62-6">6</a></span>
 <span class="normal"><a href="#__codelineno-62-7">7</a></span>
-<span class="normal"><a href="#__codelineno-62-8">8</a></span></pre></div></td><td class="code"><div><pre><span></span><code><a id="__codelineno-62-1" name="__codelineno-62-1"></a><span class="c1"># Enable mesh stream logging</span>
-<a id="__codelineno-62-2" name="__codelineno-62-2"></a><span class="nv">RUST_LOG</span><span class="o">=</span>querymt_agent_runtime::agent::remote<span class="o">=</span>debug<span class="w"> </span>cargo<span class="w"> </span>run<span class="w"> </span>--features<span class="w"> </span>remote<span class="w"> </span>--<span class="w"> </span>--mesh
+<span class="normal"><a href="#__codelineno-62-8">8</a></span></pre></div></td><td class="code"><div><pre><span></span><code><a id="__codelineno-62-1" name="__codelineno-62-1"></a><span class="c1"># Enable mesh stream logging (the mesh logs under `querymt_agent_mesh`)</span>
+<a id="__codelineno-62-2" name="__codelineno-62-2"></a><span class="nv">RUST_LOG</span><span class="o">=</span><span class="nv">querymt_agent_mesh</span><span class="o">=</span>debug<span class="w"> </span>cargo<span class="w"> </span>run<span class="w"> </span>--features<span class="w"> </span>remote<span class="w"> </span>--<span class="w"> </span>--mesh
 <a id="__codelineno-62-3" name="__codelineno-62-3"></a>
 <a id="__codelineno-62-4" name="__codelineno-62-4"></a><span class="c1"># Enable debug logging for every querymt-agent crate (prefix match)</span>
 <a id="__codelineno-62-5" name="__codelineno-62-5"></a><span class="nv">RUST_LOG</span><span class="o">=</span><span class="nv">querymt_agent</span><span class="o">=</span>debug<span class="w"> </span>cargo<span class="w"> </span>run<span class="w"> </span>--features<span class="w"> </span>remote<span class="w"> </span>--<span class="w"> </span>--mesh
