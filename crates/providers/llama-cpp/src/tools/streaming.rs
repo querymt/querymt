@@ -53,6 +53,7 @@ fn generate_streaming_with_tools_inner<'m>(
     let OutputParams {
         max_tokens,
         temperature,
+        ..
     } = limits;
     let model = models.target;
     let MediaInputs {
@@ -162,7 +163,7 @@ fn generate_streaming_with_tools_inner<'m>(
         models,
         cfg,
         &result.prompt,
-        max_tokens,
+        limits,
         media,
         slot,
         Cancel::with_probe(&gone),
@@ -220,7 +221,7 @@ fn generate_streaming_with_tools_inner<'m>(
         model,
         cfg.effective_thinking_budget(),
         result,
-        max_tokens,
+        state.max_tokens,
     );
 
     let kept = state.holder.kept();

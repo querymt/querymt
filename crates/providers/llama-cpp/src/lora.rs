@@ -782,7 +782,11 @@ mod live_tests {
                 models,
                 cfg,
                 PROMPT,
-                4,
+                crate::generation::OutputParams {
+                    max_tokens: 4,
+                    max_tokens_source: crate::tools::prefill::MaxTokensSource::Request,
+                    temperature: None,
+                },
                 MediaInputs::default(),
                 None,
                 crate::reuse::Cancel::never(),

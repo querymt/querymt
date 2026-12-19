@@ -44,6 +44,7 @@ fn generate_with_tools_inner<'m>(
     let OutputParams {
         max_tokens,
         temperature,
+        ..
     } = limits;
     let model = models.target;
     let MediaInputs {
@@ -102,7 +103,7 @@ fn generate_with_tools_inner<'m>(
         models,
         cfg,
         &result.prompt,
-        max_tokens,
+        limits,
         media,
         slot,
         Cancel::never(),
@@ -147,7 +148,7 @@ fn generate_with_tools_inner<'m>(
         model,
         cfg.effective_thinking_budget(),
         result,
-        max_tokens,
+        state.max_tokens,
     );
 
     log::debug!(
