@@ -10,6 +10,57 @@
 //! weights. The provider implements the trait for `LlamaContext`.
 
 use llama_cpp_2::token::LlamaToken;
+use std::sync::Arc;
+
+/// A check that the consumer of a request is gone, which a backend may run on one of
+/// its threads while it computes a batch (see [`ContextOps::set_abort_probe`]).
+pub(crate) type AbortProbe = Arc<dyn Fn() -> bool + Send + Sync>;
+
+/// How a request learns that its consumer is gone.
+///
+/// It is always checked between prompt batches. With an [`AbortProbe`], the batch being
+/// computed is also stopped, on the backends that poll llama.cpp's abort callback.
+#[derive(Clone, Copy)]
+pub(crate) struct Cancel<'a> {
+    poll: &'a dyn Fn() -> bool,
+    probe: Option<&'a AbortProbe>,
+}
+
+impl<'a> Cancel<'a> {
+    /// A request that is never cancelled.
+    pub(crate) fn never() -> Cancel<'static> {
+        fn no() -> bool {
+            false
+        }
+        Cancel {
+            poll: &no,
+            probe: None,
+        }
+    }
+
+    /// Checked between prompt batches only.
+    #[cfg(test)]
+    pub(crate) fn between_batches(poll: &'a dyn Fn() -> bool) -> Self {
+        Self { poll, probe: None }
+    }
+
+    /// Checked between prompt batches, and polled by the backend while it computes one.
+    pub(crate) fn with_probe(probe: &'a AbortProbe) -> Self {
+        Self {
+            poll: &**probe,
+            probe: Some(probe),
+        }
+    }
+
+    /// Whether the consumer is gone.
+    pub(crate) fn is_cancelled(self) -> bool {
+        (self.poll)()
+    }
+
+    fn abort_probe(self) -> Option<AbortProbe> {
+        self.probe.cloned()
+    }
+}
 
 /// The server's `checkpoint_min_step`: the least spacing, in tokens, between two
 /// checkpoints once the list is full.
@@ -111,6 +162,10 @@ pub(crate) trait ContextOps {
         first_pos: i32,
         want_logits: bool,
     ) -> Result<(), String>;
+    /// Let the backend poll `probe` while it computes a batch, and stop the batch when it
+    /// returns `true` (`None` removes it). Only the prompt batches of [`prepare`] run
+    /// with a probe.
+    fn set_abort_probe(&mut self, _probe: Option<AbortProbe>) {}
 }
 
 /// A kept context with the tokens it holds and its checkpoints.
@@ -150,8 +205,9 @@ pub(crate) struct PrepareOpts<'a> {
     pub(crate) ctx_checkpoints: usize,
     /// Identifies the request, so its own checkpoints are not evicted by it.
     pub(crate) task_id: u64,
-    /// Checked before each prompt batch; `true` stops the preparation.
-    pub(crate) cancelled: &'a dyn Fn() -> bool,
+    /// Checked before each prompt batch, and during it when it has a probe; a gone
+    /// consumer stops the preparation.
+    pub(crate) cancelled: Cancel<'a>,
 }
 
 /// What a preparation did.
@@ -337,7 +393,7 @@ pub(crate) fn prepare<C: ContextOps>(
     opts: &PrepareOpts<'_>,
 ) -> Result<Prepared, PrepareError> {
     // A consumer gone before anything changed leaves the kept context as it is.
-    if (opts.cancelled)() {
+    if opts.cancelled.is_cancelled() {
         return Ok(Prepared {
             reused: 0,
             processed: 0,
@@ -445,17 +501,53 @@ pub(crate) fn prepare<C: ContextOps>(
     let reused = n_past;
     let mut processed = 0usize;
     let do_checkpoint_capable = kept.caps.checkpoints && opts.ctx_checkpoints > 0;
+
+    // While the prompt is decoded, the backend polls the probe and stops a batch for a
+    // consumer that is gone. It is removed before this returns.
+    let probe = opts.cancelled.abort_probe().filter(|_| n_past < n_tokens);
+    let armed = probe.is_some();
+    if armed {
+        kept.ctx.set_abort_probe(probe);
+    }
+    let decoded = decode_prompt_batches(
+        kept,
+        prompt,
+        opts,
+        n_past,
+        armed,
+        do_checkpoint_capable,
+        &mut processed,
+    );
+    if armed {
+        kept.ctx.set_abort_probe(None);
+    }
+
+    Ok(Prepared {
+        reused,
+        processed,
+        cancelled: decoded?,
+    })
+}
+
+/// The batch loop of [`prepare`]: decode `prompt[n_past..]`, taking checkpoints on the
+/// way. Returns whether the consumer went away before the prompt was done.
+fn decode_prompt_batches<C: ContextOps>(
+    kept: &mut Kept<C>,
+    prompt: &[LlamaToken],
+    opts: &PrepareOpts<'_>,
+    n_past: usize,
+    armed: bool,
+    do_checkpoint_capable: bool,
+    processed: &mut usize,
+) -> Result<bool, PrepareError> {
+    let n_tokens = prompt.len();
     let n_batch = kept.n_batch;
     let n_ubatch = kept.n_ubatch;
 
     let mut pos = n_past;
     while pos < n_tokens {
-        if (opts.cancelled)() {
-            return Ok(Prepared {
-                reused,
-                processed,
-                cancelled: true,
-            });
+        if opts.cancelled.is_cancelled() {
+            return Ok(true);
         }
 
         // The batch: up to n_batch tokens, ending early where a checkpoint is wanted:
@@ -508,20 +600,29 @@ pub(crate) fn prepare<C: ContextOps>(
             );
         }
 
-        kept.ctx
+        if let Err(err) = kept
+            .ctx
             .decode_prompt(&prompt[start..end], start as i32, complete)
-            .map_err(PrepareError)?;
+        {
+            if armed && opts.cancelled.is_cancelled() {
+                // The backend stopped the batch for a consumer that is gone. The ubatches
+                // it finished stay in the memory past the kept tokens: remove them, or drop
+                // the state when the memory cannot.
+                log::debug!("prompt batch at {start} stopped: the consumer is gone");
+                if !kept.ctx.seq_rm_from(start as i32) {
+                    log::debug!("failed to remove the stopped batch, dropping the kept state");
+                    reset(kept);
+                }
+                return Ok(true);
+            }
+            return Err(PrepareError(err));
+        }
         // The kept tokens follow each batch that decoded.
         kept.tokens.extend_from_slice(&prompt[start..end]);
-        processed += end - start;
+        *processed += end - start;
         pos = end;
     }
-
-    Ok(Prepared {
-        reused,
-        processed,
-        cancelled: false,
-    })
+    Ok(false)
 }
 
 #[cfg(test)]
@@ -546,7 +647,7 @@ pub(crate) fn prepare_slot<C: ContextOps>(
 pub(crate) mod fake {
     //! A context that records what is asked of it, for tests without model weights.
 
-    use super::ContextOps;
+    use super::{AbortProbe, ContextOps};
     use llama_cpp_2::token::LlamaToken;
     use std::cell::{Cell, RefCell};
     use std::rc::Rc;
@@ -557,7 +658,22 @@ pub(crate) mod fake {
         SeqRm(i32),
         Save,
         Restore,
-        Decode { start: i32, end: i32 },
+        Decode {
+            start: i32,
+            end: i32,
+        },
+        /// An abort probe set (`true`) or removed (`false`).
+        SetAbort(bool),
+    }
+
+    /// The abort probe a fake context polls once per decode, after the first half of the
+    /// batch, like a backend between two ubatches.
+    pub(crate) struct Probe(pub(crate) AbortProbe);
+
+    impl std::fmt::Debug for Probe {
+        fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+            f.write_str("Probe(..)")
+        }
     }
 
     /// Shared with the test, so it can be read while the context is borrowed.
@@ -580,6 +696,7 @@ pub(crate) mod fake {
         pub(crate) fail_restore: bool,
         /// Refuse to save a state.
         pub(crate) fail_save: bool,
+        pub(crate) probe: Option<Probe>,
         pub(crate) shared: Rc<Shared>,
     }
 
@@ -591,6 +708,7 @@ pub(crate) mod fake {
                 fail_decode_at: None,
                 fail_restore: false,
                 fail_save: false,
+                probe: None,
                 shared: Rc::default(),
             }
         }
@@ -694,12 +812,30 @@ pub(crate) mod fake {
                 self.tokens.len(),
                 "a batch must continue where the context ends"
             );
+            if let Some(Probe(probe)) = &self.probe
+                && tokens.len() > 1
+                && probe()
+            {
+                // Stopped after the first half: that half stays in the memory.
+                let half = tokens.len() / 2;
+                self.record(Call::Decode {
+                    start: first_pos,
+                    end: first_pos + half as i32,
+                });
+                self.tokens.extend_from_slice(&tokens[..half]);
+                return Err("aborted".into());
+            }
             self.record(Call::Decode {
                 start: first_pos,
                 end: first_pos + tokens.len() as i32,
             });
             self.tokens.extend_from_slice(tokens);
             Ok(())
+        }
+
+        fn set_abort_probe(&mut self, probe: Option<AbortProbe>) {
+            self.record(Call::SetAbort(probe.is_some()));
+            self.probe = probe.map(Probe);
         }
     }
 }
@@ -716,15 +852,11 @@ mod tests {
         range.map(LlamaToken).collect()
     }
 
-    fn never() -> bool {
-        false
-    }
-
     fn opts(limit: usize, task_id: u64) -> PrepareOpts<'static> {
         PrepareOpts {
             ctx_checkpoints: limit,
             task_id,
-            cancelled: &never,
+            cancelled: Cancel::never(),
         }
     }
 
@@ -1054,7 +1186,7 @@ mod tests {
         let opts = PrepareOpts {
             ctx_checkpoints: 2,
             task_id: 2,
-            cancelled: &cancel,
+            cancelled: Cancel::between_batches(&cancel),
         };
         // Cancelled at once: nothing changes but the limit.
         let _ = prepare(&mut kept, &toks(0..40_000), &opts).unwrap();
@@ -1066,7 +1198,7 @@ mod tests {
         let opts = PrepareOpts {
             ctx_checkpoints: 2,
             task_id: 2,
-            cancelled: &never,
+            cancelled: Cancel::never(),
         };
         let _ = prepare(&mut kept, &toks(0..40_001), &opts).unwrap();
         let at: Vec<usize> = kept.checkpoints.iter().map(|c| c.n_tokens).collect();
@@ -1108,7 +1240,7 @@ mod tests {
         let opts = PrepareOpts {
             ctx_checkpoints: 32,
             task_id: 2,
-            cancelled: &gone,
+            cancelled: Cancel::between_batches(&gone),
         };
         // A prompt that shares only the start would otherwise cut the kept tokens.
         let done = prepare(&mut kept, &toks(0..50), &opts).unwrap();
@@ -1272,7 +1404,7 @@ mod tests {
         let cancelled = PrepareOpts {
             ctx_checkpoints: 32,
             task_id: 1,
-            cancelled: &gone,
+            cancelled: Cancel::between_batches(&gone),
         };
         let done = prepare(&mut kept, &prompt, &cancelled).unwrap();
         assert!(done.cancelled);
@@ -1284,6 +1416,103 @@ mod tests {
         // A following request with the same prompt reuses the first batch.
         let done = run(&mut kept, &prompt, 32, 2);
         assert_eq!((done.reused, done.processed), (64, 136));
+    }
+
+    /// A probe that turns `true` at its `n`th poll. The preparation polls it once at the
+    /// start and once before each batch, and the fake context once during the batch.
+    fn gone_at_poll(n: usize) -> AbortProbe {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        let polls = AtomicUsize::new(0);
+        Arc::new(move || polls.fetch_add(1, Ordering::Relaxed) + 1 >= n)
+    }
+
+    /// The probe is set while the prompt is decoded, and removed after.
+    #[test]
+    fn abort_probe_set_for_the_prompt_only() {
+        let mut kept = rewindable();
+        let probe: AbortProbe = Arc::new(|| false);
+        let opts = PrepareOpts {
+            ctx_checkpoints: 32,
+            task_id: 1,
+            cancelled: Cancel::with_probe(&probe),
+        };
+        let done = prepare(&mut kept, &toks(0..100), &opts).unwrap();
+        assert!(!done.cancelled);
+        let calls = kept.ctx.calls();
+        let first_decode = calls
+            .iter()
+            .position(|c| matches!(c, Call::Decode { .. }))
+            .unwrap();
+        let set = calls
+            .iter()
+            .position(|c| *c == Call::SetAbort(true))
+            .unwrap();
+        assert!(set < first_decode, "{calls:?}");
+        assert_eq!(calls.last(), Some(&Call::SetAbort(false)), "{calls:?}");
+        assert!(kept.ctx.probe.is_none());
+    }
+
+    /// A batch stopped for a gone consumer is removed from a context that can rewind;
+    /// the batches before it are kept.
+    #[test]
+    fn batch_stopped_by_the_probe_is_removed() {
+        let mut kept = rewindable();
+        let prompt = toks(0..200);
+        // Poll 1: at the start; 2: before batch 1; 3: during it; 4: before batch 2;
+        // 5: during it.
+        let probe = gone_at_poll(5);
+        let opts = PrepareOpts {
+            ctx_checkpoints: 32,
+            task_id: 1,
+            cancelled: Cancel::with_probe(&probe),
+        };
+        let done = prepare(&mut kept, &prompt, &opts).unwrap();
+        assert!(done.cancelled);
+        assert_eq!(done.processed, N_BATCH, "only the first batch counts");
+        assert_eq!(kept.ctx.decoded_ranges(), [(0, 64), (64, 96)]);
+        assert!(kept.ctx.calls().contains(&Call::SeqRm(64)));
+        assert_eq!(kept.tokens, toks(0..64));
+        assert_eq!(kept.ctx.tokens, kept.tokens, "the stopped half is gone");
+        assert_eq!(kept.ctx.calls().last(), Some(&Call::SetAbort(false)));
+
+        // The next request reuses the first batch.
+        let done = run(&mut kept, &prompt, 32, 2);
+        assert_eq!((done.reused, done.processed), (64, 136));
+    }
+
+    /// When the stopped batch cannot be removed (a recurrent memory), the kept state is
+    /// dropped, so the tokens never disagree with the memory.
+    #[test]
+    fn batch_stopped_by_the_probe_drops_a_state_that_cannot_rewind() {
+        let mut kept = hybrid();
+        let prompt = toks(0..200);
+        let probe = gone_at_poll(5);
+        let opts = PrepareOpts {
+            ctx_checkpoints: 32,
+            task_id: 1,
+            cancelled: Cancel::with_probe(&probe),
+        };
+        let done = prepare(&mut kept, &prompt, &opts).unwrap();
+        assert!(done.cancelled);
+        assert!(kept.tokens.is_empty());
+        assert!(kept.ctx.tokens.is_empty());
+        assert!(kept.checkpoints.is_empty());
+        assert_eq!(kept.ctx.calls().last(), Some(&Call::SetAbort(false)));
+    }
+
+    /// A decode that fails while the consumer is still there is an error, probe or not.
+    #[test]
+    fn failure_with_a_probe_is_still_an_error() {
+        let mut slot = Some(rewindable());
+        slot.as_mut().unwrap().ctx.fail_decode_at = Some(2);
+        let probe: AbortProbe = Arc::new(|| false);
+        let opts = PrepareOpts {
+            ctx_checkpoints: 32,
+            task_id: 1,
+            cancelled: Cancel::with_probe(&probe),
+        };
+        let err = prepare_slot(&mut slot, &toks(0..200), &opts).unwrap_err();
+        assert_eq!(err, PrepareError("decode failed".into()));
     }
 
     /// reuse / Request fails while processing

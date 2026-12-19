@@ -168,6 +168,9 @@ fn extract_reasoning_blocks(
 ) -> (Option<String>, String) {
     let open_tag = reasoning_format.open_tag();
     let close_tag = reasoning_format.close_tag();
+    // Ends an unclosed reasoning block; from it on the text is tool calls, kept whole.
+    let tool_tag = reasoning_format.tool_calls_tag();
+    let find_tool = |text: &str| tool_tag.and_then(|tag| text.find(tag));
     let mut rest = text;
     let mut output = String::with_capacity(text.len());
     let mut reasoning = String::new();
@@ -181,34 +184,46 @@ fn extract_reasoning_blocks(
         rest = rest.strip_prefix("thought\n").unwrap_or(rest);
     }
 
+    let mut push_reasoning = |block: &str| {
+        let block = reasoning_format.strip_reasoning_prefix(block.trim());
+        if !reasoning.is_empty() && !block.is_empty() {
+            reasoning.push('\n');
+        }
+        reasoning.push_str(block.trim());
+    };
+
     while !rest.is_empty() {
         if in_thinking {
-            if let Some(end) = rest.find(close_tag) {
-                let block = reasoning_format.strip_reasoning_prefix(rest[..end].trim());
-                if !reasoning.is_empty() && !block.is_empty() {
-                    reasoning.push('\n');
+            let close = rest.find(close_tag);
+            match (close, find_tool(rest)) {
+                (Some(end), tool) if tool.is_none_or(|tool| end < tool) => {
+                    push_reasoning(&rest[..end]);
+                    rest = &rest[end + close_tag.len()..];
+                    in_thinking = false;
                 }
-                reasoning.push_str(block.trim());
-                rest = &rest[end + close_tag.len()..];
-                in_thinking = false;
-            } else {
-                let block = reasoning_format.strip_reasoning_prefix(rest.trim());
-                if !reasoning.is_empty() && !block.is_empty() {
-                    reasoning.push('\n');
+                (_, Some(tool)) => {
+                    push_reasoning(&rest[..tool]);
+                    output.push_str(&rest[tool..]);
+                    rest = "";
                 }
-                reasoning.push_str(block.trim());
-                rest = "";
+                _ => {
+                    push_reasoning(rest);
+                    rest = "";
+                }
             }
             continue;
         }
 
-        if let Some(start) = rest.find(open_tag) {
-            output.push_str(&rest[..start]);
-            rest = &rest[start + open_tag.len()..];
-            in_thinking = true;
-        } else {
-            output.push_str(rest);
-            break;
+        match (rest.find(open_tag), find_tool(rest)) {
+            (Some(start), tool) if tool.is_none_or(|tool| start < tool) => {
+                output.push_str(&rest[..start]);
+                rest = &rest[start + open_tag.len()..];
+                in_thinking = true;
+            }
+            _ => {
+                output.push_str(rest);
+                break;
+            }
         }
     }
 
@@ -1171,31 +1186,37 @@ fn parse_function_block(text: &str, fn_start: usize, tools: &[Tool]) -> Option<(
 }
 
 fn extract_ministral_tool_calls(text: &str) -> Vec<ToolCall> {
+    const OPEN: &str = "[TOOL_CALLS]";
+    const ARGS: &str = "[ARGS]";
     let mut calls = Vec::new();
     let mut rest = text;
-    while let Some(start) = rest.find("[TOOL_CALLS]") {
-        let after = &rest[start + "[TOOL_CALLS]".len()..];
-        let Some(args_marker) = after.find("[ARGS]") else {
+    while let Some(start) = rest.find(OPEN) {
+        let after = &rest[start + OPEN.len()..];
+        let Some(args_marker) = after.find(ARGS) else {
             break;
         };
-        let name = after[..args_marker].trim().to_string();
-        let args_start = args_marker + "[ARGS]".len();
-        let args_and_rest = &after[args_start..];
-        let next = args_and_rest
-            .find("[TOOL_CALLS]")
-            .unwrap_or(args_and_rest.len());
-        let raw_args = args_and_rest[..next].trim();
+        let name = after[..args_marker].trim();
+        let args = after[args_marker + ARGS.len()..].trim_start();
+        // The arguments end where their JSON value ends, so markers inside its strings are
+        // argument data, not the start of the next call.
+        let mut values = serde_json::Deserializer::from_str(args).into_iter::<Value>();
+        let Some(Ok(value)) = values.next() else {
+            // Malformed or cut off: not a call, and its end is unknown, so nothing after it
+            // can be told apart from argument text.
+            break;
+        };
+        let raw_args = &args[..values.byte_offset()];
         if !name.is_empty() {
-            let arguments = serde_json::from_str::<Value>(raw_args)
-                .map(|v| json_arguments_to_string(&v))
-                .unwrap_or_else(|_| raw_args.to_string());
             calls.push(ToolCall {
-                id: stable_tool_call_id(&name, raw_args),
+                id: stable_tool_call_id(name, raw_args),
                 call_type: "function".to_string(),
-                function: FunctionCall { name, arguments },
+                function: FunctionCall {
+                    name: name.to_string(),
+                    arguments: json_arguments_to_string(&value),
+                },
             });
         }
-        rest = &args_and_rest[next..];
+        rest = &args[raw_args.len()..];
     }
     calls
 }

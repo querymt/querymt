@@ -2,11 +2,12 @@ use crate::chat_format::ParsedDelta;
 use crate::common_chat::ChatTemplateResult;
 use crate::config::LlamaCppConfig;
 use crate::generation::{
-    OutputParams, decode_token_piece, preserved_token_set, release_after_failure,
+    OutputParams, consumer_gone, decode_token_piece, preserved_token_set, release_after_failure,
 };
 use crate::lora::Models;
 use crate::multimodal::MediaInputs;
 use crate::response::GenerationTermination;
+use crate::reuse::Cancel;
 use crate::text_context::TargetSlot;
 use crate::tools::generation::parse_tool_response;
 use crate::tools::prefill::prefill_for_tool_generation;
@@ -66,6 +67,7 @@ fn generate_streaming_with_tools_inner<'m>(
         let preserved = preserved_token_set(model, &result.preserved_tokens);
         let mut stream_state = result.streaming_state();
         let mut reasoning = result.reasoning_counter();
+        let gone = consumer_gone(tx);
         let stats = crate::mtp::run_mtp(
             models,
             cfg,
@@ -75,7 +77,7 @@ fn generate_streaming_with_tools_inner<'m>(
                 sampler: Some(sampler),
             },
             slot,
-            &|| tx.is_closed(),
+            Cancel::with_probe(&gone),
             |token| {
                 if tx.is_closed() {
                     return Ok(Some(GenerationTermination::ConsumerClosed));
@@ -154,7 +156,8 @@ fn generate_streaming_with_tools_inner<'m>(
             has_calls,
         ));
     }
-    // The consumer is checked before each prompt batch.
+    // The consumer is checked before and during each prompt batch.
+    let gone = consumer_gone(tx);
     let mut state = prefill_for_tool_generation(
         models,
         cfg,
@@ -162,7 +165,7 @@ fn generate_streaming_with_tools_inner<'m>(
         max_tokens,
         media,
         slot,
-        &|| tx.is_closed(),
+        Cancel::with_probe(&gone),
     )?;
     if state.cancelled {
         return Ok((

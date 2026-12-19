@@ -7,6 +7,7 @@ use crate::generation::{
 };
 use crate::lora::{Models, new_target_context};
 use crate::multimodal::MediaInputs;
+use crate::reuse::Cancel;
 use crate::text_context::{Holder, TargetSlot};
 use querymt::error::LLMError;
 use std::num::NonZeroU32;
@@ -40,7 +41,7 @@ pub(crate) fn prefill_for_tool_generation<'a, 'm>(
     max_tokens: u32,
     media: MediaInputs<'_>,
     slot: Option<&'a mut TargetSlot<'m>>,
-    cancelled: &dyn Fn() -> bool,
+    cancelled: Cancel<'_>,
 ) -> Result<ToolPrefillState<'a, 'm>, LLMError> {
     let model = models.target;
     let MediaInputs {

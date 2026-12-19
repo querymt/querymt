@@ -42,8 +42,38 @@
   skipped as invalid by those versions, and the catalog recipe with the same
   id is used in its place; remove the `moe_cache_fit` line from the saved file
   to keep using it there.
-- **Dependencies.** `llama-cpp-2` moves to branch `chore/b13435` (vendored
-  llama.cpp `b13435`).
+- **llama.cpp provider: a dropped stream stops the prompt batch.** When the
+  consumer of a streaming request goes away, the batch being processed is now
+  stopped too, instead of only the next one, on the backends that poll
+  llama.cpp's abort callback (CPU and Metal). What the stopped batch had
+  processed is removed from the kept context; a context that cannot remove it
+  (recurrent or hybrid memory) drops its kept state, so the next request
+  processes its whole prompt.
+- **llama.cpp provider: MTP checks.** The draft and target are compared on the
+  width of the hidden state the MTP head reads (`n_embd_nextn`), no longer on
+  the output embedding width, which differs for hyper-connection models
+  (Qwen4, DeepSeek-V4) since llama.cpp `b13465`. An MTP sidecar
+  (`speculative.model`) is loaded with its MTP layers, as llama.cpp does;
+  NemoChonk refuses an MTP-only file without them.
+- **llama.cpp provider: Mistral reasoning and tool calls.** A model whose chat
+  template writes `[THINK]…[/THINK]` (NemoChonk, Magistral, Ministral 3
+  Reasoning) now has its reasoning reported apart from the answer; before, the
+  markers were control tokens that decoded to nothing and the reasoning ran
+  into the answer. `[TOOL_CALLS]` and `[ARGS]` are kept the same way, so tool
+  calls of these models are parsed instead of being returned as text, and a
+  tool call also ends an unclosed reasoning block, as in llama.cpp. NemoChonk
+  takes the reasoning efforts `low`, `high` and `max` (`medium` is sent as
+  `high`); it has no setting that turns reasoning off.
+- **llama.cpp provider: chat templates keep JSON key order.** Templates render
+  objects with their keys in the order given, as Python's Jinja does, instead
+  of sorted. Tool definitions reach the model as the template writes them, and
+  a replayed tool call has its arguments in the order the model generated
+  them, so key order no longer makes the replayed call differ from the
+  generated one and miss the prompt cache there. The rendered prompt of every
+  model with tools changes once.
+- **Dependencies.** `llama-cpp-2` moves to branch `chore/b13465` (vendored
+  llama.cpp `b13465`, which adds Mistral NemoChonk Nano and Flash with built-in
+  MTP).
 - **BREAKING (log targets): the kernel logs under `querymt_agent_kernel`.** The
   package `querymt-agent-runtime` is `querymt-agent-kernel` (lib
   `querymt_agent_kernel`), so the log and tracing targets of the code that stays

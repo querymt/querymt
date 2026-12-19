@@ -1,5 +1,7 @@
 use crate::chat_format::ToolFormat;
-use crate::common_chat::{ChatTemplateResult, ReasoningFormat, inkling, prompt_starts_in_thinking};
+use crate::common_chat::{
+    ChatTemplateResult, ReasoningFormat, inkling, mistral, prompt_starts_in_thinking,
+};
 use crate::config::LlamaCppConfig;
 use crate::messages;
 use llama_cpp_2::model::LlamaModel;
@@ -435,20 +437,10 @@ fn render_template(
         prompt_tail
     );
 
-    let mut preserved_tokens = known_preserved_tokens();
-    if tool_format == Some(ToolFormat::Flint) {
-        use crate::chat_format::flint::*;
-        preserved_tokens.extend([KEY_OPEN, KEY_CLOSE, VALUE_OPEN, VALUE_CLOSE].map(str::to_string));
-    }
-    if reasoning_format == ReasoningFormat::MuseGlimmer {
-        // The message framing is in control tokens; the parser reads it as text.
-        use crate::chat_format::muse::*;
-        preserved_tokens.extend([START, MESSAGE, EOM].map(str::to_string));
-    }
     Ok(ChatTemplateResult {
         prompt,
         grammar,
-        preserved_tokens,
+        preserved_tokens: reply_preserved_tokens(reasoning_format, tool_format),
         additional_stops: known_stop_sequences(),
         starts_in_thinking,
         reasoning_format,
@@ -456,11 +448,42 @@ fn render_template(
     })
 }
 
+/// The special tokens a reply is decoded with as text, so the parsers see them: the known
+/// markers, plus those of the reply's reasoning format and tool format that are control tokens
+/// (and would otherwise decode to nothing).
+fn reply_preserved_tokens(
+    reasoning_format: ReasoningFormat,
+    tool_format: Option<ToolFormat>,
+) -> Vec<String> {
+    let mut preserved_tokens = known_preserved_tokens();
+    if tool_format == Some(ToolFormat::Flint) {
+        use crate::chat_format::flint::*;
+        preserved_tokens.extend([KEY_OPEN, KEY_CLOSE, VALUE_OPEN, VALUE_CLOSE].map(str::to_string));
+    }
+    if tool_format == Some(ToolFormat::Ministral3) {
+        // Control tokens in Mistral's tokenizer; the tool-call parser reads them as text.
+        preserved_tokens.extend([mistral::TOOL_CALLS, mistral::ARGS].map(str::to_string));
+    }
+    if reasoning_format == ReasoningFormat::MuseGlimmer {
+        // The message framing is in control tokens; the parser reads it as text.
+        use crate::chat_format::muse::*;
+        preserved_tokens.extend([START, MESSAGE, EOM].map(str::to_string));
+    }
+    if reasoning_format == ReasoningFormat::MistralThink {
+        preserved_tokens.extend([mistral::THINK, mistral::END_THINK].map(str::to_string));
+    }
+    preserved_tokens
+}
+
 /// The format the model replies in: Muse Glimmer when the chat template is Muse Glimmer's (as
-/// llama.cpp tells it), else as [`ReasoningFormat::detect`] finds it.
+/// llama.cpp tells it), Mistral's `[THINK]` blocks when the template writes them, else as
+/// [`ReasoningFormat::detect`] finds it. Like Inkling's, Mistral's markers are read from the
+/// template, not from the prompt, which holds the user's messages verbatim.
 fn reply_format(template: &str, prompt: &str, inkling_model: bool) -> ReasoningFormat {
     if crate::chat_format::muse::is_muse(template) {
         ReasoningFormat::MuseGlimmer
+    } else if !inkling_model && mistral::is_mistral_think(template) {
+        ReasoningFormat::MistralThink
     } else {
         ReasoningFormat::detect(prompt, inkling_model)
     }
@@ -510,7 +533,7 @@ pub(crate) fn plain_text_reply(
     ChatTemplateResult {
         prompt,
         grammar: None,
-        preserved_tokens: known_preserved_tokens(),
+        preserved_tokens: reply_preserved_tokens(reasoning_format, None),
         additional_stops: known_stop_sequences(),
         starts_in_thinking: false,
         reasoning_format,
@@ -1106,6 +1129,103 @@ mod tests {
         );
     }
 
+    /// NemoChonk's template (Mistral's tokenizer, in its pinned vocabulary file): `[THINK]`
+    /// reasoning, `[TOOL_CALLS]name[ARGS]{…}` calls, the markers kept in the decoded reply, and
+    /// JSON written in the order the template and the caller gave it, as Python's Jinja does.
+    #[test]
+    fn the_nemochonk_template_replays_reasoning_and_calls_in_order() {
+        use querymt::chat::ToolResultPart;
+        let Some(model) = crate::test_vocab::vocab_model(crate::test_vocab::Vocab::NemoChonk)
+        else {
+            return;
+        };
+        let tools = [Tool {
+            tool_type: "function".to_string(),
+            function: querymt::chat::FunctionTool {
+                name: "glob".to_string(),
+                description: "Find files".to_string(),
+                parameters: serde_json::json!({
+                    "type": "object",
+                    "properties": {"pattern": {"type": "string"}, "limit": {"type": "integer"}},
+                    "required": ["pattern"]
+                }),
+                strict: None,
+            },
+        }];
+        let messages = [
+            ChatMessage::user().text("List rust files").build(),
+            ChatMessage::assistant()
+                .thinking("Need glob.")
+                .tool_use(
+                    "call_1",
+                    "glob",
+                    serde_json::json!({"pattern": "**/*.rs", "limit": 10}),
+                )
+                .build(),
+            ChatMessage::user()
+                .tool_result(
+                    "call_1".to_string(),
+                    Some("glob".to_string()),
+                    false,
+                    vec![ToolResultPart::text("a.rs")],
+                )
+                .build(),
+            ChatMessage::assistant().text("One file.").build(),
+            ChatMessage::user().text("thanks").build(),
+        ];
+        let cfg: LlamaCppConfig = serde_json::from_value(serde_json::json!({
+            "model": "vocab-only",
+            "reasoning_effort": "medium"
+        }))
+        .unwrap();
+
+        let result =
+            apply_template_with_tools(&model, &cfg, &messages, &tools, None).expect("renders");
+        let prompt = &result.prompt;
+        for expected in [
+            "[AVAILABLE_TOOLS][{\"type\": \"function\", \"function\": {\"name\": \"glob\", \
+             \"description\": \"Find files\", \"parameters\": {\"type\": \"object\", \
+             \"properties\": {\"pattern\": {\"type\": \"string\"}, \"limit\": {\"type\": \
+             \"integer\"}}, \"required\": [\"pattern\"]}}}][/AVAILABLE_TOOLS]",
+            // The template has no `medium`; the nearest higher level is used.
+            "[MODEL_SETTINGS]{\"reasoning_effort\": \"high\"}[/MODEL_SETTINGS]",
+            "[INST]List rust files[/INST][THINK]Need glob.[/THINK]\
+             [TOOL_CALLS]glob[ARGS]{\"pattern\": \"**/*.rs\", \"limit\": 10}</s>\
+             [TOOL_RESULTS]a.rs[/TOOL_RESULTS]One file.</s>[INST]thanks[/INST]",
+        ] {
+            assert!(prompt.contains(expected), "{expected}\n---\n{prompt}");
+        }
+        assert!(prompt.ends_with("[INST]thanks[/INST]"), "{prompt}");
+
+        assert_eq!(
+            probe_reasoning_levels(&select_template(&model, &cfg, true).unwrap()).0,
+            ["low", "high", "max"]
+        );
+        assert_eq!(result.reasoning_format, ReasoningFormat::MistralThink);
+        assert!(!result.starts_in_thinking);
+        assert_eq!(
+            result.grammar.as_ref().map(|grammar| grammar.format),
+            Some(ToolFormat::Ministral3)
+        );
+        // The markers are control tokens: decoded as text only when preserved.
+        let preserved = crate::generation::preserved_token_set(&model, &result.preserved_tokens);
+        let mut decoder = encoding_rs::UTF_8.new_decoder();
+        for marker in ["[THINK]", "[/THINK]", "[TOOL_CALLS]", "[ARGS]"] {
+            let tokens = model.vocab().tokenize(marker.as_bytes(), false, true);
+            assert_eq!(tokens.len(), 1, "{marker}");
+            let text =
+                crate::generation::decode_token_piece(&model, &mut decoder, &preserved, tokens[0])
+                    .unwrap();
+            assert_eq!(text, marker);
+        }
+
+        // Without tools the reasoning markers are still kept; the tool markers are not needed.
+        let plain =
+            apply_template_for_thinking(&model, &cfg, &messages[..1], None).expect("renders");
+        assert_eq!(plain.reasoning_format, ReasoningFormat::MistralThink);
+        assert!(plain.preserved_tokens.iter().any(|t| t == "[THINK]"));
+    }
+
     #[test]
     fn flint_template_replays_calls_results_and_reasoning() {
         let template = include_str!("../tests/fixtures/flint-v1.1.jinja");
@@ -1160,8 +1280,8 @@ mod tests {
         )
         .expect("flint template renders");
         assert!(
-            rendered.contains("<tool_call>read_tool<arg_key>limit</arg_key><arg_value>20</arg_value><arg_key>path</arg_key><arg_value>/tmp/yorha-flint/work/input.txt</arg_value></tool_call>"),
-            "string args stay raw, numbers are JSON:\n{rendered}"
+            rendered.contains("<tool_call>read_tool<arg_key>path</arg_key><arg_value>/tmp/yorha-flint/work/input.txt</arg_value><arg_key>limit</arg_key><arg_value>20</arg_value></tool_call>"),
+            "string args stay raw, numbers are JSON, in the order the call gave them:\n{rendered}"
         );
         assert!(
             rendered.contains("<|assistant|><think>Need the file.</think>Opening it.<tool_call>"),
@@ -1221,8 +1341,9 @@ mod tests {
                 "<|start|>assistant to=self<|message|>Need the file.<|eom|>",
                 "<|start|>assistant to=read_tool<|message|><atem:function_calls>\n",
                 "<atem:invoke name=\"read_tool\">\n",
-                "<atem:parameter name=\"limit\">20</atem:parameter>\n",
+                // In the order the call gave them, as the model wrote them.
                 "<atem:parameter name=\"path\">/w/input.txt</atem:parameter>\n",
+                "<atem:parameter name=\"limit\">20</atem:parameter>\n",
                 "</atem:invoke>\n</atem:function_calls><|eot|>",
                 "<|start|>tool read_tool<|message|><tool_output name=\"read_tool\">\ncobalt\n</tool_output><|eot|>",
             )),

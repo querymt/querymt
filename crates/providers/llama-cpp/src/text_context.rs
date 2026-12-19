@@ -8,7 +8,9 @@
 use crate::config::LlamaCppConfig;
 use crate::lora::{Models, TargetContextError, new_target_context};
 use crate::pair::{Pair, SpecPair};
-use crate::reuse::{Caps, ContextOps, Kept, PrepareError, PrepareOpts, Prepared, SeqRm, prepare};
+use crate::reuse::{
+    AbortProbe, Cancel, Caps, ContextOps, Kept, PrepareError, PrepareOpts, Prepared, SeqRm, prepare,
+};
 use crate::slot::{ContextKey, ModelSlot};
 use llama_cpp_2::context::LlamaContext;
 use llama_cpp_2::context::params::LlamaContextParams;
@@ -85,6 +87,13 @@ impl ContextOps for LlamaContext<'_> {
                 .map_err(|e| e.to_string())?;
         }
         self.decode(&mut batch).map_err(|e| e.to_string())
+    }
+
+    fn set_abort_probe(&mut self, probe: Option<AbortProbe>) {
+        match probe {
+            Some(probe) => self.set_abort_callback(move || probe()),
+            None => self.clear_abort_callback(),
+        }
     }
 }
 
@@ -169,8 +178,9 @@ pub(crate) struct TextRequest<'r, 'm> {
     pub(crate) params: LlamaContextParams,
     /// Positions the request needs: prompt and `max_tokens`.
     pub(crate) needed: u32,
-    /// Checked before each prompt batch. `true` stops the preparation.
-    pub(crate) cancelled: &'r dyn Fn() -> bool,
+    /// Checked before each prompt batch (and during it, with a probe); a gone consumer
+    /// stops the preparation.
+    pub(crate) cancelled: Cancel<'r>,
 }
 
 static TASK_ID: AtomicU64 = AtomicU64::new(1);

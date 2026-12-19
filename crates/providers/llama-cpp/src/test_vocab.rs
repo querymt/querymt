@@ -38,6 +38,7 @@ pub(crate) enum Vocab {
     Inkling,
     Flint,
     MuseGlimmer,
+    NemoChonk,
 }
 
 /// A model file in a Hugging Face repository at a pinned revision.
@@ -87,7 +88,7 @@ impl Source {
 }
 
 impl Vocab {
-    pub(crate) const ALL: [Self; 7] = [
+    pub(crate) const ALL: [Self; 8] = [
         Self::Qwen35,
         Self::Gemma4,
         Self::Lfm2,
@@ -95,6 +96,7 @@ impl Vocab {
         Self::Inkling,
         Self::Flint,
         Self::MuseGlimmer,
+        Self::NemoChonk,
     ];
 
     pub(crate) fn source(self) -> Source {
@@ -131,6 +133,13 @@ impl Vocab {
                 rev: "faa5b025c584459c13febfa5c59883516710ae39",
                 file: "Muse-Glimmer-30B-UD-Q4_K_XL.gguf",
             }),
+            // Mistral's tokenizer and `[THINK]` template. The MTP sidecar is used because it is a
+            // single file (the model itself is split) with the same tokenizer and template.
+            Self::NemoChonk => Source::HuggingFace(HfFile {
+                repo: "unsloth/NemoChonk-Nano-95B-A7B-Preview-GGUF",
+                rev: "25d0e9572ce7fec24a70273d1b1e745f5f052290",
+                file: "mtp-NemoChonk-Nano-95B-A7B-Preview-Q8_0.gguf",
+            }),
         }
     }
 
@@ -142,6 +151,7 @@ impl Vocab {
             Self::Inkling => 200_058,
             Self::Flint => 150_144,
             Self::MuseGlimmer => 202_048,
+            Self::NemoChonk => 262_144,
         }
     }
 }
@@ -783,6 +793,7 @@ mod tests {
                     "</arg_value>",
                 ],
                 Vocab::MuseGlimmer => &["<|start|>", "<|message|>", "<|eom|>", "<|eot|>"],
+                Vocab::NemoChonk => &["[THINK]", "[/THINK]", "[TOOL_CALLS]", "[ARGS]"],
             };
             for text in single {
                 let tokens = model.vocab().tokenize(text.as_bytes(), false, true);

@@ -988,7 +988,8 @@ mod grammar_tests {
     /// Tokenizer of a real model that uses `format` (design D7).
     fn vocab_for(format: ToolFormat) -> Vocab {
         match format {
-            ToolFormat::Qwen3 | ToolFormat::QwenFunction | ToolFormat::Ministral3 => Vocab::Qwen35,
+            ToolFormat::Qwen3 | ToolFormat::QwenFunction => Vocab::Qwen35,
+            ToolFormat::Ministral3 => Vocab::NemoChonk,
             ToolFormat::Gemma4 => Vocab::Gemma4,
             ToolFormat::Lfm2 => Vocab::Lfm2,
             ToolFormat::FunctionGemma => Vocab::FunctionGemma,
@@ -1206,9 +1207,8 @@ mod grammar_tests {
             );
             // The checks run on the tokenizer of a model that uses the format.
             let expected = match format {
-                ToolFormat::Qwen3 | ToolFormat::QwenFunction | ToolFormat::Ministral3 => {
-                    Vocab::Qwen35
-                }
+                ToolFormat::Qwen3 | ToolFormat::QwenFunction => Vocab::Qwen35,
+                ToolFormat::Ministral3 => Vocab::NemoChonk,
                 ToolFormat::Gemma4 => Vocab::Gemma4,
                 ToolFormat::Lfm2 => Vocab::Lfm2,
                 ToolFormat::FunctionGemma => Vocab::FunctionGemma,
@@ -1240,6 +1240,7 @@ mod grammar_tests {
             (ToolFormat::Lfm2, "<|tool_call_start|>"),
             (ToolFormat::FunctionGemma, "<start_function_call>"),
             (ToolFormat::Inkling, "<|content_invoke_tool_json|>"),
+            (ToolFormat::Ministral3, "[TOOL_CALLS]"),
         ] {
             let Some(model) = test_vocab::vocab_model(vocab_for(format)) else {
                 continue;
@@ -1251,6 +1252,8 @@ mod grammar_tests {
             let (bad, good) = match format {
                 ToolFormat::Lfm2 => (bad, token(&model, "[")),
                 ToolFormat::Inkling => (bad, token(&model, "{")),
+                // The tool's name follows the trigger.
+                ToolFormat::Ministral3 => (bad, token(&model, "w")),
                 _ => (bad, good),
             };
             token(&model, trigger);
@@ -1688,13 +1691,10 @@ mod grammar_tests {
         .unwrap();
         let provider = LlamaCppProvider::new(cfg).expect("load MTP model");
         let model = &provider.model;
-        let layers = model
-            .meta_val_str("general.architecture")
-            .and_then(|arch| model.meta_val_str(&format!("{arch}.nextn_predict_layers")))
-            .ok()
-            .and_then(|v| v.trim().parse::<u32>().ok())
-            .unwrap_or(0);
-        assert!(layers > 0, "pinned model has no bundled MTP layers");
+        assert!(
+            model.n_layer_nextn() > 0,
+            "pinned model has no bundled MTP layers"
+        );
 
         let tools = [write_file_tool()];
         let messages = [ChatMessage::user()

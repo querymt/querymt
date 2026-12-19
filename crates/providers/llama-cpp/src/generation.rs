@@ -7,6 +7,7 @@ use crate::lora::{Models, new_target_context};
 use crate::messages;
 use crate::multimodal::MediaInputs;
 use crate::response::{GeneratedText, GenerationTermination};
+use crate::reuse::{AbortProbe, Cancel};
 use crate::text_context::{Holder, TargetKept, TargetSlot, TextContext, TextRequest, acquire_text};
 use crate::tools::prefill::prefill_bounds;
 use crate::tools::sampler::{SamplingParams, build_fallback_sampler, build_standard_sampler};
@@ -319,7 +320,7 @@ pub(crate) fn acquire_text_context<'a, 'm>(
     context: RequestContext,
     tokens: &[llama_cpp_2::token::LlamaToken],
     slot: Option<&'a mut TargetSlot<'m>>,
-    cancelled: &dyn Fn() -> bool,
+    cancelled: Cancel<'_>,
 ) -> Result<TextContext<'a, 'm>, LLMError> {
     let RequestContext {
         params: ctx_params,
@@ -463,7 +464,7 @@ fn generate_inner<'a, 'm>(
                 sampler: None,
             },
             slot,
-            &|| false,
+            Cancel::never(),
             |token| {
                 let piece = decode_token_piece(model, &mut decoder, &preserved, token)?;
                 if let Some(reasoning) = reasoning.as_mut() {
@@ -612,7 +613,8 @@ fn generate_inner<'a, 'm>(
             max_tokens,
             mm_ctx.is_some(),
         )?;
-        let text = acquire_text_context(models, cfg, &backend, own, &tokens, slot, &|| false)?;
+        let text =
+            acquire_text_context(models, cfg, &backend, own, &tokens, slot, Cancel::never())?;
         n_batch = text.n_batch;
         n_past = tokens.len() as i32;
         input_tokens = text.prepared.processed;
@@ -709,6 +711,17 @@ fn split_reasoning(
 ///
 /// When `mm_ctx` and `bitmaps` are provided the function uses MTMD tokenization and
 /// evaluation so that image data is encoded into the KV-cache before generation begins.
+/// A probe for a consumer of `tx` that is gone (its receiver dropped), which llama.cpp may
+/// poll from a backend thread while it computes a prompt batch.
+///
+/// The probe holds a clone of the sender, and the receiver sees the end of the stream only
+/// once every sender is dropped: it must not outlive the request. The preparation removes
+/// it from the context before it returns.
+pub(crate) fn consumer_gone<T: Send + 'static>(tx: &mpsc::UnboundedSender<T>) -> AbortProbe {
+    let tx = tx.clone();
+    Arc::new(move || tx.is_closed())
+}
+
 /// The prompt in `result` must already contain the media marker tokens at the correct
 /// positions (injected by `messages_to_json` → `apply_template_for_thinking`).
 pub(crate) fn generate_streaming_with_thinking<'m>(
@@ -749,6 +762,7 @@ fn generate_streaming_inner<'a, 'm>(
         let mut reasoning = result.reasoning_counter();
         let mut decoder = encoding_rs::UTF_8.new_decoder();
         let preserved = preserved_token_set(model, &result.preserved_tokens);
+        let gone = consumer_gone(tx);
         let stats = crate::mtp::run_mtp(
             models,
             cfg,
@@ -758,8 +772,8 @@ fn generate_streaming_inner<'a, 'm>(
                 sampler: None,
             },
             slot,
-            // The consumer is checked before each prompt batch.
-            &|| tx.is_closed(),
+            // The consumer is checked before and during each prompt batch.
+            Cancel::with_probe(&gone),
             |token| {
                 let piece = decode_token_piece(model, &mut decoder, &preserved, token)?;
                 reasoning.observe(&piece);
@@ -812,8 +826,9 @@ fn generate_streaming_inner<'a, 'm>(
     let input_tokens: usize;
     let cache_read: usize;
     let mut holder: Holder<'_, 'm>;
-    // Checked before each prompt batch: a consumer that has gone stops the preparation.
-    let gone = || tx.is_closed();
+    // Checked before and during each prompt batch: a consumer that has gone stops the
+    // preparation.
+    let gone = consumer_gone(tx);
 
     if let Some(mm_ctx) = mm_ctx.filter(|_| !bitmaps.is_empty()) {
         // Requests with media are processed whole in a context of their own. The
@@ -891,7 +906,15 @@ fn generate_streaming_inner<'a, 'm>(
             max_tokens,
             mm_ctx.is_some(),
         )?;
-        let text = acquire_text_context(models, cfg, &backend, own, &tokens, slot, &gone)?;
+        let text = acquire_text_context(
+            models,
+            cfg,
+            &backend,
+            own,
+            &tokens,
+            slot,
+            Cancel::with_probe(&gone),
+        )?;
         n_batch = text.n_batch;
         n_past = tokens.len() as i32;
         input_tokens = text.prepared.processed;

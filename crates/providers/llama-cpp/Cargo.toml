@@ -36,14 +36,17 @@ futures.workspace = true
 # webp only: llama.cpp decodes webp through ffmpeg, which this build does not have.
 image = { version = "0.25", default-features = false, features = ["webp"] }
 infer = { version = "0.22", default-features = false }
-llama-cpp-2 = { git = "https://github.com/querymt/llama-cpp-rs", branch = "chore/b13435", default-features = false }
+llama-cpp-2 = { git = "https://github.com/querymt/llama-cpp-rs", branch = "chore/b13465", default-features = false }
 llguidance = { version = "1.7", optional = true }
 toktrie = { version = "1.7", optional = true }
 querymt-provider-common = { path = "../../provider-common" }
 querymt-utils = { path = "../../querymt-utils" }
 log.workspace = true
 chrono = { version = "0.4", default-features = false, features = ["clock"] }
-minijinja = { version = "3", default-features = false, features = ["adjacent_loop_items", "builtins", "json", "loop_controls", "macros", "serde"] }
+# preserve_order: maps keep the order they were given in, as in Python's Jinja. Without it
+# `tojson` and key loops write keys sorted, so a prompt differs from the one the model was
+# trained on, and replayed tool arguments differ from the generated ones (a prompt-cache miss).
+minijinja = { version = "3", default-features = false, features = ["adjacent_loop_items", "builtins", "json", "loop_controls", "macros", "preserve_order", "serde"] }
 minijinja-contrib = { version = "3", default-features = false, features = ["pycompat"] }
 querymt = { path = "../../querymt", default-features = false, optional = true }
 regex = "1"
