@@ -33,6 +33,10 @@ fn declare_ple_alias(schema: &mut Schema) {
 pub struct LlamaCppConfig {
     /// Model reference. Supports local GGUF paths and Hugging Face refs `<repo>:<selector>`.
     pub model: String,
+    /// Hugging Face revision (branch, tag or commit) every Hugging Face file of this config is
+    /// fetched at: `model`, `shards`, `mmproj_path`, `speculative.model` and the auto-discovered
+    /// projector. Unset: the repository default. A recipe sets it from `[model] revision`.
+    pub revision: Option<String>,
     /// Maximum tokens to generate.
     pub max_tokens: Option<u32>,
     /// Sampling temperature; set to 0 for greedy.

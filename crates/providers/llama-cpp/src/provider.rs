@@ -1662,11 +1662,15 @@ impl LlamaCppProvider {
         }
     }
 
-    /// Resolve and download a Hugging Face model: Hugging Face names the file of a quantization
-    /// tag, a split model is fetched whole, unless `first_part_only` (the model's other files are
-    /// the configured `shards`). Returns the path of the first part.
-    fn fetch_hf_model(model: &HfModelRef, first_part_only: bool) -> Result<PathBuf, ModelRefError> {
-        let files = resolve_hf_model(model, first_part_only)?;
+    /// Resolve and download a Hugging Face model at `revision`: Hugging Face names the file of a
+    /// quantization tag, a split model is fetched whole, unless `first_part_only` (the model's
+    /// other files are the configured `shards`). Returns the path of the first part.
+    fn fetch_hf_model(
+        model: &HfModelRef,
+        first_part_only: bool,
+        revision: Option<&str>,
+    ) -> Result<PathBuf, ModelRefError> {
+        let files = resolve_hf_model(model, first_part_only, revision)?;
         if first_part_only {
             download_hf_first_part_sync(&files, |label| terminal_progress(label))
         } else {
@@ -1674,9 +1678,11 @@ impl LlamaCppProvider {
         }
     }
 
-    /// Fetch one shard from Hugging Face. A shard is a single file, not split-expanded.
-    fn fetch_hf_file(file: &HfFileRef) -> Result<PathBuf, ModelRefError> {
-        download_hf_file_sync(file, terminal_progress(&file.file))
+    /// Fetch one shard from Hugging Face at `revision`. A shard is a single file, not
+    /// split-expanded.
+    fn fetch_hf_file(file: &HfFileRef, revision: Option<&str>) -> Result<PathBuf, ModelRefError> {
+        let file = file.clone().or_revision(revision);
+        download_hf_file_sync(&file, terminal_progress(&file.file))
     }
 
     /// The first part of the model at `path` when it is a later part of a split model. With
@@ -1825,14 +1831,19 @@ impl LlamaCppProvider {
     ) -> Result<Self, LLMError> {
         // Validate adapters before anything is resolved, downloaded or loaded.
         let lora_paths = Self::resolve_lora_paths(&cfg)?;
-        let shard_paths = Self::resolve_shard_paths(&cfg, &Self::fetch_hf_file)?;
+        let revision = cfg.revision.as_deref();
+        let shard_paths =
+            Self::resolve_shard_paths(&cfg, &|file| Self::fetch_hf_file(file, revision))?;
         install_abort_callback();
 
         let mut backend = llama_backend()?;
         apply_log_mode(&mut backend, cfg.log.unwrap_or(LlamaCppLogMode::Off));
-        let model_path = Self::resolve_target_path(&cfg, &Self::fetch_hf_model)?;
-        let mtp_model_path =
-            Self::resolve_sidecar_path(&cfg, &|model| Self::fetch_hf_model(model, false))?;
+        let model_path = Self::resolve_target_path(&cfg, &|model, first_part_only| {
+            Self::fetch_hf_model(model, first_part_only, revision)
+        })?;
+        let mtp_model_path = Self::resolve_sidecar_path(&cfg, &|model| {
+            Self::fetch_hf_model(model, false, revision)
+        })?;
         let key = cache_key(
             &cfg,
             &model_path,
