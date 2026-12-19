@@ -1,6 +1,7 @@
 //! Quotes of messages waiting to go with the next prompt (change
-//! `add-message-quotes`, design D1): each is sent as a Markdown blockquote,
-//! followed by its comment, after the typed text.
+//! `add-message-quotes`, design D1): each is sent as a Markdown blockquote
+//! followed by its comment, before the typed text, which a `---` rule sets
+//! apart.
 
 /// A selection of a message the user quoted, with their comment.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -11,15 +12,13 @@ pub(crate) struct PendingQuote {
     pub(crate) comment: String,
 }
 
-/// The prompt text: the trimmed typed `text`, then each quote in order, its
-/// lines prefixed with `> ` (an empty line with `>`), then its trimmed
-/// comment after a blank line; parts are separated by one blank line.
+/// The prompt text: each quote in order, its lines prefixed with `> ` (an
+/// empty line with `>`), then its trimmed comment after a blank line; then,
+/// when there are quotes and typed `text`, a `---` rule and the trimmed text.
+/// Parts are separated by one blank line (a `---` right under a line of text
+/// would make it a heading instead).
 pub(crate) fn compose_prompt(text: &str, quotes: &[PendingQuote]) -> String {
     let mut parts = Vec::new();
-    let text = text.trim();
-    if !text.is_empty() {
-        parts.push(text.to_string());
-    }
     for quote in quotes {
         let mut part = quote
             .text
@@ -39,6 +38,13 @@ pub(crate) fn compose_prompt(text: &str, quotes: &[PendingQuote]) -> String {
             part.push_str(comment);
         }
         parts.push(part);
+    }
+    let text = text.trim();
+    if !text.is_empty() {
+        if !parts.is_empty() {
+            parts.push("---".to_string());
+        }
+        parts.push(text.to_string());
     }
     parts.join("\n\n")
 }
@@ -63,7 +69,7 @@ mod tests {
         ];
         assert_eq!(
             compose_prompt("See below", &quotes),
-            "See below\n\n> Use SQLite?\n\nNo, Postgres\n\n> Step 2\n> Step 3"
+            "> Use SQLite?\n\nNo, Postgres\n\n> Step 2\n> Step 3\n\n---\n\nSee below"
         );
     }
 
@@ -73,6 +79,11 @@ mod tests {
             compose_prompt("", &[quote("Why?", "Explain")]),
             "> Why?\n\nExplain"
         );
+    }
+
+    #[test]
+    fn no_quotes_no_rule() {
+        assert_eq!(compose_prompt(" Hi \n", &[]), "Hi");
     }
 
     #[test]
@@ -87,7 +98,7 @@ mod tests {
     fn a_blank_comment_is_no_comment() {
         assert_eq!(
             compose_prompt("  Hi \n", &[quote("A", "  \n ")]),
-            "Hi\n\n> A"
+            "> A\n\n---\n\nHi"
         );
     }
 }
