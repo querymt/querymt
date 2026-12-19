@@ -3315,6 +3315,16 @@ impl Render for QuickPanel {
                         cx.notify();
                     } else if this.close_sheet(window, cx) {
                         // The composer has the focus again.
+                    } else if this.pane.update(cx, |pane, cx| {
+                        // The pane's open list (quotes, waiting messages)
+                        // or popover closes; the panel stays.
+                        let closed = pane.close_popover();
+                        if closed {
+                            pane.focus_composer(window, cx);
+                            cx.notify();
+                        }
+                        closed
+                    }) {
                     } else {
                         this.dismiss(window, cx);
                     }

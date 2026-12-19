@@ -629,7 +629,7 @@ impl SessionPane {
     }
 
     /// Close the popover of the pane that is open; true when one was.
-    pub(super) fn close_popover(&mut self) -> bool {
+    pub(crate) fn close_popover(&mut self) -> bool {
         std::mem::take(&mut self.composer.options_open) || self.chrome.close_popover()
     }
 
