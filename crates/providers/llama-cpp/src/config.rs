@@ -194,7 +194,8 @@ pub struct LlamaCppConfig {
     /// The marker will be automatically inserted into messages containing images.
     pub media_marker: Option<String>,
     /// Number of threads for multimodal projection processing.
-    /// Defaults to n_threads if not set.
+    /// Defaults to `n_threads`, else to the number of CPUs useful for math (the physical
+    /// cores on Linux), as llama.cpp's tools do.
     pub mmproj_threads: Option<i32>,
     /// Whether to offload multimodal projection to GPU.
     /// Defaults to `true` when `n_gpu_layers` is not set (llama.cpp defaults

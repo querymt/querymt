@@ -189,16 +189,20 @@ impl MultimodalContext {
         let mut params = MtmdContextParams {
             use_gpu,
             print_timings: false,
-            n_threads: cfg.mmproj_threads.unwrap_or(cfg.n_threads.unwrap_or(4)),
+            n_threads: cfg
+                .mmproj_threads
+                .or(cfg.n_threads)
+                .unwrap_or_else(cpu_num_math),
             media_marker: media_marker_cstr,
             image_min_tokens: -1,
             image_max_tokens: -1,
         };
 
         log::info!(
-            "Loading multimodal projection from: {} (use_gpu={})",
+            "Loading multimodal projection from: {} (use_gpu={}, n_threads={})",
             path.display(),
-            use_gpu
+            use_gpu,
+            params.n_threads
         );
         let load = |params: &MtmdContextParams| {
             MtmdContext::init_from_file(&path.to_string_lossy(), model, params)
@@ -340,6 +344,46 @@ fn decode_webp_rgb(data: &[u8]) -> Result<(u32, u32, Vec<u8>), LLMError> {
     Ok((rgb.width(), rgb.height(), rgb.into_raw()))
 }
 
+/// The number of CPUs that are useful for math, the thread count llama.cpp's tools give the
+/// projector when none is set (`common_cpu_get_num_math`, used by llama-server and mtmd-cli).
+///
+/// On Linux that is the number of physical cores: the distinct
+/// `/sys/devices/system/cpu/cpuN/topology/thread_siblings` sets
+/// (`common_cpu_get_num_physical_cores`). Elsewhere, or when sysfs cannot be read, it is
+/// llama.cpp's fallback: all logical CPUs up to 4, else half of them.
+fn cpu_num_math() -> i32 {
+    #[cfg(target_os = "linux")]
+    if let Some(cores) = linux_physical_cores(std::path::Path::new("/sys/devices/system/cpu")) {
+        return cores;
+    }
+    let logical = std::thread::available_parallelism().map_or(0, usize::from);
+    fallback_num_math(logical)
+}
+
+/// llama.cpp's fallback when it cannot count physical cores.
+fn fallback_num_math(logical: usize) -> i32 {
+    match i32::try_from(logical).unwrap_or(i32::MAX) {
+        0 => 4,
+        n @ 1..=4 => n,
+        n => n / 2,
+    }
+}
+
+/// Physical cores under `cpu_dir`: the distinct `thread_siblings` masks of `cpu0`, `cpu1`, ...
+/// up to the first CPU without one, as llama.cpp counts them. `None` when there is none.
+#[cfg(any(target_os = "linux", test))]
+fn linux_physical_cores(cpu_dir: &Path) -> Option<i32> {
+    let mut siblings = std::collections::HashSet::new();
+    for cpu in 0.. {
+        let path = cpu_dir.join(format!("cpu{cpu}/topology/thread_siblings"));
+        let Ok(mask) = std::fs::read_to_string(path) else {
+            break;
+        };
+        siblings.insert(mask.lines().next().unwrap_or_default().to_string());
+    }
+    i32::try_from(siblings.len()).ok().filter(|&n| n > 0)
+}
+
 /// The image token budget a projector that needs non-causal attention gets: `n_ubatch`, when
 /// its largest image (`largest`) has more tokens, as llama-server caps it
 /// (`server-context.cpp`, "cap image_max_tokens"). `None` keeps the model's own budget.
@@ -472,6 +516,41 @@ mod tests {
             )
             .expect("valid inline attachment"),
         ))
+    }
+
+    /// A fake `/sys/devices/system/cpu` with one `thread_siblings` mask per CPU.
+    fn physical_cores_of(name: &str, masks: &[&str]) -> Option<i32> {
+        let dir = std::env::temp_dir().join(format!("qmt-cpu-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        for (cpu, mask) in masks.iter().enumerate() {
+            let topology = dir.join(format!("cpu{cpu}/topology"));
+            std::fs::create_dir_all(&topology).unwrap();
+            std::fs::write(topology.join("thread_siblings"), format!("{mask}\n")).unwrap();
+        }
+        let cores = linux_physical_cores(&dir);
+        let _ = std::fs::remove_dir_all(&dir);
+        cores
+    }
+
+    #[test]
+    fn physical_cores_count_distinct_sibling_sets() {
+        // 12 cores without SMT (Jetson AGX Orin).
+        let masks: Vec<String> = (0..12).map(|cpu| format!("{:03x}", 1u32 << cpu)).collect();
+        let masks: Vec<&str> = masks.iter().map(String::as_str).collect();
+        assert_eq!(physical_cores_of("no-smt", &masks), Some(12));
+        // 4 cores with 2 threads each: cpuN and cpuN+4 are siblings.
+        let smt = ["11", "22", "44", "88", "11", "22", "44", "88"];
+        assert_eq!(physical_cores_of("smt", &smt), Some(4));
+        assert_eq!(physical_cores_of("none", &[]), None);
+    }
+
+    #[test]
+    fn fallback_thread_count_follows_llama_cpp() {
+        assert_eq!(fallback_num_math(0), 4);
+        assert_eq!(fallback_num_math(3), 3);
+        assert_eq!(fallback_num_math(4), 4);
+        assert_eq!(fallback_num_math(12), 6);
+        assert!(cpu_num_math() >= 1);
     }
 
     #[test]
