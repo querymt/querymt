@@ -7,8 +7,9 @@ fps = 30
 size = [1280, 800]
 theme = "dark"
 accent = "orange"
-# 120: the text menu (Copy, Select all, Quote); 240: the quotes list.
-stills = [120, 240]
+# 120: the text menu (Copy, Select all, Quote); 240: the quotes list; 300: the
+# sent message, quotes first, then a rule and the typed text.
+stills = [120, 240, 300]
 
 [world]
 kind = "fixture"
@@ -115,5 +116,20 @@ type = "No server to run, so SQLite fits."
 cps = 40
 
 [[step]]
+at = 8.3
+# Escape leaves the comment for the composer.
+press = "escape"
+
+[[step]]
 at = 8.5
+type = "Either is fine for a first version?"
+cps = 80
+
+[[step]]
+at = 9.2
+press = "enter"
+caption = "Quotes go first, then the message"
+
+[[step]]
+at = 10.5
 end = true

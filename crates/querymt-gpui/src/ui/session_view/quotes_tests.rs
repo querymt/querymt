@@ -226,7 +226,7 @@ fn typed_text_with_a_plain_and_a_commented_quote_is_sent(cx: &mut TestAppContext
     assert_eq!(
         sent_texts(cx, &rig),
         [prompt(
-            "See below\n\n> Use SQLite?\n\nNo, Postgres\n\n> Step 2\n> Step 3"
+            "> Use SQLite?\n\nNo, Postgres\n\n> Step 2\n> Step 3\n\n---\n\nSee below"
         )]
     );
 }
@@ -325,7 +325,10 @@ fn steer_with_quotes(cx: &mut TestAppContext) {
     keys(cx, &rig, "enter");
     assert_eq!(
         sent_texts(cx, &rig),
-        [("steer".to_string(), "Stop here\n\n> Step 3".to_string())]
+        [(
+            "steer".to_string(),
+            "> Step 3\n\n---\n\nStop here".to_string()
+        )]
     );
     assert!(pending(cx, &rig).is_empty());
     let waiting = rig.session.read_with(cx, |s, _| {
@@ -335,7 +338,7 @@ fn steer_with_quotes(cx: &mut TestAppContext) {
             .map(|i| i.text.clone())
             .collect::<Vec<_>>()
     });
-    assert_eq!(waiting, ["Stop here\n\n> Step 3"]);
+    assert_eq!(waiting, ["> Step 3\n\n---\n\nStop here"]);
 }
 
 #[gpui_kit::test]
@@ -719,7 +722,8 @@ fn own_message_with_a_quote(cx: &mut TestAppContext) {
     let _ = sent(cx, &rig);
     render(cx, &rig);
     // The newest user message renders the sent Markdown: the quote is a
-    // blockquote (its `>` is markup, not text), the comment a paragraph.
+    // blockquote (its `>` is markup, not text), the comment a paragraph,
+    // then a rule (`---` is markup too) and the typed text.
     let shown = rig.app.read_with(cx, |app, cx| {
         let md = &app.pane.read(cx).transcript.md;
         md.built()
@@ -733,4 +737,13 @@ fn own_message_with_a_quote(cx: &mut TestAppContext) {
     assert!(shown.contains("Use SQLite?"), "{shown:?}");
     assert!(shown.contains("No"), "{shown:?}");
     assert!(!shown.contains('>'), "the quote is a blockquote: {shown:?}");
+    assert!(
+        !shown.contains("---"),
+        "the rule is drawn, not written: {shown:?}"
+    );
+    let at = |s: &str| shown.find(s).expect(s);
+    assert!(
+        at("Use SQLite?") < at("See below"),
+        "quotes first: {shown:?}"
+    );
 }
