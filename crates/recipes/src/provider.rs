@@ -6,6 +6,7 @@
 //! loads no plugin.
 
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use async_trait::async_trait;
 use querymt_utils::provider_type::split_provider_type;
@@ -145,13 +146,23 @@ impl RecipeSupport {
     }
 }
 
-/// Check the effective options of `recipe` (with `variant`, if given) against a provider's JSON
-/// Schema, by name and by value. `None` (the schema cannot be read) gives `Unknown`.
-pub fn support(recipe: &Recipe, variant: Option<&str>, schema: Option<&Value>) -> Support {
+/// Check the effective options of `recipe` (with `variant`, if given) against the JSON Schema of
+/// the provider `provider` (its name, or its type), by name and by value, as
+/// [`provider_options`] gives them. `None` (the schema cannot be read) gives `Unknown`.
+///
+/// `[model] revision` never makes a recipe unsupported: a provider build whose schema has no
+/// option `revision` (llama_cpp before revision pinning) runs the recipe's files at the
+/// repository's default revision, and the first such recipe logs a warning.
+pub fn support(
+    recipe: &Recipe,
+    variant: Option<&str>,
+    schema: Option<&Value>,
+    provider: &str,
+) -> Support {
     let Some(schema) = schema else {
         return Support::Unknown;
     };
-    let options = match recipe.effective_options(variant) {
+    let options = match provider_options(recipe, variant, Some(schema), provider) {
         Ok(options) => Value::Object(options),
         Err(_) => return Support::Unknown,
     };
@@ -159,15 +170,118 @@ pub fn support(recipe: &Recipe, variant: Option<&str>, schema: Option<&Value>) -
 }
 
 /// [`support`] for the recipe and every variant.
-pub fn support_all(recipe: &Recipe, schema: Option<&Value>) -> RecipeSupport {
+pub fn support_all(recipe: &Recipe, schema: Option<&Value>, provider: &str) -> RecipeSupport {
     RecipeSupport {
-        recipe: support(recipe, None, schema),
+        recipe: support(recipe, None, schema, provider),
         variants: recipe
             .variants
             .iter()
-            .map(|v| (v.id.clone(), support(recipe, Some(&v.id), schema)))
+            .map(|v| (v.id.clone(), support(recipe, Some(&v.id), schema, provider)))
             .collect(),
     }
+}
+
+// ---- the recipe's revision on a provider -----------------------------------------------------
+
+/// Set once the warning that a provider cannot pin revisions has been logged: once per process.
+static REVISION_WARNED: AtomicBool = AtomicBool::new(false);
+
+/// The options `recipe` (with `variant`) gives the provider `provider` (its name, or its type)
+/// whose option schema is `schema`: [`Recipe::effective_options`], without `revision` when the
+/// schema rejects that option. Every path that hands a recipe's options to a provider, or
+/// checks them against one, uses this.
+///
+/// `revision` is dropped only when the schema is known and refuses it (a llama_cpp build before
+/// revision pinning, whose config denies unknown fields). That build fetches every file at the
+/// repository's default revision, as for a recipe without `revision`; the first time in the
+/// process a revision is dropped, a warning names the provider and the recipe. With no schema
+/// (`None`: the plugin's schema cannot be read, or a host-added build is not fetched yet)
+/// `revision` is kept: a build that has the option fetches the pinned files, and one that
+/// lacks it refuses the option by name when the provider is created, instead of silently
+/// running other files than the recipe pins.
+pub fn provider_options(
+    recipe: &Recipe,
+    variant: Option<&str>,
+    schema: Option<&Value>,
+    provider: &str,
+) -> Result<serde_json::Map<String, Value>, RecipeError> {
+    provider_options_warning(recipe, variant, schema, provider, &REVISION_WARNED)
+}
+
+fn provider_options_warning(
+    recipe: &Recipe,
+    variant: Option<&str>,
+    schema: Option<&Value>,
+    provider: &str,
+    warned: &AtomicBool,
+) -> Result<serde_json::Map<String, Value>, RecipeError> {
+    let mut options = recipe.effective_options(variant)?;
+    if options.contains_key(REVISION) && rejects_revision(schema, &options) {
+        options.remove(REVISION);
+        warn_unpinned(recipe, provider, warned);
+    }
+    Ok(options)
+}
+
+/// The revision the provider `provider` fetches the files of `recipe` at: the recipe's
+/// `[model] revision`, or `None` (the repository default, as for a recipe without one) when
+/// [`provider_options`] drops it. File state, cache lookups and downloads made for one provider
+/// use this, so that they look where that provider fetches.
+pub fn fetch_revision<'r>(
+    recipe: &'r Recipe,
+    schema: Option<&Value>,
+    provider: &str,
+) -> Option<&'r str> {
+    fetch_revision_warning(recipe, schema, provider, &REVISION_WARNED)
+}
+
+fn fetch_revision_warning<'r>(
+    recipe: &'r Recipe,
+    schema: Option<&Value>,
+    provider: &str,
+    warned: &AtomicBool,
+) -> Option<&'r str> {
+    let revision = recipe.model.revision.as_deref()?;
+    let Ok(options) = recipe.effective_options(None) else {
+        return Some(revision);
+    };
+    if rejects_revision(schema, &options) {
+        warn_unpinned(recipe, provider, warned);
+        return None;
+    }
+    Some(revision)
+}
+
+const REVISION: &str = "revision";
+
+/// Whether the provider schema `schema` refuses the option `revision` of `options`: an unknown
+/// option, or a value it does not accept. `false` without a schema or with one that cannot be
+/// compiled.
+fn rejects_revision(schema: Option<&Value>, options: &serde_json::Map<String, Value>) -> bool {
+    let Some(schema) = schema else {
+        return false;
+    };
+    let options = Value::Object(options.clone());
+    failures(schema, &options).is_some_and(|failures| {
+        failures
+            .iter()
+            .any(|(option, _)| option == REVISION || option.starts_with("revision."))
+    })
+}
+
+/// Log, once per process (`warned`), that `provider` cannot pin the revision of `recipe`.
+fn warn_unpinned(recipe: &Recipe, provider: &str, warned: &AtomicBool) -> bool {
+    if warned.swap(true, Ordering::Relaxed) {
+        return false;
+    }
+    log::warn!(
+        "plugin too old to pin revisions: provider `{provider}` has no option `revision`, so \
+         recipe `{}` (and any other recipe with `[model] revision`) runs its files at the \
+         repository's default revision instead of `{}`; update the plugin to pin them",
+        recipe.id,
+        recipe.model.revision.as_deref().unwrap_or_default()
+    );
+    true
 }
 
 /// Refuses every external `$ref`: the support check reads no file and no URL (design D1), even
@@ -184,13 +298,22 @@ impl jsonschema::Retrieve for NoRetrieval {
 }
 
 fn check_against_schema(schema: &Value, options: &Value) -> Support {
-    let validator = match jsonschema::options()
+    let Some(failures) = failures(schema, options) else {
+        return Support::Unknown;
+    };
+    match failures.into_iter().next() {
+        None => Support::Supported,
+        Some((option, reason)) => Support::Unsupported { option, reason },
+    }
+}
+
+/// The options `schema` refuses, as `(option, reason)`, sorted. `None` when the schema cannot be
+/// compiled.
+fn failures(schema: &Value, options: &Value) -> Option<Vec<(String, String)>> {
+    let validator = jsonschema::options()
         .with_retriever(NoRetrieval)
         .build(schema)
-    {
-        Ok(validator) => validator,
-        Err(_) => return Support::Unknown,
-    };
+        .ok()?;
     let mut failures: Vec<(String, String)> = validator
         .iter_errors(options)
         .map(|error| {
@@ -216,10 +339,7 @@ fn check_against_schema(schema: &Value, options: &Value) -> Support {
         })
         .collect();
     failures.sort();
-    match failures.into_iter().next() {
-        None => Support::Supported,
-        Some((option, reason)) => Support::Unsupported { option, reason },
-    }
+    Some(failures)
 }
 
 /// `/speculative/type` → `speculative.type`.
@@ -828,16 +948,19 @@ mod support_tests {
             "type": "object",
             "properties": {"n_ctx": {"$ref": "http://127.0.0.1:1/options.json"}}
         });
-        assert_eq!(support(&r, None, Some(&schema)), Support::Unknown);
+        assert_eq!(support(&r, None, Some(&schema), "p"), Support::Unknown);
     }
 
     #[test]
     fn recipe_every_build_supports() {
         let r = recipe("factory = \"llama_cpp\"");
         let r = Recipe::parse(&format!("{}[config]\nn_ctx = 131072\n", r.raw)).unwrap();
-        assert_eq!(support(&r, None, Some(&base_schema())), Support::Supported);
         assert_eq!(
-            support(&r, None, Some(&patched_schema())),
+            support(&r, None, Some(&base_schema()), "p"),
+            Support::Supported
+        );
+        assert_eq!(
+            support(&r, None, Some(&patched_schema()), "p"),
             Support::Supported
         );
     }
@@ -846,7 +969,7 @@ mod support_tests {
     fn option_the_build_lacks() {
         let r = recipe("factory = \"llama_cpp+club3090\"");
         let r = Recipe::parse(&format!("{}[config]\ndspark_window = 4\n", r.raw)).unwrap();
-        match support(&r, None, Some(&base_schema())) {
+        match support(&r, None, Some(&base_schema()), "p") {
             Support::Unsupported { option, reason } => {
                 assert_eq!(option, "dspark_window");
                 assert!(reason.contains("dspark_window"), "{reason}");
@@ -854,7 +977,7 @@ mod support_tests {
             other => panic!("{other:?}"),
         }
         assert_eq!(
-            support(&r, None, Some(&patched_schema())),
+            support(&r, None, Some(&patched_schema()), "p"),
             Support::Supported
         );
     }
@@ -867,12 +990,12 @@ mod support_tests {
             r.raw
         ))
         .unwrap();
-        match support(&r, None, Some(&base_schema())) {
+        match support(&r, None, Some(&base_schema()), "p") {
             Support::Unsupported { option, .. } => assert_eq!(option, "speculative.type"),
             other => panic!("{other:?}"),
         }
         assert_eq!(
-            support(&r, None, Some(&patched_schema())),
+            support(&r, None, Some(&patched_schema()), "p"),
             Support::Supported
         );
     }
@@ -880,8 +1003,121 @@ mod support_tests {
     #[test]
     fn support_unknown_before_the_artifact_is_fetched() {
         let r = recipe("factory = \"llama_cpp\"");
-        assert_eq!(support(&r, None, None), Support::Unknown);
-        assert_eq!(support_all(&r, None).recipe, Support::Unknown);
+        assert_eq!(support(&r, None, None, "p"), Support::Unknown);
+        assert_eq!(support_all(&r, None, "p").recipe, Support::Unknown);
+    }
+
+    const PINNED: &str = "29b3d2c34632b7d5f2df1a915c00cba1657d00b2";
+
+    fn pinned_recipe() -> Recipe {
+        let r = recipe("factory = \"llama_cpp\"");
+        Recipe::parse(&format!(
+            "{}revision = \"{PINNED}\"\n[config]\nn_ctx = 8192\n",
+            r.raw
+        ))
+        .unwrap()
+    }
+
+    fn with_revision(mut schema: Value) -> Value {
+        schema["properties"]["revision"] = json!({"type": ["string", "null"]});
+        schema
+    }
+
+    /// llama_cpp 1.2.0 has no option `revision` and denies unknown options: a pinned recipe
+    /// stays supported, its options and file lookups lose the revision, and one warning is
+    /// logged however often the rule is applied.
+    #[test]
+    fn a_schema_without_revision_drops_it_and_warns_once() {
+        let r = pinned_recipe();
+        let schema = base_schema();
+        assert_eq!(
+            support(&r, None, Some(&schema), "llama_cpp"),
+            Support::Supported
+        );
+        assert!(
+            !support_all(&r, Some(&schema), "llama_cpp")
+                .recipe
+                .is_unsupported()
+        );
+
+        let warned = AtomicBool::new(false);
+        let options =
+            provider_options_warning(&r, None, Some(&schema), "llama_cpp", &warned).unwrap();
+        assert!(!options.contains_key("revision"), "{options:?}");
+        assert_eq!(options["model"], json!("hf:o/r:m.gguf"));
+        assert_eq!(options["n_ctx"], json!(8192));
+        assert!(warned.load(Ordering::Relaxed), "the drop is warned about");
+        assert_eq!(
+            fetch_revision_warning(&r, Some(&schema), "llama_cpp", &warned),
+            None,
+            "the files are looked for at the repository default"
+        );
+        // The warning fires once per process: the flag is set, later drops log nothing.
+        assert!(!warn_unpinned(&r, "llama_cpp", &warned));
+        let fresh = AtomicBool::new(false);
+        assert!(warn_unpinned(&r, "llama_cpp", &fresh));
+        assert!(!warn_unpinned(&r, "other", &fresh));
+    }
+
+    #[test]
+    fn a_schema_with_revision_gets_it() {
+        let r = pinned_recipe();
+        let schema = with_revision(base_schema());
+        assert_eq!(
+            support(&r, None, Some(&schema), "llama_cpp"),
+            Support::Supported
+        );
+        let warned = AtomicBool::new(false);
+        let options =
+            provider_options_warning(&r, None, Some(&schema), "llama_cpp", &warned).unwrap();
+        assert_eq!(options["revision"], json!(PINNED));
+        assert_eq!(
+            fetch_revision_warning(&r, Some(&schema), "llama_cpp", &warned),
+            Some(PINNED)
+        );
+        assert!(!warned.load(Ordering::Relaxed), "nothing is dropped");
+    }
+
+    /// Without a schema support stays unknown and the revision is passed: a build that lacks
+    /// the option refuses it by name instead of running other files than the recipe pins.
+    #[test]
+    fn without_a_schema_the_revision_is_passed() {
+        let r = pinned_recipe();
+        assert_eq!(support(&r, None, None, "llama_cpp"), Support::Unknown);
+        let warned = AtomicBool::new(false);
+        let options = provider_options_warning(&r, None, None, "llama_cpp", &warned).unwrap();
+        assert_eq!(options["revision"], json!(PINNED));
+        assert_eq!(
+            fetch_revision_warning(&r, None, "llama_cpp", &warned),
+            Some(PINNED)
+        );
+        assert!(!warned.load(Ordering::Relaxed));
+    }
+
+    /// Only `revision` is forgiven: another option the build lacks still makes the recipe
+    /// unsupported, also next to a dropped revision.
+    #[test]
+    fn other_missing_options_still_make_it_unsupported() {
+        // Only a recipe for a build may set an option outside the allowed list.
+        let r = pinned_recipe();
+        let r = Recipe::parse(
+            &r.raw
+                .replace("n_ctx = 8192", "dspark_window = 4")
+                .replace("\"llama_cpp\"", "\"llama_cpp+club3090\""),
+        )
+        .unwrap();
+        match support(&r, None, Some(&base_schema()), "llama_cpp") {
+            Support::Unsupported { option, .. } => assert_eq!(option, "dspark_window"),
+            other => panic!("{other:?}"),
+        }
+        // An unpinned recipe is unaffected.
+        let unpinned = recipe("factory = \"llama_cpp\"");
+        let warned = AtomicBool::new(false);
+        let options =
+            provider_options_warning(&unpinned, None, Some(&base_schema()), "p", &warned).unwrap();
+        assert!(!options.contains_key("revision"));
+        assert!(!warned.load(Ordering::Relaxed));
+        assert_eq!(fetch_revision_warning(&unpinned, None, "p", &warned), None);
     }
 
     #[test]
@@ -892,7 +1128,7 @@ mod support_tests {
             r.raw
         ))
         .unwrap();
-        let all = support_all(&r, Some(&base_schema()));
+        let all = support_all(&r, Some(&base_schema()), "p");
         assert_eq!(all.recipe, Support::Supported);
         assert!(all.of(Some("v")).is_unsupported());
         assert!(all.of(None).is_supported());

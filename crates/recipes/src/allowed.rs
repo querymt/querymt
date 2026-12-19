@@ -346,7 +346,7 @@ mod tests {
                 "moe_cache_mib": {"type": ["integer", "null"], "minimum": 0}
             }
         });
-        match support(&recipe, None, Some(&old)) {
+        match support(&recipe, None, Some(&old), "p") {
             Support::Unsupported { option, reason } => {
                 assert_eq!(option, "moe_cache_fit");
                 assert!(reason.contains("moe_cache_fit"), "{reason}");
@@ -355,7 +355,7 @@ mod tests {
         }
         let mut new = old.clone();
         new["properties"]["moe_cache_fit"] = serde_json::json!({"type": ["boolean", "null"]});
-        assert_eq!(support(&recipe, None, Some(&new)), Support::Supported);
+        assert_eq!(support(&recipe, None, Some(&new), "p"), Support::Supported);
     }
 
     #[test]

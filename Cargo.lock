@@ -15889,6 +15889,7 @@ dependencies = [
  "base64 0.23.1",
  "fs2",
  "jsonschema",
+ "log",
  "querymt",
  "querymt-provider-common",
  "querymt-utils",

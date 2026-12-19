@@ -47,7 +47,7 @@ A recipe is at most **32 KiB**. A key the format does not define, at the top lev
 | `mmproj` | string | no | none | The vision projector, same form, ending in `.gguf`. |
 | `shards` | array of strings | no | empty | Extra shards in load order, same form; any extension. |
 | `draft` | string | no | none | The speculative draft model, same form, ending in `.gguf`. Needs `config.speculative`. |
-| `revision` | string | no | repository default | The revision all files are fetched and loaded at. It becomes the provider option `revision`, so the provider loads the files of this revision, also the projector it finds in the model's repository. |
+| `revision` | string | no | repository default | The revision all files are fetched and loaded at. It becomes the provider option `revision`, so the provider loads the files of this revision, also the projector it finds in the model's repository. A provider build whose options have no `revision` (llama_cpp 1.2.0 and older) still runs the recipe: it gets no `revision`, fetches the files at the repository default, and the recipe's files count as downloaded where that build fetches them; qmt logs `plugin too old to pin revisions` once. |
 | `size_bytes` | integer | no | none | Total size of all files, above 0. Shown before downloading. |
 
 A local path, a URL, a quantization tag (`hf:owner/repo:Q4_K_M`) or a reference without a path is refused.

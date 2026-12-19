@@ -5,7 +5,9 @@ use async_trait::async_trait;
 use querymt_recipes::document::{Recipe, valid_id};
 use querymt_recipes::files;
 use querymt_recipes::machine::{Fit, fit};
-use querymt_recipes::provider::{Support, host_added_name, runs, support};
+use querymt_recipes::provider::{
+    Support, fetch_revision, host_added_name, provider_options, runs, support,
+};
 use querymt_recipes::resolve::ProviderView;
 use querymt_utils::provider_type::provider_base;
 use serde_json::Value;
@@ -253,16 +255,28 @@ async fn plan_explicit(
         bail!("`{v}` is not a valid variant id");
     }
     let recipe = &resolved.recipe;
-    let options = recipe
+    // An unknown variant fails before a provider is looked for.
+    recipe
         .effective_options(variant.as_deref())
         .map_err(|e| anyhow!("{e}"))?;
-    let recipe_options: Vec<(String, Value)> = options.into_iter().collect();
 
     let chosen = choose_provider(input, loader, recipe).await?;
+    let schema = chosen.loaded.as_ref().and_then(|l| l.schema.as_ref());
+    // The options this provider gets: without `revision` on a build that has no such option,
+    // which then fetches the files at the repository's default revision.
+    let recipe_options: Vec<(String, Value)> =
+        provider_options(recipe, variant.as_deref(), schema, &chosen.name)
+            .map_err(|e| anyhow!("{e}"))?
+            .into_iter()
+            .collect();
     // A build that lacks an option of the recipe fails before anything is saved or downloaded.
     if let Some(loaded) = &chosen.loaded
-        && let Support::Unsupported { option, reason } =
-            support(recipe, variant.as_deref(), loaded.schema.as_ref())
+        && let Support::Unsupported { option, reason } = support(
+            recipe,
+            variant.as_deref(),
+            loaded.schema.as_ref(),
+            &chosen.name,
+        )
     {
         bail!(
             "provider `{}` does not support recipe `{}`: {reason} (option `{option}`)",
@@ -280,7 +294,9 @@ async fn plan_explicit(
         );
     }
     let save = matches!(known, Known::New);
-    let download = files::download_refs(recipe, &env.cache_root);
+    // The files at the revision the provider fetches them at.
+    let revision = fetch_revision(recipe, schema, &chosen.name);
+    let download = files::download_refs_at(recipe, &env.cache_root, revision);
     let needed = save || !download.is_empty();
     if needed && !input.yes && !input.interactive {
         bail!(
@@ -365,7 +381,12 @@ async fn plan_matching(input: &PlanInput, env: &Env, loader: &dyn ProviderLoader
     let Some(found) = matching_recipe(&set, &file, &view, &env.machine, &env.cache_root) else {
         return RunPlan::none();
     };
-    let Ok(mut options) = found.recipe.effective_options(None) else {
+    let Ok(mut options) = provider_options(
+        found.recipe,
+        None,
+        loaded.schema.as_ref(),
+        provider.as_str(),
+    ) else {
         return RunPlan::none();
     };
     // The explicit model stays what the user named, at the revision the user named (none).

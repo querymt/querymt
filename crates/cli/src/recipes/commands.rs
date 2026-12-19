@@ -195,7 +195,12 @@ async fn runs_on(env: &Env, loader: Option<&dyn ProviderLoader>, recipe: &Recipe
         }
         rows.push(RunsOn {
             provider: provider.name.clone(),
-            support: querymt_recipes::provider::support(recipe, None, schema.as_ref()),
+            support: querymt_recipes::provider::support(
+                recipe,
+                None,
+                schema.as_ref(),
+                &provider.name,
+            ),
         });
     }
     rows.sort_by(|a, b| a.provider.cmp(&b.provider));

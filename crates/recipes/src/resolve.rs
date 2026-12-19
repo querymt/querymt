@@ -79,7 +79,8 @@ impl RecipeSet {
                 recipe.model.model.repo == repo
                     && recipe.model.model.path == path
                     && runs(&recipe.provider.factory, provider.provider_type)
-                    && !support(recipe, None, provider.schema).is_unsupported()
+                    && !support(recipe, None, provider.schema, provider.provider_type)
+                        .is_unsupported()
             })
             .map(|found| {
                 let fit = fit(found.recipe.requires.as_ref(), facts);
@@ -93,6 +94,30 @@ impl RecipeSet {
                 .then_with(|| compare(a, a_fit, b, b_fit))
         });
         covering.into_iter().map(|(found, _)| found).collect()
+    }
+
+    /// The best recipe of [`covering`](Self::covering) whose files are all in the cache at
+    /// `cache_root`, at the revision `provider` fetches them at
+    /// ([`crate::provider::fetch_revision`]).
+    pub fn covering_ready(
+        &self,
+        repo: &str,
+        path: &str,
+        provider: &ProviderView<'_>,
+        facts: &MachineFacts,
+        cache_root: &std::path::Path,
+    ) -> Option<Found<'_>> {
+        self.covering(repo, path, provider, facts)
+            .into_iter()
+            .find(|found| {
+                let revision = crate::provider::fetch_revision(
+                    found.recipe,
+                    provider.schema,
+                    provider.provider_type,
+                );
+                crate::files::state_at(found.recipe, cache_root, revision)
+                    == crate::files::State::Ready
+            })
     }
 
     /// The recipe a cached file runs with by default under `provider`: a recipe for the

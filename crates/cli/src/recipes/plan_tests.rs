@@ -61,6 +61,53 @@ async fn a_pinned_recipe_runs_its_files_at_its_revision() {
     assert_eq!(last(&plan, "revision"), Some(&json!(pinned)));
 }
 
+/// The schema of a llama_cpp build before revision pinning (1.2.0): no `revision`, and unknown
+/// options are denied.
+fn schema_without_revision() -> Value {
+    json!({
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {"model": {"type": "string"}, "top_k": {"type": "integer"}}
+    })
+}
+
+/// `qmt -r` with a pinned recipe on that build: not refused, no `revision` option, and the
+/// files count, and download, at the repository default, where that build fetches them.
+#[tokio::test]
+async fn a_pinned_recipe_on_a_build_without_revision_runs_unpinned() {
+    let pinned = "29b3d2c34632b7d5f2df1a915c00cba1657d00b2";
+    let mut fx = Fx::new();
+    fx.providers = super::testing::FakeProviders::new(&[(
+        "llama_cpp",
+        "llama_cpp",
+        Some(schema_without_revision()),
+    )]);
+    fx.save(&recipe_doc(
+        "qwen4-q4",
+        &format!("revision = \"{pinned}\"\n[config]\ntop_k = 20\n"),
+    ));
+    let mut input = input();
+    input.recipe = Some("qwen4-q4".into());
+
+    // Not downloaded yet: the download is unpinned.
+    let plan = plan_run(&input, &fx.env, &fx.providers).await.unwrap();
+    let action = plan.action.as_ref().expect("the file is downloaded first");
+    assert_eq!(action.download.len(), 1);
+    assert_eq!(action.download[0].revision, None);
+    assert!(last(&plan, "revision").is_none(), "{:?}", plan.params);
+    assert_eq!(last(&plan, "top_k"), Some(&json!(20)));
+
+    // Downloaded by that build, into the snapshot of the default branch: ready.
+    fx.cache_model();
+    let plan = plan_run(&input, &fx.env, &fx.providers).await.unwrap();
+    assert!(
+        plan.action.is_none(),
+        "{:?}",
+        plan.action.map(|a| a.download)
+    );
+    assert!(last(&plan, "revision").is_none());
+}
+
 #[tokio::test]
 async fn chat_with_a_recipe() {
     // No prompt on a terminal: the plan is the same, and main starts the chat.

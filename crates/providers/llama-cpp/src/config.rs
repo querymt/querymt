@@ -1868,7 +1868,7 @@ mod recipe_tests {
         let recipe = Recipe::parse(&document).unwrap();
         // The recipe that sets every allowed key is supported against the provider's own schema.
         let schema = schemars::schema_for!(LlamaCppConfig).to_value();
-        let all = querymt_recipes::provider::support_all(&recipe, Some(&schema));
+        let all = querymt_recipes::provider::support_all(&recipe, Some(&schema), "llama_cpp");
         assert!(all.recipe.is_supported(), "{:?}", all.recipe);
         let options = recipe.effective_options(None).unwrap();
         for (key, _) in allowed::all_keys() {
