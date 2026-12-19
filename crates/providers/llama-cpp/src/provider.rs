@@ -197,6 +197,8 @@ pub(crate) struct ModelCacheKey {
     /// Resolved adapter paths in config order. Scales are deliberately not
     /// part of the key: they are applied per generation.
     pub lora_paths: Box<[PathBuf]>,
+    /// No projector is loaded (`text_only`): the cached multimodal context follows it.
+    pub text_only: bool,
 }
 
 /// Load params for the target model, and what a fit decided.
@@ -1304,6 +1306,7 @@ fn cache_key(
             .and_then(|m| m.n_gpu_layers)
             .or(cfg.n_gpu_layers),
         lora_paths: lora_paths.into(),
+        text_only: cfg.text_only.unwrap_or(false),
     }
 }
 
@@ -2532,6 +2535,7 @@ mod tests {
             lora_paths: Box::default(),
             load: LoadOptions::default(),
             shard_paths: Box::default(),
+            text_only: false,
         };
         let mut other = base.clone();
         other.placement = placement_for(r#""tensor_split":[1,1]"#);
@@ -2610,6 +2614,22 @@ mod tests {
         assert!(message.contains("selector"), "{message}");
     }
 
+    /// `text_only` decides whether the cached model has a projector: the same model with and
+    /// without it is two cache entries, so neither load reuses the other's multimodal state.
+    #[test]
+    fn cache_key_distinguishes_text_only() {
+        let mut text_only = base_config();
+        text_only.text_only = Some(true);
+        let mut with_projector = base_config();
+        with_projector.text_only = Some(false);
+        assert_ne!(key_for(&text_only, &[]), key_for(&with_projector, &[]));
+        assert_eq!(
+            key_for(&with_projector, &[]),
+            key_for(&base_config(), &[]),
+            "unset is false"
+        );
+    }
+
     #[test]
     fn cache_key_distinguishes_bundled_mtp() {
         let base = ModelCacheKey {
@@ -2623,6 +2643,7 @@ mod tests {
             lora_paths: Box::default(),
             load: LoadOptions::default(),
             shard_paths: Box::default(),
+            text_only: false,
         };
         let mut with_mtp = base.clone();
         with_mtp.load_mtp = true;
