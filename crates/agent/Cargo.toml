@@ -13,12 +13,12 @@ description = "Agent and Session management for querymt"
 [features]
 default = ["plugin-loaders"]
 # Enables the ACP WebSocket and SFT export API server without dashboard assets.
-api = ["querymt-agent-runtime/api"]
+api = []
 # QueryMT core runtime is always enabled; this remains as a compatibility alias
 # for embedders that want the agent without dynamic plugin loading.
 plugin-host-only = ["agent-mcp", "agent-tracing"]
 # Desktop/plugin-loading support. Mobile embedders should use plugin-host-only.
-plugin-loaders = ["plugin-host-only", "querymt/dynamic-plugins", "querymt-agent-runtime/plugin-loaders"]
+plugin-loaders = ["plugin-host-only", "querymt/dynamic-plugins", "querymt-agent-providers/plugin-loaders"]
 agent-mcp = ["querymt/mcp"]
 agent-tracing = ["querymt/tracing"]
 # The dashboard server without the UI: dashboard routes, the same-origin ACP guard,
@@ -32,27 +32,40 @@ dashboard-server = ["api", "plugin-loaders", "dep:flate2"]
 # target/querymt-gpui-web; QMT_UI_DIST names a prebuilt UI directory instead
 # (release artifact).
 dashboard = ["dashboard-server", "dep:wasm-bindgen-cli-support"]
-# Enables OAuth token support for authentication (reads tokens from system keyring)
-oauth = ["querymt-utils/oauth", "querymt-agent-runtime/oauth"]
+# Selects the login flows of the providers package; every build reads stored OAuth tokens
+oauth = ["querymt-utils/oauth", "querymt-agent-providers/oauth"]
 
 zbus-secret-service = ["querymt-utils/zbus-secret-service"]
 systemd-credentials = ["querymt-utils/systemd-credentials"]
 
 # Enables kameo remote actor support for cross-machine session management.
-remote = ["querymt-agent-runtime/remote", "kameo/remote", "dep:libp2p", "querymt-remote/kameo-mesh", "querymt-remote/qr"]
+remote = ["dep:querymt-agent-mesh", "kameo/remote", "dep:libp2p", "querymt-remote/kameo-mesh", "querymt-remote/qr"]
 # Collect relay and address-lookup counters in mesh diagnostics.
-remote-metrics = ["remote", "querymt-remote/iroh-metrics"]
+remote-metrics = ["remote", "querymt-agent-mesh/remote-metrics", "querymt-remote/iroh-metrics"]
 
 [dependencies]
 querymt = { path = "../querymt", default-features = false, features = ["runtime"] }
 querymt-remote = { path = "../querymt-remote" }
 querymt-provider-common = { path = "../provider-common" }
 querymt-utils = { path = "../querymt-utils", features = ["providers", "serde", "secret-store"] }
+querymt-agent-config = { path = "../agent-config" }
 querymt-agent-core = { path = "../agent-core" }
+querymt-agent-protocol-types = { path = "../agent-protocol-types" }
 querymt-agent-index = { path = "../agent-index" }
+querymt-agent-knowledge = { path = "../agent-knowledge" }
 querymt-agent-services = { path = "../agent-services" }
 querymt-agent-sqlite = { path = "../agent-sqlite" }
-querymt-agent-runtime = { path = "../agent-runtime" }
+querymt-agent-kernel = { path = "../agent-kernel" }
+querymt-agent-providers = { path = "../agent-providers" }
+querymt-agent-hooks = { path = "../agent-hooks" }
+querymt-agent-worktree = { path = "../agent-worktree" }
+querymt-agent-delegation = { path = "../agent-delegation" }
+querymt-agent-middleware = { path = "../agent-middleware" }
+querymt-agent-acp = { path = "../agent-acp" }
+querymt-agent-dotagents = { path = "../agent-dotagents" }
+querymt-agent-skills = { path = "../agent-skills" }
+querymt-agent-scheduler = { path = "../agent-scheduler" }
+querymt-agent-mesh = { path = "../agent-mesh", optional = true }
 agent-client-protocol.workspace = true
 kameo = "0.22"
 libp2p = { version = "0.56", optional = true, default-features = false }
@@ -64,6 +77,8 @@ log.workspace = true
 tracing = { version = "0.1", features = ["attributes", "release_max_level_debug"] }
 serde.workspace = true
 serde_json.workspace = true
+# `PluginUpdateResult` (plugin_update.rs) is a #[typeshare] type.
+typeshare.workspace = true
 tokio = { version = "1.0", features = ["full"] }
 time.workspace = true
 uuid.workspace = true
@@ -120,12 +135,25 @@ wasm-bindgen-cli-support = { version = "=0.2.130", optional = true }
 flate2 = { version = "1", optional = true }
 
 [dev-dependencies]
-querymt-agent-runtime = { path = "../agent-runtime", features = ["test-support"] }
+querymt-agent-kernel = { path = "../agent-kernel", features = ["test-support"] }
+querymt-agent-providers = { path = "../agent-providers", features = ["test-support"] }
+querymt-agent-mesh = { path = "../agent-mesh", features = ["test-support"] }
+querymt-agent-delegation = { path = "../agent-delegation", features = ["test-support"] }
+querymt-agent-dotagents = { path = "../agent-dotagents", features = ["test-support"] }
+querymt-agent-skills = { path = "../agent-skills", features = ["test-support"] }
+querymt-agent-scheduler = { path = "../agent-scheduler", features = ["test-support"] }
+rmp-serde = "1.3"
 rusqlite = { workspace = true, features = ["uuid", "time"] }
 querymt-agent-core = { path = "../agent-core", features = ["test-support"] }
 querymt-agent-sqlite = { path = "../agent-sqlite", features = ["test-support"] }
 querymt-agent-services = { path = "../agent-services", features = ["test-support"] }
 env_logger = "0.11"
+# `genai_skill_identity_is_verified_after_hooks_on_the_existing_tool_span` (tests/it) reads span attributes.
+opentelemetry = "0.33"
+# `runtime_tests/repository_delivery.rs` uses `mockall::Sequence` in the provider-retry test.
+mockall.workspace = true
+# `delivery.rs` tests capture the "repository knowledge delivery skipped" log lines with a tracing writer.
+tracing-subscriber = { version = "0.3", features = ["env-filter"] }
 clap = { version = "4.5", features = ["derive", "env"] }
 criterion = { version = "0.8", features = ["async_tokio"] }
 tower = { version = "0.5", features = ["util"] }

@@ -1,4 +1,6 @@
 use super::*;
+#[cfg(feature = "remote")]
+use querymt_agent_mesh::RemoteMeshExt as _;
 
 #[test]
 fn legacy_capabilities_fixture_has_no_recovery_contract() {
@@ -31,7 +33,7 @@ fn legacy_capabilities_fixture_has_no_recovery_contract() {
         "notifications": []
     });
 
-    let capabilities: crate::control::capabilities::CapabilitiesInfo =
+    let capabilities: querymt_agent_protocol_types::capabilities::CapabilitiesInfo =
         serde_json::from_value(legacy).expect("deserialize legacy capabilities");
 
     assert!(!capabilities.features.session_lifecycle);
@@ -42,7 +44,7 @@ fn legacy_capabilities_fixture_has_no_recovery_contract() {
 #[test]
 fn session_lifecycle_feature_deserializes_explicit_values() {
     for expected in [false, true] {
-        let features: crate::control::capabilities::ControlFeatureInfo =
+        let features: querymt_agent_protocol_types::capabilities::ControlFeatureInfo =
             serde_json::from_value(serde_json::json!({
                 "mesh": false,
                 "mesh_invites": false,
@@ -65,7 +67,7 @@ fn session_lifecycle_feature_deserializes_explicit_values() {
 #[test]
 fn session_pins_feature_preserves_explicit_values_and_serializes_them() {
     for expected in [false, true] {
-        let features: crate::control::capabilities::ControlFeatureInfo =
+        let features: querymt_agent_protocol_types::capabilities::ControlFeatureInfo =
             serde_json::from_value(serde_json::json!({
                 "mesh": false,
                 "mesh_invites": false,
@@ -237,10 +239,11 @@ async fn capabilities_report_lifecycle_unsupported_without_a_view_store() {
             .expect("test storage"),
     );
     let backend = Arc::new(NoViewStoreBackend { storage });
+    let registry = Arc::new(plugin_registry);
     let config = Arc::new(
         AgentConfigBuilder::new(
-            Arc::new(plugin_registry),
-            backend,
+            registry.clone(),
+            backend.clone(),
             querymt::LLMParams::new()
                 .provider("mock")
                 .model("mock-model"),
@@ -248,7 +251,7 @@ async fn capabilities_report_lifecycle_unsupported_without_a_view_store() {
         .with_tool_policy(ToolPolicy::ProviderOnly)
         .build(),
     );
-    let handle = LocalAgentHandle::from_config(config);
+    let handle = handle_with_roster(config, registry, backend).0;
     let result = ext_method_json(&handle, "querymt/capabilities", serde_json::json!({})).await;
 
     assert_eq!(result["features"]["session_lifecycle"], false);
@@ -298,7 +301,7 @@ async fn capability_advertisement_follows_storage_support() {
     assert_eq!(err.code, ErrorCode::METHOD_NOT_FOUND);
 }
 
-async fn unsupported_session_store_handle() -> LocalAgentHandle {
+async fn unsupported_session_store_handle() -> AgentRuntime {
     let (plugin_registry, _temp_dir) = empty_plugin_registry().expect("plugin registry");
     let event_storage = Arc::new(
         crate::session::sqlite_storage::SqliteStorage::connect(":memory:".into())
@@ -309,10 +312,11 @@ async fn unsupported_session_store_handle() -> LocalAgentHandle {
         session_store: Arc::new(MockSessionStore::new()),
         event_storage,
     });
+    let registry = Arc::new(plugin_registry);
     let config = Arc::new(
         AgentConfigBuilder::new(
-            Arc::new(plugin_registry),
-            backend,
+            registry.clone(),
+            backend.clone(),
             querymt::LLMParams::new()
                 .provider("mock")
                 .model("mock-model"),
@@ -320,7 +324,7 @@ async fn unsupported_session_store_handle() -> LocalAgentHandle {
         .with_tool_policy(ToolPolicy::ProviderOnly)
         .build(),
     );
-    LocalAgentHandle::from_config(config)
+    handle_with_roster(config, registry, backend).0
 }
 
 #[tokio::test]
@@ -430,7 +434,7 @@ async fn capabilities_advertise_the_account_method() {
 
 #[test]
 fn legacy_capabilities_without_auth_account_deserialize_as_unsupported() {
-    let features: crate::control::capabilities::ControlFeatureInfo =
+    let features: querymt_agent_protocol_types::capabilities::ControlFeatureInfo =
         serde_json::from_value(serde_json::json!({
             "mesh": false, "mesh_invites": false, "remote_sessions": false,
             "schedules": true, "remote_schedules": false, "profiles": false,

@@ -1,5 +1,7 @@
 //! Single agent implementation
 
+use super::AgentSession;
+use super::callbacks::EventCallbacksState;
 #[cfg(feature = "remote")]
 use super::mesh::{AgentMesh, Mesh, MeshSpec};
 use super::profiles::{AgentProfiles, ProfileRuntimeHandle};
@@ -10,9 +12,9 @@ use crate::acp::AcpTransport;
 use crate::acp::protocol::{ContentBlock, NewSessionRequest, PromptRequest, TextContent};
 use crate::acp::stdio::serve_stdio;
 use crate::acp::websocket::serve_websocket;
-use crate::agent::LocalAgentHandle as AgentHandle;
+use crate::agent::AgentRuntime as AgentHandle;
+use crate::agent::SnapshotPolicy;
 use crate::agent::agent_config_builder::AgentConfigBuilder;
-use crate::agent::core::SnapshotPolicy;
 use crate::agent::session_mcp::SessionMcpAttachmentSource;
 use crate::config::{
     ExecutionPolicy, HooksConfig, McpServerConfig, MiddlewareEntry, SingleAgentConfig,
@@ -31,8 +33,9 @@ use crate::session::store::SessionStore;
 use anyhow::{Result, anyhow};
 use async_trait::async_trait;
 use querymt::LLMParams;
-use querymt_agent_runtime::api::AgentSession;
-use querymt_agent_runtime::api::callbacks::EventCallbacksState;
+use querymt_agent_delegation::RosterHandle as _;
+#[cfg(feature = "remote")]
+use querymt_agent_mesh::RemoteMeshExt as _;
 use serde_json::Value;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
@@ -119,7 +122,7 @@ fn root_model_reference(
 }
 
 /// Type alias for middleware factory closures
-type MiddlewareFactory = Box<dyn FnOnce(&AgentHandle) -> Arc<dyn Middleware> + Send>;
+type MiddlewareFactory = crate::delegation::root::MiddlewareFactory;
 
 pub struct AgentBuilder {
     pub(super) llm_config: Option<LLMParams>,
@@ -198,7 +201,7 @@ pub struct AgentBuilder {
     mesh_identity_file: Option<PathBuf>,
     /// Delegates whose LLM calls run on a mesh peer.
     #[cfg(feature = "remote")]
-    pub(super) peer_delegates: Vec<crate::delegation::PeerRoute>,
+    pub(super) peer_delegates: Vec<crate::agent::remote::peer_routing::PeerRoute>,
     /// Override: maximum execution steps (forwarded to AgentConfigBuilder).
     max_steps_override: Option<usize>,
     /// Override: maximum prompt bytes (forwarded to AgentConfigBuilder).
@@ -381,10 +384,11 @@ impl AgentBuilder {
                 .with_profile_dir(profile_dir.map(std::path::Path::to_path_buf));
             #[cfg(feature = "remote")]
             if let Some(peer) = delegate.peer {
-                self.peer_delegates.push(crate::delegation::PeerRoute {
-                    delegate: spec.id.clone(),
-                    peer,
-                });
+                self.peer_delegates
+                    .push(crate::agent::remote::peer_routing::PeerRoute {
+                        delegate: spec.id.clone(),
+                        peer,
+                    });
             }
             self.delegates.push(spec);
         }
@@ -760,8 +764,9 @@ impl AgentBuilder {
 
     /// Add a middleware to the agent using a factory closure.
     ///
-    /// The closure receives a reference to the constructed `AgentHandle`,
-    /// allowing access to internal state.
+    /// The closure receives a [`FactoryCx`](crate::middleware::FactoryCx): the
+    /// event sink, the tool registry and the execution policy of the agent
+    /// being built.  **Breaking:** it used to receive the agent's handle.
     ///
     /// # Example
     ///
@@ -774,7 +779,7 @@ impl AgentBuilder {
     /// let agent = Agent::builder()
     ///     .provider("openai", "gpt-4")
     ///     .cwd(".")
-    ///     .middleware(|_agent| {
+    ///     .middleware(|_cx| {
     ///         DedupCheckMiddleware::new()
     ///             .threshold(0.8)
     ///             .min_lines(5)
@@ -786,11 +791,11 @@ impl AgentBuilder {
     /// ```
     pub fn middleware<F, M>(mut self, factory: F) -> Self
     where
-        F: FnOnce(&AgentHandle) -> M + Send + 'static,
+        F: for<'a> FnOnce(&crate::middleware::FactoryCx<'a>) -> M + Send + 'static,
         M: Middleware + 'static,
     {
         self.middleware_factories
-            .push(Box::new(move |agent| Arc::new(factory(agent))));
+            .push(Box::new(move |cx| Arc::new(factory(cx))));
         self
     }
 
@@ -1011,13 +1016,16 @@ impl AgentBuilder {
             && !mesh.remote_agents().is_empty()
             && let MeshSpec::Toml(cfg) = mesh.spec_for_internal_use()
         {
+            use crate::delegation::roster::{Member, MemberAgent, MemberOrigin};
             let members =
                 crate::agent::remote::remote_members_from_config(mesh.remote_agents(), &cfg.peers)?;
-            preregistered.extend(members);
+            preregistered.extend(members.into_iter().map(|(info, remote)| {
+                Member::built(info, MemberOrigin::Config, MemberAgent::Remote(remote))
+            }));
         }
         let protocol_plans = dotagents_manifest
             .as_ref()
-            .map(crate::dotagents::DotagentsSubAgentPlans::from_manifest);
+            .map(crate::dotagents::plans_from_manifest);
         let skills_for_members = self.skills_config.clone();
 
         // Workspace service: an injected instance wins; otherwise build one from
@@ -1032,9 +1040,6 @@ impl AgentBuilder {
                 None => None,
             },
         };
-        if let Some(service) = workspace_service.clone() {
-            builder = builder.with_workspace_service(service);
-        }
 
         // Repository knowledge: a lazy registry only when the host enabled it.
         // Nothing is resolved, created or read until a session uses it.
@@ -1045,14 +1050,12 @@ impl AgentBuilder {
         });
         builder = builder.with_repository_knowledge(repository_knowledge.clone());
         // One marker per runtime: any agent that can use the retrieval tools sets it.
-        let repository_retrieval_usable = Arc::new(std::sync::atomic::AtomicUsize::new(0));
-        builder = builder.with_repository_retrieval_marker(repository_retrieval_usable.clone());
+        builder = builder
+            .with_repository_retrieval_marker(Arc::new(std::sync::atomic::AtomicUsize::new(0)));
 
-        // Wire schedule repository and knowledge store from the storage backend.
-        // These are optional — backends that don't support them return None.
-        if let Some(repo) = backend.schedule_repository() {
-            builder = builder.with_schedule_repository(repo);
-        }
+        // Wire the knowledge store from the storage backend. It is optional:
+        // backends that don't support it return None. The scheduler extension
+        // reads the schedule repository from the same backend.
         if let Some(ks) = backend.knowledge_store() {
             builder = builder.with_knowledge_store(ks);
         }
@@ -1071,13 +1074,13 @@ impl AgentBuilder {
         }
 
         let skills_project_root = cwd.as_deref().unwrap_or_else(|| std::path::Path::new("."));
-        if let Some(catalog) = crate::skills::SkillCatalog::for_agent(
+        let skills_catalog = crate::skills::SkillCatalog::for_agent(
             self.skills_config.as_ref(),
             &self.tools,
             skills_project_root,
-        ) {
-            builder = builder.with_skill_catalog(catalog);
-        }
+        );
+        // The folder the skills of the delegates are discovered from.
+        builder = builder.with_project_root(skills_project_root.to_path_buf());
 
         builder = builder.with_strict_mcp_tools(self.strict_tools);
 
@@ -1144,19 +1147,43 @@ impl AgentBuilder {
 
         builder = builder.with_agent_mode(self.mode);
 
-        if let Some(hooks_config) = self.hooks_config.take() {
-            let hooks = crate::hooks::Hooks::new(hooks_config)?;
-            builder = builder.with_hooks(hooks);
-        }
+        // The engine is the hooks extension's: it is listed with the
+        // other extensions below.
+        let hooks = self
+            .hooks_config
+            .take()
+            .map(crate::hooks::Hooks::new)
+            .transpose()?;
 
-        // Set when the global command folder is read, so it is watched too.
-        let mut global_commands_watch: Option<crate::config::SlashCommandsConfig> = None;
+        // The skills extension owns the catalog, the agent-level slash registry,
+        // the discovery configuration and the watch of the global command folder.
+        let mut skills_setup = crate::skills::extension::SkillsSetup {
+            catalog: skills_catalog,
+            registry: crate::slash_commands::SlashCommandRegistry::empty(),
+            slash_config: None,
+            global_watch: None,
+        };
+        let mut slash_enabled = false;
         if let Some(slash_config) = self.slash_commands_config
             && slash_config.enabled
         {
             let (registry, diagnostics) = startup_slash_registry(&slash_config, cwd.as_deref());
-            if slash_config.include_global {
-                global_commands_watch = Some(slash_config.clone());
+            // Command files of the global folder are read again when they
+            // change. The folder is not created: one that appears later is
+            // read at the next start.
+            if slash_config.include_global
+                && let Some(dir) =
+                    crate::slash_commands::global_commands_dir(slash_config.global_dir.as_deref())
+                        .filter(|dir| dir.is_dir())
+            {
+                let watch_config = slash_config.clone();
+                let startup_cwd = cwd.clone();
+                skills_setup.global_watch = Some(crate::skills::extension::GlobalCommandsWatch {
+                    dir,
+                    rebuild: Box::new(move || {
+                        startup_slash_registry(&watch_config, startup_cwd.as_deref()).0
+                    }),
+                });
             }
             for diagnostic in &diagnostics {
                 log::warn!(
@@ -1170,15 +1197,57 @@ impl AgentBuilder {
             } else {
                 log::info!("Discovered slash commands: {}", registry.names().join(", "));
             }
-            builder = builder.with_slash_command_registry(registry);
+            skills_setup.registry = registry;
             // Retain the discovery config so workspace-bound sessions can
             // re-resolve prompt sources from their bound checkout.
-            builder = builder.with_slash_commands_config(Some(slash_config));
+            skills_setup.slash_config = Some(slash_config);
+            slash_enabled = true;
         }
 
         // Members, the delegate tool, middleware and the delegation service are
         // all assembled by the runtime's one root builder.
         let members = std::mem::take(&mut self.delegates);
+        let (mut extensions, schedules) =
+            crate::extensions_with_workspace(workspace_service.clone());
+        // The built-in middleware, built once: the root's assembly reads the
+        // table through `RootParts`, the members' installer holds the same
+        // value.
+        let middleware_table = std::sync::Arc::new(querymt_agent_middleware::middleware_table());
+        extensions.push(querymt_agent_middleware::member_factory(
+            middleware_table.clone(),
+        ));
+        if skills_setup.catalog.is_some() || slash_enabled {
+            extensions.insert(0, crate::skills::extension::factory(skills_setup));
+        }
+        if let Some(hooks) = hooks {
+            extensions.insert(0, crate::hooks::extension::factory(hooks));
+        }
+        // The ACP extension stays directly after the in-place `plugins`
+        // extension, ahead of everything the root lists (deviations.md
+        // DEV-185): it goes in `leading`, which `build_root` lists ahead of
+        // the delegation extension (DEV-187).
+        let leading = vec![
+            crate::delivery::Delivery::factory(),
+            crate::profile_methods::Profiles::factory(),
+            crate::plugins::Plugins::factory(),
+            querymt_agent_acp::extension::factory(),
+        ];
+        // The mesh's part of delegation: the routing of delegates that run on
+        // a peer (built only when delegation is on). The members join the
+        // mesh through the mesh's member installer, when the root joins it.
+        #[cfg(feature = "remote")]
+        let peer_routing = if crate::delegation::delegation_enabled(
+            self.delegation_enabled,
+            builder.tool_config(),
+        ) {
+            crate::agent::remote::peer_routing::setup_peer_routing(
+                &self.peer_delegates,
+                mesh_handle.as_ref(),
+            )
+            .await
+        } else {
+            None
+        };
         let handle = crate::delegation::build_root(
             builder,
             crate::delegation::RootParts {
@@ -1190,20 +1259,21 @@ impl AgentBuilder {
                 member_params: crate::delegation::member::DelegateBuildParams {
                     plugin_registry: plugin_registry.clone(),
                     snapshot_policy,
-                    skills_project_root: cwd.clone().unwrap_or_else(|| PathBuf::from(".")),
                     workspace_service,
                     repository_knowledge,
-                    repository_retrieval_usable,
                 },
                 preregistered,
                 protocol_plans,
                 skills: skills_for_members,
                 middleware_factories: std::mem::take(&mut self.middleware_factories),
                 middleware_entries: std::mem::take(&mut self.middleware_entries),
+                middleware_table,
+                leading,
+                extensions,
                 #[cfg(feature = "remote")]
-                peer_delegates: self.peer_delegates.clone(),
-                #[cfg(feature = "remote")]
-                mesh: mesh_handle.clone(),
+                peer_routing,
+                #[cfg(not(feature = "remote"))]
+                peer_routing: None,
             },
         )
         .await?;
@@ -1222,28 +1292,6 @@ impl AgentBuilder {
             handle.set_mesh(mesh_handle);
         }
 
-        // Command files of the global folder are read again when they change.
-        // The folder is not created: one that appears later is read at the
-        // next start.
-        if let Some(slash_config) = global_commands_watch
-            && let Some(dir) =
-                crate::slash_commands::global_commands_dir(slash_config.global_dir.as_deref())
-                    .filter(|dir| dir.is_dir())
-        {
-            let startup_cwd = cwd.clone();
-            if let Err(error) =
-                crate::agent::slash_reload::watch_global_commands(&handle, dir.clone(), move || {
-                    startup_slash_registry(&slash_config, startup_cwd.as_deref()).0
-                })
-                .await
-            {
-                log::warn!(
-                    "Not watching global slash commands in {}: {error}",
-                    dir.display()
-                );
-            }
-        }
-
         // Protocol state is retained for post-construction activation. Task and
         // memory reconciliation is intentionally deferred: it needs sessions,
         // profiles, approvals, and a scheduler, some of which do not exist yet.
@@ -1256,13 +1304,14 @@ impl AgentBuilder {
             )
         });
 
-        // Start the scheduler actor if the backend supports scheduling.
-        handle.start_scheduler().await;
+        // The extensions start here, the scheduler among them (it starts its
+        // actor when the backend supports scheduling).
+        let schedules = schedules
+            .get()
+            .expect("the root runtime installed the scheduler extension");
+        handle.start_extensions().await?;
 
-        let roster = handle
-            .config
-            .roster()
-            .cloned()
+        let roster = querymt_agent_delegation::members::roster_of(&handle)
             .ok_or_else(|| anyhow!("the root agent was built without a roster"))?;
         let agent = Agent {
             inner: handle,
@@ -1273,6 +1322,7 @@ impl AgentBuilder {
             callbacks: Arc::new(EventCallbacksState::new(None)),
             profiles: None,
             dotagents: dotagents_state.map(Arc::new),
+            schedules,
         };
 
         #[cfg(feature = "remote")]
@@ -1319,6 +1369,9 @@ pub struct Agent {
     /// deliberately *not* performed during `build()`; it runs from
     /// [`Agent::activate_dotagents`] once the runtime topology is complete.
     pub(super) dotagents: Option<Arc<AgentDotagentsState>>,
+    /// The scheduler extension of the root runtime, from its factory.
+    #[cfg_attr(not(test), allow(dead_code))]
+    pub(super) schedules: Arc<crate::Schedules>,
 }
 
 /// Protocol state carried by a built agent for post-construction activation.
@@ -1463,7 +1516,7 @@ impl Agent {
     /// Managed-worktree operations, or `None` when this agent has no
     /// workspace service (see [`AgentBuilder::workspace`]).
     pub fn worktrees(&self) -> Option<AgentWorktrees> {
-        let service = self.inner.config.workspace_service()?;
+        let service = querymt_agent_worktree::WorktreeExtension::service_of(&self.inner)?;
         Some(AgentWorktrees::new(
             crate::worktree::WorktreeOps::new(service),
             self.inner.clone(),
@@ -1609,11 +1662,20 @@ impl Agent {
         let manager = profiles.manager();
         #[cfg(feature = "remote")]
         if let Some(mesh) = self.inner.mesh() {
-            manager.set_mesh_handle(mesh);
+            profiles.concrete_manager().set_mesh_handle(mesh);
         }
         self.inner.set_profiles(manager);
         self.profiles = Some(Arc::new(profiles));
         self
+    }
+
+    /// Makes every profile runtime, built or not yet, join `mesh` (what
+    /// `ProfileRuntimeHost::set_mesh` did before the profile host lost it).
+    #[cfg(feature = "remote")]
+    pub async fn set_profiles_mesh(&self, mesh: crate::agent::remote::MeshHandle) {
+        if let Some(profiles) = &self.profiles {
+            profiles.concrete_manager().set_mesh(mesh).await;
+        }
     }
 
     pub fn profiles(&self) -> Option<ProfileRuntimeHandle> {
@@ -1795,7 +1857,12 @@ impl Agent {
     #[cfg(feature = "api")]
     pub fn server(&self) -> AgentServer {
         let server = AgentServer::new(self.inner.clone(), self.storage.clone());
-        if let Some(profiles) = self.profiles() {
+        // The concrete manager, so the root's mesh still reaches the profile
+        // runtimes built from now on (as `with_profiles` did before the
+        // profile host lost its mesh setters).
+        if let Some(profiles) = &self.profiles {
+            server.with_profile_manager(profiles.concrete_manager())
+        } else if let Some(profiles) = self.profiles() {
             server.with_profiles(profiles)
         } else {
             server
@@ -2090,7 +2157,7 @@ impl Agent {
         config: SingleAgentConfig,
         dotagents_workspace: Option<&std::path::Path>,
     ) -> Result<AgentBuilder> {
-        let dotagents_options = config.dotagents.load_options();
+        let dotagents_options = crate::dotagents::load_options(&config.dotagents);
         let dotagents_options = match dotagents_workspace {
             Some(workspace) => dotagents_options.with_workspace_fallback(workspace),
             None => dotagents_options,
@@ -2211,7 +2278,7 @@ impl Agent {
         };
         let mut builder = AgentBuilder::new()
             .provider(config.planner.provider, config.planner.model)
-            .dotagents_options(config.dotagents.load_options());
+            .dotagents_options(crate::dotagents::load_options(&config.dotagents));
         builder.root_id = Some("planner".to_string());
         builder.git_snapshots = true;
         builder.require_skills_for_skill_tool = true;

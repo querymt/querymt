@@ -66,7 +66,9 @@ mod profiles;
 mod utils;
 mod worktrees;
 
-pub use querymt_agent_runtime::api::sessions;
+mod callbacks;
+mod session;
+pub mod sessions;
 
 // Re-export public API types
 pub use crate::delegation::roster::{
@@ -77,9 +79,9 @@ pub use agent::{Agent, AgentBuilder, AgentInfra, SubagentInfo};
 pub use config::DelegateConfigBuilder;
 pub use mesh::{AgentMesh, Mesh, MeshJoinOutcome, MeshRuntime, MeshSpec};
 pub use profiles::{AgentProfiles, ProfileRuntimeHandle};
-pub use querymt_agent_runtime::api::AgentSession;
-pub use querymt_agent_runtime::api::sessions::AcpSessionListError;
-pub use querymt_agent_runtime::api::sessions::{
+pub use session::AgentSession;
+pub use sessions::AcpSessionListError;
+pub use sessions::{
     AgentLoadedSession, AgentSessions, ArchiveFilter, ListSessionsOptions,
     RemoteSessionConnectionState, RemoteSessionMode, ResolutionFilter, SessionChildrenPage,
     SessionChildrenPageWithLifecycle, SessionGroup, SessionGroupWithLifecycle, SessionLifecycle,
@@ -92,6 +94,6 @@ pub use worktrees::{AgentWorktrees, SessionOptions};
 mod agent_tests;
 
 // Re-export callback types for public use
-pub use querymt_agent_runtime::api::callbacks::{
+pub use callbacks::{
     DelegationCallback, ErrorCallback, MessageCallback, ToolCallCallback, ToolCompleteCallback,
 };

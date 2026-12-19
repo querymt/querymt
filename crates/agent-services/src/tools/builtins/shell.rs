@@ -409,6 +409,11 @@ impl ToolTrait for ShellTool {
         "shell"
     }
 
+    /// A restricted turn that may run a shell is offered the normal definition.
+    fn restricted_definition(&self, _cx: &dyn crate::tools::RestrictedCx) -> Option<Tool> {
+        Some(self.definition())
+    }
+
     fn definition(&self) -> Tool {
         Tool {
             tool_type: "function".to_string(),
@@ -1235,10 +1240,6 @@ mod tests {
             _metadata: Option<Value>,
         ) -> Result<String, ToolError> {
             Ok(String::new())
-        }
-
-        fn as_any(&self) -> &dyn std::any::Any {
-            self
         }
     }
 

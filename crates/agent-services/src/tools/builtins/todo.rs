@@ -37,7 +37,7 @@ pub struct TodoItem {
     pub priority: TodoPriority,
 }
 
-/// Per-session todo lists, owned by `AgentConfig` and shared with tools through
+/// Per-session todo lists, owned by `KernelContext` and shared with tools through
 /// [`ToolContext::todo_store`]. Lists live as long as the agent, so they
 /// survive session actor restarts, and are dropped when the session is deleted.
 #[derive(Debug, Default)]

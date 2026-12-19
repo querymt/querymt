@@ -1164,6 +1164,8 @@ stateDiagram-v2
 
 **All nodes must be upgraded together.** Session requests carry the id of the session they are meant for and are served only over the sharing protocol, and session history moves only through chunked transfer; the paged history request, the fallback to it and the memory of which owners support chunks are gone. Mixed-version meshes are not supported: a request that another node does not serve (an owner on an older build) fails with `RemoteNodeUpgradeRequired` naming that node, and is not retried, replaced or answered by another request. Legacy `LoadSession`/`AttachRemoteSession` remain supported wrappers over the unified open operation, and legacy `prompt` RPCs are fulfilled with acknowledged submissions.
 
+**All nodes of a mesh must run a build with the same session messages.** Session messages travel under the ids `querymt::session::<Name>` (for example `querymt::session::Prompt`, `querymt::session::SubmitInput`, `querymt::session::Subscribe`); builds before this change used `querymt::<Name>`. Each request names its session, and an event subscription must carry a direct reference to the subscriber's event relay (a relay named only by its DHT name is not looked up any more). A node does not serve the ids of the other form: it answers "unknown message", and nothing runs. The attaching node reports this as the incompatible-build error `RemoteNodeUpgradeRequired`: an ACP error with code `-32603`, `data.category = "remote_upgrade_required"`, `data.node` set to the node to upgrade, and the message `remote node '<node>' must be upgraded: it runs an incompatible build`. The error is not retried and does not replace an existing attachment. Upgrade every node of the mesh to the same agent version. A model selection that the owner refuses is reported in session replies as `ModelSelectionRejected` (formerly `RecipeRejected`), with the same ACP error.
+
 ### Session Interactions
 
 Tool permission requests and form questions (elicitation) follow the same lifecycle whether a session runs on the local agent or on a remote mesh node. A client never needs location-specific handling.
@@ -1529,8 +1531,8 @@ auto_fallback = true
 Enable detailed stream logging:
 
 ```bash
-# Enable mesh stream logging
-RUST_LOG=querymt_agent_runtime::agent::remote=debug cargo run --features remote -- --mesh
+# Enable mesh stream logging (the mesh logs under `querymt_agent_mesh`)
+RUST_LOG=querymt_agent_mesh=debug cargo run --features remote -- --mesh
 
 # Enable debug logging for every querymt-agent crate (prefix match)
 RUST_LOG=querymt_agent=debug cargo run --features remote -- --mesh

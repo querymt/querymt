@@ -1,4 +1,6 @@
 use super::*;
+#[cfg(feature = "remote")]
+use querymt_agent_mesh::RemoteMeshExt as _;
 
 #[cfg(feature = "remote")]
 use crate::agent::remote::test_helpers::fixtures::get_test_mesh;

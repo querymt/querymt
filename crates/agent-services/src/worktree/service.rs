@@ -83,6 +83,70 @@ impl WorkspaceBinding {
     }
 }
 
+/// What a placement of a managed workspace holds for later calls of the
+/// placement provider: the binding, and for a delegation handoff the pending
+/// handoff whose compare-and-swap moves ownership to the new session. It is
+/// the one shape of `Placement::provider_state` for a workspace, built by the
+/// kernel's `Placement::of_workspace` for a preallocated binding and by the
+/// worktree package's provider for an allocated one.
+pub struct PlacedWorkspace {
+    /// The binding.
+    pub binding: WorkspaceBinding,
+    previous: Option<String>,
+    pending: std::sync::Mutex<Option<crate::worktree::ops::PendingHandoff>>,
+}
+
+impl PlacedWorkspace {
+    /// A freshly allocated binding: bound with `bind_owner`, and a failed
+    /// start marks it failed.
+    #[must_use]
+    pub fn fresh(binding: WorkspaceBinding) -> Self {
+        Self {
+            binding,
+            previous: None,
+            pending: std::sync::Mutex::new(None),
+        }
+    }
+
+    /// An existing workspace whose owner was stopped by `begin_handoff`.
+    #[must_use]
+    pub fn handoff(
+        binding: WorkspaceBinding,
+        pending: crate::worktree::ops::PendingHandoff,
+    ) -> Self {
+        Self {
+            binding,
+            previous: Some(pending.previous().to_owned()),
+            pending: std::sync::Mutex::new(Some(pending)),
+        }
+    }
+
+    /// A handoff whose ownership already moved to the successor, to give the
+    /// workspace back to `previous` when the successor fails to start.
+    #[must_use]
+    pub fn handed_off(binding: WorkspaceBinding, previous: String) -> Self {
+        Self {
+            binding,
+            previous: Some(previous),
+            pending: std::sync::Mutex::new(None),
+        }
+    }
+
+    /// The previous owner of a handoff, if this placement is one.
+    #[must_use]
+    pub fn previous_owner(&self) -> Option<String> {
+        self.previous.clone()
+    }
+
+    /// Takes the pending handoff, once.
+    pub fn take_pending(&self) -> Option<crate::worktree::ops::PendingHandoff> {
+        self.pending
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .take()
+    }
+}
+
 /// Facade over managed workspace operations for the session layer.
 pub struct WorkspaceService {
     git: Arc<dyn RepositoryOps>,

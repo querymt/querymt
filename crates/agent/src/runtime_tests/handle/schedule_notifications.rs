@@ -17,9 +17,10 @@ async fn test_schedule_create_and_action_emit_ext_notifications_when_bridge_pres
         .set_bridge(crate::acp::client_bridge::ClientBridgeSender::new(tx))
         .await;
 
-    let created = crate::control::schedules::create_schedule(
+    let created = querymt_agent_scheduler::schedules::create_schedule(
+        &f.schedules,
         &f.handle,
-        crate::control::schedules::CreateScheduleControlRequest {
+        querymt_agent_scheduler::schedules::CreateScheduleControlRequest {
             node_id: None,
             session_id: session_id.clone(),
             prompt: "daily summary".to_string(),
@@ -44,9 +45,10 @@ async fn test_schedule_create_and_action_emit_ext_notifications_when_bridge_pres
         _other => panic!("expected ext notification"),
     }
 
-    crate::control::schedules::schedule_action(
+    querymt_agent_scheduler::schedules::schedule_action(
+        &f.schedules,
         &f.handle,
-        crate::control::schedules::ScheduleActionControlRequest {
+        querymt_agent_scheduler::schedules::ScheduleActionControlRequest {
             node_id: None,
             schedule_public_id: created.public_id.clone(),
         },

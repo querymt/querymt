@@ -1,0 +1,173 @@
+   Compiling querymt-agent-middleware v0.6.0 (/Users/wiking/.qmt/worktrees/f75e5920a7749002/01a28925-a9fa-7401-b6d3-194034b07926/crates/agent-middleware)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 9.82s
+────────────
+ Nextest run ID 0df155cb-5caa-4bbd-b91e-5f6a87bc8518 with nextest profile: default
+    Starting 166 tests across 1 binary
+        PASS [   0.025s] (  1/166) querymt-agent-middleware context::tests::test_compact_at_percent_greater_than_warn_ok
+        PASS [   0.025s] (  2/166) querymt-agent-middleware context::tests::test_context_config_builder_chaining
+        PASS [   0.025s] (  3/166) querymt-agent-middleware context::tests::test_context_config_builder_warn_at_percent
+        PASS [   0.026s] (  4/166) querymt-agent-middleware context::tests::manual_limit_is_kept
+        PASS [   0.026s] (  5/166) querymt-agent-middleware context::tests::test_context_config_builder_auto_compact
+        PASS [   0.026s] (  6/166) querymt-agent-middleware context::tests::test_compact_at_percent_less_than_warn_panics
+        PASS [   0.027s] (  7/166) querymt-agent-middleware context::tests::test_context_config_builder_fallback_max_tokens
+        PASS [   0.032s] (  8/166) querymt-agent-middleware context::tests::a_new_run_warns_again
+        PASS [   0.032s] (  9/166) querymt-agent-middleware context::tests::context_warning_uses_the_provider_reported_window
+        PASS [   0.033s] ( 10/166) querymt-agent-middleware context::tests::test_compact_at_percent_equal_to_warn_panics
+        PASS [   0.033s] ( 11/166) querymt-agent-middleware context::tests::model_change_within_a_run_does_not_warn_again
+        PASS [   0.016s] ( 12/166) querymt-agent-middleware context::tests::test_context_config_with_dynamic_limits
+        PASS [   0.018s] ( 13/166) querymt-agent-middleware context::tests::test_context_config_default_values
+        PASS [   0.016s] ( 14/166) querymt-agent-middleware context::tests::test_on_step_start_at_compact_threshold_triggers_compaction
+        PASS [   0.020s] ( 15/166) querymt-agent-middleware context::tests::test_context_config_with_manual_limit
+        PASS [   0.019s] ( 16/166) querymt-agent-middleware context::tests::test_get_max_tokens_with_manual_source
+        PASS [   0.020s] ( 17/166) querymt-agent-middleware context::tests::test_middleware_name
+        PASS [   0.019s] ( 18/166) querymt-agent-middleware context::tests::test_on_step_start_at_threshold_with_auto_compact
+        PASS [   0.018s] ( 19/166) querymt-agent-middleware context::tests::test_on_step_start_below_threshold_passes_through
+        PASS [   0.019s] ( 20/166) querymt-agent-middleware context::tests::test_on_step_start_below_compact_threshold_does_not_compact
+        PASS [   0.021s] ( 21/166) querymt-agent-middleware context::tests::test_on_step_start_at_threshold_without_auto_compact
+        PASS [   0.057s] ( 22/166) querymt-agent-middleware config_example_tests::output_limit_recovery_example_loads_with_the_documented_defaults
+        PASS [   0.014s] ( 23/166) querymt-agent-middleware context::tests::test_should_warn_below_threshold
+        PASS [   0.014s] ( 24/166) querymt-agent-middleware context::tests::test_should_warn_zero_max_tokens_skips
+        PASS [   0.018s] ( 25/166) querymt-agent-middleware context::tests::test_should_warn_at_threshold
+        PASS [   0.019s] ( 26/166) querymt-agent-middleware context::tests::test_on_step_start_warn_fires_before_compact
+        PASS [   0.017s] ( 27/166) querymt-agent-middleware context::tests::test_should_warn_only_once_per_session
+        PASS [   0.022s] ( 28/166) querymt-agent-middleware context::tests::test_on_step_start_injects_warning_message
+        PASS [   0.071s] ( 29/166) querymt-agent-middleware assembly_tests::tests::invalid_entry_error_names_the_middleware
+        PASS [   0.072s] ( 30/166) querymt-agent-middleware agent_config_tests::tests::create_driver_with_max_steps
+        PASS [   0.023s] ( 31/166) querymt-agent-middleware context::tests::test_should_warn_zero_percent_skips
+        PASS [   0.015s] ( 32/166) querymt-agent-middleware dedup_check::tests::factory_rejects_a_non_boolean_enabled
+        PASS [   0.016s] ( 33/166) querymt-agent-middleware dedup_check::tests::test_extract_changed_paths
+        PASS [   0.018s] ( 34/166) querymt-agent-middleware dedup_check::tests::test_compact_summary_caps_at_max_warnings
+        PASS [   0.017s] ( 35/166) querymt-agent-middleware dedup_check::tests::test_compact_warnings_strips_body_text
+        PASS [   0.013s] ( 36/166) querymt-agent-middleware dedup_check::tests::test_middleware_defaults
+        PASS [   0.016s] ( 37/166) querymt-agent-middleware dedup_check::tests::test_extract_changed_paths_empty
+        PASS [   0.022s] ( 38/166) querymt-agent-middleware dedup_check::tests::test_middleware_builder
+        PASS [   0.018s] ( 39/166) querymt-agent-middleware dedup_check::tests::test_write_overflow_report_and_format_compact_summary
+        PASS [   0.182s] ( 40/166) querymt-agent-middleware context::tests::test_get_max_tokens_uses_fallback_when_model_info_missing
+        PASS [   0.170s] ( 41/166) querymt-agent-middleware context::tests::unknown_window_keeps_the_middleware_fallback
+        PASS [   0.225s] ( 42/166) querymt-agent-middleware dedup_check_tests::duplicates_found
+        PASS [   0.222s] ( 43/166) querymt-agent-middleware dedup_check_tests::review_runs_once_per_run
+        PASS [   0.230s] ( 44/166) querymt-agent-middleware dedup_check_tests::no_duplicates_found
+        PASS [   0.227s] ( 45/166) querymt-agent-middleware dedup_check_tests::review_disabled
+        PASS [   0.264s] ( 46/166) querymt-agent-middleware context_warning_tests::warning_stored_once_in_a_run
+        PASS [   0.272s] ( 47/166) querymt-agent-middleware context_warning_tests::usage_below_the_threshold_stores_no_warning
+        PASS [   0.017s] ( 48/166) querymt-agent-middleware factory_tests::tests::test_registry_has_dedup_check
+        PASS [   0.259s] ( 49/166) querymt-agent-middleware dedup_check_tests::concurrent_sessions_each_continue_with_their_own_conversation
+        PASS [   0.282s] ( 50/166) querymt-agent-middleware context_warning_tests::warning_turned_off
+        PASS [   0.270s] ( 51/166) querymt-agent-middleware dedup_check_tests::changes_of_an_earlier_unreviewed_run_are_not_included
+        PASS [   0.044s] ( 52/166) querymt-agent-middleware limits::tests::documented_price_limit_example_parses
+        PASS [   0.045s] ( 53/166) querymt-agent-middleware limits::tests::factory_disabled_returns_none
+        PASS [   0.331s] ( 54/166) querymt-agent-middleware context_warning_tests::sessions_on_different_models_each_get_one_warning
+        PASS [   0.048s] ( 55/166) querymt-agent-middleware limits::tests::factory_parses_manual_rates_into_budget_pricing
+        PASS [   0.045s] ( 56/166) querymt-agent-middleware limits::tests::factory_rejects_invalid_manual_rates
+        PASS [   0.310s] ( 57/166) querymt-agent-middleware dedup_check_tests::changes_made_after_the_review_are_dropped
+        PASS [   0.043s] ( 58/166) querymt-agent-middleware limits::tests::factory_without_manual_rates_has_no_budget_pricing
+        PASS [   0.026s] ( 59/166) querymt-agent-middleware limits::tests::middleware_exposes_manual_budget_pricing_to_the_driver_chain
+        PASS [   0.020s] ( 60/166) querymt-agent-middleware limits::tests::test_max_steps_continue
+        PASS [   0.019s] ( 61/166) querymt-agent-middleware limits::tests::test_max_steps_stop
+        PASS [   0.016s] ( 62/166) querymt-agent-middleware limits_driver_tests::test_limits_middleware_combined
+        PASS [   0.018s] ( 63/166) querymt-agent-middleware limits::tests::try_new_rejects_invalid_manual_rates
+        PASS [   0.017s] ( 64/166) querymt-agent-middleware limits_driver_tests::test_max_steps_at_limit_stops
+        PASS [   0.021s] ( 65/166) querymt-agent-middleware limits_driver_tests::test_limits_middleware_enforces_the_same_cycle_budget
+        PASS [   0.016s] ( 66/166) querymt-agent-middleware limits_driver_tests::test_max_steps_below_limit_continues
+        PASS [   0.016s] ( 67/166) querymt-agent-middleware limits_driver_tests::test_price_limit_over_budget
+        PASS [   0.021s] ( 68/166) querymt-agent-middleware limits_driver_tests::test_new_cycle_with_zero_cycle_spend_is_not_exhausted
+        PASS [   0.015s] ( 69/166) querymt-agent-middleware limits_driver_tests::test_price_limit_under_budget
+        PASS [   0.018s] ( 70/166) querymt-agent-middleware limits_driver_tests::test_price_limit_stops_exactly_at_the_cap
+        PASS [   0.015s] ( 71/166) querymt-agent-middleware limits_driver_tests::test_turn_limit_middleware
+        PASS [   0.017s] ( 72/166) querymt-agent-middleware limits_driver_tests::test_price_limit_without_known_spend_passes_through
+        PASS [   0.221s] ( 73/166) querymt-agent-middleware dedup_check_tests::run_without_file_changes_is_not_reviewed
+        PASS [   0.380s] ( 74/166) querymt-agent-middleware context_warning_tests::next_run_above_the_threshold_warns_again
+        PASS [   0.020s] ( 75/166) querymt-agent-middleware log_target_tests::agent_log_targets_keep_querymt_agent_prefix
+        PASS [   0.017s] ( 76/166) querymt-agent-middleware log_target_tests::env_logger_filters_match_middleware_targets
+        PASS [   0.015s] ( 77/166) querymt-agent-middleware modes::tests::agent_mode_config_rejects_the_former_default_key
+        PASS [   0.017s] ( 78/166) querymt-agent-middleware modes::tests::build_session_stores_no_mode_notice
+        PASS [   0.016s] ( 79/166) querymt-agent-middleware modes::tests::leaving_a_mode_whose_reminder_text_changed_stores_a_leave_notice
+        PASS [   0.014s] ( 80/166) querymt-agent-middleware modes::tests::leaving_plan_mode_stores_a_leave_notice_after_the_earlier_reminder
+        PASS [   0.018s] ( 81/166) querymt-agent-middleware modes::tests::leave_notice_is_stored_once
+        PASS [   0.014s] ( 82/166) querymt-agent-middleware modes::tests::returning_to_plan_mode_stores_the_reminder_again
+        PASS [   0.016s] ( 83/166) querymt-agent-middleware modes::tests::reminder_is_restored_after_compaction
+        PASS [   0.018s] ( 84/166) querymt-agent-middleware modes::tests::reminder_is_stored_once_for_a_plan_mode_run
+        PASS [   0.016s] ( 85/166) querymt-agent-middleware modes::tests::switch_from_plan_to_review_stores_the_review_reminder_without_a_leave_notice
+        PASS [   0.014s] ( 86/166) querymt-agent-middleware modes::tests::switching_without_a_request_stores_nothing
+        PASS [   0.015s] ( 87/166) querymt-agent-middleware modes::tests::test_agent_mode_config_defaults
+        PASS [   0.018s] ( 88/166) querymt-agent-middleware modes::tests::test_agent_mode_config_advanced_format
+        PASS [   0.016s] ( 89/166) querymt-agent-middleware modes::tests::test_agent_mode_config_simple_format
+        PASS [   0.017s] ( 90/166) querymt-agent-middleware modes::tests::test_agent_mode_factory_registered
+        PASS [   0.016s] ( 91/166) querymt-agent-middleware modes::tests::test_agent_mode_factory_type_name
+        PASS [   0.012s] ( 92/166) querymt-agent-middleware modes::tests::test_plan_mode_compat_factory_type_name
+        PASS [   0.013s] ( 93/166) querymt-agent-middleware modes::tests::test_plan_mode_compat_factory_registered
+        PASS [   0.016s] ( 94/166) querymt-agent-middleware output_limit::tests::cap_used_prefers_the_applied_override_over_the_initial_cap
+        PASS [   0.011s] ( 95/166) querymt-agent-middleware output_limit::tests::config_defaults_match_the_documented_values
+        PASS [   0.017s] ( 96/166) querymt-agent-middleware output_limit::tests::config_accepts_partial_overrides
+        PASS [   0.015s] ( 97/166) querymt-agent-middleware output_limit::tests::continuation_preserves_the_clamped_escalation_cap
+        PASS [   0.017s] ( 98/166) querymt-agent-middleware output_limit::tests::config_rejects_wrongly_typed_fields
+        PASS [   0.013s] ( 99/166) querymt-agent-middleware output_limit::tests::continuations_are_capped_per_turn
+        PASS [   0.016s] (100/166) querymt-agent-middleware output_limit::tests::disabled_escalation_and_normal_replies_pass_through
+        PASS [   0.175s] (101/166) querymt-agent-middleware guard_loop_tests::tests::deny_guard_inspects_hook_redirected_targets
+        PASS [   0.180s] (102/166) querymt-agent-middleware guard_loop_tests::tests::same_file_edits_persist_and_next_request_carries_warn_guidance
+        PASS [   0.018s] (103/166) querymt-agent-middleware output_limit::tests::escalation_target_requires_room_above_the_used_cap
+        PASS [   0.020s] (104/166) querymt-agent-middleware output_limit::tests::escalation_target_needs_provider_support_and_known_caps
+        PASS [   0.301s] (105/166) querymt-agent-middleware dedup_check_tests::second_run_of_a_session_is_reviewed
+        PASS [   0.019s] (106/166) querymt-agent-middleware output_limit::tests::factory_reports_its_type_name
+        PASS [   0.019s] (107/166) querymt-agent-middleware output_limit::tests::guidance_after_a_retained_partial_reply
+        PASS [   0.059s] (108/166) querymt-agent-middleware output_limit::tests::each_continuation_publishes_a_numbered_recovery_event
+        PASS [   0.021s] (109/166) querymt-agent-middleware output_limit::tests::instruction_stays_in_history_after_the_next_normal_reply
+        PASS [   0.229s] (110/166) querymt-agent-middleware dedup_check_tests::workspace_index_not_ready
+        PASS [   0.019s] (111/166) querymt-agent-middleware output_limit::tests::lowered_effort_steps_down_and_floors_at_low
+        PASS [   0.020s] (112/166) querymt-agent-middleware output_limit::tests::other_stop_types_pass_through_untouched
+        PASS [   0.130s] (113/166) querymt-agent-middleware output_limit::tests::cutoff_at_the_ceiling_passes_through_without_spending_the_escalation
+        PASS [   0.135s] (114/166) querymt-agent-middleware output_limit::tests::continuation_repeats_the_escalated_cap
+        PASS [   0.128s] (115/166) querymt-agent-middleware output_limit::tests::escalation_happens_once_per_turn
+        PASS [   0.307s] (116/166) querymt-agent-middleware dedup_check_tests::sessions_changes_are_reviewed_separately
+        PASS [   0.013s] (117/166) querymt-agent-middleware output_limit::tests::recovery_room_uses_the_reported_window
+        PASS [   0.013s] (118/166) querymt-agent-middleware output_limit::tests::registry_has_output_limit_recovery
+        PASS [   0.014s] (119/166) querymt-agent-middleware output_limit::tests::stop_continues_with_the_instruction_naming_the_cap
+        PASS [   0.016s] (120/166) querymt-agent-middleware output_limit::tests::unbound_middleware_recovers_silently
+        PASS [   0.017s] (121/166) querymt-agent-middleware output_limit::tests::successful_intermediate_replies_do_not_replenish_continuations
+        PASS [   0.155s] (122/166) querymt-agent-middleware output_limit::tests::escalated_cap_applies_to_later_steps_of_the_turn
+        PASS [   0.075s] (123/166) querymt-agent-middleware output_limit::tests::recovery_event_is_persisted_in_the_session_journal
+        PASS [   0.152s] (124/166) querymt-agent-middleware output_limit::tests::explicit_cap_override_wins_over_the_escalated_cap
+        PASS [   0.241s] (125/166) querymt-agent-middleware mode_history_tests::continuation_and_mode_reminder_share_one_message
+        PASS [   0.247s] (126/166) querymt-agent-middleware mode_history_tests::mode_reminder_compacted_away_is_stored_again
+        PASS [   0.183s] (127/166) querymt-agent-middleware output_limit::tests::escalation_publishes_a_durable_recovery_event
+        PASS [   0.015s] (128/166) querymt-agent-middleware parallel_edit_guard::tests::conflicts_are_judged_by_effective_access_not_raw_arguments
+        PASS [   0.149s] (129/166) querymt-agent-middleware output_limit::tests::length_cutoff_below_ceiling_escalates_with_usage_counted
+        PASS [   0.042s] (130/166) querymt-agent-middleware parallel_edit_guard::tests::bind_agent_shares_the_configs_registry_arc
+        PASS [   0.046s] (131/166) querymt-agent-middleware parallel_edit_guard::tests::bind_agent_replaces_the_registry
+        PASS [   0.018s] (132/166) querymt-agent-middleware parallel_edit_guard::tests::deny_mode_rejects_later_writers_and_keeps_unaffected_calls
+        PASS [   0.147s] (133/166) querymt-agent-middleware output_limit::tests::next_run_starts_at_the_initial_cap
+        PASS [   0.019s] (134/166) querymt-agent-middleware parallel_edit_guard::tests::deny_mode_without_conflict_is_a_no_op
+        PASS [   0.158s] (135/166) querymt-agent-middleware output_limit::tests::mixed_cutoff_keeps_the_configured_effort
+        PASS [   0.017s] (136/166) querymt-agent-middleware parallel_edit_guard::tests::detects_two_edits_to_same_file
+        PASS [   0.016s] (137/166) querymt-agent-middleware parallel_edit_guard::tests::does_not_flag_different_files
+        PASS [   0.051s] (138/166) querymt-agent-middleware parallel_edit_guard::tests::builder_binds_the_same_registry_arc_into_the_guard
+        PASS [   0.157s] (139/166) querymt-agent-middleware output_limit::tests::passing_through_publishes_nothing
+        PASS [   0.013s] (140/166) querymt-agent-middleware parallel_edit_guard::tests::mode_parsing
+        PASS [   0.011s] (141/166) querymt-agent-middleware parallel_edit_guard::tests::registry_has_parallel_edit_guard
+        PASS [   0.050s] (142/166) querymt-agent-middleware parallel_edit_guard::tests::deny_mode_publishes_a_durable_ui_notice
+        PASS [   0.015s] (143/166) querymt-agent-middleware parallel_edit_guard::tests::shell_and_reads_are_not_counted
+        PASS [   0.042s] (144/166) querymt-agent-middleware parallel_edit_guard::tests::factory_defaults_to_warn
+        PASS [   0.041s] (145/166) querymt-agent-middleware parallel_edit_guard::tests::factory_disabled_returns_none
+        PASS [   0.012s] (146/166) querymt-agent-middleware parallel_edit_guard::tests::warn_mode_without_conflict_queues_nothing
+        PASS [   0.014s] (147/166) querymt-agent-middleware parallel_edit_guard::tests::warn_mode_runs_every_call_and_queues_one_note
+        PASS [   0.043s] (148/166) querymt-agent-middleware parallel_edit_guard::tests::factory_explicit_deny
+        PASS [   0.011s] (149/166) querymt-agent-middleware presets::tests::cost_conscious_returns_two_drivers
+        PASS [   0.040s] (150/166) querymt-agent-middleware parallel_edit_guard::tests::factory_rejects_a_non_boolean_enabled
+        PASS [   0.043s] (151/166) querymt-agent-middleware parallel_edit_guard::tests::factory_explicit_warn
+        PASS [   0.013s] (152/166) querymt-agent-middleware presets::tests::defaults_and_cost_conscious_differ
+        PASS [   0.012s] (153/166) querymt-agent-middleware presets::tests::defaults_drivers_have_names
+        PASS [   0.011s] (154/166) querymt-agent-middleware presets::tests::defaults_register_output_limit_recovery_first
+        PASS [   0.012s] (155/166) querymt-agent-middleware presets::tests::defaults_returns_three_drivers
+        PASS [   0.012s] (156/166) querymt-agent-middleware presets::tests::manual_returns_two_drivers
+        PASS [   0.126s] (157/166) querymt-agent-middleware output_limit::tests::thinking_only_cutoff_lowers_effort_when_the_provider_honours_it
+        PASS [   0.011s] (158/166) querymt-agent-middleware presets::tests::performance_preset_get_limits_no_steps
+        PASS [   0.011s] (159/166) querymt-agent-middleware presets::tests::performance_returns_one_driver
+        PASS [   0.010s] (160/166) querymt-agent-middleware presets::tests::preset_get_limits_returns_some
+        PASS [   0.011s] (161/166) querymt-agent-middleware presets::tests::preset_middleware_begins_a_run
+        PASS [   0.045s] (162/166) querymt-agent-middleware parallel_edit_guard::tests::warn_mode_publishes_a_durable_ui_notice
+        PASS [   0.067s] (163/166) querymt-agent-middleware parallel_edit_guard::tests::factory_rejects_invalid_mode
+        PASS [   0.310s] (164/166) querymt-agent-middleware output_limit_loop_tests::tests::escalated_request_uses_the_ceiling_and_history_keeps_only_the_second_reply
+        PASS [   0.327s] (165/166) querymt-agent-middleware output_limit_loop_tests::tests::thinking_only_cutoff_escalates_then_continues_then_succeeds
+        PASS [   0.354s] (166/166) querymt-agent-middleware output_limit_loop_tests::tests::later_cutoff_in_an_escalated_turn_keeps_the_cap_and_answers_the_call
+────────────
+     Summary [   0.991s] 166 tests run: 166 passed, 0 skipped

@@ -1,0 +1,2 @@
+itertools v0.14.0
+└── prost-derive v0.14.4 (proc-macro)

@@ -1,0 +1,31 @@
+### cargo tree --locked -p querymt-workspace-hack -e normal,build,dev --depth 1 | grep -E '^[├└]── kameo'
+├── kameo v0.22.2
+### cargo tree --locked -p kameo -e normal,build,dev --depth 1 | grep -E 'kameo'
+kameo v0.22.2
+├── kameo_macros v0.21.1 (proc-macro)
+### cargo tree --locked -p kameo_macros -e normal,build,dev --depth 1
+kameo_macros v0.21.1 (proc-macro)
+├── heck v0.5.0
+├── proc-macro2 v1.0.107
+├── quote v1.0.47
+└── syn v2.0.119
+### cargo tree --locked -p querymt-agent-kernel -e normal,build,dev -i querymt-workspace-hack --depth 1 (the hack is a dependency of the kernel; the dependents listed)
+querymt-workspace-hack v0.1.0 (WT/crates/workspace-hack)
+├── querymt-agent-config v0.6.0 (WT/crates/agent-config)
+├── querymt-agent-core v0.6.0 (WT/crates/agent-core)
+│   [dev-dependencies]
+### cargo tree --locked -p querymt-workspace-hack -e normal,build,dev -i heck --depth 4 (first 12 lines)
+heck v0.5.0
+├── clap_derive v4.6.9 (proc-macro)
+│   └── clap v4.6.9
+│       ├── criterion v0.8.2
+│       │   └── querymt-workspace-hack v0.1.0 (/Users/wiking/.qmt/worktrees/f75e5920a7749002/01a286e3-1980-73a4-9ac3-35005a2c3aee/crates/workspace-hack)
+│       ├── iroh-relay v1.3.0
+│       │   ├── iroh v1.3.0
+│       │   └── querymt-workspace-hack v0.1.0 (/Users/wiking/.qmt/worktrees/f75e5920a7749002/01a286e3-1980-73a4-9ac3-35005a2c3aee/crates/workspace-hack)
+│       └── querymt-workspace-hack v0.1.0 (/Users/wiking/.qmt/worktrees/f75e5920a7749002/01a286e3-1980-73a4-9ac3-35005a2c3aee/crates/workspace-hack)
+├── enum-as-inner v0.6.1 (proc-macro)
+│   └── hickory-proto v0.25.2
+│       └── libp2p-mdns v0.48.0
+### crates/workspace-hack/Cargo.toml: kameo line
+90:kameo = { version = "0.22", features = ["remote"] }

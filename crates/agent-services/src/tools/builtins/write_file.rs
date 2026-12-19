@@ -5,8 +5,8 @@ use querymt::chat::{FunctionTool, Tool, ToolResultPart};
 use serde_json::{Value, json};
 
 use crate::tools::{
-    CapabilityRequirement, FileAccess, Tool as ToolTrait, ToolContext, ToolError,
-    single_path_write_access,
+    AfterCallCx, AfterCallError, CapabilityRequirement, FileAccess, Tool as ToolTrait, ToolContext,
+    ToolError, WaitTicket, single_path_write_access,
 };
 
 pub struct WriteFileTool;
@@ -67,6 +67,33 @@ impl ToolTrait for WriteFileTool {
 
     fn file_access(&self, args: &Value, cwd: Option<&std::path::Path>) -> FileAccess {
         single_path_write_access(args, "path", cwd)
+    }
+
+    /// Records the written file as an artifact of the session. A failed
+    /// record is not an error of the call.
+    async fn after_call(
+        &self,
+        cx: &mut dyn AfterCallCx,
+    ) -> Result<Option<WaitTicket>, AfterCallError> {
+        let path = cx
+            .stored_args()
+            .get("path")
+            .and_then(Value::as_str)
+            .map(str::to_string);
+        if let Ok(artifact) = cx
+            .records()
+            .record_artifact(
+                "file".to_string(),
+                None,
+                path,
+                Some(format!("Produced by {}", self.name())),
+            )
+            .await
+        {
+            cx.emit(querymt_agent_core::events::AgentEventKind::ArtifactRecorded { artifact })
+                .await;
+        }
+        Ok(None)
     }
 
     async fn call(

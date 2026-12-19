@@ -1,0 +1,1226 @@
+   Compiling either v1.19.0
+   Compiling prost-derive v0.14.4
+   Compiling jsonschema v0.61.2
+   Compiling iroh-metrics v1.0.2
+   Compiling iroh-dns v1.3.0
+   Compiling rayon v1.12.0
+   Compiling querymt-utils v0.6.0 (/Users/wiking/.qmt/worktrees/f75e5920a7749002/01a28925-a9fa-7401-b6d3-194034b07926/crates/querymt-utils)
+   Compiling itertools v0.13.0
+   Compiling prost v0.14.4
+   Compiling criterion-plot v0.8.2
+   Compiling iroh-relay v1.3.0
+   Compiling id-arena v2.3.0
+   Compiling libp2p-identity v0.2.14
+   Compiling tonic-prost v0.14.6
+   Compiling prost-types v0.14.4
+   Compiling criterion v0.8.2
+   Compiling similarity-core v0.5.1 (https://github.com/querymt/similarity.git?branch=tree_sitter_update#3449f8ed)
+   Compiling querymt-workspace-hack v0.1.0 (/Users/wiking/.qmt/worktrees/f75e5920a7749002/01a28925-a9fa-7401-b6d3-194034b07926/crates/workspace-hack)
+   Compiling opentelemetry-proto v0.33.1
+   Compiling multiaddr v0.18.2
+   Compiling libp2p-core v0.43.2
+   Compiling tonic-types v0.14.6
+   Compiling opentelemetry-otlp v0.33.1
+   Compiling libp2p-swarm v0.47.1
+   Compiling libp2p-tls v0.6.2
+   Compiling libp2p-noise v0.46.1
+   Compiling libp2p-yamux v0.47.0
+   Compiling libp2p-tcp v0.44.1
+   Compiling similarity-py v0.5.1 (https://github.com/querymt/similarity.git?branch=tree_sitter_update#3449f8ed)
+   Compiling similarity-rs v0.5.1 (https://github.com/querymt/similarity.git?branch=tree_sitter_update#3449f8ed)
+   Compiling libp2p-quic v0.13.1
+   Compiling libp2p-mdns v0.48.0
+   Compiling libp2p-request-response v0.29.0
+   Compiling libp2p-kad v0.48.0
+   Compiling libp2p-allow-block-list v0.6.0
+   Compiling libp2p-connection-limits v0.6.0
+   Compiling iroh v1.3.0
+   Compiling libp2p v0.56.0
+   Compiling kameo v0.22.2
+   Compiling querymt v0.6.0 (/Users/wiking/.qmt/worktrees/f75e5920a7749002/01a28925-a9fa-7401-b6d3-194034b07926/crates/querymt)
+   Compiling libp2p-iroh v0.1.3 (https://github.com/querymt/libp2p-iroh.git?branch=iroh_v1#e8fa6c2f)
+   Compiling querymt-agent-protocol-types v0.6.0 (/Users/wiking/.qmt/worktrees/f75e5920a7749002/01a28925-a9fa-7401-b6d3-194034b07926/crates/agent-protocol-types)
+   Compiling qmt-openai v0.6.0 (/Users/wiking/.qmt/worktrees/f75e5920a7749002/01a28925-a9fa-7401-b6d3-194034b07926/crates/providers/openai)
+   Compiling querymt-agent-core v0.6.0 (/Users/wiking/.qmt/worktrees/f75e5920a7749002/01a28925-a9fa-7401-b6d3-194034b07926/crates/agent-core)
+   Compiling querymt-agent-index v0.6.0 (/Users/wiking/.qmt/worktrees/f75e5920a7749002/01a28925-a9fa-7401-b6d3-194034b07926/crates/agent-index)
+   Compiling querymt-agent-sqlite v0.6.0 (/Users/wiking/.qmt/worktrees/f75e5920a7749002/01a28925-a9fa-7401-b6d3-194034b07926/crates/agent-sqlite)
+   Compiling querymt-agent-knowledge v0.6.0 (/Users/wiking/.qmt/worktrees/f75e5920a7749002/01a28925-a9fa-7401-b6d3-194034b07926/crates/agent-knowledge)
+   Compiling querymt-agent-services v0.6.0 (/Users/wiking/.qmt/worktrees/f75e5920a7749002/01a28925-a9fa-7401-b6d3-194034b07926/crates/agent-services)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 33.89s
+────────────
+ Nextest run ID 16bfa896-5c0b-4596-ad5a-f1f6b6877471 with nextest profile: default
+    Starting 1172 tests across 1 binary (4 tests skipped)
+        PASS [   0.028s] (   1/1172) querymt-agent-services accounting::budget_warning::tests::complete_budget_never_warns
+        PASS [   0.028s] (   2/1172) querymt-agent-services accounting::budget_warning::tests::message_names_the_cause_and_best_effort_status
+        PASS [   0.030s] (   3/1172) querymt-agent-services accounting::budget_warning::tests::a_new_missing_category_warns_again
+        PASS [   0.030s] (   4/1172) querymt-agent-services accounting::budget_warning::tests::independent_cycles_track_independently
+        PASS [   0.030s] (   5/1172) querymt-agent-services accounting::budget_warning::tests::repeated_snapshots_warn_once_per_reason
+        PASS [   0.017s] (   6/1172) querymt-agent-services accounting::dispatch::tests::different_effective_model_rebinds_only_to_a_known_basis
+        PASS [   0.020s] (   7/1172) querymt-agent-services accounting::dispatch::tests::classification_table
+        PASS [   0.059s] (   8/1172) querymt-agent-services accounting::cycle::tests::delayed_settlement_keeps_its_original_cycle_handle
+        PASS [   0.060s] (   9/1172) querymt-agent-services accounting::dispatch::tests::budget_snapshot_is_valued_separately_with_the_shared_calculator
+        PASS [   0.061s] (  10/1172) querymt-agent-services accounting::dispatch::tests::auxiliary_spend_alone_can_block_the_next_main_attempt
+        PASS [   0.061s] (  11/1172) querymt-agent-services accounting::dispatch::tests::cancelled_before_send_settles_with_no_charge
+        PASS [   0.013s] (  12/1172) querymt-agent-services accounting::dispatch::tests::excluded_billing_never_rebinds_to_catalog_pricing
+        PASS [   0.064s] (  13/1172) querymt-agent-services accounting::cycle::tests::second_cycle_starts_at_zero_and_session_spend_is_retained
+        PASS [   0.066s] (  14/1172) querymt-agent-services accounting::dispatch::tests::cache_and_auxiliary_charges_exhaust_the_cycle_cap
+        PASS [   0.066s] (  15/1172) querymt-agent-services accounting::dispatch::tests::changing_manual_rates_does_not_reprice_earlier_budget_charges
+        PASS [   0.066s] (  16/1172) querymt-agent-services accounting::cycle::tests::cycle_ids_are_unique
+        PASS [   0.013s] (  17/1172) querymt-agent-services accounting::dispatch::tests::matching_or_missing_provenance_keeps_selected_pricing
+        PASS [   0.053s] (  18/1172) querymt-agent-services accounting::dispatch::tests::excluded_attempt_gets_no_manual_budget_valuation
+        PASS [   0.071s] (  19/1172) querymt-agent-services accounting::dispatch::tests::dropped_attempt_is_settled_as_cancelled_with_observed_usage
+        PASS [   0.053s] (  20/1172) querymt-agent-services accounting::dispatch::tests::known_partial_spend_still_stops_at_the_cap
+        PASS [   0.068s] (  21/1172) querymt-agent-services accounting::dispatch::tests::excluded_billing_never_acquires_catalog_charges
+        PASS [   0.049s] (  22/1172) querymt-agent-services accounting::dispatch::tests::output_settlement_prices_all_categories_once
+        PASS [   0.053s] (  23/1172) querymt-agent-services accounting::dispatch::tests::local_rejection_and_confirmed_rejection_are_not_uncertain
+        PASS [   0.055s] (  24/1172) querymt-agent-services accounting::dispatch::tests::incompatible_effective_model_makes_the_valuation_incomplete
+        PASS [   0.048s] (  25/1172) querymt-agent-services accounting::dispatch::tests::rebound_effective_pricing_values_the_attempt_and_is_recorded
+        PASS [   0.051s] (  26/1172) querymt-agent-services accounting::dispatch::tests::refused_dispatch_records_no_attempt
+        PASS [   0.017s] (  27/1172) querymt-agent-services accounting::dispatch::tests::same_model_accepts_dated_snapshots_only
+        PASS [   0.120s] (  28/1172) querymt-agent-services accounting::cycle::tests::fresh_database_reopen_keeps_lifetime_spend_and_zeroes_new_cycle
+        PASS [   0.059s] (  29/1172) querymt-agent-services accounting::dispatch::tests::manual_budget_without_cache_rates_is_partial_not_input_priced
+        PASS [   0.059s] (  30/1172) querymt-agent-services accounting::dispatch::tests::prior_cycle_spend_alone_does_not_exhaust_a_new_cycle
+        PASS [   0.051s] (  31/1172) querymt-agent-services accounting::dispatch::tests::rejected_output_keeps_available_cost
+        PASS [   0.059s] (  32/1172) querymt-agent-services accounting::dispatch::tests::retries_are_separate_attempts_under_one_operation
+        PASS [   0.040s] (  33/1172) querymt-agent-services accounting::dispatch::tests::usage_bearing_failure_stays_priced_and_uncertain
+        PASS [   0.040s] (  34/1172) querymt-agent-services accounting::dispatch::tests::unconfirmed_transport_failure_is_uncertain_not_free
+        PASS [   0.046s] (  35/1172) querymt-agent-services accounting::failure_tests::cancellation_settles_the_attempt_instead_of_leaving_it_unresolved
+        PASS [   0.047s] (  36/1172) querymt-agent-services accounting::failure_tests::rewind_after_a_cancelled_attempt_keeps_its_incurred_state
+        PASS [   0.049s] (  37/1172) querymt-agent-services accounting::failure_tests::settlement_arrives_in_a_history_chunk_and_over_the_live_relay
+        PASS [   0.051s] (  38/1172) querymt-agent-services accounting::failure_tests::remote_redelivery_does_not_duplicate_the_charge
+        PASS [   0.053s] (  39/1172) querymt-agent-services accounting::failure_tests::settlement_persistence_failure_blocks_all_further_paid_dispatch
+        PASS [   0.053s] (  40/1172) querymt-agent-services accounting::projection::tests::hot_path_updates_read_only_new_records
+        PASS [   0.053s] (  41/1172) querymt-agent-services accounting::projection::tests::conflicting_journal_record_surfaces_an_error_on_hydration
+        PASS [   0.054s] (  42/1172) querymt-agent-services accounting::projection::tests::observe_and_catch_up_overlap_is_idempotent
+        PASS [   0.013s] (  43/1172) querymt-agent-services accounting::reducer::tests::budget_view_uses_its_own_snapshot_and_defaults_to_catalog
+        PASS [   0.047s] (  44/1172) querymt-agent-services accounting::projection::tests::observe_ignores_other_sessions_and_non_accounting_events
+        PASS [   0.018s] (  45/1172) querymt-agent-services accounting::reducer::tests::cache_write_tier_detail_is_not_added_to_token_totals
+        PASS [   0.072s] (  46/1172) querymt-agent-services accounting::projection::tests::hydration_pages_exactly_at_page_boundaries
+        PASS [   0.020s] (  47/1172) querymt-agent-services accounting::reducer::tests::conflicting_settlement_fails_and_leaves_state_unchanged
+        PASS [   0.050s] (  48/1172) querymt-agent-services accounting::recorder::tests::rejects_records_for_another_session_or_attempt
+        PASS [   0.022s] (  49/1172) querymt-agent-services accounting::reducer::tests::conflicting_start_identity_and_foreign_session_are_rejected
+        PASS [   0.015s] (  50/1172) querymt-agent-services accounting::reducer::tests::delayed_settlement_charges_its_original_cycle
+        PASS [   0.095s] (  51/1172) querymt-agent-services accounting::failure_tests::unsettled_start_after_a_crash_is_unresolved_after_reopen
+        PASS [   0.016s] (  52/1172) querymt-agent-services accounting::reducer::tests::delegated_child_generation_is_not_charged_to_the_parent
+        PASS [   0.050s] (  53/1172) querymt-agent-services accounting::recorder::tests::start_is_durable_and_published_before_begin_returns
+        PASS [   0.054s] (  54/1172) querymt-agent-services accounting::recorder::tests::retried_settlement_is_not_duplicated
+        PASS [   0.045s] (  55/1172) querymt-agent-services accounting::recorder::tests::start_persistence_failure_prevents_dispatch
+        PASS [   0.053s] (  56/1172) querymt-agent-services accounting::recorder::tests::settlement_failure_blocks_further_paid_work_until_durable
+        PASS [   0.187s] (  57/1172) querymt-agent-services accounting::dispatch::tests::effective_provenance_is_recorded_on_settlement
+        PASS [   0.065s] (  58/1172) querymt-agent-services accounting::projection::tests::paginated_hydration_reproduces_live_totals_and_reasons
+        PASS [   0.015s] (  59/1172) querymt-agent-services accounting::reducer::tests::distinct_retry_attempts_add_independently
+        PASS [   0.011s] (  60/1172) querymt-agent-services accounting::reducer::tests::identical_duplicates_and_remote_redelivery_add_nothing
+        PASS [   0.013s] (  61/1172) querymt-agent-services accounting::reducer::tests::excluded_only_scope_has_no_total
+        PASS [   0.016s] (  62/1172) querymt-agent-services accounting::reducer::tests::duplicate_start_before_settlement_is_not_a_second_unresolved_attempt
+        PASS [   0.013s] (  63/1172) querymt-agent-services accounting::reducer::tests::known_subtotal_never_decreases
+        PASS [   0.013s] (  64/1172) querymt-agent-services accounting::reducer::tests::mixed_billing_totals_cover_metered_attempts_and_disclose_exclusions
+        PASS [   0.013s] (  65/1172) querymt-agent-services accounting::reducer::tests::non_finite_or_negative_amounts_are_invalid_not_summed
+        PASS [   0.013s] (  66/1172) querymt-agent-services accounting::reducer::tests::partial_and_unavailable_usage_keep_known_subtotal_but_no_total
+        PASS [   0.016s] (  67/1172) querymt-agent-services accounting::reducer::tests::non_accounting_events_are_ignored
+        PASS [   0.014s] (  68/1172) querymt-agent-services accounting::reducer::tests::rebound_pricing_metadata_does_not_change_reduction
+        PASS [   0.015s] (  69/1172) querymt-agent-services accounting::reducer::tests::not_sent_and_not_billable_resolve_without_charge_or_uncertainty
+        PASS [   0.015s] (  70/1172) querymt-agent-services accounting::reducer::tests::purpose_token_totals_are_separate_and_sum_to_the_session
+        PASS [   0.081s] (  71/1172) querymt-agent-services accounting::projection::tests::reopen_reproduces_unresolved_reasons_from_a_fresh_database
+        PASS [   0.013s] (  72/1172) querymt-agent-services accounting::reducer::tests::session_cycle_and_purpose_scopes_are_separate_and_additive
+        PASS [   0.012s] (  73/1172) querymt-agent-services accounting::reducer::tests::settlement_resolves_its_start_without_a_second_charge
+        PASS [   0.016s] (  74/1172) querymt-agent-services accounting::reducer::tests::replay_from_serialized_events_reproduces_live_totals
+        PASS [   0.014s] (  75/1172) querymt-agent-services accounting::reducer::tests::settlement_may_arrive_before_or_without_its_start
+        PASS [   0.013s] (  76/1172) querymt-agent-services accounting::reducer::tests::unknown_or_contradicted_billing_cannot_fabricate_a_complete_total
+        PASS [   0.012s] (  77/1172) querymt-agent-services accounting::retention_tests::coverage::documented_reason_name_matches_serialization
+        PASS [   0.078s] (  78/1172) querymt-agent-services accounting::recorder::tests::unsettled_start_is_visible_after_fresh_database_reopen
+        PASS [   0.014s] (  79/1172) querymt-agent-services accounting::snapshot::tests::active_cycle_follows_main_responses_not_delayed_auxiliary_settlements
+        PASS [   0.014s] (  80/1172) querymt-agent-services accounting::snapshot::tests::budget_view_is_separate_from_api_spend
+        PASS [   0.018s] (  81/1172) querymt-agent-services accounting::snapshot::tests::complete_total_is_cleared_with_an_explicit_null_when_it_turns_partial
+        PASS [   0.019s] (  82/1172) querymt-agent-services accounting::snapshot::tests::documented_examples_match_the_dto
+        PASS [   0.043s] (  83/1172) querymt-agent-services accounting::retention_tests::coverage::new_spend_on_a_legacy_session_cannot_claim_a_complete_total
+        PASS [   0.044s] (  84/1172) querymt-agent-services accounting::retention_tests::explicit_full_session_deletion_is_still_allowed
+        PASS [   0.049s] (  85/1172) querymt-agent-services accounting::retention_tests::coverage::derived_request_ends_and_empty_sessions_are_clean
+        PASS [   0.045s] (  86/1172) querymt-agent-services accounting::retention_tests::coverage::legacy_shaped_history_is_partial_and_untrusted
+        PASS [   0.040s] (  87/1172) querymt-agent-services accounting::retention_tests::legacy_request_end_evidence_is_retained_but_new_request_end_is_derived
+        PASS [   0.046s] (  88/1172) querymt-agent-services accounting::retention_tests::fork::delegated_child_fork_does_not_charge_the_parent_scope
+        PASS [   0.023s] (  89/1172) querymt-agent-services accounting::snapshot::tests::duplicate_records_do_not_change_the_snapshot
+        PASS [   0.047s] (  90/1172) querymt-agent-services accounting::retention_tests::fork::fork_inherits_conversation_but_no_accounting_records
+        PASS [   0.014s] (  91/1172) querymt-agent-services accounting::snapshot::tests::empty_snapshot_has_explicit_null_cycle_and_total
+        PASS [   0.054s] (  92/1172) querymt-agent-services accounting::retention_tests::coverage::fork_of_a_legacy_session_with_inherited_history_stays_clean
+        PASS [   0.014s] (  93/1172) querymt-agent-services accounting::snapshot::tests::excluded_only_session_is_not_a_zero_dollar_total
+        PASS [   0.013s] (  94/1172) querymt-agent-services accounting::snapshot::tests::untransferred_history_withdraws_complete_total_once
+        PASS [   0.014s] (  95/1172) querymt-agent-services accounting::snapshot::tests::mixed_billing_reports_metered_amount_and_exclusion
+        PASS [   0.013s] (  96/1172) querymt-agent-services accounting::tests::documented_request_end_example
+        PASS [   0.051s] (  97/1172) querymt-agent-services accounting::retention_tests::range_deletion_keeps_accounting_and_drops_conversation
+        PASS [   0.013s] (  98/1172) querymt-agent-services accounting::tests::documented_start_example
+        PASS [   0.052s] (  99/1172) querymt-agent-services accounting::retention_tests::fork::source_keeps_its_spend_and_fork_generation_is_independent
+        PASS [   0.013s] ( 100/1172) querymt-agent-services accounting::tests::enums_use_snake_case_wire_names
+        PASS [   0.013s] ( 101/1172) querymt-agent-services accounting::tests::event_wire_tags_are_snake_case
+        PASS [   0.014s] ( 102/1172) querymt-agent-services accounting::tests::events_are_durable_and_round_trip_through_the_journal_shape
+        PASS [   0.057s] ( 103/1172) querymt-agent-services accounting::retention_tests::rewind_leaves_incurred_totals_intact_without_renumbering
+        PASS [   0.013s] ( 104/1172) querymt-agent-services accounting::tests::excluded_billing_start_carries_no_pricing_snapshot
+        PASS [   0.013s] ( 105/1172) querymt-agent-services accounting::tests::payloads_carry_no_content_or_credential_fields
+        PASS [   0.014s] ( 106/1172) querymt-agent-services accounting::tests::request_end_without_accounting_still_parses_and_omits_the_field
+        PASS [   0.011s] ( 107/1172) querymt-agent-services control::delegation_notifications::tests::historical_fork_without_model_provenance_projects_unknown
+        PASS [   0.012s] ( 108/1172) querymt-agent-services accounting::tests::start_round_trips
+        PASS [   0.011s] ( 109/1172) querymt-agent-services control::delegation_notifications::tests::concurrent_delegations_with_same_target_remain_distinct
+        PASS [   0.014s] ( 110/1172) querymt-agent-services accounting::tests::route_keeps_only_scheme_and_host
+        PASS [   0.013s] ( 111/1172) querymt-agent-services accounting::tests::settlement_round_trips_and_keeps_valuation
+        PASS [   0.014s] ( 112/1172) querymt-agent-services accounting::tests::route_sanitizer_edge_cases
+        PASS [   0.016s] ( 113/1172) querymt-agent-services control::delegation_notifications::tests::historical_requested_event_without_tool_call_id_deserializes
+        PASS [   0.015s] ( 114/1172) querymt-agent-services control::delegation_notifications::tests::late_stage_cannot_resurrect_cleaned_workflow
+        PASS [   0.015s] ( 115/1172) querymt-agent-services control::delegation_notifications::tests::live_projector_bounds_snapshots_and_pending_transitions
+        PASS [   0.013s] ( 116/1172) querymt-agent-services control::delegation_notifications::tests::pending_transitions_are_applied_in_timestamp_order
+        PASS [   0.019s] ( 117/1172) querymt-agent-services accounting::tests::unavailable_usage_is_absent_not_zero
+        PASS [   0.015s] ( 118/1172) querymt-agent-services control::delegation_notifications::tests::load_snapshot_projection_keeps_latest_state_only
+        PASS [   0.014s] ( 119/1172) querymt-agent-services control::delegation_notifications::tests::projection_recovers_when_fanout_delivers_fork_before_request
+        PASS [   0.015s] ( 120/1172) querymt-agent-services control::delegation_notifications::tests::projects_full_idempotent_lifecycle_snapshots
+        PASS [   0.011s] ( 121/1172) querymt-agent-services control::delegation_notifications::tests::status_consistency_terminal_update_advances_stage_order
+        PASS [   0.011s] ( 122/1172) querymt-agent-services control::delegation_notifications::tests::terminal_summaries_are_utf8_safe_and_bounded
+        PASS [   0.013s] ( 123/1172) querymt-agent-services event_fanout::tests::inflight_text_ends_with_the_stored_message_or_the_run
+        PASS [   0.015s] ( 124/1172) querymt-agent-services control::delegation_notifications::tests::requested_event_handoff_from_is_additive_and_round_trips
+        PASS [   0.014s] ( 125/1172) querymt-agent-services event_fanout::tests::default_creates_same_as_new
+        PASS [   0.015s] ( 126/1172) querymt-agent-services control::delegation_notifications::tests::terminal_state_is_not_regressed_by_out_of_order_fork
+        PASS [   0.011s] ( 127/1172) querymt-agent-services event_fanout::tests::inflight_through_seq_ignores_other_events_and_idless_store_ends_the_text
+        PASS [   0.012s] ( 128/1172) querymt-agent-services event_fanout::tests::inflight_text_folds_deltas_per_message_and_part
+        PASS [   0.013s] ( 129/1172) querymt-agent-services event_fanout::tests::publish_with_no_subscribers_does_not_panic
+        PASS [   0.014s] ( 130/1172) querymt-agent-services event_fanout::tests::multiple_subscribers_all_receive
+        PASS [   0.014s] ( 131/1172) querymt-agent-services event_fanout::tests::new_creates_working_fanout
+        PASS [   0.012s] ( 132/1172) querymt-agent-services event_fanout::tests::subscriber_count_tracks_subscribers
+        PASS [   0.014s] ( 133/1172) querymt-agent-services event_fanout::tests::subscribe_receives_ephemeral_event
+        PASS [   0.016s] ( 134/1172) querymt-agent-services event_fanout::tests::subscribe_receives_durable_event
+        PASS [   0.037s] ( 135/1172) querymt-agent-services event_sink::tests::emit_auto_classifies_durable
+        PASS [   0.043s] ( 136/1172) querymt-agent-services event_sink::tests::concurrent_session_stream_calls_share_one_stream
+        PASS [   0.040s] ( 137/1172) querymt-agent-services event_sink::tests::durable_ordering_monotonic_per_session
+        PASS [   0.041s] ( 138/1172) querymt-agent-services event_sink::tests::deleted_session_closes_a_retained_stream
+        PASS [   0.039s] ( 139/1172) querymt-agent-services event_sink::tests::emit_auto_classifies_ephemeral
+        PASS [   0.039s] ( 140/1172) querymt-agent-services event_sink::tests::emit_ephemeral_never_persisted_to_journal
+        PASS [   0.045s] ( 141/1172) querymt-agent-services event_sink::tests::emit_durable_persists_and_returns_event
+        PASS [   0.051s] ( 142/1172) querymt-agent-services event_sink::tests::deleted_session_restarts_numbering_but_unload_does_not
+        PASS [   0.051s] ( 143/1172) querymt-agent-services event_sink::tests::durable_replay_plus_live_no_duplicates
+        PASS [   0.047s] ( 144/1172) querymt-agent-services event_sink::tests::emit_durable_is_replayable_from_journal
+        PASS [   0.044s] ( 145/1172) querymt-agent-services event_sink::tests::emit_durable_publishes_to_fanout
+        PASS [   0.065s] ( 146/1172) querymt-agent-services event_sink::tests::db_append_failure_does_not_publish_to_fanout
+        PASS [   0.053s] ( 147/1172) querymt-agent-services event_sink::tests::emit_durable_with_origin_preserves_remote_metadata
+        PASS [   0.012s] ( 148/1172) querymt-agent-services export::atif::tests::all_excluded_session_has_no_dollar_total
+        PASS [   0.014s] ( 149/1172) querymt-agent-services export::atif::tests::another_sessions_attempts_are_not_this_sessions_spend
+        PASS [   0.038s] ( 150/1172) querymt-agent-services event_sink::tests::ephemeral_events_appear_on_live_fanout
+        PASS [   0.017s] ( 151/1172) querymt-agent-services export::atif::tests::atif_builder_custom_agent_name_and_version
+        PASS [   0.041s] ( 152/1172) querymt-agent-services event_sink::tests::reopened_stream_continues_numbering
+        PASS [   0.044s] ( 153/1172) querymt-agent-services event_sink::tests::ephemeral_never_in_journal_even_with_mixed_emit
+        PASS [   0.045s] ( 154/1172) querymt-agent-services event_sink::tests::ephemeral_emitted_before_base_resolves_is_numbered_after_the_journal
+        PASS [   0.019s] ( 155/1172) querymt-agent-services export::atif::tests::atif_builder_with_tool_definitions
+        PASS [   0.047s] ( 156/1172) querymt-agent-services event_sink::tests::emit_ephemeral_publishes_to_fanout
+        PASS [   0.036s] ( 157/1172) querymt-agent-services event_sink::tests::retired_stream_tip_covers_ephemeral_numbers
+        PASS [   0.011s] ( 158/1172) querymt-agent-services export::atif::tests::atif_from_empty_events_produces_valid_atif
+        PASS [   0.014s] ( 159/1172) querymt-agent-services export::atif::tests::atif_final_metrics_optional_fields
+        PASS [   0.013s] ( 160/1172) querymt-agent-services export::atif::tests::atif_from_events_with_tool_calls_produces_correct_steps
+        PASS [   0.043s] ( 161/1172) querymt-agent-services event_sink::tests::retire_keeps_a_stream_that_is_still_in_use
+        PASS [   0.043s] ( 162/1172) querymt-agent-services event_sink::tests::stream_opens_while_the_connection_is_busy
+        PASS [   0.011s] ( 163/1172) querymt-agent-services export::atif::tests::atif_step_with_tool_calls_and_observation
+        PASS [   0.046s] ( 164/1172) querymt-agent-services event_sink::tests::retiring_a_stream_drains_it_and_a_new_one_never_reuses_numbers
+        PASS [   0.014s] ( 165/1172) querymt-agent-services export::atif::tests::atif_metrics_accumulation
+        PASS [   0.013s] ( 166/1172) querymt-agent-services export::atif::tests::atif_serialization_matches_schema
+        PASS [   0.013s] ( 167/1172) querymt-agent-services export::atif::tests::atif_source_serializes_as_lowercase
+        PASS [   0.013s] ( 168/1172) querymt-agent-services export::atif::tests::atif_to_json_produces_valid_json_string
+        PASS [   0.014s] ( 169/1172) querymt-agent-services export::atif::tests::atif_tool_definition_type_field_renamed
+        PASS [   0.012s] ( 170/1172) querymt-agent-services export::atif::tests::export_total_matches_reducer_and_includes_auxiliary_without_fabricating_steps
+        PASS [   0.013s] ( 171/1172) querymt-agent-services export::atif::tests::duplicate_records_do_not_double_count
+        PASS [   0.011s] ( 172/1172) querymt-agent-services export::atif::tests::typed_state_fields_serialize_unchanged
+        PASS [   0.052s] ( 173/1172) querymt-agent-services event_sink::tests::structured_prompt_blocks_precede_awaited_summary_and_stay_out_of_journal
+        PASS [   0.013s] ( 174/1172) querymt-agent-services export::atif::tests::failed_and_unresolved_attempts_stay_represented
+        PASS [   0.011s] ( 175/1172) querymt-agent-services export::sft::tests::filter_min_turns
+        PASS [   0.011s] ( 176/1172) querymt-agent-services export::sft::tests::filter_model
+        PASS [   0.015s] ( 177/1172) querymt-agent-services export::atif::tests::unknown_cost_is_not_a_complete_zero_total
+        PASS [   0.013s] ( 178/1172) querymt-agent-services export::sft::tests::context_window_preserves_system
+        PASS [   0.014s] ( 179/1172) querymt-agent-services export::sft::tests::empty_turns_produces_nothing
+        PASS [   0.013s] ( 180/1172) querymt-agent-services export::sft::tests::hinted_instruction_text_is_not_dropped_from_exports
+        PASS [   0.012s] ( 181/1172) querymt-agent-services export::sft::tests::openai_chat_simple_turn
+        PASS [   0.011s] ( 182/1172) querymt-agent-services export::sft::tests::sharegpt_simple_turn
+        PASS [   0.012s] ( 183/1172) querymt-agent-services export::sft::tests::openai_chat_with_tool_calls
+        PASS [   0.013s] ( 184/1172) querymt-agent-services export::sft::tests::path_scrubbing
+        PASS [   0.014s] ( 185/1172) querymt-agent-services export::turns::tests::accounted_turn_keeps_cost_and_attempt_identities
+        PASS [   0.013s] ( 186/1172) querymt-agent-services export::turns::tests::materialize_extracts_metadata
+        PASS [   0.011s] ( 187/1172) querymt-agent-services export::turns::tests::materialize_simple_text_turn
+        PASS [   0.013s] ( 188/1172) querymt-agent-services export::turns::tests::materialize_multi_turn_tracks_model_changes
+        PASS [   0.014s] ( 189/1172) querymt-agent-services export::turns::tests::materialize_thinking_content
+        PASS [   0.015s] ( 190/1172) querymt-agent-services export::turns::tests::materialize_thinking_from_reasoning_parts
+        PASS [   0.013s] ( 191/1172) querymt-agent-services export::turns::tests::materialized_turns_are_lossy_projections_without_continuation_state
+        PASS [   0.014s] ( 192/1172) querymt-agent-services model_heuristics::tests::anthropic_defaults_strict_tools_only_when_unset
+        PASS [   0.015s] ( 193/1172) querymt-agent-services export::turns::tests::materialize_tool_call_turn
+        PASS [   0.014s] ( 194/1172) querymt-agent-services model_heuristics::tests::apply_to_never_transforms_the_system_prompt
+        PASS [   0.013s] ( 195/1172) querymt-agent-services model_heuristics::tests::default_hints_preserve_portable_instruction_hints
+        PASS [   0.013s] ( 196/1172) querymt-agent-services model_heuristics::tests::default_system_hints_reach_responses_with_provider_default_ttl
+        PASS [   0.016s] ( 197/1172) querymt-agent-services model_heuristics::tests::declaration_decides_for_an_unknown_provider_name
+        PASS [   0.013s] ( 198/1172) querymt-agent-services model_heuristics::tests::defaults_are_idempotent
+        PASS [   0.013s] ( 199/1172) querymt-agent-services model_heuristics::tests::existing_blocks_get_the_default_hint
+        PASS [   0.128s] ( 200/1172) querymt-agent-services event_sink::tests::emit_durable_from_source_dedups_and_skips_fanout
+        PASS [   0.014s] ( 201/1172) querymt-agent-services model_heuristics::tests::explicit_hint_lifetime_wins_over_the_configured_one
+        PASS [   0.016s] ( 202/1172) querymt-agent-services model_heuristics::tests::existing_native_cache_control_is_preserved
+        PASS [   0.014s] ( 203/1172) querymt-agent-services model_heuristics::tests::explicit_max_tokens_is_its_own_ceiling
+        PASS [   0.011s] ( 204/1172) querymt-agent-services model_heuristics::tests::four_sections_get_two_default_hints
+        PASS [   0.015s] ( 205/1172) querymt-agent-services model_heuristics::tests::explicit_max_tokens_wins_at_high_effort
+        PASS [   0.014s] ( 206/1172) querymt-agent-services model_heuristics::tests::explicit_null_opts_the_last_section_out
+        PASS [   0.016s] ( 207/1172) querymt-agent-services model_heuristics::tests::explicit_middle_hint_is_kept
+        PASS [   0.014s] ( 208/1172) querymt-agent-services model_heuristics::tests::high_and_max_effort_start_at_64k_with_the_model_ceiling
+        PASS [   0.014s] ( 209/1172) querymt-agent-services model_heuristics::tests::high_effort_on_a_small_output_model_starts_at_the_limit
+        PASS [   0.013s] ( 210/1172) querymt-agent-services model_heuristics::tests::hosted_qwen_model_keeps_its_default
+        PASS [   0.015s] ( 211/1172) querymt-agent-services model_heuristics::tests::high_effort_cap_is_written_into_the_request_config
+        PASS [   0.013s] ( 212/1172) querymt-agent-services model_heuristics::tests::local_qwen_model_without_a_recipe
+        PASS [   0.054s] ( 213/1172) querymt-agent-services export::session_atif_tests::session_atif_matches_previous_view_store_output
+        PASS [   0.017s] ( 214/1172) querymt-agent-services model_heuristics::tests::lifetime_beyond_the_provider_offer_is_capped_at_the_maximum
+        PASS [   0.014s] ( 215/1172) querymt-agent-services model_heuristics::tests::medium_effort_on_a_large_output_model_starts_at_32k
+        PASS [   0.014s] ( 216/1172) querymt-agent-services model_heuristics::tests::low_or_unset_effort_keeps_the_32k_start
+        PASS [   0.012s] ( 217/1172) querymt-agent-services model_heuristics::tests::output_caps_are_unknown_without_any_cap_source
+        PASS [   0.014s] ( 218/1172) querymt-agent-services model_heuristics::tests::model_info_is_only_wanted_when_it_can_change_the_caps
+        PASS [   0.015s] ( 219/1172) querymt-agent-services model_heuristics::tests::non_anthropic_model_with_output_limit_keeps_provider_default_cap
+        PASS [   0.011s] ( 220/1172) querymt-agent-services model_heuristics::tests::patched_build_gets_no_name_based_defaults
+        PASS [   0.014s] ( 221/1172) querymt-agent-services model_heuristics::tests::output_caps_for_large_output_model_start_at_32k_with_model_ceiling
+        PASS [   0.016s] ( 222/1172) querymt-agent-services model_heuristics::tests::output_caps_clamp_initial_cap_to_small_output_limit
+        PASS [   0.017s] ( 223/1172) querymt-agent-services model_heuristics::tests::output_caps_for_unknown_anthropic_model_use_32k_for_both
+        PASS [   0.015s] ( 224/1172) querymt-agent-services model_heuristics::tests::providers_without_a_default_cap_are_not_given_one_at_high_effort
+        PASS [   0.015s] ( 225/1172) querymt-agent-services model_heuristics::tests::provider_without_a_selectable_lifetime_requests_none
+        PASS [   0.016s] ( 226/1172) querymt-agent-services model_heuristics::tests::provider_without_explicit_breakpoints_is_untouched
+        PASS [   0.011s] ( 227/1172) querymt-agent-services model_heuristics::tests::test_anthropic_max_tokens
+        PASS [   0.015s] ( 228/1172) querymt-agent-services model_heuristics::tests::single_plain_string_gets_one_default_hint
+        PASS [   0.016s] ( 229/1172) querymt-agent-services model_heuristics::tests::requested_lifetime_is_within_the_provider_maximum
+        PASS [   0.012s] ( 230/1172) querymt-agent-services model_heuristics::tests::test_apply_to_fills_missing_temperature
+        PASS [   0.015s] ( 231/1172) querymt-agent-services model_heuristics::tests::string_array_gets_hints_on_first_and_last
+        PASS [   0.014s] ( 232/1172) querymt-agent-services model_heuristics::tests::test_apply_to_fills_all_sampling_params
+        PASS [   0.015s] ( 233/1172) querymt-agent-services model_heuristics::tests::test_anthropic_defaults_never_insert_reasoning_effort
+        PASS [   0.013s] ( 234/1172) querymt-agent-services model_heuristics::tests::test_apply_to_non_object_is_noop
+        PASS [   0.013s] ( 235/1172) querymt-agent-services model_heuristics::tests::test_apply_to_respects_user_temperature
+        PASS [   0.014s] ( 236/1172) querymt-agent-services model_heuristics::tests::test_apply_to_substitutes_session_id_in_extra_body
+        PASS [   0.013s] ( 237/1172) querymt-agent-services model_heuristics::tests::test_apply_to_user_extra_body_wins
+        PASS [   0.013s] ( 238/1172) querymt-agent-services model_heuristics::tests::test_claude_no_temperature
+        PASS [   0.012s] ( 239/1172) querymt-agent-services model_heuristics::tests::test_claude_no_top_p
+        PASS [   0.015s] ( 240/1172) querymt-agent-services model_heuristics::tests::test_claude_no_top_k
+        PASS [   0.013s] ( 241/1172) querymt-agent-services model_heuristics::tests::test_codex_provider_prompt_cache_key
+        PASS [   0.015s] ( 242/1172) querymt-agent-services model_heuristics::tests::test_codex_apply_to_omits_storage_default
+        PASS [   0.012s] ( 243/1172) querymt-agent-services model_heuristics::tests::test_gemini_top_p
+        PASS [   0.014s] ( 244/1172) querymt-agent-services model_heuristics::tests::test_gemini_temperature
+        PASS [   0.013s] ( 245/1172) querymt-agent-services model_heuristics::tests::test_glm_temperature
+        PASS [   0.014s] ( 246/1172) querymt-agent-services model_heuristics::tests::test_google_gemini3_sets_reasoning_effort
+        PASS [   0.016s] ( 247/1172) querymt-agent-services model_heuristics::tests::test_gemini_top_k
+        PASS [   0.014s] ( 248/1172) querymt-agent-services model_heuristics::tests::test_google_no_raw_thinking_config_heuristic
+        PASS [   0.016s] ( 249/1172) querymt-agent-services model_heuristics::tests::test_gpt5_codex_max_reasoning_object
+        PASS [   0.017s] ( 250/1172) querymt-agent-services model_heuristics::tests::test_gpt5_chat_no_reasoning_effort
+        PASS [   0.012s] ( 251/1172) querymt-agent-services model_heuristics::tests::test_gpt5_dot_codex_provider_no_verbosity
+        PASS [   0.014s] ( 252/1172) querymt-agent-services model_heuristics::tests::test_gpt5_codex_reasoning_object
+        PASS [   0.013s] ( 253/1172) querymt-agent-services model_heuristics::tests::test_gpt5_pro_no_reasoning_effort
+        PASS [   0.014s] ( 254/1172) querymt-agent-services model_heuristics::tests::test_gpt5_dot_verbosity
+        PASS [   0.012s] ( 255/1172) querymt-agent-services model_heuristics::tests::test_is_not_empty_for_known
+        PASS [   0.018s] ( 256/1172) querymt-agent-services model_heuristics::tests::test_gpt5_dot_azure_no_verbosity
+        PASS [   0.019s] ( 257/1172) querymt-agent-services model_heuristics::tests::test_gpt5_codex_no_verbosity
+        PASS [   0.013s] ( 258/1172) querymt-agent-services model_heuristics::tests::test_gpt5_reasoning_effort
+        PASS [   0.013s] ( 259/1172) querymt-agent-services model_heuristics::tests::test_is_empty_for_unknown
+        PASS [   0.013s] ( 260/1172) querymt-agent-services model_heuristics::tests::test_kimi_k2_5_temperature
+        PASS [   0.012s] ( 261/1172) querymt-agent-services model_heuristics::tests::test_kimi_k2_5_top_p
+        PASS [   0.014s] ( 262/1172) querymt-agent-services model_heuristics::tests::test_kimi_k2_base_temperature
+        PASS [   0.012s] ( 263/1172) querymt-agent-services model_heuristics::tests::test_minimax_m2_top_k
+        PASS [   0.013s] ( 264/1172) querymt-agent-services model_heuristics::tests::test_minimax_temperature
+        PASS [   0.015s] ( 265/1172) querymt-agent-services model_heuristics::tests::test_kimi_k2_thinking_temperature
+        PASS [   0.014s] ( 266/1172) querymt-agent-services model_heuristics::tests::test_minimax_m2_1_top_k
+        PASS [   0.010s] ( 267/1172) querymt-agent-services model_heuristics::tests::test_openai_extra_body_store_false
+        PASS [   0.011s] ( 268/1172) querymt-agent-services model_heuristics::tests::test_openai_no_max_tokens
+        PASS [   0.012s] ( 269/1172) querymt-agent-services model_heuristics::tests::test_openai_extra_body_prompt_cache_key
+        PASS [   0.015s] ( 270/1172) querymt-agent-services model_heuristics::tests::test_minimax_top_p
+        PASS [   0.013s] ( 271/1172) querymt-agent-services model_heuristics::tests::test_qwen_temperature
+        PASS [   0.015s] ( 272/1172) querymt-agent-services model_heuristics::tests::test_openrouter_gemini3_sets_reasoning_effort
+        PASS [   0.014s] ( 273/1172) querymt-agent-services model_heuristics::tests::test_openrouter_usage
+        PASS [   0.012s] ( 274/1172) querymt-agent-services model_heuristics::tests::test_qwen_top_p
+        PASS [   0.012s] ( 275/1172) querymt-agent-services model_heuristics::tests::test_responses_preserves_user_extra_body_conflicts
+        PASS [   0.017s] ( 276/1172) querymt-agent-services model_heuristics::tests::test_openai_responses_heuristics_build_cacheable_request
+        PASS [   0.013s] ( 277/1172) querymt-agent-services model_heuristics::tests::test_unknown_model_no_temperature
+        PASS [   0.011s] ( 278/1172) querymt-agent-services model_info::tests::budget_pricing_carries_cache_rates_and_never_defaults_them
+        PASS [   0.014s] ( 279/1172) querymt-agent-services model_heuristics::tests::test_zai_thinking
+        PASS [   0.014s] ( 280/1172) querymt-agent-services model_heuristics::tests::test_unknown_provider_no_options
+        PASS [   0.013s] ( 281/1172) querymt-agent-services model_heuristics::tests::zero_lifetime_requests_the_provider_default
+        PASS [   0.015s] ( 282/1172) querymt-agent-services model_heuristics::tests::unknown_output_limit_stays_at_32k_at_every_effort
+        PASS [   0.013s] ( 283/1172) querymt-agent-services model_info::tests::budget_pricing_accepts_explicit_zero_rates
+        PASS [   0.011s] ( 284/1172) querymt-agent-services model_info::tests::budget_pricing_rejects_negative_and_non_finite_rates
+        PASS [   0.011s] ( 285/1172) querymt-agent-services model_info::tests::test_model_info_source_builder
+        PASS [   0.012s] ( 286/1172) querymt-agent-services model_info::tests::budget_pricing_is_absent_without_rates_or_for_session_source
+        PASS [   0.014s] ( 287/1172) querymt-agent-services process::shell_tests::command_runs_on_windows_through_the_platform_shell
+        PASS [   0.013s] ( 288/1172) querymt-agent-services process::tests::a_disarmed_guard_signals_nothing
+        PASS [   0.015s] ( 289/1172) querymt-agent-services model_info::tests::test_default_is_from_session
+        PASS [   0.013s] ( 290/1172) querymt-agent-services session::history_window::tests::an_end_without_a_start_is_ignored_and_pairs_are_per_run_id
+        PASS [   0.013s] ( 291/1172) querymt-agent-services session::history_window::tests::ended_runs_are_summed
+        PASS [   0.013s] ( 292/1172) querymt-agent-services session::history_window::tests::exactly_the_limit_is_unchanged_and_one_over_is_cut
+        PASS [   0.013s] ( 293/1172) querymt-agent-services session::history_window::tests::load_window_absent_means_full_load
+        PASS [   0.014s] ( 294/1172) querymt-agent-services session::history_window::tests::load_window_clamps_out_of_range_values
+        PASS [   0.012s] ( 295/1172) querymt-agent-services session::history_window::tests::multibyte_boundary_keeps_valid_utf8
+        PASS [   0.015s] ( 296/1172) querymt-agent-services session::history_window::tests::load_window_parses_and_defaults_missing_fields
+        PASS [   0.011s] ( 297/1172) querymt-agent-services session::history_window::tests::running_run_is_not_counted
+        PASS [   0.011s] ( 298/1172) querymt-agent-services session::history_window::tests::truncates_large_result_with_marker
+        PASS [   0.012s] ( 299/1172) querymt-agent-services session::history_window::tests::typed_state_fields_serialize_unchanged
+        PASS [   0.041s] ( 300/1172) querymt-agent-services process::tests::dropping_an_armed_guard_kills_the_group
+        PASS [   0.020s] ( 301/1172) querymt-agent-services session::pruning::tests::test_codex_estimator_uses_openai_family_model_mapping
+        PASS [   0.043s] ( 302/1172) querymt-agent-services session::history_window::tests::reselecting_the_model_keeps_its_position
+        PASS [   0.043s] ( 303/1172) querymt-agent-services session::history_window::tests::short_session_is_complete
+        PASS [   0.020s] ( 304/1172) querymt-agent-services session::pruning::tests::test_estimate_content_tokens_reserves_image_cost
+        PASS [   0.017s] ( 305/1172) querymt-agent-services session::pruning::tests::test_extract_call_ids
+        PASS [   0.058s] ( 306/1172) querymt-agent-services session::history_window::tests::byte_cap_shortens_window_at_turn_boundary
+        PASS [   0.014s] ( 307/1172) querymt-agent-services session::pruning::tests::test_extract_message_ids
+        PASS [   0.011s] ( 308/1172) querymt-agent-services session::pruning::tests::test_image_dimensions_extracts_png_size
+        PASS [   0.013s] ( 309/1172) querymt-agent-services session::pruning::tests::test_generic_image_cost_is_independent_of_payload_size
+        PASS [   0.050s] ( 310/1172) querymt-agent-services session::history_window::tests::summary_links_child_sessions_to_tool_calls
+        PASS [   0.049s] ( 311/1172) querymt-agent-services session::history_window::tests::summary_over_held_events_equals_the_journal_pass
+        PASS [   0.015s] ( 312/1172) querymt-agent-services session::pruning::tests::test_image_data_urls_match_inline_pruning_estimates
+        PASS [   0.013s] ( 313/1172) querymt-agent-services session::pruning::tests::test_malformed_image_payload_uses_a_reserve_not_its_encoded_length
+        PASS [   0.050s] ( 314/1172) querymt-agent-services session::history_window::tests::truncation_leaves_the_journal_untouched_and_full_content_is_fetchable
+        PASS [   0.059s] ( 315/1172) querymt-agent-services session::history_window::tests::single_oversized_turn_is_still_returned_whole
+        PASS [   0.013s] ( 316/1172) querymt-agent-services session::pruning::tests::test_openai_estimator_falls_back_for_invalid_image_data
+        PASS [   0.011s] ( 317/1172) querymt-agent-services session::pruning::tests::test_openai_patch_estimator_uses_documented_patch_costs
+        PASS [   0.011s] ( 318/1172) querymt-agent-services session::pruning::tests::test_openai_tile_estimator_uses_documented_tile_costs
+        PASS [   0.011s] ( 319/1172) querymt-agent-services session::pruning::tests::test_prune_can_select_binary_heavy_tool_results
+        PASS [   0.013s] ( 320/1172) querymt-agent-services session::pruning::tests::test_openai_gpt4o_mini_uses_documented_tile_costs
+        PASS [   0.012s] ( 321/1172) querymt-agent-services session::pruning::tests::test_prune_requires_minimum_tokens
+        PASS [   0.013s] ( 322/1172) querymt-agent-services session::pruning::tests::test_prune_respects_protect_limit
+        PASS [   0.067s] ( 323/1172) querymt-agent-services session::history_window::tests::summary_covers_whole_session_including_model_before_window
+        PASS [   0.014s] ( 324/1172) querymt-agent-services session::pruning::tests::test_prune_skips_protected_tools
+        PASS [   0.011s] ( 325/1172) querymt-agent-services session::pruning::tests::test_prune_stops_at_compaction_message
+        PASS [   0.012s] ( 326/1172) querymt-agent-services session::pruning::tests::test_prune_skips_recent_user_turns
+        PASS [   0.012s] ( 327/1172) querymt-agent-services session::pruning::tests::test_simple_token_estimator
+        PASS [   0.012s] ( 328/1172) querymt-agent-services session::pruning::tests::test_unknown_provider_uses_generic_image_cost
+        PASS [   0.037s] ( 329/1172) querymt-agent-services session::remote_sync::tests::barrier_wakes_waiters_on_change
+        PASS [   0.038s] ( 330/1172) querymt-agent-services session::remote_sync::tests::claim_reserves_missing_parts_and_reports_busy
+        PASS [   0.043s] ( 331/1172) querymt-agent-services session::remote_sync::tests::live_note_waiting_for_apply_lock_revalidates_after_epoch_reset
+        PASS [   0.044s] ( 332/1172) querymt-agent-services session::remote_sync::tests::fill_yields_to_pending_on_demand_requests
+        PASS [   0.045s] ( 333/1172) querymt-agent-services session::remote_sync::tests::lock_entries_are_reclaimed_only_when_unowned
+        PASS [   0.048s] ( 334/1172) querymt-agent-services session::remote_sync::tests::forgotten_session_rehydrates_after_its_copy_is_deleted
+        PASS [   0.048s] ( 335/1172) querymt-agent-services session::remote_sync::tests::live_events_extend_coverage_only_when_anchored_and_unreserved
+        PASS [   0.049s] ( 336/1172) querymt-agent-services session::remote_sync::tests::epoch_mismatch_resets_and_stale_chunks_are_dropped
+        PASS [   0.018s] ( 337/1172) querymt-agent-services session::run_lease::tests::acquire_busy_and_release_on_drop
+        PASS [   0.014s] ( 338/1172) querymt-agent-services session::run_lease::tests::invalid_session_ids_are_rejected
+        PASS [   0.063s] ( 339/1172) querymt-agent-services session::remote_sync::tests::coverage_and_epoch_persist_across_restart
+        PASS [   0.054s] ( 340/1172) querymt-agent-services session::remote_sync::tests::reset_local_copy_clears_rows_coverage_and_cursor
+        PASS [   0.013s] ( 341/1172) querymt-agent-services session::run_lease::tests::leftover_lease_file_does_not_block
+        PASS [   0.014s] ( 342/1172) querymt-agent-services session::run_lease::tests::remove_if_free_respects_holder
+        PASS [   0.015s] ( 343/1172) querymt-agent-services session::turns::tests::each_run_is_a_turn_and_queued_input_stays_with_its_run
+        PASS [   0.131s] ( 344/1172) querymt-agent-services session::history_window::tests::truncates_large_string_argument_with_path
+        PASS [   0.011s] ( 345/1172) querymt-agent-services session::turns::tests::excerpt_keeps_both_ends_of_long_text
+        PASS [   0.011s] ( 346/1172) querymt-agent-services session::turns::tests::excerpt_preserves_an_exact_fit_after_collapsing_whitespace
+        PASS [   0.011s] ( 347/1172) querymt-agent-services session::turns::tests::excerpt_omits_the_middle_when_one_scalar_over
+        PASS [   0.040s] ( 348/1172) querymt-agent-services session::remote_sync::tests::superseded_state_cannot_write_or_reset_the_shared_source
+        PASS [   0.011s] ( 349/1172) querymt-agent-services session::turns::tests::legacy_history_without_runs_starts_at_prompts
+        PASS [   0.012s] ( 350/1172) querymt-agent-services session::turns::tests::excerpt_splits_on_unicode_scalar_boundaries
+        PASS [   0.011s] ( 351/1172) querymt-agent-services session::turns::tests::no_boundary_when_sequence_has_no_prompt_or_run
+        PASS [   0.011s] ( 352/1172) querymt-agent-services session::turns::tests::prompt_blocks_before_prompt_received_do_not_split_a_run
+        PASS [   0.010s] ( 353/1172) querymt-agent-services session::turns::tests::steering_inside_a_run_is_one_turn
+        PASS [   0.042s] ( 354/1172) querymt-agent-services session::run_lease::tests::lease_is_released_when_holder_process_is_killed
+        PASS [   0.046s] ( 355/1172) querymt-agent-services session::run_lease::tests::lease_handle_is_not_inherited_by_child_processes
+        PASS [   0.171s] ( 356/1172) querymt-agent-services session::history_window::tests::long_session_returns_last_turns_and_pages_back_exactly_once
+        PASS [   0.035s] ( 357/1172) querymt-agent-services session_event_stream::tests::emit_persisted_returns_after_publication
+        PASS [   0.038s] ( 358/1172) querymt-agent-services session_event_stream::tests::closed_stream_reports_no_discarded_tips
+        PASS [   0.039s] ( 359/1172) querymt-agent-services session_event_stream::tests::close_waits_for_the_batch_being_persisted
+        PASS [   0.041s] ( 360/1172) querymt-agent-services session_event_stream::tests::ephemeral_waits_only_for_earlier_durable
+        PASS [   0.037s] ( 361/1172) querymt-agent-services session_event_stream::tests::failed_stream_is_retired_and_replaced
+        PASS [   0.040s] ( 362/1172) querymt-agent-services session_event_stream::tests::ephemeral_without_pending_durable_publishes_inline
+        PASS [   0.042s] ( 363/1172) querymt-agent-services session_event_stream::tests::failed_stream_holds_no_ephemeral_events
+        PASS [   0.049s] ( 364/1172) querymt-agent-services session_event_stream::tests::concurrent_emitters_get_strictly_increasing_numbers
+        PASS [   0.013s] ( 365/1172) querymt-agent-services snapshot::backend::tests::io_error_names_operation_and_path
+        PASS [   0.014s] ( 366/1172) querymt-agent-services snapshot::git::sink::cache_tests::baseline_cache_is_bounded_and_evicts_the_least_recently_used
+        PASS [   0.012s] ( 367/1172) querymt-agent-services snapshot::git::sink::cache_tests::baseline_cache_keeps_the_latest_baseline_per_store
+        PASS [   0.039s] ( 368/1172) querymt-agent-services session_event_stream::tests::failed_write_does_not_block_later_events
+        PASS [   0.041s] ( 369/1172) querymt-agent-services session_event_stream::tests::sink_replaces_a_failed_stream_on_next_use
+        PASS [   0.045s] ( 370/1172) querymt-agent-services session_event_stream::tests::failed_stream_reports_no_ephemeral_tip
+        PASS [   0.143s] ( 371/1172) querymt-agent-services session::remote_sync::tests::a_cancelled_append_keeps_the_lock_until_it_finished
+        PASS [   0.019s] ( 372/1172) querymt-agent-services snapshot::git::tests::capture_of_a_missing_file_is_reported_as_a_read_error
+        PASS [   0.016s] ( 373/1172) querymt-agent-services snapshot::git::tests::exclusive_lock_is_refused_while_shared_is_held
+        PASS [   0.042s] ( 374/1172) querymt-agent-services session_event_stream::tests::stream_continues_after_existing_journal_events
+        PASS [   0.044s] ( 375/1172) querymt-agent-services session_event_stream::tests::stream_open_fails_when_the_highest_number_cannot_be_read
+        PASS [   0.045s] ( 376/1172) querymt-agent-services session_event_stream::tests::stream_opens_normally_after_the_failure_clears
+        PASS [   0.025s] ( 377/1172) querymt-agent-services snapshot::git::tests::file_that_grows_during_capture_is_captured_whole
+        PASS [   0.032s] ( 378/1172) querymt-agent-services snapshot::git::tests::dot_entries_are_not_captured
+        PASS [   0.042s] ( 379/1172) querymt-agent-services snapshot::git::tests::changed_workspace_returns_a_new_snapshot_id
+        PASS [   0.033s] ( 380/1172) querymt-agent-services snapshot::git::tests::file_that_shrinks_during_capture_is_captured
+        PASS [   0.043s] ( 381/1172) querymt-agent-services snapshot::git::tests::diff_of_a_move_reports_both_paths
+        PASS [   0.041s] ( 382/1172) querymt-agent-services snapshot::git::tests::executable_bit_follows_the_snapshot
+        PASS [   0.043s] ( 383/1172) querymt-agent-services snapshot::git::tests::failed_restore_leaves_no_temporary_files
+        PASS [   0.038s] ( 384/1172) querymt-agent-services snapshot::git::tests::full_restore_rewrites_nested_files_through_the_confined_root
+        PASS [   0.040s] ( 385/1172) querymt-agent-services snapshot::git::tests::full_restore_reports_a_write_failure
+        PASS [   0.150s] ( 386/1172) querymt-agent-services session::run_lease::tests::grace_acquire_waits_out_a_momentary_holder
+        PASS [   0.040s] ( 387/1172) querymt-agent-services snapshot::git::tests::gitignore_applies_outside_a_git_repository
+        PASS [   0.014s] ( 388/1172) querymt-agent-services snapshot::git::tests::large_file_warnings_names_at_most_ten
+        PASS [   0.041s] ( 389/1172) querymt-agent-services snapshot::git::tests::ignore_file_excludes_paths
+        PASS [   0.047s] ( 390/1172) querymt-agent-services snapshot::git::tests::large_file_entering_snapshots_is_reported_once
+        PASS [   0.041s] ( 391/1172) querymt-agent-services snapshot::git::tests::large_snapshot_store_is_reported_once
+        PASS [   0.046s] ( 392/1172) querymt-agent-services snapshot::git::tests::latest_snapshot_is_kept_regardless_of_age
+        PASS [   0.069s] ( 393/1172) querymt-agent-services snapshot::git::tests::gitignored_file_in_a_git_repository_is_not_captured
+        PASS [   0.079s] ( 394/1172) querymt-agent-services snapshot::git::tests::git_info_exclude_is_honoured
+        PASS [   0.148s] ( 395/1172) querymt-agent-services snapshot::git::tests::garbage_collection_without_limits_deletes_nothing
+        PASS [   0.154s] ( 396/1172) querymt-agent-services snapshot::git::tests::garbage_collection_skips_while_a_snapshot_is_in_progress
+        PASS [   0.044s] ( 397/1172) querymt-agent-services snapshot::git::tests::many_large_files_are_summarised
+        PASS [   0.200s] ( 398/1172) querymt-agent-services snapshot::git::tests::linked::content_edited_in_the_workspace_is_stored_in_the_snapshot_store
+        PASS [   0.174s] ( 399/1172) querymt-agent-services snapshot::git::tests::linked::source_repository_with_a_different_object_format
+        PASS [   0.182s] ( 400/1172) querymt-agent-services snapshot::git::tests::linked::large_baseline_file_is_stored_in_the_snapshot_store
+        PASS [   0.205s] ( 401/1172) querymt-agent-services snapshot::git::tests::linked::fresh_delegate_workspace_snapshot_writes_no_baseline_content
+        PASS [   0.187s] ( 402/1172) querymt-agent-services snapshot::git::tests::linked::link_object_source_is_idempotent
+        PASS [   0.225s] ( 403/1172) querymt-agent-services snapshot::git::tests::linked::cached_file_whose_object_only_the_source_holds_is_stored_again
+        PASS [   0.032s] ( 404/1172) querymt-agent-services snapshot::git::tests::restore_batch_with_a_missing_snapshot_changes_no_files
+        PASS [   0.037s] ( 405/1172) querymt-agent-services snapshot::git::tests::restore_does_not_keep_setuid_bits
+        PASS [   0.041s] ( 406/1172) querymt-agent-services snapshot::git::tests::restore_does_not_follow_a_symlinked_parent_out_of_the_worktree
+        PASS [   0.033s] ( 407/1172) querymt-agent-services snapshot::git::tests::restore_paths_rejects_parent_traversal
+        PASS [   0.036s] ( 408/1172) querymt-agent-services snapshot::git::tests::restore_keeps_a_private_file_private
+        PASS [   0.019s] ( 409/1172) querymt-agent-services snapshot::git::tests::restored_mode_never_has_special_bits
+        PASS [   0.037s] ( 410/1172) querymt-agent-services snapshot::git::tests::restore_rejects_paths_that_escape_the_worktree
+        PASS [   0.032s] ( 411/1172) querymt-agent-services snapshot::git::tests::small_file_that_no_longer_matches_its_listing_is_captured_from_a_copy
+        PASS [   0.141s] ( 412/1172) querymt-agent-services snapshot::git::tests::pruned_snapshot_content_is_deleted
+        PASS [   0.036s] ( 413/1172) querymt-agent-services snapshot::git::tests::small_snapshot_store_is_not_reported
+        PASS [   0.069s] ( 414/1172) querymt-agent-services snapshot::git::tests::rewrite_with_same_size_and_mtime_is_detected
+        PASS [   0.037s] ( 415/1172) querymt-agent-services snapshot::git::tests::stream_capture_reports_the_bytes_it_read
+        PASS [   0.042s] ( 416/1172) querymt-agent-services snapshot::git::tests::streamed_restore_rejects_a_corrupt_object
+        PASS [   0.063s] ( 417/1172) querymt-agent-services snapshot::git::tests::snapshots_older_than_max_age_days_are_pruned
+        PASS [   0.037s] ( 418/1172) querymt-agent-services snapshot::git::tests::test_cache_entry_with_missing_object_is_rehashed
+        PASS [   0.035s] ( 419/1172) querymt-agent-services snapshot::git::tests::test_corrupt_or_stale_stat_cache_is_harmless
+        PASS [   0.054s] ( 420/1172) querymt-agent-services snapshot::git::tests::test_diff_detects_changes
+        PASS [   0.087s] ( 421/1172) querymt-agent-services snapshot::git::tests::test_concurrent_snapshots_leave_valid_cache_and_no_temp_files
+        PASS [   0.055s] ( 422/1172) querymt-agent-services snapshot::git::tests::test_diff_file_deleted
+        PASS [   0.153s] ( 423/1172) querymt-agent-services snapshot::git::tests::snapshots_beyond_max_snapshots_are_pruned
+        PASS [   0.159s] ( 424/1172) querymt-agent-services snapshot::git::tests::snapshot_committed_before_the_sweep_lock_survives
+        PASS [   0.172s] ( 425/1172) querymt-agent-services snapshot::git::tests::retained_snapshot_content_survives_pruning
+        PASS [   0.060s] ( 426/1172) querymt-agent-services snapshot::git::tests::test_diff_nested_directory
+        PASS [   0.405s] ( 427/1172) querymt-agent-services snapshot::git::tests::linked::link_object_source_skips_a_store_that_stays_busy
+        PASS [   0.049s] ( 428/1172) querymt-agent-services snapshot::git::tests::test_diff_nested_returns_only_files
+        PASS [   0.042s] ( 429/1172) querymt-agent-services snapshot::git::tests::test_diff_no_changes_empty
+        PASS [   0.043s] ( 430/1172) querymt-agent-services snapshot::git::tests::test_diff_new_file_added
+        PASS [   0.040s] ( 431/1172) querymt-agent-services snapshot::git::tests::test_racily_clean_files_are_not_cached
+        PASS [   0.037s] ( 432/1172) querymt-agent-services snapshot::git::tests::test_restore_binary_file
+        PASS [   0.036s] ( 433/1172) querymt-agent-services snapshot::git::tests::test_restore_full
+        PASS [   0.066s] ( 434/1172) querymt-agent-services snapshot::git::tests::test_multi_snapshot_chain_restore
+        PASS [   0.037s] ( 435/1172) querymt-agent-services snapshot::git::tests::test_restore_paths_deletes_new_file
+        PASS [   0.038s] ( 436/1172) querymt-agent-services snapshot::git::tests::test_restore_paths_empty_list
+        PASS [   0.040s] ( 437/1172) querymt-agent-services snapshot::git::tests::test_restore_full_does_not_remove_new_files
+        PASS [   0.040s] ( 438/1172) querymt-agent-services snapshot::git::tests::test_restore_paths_nested
+        PASS [   0.015s] ( 439/1172) querymt-agent-services snapshot::git::tests::test_snapshot_dir_deterministic
+        PASS [   0.039s] ( 440/1172) querymt-agent-services snapshot::git::tests::test_restore_paths_selective
+        PASS [   0.051s] ( 441/1172) querymt-agent-services snapshot::git::tests::test_restore_paths_with_directory_path_does_not_error
+        PASS [   0.049s] ( 442/1172) querymt-agent-services snapshot::git::tests::test_restore_paths_works
+        PASS [   0.033s] ( 443/1172) querymt-agent-services snapshot::git::tests::test_track_empty_directory
+        PASS [   0.037s] ( 444/1172) querymt-agent-services snapshot::git::tests::test_track_creates_snapshot
+        PASS [   0.052s] ( 445/1172) querymt-agent-services snapshot::git::tests::test_stat_cache_rehashes_modified_file
+        PASS [   0.052s] ( 446/1172) querymt-agent-services snapshot::git::tests::test_track_changes_after_modify
+        PASS [   0.013s] ( 447/1172) querymt-agent-services tasks::tests::task_wait_outcome_cancelled_construction
+        PASS [   0.030s] ( 448/1172) querymt-agent-services snapshot::git::tests::uncaptured_paths_reports_files_outside_the_snapshot
+        PASS [   0.011s] ( 449/1172) querymt-agent-services tasks::tests::task_wait_outcome_cleared_construction
+        PASS [   0.034s] ( 450/1172) querymt-agent-services snapshot::git::tests::unchanged_file_is_not_read_again
+        PASS [   0.038s] ( 451/1172) querymt-agent-services snapshot::git::tests::unchanged_workspace_returns_the_previous_snapshot_id
+        PASS [   0.049s] ( 452/1172) querymt-agent-services snapshot::git::tests::trait_methods_use_the_configured_snapshot_base
+        PASS [   0.056s] ( 453/1172) querymt-agent-services snapshot::git::tests::test_unchanged_cache_is_not_rewritten
+        PASS [   0.013s] ( 454/1172) querymt-agent-services tasks::tests::task_wait_outcome_completed_construction
+        PASS [   0.013s] ( 455/1172) querymt-agent-services tasks::tests::task_wait_outcome_no_task_created
+        PASS [   0.015s] ( 456/1172) querymt-agent-services tasks::tests::task_wait_outcome_timed_out
+        PASS [   0.012s] ( 457/1172) querymt-agent-services tools::args::tests::alias_and_canonical_conflict_even_with_equal_values
+        PASS [   0.015s] ( 458/1172) querymt-agent-services tools::args::tests::aliases_apply_inside_nested_items
+        PASS [   0.016s] ( 459/1172) querymt-agent-services test_helpers::toml_path_value_tests::toml_path_value_round_trips_windows_style_paths
+        PASS [   0.015s] ( 460/1172) querymt-agent-services tools::args::tests::broken_nested_json_is_not_repaired
+        PASS [   0.013s] ( 461/1172) querymt-agent-services tools::args::tests::conflict_inside_nested_item_is_rejected_with_its_path
+        PASS [   0.018s] ( 462/1172) querymt-agent-services tools::args::tests::canonical_names_are_untouched_and_unrepaired
+        PASS [   0.014s] ( 463/1172) querymt-agent-services tools::args::tests::conflicts_inside_decoded_items_reject
+        PASS [   0.011s] ( 464/1172) querymt-agent-services tools::args::tests::decoded_value_of_the_wrong_type_is_not_kept
+        PASS [   0.012s] ( 465/1172) querymt-agent-services tools::args::tests::edit_content_inside_decoded_items_stays_a_string
+        PASS [   0.013s] ( 466/1172) querymt-agent-services tools::args::tests::existing_array_of_strings_is_not_repaired
+        PASS [   0.012s] ( 467/1172) querymt-agent-services tools::args::tests::flat_aliased_edit_is_aliased_then_wrapped
+        PASS [   0.011s] ( 468/1172) querymt-agent-services tools::args::tests::item_aliases_are_scoped_to_their_array
+        PASS [   0.013s] ( 469/1172) querymt-agent-services tools::args::tests::flat_new_text_wraps_into_a_canonical_replacement
+        PASS [   0.015s] ( 470/1172) querymt-agent-services tools::args::tests::flat_conflict_is_rejected_even_when_wrapping_would_not_happen
+        PASS [   0.013s] ( 471/1172) querymt-agent-services tools::args::tests::json_string_decodes_to_declared_array
+        PASS [   0.017s] ( 472/1172) querymt-agent-services tools::args::tests::integer_string_is_trimmed_and_parsed
+        PASS [   0.014s] ( 473/1172) querymt-agent-services tools::args::tests::mcp_tools_are_not_wrapped
+        PASS [   0.012s] ( 474/1172) querymt-agent-services tools::args::tests::mcp_tools_get_value_repairs_but_no_aliases_or_wrapping
+        PASS [   0.012s] ( 475/1172) querymt-agent-services tools::args::tests::normalisation_is_idempotent
+        PASS [   0.015s] ( 476/1172) querymt-agent-services tools::args::tests::non_object_arguments_are_left_for_outer_validation
+        PASS [   0.016s] ( 477/1172) querymt-agent-services tools::args::tests::no_wrapping_when_the_array_key_exists
+        PASS [   0.013s] ( 478/1172) querymt-agent-services tools::args::tests::repair_paths_point_at_the_changed_values
+        PASS [   0.012s] ( 479/1172) querymt-agent-services tools::args::tests::scalar_string_becomes_array_of_strings
+        PASS [   0.546s] ( 480/1172) querymt-agent-services snapshot::git::tests::linked::undo_after_the_source_branch_moves
+        PASS [   0.014s] ( 481/1172) querymt-agent-services tools::args::tests::scalar_to_array_only_applies_to_arrays_of_strings
+        PASS [   0.011s] ( 482/1172) querymt-agent-services tools::args::tests::single_edit_is_wrapped_into_edits
+        PASS [   0.013s] ( 483/1172) querymt-agent-services tools::args::tests::short_editor_names_are_renamed
+        PASS [   0.013s] ( 484/1172) querymt-agent-services tools::args::tests::single_replacement_with_alias_is_wrapped
+        PASS [   0.014s] ( 485/1172) querymt-agent-services tools::args::tests::string_typed_content_is_never_touched
+        PASS [   0.012s] ( 486/1172) querymt-agent-services tools::args::tests::stringified_replacements_with_aliases_normalise
+        PASS [   0.014s] ( 487/1172) querymt-agent-services tools::args::tests::stringified_edits_with_aliases_become_canonical_items
+        PASS [   0.659s] ( 488/1172) querymt-agent-services snapshot::git::tests::linked::content_committed_in_the_workspace_survives_source_pruning
+        PASS [   0.013s] ( 489/1172) querymt-agent-services tools::args::tests::top_level_camel_case_aliases_are_renamed
+        PASS [   0.013s] ( 490/1172) querymt-agent-services tools::args::tests::two_aliases_for_one_name_conflict
+        PASS [   0.013s] ( 491/1172) querymt-agent-services tools::args::tests::unions_are_never_repaired
+        PASS [   0.015s] ( 492/1172) querymt-agent-services tools::args::tests::unparseable_integer_string_is_left_alone
+        PASS [   0.013s] ( 493/1172) querymt-agent-services tools::args::tests::without_a_schema_only_declared_aliases_apply
+        PASS [   0.014s] ( 494/1172) querymt-agent-services tools::args::tests::wrapper_requires_the_required_fields
+        PASS [   0.015s] ( 495/1172) querymt-agent-services tools::builtins::accept_delegation_result::tests::refusals_state_that_nothing_changed
+        PASS [   0.012s] ( 496/1172) querymt-agent-services tools::builtins::accept_delegation_result::tests::tool_of_an_absent_feature_answers_as_without_its_getter
+        PASS [   0.014s] ( 497/1172) querymt-agent-services tools::builtins::accept_delegation_result::tests::schema_requires_both_identifiers_and_no_paths
+        PASS [   0.014s] ( 498/1172) querymt-agent-services tools::builtins::browse::tests::recognizes_html_types
+        PASS [   0.016s] ( 499/1172) querymt-agent-services tools::builtins::browse::tests::recognizes_allowed_text_types
+        PASS [   0.015s] ( 500/1172) querymt-agent-services tools::builtins::canonical_naming_tests::edit_accepts_every_spelling
+        PASS [   0.012s] ( 501/1172) querymt-agent-services tools::builtins::canonical_naming_tests::edit_advertises_only_canonical_names
+        PASS [   0.017s] ( 502/1172) querymt-agent-services tools::builtins::browse::tests::strips_style_and_script_tags
+        PASS [   0.018s] ( 503/1172) querymt-agent-services tools::builtins::canonical_naming_tests::edit_rejects_conflicts_and_unknown_keys_with_the_key_named
+        PASS [   0.015s] ( 504/1172) querymt-agent-services tools::builtins::canonical_naming_tests::multiedit_rejects_unknown_item_keys_with_their_path
+        PASS [   0.013s] ( 505/1172) querymt-agent-services tools::builtins::canonical_naming_tests::multiedit_schema_is_canonical_at_both_levels
+        PASS [   0.019s] ( 506/1172) querymt-agent-services tools::builtins::canonical_naming_tests::multiedit_canonical_and_legacy_forms_normalise_and_validate
+        PASS [   0.011s] ( 507/1172) querymt-agent-services tools::builtins::canonical_naming_tests::replace_symbol_schema_is_canonical
+        PASS [   0.017s] ( 508/1172) querymt-agent-services tools::builtins::canonical_naming_tests::replace_symbol_canonical_legacy_decoded_and_flat_forms_normalise
+        PASS [   0.016s] ( 509/1172) querymt-agent-services tools::builtins::canonical_naming_tests::replace_symbol_flat_form_needs_its_required_fields
+        PASS [   0.728s] ( 510/1172) querymt-agent-services snapshot::git::tests::large_file_is_stored_uncompressed_and_readable_by_git
+        PASS [   0.019s] ( 511/1172) querymt-agent-services tools::builtins::canonical_naming_tests::wrapper_does_not_swallow_root
+        PASS [   0.014s] ( 512/1172) querymt-agent-services tools::builtins::delete_file::tests::file_access_declares_directories_as_tree_writes
+        PASS [   0.015s] ( 513/1172) querymt-agent-services tools::builtins::delete_file::tests::file_access_is_none_for_invalid_args
+        PASS [   0.014s] ( 514/1172) querymt-agent-services tools::builtins::delete_file::tests::file_access_writes_normalised_path
+        PASS [   0.012s] ( 515/1172) querymt-agent-services tools::builtins::delete_file::tests::test_delete_file
+        PASS [   0.015s] ( 516/1172) querymt-agent-services tools::builtins::delete_file::tests::test_delete_dir
+        PASS [   0.014s] ( 517/1172) querymt-agent-services tools::builtins::edit::tests::file_access_expands_a_leading_tilde
+        PASS [   0.014s] ( 518/1172) querymt-agent-services tools::builtins::edit::tests::file_access_is_none_for_invalid_args
+        PASS [   0.011s] ( 519/1172) querymt-agent-services tools::builtins::edit::tests::file_access_writes_normalised_file_path
+        PASS [   0.011s] ( 520/1172) querymt-agent-services tools::builtins::edit::tests::test_block_anchor_too_permissive
+        PASS [   0.014s] ( 521/1172) querymt-agent-services tools::builtins::edit::tests::test_block_anchor_size_mismatch
+        PASS [   0.012s] ( 522/1172) querymt-agent-services tools::builtins::edit::tests::test_context_aware_partial_match
+        PASS [   0.013s] ( 523/1172) querymt-agent-services tools::builtins::edit::tests::test_edit_replace_all
+        PASS [   0.014s] ( 524/1172) querymt-agent-services tools::builtins::edit::tests::test_edit_simple
+        PASS [   0.012s] ( 525/1172) querymt-agent-services tools::builtins::edit::tests::test_empty_old_string
+        PASS [   0.018s] ( 526/1172) querymt-agent-services tools::builtins::edit::tests::test_edit_context_heavy_match_reports_single_line_change
+        PASS [   0.015s] ( 527/1172) querymt-agent-services tools::builtins::edit::tests::test_escape_normalized_duplicates
+        PASS [   0.039s] ( 528/1172) querymt-agent-services tools::builtins::create_task::tests::test_create_task_validation
+        PASS [   0.012s] ( 529/1172) querymt-agent-services tools::builtins::edit::tests::test_indentation_flexible
+        PASS [   0.011s] ( 530/1172) querymt-agent-services tools::builtins::edit::tests::test_line_trimmed_empty_content_no_panic
+        PASS [   0.013s] ( 531/1172) querymt-agent-services tools::builtins::edit::tests::test_levenshtein
+        PASS [   0.012s] ( 532/1172) querymt-agent-services tools::builtins::edit::tests::test_line_trimmed_no_trailing_newline
+        PASS [   0.011s] ( 533/1172) querymt-agent-services tools::builtins::edit::tests::test_line_trimmed_replacer
+        PASS [   0.011s] ( 534/1172) querymt-agent-services tools::builtins::edit::tests::test_line_trimmed_preserves_original_spacing
+        PASS [   0.011s] ( 535/1172) querymt-agent-services tools::builtins::edit::tests::test_multiple_occurrences_without_replace_all
+        PASS [   0.012s] ( 536/1172) querymt-agent-services tools::builtins::edit::tests::test_same_old_and_new_string
+        PASS [   0.015s] ( 537/1172) querymt-agent-services tools::builtins::edit::tests::test_replace_all_with_fuzzy_match
+        PASS [   0.015s] ( 538/1172) querymt-agent-services tools::builtins::edit::tests::test_replace_empty_content_returns_not_found
+        PASS [   0.014s] ( 539/1172) querymt-agent-services tools::builtins::edit::tests::test_replace_with_block_anchor
+        PASS [   0.013s] ( 540/1172) querymt-agent-services tools::builtins::edit::tests::test_string_not_found
+        PASS [   0.333s] ( 541/1172) querymt-agent-services snapshot::git::tests::test_gc_leaves_workspace_baseline_refs_reachable
+        PASS [   0.015s] ( 542/1172) querymt-agent-services tools::builtins::edit::tests::test_trimmed_boundary_wrong_match
+        PASS [   0.012s] ( 543/1172) querymt-agent-services tools::builtins::edit_output::tests::test_format_compact_receipt
+        PASS [   0.014s] ( 544/1172) querymt-agent-services tools::builtins::edit_output::tests::test_distant_changes_produce_multiple_hunks
+        PASS [   0.016s] ( 545/1172) querymt-agent-services tools::builtins::edit::tests::test_whitespace_normalized_wrong_line_count
+        PASS [   0.012s] ( 546/1172) querymt-agent-services tools::builtins::edit_output::tests::test_replace_all_lines
+        PASS [   0.013s] ( 547/1172) querymt-agent-services tools::builtins::edit_output::tests::test_no_trailing_newline_in_original
+        PASS [   0.013s] ( 548/1172) querymt-agent-services tools::builtins::edit_output::tests::test_replace_at_start_of_file
+        PASS [   0.014s] ( 549/1172) querymt-agent-services tools::builtins::edit_output::tests::test_rendered_line_format
+        PASS [   0.015s] ( 550/1172) querymt-agent-services tools::builtins::edit_output::tests::test_large_matched_block_shows_single_line_change
+        PASS [   0.013s] ( 551/1172) querymt-agent-services tools::builtins::edit_output::tests::test_replace_hunk_basic
+        PASS [   0.012s] ( 552/1172) querymt-agent-services tools::builtins::edit_output::tests::test_replace_hunk_line_numbers_coherent
+        PASS [   0.014s] ( 553/1172) querymt-agent-services tools::builtins::edit_output::tests::test_replace_hunk_context_lines
+        PASS [   0.011s] ( 554/1172) querymt-agent-services tools::builtins::find_references::tests::file_access_reads_search_paths
+        PASS [   0.016s] ( 555/1172) querymt-agent-services tools::builtins::find_references::tests::finds_definitions_and_references_in_file
+        PASS [   0.013s] ( 556/1172) querymt-agent-services tools::builtins::get_function::tests::file_access_is_none_for_invalid_args
+        PASS [   0.013s] ( 557/1172) querymt-agent-services tools::builtins::get_function::tests::file_access_reads_every_path
+        PASS [   0.013s] ( 558/1172) querymt-agent-services tools::builtins::get_function::tests::missing_symbols_reported_compactly
+        PASS [   0.018s] ( 559/1172) querymt-agent-services tools::builtins::find_references::tests::relative_path_is_resolved_against_root_not_cwd
+        PASS [   0.018s] ( 560/1172) querymt-agent-services tools::builtins::get_function::tests::first_read_returns_line_numbered_body
+        PASS [   0.015s] ( 561/1172) querymt-agent-services tools::builtins::get_function::tests::relative_path_is_resolved_against_root_not_cwd
+        PASS [   0.016s] ( 562/1172) querymt-agent-services tools::builtins::get_function::tests::reads_nested_methods_by_qualified_name
+        PASS [   0.023s] ( 563/1172) querymt-agent-services tools::builtins::find_references::tests::finds_references_across_files_in_directory
+        PASS [   0.018s] ( 564/1172) querymt-agent-services tools::builtins::get_function::tests::multi_file_reads_functions_from_all_files
+        PASS [   0.015s] ( 565/1172) querymt-agent-services tools::builtins::get_symbol::tests::ambiguous_symbols_report_candidates_and_occurrence
+        PASS [   0.013s] ( 566/1172) querymt-agent-services tools::builtins::get_symbol::tests::csharp_smoke_reads_class_symbol
+        PASS [   0.012s] ( 567/1172) querymt-agent-services tools::builtins::get_symbol::tests::file_access_is_none_for_invalid_args
+        PASS [   0.016s] ( 568/1172) querymt-agent-services tools::builtins::get_symbol::tests::auto_wraps_object_request_in_array
+        PASS [   0.013s] ( 569/1172) querymt-agent-services tools::builtins::get_symbol::tests::file_access_reads_request_paths_for_array_and_single_object
+        PASS [   0.017s] ( 570/1172) querymt-agent-services tools::builtins::get_symbol::tests::explicit_requests_mode_reads_across_files
+        PASS [   0.015s] ( 571/1172) querymt-agent-services tools::builtins::get_symbol::tests::first_read_returns_symbol_body
+        PASS [   0.016s] ( 572/1172) querymt-agent-services tools::builtins::get_symbol::tests::multi_file_reads_symbols_from_all_files
+        PASS [   0.016s] ( 573/1172) querymt-agent-services tools::builtins::get_symbol::tests::lookup_by_qualified_name
+        PASS [   0.018s] ( 574/1172) querymt-agent-services tools::builtins::get_symbol::tests::go_smoke_reads_function_symbol
+        PASS [   0.015s] ( 575/1172) querymt-agent-services tools::builtins::get_symbol::tests::reads_nested_method_by_qualified_name
+        PASS [   0.011s] ( 576/1172) querymt-agent-services tools::builtins::get_symbol::tests::schema_requires_requests_without_top_level_one_of
+        PASS [   0.019s] ( 577/1172) querymt-agent-services tools::builtins::get_symbol::tests::relative_path_is_resolved_against_root_not_cwd
+        PASS [   0.018s] ( 578/1172) querymt-agent-services tools::builtins::get_symbol::tests::relevant_context_includes_parent_struct_for_method
+        PASS [   0.018s] ( 579/1172) querymt-agent-services tools::builtins::get_symbol::tests::ruby_smoke_reads_method_symbol
+        PASS [   0.013s] ( 580/1172) querymt-agent-services tools::builtins::glob::tests::file_access_reads_path_or_cwd
+        PASS [   0.015s] ( 581/1172) querymt-agent-services tools::builtins::get_symbol::tests::typed_state_fields_serialize_unchanged
+        PASS [   0.016s] ( 582/1172) querymt-agent-services tools::builtins::glob::tests::test_glob_with_limit
+        PASS [   0.017s] ( 583/1172) querymt-agent-services tools::builtins::glob::tests::test_glob_basic
+        PASS [   0.015s] ( 584/1172) querymt-agent-services tools::builtins::helpers::tests::test_truncate_output_by_bytes
+        PASS [   0.014s] ( 585/1172) querymt-agent-services tools::builtins::helpers::tests::test_truncate_output_by_bytes_respects_char_boundaries
+        PASS [   0.019s] ( 586/1172) querymt-agent-services tools::builtins::helpers::tests::test_interpolate_description
+        PASS [   0.011s] ( 587/1172) querymt-agent-services tools::builtins::helpers::tests::test_truncate_output_by_lines_head
+        PASS [   0.013s] ( 588/1172) querymt-agent-services tools::builtins::helpers::tests::test_truncate_output_by_bytes_tail_keeps_the_end
+        PASS [   0.014s] ( 589/1172) querymt-agent-services tools::builtins::helpers::tests::test_truncate_output_by_lines_tail
+        PASS [   0.014s] ( 590/1172) querymt-agent-services tools::builtins::helpers::tests::test_truncate_output_no_truncation
+        PASS [   0.016s] ( 591/1172) querymt-agent-services tools::builtins::index::tests::relative_path_is_resolved_against_root_not_cwd
+        PASS [   0.013s] ( 592/1172) querymt-agent-services tools::builtins::index::tests::test_index_description_mentions_lua
+        PASS [   0.014s] ( 593/1172) querymt-agent-services tools::builtins::index::tests::test_index_description_mentions_new_languages
+        PASS [   0.014s] ( 594/1172) querymt-agent-services tools::builtins::index::tests::test_index_directory_rejected
+        PASS [   0.015s] ( 595/1172) querymt-agent-services tools::builtins::index::tests::test_index_lua_file
+        PASS [   0.016s] ( 596/1172) querymt-agent-services tools::builtins::index::tests::test_index_lean_file
+        PASS [   0.015s] ( 597/1172) querymt-agent-services tools::builtins::index::tests::test_index_nonexistent_file
+        PASS [   0.013s] ( 598/1172) querymt-agent-services tools::builtins::index::tests::test_index_python_file
+        PASS [   0.013s] ( 599/1172) querymt-agent-services tools::builtins::index::tests::test_index_rust_file
+        PASS [   0.018s] ( 600/1172) querymt-agent-services tools::builtins::index::tests::test_index_exclude_tests
+        PASS [   0.015s] ( 601/1172) querymt-agent-services tools::builtins::index::tests::test_index_svelte_file
+        PASS [   0.014s] ( 602/1172) querymt-agent-services tools::builtins::index::tests::test_index_unsupported_extension
+        PASS [   0.015s] ( 603/1172) querymt-agent-services tools::builtins::knowledge_consolidate::tests::test_knowledge_consolidate_missing_fields
+        PASS [   0.015s] ( 604/1172) querymt-agent-services tools::builtins::knowledge_ingest::tests::test_knowledge_ingest_missing_required
+        PASS [   0.016s] ( 605/1172) querymt-agent-services tools::builtins::knowledge_query::tests::test_knowledge_query_missing_question
+        PASS [   0.038s] ( 606/1172) querymt-agent-services tools::builtins::knowledge_list::tests::test_knowledge_list_unconsolidated
+        PASS [   0.043s] ( 607/1172) querymt-agent-services tools::builtins::knowledge_consolidate::tests::test_knowledge_consolidate_empty_source_ids
+        PASS [   0.043s] ( 608/1172) querymt-agent-services tools::builtins::knowledge_ingest::tests::test_knowledge_ingest_basic
+        PASS [   0.052s] ( 609/1172) querymt-agent-services tools::builtins::knowledge_consolidate::tests::test_knowledge_consolidate_basic
+        PASS [   0.048s] ( 610/1172) querymt-agent-services tools::builtins::knowledge_list::tests::test_knowledge_list_unconsolidated_empty
+        PASS [   0.048s] ( 611/1172) querymt-agent-services tools::builtins::knowledge_query::tests::test_knowledge_query_basic
+        PASS [   0.014s] ( 612/1172) querymt-agent-services tools::builtins::language_query::tests::build_request_missing_uri_errors
+        PASS [   0.021s] ( 613/1172) querymt-agent-services tools::builtins::language_query::tests::build_request_diagnostics
+        PASS [   0.020s] ( 614/1172) querymt-agent-services tools::builtins::language_query::tests::build_request_references
+        PASS [   0.047s] ( 615/1172) querymt-agent-services tools::builtins::knowledge_stats::tests::test_knowledge_stats_empty
+        PASS [   0.023s] ( 616/1172) querymt-agent-services tools::builtins::language_query::tests::build_request_unknown_action_errors
+        PASS [   0.017s] ( 617/1172) querymt-agent-services tools::builtins::language_query::tests::build_request_workspace_symbols
+        PASS [   0.015s] ( 618/1172) querymt-agent-services tools::builtins::language_query::tests::path_to_uri_passthrough
+        PASS [   0.018s] ( 619/1172) querymt-agent-services tools::builtins::language_query::tests::path_to_uri_absolute
+        PASS [   0.014s] ( 620/1172) querymt-agent-services tools::builtins::language_query::tests::remote_hosted_context_reports_unavailable_result
+        PASS [   0.014s] ( 621/1172) querymt-agent-services tools::builtins::language_query::tests::tool_definition_has_correct_schema
+        PASS [   0.018s] ( 622/1172) querymt-agent-services tools::builtins::language_query::tests::path_to_uri_relative
+        PASS [   0.049s] ( 623/1172) querymt-agent-services tools::builtins::knowledge_stats::tests::test_knowledge_stats_with_data
+        PASS [   0.013s] ( 624/1172) querymt-agent-services tools::builtins::language_query::tests::tool_name_is_language_query
+        PASS [   0.013s] ( 625/1172) querymt-agent-services tools::builtins::ls::tests::test_format_tree_depth_prefix_empty
+        PASS [   0.014s] ( 626/1172) querymt-agent-services tools::builtins::ls::tests::test_format_tree_depth_prefix_basic
+        PASS [   0.015s] ( 627/1172) querymt-agent-services tools::builtins::ls::tests::file_access_reads_path_or_cwd
+        PASS [   0.013s] ( 628/1172) querymt-agent-services tools::builtins::ls::tests::test_format_tree_depth_prefix_nested
+        PASS [   0.013s] ( 629/1172) querymt-agent-services tools::builtins::ls::tests::test_format_tree_depth_prefix_truncated
+        PASS [   0.013s] ( 630/1172) querymt-agent-services tools::builtins::ls::tests::test_format_tree_dirs_sorted_before_files
+        PASS [   0.013s] ( 631/1172) querymt-agent-services tools::builtins::ls::tests::test_format_tree_files_grouped_under_parent
+        PASS [   0.012s] ( 632/1172) querymt-agent-services tools::builtins::mdq::tests::file_access_reads_the_path
+        PASS [   0.015s] ( 633/1172) querymt-agent-services tools::builtins::ls::tests::test_ls_basic
+        PASS [   0.016s] ( 634/1172) querymt-agent-services tools::builtins::mdq::tests::selects_nodes_from_markdown_file
+        PASS [   0.016s] ( 635/1172) querymt-agent-services tools::builtins::ls::tests::test_ls_with_ignore
+        PASS [   0.013s] ( 636/1172) querymt-agent-services tools::builtins::multiedit::tests::file_access_is_none_for_invalid_args
+        PASS [   0.013s] ( 637/1172) querymt-agent-services tools::builtins::multiedit::tests::file_access_writes_normalised_file_path
+        PASS [   0.011s] ( 638/1172) querymt-agent-services tools::builtins::multiedit::tests::test_multiedit_distant_changes_produce_precise_hunks
+        PASS [   0.013s] ( 639/1172) querymt-agent-services tools::builtins::multiedit::tests::test_multiedit
+        PASS [   0.012s] ( 640/1172) querymt-agent-services tools::builtins::multiedit::tests::test_multiedit_empty_edits_rejected
+        PASS [   0.012s] ( 641/1172) querymt-agent-services tools::builtins::multiedit::tests::test_multiedit_empty_old_string_rejected
+        PASS [   0.012s] ( 642/1172) querymt-agent-services tools::builtins::multiedit::tests::test_multiedit_failure_writes_nothing
+        PASS [   0.012s] ( 643/1172) querymt-agent-services tools::builtins::multiedit::tests::test_multiedit_identical_old_and_new_rejected
+        PASS [   0.012s] ( 644/1172) querymt-agent-services tools::builtins::multiedit::tests::test_multiedit_later_edit_sees_earlier_edit
+        PASS [   0.013s] ( 645/1172) querymt-agent-services tools::builtins::question::tests::overlong_multibyte_header_keeps_valid_utf8
+        PASS [   0.015s] ( 646/1172) querymt-agent-services tools::builtins::question::tests::overlong_ascii_header_is_shortened_before_presentation
+        PASS [   0.015s] ( 647/1172) querymt-agent-services tools::builtins::question::tests::schema_accepts_overlong_headers_but_still_requires_a_string
+        PASS [   0.011s] ( 648/1172) querymt-agent-services tools::builtins::question::tests::short_header_and_other_strings_are_untouched
+        PASS [   0.011s] ( 649/1172) querymt-agent-services tools::builtins::question::tests::truncate_header_cuts_on_scalar_boundaries
+        PASS [   0.011s] ( 650/1172) querymt-agent-services tools::builtins::read_tool::tests::file_access_reads_normalised_path
+        PASS [   0.012s] ( 651/1172) querymt-agent-services tools::builtins::read_tool::tests::file_access_is_none_for_invalid_args
+        PASS [   0.012s] ( 652/1172) querymt-agent-services tools::builtins::read_tool::tests::test_read_directory_non_recursive_with_pagination
+        PASS [   0.133s] ( 653/1172) querymt-agent-services tools::builtins::knowledge_consolidate::tests::test_knowledge_consolidate_emits_event
+        PASS [   0.013s] ( 654/1172) querymt-agent-services tools::builtins::read_tool::tests::test_read_file_full
+        PASS [   0.014s] ( 655/1172) querymt-agent-services tools::builtins::read_tool::tests::test_read_directory_truncation_hint
+        PASS [   0.015s] ( 656/1172) querymt-agent-services tools::builtins::read_tool::tests::test_read_file_with_offset_limit
+        PASS [   0.015s] ( 657/1172) querymt-agent-services tools::builtins::read_tool::tests::test_read_jpeg_returns_image_content
+        PASS [   0.015s] ( 658/1172) querymt-agent-services tools::builtins::read_tool::tests::test_read_png_returns_image_content
+        PASS [   0.138s] ( 659/1172) querymt-agent-services tools::builtins::knowledge_ingest::tests::test_knowledge_ingest_emits_event
+        PASS [   0.013s] ( 660/1172) querymt-agent-services tools::builtins::read_tool::tests::test_read_unsupported_binary_returns_error_text
+        PASS [   0.015s] ( 661/1172) querymt-agent-services tools::builtins::replace_symbol::tests::file_access_is_none_for_invalid_args
+        PASS [   0.015s] ( 662/1172) querymt-agent-services tools::builtins::replace_symbol::tests::file_access_writes_every_replacement_path_with_custom_root
+        PASS [   0.017s] ( 663/1172) querymt-agent-services tools::builtins::replace_symbol::tests::missing_symbol_returns_error
+        PASS [   0.016s] ( 664/1172) querymt-agent-services tools::builtins::replace_symbol::tests::rejects_hash_mismatch
+        PASS [   0.016s] ( 665/1172) querymt-agent-services tools::builtins::replace_symbol::tests::rejects_overlapping_replacements
+        PASS [   0.015s] ( 666/1172) querymt-agent-services tools::builtins::replace_symbol::tests::relative_path_is_resolved_against_root_not_cwd
+        PASS [   0.022s] ( 667/1172) querymt-agent-services tools::builtins::replace_symbol::tests::multi_file_replacement
+        PASS [   0.016s] ( 668/1172) querymt-agent-services tools::builtins::replace_symbol::tests::replaces_rust_function_body
+        PASS [   0.014s] ( 669/1172) querymt-agent-services tools::builtins::replace_symbol::tests::replaces_svelte_script_function
+        PASS [   0.017s] ( 670/1172) querymt-agent-services tools::builtins::replace_symbol::tests::replaces_struct
+        PASS [   0.018s] ( 671/1172) querymt-agent-services tools::builtins::replace_symbol::tests::replace_covers_attributes
+        PASS [   0.016s] ( 672/1172) querymt-agent-services tools::builtins::repo_knowledge::tests::arguments_cannot_select_another_checkout
+        PASS [   0.014s] ( 673/1172) querymt-agent-services tools::builtins::repo_knowledge::tests::legacy_knowledge_tool_schemas_are_unchanged
+        PASS [   0.014s] ( 674/1172) querymt-agent-services tools::builtins::repo_knowledge::tests::legacy_knowledge_tools_ignore_the_repository_collection
+        PASS [   0.029s] ( 675/1172) querymt-agent-services tools::builtins::repo_knowledge::tests::directory_view_labels_authored_and_derived_catalogs_and_the_default_is_unchanged
+        PASS [   0.028s] ( 676/1172) querymt-agent-services tools::builtins::repo_knowledge::tests::get_by_path_lists_sections_instead_of_one_arbitrary_section
+        PASS [   0.026s] ( 677/1172) querymt-agent-services tools::builtins::repo_knowledge::tests::invalid_requests_are_rejected_clearly
+        PASS [   0.026s] ( 678/1172) querymt-agent-services tools::builtins::repo_knowledge::tests::list_and_stats_describe_the_corpus
+        PASS [   0.029s] ( 679/1172) querymt-agent-services tools::builtins::repo_knowledge::tests::overlapping_patterns_and_protocol_memories_yield_one_projection_per_source
+        PASS [   0.038s] ( 680/1172) querymt-agent-services tools::builtins::repo_knowledge::tests::ids_and_paths_from_another_checkout_are_not_found_and_disclose_nothing
+        PASS [   0.024s] ( 681/1172) querymt-agent-services tools::builtins::repo_knowledge::tests::query_then_get_round_trips_through_the_tools
+        PASS [   0.024s] ( 682/1172) querymt-agent-services tools::builtins::repo_knowledge::tests::repository_tools_never_read_session_memory_or_reply_for_a_missing_manifest
+        PASS [   0.025s] ( 683/1172) querymt-agent-services tools::builtins::repo_knowledge::tests::stale_selectors_list_the_sections_that_exist_now
+        PASS [   0.018s] ( 684/1172) querymt-agent-services tools::builtins::repo_knowledge::tests::unavailable_states_give_actionable_diagnostics
+        PASS [   0.017s] ( 685/1172) querymt-agent-services tools::builtins::search_text::tests::exclude_schema_accepts_string_or_array
+        PASS [   0.014s] ( 686/1172) querymt-agent-services tools::builtins::search_text::tests::file_access_carries_the_search_filter
+        PASS [   0.040s] ( 687/1172) querymt-agent-services tools::builtins::repo_knowledge::tests::state_signals_are_separate_fields_and_lifecycle_never_clears_evidence
+        PASS [   0.067s] ( 688/1172) querymt-agent-services tools::builtins::repo_knowledge::tests::output_obeys_the_configured_budget_and_discloses_truncation
+        PASS [   0.013s] ( 689/1172) querymt-agent-services tools::builtins::search_text::tests::file_access_reads_path_or_cwd
+        PASS [   1.086s] ( 690/1172) querymt-agent-services snapshot::git::tests::large_file_round_trips_through_restore
+        PASS [   0.041s] ( 691/1172) querymt-agent-services tools::builtins::repo_knowledge::tests::successful_get_is_counted_as_a_fetch_and_nothing_else
+        PASS [   0.011s] ( 692/1172) querymt-agent-services tools::builtins::search_text::tests::scalar_and_array_exclude_give_identical_scheduling_filters
+        PASS [   0.084s] ( 693/1172) querymt-agent-services tools::builtins::repo_knowledge::tests::defaults_are_ten_results_and_sixteen_kib_and_the_ceilings_hold
+        PASS [   0.057s] ( 694/1172) querymt-agent-services tools::builtins::repo_knowledge::tests::retrieval_reports_the_real_evidence_state_of_acknowledged_notes
+        PASS [   0.019s] ( 695/1172) querymt-agent-services tools::builtins::search_text::tests::scalar_and_array_exclude_give_identical_results
+        PASS [   0.071s] ( 696/1172) querymt-agent-services tools::builtins::repo_knowledge::tests::private_session_entries_and_consolidations_never_cross_the_boundary
+        PASS [   0.017s] ( 697/1172) querymt-agent-services tools::builtins::search_text::tests::test_context_lines
+        PASS [   0.022s] ( 698/1172) querymt-agent-services tools::builtins::search_text::tests::test_case_insensitive_search
+        PASS [   0.053s] ( 699/1172) querymt-agent-services tools::builtins::repo_knowledge::tests::symbols_maps_and_purpose_rows_are_retrievable_and_labelled
+        PASS [   0.019s] ( 700/1172) querymt-agent-services tools::builtins::search_text::tests::test_fixed_strings_search
+        PASS [   0.018s] ( 701/1172) querymt-agent-services tools::builtins::search_text::tests::test_search_text
+        PASS [   0.019s] ( 702/1172) querymt-agent-services tools::builtins::search_text::tests::test_file_type_filter
+        PASS [   0.016s] ( 703/1172) querymt-agent-services tools::builtins::search_text::tests::test_search_text_file_outside_cwd_with_include
+        PASS [   0.018s] ( 704/1172) querymt-agent-services tools::builtins::search_text::tests::test_search_text_file_outside_cwd_with_exclude
+        PASS [   0.015s] ( 705/1172) querymt-agent-services tools::builtins::search_text::tests::test_search_text_file_path_respects_exclude
+        PASS [   0.018s] ( 706/1172) querymt-agent-services tools::builtins::search_text::tests::test_search_text_path_can_be_file_with_include
+        PASS [   0.016s] ( 707/1172) querymt-agent-services tools::builtins::search_text::tests::test_search_text_path_can_be_file_without_include
+        PASS [   0.016s] ( 708/1172) querymt-agent-services tools::builtins::search_text::tests::test_search_text_with_include
+        PASS [   0.015s] ( 709/1172) querymt-agent-services tools::builtins::search_text::tests::test_truncated_footer
+        PASS [   0.017s] ( 710/1172) querymt-agent-services tools::builtins::search_text::tests::test_word_match
+        PASS [   0.014s] ( 711/1172) querymt-agent-services tools::builtins::session_history::tests::search_skips_session_history_results
+        PASS [   0.016s] ( 712/1172) querymt-agent-services tools::builtins::shell::tests::a_long_build_log_keeps_its_end_and_its_stderr
+        PASS [   0.014s] ( 713/1172) querymt-agent-services tools::builtins::shell::tests::a_short_stream_leaves_its_share_to_the_other
+        PASS [   0.012s] ( 714/1172) querymt-agent-services tools::builtins::shell::tests::a_stream_cut_by_lines_keeps_its_final_newline
+        PASS [   0.018s] ( 715/1172) querymt-agent-services tools::builtins::shell::tests::a_limit_below_the_envelope_keeps_valid_json_and_the_exit_status
+        PASS [   0.014s] ( 716/1172) querymt-agent-services tools::builtins::shell::tests::a_stream_that_fits_in_half_keeps_all_of_it
+        PASS [   0.028s] ( 717/1172) querymt-agent-services tools::builtins::shell::tests::a_command_within_its_timeout_has_no_timeout_fields
+        PASS [   0.014s] ( 718/1172) querymt-agent-services tools::builtins::shell::tests::an_invalid_timeout_is_rejected
+        PASS [   0.035s] ( 719/1172) querymt-agent-services tools::builtins::shell::tests::a_fast_command_reports_no_progress
+        PASS [   0.041s] ( 720/1172) querymt-agent-services tools::builtins::session_history::tests::requires_exactly_one_selector_and_known_call_id
+        PASS [   0.042s] ( 721/1172) querymt-agent-services tools::builtins::session_history::tests::search_finds_cleared_result_and_call_id_reads_full_output
+        PASS [   0.017s] ( 722/1172) querymt-agent-services tools::builtins::shell::tests::escaped_output_fits_the_byte_limit_once_serialized
+        PASS [   0.024s] ( 723/1172) querymt-agent-services tools::builtins::shell::tests::command_without_lingering_processes_returns_without_grace_delay
+        PASS [   0.011s] ( 724/1172) querymt-agent-services tools::builtins::shell::tests::json_string_len_matches_serde_json
+        PASS [   0.011s] ( 725/1172) querymt-agent-services tools::builtins::shell::tests::file_access_is_unknown
+        PASS [   0.011s] ( 726/1172) querymt-agent-services tools::builtins::shell::tests::output_within_the_limits_is_left_alone
+        PASS [   0.015s] ( 727/1172) querymt-agent-services tools::builtins::shell::tests::multibyte_output_is_cut_on_a_character_boundary
+        PASS [   0.010s] ( 728/1172) querymt-agent-services tools::builtins::shell::tests::progress_text_is_short_and_readable
+        PASS [   0.019s] ( 729/1172) querymt-agent-services tools::builtins::shell::tests::shell_workdir_expands_a_leading_tilde
+        PASS [   0.014s] ( 730/1172) querymt-agent-services tools::builtins::shell::tests::test_shell_args
+        PASS [   0.019s] ( 731/1172) querymt-agent-services tools::builtins::shell::tests::test_shell_echo
+        PASS [   0.009s] ( 732/1172) querymt-agent-services tools::builtins::shell::tests::text_that_is_not_an_envelope_is_not_ours_to_cut
+        PASS [   0.021s] ( 733/1172) querymt-agent-services tools::builtins::shell::tests::test_shell_stdin_defaults_to_eof
+        PASS [   0.009s] ( 734/1172) querymt-agent-services tools::builtins::todo::tests::context_without_a_store_reports_todos_unavailable
+        PASS [   0.011s] ( 735/1172) querymt-agent-services tools::builtins::todo::tests::counts_match_the_written_list
+        PASS [   0.022s] ( 736/1172) querymt-agent-services tools::builtins::shell::tests::the_byte_limit_applies_to_each_stream_by_its_share
+        PASS [   0.012s] ( 737/1172) querymt-agent-services tools::builtins::todo::tests::reading_before_any_write_returns_an_empty_list
+        PASS [   0.079s] ( 738/1172) querymt-agent-services tools::builtins::shell::tests::dropped_reader_discards_later_output
+        PASS [   0.056s] ( 739/1172) querymt-agent-services tools::builtins::shell::tests::test_cancel_kills_process
+        PASS [   0.056s] ( 740/1172) querymt-agent-services tools::builtins::shell::tests::test_dropping_tool_future_kills_process_group
+        PASS [   0.011s] ( 741/1172) querymt-agent-services tools::builtins::todo::tests::removing_a_session_discards_its_list
+        PASS [   0.010s] ( 742/1172) querymt-agent-services tools::builtins::todo::tests::stored_values_round_trip_unchanged
+        PASS [   0.011s] ( 743/1172) querymt-agent-services tools::builtins::todo::tests::two_sessions_keep_separate_todo_lists
+        PASS [   0.011s] ( 744/1172) querymt-agent-services tools::builtins::todo::tests::unknown_status_is_rejected
+        PASS [   0.011s] ( 745/1172) querymt-agent-services tools::builtins::write_file::tests::file_access_is_none_for_invalid_args
+        PASS [   0.011s] ( 746/1172) querymt-agent-services tools::builtins::write_file::tests::file_access_writes_normalised_path
+        PASS [   0.011s] ( 747/1172) querymt-agent-services tools::builtins::write_file::tests::test_write_file_create_dirs
+        PASS [   0.010s] ( 748/1172) querymt-agent-services tools::context_impl::tests::multi_select_question_schema_uses_titled_any_of_options
+        PASS [   0.012s] ( 749/1172) querymt-agent-services tools::builtins::write_file::tests::test_write_file
+        PASS [   0.009s] ( 750/1172) querymt-agent-services tools::context_impl::tests::test_cwd
+        PASS [   0.010s] ( 751/1172) querymt-agent-services tools::context_impl::tests::question_schema_uses_labels_as_titles_and_preserves_descriptions
+        PASS [   0.080s] ( 752/1172) querymt-agent-services tools::builtins::shell::tests::output_written_just_before_exit_is_kept
+        PASS [   0.011s] ( 753/1172) querymt-agent-services tools::context_impl::tests::test_cwd_none
+        PASS [   0.010s] ( 754/1172) querymt-agent-services tools::context_impl::tests::test_path_resolution_without_cwd
+        PASS [   0.012s] ( 755/1172) querymt-agent-services tools::context_impl::tests::test_path_resolution
+        PASS [   0.011s] ( 756/1172) querymt-agent-services tools::context_impl::tests::test_session_id
+        PASS [   0.010s] ( 757/1172) querymt-agent-services tools::context_impl::tests::tilde_needs_no_working_directory
+        PASS [   0.010s] ( 758/1172) querymt-agent-services tools::context_impl::tests::tilde_path_arguments_resolve_against_the_home_directory
+        PASS [   0.012s] ( 759/1172) querymt-agent-services tools::context_impl::tests::tilde_with_a_user_name_or_inside_a_path_is_resolved_against_the_cwd
+        PASS [   0.010s] ( 760/1172) querymt-agent-services tools::path::tests::path_list_read_access_joins_relative_paths_with_root_arg
+        PASS [   0.011s] ( 761/1172) querymt-agent-services tools::path::tests::path_list_read_access_collapses_duplicates
+        PASS [   0.012s] ( 762/1172) querymt-agent-services tools::path::tests::path_or_cwd_read_access_defaults_to_cwd
+        PASS [   0.011s] ( 763/1172) querymt-agent-services tools::path::tests::read_helpers_return_none_for_invalid_arguments
+        PASS [   0.010s] ( 764/1172) querymt-agent-services tools::read_scope::tests::exclude_narrows_the_scope
+        PASS [   0.010s] ( 765/1172) querymt-agent-services tools::path::tests::root_arg_resolves_mirrors_resolve_root
+        PASS [   0.011s] ( 766/1172) querymt-agent-services tools::read_scope::tests::file_type_narrows_the_scope
+        PASS [   0.011s] ( 767/1172) querymt-agent-services tools::read_scope::tests::invalid_or_unknown_filters_fall_back_to_broader_scopes
+        PASS [   0.012s] ( 768/1172) querymt-agent-services tools::read_scope::tests::include_narrows_the_scope
+        PASS [   0.010s] ( 769/1172) querymt-agent-services tools::read_scope::tests::unfiltered_scope_observes_everything_beneath_and_ancestors
+        PASS [   0.011s] ( 770/1172) querymt-agent-services tools::read_scope::tests::tree_writes_beneath_a_filtered_scope_are_always_observed
+        PASS [   0.010s] ( 771/1172) querymt-agent-services tools::read_scope::tests::writes_to_the_scope_root_or_ancestors_ignore_the_filter
+        PASS [   0.010s] ( 772/1172) querymt-agent-services tools::registry::tests::listing_is_ordered_by_name_whatever_the_registration_order
+        PASS [   0.011s] ( 773/1172) querymt-agent-services tools::registry::tests::panicking_file_access_marks_only_that_call_as_any
+        PASS [   0.011s] ( 774/1172) querymt-agent-services tools::registry::tests::removing_a_tool_keeps_the_order_of_the_rest
+        PASS [   0.135s] ( 775/1172) querymt-agent-services tools::builtins::shell::tests::every_cut_fits_and_honours_the_shares
+        PASS [   0.012s] ( 776/1172) querymt-agent-services tools::tool_set::tests::session_tools_shadow_agent_tools
+        PASS [   0.012s] ( 777/1172) querymt-agent-services tools::tool_default_tests::tool_without_after_call_sets_nothing_off
+        PASS [   0.013s] ( 778/1172) querymt-agent-services tools::tool_default_tests::tool_without_a_restricted_definition_is_not_offered
+        PASS [   0.015s] ( 779/1172) querymt-agent-services tools::validation::tests::constraint_violations_are_described
+        PASS [   0.015s] ( 780/1172) querymt-agent-services tools::validation::tests::echoed_value_is_bounded_to_80_characters_including_marker
+        PASS [   0.019s] ( 781/1172) querymt-agent-services tools::validation::tests::collects_violations_across_levels_with_paths
+        PASS [   0.010s] ( 782/1172) querymt-agent-services tools::validation::tests::short_values_are_echoed_without_marker
+        PASS [   0.011s] ( 783/1172) querymt-agent-services tools::validation::tests::shortening_is_unicode_safe
+        PASS [   0.015s] ( 784/1172) querymt-agent-services tools::validation::tests::lists_every_missing_required_field
+        PASS [   0.015s] ( 785/1172) querymt-agent-services tools::validation::tests::no_container_hint_for_non_string_mismatch
+        PASS [   0.016s] ( 786/1172) querymt-agent-services tools::validation::tests::report_fixture_messages_match_the_real_pipeline
+        PASS [   0.014s] ( 787/1172) querymt-agent-services tools::validation::tests::stringified_object_gets_an_object_hint
+        PASS [   0.012s] ( 788/1172) querymt-agent-services tools::validation::tests::to_snake_case_handles_common_styles
+        PASS [   0.776s] ( 789/1172) querymt-agent-services snapshot::git::tests::test_streamed_blob_matches_in_memory_hash
+        PASS [   0.016s] ( 790/1172) querymt-agent-services tools::validation::tests::top_level_case_variant_is_suggested
+        PASS [   0.014s] ( 791/1172) querymt-agent-services tools::validation::tests::unknown_key_resembling_a_declared_name_gets_a_suggestion
+        PASS [   0.014s] ( 792/1172) querymt-agent-services tools::validation::tests::unrelated_unknown_key_has_no_suggestion
+        PASS [   0.010s] ( 793/1172) querymt-agent-services verification::service::tests::test_context_construction
+        PASS [   0.014s] ( 794/1172) querymt-agent-services tools::validation::tests::unrepaired_stringified_array_gets_a_container_hint
+        PASS [   0.014s] ( 795/1172) querymt-agent-services tools::validation::tests::valid_arguments_produce_no_report
+        PASS [   0.010s] ( 796/1172) querymt-agent-services verification::service::tests::test_context_with_all_fields
+        PASS [   0.013s] ( 797/1172) querymt-agent-services verification::service::tests::test_file_assertion_content_check_passes
+        PASS [   0.013s] ( 798/1172) querymt-agent-services verification::service::tests::test_file_assertion_existing_file_passes
+        PASS [   0.011s] ( 799/1172) querymt-agent-services verification::service::tests::test_file_assertion_file_missing_when_expected_exists_fails
+        PASS [   0.014s] ( 800/1172) querymt-agent-services verification::service::tests::test_file_assertion_content_not_found_fails
+        PASS [   0.010s] ( 801/1172) querymt-agent-services verification::service::tests::test_strategy_any_all_failing_returns_error
+        PASS [   0.010s] ( 802/1172) querymt-agent-services verification::service::tests::test_strategy_until_failure_stops_at_first_error
+        PASS [   0.012s] ( 803/1172) querymt-agent-services verification::service::tests::test_file_assertion_missing_file_when_expected_absent_passes
+        PASS [   0.011s] ( 804/1172) querymt-agent-services verification::service::tests::test_strategy_any_one_passing_step_succeeds
+        PASS [   0.011s] ( 805/1172) querymt-agent-services verification::service::tests::test_tool_output_to_value_preserves_text_only_json_parsing
+        PASS [   0.011s] ( 806/1172) querymt-agent-services verification::service::tests::test_tool_verification_contains_can_see_image_metadata
+        PASS [   0.010s] ( 807/1172) querymt-agent-services verification::service::tests::test_verify_empty_spec_returns_ok
+        PASS [   0.011s] ( 808/1172) querymt-agent-services verification::service::tests::test_tool_verification_json_matches_image_only_output
+        PASS [   0.011s] ( 809/1172) querymt-agent-services verification::service::tests::test_tool_verification_json_matches_mixed_text_and_image_output
+        PASS [   0.011s] ( 810/1172) querymt-agent-services verification::service::tests::test_verify_unknown_tool_fails
+        PASS [   0.011s] ( 811/1172) querymt-agent-services verification::service::tests::test_wait_for_returns_not_implemented
+        PASS [   0.011s] ( 812/1172) querymt-agent-services verification::tests::test_cow_serialization
+        PASS [   0.012s] ( 813/1172) querymt-agent-services verification::service::tests::verification_check_reports_the_routed_context_cwd
+        PASS [   0.010s] ( 814/1172) querymt-agent-services verification::tests::test_verification_step_creation
+        PASS [   0.011s] ( 815/1172) querymt-agent-services workspace_query::tests::request_deserializes_from_tagged_json
+        PASS [   0.011s] ( 816/1172) querymt-agent-services workspace_query::tests::request_serializes_with_action_tag
+        PASS [   0.010s] ( 817/1172) querymt-agent-services workspace_query::tests::response_diagnostics_round_trip
+        PASS [   0.011s] ( 818/1172) querymt-agent-services workspace_query::tests::response_hover_display
+        PASS [   0.011s] ( 819/1172) querymt-agent-services workspace_query::tests::response_locations_display
+        PASS [   0.012s] ( 820/1172) querymt-agent-services worktree::allocate::tests::checkout_paths_are_namespaced_by_project_and_workspace
+        PASS [   0.056s] ( 821/1172) querymt-agent-services worktree::allocate::tests::absent_relative_cwd_fails_explicitly_and_marks_record_failed
+        PASS [   0.041s] ( 822/1172) querymt-agent-services worktree::allocate::tests::explicit_ref_with_current_working_tree_capture_is_rejected
+        PASS [   0.058s] ( 823/1172) querymt-agent-services worktree::allocate::tests::crash_after_baseline_binding_restores_the_exact_baseline_ref
+        PASS [   0.063s] ( 824/1172) querymt-agent-services worktree::allocate::tests::conflicting_existing_baseline_ref_is_refused_not_overwritten
+        PASS [   0.077s] ( 825/1172) querymt-agent-services worktree::allocate::tests::allocate_creates_ready_checkout_from_head
+        PASS [   0.073s] ( 826/1172) querymt-agent-services worktree::allocate::tests::commit_mode_allocation_creates_baseline_ref_at_base
+        PASS [   0.044s] ( 827/1172) querymt-agent-services worktree::allocate::tests::first_persisted_intent_round_trips_without_a_fabricated_baseline
+        PASS [   0.040s] ( 828/1172) querymt-agent-services worktree::allocate::tests::missing_base_ref_fails_and_marks_record_failed
+        PASS [   0.038s] ( 829/1172) querymt-agent-services worktree::allocate::tests::preset_baseline_with_explicit_base_ref_is_rejected
+        PASS [   0.116s] ( 830/1172) querymt-agent-services worktree::allocate::tests::batch_siblings_share_baseline_and_later_requests_capture_new_state
+        PASS [   0.061s] ( 831/1172) querymt-agent-services worktree::allocate::tests::provision_spans_record_workspace_and_files
+        PASS [   0.114s] ( 832/1172) querymt-agent-services worktree::allocate::tests::git_boundary_faults_fail_allocations_without_orphaning_resources
+        PASS [   0.093s] ( 833/1172) querymt-agent-services worktree::allocate::tests::recover_baseline_absent_commit_intent_re_resolves_the_requested_ref
+        PASS [   0.087s] ( 834/1172) querymt-agent-services worktree::allocate::tests::recover_baseline_absent_with_unavailable_source_stays_actionable_and_retryable
+        PASS [   0.193s] ( 835/1172) querymt-agent-services worktree::allocate::tests::current_working_tree_allocation_captures_dirty_source_untouched
+        PASS [   0.090s] ( 836/1172) querymt-agent-services worktree::allocate::tests::recover_detects_branch_pointing_elsewhere
+        PASS [   0.080s] ( 837/1172) querymt-agent-services worktree::allocate::tests::recover_from_intent_only_completes_provisioning
+        PASS [   0.223s] ( 838/1172) querymt-agent-services worktree::allocate::tests::baseline_ref_preserves_reachability_across_gc
+        PASS [   0.010s] ( 839/1172) querymt-agent-services worktree::allocate::tests::revision_expressions_reject_option_like_input
+        PASS [   0.055s] ( 840/1172) querymt-agent-services worktree::allocate::tests::recover_preserves_pre_existing_unknown_directory
+        PASS [   0.078s] ( 841/1172) querymt-agent-services worktree::allocate::tests::recover_pending_touches_only_provisioning_records
+        PASS [   0.093s] ( 842/1172) querymt-agent-services worktree::allocate::tests::recover_reuses_branch_created_before_interruption
+        PASS [   1.917s] ( 843/1172) querymt-agent-services session::history_window::tests::fifty_thousand_event_window_and_tool_content_are_fast
+        PASS [   0.296s] ( 844/1172) querymt-agent-services worktree::allocate::tests::recover_baseline_absent_intent_captures_at_recovery_time_and_discloses
+        PASS [   0.207s] ( 845/1172) querymt-agent-services worktree::allocate::tests::recover_reuses_registered_checkout_created_before_interruption
+        PASS [   0.198s] ( 846/1172) querymt-agent-services worktree::allocate::tests::registry_boundary_faults_keep_provisioning_replayable
+        PASS [   0.171s] ( 847/1172) querymt-agent-services worktree::apply::tests::a_moved_branch_is_refused_before_anything_is_written
+        PASS [   0.174s] ( 848/1172) querymt-agent-services worktree::apply::tests::a_failed_write_restores_the_touched_paths_and_removes_the_intent
+        PASS [   0.637s] ( 849/1172) querymt-agent-services tools::builtins::shell::tests::a_quiet_command_reports_progress_while_it_runs
+        PASS [   0.182s] ( 850/1172) querymt-agent-services worktree::apply::tests::a_pending_intent_is_never_overwritten
+        PASS [   0.087s] ( 851/1172) querymt-agent-services worktree::apply::tests::applies_exactly_the_touched_entries
+        PASS [   0.248s] ( 852/1172) querymt-agent-services worktree::allocate::tests::two_concurrent_creations_are_distinct_and_leave_source_untouched
+        PASS [   0.076s] ( 853/1172) querymt-agent-services worktree::apply::tests::the_repository_ops_boundary_applies_and_injects_faults
+        PASS [   0.281s] ( 854/1172) querymt-agent-services worktree::allocate::tests::recovery_preserves_single_ownership_across_restart
+        PASS [   0.114s] ( 855/1172) querymt-agent-services worktree::capture::tests::capture_never_invokes_commit_hooks
+        PASS [   0.150s] ( 856/1172) querymt-agent-services worktree::capture::tests::assume_unchanged_file_edited_is_captured
+        PASS [   0.136s] ( 857/1172) querymt-agent-services worktree::capture::tests::capture_uses_internal_identity_without_user_commit_config
+        PASS [   0.085s] ( 858/1172) querymt-agent-services worktree::capture::tests::custom_external_filter_fails_with_filter_name_and_path
+        PASS [   0.095s] ( 859/1172) querymt-agent-services worktree::capture::tests::clean_checkout_reads_no_file_content
+        PASS [   0.108s] ( 860/1172) querymt-agent-services worktree::capture::tests::clean_checkout_reuses_head_without_private_commit
+        PASS [   0.141s] ( 861/1172) querymt-agent-services worktree::capture::tests::captured_trees_use_gits_directory_aware_entry_order
+        PASS [   0.145s] ( 862/1172) querymt-agent-services worktree::capture::tests::crlf_converted_file_keeps_working_bytes
+        PASS [   0.158s] ( 863/1172) querymt-agent-services worktree::capture::tests::executable_bits_symlinks_and_binary_contents_are_preserved
+        PASS [   0.130s] ( 864/1172) querymt-agent-services worktree::capture::tests::externally_staged_new_file_mid_capture_triggers_bounded_retry
+        PASS [   0.128s] ( 865/1172) querymt-agent-services worktree::capture::tests::file_replaced_by_a_symlink_is_read
+        PASS [   0.083s] ( 866/1172) querymt-agent-services worktree::capture::tests::lfs_managed_content_fails_explicitly
+        PASS [   0.304s] ( 867/1172) querymt-agent-services worktree::capture::tests::capture_leaves_head_index_and_stash_unchanged
+        PASS [   0.131s] ( 868/1172) querymt-agent-services worktree::capture::tests::intent_to_add_file_is_read
+        PASS [   0.170s] ( 869/1172) querymt-agent-services worktree::capture::tests::index_blob_normalised_under_earlier_settings_is_read
+        PASS [   0.352s] ( 870/1172) querymt-agent-services worktree::capture::tests::capture_span_explains_a_slow_capture
+        PASS [   0.083s] ( 871/1172) querymt-agent-services worktree::capture::tests::lfs_via_attribute_macro_fails_with_path_diagnostic
+        PASS [   0.085s] ( 872/1172) querymt-agent-services worktree::capture::tests::lfs_via_git_directory_attributes_fails_with_path_diagnostic
+        PASS [   0.086s] ( 873/1172) querymt-agent-services worktree::capture::tests::lfs_via_nested_gitattributes_fails_with_path_diagnostic
+        PASS [   0.236s] ( 874/1172) querymt-agent-services worktree::capture::tests::external_edit_to_an_already_dirty_file_during_capture
+        PASS [   0.226s] ( 875/1172) querymt-agent-services worktree::capture::tests::gitlinks_in_index_or_head_fail_even_without_gitmodules
+        PASS [   1.019s] ( 876/1172) querymt-agent-services tools::builtins::shell::tests::a_command_past_its_timeout_returns_what_it_printed
+        PASS [   1.029s] ( 877/1172) querymt-agent-services tools::builtins::shell::tests::command_leaving_a_detached_child_returns_when_it_exits
+        PASS [   0.155s] ( 878/1172) querymt-agent-services worktree::capture::tests::new_untracked_file_is_written_once
+        PASS [   0.148s] ( 879/1172) querymt-agent-services worktree::capture::tests::one_edited_file_is_the_only_file_read
+        PASS [   0.104s] ( 880/1172) querymt-agent-services worktree::capture::tests::sparse_checkouts_fail_even_from_subdirectory
+        PASS [   0.127s] ( 881/1172) querymt-agent-services worktree::capture::tests::repeated_delegation_from_the_same_dirty_state
+        PASS [   0.140s] ( 882/1172) querymt-agent-services worktree::capture::tests::racily_clean_entry_is_read
+        PASS [   0.128s] ( 883/1172) querymt-agent-services worktree::capture::tests::repeated_delegation_with_a_large_dirty_file_writes_nothing
+        PASS [   0.143s] ( 884/1172) querymt-agent-services worktree::capture::tests::quiet_checkout_needs_one_attempt
+        PASS [   0.196s] ( 885/1172) querymt-agent-services worktree::capture::tests::newly_staged_ignored_file_is_captured_and_untracked_ignored_excluded
+        PASS [   0.113s] ( 886/1172) querymt-agent-services worktree::capture::tests::sparse_checkouts_fail_explicitly
+        PASS [   0.040s] ( 887/1172) querymt-agent-services worktree::capture::tests::unborn_head_fails_explicitly
+        PASS [   0.889s] ( 888/1172) querymt-agent-services worktree::allocate::tests::recover_baseline_absent_capture_waits_for_the_source_gate
+        PASS [   0.209s] ( 889/1172) querymt-agent-services worktree::capture::tests::selective_capture_matches_a_full_read
+        PASS [   0.252s] ( 890/1172) querymt-agent-services worktree::capture::tests::partial_staging_captures_working_content_and_leaves_index_unchanged
+        PASS [   0.119s] ( 891/1172) querymt-agent-services worktree::capture::tests::subdirectory_sessions_capture_the_repository_wide_baseline
+        PASS [   0.114s] ( 892/1172) querymt-agent-services worktree::capture::tests::tracked_deletions_are_reflected_in_the_baseline
+        PASS [   0.018s] ( 893/1172) querymt-agent-services worktree::capture_scan::tests::reuse_predicate_rules
+        PASS [   0.159s] ( 894/1172) querymt-agent-services worktree::capture::tests::staged_then_edited_file_keeps_working_contents
+        PASS [   0.011s] ( 895/1172) querymt-agent-services worktree::capture_scan::tests::vanished_file_is_a_retryable_change
+        PASS [   0.012s] ( 896/1172) querymt-agent-services worktree::error::tests::unpreserved_content_names_publish_and_stale_result
+        PASS [   0.224s] ( 897/1172) querymt-agent-services worktree::capture::tests::staged_additions_deleted_from_disk_are_omitted
+        PASS [   0.126s] ( 898/1172) querymt-agent-services worktree::capture::tests::untracked_files_are_included_and_ignored_files_excluded_and_disclosed
+        PASS [   0.319s] ( 899/1172) querymt-agent-services worktree::capture::tests::same_size_rewrite_after_the_read_is_detected
+        PASS [   0.163s] ( 900/1172) querymt-agent-services worktree::capture::tests::untracked_files_are_captured_when_status_hides_them
+        PASS [   0.206s] ( 901/1172) querymt-agent-services worktree::capture::tests::tracked_ignored_patterns_and_dotfiles_are_still_captured
+        PASS [   0.144s] ( 902/1172) querymt-agent-services worktree::capture::tests::validated_capture_fails_explicitly_after_bounded_attempts
+        PASS [   0.144s] ( 903/1172) querymt-agent-services worktree::capture::tests::validated_capture_retries_when_source_changes_mid_capture
+        PASS [   0.129s] ( 904/1172) querymt-agent-services worktree::capture::tests::validated_capture_succeeds_first_try_without_races
+        PASS [   0.105s] ( 905/1172) querymt-agent-services worktree::finalize::tests::a_branch_moved_after_the_hooks_loses_the_compare_and_swap
+        PASS [   0.011s] ( 906/1172) querymt-agent-services worktree::finalize::tests::message_cleanup_follows_git_commit_dash_m
+        PASS [   0.186s] ( 907/1172) querymt-agent-services worktree::finalize::tests::a_hook_staging_outside_the_delta_is_refused
+        PASS [   0.334s] ( 908/1172) querymt-agent-services worktree::capture::tests::untracked_file_created_during_capture
+        PASS [   0.171s] ( 909/1172) querymt-agent-services worktree::finalize::tests::a_torn_reference_transaction_is_left_for_recovery
+        PASS [   0.222s] ( 910/1172) querymt-agent-services worktree::finalize::tests::a_hook_edit_without_restaging_stays_visible_to_status
+        PASS [   0.200s] ( 911/1172) querymt-agent-services worktree::finalize::tests::a_hook_restaging_a_delta_path_is_committed
+        PASS [   0.010s] ( 912/1172) querymt-agent-services worktree::gate::tests::activity_lease_subprocess_helper
+        PASS [   0.405s] ( 913/1172) querymt-agent-services worktree::capture::tests::unresolved_conflicts_fail_explicitly
+        PASS [   0.202s] ( 914/1172) querymt-agent-services worktree::finalize::tests::an_empty_message_is_refused
+        PASS [   0.023s] ( 915/1172) querymt-agent-services worktree::gate::tests::gate_keys_are_canonical_and_namespaced_per_checkout
+        PASS [   0.211s] ( 916/1172) querymt-agent-services worktree::finalize::tests::an_existing_record_reports_the_original_commit
+        PASS [   0.011s] ( 917/1172) querymt-agent-services worktree::git::tests::base_command_isolates_git_environment
+        PASS [   0.018s] ( 918/1172) querymt-agent-services worktree::gate::tests::missing_checkout_root_is_rejected
+        PASS [   0.012s] ( 919/1172) querymt-agent-services worktree::git::tests::base_command_passes_argv_verbatim_and_sets_cwd
+        PASS [   0.010s] ( 920/1172) querymt-agent-services worktree::git::tests::base_command_with_env_rejects_non_allowlisted_keys
+        PASS [   0.069s] ( 921/1172) querymt-agent-services worktree::gate::tests::checkout_activity_blocks_archive_across_processes
+        PASS [   0.010s] ( 922/1172) querymt-agent-services worktree::git::tests::display_argv_quotes_arguments_with_spaces
+        PASS [   0.009s] ( 923/1172) querymt-agent-services worktree::git::tests::invalid_ref_names_are_rejected_before_execution
+        PASS [   0.220s] ( 924/1172) querymt-agent-services worktree::finalize::tests::restaging_a_delta_path_this_acceptance_does_not_write_is_refused
+        PASS [   0.104s] ( 925/1172) querymt-agent-services worktree::gate::tests::concurrent_capture_and_mutation_cannot_deadlock
+        PASS [   0.236s] ( 926/1172) querymt-agent-services worktree::finalize::tests::hooks_data_is_independent_of_the_finalize_request_shape
+        PASS [   0.236s] ( 927/1172) querymt-agent-services worktree::finalize::tests::commits_the_delta_and_updates_the_real_index
+        PASS [   0.028s] ( 928/1172) querymt-agent-services worktree::git::tests::missing_git_binary_maps_to_spawn_error
+        PASS [   0.062s] ( 929/1172) querymt-agent-services worktree::git::tests::into_checked_maps_nonzero_exit_to_typed_error
+        PASS [   0.059s] ( 930/1172) querymt-agent-services worktree::git::tests::into_checked_passes_successful_output_through
+        PASS [   0.068s] ( 931/1172) querymt-agent-services worktree::git::tests::inherited_git_environment_cannot_redirect_execution
+        PASS [   0.139s] ( 932/1172) querymt-agent-services worktree::finalize::tests::the_boundary_finalizes_runs_post_commit_and_injects_faults
+        PASS [   0.168s] ( 933/1172) querymt-agent-services worktree::gate::tests::gate_is_not_held_for_waiters_outside_the_gate
+        PASS [   0.071s] ( 934/1172) querymt-agent-services worktree::git::tests::run_captures_stdout_from_real_git
+        PASS [   0.071s] ( 935/1172) querymt-agent-services worktree::git::tests::shell_metacharacters_cannot_redirect_execution
+        PASS [   0.010s] ( 936/1172) querymt-agent-services worktree::hooks::tests::inherited_git_variables_are_removed_and_the_hook_variables_set
+        PASS [   0.073s] ( 937/1172) querymt-agent-services worktree::hooks::tests::a_hook_that_cannot_start_rejects
+        PASS [   0.621s] ( 938/1172) querymt-agent-services worktree::capture::tests::submodules_fail_explicitly
+        PASS [   0.229s] ( 939/1172) querymt-agent-services worktree::gate::tests::gate_serializes_concurrent_cooperating_writers
+        PASS [   0.110s] ( 940/1172) querymt-agent-services worktree::hooks::tests::non_executable_hooks_are_skipped
+        PASS [   0.103s] ( 941/1172) querymt-agent-services worktree::hooks::tests::the_repository_ops_boundary_runs_hooks_and_injects_faults
+        PASS [   0.102s] ( 942/1172) querymt-agent-services worktree::hooks::tests::without_hooks_the_private_index_holds_the_merged_tree
+        PASS [   0.409s] ( 943/1172) querymt-agent-services worktree::finalize::tests::post_commit_runs_after_the_lock_is_released_and_cannot_fail_the_acceptance
+        PASS [   0.017s] ( 944/1172) querymt-agent-services worktree::identity::tests::bare_repositories_are_rejected
+        PASS [   0.049s] ( 945/1172) querymt-agent-services worktree::identity::tests::absent_baseline_subdirectory_fails_explicitly
+        PASS [   0.011s] ( 946/1172) querymt-agent-services worktree::identity::tests::non_git_directories_are_rejected
+        PASS [   0.010s] ( 947/1172) querymt-agent-services worktree::integrate::tests::subject_is_a_single_bounded_line
+        PASS [   0.029s] ( 948/1172) querymt-agent-services worktree::identity::tests::checkout_root_resolves_to_empty_relative_cwd
+        PASS [   0.029s] ( 949/1172) querymt-agent-services worktree::identity::tests::cwd_outside_checkout_root_is_rejected
+        PASS [   0.027s] ( 950/1172) querymt-agent-services worktree::identity::tests::resolves_from_repository_root
+        PASS [   0.030s] ( 951/1172) querymt-agent-services worktree::identity::tests::resolves_existing_linked_worktree_with_shared_project_identity
+        PASS [   0.027s] ( 952/1172) querymt-agent-services worktree::identity::tests::resolves_from_subdirectory_with_same_identity
+        PASS [   0.025s] ( 953/1172) querymt-agent-services worktree::layout_lifecycle_tests::bare_source_without_checkout_fails_explicitly
+        PASS [   0.026s] ( 954/1172) querymt-agent-services worktree::layout_lifecycle_tests::canonical_identity_and_admin_locking_are_alias_invariant
+        PASS [   0.242s] ( 955/1172) querymt-agent-services worktree::hooks::tests::a_failing_hook_rejects_with_its_output_and_stops_the_run
+        PASS [   0.061s] ( 956/1172) querymt-agent-services worktree::layout_lifecycle_tests::alias_paths_cannot_bypass_single_owner_or_split_locking
+        PASS [   0.259s] ( 957/1172) querymt-agent-services worktree::hooks::tests::core_hooks_path_selects_the_hook_directory
+        PASS [   0.054s] ( 958/1172) querymt-agent-services worktree::layout_lifecycle_tests::subdirectory_session_maps_cwd_into_the_managed_checkout
+        PASS [   0.259s] ( 959/1172) querymt-agent-services worktree::hooks::tests::hooks_observe_applied_files_and_the_documented_environment
+        PASS [   0.080s] ( 960/1172) querymt-agent-services worktree::layout_lifecycle_tests::commit_baseline_from_a_linked_source_starts_at_the_linked_tip
+        PASS [   0.065s] ( 961/1172) querymt-agent-services worktree::lifecycle::tests::archive_requires_inactivity_and_retains_binding_through_removal
+        PASS [   0.119s] ( 962/1172) querymt-agent-services worktree::layout_lifecycle_tests::bare_backed_linked_source_runs_the_full_lifecycle
+        PASS [   0.130s] ( 963/1172) querymt-agent-services worktree::layout_lifecycle_tests::existing_linked_source_runs_the_full_lifecycle
+        PASS [   0.093s] ( 964/1172) querymt-agent-services worktree::lifecycle::tests::deleted_result_ref_does_not_preserve_working_state
+        PASS [   0.122s] ( 965/1172) querymt-agent-services worktree::layout_lifecycle_tests::separate_git_directory_layout_runs_the_full_lifecycle
+        PASS [   0.075s] ( 966/1172) querymt-agent-services worktree::lifecycle::tests::ignored_files_with_a_matching_publication
+        PASS [   0.046s] ( 967/1172) querymt-agent-services worktree::lifecycle::tests::reconcile_keeps_present_ready_checkout
+        PASS [   0.093s] ( 968/1172) querymt-agent-services worktree::lifecycle::tests::edited_after_publishing
+        PASS [   0.046s] ( 969/1172) querymt-agent-services worktree::lifecycle::tests::reconcile_persists_missing_lifecycle_with_diagnostic
+        PASS [   0.114s] ( 970/1172) querymt-agent-services worktree::lifecycle::tests::documented_lifecycle_and_recovery_runbook_holds
+        PASS [   0.092s] ( 971/1172) querymt-agent-services worktree::lifecycle::tests::interrupted_removal_blocks_owners_and_can_be_recovered
+        PASS [   0.126s] ( 972/1172) querymt-agent-services worktree::lifecycle::tests::external_branch_move_between_check_and_delete_is_retained
+        PASS [   0.075s] ( 973/1172) querymt-agent-services worktree::lifecycle::tests::recovery_is_idempotent_when_branch_and_checkout_already_gone
+        PASS [   0.065s] ( 974/1172) querymt-agent-services worktree::lifecycle::tests::remove_handles_missing_checkout_with_prune_and_branch_deletion
+        PASS [   0.046s] ( 975/1172) querymt-agent-services worktree::lifecycle::tests::remove_refuses_active_owner
+        PASS [   0.087s] ( 976/1172) querymt-agent-services worktree::lifecycle::tests::remove_allows_clean_checkout_and_reports_removal
+        PASS [   0.110s] ( 977/1172) querymt-agent-services worktree::lifecycle::tests::remove_after_publishing_uncommitted_work
+        PASS [   0.070s] ( 978/1172) querymt-agent-services worktree::lifecycle::tests::remove_refuses_dirty_checkout
+        PASS [   0.050s] ( 979/1172) querymt-agent-services worktree::lifecycle::tests::remove_refuses_externally_owned_directory
+        PASS [   0.160s] ( 980/1172) querymt-agent-services worktree::lifecycle::tests::recovery_after_interrupted_removal_rechecks_branch_safety
+        PASS [   0.515s] ( 981/1172) querymt-agent-services worktree::git::tests::timeout_kills_hung_command
+        PASS [   0.144s] ( 982/1172) querymt-agent-services worktree::lifecycle::tests::removal_refuses_content_independent_of_show_untracked_files_config
+        PASS [   0.059s] ( 983/1172) querymt-agent-services worktree::lifecycle::tests::remove_refuses_ignored_files
+        PASS [   0.127s] ( 984/1172) querymt-agent-services worktree::lifecycle::tests::remove_keeps_branch_when_result_ref_preserves_commits
+        PASS [   0.053s] ( 985/1172) querymt-agent-services worktree::lifecycle::tests::remove_refuses_provisioning_records
+        PASS [   0.182s] ( 986/1172) querymt-agent-services worktree::lifecycle::tests::recovery_of_an_interrupted_removal_of_published_work
+        PASS [   0.060s] ( 987/1172) querymt-agent-services worktree::lifecycle::tests::remove_refuses_untracked_files
+        PASS [   0.051s] ( 988/1172) querymt-agent-services worktree::lifecycle::tests::status_reports_missing_checkout_without_mutating_lifecycle
+        PASS [   0.059s] ( 989/1172) querymt-agent-services worktree::lifecycle::tests::status_reports_clean_registered_checkout
+        PASS [   0.010s] ( 990/1172) querymt-agent-services worktree::lock::tests::admin_lock_path_namespaces_by_repository
+        PASS [   0.057s] ( 991/1172) querymt-agent-services worktree::lifecycle::tests::status_reports_uncommitted_untracked_and_ignored_files
+        PASS [   0.100s] ( 992/1172) querymt-agent-services worktree::lifecycle::tests::remove_refuses_unpreserved_commits
+        PASS [   0.085s] ( 993/1172) querymt-agent-services worktree::lifecycle::tests::status_counts_commits_beyond_the_baseline
+        PASS [   0.055s] ( 994/1172) querymt-agent-services worktree::lifecycle::tests::unpublished_dirty_checkout_names_no_stale_result
+        PASS [   0.105s] ( 995/1172) querymt-agent-services worktree::lifecycle::tests::staged_content_missing_from_the_result_blocks_removal
+        PASS [   0.597s] ( 996/1172) querymt-agent-services worktree::hooks::tests::a_timed_out_hook_is_killed_with_its_descendants
+        PASS [   0.560s] ( 997/1172) querymt-agent-services worktree::hooks::tests::message_hooks_edit_the_commit_message_in_git_order
+        PASS [   0.130s] ( 998/1172) querymt-agent-services worktree::lifecycle::tests::staged_content_equal_to_the_result_allows_removal
+        PASS [   0.068s] ( 999/1172) querymt-agent-services worktree::ops::merge_tests::announcement_on_another_owners_stream_carries_no_record
+        PASS [   0.205s] (1000/1172) querymt-agent-services worktree::lock::tests::admin_lock_serializes_concurrent_holders
+        PASS [   0.131s] (1001/1172) querymt-agent-services worktree::ops::merge_tests::merge_refused_while_the_source_session_is_busy
+        PASS [   0.188s] (1002/1172) querymt-agent-services worktree::ops::merge_tests::merge_a_previously_published_result
+        PASS [   0.372s] (1003/1172) querymt-agent-services worktree::lifecycle::tests::unchanged_needs_positive_proof_of_the_baseline
+        PASS [   0.302s] (1004/1172) querymt-agent-services worktree::ops::merge_tests::follow_up_skipped_after_a_refused_merge
+        PASS [   0.320s] (1005/1172) querymt-agent-services worktree::ops::merge_tests::announcement_on_the_issuers_own_stream_carries_the_record
+        PASS [   0.305s] (1006/1172) querymt-agent-services worktree::ops::merge_tests::merge_a_commit_on_the_worktree_branch
+        PASS [   0.305s] (1007/1172) querymt-agent-services worktree::ops::merge_tests::merge_refused_for_an_unmergeable_workspace
+        PASS [   0.360s] (1008/1172) querymt-agent-services worktree::ops::merge_tests::default_merge_snapshots_the_working_state
+        PASS [   0.947s] (1009/1172) querymt-agent-services worktree::hooks::tests::dropping_the_run_kills_the_running_hook
+        PASS [   0.201s] (1010/1172) querymt-agent-services worktree::ops::merge_tests::merge_refuses_touched_paths_with_local_edits
+        PASS [   0.333s] (1011/1172) querymt-agent-services worktree::ops::merge_tests::merge_refuses_an_unrelated_commit
+        PASS [   0.472s] (1012/1172) querymt-agent-services worktree::ops::merge_tests::merge_refused_for_unsupported_source_state
+        PASS [   0.270s] (1013/1172) querymt-agent-services worktree::ops::merge_tests::merge_then_archive_announces_the_merge
+        PASS [   0.207s] (1014/1172) querymt-agent-services worktree::ops::merge_tests::pending_handoff_commit_transfers_ownership
+        PASS [   0.393s] (1015/1172) querymt-agent-services worktree::ops::merge_tests::merge_refuses_inherited_uncommitted_edits
+        PASS [   0.281s] (1016/1172) querymt-agent-services worktree::ops::merge_tests::merge_reports_overlapping_edits_as_a_conflict
+        PASS [   0.279s] (1017/1172) querymt-agent-services worktree::ops::merge_tests::merge_succeeds_but_removal_is_refused
+        PASS [   0.011s] (1018/1172) querymt-agent-services worktree::ops::tests::create_request_distinguishes_unset_from_explicit_false
+        PASS [   0.011s] (1019/1172) querymt-agent-services worktree::ops::tests::error_codes_are_stable
+        PASS [   0.013s] (1020/1172) querymt-agent-services worktree::ops::tests::handoff_transfer_failures_use_documented_codes
+        PASS [   0.011s] (1021/1172) querymt-agent-services worktree::ops::tests::refused_error_data_carries_paths
+        PASS [   0.010s] (1022/1172) querymt-agent-services worktree::ops::tests::target_requires_exactly_one_identifier
+        PASS [   0.010s] (1023/1172) querymt-agent-services worktree::owner_slot::tests::an_unfilled_slot_has_no_host
+        PASS [   0.010s] (1024/1172) querymt-agent-services worktree::placement::tests::local_paths_pass_placement_validation
+        PASS [   0.010s] (1025/1172) querymt-agent-services worktree::placement::tests::windows_path_spellings_are_classified_by_host
+        PASS [   0.280s] (1026/1172) querymt-agent-services worktree::ops::merge_tests::merge_then_remove
+        PASS [   0.034s] (1027/1172) querymt-agent-services worktree::prepare::tests::a_foreign_index_lock_is_respected_and_left_alone
+        PASS [   0.038s] (1028/1172) querymt-agent-services worktree::prepare::tests::additions_and_deletions_are_typed_without_rename_detection
+        PASS [   0.118s] (1029/1172) querymt-agent-services worktree::ops::merge_tests::snapshot_while_the_owner_is_busy
+        PASS [   0.033s] (1030/1172) querymt-agent-services worktree::prepare::tests::commit_signing_is_refused_instead_of_creating_unsigned_commits
+        PASS [   0.043s] (1031/1172) querymt-agent-services worktree::prepare::tests::an_empty_delta_or_an_already_contained_delta_changes_nothing
+        PASS [   0.046s] (1032/1172) querymt-agent-services worktree::prepare::tests::baseline_local_edits_on_touched_paths_are_refused
+        PASS [   0.346s] (1033/1172) querymt-agent-services worktree::ops::merge_tests::merge_rejected_by_a_commit_hook
+        PASS [   0.041s] (1034/1172) querymt-agent-services worktree::prepare::tests::deleting_filtered_paths_is_allowed
+        PASS [   0.307s] (1035/1172) querymt-agent-services worktree::ops::merge_tests::merging_the_same_version_again
+        PASS [   0.036s] (1036/1172) querymt-agent-services worktree::prepare::tests::detached_head_is_refused
+        PASS [   0.040s] (1037/1172) querymt-agent-services worktree::prepare::tests::fault_injection_reaches_prepare_integration
+        PASS [   0.012s] (1038/1172) querymt-agent-services worktree::prepare::tests::missing_identity_child
+        PASS [   0.040s] (1039/1172) querymt-agent-services worktree::prepare::tests::filters_declared_on_the_current_branch_apply_to_result_paths
+        PASS [   0.067s] (1040/1172) querymt-agent-services worktree::prepare::tests::head_at_the_baseline_takes_the_result
+        PASS [   0.064s] (1041/1172) querymt-agent-services worktree::prepare::tests::hidden_untracked_files_are_still_protected
+        PASS [   0.063s] (1042/1172) querymt-agent-services worktree::prepare::tests::ignored_files_at_an_added_path_are_refused
+        PASS [   0.078s] (1043/1172) querymt-agent-services worktree::prepare::tests::file_and_directory_containment_collisions_are_refused
+        PASS [   0.067s] (1044/1172) querymt-agent-services worktree::prepare::tests::inherited_edits_to_other_paths_are_not_swept_in
+        PASS [   0.066s] (1045/1172) querymt-agent-services worktree::prepare::tests::lfs_content_introduced_by_the_result_is_refused
+        PASS [   0.074s] (1046/1172) querymt-agent-services worktree::prepare::tests::missing_identity_is_refused
+        PASS [   0.072s] (1047/1172) querymt-agent-services worktree::prepare::tests::non_overlapping_result_layers_on_a_moved_branch
+        PASS [   0.076s] (1048/1172) querymt-agent-services worktree::prepare::tests::non_ready_outcomes_release_the_lock
+        PASS [   0.243s] (1049/1172) querymt-agent-services worktree::ops::merge_tests::source_already_contains_the_changes
+        PASS [   0.049s] (1050/1172) querymt-agent-services worktree::prepare::tests::paths_inside_ignored_directories_are_refused
+        PASS [   0.057s] (1051/1172) querymt-agent-services worktree::prepare::tests::overlapping_edits_are_reported_as_a_conflict
+        PASS [   0.049s] (1052/1172) querymt-agent-services worktree::prepare::tests::preparation_does_not_touch_the_checkout
+        PASS [   0.047s] (1053/1172) querymt-agent-services worktree::prepare::tests::sparse_checkout_is_refused
+        PASS [   0.066s] (1054/1172) querymt-agent-services worktree::prepare::tests::operation_markers_are_per_worktree
+        PASS [   0.757s] (1055/1172) querymt-agent-services worktree::ops::merge_tests::merge_interrupted_by_a_crash
+        PASS [   0.022s] (1056/1172) querymt-agent-services worktree::prepare::tests::unborn_head_is_refused
+        PASS [   0.040s] (1057/1172) querymt-agent-services worktree::prepare::tests::submodule_changes_are_refused_with_the_path
+        PASS [   0.012s] (1058/1172) querymt-agent-services worktree::protect::tests::directory_and_file_containment_overlaps
+        PASS [   0.011s] (1059/1172) querymt-agent-services worktree::protect::tests::inherited_edits_are_the_baseline_differences_the_result_touches
+        PASS [   0.011s] (1060/1172) querymt-agent-services worktree::protect::tests::equal_paths_overlap
+        PASS [   0.047s] (1061/1172) querymt-agent-services worktree::prepare::tests::the_index_lock_is_held_until_the_prepared_integration_is_dropped
+        PASS [   0.040s] (1062/1172) querymt-agent-services worktree::prepare::tests::unknown_objects_are_refused
+        PASS [   0.066s] (1063/1172) querymt-agent-services worktree::prepare::tests::staged_changes_to_a_touched_path_are_refused
+        PASS [   0.066s] (1064/1172) querymt-agent-services worktree::prepare::tests::staged_deletions_of_a_touched_path_are_refused
+        PASS [   0.011s] (1065/1172) querymt-agent-services worktree::protect::tests::siblings_with_a_shared_name_prefix_do_not_overlap
+        PASS [   0.042s] (1066/1172) querymt-agent-services worktree::prepare::tests::unstaged_edits_to_a_touched_path_are_refused
+        PASS [   0.040s] (1067/1172) querymt-agent-services worktree::prepare::tests::untracked_files_at_an_added_path_are_refused
+        PASS [   0.111s] (1068/1172) querymt-agent-services worktree::prepare::tests::operations_in_progress_are_refused
+        PASS [   0.058s] (1069/1172) querymt-agent-services worktree::prepare::tests::unrelated_local_work_does_not_block_acceptance
+        PASS [   0.924s] (1070/1172) querymt-agent-services worktree::lock::tests::admin_lock_blocks_across_processes
+        PASS [   0.190s] (1071/1172) querymt-agent-services worktree::prepare::tests::unmerged_index_entries_are_refused
+        PASS [   0.162s] (1072/1172) querymt-agent-services worktree::recover::tests::a_crash_after_apply_is_rolled_back_and_its_own_lock_removed
+        PASS [   0.011s] (1073/1172) querymt-agent-services worktree::repo_ops::tests::acceptance_environment_redirection_child
+        PASS [   0.011s] (1074/1172) querymt-agent-services worktree::repo_ops::tests::acceptance_global_config_child
+        PASS [   0.193s] (1075/1172) querymt-agent-services worktree::recover::tests::a_branch_that_moved_elsewhere_is_refused_and_the_intent_kept
+        PASS [   0.237s] (1076/1172) querymt-agent-services worktree::recover::tests::a_crash_after_the_branch_moved_completes_the_index_update
+        PASS [   0.231s] (1077/1172) querymt-agent-services worktree::recover::tests::a_crash_after_the_hooks_is_rolled_back
+        PASS [   0.257s] (1078/1172) querymt-agent-services worktree::recover::tests::a_crash_before_the_reference_transaction_is_rolled_back
+        PASS [   0.071s] (1079/1172) querymt-agent-services worktree::repo_ops::tests::acceptance_handles_read_identity_hooks_path_and_signing_from_global_config
+        PASS [   0.261s] (1080/1172) querymt-agent-services worktree::recover::tests::a_finalize_that_fails_normally_is_still_recoverable
+        PASS [   0.257s] (1081/1172) querymt-agent-services worktree::recover::tests::a_torn_reference_transaction_loses_its_record
+        PASS [   0.261s] (1082/1172) querymt-agent-services worktree::recover::tests::a_foreign_index_lock_is_never_removed
+        PASS [   0.263s] (1083/1172) querymt-agent-services worktree::recover::tests::a_missing_record_is_recreated_when_the_commit_stands
+        PASS [   0.198s] (1084/1172) querymt-agent-services worktree::recover::tests::nothing_is_pending_without_an_intent
+        PASS [   0.096s] (1085/1172) querymt-agent-services worktree::repo_ops::tests::acceptance_handles_ignore_environment_redirection
+        PASS [   0.047s] (1086/1172) querymt-agent-services worktree::repo_ops::tests::add_worktree_refuses_relative_paths_format_upgrade
+        PASS [   0.261s] (1087/1172) querymt-agent-services worktree::recover::tests::a_touched_path_edited_after_the_crash_is_never_overwritten
+        PASS [   0.048s] (1088/1172) querymt-agent-services worktree::repo_ops::tests::add_worktree_refuses_sparse_source_via_config
+        PASS [   0.013s] (1089/1172) querymt-agent-services worktree::repo_ops::tests::env_probe_child
+        PASS [   0.036s] (1090/1172) querymt-agent-services worktree::repo_ops::tests::default_hooks_dir_is_the_common_directory_hooks
+        PASS [   0.031s] (1091/1172) querymt-agent-services worktree::repo_ops::tests::relative_hooks_path_resolves_against_the_checkout_root
+        PASS [   0.052s] (1092/1172) querymt-agent-services worktree::repo_ops::tests::add_worktree_refuses_sparse_source_via_pattern_file
+        PASS [   0.059s] (1093/1172) querymt-agent-services worktree::repo_ops::tests::add_worktree_succeeds_for_non_sparse_source
+        PASS [   0.056s] (1094/1172) querymt-agent-services worktree::repo_ops::tests::commit_tree_resolves_the_commit_tree
+        PASS [   0.058s] (1095/1172) querymt-agent-services worktree::repo_ops::tests::commits_between_excludes_everything_reachable_from_base_across_merges
+        PASS [   0.060s] (1096/1172) querymt-agent-services worktree::repo_ops::tests::inherited_git_env_overrides_do_not_redirect_native_ops
+        PASS [   0.057s] (1097/1172) querymt-agent-services worktree::repo_ops::tests::prune_keeps_locked_registrations_of_missing_checkouts
+        PASS [   0.060s] (1098/1172) querymt-agent-services worktree::repo_ops::tests::is_ancestor_ignores_replacement_refs
+        PASS [   0.066s] (1099/1172) querymt-agent-services worktree::repo_ops::tests::prune_only_removes_the_target_registration
+        PASS [   0.090s] (1100/1172) querymt-agent-services worktree::repo_ops::tests::remove_worktree_refuses_dirty_unless_discarding
+        PASS [   0.118s] (1101/1172) querymt-agent-services worktree::service::settings_tests::backend_without_a_workspace_repository_fails_at_build_time
+        PASS [   0.120s] (1102/1172) querymt-agent-services worktree::service::settings_tests::disabled_settings_build_no_service
+        PASS [   0.124s] (1103/1172) querymt-agent-services worktree::service::settings_tests::enabled_settings_create_the_storage_root
+        PASS [   0.117s] (1104/1172) querymt-agent-services worktree::service::settings_tests::unusable_storage_root_fails_at_build_time
+        PASS [   0.013s] (1105/1172) querymt-agent-services worktree::service::tests::baseline_refs_are_namespaced_per_workspace
+        PASS [   0.182s] (1106/1172) querymt-agent-services worktree::service::tests::a_foreign_index_lock_blocks_acceptance_without_being_removed
+        PASS [   0.255s] (1107/1172) querymt-agent-services worktree::service::tests::a_record_off_the_branch_is_not_reported_as_integrated
+        PASS [   0.151s] (1108/1172) querymt-agent-services worktree::service::tests::conflicting_cwd_is_rejected_for_bound_sessions
+        PASS [   0.195s] (1109/1172) querymt-agent-services worktree::service::tests::an_incomplete_delegation_is_refused_by_the_service
+        PASS [   0.246s] (1110/1172) querymt-agent-services worktree::service::tests::accepting_a_delegate_result_commits_its_delta_once
+        PASS [   0.474s] (1111/1172) querymt-agent-services worktree::recover::tests::the_boundary_injects_each_crash_and_the_next_recovery_repairs_it
+        PASS [   0.194s] (1112/1172) querymt-agent-services worktree::service::tests::commit_signing_is_refused_without_creating_a_commit
+        PASS [   0.345s] (1113/1172) querymt-agent-services worktree::service::tests::a_branch_moved_during_the_hooks_loses_the_compare_and_swap
+        PASS [   0.247s] (1114/1172) querymt-agent-services worktree::service::tests::an_accepted_delegate_worktree_is_retired_through_its_owner
+        PASS [   0.373s] (1115/1172) querymt-agent-services worktree::service::tests::a_hook_staging_outside_the_delta_is_refused_end_to_end
+        PASS [   0.382s] (1116/1172) querymt-agent-services worktree::service::tests::a_hook_restaging_a_delta_path_is_committed_end_to_end
+        PASS [   0.106s] (1117/1172) querymt-agent-services worktree::service::tests::failed_publication_preserves_checkout_and_records_nothing
+        PASS [   0.141s] (1118/1172) querymt-agent-services worktree::service::tests::delegation_cancellation_before_provisioning_creates_no_workspace
+        PASS [   0.067s] (1119/1172) querymt-agent-services worktree::service::tests::invalid_options_fail_closed
+        PASS [   0.438s] (1120/1172) querymt-agent-services worktree::service::tests::a_rejecting_hook_restores_the_checkout
+        PASS [   0.063s] (1121/1172) querymt-agent-services worktree::service::tests::legacy_local_sessions_resolve_to_none
+        PASS [   0.134s] (1122/1172) querymt-agent-services worktree::service::tests::fork_records_the_source_session_as_parent
+        PASS [   0.183s] (1123/1172) querymt-agent-services worktree::service::tests::delegation_from_a_subdirectory_session_works
+        PASS [   0.100s] (1124/1172) querymt-agent-services worktree::service::tests::isolated_options_allocate_and_bind_a_single_owner
+        PASS [   0.193s] (1125/1172) querymt-agent-services worktree::service::tests::delegation_siblings_share_baseline_and_edit_independently
+        PASS [   0.045s] (1126/1172) querymt-agent-services worktree::service::tests::local_options_allocate_nothing
+        PASS [   0.223s] (1127/1172) querymt-agent-services worktree::service::tests::delegate_result_capture_is_baseline_relative_and_non_invasive
+        PASS [   0.053s] (1128/1172) querymt-agent-services worktree::service::tests::merge_capability_advertised
+        PASS [   0.088s] (1129/1172) querymt-agent-services worktree::service::tests::load_resolves_the_persisted_binding
+        PASS [   0.010s] (1130/1172) querymt-agent-services worktree::service::tests::no_git_lifecycle_child
+        PASS [   0.076s] (1131/1172) querymt-agent-services worktree::service::tests::missing_checkout_reconciles_and_fails_closed
+        PASS [   0.416s] (1132/1172) querymt-agent-services worktree::service::tests::contended_gate_is_visible
+        PASS [   0.139s] (1133/1172) querymt-agent-services worktree::service::tests::local_work_on_a_touched_path_refuses_the_acceptance
+        PASS [   0.205s] (1134/1172) querymt-agent-services worktree::service::tests::merge_source_checkout_no_longer_exists
+        PASS [   0.205s] (1135/1172) querymt-agent-services worktree::service::tests::nested_delegation_links_child_to_its_delegate_parent
+        PASS [   0.313s] (1136/1172) querymt-agent-services worktree::service::tests::merge_commits_only_the_worktrees_own_changes
+        PASS [   0.317s] (1137/1172) querymt-agent-services worktree::service::tests::merge_layers_onto_a_moved_source_branch
+        PASS [   0.262s] (1138/1172) querymt-agent-services worktree::service::tests::only_the_delta_is_committed_next_to_local_work
+        PASS [   0.184s] (1139/1172) querymt-agent-services worktree::service::tests::published_result_commit_has_its_own_message
+        PASS [   0.404s] (1140/1172) querymt-agent-services worktree::service::tests::merge_is_a_single_squashed_commit
+        PASS [   0.170s] (1141/1172) querymt-agent-services worktree::service::tests::review_is_available_after_restart_without_republishing
+        PASS [   0.156s] (1142/1172) querymt-agent-services worktree::service::tests::session_execution_mode_reflects_the_workspace_binding
+        PASS [   0.409s] (1143/1172) querymt-agent-services worktree::service::tests::overlapping_siblings_conflict_without_changing_anything
+        PASS [   0.387s] (1144/1172) querymt-agent-services worktree::service::tests::parallel_siblings_layer_on_the_moved_branch
+        PASS [   0.012s] (1145/1172) querymt-agent-services worktree::session_options::tests::absent_meta_preserves_local_behavior
+        PASS [   0.010s] (1146/1172) querymt-agent-services worktree::session_options::tests::default_baseline_applies_only_to_unpinned_isolation
+        PASS [   0.198s] (1147/1172) querymt-agent-services worktree::service::tests::review_reports_captured_head_separately_from_live_head
+        PASS [   0.010s] (1148/1172) querymt-agent-services worktree::session_options::tests::defaults_preserve_local_behavior
+        PASS [   0.739s] (1149/1172) querymt-agent-services worktree::service::tests::crashes_during_finalization_are_recovered
+        PASS [   0.012s] (1150/1172) querymt-agent-services worktree::session_options::tests::explicit_ref_with_current_working_tree_capture_is_invalid
+        PASS [   0.012s] (1151/1172) querymt-agent-services worktree::session_options::tests::fork_explicit_include_local_changes_pins_the_baseline
+        PASS [   0.013s] (1152/1172) querymt-agent-services worktree::session_options::tests::fork_options_default_to_current_working_state
+        PASS [   0.011s] (1153/1172) querymt-agent-services worktree::session_options::tests::fork_without_workspace_meta_stays_local
+        PASS [   0.011s] (1154/1172) querymt-agent-services worktree::session_options::tests::include_local_changes_shorthand_and_camel_case_ref
+        PASS [   0.011s] (1155/1172) querymt-agent-services worktree::session_options::tests::isolated_current_working_tree_without_ref_is_valid
+        PASS [   0.011s] (1156/1172) querymt-agent-services worktree::session_options::tests::isolated_commit_mode_with_ref_is_valid
+        PASS [   0.011s] (1157/1172) querymt-agent-services worktree::session_options::tests::local_meta_with_ref_options_is_rejected
+        PASS [   0.011s] (1158/1172) querymt-agent-services worktree::session_options::tests::local_sessions_reject_baseline_and_ref_options
+        PASS [   0.154s] (1159/1172) querymt-agent-services worktree::service::tests::top_level_publication_reviews_only_its_own_delta
+        PASS [   0.011s] (1160/1172) querymt-agent-services worktree::session_options::tests::projects_onto_durable_workspace_options
+        PASS [   0.011s] (1161/1172) querymt-agent-services worktree::session_options::tests::worktree_meta_requests_isolation_from_head_by_default
+        PASS [   0.011s] (1162/1172) querymt-agent-services worktree::session_options::tests::malformed_meta_fails_closed_with_actionable_errors
+        PASS [   0.011s] (1163/1172) querymt-agent-services worktree::session_options::tests::source_session_is_parsed_and_requires_worktree_execution
+        PASS [   0.115s] (1164/1172) querymt-agent-services worktree::service::tests::unready_lifecycles_reject_attachment
+        PASS [   0.580s] (1165/1172) querymt-agent-services worktree::service::tests::multiprocess_workspace_acceptance
+        PASS [   5.593s] (1166/1172) querymt-agent-services session_event_stream::tests::streaming_latency_holds_during_conversion
+        PASS [   0.110s] (1167/1172) querymt-agent-services worktree::service::tests::worktree_lifecycle_without_snapshot_backend
+        PASS [   0.199s] (1168/1172) querymt-agent-services worktree::service::tests::source_cwd_matches_the_given_path_and_nests_through_isolation
+        PASS [   0.861s] (1169/1172) querymt-agent-services worktree::service::tests::failures_before_finalization_are_recovered
+        PASS [   0.474s] (1170/1172) querymt-agent-services worktree::service::tests::real_git_cross_feature_acceptance_retains_independent_work_and_resume
+        PASS [   0.777s] (1171/1172) querymt-agent-services worktree::service::tests::production_lifecycle_works_without_a_git_executable
+        PASS [   2.204s] (1172/1172) querymt-agent-services worktree::ops::merge_tests::pending_handoff_drop_releases_the_lease
+────────────
+     Summary [   6.727s] 1172 tests run: 1172 passed, 4 skipped

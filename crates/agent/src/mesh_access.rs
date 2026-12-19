@@ -2,7 +2,7 @@
 
 use std::path::PathBuf;
 
-use querymt_agent_runtime::agent::remote::mesh;
+use querymt_agent_mesh::mesh;
 use querymt_remote::{
     IrohDnsConfig, MeshError, MeshRuntimeConfig, MeshRuntimeHandle, SignedInviteGrant,
 };

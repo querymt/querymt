@@ -1,0 +1,252 @@
+   Compiling querymt-agent-skills v0.6.0 (/Users/wiking/.qmt/worktrees/f75e5920a7749002/01a28925-a9fa-7401-b6d3-194034b07926/crates/agent-skills)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 4.45s
+────────────
+ Nextest run ID 420645f2-ca0e-4605-92f2-0b3045998ab6 with nextest profile: default
+    Starting 245 tests across 1 binary (1 test skipped)
+        PASS [   0.021s] (  1/245) querymt-agent-skills catalog::tests::has_workspace_reports_loaded_snapshots_only
+        PASS [   0.021s] (  2/245) querymt-agent-skills catalog::tests::for_agent_applies_one_rule_for_the_skill_tool
+        PASS [   0.021s] (  3/245) querymt-agent-skills catalog::tests::first_discovery_with_an_unreadable_source_offers_the_readable_sources
+        PASS [   0.023s] (  4/245) querymt-agent-skills catalog::tests::unreadable_source_is_recorded_while_the_earlier_skill_set_is_kept
+        PASS [   0.025s] (  5/245) querymt-agent-skills catalog::tests::refresh_records_visited_entries_and_wall_time
+        PASS [   0.025s] (  6/245) querymt-agent-skills catalog::tests::configured_skill_folder_is_offered_in_any_workspace
+        PASS [   0.025s] (  7/245) querymt-agent-skills discovery::tests::broken_skill_link_does_not_hide_sibling_skills
+        PASS [   0.025s] (  8/245) querymt-agent-skills catalog::tests::unreadable_entry_inside_a_source_does_not_fail_the_refresh
+        PASS [   0.025s] (  9/245) querymt-agent-skills catalog::tests::inventory_records_the_target_of_a_linked_source_folder
+        PASS [   0.025s] ( 10/245) querymt-agent-skills catalog::tests::fixed_problem_disappears_on_the_next_refresh
+        PASS [   0.025s] ( 11/245) querymt-agent-skills discovery::tests::both_definition_spellings_in_one_folder_are_recorded
+        PASS [   0.026s] ( 12/245) querymt-agent-skills catalog::tests::inventory_lists_offered_skills_with_their_origin
+        PASS [   0.026s] ( 13/245) querymt-agent-skills discovery::tests::configured_path_may_be_a_skill_folder
+        PASS [   0.028s] ( 14/245) querymt-agent-skills catalog::tests::stale_refresh_does_not_replace_a_newer_snapshot
+        PASS [   0.013s] ( 15/245) querymt-agent-skills discovery::tests::disabled_skill_is_not_a_problem
+        PASS [   0.014s] ( 16/245) querymt-agent-skills discovery::tests::dangling_source_link_is_reported_as_a_broken_link
+        PASS [   0.015s] ( 17/245) querymt-agent-skills discovery::tests::equal_precedence_duplicate_id_is_recorded_and_the_first_is_kept
+        PASS [   0.018s] ( 18/245) querymt-agent-skills discovery::tests::definition_directly_in_the_source_folder_is_not_a_skill
+        PASS [   0.014s] ( 19/245) querymt-agent-skills discovery::tests::malformed_definition_is_recorded_as_invalid
+        PASS [   0.014s] ( 20/245) querymt-agent-skills discovery::tests::nested_depth_does_not_apply_to_other_sources
+        PASS [   0.015s] ( 21/245) querymt-agent-skills discovery::tests::higher_precedence_override_is_not_a_problem
+        PASS [   0.014s] ( 22/245) querymt-agent-skills discovery::tests::invalid_skill_does_not_block_valid_skills
+        PASS [   0.016s] ( 23/245) querymt-agent-skills discovery::tests::link_loop_is_reported_and_discovery_completes
+        PASS [   0.015s] ( 24/245) querymt-agent-skills discovery::tests::missing_source_is_treated_as_empty
+        PASS [   0.015s] ( 25/245) querymt-agent-skills discovery::tests::non_regular_definition_is_a_problem_and_does_not_block_siblings
+        PASS [   0.019s] ( 26/245) querymt-agent-skills discovery::tests::nested_depth_of_one_offers_direct_children_only
+        PASS [   0.022s] ( 27/245) querymt-agent-skills discovery::tests::lower_precedence_skill_met_second_is_not_a_problem
+        PASS [   0.013s] ( 28/245) querymt-agent-skills discovery::tests::problems_of_a_single_source_are_ordered_by_path
+        PASS [   0.016s] ( 29/245) querymt-agent-skills discovery::tests::oversized_definition_is_a_problem
+        PASS [   0.013s] ( 30/245) querymt-agent-skills discovery::tests::test_discover_from_empty_source
+        PASS [   0.015s] ( 31/245) querymt-agent-skills discovery::tests::skill_folder_linked_from_outside_the_workspace_is_offered
+        PASS [   0.015s] ( 32/245) querymt-agent-skills discovery::tests::skill_inside_a_linked_category_folder_is_offered
+        PASS [   0.015s] ( 33/245) querymt-agent-skills discovery::tests::test_discover_multiple_skills
+        PASS [   0.017s] ( 34/245) querymt-agent-skills discovery::tests::skill_four_levels_deep_is_offered_by_default
+        PASS [   0.017s] ( 35/245) querymt-agent-skills discovery::tests::test_default_search_paths_include_nested_project_agents_skills
+        PASS [   0.016s] ( 36/245) querymt-agent-skills discovery::tests::test_discover_single_skill
+        PASS [   0.019s] ( 37/245) querymt-agent-skills discovery::tests::skill_five_levels_deep_is_not_offered_by_default
+        PASS [   0.016s] ( 38/245) querymt-agent-skills discovery::tests::test_discovers_openspec_skill_from_agents_directory
+        PASS [   0.015s] ( 39/245) querymt-agent-skills discovery::tests::test_global_agents_source_stays_shallow
+        PASS [   0.013s] ( 40/245) querymt-agent-skills discovery::tests::test_nonexistent_path
+        PASS [   0.017s] ( 41/245) querymt-agent-skills discovery::tests::test_non_protocol_sources_ignore_lowercase_skill_md
+        PASS [   0.019s] ( 42/245) querymt-agent-skills discovery::tests::test_non_agents_project_source_stays_shallow
+        PASS [   0.023s] ( 43/245) querymt-agent-skills discovery::tests::test_include_external_false
+        PASS [   0.016s] ( 44/245) querymt-agent-skills discovery::tests::test_project_agents_skills_discovered_recursively
+        PASS [   0.016s] ( 45/245) querymt-agent-skills discovery::tests::test_project_overrides_global
+        PASS [   0.016s] ( 46/245) querymt-agent-skills discovery::tests::test_protocol_lowercase_skill_discovered_recursively
+        PASS [   0.016s] ( 47/245) querymt-agent-skills discovery::tests::test_protocol_uppercase_skill_with_protocol_metadata
+        PASS [   0.018s] ( 48/245) querymt-agent-skills discovery::tests::test_protocol_lowercase_skill_md_discovered_with_directory_id
+        PASS [   0.020s] ( 49/245) querymt-agent-skills discovery::tests::test_protocol_disabled_skill_not_discovered
+        PASS [   0.051s] ( 50/245) querymt-agent-skills discovery::tests::gitignored_skill_folder_is_offered
+        PASS [   0.018s] ( 51/245) querymt-agent-skills discovery::tests::test_protocol_lowercase_skill_with_explicit_id
+        PASS [   0.018s] ( 52/245) querymt-agent-skills discovery::tests::test_protocol_workspace_skill_overrides_global_by_id
+        PASS [   0.012s] ( 53/245) querymt-agent-skills log_target_tests::agent_log_targets_keep_querymt_agent_prefix
+        PASS [   0.019s] ( 54/245) querymt-agent-skills discovery::tests::unreadable_source_is_reported_and_other_sources_are_read
+        PASS [   0.014s] ( 55/245) querymt-agent-skills log_target_tests::env_logger_filters_match_skills_targets
+        PASS [   0.014s] ( 56/245) querymt-agent-skills log_target_tests::tracing_env_filters_match_skills_targets
+        PASS [   0.013s] ( 57/245) querymt-agent-skills mcp::tests::normalize_rejects_unsafe_paths
+        PASS [   0.014s] ( 58/245) querymt-agent-skills mcp::tests::normalize_accepts_plain_relative_paths
+        PASS [   0.013s] ( 59/245) querymt-agent-skills parser::tests::test_invalid_allowed_tools_reports_field_path
+        PASS [   0.012s] ( 60/245) querymt-agent-skills parser::tests::test_missing_frontmatter
+        PASS [   0.015s] ( 61/245) querymt-agent-skills parser::tests::test_empty_name
+        PASS [   0.016s] ( 62/245) querymt-agent-skills parser::tests::test_invalid_compatibility_reports_field_path
+        PASS [   0.015s] ( 63/245) querymt-agent-skills parser::tests::test_non_protocol_parse_still_requires_name
+        PASS [   0.014s] ( 64/245) querymt-agent-skills parser::tests::test_parse_skill_str_does_not_apply_protocol_defaults
+        PASS [   0.017s] ( 65/245) querymt-agent-skills parser::tests::test_missing_required_fields
+        PASS [   0.016s] ( 66/245) querymt-agent-skills parser::tests::test_parse_openspec_frontmatter
+        PASS [   0.014s] ( 67/245) querymt-agent-skills parser::tests::test_parse_skill_str_returns_metadata_and_body
+        PASS [   0.013s] ( 68/245) querymt-agent-skills parser::tests::test_parse_with_optional_fields
+        PASS [   0.014s] ( 69/245) querymt-agent-skills parser::tests::test_protocol_skill_defaults_name_to_entry_directory
+        PASS [   0.014s] ( 70/245) querymt-agent-skills parser::tests::test_protocol_skill_defaults_name_to_explicit_id
+        PASS [   0.017s] ( 71/245) querymt-agent-skills parser::tests::test_parse_valid_skill
+        PASS [   0.010s] ( 72/245) querymt-agent-skills registry::tests::test_compatibility_requirement_does_not_filter_skills
+        PASS [   0.017s] ( 73/245) querymt-agent-skills parser::tests::test_protocol_skill_treats_blank_id_as_absent
+        PASS [   0.015s] ( 74/245) querymt-agent-skills registry::tests::reload_sees_edits
+        PASS [   0.016s] ( 75/245) querymt-agent-skills registry::tests::reload_resolves_precedence_by_effective_id
+        PASS [   0.013s] ( 76/245) querymt-agent-skills registry::tests::test_empty_registry_description
+        PASS [   0.011s] ( 77/245) querymt-agent-skills registry::tests::test_list_names
+        PASS [   0.012s] ( 78/245) querymt-agent-skills registry::tests::test_list_for_description
+        PASS [   0.013s] ( 79/245) querymt-agent-skills registry::tests::test_get_nonexistent
+        PASS [   0.014s] ( 80/245) querymt-agent-skills registry::tests::test_list_for_description_leads_with_effective_id
+        PASS [   0.014s] ( 81/245) querymt-agent-skills registry::tests::test_register_and_get
+        PASS [   0.011s] ( 82/245) querymt-agent-skills remote::tests::download_skill_returns_not_implemented_error
+        PASS [   0.012s] ( 83/245) querymt-agent-skills registry::tests::test_register_keys_by_effective_id
+        PASS [   0.013s] ( 84/245) querymt-agent-skills registry::tests::test_register_replaces_duplicate_effective_id
+        PASS [   0.014s] ( 85/245) querymt-agent-skills remote::tests::fetch_skill_index_returns_not_implemented_error
+        PASS [   0.011s] ( 86/245) querymt-agent-skills slash_commands::acp::tests::arguments_key_sets_the_input_need_in_the_catalog
+        PASS [   0.012s] ( 87/245) querymt-agent-skills remote::tests::skill_index_construction
+        PASS [   0.013s] ( 88/245) querymt-agent-skills remote::tests::skill_reference_without_version
+        PASS [   0.014s] ( 89/245) querymt-agent-skills remote::tests::skill_reference_construction
+        PASS [   0.016s] ( 90/245) querymt-agent-skills slash_commands::acp::tests::command_without_subcommands_omits_the_field
+        PASS [   0.016s] ( 91/245) querymt-agent-skills slash_commands::acp::tests::input_need_defaults_to_none_without_a_placeholder_in_the_catalog
+        PASS [   0.015s] ( 92/245) querymt-agent-skills slash_commands::acp::tests::test_build_notification
+        PASS [   0.018s] ( 93/245) querymt-agent-skills slash_commands::acp::tests::arguments_none_advertises_no_input
+        PASS [   0.014s] ( 94/245) querymt-agent-skills slash_commands::acp::tests::test_command_with_hint
+        PASS [   0.013s] ( 95/245) querymt-agent-skills slash_commands::acp::tests::test_empty_registry
+        PASS [   0.015s] ( 96/245) querymt-agent-skills slash_commands::acp::tests::test_command_without_hint
+        PASS [   0.013s] ( 97/245) querymt-agent-skills slash_commands::discovery::tests::test_configured_overrides_project
+        PASS [   0.013s] ( 98/245) querymt-agent-skills slash_commands::discovery::tests::test_default_search_paths
+        PASS [   0.012s] ( 99/245) querymt-agent-skills slash_commands::discovery::tests::test_discover_from_empty_dir
+        PASS [   0.012s] (100/245) querymt-agent-skills slash_commands::discovery::tests::test_discover_from_nonexistent_dir
+        PASS [   0.062s] (101/245) querymt-agent-skills mcp::tests::advertised_files_are_the_ones_load_mcp_file_accepts
+        PASS [   0.015s] (102/245) querymt-agent-skills slash_commands::discovery::tests::test_discover_multiple_commands
+        PASS [   0.011s] (103/245) querymt-agent-skills slash_commands::discovery::tests::test_invalid_file_produces_diagnostic
+        PASS [   0.014s] (104/245) querymt-agent-skills slash_commands::discovery::tests::test_discover_single_command
+        PASS [   0.011s] (105/245) querymt-agent-skills slash_commands::discovery::tests::test_search_paths_honors_include_flags_and_extra_paths
+        PASS [   0.011s] (106/245) querymt-agent-skills slash_commands::discovery::tests::test_search_paths_dedupes_equivalent_directories
+        PASS [   0.013s] (107/245) querymt-agent-skills slash_commands::discovery::tests::test_project_overrides_global
+        PASS [   0.010s] (108/245) querymt-agent-skills slash_commands::expander::tests::test_bare_slash_passes_through
+        PASS [   0.014s] (109/245) querymt-agent-skills slash_commands::discovery::tests::test_skips_hidden_files
+        PASS [   0.012s] (110/245) querymt-agent-skills slash_commands::expander::tests::required_input_need_expands_with_empty_arguments
+        PASS [   0.013s] (111/245) querymt-agent-skills slash_commands::expander::tests::command_name_case_must_match_the_registered_name
+        PASS [   0.011s] (112/245) querymt-agent-skills slash_commands::expander::tests::test_command_with_args
+        PASS [   0.015s] (113/245) querymt-agent-skills slash_commands::discovery::tests::test_skips_non_md_files
+        PASS [   0.011s] (114/245) querymt-agent-skills slash_commands::expander::tests::test_expand_no_args
+        PASS [   0.011s] (115/245) querymt-agent-skills slash_commands::expander::tests::test_expand_simple
+        PASS [   0.015s] (116/245) querymt-agent-skills slash_commands::expander::tests::test_command_with_multiline_args
+        PASS [   0.012s] (117/245) querymt-agent-skills slash_commands::expander::tests::test_hyphenated_command
+        PASS [   0.011s] (118/245) querymt-agent-skills slash_commands::expander::tests::test_numeric_start_rejected
+        PASS [   0.014s] (119/245) querymt-agent-skills slash_commands::expander::tests::test_expand_preserves_description
+        PASS [   0.015s] (120/245) querymt-agent-skills slash_commands::expander::tests::test_no_slash_passes_through
+        PASS [   0.012s] (121/245) querymt-agent-skills slash_commands::expander::tests::test_path_like_text_passes_through
+        PASS [   0.012s] (122/245) querymt-agent-skills slash_commands::expander::tests::test_simple_command
+        PASS [   0.012s] (123/245) querymt-agent-skills slash_commands::expander::tests::test_unknown_command_passes_through
+        PASS [   0.013s] (124/245) querymt-agent-skills slash_commands::parser::tests::arguments_key_sets_the_input_need
+        PASS [   0.013s] (125/245) querymt-agent-skills slash_commands::parser::tests::invalid_arguments_value_is_a_diagnostic
+        PASS [   0.019s] (126/245) querymt-agent-skills slash_commands::expander::tests::test_leading_whitespace_stripped
+        PASS [   0.016s] (127/245) querymt-agent-skills slash_commands::parser::tests::input_need_defaults_to_none_without_a_placeholder
+        PASS [   0.013s] (128/245) querymt-agent-skills slash_commands::parser::tests::test_absolute_script_path_rejected
+        PASS [   0.012s] (129/245) querymt-agent-skills slash_commands::parser::tests::test_invalid_filename
+        PASS [   0.011s] (130/245) querymt-agent-skills slash_commands::parser::tests::test_nonexistent_file
+        PASS [   0.014s] (131/245) querymt-agent-skills slash_commands::parser::tests::test_empty_description
+        PASS [   0.011s] (132/245) querymt-agent-skills slash_commands::parser::tests::test_parse_command_with_script
+        PASS [   0.013s] (133/245) querymt-agent-skills slash_commands::parser::tests::test_missing_frontmatter
+        PASS [   0.012s] (134/245) querymt-agent-skills slash_commands::registry::tests::builtin_names_are_reserved_and_reported_from_discovery
+        PASS [   0.014s] (135/245) querymt-agent-skills slash_commands::parser::tests::test_project_source
+        PASS [   0.014s] (136/245) querymt-agent-skills slash_commands::parser::tests::test_parse_valid_command
+        PASS [   0.016s] (137/245) querymt-agent-skills slash_commands::parser::tests::test_parse_minimal_command
+        PASS [   0.012s] (138/245) querymt-agent-skills slash_commands::registry::tests::registry_for_workspace_resolves_prompt_sources_from_the_checkout
+        PASS [   0.013s] (139/245) querymt-agent-skills slash_commands::registry::tests::reload_and_register_also_refuse_reserved_names
+        PASS [   0.016s] (140/245) querymt-agent-skills slash_commands::registry::tests::registry_for_workspace_preserves_script_and_configured_path_policy
+        PASS [   0.014s] (141/245) querymt-agent-skills slash_commands::registry::tests::session_registry_does_not_search_parents_outside_git
+        PASS [   0.012s] (142/245) querymt-agent-skills slash_commands::registry::tests::test_from_sources
+        PASS [   0.015s] (143/245) querymt-agent-skills slash_commands::registry::tests::session_registry_uses_a_non_git_folder_itself
+        PASS [   0.013s] (144/245) querymt-agent-skills slash_commands::registry::tests::test_is_empty
+        PASS [   0.013s] (145/245) querymt-agent-skills slash_commands::registry::tests::test_names_sorted
+        PASS [   0.016s] (146/245) querymt-agent-skills slash_commands::registry::tests::test_register_and_get
+        PASS [   0.012s] (147/245) querymt-agent-skills slash_commands::registry::tests::test_script_required_command_visible_when_enabled
+        PASS [   0.013s] (148/245) querymt-agent-skills slash_commands::registry::tests::test_script_required_command_hidden_when_disabled
+        PASS [   0.013s] (149/245) querymt-agent-skills slash_commands::registry::tests::test_reload_replaces_contents
+        PASS [   0.012s] (150/245) querymt-agent-skills slash_commands::script::tests::test_resolve_script_path_traversal_rejected
+        PASS [   0.013s] (151/245) querymt-agent-skills slash_commands::script::tests::test_noop_runner_returns_unavailable
+        PASS [   0.016s] (152/245) querymt-agent-skills slash_commands::registry::tests::test_reload_honors_include_flags
+        PASS [   0.011s] (153/245) querymt-agent-skills slash_commands::script::tests::test_script_input_serialization
+        PASS [   0.013s] (154/245) querymt-agent-skills slash_commands::script::tests::test_resolve_script_path_valid
+        PASS [   0.011s] (155/245) querymt-agent-skills slash_commands::types::tests::test_invalid_names
+        PASS [   0.012s] (156/245) querymt-agent-skills slash_commands::types::tests::test_source_priority
+        PASS [   0.015s] (157/245) querymt-agent-skills slash_commands::types::tests::test_valid_names
+        PASS [   0.017s] (158/245) querymt-agent-skills slash_commands::script::tests::test_script_output_deserialization
+        PASS [   0.014s] (159/245) querymt-agent-skills slash_reload::tests::a_command_directory_can_arrive_without_child_events
+        PASS [   0.012s] (160/245) querymt-agent-skills slash_reload::tests::a_rename_out_of_the_commands_folder_counts
+        PASS [   0.012s] (161/245) querymt-agent-skills slash_reload::tests::only_markdown_files_in_the_commands_folder_count
+        PASS [   0.017s] (162/245) querymt-agent-skills tests::test_definitions_collection_refreshes_built_skill_tool
+        PASS [   0.013s] (163/245) querymt-agent-skills tool::tests::check_entry_rejects_changed_uri_and_name
+        PASS [   0.043s] (164/245) querymt-agent-skills slash_commands::registry::tests::session_registry_uses_the_git_root_of_a_subfolder
+        PASS [   0.032s] (165/245) querymt-agent-skills tool::tests::invalid_path_on_an_ask_configured_local_skill_does_not_ask
+        PASS [   0.054s] (166/245) querymt-agent-skills tool::tests::catch_all_allow_does_not_admit_server_skills
+        PASS [   0.055s] (167/245) querymt-agent-skills tool::tests::body_with_closing_wrapper_tag_cannot_break_out
+        PASS [   0.051s] (168/245) querymt-agent-skills tool::tests::concurrent_loads_get_distinct_elicitation_ids
+        PASS [   0.053s] (169/245) querymt-agent-skills tool::tests::changed_entry_is_rejected
+        PASS [   0.051s] (170/245) querymt-agent-skills tool::tests::configured_deny_overrides_a_session_allow
+        PASS [   0.060s] (171/245) querymt-agent-skills tool::tests::allow_once_is_not_remembered
+        PASS [   0.057s] (172/245) querymt-agent-skills tool::tests::denied_skill_with_an_invalid_path_reports_the_denial
+        PASS [   0.017s] (173/245) querymt-agent-skills tool::tests::linked_file_inside_a_skill_is_listed_with_the_skills_files
+        PASS [   0.058s] (174/245) querymt-agent-skills tool::tests::dynamic_mcp_file_is_read_under_the_skill_root
+        PASS [   0.062s] (175/245) querymt-agent-skills tool::tests::denied_prompt_blocks_all_server_requests
+        PASS [   0.017s] (176/245) querymt-agent-skills tool::tests::local_file_over_the_limit_is_rejected
+        PASS [   0.058s] (177/245) querymt-agent-skills tool::tests::dynamic_skill_loads_without_digests
+        PASS [   0.021s] (178/245) querymt-agent-skills tool::tests::local_skill_output_is_escaped_too
+        PASS [   0.017s] (179/245) querymt-agent-skills tool::tests::local_supporting_file_is_read_and_escapes_are_rejected
+        PASS [   0.015s] (180/245) querymt-agent-skills tool::tests::local_symlink_escape_is_rejected
+        PASS [   0.066s] (181/245) querymt-agent-skills tool::tests::frontmatter_name_mismatch_is_rejected
+        PASS [   0.084s] (182/245) querymt-agent-skills tool::tests::catch_all_deny_and_server_deny_reject_without_prompting
+        PASS [   0.079s] (183/245) querymt-agent-skills tool::tests::denied_skill_file_is_rejected_without_a_request
+        PASS [   0.017s] (184/245) querymt-agent-skills tool::tests::same_file_tells_files_apart_by_identity
+        PASS [   0.060s] (185/245) querymt-agent-skills tool::tests::local_miss_fallback_still_asks_before_loading_an_mcp_skill
+        PASS [   0.056s] (186/245) querymt-agent-skills tool::tests::local_skill_wins_in_a_workspace_only_the_call_names
+        PASS [   0.050s] (187/245) querymt-agent-skills tool::tests::manifest_without_skill_md_is_rejected
+        PASS [   0.048s] (188/245) querymt-agent-skills tool::tests::mcp_supporting_file_is_read_and_verified
+        PASS [   0.047s] (189/245) querymt-agent-skills tool::tests::oversized_declared_size_is_rejected_without_reading
+        PASS [   0.054s] (190/245) querymt-agent-skills tool::tests::mcp_skill_is_listed_next_to_local_skills
+        PASS [   0.047s] (191/245) querymt-agent-skills tool::tests::permission_applies_before_refresh_on_miss
+        PASS [   0.071s] (192/245) querymt-agent-skills tool::tests::local_skill_shadows_server_skill_and_warns_once
+        PASS [   0.057s] (193/245) querymt-agent-skills tool::tests::mcp_skills_disabled_hides_listing_and_loading
+        PASS [   0.047s] (194/245) querymt-agent-skills tool::tests::policy_allowlist_and_denylist_control_server_skills
+        PASS [   0.043s] (195/245) querymt-agent-skills tool::tests::removed_skill_fails_with_available_ids
+        PASS [   0.016s] (196/245) querymt-agent-skills tool::tests::session_allow_applies_to_an_ask_configured_local_skill
+        PASS [   0.059s] (197/245) querymt-agent-skills tool::tests::oversized_served_content_is_rejected
+        PASS [   0.053s] (198/245) querymt-agent-skills tool::tests::refresh_on_miss_works_for_a_server_listing_no_skills
+        PASS [   0.016s] (199/245) querymt-agent-skills tool::tests::supporting_file_of_a_linked_skill_is_read_from_the_link_target
+        PASS [   0.018s] (200/245) querymt-agent-skills tool::tests::supporting_files_of_a_skill_in_a_linked_category_stay_confined
+        PASS [   0.020s] (201/245) querymt-agent-skills tool::tests::supporting_file_path_cannot_leave_a_linked_skills_target
+        PASS [   0.016s] (202/245) querymt-agent-skills tool::tests::test_call_reloads_on_miss
+        PASS [   0.018s] (203/245) querymt-agent-skills tool::tests::test_call_removed_skill_errors_with_available_ids
+        PASS [   0.014s] (204/245) querymt-agent-skills tool::tests::test_definition_refreshes_add_edit_remove
+        PASS [   0.061s] (205/245) querymt-agent-skills tool::tests::schema_does_not_pin_names_so_unlisted_ids_reach_call
+        PASS [   0.053s] (206/245) querymt-agent-skills tool::tests::schema_offers_an_optional_file_argument
+        PASS [   0.051s] (207/245) querymt-agent-skills tool::tests::server_wildcard_allow_loads_without_prompt
+        PASS [   0.049s] (208/245) querymt-agent-skills tool::tests::session_allow_covers_the_skills_supporting_files
+        PASS [   0.046s] (209/245) querymt-agent-skills tool::tests::session_allow_does_not_cover_other_skills_of_the_server
+        PASS [   0.045s] (210/245) querymt-agent-skills tool::tests::session_allow_skips_later_prompts_for_the_same_skill
+        PASS [   0.021s] (211/245) querymt-agent-skills tool::tests::test_context_aware_schema_hot_reload_is_workspace_local
+        PASS [   0.017s] (212/245) querymt-agent-skills tool::tests::test_include_external_false_keeps_configured_sources_common
+        PASS [   0.019s] (213/245) querymt-agent-skills tool::tests::test_existing_skills_not_reread_per_invocation
+        PASS [   0.053s] (214/245) querymt-agent-skills tool::tests::skill_denial_is_not_remembered
+        PASS [   0.036s] (215/245) querymt-agent-skills tool::tests::test_concurrent_definition_and_call_are_consistent
+        PASS [   0.017s] (216/245) querymt-agent-skills tool::tests::test_no_cwd_definition_uses_builder_workspace_fallback
+        PASS [   0.014s] (217/245) querymt-agent-skills tool::tests::test_skill_denied_by_permission
+        PASS [   0.016s] (218/245) querymt-agent-skills tool::tests::test_permissions_and_aliases_use_effective_id
+        PASS [   0.014s] (219/245) querymt-agent-skills tool::tests::test_skill_tool_call
+        PASS [   0.019s] (220/245) querymt-agent-skills tool::tests::test_permissions_survive_refresh
+        PASS [   0.018s] (221/245) querymt-agent-skills tool::tests::test_skill_not_found_lists_availability
+        PASS [   0.019s] (222/245) querymt-agent-skills tool::tests::test_refresh_keeps_disabled_skills_absent_and_precedence
+        PASS [   0.016s] (223/245) querymt-agent-skills tool::tests::test_skill_tool_definition
+        PASS [   0.020s] (224/245) querymt-agent-skills tool::tests::test_simultaneous_workspace_calls_do_not_cross_registry_snapshots
+        PASS [   0.018s] (225/245) querymt-agent-skills tool::tests::test_skill_tool_definition_includes_skill_with_compatibility_requirement
+        PASS [   0.068s] (226/245) querymt-agent-skills tool::tests::sessions_with_different_mcp_state_see_different_skills
+        PASS [   0.020s] (227/245) querymt-agent-skills tool::tests::test_tool_registry_definitions_are_context_aware
+        PASS [   0.065s] (228/245) querymt-agent-skills tool::tests::tampered_digest_and_size_are_rejected
+        PASS [   0.020s] (229/245) querymt-agent-skills tool::tests::test_two_workspaces_advertise_and_call_only_their_own_skills
+        PASS [   0.019s] (230/245) querymt-agent-skills tool::tests::test_workspace_change_after_binding_loads_from_new_workspace
+        PASS [   0.020s] (231/245) querymt-agent-skills tool::tests::test_workspace_precedence_and_configured_source_are_context_aware
+        PASS [   0.011s] (232/245) querymt-agent-skills types::tests::test_tool_policy_all
+        PASS [   0.023s] (233/245) querymt-agent-skills tool::tests::unreadable_source_does_not_publish_a_partial_snapshot
+        PASS [   0.012s] (234/245) querymt-agent-skills types::tests::test_source_priority
+        PASS [   0.013s] (235/245) querymt-agent-skills types::tests::test_protocol_id_and_enabled_helpers
+        PASS [   0.013s] (236/245) querymt-agent-skills types::tests::test_tool_policy_whitelist
+        PASS [   0.016s] (237/245) querymt-agent-skills types::tests::test_tool_policy_blacklist
+        PASS [   0.041s] (238/245) querymt-agent-skills tool::tests::unlisted_file_still_asks_first
+        PASS [   0.047s] (239/245) querymt-agent-skills tool::tests::traversal_path_fails_without_an_approval_request
+        PASS [   0.047s] (240/245) querymt-agent-skills tool::tests::unannounced_new_skill_loads_via_refresh_on_miss
+        PASS [   0.043s] (241/245) querymt-agent-skills tool::tests::unlisted_mcp_file_is_rejected_without_a_request
+        PASS [   0.045s] (242/245) querymt-agent-skills tool::tests::unknown_id_on_a_hidden_server_does_not_refresh
+        PASS [   0.044s] (243/245) querymt-agent-skills tool::tests::unsafe_paths_never_reach_the_mcp_server
+        PASS [   0.049s] (244/245) querymt-agent-skills tool::tests::unconfigured_mcp_skill_asks_and_names_server_and_skill
+        PASS [   0.045s] (245/245) querymt-agent-skills tool::tests::verified_mcp_skill_loads_without_frontmatter
+────────────
+     Summary [   0.416s] 245 tests run: 245 passed, 1 skipped

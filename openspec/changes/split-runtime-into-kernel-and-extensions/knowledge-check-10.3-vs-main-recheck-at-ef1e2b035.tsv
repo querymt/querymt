@@ -1,0 +1,50 @@
+file	line	kind	item	class	same_file_full	same_file_minus_test_mods	module_chain_on_main
+agent/execution/turn.rs	80	field	struct TurnEnv::session_id	prod_user	same	same	agent:pub mod > execution:pub mod > turn:pub(crate) mod
+agent/execution/turn.rs	83	field	struct TurnEnv::turn_id	prod_user	same	same	agent:pub mod > execution:pub mod > turn:pub(crate) mod
+agent/execution/turn.rs	85	field	struct TurnEnv::runtime	prod_user	same	same	agent:pub mod > execution:pub mod > turn:pub(crate) mod
+agent/execution/turn.rs	88	field	struct TurnEnv::session_handle	prod_user	same	same	agent:pub mod > execution:pub mod > turn:pub(crate) mod
+agent/execution/turn.rs	91	field	struct TurnEnv::model	no_user	same	same	agent:pub mod > execution:pub mod > turn:pub(crate) mod
+agent/execution/turn.rs	94	field	struct TurnEnv::cancellation_token	test_only	same	same	agent:pub mod > execution:pub mod > turn:pub(crate) mod
+agent/execution/turn.rs	97	field	struct TurnEnv::tool_config	prod_user	same	same	agent:pub mod > execution:pub mod > turn:pub(crate) mod
+agent/execution/turn.rs	102	field	struct TurnEnv::knowledge_store	no_user	same	same	agent:pub mod > execution:pub mod > turn:pub(crate) mod
+agent/execution/turn.rs	104	field	struct TurnEnv::repository_knowledge	no_user	same	same	agent:pub mod > execution:pub mod > turn:pub(crate) mod
+agent/execution/turn.rs	106	field	struct TurnEnv::event_sink	no_user	same	same	agent:pub mod > execution:pub mod > turn:pub(crate) mod
+agent/execution/turn.rs	108	field	struct TurnEnv::workspace_query_bridge	no_user	same	same	agent:pub mod > execution:pub mod > turn:pub(crate) mod
+agent/execution/turn.rs	110	field	struct TurnEnv::turn_mode	prod_user	same	same	agent:pub mod > execution:pub mod > turn:pub(crate) mod
+agent/execution/turn.rs	112	field	struct TurnEnv::steering	test_only	same	same	agent:pub mod > execution:pub mod > turn:pub(crate) mod
+agent/execution/turn.rs	114	field	struct TurnEnv::phase_reporter	no_user	same	same	agent:pub mod > execution:pub mod > turn:pub(crate) mod
+agent/execution/turn.rs	118	field	struct TurnEnv::cycle_accounting	test_only	same	same	agent:pub mod > execution:pub mod > turn:pub(crate) mod
+agent/execution/turn.rs	120	field	struct TurnEnv::tool_set	test_only	same	same	agent:pub mod > execution:pub mod > turn:pub(crate) mod
+agent/execution/turn.rs	290	field	struct Turn::state	test_only	same	same	agent:pub mod > execution:pub mod > turn:pub(crate) mod
+agent/execution/turn.rs	292	field	struct Turn::run_objective	no_user	same	same	agent:pub mod > execution:pub mod > turn:pub(crate) mod
+agent/execution/turn.rs	295	field	struct Turn::history	test_only	same	same	agent:pub mod > execution:pub mod > turn:pub(crate) mod
+agent/execution/turn.rs	297	field	struct Turn::stats	no_user	same	same	agent:pub mod > execution:pub mod > turn:pub(crate) mod
+agent/execution/turn.rs	300	field	struct Turn::pending_notices	no_user	same	same	agent:pub mod > execution:pub mod > turn:pub(crate) mod
+agent/execution/turn.rs	302	field	struct Turn::request_overrides	test_only	same	same	agent:pub mod > execution:pub mod > turn:pub(crate) mod
+agent/execution/turn.rs	304	field	struct Turn::last_applied	no_user	same	same	agent:pub mod > execution:pub mod > turn:pub(crate) mod
+agent/execution/turn.rs	310	field	struct Turn::run_end_wait	test_only	same	same	agent:pub mod > execution:pub mod > turn:pub(crate) mod
+agent/execution/turn.rs	313	field	struct Turn::delivery_budget	prod_user	same	same	agent:pub mod > execution:pub mod > turn:pub(crate) mod
+agent/execution/turn.rs	316	field	struct Turn::budget_warnings	no_user	same	same	agent:pub mod > execution:pub mod > turn:pub(crate) mod
+agent/execution/turn.rs	318	field	struct Turn::snapshot	no_user	same	same	agent:pub mod > execution:pub mod > turn:pub(crate) mod
+agent/execution/turn.rs	321	field	struct Turn::changed_paths	no_user	same	same	agent:pub mod > execution:pub mod > turn:pub(crate) mod
+agent/messages.rs	39	field	struct Prompt::authority	prod_user	same	same	agent:pub mod > messages:pub mod
+agent/messages.rs	54	field	struct SubmitSessionInput::authority	prod_user	same	same	agent:pub mod > messages:pub mod
+agent/messages.rs	70	field	struct DiscardQueuedInput::authority	prod_user	same	same	agent:pub mod > messages:pub mod
+agent/messages.rs	92	field	struct Cancel::authority	prod_user	same	same	agent:pub mod > messages:pub mod
+agent/messages.rs	232	field	struct GetRuntimeStatus::authority	prod_user	same	same	agent:pub mod > messages:pub mod
+agent/session_registry.rs	149	fn	register_prepared_session	prod_user	same	same	agent:pub mod > session_registry:pub mod
+mcp_auth.rs	23	fn	redirect_uri	prod_user	same	same	mcp_auth:pub mod
+mcp_auth.rs	33	fn	same_url	prod_user	same	same	mcp_auth:pub mod
+mcp_auth.rs	42	trait	SecretBackend	prod_user	same	same	mcp_auth:pub mod
+mcp_auth.rs	49	struct	KeyringBackend	prod_user	same	same	mcp_auth:pub mod
+mcp_auth.rs	82	mod	test_support	nosymbol	same	same	mcp_auth:pub mod
+mcp_auth.rs	90	fn	store::credential_key	no_user	same	same	mcp_auth:pub mod
+mcp_auth.rs	103	struct	store::SecretStoreCredentialStore	prod_user	same	same	mcp_auth:pub mod
+mcp_auth.rs	163	fn	store::oauth_http_client	prod_user	same	same	mcp_auth:pub mod
+mcp_auth.rs	182	fn	store::excess_scopes	no_user	same	same	mcp_auth:pub mod
+mcp_auth.rs	244	fn	store::impl SecretStoreCredentialStore::new	no_user	same	same	mcp_auth:pub mod
+mcp_auth.rs	257	fn	store::impl SecretStoreCredentialStore::with_backend	prod_user	same	same	mcp_auth:pub mod
+mcp_auth.rs	276	fn	store::impl SecretStoreCredentialStore::with_auth_policy	prod_user	same	same	mcp_auth:pub mod
+mcp_auth.rs	292	fn	store::impl SecretStoreCredentialStore::restrict_scopes	no_user	same	same	mcp_auth:pub mod
+mcp_auth.rs	311	fn	store::impl SecretStoreCredentialStore::for_connection	no_user	same	same	mcp_auth:pub mod
+mcp_auth.rs	340	fn	store::impl SecretStoreCredentialStore::stored_redirect_uri	prod_user	same	same	mcp_auth:pub mod

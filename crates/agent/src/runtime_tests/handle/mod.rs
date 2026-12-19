@@ -9,10 +9,9 @@ use crate::acp::protocol::{
     ResumeSessionRequest, ResumeSessionResponse, SessionConfigOption, SetSessionModelRequest,
     SetSessionModelResponse,
 };
-use crate::agent::agent_config::AgentConfig;
+use crate::agent::agent_config::KernelContext;
 use crate::agent::core::{AgentMode, ClientState};
 use crate::agent::handle::*;
-use crate::agent::remote::SessionActorRef;
 use crate::agent::session_materializer::{PreparedSessionResult, SessionMaterializer};
 use crate::agent::session_registry::SessionRegistry;
 use crate::event_fanout::EventFanout;
@@ -31,6 +30,8 @@ use kameo::actor::ActorRef;
 use parking_lot::Mutex as ParkingMutex;
 use querymt::LLMParams;
 use querymt::chat::ReasoningEffort;
+#[cfg(feature = "remote")]
+use querymt_agent_mesh::RemoteMeshExt as _;
 use std::any::Any;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex as StdMutex};
@@ -59,12 +60,15 @@ use kameo::actor::Spawn;
 // ── Shared fixture ───────────────────────────────────────────────────────
 
 struct HandleFixture {
-    handle: LocalAgentHandle,
+    handle: AgentRuntime,
+    /// The scheduler extension the handle was composed with.
+    schedules: Arc<crate::Schedules>,
     _temp_dir: tempfile::TempDir,
 }
 
 struct RealStorageHandleFixture {
-    handle: LocalAgentHandle,
+    handle: Arc<AgentRuntime>,
+    schedules: Arc<crate::Schedules>,
     storage: Arc<crate::session::sqlite_storage::SqliteStorage>,
     _temp_dir: tempfile::TempDir,
 }
@@ -86,6 +90,20 @@ impl StorageBackend for TestStorageBackend {
     fn view_store(&self) -> Option<Arc<dyn crate::session::projection::ViewStore>> {
         Some(self.event_storage.clone())
     }
+}
+
+/// A handle composed like `crate::local_handle_with_schedules`, with the
+/// members extension (`querymt/agents/*`) listed in front, the way the
+/// builder lists it: `local_handle*` alone does not serve the roster methods.
+fn handle_with_roster(
+    config: Arc<KernelContext>,
+    registry: Arc<querymt::plugin::host::PluginRegistry>,
+    storage: Arc<dyn StorageBackend>,
+) -> (AgentRuntime, Arc<crate::Schedules>) {
+    let roster = querymt_agent_delegation::roster::test_roster_on(registry, storage);
+    let first =
+        vec![querymt_agent_delegation::members::members_factory_without_root_roster(roster)];
+    crate::local_handle_with_extensions(config, first)
 }
 
 impl HandleFixture {
@@ -110,20 +128,19 @@ impl HandleFixture {
                 .expect("create event store"),
         );
 
-        let mut builder = AgentConfigBuilder::new(
-            Arc::new(plugin_registry),
+        let registry = Arc::new(plugin_registry);
+        let builder = AgentConfigBuilder::new(
+            registry.clone(),
             storage.clone(),
             LLMParams::new().provider("mock").model("mock-model"),
         )
         .with_tool_policy(ToolPolicy::ProviderOnly);
 
-        if let Some(repo) = storage.schedule_repository() {
-            builder = builder.with_schedule_repository(repo);
-        }
-
         let config = Arc::new(builder.build());
+        let (handle, schedules) = handle_with_roster(config, registry, storage.clone());
         Self {
-            handle: LocalAgentHandle::from_config(config),
+            handle,
+            schedules,
             _temp_dir: temp_dir,
         }
     }
@@ -237,21 +254,20 @@ impl HandleFixture {
                 .expect("seed listed session");
         }
 
-        let mut builder = AgentConfigBuilder::new(
-            Arc::new(plugin_registry),
+        let registry = Arc::new(plugin_registry);
+        let builder = AgentConfigBuilder::new(
+            registry.clone(),
             storage.clone(),
             LLMParams::new().provider("mock").model("mock-model"),
         )
         .with_tool_policy(ToolPolicy::ProviderOnly);
 
-        if let Some(repo) = storage.schedule_repository() {
-            builder = builder.with_schedule_repository(repo);
-        }
-
         let config = Arc::new(builder.build());
 
+        let (handle, schedules) = handle_with_roster(config, registry, storage.clone());
         Self {
-            handle: LocalAgentHandle::from_config(config),
+            handle,
+            schedules,
             _temp_dir: temp_dir,
         }
     }
@@ -262,7 +278,7 @@ fn raw_params(value: &str) -> Arc<serde_json::value::RawValue> {
 }
 
 async fn ext_method_json(
-    handle: &LocalAgentHandle,
+    handle: &AgentRuntime,
     method: &str,
     params: serde_json::Value,
 ) -> serde_json::Value {
@@ -363,11 +379,13 @@ async fn register_bound_test_session(f: &HandleFixture, session_id: &str, profil
     );
     let actor_ref = SessionActor::spawn(actor);
     actor_ref.wait_for_startup().await;
-    profile_handle
-        .registry
-        .lock()
-        .await
-        .insert(session_id.to_string(), actor_ref);
+    profile_handle.registry.lock().await.insert(
+        session_id.to_string(),
+        querymt_agent_kernel::agent::local_endpoint::test_endpoint(
+            actor_ref,
+            &profile_handle.config,
+        ),
+    );
 }
 
 async fn register_test_session(f: &HandleFixture, session_id: &str) {
@@ -382,11 +400,10 @@ async fn register_test_session(f: &HandleFixture, session_id: &str) {
     );
     let actor_ref = SessionActor::spawn(actor);
     actor_ref.wait_for_startup().await;
-    f.handle
-        .registry
-        .lock()
-        .await
-        .insert(session_id.to_string(), actor_ref);
+    f.handle.registry.lock().await.insert(
+        session_id.to_string(),
+        querymt_agent_kernel::agent::local_endpoint::test_endpoint(actor_ref, &f.handle.config),
+    );
 }
 
 async fn profile_config_options(
@@ -496,18 +513,16 @@ impl RealStorageHandleFixture {
         );
 
         let mut initial_config = LLMParams::new().provider("mock").model("mock-model");
+        let registry = Arc::new(plugin_registry);
         initial_config.reasoning_effort = reasoning_effort;
-        let mut builder =
-            AgentConfigBuilder::new(Arc::new(plugin_registry), storage.clone(), initial_config)
-                .with_tool_policy(ToolPolicy::ProviderOnly);
-
-        if let Some(repo) = storage.schedule_repository() {
-            builder = builder.with_schedule_repository(repo);
-        }
+        let builder = AgentConfigBuilder::new(registry.clone(), storage.clone(), initial_config)
+            .with_tool_policy(ToolPolicy::ProviderOnly);
 
         let config = Arc::new(builder.build());
+        let (handle, schedules) = handle_with_roster(config, registry, storage.clone());
         Self {
-            handle: LocalAgentHandle::from_config(config),
+            handle: Arc::new(handle),
+            schedules,
             storage,
             _temp_dir: temp_dir,
         }
@@ -732,11 +747,13 @@ async fn remote_schedule_host_helper() {
 
 // ── Tests ─────────────────────────────────────────────────────────────────
 
+mod acp_position;
 mod capabilities;
 mod core_a;
 mod core_b;
 mod ext_auth;
 mod ext_session_history;
+mod member_delivery;
 mod mesh;
 mod remote;
 mod remote_ext;
@@ -746,6 +763,7 @@ mod schedule_notifications;
 mod scheduler;
 mod session_ops_ext;
 mod session_project_commands;
+mod shutdown_order;
 mod stdio_ext;
 mod worktree_ops_ext;
 mod worktree_slash_commands;

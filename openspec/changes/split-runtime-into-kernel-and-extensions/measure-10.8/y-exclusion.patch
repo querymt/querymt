@@ -1,0 +1,75 @@
+diff --git a/.config/hakari.toml b/.config/hakari.toml
+index 87d7aadaf..4c3034228 100644
+--- a/.config/hakari.toml
++++ b/.config/hakari.toml
+@@ -48,3 +48,15 @@ workspace-members = [
+ # must not contain tokio, rusqlite or the workspace-hack.
+ [final-excludes]
+ workspace-members = ["querymt", "querymt-agent-protocol-types", "querymt-agent-session-core", "querymt-keyring-store"]
++# 10.8 (Q9): the mesh stack stays out of the hack, so a kernel build does not
++# inherit its features. `moka` stays in: the kernel depends on it directly.
++third-party = [
++    { name = "kameo" },
++    { name = "libp2p" },
++    { name = "libp2p-iroh", git = "https://github.com/querymt/libp2p-iroh.git", branch = "iroh_v1" },
++    { name = "iroh" },
++    { name = "iroh-relay" },
++    { name = "iroh-metrics" },
++    { name = "noq" },
++    { name = "noq-proto" },
++]
+diff --git a/Cargo.lock b/Cargo.lock
+index bb79f5c0b..ff959e75d 100644
+--- a/Cargo.lock
++++ b/Cargo.lock
+@@ -16077,15 +16077,10 @@ dependencies = [
+  "id-arena",
+  "idna",
+  "indexmap 2.14.2",
+- "iroh",
+- "iroh-metrics",
+- "iroh-relay",
+  "jiff 0.2.38",
+  "jsonschema",
+- "kameo",
+  "lazy_static",
+  "libc",
+- "libp2p-iroh",
+  "linux-raw-sys",
+  "litemap",
+  "log",
+@@ -16093,8 +16088,6 @@ dependencies = [
+  "mime_guess",
+  "mio",
+  "moka",
+- "noq",
+- "noq-proto",
+  "num",
+  "num-bigint",
+  "num-integer",
+diff --git a/crates/workspace-hack/Cargo.toml b/crates/workspace-hack/Cargo.toml
+index cee397a7e..68273f5cf 100644
+--- a/crates/workspace-hack/Cargo.toml
++++ b/crates/workspace-hack/Cargo.toml
+@@ -82,21 +82,14 @@ icu_provider = { version = "2", default-features = false, features = ["alloc", "
+ id-arena = { version = "2", features = ["rayon"] }
+ idna = { version = "1" }
+ indexmap = { version = "2", features = ["serde"] }
+-iroh = { version = "1", default-features = false, features = ["metrics", "tls-ring"] }
+-iroh-metrics = { version = "1", default-features = false, features = ["service"] }
+-iroh-relay = { version = "1", default-features = false, features = ["server"] }
+ jiff = { version = "0.2", features = ["serde"] }
+ jsonschema = { version = "0.61" }
+-kameo = { version = "0.22", features = ["remote"] }
+ lazy_static = { version = "1", default-features = false, features = ["spin_no_std"] }
+-libp2p-iroh = { git = "https://github.com/querymt/libp2p-iroh.git", branch = "iroh_v1", features = ["metrics"] }
+ litemap = { version = "0.8", default-features = false, features = ["alloc"] }
+ log = { version = "0.4", default-features = false, features = ["std"] }
+ memchr = { version = "2" }
+ mime_guess = { version = "2" }
+ moka = { version = "0.12", features = ["future", "sync"] }
+-noq = { version = "1", default-features = false, features = ["platform-verifier", "ring", "runtime-tokio", "rustls"] }
+-noq-proto = { version = "1", default-features = false, features = ["platform-verifier", "ring", "rustls"] }
+ num-bigint = { version = "0.4" }
+ num-integer = { version = "0.1", default-features = false, features = ["i128", "std"] }
+ num-traits = { version = "0.2", features = ["i128", "libm"] }

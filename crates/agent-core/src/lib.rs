@@ -22,8 +22,12 @@ pub mod protocol;
 pub mod run_lease_path;
 pub mod session;
 pub mod session_control;
+pub mod slash;
+pub mod stage;
 #[cfg(any(test, feature = "test-support"))]
 pub mod test_support;
+pub mod turn_policy;
+pub mod type_map;
 pub mod worktree;
 
 // Wire types live in `querymt-agent-protocol-types`; the old paths keep resolving.
@@ -34,6 +38,7 @@ pub use querymt_agent_protocol_types::{
 
 pub use diff_paths::DiffPaths;
 pub use hook_context::HookContextContribution;
+pub use turn_policy::{OriginId, TurnPolicy};
 
 // The wire types come from `agent-client-protocol-schema` directly, while
 // `protocol` re-exports them through `agent-client-protocol`. If the two

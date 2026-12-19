@@ -391,10 +391,6 @@ impl ToolContext for VerificationToolContext {
     ) -> Result<String, crate::tools::ToolError> {
         Ok("".to_string())
     }
-
-    fn as_any(&self) -> &dyn std::any::Any {
-        self
-    }
 }
 
 // ══════════════════════════════════════════════════════════════════════════

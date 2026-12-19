@@ -1,0 +1,18 @@
+### a3-tagent: cargo t-agent --no-run
+   Compiling querymt-agent-mesh v0.6.0 (/Users/wiking/.qmt/worktrees/f75e5920a7749002/01a28519-90a9-71c6-b694-348a6bd33656/crates/agent-mesh)
+   Compiling querymt-agent-middleware v0.6.0 (/Users/wiking/.qmt/worktrees/f75e5920a7749002/01a28519-90a9-71c6-b694-348a6bd33656/crates/agent-middleware)
+   Compiling querymt-agent-scheduler v0.6.0 (/Users/wiking/.qmt/worktrees/f75e5920a7749002/01a28519-90a9-71c6-b694-348a6bd33656/crates/agent-scheduler)
+   Compiling querymt-agent-worktree v0.6.0 (/Users/wiking/.qmt/worktrees/f75e5920a7749002/01a28519-90a9-71c6-b694-348a6bd33656/crates/agent-worktree)
+   Compiling querymt-agent-acp v0.6.0 (/Users/wiking/.qmt/worktrees/f75e5920a7749002/01a28519-90a9-71c6-b694-348a6bd33656/crates/agent-acp)
+   Compiling querymt-agent-delegation v0.6.0 (/Users/wiking/.qmt/worktrees/f75e5920a7749002/01a28519-90a9-71c6-b694-348a6bd33656/crates/agent-delegation)
+   Compiling querymt-agent-hooks v0.6.0 (/Users/wiking/.qmt/worktrees/f75e5920a7749002/01a28519-90a9-71c6-b694-348a6bd33656/crates/agent-hooks)
+   Compiling querymt-agent-skills v0.6.0 (/Users/wiking/.qmt/worktrees/f75e5920a7749002/01a28519-90a9-71c6-b694-348a6bd33656/crates/agent-skills)
+   Compiling querymt-agent-dotagents v0.6.0 (/Users/wiking/.qmt/worktrees/f75e5920a7749002/01a28519-90a9-71c6-b694-348a6bd33656/crates/agent-dotagents)
+   Compiling querymt-agent v0.6.0 (/Users/wiking/.qmt/worktrees/f75e5920a7749002/01a28519-90a9-71c6-b694-348a6bd33656/crates/agent)
+warning: linker stderr: ld: __eh_frame section too large (max 16MB) to encode dwarf unwind offsets in compact unwind table, performance of exception handling might be affected
+  |
+  = note: `#[warn(linker_messages)]` on by default
+
+warning: `querymt-agent` (test "it") generated 1 warning
+warning: `querymt-agent` (lib test) generated 1 warning (1 duplicate)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 59.99s

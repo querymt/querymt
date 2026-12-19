@@ -1,0 +1,182 @@
+file	kind	item
+agent/agent_config.rs	field	struct AgentConfig::delegate_model_overrides
+agent/agent_config.rs	field	struct AgentConfig::delegation_wait_policy
+agent/agent_config.rs	field	struct AgentConfig::hooks
+agent/agent_config.rs	field	struct AgentConfig::roster
+agent/agent_config.rs	field	struct AgentConfig::schedule_repository
+agent/agent_config.rs	field	struct AgentConfig::skill_catalog
+agent/agent_config.rs	field	struct AgentConfig::slash_command_registry
+agent/agent_config.rs	field	struct AgentConfig::slash_commands_config
+agent/agent_config.rs	field	struct AgentConfig::workspace_service
+agent/agent_config.rs	fn	impl AgentConfig::build_delegation_meta
+agent/agent_config.rs	fn	impl AgentConfig::roster
+agent/agent_config.rs	fn	impl AgentConfig::workspace_service
+agent/agent_config_builder.rs	fn	impl AgentConfigBuilder::with_agent_mode_middleware
+agent/agent_config_builder.rs	fn	impl AgentConfigBuilder::with_context_management
+agent/agent_config_builder.rs	fn	impl AgentConfigBuilder::with_delegate_model_overrides
+agent/agent_config_builder.rs	fn	impl AgentConfigBuilder::with_delegation_wait_policy
+agent/agent_config_builder.rs	fn	impl AgentConfigBuilder::with_hooks
+agent/agent_config_builder.rs	fn	impl AgentConfigBuilder::with_limits
+agent/agent_config_builder.rs	fn	impl AgentConfigBuilder::with_schedule_repository
+agent/agent_config_builder.rs	fn	impl AgentConfigBuilder::with_skill_catalog
+agent/agent_config_builder.rs	fn	impl AgentConfigBuilder::with_slash_command_registry
+agent/agent_config_builder.rs	fn	impl AgentConfigBuilder::with_slash_commands_config
+agent/agent_config_builder.rs	fn	impl AgentConfigBuilder::with_workspace_service
+agent/builtin_tools/mod.rs	fn	builtin_tool_names
+agent/builtin_tools/mod.rs	mod	delegate
+agent/builtin_tools/mod.rs	mod	route_delegation_to_peer
+agent/builtin_tools/mod.rs	mod	use_remote_provider
+agent/builtin_tools/mod.rs	use	delegate::DelegateTool
+agent/builtin_tools/mod.rs	use	route_delegation_to_peer::RouteDelegationToPeerTool
+agent/builtin_tools/mod.rs	use	use_remote_provider::UseRemoteProviderTool
+agent/core.rs	enum	SnapshotPolicy
+agent/core.rs	enum	ToolPolicy
+agent/core.rs	field	struct SessionRuntime::announced_skill_problems
+agent/core.rs	field	struct SessionRuntime::skill_grants
+agent/core.rs	field	struct SessionRuntime::slash_project_root
+agent/core.rs	field	struct SessionRuntime::slash_registry
+agent/core.rs	fn	impl SessionRuntime::effective_slash_registry
+agent/execution/turn.rs	field	Turn::budget_warnings
+agent/execution/turn.rs	field	Turn::changed_paths
+agent/execution/turn.rs	field	Turn::delivery_budget
+agent/execution/turn.rs	field	Turn::history
+agent/execution/turn.rs	field	Turn::last_applied
+agent/execution/turn.rs	field	Turn::pending_notices
+agent/execution/turn.rs	field	Turn::request_overrides
+agent/execution/turn.rs	field	Turn::run_end_wait
+agent/execution/turn.rs	field	Turn::run_objective
+agent/execution/turn.rs	field	Turn::snapshot
+agent/execution/turn.rs	field	Turn::state
+agent/execution/turn.rs	field	Turn::stats
+agent/execution/turn.rs	field	Turn::suspended_delegations
+agent/execution/turn.rs	field	Turn::suspended_recovery
+agent/execution/turn.rs	field	TurnEnv::cancellation_token
+agent/execution/turn.rs	field	TurnEnv::cycle_accounting
+agent/execution/turn.rs	field	TurnEnv::event_sink
+agent/execution/turn.rs	field	TurnEnv::knowledge_store
+agent/execution/turn.rs	field	TurnEnv::model
+agent/execution/turn.rs	field	TurnEnv::phase_reporter
+agent/execution/turn.rs	field	TurnEnv::repository_knowledge
+agent/execution/turn.rs	field	TurnEnv::runtime
+agent/execution/turn.rs	field	TurnEnv::session_handle
+agent/execution/turn.rs	field	TurnEnv::session_id
+agent/execution/turn.rs	field	TurnEnv::steering
+agent/execution/turn.rs	field	TurnEnv::tool_config
+agent/execution/turn.rs	field	TurnEnv::tool_set
+agent/execution/turn.rs	field	TurnEnv::turn_id
+agent/execution/turn.rs	field	TurnEnv::turn_mode
+agent/execution/turn.rs	field	TurnEnv::workspace_query_bridge
+agent/handle/core.rs	fn	impl LocalAgentHandle::clear_scheduler_handle
+agent/handle/core.rs	fn	impl LocalAgentHandle::delegation_orchestrator
+agent/handle/core.rs	fn	impl LocalAgentHandle::scheduler
+agent/handle/core.rs	fn	impl LocalAgentHandle::start_scheduler
+agent/handle/session_config.rs	fn	impl LocalAgentHandle::build_delegation_meta
+agent/mcp.rs	fn	validate_mcp_server
+agent/messages.rs	field	struct ExtMethod::req
+agent/messages.rs	field	struct ExtNotification::notif
+agent/messages.rs	field	struct ForSession::message
+agent/messages.rs	field	struct ForSession::session_id
+agent/messages.rs	field	struct Prompt::pass
+agent/messages.rs	field	struct SubmitSessionInput::pass
+agent/messages.rs	field	struct SubscribeEvents::after_source_seq
+agent/messages.rs	field	struct SubscribeEvents::relay_actor_id
+agent/messages.rs	field	struct SubscribeEvents::relay_dht_name
+agent/messages.rs	field	struct SubscribeEvents::relay_ref
+agent/messages.rs	field	struct UnsubscribeEvents::relay_actor_id
+agent/messages.rs	field	struct UnsubscribeEvents::relay_dht_name
+agent/messages.rs	field	struct VerifyAttachment::relay_actor_id
+agent/messages.rs	field	struct VerifyAttachment::relay_dht_name
+agent/messages.rs	struct	ExtMethod
+agent/messages.rs	struct	ExtNotification
+agent/messages.rs	struct	ForSession
+agent/messages.rs	struct	GetSessionSlashRegistry
+agent/messages.rs	struct	ReloadSlashCommands
+agent/messages.rs	struct	SubscribeEvents
+agent/messages.rs	struct	UnsubscribeEvents
+agent/messages.rs	struct	VerifyAttachment
+agent/session_actor.rs	fn	impl SessionActor::with_mesh
+agent/session_actor.rs	fn	seed_loopback_peer_run
+agent/session_materializer.rs	field	struct PreparedSession::register_in_dht
+agent/session_materializer.rs	fn	impl SessionMaterializer::clear_mesh
+agent/session_materializer.rs	fn	impl SessionMaterializer::mesh
+agent/session_materializer.rs	fn	impl SessionMaterializer::set_mesh
+agent/session_registry.rs	field	struct RemoteAttachmentSnapshot::attachment_id
+agent/session_registry.rs	field	struct RemoteAttachmentSnapshot::matched_scope
+agent/session_registry.rs	field	struct RemoteAttachmentSnapshot::node_id
+agent/session_registry.rs	field	struct RemoteAttachmentSnapshot::outages
+agent/session_registry.rs	field	struct RemoteAttachmentSnapshot::peer_label
+agent/session_registry.rs	field	struct RemoteAttachmentSnapshot::relay_dht_name
+agent/session_registry.rs	field	struct RemoteAttachmentSnapshot::remote_actor_id
+agent/session_registry.rs	field	struct RemoteAttachmentSnapshot::session_ref
+agent/session_registry.rs	field	struct RemoteAttachmentSnapshot::unverified
+agent/session_registry.rs	field	struct SessionMaterializationOptions::attach_mesh_handle
+agent/session_registry.rs	field	struct SessionMaterializationOptions::register_in_dht
+agent/session_registry.rs	fn	impl SessionRegistry::remote_attachment
+agent/session_registry.rs	fn	impl SessionRegistry::remote_attachment_id
+agent/session_registry.rs	fn	impl SessionRegistry::set_mesh
+agent/session_registry.rs	struct	RemoteAttachmentSnapshot
+agent/session_registry.rs	struct	SessionMaterializationOptions
+control/notifications.rs	const	MODELS_CHANGED_REASON_REFRESH_COMPLETED
+control/notifications.rs	field	struct MeshJoinedNotification::peer_id
+control/notifications.rs	field	struct MeshJoinedNotification::transport
+control/notifications.rs	field	struct MeshLeftNotification::mesh_id
+control/notifications.rs	field	struct MeshLeftNotification::peer_id
+control/notifications.rs	field	struct MeshNodesChangedNotification::change
+control/notifications.rs	field	struct MeshNodesChangedNotification::peer_id
+control/notifications.rs	field	struct MeshPeerExpiredNotification::peer_id
+control/notifications.rs	field	struct ModelsChangedNotification::reason
+control/notifications.rs	field	struct SchedulesChangedNotification::change
+control/notifications.rs	field	struct SchedulesChangedNotification::node_id
+control/notifications.rs	field	struct SchedulesChangedNotification::schedule
+control/notifications.rs	field	struct SchedulesChangedNotification::schedule_public_id
+control/notifications.rs	field	struct SchedulesChangedNotification::session_id
+control/notifications.rs	field	struct SessionPlansChangedNotification::plans
+control/notifications.rs	field	struct SessionPlansChangedNotification::session_id
+control/notifications.rs	fn	announce_session_plans
+control/notifications.rs	struct	MeshJoinedNotification
+control/notifications.rs	struct	MeshLeftNotification
+control/notifications.rs	struct	MeshNodesChangedNotification
+control/notifications.rs	struct	MeshPeerExpiredNotification
+control/notifications.rs	struct	ModelsChangedNotification
+control/notifications.rs	struct	SchedulesChangedNotification
+control/notifications.rs	struct	SessionPlansChangedNotification
+extension/mod.rs	use	member_installer::MemberInstaller
+extension/mod.rs	use	model_source::{ModelSource, SourcedModel}
+extension/mod.rs	use	session_tools::SessionTools
+extension/model_source.rs	fn	trait ModelSource::models
+extension/stage.rs	fn	impl  StageCx<'a>::runtime
+middleware/factory.rs	static	MIDDLEWARE_REGISTRY
+middleware/middleware_driver.rs	fn	trait Middleware::supports_restricted_mesh
+middleware/mod.rs	mod	dedup_check
+middleware/mod.rs	mod	output_limit
+middleware/mod.rs	use	context::{ContextConfig, ContextMiddleware}
+middleware/mod.rs	use	dedup_check::{
+middleware/mod.rs	use	factory::{MIDDLEWARE_REGISTRY, MiddlewareFactory, MiddlewareRegistry, enabled_flag}
+middleware/mod.rs	use	limits::{LimitsConfig, LimitsMiddleware}
+middleware/mod.rs	use	modes::AgentModeMiddleware
+middleware/mod.rs	use	output_limit::{
+middleware/mod.rs	use	parallel_edit_guard::{ParallelEditGuard, ParallelEditGuardFactory, ParallelEditMode}
+middleware/mod.rs	use	presets::MiddlewarePresets
+middleware/state.rs	enum	WaitReason
+middleware/state.rs	field	struct WaitCondition::correlation_ids
+middleware/state.rs	field	struct WaitCondition::reason
+middleware/state.rs	fn	impl WaitCondition::delegation
+middleware/state.rs	fn	impl WaitCondition::merge
+middleware/state.rs	struct	WaitCondition
+send_agent.rs	fn	trait SendAgent::as_any
+session/mod.rs	mod	recipes
+session/provider.rs	field	struct ProviderRequest::model_pass
+session/provider.rs	fn	impl  ProviderRequest<'a>::with_model_pass
+session/provider.rs	fn	impl SessionProvider::recipes
+session/provider.rs	fn	impl SessionProvider::set_mesh
+session/provider.rs	fn	impl SessionProvider::set_mesh_fallback
+session/provider.rs	fn	impl SessionProvider::set_recipes
+session/provider.rs	fn	impl SessionProvider::with_mesh
+session/provider.rs	fn	impl SessionProvider::with_mesh_fallback
+session/run_reconcile.rs	field	mod tests::Fixture::_dirs
+session/run_reconcile.rs	field	mod tests::Fixture::config
+session/run_reconcile.rs	field	mod tests::Fixture::lease_root
+session/run_reconcile.rs	field	mod tests::Fixture::storage
+session/run_reconcile.rs	fn	mod tests::seed
+session/run_reconcile.rs	fn	mod tests::started
+session/run_reconcile.rs	mod	tests

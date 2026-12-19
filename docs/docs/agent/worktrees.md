@@ -363,7 +363,7 @@ result. Inspection (`result`) is read-only and never republishes live state.
 
 Every operation above is implemented once, as typed requests and responses
 plus a typed error enum (`querymt_agent::worktree::WorktreeOps`). The ACP
-extensions, the native `/worktree` command, the simple API and the Python
+extensions, the native `/worktree` command, the Rust API (`querymt_agent::api`) and the Python
 bindings are thin adapters over it, so ownership, lease and removal rules
 cannot drift between surfaces. Existing ACP JSON shapes are unchanged.
 

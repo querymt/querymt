@@ -1,0 +1,159 @@
+   Compiling querymt-remote v0.6.0 (/Users/wiking/.qmt/worktrees/f75e5920a7749002/01a28925-a9fa-7401-b6d3-194034b07926/crates/querymt-remote)
+   Compiling querymt-recipes v0.6.0 (/Users/wiking/.qmt/worktrees/f75e5920a7749002/01a28925-a9fa-7401-b6d3-194034b07926/crates/recipes)
+   Compiling querymt-agent-config v0.6.0 (/Users/wiking/.qmt/worktrees/f75e5920a7749002/01a28925-a9fa-7401-b6d3-194034b07926/crates/agent-config)
+   Compiling querymt-agent-kernel v0.6.0 (/Users/wiking/.qmt/worktrees/f75e5920a7749002/01a28925-a9fa-7401-b6d3-194034b07926/crates/agent-kernel)
+   Compiling querymt-agent-providers v0.6.0 (/Users/wiking/.qmt/worktrees/f75e5920a7749002/01a28925-a9fa-7401-b6d3-194034b07926/crates/agent-providers)
+warning: linker stderr: ld: __eh_frame section too large (max 16MB) to encode dwarf unwind offsets in compact unwind table, performance of exception handling might be affected
+  |
+  = note: `#[warn(linker_messages)]` on by default
+
+warning: `querymt-agent-providers` (lib test) generated 1 warning
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 37.32s
+────────────
+ Nextest run ID ebe4656c-d9f2-4036-90ce-a29bd8ee68e1 with nextest profile: default
+    Starting 143 tests across 1 binary
+        PASS [   0.017s] (  1/143) querymt-agent-providers auth::service::account::tests::response_bodies_are_not_shown_to_clients
+        PASS [   0.018s] (  2/143) querymt-agent-providers auth::mcp_labels::source_tests::profile_source_reads_back
+        PASS [   0.018s] (  3/143) querymt-agent-providers auth::mcp_labels::source_tests::server_of_provider_reads_mcp_provider_ids
+        PASS [   0.059s] (  4/143) querymt-agent-providers auth::service::account::tests::local_provider_is_unsupported
+        PASS [   0.062s] (  5/143) querymt-agent-providers auth::service::account::tests::missing_credential_is_unauthenticated
+        PASS [   0.044s] (  6/143) querymt-agent-providers auth::service::account::tests::unknown_provider_is_rejected
+        PASS [   0.011s] (  7/143) querymt-agent-providers auth::service::mcp::tests::auth_target_parses_once
+        PASS [   0.075s] (  8/143) querymt-agent-providers auth::service::account::tests::hanging_endpoint_times_out
+        PASS [   0.088s] (  9/143) querymt-agent-providers auth::service::account::tests::concurrent_callers_share_the_read_even_if_the_first_caller_leaves
+        PASS [   0.094s] ( 10/143) querymt-agent-providers auth::service::account::tests::every_configured_provider_gets_one_entry
+        PASS [   0.101s] ( 11/143) querymt-agent-providers auth::service::account::tests::an_in_flight_reply_cannot_repopulate_the_cache_after_an_auth_change
+        PASS [   0.041s] ( 12/143) querymt-agent-providers auth::service::mcp::tests::connector_url_in_the_auth_status
+        PASS [   0.121s] ( 13/143) querymt-agent-providers auth::service::account::tests::resolved_credential_reaches_the_factory
+        PASS [   0.110s] ( 14/143) querymt-agent-providers auth::service::account::tests::second_call_within_the_ttl_is_served_from_cache
+        PASS [   0.140s] ( 15/143) querymt-agent-providers auth::service::account::tests::one_failing_provider_does_not_hide_the_others
+        PASS [   0.147s] ( 16/143) querymt-agent-providers auth::service::account::tests::failed_reads_are_cached_until_the_cooldown_expires
+        PASS [   0.039s] ( 17/143) querymt-agent-providers auth::service::mcp::tests::status_lists_one_entry_per_oauth_server
+        PASS [   0.011s] ( 18/143) querymt-agent-providers auth::service::tests::auth_provider_names_include_registered_static_factories
+        PASS [   0.040s] ( 19/143) querymt-agent-providers auth::service::mcp::tests::unknown_or_non_oauth_server_is_rejected
+        PASS [   0.040s] ( 20/143) querymt-agent-providers auth::service::mcp::tests::unknown_server_is_a_user_error_with_a_readable_message
+        PASS [   0.011s] ( 21/143) querymt-agent-providers auth::service::tests::callback_listener_port_follows_provider_declarations
+        PASS [   0.191s] ( 22/143) querymt-agent-providers auth::service::account::tests::auth_mutation_invalidates_the_cache
+        PASS [   0.182s] ( 23/143) querymt-agent-providers auth::service::mcp::tests::another_owner_cannot_complete_the_flow
+        PASS [   0.130s] ( 24/143) querymt-agent-providers auth::service::mcp::tests::logout_clears_credentials
+        PASS [   0.106s] ( 25/143) querymt-agent-providers auth::service::mcp::tests::pasting_a_bare_code_explains_that_the_full_url_is_needed
+        PASS [   0.088s] ( 26/143) querymt-agent-providers auth::service::mcp::tests::refused_registration_reports_the_step_and_marks_the_span
+        PASS [   0.107s] ( 27/143) querymt-agent-providers auth::service::mcp::tests::redirect_uri_is_stable_across_logins
+        PASS [   0.178s] ( 28/143) querymt-agent-providers auth::service::mcp::tests::login_makes_the_server_available_to_later_sessions_only
+        PASS [   0.053s] ( 29/143) querymt-agent-providers ext_recipes::tests::add_after_preview
+        PASS [   0.058s] ( 30/143) querymt-agent-providers ext_models::tests::model_catalog_refresh_is_announced_to_every_transport_once
+        PASS [   0.053s] ( 31/143) querymt-agent-providers ext_recipes::tests::artifact_no_recipe_pins
+        PASS [   0.058s] ( 32/143) querymt-agent-providers ext_recipes::tests::catalog_fetched_in_the_background
+        PASS [   0.053s] ( 33/143) querymt-agent-providers ext_recipes::tests::confirmation_required
+        PASS [   0.071s] ( 34/143) querymt-agent-providers ext_models::tests::models_or_enumerate_local_enumerates_the_local_models_when_the_inventory_is_empty
+        PASS [   0.054s] ( 35/143) querymt-agent-providers ext_recipes::tests::document_changed_since_the_preview
+        PASS [   0.189s] ( 36/143) querymt-agent-providers auth::service::mcp::tests::loopback_login_stores_credentials_and_reports_connected
+        PASS [   0.059s] ( 37/143) querymt-agent-providers ext_recipes::tests::id_already_saved
+        PASS [   0.045s] ( 38/143) querymt-agent-providers ext_recipes::tests::installed_extension_does_not_keep_its_provider_alive
+        PASS [   0.055s] ( 39/143) querymt-agent-providers ext_recipes::tests::preview_of_a_recipe_url
+        PASS [   0.056s] ( 40/143) querymt-agent-providers ext_recipes::tests::link_of_a_saved_recipe
+        PASS [   0.054s] ( 41/143) querymt-agent-providers ext_recipes::tests::preview_of_an_invalid_recipe
+        PASS [   0.012s] ( 42/143) querymt-agent-providers log_target_tests::env_logger_filters_match_providers_targets
+        PASS [   0.056s] ( 43/143) querymt-agent-providers ext_recipes::tests::preview_without_the_provider
+        PASS [   0.134s] ( 44/143) querymt-agent-providers auth::service::tests::static_auth_status_and_mutations_use_only_test_owned_credentials
+        PASS [   0.060s] ( 45/143) querymt-agent-providers ext_recipes::tests::remove_a_catalog_recipe
+        PASS [   0.014s] ( 46/143) querymt-agent-providers log_target_tests::providers_log_targets_keep_querymt_agent_prefix
+        PASS [   0.057s] ( 47/143) querymt-agent-providers ext_recipes::tests::targets_of_a_pinned_recipe
+        PASS [   0.063s] ( 48/143) querymt-agent-providers ext_recipes::tests::recipe_file_added_by_hand
+        PASS [   0.060s] ( 49/143) querymt-agent-providers ext_recipes::tests::remove_a_saved_recipe
+        PASS [   0.055s] ( 50/143) querymt-agent-providers ext_recipes::tests::targets_of_a_recipe_two_providers_run
+        PASS [   0.013s] ( 51/143) querymt-agent-providers log_target_tests::tracing_env_filters_match_providers_targets
+        PASS [   0.058s] ( 52/143) querymt-agent-providers ext_recipes::tests::trust_after_confirmation
+        PASS [   0.057s] ( 53/143) querymt-agent-providers ext_recipes::tests::trust_without_confirmation
+        PASS [   0.047s] ( 54/143) querymt-agent-providers model_inventory::tests::get_snapshot_span_is_exported_only_at_debug_level
+        PASS [   0.042s] ( 55/143) querymt-agent-providers model_inventory::tests::local_refresh_reserves_invalidated_follow_up_before_spawning
+        PASS [   0.048s] ( 56/143) querymt-agent-providers model_inventory::tests::invalidation_during_local_refresh_publishes_the_latest_catalog
+        PASS [   0.043s] ( 57/143) querymt-agent-providers model_inventory::tests::listing_failures_are_reported_per_provider_until_a_refresh_succeeds
+        PASS [   0.045s] ( 58/143) querymt-agent-providers model_inventory::tests::test_background_refresh_updates_snapshot
+        PASS [   0.044s] ( 59/143) querymt-agent-providers model_inventory::tests::test_clone_shares_snapshots
+        PASS [   0.047s] ( 60/143) querymt-agent-providers model_inventory::tests::remote_invalidation_keeps_snapshot_visible
+        PASS [   0.048s] ( 61/143) querymt-agent-providers model_inventory::tests::test_clone_shares_state_with_original
+        PASS [   0.013s] ( 62/143) querymt-agent-providers model_registry::tests::cached_files_under_a_patched_build
+        PASS [   0.063s] ( 63/143) querymt-agent-providers model_inventory::tests::model_endpoints_publish_availability_with_the_same_snapshot_and_clear_it_with_mesh
+        PASS [   0.013s] ( 64/143) querymt-agent-providers model_registry::tests::cached_gguf_uses_factory_eligibility_and_binding_identity
+        PASS [   0.013s] ( 65/143) querymt-agent-providers model_registry::tests::dedupe_models_source_priority
+        PASS [   0.012s] ( 66/143) querymt-agent-providers model_registry::tests::model_entry_id_parses_provider_and_model
+        PASS [   0.012s] ( 67/143) querymt-agent-providers model_registry::tests::model_entry_serialization_shape
+        PASS [   0.042s] ( 68/143) querymt-agent-providers model_inventory::tests::test_snapshot_returns_immediately
+        PASS [   0.043s] ( 69/143) querymt-agent-providers model_inventory::tests::test_invalidate_clears_snapshot
+        PASS [   0.011s] ( 70/143) querymt-agent-providers model_registry::tests::model_entry_with_node_serialization
+        PASS [   0.046s] ( 71/143) querymt-agent-providers model_inventory::tests::test_remote_updated_at_set_after_refresh
+        PASS [   0.012s] ( 72/143) querymt-agent-providers model_registry::tests::registry_invalidate_clears_caches
+        PASS [   0.044s] ( 73/143) querymt-agent-providers model_inventory::tests::waiting_refresh_snapshot_returns_the_refreshed_catalog
+        PASS [   0.058s] ( 74/143) querymt-agent-providers model_inventory::tests::test_refresh_handle_wait_returns_after_completion_even_if_wait_starts_late
+        PASS [   0.055s] ( 75/143) querymt-agent-providers recipe_downloads::tests::download_fails
+        PASS [   0.058s] ( 76/143) querymt-agent-providers recipe_downloads::tests::download_completes
+        PASS [   0.059s] ( 77/143) querymt-agent-providers recipe_downloads::tests::download_fetches_the_pinned_artifact_first
+        PASS [   0.069s] ( 78/143) querymt-agent-providers recipe_downloads::tests::client_connects_during_a_download
+        PASS [   0.152s] ( 79/143) querymt-agent-providers model_inventory::tests::test_concurrent_refresh_dedup
+        PASS [   0.143s] ( 80/143) querymt-agent-providers model_inventory::tests::test_debounce_prevents_rapid_refresh
+        PASS [   0.102s] ( 81/143) querymt-agent-providers recipe_downloads::tests::cancel_a_running_download
+        PASS [   0.050s] ( 82/143) querymt-agent-providers recipe_downloads::tests::progress_during_a_download
+        PASS [   0.051s] ( 83/143) querymt-agent-providers recipe_downloads::tests::fetched_artifact_reports_another_type
+        PASS [   0.110s] ( 84/143) querymt-agent-providers recipe_downloads::tests::cancel_when_nothing_downloads
+        PASS [   0.102s] ( 85/143) querymt-agent-providers recipe_downloads::tests::download_for_an_untrusted_pin
+        PASS [   0.049s] ( 86/143) querymt-agent-providers recipe_downloads::tests::second_recipe_while_one_downloads
+        PASS [   0.103s] ( 87/143) querymt-agent-providers recipe_downloads::tests::download_of_a_ready_recipe
+        PASS [   0.448s] ( 88/143) querymt-agent-providers auth::service::mcp::tests::loopback_redirect_without_issuer_is_refused
+        PASS [   0.454s] ( 89/143) querymt-agent-providers auth::service::mcp::tests::loopback_redirect_with_a_foreign_issuer_is_refused
+        PASS [   0.057s] ( 90/143) querymt-agent-providers recipe_downloads::tests::start_a_download
+        PASS [   0.017s] ( 91/143) querymt-agent-providers recipes::list_tests::covered_cached_file
+        PASS [   0.017s] ( 92/143) querymt-agent-providers recipes::list_tests::covering_recipe_lacks_its_projector
+        PASS [   0.048s] ( 93/143) querymt-agent-providers recipes::list_tests::build_recipe_listed_only_under_its_build
+        PASS [   0.049s] ( 94/143) querymt-agent-providers recipes::list_tests::build_configured_after_a_pin_was_trusted
+        PASS [   0.196s] ( 95/143) querymt-agent-providers model_inventory::tests::test_stale_detection
+        PASS [   0.046s] ( 96/143) querymt-agent-providers recipes::list_tests::cached_file_under_another_engine
+        PASS [   0.046s] ( 97/143) querymt-agent-providers recipes::list_tests::cached_file_under_llama_cpp
+        PASS [   0.015s] ( 98/143) querymt-agent-providers recipes::list_tests::recipe_that_is_not_downloaded
+        PASS [   0.016s] ( 99/143) querymt-agent-providers recipes::list_tests::recipe_that_does_not_fit
+        PASS [   0.046s] (100/143) querymt-agent-providers recipes::list_tests::llama_cpp_provider_not_configured
+        PASS [   0.015s] (101/143) querymt-agent-providers recipes::list_tests::recipe_with_one_variant
+        PASS [   0.103s] (102/143) querymt-agent-providers recipe_downloads::tests::volume_too_full
+        PASS [   0.044s] (103/143) querymt-agent-providers recipes::list_tests::pinned_recipe_not_yet_trusted
+        PASS [   0.052s] (104/143) querymt-agent-providers recipes::list_tests::pinned_recipe_under_a_host_added_provider
+        PASS [   0.057s] (105/143) querymt-agent-providers recipes::list_tests::no_cached_files_under_a_host_added_provider
+        PASS [   0.053s] (106/143) querymt-agent-providers recipes::list_tests::recipe_a_build_does_not_support
+        PASS [   0.053s] (107/143) querymt-agent-providers recipes::list_tests::recipe_on_a_configured_provider
+        PASS [   0.016s] (108/143) querymt-agent-providers recipes::pin_tests::profile_with_locked_providers
+        PASS [   0.052s] (109/143) querymt-agent-providers recipes::list_tests::recipe_under_two_providers
+        PASS [   0.047s] (110/143) querymt-agent-providers recipes::pin_tests::artifact_reports_another_type
+        PASS [   0.051s] (111/143) querymt-agent-providers recipes::pin_tests::confirmed_unsigned_artifact_loads
+        PASS [   0.158s] (112/143) querymt-agent-providers recipes::cached_tests::cached_file_with_a_ready_recipe
+        PASS [   0.151s] (113/143) querymt-agent-providers recipes::cached_tests::profile_model_keeps_its_parameters
+        PASS [   0.055s] (114/143) querymt-agent-providers recipes::pin_tests::signature_no_longer_verifies_at_load
+        PASS [   0.165s] (115/143) querymt-agent-providers recipes::cached_tests::cached_file_without_a_recipe
+        PASS [   0.053s] (116/143) querymt-agent-providers recipes::select_tests::provider_of_another_type_is_refused
+        PASS [   0.084s] (117/143) querymt-agent-providers recipes::select_tests::delegate_whose_model_is_a_recipe
+        PASS [   0.058s] (118/143) querymt-agent-providers recipes::select_tests::recipe_on_another_node
+        PASS [   0.060s] (119/143) querymt-agent-providers recipes::select_tests::recipe_the_build_does_not_support_is_refused
+        PASS [   0.171s] (120/143) querymt-agent-providers recipes::pin_tests::pin_without_trust_is_not_handed_to_the_mesh_fallback
+        PASS [   0.172s] (121/143) querymt-agent-providers recipes::pin_tests::trust_withdrawn_while_a_session_uses_the_pin
+        PASS [   0.179s] (122/143) querymt-agent-providers recipes::pin_tests::session_on_a_pin_without_trust_fails_with_the_explanation
+        PASS [   0.186s] (123/143) querymt-agent-providers recipes::pin_tests::session_on_a_pinned_build_loaded_later
+        PASS [   0.051s] (124/143) querymt-agent-providers recipes::select_tests::unknown_recipe_id
+        PASS [   0.181s] (125/143) querymt-agent-providers recipes::select_tests::model_option_after_picking_a_recipe
+        PASS [   0.171s] (126/143) querymt-agent-providers recipes::select_tests::provider_options_the_recipe_does_not_set_are_kept
+        PASS [   0.174s] (127/143) querymt-agent-providers recipes::select_tests::reasoning_effort_is_kept
+        PASS [   0.014s] (128/143) querymt-agent-providers recipes::selector_tests::model_id_with_build_type_selects_the_recipe
+        PASS [   0.062s] (129/143) querymt-agent-providers recipes::select_tests::unknown_variant_lists_the_variants
+        PASS [   0.053s] (130/143) querymt-agent-providers recipes::select_tests::untrusted_pin_is_refused
+        PASS [   0.179s] (131/143) querymt-agent-providers recipes::select_tests::recipe_changed_and_picked_again
+        PASS [   0.167s] (132/143) querymt-agent-providers recipes::select_tests::recipe_removed_while_a_session_uses_it
+        PASS [   0.055s] (133/143) querymt-agent-providers recipes::select_tests::weights_are_missing
+        PASS [   0.165s] (134/143) querymt-agent-providers recipes::select_tests::session_loaded_later
+        PASS [   0.054s] (135/143) querymt-agent-providers served_tests::capabilities_list_the_recipe_methods
+        PASS [   0.048s] (136/143) querymt-agent-providers served_tests::every_served_method_is_registered
+        PASS [   0.049s] (137/143) querymt-agent-providers served_tests::moved_methods_keep_their_invalid_params_answer
+        PASS [   0.184s] (138/143) querymt-agent-providers recipes::select_tests::session_runs_the_recipes_options
+        PASS [   0.080s] (139/143) querymt-agent-providers tests::a_derived_member_lists_the_models_of_its_sources
+        PASS [   0.159s] (140/143) querymt-agent-providers recipes::select_tests::variant_is_applied
+        PASS [   0.152s] (141/143) querymt-agent-providers recipes::select_tests::window_announcement_keeps_the_recipe_id
+        PASS [   1.240s] (142/143) querymt-agent-providers auth::service::account::tests::refresh_bypasses_the_cache
+        PASS [   0.926s] (143/143) querymt-agent-providers recipe_downloads::tests::progress_is_throttled_and_the_final_one_is_sent
+────────────
+     Summary [   1.395s] 143 tests run: 143 passed, 0 skipped

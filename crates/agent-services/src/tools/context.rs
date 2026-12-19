@@ -8,15 +8,7 @@ use crate::tools::read_scope::ReadScope;
 pub use crate::tools::tool::Tool;
 pub use crate::tools::tool_context::ToolContext;
 
-/// Capability requirements that tools may need
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
-#[non_exhaustive]
-pub enum CapabilityRequirement {
-    /// Requires filesystem access (cwd must be set).
-    Filesystem,
-    /// Mutates durable session control-plane state.
-    SessionState,
-}
+pub use querymt_agent_core::delegation::capability::CapabilityRequirement;
 
 /// One selectable choice of a structured question.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

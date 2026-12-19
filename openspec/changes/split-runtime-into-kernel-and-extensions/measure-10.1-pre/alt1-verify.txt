@@ -1,0 +1,1 @@
+info: querymt-workspace-hack works correctly

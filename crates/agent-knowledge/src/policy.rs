@@ -11,7 +11,10 @@
 //! that are actually available, and frames repository text as evidence.
 
 /// Tools that must both be usable for the policy to be offered.
-pub const REQUIRED_TOOLS: [&str; 2] = ["repo_knowledge_query", "repo_knowledge_get"];
+pub const REQUIRED_TOOLS: [&str; 2] = ["repo_knowledge_query", GET_TOOL];
+
+/// The fetch tool: cards name it only when it is registered and allowed.
+pub const GET_TOOL: &str = "repo_knowledge_get";
 
 /// The stable policy text.
 pub const RETRIEVAL_POLICY: &str = "\

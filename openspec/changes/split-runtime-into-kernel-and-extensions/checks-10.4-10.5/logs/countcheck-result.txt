@@ -1,0 +1,28 @@
+== raw16: listed     6279 baseline     4173
+--- missing (in baseline, not listed)
+clear_allowed_tools_serializes
+clear_denied_tools_serializes
+delegate_assignment_ext_requests_register_session_ownership
+set_allowed_tools_serializes
+set_denied_tools_serializes
+set_provider_message_serializes
+set_tool_policy_serializes
+test_ext_method_returns_null
+test_ext_notification_succeeds
+test_subscribe_events_reemits_workspace_index_ready_if_already_ready
+test_subscribe_events_without_relay_in_dht_returns_error
+--- added (listed, not in baseline):     2117
+== raw: listed     6957 baseline     4173
+--- missing (in baseline, not listed)
+clear_allowed_tools_serializes
+clear_denied_tools_serializes
+delegate_assignment_ext_requests_register_session_ownership
+set_allowed_tools_serializes
+set_denied_tools_serializes
+set_provider_message_serializes
+set_tool_policy_serializes
+test_ext_method_returns_null
+test_ext_notification_succeeds
+test_subscribe_events_reemits_workspace_index_ready_if_already_ready
+test_subscribe_events_without_relay_in_dht_returns_error
+--- added (listed, not in baseline):     2795

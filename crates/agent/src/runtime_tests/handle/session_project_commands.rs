@@ -13,7 +13,7 @@ use super::worktree_slash_commands::{
 use super::*;
 
 struct ProjectCommandsFixture {
-    handle: Arc<LocalAgentHandle>,
+    handle: Arc<AgentRuntime>,
     storage: std::sync::Arc<crate::session::sqlite_storage::SqliteStorage>,
     _plugin_dir: tempfile::TempDir,
 }
@@ -33,8 +33,33 @@ async fn project_commands_fixture(
     agent_registry: crate::slash_commands::SlashCommandRegistry,
     slash_config: Option<crate::config::SlashCommandsConfig>,
 ) -> ProjectCommandsFixture {
-    let (builder, storage, plugin_dir) = slash_builder(agent_registry, slash_config).await;
-    let handle = Arc::new(LocalAgentHandle::from_config(Arc::new(builder.build())));
+    project_commands_fixture_watching(agent_registry, slash_config, None).await
+}
+
+/// [`project_commands_fixture`] whose skills extension also watches a global
+/// command folder once started, as the one `AgentBuilder::build` lists.
+async fn project_commands_fixture_watching(
+    agent_registry: crate::slash_commands::SlashCommandRegistry,
+    slash_config: Option<crate::config::SlashCommandsConfig>,
+    global_watch: Option<querymt_agent_skills::extension::GlobalCommandsWatch>,
+) -> ProjectCommandsFixture {
+    let (builder, mut setup, storage, plugin_dir) =
+        slash_builder(agent_registry, slash_config).await;
+    let watching = global_watch.is_some();
+    setup.global_watch = global_watch;
+    let handle = Arc::new(
+        crate::local_handle_with_extensions(
+            Arc::new(builder.build()),
+            vec![querymt_agent_skills::extension::factory(setup)],
+        )
+        .0,
+    );
+    if watching {
+        handle
+            .start_extensions()
+            .await
+            .expect("start the extensions");
+    }
     ProjectCommandsFixture {
         handle,
         storage,
@@ -394,13 +419,16 @@ fn startup_registry(
 /// A fixture whose agent watches `global` the way a built agent does.
 async fn global_fixture(global: &Path) -> ProjectCommandsFixture {
     let config = global_config(global);
-    let f = project_commands_fixture(startup_registry(&config), Some(config.clone())).await;
-    crate::agent::slash_reload::watch_global_commands(&f.handle, global.to_path_buf(), move || {
-        startup_registry(&config)
-    })
+    let watched = config.clone();
+    project_commands_fixture_watching(
+        startup_registry(&config),
+        Some(config),
+        Some(querymt_agent_skills::extension::GlobalCommandsWatch {
+            dir: global.to_path_buf(),
+            rebuild: Box::new(move || startup_registry(&watched)),
+        }),
+    )
     .await
-    .expect("watch the global folder");
-    f
 }
 
 #[tokio::test]
@@ -658,4 +686,46 @@ async fn ignored_commands_folder_is_read_on_open() {
             .contains("EXPLAIN: now")
     );
     f.handle.shutdown().await;
+}
+
+/// A session advertises exactly the commands it expands (design D6,
+/// `CommandCatalog` and `PromptExpansion`), and a reload changes both
+/// together (task 7.4a point 3).
+#[tokio::test]
+async fn every_advertised_command_expands_and_a_reload_changes_both_together() {
+    let f = project_commands_fixture(
+        crate::slash_commands::SlashCommandRegistry::new(),
+        Some(project_slash_config()),
+    )
+    .await;
+    let folder = tempfile::TempDir::new().unwrap();
+    write_command(folder.path(), "alpha", "ALPHA: $ARGUMENTS");
+    write_command(folder.path(), "beta", "BETA: $ARGUMENTS");
+    let session = open_session(&f, folder.path()).await;
+
+    async fn advertised_expand(f: &ProjectCommandsFixture, session: &str, expected: &[&str]) {
+        let mut names: Vec<String> = catalog_names(f, session)
+            .await
+            .into_iter()
+            .filter(|name| name != "compact")
+            .collect();
+        names.sort();
+        assert_eq!(names, expected);
+        for name in &names {
+            let text = format!("/{name} x");
+            let stored = expanded(f, session, &text).await;
+            assert!(
+                stored.contains(&format!("{}: x", name.to_uppercase())),
+                "/{name} is advertised and must expand: {stored}"
+            );
+        }
+    }
+
+    advertised_expand(&f, &session, &["alpha", "beta"]).await;
+
+    write_command(folder.path(), "gamma", "GAMMA: $ARGUMENTS");
+    std::fs::remove_file(folder.path().join(".qmt/commands/beta.md")).unwrap();
+    f.handle.reload_slash_commands().await;
+
+    advertised_expand(&f, &session, &["alpha", "gamma"]).await;
 }

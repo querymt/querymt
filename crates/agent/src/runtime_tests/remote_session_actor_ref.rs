@@ -1,33 +1,40 @@
-//! Module E — `SessionActorRef::Remote` variant tests.
+//! Module E — `RemoteSession` (the remote `SessionEndpoint`) tests.
 //!
-//! Exercises every method on `SessionActorRef::Remote` by:
+//! Exercises every method on `RemoteSession` by:
 //! 1. Bootstrapping the shared test mesh.
 //! 2. Spawning a `SessionActor` locally.
 //! 3. Registering it in the DHT under `"session::test-{uuid}"`.
 //! 4. Resolving it back via `RemoteActorRef::lookup`.
-//! 5. Wrapping in `SessionActorRef::Remote { actor_ref, peer_label }`.
+//! 5. Wrapping in `RemoteSession { actor_ref, peer_label, .. }`.
 //! 6. Asserting behaviour.
 
 #[cfg(all(test, feature = "remote"))]
 #[allow(clippy::module_inception)]
 mod session_actor_ref_remote_tests {
+    #[cfg(feature = "remote")]
+    use querymt_agent_mesh::RemoteMeshExt as _;
+    #[cfg(feature = "remote")]
+    use querymt_agent_mesh::SessionProviderMeshExt as _;
     use std::collections::HashMap;
 
     use kameo::actor::Spawn;
     use querymt::LLMParams;
 
     use crate::agent::core::{AgentMode, SessionRuntime};
-    use crate::agent::remote::SessionActorRef;
     use crate::agent::remote::test_helpers::fixtures::{AgentConfigFixture, get_test_mesh};
     use crate::agent::session_actor::SessionActor;
+    use querymt_agent_kernel::extension::SessionEndpoint;
 
-    /// Set up a remote `SessionActorRef` for one test.
+    /// Set up a remote `std::sync::Arc<crate::agent::remote::RemoteSession>` for one test.
     ///
-    /// Returns `(SessionActorRef::Remote, uuid_string)`.  Keeps the local
+    /// Returns `(RemoteSession, local actor ref)`.  Keeps the local
     /// `SessionActor` alive via the returned `ActorRef`.
     async fn remote_session_ref(
         label: &str,
-    ) -> (SessionActorRef, kameo::actor::ActorRef<SessionActor>) {
+    ) -> (
+        std::sync::Arc<crate::agent::remote::RemoteSession>,
+        kameo::actor::ActorRef<SessionActor>,
+    ) {
         let (session_ref, local_ref, _config, _session_id) =
             remote_session_ref_with_host(label).await;
         (session_ref, local_ref)
@@ -38,9 +45,9 @@ mod session_actor_ref_remote_tests {
     async fn remote_session_ref_with_host(
         label: &str,
     ) -> (
-        SessionActorRef,
+        std::sync::Arc<crate::agent::remote::RemoteSession>,
         kameo::actor::ActorRef<SessionActor>,
-        std::sync::Arc<crate::agent::agent_config::AgentConfig>,
+        std::sync::Arc<crate::agent::agent_config::KernelContext>,
         String,
     ) {
         let f = AgentConfigFixture::new().await;
@@ -52,7 +59,7 @@ mod session_actor_ref_remote_tests {
     async fn remote_session_ref_with_storage(
         label: &str,
     ) -> (
-        SessionActorRef,
+        std::sync::Arc<crate::agent::remote::RemoteSession>,
         kameo::actor::ActorRef<SessionActor>,
         std::sync::Arc<crate::session::sqlite_storage::SqliteStorage>,
         String,
@@ -67,12 +74,12 @@ mod session_actor_ref_remote_tests {
     /// return a remote ref to it.
     async fn remote_session_ref_for_config(
         label: &str,
-        config: std::sync::Arc<crate::agent::agent_config::AgentConfig>,
+        config: std::sync::Arc<crate::agent::agent_config::KernelContext>,
         model: &str,
     ) -> (
-        SessionActorRef,
+        std::sync::Arc<crate::agent::remote::RemoteSession>,
         kameo::actor::ActorRef<SessionActor>,
-        std::sync::Arc<crate::agent::agent_config::AgentConfig>,
+        std::sync::Arc<crate::agent::agent_config::KernelContext>,
         String,
     ) {
         let mesh = get_test_mesh().await;
@@ -101,8 +108,8 @@ mod session_actor_ref_remote_tests {
         // A host-side session actor carries the mesh: SubscribeEvents resolves
         // the event relay through it (mirrors production hosts).
         let host_config = config.clone();
-        let actor =
-            SessionActor::new(config, session_id.clone(), runtime).with_mesh(Some(mesh.clone()));
+        let actor = SessionActor::new(config, session_id.clone(), runtime);
+        host_config.provider.set_mesh(Some(mesh.clone()));
         let local_ref = SessionActor::spawn(actor);
         local_ref.wait_for_startup().await;
 
@@ -110,24 +117,33 @@ mod session_actor_ref_remote_tests {
             &crate::agent::remote::scope::MeshScopeId::lan_default(),
             &session_id,
         );
-        mesh.register_actor(local_ref.clone(), dht_name.clone())
-            .await;
+        let gateway = crate::agent::remote::test_helpers::fixtures::serve_session_with_events(
+            mesh,
+            &local_ref,
+            &host_config,
+            &session_id,
+            Some(host_config.event_sink.fanout().clone()),
+        );
+        mesh.register_actor(gateway, dht_name.clone()).await;
 
         // Give DHT a moment to propagate (same-process, should be instant).
         tokio::time::sleep(std::time::Duration::from_millis(20)).await;
 
-        let remote_ref = kameo::actor::RemoteActorRef::<SessionActor>::lookup(&*dht_name)
-            .await
-            .expect("DHT lookup succeeded")
-            .unwrap_or_else(|| panic!("session '{}' not found in DHT", dht_name));
+        let remote_ref = kameo::actor::RemoteActorRef::<
+            crate::agent::remote::session_gateway::SessionGateway,
+        >::lookup(&*dht_name)
+        .await
+        .expect("DHT lookup succeeded")
+        .unwrap_or_else(|| panic!("session '{}' not found in DHT", dht_name));
 
-        let session_ref = SessionActorRef::Remote(crate::agent::remote::RemoteSession {
-            actor_ref: remote_ref,
-            peer_label: label.to_string(),
-            remote_node_id: Some(mesh.peer_id().to_string()),
-            mesh: Some(std::sync::Arc::new(mesh.clone())),
-            session_id: session_id.clone(),
-        });
+        let session_ref: std::sync::Arc<crate::agent::remote::RemoteSession> =
+            std::sync::Arc::new(crate::agent::remote::RemoteSession {
+                actor_ref: remote_ref,
+                peer_label: label.to_string(),
+                remote_node_id: Some(mesh.peer_id().to_string()),
+                mesh: Some(std::sync::Arc::new(mesh.clone())),
+                session_id: session_id.clone(),
+            });
 
         (session_ref, local_ref, host_config, session_id)
     }
@@ -135,8 +151,16 @@ mod session_actor_ref_remote_tests {
     /// The host session runs a turn of the loopback peer: a peer reaches the
     /// pending interactions of a session only while its own turn runs. The
     /// fixture registers interactions under the returned run id.
-    async fn seed_peer_run(local: &kameo::actor::ActorRef<SessionActor>) -> String {
-        crate::agent::session_actor::seed_loopback_peer_run(local, get_test_mesh().await).await
+    async fn seed_peer_run(
+        local: &kameo::actor::ActorRef<SessionActor>,
+        context: &std::sync::Arc<querymt_agent_kernel::agent::agent_config::KernelContext>,
+    ) -> String {
+        crate::agent::remote::test_helpers::seed_loopback_peer_run(
+            local,
+            context,
+            get_test_mesh().await,
+        )
+        .await
     }
 
     // ── E.1 ──────────────────────────────────────────────────────────────────
@@ -189,7 +213,9 @@ mod session_actor_ref_remote_tests {
             .with_tool_registry(tools)
             .build(),
         );
-        let fixture = TestAgent::new().await;
+        let fixture = TestAgent::new()
+            .await
+            .with_extensions(querymt_agent_mesh::extension::factories());
         let local_control = fixture
             .storage
             .session_store()
@@ -200,18 +226,18 @@ mod session_actor_ref_remote_tests {
             remote_session_ref_for_config("status-owner", config, "mock-model").await;
         let mesh = get_test_mesh().await;
         fixture.handle.set_mesh(mesh.clone());
-        let owner_handle = crate::agent::LocalAgentHandle::from_config(owner_config.clone());
-        owner_handle
-            .registry
-            .lock()
-            .await
-            .insert(sid.clone(), SessionActorRef::Local(local.clone()));
+        let owner_handle = crate::local_handle(owner_config.clone());
+        owner_handle.registry.lock().await.insert(
+            sid.clone(),
+            crate::agent::local_endpoint::test_endpoint(local.clone(), &owner_config),
+        );
         let manager = crate::agent::remote::RemoteNodeManager::spawn(
             crate::agent::remote::RemoteNodeManager::new(
                 owner_config.clone(),
                 owner_handle.registry.clone(),
+                std::sync::Arc::new(crate::agent::SessionMaterializer::new(owner_config.clone())),
                 Some(mesh.clone()),
-                owner_handle.scheduler_handle.clone(),
+                owner_handle.ports().schedule_control().cloned(),
             )
             .with_node_name("status-owner".to_string()),
         );
@@ -597,18 +623,9 @@ mod session_actor_ref_remote_tests {
         let (session_ref, _local, _config, session_id) = remote_session_ref_with_host("e8").await;
         let mesh = get_test_mesh().await;
 
-        // Phase-5 contract: a relay name that is not published in the DHT must
-        // fail the subscription instead of silently reporting a connected
-        // event path (plan §5).
-        let missing_name = dht_name::event_relay("remote-e-e8-missing", mesh.peer_id());
-        let missing = session_ref.subscribe_events(98, missing_name).await;
-        assert!(
-            missing.is_err(),
-            "unregistered relay must fail subscription"
-        );
-
-        // Happy path through the retained DHT fallback: publish a real relay
-        // under the name and roundtrip subscribe/unsubscribe.
+        // Publish a real relay under the name and roundtrip subscribe/unsubscribe
+        // with a direct reference to it (a subscription without one is refused:
+        // task 4.5).
         let storage = Arc::new(
             SqliteStorage::connect(":memory:".into())
                 .await
@@ -636,7 +653,11 @@ mod session_actor_ref_remote_tests {
         // be the relay's own.
         let relay_id = relay_ref.id().sequence_id();
         let result = session_ref
-            .subscribe_events(relay_id, relay_dht_name.clone())
+            .subscribe_events_direct(
+                relay_id,
+                relay_ref.clone().into_remote_ref().await,
+                relay_dht_name.clone(),
+            )
             .await;
         assert!(
             result.is_ok(),
@@ -673,7 +694,9 @@ mod session_actor_ref_remote_tests {
             .returning(|_, _| Ok(MockChatResponse::text_only("remote hello").into()));
         mock.expect_chat()
             .returning(|_| Ok(MockChatResponse::text_only("remote hello").into()));
-        let host = TestAgent::with_mock_provider(SharedLlmProvider::new(mock, vec![])).await;
+        let host = TestAgent::with_mock_provider(SharedLlmProvider::new(mock, vec![]))
+            .await
+            .with_extensions(querymt_agent_mesh::extension::factories());
         let (session_ref, _local, host_config, session_id) =
             remote_session_ref_for_config("e11", host.config.clone(), "mock-model").await;
         let mut events = host_config.event_sink.fanout().subscribe();
@@ -745,7 +768,9 @@ mod session_actor_ref_remote_tests {
         mock.expect_chat().returning(move |_| reply());
         mock.expect_chat_with_tools()
             .returning(move |_, _| response());
-        let owner = TestAgent::with_mock_provider(SharedLlmProvider::new(mock, vec![])).await;
+        let owner = TestAgent::with_mock_provider(SharedLlmProvider::new(mock, vec![]))
+            .await
+            .with_extensions(querymt_agent_mesh::extension::factories());
         let (session, actor, _, id) =
             remote_session_ref_for_config("autonomy", owner.config.clone(), "mock-model").await;
         let mesh = get_test_mesh().await;
@@ -757,7 +782,9 @@ mod session_actor_ref_remote_tests {
             })
             .await
             .unwrap();
-        let viewer = TestAgent::new().await;
+        let viewer = TestAgent::new()
+            .await
+            .with_extensions(querymt_agent_mesh::extension::factories());
         let relay = EventRelayActor::spawn(EventRelayActor::new(
             viewer.config.event_sink.clone(),
             id.clone(),
@@ -829,7 +856,9 @@ mod session_actor_ref_remote_tests {
             .returning(|_, _| Ok(MockChatResponse::text_only("ordered reply").into()));
         mock.expect_chat()
             .returning(|_| Ok(MockChatResponse::text_only("ordered reply").into()));
-        let host = TestAgent::with_mock_provider(SharedLlmProvider::new(mock, vec![])).await;
+        let host = TestAgent::with_mock_provider(SharedLlmProvider::new(mock, vec![]))
+            .await
+            .with_extensions(querymt_agent_mesh::extension::factories());
         let (_session_ref, _local, _host_config, session_id) =
             remote_session_ref_for_config("e11b", host.config.clone(), "mock-model").await;
 
@@ -837,7 +866,9 @@ mod session_actor_ref_remote_tests {
         // through a durable remote bookmark; the prompt path attaches to the
         // host (session ref + event relay) exactly as in production.
         let mesh = get_test_mesh().await;
-        let alpha = TestAgent::new().await;
+        let alpha = TestAgent::new()
+            .await
+            .with_extensions(querymt_agent_mesh::extension::factories());
         alpha.handle.set_mesh(mesh.clone());
         alpha
             .storage
@@ -877,14 +908,18 @@ mod session_actor_ref_remote_tests {
             .returning(|_, _| Ok(MockChatResponse::text_only("host reply").into()));
         mock.expect_chat()
             .returning(|_| Ok(MockChatResponse::text_only("host reply").into()));
-        let host = TestAgent::with_mock_provider(SharedLlmProvider::new(mock, vec![])).await;
+        let host = TestAgent::with_mock_provider(SharedLlmProvider::new(mock, vec![]))
+            .await
+            .with_extensions(querymt_agent_mesh::extension::factories());
         let (session_ref, _local, _host_config, session_id) =
             remote_session_ref_for_config("e11c", host.config.clone(), "mock-model").await;
 
         // Alpha is the node the client talks to; it knows the session only as
         // a remote bookmark.
         let mesh = get_test_mesh().await;
-        let alpha = TestAgent::new().await;
+        let alpha = TestAgent::new()
+            .await
+            .with_extensions(querymt_agent_mesh::extension::factories());
         alpha.handle.set_mesh(mesh.clone());
         alpha
             .storage
@@ -1021,14 +1056,18 @@ mod session_actor_ref_remote_tests {
             .returning(|_, _| Ok(MockChatResponse::text_only("child reply").into()));
         mock.expect_chat()
             .returning(|_| Ok(MockChatResponse::text_only("child reply").into()));
-        let host = TestAgent::with_mock_provider(SharedLlmProvider::new(mock, vec![])).await;
+        let host = TestAgent::with_mock_provider(SharedLlmProvider::new(mock, vec![]))
+            .await
+            .with_extensions(querymt_agent_mesh::extension::factories());
         let (session_ref, _local, _host_config, child_id) =
             remote_session_ref_for_config("e11d", host.config.clone(), "mock-model").await;
 
         // The root node knows the child only as a remote session; attaching
         // subscribes it to the host's event relay.
         let mesh = get_test_mesh().await;
-        let root = TestAgent::new().await;
+        let root = TestAgent::new()
+            .await
+            .with_extensions(querymt_agent_mesh::extension::factories());
         root.handle.set_mesh(mesh.clone());
         let node_id = mesh.peer_id().to_string();
         root.storage
@@ -1215,7 +1254,7 @@ mod session_actor_ref_remote_tests {
 
         let (session_ref, local, host_config, session_id) =
             remote_session_ref_with_host("e13").await;
-        let run_id = seed_peer_run(&local).await;
+        let run_id = seed_peer_run(&local, &host_config).await;
         let (tx, rx) = tokio::sync::oneshot::channel();
         crate::elicitation::register_pending_elicitation(
             &host_config.pending_elicitations,
@@ -1293,8 +1332,10 @@ mod session_actor_ref_remote_tests {
 
         let (session_ref, local, host_config, session_id) =
             remote_session_ref_with_host(label).await;
-        let run_id = seed_peer_run(&local).await;
-        let alpha = crate::test_utils::TestAgent::new().await;
+        let run_id = seed_peer_run(&local, &host_config).await;
+        let alpha = crate::test_utils::TestAgent::new()
+            .await
+            .with_extensions(querymt_agent_mesh::extension::factories());
         alpha
             .handle
             .registry
@@ -1552,8 +1593,10 @@ mod session_actor_ref_remote_tests {
 
         let (session_ref, local, host_config, session_id) =
             remote_session_ref_with_host("e15").await;
-        let run_id = seed_peer_run(&local).await;
-        let alpha = crate::test_utils::TestAgent::new().await;
+        let run_id = seed_peer_run(&local, &host_config).await;
+        let alpha = crate::test_utils::TestAgent::new()
+            .await
+            .with_extensions(querymt_agent_mesh::extension::factories());
         alpha
             .handle
             .registry
@@ -1659,8 +1702,10 @@ mod session_actor_ref_remote_tests {
 
         let (session_ref, local, host_config, session_id) =
             remote_session_ref_with_host("e15b").await;
-        let run_id = seed_peer_run(&local).await;
-        let alpha = crate::test_utils::TestAgent::new().await;
+        let run_id = seed_peer_run(&local, &host_config).await;
+        let alpha = crate::test_utils::TestAgent::new()
+            .await
+            .with_extensions(querymt_agent_mesh::extension::factories());
         alpha
             .handle
             .registry
@@ -1762,20 +1807,14 @@ mod session_actor_ref_remote_tests {
     async fn remote_session_catalog_lists_only_compact() {
         let (session_ref, _local, _host_config, session_id) =
             remote_session_ref_with_host("e13").await;
-        let mut user = crate::slash_commands::SlashCommandRegistry::new();
-        user.register(crate::slash_commands::SlashCommand {
-            arguments: None,
-            name: "deploy".into(),
-            source: crate::slash_commands::SlashCommandSource::Global("/tmp".into()),
-            path: "/tmp/deploy.md".into(),
-            description: "Deploy".into(),
-            argument_hint: None,
-            tags: Vec::new(),
-            template: "Deploy".into(),
-            script: None,
-            requires_script: false,
-        });
-        let alpha = crate::test_utils::TestAgent::with_slash_command_registry(user).await;
+        let alpha = crate::test_utils::TestAgent::new()
+            .await
+            .with_extensions(querymt_agent_mesh::extension::factories());
+        // This node's own provider of commands holds `deploy`.
+        querymt_agent_kernel::extension::scripted_commands_tests::ScriptedCommands::new(&[(
+            "deploy", "Deploy",
+        )])
+        .install_on(&alpha.config);
         let names = |n: &crate::acp::protocol::SessionNotification| -> Vec<String> {
             serde_json::to_value(n).unwrap()["update"]["availableCommands"]
                 .as_array()

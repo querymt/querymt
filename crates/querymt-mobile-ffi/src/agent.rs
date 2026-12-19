@@ -6,6 +6,8 @@ use crate::runtime::global_runtime;
 use crate::state;
 use crate::types::FfiErrorCode;
 use querymt::plugin::host::PluginRegistry;
+#[cfg(feature = "remote")]
+use querymt_agent::agent::remote::RemoteMeshExt as _;
 use querymt_agent::config::{Config, ConfigSource};
 use querymt_agent::profiles::{
     DEFAULT_EMBEDDED_PROFILE_KEY, LocalProfileCatalog, ProfileCatalog, ProfileRuntime,

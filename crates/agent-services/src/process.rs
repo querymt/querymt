@@ -93,6 +93,45 @@ pub fn push_command_line(cmd: &mut tokio::process::Command, command_line: &str) 
     }
 }
 
+/// The program and leading argument that run a command line through the shell
+/// of the platform: `cmd /C` on Windows, `sh -c` elsewhere. The command line
+/// itself is passed as the next argument.
+pub const fn shell_program_and_flag(windows: bool) -> (&'static str, &'static str) {
+    if windows { ("cmd", "/C") } else { ("sh", "-c") }
+}
+
+/// A [`tokio::process::Command`] that runs `command_line` through the platform
+/// shell. The caller sets the directory, environment and standard streams.
+///
+/// On Windows the line is passed to `cmd` verbatim, so a quoted path in it
+/// survives (see [`push_command_line`]).
+pub fn shell_command(command_line: &str) -> tokio::process::Command {
+    let (program, flag) = shell_program_and_flag(cfg!(windows));
+    let mut cmd = tokio::process::Command::new(program);
+    cmd.arg(flag);
+    push_command_line(&mut cmd, command_line);
+    cmd
+}
+
+#[cfg(test)]
+mod shell_tests {
+    use super::*;
+
+    #[test]
+    fn command_runs_on_windows_through_the_platform_shell() {
+        assert_eq!(shell_program_and_flag(true), ("cmd", "/C"));
+        assert_eq!(shell_program_and_flag(false), ("sh", "-c"));
+        let command = shell_command("echo hi");
+        let command = command.as_std();
+        assert_eq!(
+            command.get_program(),
+            shell_program_and_flag(cfg!(windows)).0
+        );
+        let args: Vec<_> = command.get_args().collect();
+        assert_eq!(args, [shell_program_and_flag(cfg!(windows)).1, "echo hi"]);
+    }
+}
+
 #[cfg(all(test, unix))]
 mod tests {
     use super::*;

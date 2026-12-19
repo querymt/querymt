@@ -1,0 +1,7 @@
+querymt-provider-common v0.6.0 (/private/tmp/m10-inv/crates/provider-common)
+qmt-llama-cpp v0.6.0 (/private/tmp/m10-inv/crates/providers/llama-cpp)
+qmt-mrs v0.6.0 (/private/tmp/m10-inv/crates/providers/mrs)
+querymt-agent v0.6.0 (/private/tmp/m10-inv/crates/agent)
+querymt-agent-providers v0.6.0 (/private/tmp/m10-inv/crates/agent-providers)
+querymt-cli v0.6.0 (/private/tmp/m10-inv/crates/cli)
+querymt-recipes v0.6.0 (/private/tmp/m10-inv/crates/recipes)

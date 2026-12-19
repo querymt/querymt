@@ -1,7 +1,7 @@
 use super::default_true;
 use crate::events::McpServerInfo;
 use crate::protocol::{EnvVariable, HttpHeader, McpServer, McpServerHttp, McpServerStdio};
-use anyhow::{Context, Result, anyhow};
+use anyhow::{Context, Result, anyhow, bail};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -506,6 +506,58 @@ pub fn reduced_url(url: &str) -> Option<String> {
         parsed.scheme(),
         parsed.path()
     ))
+}
+
+/// Validate MCP server settings that must hold wherever the server came from.
+///
+/// Called for file configs (via the config loader) and for ACP-supplied
+/// servers at connect time, since the latter bypass the loader. Rejects, with
+/// an error naming the server:
+/// - a `socket_path` that is empty, exactly `"@"`, or not valid UTF-8
+///   (`UnixSocketHttpClient::new` panics on the first two);
+/// - `socket_path` combined with `auth`;
+/// - `auth` combined with an `Authorization` header (case-insensitive).
+///
+/// # Errors
+/// Returns the first violated rule.
+pub fn validate_mcp_server(server: &McpServerConfig) -> Result<()> {
+    let McpServerConfig::Http {
+        name,
+        headers,
+        auth,
+        socket_path,
+        ..
+    } = server
+    else {
+        return Ok(());
+    };
+    if let Some(path) = socket_path {
+        match path.to_str() {
+            None => bail!("MCP server `{name}`: `socket_path` must be valid UTF-8"),
+            Some("" | "@") => bail!("MCP server `{name}`: `socket_path` must not be empty or `@`"),
+            Some(_) => {}
+        }
+        if auth.is_some() {
+            bail!("MCP server `{name}`: `socket_path` cannot be combined with `auth`");
+        }
+    }
+    if auth.is_some()
+        && headers
+            .keys()
+            .any(|k| k.eq_ignore_ascii_case("authorization"))
+    {
+        bail!("MCP server `{name}`: `auth` cannot be combined with an `Authorization` header");
+    }
+    if let Some(McpAuth::OAuth {
+        scopes,
+        strict_scopes: true,
+        ..
+    }) = auth
+        && scopes.is_empty()
+    {
+        bail!("MCP server `{name}`: `strict_scopes` needs the allowed `scopes` listed");
+    }
+    Ok(())
 }
 
 #[cfg(test)]

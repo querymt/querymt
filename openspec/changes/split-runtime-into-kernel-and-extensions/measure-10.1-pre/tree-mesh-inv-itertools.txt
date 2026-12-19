@@ -1,0 +1,7 @@
+itertools v0.14.0
+├── prost-build v0.14.4
+│   [build-dependencies]
+├── prost-derive v0.14.4 (proc-macro)
+├── wasmtime-internal-cranelift v49.0.3
+├── xet-core-structures v1.8.1
+└── xet-data v1.8.1

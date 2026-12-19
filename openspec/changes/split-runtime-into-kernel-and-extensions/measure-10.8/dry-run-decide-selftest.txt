@@ -1,0 +1,519 @@
+==== selftest case 'exclude' (synthetic numbers, not measurements)
+deciding sessions (no compiler cache), from /tmp/m10-8-selftest/raw-deciding.tsv
+  d1 X: K=100.0 s S=200.0 s Wk=20.0 s Ws=20.0 s; Wk-revert 8.0 s (4.0 + 4.0) (not used); largest peak RSS 1.00 GiB; target du 30G /tmp/m10-8-d1-X-target; rustc rustc <v>; commit abcdef123
+  d2 Y: K=70.0 s S=195.0 s Wk=20.4 s Ws=22.0 s; Wk-revert 8.0 s (4.0 + 4.0) (not used); largest peak RSS 1.00 GiB; target du 30G /tmp/m10-8-d2-Y-target; rustc rustc <v>; commit abcdef123
+  d3 Y: K=70.0 s S=195.0 s Wk=20.4 s Ws=22.0 s; Wk-revert 8.0 s (4.0 + 4.0) (not used); largest peak RSS 1.00 GiB; target du 30G /tmp/m10-8-d3-Y-target; rustc rustc <v>; commit abcdef123
+  d4 X: K=100.0 s S=200.0 s Wk=20.0 s Ws=20.0 s; Wk-revert 14.0 s (7.0 + 7.0) (not used); largest peak RSS 1.00 GiB; target du 30G /tmp/m10-8-d4-X-target; rustc rustc <v>; commit abcdef123
+  mean of X over d1,d4: K=100.0 S=200.0 Wk=20.0 Ws=20.0
+  mean of Y over d2,d3: K=70.0 S=195.0 Wk=20.4 Ws=22.0
+
+Table (mean of the sessions, wall seconds; change from X to Y):
+  quantity        X         Y      change
+  K            100.0      70.0    -30.0%
+  S            200.0     195.0     -2.5%
+  Wk            20.0      20.4     +2.0%
+  Ws            20.0      22.0    +10.0%
+
+Q4 point 5, cold t-mesh step (first session of each variant; querymt-* and kameo):
+  X recompiles: querymt-agent-config,querymt-agent-kernel,querymt-remote
+  expected for X: querymt-agent-config,querymt-agent-kernel,querymt-remote -> as expected
+  Y adds over X: kameo,querymt-agent-index,querymt-agent-knowledge,querymt-agent-services; X-only: (none)
+  expected Y additions: kameo,querymt-agent-index,querymt-agent-knowledge,querymt-agent-services -> as expected
+  every Compiling line (name@version): X 4, Y 9; Y adds: kameo@0.22.2,libp2p@0.56.0,querymt-agent-index@0.1.0,querymt-agent-knowledge@0.1.0,querymt-agent-services@0.1.0; X-only: (none)
+
+Crates compiled in the cold t-kernel step (every Compiling line; of them third-party, without a path):
+  X: d1=4(3) d4=4(3); mean 4.0 (third-party 3.0)
+  Y: d2=4(3) d3=4(3); mean 4.0 (third-party 3.0)
+
+Third-party crates compiled in a t-mesh or t-agent step after an earlier step of the same session compiled them
+(from every Compiling line without a path; expected at X: none; at Y: kameo only):
+  d1 X: (none)
+  d2 Y: kameo@0.22.2 in cold/t-mesh (first in cold/t-kernel)
+  d3 Y: kameo@0.22.2 in cold/t-mesh (first in cold/t-kernel)
+  d4 X: (none)
+  X: (none) -> as expected
+  Y: kameo@0.22.2 -> as expected
+
+`Compiling querymt-*` lines per command (Q4 point 5; kameo is in the comparison above, from compiling=[...]):
+  d1 X Wk-revert/t-kernel: (none)
+  d1 X Wk-revert/t-mesh: (none)
+  d1 X cold/t-agent: (none)
+  d1 X cold/t-kernel: querymt-agent-kernel
+  d1 X cold/t-mesh: querymt-remote,querymt-agent-config,querymt-agent-kernel
+  d1 X probe-kernel/t-kernel: (none)
+  d1 X probe-kernel/t-mesh: (none)
+  d1 X probe-services/t-kernel: (none)
+  d1 X probe-services/t-mesh: (none)
+  d2 Y Wk-revert/t-kernel: (none)
+  d2 Y Wk-revert/t-mesh: (none)
+  d2 Y cold/t-agent: (none)
+  d2 Y cold/t-kernel: querymt-agent-kernel
+  d2 Y cold/t-mesh: querymt-remote,querymt-agent-config,querymt-agent-kernel,querymt-agent-index,querymt-agent-knowledge,querymt-agent-services
+  d2 Y probe-kernel/t-kernel: (none)
+  d2 Y probe-kernel/t-mesh: (none)
+  d2 Y probe-services/t-kernel: (none)
+  d2 Y probe-services/t-mesh: (none)
+  d3 Y Wk-revert/t-kernel: (none)
+  d3 Y Wk-revert/t-mesh: (none)
+  d3 Y cold/t-agent: (none)
+  d3 Y cold/t-kernel: querymt-agent-kernel
+  d3 Y cold/t-mesh: querymt-remote,querymt-agent-config,querymt-agent-kernel,querymt-agent-index,querymt-agent-knowledge,querymt-agent-services
+  d3 Y probe-kernel/t-kernel: (none)
+  d3 Y probe-kernel/t-mesh: (none)
+  d3 Y probe-services/t-kernel: (none)
+  d3 Y probe-services/t-mesh: (none)
+  d4 X Wk-revert/t-kernel: (none)
+  d4 X Wk-revert/t-mesh: (none)
+  d4 X cold/t-agent: (none)
+  d4 X cold/t-kernel: querymt-agent-kernel
+  d4 X cold/t-mesh: querymt-remote,querymt-agent-config,querymt-agent-kernel
+  d4 X probe-kernel/t-kernel: (none)
+  d4 X probe-kernel/t-mesh: (none)
+  d4 X probe-services/t-kernel: (none)
+  d4 X probe-services/t-mesh: (none)
+
+Outcome by the rule (computed only; nothing is acted on, the table is reported first): exclude (K -30.0% <= -20, S -2.5% <= +10, Wk +2.0% <= +5, Ws +10.0% <= +15) [provisional: the sccache guard of Q5 point 6 is not evaluated yet (no measured sccache session of both variants)]
+
+==== selftest case 'keep' (synthetic numbers, not measurements)
+deciding sessions (no compiler cache), from /tmp/m10-8-selftest/raw-deciding.tsv
+  d1 X: K=100.0 s S=200.0 s Wk=20.0 s Ws=20.0 s; Wk-revert 8.0 s (4.0 + 4.0) (not used); largest peak RSS 1.00 GiB; target du 30G /tmp/m10-8-d1-X-target; rustc rustc <v>; commit abcdef123
+  d2 Y: K=95.0 s S=220.0 s Wk=20.0 s Ws=20.0 s; Wk-revert 8.0 s (4.0 + 4.0) (not used); largest peak RSS 1.00 GiB; target du 30G /tmp/m10-8-d2-Y-target; rustc rustc <v>; commit abcdef123
+  d3 Y: K=95.0 s S=220.0 s Wk=20.0 s Ws=20.0 s; Wk-revert 8.0 s (4.0 + 4.0) (not used); largest peak RSS 1.00 GiB; target du 30G /tmp/m10-8-d3-Y-target; rustc rustc <v>; commit abcdef123
+  d4 X: K=100.0 s S=200.0 s Wk=20.0 s Ws=20.0 s; Wk-revert 8.0 s (4.0 + 4.0) (not used); largest peak RSS 1.00 GiB; target du 30G /tmp/m10-8-d4-X-target; rustc rustc <v>; commit abcdef123
+  mean of X over d1,d4: K=100.0 S=200.0 Wk=20.0 Ws=20.0
+  mean of Y over d2,d3: K=95.0 S=220.0 Wk=20.0 Ws=20.0
+
+Table (mean of the sessions, wall seconds; change from X to Y):
+  quantity        X         Y      change
+  K            100.0      95.0     -5.0%
+  S            200.0     220.0    +10.0%
+  Wk            20.0      20.0     +0.0%
+  Ws            20.0      20.0     +0.0%
+
+Q4 point 5, cold t-mesh step (first session of each variant; querymt-* and kameo):
+  X recompiles: querymt-agent-config,querymt-agent-kernel,querymt-remote
+  expected for X: querymt-agent-config,querymt-agent-kernel,querymt-remote -> as expected
+  Y adds over X: kameo,querymt-agent-index,querymt-agent-knowledge,querymt-agent-services; X-only: (none)
+  expected Y additions: kameo,querymt-agent-index,querymt-agent-knowledge,querymt-agent-services -> as expected
+  every Compiling line (name@version): X 4, Y 9; Y adds: kameo@0.22.2,libp2p@0.56.0,querymt-agent-index@0.1.0,querymt-agent-knowledge@0.1.0,querymt-agent-services@0.1.0; X-only: (none)
+
+Crates compiled in the cold t-kernel step (every Compiling line; of them third-party, without a path):
+  X: d1=4(3) d4=4(3); mean 4.0 (third-party 3.0)
+  Y: d2=4(3) d3=4(3); mean 4.0 (third-party 3.0)
+
+Third-party crates compiled in a t-mesh or t-agent step after an earlier step of the same session compiled them
+(from every Compiling line without a path; expected at X: none; at Y: kameo only):
+  d1 X: (none)
+  d2 Y: kameo@0.22.2 in cold/t-mesh (first in cold/t-kernel)
+  d3 Y: kameo@0.22.2 in cold/t-mesh (first in cold/t-kernel)
+  d4 X: (none)
+  X: (none) -> as expected
+  Y: kameo@0.22.2 -> as expected
+
+`Compiling querymt-*` lines per command (Q4 point 5; kameo is in the comparison above, from compiling=[...]):
+  d1 X Wk-revert/t-kernel: (none)
+  d1 X Wk-revert/t-mesh: (none)
+  d1 X cold/t-agent: (none)
+  d1 X cold/t-kernel: querymt-agent-kernel
+  d1 X cold/t-mesh: querymt-remote,querymt-agent-config,querymt-agent-kernel
+  d1 X probe-kernel/t-kernel: (none)
+  d1 X probe-kernel/t-mesh: (none)
+  d1 X probe-services/t-kernel: (none)
+  d1 X probe-services/t-mesh: (none)
+  d2 Y Wk-revert/t-kernel: (none)
+  d2 Y Wk-revert/t-mesh: (none)
+  d2 Y cold/t-agent: (none)
+  d2 Y cold/t-kernel: querymt-agent-kernel
+  d2 Y cold/t-mesh: querymt-remote,querymt-agent-config,querymt-agent-kernel,querymt-agent-index,querymt-agent-knowledge,querymt-agent-services
+  d2 Y probe-kernel/t-kernel: (none)
+  d2 Y probe-kernel/t-mesh: (none)
+  d2 Y probe-services/t-kernel: (none)
+  d2 Y probe-services/t-mesh: (none)
+  d3 Y Wk-revert/t-kernel: (none)
+  d3 Y Wk-revert/t-mesh: (none)
+  d3 Y cold/t-agent: (none)
+  d3 Y cold/t-kernel: querymt-agent-kernel
+  d3 Y cold/t-mesh: querymt-remote,querymt-agent-config,querymt-agent-kernel,querymt-agent-index,querymt-agent-knowledge,querymt-agent-services
+  d3 Y probe-kernel/t-kernel: (none)
+  d3 Y probe-kernel/t-mesh: (none)
+  d3 Y probe-services/t-kernel: (none)
+  d3 Y probe-services/t-mesh: (none)
+  d4 X Wk-revert/t-kernel: (none)
+  d4 X Wk-revert/t-mesh: (none)
+  d4 X cold/t-agent: (none)
+  d4 X cold/t-kernel: querymt-agent-kernel
+  d4 X cold/t-mesh: querymt-remote,querymt-agent-config,querymt-agent-kernel
+  d4 X probe-kernel/t-kernel: (none)
+  d4 X probe-kernel/t-mesh: (none)
+  d4 X probe-services/t-kernel: (none)
+  d4 X probe-services/t-mesh: (none)
+
+Outcome by the rule (computed only; nothing is acted on, the table is reported first): do not exclude (K -5.0%: falls less than 10% = yes; S +10.0%: rises more than 20% = no) [provisional: the sccache guard of Q5 point 6 is not evaluated yet (no measured sccache session of both variants)]
+
+==== selftest case 'ask' (synthetic numbers, not measurements)
+deciding sessions (no compiler cache), from /tmp/m10-8-selftest/raw-deciding.tsv
+  d1 X: K=100.0 s S=200.0 s Wk=20.0 s Ws=20.0 s; Wk-revert 8.0 s (4.0 + 4.0) (not used); largest peak RSS 1.00 GiB; target du 30G /tmp/m10-8-d1-X-target; rustc rustc <v>; commit abcdef123
+  d2 Y: K=85.0 s S=205.0 s Wk=20.0 s Ws=20.0 s; Wk-revert 8.0 s (4.0 + 4.0) (not used); largest peak RSS 1.00 GiB; target du 30G /tmp/m10-8-d2-Y-target; rustc rustc <v>; commit abcdef123
+  d3 Y: K=85.0 s S=205.0 s Wk=20.0 s Ws=20.0 s; Wk-revert 8.0 s (4.0 + 4.0) (not used); largest peak RSS 1.00 GiB; target du 30G /tmp/m10-8-d3-Y-target; rustc rustc <v>; commit abcdef123
+  d4 X: K=100.0 s S=200.0 s Wk=20.0 s Ws=20.0 s; Wk-revert 8.0 s (4.0 + 4.0) (not used); largest peak RSS 1.00 GiB; target du 30G /tmp/m10-8-d4-X-target; rustc rustc <v>; commit abcdef123
+  mean of X over d1,d4: K=100.0 S=200.0 Wk=20.0 Ws=20.0
+  mean of Y over d2,d3: K=85.0 S=205.0 Wk=20.0 Ws=20.0
+
+Table (mean of the sessions, wall seconds; change from X to Y):
+  quantity        X         Y      change
+  K            100.0      85.0    -15.0%
+  S            200.0     205.0     +2.5%
+  Wk            20.0      20.0     +0.0%
+  Ws            20.0      20.0     +0.0%
+
+Q4 point 5, cold t-mesh step (first session of each variant; querymt-* and kameo):
+  X recompiles: querymt-agent-config,querymt-agent-kernel,querymt-remote
+  expected for X: querymt-agent-config,querymt-agent-kernel,querymt-remote -> as expected
+  Y adds over X: kameo,querymt-agent-index,querymt-agent-knowledge,querymt-agent-services; X-only: (none)
+  expected Y additions: kameo,querymt-agent-index,querymt-agent-knowledge,querymt-agent-services -> as expected
+  every Compiling line (name@version): X 4, Y 9; Y adds: kameo@0.22.2,libp2p@0.56.0,querymt-agent-index@0.1.0,querymt-agent-knowledge@0.1.0,querymt-agent-services@0.1.0; X-only: (none)
+
+Crates compiled in the cold t-kernel step (every Compiling line; of them third-party, without a path):
+  X: d1=4(3) d4=4(3); mean 4.0 (third-party 3.0)
+  Y: d2=4(3) d3=4(3); mean 4.0 (third-party 3.0)
+
+Third-party crates compiled in a t-mesh or t-agent step after an earlier step of the same session compiled them
+(from every Compiling line without a path; expected at X: none; at Y: kameo only):
+  d1 X: (none)
+  d2 Y: kameo@0.22.2 in cold/t-mesh (first in cold/t-kernel)
+  d3 Y: kameo@0.22.2 in cold/t-mesh (first in cold/t-kernel)
+  d4 X: (none)
+  X: (none) -> as expected
+  Y: kameo@0.22.2 -> as expected
+
+`Compiling querymt-*` lines per command (Q4 point 5; kameo is in the comparison above, from compiling=[...]):
+  d1 X Wk-revert/t-kernel: (none)
+  d1 X Wk-revert/t-mesh: (none)
+  d1 X cold/t-agent: (none)
+  d1 X cold/t-kernel: querymt-agent-kernel
+  d1 X cold/t-mesh: querymt-remote,querymt-agent-config,querymt-agent-kernel
+  d1 X probe-kernel/t-kernel: (none)
+  d1 X probe-kernel/t-mesh: (none)
+  d1 X probe-services/t-kernel: (none)
+  d1 X probe-services/t-mesh: (none)
+  d2 Y Wk-revert/t-kernel: (none)
+  d2 Y Wk-revert/t-mesh: (none)
+  d2 Y cold/t-agent: (none)
+  d2 Y cold/t-kernel: querymt-agent-kernel
+  d2 Y cold/t-mesh: querymt-remote,querymt-agent-config,querymt-agent-kernel,querymt-agent-index,querymt-agent-knowledge,querymt-agent-services
+  d2 Y probe-kernel/t-kernel: (none)
+  d2 Y probe-kernel/t-mesh: (none)
+  d2 Y probe-services/t-kernel: (none)
+  d2 Y probe-services/t-mesh: (none)
+  d3 Y Wk-revert/t-kernel: (none)
+  d3 Y Wk-revert/t-mesh: (none)
+  d3 Y cold/t-agent: (none)
+  d3 Y cold/t-kernel: querymt-agent-kernel
+  d3 Y cold/t-mesh: querymt-remote,querymt-agent-config,querymt-agent-kernel,querymt-agent-index,querymt-agent-knowledge,querymt-agent-services
+  d3 Y probe-kernel/t-kernel: (none)
+  d3 Y probe-kernel/t-mesh: (none)
+  d3 Y probe-services/t-kernel: (none)
+  d3 Y probe-services/t-mesh: (none)
+  d4 X Wk-revert/t-kernel: (none)
+  d4 X Wk-revert/t-mesh: (none)
+  d4 X cold/t-agent: (none)
+  d4 X cold/t-kernel: querymt-agent-kernel
+  d4 X cold/t-mesh: querymt-remote,querymt-agent-config,querymt-agent-kernel
+  d4 X probe-kernel/t-kernel: (none)
+  d4 X probe-kernel/t-mesh: (none)
+  d4 X probe-services/t-kernel: (none)
+  d4 X probe-services/t-mesh: (none)
+
+Outcome by the rule (computed only; nothing is acted on, the table is reported first): stop and ask the user (between the two rules: K -15.0%, S +2.5%, Wk +0.0%, Ws +0.0%) [provisional: the sccache guard of Q5 point 6 is not evaluated yet (no measured sccache session of both variants)]
+
+==== selftest case 'guard' (synthetic numbers, not measurements)
+deciding sessions (no compiler cache), from /tmp/m10-8-selftest/raw-deciding.tsv
+  d1 X: K=100.0 s S=200.0 s Wk=20.0 s Ws=20.0 s; Wk-revert 8.0 s (4.0 + 4.0) (not used); largest peak RSS 1.00 GiB; target du 30G /tmp/m10-8-d1-X-target; rustc rustc <v>; commit abcdef123
+  d2 Y: K=70.0 s S=195.0 s Wk=20.4 s Ws=22.0 s; Wk-revert 8.0 s (4.0 + 4.0) (not used); largest peak RSS 1.00 GiB; target du 30G /tmp/m10-8-d2-Y-target; rustc rustc <v>; commit abcdef123
+  d3 Y: K=70.0 s S=195.0 s Wk=20.4 s Ws=22.0 s; Wk-revert 8.0 s (4.0 + 4.0) (not used); largest peak RSS 1.00 GiB; target du 30G /tmp/m10-8-d3-Y-target; rustc rustc <v>; commit abcdef123
+  d4 X: K=100.0 s S=200.0 s Wk=20.0 s Ws=20.0 s; Wk-revert 8.0 s (4.0 + 4.0) (not used); largest peak RSS 1.00 GiB; target du 30G /tmp/m10-8-d4-X-target; rustc rustc <v>; commit abcdef123
+  mean of X over d1,d4: K=100.0 S=200.0 Wk=20.0 Ws=20.0
+  mean of Y over d2,d3: K=70.0 S=195.0 Wk=20.4 Ws=22.0
+
+Table (mean of the sessions, wall seconds; change from X to Y):
+  quantity        X         Y      change
+  K            100.0      70.0    -30.0%
+  S            200.0     195.0     -2.5%
+  Wk            20.0      20.4     +2.0%
+  Ws            20.0      22.0    +10.0%
+
+sccache sessions (cold commands only; the first of each variant is the warm-up, the second the measured one):
+  s1 X warm-up  K=100.0 s S=200.0 s  du 30G /tmp/m10-8-s1-X-target
+  s2 Y warm-up  K=100.0 s S=240.0 s  du 30G /tmp/m10-8-s2-Y-target
+  s3 Y measured K=100.0 s S=240.0 s  du 30G /tmp/m10-8-s3-Y-target
+  s4 X measured K=100.0 s S=200.0 s  du 30G /tmp/m10-8-s4-X-target
+
+Third-party crates compiled in a t-mesh or t-agent step after an earlier step of the same session compiled them
+(from every Compiling line without a path; expected at X: none; at Y: kameo only):
+  s1 X: (none)
+  s2 Y: kameo@0.22.2 in cold/t-mesh (first in cold/t-kernel); tokio@1.0.0 in cold/t-agent (first in cold/t-kernel)
+  s3 Y: kameo@0.22.2 in cold/t-mesh (first in cold/t-kernel)
+  s4 X: (none)
+  X: (none) -> as expected
+  Y: kameo@0.22.2,tokio@1.0.0 -> DIFFERS from the expectation (kameo): report it
+  measured sccache S: X 200.0 s, Y 240.0 s, +20.0% (guard: more than +10% is 'stop and report')
+
+Q4 point 5, cold t-mesh step (first session of each variant; querymt-* and kameo):
+  X recompiles: querymt-agent-config,querymt-agent-kernel,querymt-remote
+  expected for X: querymt-agent-config,querymt-agent-kernel,querymt-remote -> as expected
+  Y adds over X: kameo,querymt-agent-index,querymt-agent-knowledge,querymt-agent-services; X-only: (none)
+  expected Y additions: kameo,querymt-agent-index,querymt-agent-knowledge,querymt-agent-services -> as expected
+  every Compiling line (name@version): X 4, Y 9; Y adds: kameo@0.22.2,libp2p@0.56.0,querymt-agent-index@0.1.0,querymt-agent-knowledge@0.1.0,querymt-agent-services@0.1.0; X-only: (none)
+
+Crates compiled in the cold t-kernel step (every Compiling line; of them third-party, without a path):
+  X: d1=4(3) d4=4(3); mean 4.0 (third-party 3.0)
+  Y: d2=4(3) d3=4(3); mean 4.0 (third-party 3.0)
+
+Third-party crates compiled in a t-mesh or t-agent step after an earlier step of the same session compiled them
+(from every Compiling line without a path; expected at X: none; at Y: kameo only):
+  d1 X: (none)
+  d2 Y: kameo@0.22.2 in cold/t-mesh (first in cold/t-kernel)
+  d3 Y: kameo@0.22.2 in cold/t-mesh (first in cold/t-kernel)
+  d4 X: (none)
+  X: (none) -> as expected
+  Y: kameo@0.22.2 -> as expected
+
+`Compiling querymt-*` lines per command (Q4 point 5; kameo is in the comparison above, from compiling=[...]):
+  d1 X Wk-revert/t-kernel: (none)
+  d1 X Wk-revert/t-mesh: (none)
+  d1 X cold/t-agent: (none)
+  d1 X cold/t-kernel: querymt-agent-kernel
+  d1 X cold/t-mesh: querymt-remote,querymt-agent-config,querymt-agent-kernel
+  d1 X probe-kernel/t-kernel: (none)
+  d1 X probe-kernel/t-mesh: (none)
+  d1 X probe-services/t-kernel: (none)
+  d1 X probe-services/t-mesh: (none)
+  d2 Y Wk-revert/t-kernel: (none)
+  d2 Y Wk-revert/t-mesh: (none)
+  d2 Y cold/t-agent: (none)
+  d2 Y cold/t-kernel: querymt-agent-kernel
+  d2 Y cold/t-mesh: querymt-remote,querymt-agent-config,querymt-agent-kernel,querymt-agent-index,querymt-agent-knowledge,querymt-agent-services
+  d2 Y probe-kernel/t-kernel: (none)
+  d2 Y probe-kernel/t-mesh: (none)
+  d2 Y probe-services/t-kernel: (none)
+  d2 Y probe-services/t-mesh: (none)
+  d3 Y Wk-revert/t-kernel: (none)
+  d3 Y Wk-revert/t-mesh: (none)
+  d3 Y cold/t-agent: (none)
+  d3 Y cold/t-kernel: querymt-agent-kernel
+  d3 Y cold/t-mesh: querymt-remote,querymt-agent-config,querymt-agent-kernel,querymt-agent-index,querymt-agent-knowledge,querymt-agent-services
+  d3 Y probe-kernel/t-kernel: (none)
+  d3 Y probe-kernel/t-mesh: (none)
+  d3 Y probe-services/t-kernel: (none)
+  d3 Y probe-services/t-mesh: (none)
+  d4 X Wk-revert/t-kernel: (none)
+  d4 X Wk-revert/t-mesh: (none)
+  d4 X cold/t-agent: (none)
+  d4 X cold/t-kernel: querymt-agent-kernel
+  d4 X cold/t-mesh: querymt-remote,querymt-agent-config,querymt-agent-kernel
+  d4 X probe-kernel/t-kernel: (none)
+  d4 X probe-kernel/t-mesh: (none)
+  d4 X probe-services/t-kernel: (none)
+  d4 X probe-services/t-mesh: (none)
+
+Outcome by the rule (computed only; nothing is acted on, the table is reported first): stop and report (sccache guard: the measured sccache S rises +20.0% from X to Y, more than 10%)
+
+==== selftest case 'third needed, not run' (synthetic numbers, not measurements)
+deciding sessions (no compiler cache), from /tmp/m10-8-selftest/raw-deciding.tsv
+  d1 X: K=100.0 s S=200.0 s Wk=20.0 s Ws=20.0 s; Wk-revert 8.0 s (4.0 + 4.0) (not used); largest peak RSS 1.00 GiB; target du 30G /tmp/m10-8-d1-X-target; rustc rustc <v>; commit abcdef123
+  d2 Y: K=70.0 s S=195.0 s Wk=20.0 s Ws=20.0 s; Wk-revert 8.0 s (4.0 + 4.0) (not used); largest peak RSS 1.00 GiB; target du 30G /tmp/m10-8-d2-Y-target; rustc rustc <v>; commit abcdef123
+  d3 Y: K=70.0 s S=195.0 s Wk=20.0 s Ws=20.0 s; Wk-revert 8.0 s (4.0 + 4.0) (not used); largest peak RSS 1.00 GiB; target du 30G /tmp/m10-8-d3-Y-target; rustc rustc <v>; commit abcdef123
+  d4 X: K=100.0 s S=200.0 s Wk=20.0 s Ws=25.0 s; Wk-revert 8.0 s (4.0 + 4.0) (not used); largest peak RSS 1.00 GiB; target du 30G /tmp/m10-8-d4-X-target; rustc rustc <v>; commit abcdef123
+  mean of X over d1,d4: K=100.0 S=200.0 Wk=20.0 Ws=22.5
+  X: a third session is MANDATORY (>10% on: probe-services/t-kernel: 10.0 s and 12.5 s differ by 25.0% of the smaller; probe-services/t-mesh: 10.0 s and 12.5 s differ by 25.0% of the smaller)
+  mean of Y over d2,d3: K=70.0 S=195.0 Wk=20.0 Ws=20.0
+
+Table (mean of the sessions, wall seconds; change from X to Y):
+  quantity        X         Y      change
+  K            100.0      70.0    -30.0%
+  S            200.0     195.0     -2.5%
+  Wk            20.0      20.0     +0.0%
+  Ws            22.5      20.0    -11.1%
+
+Q4 point 5, cold t-mesh step (first session of each variant; querymt-* and kameo):
+  X recompiles: querymt-agent-config,querymt-agent-kernel,querymt-remote
+  expected for X: querymt-agent-config,querymt-agent-kernel,querymt-remote -> as expected
+  Y adds over X: kameo,querymt-agent-index,querymt-agent-knowledge,querymt-agent-services; X-only: (none)
+  expected Y additions: kameo,querymt-agent-index,querymt-agent-knowledge,querymt-agent-services -> as expected
+  every Compiling line (name@version): X 4, Y 9; Y adds: kameo@0.22.2,libp2p@0.56.0,querymt-agent-index@0.1.0,querymt-agent-knowledge@0.1.0,querymt-agent-services@0.1.0; X-only: (none)
+
+Crates compiled in the cold t-kernel step (every Compiling line; of them third-party, without a path):
+  X: d1=4(3) d4=4(3); mean 4.0 (third-party 3.0)
+  Y: d2=4(3) d3=4(3); mean 4.0 (third-party 3.0)
+
+Third-party crates compiled in a t-mesh or t-agent step after an earlier step of the same session compiled them
+(from every Compiling line without a path; expected at X: none; at Y: kameo only):
+  d1 X: (none)
+  d2 Y: kameo@0.22.2 in cold/t-mesh (first in cold/t-kernel)
+  d3 Y: kameo@0.22.2 in cold/t-mesh (first in cold/t-kernel)
+  d4 X: (none)
+  X: (none) -> as expected
+  Y: kameo@0.22.2 -> as expected
+
+`Compiling querymt-*` lines per command (Q4 point 5; kameo is in the comparison above, from compiling=[...]):
+  d1 X Wk-revert/t-kernel: (none)
+  d1 X Wk-revert/t-mesh: (none)
+  d1 X cold/t-agent: (none)
+  d1 X cold/t-kernel: querymt-agent-kernel
+  d1 X cold/t-mesh: querymt-remote,querymt-agent-config,querymt-agent-kernel
+  d1 X probe-kernel/t-kernel: (none)
+  d1 X probe-kernel/t-mesh: (none)
+  d1 X probe-services/t-kernel: (none)
+  d1 X probe-services/t-mesh: (none)
+  d2 Y Wk-revert/t-kernel: (none)
+  d2 Y Wk-revert/t-mesh: (none)
+  d2 Y cold/t-agent: (none)
+  d2 Y cold/t-kernel: querymt-agent-kernel
+  d2 Y cold/t-mesh: querymt-remote,querymt-agent-config,querymt-agent-kernel,querymt-agent-index,querymt-agent-knowledge,querymt-agent-services
+  d2 Y probe-kernel/t-kernel: (none)
+  d2 Y probe-kernel/t-mesh: (none)
+  d2 Y probe-services/t-kernel: (none)
+  d2 Y probe-services/t-mesh: (none)
+  d3 Y Wk-revert/t-kernel: (none)
+  d3 Y Wk-revert/t-mesh: (none)
+  d3 Y cold/t-agent: (none)
+  d3 Y cold/t-kernel: querymt-agent-kernel
+  d3 Y cold/t-mesh: querymt-remote,querymt-agent-config,querymt-agent-kernel,querymt-agent-index,querymt-agent-knowledge,querymt-agent-services
+  d3 Y probe-kernel/t-kernel: (none)
+  d3 Y probe-kernel/t-mesh: (none)
+  d3 Y probe-services/t-kernel: (none)
+  d3 Y probe-services/t-mesh: (none)
+  d4 X Wk-revert/t-kernel: (none)
+  d4 X Wk-revert/t-mesh: (none)
+  d4 X cold/t-agent: (none)
+  d4 X cold/t-kernel: querymt-agent-kernel
+  d4 X cold/t-mesh: querymt-remote,querymt-agent-config,querymt-agent-kernel
+  d4 X probe-kernel/t-kernel: (none)
+  d4 X probe-kernel/t-mesh: (none)
+  d4 X probe-services/t-kernel: (none)
+  d4 X probe-services/t-mesh: (none)
+
+Third-session data (for the user's reading only; the rule does not decide alone on it):
+  K  X: d1=100.0 d4=100.0; median 100.0; mean of the first two 100.0; mean of all 100.0
+  K  Y: d2=70.0 d3=70.0; median 70.0; mean of the first two 70.0; mean of all 70.0
+  S  X: d1=200.0 d4=200.0; median 200.0; mean of the first two 200.0; mean of all 200.0
+  S  Y: d2=195.0 d3=195.0; median 195.0; mean of the first two 195.0; mean of all 195.0
+  Wk X: d1=20.0 d4=20.0; median 20.0; mean of the first two 20.0; mean of all 20.0
+  Wk Y: d2=20.0 d3=20.0; median 20.0; mean of the first two 20.0; mean of all 20.0
+  Ws X: d1=20.0 d4=25.0; median 22.5; mean of the first two 22.5; mean of all 22.5
+  Ws Y: d2=20.0 d3=20.0; median 20.0; mean of the first two 20.0; mean of all 20.0
+  the outcome the rule would give under each way of combining the sessions (the sccache guard as above):
+    mean of all: exclude (K -30.0% <= -20, S -2.5% <= +10, Wk +0.0% <= +5, Ws -11.1% <= +15)
+    median     : exclude (K -30.0% <= -20, S -2.5% <= +10, Wk +0.0% <= +5, Ws -11.1% <= +15)
+    first two  : exclude (K -30.0% <= -20, S -2.5% <= +10, Wk +0.0% <= +5, Ws -11.1% <= +15)
+
+Outcome by the rule (computed only; nothing is acted on, the table is reported first): stop and report (a third session of X was needed (>10%) and not run; the rule does not decide alone on such data). The rule on the table above, the mean of all sessions, would give: exclude (K -30.0% <= -20, S -2.5% <= +10, Wk +0.0% <= +5, Ws -11.1% <= +15) [provisional: the sccache guard of Q5 point 6 is not evaluated yet (no measured sccache session of both variants)]
+
+==== selftest case 'third run' (synthetic numbers, not measurements)
+deciding sessions (no compiler cache), from /tmp/m10-8-selftest/raw-deciding.tsv
+  d1 X: K=100.0 s S=200.0 s Wk=20.0 s Ws=20.0 s; Wk-revert 8.0 s (4.0 + 4.0) (not used); largest peak RSS 1.00 GiB; target du 30G /tmp/m10-8-d1-X-target; rustc rustc <v>; commit abcdef123
+  d2 Y: K=90.0 s S=215.0 s Wk=20.0 s Ws=20.0 s; Wk-revert 8.0 s (4.0 + 4.0) (not used); largest peak RSS 1.00 GiB; target du 30G /tmp/m10-8-d2-Y-target; rustc rustc <v>; commit abcdef123
+  d3 Y: K=90.0 s S=215.0 s Wk=20.0 s Ws=20.0 s; Wk-revert 8.0 s (4.0 + 4.0) (not used); largest peak RSS 1.00 GiB; target du 30G /tmp/m10-8-d3-Y-target; rustc rustc <v>; commit abcdef123
+  d4 X: K=115.0 s S=215.0 s Wk=20.0 s Ws=20.0 s; Wk-revert 8.0 s (4.0 + 4.0) (not used); largest peak RSS 1.00 GiB; target du 30G /tmp/m10-8-d4-X-target; rustc rustc <v>; commit abcdef123
+  d5 X: K=140.0 s S=240.0 s Wk=20.0 s Ws=20.0 s; Wk-revert 8.0 s (4.0 + 4.0) (not used); largest peak RSS 1.00 GiB; target du 30G /tmp/m10-8-d5-X-target; rustc rustc <v>; commit abcdef123
+  mean of X over d1,d4,d5: K=118.3 S=218.3 Wk=20.0 Ws=20.0
+  mean of Y over d2,d3: K=90.0 S=215.0 Wk=20.0 Ws=20.0
+
+Table (mean of the sessions, wall seconds; change from X to Y):
+  quantity        X         Y      change
+  K            118.3      90.0    -23.9%
+  S            218.3     215.0     -1.5%
+  Wk            20.0      20.0     +0.0%
+  Ws            20.0      20.0     +0.0%
+
+Q4 point 5, cold t-mesh step (first session of each variant; querymt-* and kameo):
+  X recompiles: querymt-agent-config,querymt-agent-kernel,querymt-remote
+  expected for X: querymt-agent-config,querymt-agent-kernel,querymt-remote -> as expected
+  Y adds over X: kameo,querymt-agent-index,querymt-agent-knowledge,querymt-agent-services; X-only: (none)
+  expected Y additions: kameo,querymt-agent-index,querymt-agent-knowledge,querymt-agent-services -> as expected
+  every Compiling line (name@version): X 4, Y 9; Y adds: kameo@0.22.2,libp2p@0.56.0,querymt-agent-index@0.1.0,querymt-agent-knowledge@0.1.0,querymt-agent-services@0.1.0; X-only: (none)
+
+Crates compiled in the cold t-kernel step (every Compiling line; of them third-party, without a path):
+  X: d1=4(3) d4=4(3) d5=4(3); mean 4.0 (third-party 3.0)
+  Y: d2=4(3) d3=4(3); mean 4.0 (third-party 3.0)
+
+Third-party crates compiled in a t-mesh or t-agent step after an earlier step of the same session compiled them
+(from every Compiling line without a path; expected at X: none; at Y: kameo only):
+  d1 X: (none)
+  d2 Y: kameo@0.22.2 in cold/t-mesh (first in cold/t-kernel)
+  d3 Y: kameo@0.22.2 in cold/t-mesh (first in cold/t-kernel)
+  d4 X: (none)
+  d5 X: (none)
+  X: (none) -> as expected
+  Y: kameo@0.22.2 -> as expected
+
+`Compiling querymt-*` lines per command (Q4 point 5; kameo is in the comparison above, from compiling=[...]):
+  d1 X Wk-revert/t-kernel: (none)
+  d1 X Wk-revert/t-mesh: (none)
+  d1 X cold/t-agent: (none)
+  d1 X cold/t-kernel: querymt-agent-kernel
+  d1 X cold/t-mesh: querymt-remote,querymt-agent-config,querymt-agent-kernel
+  d1 X probe-kernel/t-kernel: (none)
+  d1 X probe-kernel/t-mesh: (none)
+  d1 X probe-services/t-kernel: (none)
+  d1 X probe-services/t-mesh: (none)
+  d2 Y Wk-revert/t-kernel: (none)
+  d2 Y Wk-revert/t-mesh: (none)
+  d2 Y cold/t-agent: (none)
+  d2 Y cold/t-kernel: querymt-agent-kernel
+  d2 Y cold/t-mesh: querymt-remote,querymt-agent-config,querymt-agent-kernel,querymt-agent-index,querymt-agent-knowledge,querymt-agent-services
+  d2 Y probe-kernel/t-kernel: (none)
+  d2 Y probe-kernel/t-mesh: (none)
+  d2 Y probe-services/t-kernel: (none)
+  d2 Y probe-services/t-mesh: (none)
+  d3 Y Wk-revert/t-kernel: (none)
+  d3 Y Wk-revert/t-mesh: (none)
+  d3 Y cold/t-agent: (none)
+  d3 Y cold/t-kernel: querymt-agent-kernel
+  d3 Y cold/t-mesh: querymt-remote,querymt-agent-config,querymt-agent-kernel,querymt-agent-index,querymt-agent-knowledge,querymt-agent-services
+  d3 Y probe-kernel/t-kernel: (none)
+  d3 Y probe-kernel/t-mesh: (none)
+  d3 Y probe-services/t-kernel: (none)
+  d3 Y probe-services/t-mesh: (none)
+  d4 X Wk-revert/t-kernel: (none)
+  d4 X Wk-revert/t-mesh: (none)
+  d4 X cold/t-agent: (none)
+  d4 X cold/t-kernel: querymt-agent-kernel
+  d4 X cold/t-mesh: querymt-remote,querymt-agent-config,querymt-agent-kernel
+  d4 X probe-kernel/t-kernel: (none)
+  d4 X probe-kernel/t-mesh: (none)
+  d4 X probe-services/t-kernel: (none)
+  d4 X probe-services/t-mesh: (none)
+  d5 X Wk-revert/t-kernel: (none)
+  d5 X Wk-revert/t-mesh: (none)
+  d5 X cold/t-agent: (none)
+  d5 X cold/t-kernel: querymt-agent-kernel
+  d5 X cold/t-mesh: querymt-remote,querymt-agent-config,querymt-agent-kernel
+  d5 X probe-kernel/t-kernel: (none)
+  d5 X probe-kernel/t-mesh: (none)
+  d5 X probe-services/t-kernel: (none)
+  d5 X probe-services/t-mesh: (none)
+
+Third-session data (for the user's reading only; the rule does not decide alone on it):
+  K  X: d1=100.0 d4=115.0 d5=140.0; median 115.0; mean of the first two 107.5; mean of all 118.3
+  K  Y: d2=90.0 d3=90.0; median 90.0; mean of the first two 90.0; mean of all 90.0
+  S  X: d1=200.0 d4=215.0 d5=240.0; median 215.0; mean of the first two 207.5; mean of all 218.3
+  S  Y: d2=215.0 d3=215.0; median 215.0; mean of the first two 215.0; mean of all 215.0
+  Wk X: d1=20.0 d4=20.0 d5=20.0; median 20.0; mean of the first two 20.0; mean of all 20.0
+  Wk Y: d2=20.0 d3=20.0; median 20.0; mean of the first two 20.0; mean of all 20.0
+  Ws X: d1=20.0 d4=20.0 d5=20.0; median 20.0; mean of the first two 20.0; mean of all 20.0
+  Ws Y: d2=20.0 d3=20.0; median 20.0; mean of the first two 20.0; mean of all 20.0
+  the outcome the rule would give under each way of combining the sessions (the sccache guard as above):
+    mean of all: exclude (K -23.9% <= -20, S -1.5% <= +10, Wk +0.0% <= +5, Ws +0.0% <= +15)
+    median     : exclude (K -21.7% <= -20, S +0.0% <= +10, Wk +0.0% <= +5, Ws +0.0% <= +15)
+    first two  : stop and ask the user (between the two rules: K -16.3%, S +3.6%, Wk +0.0%, Ws +0.0%)
+
+Outcome by the rule (computed only; nothing is acted on, the table is reported first): stop and report (a third session of X was run; the rule does not decide alone on such data). The rule on the table above, the mean of all sessions, would give: exclude (K -23.9% <= -20, S -1.5% <= +10, Wk +0.0% <= +5, Ws +0.0% <= +15) [provisional: the sccache guard of Q5 point 6 is not evaluated yet (no measured sccache session of both variants)]
+
+probe-services/t-kernel: 10.0 s and 12.5 s differ by 25.0% of the smaller
+probe-services/t-mesh: 10.0 s and 12.5 s differ by 25.0% of the smaller
+==== selftest needs-third X (a 25% spread on the services pair): exit 0
+X has 3 complete sessions (a third is allowed only after exactly two)
+==== selftest needs-third X after its third session was run (at most one extra per variant): exit 1
+cannot decide whether X needs a third session: TypeError: unsupported operand type(s) for -: 'float' and 'NoneType'
+==== selftest needs-third X on a log with a missing wall time (an error, not 'not needed'): exit 3

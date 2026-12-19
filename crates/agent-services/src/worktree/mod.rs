@@ -38,6 +38,7 @@ mod layout_lifecycle_tests;
 pub mod lifecycle;
 pub mod lock;
 pub mod ops;
+mod owner_slot;
 pub mod placement;
 pub mod prepare;
 pub mod protect;
@@ -88,6 +89,7 @@ pub use ops::{
     WorktreeRecoverResponse, WorktreeRemoveResponse, WorktreeResultEntry, WorktreeResultResponse,
     WorktreeStatusResponse, WorktreeSummary,
 };
+pub use owner_slot::OwnerHostSlot;
 pub use protect::IndexLock;
 pub use querymt_agent_core::worktree::repository::WorkspaceRepository;
 pub use repo_ops::{
@@ -95,7 +97,7 @@ pub use repo_ops::{
     FaultInjectingRepoOps, GixRepoOps, RegisteredWorktree, RemoveCheckout, RepositoryOps,
     validate_ref_name,
 };
-pub use service::{WorkspaceBinding, WorkspaceService};
+pub use service::{PlacedWorkspace, WorkspaceBinding, WorkspaceService};
 pub use session_options::{
     SESSION_WORKSPACE_META_KEY, SessionCreationOptions, apply_default_baseline,
     fork_creation_options_from_meta, session_creation_options_from_meta,

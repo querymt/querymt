@@ -1,0 +1,70 @@
+file	line	kind	item	test_users	trait_member	test_support_context	q3_reason
+agent/agent_config.rs	171	field	struct KernelContext::stages	delegation:1	n		gate
+agent/agent_config.rs	174	field	struct KernelContext::turn_ports	delegation:1	n		gate
+agent/load_telemetry.rs	35	fn	impl LoadProbe::mesh_delta	mesh:2	n		gate
+agent/local_endpoint.rs	78	fn	impl LocalSession::runtime	mesh:1	n		gate
+agent/local_session.rs	227	fn	impl LocalSession::with_events	mesh:1	n		gate
+agent/session_actor.rs	233	field	struct SessionActor::config	mesh:1	n		gate
+agent/session_actor.rs	448	fn	impl TurnAuthority::stored_origin	delegation:2	n		gate
+agent/session_materializer.rs	75	enum	PreallocatedWorkspace	worktree:3	n		gate
+agent/session_materializer.rs	1839	fn	impl ReadOnlyReason::code	mesh:1	n		gate
+agent/session_registry.rs	207	fn	impl SessionObservers::extend	mesh:1	n		gate
+agent/session_registry.rs	248	fn	impl SessionRegistry::observers	mesh:1	n		gate
+agent/session_registry.rs	258	fn	impl SessionRegistry::local_sessions	mesh:1	n		gate
+extension/builder.rs	55	fn	impl AgentRuntimeBuilder::new	delegation:3,providers:1	n		gate
+extension/builder.rs	210	fn	impl AgentRuntimeBuilder::build	delegation:3,providers:1	n		gate
+extension/endpoint_connect.rs	152	fn	impl RemoteSessionConnectError::transport_failure	mesh:3	n		gate
+extension/endpoint_connect.rs	163	fn	impl RemoteSessionConnectError::is_retriable	mesh:9	n		gate
+extension/member_installer.rs	63	fn	impl MemberBuilder::configure	delegation:1	n		gate
+extension/model_selection.rs	41	field	struct ModelBinding::model_id	providers:3	n		gate
+extension/model_selection.rs	44	field	struct ModelBinding::params	providers:4	n		gate
+extension/ports.rs	56	fn	impl Ports::model_selection	providers:2	n		gate
+extension/router.rs	173	struct	MethodScope	acp:4	n		gate
+extension/runtime.rs	43	fn	impl AgentRuntime::extension_stages	delegation:2	n		gate
+extension/runtime.rs	50	fn	impl AgentRuntime::extension_turn_ports	root:1,delegation:1	n		gate
+extension/runtime.rs	67	fn	impl AgentRuntime::install_extensions	delegation:3	n		gate
+extension/runtime.rs	180	fn	impl AgentRuntime::extension_method_scope	acp:1,root:1	n		gate
+extension/stage.rs	89	fn	impl StageSlot::load	delegation:1	n		gate
+extension/stage.rs	119	fn	impl crate::agent::agent_config::KernelContext::handles	delegation:2	n		gate
+extension/stage.rs	133	fn	impl crate::agent::agent_config::KernelContext::may_modify_workspace_in_tool_segment	hooks:2	n		gate
+extension/stage.rs	301	fn	impl StageTable::handles	delegation:1	n		gate
+extension/turn_ports.rs	97	fn	impl TurnPortsSlot::load	delegation:1	n		gate
+middleware/state.rs	163	fn	first_known_window	mesh:1	n		gate
+session/provider.rs	1225	fn	impl SessionHandle::uses_explicit_mesh_provider	mesh:5	n		gate
+agent/agent_config_builder.rs	187	fn	impl AgentConfigBuilder::with_context_window_override	delegation:1	n	item_gated	out:item_gated
+agent/execution/error.rs	26	enum	TurnError	delegation:1	n	reachable_only_through_test_support_pub_reexport	out:reachable_only_through_test_support_pub_reexport
+agent/execution/maintenance.rs	174	const	COMPACTION_CONTINUATION_NOTICE	delegation:1	n	reachable_only_through_test_support_pub_reexport	out:reachable_only_through_test_support_pub_reexport
+agent/execution/stage.rs	37	enum	Stage	delegation:23,middleware:59	n	reachable_only_through_test_support_pub_reexport	out:reachable_only_through_test_support_pub_reexport
+agent/execution/stage.rs	63	type	Step	delegation:25,middleware:70	n	reachable_only_through_test_support_pub_reexport	out:reachable_only_through_test_support_pub_reexport
+agent/execution/stage.rs	102	fn	run_turn	delegation:2	n	reachable_only_through_test_support_pub_reexport	out:reachable_only_through_test_support_pub_reexport
+agent/execution/tool_calls.rs	71	fn	execute_tool_call	acp:2,delegation:2,root:7	n	item_gated	out:item_gated
+agent/execution/turn.rs	78	struct	TurnEnv	delegation:9,middleware:2,root:2	n	module_pub_only_under_test_support	out:module_pub_only_under_test_support
+agent/execution/turn.rs	94	field	struct TurnEnv::cancellation_token	delegation:3	n	module_pub_only_under_test_support	out:module_pub_only_under_test_support
+agent/execution/turn.rs	112	field	struct TurnEnv::steering	delegation:7	n	module_pub_only_under_test_support	out:module_pub_only_under_test_support
+agent/execution/turn.rs	118	field	struct TurnEnv::cycle_accounting	delegation:1	n	module_pub_only_under_test_support	out:module_pub_only_under_test_support
+agent/execution/turn.rs	120	field	struct TurnEnv::tool_set	delegation:1	n	module_pub_only_under_test_support	out:module_pub_only_under_test_support
+agent/execution/turn.rs	136	fn	impl TurnEnv::turn_authority	delegation:1	n	module_pub_only_under_test_support	out:module_pub_only_under_test_support
+agent/execution/turn.rs	154	fn	impl TurnEnv::build_tool_set	delegation:1	n	module_pub_only_under_test_support	out:module_pub_only_under_test_support
+agent/execution/turn.rs	290	field	struct Turn::state	delegation:2	n	module_pub_only_under_test_support	out:module_pub_only_under_test_support
+agent/execution/turn.rs	295	field	struct Turn::history	delegation:4,middleware:3	n	module_pub_only_under_test_support	out:module_pub_only_under_test_support
+agent/execution/turn.rs	302	field	struct Turn::request_overrides	middleware:4	n	module_pub_only_under_test_support	out:module_pub_only_under_test_support
+agent/execution/turn.rs	307	field	struct Turn::waits	delegation:16	n	module_pub_only_under_test_support	out:module_pub_only_under_test_support
+agent/execution/turn.rs	310	field	struct Turn::run_end_wait	delegation:5	n	module_pub_only_under_test_support	out:module_pub_only_under_test_support
+agent/execution/turn.rs	380	struct	History	delegation:2	n	module_pub_only_under_test_support	out:module_pub_only_under_test_support
+agent/execution/turn.rs	386	fn	impl History::as_slice	delegation:2,middleware:3	n	module_pub_only_under_test_support	out:module_pub_only_under_test_support
+agent/execution/turn.rs	418	fn	impl History::load	delegation:2	n	module_pub_only_under_test_support	out:module_pub_only_under_test_support
+agent/execution/wait.rs	25	struct	OpenWait	delegation:3	n	module_pub_only_under_test_support	out:module_pub_only_under_test_support
+agent/execution/wait.rs	34	fn	impl OpenWait::open	delegation:3	n	module_pub_only_under_test_support	out:module_pub_only_under_test_support
+agent/execution/wait.rs	42	fn	impl OpenWait::set	delegation:3	n	module_pub_only_under_test_support	out:module_pub_only_under_test_support
+agent/execution/wait.rs	80	fn	transition_waiting_for_event	delegation:24	n	module_pub_only_under_test_support	out:module_pub_only_under_test_support
+agent/execution/wait.rs	183	fn	reconcile_waits	delegation:16	n	module_pub_only_under_test_support	out:module_pub_only_under_test_support
+agent/execution/wait.rs	218	const	RECONCILE_BUDGET	delegation:1	n	module_pub_only_under_test_support	out:module_pub_only_under_test_support
+agent/handle/core.rs	117	fn	impl AgentRuntime::from_config_uninstalled	delegation:3	n	item_gated	out:item_gated
+agent/handle/mod.rs	15	mod	mcp_resume_tests	mesh:1	n	item_gated	out:item_gated
+agent/local_endpoint.rs	34	fn	map_local_prompt_send_error	mesh:2	n	item_gated	out:item_gated
+agent/local_session.rs	322	fn	impl LocalSession::seed_run	mesh:1	n	item_gated	out:item_gated
+agent/protocol.rs	391	fn	merge_connected_mcp_peers_for_tests	skills:1	n	item_gated	out:item_gated
+control/mod.rs	6	mod	capabilities_fixtures	mesh:1,root:22	n	item_gated	out:item_gated
+control/mod.rs	8	mod	capabilities_ownership	root:2	n	item_gated	out:item_gated
+elicitation.rs	117	fn	impl PendingElicitation::for_test	delegation:2,root:1	n	item_gated	out:item_gated
+extension/session_endpoint.rs	70	fn	trait SessionEndpoint::prompt	root:1	y		out:trait_member

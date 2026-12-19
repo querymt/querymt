@@ -1,0 +1,219 @@
+   Compiling proc-macro2 v1.0.107
+   Compiling stable_deref_trait v1.2.1
+   Compiling writeable v0.6.4
+   Compiling litemap v0.8.3
+   Compiling hashbrown v0.17.1
+   Compiling foldhash v0.2.0
+   Compiling futures-core v0.3.34
+   Compiling smallvec v1.16.5
+   Compiling futures-sink v0.3.34
+   Compiling slab v0.4.12
+   Compiling num-traits v0.2.19
+   Compiling futures-io v0.3.34
+   Compiling percent-encoding v2.3.2
+   Compiling log v0.4.35
+   Compiling futures-channel v0.3.34
+   Compiling form_urlencoded v1.2.3
+   Compiling indexmap v2.14.2
+   Compiling quote v1.0.47
+   Compiling syn v3.0.10
+   Compiling syn v2.0.119
+   Compiling serde_json v1.0.154
+   Compiling chrono v0.4.45
+   Compiling thiserror-impl v1.0.69
+   Compiling derive_more-impl v2.1.1
+   Compiling strum_macros v0.28.0
+   Compiling typeshare-annotation v1.0.5
+   Compiling thiserror v1.0.69
+   Compiling derive_more v2.1.1
+   Compiling synstructure v0.14.0
+   Compiling darling_core v0.24.1
+   Compiling serde_derive_internals v0.30.0
+   Compiling strum v0.28.0
+   Compiling zerovec-derive v0.11.6
+   Compiling displaydoc v0.2.7
+   Compiling serde_derive v1.0.229
+   Compiling futures-macro v0.3.34
+   Compiling ref-cast-impl v1.0.27
+   Compiling async-trait v0.1.92
+   Compiling zerofrom-derive v0.1.8
+   Compiling yoke-derive v0.8.4
+   Compiling schemars_derive v1.2.3
+   Compiling ref-cast v1.0.27
+   Compiling futures-util v0.3.34
+   Compiling zerofrom v0.1.8
+   Compiling yoke v0.8.3
+   Compiling darling_macro v0.24.1
+   Compiling darling v0.24.1
+   Compiling serde v1.0.229
+   Compiling zerovec v0.11.8
+   Compiling zerotrie v0.2.5
+   Compiling serde_with_macros v3.24.0
+   Compiling schemars v1.2.3
+   Compiling typeshare v1.0.5
+   Compiling tinystr v0.8.4
+   Compiling potential_utf v0.1.6
+   Compiling serde_with v3.24.0
+   Compiling icu_collections v2.3.0
+   Compiling icu_locale_core v2.3.0
+   Compiling futures-executor v0.3.34
+   Compiling futures v0.3.34
+   Compiling icu_provider v2.3.1
+   Compiling icu_properties v2.3.0
+   Compiling icu_normalizer v2.3.0
+   Compiling agent-client-protocol-schema v1.22.0
+   Compiling idna_adapter v1.2.2
+   Compiling idna v1.1.0
+   Compiling url v2.5.9
+   Compiling querymt v0.6.0 (/Users/wiking/.qmt/worktrees/f75e5920a7749002/01a28925-a9fa-7401-b6d3-194034b07926/crates/querymt)
+   Compiling querymt-agent-protocol-types v0.6.0 (/Users/wiking/.qmt/worktrees/f75e5920a7749002/01a28925-a9fa-7401-b6d3-194034b07926/crates/agent-protocol-types)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 12.00s
+────────────
+ Nextest run ID 5ffa67c9-c40b-421d-a7a8-7f5b52d425f2 with nextest profile: default
+    Starting 144 tests across 1 binary
+        PASS [   0.012s] (  1/144) querymt-agent-protocol-types events::tests::classify_delegate_models_changed_is_ephemeral
+        PASS [   0.012s] (  2/144) querymt-agent-protocol-types events::tests::classify_assistant_message_stored_is_durable
+        PASS [   0.013s] (  3/144) querymt-agent-protocol-types events::tests::classify_cancelled_is_durable
+        PASS [   0.013s] (  4/144) querymt-agent-protocol-types events::tests::all_stop_type_variants_round_trip
+        PASS [   0.013s] (  5/144) querymt-agent-protocol-types events::tests::agent_event_kind_session_created_construction
+        PASS [   0.014s] (  6/144) querymt-agent-protocol-types events::tests::classify_elicitation_requested_is_durable
+        PASS [   0.014s] (  7/144) querymt-agent-protocol-types events::tests::agent_event_kind_middleware_stopped_construction
+        PASS [   0.014s] (  8/144) querymt-agent-protocol-types events::tests::classify_content_delta_is_ephemeral
+        PASS [   0.014s] (  9/144) querymt-agent-protocol-types events::tests::agent_event_implements_debug
+        PASS [   0.014s] ( 10/144) querymt-agent-protocol-types events::tests::cache_prefix_change_labels_match_serde
+        PASS [   0.014s] ( 11/144) querymt-agent-protocol-types events::tests::agent_event_implements_clone
+        PASS [   0.014s] ( 12/144) querymt-agent-protocol-types events::tests::agent_event_kind_prompt_received_construction
+        PASS [   0.014s] ( 13/144) querymt-agent-protocol-types events::tests::agent_event_kind_error_construction
+        PASS [   0.014s] ( 14/144) querymt-agent-protocol-types events::tests::classify_error_is_durable
+        PASS [   0.010s] ( 15/144) querymt-agent-protocol-types events::tests::classify_hook_notice_is_durable
+        PASS [   0.010s] ( 16/144) querymt-agent-protocol-types events::tests::classify_stop_events_are_durable
+        PASS [   0.010s] ( 17/144) querymt-agent-protocol-types events::tests::classify_skill_problems_changed_is_ephemeral
+        PASS [   0.011s] ( 18/144) querymt-agent-protocol-types events::tests::classify_permission_requested_is_durable
+        PASS [   0.010s] ( 19/144) querymt-agent-protocol-types events::tests::durable_event_construction_and_fields
+        PASS [   0.011s] ( 20/144) querymt-agent-protocol-types events::tests::classify_remote_session_disconnected_is_ephemeral
+        PASS [   0.010s] ( 21/144) querymt-agent-protocol-types events::tests::classify_thinking_delta_is_ephemeral
+        PASS [   0.010s] ( 22/144) querymt-agent-protocol-types events::tests::classify_tool_call_start_is_durable
+        PASS [   0.010s] ( 23/144) querymt-agent-protocol-types events::tests::classify_run_lifecycle_events_are_durable
+        PASS [   0.010s] ( 24/144) querymt-agent-protocol-types events::tests::delegate_models_changed_without_revision_omits_event_field
+        PASS [   0.011s] ( 25/144) querymt-agent-protocol-types events::tests::classify_session_created_is_durable
+        PASS [   0.012s] ( 26/144) querymt-agent-protocol-types events::tests::delegation_cancelled_reason_round_trips
+        PASS [   0.012s] ( 27/144) querymt-agent-protocol-types events::tests::delegation_cancelled_without_reason_omits_field
+        PASS [   0.012s] ( 28/144) querymt-agent-protocol-types events::tests::durability_serde_round_trip
+        PASS [   0.009s] ( 29/144) querymt-agent-protocol-types events::tests::event_origin_serializes_unknown_value_verbatim
+        PASS [   0.010s] ( 30/144) querymt-agent-protocol-types events::tests::envelope_durable_accessors
+        PASS [   0.010s] ( 31/144) querymt-agent-protocol-types events::tests::elicitation_resolved_is_durable_and_round_trips
+        PASS [   0.010s] ( 32/144) querymt-agent-protocol-types events::tests::event_origin_deserializes_unknown_value_to_unknown_variant
+        PASS [   0.011s] ( 33/144) querymt-agent-protocol-types events::tests::durable_event_serde_round_trip
+        PASS [   0.010s] ( 34/144) querymt-agent-protocol-types events::tests::execution_metrics_serializes_correctly
+        PASS [   0.011s] ( 35/144) querymt-agent-protocol-types events::tests::envelope_ephemeral_accessors
+        PASS [   0.011s] ( 36/144) querymt-agent-protocol-types events::tests::event_stored_before_this_change
+        PASS [   0.011s] ( 37/144) querymt-agent-protocol-types events::tests::execution_metrics_default_is_zero
+        PASS [   0.010s] ( 38/144) querymt-agent-protocol-types events::tests::historical_assistant_message_without_reasoning_parts_deserializes
+        PASS [   0.010s] ( 39/144) querymt-agent-protocol-types events::tests::historical_session_fork_without_model_provenance_deserializes
+        PASS [   0.012s] ( 40/144) querymt-agent-protocol-types events::tests::ephemeral_event_construction
+        PASS [   0.011s] ( 41/144) querymt-agent-protocol-types events::tests::historical_pending_input_events_default_missing_content
+        PASS [   0.014s] ( 42/144) querymt-agent-protocol-types events::tests::event_kind_tag_matches_serde_tag
+        PASS [   0.009s] ( 43/144) querymt-agent-protocol-types events::tests::llm_request_start_keeps_its_original_shape
+        PASS [   0.009s] ( 44/144) querymt-agent-protocol-types events::tests::output_limit_recovery_omits_unset_options_and_decodes_without_them
+        PASS [   0.010s] ( 45/144) querymt-agent-protocol-types events::tests::payload_without_kind
+        PASS [   0.010s] ( 46/144) querymt-agent-protocol-types events::tests::output_limit_recovery_serializes_with_snake_case_action
+        PASS [   0.010s] ( 47/144) querymt-agent-protocol-types events::tests::permission_requested_round_trips_full_request_payload
+        PASS [   0.009s] ( 48/144) querymt-agent-protocol-types events::tests::request_end_carries_prefix_change_and_idle_secs
+        PASS [   0.009s] ( 49/144) querymt-agent-protocol-types events::tests::request_end_without_attribution_still_loads_and_omits_the_fields
+        PASS [   0.011s] ( 50/144) querymt-agent-protocol-types events::tests::output_limit_recovery_is_durable
+        PASS [   0.009s] ( 51/144) querymt-agent-protocol-types events::tests::run_completed_interrupted_round_trips
+        PASS [   0.011s] ( 52/144) querymt-agent-protocol-types events::tests::mcp_server_auth_required_is_ephemeral
+        PASS [   0.011s] ( 53/144) querymt-agent-protocol-types events::tests::payloads_without_session_seq_still_parse
+        PASS [   0.011s] ( 54/144) querymt-agent-protocol-types events::tests::permission_requested_loads_legacy_journal_entries
+        PASS [   0.012s] ( 55/144) querymt-agent-protocol-types events::tests::provider_changed_without_model_id_deserializes
+        PASS [   0.010s] ( 56/144) querymt-agent-protocol-types events::tests::run_completed_reports_stop_fields_only_when_stopped
+        PASS [   0.008s] ( 57/144) querymt-agent-protocol-types events::tests::session_limits_default_has_all_none
+        PASS [   0.007s] ( 58/144) querymt-agent-protocol-types events::tests::stop_type_context_threshold_converts_to_max_tokens
+        PASS [   0.009s] ( 59/144) querymt-agent-protocol-types events::tests::session_limits_serializes_correctly
+        PASS [   0.008s] ( 60/144) querymt-agent-protocol-types events::tests::session_metadata_updated_title_clear_survives_persisted_round_trip
+        PASS [   0.009s] ( 61/144) querymt-agent-protocol-types events::tests::session_seq_round_trips_through_serialization
+        PASS [   0.007s] ( 62/144) querymt-agent-protocol-types events::tests::stop_type_other_converts_to_end_turn
+        PASS [   0.008s] ( 63/144) querymt-agent-protocol-types events::tests::stop_type_delegation_blocked_converts_to_max_turn_requests
+        PASS [   0.009s] ( 64/144) querymt-agent-protocol-types events::tests::stop_type_model_token_limit_converts_to_max_tokens
+        PASS [   0.010s] ( 65/144) querymt-agent-protocol-types events::tests::stop_type_deserializes_from_snake_case
+        PASS [   0.011s] ( 66/144) querymt-agent-protocol-types events::tests::session_metadata_updated_title_preserves_absent_null_and_value
+        PASS [   0.011s] ( 67/144) querymt-agent-protocol-types events::tests::slash_commands_changed_is_ephemeral
+        PASS [   0.009s] ( 68/144) querymt-agent-protocol-types events::tests::stop_type_price_limit_converts_to_max_tokens
+        PASS [   0.011s] ( 69/144) querymt-agent-protocol-types events::tests::stop_type_content_filter_converts_to_end_turn
+        PASS [   0.009s] ( 70/144) querymt-agent-protocol-types events::tests::stop_type_serializes_as_snake_case
+        PASS [   0.009s] ( 71/144) querymt-agent-protocol-types events::tests::todo_plan_restored_is_ephemeral_and_keeps_its_wire_shape
+        PASS [   0.009s] ( 72/144) querymt-agent-protocol-types events::tests::tools_changed_is_ephemeral
+        PASS [   0.010s] ( 73/144) querymt-agent-protocol-types events::tests::tool_call_progress_is_ephemeral
+        PASS [   0.010s] ( 74/144) querymt-agent-protocol-types events::tests::stop_type_turn_limit_converts_to_max_turn_requests
+        PASS [   0.008s] ( 75/144) querymt-agent-protocol-types events::tests::worktree_archived_with_merge_round_trips
+        PASS [   0.007s] ( 76/144) querymt-agent-protocol-types events::tests::worktree_command_completed_round_trips
+        PASS [   0.011s] ( 77/144) querymt-agent-protocol-types events::tests::stop_type_step_limit_converts_to_max_turn_requests
+        PASS [   0.009s] ( 78/144) querymt-agent-protocol-types events::tests::user_prompt_block_client_id_is_optional_for_compatibility
+        PASS [   0.007s] ( 79/144) querymt-agent-protocol-types hash::tests::test_hash_deterministic
+        PASS [   0.008s] ( 80/144) querymt-agent-protocol-types hash::tests::test_different_inputs_different_hashes
+        PASS [   0.009s] ( 81/144) querymt-agent-protocol-types hash::tests::test_display
+        PASS [   0.010s] ( 82/144) querymt-agent-protocol-types hash::tests::test_hex_roundtrip
+        PASS [   0.012s] ( 83/144) querymt-agent-protocol-types events::tests::worktree_archived_removal_is_optional_and_tagged
+        PASS [   0.011s] ( 84/144) querymt-agent-protocol-types hash::tests::test_serde_json
+        PASS [   0.008s] ( 85/144) querymt-agent-protocol-types replay::tests::a_failed_compaction_has_no_cursor
+        PASS [   0.008s] ( 86/144) querymt-agent-protocol-types replay::tests::archived_announcement_after_a_merge_carries_no_error_code
+        PASS [   0.009s] ( 87/144) querymt-agent-protocol-types replay::tests::an_unknown_compaction_count_is_omitted
+        PASS [   0.008s] ( 88/144) querymt-agent-protocol-types replay::tests::archived_update_replayed_with_the_removal_outcome
+        PASS [   0.010s] ( 89/144) querymt-agent-protocol-types replay::tests::archived_announcement_without_a_record_carries_no_error_code
+        PASS [   0.009s] ( 90/144) querymt-agent-protocol-types replay::tests::cursor_anchors_sit_after_their_entity
+        PASS [   0.010s] ( 91/144) querymt-agent-protocol-types replay::tests::compaction_counts_merge_next_to_the_run_id
+        PASS [   0.010s] ( 92/144) querymt-agent-protocol-types replay::tests::archived_announcement_with_a_refused_removal_carries_its_error_code
+        PASS [   0.011s] ( 93/144) querymt-agent-protocol-types replay::tests::a_failure_closes_the_open_start
+        PASS [   0.011s] ( 94/144) querymt-agent-protocol-types replay::tests::archived_update_replayed_with_the_merge_outcome
+        PASS [   0.009s] ( 95/144) querymt-agent-protocol-types replay::tests::cursor_ids_round_trip_through_the_codec
+        PASS [   0.009s] ( 96/144) querymt-agent-protocol-types replay::tests::cursor_update_body_carries_no_session_update_tag
+        PASS [   0.009s] ( 97/144) querymt-agent-protocol-types replay::tests::empty_explicit_id_counts_as_absent
+        PASS [   0.010s] ( 98/144) querymt-agent-protocol-types replay::tests::explicit_ids_are_kept_and_close_the_open_start
+        PASS [   0.008s] ( 99/144) querymt-agent-protocol-types replay::tests::history_without_records_replays_unchanged
+        PASS [   0.008s] (100/144) querymt-agent-protocol-types replay::tests::id_less_start_and_end_are_one_compaction
+        PASS [   0.008s] (101/144) querymt-agent-protocol-types replay::tests::message_cursors_are_forkable
+        PASS [   0.009s] (102/144) querymt-agent-protocol-types replay::tests::id_less_end_without_a_start_gets_its_own_identity
+        PASS [   0.009s] (103/144) querymt-agent-protocol-types replay::tests::malformed_cursor_ids_do_not_decode
+        PASS [   0.007s] (104/144) querymt-agent-protocol-types replay::tests::todo_plan_of_is_empty_for_an_emptied_list_and_none_otherwise
+        PASS [   0.009s] (105/144) querymt-agent-protocol-types replay::tests::replayed_worktree_publish_reply_keeps_its_record
+        PASS [   0.009s] (106/144) querymt-agent-protocol-types replay::tests::todo_plan_of_projects_todowrite_calls_under_both_tool_names
+        PASS [   0.010s] (107/144) querymt-agent-protocol-types replay::tests::replayed_manual_compaction_keeps_its_record
+        PASS [   0.008s] (108/144) querymt-agent-protocol-types replay::tests::todo_plan_update_uses_the_shared_plan_id
+        PASS [   0.011s] (109/144) querymt-agent-protocol-types replay::tests::todo_plan_of_projects_a_restored_plan_as_is
+        PASS [   0.012s] (110/144) querymt-agent-protocol-types replay::tests::mutating_command_reply_is_replayed
+        PASS [   0.009s] (111/144) querymt-agent-protocol-types replay::tests::todo_plans_meta_and_plan_update_agree_on_entries
+        PASS [   0.010s] (112/144) querymt-agent-protocol-types replay::tests::todo_plans_meta_serialises_one_items_plan
+        PASS [   0.010s] (113/144) querymt-agent-protocol-types replay::tests::todo_plans_meta_is_none_for_empty_entries
+        PASS [   0.009s] (114/144) querymt-agent-protocol-types replay::tests::todowrite_projects_to_a_plan_and_no_tool_call
+        PASS [   0.009s] (115/144) querymt-agent-protocol-types replay::tests::tracker_announces_each_cursor_once
+        PASS [   0.009s] (116/144) querymt-agent-protocol-types replay::tests::tool_call_cursors_are_not_forkable
+        PASS [   0.009s] (117/144) querymt-agent-protocol-types replay::tests::tracker_gives_an_id_less_compaction_its_start_identity
+        PASS [   0.010s] (118/144) querymt-agent-protocol-types replay::tests::tokens_before_is_the_last_measurement_or_the_estimate
+        PASS [   0.008s] (119/144) querymt-agent-protocol-types replay::tests::tracker_names_a_completed_compaction
+        PASS [   0.008s] (120/144) querymt-agent-protocol-types replay::tests::tracker_without_compaction_updates_announces_no_compaction
+        PASS [   0.007s] (121/144) querymt-agent-protocol-types session::domain::tests::test_decision_status_roundtrip
+        PASS [   0.008s] (122/144) querymt-agent-protocol-types session::domain::tests::test_alternative_status_roundtrip
+        PASS [   0.009s] (123/144) querymt-agent-protocol-types replay::tests::worktree_events_project_to_agent_messages
+        PASS [   0.009s] (124/144) querymt-agent-protocol-types session::domain::tests::test_decision_status_serializes_snake_case
+        PASS [   0.009s] (125/144) querymt-agent-protocol-types session::domain::tests::test_delegation_status_all_variants_roundtrip
+        PASS [   0.007s] (126/144) querymt-agent-protocol-types session::domain::tests::test_fork_info_construction
+        PASS [   0.007s] (127/144) querymt-agent-protocol-types session::domain::tests::test_fork_origin_display_and_parse
+        PASS [   0.009s] (128/144) querymt-agent-protocol-types session::domain::tests::test_fork_info_serialization_skips_parent_id
+        PASS [   0.008s] (129/144) querymt-agent-protocol-types session::domain::tests::test_fork_origin_parse_unknown_errors
+        PASS [   0.009s] (130/144) querymt-agent-protocol-types session::domain::tests::test_fork_point_type_parse_unknown_errors
+        PASS [   0.009s] (131/144) querymt-agent-protocol-types session::domain::tests::test_fork_point_type_display_and_parse
+        PASS [   0.008s] (132/144) querymt-agent-protocol-types session::domain::tests::test_task_status_roundtrip
+        PASS [   0.009s] (133/144) querymt-agent-protocol-types session::domain::tests::test_progress_kind_all_variants_roundtrip
+        PASS [   0.011s] (134/144) querymt-agent-protocol-types session::domain::tests::test_fork_origin_serialization
+        PASS [   0.009s] (135/144) querymt-agent-protocol-types session::domain::tests::test_task_kind_serializes_snake_case
+        PASS [   0.008s] (136/144) querymt-agent-protocol-types session::domain::tests::test_task_status_serializes_snake_case
+        PASS [   0.009s] (137/144) querymt-agent-protocol-types session::domain::tests::test_task_kind_variants
+        PASS [   0.011s] (138/144) querymt-agent-protocol-types session::domain::tests::test_task_construction_and_fields
+        PASS [   0.008s] (139/144) querymt-agent-protocol-types session::domain::tests::test_task_status_transitions
+        PASS [   0.008s] (140/144) querymt-agent-protocol-types session::domain::tests::test_task_status_variants_equality
+        PASS [   0.008s] (141/144) querymt-agent-protocol-types session::load_snapshot::tests::delegate_tool_call_updates_round_trip_under_their_wire_name
+        PASS [   0.008s] (142/144) querymt-agent-protocol-types session::state_update::tests::outcomes_map_to_stop_reasons
+        PASS [   0.009s] (143/144) querymt-agent-protocol-types session::load_snapshot::tests::snapshot_without_delegate_tool_call_updates_decodes
+        PASS [   0.008s] (144/144) querymt-agent-protocol-types session::state_update::tests::wire_shape_is_camel_case_with_snake_case_state
+────────────
+     Summary [   0.107s] 144 tests run: 144 passed, 0 skipped

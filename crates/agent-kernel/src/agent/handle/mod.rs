@@ -1,0 +1,127 @@
+//! `AgentRuntime`: the handle of a local agent, bundling shared config, the kameo session registry, and
+//! connection-level mutable state.
+
+pub(crate) mod admin_cancel;
+pub(crate) mod agent_handle_impl;
+pub(crate) mod core;
+pub(crate) mod ext;
+pub mod ext_methods;
+pub mod ext_session_history;
+pub use ext_session_history::HistorySource;
+pub(crate) mod ext_session_ops;
+pub(crate) mod handoff_steps;
+#[cfg(any(test, feature = "test-support"))]
+#[cfg_attr(not(test), allow(unused_imports, dead_code))]
+pub mod mcp_resume_tests;
+#[doc(hidden)]
+pub mod runtime_observation;
+pub(crate) mod send_agent_config;
+pub(crate) mod send_agent_impl;
+pub(crate) mod send_agent_lifecycle;
+pub(crate) mod session_config;
+pub(crate) mod session_control;
+pub mod session_holds;
+pub mod session_lifecycle;
+pub mod session_operation;
+#[cfg(test)]
+mod session_operation_delegate_tests;
+pub mod utils;
+
+pub use self::session_control::SessionHost;
+use crate::acp::client_bridge::ClientBridgeSender;
+use crate::acp::protocol::{
+    AuthenticateRequest, AuthenticateResponse, CancelNotification, CloseSessionRequest,
+    CloseSessionResponse, DeleteSessionRequest, DeleteSessionResponse, Error, ExtNotification,
+    ExtRequest, ExtResponse, ForkSessionRequest, ForkSessionResponse, InitializeRequest,
+    InitializeResponse, ListSessionsRequest, ListSessionsResponse, LoadSessionRequest,
+    LoadSessionResponse, NewSessionRequest, NewSessionResponse, PromptRequest, PromptResponse,
+    ResumeSessionRequest, ResumeSessionResponse, SessionConfigOption, SetSessionModelRequest,
+    SetSessionModelResponse,
+};
+use crate::agent::agent_config::KernelContext;
+use crate::agent::core::{AgentMode, ClientState};
+use crate::agent::session_materializer::{
+    PreallocatedWorkspace, PreparedSessionResult, SessionMaterializer,
+};
+use crate::agent::session_registry::SessionRegistry;
+use crate::extension::SessionEndpoint;
+use crate::middleware::CompositeDriver;
+use crate::profile_host::ProfileRuntimeHost;
+use crate::send_agent::SendAgent;
+use crate::session::store::LLMConfig;
+use crate::tools::ToolRegistry;
+use anyhow::Result;
+use arc_swap::ArcSwap;
+use async_trait::async_trait;
+use kameo::actor::ActorRef;
+use querymt::LLMParams;
+use querymt::chat::ReasoningEffort;
+use querymt_agent_core::events::AgentEventKind;
+use querymt_agent_index::WorkspaceIndexManagerActor;
+use querymt_agent_services::event_fanout::EventFanout;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex as StdMutex};
+use tokio::sync::{Mutex, broadcast};
+
+/// Lightweight facade replacing `Arc<QueryMTAgent>` for all consumers.
+///
+/// Holds shared config, the kameo session registry, and connection-level
+/// mutable state. Not an actor — just a convenient bundle.
+pub struct AgentRuntime {
+    pub config: Arc<KernelContext>,
+    pub registry: Arc<Mutex<SessionRegistry>>,
+
+    /// Session materializer for heavy async work (DB, MCP, actor spawn).
+    /// Separates expensive operations from registry lock to keep control plane fast.
+    pub session_materializer: Arc<SessionMaterializer>,
+
+    // Connection-level mutable state
+    pub client_state: Arc<StdMutex<Option<ClientState>>>,
+    pub bridge: Arc<StdMutex<Option<ClientBridgeSender>>>,
+    pub ext_notifications: broadcast::Sender<ExtNotification>,
+
+    // Mutable default mode (UI "set agent mode" → affects new sessions)
+    pub default_mode: StdMutex<AgentMode>,
+
+    /// Default reasoning effort for new sessions. Lock-free via `ArcSwap`.
+    /// `None` = use model heuristic defaults.
+    pub default_reasoning_effort: ArcSwap<Option<ReasoningEffort>>,
+
+    /// The list the registry calls for each local session it registers or
+    /// removes; filled from the `SessionObserver` port when the extensions
+    /// are installed.
+    pub(crate) session_observers: crate::agent::session_registry::SessionObservers,
+
+    /// The state of the features that serve extension methods: the model
+    /// inventory (`Models`), the recipe download (`Recipes`) and the OAuth
+    /// service (`Auth`); the scheduler keeps its own (the scheduler package).
+    /// The extension values own it and are installed from here; the handle keeps the
+    /// `Arc`s only so that code that has not moved behind a port yet (the
+    /// mesh, the node manager) can reach it (tasks 3.2, 3.10, 5.3).
+    pub(crate) feature_state: ext_methods::FeatureState,
+
+    /// Optional profile runtime manager shared by UI and ACP extension transports.
+    pub profiles: ProfileRuntimeSlot,
+
+    /// Cancellable administration steps that run without a session actor (a
+    /// handoff summary), reached by `session/cancel`.
+    pub(crate) admin_cancels: admin_cancel::AdminCancels,
+
+    /// Sessions hosted here that an extension holds busy (a delegate whose
+    /// delegation is still verifying, summarizing or publishing in its
+    /// checkout): reported busy, so no worktree operation unloads them or
+    /// takes their checkout.
+    pub(crate) session_holds: session_holds::SessionHolds,
+
+    /// The extensions installed on this runtime (design D2): ports, stage
+    /// handlers, the method router and the lifecycle. Empty until
+    /// `install_extensions`.
+    pub(crate) extensions: std::sync::OnceLock<crate::extension::InstalledExtensions>,
+
+    /// Guard to ensure `shutdown()` only runs its body once.
+    shutdown_done: AtomicBool,
+}
+
+#[doc(hidden)]
+pub type ProfileRuntime = Arc<dyn ProfileRuntimeHost>;
+pub type ProfileRuntimeSlot = Arc<ArcSwap<Option<ProfileRuntime>>>;

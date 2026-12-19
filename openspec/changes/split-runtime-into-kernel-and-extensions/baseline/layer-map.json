@@ -1,0 +1,107 @@
+{
+ "order": [
+  "config",
+  "execution",
+  "actors",
+  "runtime"
+ ],
+ "allow": {
+  "config": [],
+  "execution": [
+   "config"
+  ],
+  "actors": [
+   "execution"
+  ],
+  "runtime": [
+   "actors"
+  ]
+ },
+ "default": "runtime",
+ "rules": [
+  [
+   "^delegation$",
+   "runtime"
+  ],
+  [
+   "^control$",
+   "runtime"
+  ],
+  [
+   "^acp/(shared|\\(mod\\)|snapshot_view|.*tests|session_core_conformance)$",
+   "runtime"
+  ],
+  [
+   "^error$",
+   "execution"
+  ],
+  [
+   "^agent/remote/(actor_ref|remote_actor_impl)$",
+   "actors"
+  ],
+  [
+   "^test_utils$",
+   "config"
+  ],
+  [
+   "^lib$",
+   "config"
+  ],
+  [
+   "^agent/\\(mod\\)$",
+   "runtime"
+  ],
+  [
+   "^(config|dotagents|skills|slash_commands|template|error|hooks|knowledge|chat_session|plugin_update)$",
+   "config"
+  ],
+  [
+   "^(middleware|elicitation|auth|mcp_auth|model_inventory|model_registry)$",
+   "execution"
+  ],
+  [
+   "^agent/execution",
+   "execution"
+  ],
+  [
+   "^session/(provider|provider_config|compaction|backend|\\(mod\\))$",
+   "execution"
+  ],
+  [
+   "^agent/(agent_config|agent_config_builder|core|utils|objective|turn_control|snapshots|repository_delivery|tools|session_mcp|mcp|mcp_server_set|session_tool_inventory|load_telemetry|builtin_tools|slash_reload)$",
+   "execution"
+  ],
+  [
+   "^agent/remote/(routing|event_relay|event_forwarder|scope|node_id|dht_name|identity)$",
+   "actors"
+  ],
+  [
+   "^agent/remote",
+   "runtime"
+  ],
+  [
+   "^agent/(session_actor|session_registry|session_materializer|messages|undo|file_proxy|event_chunk|protocol)$",
+   "actors"
+  ],
+  [
+   "^(delegation|scheduler|control)$",
+   "actors"
+  ],
+  [
+   "^acp/(shared|delivery|client_bridge|snapshot_view|cwd|transport|trace_context|shutdown|\\(mod\\))$",
+   "actors"
+  ],
+  [
+   "^session/(load_snapshot|run_reconcile)$",
+   "actors"
+  ],
+  [
+   "^agent/.*_tests$",
+   "runtime"
+  ],
+  [
+   "^acp/.*tests$",
+   "actors"
+  ]
+ ]
+}

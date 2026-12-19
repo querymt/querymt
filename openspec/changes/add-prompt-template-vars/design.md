@@ -2,7 +2,7 @@
 
 ## Context
 
-Today's template flow has two steps (`crates/agent-runtime/src/template.rs`, module docs):
+Today's template flow has two steps (`crates/agent-config/src/template.rs`, module docs):
 
 1. **Config load.** `validate_template` checks every system prompt string against `KNOWN_TEMPLATE_VARS`, `KNOWN_TEMPLATE_FUNCTIONS` and the engine's built-in globals. It is called from `config/prompt.rs` `resolve_system_parts` (file and inline parts) and `config/loader.rs` `ensure_inline_system_parts` (inline TOML configs).
 2. **Session creation.** `session/provider.rs` `SessionProvider::configure_new_session` fills a `SessionTemplateContextBuilder` (cwd, provider, model, `agent_id`, mesh). It then runs `builder.build().resolve_params(...)` inside `spawn_blocking_in_span`, and stores the rendered `LLMParams` in the session's LLM config row.
@@ -15,7 +15,7 @@ Constraints that shape this design:
   - prompts set through the Rust builders
 
   The one call in `crates/agent/src/profiles.rs` is a test (`code_meta_prompt_validates_and_renders_shell_tools`).
-- **`validate_template` is public API.** `template` is a `pub mod` of `querymt-agent-runtime` and is re-exported by the `querymt-agent` facade (`crates/agent/src/lib.rs`).
+- **`validate_template` is public API.** `template` is a `pub mod` of `querymt-agent-config` and is re-exported by the `querymt-agent` facade (`crates/agent/src/lib.rs`).
 - **Building and rendering run on a blocking thread.** `SessionTemplateContextBuilder::build` spawns `git` and `sw_vers`, and `render` may run the `available_commands` shell probe. Async work (reading files, running var commands) must finish before that closure starts.
 - **MiniJinja's reference scan sees dotted paths only.** `Template::undeclared_variables(true)` returns `vars.team` for `{{ vars.team }}`, but only the base name `vars` for a subscript such as `{{ vars["team"] }}` (MiniJinja 3.1 `compiler/meta.rs`, `GetItem`).
 - **Undefined values print as empty text, but an attribute lookup on an undefined value is a render error.** That is MiniJinja's default undefined behaviour, which `SessionTemplateContext::render` uses.
@@ -89,10 +89,10 @@ This is a security rule, not only a simplification: a client-supplied or reposit
 
 `undeclared_variables` cannot tell `vars | items` from `vars["teem"]`: both report `vars`. Subscripts are therefore found in the token stream. `validate_template` runs `minijinja::machinery::tokenize` over the template and fails on an identifier `vars` that is not preceded by `.` and is followed by `[`. The error tells the author to write `vars.<name>`.
 
-This needs MiniJinja's `unstable_machinery` feature, enabled crate-local in `crates/agent-runtime/Cargo.toml` beside `builtins` and `serde`:
+This needs MiniJinja's `unstable_machinery` feature, enabled crate-local in `crates/agent-config/Cargo.toml` beside `builtins` and `serde`:
 - It adds no crate; it only enables MiniJinja's `internal_debug` feature.
 - It has no semver guarantee. A unit test over the token check fails if a MiniJinja update changes the tokens, and `Cargo.lock` pins the version.
-- Provider plugins (wasm32-wasip1) do not depend on `querymt-agent-runtime`, so their builds do not change.
+- Provider plugins (wasm32-wasip1) do not depend on `querymt-agent-kernel`, so their builds do not change.
 
 One gap stays and is documented: an alias such as `{% set v = vars %}{{ v["teem"] }}` reports a bare `vars`. It is accepted, resolves every declared var and is not typo-checked.
 

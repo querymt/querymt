@@ -1,0 +1,12 @@
+disable rc=0 warnings=0 errors=0
+k-nodef rc=0 warnings=2 errors=0
+k-ts rc=0 warnings=2 errors=0
+config rc=0 warnings=0 errors=0
+mesh rc=0 warnings=0 errors=0
+mesh-ts rc=0 warnings=0 errors=0
+agent-feat rc=0 warnings=0 errors=0
+agent-nodef rc=0 warnings=0 errors=0
+tree querymt-agent-kernel rc=0 lines=    2126
+tree querymt-agent-config rc=0 lines=    1902
+b12 failed=0
+DONE

@@ -1,0 +1,16 @@
+ .github/workflows/test-agent.yml                   | 23 +++++++++++
+ .github/workflows/test-querymt-remote.yml          | 48 ++++++++++++++++++++++
+ CHANGELOG.md                                       | 25 +++++++++++
+ Cargo.lock                                         |  2 -
+ crates/agent-kernel/src/agent/session_actor.rs     | 22 ----------
+ crates/querymt-remote/Cargo.toml                   |  6 +--
+ crates/querymt-remote/src/lib.rs                   | 20 ++++++++-
+ crates/querymt-remote/src/provider_catalog.rs      | 13 +++++-
+ .../querymt-remote/src/provider_client_runtime.rs  |  2 +-
+ crates/querymt-remote/src/provider_host_actor.rs   |  4 +-
+ crates/querymt-remote/src/provider_protocol.rs     |  2 +
+ crates/querymt-remote/src/remote_chat_provider.rs  |  2 +-
+ crates/querymt-remote/src/transport_failure.rs     | 14 ++++++-
+ crates/workspace-hack/Cargo.toml                   |  2 -
+ scripts/agent-kernel-allowance.json                |  6 +--
+ 15 files changed, 150 insertions(+), 41 deletions(-)

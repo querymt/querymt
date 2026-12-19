@@ -1124,7 +1124,6 @@ mod tests {
     use super::*;
     use crate::knowledge::repository::RepositoryKnowledgeRegistry;
     use querymt_agent_knowledge::settings::RepositoryKnowledgeSettings;
-    use std::any::Any;
     use std::fs;
     use std::path::{Path, PathBuf};
 
@@ -1155,9 +1154,6 @@ mod tests {
             _metadata: Option<Value>,
         ) -> Result<String, ToolError> {
             Ok(String::new())
-        }
-        fn as_any(&self) -> &dyn Any {
-            self
         }
     }
 

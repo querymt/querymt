@@ -3,21 +3,21 @@ id: agent-profiles
 title: Agent profiles
 description: How named agent profiles are cataloged, validated, materialized into runtimes, hot-reloaded and bound to sessions, including provider-locked profiles.
 tags: profiles, catalog, runtime, session-binding, providers, reload
-knowledge_paths: ["crates/agent/src/profiles.rs", "crates/agent-runtime/src/profile_host.rs"]
-knowledge_sources: ["crates/agent/src/profiles.rs", "crates/agent-runtime/src/profile_host.rs"]
+knowledge_paths: ["crates/agent/src/profiles.rs", "crates/agent-kernel/src/profile_host.rs"]
+knowledge_sources: ["crates/agent/src/profiles.rs", "crates/agent-kernel/src/profile_host.rs"]
 ---
 
 # Agent profiles
 
 A profile is a named agent configuration. Its body is an ordinary single-agent or quorum
-TOML config (loaded by `crates/agent-runtime/src/config/loader.rs`); the profile layer adds
+TOML config (loaded by `crates/agent-config/src/config/loader.rs`); the profile layer adds
 an id, catalog metadata, optional provider requirements and a per-session binding. This note
 is about the profile layer only. User-facing usage is in `docs/docs/agent/profiles.md`.
 
 ## Where the code lives
 
 The data types, the `ProfileCatalog` trait and the object-safe `ProfileRuntimeHost` trait are
-in `crates/agent-runtime/src/profile_host.rs`. The catalog implementation
+in `crates/agent-kernel/src/profile_host.rs`. The catalog implementation
 (`LocalProfileCatalog`, `ProfileCatalogBuilder`) and the manager (`ProfileRuntimeManager`) are
 in `crates/agent/src/profiles.rs`, because materializing a profile builds an `api::Agent`,
 which the runtime crate cannot depend on. Runtime code sees a materialized profile only as a
@@ -28,7 +28,7 @@ which the runtime crate cannot depend on. Runtime code sees a materialized profi
 A profile file is a config file plus an optional top-level `[profile]` table with `id`, `name`,
 `description`, `tags`, `provider_mode` and `providers` (`ProfileFileMetadata`). The config
 loader removes the `profile` table before its strict deserialization
-(`build_config_from_toml_value` in `crates/agent-runtime/src/config/loader.rs`), so catalog
+(`build_config_from_toml_value` in `crates/agent-config/src/config/loader.rs`), so catalog
 metadata can never change agent behavior while every other unknown field is still rejected.
 Whether a profile is `Single` or `Quorum` is inferred from the presence of `[agent]` versus
 `[quorum]`/`[planner]` (`infer_config_kind_from_toml`) and re-derived from the loaded config.
@@ -154,5 +154,5 @@ to the embedded `default` profile if it is listed, else to the active profile.
 - A session is never resumed under a different provider lock than it was created with.
 - A reload shuts down only runtimes whose fingerprint changed.
 
-Source: `crates/agent/src/profiles.rs`, `crates/agent-runtime/src/profile_host.rs`,
-`crates/agent-runtime/src/config/loader.rs`.
+Source: `crates/agent/src/profiles.rs`, `crates/agent-kernel/src/profile_host.rs`,
+`crates/agent-config/src/config/loader.rs`.

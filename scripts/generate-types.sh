@@ -20,8 +20,13 @@ typeshare \
   "$REPO_ROOT/crates/agent-session-core" \
   "$REPO_ROOT/crates/agent-index" \
   "$REPO_ROOT/crates/agent-knowledge" \
+  "$REPO_ROOT/crates/agent-config" \
   "$REPO_ROOT/crates/agent-services" \
-  "$REPO_ROOT/crates/agent-runtime" \
+  "$REPO_ROOT/crates/agent-kernel" \
+  "$REPO_ROOT/crates/agent-providers" \
+  "$REPO_ROOT/crates/agent-acp" \
+  "$REPO_ROOT/crates/agent-mesh" \
+  "$REPO_ROOT/crates/agent-scheduler" \
   "$REPO_ROOT/crates/querymt" \
   "$REPO_ROOT/crates/querymt-remote" \
   --lang=typescript \

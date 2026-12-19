@@ -1,0 +1,4 @@
+### a6-py: cargo check -p querymt-py
+    Checking querymt-remote v0.6.0 (/Users/wiking/.qmt/worktrees/f75e5920a7749002/01a28519-90a9-71c6-b694-348a6bd33656/crates/querymt-remote)
+    Checking querymt-py v0.6.0 (/Users/wiking/.qmt/worktrees/f75e5920a7749002/01a28519-90a9-71c6-b694-348a6bd33656/crates/py/querymt-py)
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 5.54s

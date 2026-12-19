@@ -5,7 +5,7 @@ use querymt_agent::acp::protocol::{LoadSessionRequest, SessionId};
 use querymt_agent::acp::{
     load_session_with_replay, shared::replay_agent_events_to_session_notifications,
 };
-use querymt_agent::agent::{AgentConfig, AgentConfigBuilder, LocalAgentHandle};
+use querymt_agent::agent::{AgentConfigBuilder, AgentRuntime, KernelContext};
 use querymt_agent::events::{AgentEventKind, EventOrigin, ExecutionMetrics};
 use querymt_agent::session::domain::{
     Artifact, IntentSnapshot, ProgressEntry, ProgressKind, Task, TaskKind, TaskStatus,
@@ -56,8 +56,8 @@ struct Scenario {
     spec: SyntheticSessionSpec,
     store: Arc<SqliteStorage>,
     view_store: Arc<dyn ViewStore>,
-    config: Arc<AgentConfig>,
-    snapshot_handle: Arc<LocalAgentHandle>,
+    config: Arc<KernelContext>,
+    snapshot_handle: Arc<AgentRuntime>,
     session_id: String,
     payload_bytes: usize,
     _tmp_dir: TempDir,
@@ -97,7 +97,7 @@ async fn append_event(store: &SqliteStorage, session_id: &str, kind: AgentEventK
     payload_bytes
 }
 
-fn make_agent_config(tmp_dir: &TempDir, store: Arc<SqliteStorage>) -> Arc<AgentConfig> {
+fn make_agent_config(tmp_dir: &TempDir, store: Arc<SqliteStorage>) -> Arc<KernelContext> {
     let providers_path = tmp_dir.path().join("providers.toml");
     std::fs::write(&providers_path, "providers = []\n")
         .expect("write synthetic benchmark provider config");
@@ -421,7 +421,7 @@ async fn seed_scenario(spec: SyntheticSessionSpec) -> Scenario {
     );
 
     let config = make_agent_config(&tmp_dir, store.clone());
-    let snapshot_handle = Arc::new(LocalAgentHandle::from_config(config.clone()));
+    let snapshot_handle = Arc::new(querymt_agent::local_handle(config.clone()));
     let view_store: Arc<dyn ViewStore> = store.clone();
 
     eprintln!(
@@ -465,7 +465,7 @@ fn scales_from_env() -> Vec<f64> {
     scales
 }
 
-async fn remove_loaded_actor(handle: &LocalAgentHandle, session_id: &str) {
+async fn remove_loaded_actor(handle: &AgentRuntime, session_id: &str) {
     let actor = {
         let mut registry = handle.registry.lock().await;
         registry.remove(session_id)
@@ -559,7 +559,7 @@ fn bench_session_load(c: &mut Criterion) {
                     rt.block_on(async {
                         let mut elapsed = Duration::ZERO;
                         for _ in 0..iterations {
-                            let handle = LocalAgentHandle::from_config(scenario.config.clone());
+                            let handle = querymt_agent::local_handle(scenario.config.clone());
                             let request = load_request(&scenario.session_id);
                             let started = Instant::now();
                             let response = handle
@@ -578,7 +578,7 @@ fn bench_session_load(c: &mut Criterion) {
 
         // The handle spawns tasks when it is built, so it needs the runtime.
         let warm_handle =
-            rt.block_on(async { Arc::new(LocalAgentHandle::from_config(scenario.config.clone())) });
+            rt.block_on(async { Arc::new(querymt_agent::local_handle(scenario.config.clone())) });
         rt.block_on(warm_handle.load_session(load_request(&scenario.session_id)))
             .expect("warm synthetic session actor");
         group.bench_with_input(
@@ -604,7 +604,7 @@ fn bench_session_load(c: &mut Criterion) {
                         let mut elapsed = Duration::ZERO;
                         for _ in 0..iterations {
                             let handle =
-                                Arc::new(LocalAgentHandle::from_config(scenario.config.clone()));
+                                Arc::new(querymt_agent::local_handle(scenario.config.clone()));
                             let started = Instant::now();
                             let outcome = load_session_with_replay(
                                 &handle,
@@ -631,7 +631,7 @@ fn bench_session_load(c: &mut Criterion) {
                         let mut elapsed = Duration::ZERO;
                         for _ in 0..iterations {
                             let handle =
-                                Arc::new(LocalAgentHandle::from_config(scenario.config.clone()));
+                                Arc::new(querymt_agent::local_handle(scenario.config.clone()));
                             let started = Instant::now();
                             let outcome = load_session_with_replay(
                                 &handle,
@@ -669,7 +669,7 @@ fn bench_session_load(c: &mut Criterion) {
                         let mut elapsed = Duration::ZERO;
                         for iteration in 0..iterations {
                             let handle =
-                                Arc::new(LocalAgentHandle::from_config(scenario.config.clone()));
+                                Arc::new(querymt_agent::local_handle(scenario.config.clone()));
                             let started = Instant::now();
                             let outcome = load_session_with_replay(
                                 &handle,
@@ -720,7 +720,7 @@ fn bench_session_load(c: &mut Criterion) {
                     rt.block_on(async {
                         let mut elapsed = Duration::ZERO;
                         for _ in 0..iterations {
-                            let handle = LocalAgentHandle::from_config(scenario.config.clone());
+                            let handle = querymt_agent::local_handle(scenario.config.clone());
                             let started = Instant::now();
                             let snapshot = load_session_snapshot(
                                 &handle,

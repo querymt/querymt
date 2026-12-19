@@ -1,0 +1,37 @@
+use super::*;
+
+impl super::ext_methods::Core {
+    pub(super) async fn handle_ext_capabilities(rt: &AgentRuntime) -> Result<ExtResponse, Error> {
+        super::utils::ext_json_response(&crate::control::capabilities::get_capabilities(rt))
+    }
+
+    /// Dispatch an extension method through the router of the runtime.
+    ///
+    /// Each registered method is served by a function of its own (see
+    /// `ext_methods`), so the frame of this function stays small: an
+    /// unoptimized build gave a single `match` over awaited handlers one
+    /// stack slot per arm (673 KiB), which overflowed 2 MiB threads on the
+    /// remote attach path.
+    pub(crate) fn handle_ext_method(rt: &AgentRuntime, req: ExtRequest) -> ExtHandlerFuture<'_> {
+        Box::pin(async move {
+            let value = rt
+                .call_extension_method(
+                    req.method.as_ref(),
+                    &req.params,
+                    &querymt_agent_core::type_map::TypeMap::new(),
+                )
+                .await?;
+            super::utils::ext_json_response(&value)
+        })
+    }
+
+    /// The `acp.ext_notification` span is opened by the `SendAgent` entry point.
+    pub(super) async fn handle_ext_notification(_: ExtNotification) -> Result<(), Error> {
+        // OK - extensions not yet implemented
+        Ok(())
+    }
+}
+
+/// A boxed extension handler future.
+pub(super) type ExtHandlerFuture<'a> =
+    futures_util::future::BoxFuture<'a, Result<ExtResponse, Error>>;

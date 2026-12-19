@@ -1,0 +1,495 @@
+   Compiling querymt-agent-session-core v0.6.0 (/Users/wiking/.qmt/worktrees/f75e5920a7749002/01a28925-a9fa-7401-b6d3-194034b07926/crates/agent-session-core)
+   Compiling querymt-agent-mesh v0.6.0 (/Users/wiking/.qmt/worktrees/f75e5920a7749002/01a28925-a9fa-7401-b6d3-194034b07926/crates/agent-mesh)
+warning: linker stderr: ld: __eh_frame section too large (max 16MB) to encode dwarf unwind offsets in compact unwind table, performance of exception handling might be affected
+  |
+  = note: `#[warn(linker_messages)]` on by default
+
+warning: `querymt-agent-mesh` (lib test) generated 1 warning
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 42.04s
+────────────
+ Nextest run ID 47914497-4276-4f3d-945e-3596803e1b3c with nextest profile: default
+    Starting 482 tests across 1 binary (8 tests skipped)
+        PASS [   0.034s] (  1/482) querymt-agent-mesh actor_ref_tests::incompatible_build::later_request_to_the_same_node
+        PASS [   0.034s] (  2/482) querymt-agent-mesh actor_ref_tests::local_prompt_transport_error_remains_internal
+        PASS [   0.034s] (  3/482) querymt-agent-mesh admission::tests::admission_candidates_dedupe_inviter_and_preserve_order
+        PASS [   0.036s] (  4/482) querymt-agent-mesh actor_ref_tests::incompatible_build::owner_on_an_incompatible_build
+        PASS [   0.036s] (  5/482) querymt-agent-mesh actor_ref_tests::local_prompt_handler_error_preserves_structured_provider_data
+        PASS [   0.037s] (  6/482) querymt-agent-mesh admission::tests::admission_falls_back_to_cached_peer_when_inviter_missing
+        PASS [   0.037s] (  7/482) querymt-agent-mesh admission::tests::admission_retries_until_inviter_node_manager_appears
+        PASS [   0.038s] (  8/482) querymt-agent-mesh admission::tests::admission_only_tries_another_owner_before_dispatch
+        PASS [   0.038s] (  9/482) querymt-agent-mesh admission::tests::admission_probe_stops_at_budget_without_trying_another_candidate
+        PASS [   0.016s] ( 10/482) querymt-agent-mesh admission::tests::admission_returns_rejected_without_waiting_for_timeout
+        PASS [   0.016s] ( 11/482) querymt-agent-mesh admission::tests::failed_dial_to_the_inviter_lets_admission_try_another_peer
+        PASS [   0.017s] ( 12/482) querymt-agent-mesh admission::tests::rejection_round_trips_over_msgpack_and_maps_to_rejected
+        PASS [   0.019s] ( 13/482) querymt-agent-mesh api::mesh::runtime::tests::iroh_gso_defaults_on_for_api_modes
+        PASS [   0.020s] ( 14/482) querymt-agent-mesh api::mesh::runtime::tests::dns_policy_is_preserved_and_checked_for_shared_runtime_compatibility
+        PASS [   0.014s] ( 15/482) querymt-agent-mesh api::mesh::runtime::tests::shared_runtime_rejects_different_iroh_gso_settings
+        PASS [   0.014s] ( 16/482) querymt-agent-mesh api::mesh::runtime::tests::iroh_gso_is_preserved_for_legacy_and_multi_transport_toml
+        PASS [   0.015s] ( 17/482) querymt-agent-mesh api::mesh::runtime::tests::toml_lan_access_and_trust_scopes_reach_the_runtime_config
+        PASS [   0.031s] ( 18/482) querymt-agent-mesh api::mesh::runtime::tests::a_configured_invite_scope_has_its_membership_id
+        PASS [   0.019s] ( 19/482) querymt-agent-mesh attachments::tests::select_relay_scope_uses_preferred_scope_when_present
+        PASS [   0.020s] ( 20/482) querymt-agent-mesh attachments::tests::select_relay_scope_falls_back_to_first_scope_when_preferred_missing
+        PASS [   0.017s] ( 21/482) querymt-agent-mesh builtin_tools::route_delegation_to_peer::tests::test_route_delegation_missing_agent_id
+        PASS [   0.098s] ( 22/482) querymt-agent-mesh admission::tests::admission_and_readmission_keep_identity_selected_store_on_restart
+        PASS [   0.021s] ( 23/482) querymt-agent-mesh builtin_tools::route_delegation_to_peer::tests::test_route_delegation_to_peer_resets_to_local
+        PASS [   0.017s] ( 24/482) querymt-agent-mesh builtin_tools::use_remote_provider::tests::test_use_remote_provider_missing_agent_id
+        PASS [   0.019s] ( 25/482) querymt-agent-mesh builtin_tools::route_delegation_to_peer::tests::test_route_delegation_to_peer_sets_session_target
+        PASS [   0.026s] ( 26/482) querymt-agent-mesh builtin_tools::use_remote_provider::tests::test_use_remote_provider_resets_to_local
+        PASS [   0.019s] ( 27/482) querymt-agent-mesh builtin_tools::use_remote_provider::tests::test_use_remote_provider_sets_provider_target
+        PASS [   0.061s] ( 28/482) querymt-agent-mesh capabilities_mesh_tests::mesh_method_while_no_mesh_is_running
+        PASS [   0.052s] ( 29/482) querymt-agent-mesh capabilities_mesh_tests::report_is_otherwise_unchanged_a_plain
+        PASS [   0.072s] ( 30/482) querymt-agent-mesh capabilities_mesh_tests::mesh_access_methods_follow_the_access_store
+        PASS [   0.135s] ( 31/482) querymt-agent-mesh attachments::tests::invalidate_remote_attachment_removes_matching_generation_atomically
+        PASS [   0.138s] ( 32/482) querymt-agent-mesh attachments::tests::invalidate_remote_attachment_ignores_stale_generation
+        PASS [   0.131s] ( 33/482) querymt-agent-mesh attachments::tests::verification_older_than_the_last_outage_keeps_the_mark
+        PASS [   0.047s] ( 34/482) querymt-agent-mesh capabilities_mesh_tests::report_is_otherwise_unchanged_a_profiles
+        PASS [   0.047s] ( 35/482) querymt-agent-mesh capabilities_mesh_tests::report_is_otherwise_unchanged_a_workspace
+        PASS [   0.048s] ( 36/482) querymt-agent-mesh capabilities_mesh_tests::report_is_otherwise_unchanged_a_workspace_profiles
+        PASS [   0.051s] ( 37/482) querymt-agent-mesh capabilities_mesh_tests::report_is_otherwise_unchanged_b_plain
+        PASS [   0.052s] ( 38/482) querymt-agent-mesh capabilities_mesh_tests::report_is_otherwise_unchanged_b_workspace
+        PASS [   0.052s] ( 39/482) querymt-agent-mesh capabilities_mesh_tests::report_is_otherwise_unchanged_b_profiles
+        PASS [   0.056s] ( 40/482) querymt-agent-mesh capabilities_mesh_tests::report_is_otherwise_unchanged_b_workspace_profiles
+        PASS [   0.316s] ( 41/482) querymt-agent-mesh admission::tests::admission_timeout_error_contains_debug_context
+        PASS [   0.178s] ( 42/482) querymt-agent-mesh concurrent_materialization_tests::tests::test_concurrent_different_sessions_materialize_independently
+        PASS [   0.180s] ( 43/482) querymt-agent-mesh concurrent_materialization_tests::tests::test_concurrent_same_session_resume_is_single_flight
+        PASS [   0.171s] ( 44/482) querymt-agent-mesh concurrent_materialization_tests::tests::test_resume_after_session_actor_died_rematerializes
+        PASS [   1.844s] ( 45/482) querymt-agent-mesh capabilities_mesh_tests::every_listed_method_is_served_with_a_mesh
+        PASS [   3.740s] ( 46/482) querymt-agent-mesh actor_ref_tests::remote_paths::remote_reference_reads_session_control_history_and_idle_state
+        PASS [   3.742s] ( 47/482) querymt-agent-mesh actor_ref_tests::remote_paths::a_node_issues_no_pass_for_a_peers_turn
+        PASS [   3.746s] ( 48/482) querymt-agent-mesh actor_ref_tests::remote_paths::remote_reference_reads_workspace_and_reports_stopped_actor
+        PASS [   3.717s] ( 49/482) querymt-agent-mesh api::mesh::invite::tests::a_refused_invite_leaves_no_scope_behind
+        PASS [   3.717s] ( 50/482) querymt-agent-mesh api::mesh::invite::tests::admission_on_custom_runtime_preserves_selected_store_and_reuses_token
+        PASS [   3.762s] ( 51/482) querymt-agent-mesh actor_ref_tests::remote_paths::file_proxy_filters_index_and_rechecks_filesystem_grant
+        PASS [   3.517s] ( 52/482) querymt-agent-mesh concurrent_materialization_tests::tests::test_create_and_resume_concurrent_no_blocking
+        PASS [   3.519s] ( 53/482) querymt-agent-mesh concurrent_materialization_tests::tests::test_get_node_info_responsive_during_materialization
+        PASS [   3.524s] ( 54/482) querymt-agent-mesh concurrent_materialization_tests::tests::test_mailbox_responsive_under_load
+        PASS [   3.434s] ( 55/482) querymt-agent-mesh control::mesh::tests::a_forget_that_failed_is_resumed_when_the_agent_starts
+        PASS [   0.013s] ( 56/482) querymt-agent-mesh control::mesh::tests::join_failures_are_classified_from_the_typed_error
+        PASS [   3.376s] ( 57/482) querymt-agent-mesh control::mesh::tests::a_join_does_not_resume_forgetting
+        PASS [   0.014s] ( 58/482) querymt-agent-mesh control::mesh::tests::join_reports_inviter_unreachable
+        PASS [   3.331s] ( 59/482) querymt-agent-mesh control::mesh::tests::a_join_of_a_saved_but_unpublished_mesh_publishes_it
+        PASS [   3.390s] ( 60/482) querymt-agent-mesh control::mesh::tests::a_forget_that_failed_is_retried_by_leaving_again
+        PASS [   0.051s] ( 61/482) querymt-agent-mesh control::mesh::tests::a_rejoin_cancels_the_forgetting_of_a_left_mesh
+        PASS [   0.066s] ( 62/482) querymt-agent-mesh control::mesh::tests::a_malformed_or_forged_invite_is_refused
+        PASS [   0.025s] ( 63/482) querymt-agent-mesh control::mesh::tests::join_reports_revoked_invite
+        PASS [   0.064s] ( 64/482) querymt-agent-mesh control::mesh::tests::an_expired_invite_is_reported_not_rejected
+        PASS [   1.871s] ( 65/482) querymt-agent-mesh control::mesh::tests::a_leave_the_runtime_never_confirms_is_saved_and_announced
+        PASS [   0.021s] ( 66/482) querymt-agent-mesh control::remote::tests::remote_snapshot_info_carries_owner_runtime_state
+        PASS [   0.018s] ( 67/482) querymt-agent-mesh error_mapping::tests::owner_fork_errors_keep_their_code_unless_internal
+        PASS [   0.080s] ( 68/482) querymt-agent-mesh control::mesh::tests::join_reports_mesh_not_running
+        PASS [   0.112s] ( 69/482) querymt-agent-mesh control::mesh::tests::inspect_reports_already_joined
+        PASS [   0.022s] ( 70/482) querymt-agent-mesh error_mesh_tests::quota_denial_identifies_the_relevant_reset_time
+        PASS [   0.081s] ( 71/482) querymt-agent-mesh control::mesh::tests::preview_with_mesh_off
+        PASS [   0.080s] ( 72/482) querymt-agent-mesh control::mesh::tests::preview_with_mesh_off_reads_the_configured_identitys_state
+        PASS [   0.045s] ( 73/482) querymt-agent-mesh event_relay::tests::link_death_emits_remote_session_disconnected_event
+        PASS [   0.063s] ( 74/482) querymt-agent-mesh event_backfill::reservation_tests::a_cancelled_fetch_releases_its_range
+        PASS [   0.045s] ( 75/482) querymt-agent-mesh event_relay::tests::relayed_durable_event_persists_source_identity_and_dedups
+        PASS [   0.041s] ( 76/482) querymt-agent-mesh event_relay::tests::relayed_durable_event_without_node_id_has_no_source_cursor
+        PASS [   0.040s] ( 77/482) querymt-agent-mesh event_relay::tests::relayed_ephemeral_event_not_persisted_to_journal
+        PASS [   0.164s] ( 78/482) querymt-agent-mesh control::mesh::tests::leaving_notifies_other_clients
+        PASS [   0.180s] ( 79/482) querymt-agent-mesh control::mesh::tests::leaving_a_mesh_never_joined_changes_nothing
+        PASS [   0.191s] ( 80/482) querymt-agent-mesh control::mesh::tests::joining_twice_notifies_once
+        PASS [   0.096s] ( 81/482) querymt-agent-mesh event_relay::tests::relayed_durable_event_persisted_to_journal_with_remote_origin
+        PASS [   0.042s] ( 82/482) querymt-agent-mesh event_relay::tests::test_event_relay_republishes_to_fanout
+        PASS [   0.095s] ( 83/482) querymt-agent-mesh event_relay::tests::relayed_event_defaults_source_node_to_label
+        PASS [   0.094s] ( 84/482) querymt-agent-mesh event_relay::tests::relayed_event_ignores_wrong_session_id
+        PASS [   0.098s] ( 85/482) querymt-agent-mesh event_relay::tests::relayed_event_preserves_existing_source_node
+        PASS [   0.344s] ( 86/482) querymt-agent-mesh control::mesh::tests::leaving_one_mesh_keeps_the_other
+        PASS [   0.124s] ( 87/482) querymt-agent-mesh event_relay_mesh_tests::event_relay_mesh_tests::test_event_forwarding_multiple_events_ordered
+        PASS [   0.114s] ( 88/482) querymt-agent-mesh event_relay_mesh_tests::event_relay_mesh_tests::test_event_relay_received_counter_increments
+        PASS [   0.119s] ( 89/482) querymt-agent-mesh event_relay_mesh_tests::event_relay_mesh_tests::test_event_forwarding_preserves_order_for_1000_events
+        PASS [   0.067s] ( 90/482) querymt-agent-mesh event_relay_mesh_tests::event_relay_mesh_tests::transactional_replacement_keeps_old_until_commit_and_rejects_stale_commit
+        PASS [   0.012s] ( 91/482) querymt-agent-mesh handle::ext_mesh::access::account_usage::tests::a_host_override_must_apply_to_the_catalog_binding_too
+        PASS [   0.070s] ( 92/482) querymt-agent-mesh handle::ext_mesh::access::account_usage::tests::only_the_current_grantee_may_read_even_if_policy_changes_during_fetch
+        PASS [   0.012s] ( 93/482) querymt-agent-mesh handle::ext_mesh::access::account_usage::tests::projection_preserves_age_and_excludes_private_and_unrelated_fields
+        PASS [   0.079s] ( 94/482) querymt-agent-mesh handle::ext_mesh::access::catalog_tests::catalog_withdrawal_refreshes_acp_and_v1_peer_access
+        PASS [   0.075s] ( 95/482) querymt-agent-mesh handle::ext_mesh::access::catalog_tests::lan_default_is_reported_and_an_explicit_grant_can_be_cleared
+        PASS [   0.055s] ( 96/482) querymt-agent-mesh handle::ext_mesh::access::catalog_tests::peer_on_an_incompatible_build_in_the_access_report
+        PASS [   0.055s] ( 97/482) querymt-agent-mesh handle::ext_mesh::access::catalog_tests::unreachable_peer_in_the_access_report
+        PASS [   0.012s] ( 98/482) querymt-agent-mesh handle::ext_mesh::access::pass_tests::a_model_node_report_includes_only_models_it_grants
+        PASS [   0.012s] ( 99/482) querymt-agent-mesh handle::ext_mesh::access::typed_peer_access_preserves_the_flat_wire_and_exact_tokens
+        PASS [   0.013s] (100/482) querymt-agent-mesh handle::ext_mesh::access::watchers::tests::availability_hints_track_peer_discovery_and_expiry
+        PASS [   0.011s] (101/482) querymt-agent-mesh handle::ext_mesh::access::watchers::tests::catalog_hints_only_disclose_changes_visible_to_the_recipient
+        PASS [   0.012s] (102/482) querymt-agent-mesh handle::remote_connect::tests::acp_error_carries_structured_payload
+        PASS [   1.253s] (103/482) querymt-agent-mesh control::mesh::tests::a_membership_whose_save_failed_is_saved_on_retry_without_the_invite
+        PASS [   1.261s] (104/482) querymt-agent-mesh control::mesh::tests::a_second_join_waits_for_the_first
+        PASS [   1.130s] (105/482) querymt-agent-mesh event_relay_mesh_tests::event_relay_mesh_tests::candidate_whose_connection_was_lost_before_install_is_unverified
+        PASS [   1.329s] (106/482) querymt-agent-mesh control::mesh::tests::leaving_does_not_forget_a_peer_that_was_never_a_member
+        PASS [   1.165s] (107/482) querymt-agent-mesh event_relay_mesh_tests::event_relay_mesh_tests::test_event_forwarder_sends_to_registered_relay
+        PASS [   1.161s] (108/482) querymt-agent-mesh event_relay_mesh_tests::event_relay_mesh_tests::test_event_forwarder_stops_after_relay_actor_dies
+        PASS [   1.379s] (109/482) querymt-agent-mesh control::mesh::tests::leaving_and_forgetting_removes_only_that_meshs_saved_sharing
+        PASS [   1.410s] (110/482) querymt-agent-mesh event_relay_mesh_tests::event_relay_mesh_tests::test_event_forwarder_filters_by_session_id
+        PASS [   1.293s] (111/482) querymt-agent-mesh event_relay_mesh_tests::event_relay_mesh_tests::test_subscribe_events_direct_installs_forwarder_without_dht
+        PASS [   0.042s] (112/482) querymt-agent-mesh handle::remote_connect::tests::conflicting_node_hint_cannot_change_bookmark
+        PASS [   0.012s] (113/482) querymt-agent-mesh handle::remote_connect::tests::connect_budget_defaults_are_bounded_and_reason_specific
+        PASS [   0.042s] (114/482) querymt-agent-mesh handle::remote_connect::tests::connect_refuses_local_row_bookmark_conflict
+        PASS [   0.040s] (115/482) querymt-agent-mesh handle::remote_connect::tests::connect_refuses_to_replace_local_actor_registration
+        PASS [   0.040s] (116/482) querymt-agent-mesh handle::remote_connect::tests::connect_without_hint_or_bookmark_is_bookmark_missing
+        PASS [   0.041s] (117/482) querymt-agent-mesh handle::remote_connect::tests::connect_without_mesh_is_typed_node_unavailable_and_preserves_bookmark
+        PASS [   1.696s] (118/482) querymt-agent-mesh event_relay_mesh_tests::event_relay_mesh_tests::test_detach_remote_session_unsubscribes_and_stops_forwarding
+        PASS [   0.042s] (119/482) querymt-agent-mesh handle::remote_connect::tests::consecutive_failures_extend_the_cooldown
+        PASS [   0.040s] (120/482) querymt-agent-mesh handle::remote_connect::tests::cooldown_blocks_hot_retries_and_preserves_fallback_eligibility
+        PASS [   0.040s] (121/482) querymt-agent-mesh handle::remote_connect::tests::cooldown_expires_and_success_clears_it
+        PASS [   0.011s] (122/482) querymt-agent-mesh handle::remote_connect::tests::cooldown_wait_grows_exponentially_and_is_capped
+        PASS [   1.646s] (123/482) querymt-agent-mesh event_relay_mesh_tests::event_relay_mesh_tests::test_unsubscribe_events_stops_forwarder
+        PASS [   0.010s] (124/482) querymt-agent-mesh handle::remote_connect::tests::cooling_down_error_is_retriable_but_does_not_extend_cooldown
+        PASS [   0.010s] (125/482) querymt-agent-mesh handle::remote_connect::tests::default_replace_policy_forces_only_reconnect_and_operation_recovery
+        PASS [   1.738s] (126/482) querymt-agent-mesh event_relay_mesh_tests::event_relay_mesh_tests::test_multiple_forwarders_no_cross_session_duplication
+        PASS [   0.012s] (127/482) querymt-agent-mesh handle::remote_connect::tests::error_codes_are_stable_and_retriability_is_conservative
+        PASS [   0.041s] (128/482) querymt-agent-mesh handle::remote_connect::tests::explicit_reconnect_waits_only_a_short_capped_time
+        PASS [   2.208s] (129/482) querymt-agent-mesh control::mesh::tests::a_peer_routed_only_through_the_left_mesh_is_forgotten_at_once
+        PASS [   0.012s] (130/482) querymt-agent-mesh handle::remote_connect::tests::gate_allows_unrelated_sessions_concurrently
+        PASS [   0.115s] (131/482) querymt-agent-mesh handle::remote_connect::tests::gate_serializes_same_session_and_cleans_up
+        PASS [   1.099s] (132/482) querymt-agent-mesh handle::remote_connect::tests::attach_and_subscription_transfer_each_event_once_and_replay_matches
+        PASS [   0.012s] (133/482) querymt-agent-mesh handle::remote_connect::tests::host_side_not_found_maps_to_resource_not_found_acp
+        PASS [   0.012s] (134/482) querymt-agent-mesh handle::remote_connect::tests::incompatible_owner_build_keeps_its_category_and_is_not_retried
+        PASS [   1.107s] (135/482) querymt-agent-mesh handle::remote_connect::tests::attachment_not_used_after_the_outage
+        PASS [   1.143s] (136/482) querymt-agent-mesh handle::remote_connect::tests::attachment_check_after_the_session_stopped
+        PASS [   1.072s] (137/482) querymt-agent-mesh handle::remote_connect::tests::commit_task_inherits_the_connect_span
+        PASS [   1.169s] (138/482) querymt-agent-mesh handle::remote_connect::tests::commit_survives_caller_cancellation
+        PASS [   1.273s] (139/482) querymt-agent-mesh handle::remote_connect::tests::cancelled_commit_keeps_the_gate_until_installed
+        PASS [   1.095s] (140/482) querymt-agent-mesh handle::remote_connect::tests::configuration_change_for_an_unknown_session
+        PASS [   0.159s] (141/482) querymt-agent-mesh handle::remote_connect::tests::local_session_has_no_attachment_state
+        PASS [   1.090s] (142/482) querymt-agent-mesh handle::remote_connect::tests::connection_lost_while_the_owner_kept_running
+        PASS [   1.142s] (143/482) querymt-agent-mesh handle::remote_connect::tests::history_sync_fails_on_a_working_attachment
+        PASS [   1.148s] (144/482) querymt-agent-mesh handle::remote_connect::tests::llm_parameters_on_an_unattached_session
+        PASS [   0.165s] (145/482) querymt-agent-mesh handle::remote_connect::tests::owner_acp_loads_cold_peer_session_with_local_cwd
+        PASS [   2.767s] (146/482) querymt-agent-mesh handle::remote_connect::tests::attach_after_the_owner_is_back
+        PASS [   1.248s] (147/482) querymt-agent-mesh handle::remote_connect::tests::load_of_a_reachable_remote_session_reports_attached
+        PASS [   0.012s] (148/482) querymt-agent-mesh handle::remote_connect::tests::reason_codes_are_stable
+        PASS [   1.092s] (149/482) querymt-agent-mesh handle::remote_connect::tests::mode_change_answer_reflects_the_owner
+        PASS [   1.243s] (150/482) querymt-agent-mesh handle::remote_connect::tests::model_change_on_a_session_opened_while_its_owner_was_unreachable
+        PASS [   1.344s] (151/482) querymt-agent-mesh handle::remote_connect::tests::mode_change_after_the_owner_restarted
+        PASS [   1.143s] (152/482) querymt-agent-mesh handle::remote_connect::tests::model_selection_through_session_set_model_on_an_unattached_session
+        PASS [   2.999s] (153/482) querymt-agent-mesh handle::remote_connect::tests::attach_while_the_owner_is_still_unreachable
+        PASS [   0.040s] (154/482) querymt-agent-mesh handle::remote_connect::tests::reused_attachment_preserves_failure_cooldown
+        PASS [   1.146s] (155/482) querymt-agent-mesh handle::remote_connect::tests::owner_restarted_while_a_session_was_attached
+        PASS [   2.760s] (156/482) querymt-agent-mesh handle::remote_connect::tests::detached_load_shows_the_last_model
+        PASS [   2.759s] (157/482) querymt-agent-mesh handle::remote_connect::tests::detached_load_without_recorded_configuration
+        PASS [   1.243s] (158/482) querymt-agent-mesh handle::remote_connect::tests::reasoning_effort_change_on_an_unattached_session
+        PASS [   2.998s] (159/482) querymt-agent-mesh handle::remote_connect::tests::failed_replacement_is_returned_without_a_repeat
+        PASS [   1.089s] (160/482) querymt-agent-mesh handle::remote_connect::tests::remote_session_opened_while_its_owner_was_unreachable
+        PASS [   1.240s] (161/482) querymt-agent-mesh handle::remote_connect::tests::redo_on_an_unattached_session
+        PASS [   2.768s] (162/482) querymt-agent-mesh handle::remote_connect::tests::load_during_a_connect_cooldown_reports_when_to_retry
+        PASS [   2.767s] (163/482) querymt-agent-mesh handle::remote_connect::tests::load_with_the_owner_unreachable_reports_detached
+        PASS [   0.012s] (164/482) querymt-agent-mesh handle::remote_connect::tests::transport_failure_accessor_only_exposes_transport_variants
+        PASS [   0.041s] (165/482) querymt-agent-mesh handle::remote_connect::tests::structural_errors_do_not_start_a_cooldown
+        PASS [   0.012s] (166/482) querymt-agent-mesh handle::remote_history::history_transfer_deadline_includes_authorization_time
+        PASS [   0.012s] (167/482) querymt-agent-mesh handle::remote_session_load::join_tests::config_failure_still_loads_without_options
+        PASS [   0.012s] (168/482) querymt-agent-mesh handle::remote_session_load::join_tests::slow_profile_bounds_the_load_not_the_sum
+        PASS [   0.012s] (169/482) querymt-agent-mesh handle::remote_session_load::join_tests::snapshot_failure_fails_the_load
+        PASS [   0.012s] (170/482) querymt-agent-mesh handle::remote_session_load::remote_attachment_tests::remote_attachment_meta_omits_empty_fields
+        PASS [   0.011s] (171/482) querymt-agent-mesh handle::remote_sessions::tests::delegate_models_preserve_physical_provider_nodes_across_owner_and_viewer
+        PASS [   0.011s] (172/482) querymt-agent-mesh handle::remote_sessions::tests::health_check_timeout_maps_to_typed_reply_timeout_failure
+        PASS [   1.087s] (173/482) querymt-agent-mesh handle::remote_connect::tests::session_gateway::newer_attaching_agent_older_owner
+        PASS [   0.071s] (174/482) querymt-agent-mesh handle_mesh_tests::confined_delegation::confined_child_finalization_failure_rolls_back_before_export
+        PASS [   0.179s] (175/482) querymt-agent-mesh handle_mesh_tests::confined_delegation::confined_child_creates_no_workspace_and_refuses_stale_origin
+        PASS [   0.086s] (176/482) querymt-agent-mesh handle_mesh_tests::restricted_turns_and_owner_hooks::restricted_prompt_turn_is_refused_while_owner_hooks_are_enabled
+        PASS [   0.175s] (177/482) querymt-agent-mesh handle_mesh_tests::restricted_turns_and_owner_hooks::confined_delegation_session_is_refused_while_owner_hooks_are_enabled
+        PASS [   0.096s] (178/482) querymt-agent-mesh handle_mesh_tests::undo_on_a_session_owned_by_another_node
+        PASS [   1.108s] (179/482) querymt-agent-mesh handle::remote_connect::tests::session_gateway::owner_stopped_delivering_events_during_the_outage
+        PASS [   1.090s] (180/482) querymt-agent-mesh handle::remote_connect::tests::session_gateway::verify_attachment_reports_live_and_ended_delivery
+        PASS [   1.242s] (181/482) querymt-agent-mesh handle::remote_connect::tests::session_load_after_the_owner_restarted
+        PASS [   1.262s] (182/482) querymt-agent-mesh handle::remote_connect::tests::session_loaded_again_on_the_owner_replaces_the_attachment_once
+        PASS [   1.064s] (183/482) querymt-agent-mesh handle::remote_connect::tests::unverified_candidates_cannot_write_bookmarks_or_replace_attachment
+        PASS [   2.760s] (184/482) querymt-agent-mesh handle::remote_connect::tests::owner_unreachable_on_open
+        PASS [   1.242s] (185/482) querymt-agent-mesh handle::remote_connect::tests::undo_on_an_unattached_session
+        PASS [   1.344s] (186/482) querymt-agent-mesh handle::remote_connect::tests::steering_through_the_agent_api_on_an_unattached_session
+        PASS [   2.768s] (187/482) querymt-agent-mesh handle::remote_connect::tests::reconnect_discovers_owner_and_replaces_only_the_failed_generation
+        PASS [   2.998s] (188/482) querymt-agent-mesh handle::remote_connect::tests::owner_still_offline_when_the_model_is_changed
+        PASS [   1.086s] (189/482) querymt-agent-mesh integration_tests::node_manager_extended_tests::test_create_session_emits_provider_changed_event
+        PASS [   1.060s] (190/482) querymt-agent-mesh integration_tests::node_manager_extended_tests::test_get_node_info_hostname_env_override
+        PASS [   2.821s] (191/482) querymt-agent-mesh handle::remote_connect::tests::remote_attach_fits_a_small_thread_stack
+        PASS [   1.167s] (192/482) querymt-agent-mesh integration_tests::node_manager_extended_tests::test_create_stop_create_sequence_no_runtime_leak
+        PASS [   1.067s] (193/482) querymt-agent-mesh integration_tests::node_manager_extended_tests::test_node_manager_get_node_info_still_works_without_provider_listing
+        PASS [   1.075s] (194/482) querymt-agent-mesh integration_tests::node_manager_extended_tests::test_stop_session_runtime_shuts_down_actor
+        PASS [   1.156s] (195/482) querymt-agent-mesh integration_tests::remote_session_lifecycle_integration_tests::test_alpha_attaches_remote_session_to_local_registry
+        PASS [   0.014s] (196/482) querymt-agent-mesh log_target_tests::agent_log_targets_keep_querymt_agent_prefix
+        PASS [   0.012s] (197/482) querymt-agent-mesh log_target_tests::env_logger_filters_match_runtime_targets
+        PASS [   0.012s] (198/482) querymt-agent-mesh log_target_tests::tracing_env_filters_match_runtime_targets
+        PASS [   1.149s] (199/482) querymt-agent-mesh integration_tests::remote_session_lifecycle_integration_tests::test_alpha_cancels_betas_idle_session
+        PASS [   1.100s] (200/482) querymt-agent-mesh integration_tests::remote_session_lifecycle_integration_tests::test_alpha_creates_session_on_beta
+        PASS [   1.239s] (201/482) querymt-agent-mesh integration_tests::remote_session_lifecycle_integration_tests::test_alpha_creates_multiple_sessions_on_beta
+        PASS [   1.123s] (202/482) querymt-agent-mesh integration_tests::remote_session_lifecycle_integration_tests::test_alpha_events_arrive_on_local_bus
+        PASS [   1.088s] (203/482) querymt-agent-mesh integration_tests::remote_session_lifecycle_integration_tests::test_alpha_gets_node_info_from_beta
+        PASS [   0.012s] (204/482) querymt-agent-mesh mesh_provider::tests::peer_without_the_window_falls_back_to_the_catalog
+        PASS [   0.011s] (205/482) querymt-agent-mesh mesh_provider::tests::remote_llama_cpp_window_reaches_the_client
+        PASS [   0.011s] (206/482) querymt-agent-mesh mesh_provider::tests::remote_snapshot_preserves_host_resolved_caps_and_effort
+        PASS [   1.200s] (207/482) querymt-agent-mesh integration_tests::remote_session_lifecycle_integration_tests::test_alpha_creates_session_on_beta_appears_in_dht
+        PASS [   0.036s] (208/482) querymt-agent-mesh mesh_provider_tests::mesh_provider_tests::mesh_chat_provider_reports_no_output_provenance
+        PASS [   0.038s] (209/482) querymt-agent-mesh mesh_provider_tests::mesh_provider_tests::test_find_provider_on_mesh_returns_none_when_no_peers
+        PASS [   0.110s] (210/482) querymt-agent-mesh mesh_provider::tests::quota_inputs_read_the_reported_window
+        PASS [   1.112s] (211/482) querymt-agent-mesh integration_tests::remote_session_lifecycle_integration_tests::test_alpha_lists_betas_sessions
+        PASS [   0.038s] (212/482) querymt-agent-mesh mesh_provider_tests::mesh_provider_tests::test_mesh_chat_provider_completion_not_supported
+        PASS [   0.063s] (213/482) querymt-agent-mesh mesh_provider_tests::mesh_provider_tests::test_mesh_chat_provider_chat_with_tools_local_host
+        PASS [   0.034s] (214/482) querymt-agent-mesh mesh_provider_tests::mesh_provider_tests::test_mesh_chat_provider_embedding_not_supported
+        PASS [   0.039s] (215/482) querymt-agent-mesh mesh_provider_tests::mesh_provider_tests::test_mesh_chat_provider_supports_streaming
+        PASS [   0.011s] (216/482) querymt-agent-mesh mesh_provider_tests::mesh_provider_tests::test_scoped_provider_host_uses_peer_id_not_hostname
+        PASS [   0.036s] (217/482) querymt-agent-mesh mesh_provider_tests::mesh_provider_tests::test_mesh_chat_provider_with_params_none
+        PASS [   0.040s] (218/482) querymt-agent-mesh mesh_provider_tests::mesh_provider_tests::test_mesh_chat_provider_with_params
+        PASS [   0.011s] (219/482) querymt-agent-mesh mesh_provider_tests::mesh_provider_tests::test_should_not_retry_remote_send_for_non_connection_failures
+        PASS [   0.011s] (220/482) querymt-agent-mesh mesh_provider_tests::mesh_provider_tests::test_should_retry_remote_send_for_connection_failures
+        PASS [   0.036s] (221/482) querymt-agent-mesh mesh_provider_tests::mesh_provider_tests::test_mesh_chat_provider_with_stream_controls_and_status_lookup
+        PASS [   0.012s] (222/482) querymt-agent-mesh model_source::tests::cached_availability_tracks_failure_partial_discovery_and_recovery_per_node
+        PASS [   0.012s] (223/482) querymt-agent-mesh model_source::tests::catalog_failures_identify_only_queried_peers
+        PASS [   0.010s] (224/482) querymt-agent-mesh model_source::tests::empty_peer_catalog_retains_reachability_without_model_rows
+        PASS [   0.011s] (225/482) querymt-agent-mesh model_source::tests::leaving_scope_drops_its_cached_catalogs
+        PASS [   0.032s] (226/482) querymt-agent-mesh model_source::tests::catalog_pipeline_bounds_concurrency_and_deduplicates_peers
+        PASS [   0.011s] (227/482) querymt-agent-mesh model_source::tests::remote_catalogs_preserve_failures_and_expire_withdrawals_per_peer
+        PASS [   1.101s] (228/482) querymt-agent-mesh integration_tests::remote_session_lifecycle_integration_tests::test_alpha_stops_betas_session_runtime
+        PASS [   2.760s] (229/482) querymt-agent-mesh handle::remote_connect::tests::slow_directory_lookup_on_open
+        PASS [   0.011s] (230/482) querymt-agent-mesh node_manager::remote_impl::cancelled_materialization_waiter_retires_its_ticket
+        PASS [   0.010s] (231/482) querymt-agent-mesh node_manager::remote_impl::host_error_keeps_one_line_of_the_hosts_message
+        PASS [   0.034s] (232/482) querymt-agent-mesh model_source::tests::remote_refresh_is_single_flight_across_inventories
+        PASS [   0.011s] (233/482) querymt-agent-mesh peer_turn::tests::can_control_by_reach_matches_the_grant_comparison
+        PASS [   0.063s] (234/482) querymt-agent-mesh model_source::tests::global_deadline_counts_pending_nodes_and_cancels_queries
+        PASS [   1.109s] (235/482) querymt-agent-mesh integration_tests::remote_session_lifecycle_integration_tests::test_concurrent_sessions_on_beta_from_alpha
+        PASS [   0.063s] (236/482) querymt-agent-mesh model_source::tests::slow_scope_discovery_does_not_starve_early_catalogs
+        PASS [   0.069s] (237/482) querymt-agent-mesh node_manager::remote_impl::peer_stop_keeps_a_session_running_an_owner_turn
+        PASS [   1.205s] (238/482) querymt-agent-mesh integration_tests::remote_session_lifecycle_integration_tests::test_alpha_sets_mode_on_betas_session
+        PASS [   1.103s] (239/482) querymt-agent-mesh integration_tests::remote_session_lifecycle_integration_tests::test_fork_remote_session_returns_attachable_child_without_lookup
+        PASS [   0.012s] (240/482) querymt-agent-mesh provider_host_responsiveness_tests::tests::test_cancel_request_remains_mailbox_fast
+        PASS [   0.010s] (241/482) querymt-agent-mesh provider_host_responsiveness_tests::tests::test_lease_renewal_remains_mailbox_fast
+        PASS [   0.011s] (242/482) querymt-agent-mesh provider_host_responsiveness_tests::tests::test_provider_chat_request_uses_delegated_reply
+        PASS [   0.011s] (243/482) querymt-agent-mesh provider_host_responsiveness_tests::tests::test_provider_stream_request_uses_delegated_reply
+        PASS [   0.010s] (244/482) querymt-agent-mesh provider_host_responsiveness_tests::tests::test_status_request_remains_mailbox_fast
+        PASS [   0.146s] (245/482) querymt-agent-mesh provider_host_backend::tests::hosted_stream_drop_cancels_upstream_and_charges_estimate
+        PASS [   0.010s] (246/482) querymt-agent-mesh provider_host_tests::provider_host_tests::test_chunk_batch_ack_window_logic
+        PASS [   0.010s] (247/482) querymt-agent-mesh provider_host_tests::provider_host_tests::test_merge_params_both_none_returns_none
+        PASS [   0.011s] (248/482) querymt-agent-mesh provider_host_tests::provider_host_tests::test_keep_stream_message_buffered_excludes_reconnect_signals
+        PASS [   0.134s] (249/482) querymt-agent-mesh provider_host_backend::tests::hosted_stream_settles_usage_only_after_terminal_chunk
+        PASS [   0.011s] (250/482) querymt-agent-mesh provider_host_tests::provider_host_tests::test_merge_params_host_only
+        PASS [   0.011s] (251/482) querymt-agent-mesh provider_host_tests::provider_host_tests::test_merge_params_request_overrides_host_defaults
+        PASS [   0.011s] (252/482) querymt-agent-mesh provider_host_tests::provider_host_tests::test_merge_params_strips_remote_transport_metadata_from_request
+        PASS [   0.011s] (253/482) querymt-agent-mesh provider_host_tests::provider_host_tests::test_params_for_remote_provider_empty_when_no_extra_fields
+        PASS [   0.011s] (254/482) querymt-agent-mesh provider_host_tests::provider_host_tests::test_merge_params_strips_api_key_from_request
+        PASS [   0.161s] (255/482) querymt-agent-mesh provider_host_backend::tests::hosted_stream_revocation_wakes_a_pending_read_and_charges_estimate
+        PASS [   0.012s] (256/482) querymt-agent-mesh provider_host_tests::provider_host_tests::test_params_for_remote_provider_strips_api_key
+        PASS [   0.012s] (257/482) querymt-agent-mesh provider_host_tests::provider_host_tests::test_params_for_remote_provider_includes_system_prompt
+        PASS [   0.011s] (258/482) querymt-agent-mesh provider_host_tests::provider_host_tests::test_provider_chat_request_params_none_not_serialized
+        PASS [   0.012s] (259/482) querymt-agent-mesh provider_host_tests::provider_host_tests::test_provider_chat_request_params_none_backward_compat
+        PASS [   0.208s] (260/482) querymt-agent-mesh provider_host_backend::tests::hosted_stream_charges_estimate_when_upstream_does_not_report_terminal_usage
+        PASS [   0.012s] (261/482) querymt-agent-mesh provider_host_tests::provider_host_tests::test_provider_chat_response_display_impl
+        PASS [   0.012s] (262/482) querymt-agent-mesh provider_host_tests::provider_host_tests::test_provider_chat_request_params_roundtrip
+        PASS [   0.012s] (263/482) querymt-agent-mesh provider_host_tests::provider_host_tests::test_provider_chat_response_finish_reason_all_variants
+        PASS [   0.012s] (264/482) querymt-agent-mesh provider_host_tests::provider_host_tests::test_provider_chat_response_serde_roundtrip
+        PASS [   0.247s] (265/482) querymt-agent-mesh provider_host_backend::tests::held_stream_survives_lowered_cap_and_reset_readmits_new_work
+        PASS [   0.247s] (266/482) querymt-agent-mesh provider_host_backend::tests::hosted_overshoot_delivers_terminal_and_only_blocks_new_attempts_until_raised
+        PASS [   0.012s] (267/482) querymt-agent-mesh provider_host_tests::provider_host_tests::test_provider_chat_response_text_roundtrip
+        PASS [   0.011s] (268/482) querymt-agent-mesh provider_host_tests::provider_host_tests::test_provider_chat_response_tool_calls_empty_is_none
+        PASS [   0.011s] (269/482) querymt-agent-mesh provider_host_tests::provider_host_tests::test_provider_chat_response_tool_calls_nonempty_is_some
+        PASS [   0.012s] (270/482) querymt-agent-mesh provider_host_tests::provider_host_tests::test_provider_chat_response_unknown_finish_reason
+        PASS [   0.011s] (271/482) querymt-agent-mesh provider_host_tests::provider_host_tests::test_provider_stream_control_messages_roundtrip
+        PASS [   0.010s] (272/482) querymt-agent-mesh provider_host_tests::provider_host_tests::test_relay_message_is_terminal_includes_transport_failed
+        PASS [   0.011s] (273/482) querymt-agent-mesh provider_host_tests::provider_host_tests::test_provider_stream_status_with_grace_expired_phase
+        PASS [   0.011s] (274/482) querymt-agent-mesh provider_host_tests::provider_host_tests::test_provider_stream_status_with_lease_expired_phase
+        PASS [   0.010s] (275/482) querymt-agent-mesh provider_host_tests::provider_host_tests::test_stream_chunk_relay_ok_roundtrip
+        PASS [   0.011s] (276/482) querymt-agent-mesh provider_host_tests::provider_host_tests::test_stream_chunk_relay_batch_roundtrip
+        PASS [   0.011s] (277/482) querymt-agent-mesh provider_host_tests::provider_host_tests::test_stream_chunk_relay_err_roundtrip
+        PASS [   0.041s] (278/482) querymt-agent-mesh provider_host_tests::provider_host_tests::test_provider_host_actor_caches_provider
+        PASS [   0.291s] (279/482) querymt-agent-mesh provider_host_backend::tests::finite_http_chat_reserves_with_known_and_missing_model_metadata
+        PASS [   0.012s] (280/482) querymt-agent-mesh provider_host_tests::provider_host_tests::test_stream_phase_grace_expired_serde_roundtrip
+        PASS [   0.012s] (281/482) querymt-agent-mesh provider_host_tests::provider_host_tests::test_stream_phase_all_distinct_variants_deserialize
+        PASS [   0.012s] (282/482) querymt-agent-mesh provider_host_tests::provider_host_tests::test_stream_phase_lease_expired_serde_roundtrip
+        PASS [   0.043s] (283/482) querymt-agent-mesh provider_host_tests::provider_host_tests::test_provider_host_actor_unknown_provider_returns_error
+        PASS [   0.044s] (284/482) querymt-agent-mesh provider_host_tests::provider_host_tests::test_provider_host_actor_forwards_params_to_build
+        PASS [   0.012s] (285/482) querymt-agent-mesh provider_host_tests::provider_host_tests::test_stream_receiver_actor_kills_on_transport_failed_without_dht
+        PASS [   0.042s] (286/482) querymt-agent-mesh provider_host_tests::provider_host_tests::test_session_provider_initial_params_exposed
+        PASS [   0.039s] (287/482) querymt-agent-mesh provider_host_tests::provider_host_tests::test_stream_receiver_actor_keeps_running_on_heartbeat
+        PASS [   0.012s] (288/482) querymt-agent-mesh remote_call::tests::access_refusals_are_typed
+        PASS [   0.039s] (289/482) querymt-agent-mesh provider_routing_tests::provider_routing_integration_tests::test_session_with_no_provider_node_id_uses_local_provider
+        PASS [   0.011s] (290/482) querymt-agent-mesh remote_call::tests::handler_errors_pass_through_unchanged
+        PASS [   0.011s] (291/482) querymt-agent-mesh remote_call::tests::transport_failures_keep_kind_and_delivery
+        PASS [   0.064s] (292/482) querymt-agent-mesh provider_host_tests::provider_host_tests::test_stream_receiver_actor_kill_on_done_chunk
+        PASS [   0.065s] (293/482) querymt-agent-mesh provider_host_tests::provider_host_tests::test_stream_receiver_actor_kill_on_done_batch
+        PASS [   0.065s] (294/482) querymt-agent-mesh provider_host_tests::provider_host_tests::test_stream_receiver_actor_kill_on_error_chunk
+        PASS [   0.012s] (295/482) querymt-agent-mesh routing::tests::clear_route_removes_entry
+        PASS [   0.012s] (296/482) querymt-agent-mesh routing::tests::list_routes_returns_current_snapshot
+        PASS [   0.012s] (297/482) querymt-agent-mesh routing::tests::multiple_agents_independent_routing
+        PASS [   0.012s] (298/482) querymt-agent-mesh routing::tests::resolve_peer_resolves_matching_routes
+        PASS [   0.012s] (299/482) querymt-agent-mesh routing::tests::peer_lifecycle_resolve_unresolve_reresolve
+        PASS [   0.012s] (300/482) querymt-agent-mesh routing::tests::resolve_peer_skips_already_resolved
+        PASS [   0.012s] (301/482) querymt-agent-mesh routing::tests::set_provider_target_creates_entry_and_updates_snapshot
+        PASS [   0.011s] (302/482) querymt-agent-mesh routing::tests::set_provider_target_overwrites_previous
+        PASS [   0.012s] (303/482) querymt-agent-mesh routing::tests::set_provider_target_to_local_clears_resolution
+        PASS [   0.012s] (304/482) querymt-agent-mesh routing::tests::set_session_target_creates_entry_and_updates_snapshot
+        PASS [   0.012s] (305/482) querymt-agent-mesh routing::tests::snapshot_starts_empty
+        PASS [   0.013s] (306/482) querymt-agent-mesh routing::tests::unresolve_peer_degrades_matching_routes
+        PASS [   0.038s] (307/482) querymt-agent-mesh session_actor_mesh_tests::peer_interaction_policy_reads_leave_map_free_and_revocation_blocks_use
+        PASS [   0.066s] (308/482) querymt-agent-mesh session_actor_mesh_tests::backfill_recovers_missed_events_and_dedups_overlap
+        PASS [   0.068s] (309/482) querymt-agent-mesh session_actor_mesh_tests::local_copy_replaced_after_the_owners_undo_keeps_retained_charges_once
+        PASS [   0.083s] (310/482) querymt-agent-mesh session_actor_mesh_tests::overlapping_fetches
+        PASS [   0.044s] (311/482) querymt-agent-mesh session_actor_mesh_tests::peer_llm_config_hides_provider_parameters_below_full_grant
+        PASS [   0.057s] (312/482) querymt-agent-mesh session_actor_mesh_tests::peer_shutdown_refuses_a_run_the_peer_cannot_cancel
+        PASS [   0.060s] (313/482) querymt-agent-mesh session_actor_mesh_tests::peer_shutdown_rechecks_the_grant_before_stopping
+        PASS [   0.050s] (314/482) querymt-agent-mesh session_actor_mesh_tests::peer_shutdown_stops_the_peers_own_run
+        PASS [   0.060s] (315/482) querymt-agent-mesh session_actor_mesh_tests::relay_lag_signal_fetches_missed_tail_without_a_later_event
+        PASS [   0.064s] (316/482) querymt-agent-mesh session_actor_mesh_tests::relayed_sequence_gap_is_fetched_from_host_before_later_events
+        PASS [   0.078s] (317/482) querymt-agent-mesh session_actor_mesh_tests::reopening_after_new_activity
+        PASS [   1.104s] (318/482) querymt-agent-mesh mcp_resume_mesh_tests::remote_hosted_session
+        PASS [   0.071s] (319/482) querymt-agent-mesh session_actor_mesh_tests::reopening_without_new_activity
+        PASS [   0.063s] (320/482) querymt-agent-mesh session_actor_mesh_tests::reselecting_current_binding_is_noop_for_own_peer_id
+        PASS [   1.445s] (321/482) querymt-agent-mesh integration_tests::remote_session_lifecycle_integration_tests::test_lookup_survives_two_stop_cycles
+        PASS [   1.102s] (322/482) querymt-agent-mesh mcp_resume_mesh_tests::remote_hosted_session_without_servers
+        PASS [   0.070s] (323/482) querymt-agent-mesh session_actor_mesh_tests::undo_on_the_owner
+        PASS [   0.073s] (324/482) querymt-agent-mesh session_actor_mesh_tests::tail_first_open_reads_in_owner_order_and_resumes_without_gaps
+        PASS [   0.066s] (325/482) querymt-agent-mesh session_exports::tests::publication_after_the_withdrawal_registers_nothing
+        PASS [   0.011s] (326/482) querymt-agent-mesh session_listing::denied_acp_owner_page_advances_without_bookmarks_or_an_old_offset
+        PASS [   0.011s] (327/482) querymt-agent-mesh session_listing::remote_page_tests::lifecycle_enrichment_discovers_each_node_once_and_fetches_session_states
+        PASS [   0.011s] (328/482) querymt-agent-mesh session_listing::remote_page_tests::lifecycle_enrichment_keeps_completed_states_and_bounds_offline_or_slow_nodes
+        PASS [   0.013s] (329/482) querymt-agent-mesh session_listing::remote_page_tests::lifecycle_enrichment_fetches_100_healthy_sessions_within_shared_deadline
+        PASS [   0.011s] (330/482) querymt-agent-mesh session_listing::remote_page_tests::owner_pages_are_bounded_and_continuations_are_strictly_monotonic
+        PASS [   0.013s] (331/482) querymt-agent-mesh session_listing::remote_page_tests::lifecycle_enrichment_processes_rows_beyond_node_and_session_windows
+        PASS [   0.090s] (332/482) querymt-agent-mesh session_exports::tests::registry_withdraws_current_names_and_late_finalization_cannot_republish
+        PASS [   0.011s] (333/482) querymt-agent-mesh session_listing::remote_page_tests::remote_cursor_offsets_are_scoped_to_their_list_source
+        PASS [   0.074s] (334/482) querymt-agent-mesh session_exports::tests::session_loaded_before_the_mesh_was_joined
+        PASS [   1.105s] (335/482) querymt-agent-mesh mcp_resume_mesh_tests::session_hosted_on_another_node
+        PASS [   0.040s] (336/482) querymt-agent-mesh session_operation::offline_bookmark_recovers_without_local_substitution
+        PASS [   0.013s] (337/482) querymt-agent-mesh test_helpers::tests::remote_test_config_dir_overrides_mesh_state_path
+        PASS [   0.403s] (338/482) querymt-agent-mesh session_actor_mesh_tests::first_open_of_a_remote_session
+        PASS [   0.068s] (339/482) querymt-agent-mesh tests::event_relay_extended::test_gap_recovery_stops_before_received_session_seq
+        PASS [   0.036s] (340/482) querymt-agent-mesh tests::event_relay_extended::test_relay_multiple_events
+        PASS [   0.088s] (341/482) querymt-agent-mesh tests::event_relay_extended::test_relay_ignores_mismatched_session
+        PASS [   0.036s] (342/482) querymt-agent-mesh tests::event_relay_extended::test_relay_preserves_event_kind
+        PASS [   0.036s] (343/482) querymt-agent-mesh tests::event_relay_extended::test_relay_preserves_session_id
+        PASS [   0.068s] (344/482) querymt-agent-mesh tests::node_manager_tests::a_pass_that_does_not_verify_refuses_the_turn_even_with_full_access
+        PASS [   0.058s] (345/482) querymt-agent-mesh tests::node_manager_tests::an_owner_issued_pass_is_accepted_by_the_session_host
+        PASS [   1.100s] (346/482) querymt-agent-mesh model_source::tests::invalidation_bypasses_completed_and_in_flight_refreshes
+        PASS [   0.058s] (347/482) querymt-agent-mesh tests::node_manager_tests::below_full_a_third_node_needs_a_pass
+        PASS [   0.056s] (348/482) querymt-agent-mesh tests::node_manager_tests::full_access_may_use_the_hosts_own_access
+        PASS [   0.090s] (349/482) querymt-agent-mesh tests::node_manager_tests::gap_in_the_live_relay
+        PASS [   0.180s] (350/482) querymt-agent-mesh tests::node_manager_tests::guarded_full_peer_can_create_delegation_and_change_mode
+        PASS [   1.094s] (351/482) querymt-agent-mesh provider_routing_tests::provider_routing_integration_tests::test_mesh_chat_provider_chat_with_tools_via_provider_host
+        PASS [   1.098s] (352/482) querymt-agent-mesh provider_routing_tests::provider_routing_integration_tests::test_set_session_model_with_provider_node_id_persists
+        PASS [   0.062s] (353/482) querymt-agent-mesh tests::node_manager_tests::guarded_full_peer_can_recover_and_resolve_its_own_remote_approval
+        PASS [   0.079s] (354/482) querymt-agent-mesh tests::node_manager_tests::guarded_routes_match_the_pinned_access_table
+        PASS [   1.814s] (355/482) querymt-agent-mesh mesh_provider::tests::explicit_owner_node_uses_local_factory_not_mesh
+        PASS [   0.059s] (356/482) querymt-agent-mesh tests::node_manager_tests::holder_request_to_a_stopped_session_actor_is_not_delivered
+        PASS [   0.064s] (357/482) querymt-agent-mesh tests::node_manager_tests::mesh_replaced
+        PASS [   1.071s] (358/482) querymt-agent-mesh session_actor_mesh_tests::schedule_of_a_peer_that_lost_access
+        PASS [   0.054s] (359/482) querymt-agent-mesh tests::node_manager_tests::mode_change_aimed_at_another_session
+        PASS [   1.062s] (360/482) querymt-agent-mesh session_actor_mesh_tests::stopping_a_session_releases_its_stream_receivers
+        PASS [   0.059s] (361/482) querymt-agent-mesh tests::node_manager_tests::paged_history_request_from_another_node
+        PASS [   1.095s] (362/482) querymt-agent-mesh session_exports::tests::registry_republishes_existing_session_after_scope_rejoin
+        PASS [   0.105s] (363/482) querymt-agent-mesh tests::node_manager_tests::owner_denies_history_on_a_reused_attachment
+        PASS [   0.101s] (364/482) querymt-agent-mesh tests::node_manager_tests::peer_access_read_and_usage_hints_are_scoped_to_the_authenticated_peer
+        PASS [   0.058s] (365/482) querymt-agent-mesh tests::node_manager_tests::reference_reused_by_another_session
+        PASS [   1.089s] (366/482) querymt-agent-mesh session_operation::remote_recovery_does_not_replay_ambiguous_input_after_actor_replacement
+        PASS [   1.093s] (367/482) querymt-agent-mesh session_operation::remote_recovery_retries_idempotent_operation_after_actor_replacement
+        PASS [   1.093s] (368/482) querymt-agent-mesh session_operation::remote_recovery_retries_not_delivered_operation_after_actor_replacement
+        PASS [   0.087s] (369/482) querymt-agent-mesh tests::node_manager_tests::reopening_while_attached_asks_the_owner_once
+        PASS [   0.088s] (370/482) querymt-agent-mesh tests::node_manager_tests::reopening_while_still_attached
+        PASS [   0.446s] (371/482) querymt-agent-mesh tests::node_manager_tests::held_scheduled_turn_survives_quota_edit_but_not_revocation
+        PASS [   0.061s] (372/482) querymt-agent-mesh tests::node_manager_tests::request_for_the_session_the_actor_serves
+        PASS [   0.084s] (373/482) querymt-agent-mesh tests::node_manager_tests::session_gateway::event_produced_right_after_the_acknowledgement
+        PASS [   0.166s] (374/482) querymt-agent-mesh tests::node_manager_tests::request_after_the_session_was_unloaded
+        PASS [   0.086s] (375/482) querymt-agent-mesh tests::node_manager_tests::session_gateway::event_subscriptions_require_a_name_even_with_direct_capability
+        PASS [   0.081s] (376/482) querymt-agent-mesh tests::node_manager_tests::session_gateway::older_attaching_agent_newer_owner
+        PASS [   0.176s] (377/482) querymt-agent-mesh tests::node_manager_tests::request_between_the_session_stopping_and_its_routes_being_withdrawn
+        PASS [   0.161s] (378/482) querymt-agent-mesh tests::node_manager_tests::selecting_a_host_model_needs_full_access
+        PASS [   0.089s] (379/482) querymt-agent-mesh tests::node_manager_tests::session_gateway::relay_reference_of_another_peer
+        PASS [   0.083s] (380/482) querymt-agent-mesh tests::node_manager_tests::session_gateway::subscriber_without_session_access
+        PASS [   0.090s] (381/482) querymt-agent-mesh tests::node_manager_tests::session_gateway::same_relay_subscribes_twice
+        PASS [   0.081s] (382/482) querymt-agent-mesh tests::node_manager_tests::session_gateway::subscription_with_a_name_only
+        PASS [   0.065s] (383/482) querymt-agent-mesh tests::node_manager_tests::session_gateway::test_local_ref_subscribe_unsubscribe_events
+        PASS [   0.291s] (384/482) querymt-agent-mesh tests::node_manager_tests::session_gateway::attachment_check_while_the_session_is_busy
+        PASS [   0.081s] (385/482) querymt-agent-mesh tests::node_manager_tests::session_gateway::subscription_with_a_relay_reference
+        PASS [   0.233s] (386/482) querymt-agent-mesh tests::node_manager_tests::session_gateway::only_observer_link_failures_are_isolated
+        PASS [   1.076s] (387/482) querymt-agent-mesh tests::node_manager_tests::guarded_admission_binds_peer_and_keeps_discovery_identity_only
+        PASS [   0.090s] (388/482) querymt-agent-mesh tests::node_manager_tests::session_gateway::unsubscribe_disambiguates_relay_sequence_ids_by_peer_scoped_name
+        PASS [   0.099s] (389/482) querymt-agent-mesh tests::node_manager_tests::session_gateway::test_subscribe_unsubscribe_events_no_panic
+        PASS [   0.096s] (390/482) querymt-agent-mesh tests::node_manager_tests::session_gateway::unsubscribe_by_name_and_reference
+        PASS [   0.067s] (391/482) querymt-agent-mesh tests::node_manager_tests::session_request_without_a_session_id
+        PASS [   0.281s] (392/482) querymt-agent-mesh tests::node_manager_tests::session_gateway::subscription_while_the_session_is_busy
+        PASS [   0.099s] (393/482) querymt-agent-mesh tests::node_manager_tests::test_create_session_cwd_tracked_in_list
+        PASS [   0.105s] (394/482) querymt-agent-mesh tests::node_manager_tests::test_admission_readmits_valid_member_but_rejects_other_scopes_and_bad_signatures
+        PASS [   0.188s] (395/482) querymt-agent-mesh tests::node_manager_tests::session_loaded_again_on_the_owner
+        PASS [   0.155s] (396/482) querymt-agent-mesh tests::node_manager_tests::test_create_session_emits_events
+        PASS [   1.075s] (397/482) querymt-agent-mesh tests::node_manager_tests::guarded_turns_do_not_control_owner_work_and_recheck_on_revocation
+        PASS [   0.154s] (398/482) querymt-agent-mesh tests::node_manager_tests::test_create_session_no_mesh_never_claims_lookup_fallback
+        PASS [   1.078s] (399/482) querymt-agent-mesh tests::node_manager_tests::mesh_reads_show_the_owners_name_before_initial_intent
+        PASS [   0.469s] (400/482) querymt-agent-mesh tests::node_manager_tests::session_gateway::v1_subscription_survives_quota_edits_but_not_revocation
+        PASS [   1.817s] (401/482) querymt-agent-mesh tests::node_manager_tests::a_prompter_lends_its_model_access_to_a_hosted_session
+        PASS [   0.784s] (402/482) querymt-agent-mesh tests::node_manager_tests::session_gateway::prompt_steer_cancel_from_one_peer_keep_their_order
+        PASS [   2.246s] (403/482) querymt-agent-mesh session_operation::remote_recovery_repeated_actor_replacements_do_not_stall_idle_mesh
+        PASS [   2.820s] (404/482) querymt-agent-mesh provider_routing_tests::provider_routing_integration_tests::test_build_provider_for_session_uses_mesh_chat_provider
+        PASS [   1.122s] (405/482) querymt-agent-mesh tests::node_manager_tests::test_create_multiple_sessions
+        PASS [   1.077s] (406/482) querymt-agent-mesh tests::node_manager_tests::test_create_session_no_cwd
+        PASS [   1.076s] (407/482) querymt-agent-mesh tests::node_manager_tests::test_create_session_nonexistent_cwd
+        PASS [   1.060s] (408/482) querymt-agent-mesh tests::node_manager_tests::test_create_session_relative_cwd_rejected
+        PASS [   1.075s] (409/482) querymt-agent-mesh tests::node_manager_tests::test_create_session_valid_cwd
+        PASS [   0.067s] (410/482) querymt-agent-mesh tests::node_manager_tests::test_stop_nonexistent_session_runtime
+        PASS [   1.831s] (411/482) querymt-agent-mesh tests::node_manager_tests::peer_turn_runs_its_own_model_on_its_node_and_refuses_third_nodes
+        PASS [   1.065s] (412/482) querymt-agent-mesh tests::node_manager_tests::test_get_node_info
+        PASS [   1.080s] (413/482) querymt-agent-mesh tests::node_manager_tests::test_fork_remote_session_returns_live_child_ref
+        PASS [   0.065s] (414/482) querymt-agent-mesh tests::node_manager_tests::the_host_forwards_only_the_prompters_pass
+        PASS [   1.086s] (415/482) querymt-agent-mesh tests::node_manager_tests::test_get_node_info_reflects_session_count
+        PASS [   1.073s] (416/482) querymt-agent-mesh tests::node_manager_tests::test_list_sessions_after_create
+        PASS [   0.146s] (417/482) querymt-agent-mesh tests::set_llm_config_keeps_params_effort_when_uncontended
+        PASS [   0.147s] (418/482) querymt-agent-mesh tests::stale_actor_keeps_explicit_llm_config_effort_after_revision_conflict
+        PASS [   0.046s] (419/482) querymt-agent-mesh tests::stale_actor_rebases_mode_after_revision_conflict
+        PASS [   0.041s] (420/482) querymt-agent-mesh tests::test_from_actor_ref_into_local
+        PASS [   0.152s] (421/482) querymt-agent-mesh tests::stale_actor_rebases_llm_config_after_revision_conflict
+        PASS [   0.043s] (422/482) querymt-agent-mesh tests::test_local_ref_cancel_idle_session
+        PASS [   1.066s] (423/482) querymt-agent-mesh tests::node_manager_tests::test_list_sessions_empty
+        PASS [   0.043s] (424/482) querymt-agent-mesh tests::test_local_ref_get_history
+        PASS [   0.043s] (425/482) querymt-agent-mesh tests::test_local_ref_get_llm_config
+        PASS [   1.076s] (426/482) querymt-agent-mesh tests::node_manager_tests::test_list_sessions_uses_initial_intent_snapshot_as_title
+        PASS [   0.043s] (427/482) querymt-agent-mesh tests::test_local_ref_get_mode_default_is_build
+        PASS [   0.147s] (428/482) querymt-agent-mesh tests::stale_actor_rebases_model_after_revision_conflict
+        PASS [   0.042s] (429/482) querymt-agent-mesh tests::test_local_ref_get_session_limits_none
+        PASS [   0.042s] (430/482) querymt-agent-mesh tests::test_local_ref_is_not_remote
+        PASS [   0.146s] (431/482) querymt-agent-mesh tests::stale_actor_rebases_reasoning_effort_after_revision_conflict
+        PASS [   0.044s] (432/482) querymt-agent-mesh tests::test_local_ref_set_mode_roundtrip
+        PASS [   0.041s] (433/482) querymt-agent-mesh tests::test_local_ref_shutdown
+        PASS [   0.041s] (434/482) querymt-agent-mesh tests::test_registry_initially_empty
+        PASS [   0.042s] (435/482) querymt-agent-mesh tests::test_registry_get_returns_working_ref
+        PASS [   0.042s] (436/482) querymt-agent-mesh tests::test_registry_insert_and_get
+        PASS [   0.044s] (437/482) querymt-agent-mesh tests::test_registry_insert_and_remove
+        PASS [   0.042s] (438/482) querymt-agent-mesh tests::test_registry_insert_via_actor_ref
+        PASS [   0.043s] (439/482) querymt-agent-mesh tests::test_registry_overwrite
+        PASS [   0.012s] (440/482) querymt-agent-mesh wire::tests::a_pass_is_optional_on_prompt_and_input_and_omitted_when_absent
+        PASS [   0.041s] (441/482) querymt-agent-mesh tests::test_registry_remove_nonexistent
+        PASS [   0.042s] (442/482) querymt-agent-mesh tests::test_session_actor_ref_clone
+        PASS [   0.042s] (443/482) querymt-agent-mesh tests::test_registry_session_ids
+        PASS [   0.012s] (444/482) querymt-agent-mesh wire::tests::a_request_without_a_session_id_does_not_decode
+        PASS [   0.011s] (445/482) querymt-agent-mesh wire::tests::for_session_keeps_the_inner_message_id
+        PASS [   0.012s] (446/482) querymt-agent-mesh wire::tests::every_id_is_in_the_session_namespace
+        PASS [   0.011s] (447/482) querymt-agent-mesh wire::tests::for_session_round_trips_unit_and_struct_messages
+        PASS [   0.011s] (448/482) querymt-agent-mesh wire::tests::get_event_stream_chunk_defaults_optional_fields
+        PASS [   0.013s] (449/482) querymt-agent-mesh wire::tests::get_file_index_message_serializes
+        PASS [   0.012s] (450/482) querymt-agent-mesh wire::tests::get_history_message_serializes
+        PASS [   0.012s] (451/482) querymt-agent-mesh wire::tests::get_llm_config_serializes
+        PASS [   0.013s] (452/482) querymt-agent-mesh wire::tests::get_event_stream_chunk_msgpack_roundtrip
+        PASS [   0.057s] (453/482) querymt-agent-mesh tool_calls_mesh_tests::downgraded_full_peer_cannot_dispatch_prepared_tool_or_run_a_new_hook
+        PASS [   0.149s] (454/482) querymt-agent-mesh tests::test_local_ref_mode_model_bindings_are_session_scoped
+        PASS [   0.012s] (455/482) querymt-agent-mesh wire::tests::get_session_limits_serializes
+        PASS [   0.013s] (456/482) querymt-agent-mesh wire::tests::get_mode_message_serializes
+        PASS [   0.013s] (457/482) querymt-agent-mesh wire::tests::get_reasoning_effort_message_serializes
+        PASS [   0.013s] (458/482) querymt-agent-mesh wire::tests::malformed_selector_fails_to_decode
+        PASS [   0.011s] (459/482) querymt-agent-mesh wire::tests::read_remote_file_message_serializes
+        PASS [   0.012s] (460/482) querymt-agent-mesh wire::tests::prompt_message_serializes
+        PASS [   0.012s] (461/482) querymt-agent-mesh wire::tests::set_planning_context_message_serializes
+        PASS [   0.012s] (462/482) querymt-agent-mesh wire::tests::set_mode_message_serializes
+        PASS [   0.012s] (463/482) querymt-agent-mesh wire::tests::redo_message_serializes
+        PASS [   0.012s] (464/482) querymt-agent-mesh wire::tests::set_llm_config_message_serializes
+        PASS [   0.012s] (465/482) querymt-agent-mesh wire::tests::set_reasoning_effort_none_serializes
+        PASS [   0.012s] (466/482) querymt-agent-mesh wire::tests::set_reasoning_effort_message_serializes
+        PASS [   0.012s] (467/482) querymt-agent-mesh wire::tests::subscribe_events_message_serializes
+        PASS [   0.012s] (468/482) querymt-agent-mesh wire::tests::undo_message_serializes
+        PASS [   0.013s] (469/482) querymt-agent-mesh wire::tests::subscribe_events_deserializes_legacy_payload
+        PASS [   0.013s] (470/482) querymt-agent-mesh wire::tests::set_session_model_serializes
+        PASS [   0.013s] (471/482) querymt-agent-mesh wire::tests::unit_turn_messages_keep_legacy_wire_payloads
+        PASS [   0.013s] (472/482) querymt-agent-mesh wire::tests::unit_and_small_messages_round_trip
+        PASS [   0.012s] (473/482) querymt-agent-mesh wire::tests::unsubscribe_events_message_serializes
+        PASS [   0.012s] (474/482) querymt-agent-mesh wire::tests::unit_turn_messages_keep_their_session_id
+        PASS [   1.082s] (475/482) querymt-agent-mesh tests::node_manager_tests::test_remote_schedule_create_rejects_missing_peer_origin
+        PASS [   0.172s] (476/482) querymt-agent-mesh tool_calls_mesh_tests::custom_shell_offer_and_dispatch_follow_pinned_and_live_grants
+        PASS [   1.084s] (477/482) querymt-agent-mesh tests::node_manager_tests::test_resume_different_sessions_both_succeed
+        PASS [   1.093s] (478/482) querymt-agent-mesh tests::node_manager_tests::test_resume_same_session_reuses_actor
+        PASS [   1.090s] (479/482) querymt-agent-mesh tests::node_manager_tests::test_resume_stopped_session
+        PASS [   1.079s] (480/482) querymt-agent-mesh tests::node_manager_tests::test_stop_session_runtime
+        PASS [   1.090s] (481/482) querymt-agent-mesh tests::node_manager_tests::test_stop_then_create_reuses_slot
+        PASS [   1.413s] (482/482) querymt-agent-mesh tests::node_manager_tests::test_resume_session_exposes_persisted_event_stream
+────────────
+     Summary [  16.488s] 482 tests run: 482 passed, 8 skipped

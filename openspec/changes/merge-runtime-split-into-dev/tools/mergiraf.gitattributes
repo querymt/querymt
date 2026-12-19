@@ -1,0 +1,2 @@
+# Used only through tools/gm (core.attributesFile); never installed in the repository.
+*.rs merge=mergiraf

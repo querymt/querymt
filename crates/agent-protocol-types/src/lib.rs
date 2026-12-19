@@ -7,11 +7,15 @@
 
 pub mod accounting;
 pub mod agent_mode;
+pub mod capabilities;
 pub mod dedup;
 pub mod delegation_update;
 pub mod elicitation;
 pub mod events;
 pub mod hash;
+pub mod mesh_notifications;
+pub mod models;
+pub mod names;
 pub mod protocol;
 pub mod replay;
 pub mod runtime_status;

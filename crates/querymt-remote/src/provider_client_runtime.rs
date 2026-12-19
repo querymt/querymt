@@ -1132,7 +1132,7 @@ mod tests {
             }))
             .unwrap();
         tokio::time::advance(
-            Duration::from_secs(1) + crate::provider_host_actor::STREAM_RELAY_TIMEOUT * 2,
+            Duration::from_secs(1) + crate::provider_protocol::STREAM_RELAY_TIMEOUT * 2,
         )
         .await;
         assert!(matches!(

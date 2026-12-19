@@ -256,6 +256,24 @@ impl MeshHandle {
         self.egress.clone()
     }
 
+    /// A handle on this node with an export runtime of its own: its routes
+    /// and registrations are separate from this handle's, so a runtime that
+    /// swaps one for the other withdraws what it exported through the first.
+    /// For tests that replace a node's mesh in a process that can run only one
+    /// swarm.
+    #[cfg(any(test, feature = "test-support"))]
+    #[must_use]
+    pub fn with_separate_export_runtime(&self) -> Self {
+        let mut egress = self.egress.clone();
+        egress.registration_states = Default::default();
+        egress.re_register_fns = Default::default();
+        // Loopback requests go to the new router, not to this handle's.
+        egress.loopback = Default::default();
+        let store = self.policy.store.clone();
+        let router = Arc::new(InboundRouter::new(*self.peer_id(), store.clone()));
+        Self::with_policy(egress, MeshPolicy { router, store })
+    }
+
     /// Whether these handles use the same local registration owner.
     pub fn same_export_runtime(&self, other: &Self) -> bool {
         Arc::ptr_eq(

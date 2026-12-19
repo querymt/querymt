@@ -1,0 +1,55 @@
+### mesh -e normal -i itertools@0.14.0 --depth 1
+itertools v0.14.0
+└── prost-derive v0.14.4 (proc-macro)
+### mesh -e normal,build,dev -i wasm-compose --depth 2
+wasm-compose v0.258.3
+└── wasmtime v49.0.3
+    ├── extism v1.41.0
+    ├── wasmtime-wasi v49.0.3
+    ├── wasmtime-wasi-io v49.0.3
+    └── wiggle v49.0.3
+### mesh -e normal,build,dev -i wasmtime-internal-wit-bindgen --depth 2
+wasmtime-internal-wit-bindgen v49.0.3
+└── wasmtime-internal-component-macro v49.0.3 (proc-macro)
+    └── wasmtime v49.0.3
+### mesh -e normal,build,dev -i wiggle-generate --depth 2
+wiggle-generate v49.0.3
+└── wiggle-macro v49.0.3 (proc-macro)
+    └── wiggle v49.0.3
+### mesh -e normal,build,dev -i wasmtime-internal-cranelift --depth 2
+wasmtime-internal-cranelift v49.0.3
+└── wasmtime v49.0.3
+    ├── extism v1.41.0
+    ├── wasmtime-wasi v49.0.3
+    ├── wasmtime-wasi-io v49.0.3
+    └── wiggle v49.0.3
+### mesh -e normal,build,dev -i xet-data --depth 2
+xet-data v1.8.1
+└── hf-xet v1.8.1
+    └── hf-hub v1.0.0
+### mesh -e normal -i xet-data --depth 1
+warning: nothing to print.
+
+To find dependencies that require specific target platforms, try to use option `--target all` first, and then narrow your search scope accordingly.
+### mesh -i cbindgen --depth 2
+cbindgen v0.29.3
+[build-dependencies]
+└── extism v1.41.0
+    └── querymt v0.6.0 (/Users/wiking/.qmt/worktrees/f75e5920a7749002/01a286e3-1980-73a4-9ac3-35005a2c3aee/crates/querymt)
+### mesh -i prost-build --depth 2
+prost-build v0.14.4
+└── prost-reflect-build v0.16.1
+    [build-dependencies]
+    └── sigstore_protobuf_specs v0.5.2
+[build-dependencies]
+└── sigstore_protobuf_specs v0.5.2 (*)
+### mesh -i cranelift-codegen-meta --depth 2
+cranelift-codegen-meta v0.136.3
+[build-dependencies]
+└── cranelift-codegen v0.136.3
+    ├── cranelift-frontend v0.136.3
+    ├── cranelift-native v0.136.3
+    ├── wasmtime-internal-cranelift v49.0.3
+    └── wasmtime-internal-unwinder v49.0.3
+### kernel -i cbindgen
+error: package ID specification `cbindgen` did not match any packages

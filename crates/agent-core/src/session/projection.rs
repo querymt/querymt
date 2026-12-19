@@ -411,6 +411,46 @@ pub fn truncate_with_ellipsis(input: &str, max_bytes: usize) -> String {
     format!("{}{}", &input[..end], ELLIPSIS)
 }
 
+// The listing rows live in `querymt-agent-protocol-types`, so these conversions
+// are here, next to the stored shapes they read (orphan rule).
+impl From<SessionListItem> for querymt_agent_protocol_types::session::listing::SessionSummary {
+    fn from(value: SessionListItem) -> Self {
+        use time::format_description::well_known::Rfc3339;
+        Self {
+            session_id: value.session_id,
+            name: value.name,
+            cwd: value.cwd,
+            title: value.title,
+            created_at: value.created_at.and_then(|t| t.format(&Rfc3339).ok()),
+            updated_at: value.updated_at.and_then(|t| t.format(&Rfc3339).ok()),
+            parent_session_id: value.parent_session_id,
+            fork_origin: value.fork_origin,
+            session_kind: value.session_kind,
+            has_children: value.has_children,
+            fork_count: value.fork_count as u64,
+            node: None,
+            node_id: None,
+            attached: None,
+            connection_state: None,
+            runtime_state: None,
+            workspace: value.workspace,
+        }
+    }
+}
+
+impl From<SessionGroup> for querymt_agent_protocol_types::session::listing::SessionGroup {
+    fn from(group: SessionGroup) -> Self {
+        use time::format_description::well_known::Rfc3339;
+        Self {
+            cwd: group.cwd,
+            sessions: group.sessions.into_iter().map(Into::into).collect(),
+            latest_activity: group.latest_activity.and_then(|t| t.format(&Rfc3339).ok()),
+            total_count: group.total_count.map(|v| v as u64),
+            next_cursor: group.next_cursor,
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
