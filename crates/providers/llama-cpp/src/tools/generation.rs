@@ -147,7 +147,7 @@ fn generate_with_tools_inner<'m>(
         model,
         cfg.effective_thinking_budget(),
         result,
-        max_tokens,
+        state.max_tokens,
     );
 
     log::debug!(

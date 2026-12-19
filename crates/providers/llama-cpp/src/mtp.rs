@@ -8,7 +8,7 @@ use crate::response::GenerationTermination;
 use crate::reuse::{Cancel, Kept, PrepareError, PrepareOpts, Prepared, prepare};
 use crate::slot::ContextKey;
 use crate::text_context::{PairKept, TargetSlot, caps_of, next_task_id};
-use crate::tools::prefill::prefill_bounds;
+use crate::tools::prefill::{PrefillBounds, prefill_bounds};
 use crate::tools::sampler::{ConstrainedSampler, SamplingParams, build_standard_sampler};
 use llama_cpp_2::context::LlamaContext;
 use llama_cpp_2::context::linked::LinkedContexts;
@@ -126,9 +126,12 @@ pub(crate) fn run_mtp<'m>(
     }
 
     // The same bounds as every other prompt: checked addition and the same messages.
-    let (_, positions, n_ctx) =
-        prefill_bounds(tokens.len(), max_tokens, cfg.n_ctx, model.n_ctx_train())?;
-    let needed = positions.cast_unsigned();
+    let PrefillBounds {
+        n_ctx,
+        max_tokens,
+        n_len_total,
+    } = prefill_bounds(tokens.len(), max_tokens, cfg.n_ctx, model.n_ctx_train())?;
+    let needed = n_len_total.cast_unsigned();
     let settings = ContextSettings::from_config(cfg);
     // The memory fit measures the same target context (`ContextSettings::mtp_target_params`).
     let target_params = with_target_threads(
