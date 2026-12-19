@@ -243,21 +243,33 @@ pub(crate) fn tokenize_media(
         .map_err(|e| LLMError::ProviderError(format!("MTMD tokenization failed: {}", e)))
 }
 
-/// Vision models (Qwen-VL, LLaVA, etc.) decode media chunks with non-causal
-/// attention, which requires each media chunk to fit in one physical micro-batch.
+/// Refuse an image that cannot be decoded: a projector that needs non-causal attention
+/// on its images (`mtmd_decode_use_non_causal`: Gemma 3, the larger Gemma 4 and a few
+/// others) must have each image in one physical micro-batch. Every other projector
+/// (Qwen-VL, LLaVA, the Gemma 4 E2B/E4B, ...) decodes causally, and llama.cpp splits
+/// its images across batches, so they have no limit here.
+///
+/// The load caps the image token budget of a non-causal projector at `n_ubatch` (see
+/// [`crate::multimodal`]), as llama-server does, so this only catches images that
+/// budget cannot shrink. Audio chunks decode causally with every projector llama.cpp has.
 pub(crate) fn check_media_chunks(
+    mm: &MtmdContext,
     chunks: &MtmdInputChunks,
     n_ubatch: usize,
 ) -> Result<(), LLMError> {
+    if !mm.decode_use_non_causal() {
+        return Ok(());
+    }
     for i in 0..chunks.len() {
         if let Some(chunk) = chunks.get(i)
-            && chunk.chunk_type() != MtmdInputChunkType::Text
+            && chunk.chunk_type() == MtmdInputChunkType::Image
         {
             let media_tokens = chunk.n_tokens();
             if media_tokens > n_ubatch {
                 return Err(LLMError::InvalidRequest(format!(
-                    "Image produces {media_tokens} tokens but n_ubatch is {n_ubatch}. \
-                     Increase n_batch/n_ubatch or use a lower-resolution image."
+                    "Image produces {media_tokens} tokens but n_ubatch is {n_ubatch}, and this \
+                     model needs the whole image in one ubatch. Increase n_ubatch or use a \
+                     lower-resolution image."
                 )));
             }
         }
@@ -554,8 +566,8 @@ fn generate_inner<'a, 'm>(
             max_tokens,
             mm_ctx.is_some(),
         )?;
-        if let Some(chunks) = &chunks {
-            check_media_chunks(chunks, settings.n_ubatch(own.n_batch, true) as usize)?;
+        if let (Some(chunks), Some(mm)) = (&chunks, mm_guard.as_deref()) {
+            check_media_chunks(mm, chunks, settings.n_ubatch(own.n_batch, true) as usize)?;
         }
         if let Some(slot) = slot {
             slot.release();
@@ -858,7 +870,11 @@ fn generate_streaming_inner<'a, 'm>(
         }
 
         let own = request_context(cfg, model, &settings, total_tokens, max_tokens, true)?;
-        check_media_chunks(&chunks, settings.n_ubatch(own.n_batch, true) as usize)?;
+        check_media_chunks(
+            &mm_ctx,
+            &chunks,
+            settings.n_ubatch(own.n_batch, true) as usize,
+        )?;
         if let Some(slot) = slot {
             slot.release();
         }

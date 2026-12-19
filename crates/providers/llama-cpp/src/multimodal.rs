@@ -9,8 +9,12 @@
 //! - Bitmap management for MTMD API
 
 use crate::config::LlamaCppConfig;
+use crate::context::ContextSettings;
 use llama_cpp_2::model::{LlamaModel, RopeType};
-use llama_cpp_2::mtmd::{MtmdBitmap, MtmdContext, MtmdContextParams, mtmd_default_marker};
+use llama_cpp_2::mtmd::{
+    MtmdBitmap, MtmdContext, MtmdContextParams, MtmdInputChunkType, MtmdInputText,
+    mtmd_default_marker,
+};
 use querymt::chat::{ChatInputPart, ChatMessage, MediaKind, MediaSource, ToolResultPart};
 use querymt::error::LLMError;
 use querymt_provider_common::{
@@ -182,7 +186,7 @@ impl MultimodalContext {
             // (e.g. Metal on Apple Silicon), so the mmproj should follow suit.
             .unwrap_or_else(|| cfg.n_gpu_layers.is_none_or(|n| n > 0));
 
-        let params = MtmdContextParams {
+        let mut params = MtmdContextParams {
             use_gpu,
             print_timings: false,
             n_threads: cfg.mmproj_threads.unwrap_or(cfg.n_threads.unwrap_or(4)),
@@ -196,8 +200,34 @@ impl MultimodalContext {
             path.display(),
             use_gpu
         );
-        MtmdContext::init_from_file(&path.to_string_lossy(), model, &params)
-            .map_err(|e| LLMError::ProviderError(format!("Failed to load mmproj: {}", e)))
+        let load = |params: &MtmdContextParams| {
+            MtmdContext::init_from_file(&path.to_string_lossy(), model, params)
+                .map_err(|e| LLMError::ProviderError(format!("Failed to load mmproj: {}", e)))
+        };
+        let ctx = load(&params)?;
+
+        // llama-server: the image must fit in one ubatch if the projector needs
+        // non-causal attention on it, so its image token budget is capped at n_ubatch.
+        if !ctx.decode_use_non_causal() || !ctx.support_vision() {
+            return Ok(ctx);
+        }
+        let settings = ContextSettings::from_config(cfg);
+        // A media request's ubatch (`ContextSettings::n_ubatch`); without a configured
+        // `n_ctx` its batch is at most the default cap, and at least the prompt that holds
+        // the image.
+        let n_ubatch = settings.n_ubatch(settings.n_batch(cfg.n_ctx.unwrap_or(u32::MAX)), true);
+        let marker = params.media_marker.to_string_lossy().into_owned();
+        let Some(cap) = image_token_cap(largest_image_tokens(&ctx, &marker), n_ubatch) else {
+            return Ok(ctx);
+        };
+        log::warn!(
+            "cap image_max_tokens to {cap} (n_ubatch = {n_ubatch}) because the model needs \
+             non-causal attention on images; increase n_ubatch to increase the vision token budget"
+        );
+        params.image_max_tokens = cap;
+        params.image_min_tokens = params.image_min_tokens.min(cap);
+        drop(ctx);
+        load(&params)
     }
 
     /// Resolve an explicit mmproj_path value (local path or hf: ref) to a local PathBuf.
@@ -310,6 +340,38 @@ fn decode_webp_rgb(data: &[u8]) -> Result<(u32, u32, Vec<u8>), LLMError> {
     Ok((rgb.width(), rgb.height(), rgb.into_raw()))
 }
 
+/// The image token budget a projector that needs non-causal attention gets: `n_ubatch`, when
+/// its largest image (`largest`) has more tokens, as llama-server caps it
+/// (`server-context.cpp`, "cap image_max_tokens"). `None` keeps the model's own budget.
+fn image_token_cap(largest: Option<usize>, n_ubatch: u32) -> Option<i32> {
+    let n_max = i32::try_from(n_ubatch).ok()?;
+    (largest? > n_ubatch as usize).then_some(n_max)
+}
+
+/// Side of the blank image whose tokens measure a context's image token budget: larger than
+/// the pixel limit of any projector, so it is downscaled to the most tokens an image gets.
+const PROBE_IMAGE_SIDE: u32 = 4096;
+
+/// The most tokens one image chunk gets with `ctx`'s image token budget, measured by
+/// tokenizing a large blank image. llama-server reads the budget from
+/// `mtmd_get_memory_usage`, a C++-only API that llama-cpp-2 does not expose.
+fn largest_image_tokens(ctx: &MtmdContext, marker: &str) -> Option<usize> {
+    let side = PROBE_IMAGE_SIDE;
+    let pixels = vec![0u8; (side * side * 3) as usize];
+    let bitmap = MtmdBitmap::from_image_data(side, side, &pixels).ok()?;
+    let text = MtmdInputText {
+        text: marker.to_string(),
+        add_special: false,
+        parse_special: true,
+    };
+    let chunks = ctx.tokenize(text, &[&bitmap]).ok()?;
+    (0..chunks.len())
+        .filter_map(|i| chunks.get(i))
+        .filter(|chunk| chunk.chunk_type() == MtmdInputChunkType::Image)
+        .map(|chunk| chunk.n_tokens())
+        .max()
+}
+
 /// Extract media attachments from messages.
 /// Returns Vec of attachments in the order they appear in messages.
 pub(crate) fn extract_media(messages: &[ChatMessage]) -> Vec<MediaAttachment> {
@@ -410,6 +472,16 @@ mod tests {
             )
             .expect("valid inline attachment"),
         ))
+    }
+
+    #[test]
+    fn image_budget_is_capped_only_above_the_ubatch() {
+        assert_eq!(image_token_cap(Some(1600), 512), Some(512));
+        assert_eq!(image_token_cap(Some(513), 512), Some(512));
+        assert_eq!(image_token_cap(Some(512), 512), None, "fits exactly");
+        assert_eq!(image_token_cap(Some(280), 2048), None, "never raised");
+        assert_eq!(image_token_cap(None, 512), None, "probe failed");
+        assert_eq!(image_token_cap(Some(usize::MAX), u32::MAX), None);
     }
 
     #[test]

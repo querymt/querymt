@@ -79,7 +79,7 @@ pub(crate) fn prefill_for_tool_generation<'a, 'm>(
         let (n_ctx, n_batch, n_len_total) = (own.n_ctx, own.n_batch, own.n_len_total);
         // `request_context` checked that the prompt and the output fit in `u32` positions.
         let input_tokens = u32::try_from(chunks.total_tokens()).unwrap_or(u32::MAX);
-        check_media_chunks(&chunks, settings.n_ubatch(n_batch, true) as usize)?;
+        check_media_chunks(&mm_ctx, &chunks, settings.n_ubatch(n_batch, true) as usize)?;
 
         if let Some(slot) = slot {
             slot.release();
