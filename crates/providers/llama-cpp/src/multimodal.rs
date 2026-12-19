@@ -308,10 +308,7 @@ impl MediaAttachment {
     /// Create a bitmap from this attachment.
     pub fn to_bitmap(&self, ctx: &MtmdContext) -> Result<MtmdBitmap, LLMError> {
         if self.is_audio {
-            // Audio support - future enhancement
-            return Err(LLMError::NotImplemented(
-                "Audio input not yet supported".into(),
-            ));
+            return self.audio_bitmap(ctx);
         }
 
         // Validate MIME type matches actual image data
@@ -331,6 +328,38 @@ impl MediaAttachment {
         MtmdBitmap::from_buffer(ctx, &self.data, false)
             .map_err(|e| LLMError::ProviderError(format!("Failed to create image bitmap: {}", e)))
     }
+
+    /// An audio bitmap: llama.cpp's mtmd helper decodes the wav, mp3 or flac file and
+    /// resamples it to the projector's rate, as for `llama-server` and `mtmd-cli`.
+    fn audio_bitmap(&self, ctx: &MtmdContext) -> Result<MtmdBitmap, LLMError> {
+        if !ctx.support_audio() {
+            return Err(LLMError::InvalidRequest(
+                "Audio provided but the model's multimodal projector does not support audio \
+                 input."
+                    .into(),
+            ));
+        }
+        if !is_audio_file(&self.data) {
+            let actual = infer::get(&self.data).map_or("unknown", |t| t.mime_type());
+            return Err(LLMError::InvalidRequest(format!(
+                "Unsupported audio data ({}, detected: {actual}); wav, mp3 and flac are supported",
+                self.mime
+            )));
+        }
+        MtmdBitmap::from_buffer(ctx, &self.data, false)
+            .map_err(|e| LLMError::ProviderError(format!("Failed to create audio bitmap: {e}")))
+    }
+}
+
+/// Whether `data` is a file llama.cpp's mtmd helper decodes as audio: wav, mp3 or flac,
+/// recognized by its leading bytes as `audio_helpers::is_audio_file` does.
+fn is_audio_file(data: &[u8]) -> bool {
+    if data.len() < 12 {
+        return false;
+    }
+    let wav = data.starts_with(b"RIFF") && &data[8..12] == b"WAVE";
+    let mp3 = data.starts_with(b"ID3") || (data[0] == 0xFF && data[1] & 0xE0 == 0xE0);
+    wav || mp3 || data.starts_with(b"fLaC")
 }
 
 /// Decodes a webp image to packed RGB8, as `(width, height, pixels)`.
@@ -452,14 +481,17 @@ pub(crate) fn extract_media(messages: &[ChatMessage]) -> Vec<MediaAttachment> {
         for part in msg.portable_input_parts() {
             match part {
                 ChatInputPart::Attachment(media) => match (&media.kind, media.source()) {
-                    (MediaKind::Image, MediaSource::Inline { data }) => {
+                    (
+                        kind @ (MediaKind::Image | MediaKind::Audio),
+                        MediaSource::Inline { data },
+                    ) => {
                         attachments.push(MediaAttachment {
                             data: data.clone(),
                             mime: media
                                 .media_type()
                                 .map(ToString::to_string)
                                 .unwrap_or_default(),
-                            is_audio: false,
+                            is_audio: *kind == MediaKind::Audio,
                         });
                     }
                     (_, MediaSource::DataUrl { .. } | MediaSource::Url { .. }) => {
@@ -643,6 +675,73 @@ mod tests {
         assert_eq!(image_token_cap(Some(280), 2048), None, "never raised");
         assert_eq!(image_token_cap(None, 512), None, "probe failed");
         assert_eq!(image_token_cap(Some(usize::MAX), u32::MAX), None);
+    }
+
+    fn wav_header() -> Vec<u8> {
+        let mut data = b"RIFF\x24\0\0\0WAVEfmt ".to_vec();
+        data.resize(44, 0);
+        data
+    }
+
+    #[test]
+    fn extract_media_includes_inline_audio_in_order() {
+        let messages = vec![user_msg(vec![
+            ChatInputPart::text("Transcribe, then describe."),
+            attach(MediaKind::Audio, "audio/wav", wav_header()),
+            attach(MediaKind::Image, "image/png", vec![0x89, 0x50, 0x4E, 0x47]),
+        ])];
+        let media = extract_media(&messages);
+        let kinds: Vec<(bool, &str)> = media
+            .iter()
+            .map(|m| (m.is_audio, m.mime.as_str()))
+            .collect();
+        assert_eq!(kinds, [(true, "audio/wav"), (false, "image/png")]);
+
+        // Every collected part has its marker.
+        let cfg = LlamaCppConfig {
+            model: "test.gguf".to_string(),
+            ..Default::default()
+        };
+        let (_, markers) =
+            crate::messages::messages_to_json(&cfg, &messages, Some("<__media__>")).unwrap();
+        assert_eq!(markers, media.len());
+    }
+
+    #[test]
+    fn extract_media_skips_audio_in_tool_results() {
+        let messages = vec![user_msg(vec![tool_result_msg(
+            "call_1",
+            Some("record"),
+            vec![ToolResultPart::Attachment(Box::new(
+                MediaPart::new(
+                    MediaKind::Audio,
+                    Some("audio/wav".parse::<MediaType>().unwrap()),
+                    MediaSource::Inline { data: wav_header() },
+                )
+                .unwrap(),
+            ))],
+        )])];
+        assert!(extract_media(&messages).is_empty());
+        let cfg = LlamaCppConfig {
+            model: "test.gguf".to_string(),
+            ..Default::default()
+        };
+        let (_, markers) =
+            crate::messages::messages_to_json(&cfg, &messages, Some("<__media__>")).unwrap();
+        assert_eq!(markers, 0);
+    }
+
+    #[test]
+    fn audio_files_are_recognized_like_llama_cpp() {
+        assert!(is_audio_file(&wav_header()));
+        assert!(is_audio_file(b"fLaC\0\0\0\x22\x10\0\x10\0"));
+        assert!(is_audio_file(b"ID3\x04\0\0\0\0\0\0\0\0"));
+        assert!(is_audio_file(&[
+            0xFF, 0xFB, 0x90, 0x64, 0, 0, 0, 0, 0, 0, 0, 0
+        ]));
+        assert!(!is_audio_file(b"RIFF\x24\0\0\0WEBPVP8 "));
+        assert!(!is_audio_file(b"OggS\0\x02\0\0\0\0\0\0"));
+        assert!(!is_audio_file(b"RIFF"), "too short");
     }
 
     #[test]
