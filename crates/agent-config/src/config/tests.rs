@@ -846,7 +846,7 @@ url = "https://mcp.context7.com/mcp"
 "#;
     #[derive(serde::Deserialize)]
     struct Wrapper {
-        #[allow(dead_code)]
+        #[expect(dead_code, reason = "unused in some build configs")]
         agent: AgentSettings,
         #[serde(default)]
         mcp: Vec<McpServerConfig>,
@@ -875,12 +875,13 @@ CONTEXT7_API_KEY = "my-api-key"
 "#;
     #[derive(serde::Deserialize)]
     struct Wrapper {
-        #[allow(dead_code)]
+        #[expect(dead_code, reason = "unused in some build configs")]
         agent: AgentSettings,
         #[serde(default)]
         mcp: Vec<McpServerConfig>,
     }
-    #[allow(dead_code)]
+    #[expect(clippy::allow_attributes, reason = "fires in some build configs only")]
+    #[allow(dead_code, reason = "unused in some build configs")]
     let parsed: Wrapper = toml::from_str(toml).expect("TOML should parse");
     assert_eq!(parsed.mcp.len(), 1);
     if let McpServerConfig::Http { headers, .. } = &parsed.mcp[0] {
@@ -2495,7 +2496,7 @@ fn out_of_range_nested_depth_fails_configuration_loading() {
     let base = "[agent]\nprovider = \"test\"\nmodel = \"test-model\"\n[agent.skills]\n";
     #[derive(Deserialize)]
     struct Wrapper {
-        #[allow(dead_code)]
+        #[expect(dead_code, reason = "unused in some build configs")]
         agent: AgentSettings,
     }
     for value in ["0", "17", "-1", "256", "\"deep\"", "2.5", "true"] {
@@ -2606,7 +2607,7 @@ async fn load_single(toml: String) -> Result<SingleAgentConfig> {
     }
 }
 
-fn error_text(error: anyhow::Error) -> String {
+fn error_text(error: &anyhow::Error) -> String {
     format!("{error:#}")
 }
 
@@ -2632,7 +2633,7 @@ async fn agent_configuration_with_delegates_loads() {
 #[tokio::test]
 async fn unknown_delegate_key_is_rejected() {
     let toml = format!("{AGENT_HEAD}{}", delegate_toml("coder", "colour = \"red\""));
-    let error = error_text(load_single(toml).await.unwrap_err());
+    let error = error_text(&load_single(toml).await.unwrap_err());
     assert!(error.contains("colour"), "{error}");
 }
 
@@ -2643,7 +2644,7 @@ async fn duplicate_delegate_id_is_rejected() {
         delegate_toml("coder", ""),
         delegate_toml("coder", "")
     );
-    let error = error_text(load_single(toml).await.unwrap_err());
+    let error = error_text(&load_single(toml).await.unwrap_err());
     assert!(error.contains("coder"), "{error}");
 }
 
@@ -2651,7 +2652,7 @@ async fn duplicate_delegate_id_is_rejected() {
 async fn isolated_delegate_without_the_workspace_service_is_rejected() {
     let isolated = delegate_toml("worker", "isolation = \"isolated\"");
     let error = error_text(
-        load_single(format!("{AGENT_HEAD}{isolated}"))
+        &load_single(format!("{AGENT_HEAD}{isolated}"))
             .await
             .unwrap_err(),
     );
@@ -2705,7 +2706,7 @@ async fn invalid_delegation_settings_are_rejected() {
         ("colour = \"red\"", "colour"),
     ] {
         let toml = format!("{AGENT_HEAD}\n[agent.delegation]\n{value}\n");
-        let error = error_text(load_single(toml).await.unwrap_err());
+        let error = error_text(&load_single(toml).await.unwrap_err());
         assert!(error.contains(key), "{value}: {error}");
     }
 }
@@ -2713,7 +2714,7 @@ async fn invalid_delegation_settings_are_rejected() {
 #[tokio::test]
 async fn zero_parallel_delegations_is_rejected() {
     let toml = format!("{AGENT_HEAD}\n[agent.delegation]\nmax_parallel = 0\n");
-    let error = error_text(load_single(toml).await.unwrap_err());
+    let error = error_text(&load_single(toml).await.unwrap_err());
     assert!(error.contains("max_parallel"), "{error}");
 }
 
@@ -2816,7 +2817,7 @@ async fn agent_and_quorum_tables_cannot_be_mixed() {
         ),
     ] {
         let toml = format!("{AGENT_HEAD}{extra}");
-        let error = error_text(load_config(ConfigSource::Toml(toml)).await.unwrap_err());
+        let error = error_text(&load_config(ConfigSource::Toml(toml)).await.unwrap_err());
         assert!(error.contains(&format!("[{table}]")), "{error}");
         assert!(error.contains("[agent]"), "{error}");
     }
@@ -2840,7 +2841,7 @@ async fn invalid_snapshot_policy_is_rejected() {
     );
 
     let error = error_text(
-        load_single(format!("{AGENT_HEAD}snapshot_policy = \"sometimes\"\n"))
+        &load_single(format!("{AGENT_HEAD}snapshot_policy = \"sometimes\"\n"))
             .await
             .unwrap_err(),
     );
@@ -3351,7 +3352,7 @@ async fn unknown_delegate_repository_knowledge_key_is_rejected() {
         ),
     ] {
         let toml = format!("{AGENT_HEAD}{}{extra}", delegate_toml("coder", ""));
-        let error = error_text(load_single(toml).await.unwrap_err());
+        let error = error_text(&load_single(toml).await.unwrap_err());
         assert!(error.contains(key), "{key}: {error}");
     }
 }
@@ -3366,7 +3367,7 @@ async fn invalid_delivery_override_value_is_rejected() {
             "{AGENT_HEAD}{}[delegates.repository_knowledge.delivery]\n{extra}\n",
             delegate_toml("coder", "")
         );
-        let error = error_text(load_single(toml).await.unwrap_err());
+        let error = error_text(&load_single(toml).await.unwrap_err());
         assert!(error.contains(key), "{key}: {error}");
     }
 }
@@ -3381,7 +3382,7 @@ async fn delegate_lists_a_repository_tool_while_the_feature_is_disabled() {
         AGENT_HEAD.to_string(),
         format!("{AGENT_HEAD}[agent.repository_knowledge]\nenabled = false\n"),
     ] {
-        let error = error_text(load_single(format!("{head}{delegate}")).await.unwrap_err());
+        let error = error_text(&load_single(format!("{head}{delegate}")).await.unwrap_err());
         assert!(
             error.contains("explorer")
                 && error.contains("repo_knowledge_query")
@@ -3404,7 +3405,7 @@ async fn quorum_delegate_lists_a_repository_tool_while_the_feature_is_disabled()
         )
     };
     let error = error_text(
-        load_config(ConfigSource::Toml(body(false)))
+        &load_config(ConfigSource::Toml(body(false)))
             .await
             .unwrap_err(),
     );

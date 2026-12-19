@@ -410,6 +410,10 @@ impl RepositoryService {
     }
 }
 
+#[expect(
+    clippy::multiple_inherent_impl,
+    reason = "baseline debt; split, do not copy"
+)]
 impl ScaffoldPlan {
     /// The action a write plan performs, in export terms.
     pub fn export_action(&self) -> ExportAction {

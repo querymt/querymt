@@ -1155,6 +1155,7 @@ impl SchedulerActor {
         }
     }
 
+    #[expect(clippy::too_many_lines, reason = "baseline debt; split, do not copy")]
     async fn fire_loaded_schedule(&mut self, schedule_public_id: &str, schedule: Schedule) {
         if self.has_pending_delete(schedule_public_id) {
             return;
@@ -1839,6 +1840,10 @@ impl SchedulerActor {
     }
 
     /// Handle an incoming event from EventFanout that may match an event-driven schedule.
+    #[expect(
+        clippy::excessive_nesting,
+        reason = "baseline debt; split, do not copy"
+    )]
     pub async fn handle_event_received(&mut self, schedule_public_id: &str, _event_kind: &str) {
         let Some(acc) = self.event_counters.get_mut(schedule_public_id) else {
             return;
@@ -2059,6 +2064,10 @@ impl SchedulerActor {
     /// Process an `EventEnvelope` from the fanout to detect scheduled terminal events.
     ///
     /// This is called by the background EventFanout subscriber task.
+    #[expect(
+        clippy::excessive_nesting,
+        reason = "baseline debt; split, do not copy"
+    )]
     pub async fn process_event(&mut self, envelope: &EventEnvelope) {
         match envelope.kind() {
             AgentEventKind::ScheduledExecutionCompleted {

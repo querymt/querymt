@@ -1,7 +1,26 @@
+// Lint guardrails (see "Lint guardrails" in AGENTS.md; thresholds in clippy.toml).
+// Suppress with `#[expect(.., reason = "..")]`, never `#[allow]`: an `expect` fails
+// the build once the code no longer needs it, so the suppressions only shrink.
+#![warn(
+    clippy::allow_attributes,
+    clippy::allow_attributes_without_reason,
+    clippy::dbg_macro,
+    clippy::multiple_inherent_impl,
+    clippy::todo
+)]
+#![cfg_attr(
+    not(test),
+    warn(
+        clippy::excessive_nesting,
+        clippy::fn_params_excessive_bools,
+        clippy::large_futures,
+        clippy::struct_excessive_bools,
+        clippy::too_many_lines
+    )
+)]
 #![recursion_limit = "256"]
 #![warn(unreachable_pub)]
 // Test helpers take owned arguments for ergonomic call sites.
-#![cfg_attr(test, allow(clippy::needless_pass_by_value))]
 //! Kernel of the querymt agent.
 //!
 //! The agent handle, session actors, the extension contract and ports, the
@@ -42,13 +61,30 @@ pub mod session;
 // `crate::worktree::…`). These are private names, not public items: the kernel
 // re-exports none of them (task 9.7, deviations.md DEV-212, "9.7 layout and
 // façade, one answer." point 2); users outside the kernel name the home package.
-#[allow(unused_imports)]
+#[expect(
+    clippy::allow_attributes,
+    clippy::useless_attribute,
+    reason = "fires in some build configs only"
+)]
+#[allow(unused_imports, reason = "unused in some build configs")]
 use querymt_agent_config::{config, template};
-#[allow(unused_imports)]
+#[expect(
+    clippy::allow_attributes,
+    clippy::useless_attribute,
+    reason = "fires in some build configs only"
+)]
+#[allow(unused_imports, reason = "unused in some build configs")]
 use querymt_agent_services::{tools, worktree};
 
 #[cfg(any(test, feature = "test-support"))]
-#[cfg_attr(not(test), allow(dead_code, unused_imports))]
+#[cfg_attr(
+    not(test),
+    expect(clippy::allow_attributes, reason = "fires in some build configs only")
+)]
+#[cfg_attr(
+    not(test),
+    allow(dead_code, unused_imports, reason = "unused in some build configs")
+)]
 pub mod test_utils;
 
 pub use agent::{AgentRuntime, KernelContext, SessionActor, SessionRegistry};

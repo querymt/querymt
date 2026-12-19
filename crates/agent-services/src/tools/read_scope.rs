@@ -61,6 +61,10 @@ impl ReadScope {
     }
 }
 
+#[expect(
+    clippy::multiple_inherent_impl,
+    reason = "baseline debt; split, do not copy"
+)]
 impl ReadScope {
     /// Whether removing or replacing the directory tree `root` may change what
     /// this read observes. The filter does not apply: the tree may contain

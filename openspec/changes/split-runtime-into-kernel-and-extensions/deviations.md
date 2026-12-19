@@ -2,7 +2,7 @@
 
 ### Index of entries
 
-Entries that are open or decided and not built stay in this file, with DEV-145 (live until task 9.6); every closed entry is in deviations-archive.md, unchanged and in its original order (entries closed since the last archive commit, DEV-126, DEV-128, DEV-140, DEV-149, DEV-150 and DEV-160 onward, stay here until the next one). Highest id: DEV-252 (DEV-200 is taken by an archived entry; the highest sequential id is DEV-252; the next free id is DEV-253). Whole-change review at `e6e28de59`: every entry is `resolved` or `accepted`; the index rows below agree with the entries' status lines. DEV-252 was opened after that review by the change `merge-runtime-split-into-dev` and closed at its stage 6 (final figure 49903).
+Entries that are open or decided and not built stay in this file, with DEV-145 (live until task 9.6); every closed entry is in deviations-archive.md, unchanged and in its original order (entries closed since the last archive commit, DEV-126, DEV-128, DEV-140, DEV-149, DEV-150 and DEV-160 onward, stay here until the next one). Highest id: DEV-253 (DEV-200 is taken by an archived entry; the highest sequential id is DEV-253; the next free id is DEV-254). Whole-change review at `e6e28de59`: every entry is `resolved` or `accepted`; the index rows below agree with the entries' status lines. DEV-252 was opened after that review by the change `merge-runtime-split-into-dev` and closed at its stage 6 (final figure 49903).
 
 | DEV | Title | Status | File |
 |---|---|---|---|
@@ -257,6 +257,7 @@ Entries that are open or decided and not built stay in this file, with DEV-145 (
 | DEV-250 | task 10.2, the final kernel allowance | accepted (judgment (1) resolved: design.md D1 corrected) | deviations.md |
 | DEV-251 | the pre-archive task, a permanent home for the baseline readers | accepted | deviations.md |
 | DEV-252 | kernel allowance raised to the measured size after each stage of the merge of `dev` (change `merge-runtime-split-into-dev`) | accepted (closed at stage 6: 49903) | deviations.md |
+| DEV-253 | lint guardrails (branch `chore/clippy_flags`): lint attributes leave the line budget, and the test-support scan reads multi-line attributes | accepted | deviations.md |
 | DEV-187 | 9.2 built: one more test-body line changed than the two the user named (`websocket_tests.rs`, `.with_extensions(...)`); `delegation` lists before `acp` in a root without the mesh | resolved | deviations.md |
 
 ## DEV-126: 7.12 is split: the port is wired, the recipe slot stays on `SessionProvider`
@@ -6854,3 +6855,13 @@ The `before` reading of scripts 2, 3 and 4 (`final-s2..s4-sccache-before.txt`) i
 | 4 (`2b43608a4`, #1381) | 48712 | 49881 | `session/summary_fit.rs` 0 to 368 (new: fitting a summary request into the summarizing model's window), `session/context_budget.rs` 0 to 238 (new: sizing a request against the window), `session/compaction.rs` 927 to 1147 (+220); then `agent/execution/transitions.rs` +215 (compaction decided once the request is built), `agent/execution/maintenance.rs` +56, and 32 more lines over 8 files. Public items 2199 to 2217: `ContextPolicy` and its three fields and `Middleware::context_policy` (`pub` as on `dev`; caller `querymt-agent-middleware`, re-exported by the root as `querymt_agent::middleware::ContextPolicy`), `mod summary_fit` and `summary_fit::for_handoff` (caller `querymt-agent-delegation`, which `dev` has in the same crate), and 11 `pub` fields of `dev`'s crate-private structs `PromptBasis`, `PromptSize`, `SummaryFit` and `Shrunk` (counted as the list counts other such fields) | 0 |
 | 5 (`e1fda2e0b`, #1393) | 49881 | 49903 | `agent/execution/tool_calls.rs` 2196 to 2218 (+22: `dev`'s `selection_labels`, which records a selection only for question forms (source `builtin:question`) and reads every `q0`, `q1`, … answer); `elicitation.rs` changed only in its tests; no other kernel file changed. Public items unchanged (2217); test-support items unchanged (167) | 0 |
 | 6 (`4767bd2ef`, `dev` tip: version 1.2.0, #1394 to #1398) | 49903 | 49903 | no kernel source file changed (`dev`'s only runtime-side edit of the stage is the test `the_demo_profile_loads`, in `querymt-agent-config`); the 12 capability fixtures take the version 2.0.0. Public items unchanged (2217); test-support items unchanged (167) | 0 |
+
+## DEV-253: lint guardrails: lint attributes leave the line budget, and the test-support scan reads multi-line attributes (accepted)
+
+The workspace gets structure lints (`too_many_lines`, `excessive_nesting`, `large_futures`, `multiple_inherent_impl`, the bool lints, `allow_attributes`) with a baseline of `#[expect(.., reason)]` attributes (AGENTS.md, "Lint guardrails"). Three things in `scripts/check-agent-kernel.py` follow from it.
+
+1. **Lint attributes are not counted in `production_lines`.** `#[expect]`, `#[allow]`, `#[warn]`, a `cfg_attr` around one, over any number of lines, and the `//` lines right above them. The kernel's budget measures logic that must not grow; counting the attributes that keep it small would charge the kernel for its own guardrails. The measure goes from 49903 to 49643 for the same code (the attributes that existed before count as lint attributes too); the allowance is set to 49643 and only goes down.
+2. **`gated_span`, the `mod` gate walk of `stay_check` and the split-gate check read attributes over several lines.** rustfmt writes an attribute with a `reason` over several lines; the old text scan took the second line of such an attribute for the item. A `cfg_attr(..)` is no longer taken for a split `cfg` gate.
+3. **`test_support_items` 167 to 168.** The fixed scan now sees `agent/session_registry.rs: fn impl SessionRegistry::local_sessions`, which is `pub` only under `test-support` and sat behind a multi-line `#[allow(dead_code, ..)]` that hid it from the old scan. No visibility changed; the item was uncounted, not added. The list `scripts/agent-kernel-test-support.txt` gains the line.
+
+The public-item list (`scripts/agent-kernel-public-api.txt`) is unchanged.

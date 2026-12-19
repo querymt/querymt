@@ -232,7 +232,10 @@ fn is_rspec_block(node: &Node, source: &str) -> bool {
         || text.starts_with("RSpec.describe")
 }
 
-#[allow(clippy::too_many_arguments)]
+#[expect(
+    clippy::too_many_arguments,
+    reason = "baseline debt; use a parameter struct"
+)]
 fn symbol_entry(
     node: &Node,
     source: &str,

@@ -1031,7 +1031,11 @@ mod routed_tests {
 /// return type; its one user is `parent_undo_excludes_isolated_fork_and_fork_undo_redo_works_after_restart`.
 #[cfg(any(test, feature = "test-support"))]
 // Reason: a test-support wrapper after the test module, so the kernel check counts no line of it (DEV-140).
-#[allow(clippy::items_after_test_module)]
+#[expect(clippy::allow_attributes, reason = "fires in some build configs only")]
+#[allow(
+    clippy::items_after_test_module,
+    reason = "test-support item after the test mod"
+)]
 pub async fn undo_impl_for_tests(
     backend: &dyn querymt_agent_services::snapshot::SnapshotBackend,
     provider: &crate::session::provider::SessionProvider,
@@ -1045,7 +1049,11 @@ pub async fn undo_impl_for_tests(
 /// [`redo_impl`] for the same test as [`undo_impl_for_tests`]. Forwarding only.
 #[cfg(any(test, feature = "test-support"))]
 // Reason: a test-support wrapper after the test module, so the kernel check counts no line of it (DEV-140).
-#[allow(clippy::items_after_test_module)]
+#[expect(clippy::allow_attributes, reason = "fires in some build configs only")]
+#[allow(
+    clippy::items_after_test_module,
+    reason = "test-support item after the test mod"
+)]
 pub async fn redo_impl_for_tests(
     backend: &dyn querymt_agent_services::snapshot::SnapshotBackend,
     provider: &crate::session::provider::SessionProvider,

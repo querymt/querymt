@@ -117,6 +117,10 @@ async fn probe_workers_serialize_canonical_roots_before_trying_the_lease() {
 
 impl AgentRuntime {
     #[doc(hidden)]
+    #[expect(
+        clippy::excessive_nesting,
+        reason = "baseline debt; split, do not copy"
+    )]
     pub async fn observe_session_runtimes(
         &self,
         session_ids: &[String],

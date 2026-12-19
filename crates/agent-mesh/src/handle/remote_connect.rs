@@ -19,6 +19,13 @@
 //! then all funnel through the single `SessionRegistry::attach_remote_session`
 //! path used here.
 
+// `derive` copies an item's `allow` onto the impls it generates, where an item-level `expect`
+// cannot reach, so the two `allow(dead_code)` enums below are covered from the module.
+#![expect(
+    clippy::allow_attributes,
+    reason = "the `dead_code` allows below fire in some build configurations only, and `derive` copies them onto generated impls"
+)]
+
 use super::*;
 use crate::handle::remote_mesh::RemoteMeshExt as _;
 use crate::handle::remote_mesh::RemoteMeshInternalExt as _;
@@ -71,8 +78,8 @@ pub(crate) struct LocatedRemoteActor {
 //
 // Some variants are only constructed by Phase 6/8 callers (operation recovery,
 // offline-first open, startup reattach) and this module's own tests.
-#[cfg_attr(not(test), allow(dead_code))]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[cfg_attr(not(test), allow(dead_code, reason = "unused in some build configs"))]
 pub(crate) enum RemoteConnectReason {
     /// Opening a session view (interactive, latency-sensitive).
     Open,
@@ -159,8 +166,8 @@ tokio::task_local! {
 //
 // `ReplaceCurrent`/`ReplaceIfMatches` are used by Phase 6 recovery callers and
 // this module's own tests.
-#[allow(dead_code)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[allow(dead_code, reason = "unused in some build configs")]
 pub(crate) enum RemoteReplacePolicy {
     /// Reuse the installed attachment, if any, without a network round trip.
     ReuseIfPresent,
@@ -1085,6 +1092,7 @@ impl RemoteConnectCoordinatorInternalExt for AgentRuntime {
         .await
     }
 
+    #[expect(clippy::too_many_lines, reason = "baseline debt; split, do not copy")]
     async fn recover_remote_attachment(
         &self,
         session_id: &str,
@@ -3407,6 +3415,10 @@ mod tests {
         fixture.clean_up().await;
     }
 
+    #[expect(
+        clippy::multiple_inherent_impl,
+        reason = "baseline debt; split, do not copy"
+    )]
     impl RestartingOwner {
         /// The viewer is left with the bookmark only, as after an open whose
         /// connect budget ran out: the history is served from the local copy
@@ -4283,6 +4295,10 @@ mod tests {
         );
     }
 
+    #[expect(
+        clippy::multiple_inherent_impl,
+        reason = "baseline debt; split, do not copy"
+    )]
     impl RestartingOwner {
         /// The owner records a configuration and a model change, and the
         /// viewer's local copy takes them over.
@@ -4899,6 +4915,10 @@ mod tests {
         }
 
         #[tokio::test]
+        #[expect(
+            clippy::excessive_nesting,
+            reason = "baseline debt; split, do not copy"
+        )]
         async fn owner_stopped_delivering_events_during_the_outage() {
             let fixture = RestartingOwner::attached().await;
             let mut live = fixture.viewer.config.event_sink.fanout().subscribe();

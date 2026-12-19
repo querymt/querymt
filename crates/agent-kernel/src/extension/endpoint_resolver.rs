@@ -448,7 +448,7 @@ pub trait EndpointResolver: Send + Sync + 'static {
     /// # Errors
     ///
     /// The owner refuses, cannot be reached or the transfer times out.
-    #[allow(
+    #[expect(
         clippy::too_many_arguments,
         reason = "the runtime that owns the stores, the session, its bookmark and source, and the page: one call of the history handler"
     )]

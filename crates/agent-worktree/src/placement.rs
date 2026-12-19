@@ -44,11 +44,7 @@ fn invalid_workspace_request(message: &str) -> Error {
 /// Map worktree failures to ACP errors. A conflicting cwd request is the
 /// caller's mistake (invalid params); missing or failed workspaces and
 /// allocation failures are server-side diagnostics.
-#[allow(
-    clippy::needless_pass_by_value,
-    reason = "used as a `map_err` callback, so it must take the error by value"
-)]
-fn worktree_error_to_acp(err: WorktreeError) -> Error {
+fn worktree_error_to_acp(err: &WorktreeError) -> Error {
     let message = err.to_string();
     let code = err.code();
     match &err {
@@ -135,7 +131,7 @@ impl WorktreePlacement {
             .service
             .resolve_session_cwd(source_session_id, persisted)
             .await
-            .map_err(worktree_error_to_acp)?
+            .map_err(|e| worktree_error_to_acp(&e))?
         else {
             return Ok(());
         };
@@ -243,7 +239,7 @@ impl WorktreePlacement {
             .service
             .resolve_existing_session(source.source_session_id, None)
             .await
-            .map_err(worktree_error_to_acp)?;
+            .map_err(|e| worktree_error_to_acp(&e))?;
 
         let options = match requested {
             Some(options) => options,
@@ -277,8 +273,8 @@ impl WorktreePlacement {
         // Isolated execution is local-filesystem-only in this version; fail
         // before copying any conversation state.
         querymt_agent_services::worktree::placement::ensure_local_filesystem_execution(&source_cwd)
-            .map_err(worktree_error_to_acp)?;
-        resolve_repository(&source_cwd).map_err(worktree_error_to_acp)?;
+            .map_err(|e| worktree_error_to_acp(&e))?;
+        resolve_repository(&source_cwd).map_err(|e| worktree_error_to_acp(&e))?;
 
         Ok(Some(ForkWorkspacePlan {
             source_cwd,
@@ -301,7 +297,7 @@ impl WorktreePlacement {
             .service
             .allocate_for_fork(&plan.source_cwd, &plan.options, plan.source_gate.as_deref())
             .await
-            .map_err(worktree_error_to_acp)?;
+            .map_err(|e| worktree_error_to_acp(&e))?;
         // The message fork point was recorded by the session store and
         // remains independent of this association.
         if let Err(err) = self
@@ -316,7 +312,7 @@ impl WorktreePlacement {
                     &format!("fork owner binding failed; workspace retained unused: {err}"),
                 )
                 .await;
-            return Err(worktree_error_to_acp(err));
+            return Err(worktree_error_to_acp(&err));
         }
         Ok(binding)
     }
@@ -355,7 +351,7 @@ impl SessionPlacement for WorktreePlacement {
                 .service
                 .allocate_for_new_session(source_cwd, &options)
                 .await
-                .map_err(worktree_error_to_acp)?
+                .map_err(|e| worktree_error_to_acp(&e))?
             {
                 return Ok(Some(Placement::of_workspace(
                     PlacedWorkspace::fresh(binding),
@@ -402,7 +398,7 @@ impl SessionPlacement for WorktreePlacement {
         let mut placement = Placement::local();
         placement.gate = Some(Arc::new(
             CheckoutMutationGate::new(self.service.storage_root(), &record.checkout_path)
-                .map_err(worktree_error_to_acp)?,
+                .map_err(|e| worktree_error_to_acp(&e))?,
         ));
         Ok(Some(placement))
     }
@@ -440,7 +436,7 @@ impl SessionPlacement for WorktreePlacement {
                 &repo.checkout.root,
                 false,
             )
-            .map_err(worktree_error_to_acp)?;
+            .map_err(|e| worktree_error_to_acp(&e))?;
             let record = self
                 .service
                 .registry()
@@ -464,7 +460,7 @@ impl SessionPlacement for WorktreePlacement {
             if mutation_gate.is_none() {
                 mutation_gate = Some(Arc::new(
                     CheckoutMutationGate::new(self.service.storage_root(), &record.checkout_path)
-                        .map_err(worktree_error_to_acp)?,
+                        .map_err(|e| worktree_error_to_acp(&e))?,
                 ));
             }
             activity = Some(lease);
@@ -480,7 +476,7 @@ impl SessionPlacement for WorktreePlacement {
         {
             mutation_gate = Some(Arc::new(
                 CheckoutMutationGate::new(self.service.storage_root(), &repo.checkout.root)
-                    .map_err(worktree_error_to_acp)?,
+                    .map_err(|e| worktree_error_to_acp(&e))?,
             ));
         }
         if mutation_gate.is_none() && activity.is_none() {
@@ -528,7 +524,7 @@ impl SessionPlacement for WorktreePlacement {
                     &format!("owner binding failed; workspace retained unused: {err}"),
                 )
                 .await;
-            return Err(worktree_error_to_acp(err));
+            return Err(worktree_error_to_acp(&err));
         }
         Ok(())
     }
@@ -575,7 +571,7 @@ impl SessionPlacement for WorktreePlacement {
             .service
             .resolve_existing_session(session_id, requested_cwd)
             .await
-            .map_err(worktree_error_to_acp)?;
+            .map_err(|e| worktree_error_to_acp(&e))?;
         Ok(binding.as_ref().map(Self::bound_placement))
     }
 
@@ -596,6 +592,7 @@ impl SessionPlacement for WorktreePlacement {
         Ok(Some(ForkPlan::new(plan, intent)))
     }
 
+    #[expect(clippy::large_futures, reason = "baseline debt; split, do not copy")]
     async fn commit_fork(&self, plan: ForkPlan, fork_session_id: &str) -> Result<Placement, Error> {
         let binding = match plan.downcast::<ForkWorkspacePlan>() {
             Ok(plan) => self.execute_fork_isolation(*plan, fork_session_id).await?,
@@ -606,7 +603,7 @@ impl SessionPlacement for WorktreePlacement {
                 .service
                 .recover_fork_isolation(fork_session_id, plan.intent())
                 .await
-                .map_err(worktree_error_to_acp)?,
+                .map_err(|e| worktree_error_to_acp(&e))?,
         };
         self.link_workspace_store(&binding.record).await;
         // Disclose the fresh working state: files reflect the source's

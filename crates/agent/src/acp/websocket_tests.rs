@@ -87,6 +87,10 @@ async fn plain_websocket_connections_share_the_mesh_access_contract() {
 
     type Socket = WebSocketStream<MaybeTlsStream<TcpStream>>;
 
+    #[expect(
+        clippy::excessive_nesting,
+        reason = "baseline debt; split, do not copy"
+    )]
     async fn receive(socket: &mut Socket, matches: impl Fn(&Value) -> bool) -> Value {
         timeout(Duration::from_secs(5), async {
             loop {
@@ -3518,6 +3522,10 @@ pub(crate) async fn attach_test_connection(
 }
 
 #[tokio::test]
+#[expect(
+    clippy::excessive_nesting,
+    reason = "baseline debt; split, do not copy"
+)]
 async fn an_unloaded_local_session_can_be_renamed_and_reset() {
     use futures_util::{SinkExt, StreamExt};
     use serde_json::{Value, json};

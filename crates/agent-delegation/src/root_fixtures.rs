@@ -96,7 +96,10 @@ pub(crate) async fn root_over_with_vars(
 }
 
 /// [`root_over`] with the root's template `vars` and repository `knowledge`.
-#[allow(clippy::too_many_arguments)]
+#[expect(
+    clippy::too_many_arguments,
+    reason = "baseline debt; use a parameter struct"
+)]
 pub(crate) async fn root_over_parts(
     mock: MockLlmProvider,
     tools: &[&str],
@@ -147,7 +150,10 @@ pub async fn root_over_with_extensions(
 }
 
 /// [`root_over_parts`] with `extensions`: the factories the root is composed with, besides its middleware.
-#[allow(clippy::too_many_arguments)]
+#[expect(
+    clippy::too_many_arguments,
+    reason = "baseline debt; use a parameter struct"
+)]
 pub async fn root_over_parts_with(
     mock: MockLlmProvider,
     tools: &[&str],
@@ -176,7 +182,10 @@ pub async fn root_over_parts_with(
 
 /// Like [`root_over_parts_with`], with scripted stage handlers on the root.
 /// The root's extensions are started, as the composition root starts them.
-#[allow(clippy::too_many_arguments)]
+#[expect(
+    clippy::too_many_arguments,
+    reason = "baseline debt; use a parameter struct"
+)]
 pub(crate) async fn root_over_parts_with_stages(
     mock: MockLlmProvider,
     tools: &[&str],
@@ -209,7 +218,10 @@ pub(crate) async fn root_over_parts_with_stages(
 
 /// The root as `build_root` returns it: its extensions are not started, so
 /// it has no delegation service (deviations.md DEV-97).
-#[allow(clippy::too_many_arguments)]
+#[expect(
+    clippy::too_many_arguments,
+    reason = "baseline debt; use a parameter struct"
+)]
 pub(crate) async fn unstarted_root_over_parts_with_stages(
     mock: MockLlmProvider,
     tools: &[&str],

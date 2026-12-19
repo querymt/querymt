@@ -485,7 +485,11 @@ impl DelegationOrchestrator {
     /// Set the silence limit directly, below the whole seconds the settings
     /// allow, so tests need not wait for seconds of real time.
     #[cfg(any(test, feature = "test-support"))]
-    #[cfg_attr(not(test), allow(dead_code))]
+    #[cfg_attr(
+        not(test),
+        expect(clippy::allow_attributes, reason = "fires in some build configs only")
+    )]
+    #[cfg_attr(not(test), allow(dead_code, reason = "unused in some build configs"))]
     #[must_use]
     pub(crate) fn with_wait_timeout(mut self, wait_timeout: Option<Duration>) -> Self {
         self.config.wait_timeout = wait_timeout;
@@ -769,6 +773,7 @@ impl DelegationOrchestrator {
     }
 
     /// Process a single event envelope.
+    #[expect(clippy::too_many_lines, reason = "baseline debt; split, do not copy")]
     async fn handle_envelope(&self, envelope: &EventEnvelope) {
         if self.shutting_down.load(Ordering::Acquire) {
             return;
@@ -1303,7 +1308,9 @@ fn execute_delegation(
     )
 )]
 async fn execute_delegation_unboxed(
-    #[allow(unused_mut)] mut ctx: DelegationContext,
+    #[expect(clippy::allow_attributes, reason = "fires in some build configs only")]
+    #[allow(unused_mut, reason = "mutated in some build configs only")]
+    mut ctx: DelegationContext,
     target: MemberAgent,
     parent_session_id: String,
     delegation: Delegation,
@@ -1751,6 +1758,11 @@ fn execute_delegation_inner<'a>(
 /// The delegation's work, up to its outcome. It reports nothing itself:
 /// whatever it created is recorded in `ctx.progress` as it goes, for
 /// [`finish_delegation`].
+#[expect(
+    clippy::large_futures,
+    clippy::too_many_lines,
+    reason = "baseline debt; split, do not copy"
+)]
 async fn execute_delegation_inner_unboxed(
     ctx: &DelegationContext,
     target: MemberAgent,

@@ -1,3 +1,24 @@
+// Lint guardrails (see "Lint guardrails" in AGENTS.md; thresholds in clippy.toml).
+// Suppress with `#[expect(.., reason = "..")]`, never `#[allow]`: an `expect` fails
+// the build once the code no longer needs it, so the suppressions only shrink.
+#![warn(
+    clippy::allow_attributes,
+    clippy::allow_attributes_without_reason,
+    clippy::dbg_macro,
+    clippy::multiple_inherent_impl,
+    clippy::todo
+)]
+#![forbid(clippy::too_many_arguments)]
+#![cfg_attr(
+    not(test),
+    warn(
+        clippy::excessive_nesting,
+        clippy::fn_params_excessive_bools,
+        clippy::large_futures,
+        clippy::struct_excessive_bools,
+        clippy::too_many_lines
+    )
+)]
 #![warn(unreachable_pub)]
 //! Additive ACP extension surface for managed worktree workspaces.
 //!
@@ -71,11 +92,7 @@ fn parse_workspace_op_request<T: serde::de::DeserializeOwned>(
 
 /// Map a typed operation error onto ACP error semantics. The stable `code`
 /// travels in the error data on every failure; the message stays readable.
-#[allow(
-    clippy::needless_pass_by_value,
-    reason = "used as a `map_err` callback, so it must take the error by value"
-)]
-fn op_error_to_acp(err: WorktreeOpError) -> Error {
+fn op_error_to_acp(err: &WorktreeOpError) -> Error {
     let base = match &err {
         WorktreeOpError::RemovalRefused { source, .. } if source.is_typed_refusal() => {
             Error::invalid_request()
@@ -104,7 +121,7 @@ fn op_error_to_acp(err: WorktreeOpError) -> Error {
 
 /// Render a typed outcome as an ACP extension response.
 fn render<T: Serialize>(outcome: Result<T, WorktreeOpError>) -> Result<ExtResponse, Error> {
-    ext_json_response(&outcome.map_err(op_error_to_acp)?)
+    ext_json_response(&outcome.map_err(|e| op_error_to_acp(&e))?)
 }
 
 // ── Request payloads that only exist at the ACP boundary ─────────────────────
@@ -728,9 +745,9 @@ impl WorktreeExtension {
         // refusal is an error response, with a stable code like every other.
         if !OwnerHost::is_local(runtime, &session_id)
             .await
-            .map_err(op_error_to_acp)?
+            .map_err(|e| op_error_to_acp(&e))?
         {
-            return Err(op_error_to_acp(WorktreeOpError::rejected(
+            return Err(op_error_to_acp(&WorktreeOpError::rejected(
                 "not_local",
                 "worktree administration requires local filesystem execution",
             )));
@@ -1171,7 +1188,7 @@ impl WorktreeExtension {
                 // ownership transfer, exactly like a live handoff.
                 let guard = Self::guard_handoff_recovery(runtime, &session_id)
                     .await
-                    .map_err(op_error_to_acp)?;
+                    .map_err(|e| op_error_to_acp(&e))?;
                 let response = runtime
                     .session_materializer
                     .recover_pending_fork(&session_id)
@@ -1236,7 +1253,8 @@ macro_rules! served {
 
         async fn $serve(_: &$ext, cx: CallCx<'_>, params: RawParams) -> Result<RawReply, Error> {
             let $h = cx.runtime();
-            #[allow(unused_variables)]
+            #[expect(clippy::allow_attributes, reason = "fires in some build configs only")]
+            #[allow(unused_variables, reason = "unused in some build configs")]
             let $req = params.into_request($name);
             $call.await.map(RawReply::from)
         }
@@ -1311,6 +1329,10 @@ pub struct WorktreeExtension {
     member_installer: Option<Arc<dyn MemberInstaller>>,
 }
 
+#[expect(
+    clippy::multiple_inherent_impl,
+    reason = "baseline debt; split, do not copy"
+)]
 impl WorktreeExtension {
     const ID: ExtensionId = ExtensionId::new("worktree");
 

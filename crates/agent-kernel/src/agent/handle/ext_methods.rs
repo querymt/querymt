@@ -69,7 +69,8 @@ macro_rules! served {
 
         async fn $serve(_: &$ext, cx: CallCx<'_>, params: RawParams) -> Result<RawReply, Error> {
             let $h = cx.runtime();
-            #[allow(unused_variables)]
+            #[expect(clippy::allow_attributes, reason = "fires in some build configs only")]
+            #[allow(unused_variables, reason = "unused in some build configs")]
             let $req = params.into_request($name);
             $call.await.map(RawReply::from)
         }
@@ -606,6 +607,10 @@ impl ProfileSessionHost {
     }
 }
 
+#[expect(
+    clippy::multiple_inherent_impl,
+    reason = "baseline debt; split, do not copy"
+)]
 impl Core {
     /// The extensions of a runtime built from a configuration, composed in
     /// place (design D14): the methods of every feature and the `SessionHost`

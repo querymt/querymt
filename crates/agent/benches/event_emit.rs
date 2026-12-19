@@ -835,6 +835,10 @@ async fn run_on(env: &Env, scenario: Scenario) -> RunResult {
 
 // ── Criterion: throughput ────────────────────────────────────────────────────
 
+#[expect(
+    clippy::excessive_nesting,
+    reason = "baseline debt; split, do not copy"
+)]
 fn bench_throughput(c: &mut Criterion) {
     let rt = tokio::runtime::Builder::new_multi_thread()
         .worker_threads(4)

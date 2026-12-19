@@ -11,7 +11,11 @@ impl Schedules {
     ///
     /// Returns the schedule public ID, or an error if the scheduler is not running
     /// or the session cannot be found.
-    #[allow(clippy::too_many_arguments)]
+    #[expect(clippy::allow_attributes, reason = "fires in some build configs only")]
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "baseline debt; use a parameter struct"
+    )]
     pub async fn create_scheduled_task(
         &self,
         session_public_id: &str,

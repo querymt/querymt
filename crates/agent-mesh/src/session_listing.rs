@@ -264,6 +264,7 @@ where
 
 /// Fetch one bounded owner page, keeping its raw offset even when filters
 /// remove every entry. Further peers and pages are visited by continuation.
+#[expect(clippy::too_many_lines, reason = "baseline debt; split, do not copy")]
 async fn list_acp_remote_page(
     agent: &AgentRuntime,
     nodes: &[String],
@@ -1088,6 +1089,10 @@ mod remote_page_tests {
     }
 
     #[tokio::test(start_paused = true)]
+    #[expect(
+        clippy::excessive_nesting,
+        reason = "baseline debt; split, do not copy"
+    )]
     async fn lifecycle_enrichment_keeps_completed_states_and_bounds_offline_or_slow_nodes() {
         use std::sync::{Arc, Mutex};
 

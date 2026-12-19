@@ -33,7 +33,7 @@ impl TurnId {
     /// There is deliberately no `Default`: an id must be minted on purpose, so
     /// a defaulted struct field can never silently carry a made-up run id.
     #[must_use]
-    #[allow(clippy::new_without_default)]
+    #[expect(clippy::new_without_default, reason = "no second way to build it")]
     pub fn new() -> Self {
         Self(uuid::Uuid::new_v4())
     }

@@ -586,16 +586,12 @@ fn selects_remote_node(
         .is_some_and(|node| node != origin.key().host)
 }
 
-#[allow(
-    clippy::needless_pass_by_value,
-    reason = "callers pass `Arc<dyn QuotaStore>`; by-value is what upcasts it to `Arc<dyn GrantStore>`"
-)]
 fn register_session_interactions(
     router: &InboundRouter,
     store: Arc<dyn GrantStore>,
     scope: SessionScope<'_>,
 ) {
-    fn interaction<W>(router: &InboundRouter, store: &Arc<dyn GrantStore>, scope: SessionScope<'_>)
+    fn interaction<W>(router: &InboundRouter, store: Arc<dyn GrantStore>, scope: SessionScope<'_>)
     where
         SessionGateway: RemoteMessage<W>,
         SessionActor: Message<PeerInteraction<W::Local>>,
@@ -604,7 +600,6 @@ fn register_session_interactions(
         W: PlainWire + serde::de::DeserializeOwned + Send + 'static,
         W::Local: Send + 'static,
     {
-        let store = store.clone();
         session_route::<W, _, _>(
             router,
             scope,
@@ -619,15 +614,11 @@ fn register_session_interactions(
             },
         );
     }
-    interaction::<wire::ListPendingInteractions>(router, &store, scope);
-    interaction::<wire::ClaimInteractionDelivery>(router, &store, scope);
-    interaction::<wire::ResolveInteraction>(router, &store, scope);
+    interaction::<wire::ListPendingInteractions>(router, store.clone(), scope);
+    interaction::<wire::ClaimInteractionDelivery>(router, store.clone(), scope);
+    interaction::<wire::ResolveInteraction>(router, store, scope);
 }
 
-#[allow(
-    clippy::needless_pass_by_value,
-    reason = "callers pass `Arc<dyn QuotaStore>`; by-value is what upcasts it to `Arc<dyn GrantStore>`"
-)]
 pub(crate) fn register_session_turns(
     router: &InboundRouter,
     store: Arc<dyn GrantStore>,
@@ -947,7 +938,7 @@ impl Message<InstallSubscription> for SessionGateway {
             .upgrade()
             .filter(LocalSession::is_alive)
             .ok_or_else(|| AgentError::RemoteActor("actor not running".to_string()))?;
-        let fanout = session.events().cloned().ok_or_else(|| {
+        let fanout = session.events().ok_or_else(|| {
             AgentError::RemoteActor("the session has no event stream to subscribe to".to_string())
         })?;
         let session_id = session.session_id().to_owned();

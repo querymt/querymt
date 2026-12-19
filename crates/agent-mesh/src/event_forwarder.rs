@@ -134,7 +134,7 @@ impl EventForwarder {
     ///
     /// Returns an owned handle which cancels the forwarder when dropped.
     pub fn start(
-        fanout: Arc<querymt_agent_services::event_fanout::EventFanout>,
+        fanout: &querymt_agent_services::event_fanout::EventFanout,
         relay_ref: RemoteActorRef<EventRelayActor>,
         source_label: String,
         filter_session_id: String,
@@ -150,12 +150,12 @@ impl EventForwarder {
         )
     }
 
-    #[allow(
-        clippy::needless_pass_by_value,
-        reason = "`start` and its callers hand the fanout over by value"
+    #[expect(
+        clippy::excessive_nesting,
+        reason = "baseline debt; split, do not copy"
     )]
     pub(crate) fn start_with_policy(
-        fanout: Arc<querymt_agent_services::event_fanout::EventFanout>,
+        fanout: &querymt_agent_services::event_fanout::EventFanout,
         relay_ref: RemoteActorRef<EventRelayActor>,
         source_label: String,
         filter_session_id: String,

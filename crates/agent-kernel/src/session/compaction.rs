@@ -479,7 +479,7 @@ impl SessionCompaction {
     }
 
     /// Build chat messages for compaction request
-    #[cfg_attr(not(test), allow(dead_code))]
+    #[cfg_attr(not(test), expect(dead_code, reason = "unused in some build configs"))]
     fn build_compaction_messages(
         &self,
         messages: &[AgentMessage],
@@ -700,7 +700,7 @@ impl SessionCompaction {
             *fatal.lock().unwrap_or_else(|e| e.into_inner()) = Some(error);
             LLMError::Cancelled
         };
-        let park = |error: AccountingError| park_fatal(accounting_failure(error));
+        let park = |error: AccountingError| park_fatal(accounting_failure(&error));
         authority
             .check()
             .await
@@ -1093,11 +1093,7 @@ async fn unless_cancelled<T>(
     outcome.ok_or(polled)
 }
 
-#[allow(
-    clippy::needless_pass_by_value,
-    reason = "used as a `map_err` callback, so it must take the error by value"
-)]
-fn accounting_failure(error: AccountingError) -> anyhow::Error {
+fn accounting_failure(error: &AccountingError) -> anyhow::Error {
     anyhow::anyhow!("Compaction accounting failure: {error}")
 }
 
@@ -1345,6 +1341,10 @@ mod tests {
     }
 
     #[tokio::test]
+    #[expect(
+        clippy::excessive_nesting,
+        reason = "baseline debt; split, do not copy"
+    )]
     async fn genai_compaction_drains_buffered_usage_without_waiting_or_revalidating() {
         use opentelemetry::Value;
         use querymt_agent_services::tools::trace_support::genai_trace::{
@@ -2014,6 +2014,10 @@ mod tests {
     }
 
     #[tokio::test]
+    #[expect(
+        clippy::excessive_nesting,
+        reason = "baseline debt; split, do not copy"
+    )]
     async fn blank_compaction_retries_are_bounded_for_both_formats() {
         for streaming in [false, true] {
             for text in ["", " \n\t "] {

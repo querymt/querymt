@@ -610,6 +610,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     result
 }
 
+#[expect(
+    clippy::excessive_nesting,
+    reason = "baseline debt; split, do not copy"
+)]
 async fn run(
     hf_download_config: querymt_provider_common::HfDownloadConcurrencyConfig,
 ) -> Result<(), Box<dyn std::error::Error>> {

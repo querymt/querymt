@@ -232,7 +232,7 @@ struct RawOrientation {
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct RawManifest {
-    #[allow(dead_code)]
+    #[expect(dead_code, reason = "unused in some build configs")]
     version: u32,
     documents: Option<RawSelection>,
     code: Option<RawSelection>,

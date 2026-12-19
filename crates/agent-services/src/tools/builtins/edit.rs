@@ -403,6 +403,10 @@ impl EditTool {
     }
 
     /// Context-aware replacer
+    #[expect(
+        clippy::excessive_nesting,
+        reason = "baseline debt; split, do not copy"
+    )]
     fn context_aware_replacer(content: &str, find: &str) -> Vec<String> {
         let mut matches = Vec::new();
         let mut find_lines: Vec<&str> = find.lines().collect();

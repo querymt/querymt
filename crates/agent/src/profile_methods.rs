@@ -33,7 +33,8 @@ macro_rules! served {
         async fn $serve(_: &$ext, cx: CallCx<'_>, params: RawParams) -> Result<RawReply, Error> {
             let $h = cx.runtime();
             let $cx = cx;
-            #[allow(unused_variables)]
+            #[expect(clippy::allow_attributes, reason = "fires in some build configs only")]
+            #[allow(unused_variables, reason = "unused in some build configs")]
             let $req = params.into_request($name);
             $call.await.map(RawReply::from)
         }
@@ -49,7 +50,8 @@ macro_rules! served {
 
         async fn $serve(_: &$ext, cx: CallCx<'_>, params: RawParams) -> Result<RawReply, Error> {
             let $h = cx.runtime();
-            #[allow(unused_variables)]
+            #[expect(clippy::allow_attributes, reason = "fires in some build configs only")]
+            #[allow(unused_variables, reason = "unused in some build configs")]
             let $req = params.into_request($name);
             $call.await.map(RawReply::from)
         }
@@ -204,6 +206,10 @@ impl Extension for Profiles {
     }
 }
 
+#[expect(
+    clippy::multiple_inherent_impl,
+    reason = "baseline debt; split, do not copy"
+)]
 impl Profiles {
     pub(super) async fn handle_ext_profiles(
         runtime: &AgentRuntime,
@@ -540,6 +546,7 @@ impl Profiles {
         )
     }
 
+    #[expect(clippy::too_many_lines, reason = "baseline debt; split, do not copy")]
     pub async fn owner_set_delegate_model(
         profiles: Option<&ProfileRuntime>,
         owner_node_id: Option<String>,

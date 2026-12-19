@@ -6633,7 +6633,7 @@ mod delegate_repository_knowledge {
         )
     }
 
-    #[allow(deprecated)]
+    #[expect(deprecated, reason = "exercises the deprecated API")]
     async fn quorum_builder(toml: String) -> Result<AgentBuilder> {
         let Config::Multi(config) = load_config(ConfigSource::Toml(toml)).await? else {
             panic!("expected a quorum config");

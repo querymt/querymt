@@ -797,7 +797,7 @@ mod listed_plans_tests {
 mod session_source_tests {
     use super::*;
 
-    fn meta(value: serde_json::Value) -> Meta {
+    fn meta(value: &serde_json::Value) -> Meta {
         value.as_object().unwrap().clone()
     }
 
@@ -807,7 +807,7 @@ mod session_source_tests {
             acp_session_source_from_meta(None).unwrap(),
             AcpSessionSource::All
         );
-        let empty = meta(serde_json::json!({}));
+        let empty = meta(&serde_json::json!({}));
         assert_eq!(
             acp_session_source_from_meta(Some(&empty)).unwrap(),
             AcpSessionSource::All
@@ -816,7 +816,7 @@ mod session_source_tests {
 
     #[test]
     fn session_source_prefers_nested_key_and_rejects_non_strings() {
-        let nested = meta(serde_json::json!({
+        let nested = meta(&serde_json::json!({
             "querymt": { "sessionSource": "local" },
             "sessionSource": "remote",
         }));
@@ -824,7 +824,7 @@ mod session_source_tests {
             acp_session_source_from_meta(Some(&nested)).unwrap(),
             AcpSessionSource::Local
         );
-        let top = meta(serde_json::json!({ "sessionSource": "remote" }));
+        let top = meta(&serde_json::json!({ "sessionSource": "remote" }));
         assert_eq!(
             acp_session_source_from_meta(Some(&top)).unwrap(),
             AcpSessionSource::Remote
@@ -835,7 +835,7 @@ mod session_source_tests {
             serde_json::json!({ "querymt": { "sessionSource": null } }),
             serde_json::json!({ "querymt": { "sessionSource": "nope" } }),
         ] {
-            let bad = meta(bad);
+            let bad = meta(&bad);
             assert!(acp_session_source_from_meta(Some(&bad)).is_err());
         }
     }

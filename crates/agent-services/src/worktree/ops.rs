@@ -172,6 +172,10 @@ impl WorktreeOpError {
     }
 }
 
+#[expect(
+    clippy::multiple_inherent_impl,
+    reason = "baseline debt; split, do not copy"
+)]
 impl WorktreeOpError {
     /// Interpret an ACP session-creation error: the session layer attaches a
     /// stable `code` to isolation failures, which is preserved here.
@@ -319,6 +323,10 @@ pub struct WorktreeListResponse {
 }
 
 #[derive(Debug, Clone, Serialize)]
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "baseline debt; split, do not copy"
+)]
 pub struct WorktreeStatusResponse {
     #[serde(flatten)]
     pub summary: WorktreeSummary,
@@ -2029,7 +2037,10 @@ impl WorktreeOps {
         .await
     }
 
-    #[allow(clippy::too_many_arguments)]
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "baseline debt; use a parameter struct"
+    )]
     async fn remove_inner(
         &self,
         host: &dyn OwnerHost,

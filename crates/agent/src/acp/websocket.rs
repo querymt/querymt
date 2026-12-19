@@ -920,6 +920,10 @@ pub(crate) async fn deliver_attached_interactions(
     }
 }
 
+#[expect(
+    clippy::excessive_nesting,
+    reason = "baseline debt; split, do not copy"
+)]
 pub(crate) async fn deliver_claimed_websocket_elicitation(
     agent: Arc<crate::agent::AgentRuntime>,
     recovery: crate::control::elicitation_recovery::ElicitationRecoveryRegistry,
@@ -1874,6 +1878,7 @@ async fn forward_admitted(
 ///
 /// Returns `false` when the connection can no longer be served and the
 /// forwarder should stop.
+#[expect(clippy::too_many_lines, reason = "baseline debt; split, do not copy")]
 pub(super) async fn forward_session_event(
     state: &WsServerState,
     connection: &ConnectionEventState,

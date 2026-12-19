@@ -605,6 +605,10 @@ mod tests {
     }
 
     #[test]
+    #[expect(
+        clippy::excessive_nesting,
+        reason = "baseline debt; split, do not copy"
+    )]
     fn refreshes_from_many_threads_and_connections_converge() {
         let fx = Fx::new();
         fx.write_all(7);

@@ -46,7 +46,7 @@ struct CachedEntry {
     peer_id: Option<PeerId>,
     /// Type-erased `RemoteActorRef<A>` stored as `Any`. Downcast on lookup.
     ref_any: Arc<dyn Any + Send + Sync>,
-    #[allow(dead_code)]
+    #[expect(dead_code, reason = "unused in some build configs")]
     cached_at: Instant,
 }
 
@@ -123,7 +123,7 @@ impl CachedMeshTransport {
     }
 
     /// Evict all cache entries belonging to `peer_id`.
-    #[allow(dead_code)]
+    #[expect(dead_code, reason = "unused in some build configs")]
     fn evict_peer(&self, peer_id: &PeerId) {
         let mut cache = self.cache.write();
         for entries in cache.values_mut() {
@@ -162,6 +162,10 @@ impl CachedMeshTransport {
 
     // ── Background maintenance task ───────────────────────────────────────────
 
+    #[expect(
+        clippy::excessive_nesting,
+        reason = "baseline debt; split, do not copy"
+    )]
     fn spawn_cache_maintenance_task(&self) {
         let mut rx = self.inner.subscribe_peer_events();
         let cache = Arc::clone(&self.cache);

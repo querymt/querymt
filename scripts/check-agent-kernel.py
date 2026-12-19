@@ -459,10 +459,25 @@ def stay_check(root: Path):
                     continue
                 found = True
                 attributes, j = [], number - 1
-                while j >= 0 and lines[j].strip().startswith(("#[", "//")):
-                    if lines[j].strip().startswith("#["):
+                while j >= 0:
+                    stripped = lines[j].strip()
+                    if stripped.startswith("//"):
+                        j -= 1
+                    elif stripped.startswith("#["):
                         attributes.append(lines[j])
-                    j -= 1
+                        j -= 1
+                    elif stripped.endswith("]"):
+                        # The tail of an attribute rustfmt wrote over several lines (a lint
+                        # attribute between the gate and the `mod`): read it whole.
+                        k = j
+                        while k >= 0 and not lines[k].strip().startswith("#["):
+                            k -= 1
+                        if k < 0:
+                            break
+                        attributes.append(" ".join(part.strip() for part in lines[k : j + 1]))
+                        j = k - 1
+                    else:
+                        break
                 if not any(cfg_requires_gate(a) for a in attributes):
                     errors.append(
                         f"{TEST_SUPPORT_STAYS_NAME}: {entry} is reachable without {STAYS_GATE} on "
@@ -471,6 +486,42 @@ def stay_check(root: Path):
         if not found:
             errors.append(f"{TEST_SUPPORT_STAYS_NAME}: no mod declaration of {name} found for {entry}")
     return errors, total
+
+
+LINT_ATTRIBUTE = re.compile(r"^#!?\[(?:cfg_attr\(.*?,\s*)?(?:expect|allow|warn|deny|forbid)\(", re.DOTALL)
+
+
+def lint_attribute_lines(lines):
+    """Indices of the lines of lint attributes (`#[expect(..)]`, `#![warn(..)]`, a `cfg_attr`
+    around one), over any number of lines, and of the `//` comment lines right above them.
+    They are guardrails, not kernel logic, so the line budget does not count them: a budget
+    that counted them would charge the kernel for the lints that keep it small."""
+    found = set()
+    index = 0
+    while index < len(lines):
+        if not lines[index].lstrip().startswith(("#[", "#![")):
+            index += 1
+            continue
+        start, depth, parts = index, 0, []
+        while index < len(lines):
+            code = LITERAL.sub('""', lines[index]).split("//", 1)[0]
+            depth += code.count("[") - code.count("]")
+            parts.append(lines[index].strip())
+            index += 1
+            if depth <= 0:
+                break
+        if LINT_ATTRIBUTE.match(" ".join(parts)):
+            found.update(range(start, index))
+            above = start - 1
+            while above >= 0 and lines[above].lstrip().startswith("//") and not lines[above].lstrip().startswith("///"):
+                found.add(above)
+                above -= 1
+    return found
+
+
+def counted_lines(production):
+    """The number of production lines the budget counts."""
+    return len(production) - len(lint_attribute_lines(production))
 
 
 def production_lines(rel: str, text: str):
@@ -617,7 +668,7 @@ def measure(root: Path):
     for rel, path in files:
         text = path.read_text(encoding="utf-8")
         production = production_lines(rel, text)
-        total += len(production)
+        total += counted_lines(production)
         api.extend(public_items(rel, production))
     return {"files": len(files), "production_lines": total}, sorted(api)
 
@@ -645,8 +696,21 @@ def gated_span(lines, gate: int):
     the item's closing brace, at a `;`, or, for a field or a statement, at a `,` outside
     every bracket."""
     first = gate + 1
-    while first < len(lines) and (not lines[first].strip() or lines[first].strip().startswith(("#[", "//"))):
-        first += 1
+    while first < len(lines):
+        stripped = lines[first].strip()
+        if not stripped or stripped.startswith("//"):
+            first += 1
+        elif stripped.startswith("#["):
+            # An attribute, over as many lines as rustfmt gave it.
+            depth = 0
+            while first < len(lines):
+                code = LITERAL.sub('""', lines[first]).split("//", 1)[0]
+                depth += code.count("[") - code.count("]")
+                first += 1
+                if depth <= 0:
+                    break
+        else:
+            break
     depth, opened, j = 0, False, first
     while j < len(lines):
         code = LITERAL.sub('""', lines[j]).split("//", 1)[0]
@@ -736,7 +800,7 @@ def test_support_items(root: Path):
                         j += 1
                 groups["macro entries"].append(f"{rel}: {entry}")
             # A gate is read on one line; one split over lines would go uncounted.
-            if line.strip().startswith("#[cfg") and not line.rstrip().endswith("]"):
+            if line.strip().startswith("#[cfg(") and not line.rstrip().endswith("]"):
                 attribute = " ".join(lines[number : number + 8]).split("]", 1)[0]
                 if 'feature = "test-support"' in attribute:
                     gaps.append(f"{rel}:{number + 1}: a test-support gate over several lines; write it on one line")

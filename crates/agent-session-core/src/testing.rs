@@ -70,6 +70,10 @@ impl Rng {
 
 /// Shape of a generated session.
 #[derive(Debug, Clone, Copy)]
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "baseline debt; split, do not copy"
+)]
 pub struct TraceSpec {
     pub seed: u64,
     /// Number of prompt/reply exchanges.
@@ -474,6 +478,7 @@ pub fn event(seq: i64, kind: AgentEventKind) -> Value {
 /// applied steering is stored as a user message of its run. Steering, permission
 /// and run events other than the run boundaries are kinds the reducer ignores;
 /// run state comes from state updates.
+#[expect(clippy::too_many_lines, reason = "baseline debt; split, do not copy")]
 pub fn generate(spec: TraceSpec) -> Trace {
     let mut rng = Rng::new(spec.seed);
     let mut events = Vec::new();
@@ -882,6 +887,7 @@ fn session_reference_for(ids: &DelegationIds) -> Value {
 
 /// The golden scenarios: small, 1x and 4x sessions; streaming, history page,
 /// optimistic prompt, compaction and delegation (subagent) cases.
+#[expect(clippy::too_many_lines, reason = "baseline debt; split, do not copy")]
 pub fn golden_cases() -> Vec<GoldenCase> {
     let mut rng = Rng::new(99);
     let stream: Vec<SessionInput> = (0..40)

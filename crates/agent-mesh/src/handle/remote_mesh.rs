@@ -3,7 +3,10 @@ use crate::attachments::{CachedNodeEntry, RemoteNodeMetadataCache};
 use crate::extension::Mesh;
 use crate::mesh_provider::SessionProviderMeshExt as _;
 
-#[allow(async_fn_in_trait)]
+#[expect(
+    async_fn_in_trait,
+    reason = "workspace-internal trait; no `Send` bound needed"
+)]
 pub trait RemoteMeshExt {
     /// List discovered peers in the kameo mesh.
     ///
@@ -22,10 +25,6 @@ pub trait RemoteMeshExt {
     /// `RemoteNodeManager` (which holds `Arc<KernelContext>` with this provider)
     /// can route LLM calls through the mesh even though the mesh was bootstrapped
     /// after the config was built.
-    #[allow(
-        clippy::needless_pass_by_value,
-        reason = "public API: the handle is a cheap bundle of `Arc`s that callers hand over"
-    )]
     fn set_mesh(&self, mesh: crate::MeshHandle);
     fn clear_mesh(&self);
     /// The actor id of the gateway that serves the local session `session_id`
@@ -117,10 +116,6 @@ impl RemoteMeshExt for AgentRuntime {
         self.remote_state().node_cache.clone()
     }
 
-    #[allow(
-        clippy::needless_pass_by_value,
-        reason = "public API: the handle is a cheap bundle of `Arc`s that callers hand over"
-    )]
     fn set_mesh(&self, mesh: crate::MeshHandle) {
         // The runtime first: members built from now on join the mesh it holds
         // as they are built (the mesh's member installer reads it), then the
@@ -387,10 +382,6 @@ pub(crate) trait RemoteMeshInternalExt {
     /// Marks the attachments of `node` unverified (tests).
     #[cfg(test)]
     async fn test_mark_remote_attachments_unverified(&self, node: Option<&str>) -> usize;
-    #[allow(
-        clippy::needless_pass_by_value,
-        reason = "mirrors `set_mesh`; the handle is a cheap bundle of `Arc`s"
-    )]
     fn set_mesh_local(&self, mesh: crate::MeshHandle);
     fn clear_mesh_local(&self);
     /// Publish this agent in every scope the mesh holds. Unlike
@@ -466,10 +457,6 @@ impl RemoteMeshInternalExt for AgentRuntime {
             .mark_unverified(&registry, node)
     }
 
-    #[allow(
-        clippy::needless_pass_by_value,
-        reason = "mirrors `set_mesh`; the handle is a cheap bundle of `Arc`s"
-    )]
     fn set_mesh_local(&self, mesh: crate::MeshHandle) {
         {
             let remote = self.remote_state();

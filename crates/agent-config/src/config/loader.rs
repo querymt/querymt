@@ -81,6 +81,7 @@ pub(crate) const QUORUM_DEPRECATION_NOTICE: &str = "`[quorum]` and `[planner]` c
      `[agent.delegation]` for the delegation settings";
 
 /// Build typed config from a parsed TOML value.
+#[expect(clippy::too_many_lines, reason = "baseline debt; split, do not copy")]
 async fn build_config_from_toml_value(
     mut value: toml::Value,
     resolution: PromptResolution,

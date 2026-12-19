@@ -24,10 +24,6 @@ use tokio::sync::{Mutex, oneshot};
 ///
 /// These conversions live here, not on the type, because `ElicitationAction`
 /// belongs to the core layer, which must not depend on `rmcp`.
-#[allow(
-    clippy::needless_pass_by_value,
-    reason = "fieldless enum that is matched by value; callers pass it by value"
-)]
 fn to_rmcp_action(action: ElicitationAction) -> rmcp::model::ElicitationAction {
     match action {
         ElicitationAction::Accept => rmcp::model::ElicitationAction::Accept,
@@ -40,7 +36,7 @@ fn to_rmcp_action(action: ElicitationAction) -> rmcp::model::ElicitationAction {
 ///
 /// Only the tests use it today; it documents and pins the inverse mapping.
 #[cfg(test)]
-fn from_rmcp_action(action: rmcp::model::ElicitationAction) -> ElicitationAction {
+fn from_rmcp_action(action: &rmcp::model::ElicitationAction) -> ElicitationAction {
     match action {
         rmcp::model::ElicitationAction::Accept => ElicitationAction::Accept,
         rmcp::model::ElicitationAction::Decline => ElicitationAction::Decline,
@@ -1316,6 +1312,10 @@ impl McpClientHandler {
     }
 }
 
+#[expect(
+    clippy::multiple_inherent_impl,
+    reason = "baseline debt; split, do not copy"
+)]
 impl McpClientHandler {
     /// Ask the user to answer a server's elicitation request and journal how
     /// it ended.
@@ -1388,9 +1388,7 @@ impl McpClientHandler {
         // never recorded, so no selection is attached.
         let outcome = response.as_ref().map_or(
             querymt_agent_core::events::ElicitationOutcome::Cancelled,
-            |response| {
-                querymt_agent_core::events::ElicitationOutcome::from_action(&response.action)
-            },
+            |response| querymt_agent_core::events::ElicitationOutcome::from_action(response.action),
         );
         if let Err(err) = self
             .event_sink
@@ -1422,7 +1420,10 @@ impl McpClientHandler {
 }
 
 impl ClientHandler for McpClientHandler {
-    #[allow(clippy::manual_async_fn)]
+    #[expect(
+        clippy::manual_async_fn,
+        reason = "trait signature needs the explicit future"
+    )]
     fn create_elicitation(
         &self,
         request: ElicitRequestParams,
@@ -1715,21 +1716,21 @@ mod tests {
     #[test]
     fn rmcp_accept_converts_to_elicitation_action_accept() {
         let rmcp_action = rmcp::model::ElicitationAction::Accept;
-        let action = from_rmcp_action(rmcp_action);
+        let action = from_rmcp_action(&rmcp_action);
         assert_eq!(action, ElicitationAction::Accept);
     }
 
     #[test]
     fn rmcp_decline_converts_to_elicitation_action_decline() {
         let rmcp_action = rmcp::model::ElicitationAction::Decline;
-        let action = from_rmcp_action(rmcp_action);
+        let action = from_rmcp_action(&rmcp_action);
         assert_eq!(action, ElicitationAction::Decline);
     }
 
     #[test]
     fn rmcp_cancel_converts_to_elicitation_action_cancel() {
         let rmcp_action = rmcp::model::ElicitationAction::Cancel;
-        let action = from_rmcp_action(rmcp_action);
+        let action = from_rmcp_action(&rmcp_action);
         assert_eq!(action, ElicitationAction::Cancel);
     }
 

@@ -1,33 +1,33 @@
 //! Agent-side TOML normalization into the generic `querymt-remote` runtime config.
 
 use anyhow::Result;
+use querymt_agent_config::config::MeshTomlConfig;
 pub use querymt_remote::{IrohMeshConfig, LanDiscovery, LanMeshConfig, MeshRuntimeConfig};
 use std::path::PathBuf;
 use std::time::Duration;
 
-#[allow(clippy::too_many_arguments)]
-#[allow(
-    clippy::needless_pass_by_value,
-    reason = "public constructor; `transport` and `discovery` are kept for the config shape"
-)]
-pub fn from_toml_config(
-    enabled: bool,
-    transport: querymt_agent_config::config::MeshTransportConfig,
-    discovery: querymt_agent_config::config::MeshDiscoveryConfig,
-    listen: Option<String>,
-    peers: Vec<String>,
-    request_timeout_secs: u64,
-    stream_reconnect_grace_secs: u64,
-    identity_file: Option<String>,
-    invite: Option<String>,
-    node_name: Option<String>,
-    auto_fallback: bool,
-    lan: Option<querymt_agent_config::config::LanMeshTomlConfig>,
-    iroh: Vec<querymt_agent_config::config::IrohMeshTomlConfig>,
-    iroh_gso: bool,
-    iroh_dns: Option<querymt_remote::IrohDnsConfig>,
-    access: querymt_remote::peer_access::MeshAccessConfig,
-) -> Result<MeshRuntimeConfig> {
+/// Normalize the agent's TOML mesh section into the generic runtime config.
+pub fn from_toml_config(cfg: MeshTomlConfig) -> Result<MeshRuntimeConfig> {
+    let access = cfg.access_config();
+    let MeshTomlConfig {
+        enabled,
+        transport,
+        discovery,
+        listen,
+        peers,
+        request_timeout_secs,
+        stream_reconnect_grace_secs,
+        identity_file,
+        invite,
+        node_name,
+        auto_fallback,
+        lan,
+        iroh,
+        iroh_gso,
+        iroh_dns,
+        ..
+    } = cfg;
+    let peers: Vec<String> = peers.into_iter().map(|p| p.addr).collect();
     let identity_file = identity_file.map(PathBuf::from);
     let request_timeout = Duration::from_secs(request_timeout_secs);
     let stream_reconnect_grace = Duration::from_secs(stream_reconnect_grace_secs);

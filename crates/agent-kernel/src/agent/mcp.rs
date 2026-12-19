@@ -200,7 +200,8 @@ impl McpConnectContext {
     /// Use a different credential backend (tests).
     #[cfg(any(test, feature = "test-support"))]
     #[doc(hidden)]
-    #[allow(dead_code)] // used with some feature sets only
+    #[expect(clippy::allow_attributes, reason = "fires in some build configs only")]
+    #[allow(dead_code, reason = "unused in some build configs")] // used with some feature sets only
     pub(crate) fn with_secret_backend(
         mut self,
         backend: std::sync::Arc<dyn crate::mcp_auth::SecretBackend>,
@@ -623,8 +624,8 @@ mod tests {
         }
     }
 
-    fn err(server: McpServerConfig) -> String {
-        validate_mcp_server(&server).unwrap_err().to_string()
+    fn err(server: &McpServerConfig) -> String {
+        validate_mcp_server(server).unwrap_err().to_string()
     }
 
     #[test]
@@ -645,7 +646,7 @@ mod tests {
     #[test]
     fn rejects_empty_and_bare_at_socket_path() {
         for path in ["", "@"] {
-            let msg = err(McpServerConfig::http("sock", "http://l/").with_socket_path(path));
+            let msg = err(&McpServerConfig::http("sock", "http://l/").with_socket_path(path));
             assert!(
                 msg.contains("`sock`") && msg.contains("socket_path"),
                 "{msg}"
@@ -658,13 +659,13 @@ mod tests {
     fn rejects_non_utf8_socket_path() {
         use std::os::unix::ffi::OsStrExt;
         let path = std::path::PathBuf::from(std::ffi::OsStr::from_bytes(&[0x2f, 0xff, 0xfe]));
-        let msg = err(McpServerConfig::http("sock", "http://l/").with_socket_path(path));
+        let msg = err(&McpServerConfig::http("sock", "http://l/").with_socket_path(path));
         assert!(msg.contains("`sock`") && msg.contains("UTF-8"), "{msg}");
     }
 
     #[test]
     fn rejects_socket_path_with_auth() {
-        let msg = err(McpServerConfig::http("both", "http://l/")
+        let msg = err(&McpServerConfig::http("both", "http://l/")
             .with_socket_path("/run/a.sock")
             .with_auth(oauth()));
         assert!(
@@ -676,7 +677,7 @@ mod tests {
     #[test]
     fn rejects_auth_with_authorization_header_case_insensitively() {
         for key in ["Authorization", "AUTHORIZATION", "authorization"] {
-            let msg = err(McpServerConfig::http("hdr", "https://e.test")
+            let msg = err(&McpServerConfig::http("hdr", "https://e.test")
                 .with_auth(oauth())
                 .with_headers([(key.to_string(), "Bearer x".to_string())].into()));
             assert!(
@@ -694,7 +695,7 @@ mod tests {
             redirect_port: None,
             strict_scopes: true,
         };
-        let msg = err(McpServerConfig::http("s", "https://e.test").with_auth(strict(&[])));
+        let msg = err(&McpServerConfig::http("s", "https://e.test").with_auth(strict(&[])));
         assert!(
             msg.contains("`s`") && msg.contains("strict_scopes"),
             "{msg}"

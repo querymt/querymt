@@ -371,7 +371,10 @@ pub fn classify_error(
 }
 
 /// Build a settlement from what is known. Pure; used by every settle path.
-#[allow(clippy::too_many_arguments)]
+#[expect(
+    clippy::too_many_arguments,
+    reason = "baseline debt; use a parameter struct"
+)]
 pub(crate) fn build_settlement(
     attempt: &AttemptRef,
     basis: &BillingBasis,

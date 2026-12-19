@@ -12,7 +12,8 @@ pub use crate::profile_host::ProfileRuntimeHandle;
 /// as the agent keeps this attachment alive.
 pub struct AgentProfiles {
     manager: Arc<ProfileRuntimeManager<Arc<dyn ProfileCatalog>>>,
-    #[allow(dead_code)]
+    #[expect(clippy::allow_attributes, reason = "fires in some build configs only")]
+    #[allow(dead_code, reason = "unused in some build configs")]
     watcher: Option<RecommendedWatcher>,
 }
 
@@ -62,6 +63,7 @@ impl AgentProfiles {
         self.manager.clone()
     }
 
+    #[expect(clippy::large_futures, reason = "baseline debt; split, do not copy")]
     pub async fn active_runtime(&self) -> anyhow::Result<Arc<ProfileRuntime>> {
         self.manager.active_runtime().await
     }

@@ -190,6 +190,7 @@ pub fn reconcile(
 
 /// As [`reconcile`], calling `before_commit` after all writes and before the
 /// commit (fault injection and concurrency tests).
+#[expect(clippy::too_many_lines, reason = "baseline debt; split, do not copy")]
 pub(crate) fn reconcile_with(
     root: &ResolvedRoot,
     store: &RepositoryStore,

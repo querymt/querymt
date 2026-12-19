@@ -737,6 +737,7 @@ pub fn run(
 }
 
 /// Replay `set` against an already indexed `service`.
+#[expect(clippy::too_many_lines, reason = "baseline debt; split, do not copy")]
 pub fn replay(
     service: &RepositoryService,
     checkout: &Checkout,
@@ -1376,6 +1377,7 @@ fn cell_label(arm: &str, mode: DeliveryMode) -> String {
 }
 
 /// Summarize recorded model-backed trials against the planned matrix.
+#[expect(clippy::too_many_lines, reason = "baseline debt; split, do not copy")]
 pub fn report_trials(
     set: &QuestionSet,
     file: &TrialFile,
