@@ -299,13 +299,19 @@ pub(crate) fn run_mtp<'m>(
             break;
         }
 
-        let drafts = spec
+        let mut drafts = spec
             .draft(pending_position, pending, &kept.tokens)
             .map_err(|e| {
                 LLMError::ProviderError(format!(
                     "MTP draft failed at position {pending_position}: {e}"
                 ))
             })?;
+        // A draft is pending in llama.cpp, and must be accepted, whenever it drafted
+        // anything, also when the drafts are cut below.
+        let draft_pending = !drafts.is_empty();
+        // Only drafts the output budget can still take are verified: at the end of the
+        // context there are no cells for more.
+        drafts.truncate(draft_budget(max_tokens, stats.output_tokens));
         stats.rounds += 1;
         stats.drafted += drafts.len() as u32;
 
@@ -359,7 +365,7 @@ pub(crate) fn run_mtp<'m>(
             }
         }
 
-        if !drafts.is_empty() {
+        if draft_pending {
             spec.accept(accepted as u16).map_err(|e| {
                 LLMError::ProviderError(format!(
                     "MTP accept failed at position {pending_position}, accepted={accepted}: {e}"
@@ -417,8 +423,45 @@ pub(crate) fn run_mtp<'m>(
     Ok(stats)
 }
 
+/// How many drafts after the pending token can be verified when `output_tokens` of
+/// `max_tokens` are delivered, the pending one included. `max_tokens` is capped at the
+/// context ([`prefill_bounds`]), so the pending token and that many drafts end at the last
+/// position the context holds at most. llama-server caps a draft the same way
+/// (`get_n_draft_max`: `n_remaining - 1` and the context left).
+fn draft_budget(max_tokens: u32, output_tokens: u32) -> usize {
+    max_tokens.saturating_sub(output_tokens) as usize
+}
+
 #[cfg(test)]
 mod tests {
+    use super::draft_budget;
+
+    /// At the end of the context the drafts are cut to the positions left: the pending
+    /// token at `pending_position` and the drafts end at `n_ctx - 1` (#1410's capped budget).
+    #[test]
+    fn drafts_never_pass_the_output_budget() {
+        let (input, n_ctx) = (30u32, 40u32);
+        let max_tokens = n_ctx - input; // capped at the context
+        for output_tokens in 1..max_tokens {
+            let pending_position = input + output_tokens - 1;
+            let budget = draft_budget(max_tokens, output_tokens) as u32;
+            assert_eq!(
+                pending_position + budget,
+                n_ctx - 1,
+                "output {output_tokens}"
+            );
+        }
+        // One token left: the pending one; no draft.
+        assert_eq!(draft_budget(10, 10), 0);
+        assert_eq!(draft_budget(10, 11), 0);
+        // Far from the end the draft keeps its own n_max.
+        let mut drafts = vec![1, 2, 3];
+        drafts.truncate(draft_budget(4096, 7));
+        assert_eq!(drafts, [1, 2, 3]);
+        drafts.truncate(draft_budget(9, 7));
+        assert_eq!(drafts, [1, 2]);
+    }
+
     fn accepted_prefix(drafts: &[i32], truth: &[i32]) -> (usize, i32, Vec<(usize, Option<i32>)>) {
         let mut accepted = 0;
         let mut calls = Vec::new();
