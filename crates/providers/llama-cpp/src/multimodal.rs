@@ -91,9 +91,10 @@ impl MultimodalContext {
         cfg: &LlamaCppConfig,
         model_hf_repo: Option<&str>,
     ) -> Result<Option<MtmdContext>, LLMError> {
+        let revision = cfg.revision.as_deref();
         // 1. Explicit mmproj_path takes precedence
         if let Some(ref path_str) = cfg.mmproj_path {
-            let path = Self::resolve_mmproj_path(path_str)?;
+            let path = Self::resolve_mmproj_path(path_str, revision)?;
             let ctx = Self::init_mtmd_from_path(&path, model, cfg)?;
             log::info!(
                 "Multimodal projection loaded: vision={}, audio={}",
@@ -103,9 +104,9 @@ impl MultimodalContext {
             return Ok(Some(ctx));
         }
 
-        // 2. Auto-discover mmproj from the HF repo the model came from
+        // 2. Auto-discover mmproj from the HF repo the model came from, at its revision
         if let Some(repo) = model_hf_repo {
-            match querymt_provider_common::discover_mmproj_in_hf_repo(repo) {
+            match querymt_provider_common::discover_mmproj_in_hf_repo(repo, revision) {
                 Ok(Some(mmproj_filename)) => {
                     log::info!(
                         "Auto-discovered multimodal projection in {}: {}",
@@ -113,7 +114,7 @@ impl MultimodalContext {
                         mmproj_filename
                     );
                     log::info!("Downloading {} from {}...", mmproj_filename, repo);
-                    let file = HfFileRef::new(repo, &mmproj_filename);
+                    let file = HfFileRef::new(repo, &mmproj_filename).or_revision(revision);
                     match download_hf_file_sync(&file, terminal_progress(&mmproj_filename))
                         .map_err(Self::map_model_ref_error)
                     {
@@ -200,8 +201,9 @@ impl MultimodalContext {
             .map_err(|e| LLMError::ProviderError(format!("Failed to load mmproj: {}", e)))
     }
 
-    /// Resolve an explicit mmproj_path value (local path or hf: ref) to a local PathBuf.
-    fn resolve_mmproj_path(raw: &str) -> Result<PathBuf, LLMError> {
+    /// Resolve an explicit mmproj_path value (local path or hf: ref, fetched at `revision`) to a
+    /// local PathBuf.
+    fn resolve_mmproj_path(raw: &str, revision: Option<&str>) -> Result<PathBuf, LLMError> {
         let model_ref = parse_model_ref(raw).map_err(Self::map_model_ref_error)?;
         match model_ref {
             ModelRef::LocalPath(path) => {
@@ -214,7 +216,7 @@ impl MultimodalContext {
                 Ok(path)
             }
             ModelRef::Hf(hf_ref) => {
-                let file = hf_ref.conventional_file_ref();
+                let file = hf_ref.conventional_file_ref().or_revision(revision);
                 download_hf_file_sync(&file, terminal_progress(&file.file))
                     .map_err(Self::map_model_ref_error)
             }

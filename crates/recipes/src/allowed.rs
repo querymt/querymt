@@ -103,6 +103,9 @@ pub const LOAD_KEYS: &[(&str, Kind)] = &[
     ("moe_cache_cpu_share", Kind::Float),
     ("moe_cache_fit", Kind::Bool),
     ("mmproj_use_gpu", Kind::Bool),
+    // Never load a projector, also not one found in the model's repository: llama.cpp's
+    // `--no-mmproj`. For a model whose projector this provider build cannot load.
+    ("text_only", Kind::Bool),
     ("speculative", Kind::Speculative),
 ];
 
@@ -115,15 +118,16 @@ pub const SPECULATIVE_KEYS: &[(&str, Kind)] = &[
     ("p_min", Kind::Float),
 ];
 
-/// Keys no recipe may set, whatever its provider type: the prompt, the model files (a recipe
-/// names those in `[model]`), paths and credentials, device selection, thread counts, the seed,
-/// logging and the chat template. `speculative.model` is refused the same way.
+/// Keys no recipe may set, whatever its provider type: the prompt, the model files and their
+/// revision (a recipe names those in `[model]`), paths and credentials, device selection, thread
+/// counts, the seed, logging and the chat template. `speculative.model` is refused the same way.
 ///
 /// `reasoning_effort` is the session's: the client sets it for any model and it replaces a
 /// recipe's value when the recipe is selected, so a recipe or variant that set it would do nothing.
 pub const REFUSED_KEYS: &[&str] = &[
     "reasoning_effort",
     "model",
+    "revision",
     "system",
     "chat_template",
     "mmproj_path",
@@ -376,6 +380,9 @@ mod tests {
     fn file_path_option_refused() {
         let error = recipe_with_config("[config]\nmmproj_path = \"/tmp/x.gguf\"\n").unwrap_err();
         assert_eq!(error.key, "config.mmproj_path");
+        // The revision of the files is `[model] revision`.
+        let error = recipe_with_config("[config]\nrevision = \"main\"\n").unwrap_err();
+        assert_eq!(error.key, "config.revision");
     }
 
     #[test]

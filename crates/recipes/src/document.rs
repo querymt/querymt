@@ -863,6 +863,11 @@ impl Recipe {
             }
         }
         options.insert("model".into(), Value::String(self.model.model.canonical()));
+        // The provider fetches every file of the recipe at this revision, the one they were
+        // downloaded at.
+        if let Some(revision) = &self.model.revision {
+            options.insert("revision".into(), Value::String(revision.clone()));
+        }
         if let Some(mmproj) = &self.model.mmproj {
             options.insert("mmproj_path".into(), Value::String(mmproj.canonical()));
         }
@@ -1148,13 +1153,14 @@ mod variant_tests {
         let text = doc("")
             .replace(
                 "[model]\n",
-                "[model]\nmmproj = \"hf:o/r:mm.gguf\"\ndraft = \"hf:o/r:d.gguf\"\nshards = [\"hf:o/r:s.bin\"]\n",
+                "[model]\nmmproj = \"hf:o/r:mm.gguf\"\ndraft = \"hf:o/r:d.gguf\"\nshards = [\"hf:o/r:s.bin\"]\nrevision = \"29b3d2c3\"\n",
             )
             + "[config]\nspeculative = { type = \"draft\", n_max = 4 }\n";
         let options = Recipe::parse(&text)
             .unwrap()
             .effective_options(None)
             .unwrap();
+        assert_eq!(options["revision"], json!("29b3d2c3"));
         assert_eq!(options["mmproj_path"], json!("hf:o/r:mm.gguf"));
         assert_eq!(options["shards"], json!(["hf:o/r:s.bin"]));
         assert_eq!(options["speculative"]["model"], json!("hf:o/r:d.gguf"));

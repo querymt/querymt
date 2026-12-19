@@ -35,6 +35,67 @@ pub fn cached_hf_file(repo: &str, file: &str) -> Option<PathBuf> {
     cached_hf_file_in(&hf_cache_root()?, repo, file)
 }
 
+/// The cached file `file` of repository `repo` in the cache directory `root` at `revision`: in the
+/// snapshot of that commit, or of the commit the cache records for that branch or tag. Without a
+/// revision, in any snapshot ([`cached_hf_file_in`]).
+pub fn cached_hf_file_at(
+    root: &Path,
+    repo: &str,
+    file: &str,
+    revision: Option<&str>,
+) -> Option<PathBuf> {
+    let Some(revision) = revision else {
+        return cached_hf_file_in(root, repo, file);
+    };
+    let path = snapshot_dir(root, repo, revision)?.join(file);
+    std::fs::metadata(&path)
+        .is_ok_and(|m| m.is_file())
+        .then_some(path)
+}
+
+/// The snapshot directory of `revision` (the repository default, `main`, when `None`): the commit
+/// itself when `revision` is a full commit hash, else the commit `refs/<revision>` records.
+fn snapshot_dir(root: &Path, repo: &str, revision: &str) -> Option<PathBuf> {
+    let repo_dir = root.join(format!("models--{}", repo.replace('/', "--")));
+    let is_commit = revision.len() == 40 && revision.bytes().all(|b| b.is_ascii_hexdigit());
+    let commit = if is_commit {
+        revision.to_string()
+    } else {
+        std::fs::read_to_string(repo_dir.join("refs").join(revision))
+            .ok()?
+            .trim()
+            .to_string()
+    };
+    Some(repo_dir.join("snapshots").join(commit))
+}
+
+/// Repository-relative paths of the files in the cached snapshot of `revision` (`main` when
+/// `None`). Empty when that snapshot is not cached.
+pub(crate) fn cached_snapshot_files(
+    root: &Path,
+    repo: &str,
+    revision: Option<&str>,
+) -> Vec<String> {
+    fn walk(dir: &Path, prefix: &str, out: &mut Vec<String>) {
+        for entry in std::fs::read_dir(dir).into_iter().flatten().flatten() {
+            let name = entry.file_name().to_string_lossy().into_owned();
+            let path = entry.path();
+            // `metadata` follows the symlinks the cache uses for snapshot files.
+            match std::fs::metadata(&path) {
+                Ok(m) if m.is_dir() => walk(&path, &format!("{prefix}{name}/"), out),
+                Ok(m) if m.is_file() => out.push(format!("{prefix}{name}")),
+                _ => {}
+            }
+        }
+    }
+    let mut files = Vec::new();
+    if let Some(dir) = snapshot_dir(root, repo, revision.unwrap_or("main")) {
+        walk(&dir, "", &mut files);
+    }
+    files.sort();
+    files
+}
+
 #[derive(Clone, Copy, Default)]
 struct FileState {
     downloaded: u64,
@@ -200,10 +261,7 @@ pub async fn download_hf_files(
 ) -> Result<Vec<PathBuf>, ModelRefError> {
     let files: Vec<HfFileRef> = files
         .iter()
-        .map(|file| match (&file.revision, revision) {
-            (None, Some(revision)) => file.clone().with_revision(revision),
-            _ => file.clone(),
-        })
+        .map(|file| file.clone().or_revision(revision))
         .collect();
     run_isolated(download_cached_files(files, total_hint, progress)).await?
 }
@@ -379,5 +437,41 @@ mod tests {
         assert!(found.ends_with("snapshots/abc/sub/m.gguf"));
         assert!(cached_hf_file_in(root.path(), "o/r", "other.gguf").is_none());
         assert!(cached_hf_file_in(root.path(), "o/other", "sub/m.gguf").is_none());
+    }
+
+    #[test]
+    fn a_revision_reads_only_its_own_snapshot() {
+        let pinned = "29b3d2c34632b7d5f2df1a915c00cba1657d00b2";
+        let newer = "2dd5a0f81302c37277e463196ef0f0fe71d331ee";
+        let root = tempfile::tempdir().unwrap();
+        let repo = root.path().join("models--o--r");
+        for (commit, files) in [
+            (pinned, &["m.gguf"][..]),
+            (newer, &["m.gguf", "mmproj-BF16.gguf"][..]),
+        ] {
+            std::fs::create_dir_all(repo.join("snapshots").join(commit)).unwrap();
+            for file in files {
+                std::fs::write(repo.join("snapshots").join(commit).join(file), b"x").unwrap();
+            }
+        }
+        std::fs::create_dir_all(repo.join("refs")).unwrap();
+        std::fs::write(repo.join("refs/main"), newer).unwrap();
+
+        let at = |file, revision| cached_hf_file_at(root.path(), "o/r", file, revision);
+        assert!(
+            at("m.gguf", Some(pinned))
+                .unwrap()
+                .ends_with(format!("{pinned}/m.gguf"))
+        );
+        // A file only a newer snapshot has is not cached at the pinned commit.
+        assert!(at("mmproj-BF16.gguf", Some(pinned)).is_none());
+        // A branch is read through the commit the cache records for it.
+        assert!(at("mmproj-BF16.gguf", Some("main")).is_some());
+        assert!(at("mmproj-BF16.gguf", None).is_some());
+
+        let files = |revision| cached_snapshot_files(root.path(), "o/r", revision);
+        assert_eq!(files(Some(pinned)), ["m.gguf"]);
+        assert_eq!(files(None), ["m.gguf", "mmproj-BF16.gguf"]);
+        assert!(files(Some("v2")).is_empty());
     }
 }

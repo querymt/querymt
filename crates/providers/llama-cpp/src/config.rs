@@ -33,6 +33,10 @@ fn declare_ple_alias(schema: &mut Schema) {
 pub struct LlamaCppConfig {
     /// Model reference. Supports local GGUF paths and Hugging Face refs `<repo>:<selector>`.
     pub model: String,
+    /// Hugging Face revision (branch, tag or commit) every Hugging Face file of this config is
+    /// fetched at: `model`, `shards`, `mmproj_path`, `speculative.model` and the auto-discovered
+    /// projector. Unset: the repository default. A recipe sets it from `[model] revision`.
+    pub revision: Option<String>,
     /// Maximum tokens to generate.
     pub max_tokens: Option<u32>,
     /// Sampling temperature; set to 0 for greedy.
@@ -1858,7 +1862,7 @@ mod recipe_tests {
             "format = 1\nid = \"all-options\"\ntitle = \"All options\"\n\
              [provider]\nfactory = \"llama_cpp\"\n[model]\nref = \"hf:o/r:m.gguf\"\n\
              mmproj = \"hf:o/r:mmproj.gguf\"\nshards = [\"hf:o/r:extra.gguf_file\"]\n\
-             draft = \"hf:o/r:draft.gguf\"\n{}",
+             draft = \"hf:o/r:draft.gguf\"\n             revision = \"29b3d2c3\"\n{}",
             toml::to_string(&config).unwrap()
         );
         let recipe = Recipe::parse(&document).unwrap();
@@ -1872,6 +1876,7 @@ mod recipe_tests {
         }
         let parsed: LlamaCppConfig = serde_json::from_value(Value::Object(options)).unwrap();
         assert_eq!(parsed.model, "hf:o/r:m.gguf");
+        assert_eq!(parsed.revision.as_deref(), Some("29b3d2c3"));
         assert_eq!(parsed.mmproj_path.as_deref(), Some("hf:o/r:mmproj.gguf"));
         assert_eq!(parsed.shards, ["hf:o/r:extra.gguf_file"]);
         let speculative = parsed.speculative.unwrap();
