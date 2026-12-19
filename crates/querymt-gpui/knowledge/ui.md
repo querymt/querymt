@@ -313,9 +313,9 @@ OpenSpec change `add-message-quotes`.
 
 **Sending.**
 - `send_session_prompt_as` counts quotes as a draft, so the button sends, steers or queues a prompt made only of quotes.
-- After `readiness`, unless the text is a recognised command, the text becomes `compose_prompt(text, quotes)` (`session/quotes.rs`): the trimmed typed text, then each quote's lines prefixed with `> ` and its trimmed comment after a blank line, parts separated by a blank line.
+- After `readiness`, unless the text is a recognised command, the text becomes `compose_prompt(text, quotes)` (`session/quotes.rs`): each quote's lines prefixed with `> ` and its trimmed comment after a blank line, then a `---` rule and the trimmed typed text, parts separated by a blank line (the blank line keeps `---` a rule, not a heading underline).
 - `take_quotes` clears the quotes. A refused send keeps them, and a command is sent alone.
-- The prompt is still one text block; nothing is added on the wire. The user's own message shows the quotes as blockquotes, because user messages render Markdown.
+- The prompt is still one text block; nothing is added on the wire. The user's own message shows the quotes as blockquotes above a rule, because user messages render Markdown.
 
 ## Dialogs and motion
 
