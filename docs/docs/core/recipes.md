@@ -47,7 +47,7 @@ A recipe is at most **32 KiB**. A key the format does not define, at the top lev
 | `mmproj` | string | no | none | The vision projector, same form, ending in `.gguf`. |
 | `shards` | array of strings | no | empty | Extra shards in load order, same form; any extension. |
 | `draft` | string | no | none | The speculative draft model, same form, ending in `.gguf`. Needs `config.speculative`. |
-| `revision` | string | no | repository default | The revision all files are fetched at. |
+| `revision` | string | no | repository default | The revision all files are fetched and loaded at. It becomes the provider option `revision`, so the provider loads the files of this revision, also the projector it finds in the model's repository. |
 | `size_bytes` | integer | no | none | Total size of all files, above 0. Shown before downloading. |
 
 A local path, a URL, a quantization tag (`hf:owner/repo:Q4_K_M`) or a reference without a path is refused.
@@ -84,9 +84,9 @@ Measured results are shown with the recipe and never change how it runs.
 - **Load:** `n_gpu_layers`, `fit`, `fit_min_ctx`, `fit_margin_mib`, `load_mode`, `lazy_mode`, `override_tensor`, `moe_cache_mib`, `moe_cache_cpu_share`, `moe_cache_fit`, `mmproj_use_gpu`.
 - **Speculative decoding:** `speculative` (table) with `type`, `n_max`, `n_min`, `p_min`. The draft model is `model.draft`, never `speculative.model`.
 
-Any other key (for example `model`, `system`, `chat_template`, `mmproj_path`, `shards`, `lora`, `devices`, `main_gpu`, `tensor_split`, `n_threads`, `seed`, `log`) is refused, and so is a value of the wrong type. The error names the key, for example `config.system`.
+Any other key (for example `model`, `revision`, `system`, `chat_template`, `mmproj_path`, `shards`, `lora`, `devices`, `main_gpu`, `tensor_split`, `n_threads`, `seed`, `log`) is refused, and so is a value of the wrong type. The error names the key, for example `config.system`.
 
-When the options are built, the files of `[model]` become provider options: `model`, `mmproj_path`, `shards` and `speculative.model` are the `hf:` references of the recipe's files.
+When the options are built, the files of `[model]` become provider options: `model`, `mmproj_path`, `shards` and `speculative.model` are the `hf:` references of the recipe's files, and `revision` is `[model] revision`. A recipe applied to a model named on the command line keeps that model and its default revision.
 
 ## Variants
 

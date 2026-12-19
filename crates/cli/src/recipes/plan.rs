@@ -368,8 +368,9 @@ async fn plan_matching(input: &PlanInput, env: &Env, loader: &dyn ProviderLoader
     let Ok(mut options) = found.recipe.effective_options(None) else {
         return RunPlan::none();
     };
-    // The explicit model stays what the user named.
+    // The explicit model stays what the user named, at the revision the user named (none).
     options.remove("model");
+    options.remove("revision");
     RunPlan {
         provider: None,
         params: merged(options.into_iter().collect(), &input.flags, &input.options),

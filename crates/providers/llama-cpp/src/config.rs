@@ -1862,7 +1862,7 @@ mod recipe_tests {
             "format = 1\nid = \"all-options\"\ntitle = \"All options\"\n\
              [provider]\nfactory = \"llama_cpp\"\n[model]\nref = \"hf:o/r:m.gguf\"\n\
              mmproj = \"hf:o/r:mmproj.gguf\"\nshards = [\"hf:o/r:extra.gguf_file\"]\n\
-             draft = \"hf:o/r:draft.gguf\"\n{}",
+             draft = \"hf:o/r:draft.gguf\"\n             revision = \"29b3d2c3\"\n{}",
             toml::to_string(&config).unwrap()
         );
         let recipe = Recipe::parse(&document).unwrap();
@@ -1876,6 +1876,7 @@ mod recipe_tests {
         }
         let parsed: LlamaCppConfig = serde_json::from_value(Value::Object(options)).unwrap();
         assert_eq!(parsed.model, "hf:o/r:m.gguf");
+        assert_eq!(parsed.revision.as_deref(), Some("29b3d2c3"));
         assert_eq!(parsed.mmproj_path.as_deref(), Some("hf:o/r:mmproj.gguf"));
         assert_eq!(parsed.shards, ["hf:o/r:extra.gguf_file"]);
         let speculative = parsed.speculative.unwrap();

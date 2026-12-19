@@ -2,7 +2,7 @@
 
 use std::path::Path;
 
-use querymt_provider_common::{HfFileRef, cached_hf_file_in, split_parts};
+use querymt_provider_common::{HfFileRef, cached_hf_file_at, split_parts};
 
 use crate::document::{HfFile, Recipe};
 
@@ -43,11 +43,13 @@ pub fn needed_files(recipe: &Recipe) -> Vec<HfFile> {
     files
 }
 
-/// The files of the recipe that are not in the cache at `cache_root`.
+/// The files of the recipe that are not in the cache at `cache_root`, at the recipe's revision
+/// when it has one (a file of another snapshot does not count).
 pub fn missing_files(recipe: &Recipe, cache_root: &Path) -> Vec<HfFile> {
+    let revision = recipe.model.revision.as_deref();
     needed_files(recipe)
         .into_iter()
-        .filter(|file| cached_hf_file_in(cache_root, &file.repo, &file.path).is_none())
+        .filter(|file| cached_hf_file_at(cache_root, &file.repo, &file.path, revision).is_none())
         .collect()
 }
 
@@ -146,6 +148,27 @@ mod tests {
         );
         cache_file(root.path(), REPO, "extra.bin");
         assert_eq!(state(&with_shards, root.path()), State::Ready);
+    }
+
+    #[test]
+    fn pinned_files_count_only_in_their_snapshot() {
+        let root = tempfile::tempdir().unwrap();
+        // `cache_file` writes to the snapshot `abc`; the recipe pins another commit.
+        cache_file(root.path(), REPO, "m.gguf");
+        let pinned = "29b3d2c34632b7d5f2df1a915c00cba1657d00b2";
+        let r = recipe(&format!("revision = \"{pinned}\"\n"), "m.gguf");
+        assert_eq!(state(&r, root.path()), State::Missing);
+        let refs = download_refs(&r, root.path());
+        assert_eq!(refs[0].revision.as_deref(), Some(pinned));
+
+        let snapshot = root
+            .path()
+            .join(format!("models--{}", REPO.replace('/', "--")))
+            .join("snapshots")
+            .join(pinned);
+        std::fs::create_dir_all(&snapshot).unwrap();
+        std::fs::write(snapshot.join("m.gguf"), b"gguf").unwrap();
+        assert_eq!(state(&r, root.path()), State::Ready);
     }
 }
 

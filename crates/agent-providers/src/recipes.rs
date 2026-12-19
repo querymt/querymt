@@ -423,7 +423,12 @@ impl RecipeService {
         let cached: u64 = files::needed_files(recipe)
             .iter()
             .filter_map(|file| {
-                querymt_provider_common::cached_hf_file_in(&self.cache_root, &file.repo, &file.path)
+                querymt_provider_common::cached_hf_file_at(
+                    &self.cache_root,
+                    &file.repo,
+                    &file.path,
+                    recipe.model.revision.as_deref(),
+                )
             })
             .filter_map(|path| std::fs::metadata(path).ok())
             .map(|m| m.len())

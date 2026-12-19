@@ -55,6 +55,35 @@ async fn explicit_model_with_a_covering_recipe() {
 }
 
 #[tokio::test]
+async fn explicit_model_is_not_pinned_by_a_covering_recipe() {
+    let pinned = "29b3d2c34632b7d5f2df1a915c00cba1657d00b2";
+    let fx = Fx::new();
+    fx.save(&recipe_doc(
+        "qwen4-q4",
+        &format!("revision = \"{pinned}\"\n[config]\ntop_k = 20\n"),
+    ));
+    // A recipe only covers a model whose files it has at its revision.
+    let snapshot = fx
+        .cache
+        .path()
+        .join(format!("models--{}", REPO.replace('/', "--")))
+        .join("snapshots")
+        .join(pinned);
+    std::fs::create_dir_all(&snapshot).unwrap();
+    std::fs::write(snapshot.join(FILE), b"gguf").unwrap();
+    let input = explicit(&format!("hf:{REPO}:{FILE}"));
+    let plan = plan_run(&input, &fx.env, &fx.providers).await.unwrap();
+    assert!(plan.recipe.as_ref().is_some_and(|used| used.matched));
+    assert!(plan.params.iter().any(|(k, _)| k == "top_k"));
+    // The user named the file, not a revision: the recipe's revision does not apply.
+    assert!(
+        !plan.params.iter().any(|(k, _)| k == "revision"),
+        "{:?}",
+        plan.params
+    );
+}
+
+#[tokio::test]
 async fn recipe_turned_off() {
     let fx = ready();
     let mut input = explicit(&format!("hf:{REPO}:{FILE}"));

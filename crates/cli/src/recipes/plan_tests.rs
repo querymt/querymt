@@ -39,6 +39,29 @@ async fn prompt_with_a_ready_recipe() {
 }
 
 #[tokio::test]
+async fn a_pinned_recipe_runs_its_files_at_its_revision() {
+    let pinned = "29b3d2c34632b7d5f2df1a915c00cba1657d00b2";
+    let fx = Fx::new();
+    fx.save(&recipe_doc(
+        "qwen4-q4",
+        &format!("revision = \"{pinned}\"\n"),
+    ));
+    let snapshot = fx
+        .cache
+        .path()
+        .join(format!("models--{}", REPO.replace('/', "--")))
+        .join("snapshots")
+        .join(pinned);
+    std::fs::create_dir_all(&snapshot).unwrap();
+    std::fs::write(snapshot.join(FILE), b"gguf").unwrap();
+    let mut input = input();
+    input.recipe = Some("qwen4-q4".into());
+    let plan = plan_run(&input, &fx.env, &fx.providers).await.unwrap();
+    assert!(plan.action.is_none(), "the pinned file is cached");
+    assert_eq!(last(&plan, "revision"), Some(&json!(pinned)));
+}
+
+#[tokio::test]
 async fn chat_with_a_recipe() {
     // No prompt on a terminal: the plan is the same, and main starts the chat.
     let fx = ready_fx("");
