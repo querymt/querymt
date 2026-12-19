@@ -3,7 +3,9 @@
 //!
 //! The order matters. A process started while this one still listens on the
 //! single-instance socket would hand its request to us and exit, and the app
-//! would be gone with nothing running. So the socket is freed first.
+//! would be gone with nothing running. So the socket is freed first. The
+//! saved state is then flushed: the new process reads it as it starts (the
+//! usage data choice before anything else), so it must be on disk before.
 //!
 //! The local agents are stopped before this runs
 //! (`AgentsStore::stop_local_agents` waits for them), because that wait is
@@ -17,6 +19,8 @@ pub trait Effects {
     /// Stop listening for later instances and free their socket. Returns once
     /// a later instance would find nobody.
     fn drop_listener(&mut self);
+    /// Wait until every state saved so far is on disk.
+    fn flush_state(&mut self);
     /// Listen again, after a start that did not happen.
     fn restore_listener(&mut self);
     /// Start the new version (or, on Windows, the setup that installs it).
@@ -29,6 +33,7 @@ pub trait Effects {
 /// again, and the error is returned for the Updates card to show.
 pub fn relaunch(effects: &mut dyn Effects, launch: &Launch) -> Result<(), InstallError> {
     effects.drop_listener();
+    effects.flush_state();
     if let Err(err) = effects.spawn(launch) {
         effects.restore_listener();
         return Err(err);
@@ -48,6 +53,10 @@ impl Effects for AppEffects<'_> {
         if let Some(host) = crate::quick::QuickHost::global(self.cx) {
             host.update(self.cx, |host, _| host.release_instance_socket());
         }
+    }
+
+    fn flush_state(&mut self) {
+        crate::store::persist::flush_saves();
     }
 
     fn restore_listener(&mut self) {
@@ -122,6 +131,10 @@ mod tests {
             }
         }
 
+        fn flush_state(&mut self) {
+            self.events.push("state flushed");
+        }
+
         fn restore_listener(&mut self) {
             self.events.push("listener restored");
             self.listening = listen(&self.endpoint, self.signals.clone()).ok();
@@ -161,8 +174,9 @@ mod tests {
 
         assert_eq!(
             effects.events,
-            ["listener dropped", "child spawned", "quit"],
-            "the socket is freed before the new version starts, and quit is last"
+            ["listener dropped", "state flushed", "child spawned", "quit"],
+            "the socket is freed and the state is on disk before the new version \
+             starts, and quit is last"
         );
         // A second `forward` after the drop reaches nobody: the new version
         // starts as the first instance instead of handing off to this one.
@@ -180,7 +194,12 @@ mod tests {
         assert_eq!(err.0, "no such file");
         assert_eq!(
             effects.events,
-            ["listener dropped", "child spawned", "listener restored"],
+            [
+                "listener dropped",
+                "state flushed",
+                "child spawned",
+                "listener restored"
+            ],
             "no quit"
         );
         assert!(forward(&effects.endpoint, Command::Show), "listening again");

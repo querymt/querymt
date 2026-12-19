@@ -901,7 +901,8 @@ impl DetailsLoad {
                     return false;
                 };
                 // Entries listed meanwhile (a refresh) are newer: keep them.
-                let known: crate::util::FastSet<&str> =
+                // Agent-chosen ids: a randomized hasher, not `FastSet`.
+                let known: std::collections::HashSet<&str> =
                     rt.catalog.sessions.iter().map(|s| s.id.as_str()).collect();
                 let older: Vec<SessionSummary> = page
                     .into_iter()

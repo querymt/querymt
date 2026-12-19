@@ -1214,9 +1214,12 @@ fn note_render_rate(now_ms: f64, render_ms: f64) {
             rate.set((start, renders + 1, total + render_ms));
             return;
         }
-        if renders > BUSY_RENDERS {
+        // The window lasts as long as the app idled: compare the rate, not
+        // the count.
+        let per_second = f64::from(renders) * 1000. / elapsed;
+        if per_second > f64::from(BUSY_RENDERS) {
             tracing::debug!(
-                render.per_second = f64::from(renders) * 1000. / elapsed,
+                render.per_second = per_second,
                 render.total_ms = total,
                 "busy app renders"
             );

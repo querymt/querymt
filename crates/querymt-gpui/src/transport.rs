@@ -163,9 +163,15 @@ mod native {
         }
     }
 
+    /// Inbound messages waiting for the UI thread. Each holds its text and
+    /// its parsed value; when the UI falls behind, the reader threads wait
+    /// (`send_blocking`) and the peer is slowed down instead of the queue
+    /// growing without limit.
+    const INBOUND_CAPACITY: usize = 1024;
+
     pub async fn connect(target: Target) -> Result<Connection, String> {
         let (out_tx, out_rx) = async_channel::unbounded::<String>();
-        let (in_tx, in_rx) = async_channel::unbounded::<Inbound>();
+        let (in_tx, in_rx) = async_channel::bounded::<Inbound>(INBOUND_CAPACITY);
         match target {
             Target::WebSocket(url) => {
                 let (ready_tx, ready_rx) = futures::channel::oneshot::channel();

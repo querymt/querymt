@@ -338,7 +338,8 @@ pub(super) fn root_scope(remote_nodes: &[String]) -> Value {
 /// Merge listed sessions into `rt`, newest first; listed entries replace
 /// the known ones of the same id.
 pub(super) fn merge_sessions(rt: &mut AgentRuntime, listed: Vec<SessionSummary>) {
-    let ids: crate::util::FastSet<String> = listed.iter().map(|s| s.id.clone()).collect();
+    // The agent picks these ids: a randomized hasher, not `FastSet`.
+    let ids: std::collections::HashSet<String> = listed.iter().map(|s| s.id.clone()).collect();
     let mut merged = listed;
     merged.extend(
         rt.catalog
