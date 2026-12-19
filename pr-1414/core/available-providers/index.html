@@ -3155,7 +3155,7 @@
 <tr>
 <td><code>revision</code></td>
 <td>string</td>
-<td>Hugging Face revision (branch, tag or commit) every Hugging Face file of the config is fetched at: <code>model</code>, <code>shards</code>, <code>mmproj_path</code>, <code>speculative.model</code> and the projector found in the model's repository. Unset: the repository default. A recipe sets it from <code>[model] revision</code></td>
+<td>Hugging Face revision (branch, tag or commit) every Hugging Face file of the config is fetched at: <code>model</code>, <code>shards</code>, <code>mmproj_path</code>, <code>speculative.model</code> and the projector found in the model's repository. Unset: the repository default. A quantization tag (<code>owner/repo:Q4_K_M</code>) cannot be combined with it, because Hugging Face resolves tags only at the default branch: name the file instead. A recipe sets it from <code>[model] revision</code></td>
 </tr>
 <tr>
 <td><code>n_ctx</code></td>

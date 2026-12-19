@@ -2307,7 +2307,7 @@
 <td>string</td>
 <td>no</td>
 <td>repository default</td>
-<td>The revision all files are fetched and loaded at. It becomes the provider option <code>revision</code>, so the provider loads the files of this revision, also the projector it finds in the model's repository.</td>
+<td>The revision all files are fetched and loaded at. It becomes the provider option <code>revision</code>, so the provider loads the files of this revision, also the projector it finds in the model's repository. A provider build whose options have no <code>revision</code> (llama_cpp 1.2.0 and older) still runs the recipe: it gets no <code>revision</code>, fetches the files at the repository default, and the recipe's files count as downloaded where that build fetches them; qmt logs <code>plugin too old to pin revisions</code> once.</td>
 </tr>
 <tr>
 <td><code>size_bytes</code></td>
@@ -2405,7 +2405,7 @@
 <li><strong>Speculative decoding:</strong> <code>speculative</code> (table) with <code>type</code>, <code>n_max</code>, <code>n_min</code>, <code>p_min</code>. The draft model is <code>model.draft</code>, never <code>speculative.model</code>.</li>
 </ul>
 <p>Any other key (for example <code>model</code>, <code>revision</code>, <code>system</code>, <code>chat_template</code>, <code>mmproj_path</code>, <code>shards</code>, <code>lora</code>, <code>devices</code>, <code>main_gpu</code>, <code>tensor_split</code>, <code>n_threads</code>, <code>seed</code>, <code>log</code>) is refused, and so is a value of the wrong type. The error names the key, for example <code>config.system</code>.</p>
-<p>When the options are built, the files of <code>[model]</code> become provider options: <code>model</code>, <code>mmproj_path</code>, <code>shards</code> and <code>speculative.model</code> are the <code>hf:</code> references of the recipe's files, and <code>revision</code> is <code>[model] revision</code>. A recipe applied to a model named on the command line keeps that model and its default revision.</p>
+<p>When the options are built, the files of <code>[model]</code> become provider options: <code>model</code>, <code>mmproj_path</code>, <code>shards</code> and <code>speculative.model</code> are the <code>hf:</code> references of the recipe's files, and <code>revision</code> is <code>[model] revision</code>. A recipe applied to a model named on the command line (<code>qmt -p llama_cpp --model hf:owner/repo:file.gguf</code>, which uses a recipe for that file unless <code>--no-recipe</code> is passed) keeps that model and its default revision: the recipe's <code>revision</code> is not applied, so every file of the run, the recipe's <code>mmproj_path</code>, <code>shards</code> and <code>speculative.model</code> included, is fetched at the repository default. The recipe is still matched only when its files are cached at its own revision, so a sidecar that differs between the pin and the default branch may be fetched at load; select the recipe itself (<code>qmt -r &lt;id&gt;</code>) to run its pinned files.</p>
 <h2 id="variants">Variants</h2>
 <p>A recipe may have <code>[[variant]]</code> entries:</p>
 <table>
