@@ -131,15 +131,27 @@ shared by every `SessionProvider`) that the open holds until `from_config` retur
 the future was dropped, so a run started after a cancelled one waits (cancellably) for that
 open instead of loading the same model a second time. The cache-hint probe
 (`with_default_cache_hints`) opens through the same path. The native-HTTP fallback that
-attaches the key resolver still calls `from_config` directly. The mesh quota estimate for a request (`ProviderSnapshot::quota_inputs`,
-`QuotaEstimate::for_chat` in `querymt-remote`) caps its reservation at the window the built provider
+attaches the key resolver still calls `from_config` directly.
+
+The kernel's provider has no mesh code of its own. Routing to another node goes through the
+`ProviderRoute` port (`crates/agent-kernel/src/extension/provider_route.rs`), installed with
+`set_provider_route`; the mesh package installs its `MeshRoute` the first time it reads its
+shared state (`crates/agent-mesh/src/mesh_provider.rs`). Without a route every build is local.
+With one, `is_local_node` decides whether `provider_node_id` names this node, `build_on_node`
+builds on the named peer, `fallback` looks for a provider missing locally on the mesh (only when
+`fallback_enabled`), and `has_mesh` sets the template's mesh flag. The mesh quota estimate for a
+request (`quota_inputs` on `ProviderSnapshot`, in `crates/agent-mesh/src/mesh_provider.rs`,
+and `QuotaEstimate::for_chat` in `querymt-remote`) caps its reservation at the window the built provider
 reports in its capabilities, else the catalog's limit (the profile fallback applies only when the
 catalog has no entry for the model); never at a value
 read from the provider's name or its raw configuration.
 
-The agent builder gives the provider its recipe service (`set_recipes`, shared by clones),
-which registers the trusted pinned builds as providers up front. A session on such a
-host-added provider whose trust was later withdrawn does not resolve: `explain_pinned_failure`
+Model selection is a port too: the recipes extension (`crates/agent-providers/src/ext_recipes.rs`)
+registers the trusted pinned builds as providers at install, before any session resolves a
+provider, and hands itself to the provider as its `ModelSelection`
+(`set_model_selection`, shared by clones; `crates/agent-kernel/src/extension/model_selection.rs`).
+The provider asks it which pinned artifact a host-added provider stands for
+(`pinned_artifact_of`). A session on such a host-added provider whose trust was later withdrawn does not resolve: `explain_pinned_failure`
 turns the unknown-provider error into one naming the pinned artifact and asking to trust it
 again, and `withdrawn_pin` also keeps that session from falling back to a mesh peer, since a
 pinned build runs nowhere else. `is_profile_model` tells whether a provider and model are the

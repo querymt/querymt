@@ -18,7 +18,16 @@ the workspace snapshot), the approval it demands regardless of the agent's `perm
 (`default_approval`), the capabilities it needs (`required_capabilities`), an execution class,
 optional argument aliases (`arg_aliases`, `wrap_single_item`), a declared `file_access`, and
 `call`, which returns bounded `ToolResultPart`s. `truncation_hint`, `truncate_result`,
-`initialize` and `cleanup` are optional. `truncate_result` lets a tool cut its own over-long
+`after_call`, `restricted_definition`, `initialize` and `cleanup` are optional. `after_call`
+runs after a call succeeded and its batch is ordered, before the result is stored: through
+`AfterCallCx` it may rewrite the stored result and arguments and it may return a `WaitTicket`
+that makes the turn wait for something the call started (`write_file` records an artifact
+there; `delegate` starts the delegation). `restricted_definition` is the definition offered on
+a restricted turn (`RestrictedCx`); the default `None` means the tool is not offered there
+(`read_tool` drops its `root` argument, `shell` offers its normal definition, and `delegate`
+offers only local, non-isolated members and no workspace).
+`CapabilityRequirement` is defined in `querymt_agent_core::delegation::capability` and is
+re-exported from `context.rs`. `truncate_result` lets a tool cut its own over-long
 result (the runtime otherwise keeps the first lines and bytes of the text); `shell` uses it to
 keep `exit_code` and the end of stdout and stderr and to save the full output as plain text.
 The shell tool also emits a transient `ToolCallProgress` every 10 seconds while a command runs

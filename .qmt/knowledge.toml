@@ -37,7 +37,11 @@ include = [
   "crates/agent-sqlite/src/session/sqlite_storage/*.rs",
   "crates/agent-knowledge/src/*.rs",
   "crates/agent/src/profiles.rs",
+  "crates/agent/src/profile_host.rs",
   "crates/agent-kernel/src/profile_host.rs",
+  "crates/agent-kernel/src/extension/profile_binding.rs",
+  # The composition root's repository knowledge delivery extension.
+  "crates/agent/src/delivery.rs",
   "crates/agent-core/src/config/*.rs",
   "crates/agent-config/src/config/*.rs",
   "crates/agent-core/src/delegation/*.rs",
