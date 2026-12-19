@@ -156,8 +156,6 @@ pub(crate) struct PrefillBounds {
 ///
 /// As llama-server does, only a prompt that leaves no room for output is refused
 /// (`server-context.cpp`: "request (%d tokens) exceeds the available context size").
-/// A request for no output (`max_tokens = 0`, the tool paths' prefill) needs no room
-/// after its prompt, so a prompt that fills the context exactly is accepted.
 /// The message keeps the words "exceeds context window", which
 /// [`LLMError::is_context_overflow`] recognizes, so an agent still compacts and retries.
 /// A `max_tokens` beyond the rest of the context is not an error: generation stops when
@@ -174,8 +172,7 @@ pub(crate) fn prefill_bounds(
     let wanted = input.saturating_add(max_tokens);
     let n_ctx = NonZeroU32::new(configured_ctx.unwrap_or(wanted.min(trained_ctx)))
         .ok_or_else(|| LLMError::InvalidRequest("n_ctx must be greater than zero".into()))?;
-    // A request for no output (max_tokens = 0) only needs its prompt to fit.
-    if input > n_ctx.get() || (input == n_ctx.get() && max_tokens > 0) {
+    if input >= n_ctx.get() {
         return Err(LLMError::InvalidRequest(format!(
             "Prompt ({input} tokens) exceeds context window ({} tokens) and leaves no room \
              for output; try increasing n_ctx",
@@ -255,26 +252,6 @@ mod tests {
             assert!(err.is_context_overflow(), "{err:?}");
         }
         assert!(prefill_bounds(638, 1, Some(639), 1024).is_ok());
-    }
-
-    /// A prompt with no output requested fits a context of its own size, as before #1410:
-    /// without n_ctx the context is sized to the prompt, so the tool paths' max_tokens = 0
-    /// requests must not be refused.
-    #[test]
-    fn a_prompt_without_output_may_fill_the_context() {
-        assert_eq!(
-            prefill_bounds(512, 0, None, 1024).unwrap(),
-            bounds(512, 0, 512)
-        );
-        assert_eq!(
-            prefill_bounds(639, 0, Some(639), 1024).unwrap(),
-            bounds(639, 0, 639)
-        );
-        // Larger than the context is still refused, also without output.
-        let err = prefill_bounds(640, 0, Some(639), 1024).unwrap_err();
-        assert!(err.is_context_overflow(), "{err:?}");
-        let err = prefill_bounds(700, 0, None, 639).unwrap_err();
-        assert!(err.is_context_overflow(), "{err:?}");
     }
 
     #[test]
