@@ -247,13 +247,18 @@ fn extract_tool_calls(text: &str, tools: &[Tool]) -> (Option<Vec<ToolCall>>, Str
     }
     remaining.push_str(&text[cursor..]);
 
+    // FunctionGemma and Gemma 4 calls are cut out where their parsers end them: a value may
+    // hold the closing marker, which `strip_tool_blocks` would take for the end of the call.
+    let (function_gemma_calls, remaining) = extract_function_gemma_tool_calls(&remaining, tools);
+    let (gemma4_calls, remaining) = extract_gemma4_tool_calls(&remaining);
+
     let mut calls = Vec::new();
     calls.extend(extract_qwen_json_tool_calls(&remaining));
     calls.extend(qwen_calls);
     calls.extend(extract_ministral_tool_calls(&remaining));
     calls.extend(extract_lfm2_tool_calls(&remaining));
-    calls.extend(extract_function_gemma_tool_calls(&remaining, tools));
-    calls.extend(extract_gemma4_tool_calls(&remaining));
+    calls.extend(function_gemma_calls);
+    calls.extend(gemma4_calls);
     ((!calls.is_empty()).then_some(calls), remaining)
 }
 
@@ -1267,13 +1272,17 @@ fn parse_lfm2_call(raw: &str) -> Option<ToolCall> {
 }
 
 /// Extract complete `<start_function_call>..<end_function_call>` calls.
-fn extract_function_gemma_tool_calls(text: &str, tools: &[Tool]) -> Vec<ToolCall> {
+/// The FunctionGemma calls in `text`, and `text` without them.
+fn extract_function_gemma_tool_calls(text: &str, tools: &[Tool]) -> (Vec<ToolCall>, String) {
     const OPEN: &str = "<start_function_call>";
     const CLOSE: &str = "<end_function_call>";
     let mut calls = Vec::new();
+    let mut remaining = String::with_capacity(text.len());
+    let mut kept = 0;
     let mut pos = 0;
     while let Some(rel) = text[pos..].find(OPEN) {
-        let body_start = pos + rel + OPEN.len();
+        let open_at = pos + rel;
+        let body_start = open_at + OPEN.len();
         let Some((call, end)) = parse_gemma_call_body(text, body_start, tools) else {
             pos = body_start;
             continue;
@@ -1284,9 +1293,12 @@ fn extract_function_gemma_tool_calls(text: &str, tools: &[Tool]) -> Vec<ToolCall
             continue;
         }
         calls.push(call);
+        remaining.push_str(&text[kept..open_at]);
         pos = close_at + CLOSE.len();
+        kept = pos;
     }
-    calls
+    remaining.push_str(&text[kept..]);
+    (calls, remaining)
 }
 
 /// Parse `call:NAME{key:<escape>VALUE<escape>,..}` starting at `start`.
@@ -1349,13 +1361,17 @@ fn parse_gemma_call_body(text: &str, start: usize, tools: &[Tool]) -> Option<(To
     ))
 }
 
-fn extract_gemma4_tool_calls(text: &str) -> Vec<ToolCall> {
+/// The Gemma 4 calls in `text`, and `text` without them.
+fn extract_gemma4_tool_calls(text: &str) -> (Vec<ToolCall>, String) {
     const OPEN: &str = "<|tool_call>";
     const CLOSE: &str = "<tool_call|>";
     let mut calls = Vec::new();
+    let mut remaining = String::with_capacity(text.len());
+    let mut kept = 0;
     let mut pos = 0;
     while let Some(rel) = text[pos..].find(OPEN) {
-        let body_start = pos + rel + OPEN.len();
+        let open_at = pos + rel;
+        let body_start = open_at + OPEN.len();
         pos = body_start;
         let at = skip_ws(text, body_start);
         let Some(rest) = text[at..].strip_prefix("call:") else {
@@ -1382,9 +1398,12 @@ fn extract_gemma4_tool_calls(text: &str) -> Vec<ToolCall> {
                 arguments: args.to_string(),
             },
         });
+        remaining.push_str(&text[kept..open_at]);
         pos = close_at + CLOSE.len();
+        kept = pos;
     }
-    calls
+    remaining.push_str(&text[kept..]);
+    (calls, remaining)
 }
 
 fn strip_tool_blocks(text: &str) -> String {
@@ -2114,6 +2133,44 @@ mod tests {
         let args: Value = serde_json::from_str(&calls[0].function.arguments).unwrap();
         assert_eq!(args["path"], "a.py");
         assert_eq!(args["content"], "if a < b, c: {d}");
+    }
+
+    #[test]
+    fn text_next_to_calls_keeps_no_call_syntax_when_a_value_holds_the_closing_marker() {
+        let function_gemma = concat!(
+            "Writing it.",
+            "<start_function_call>call:write_file{path:<escape>a.md<escape>,",
+            "content:<escape>ends with <end_function_call> here<escape>}<end_function_call>",
+            " Done.",
+        );
+        let parsed = parse_assistant_format_with_tools(
+            function_gemma,
+            ReasoningFormat::ThinkTags,
+            false,
+            &[write_file_tool()],
+        );
+        assert_eq!(parsed.content, "Writing it. Done.");
+        let calls = parsed.tool_calls.unwrap();
+        let args: Value = serde_json::from_str(&calls[0].function.arguments).unwrap();
+        assert_eq!(args["content"], "ends with <end_function_call> here");
+
+        let gemma4 = concat!(
+            "Writing it.",
+            "<|tool_call>call:write_file{path:<|\"|>a.md<|\"|>,",
+            "content:<|\"|>ends with <tool_call|> here<|\"|>}<tool_call|>",
+            " Done.",
+        );
+        let parsed = parse_assistant_format_with_state(
+            gemma4,
+            ReasoningFormat::GemmaChannel {
+                implicit_leading_reasoning_prefix: false,
+            },
+            false,
+        );
+        assert_eq!(parsed.content, "Writing it. Done.");
+        let calls = parsed.tool_calls.unwrap();
+        let args: Value = serde_json::from_str(&calls[0].function.arguments).unwrap();
+        assert_eq!(args["content"], "ends with <tool_call|> here");
     }
 
     #[test]
