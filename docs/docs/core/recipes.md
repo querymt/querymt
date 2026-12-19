@@ -86,7 +86,7 @@ Measured results are shown with the recipe and never change how it runs.
 
 Any other key (for example `model`, `revision`, `system`, `chat_template`, `mmproj_path`, `shards`, `lora`, `devices`, `main_gpu`, `tensor_split`, `n_threads`, `seed`, `log`) is refused, and so is a value of the wrong type. The error names the key, for example `config.system`.
 
-When the options are built, the files of `[model]` become provider options: `model`, `mmproj_path`, `shards` and `speculative.model` are the `hf:` references of the recipe's files, and `revision` is `[model] revision`. A recipe applied to a model named on the command line keeps that model and its default revision.
+When the options are built, the files of `[model]` become provider options: `model`, `mmproj_path`, `shards` and `speculative.model` are the `hf:` references of the recipe's files, and `revision` is `[model] revision`. A recipe applied to a model named on the command line (`qmt -p llama_cpp --model hf:owner/repo:file.gguf`, which uses a recipe for that file unless `--no-recipe` is passed) keeps that model and its default revision: the recipe's `revision` is not applied, so every file of the run, the recipe's `mmproj_path`, `shards` and `speculative.model` included, is fetched at the repository default. The recipe is still matched only when its files are cached at its own revision, so a sidecar that differs between the pin and the default branch may be fetched at load; select the recipe itself (`qmt -r <id>`) to run its pinned files.
 
 ## Variants
 
