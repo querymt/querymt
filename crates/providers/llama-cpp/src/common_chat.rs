@@ -221,7 +221,11 @@ impl ChatTemplateResult {
                 parser: StreamParser::Flint(FlintStreamParser::new(self.starts_in_thinking)),
             }
         } else {
-            ChatStreamingState::new(self.reasoning_format, self.starts_in_thinking)
+            ChatStreamingState::after_prompt(
+                self.reasoning_format,
+                self.starts_in_thinking,
+                &self.prompt,
+            )
         }
     }
 }
@@ -283,7 +287,34 @@ enum StreamParser {
 }
 
 impl ChatStreamingState {
+    /// A parser for a reply whose prompt holds no reasoning header; generation uses
+    /// [`ChatTemplateResult::streaming_state`], which reads it from the prompt.
+    #[cfg(test)]
     pub(crate) fn new(reasoning_format: ReasoningFormat, starts_in_thinking: bool) -> Self {
+        Self::with_header_in_prompt(reasoning_format, starts_in_thinking, false)
+    }
+
+    /// The parser for the reply to `prompt`. A reasoning block the prompt leaves open may
+    /// already hold its header (`<|channel>thought\n`); llama.cpp parses the reply after the
+    /// generation prompt, so such a header is never looked for in the reply.
+    fn after_prompt(
+        reasoning_format: ReasoningFormat,
+        starts_in_thinking: bool,
+        prompt: &str,
+    ) -> Self {
+        let open_tag = reasoning_format.open_tag();
+        let tail = prompt
+            .rfind(open_tag)
+            .map_or("", |pos| &prompt[pos + open_tag.len()..]);
+        let header_in_prompt = reasoning_format.block_header_len(tail, false) != Some(0);
+        Self::with_header_in_prompt(reasoning_format, starts_in_thinking, header_in_prompt)
+    }
+
+    fn with_header_in_prompt(
+        reasoning_format: ReasoningFormat,
+        starts_in_thinking: bool,
+        header_in_prompt: bool,
+    ) -> Self {
         Self {
             parser: match reasoning_format {
                 ReasoningFormat::Inkling => StreamParser::Inkling(InklingStreamParser::default()),
@@ -291,6 +322,7 @@ impl ChatStreamingState {
                 _ => StreamParser::Tagged(ThinkingStreamParser::new(
                     reasoning_format,
                     starts_in_thinking,
+                    header_in_prompt,
                 )),
             },
         }
@@ -782,14 +814,22 @@ enum ThinkingState {
 }
 
 impl ThinkingStreamParser {
-    fn new(reasoning_format: ReasoningFormat, starts_in_thinking: bool) -> Self {
+    /// `header_in_prompt`: the reasoning block the prompt leaves open already has its header.
+    fn new(
+        reasoning_format: ReasoningFormat,
+        starts_in_thinking: bool,
+        header_in_prompt: bool,
+    ) -> Self {
         let mut pending = String::new();
         let state = reasoning_format.initial_state(starts_in_thinking, &mut pending);
         Self {
             state,
+            // A header the format implies (`initial_state`) is cut, one the prompt holds is not
+            // looked for in the reply.
+            at_block_start: state == ThinkingState::Thinking
+                && (!pending.is_empty() || !header_in_prompt),
             pending,
             reasoning_format,
-            at_block_start: state == ThinkingState::Thinking,
         }
     }
 
@@ -1614,6 +1654,74 @@ mod tests {
         assert_eq!(
             stream_gemma(&["<|channel>", "thought"], false),
             (String::new(), String::new())
+        );
+    }
+
+    /// Reasoning and answer of a Gemma reply to `prompt`, streamed in `pieces`.
+    fn stream_after_prompt(prompt: &str, implicit: bool, pieces: &[&str]) -> (String, String) {
+        let format = ReasoningFormat::GemmaChannel {
+            implicit_leading_reasoning_prefix: implicit,
+        };
+        let starts_in_thinking = prompt_starts_in_thinking(prompt, format);
+        let mut state = ChatStreamingState::after_prompt(format, starts_in_thinking, prompt);
+        let mut deltas = Vec::new();
+        for piece in pieces {
+            deltas.extend(state.update(piece, true));
+        }
+        deltas.extend(state.finish());
+        let (mut reasoning, mut answer) = (String::new(), String::new());
+        for delta in deltas {
+            match delta {
+                ParsedDelta::Thinking(text) => reasoning.push_str(&text),
+                ParsedDelta::Content(text) => answer.push_str(&text),
+            }
+        }
+        (reasoning, answer)
+    }
+
+    /// The two init flags set independently: a prompt that opens the block (starts in
+    /// thinking) with or without its header, and with or without the implicit prefix.
+    #[test]
+    fn gemma_header_is_cut_only_when_the_prompt_did_not_supply_it() {
+        let reply = ["thought", "ful plan", "<channel|>Done"];
+        let user = "<|turn>user\nhi<turn|>\n<|turn>model\n";
+        let full_header = format!("{user}<|channel>thought\n");
+        let open_tag_only = format!("{user}<|channel>");
+        let plan = |reasoning: &str| (reasoning.to_string(), "Done".to_string());
+
+        // starts_in_thinking, header in the prompt, no implicit prefix: the reply's
+        // "thought" is reasoning text.
+        assert_eq!(
+            stream_after_prompt(&full_header, false, &reply),
+            plan("thoughtful plan")
+        );
+        // starts_in_thinking, only the open tag in the prompt: the model writes the header.
+        assert_eq!(
+            stream_after_prompt(
+                &open_tag_only,
+                false,
+                &["thought", "\nplan", "<channel|>Done"]
+            ),
+            plan("plan")
+        );
+        // Implicit prefix with the header in the prompt: only the implied header is cut.
+        assert_eq!(
+            stream_after_prompt(&format!("<|think|>{full_header}"), true, &reply),
+            plan("thoughtful plan")
+        );
+        // Implicit prefix without starting in thinking: the block the model opens is cut.
+        assert_eq!(
+            stream_after_prompt(
+                &format!("<|think|>{user}"),
+                true,
+                &["<|channel>thought\n", "plan", "<channel|>Done"]
+            ),
+            plan("plan")
+        );
+        // Neither: a block the model opens loses its header, as always.
+        assert_eq!(
+            stream_after_prompt(user, false, &["<|channel>thought\nplan<channel|>Done"]),
+            plan("plan")
         );
     }
 
