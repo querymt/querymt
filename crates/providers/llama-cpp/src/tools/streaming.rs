@@ -131,18 +131,7 @@ fn generate_streaming_with_tools_inner<'m>(
             }
         }
         let (content, _, calls, _) = parse_tool_response(result, &text)?;
-        let has_calls = calls.is_some();
-        if let Some(calls) = calls {
-            for (index, tool_call) in calls.into_iter().enumerate() {
-                let _ = tx.unbounded_send(Ok(querymt::chat::StreamChunk::ToolUseComplete {
-                    index,
-                    tool_call,
-                    extensions: Default::default(),
-                }));
-            }
-        } else if !content.is_empty() {
-            let _ = tx.unbounded_send(Ok(querymt::chat::StreamChunk::Text(content)));
-        }
+        let has_calls = send_reply(tx, content, calls);
         return Ok((
             Usage {
                 input_tokens: stats.input_tokens,
@@ -367,26 +356,7 @@ fn generate_streaming_with_tools_inner<'m>(
     }
 
     let (content, _, tool_calls, _) = parse_tool_response(result, &generated_text)?;
-    let has_tool_calls = if let Some(calls) = tool_calls {
-        for (index, call) in calls.into_iter().enumerate() {
-            if tx
-                .unbounded_send(Ok(querymt::chat::StreamChunk::ToolUseComplete {
-                    index,
-                    tool_call: call,
-                    extensions: Default::default(),
-                }))
-                .is_err()
-            {
-                break;
-            }
-        }
-        true
-    } else {
-        if !content.is_empty() {
-            let _ = tx.unbounded_send(Ok(querymt::chat::StreamChunk::Text(content)));
-        }
-        false
-    };
+    let has_tool_calls = send_reply(tx, content, tool_calls);
 
     Ok((
         Usage {
@@ -400,4 +370,67 @@ fn generate_streaming_with_tools_inner<'m>(
         termination,
         has_tool_calls,
     ))
+}
+
+/// Send the end of a tool-enabled reply: its content first (text the model wrote before or
+/// between its tool calls, such as Muse Glimmer's commentary, as llama.cpp streams it), then
+/// each complete tool call. Returns whether the reply has tool calls.
+fn send_reply(
+    tx: &mpsc::UnboundedSender<Result<querymt::chat::StreamChunk, LLMError>>,
+    content: String,
+    calls: Option<Vec<querymt::ToolCall>>,
+) -> bool {
+    if !content.is_empty() {
+        let _ = tx.unbounded_send(Ok(querymt::chat::StreamChunk::Text(content)));
+    }
+    let Some(calls) = calls else {
+        return false;
+    };
+    for (index, tool_call) in calls.into_iter().enumerate() {
+        let chunk = querymt::chat::StreamChunk::ToolUseComplete {
+            index,
+            tool_call,
+            extensions: Default::default(),
+        };
+        if tx.unbounded_send(Ok(chunk)).is_err() {
+            break;
+        }
+    }
+    true
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use futures::StreamExt;
+
+    #[test]
+    fn content_written_with_tool_calls_is_streamed_before_them() {
+        let (tx, mut rx) = mpsc::unbounded();
+        let call = querymt::ToolCall {
+            id: "call_0".into(),
+            call_type: "function".into(),
+            function: querymt::FunctionCall {
+                name: "ls".into(),
+                arguments: "{}".into(),
+            },
+        };
+        assert!(send_reply(
+            &tx,
+            "Listing the directory.".into(),
+            Some(vec![call])
+        ));
+        drop(tx);
+        let chunks: Vec<_> = futures::executor::block_on(rx.by_ref().collect::<Vec<_>>())
+            .into_iter()
+            .map(Result::unwrap)
+            .collect();
+        assert!(
+            matches!(&chunks[..], [
+                querymt::chat::StreamChunk::Text(text),
+                querymt::chat::StreamChunk::ToolUseComplete { index: 0, .. },
+            ] if text == "Listing the directory."),
+            "{chunks:?}"
+        );
+    }
 }
