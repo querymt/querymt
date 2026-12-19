@@ -482,6 +482,10 @@ impl ServerHandler for HarnessServer {
 
 /// Options for [`McpHarness::start`].
 #[derive(Clone)]
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "baseline debt; split, do not copy"
+)]
 pub struct HarnessOptions {
     pub tasks: bool,
     pub cache: bool,

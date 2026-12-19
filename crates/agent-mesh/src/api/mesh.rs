@@ -70,7 +70,7 @@ impl MeshSpec {
                 cfg.lan = Some(LanMeshTomlConfig {
                     enabled: true,
                     listen: cfg.listen.clone(),
-                    discovery: cfg.discovery.clone(),
+                    discovery: cfg.discovery,
                 });
                 if matches!(self, MeshSpec::Hybrid) {
                     cfg.transport = MeshTransportConfig::Iroh;

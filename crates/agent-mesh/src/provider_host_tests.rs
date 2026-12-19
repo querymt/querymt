@@ -7,7 +7,7 @@
 //! string-match that must align with `format!("{:?}", FinishReason::*)`.
 
 #[cfg(test)]
-#[allow(clippy::module_inception)]
+#[expect(clippy::module_inception, reason = "test mod named after its file")]
 mod provider_host_tests {
     use querymt_remote::{keep_stream_message_buffered, relay_message_is_terminal};
     use tokio::sync::mpsc;

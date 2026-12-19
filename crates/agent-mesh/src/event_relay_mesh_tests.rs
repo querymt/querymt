@@ -4,7 +4,7 @@
 //! using real remote actor messaging (full msgpack serialization).
 
 #[cfg(test)]
-#[allow(clippy::module_inception)]
+#[expect(clippy::module_inception, reason = "test mod named after its file")]
 mod event_relay_mesh_tests {
     use crate::event_forwarder::EventForwarder;
     use crate::event_relay::{EventRelayActor, RelayedEvent};
@@ -88,7 +88,7 @@ mod event_relay_mesh_tests {
 
         // Start the forwarder (subscribes to source_fanout, forwards to remote_relay)
         let _handle = EventForwarder::start(
-            source_fanout.clone(),
+            &source_fanout,
             remote_relay,
             "test-source-f1".to_string(),
             "s-f1".to_string(),
@@ -139,7 +139,7 @@ mod event_relay_mesh_tests {
             .expect("relay not in DHT");
         let source_fanout = Arc::new(EventFanout::new());
         let handle = EventForwarder::start(
-            source_fanout.clone(),
+            &source_fanout,
             remote_relay,
             "test-source-f1-dead".to_string(),
             "s-f1-dead".to_string(),
@@ -193,7 +193,7 @@ mod event_relay_mesh_tests {
         let mut rx = event_sink.fanout().subscribe();
 
         let _handle = EventForwarder::start(
-            source_fanout.clone(),
+            &source_fanout,
             remote_relay,
             "source-f2".to_string(),
             "s-f2".to_string(),
@@ -244,6 +244,10 @@ mod event_relay_mesh_tests {
     /// `EventRelayActor` over the mesh preserves `tell` order for a burst of
     /// 1,000 numbered events (durable and ephemeral interleaved).
     #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+    #[expect(
+        clippy::excessive_nesting,
+        reason = "baseline debt; split, do not copy"
+    )]
     async fn test_event_forwarding_preserves_order_for_1000_events() {
         const COUNT: usize = 1000;
         let test_id = Uuid::now_v7().to_string();
@@ -286,7 +290,7 @@ mod event_relay_mesh_tests {
         });
 
         let _handle = EventForwarder::start(
-            source_fanout.clone(),
+            &source_fanout,
             remote_relay,
             "source-f2-1000".to_string(),
             "s-f2-1000".to_string(),
@@ -500,7 +504,7 @@ mod event_relay_mesh_tests {
 
         // Forwarder is scoped to "target-session" only
         let _handle = EventForwarder::start(
-            source_fanout.clone(),
+            &source_fanout,
             remote_relay,
             "test-source-f5b".to_string(),
             "target-session".to_string(),
@@ -599,7 +603,7 @@ mod event_relay_mesh_tests {
 
         // Each forwarder is scoped to its own session
         let _h_a = EventForwarder::start(
-            source_fanout.clone(),
+            &source_fanout,
             remote_a,
             "fwd-a".to_string(),
             "session-a".to_string(),
@@ -608,7 +612,7 @@ mod event_relay_mesh_tests {
                 .sharing_egress(),
         );
         let _h_b = EventForwarder::start(
-            source_fanout.clone(),
+            &source_fanout,
             remote_b,
             "fwd-b".to_string(),
             "session-b".to_string(),
@@ -617,7 +621,7 @@ mod event_relay_mesh_tests {
                 .sharing_egress(),
         );
         let _h_c = EventForwarder::start(
-            source_fanout.clone(),
+            &source_fanout,
             remote_c,
             "fwd-c".to_string(),
             "session-c".to_string(),
@@ -961,6 +965,10 @@ mod event_relay_mesh_tests {
     /// the forwarder task is stopped.  After detach, events published to the
     /// session's fanout must NOT arrive at the local relay.
     #[tokio::test]
+    #[expect(
+        clippy::excessive_nesting,
+        reason = "baseline debt; split, do not copy"
+    )]
     async fn test_detach_remote_session_unsubscribes_and_stops_forwarding() {
         let test_id = Uuid::now_v7().to_string();
         let mesh = get_test_mesh().await;

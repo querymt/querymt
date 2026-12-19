@@ -290,7 +290,10 @@ fn extract_enum_members(node: &Node, source: &str, parent: &str) -> Vec<SymbolEn
     members
 }
 
-#[allow(clippy::too_many_arguments)]
+#[expect(
+    clippy::too_many_arguments,
+    reason = "baseline debt; use a parameter struct"
+)]
 fn symbol_entry(
     node: &Node,
     source: &str,

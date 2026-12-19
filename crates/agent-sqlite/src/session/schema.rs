@@ -14,6 +14,7 @@ use std::collections::HashSet;
 /// tests). Existing databases never re-run it, so every object or column added
 /// here must also get a new migration in `sqlite_storage/migrations.rs`; the
 /// `legacy_baseline_upgrade_matches_fresh_install` test fails otherwise.
+#[expect(clippy::too_many_lines, reason = "baseline debt; split, do not copy")]
 pub fn init_schema(conn: &mut Connection) -> Result<(), rusqlite::Error> {
     // Must precede the first table: the file then returns freed pages in
     // bounded steps (`maintenance_step`). An existing database ignores it.

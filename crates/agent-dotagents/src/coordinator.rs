@@ -263,6 +263,11 @@ impl DotagentsRuntimeCoordinator {
     }
 
     /// Reconcile protocol tasks across every execution target.
+    #[expect(
+        clippy::excessive_nesting,
+        clippy::too_many_lines,
+        reason = "baseline debt; split, do not copy"
+    )]
     async fn reconcile_tasks(
         &self,
         resolver: &dyn DotagentsExecutionTargetResolver,
@@ -498,7 +503,11 @@ impl DotagentsRuntimeCoordinator {
     }
 
     /// Reconcile a single protocol task against its target.
-    #[allow(clippy::too_many_arguments)]
+    #[expect(clippy::allow_attributes, reason = "fires in some build configs only")]
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "baseline debt; use a parameter struct"
+    )]
     /// Resolve everything needed to reconcile one task, without writing anything.
     ///
     /// Trust is evaluated here, before any durable record exists. Returning
@@ -601,7 +610,10 @@ impl DotagentsRuntimeCoordinator {
     }
 
     /// Apply a prepared reconciliation against a provisioned session.
-    #[allow(clippy::too_many_arguments)]
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "baseline debt; use a parameter struct"
+    )]
     async fn apply_reconciliation(
         &self,
         reconciler: &DotagentsTaskReconciler,

@@ -7,7 +7,7 @@
 //! as the hostname placeholder (B.6, marked `#[ignore]`).
 
 #[cfg(test)]
-#[allow(clippy::module_inception)]
+#[expect(clippy::module_inception, reason = "test mod named after its file")]
 mod mesh_provider_tests {
     use crate::test_helpers::fixtures::{ProviderHostFixture, get_test_mesh};
     use querymt::chat::ChatProvider;

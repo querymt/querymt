@@ -255,6 +255,7 @@ impl SessionRegistry {
 
     /// The `LocalSession`s of this registry, for a fixture that serves them.
     #[cfg(any(test, feature = "test-support"))]
+    #[expect(clippy::allow_attributes, reason = "fires in some build configs only")]
     #[allow(
         dead_code,
         reason = "only the mesh's test fixtures serve local sessions"
@@ -560,7 +561,8 @@ pub mod fixtures {
 }
 
 #[cfg(test)]
-#[allow(dead_code, unused_imports)]
+#[expect(clippy::allow_attributes, reason = "fires in some build configs only")]
+#[allow(dead_code, unused_imports, reason = "unused in some build configs")]
 mod tests {
     use super::fixtures::RegistryFixture;
     use super::*;
@@ -796,7 +798,11 @@ mod tests {
 /// [`model_config_option`] for the tests of `querymt-agent-providers`.
 #[cfg(any(test, feature = "test-support"))]
 // Reason: a test-support wrapper after the test module, so the kernel check counts no line of it (DEV-140).
-#[allow(clippy::items_after_test_module)]
+#[expect(clippy::allow_attributes, reason = "fires in some build configs only")]
+#[allow(
+    clippy::items_after_test_module,
+    reason = "test-support item after the test mod"
+)]
 pub fn model_config_option_for_tests(
     provider: &str,
     model: &str,

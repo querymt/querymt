@@ -1,0 +1,8 @@
+# Structure guardrails for this crate (see "Lint guardrails" in AGENTS.md).
+# Functions over the limit carry `#[expect(clippy::too_many_lines, reason = ..)]`;
+# split the function instead of adding one. Never raise the value.
+# Raise-free ratchet: when this crate has no `#[expect(clippy::too_many_lines)]` left, lower it to 150.
+too-many-lines-threshold = 200
+excessive-nesting-threshold = 6
+# Several `impl` blocks of one type are fine across files (one file per concern), not within one file.
+inherent-impl-lint-scope = "file"

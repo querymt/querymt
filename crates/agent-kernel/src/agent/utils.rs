@@ -348,6 +348,10 @@ pub mod genai {
     }
 
     impl GenerationSettings {
+        #[expect(
+            clippy::excessive_nesting,
+            reason = "baseline debt; split, do not copy"
+        )]
         pub(crate) fn from_config(provider: &str, config: &serde_json::Value) -> Self {
             if !matches!(
                 provider,

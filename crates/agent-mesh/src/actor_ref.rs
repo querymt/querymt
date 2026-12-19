@@ -298,6 +298,10 @@ where
     translate_failure(node, "querymt::Test", timeouts, failure)
 }
 
+#[expect(
+    clippy::multiple_inherent_impl,
+    reason = "baseline debt; split, do not copy"
+)]
 impl RemoteSession {
     const CONTROL: CallTimeouts = CallTimeouts::uniform(Duration::from_secs(10));
     /// Controls that may wait for the owner's provider or filesystem.

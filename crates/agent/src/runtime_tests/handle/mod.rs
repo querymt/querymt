@@ -1,4 +1,7 @@
-#![allow(unused_imports)]
+#![allow(
+    unused_imports,
+    reason = "the imports serve the test modules this file declares, each of which uses a subset"
+)]
 use crate::acp::client_bridge::ClientBridgeSender;
 use crate::acp::protocol::{
     AuthenticateRequest, AuthenticateResponse, CancelNotification, CloseSessionRequest,

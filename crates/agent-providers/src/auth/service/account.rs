@@ -195,6 +195,10 @@ impl OAuthService {
         Ok(futures_util::future::join_all(queries).await)
     }
 
+    #[expect(
+        clippy::excessive_nesting,
+        reason = "baseline debt; split, do not copy"
+    )]
     async fn provider_account(&self, provider: &str, refresh: bool) -> ProviderAccountStatus {
         let (generation, mut result) = {
             let mut cache = self.account_cache.0.lock();

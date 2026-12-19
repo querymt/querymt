@@ -9,7 +9,8 @@
 //! 6. Asserting behaviour.
 
 #[cfg(all(test, feature = "remote"))]
-#[allow(clippy::module_inception)]
+#[expect(clippy::allow_attributes, reason = "fires in some build configs only")]
+#[allow(clippy::module_inception, reason = "test mod named after its file")]
 mod session_actor_ref_remote_tests {
     #[cfg(feature = "remote")]
     use querymt_agent_mesh::RemoteMeshExt as _;

@@ -55,7 +55,7 @@ impl ExtMeshInternalExt for AgentRuntime {
             let peers = store
                 .managed_peers(&host)
                 .await
-                .map_err(access::grant_error)?;
+                .map_err(|e| access::grant_error(&e))?;
             let ids: Vec<_> = peers.iter().map(ToString::to_string).collect();
             return ext_json_response(
                 &serde_json::json!({"nodes": nodes.nodes, "managed_peer_ids": ids}),
@@ -321,11 +321,7 @@ mod access {
         Error::new(-32000, message.to_owned()).data(json!({"code": code}))
     }
 
-    #[allow(
-        clippy::needless_pass_by_value,
-        reason = "used as a `map_err` callback, so it must take the error by value"
-    )]
-    pub(super) fn grant_error(error: GrantStoreError) -> Error {
+    pub(super) fn grant_error(error: &GrantStoreError) -> Error {
         match error {
             GrantStoreError::Invalid(_) => invalid(),
             GrantStoreError::Conflict { expected, actual } => Error::new(-32000, "grant revision changed").data(json!({
@@ -337,7 +333,7 @@ mod access {
 
     fn quota_error(error: QuotaError, scope: Option<&QuotaScope>) -> Error {
         match error {
-            QuotaError::Store(error) => grant_error(error),
+            QuotaError::Store(error) => grant_error(&error),
             QuotaError::InvalidScope | QuotaError::InvalidTokens => invalid(),
             QuotaError::ReconfigureRequired => domain(
                 "mesh_quota_reconfigure_required",
@@ -885,7 +881,10 @@ mod access {
             .into_iter()
             .map(|quota| quota_wire(&state.grant, quota))
             .collect();
-        let source = store.grant_source(&key).await.map_err(grant_error)?;
+        let source = store
+            .grant_source(&key)
+            .await
+            .map_err(|e| grant_error(&e))?;
         let mut response = MeshPeerAccessResponse {
             version: 1,
             peer_id,
@@ -972,6 +971,10 @@ mod access {
         }
 
         #[tokio::test]
+        #[expect(
+            clippy::excessive_nesting,
+            reason = "baseline debt; split, do not copy"
+        )]
         async fn catalog_withdrawal_refreshes_acp_and_v1_peer_access() {
             let (config, fixture, dir) = CatalogFixture::config().await;
             let handle = crate::extension::handle_with_mesh_and_models(config);

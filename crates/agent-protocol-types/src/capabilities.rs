@@ -23,6 +23,10 @@ pub struct ControlAgentInfo {
 
 #[typeshare]
 #[derive(Debug, Clone, Serialize, Deserialize)]
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "baseline debt; split, do not copy"
+)]
 pub struct ControlTransportInfo {
     pub acp: bool,
     pub stdio: bool,
@@ -33,6 +37,10 @@ pub struct ControlTransportInfo {
 
 #[typeshare]
 #[derive(Debug, Clone, Serialize, Deserialize)]
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "baseline debt; split, do not copy"
+)]
 pub struct ControlFeatureInfo {
     pub mesh: bool,
     pub mesh_invites: bool,

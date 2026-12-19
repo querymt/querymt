@@ -492,6 +492,10 @@ impl LocalProfileCatalog {
     }
 }
 
+#[expect(
+    clippy::multiple_inherent_impl,
+    reason = "baseline debt; split, do not copy"
+)]
 impl ProfileCatalogBuilder {
     fn with_local_dirs(mut self, dirs: impl IntoIterator<Item = PathBuf>) -> Self {
         self.local_dirs.extend(dirs);
@@ -898,11 +902,13 @@ where
         Ok(())
     }
 
+    #[expect(clippy::large_futures, reason = "baseline debt; split, do not copy")]
     pub async fn active_runtime(&self) -> Result<Arc<ProfileRuntime>> {
         let profile_id = self.active_profile_id().await;
         self.runtime_for_profile(&profile_id).await
     }
 
+    #[expect(clippy::large_futures, reason = "baseline debt; split, do not copy")]
     pub async fn runtime_for_profile(&self, profile_id: &str) -> Result<Arc<ProfileRuntime>> {
         loop {
             if self.shutdown.load(Ordering::Acquire) {
@@ -973,6 +979,7 @@ where
         }
     }
 
+    #[expect(clippy::large_futures, reason = "baseline debt; split, do not copy")]
     pub async fn bind_session_to_profile(
         &self,
         session_id: impl Into<String>,
@@ -1024,6 +1031,7 @@ where
         Ok(())
     }
 
+    #[expect(clippy::large_futures, reason = "baseline debt; split, do not copy")]
     pub async fn session_binding(&self, session_id: &str) -> Option<SessionProfileBinding> {
         if let Some(binding) = self.session_bindings.lock().await.get(session_id).cloned() {
             return Some(binding);
@@ -1084,6 +1092,7 @@ where
     /// An existing binding to a profile that is still listed is never
     /// overwritten: if that profile merely fails to load, the error should
     /// surface instead of silently re-routing the session.
+    #[expect(clippy::large_futures, reason = "baseline debt; split, do not copy")]
     pub async fn adopt_unbound_session(
         &self,
         session_id: &str,
@@ -1443,10 +1452,12 @@ where
         ProfileRuntimeManager::set_active_profile(self, profile_id).await
     }
 
+    #[expect(clippy::large_futures, reason = "baseline debt; split, do not copy")]
     async fn active_runtime(&self) -> Result<Arc<ProfileRuntimeView>> {
         Ok(ProfileRuntimeManager::active_runtime(self).await?.view())
     }
 
+    #[expect(clippy::large_futures, reason = "baseline debt; split, do not copy")]
     async fn runtime_for_profile(&self, profile_id: &str) -> Result<Arc<ProfileRuntimeView>> {
         Ok(ProfileRuntimeManager::runtime_for_profile(self, profile_id)
             .await?
@@ -1471,10 +1482,12 @@ where
         ProfileRuntimeManager::set_session_binding(self, session_id, binding).await
     }
 
+    #[expect(clippy::large_futures, reason = "baseline debt; split, do not copy")]
     async fn session_binding(&self, session_id: &str) -> Option<SessionProfileBinding> {
         ProfileRuntimeManager::session_binding(self, session_id).await
     }
 
+    #[expect(clippy::large_futures, reason = "baseline debt; split, do not copy")]
     async fn adopt_unbound_session(
         &self,
         session_id: &str,

@@ -95,7 +95,7 @@ impl HistorySource {
                 .map(|epoch| epoch.unwrap_or(0)),
             None => self.journal.history_epoch(session_id).await,
         }
-        .map_err(|error| internal(session_id, error))
+        .map_err(|error| internal(session_id, &error))
     }
 }
 
@@ -125,11 +125,7 @@ pub fn history_changed(session_id: &str) -> Error {
     )
 }
 
-#[allow(
-    clippy::needless_pass_by_value,
-    reason = "generic over `ToString`; callers pass errors by value from `map_err`"
-)]
-pub fn internal(session_id: &str, message: impl ToString) -> Error {
+pub fn internal(session_id: &str, message: &dyn std::fmt::Display) -> Error {
     Error::internal_error().data(serde_json::json!({
         "message": message.to_string(),
         "sessionId": session_id,
@@ -154,7 +150,7 @@ impl Sessions {
             .history_store()
             .get_remote_session_bookmark(session_id)
             .await
-            .map_err(|error| internal(session_id, error))?;
+            .map_err(|error| internal(session_id, &error))?;
         if bookmark.is_some() {
             return Ok(HistorySource {
                 journal: runtime.config.event_sink.journal().clone(),
@@ -169,7 +165,7 @@ impl Sessions {
             .history_store()
             .get_session(session_id)
             .await
-            .map_err(|error| internal(session_id, error))?
+            .map_err(|error| internal(session_id, &error))?
             .is_some();
         if !exists {
             return Err(session_not_found(session_id));
@@ -213,7 +209,7 @@ impl Sessions {
             .history_store()
             .lookup_session_references(&ids)
             .await
-            .map_err(|error| internal("", error))?;
+            .map_err(|error| internal("", &error))?;
         let mut sessions = Vec::with_capacity(ids.len());
         for session_id in ids {
             let metadata = match references.remove(&session_id) {
@@ -333,7 +329,7 @@ impl Sessions {
                     &window,
                 )
                 .await
-                .map_err(|error| internal(session_id, error))?,
+                .map_err(|error| internal(session_id, &error))?,
                 None::<tokio::time::Instant>,
             ),
         };
@@ -390,7 +386,7 @@ impl Sessions {
             parsed.part,
         )
         .await
-        .map_err(|error| internal(session_id, error))?;
+        .map_err(|error| internal(session_id, &error))?;
         let Some(content) = content else {
             return Err(coded_error(
                 -32002,

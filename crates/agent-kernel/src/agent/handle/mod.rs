@@ -11,7 +11,10 @@ pub use ext_session_history::HistorySource;
 pub(crate) mod ext_session_ops;
 pub(crate) mod handoff_steps;
 #[cfg(any(test, feature = "test-support"))]
-#[cfg_attr(not(test), allow(unused_imports, dead_code))]
+#[cfg_attr(
+    not(test),
+    expect(unused_imports, dead_code, reason = "unused in some build configs")
+)]
 pub mod mcp_resume_tests;
 #[doc(hidden)]
 pub mod runtime_observation;

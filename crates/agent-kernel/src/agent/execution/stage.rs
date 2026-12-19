@@ -62,7 +62,10 @@ const _: () = assert!(size_of::<Stage>() <= 64);
 /// What a step returns: the next stage, or the end of the run.
 // `pub` under `test-support` for the turn tests of `querymt-agent-delegation`, `pub(crate)`
 // otherwise (DEV-108).
-#[cfg_attr(not(any(test, feature = "test-support")), expect(unreachable_pub))]
+#[cfg_attr(
+    not(any(test, feature = "test-support")),
+    expect(unreachable_pub, reason = "pub for test-support users")
+)]
 pub type Step = ControlFlow<CycleOutcome, Stage>;
 
 /// The step that ends the run as cancelled.
@@ -104,7 +107,10 @@ pub(crate) struct Run<'a> {
 /// to every caller's stack frame).
 // `pub` under `test-support` for the turn tests of `querymt-agent-delegation`, `pub(crate)`
 // otherwise (DEV-108).
-#[cfg_attr(not(any(test, feature = "test-support")), expect(unreachable_pub))]
+#[cfg_attr(
+    not(any(test, feature = "test-support")),
+    expect(unreachable_pub, reason = "pub for test-support users")
+)]
 pub fn run_turn<'a>(
     config: &'a KernelContext,
     env: &'a TurnEnv,

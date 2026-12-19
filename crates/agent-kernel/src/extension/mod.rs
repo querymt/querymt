@@ -173,12 +173,26 @@ mod router;
 mod runtime;
 mod schedule_control;
 #[cfg(any(test, feature = "test-support"))]
-#[cfg_attr(not(test), allow(dead_code, unused_imports))]
+#[cfg_attr(
+    not(test),
+    expect(clippy::allow_attributes, reason = "fires in some build configs only")
+)]
+#[cfg_attr(
+    not(test),
+    allow(dead_code, unused_imports, reason = "unused in some build configs")
+)]
 pub mod scripted_commands_tests;
 #[cfg(test)]
 mod scripted_stage_handler_tests;
 #[cfg(any(test, feature = "test-support"))]
-#[cfg_attr(not(test), allow(dead_code, unused_imports))]
+#[cfg_attr(
+    not(test),
+    expect(clippy::allow_attributes, reason = "fires in some build configs only")
+)]
+#[cfg_attr(
+    not(test),
+    allow(dead_code, unused_imports, reason = "unused in some build configs")
+)]
 pub mod scripted_stage_tests;
 mod session_endpoint;
 mod session_host;

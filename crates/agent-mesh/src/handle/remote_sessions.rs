@@ -34,7 +34,10 @@ fn delegate_owner_call_error(error: Error, session_id: &str) -> Error {
     }
 }
 
-#[allow(async_fn_in_trait)]
+#[expect(
+    async_fn_in_trait,
+    reason = "workspace-internal trait; no `Send` bound needed"
+)]
 pub trait RemoteSessionsExt {
     /// Find a `RemoteNodeManager` by its stable node id (PeerId string).
     ///

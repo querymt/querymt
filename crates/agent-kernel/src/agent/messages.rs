@@ -93,7 +93,7 @@ pub struct Cancel {
     pub authority: TurnAuthority,
 }
 
-#[allow(non_upper_case_globals)]
+#[expect(non_upper_case_globals, reason = "constant named after its type")]
 pub const Cancel: Cancel = Cancel {
     authority: TurnAuthority::Local,
 };
@@ -233,7 +233,7 @@ pub struct GetRuntimeStatus {
     pub authority: TurnAuthority,
 }
 
-#[allow(non_upper_case_globals)]
+#[expect(non_upper_case_globals, reason = "constant named after its type")]
 pub const GetRuntimeStatus: GetRuntimeStatus = GetRuntimeStatus {
     authority: TurnAuthority::Local,
 };

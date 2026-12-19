@@ -13,7 +13,7 @@ use super::*;
 
 struct SlashWorktreeFixture {
     handle: AgentRuntime,
-    #[allow(dead_code)]
+    #[expect(dead_code, reason = "unused in some build configs")]
     service: std::sync::Arc<crate::worktree::WorkspaceService>,
     storage: std::sync::Arc<crate::session::sqlite_storage::SqliteStorage>,
     repo: tempfile::TempDir,

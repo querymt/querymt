@@ -178,3 +178,38 @@
 - Draw diagrams (flows, sequences, state machines, architecture) as ` ```mermaid `
   code blocks, never as ASCII art or box drawings. This applies to docs, OpenSpec
   artifacts and Markdown in general; `docs/mkdocs.yml` renders mermaid.
+
+## Lint Guardrails
+
+The 20 agent packages (`querymt-agent*`) keep their functions, types and attributes small
+through clippy lints, so a feature does not grow into one unreviewable blob. `cargo cl-<pkg>`
+and the Clippy job of `test-agent.yml` run them with `-D warnings`; a new violation fails the
+pull request.
+
+- Each package's `src/lib.rs` starts with the lint block; its `clippy.toml` holds the
+  thresholds: `too-many-lines-threshold` (200 in `agent`, `-acp`, `-delegation`, `-index`,
+  `-kernel`, `-knowledge`, `-mesh`, `-sqlite`; 150 elsewhere), `excessive-nesting-threshold`
+  (6), and `inherent-impl-lint-scope = "file"` (an `impl` split over files is fine, two in
+  one file are not). Never raise a threshold: split the code. When a package has no
+  `too_many_lines` suppression left, lower its threshold to 150.
+- Checked in production code (not in `cfg(test)` builds): `too_many_lines`,
+  `excessive_nesting`, `large_futures`, `struct_excessive_bools`, `fn_params_excessive_bools`.
+  Checked everywhere: `multiple_inherent_impl`, `allow_attributes`,
+  `allow_attributes_without_reason`, `dbg_macro`, `todo`. `too_many_arguments` (the default
+  limit of 7) is `forbid`den in the packages that have no suppression left, so a new one is a
+  compile error there; `querymt-agent-core` cannot (`mockall` generates an `allow`).
+- Fix the code. Suppress only with `#[expect(<lint>, reason = "..")]`, never `#[allow]`: an
+  `expect` fails the build once the code no longer needs it, so the suppressions only
+  shrink. The existing ones say `baseline debt; split, do not copy`; they are the list to
+  work down, and a PR that fixes one removes its attribute. Do not add one to new code.
+- A lint that fires in some build configurations only (feature sets, test versus non-test)
+  cannot be an `expect`: it would be unfulfilled in the others. Use
+  `#[allow(<lint>, reason = "..")]` and put `#[expect(clippy::allow_attributes, reason = "..")]`
+  next to it, under the same `cfg_attr` condition; on a `use` also `clippy::useless_attribute`;
+  on an item that derives, one `#![expect(clippy::allow_attributes, ..)]` on the module,
+  because `derive` copies the `allow` onto its generated impls.
+- Only the configurations CI runs are held to zero warnings (`cargo cl-<pkg>`, which use the
+  features of `.cargo/config.toml`). Another feature set, such as `querymt-agent` with
+  `--no-default-features`, can report an unfulfilled `expect` for `large_futures`.
+- `scripts/check-agent-kernel.py` does not count lint attributes (or the comments above them)
+  in the kernel's line budget.

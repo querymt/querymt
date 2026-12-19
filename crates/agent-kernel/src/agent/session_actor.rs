@@ -1228,6 +1228,10 @@ impl Message<SetLlmConfig> for SessionActor {
     }
 }
 
+#[expect(
+    clippy::multiple_inherent_impl,
+    reason = "baseline debt; split, do not copy"
+)]
 impl SessionActor {
     fn apply_control_state(&mut self, state: SessionControlState) -> SessionControlState {
         self.mode = state.active_mode;
@@ -2007,6 +2011,10 @@ impl PeerInteractionScope<'_> {
     }
 }
 
+#[expect(
+    clippy::multiple_inherent_impl,
+    reason = "baseline debt; split, do not copy"
+)]
 impl SessionActor {
     async fn lock_peer_interactions(
         &self,
@@ -2540,6 +2548,10 @@ impl Message<SubmitSessionInput> for SessionActor {
     }
 }
 
+#[expect(
+    clippy::multiple_inherent_impl,
+    reason = "baseline debt; split, do not copy"
+)]
 impl SessionActor {
     /// Withdraw `input_id` from the active run's steering inbox, if the run
     /// has not taken it yet and `authority` controls the run (as for a
@@ -2745,6 +2757,10 @@ async fn wait_for_prompt_reply(
         .map_err(|_| AgentError::Internal("prompt execution dropped".into()))?
 }
 
+#[expect(
+    clippy::multiple_inherent_impl,
+    reason = "baseline debt; split, do not copy"
+)]
 impl SessionActor {
     async fn enqueue_prompt(
         &mut self,
@@ -2817,6 +2833,10 @@ impl SessionActor {
 // 3. Emits ScheduledExecutionCompleted / ScheduledExecutionFailed terminal
 //    events so the SchedulerActor can correlate cycle outcomes.
 
+#[expect(
+    clippy::multiple_inherent_impl,
+    reason = "baseline debt; split, do not copy"
+)]
 impl TurnAuthority {
     /// The authority a stored origin runs under. A peer's turn needs the
     /// provider route of the mesh; without one there is no peer to admit.
@@ -2837,6 +2857,10 @@ impl TurnAuthority {
     }
 }
 
+#[expect(
+    clippy::multiple_inherent_impl,
+    reason = "baseline debt; split, do not copy"
+)]
 impl SessionActor {
     fn emit_scheduled_admission_failure(&self, msg: &ScheduledPrompt, error: &AgentError) {
         self.config.emit_event(
@@ -3365,6 +3389,11 @@ fn execute_prompt_inner(
     ))
 }
 
+#[expect(
+    clippy::excessive_nesting,
+    clippy::too_many_lines,
+    reason = "baseline debt; split, do not copy"
+)]
 async fn execute_prompt_inner_unboxed(
     exec: DetachedPromptExecution,
     authority: &TurnAuthority,
@@ -8503,7 +8532,11 @@ mod tests {
 /// [`announce_reported_window`] for the tests of `querymt-agent-providers`.
 #[cfg(any(test, feature = "test-support"))]
 // Reason: a test-support wrapper after the test module, so the kernel check counts no line of it (DEV-140).
-#[allow(clippy::items_after_test_module)]
+#[expect(clippy::allow_attributes, reason = "fires in some build configs only")]
+#[allow(
+    clippy::items_after_test_module,
+    reason = "test-support item after the test mod"
+)]
 pub async fn announce_reported_window_for_tests(
     config: &KernelContext,
     session_id: &str,

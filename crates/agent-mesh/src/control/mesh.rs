@@ -252,7 +252,8 @@ fn map_invite_record(record: &crate::invite::InviteRecord) -> MeshInviteInfo {
     }
 }
 
-#[allow(unused_variables)] // `agent` is read with some feature sets only
+#[expect(clippy::allow_attributes, reason = "fires in some build configs only")]
+#[allow(unused_variables, reason = "unused in some build configs")] // `agent` is read with some feature sets only
 pub async fn status(agent: &AgentRuntime) -> MeshStatusInfo {
     {
         if let Some(mesh) = agent.mesh() {

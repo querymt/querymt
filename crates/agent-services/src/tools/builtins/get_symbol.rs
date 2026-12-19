@@ -281,7 +281,10 @@ impl ContextMode {
     }
 }
 
-#[allow(clippy::too_many_arguments)]
+#[expect(
+    clippy::too_many_arguments,
+    reason = "baseline debt; use a parameter struct"
+)]
 fn render_symbol_result(
     path: &Path,
     content: &str,
@@ -325,7 +328,11 @@ fn render_symbol_result(
     output.join("\n\n")
 }
 
-#[allow(clippy::too_many_arguments)]
+#[expect(clippy::allow_attributes, reason = "fires in some build configs only")]
+#[allow(
+    clippy::too_many_arguments,
+    reason = "baseline debt; use a parameter struct"
+)]
 fn render_single_symbol(
     content: &str,
     symbol_index: &SymbolIndex,

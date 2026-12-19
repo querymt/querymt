@@ -79,6 +79,10 @@ mod tests {
     ///
     /// GREEN: After fix, this test should PASS (only one actor created)
     #[tokio::test]
+    #[expect(
+        clippy::excessive_nesting,
+        reason = "baseline debt; split, do not copy"
+    )]
     async fn test_concurrent_load_same_session_with_registry_creates_only_one_actor() {
         let (materializer, registry, _config, _temp_dir) = create_test_setup().await;
 
@@ -185,6 +189,10 @@ mod tests {
     /// This tests the edge case where multiple callers all see an empty registry,
     /// but the single-flight lock ensures only one materializes the actor.
     #[tokio::test]
+    #[expect(
+        clippy::excessive_nesting,
+        reason = "baseline debt; split, do not copy"
+    )]
     async fn test_concurrent_load_same_session_without_prior_registration_creates_only_one_actor() {
         let (materializer, registry, _config, _temp_dir) = create_test_setup().await;
 
@@ -317,6 +325,10 @@ mod tests {
     /// This is the counter-test: while same-session should be single-flight,
     /// different sessions should proceed independently in parallel.
     #[tokio::test]
+    #[expect(
+        clippy::excessive_nesting,
+        reason = "baseline debt; split, do not copy"
+    )]
     async fn test_concurrent_load_different_sessions_create_different_actors() {
         let (materializer, registry, _config, _temp_dir) = create_test_setup().await;
 

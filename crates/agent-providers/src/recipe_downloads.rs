@@ -285,7 +285,10 @@ async fn fetch_pinned_provider(
         })
 }
 
-#[allow(clippy::too_many_arguments)]
+#[expect(
+    clippy::too_many_arguments,
+    reason = "baseline debt; use a parameter struct"
+)]
 async fn run_download(
     ctx: DownloadContext,
     downloader: Arc<dyn Downloader>,

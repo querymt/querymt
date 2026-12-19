@@ -168,6 +168,10 @@ pub enum OAuthStatus {
 /// Auth status entry for a single provider.
 #[typeshare]
 #[derive(Debug, Clone, Serialize, Deserialize)]
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "baseline debt; split, do not copy"
+)]
 pub struct AuthProviderStatus {
     pub provider: String,
     pub display_name: String,
@@ -373,6 +377,10 @@ const OAUTH_CALLBACK_HOST: &str = "127.0.0.1";
 
 // ── OAuthService methods ──────────────────────────────────────────────────────
 
+#[expect(
+    clippy::multiple_inherent_impl,
+    reason = "baseline debt; split, do not copy"
+)]
 impl OAuthService {
     // ── auth_status ───────────────────────────────────────────────────────
 

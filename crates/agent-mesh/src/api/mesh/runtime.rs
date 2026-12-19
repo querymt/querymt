@@ -6,7 +6,6 @@ use tokio::sync::OnceCell;
 
 use super::runtime_config::{MeshRuntimeConfig, from_toml_config};
 use crate::MeshRuntimeHandle;
-use querymt_agent_config::config::MeshTomlConfig;
 
 use super::types::MeshSpec;
 
@@ -103,31 +102,13 @@ fn runtime_config_label(config: &MeshRuntimeConfig) -> String {
 }
 
 fn runtime_config_from_spec(spec: MeshSpec) -> Result<MeshRuntimeConfig> {
-    let cfg: MeshTomlConfig = spec.into_toml();
-    let access = cfg.access_config();
-    from_toml_config(
-        cfg.enabled,
-        cfg.transport,
-        cfg.discovery,
-        cfg.listen,
-        cfg.peers.into_iter().map(|p| p.addr).collect(),
-        cfg.request_timeout_secs,
-        cfg.stream_reconnect_grace_secs,
-        cfg.identity_file,
-        cfg.invite,
-        cfg.node_name,
-        cfg.auto_fallback,
-        cfg.lan,
-        cfg.iroh,
-        cfg.iroh_gso,
-        cfg.iroh_dns,
-        access,
-    )
+    from_toml_config(spec.into_toml())
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use querymt_agent_config::config::MeshTomlConfig;
 
     #[test]
     fn toml_lan_access_and_trust_scopes_reach_the_runtime_config() {

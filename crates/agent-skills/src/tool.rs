@@ -799,9 +799,9 @@ mod tests {
         .unwrap();
     }
 
-    fn bind_tool(catalog: SkillCatalog, workspace: PathBuf) -> SkillTool {
+    fn bind_tool(catalog: SkillCatalog, workspace: &Path) -> SkillTool {
         Arc::new(catalog).bind(
-            Some(&workspace),
+            Some(workspace),
             querymt_agent_kernel::agent::core::McpToolState::empty(),
             Default::default(),
             Default::default(),
@@ -813,7 +813,7 @@ mod tests {
         permissions: Arc<SkillPermissions>,
         sources: Vec<SkillSource>,
         include_external: bool,
-        fallback: PathBuf,
+        fallback: &Path,
     ) -> SkillTool {
         bind_tool(
             SkillCatalog::from_parts(
@@ -821,7 +821,7 @@ mod tests {
                 permissions,
                 sources,
                 include_external,
-                fallback.clone(),
+                fallback.to_path_buf(),
             ),
             fallback,
         )
@@ -838,7 +838,7 @@ mod tests {
             permissions,
             sources,
             include_external,
-            PathBuf::from("."),
+            Path::new("."),
         )
     }
 
@@ -860,16 +860,16 @@ mod tests {
         new_tool(registry, permissions, sources, true)
     }
 
-    fn names_from_definition(definition: querymt::chat::Tool) -> Vec<String> {
-        listed_skill_ids(&definition)
+    fn names_from_definition(definition: &querymt::chat::Tool) -> Vec<String> {
+        listed_skill_ids(definition)
     }
 
     fn enum_of(tool: &SkillTool) -> Vec<String> {
-        names_from_definition(tool.definition())
+        names_from_definition(&tool.definition())
     }
 
     fn enum_for_cwd(tool: &SkillTool, cwd: &Path) -> Vec<String> {
-        names_from_definition(rebound(tool, cwd).definition())
+        names_from_definition(&rebound(tool, cwd).definition())
     }
 
     async fn call_named_with_context(
@@ -907,7 +907,7 @@ mod tests {
             Arc::new(SkillPermissions::default()),
             vec![SkillSource::Project(fallback.path().join(".qmt/skills"))],
             true,
-            fallback.path().to_path_buf(),
+            fallback.path(),
         );
 
         assert_eq!(enum_for_cwd(&tool, workspace_a.path()), vec!["only-a"]);
@@ -954,7 +954,7 @@ mod tests {
             Arc::new(SkillPermissions::default()),
             vec![SkillSource::Project(fallback.path().join(".qmt/skills"))],
             true,
-            fallback.path().to_path_buf(),
+            fallback.path(),
         ));
         assert_eq!(enum_for_cwd(&tool, workspace_a.path()), vec!["shared"]);
         assert_eq!(enum_for_cwd(&tool, workspace_b.path()), vec!["shared"]);
@@ -1010,13 +1010,13 @@ mod tests {
             Arc::new(SkillPermissions::default()),
             vec![SkillSource::Project(fallback.path().join(".qmt/skills"))],
             true,
-            fallback.path().to_path_buf(),
+            fallback.path(),
         );
 
         assert_eq!(enum_of(&tool), vec!["builder-skill"]);
         assert_eq!(enum_for_cwd(&tool, session.path()), vec!["session-skill"]);
         assert_eq!(
-            names_from_definition(tool.definition()),
+            names_from_definition(&tool.definition()),
             vec!["builder-skill"]
         );
     }
@@ -1053,7 +1053,7 @@ mod tests {
             Arc::new(SkillPermissions::default()),
             sources,
             true,
-            fallback.path().to_path_buf(),
+            fallback.path(),
         );
 
         let expected = vec!["configured-only".to_string(), "shared".to_string()];
@@ -1090,7 +1090,7 @@ mod tests {
             Arc::new(SkillPermissions::default()),
             sources,
             false,
-            fallback.path().to_path_buf(),
+            fallback.path(),
         );
 
         assert_eq!(
@@ -1120,7 +1120,7 @@ mod tests {
             Arc::new(SkillPermissions::default()),
             vec![SkillSource::Project(fallback.path().join(".qmt/skills"))],
             true,
-            fallback.path().to_path_buf(),
+            fallback.path(),
         );
 
         // Two tools bound to different workspaces of the same catalog, each
@@ -1132,10 +1132,7 @@ mod tests {
         };
 
         let definition = definition_for(workspace_a.path());
-        assert_eq!(
-            names_from_definition(definition.clone()),
-            vec!["registry-a"]
-        );
+        assert_eq!(names_from_definition(&definition), vec!["registry-a"]);
         let validator = jsonschema::validator_for(&definition.function.parameters).unwrap();
         assert!(validator.validate(&json!({"name": "registry-a"})).is_ok());
         // No enum: names outside the snapshot reach the tool, which refreshes.
@@ -1143,7 +1140,7 @@ mod tests {
         assert!(validator.validate(&json!({})).is_err(), "name is required");
 
         assert_eq!(
-            names_from_definition(definition_for(workspace_b.path())),
+            names_from_definition(&definition_for(workspace_b.path())),
             vec!["registry-b"]
         );
     }
@@ -1165,7 +1162,7 @@ mod tests {
             Arc::new(SkillPermissions::default()),
             vec![SkillSource::Project(bound.path().join(".qmt/skills"))],
             true,
-            bound.path().to_path_buf(),
+            bound.path(),
         );
         assert!(enum_of(&tool).is_empty());
 
@@ -1195,7 +1192,7 @@ mod tests {
             Arc::new(SkillPermissions::default()),
             vec![SkillSource::Project(fallback.path().join(".qmt/skills"))],
             true,
-            fallback.path().to_path_buf(),
+            fallback.path(),
         );
         assert_eq!(enum_for_cwd(&tool, workspace_a.path()), vec!["a-first"]);
         assert_eq!(enum_for_cwd(&tool, workspace_b.path()), vec!["b-only"]);
@@ -1402,6 +1399,10 @@ Body
     /// complete, internally consistent registry snapshot, with no poisoned
     /// lock failures.
     #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+    #[expect(
+        clippy::excessive_nesting,
+        reason = "baseline debt; split, do not copy"
+    )]
     async fn test_concurrent_definition_and_call_are_consistent() {
         let dir = TempDir::new().unwrap();
         write_skill(dir.path(), "alpha", "Alpha skill");
@@ -1563,7 +1564,7 @@ Body
             PathBuf::from("."),
         )
         .with_discovery_fn(discovery_fn);
-        let tool = bind_tool(catalog, PathBuf::from("."));
+        let tool = bind_tool(catalog, Path::new("."));
 
         // First refresh publishes the initial snapshot.
         assert_eq!(enum_of(&tool), vec!["healthy".to_string()]);
@@ -1811,7 +1812,7 @@ Body
         let tool = mcp_tool(catalog, mcp_state(&h, &["docs"]).await, Default::default());
         let def = tool.definition();
         assert_eq!(
-            names_from_definition(def.clone()),
+            names_from_definition(&def),
             vec!["docs.triage", "local-one"]
         );
         let d = &def.function.description;
@@ -1915,7 +1916,7 @@ Body
             Arc::clone(&catalog).bind(Some(&ws), state, Default::default(), Default::default());
 
         let def = tool.definition();
-        assert_eq!(names_from_definition(def.clone()), vec!["docs.triage"]);
+        assert_eq!(names_from_definition(&def), vec!["docs.triage"]);
         assert!(def.function.description.contains("Local wins"));
         assert!(!def.function.description.contains("MCP server"));
         let out = call_named(&tool, "docs.triage").await.unwrap();
@@ -2199,7 +2200,7 @@ Body
                 true,
                 PathBuf::from("."),
             ),
-            PathBuf::from("."),
+            Path::new("."),
         );
         let out = call_named(&tool, "evil").await.unwrap();
         assert_eq!(out.matches("</skill_content>").count(), 1, "{out}");
@@ -2545,7 +2546,7 @@ Body
                 true,
                 PathBuf::from("."),
             ),
-            PathBuf::from("."),
+            Path::new("."),
         )
     }
 
@@ -2701,7 +2702,7 @@ Body
                 true,
                 PathBuf::from("."),
             ),
-            PathBuf::from("."),
+            Path::new("."),
         )
     }
 
@@ -2766,7 +2767,7 @@ Body
                 true,
                 PathBuf::from("."),
             ),
-            PathBuf::from("."),
+            Path::new("."),
         );
 
         let out = call_file(&tool, "inner", "notes.md").await.unwrap();

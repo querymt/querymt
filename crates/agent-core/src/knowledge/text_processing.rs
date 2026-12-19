@@ -53,6 +53,7 @@ const ENGLISH: DetectedLanguage = DetectedLanguage {
 /// Only languages that have BOTH a stop-words list AND a Snowball stemmer
 /// get full support. Languages with only stopwords get stopword filtering
 /// but no stemming. Languages with neither fall back to English.
+#[expect(clippy::too_many_lines, reason = "baseline debt; split, do not copy")]
 fn whatlang_to_nlp(lang: whatlang::Lang) -> DetectedLanguage {
     use whatlang::Lang;
     match lang {

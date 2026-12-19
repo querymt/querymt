@@ -139,6 +139,10 @@ impl fmt::Display for ManagedBranch {
     }
 }
 
+#[expect(
+    clippy::multiple_inherent_impl,
+    reason = "baseline debt; split, do not copy"
+)]
 impl ManagedBranch {
     /// Wrap an existing branch name loaded from durable storage.
     pub fn from_raw(value: impl Into<String>) -> Self {
@@ -267,6 +271,10 @@ impl WorkspaceLifecycle {
     }
 }
 
+#[expect(
+    clippy::multiple_inherent_impl,
+    reason = "baseline debt; split, do not copy"
+)]
 impl WorkspaceLifecycle {
     /// Whether execution in the workspace has been retired for good: archived,
     /// or on its way to / already past removal. The owner session is read-only.

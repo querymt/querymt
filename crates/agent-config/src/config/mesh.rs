@@ -20,7 +20,7 @@ pub struct MeshPeerConfig {
 /// Discovery strategy for the libp2p swarm.
 ///
 /// In TOML: `discovery = "mdns"` | `"kademlia"` | `"none"`.
-#[derive(Debug, Clone, Deserialize, Serialize, JsonSchema, PartialEq, Eq, Default)]
+#[derive(Debug, Clone, Copy, Deserialize, Serialize, JsonSchema, PartialEq, Eq, Default)]
 #[serde(rename_all = "lowercase")]
 pub enum MeshDiscoveryConfig {
     /// Zero-config local-network discovery (mDNS multicast).
@@ -35,7 +35,7 @@ pub enum MeshDiscoveryConfig {
 /// Transport layer for the libp2p swarm.
 ///
 /// In TOML: `transport = "lan"` | `"iroh"`.
-#[derive(Debug, Clone, Deserialize, Serialize, JsonSchema, PartialEq, Eq, Default)]
+#[derive(Debug, Clone, Copy, Deserialize, Serialize, JsonSchema, PartialEq, Eq, Default)]
 #[serde(rename_all = "lowercase")]
 pub enum MeshTransportConfig {
     /// Traditional TCP + QUIC + Noise + Yamux (LAN-optimised, default).

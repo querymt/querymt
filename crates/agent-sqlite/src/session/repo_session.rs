@@ -79,6 +79,10 @@ impl SqliteSessionRepository {
     }
 }
 
+#[expect(
+    clippy::multiple_inherent_impl,
+    reason = "baseline debt; split, do not copy"
+)]
 impl SqliteSessionRepository {
     /// Create a session row; when `intent` is present the durable
     /// pending-isolation barrier is written in the same transaction.

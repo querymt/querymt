@@ -77,7 +77,7 @@ impl SessionRuntimeStatus {
         }
     }
 
-    #[allow(non_upper_case_globals)]
+    #[expect(non_upper_case_globals, reason = "constant named after its type")]
     pub const Idle: Self = Self {
         phase: SessionRuntimePhase::Idle,
         active_run_id: None,
@@ -89,7 +89,7 @@ impl SessionRuntimeStatus {
         delegation_activity: Vec::new(),
     };
 
-    #[allow(non_upper_case_globals)]
+    #[expect(non_upper_case_globals, reason = "constant named after its type")]
     pub const Running: Self = Self {
         phase: SessionRuntimePhase::Model,
         active_run_id: None,
@@ -101,7 +101,7 @@ impl SessionRuntimeStatus {
         delegation_activity: Vec::new(),
     };
 
-    #[allow(non_upper_case_globals)]
+    #[expect(non_upper_case_globals, reason = "constant named after its type")]
     pub const Waiting: Self = Self {
         phase: SessionRuntimePhase::Waiting,
         active_run_id: None,
@@ -113,7 +113,7 @@ impl SessionRuntimeStatus {
         delegation_activity: Vec::new(),
     };
 
-    #[allow(non_upper_case_globals)]
+    #[expect(non_upper_case_globals, reason = "constant named after its type")]
     pub const CancelRequested: Self = Self {
         phase: SessionRuntimePhase::CancelRequested,
         active_run_id: None,

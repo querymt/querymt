@@ -874,6 +874,7 @@ pub async fn build_delegate_handle(
 
 /// [`build_delegate_handle`] that can run isolated delegations: it shares the
 /// given managed-workspace service.
+#[expect(clippy::too_many_lines, reason = "baseline debt; split, do not copy")]
 pub async fn build_delegate_handle_in(
     behavior: DelegateBehavior,
     shared_store: Arc<dyn SessionStore>,
@@ -1140,7 +1141,10 @@ pub async fn build_delegate_handle_in(
     // Leak the TempDir so its contents survive the test
     std::mem::forget(delegate_temp_dir);
 
-    #[cfg_attr(not(test), allow(unused_mut))]
+    #[cfg_attr(
+        not(test),
+        expect(unused_mut, reason = "mutated in some build configs only")
+    )]
     let mut extensions = session_start_stages
         .map(|stages| stages.factories())
         .unwrap_or_default();
