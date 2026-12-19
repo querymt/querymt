@@ -220,7 +220,7 @@ fn generate_streaming_with_tools_inner<'m>(
         model,
         cfg.effective_thinking_budget(),
         result,
-        state.max_tokens,
+        max_tokens,
     );
 
     let kept = state.holder.kept();
