@@ -462,19 +462,27 @@ fn resolve_core(
 /// the caller loads just that part; see [`HfModelFiles::first_part_only`].
 ///
 /// `revision` pins the files to that branch, tag or commit: a `File` selector is then not sent
-/// to Hugging Face at all, and a resolved tag is fetched at that revision. With `HF_HUB_OFFLINE`
+/// to Hugging Face at all. A quantization tag cannot be pinned: Hugging Face's manifest endpoint
+/// resolves a tag only at the repository's default branch, so the file it names, and its split
+/// parts, may not exist at `revision`; a tag with a revision is refused. With `HF_HUB_OFFLINE`
 /// ([`crate::hf_hub_offline`]) nothing asks the Hub: a tag uses its remembered answer.
 pub fn resolve_hf_model(
     model: &HfModelRef,
     first_part_only: bool,
     revision: Option<&str>,
 ) -> Result<HfModelFiles, ModelRefError> {
-    if let (Some(revision), HfSelector::File(file)) = (revision, &model.selector) {
-        return Ok(HfModelFiles {
-            repo: model.repo.clone(),
-            revision: Some(revision.to_string()),
-            files: split_parts(file),
-        });
+    match (revision, &model.selector) {
+        (Some(revision), HfSelector::File(file)) => {
+            return Ok(HfModelFiles {
+                repo: model.repo.clone(),
+                revision: Some(revision.to_string()),
+                files: split_parts(file),
+            });
+        }
+        (Some(revision), HfSelector::Tag(tag)) => {
+            return Err(tag_with_revision(model, tag, revision));
+        }
+        (None, _) => {}
     }
     let endpoint = std::env::var("HF_ENDPOINT")
         .ok()
@@ -487,18 +495,23 @@ pub fn resolve_hf_model(
     } else {
         &HubLookup
     };
-    let mut files = resolve_core(
+    resolve_core(
         model,
         &endpoint,
         token.as_deref(),
         records.as_deref(),
         lookup,
         first_part_only,
-    )?;
-    if let Some(revision) = revision {
-        files.revision = Some(revision.to_string());
-    }
-    Ok(files)
+    )
+}
+
+fn tag_with_revision(model: &HfModelRef, tag: &str, revision: &str) -> ModelRefError {
+    let repo = &model.repo;
+    ModelRefError::Invalid(format!(
+        "the quantization tag '{tag}' of {repo} cannot be fetched at revision '{revision}': \
+         Hugging Face resolves tags only at the default branch. Name the file instead \
+         ({repo}:<path>.gguf) to pin it, or unset `revision`"
+    ))
 }
 
 /// Fetch every file of `files` in order with `fetch`, all at `files.revision`. Returns the path of
@@ -1546,6 +1559,23 @@ mod tests {
         let files = resolve_hf_model(&file_ref(REPO, PART2), false, Some("29b3d2c3")).unwrap();
         assert_eq!(files.files, [PART1, PART2]);
         assert_eq!(files.revision.as_deref(), Some("29b3d2c3"));
+    }
+
+    /// Hugging Face resolves a tag only at the default branch: the file it names at another
+    /// revision is a guess, so a tag with a revision is refused before anything is asked.
+    #[test]
+    fn a_tag_with_a_revision_is_refused() {
+        let err =
+            resolve_hf_model(&tag_ref(REPO, "UD-Q5_K_M"), false, Some("29b3d2c3")).unwrap_err();
+        let ModelRefError::Invalid(message) = err else {
+            panic!("expected Invalid, got {err:?}");
+        };
+        assert!(
+            message.contains("UD-Q5_K_M")
+                && message.contains("29b3d2c3")
+                && message.contains("Name the file"),
+            "{message}"
+        );
     }
 
     #[test]

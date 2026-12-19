@@ -486,7 +486,7 @@ Wraps [llama.cpp](https://github.com/ggerganov/llama.cpp). Supports GGUF models,
 | Option | Type | Description |
 |---|---|---|
 | `model` | string | Local GGUF path, a Hugging Face file `owner/repo:path/file.gguf`, or a Hugging Face quantization tag `owner/repo:Q4_K_M`. See [Model references](#model-references) |
-| `revision` | string | Hugging Face revision (branch, tag or commit) every Hugging Face file of the config is fetched at: `model`, `shards`, `mmproj_path`, `speculative.model` and the projector found in the model's repository. Unset: the repository default. A recipe sets it from `[model] revision` |
+| `revision` | string | Hugging Face revision (branch, tag or commit) every Hugging Face file of the config is fetched at: `model`, `shards`, `mmproj_path`, `speculative.model` and the projector found in the model's repository. Unset: the repository default. A quantization tag (`owner/repo:Q4_K_M`) cannot be combined with it, because Hugging Face resolves tags only at the default branch: name the file instead. A recipe sets it from `[model] revision` |
 | `n_ctx` | integer | Context window size in tokens. Unset, the fit picks it: the model's trained size when that fits free memory, else the largest size that fits. When no fit runs (`fit = false`, or `n_gpu_layers`, a device placement option or a `speculative.model` sidecar is set), the load logs a warning and each request sizes its context to the prompt plus `max_tokens`, up to the model's trained size. The window the provider reports to the agent is the configured or fitted size |
 | `n_gpu_layers` | integer | Layers to offload to GPU. `0` = CPU only, `99` = all layers |
 | `flash_attention` | string | `"auto"` \| `"enabled"` \| `"disabled"` |
