@@ -125,6 +125,28 @@ impl ReasoningFormat {
         }
     }
 
+    /// How much of `text`, the start of a reasoning block, belongs to the block's opening
+    /// rather than to its reasoning; `None` while a partial stream cannot tell yet.
+    ///
+    /// Gemma's block opens with `<|channel>thought` and whitespace, as llama.cpp's gemma4
+    /// parser reads it (`channel_start + "thought" + space`); the open tag is matched
+    /// alone, so the channel name and whitespace are cut here, however the stream splits.
+    fn block_header_len(self, text: &str, is_partial: bool) -> Option<usize> {
+        const CHANNEL: &str = "thought";
+        if !matches!(self, Self::GemmaChannel { .. }) {
+            return Some(0);
+        }
+        match text.strip_prefix(CHANNEL) {
+            Some(rest) => {
+                let space = rest.len() - rest.trim_start().len();
+                // More whitespace may follow.
+                (!is_partial || space < rest.len()).then_some(CHANNEL.len() + space)
+            }
+            None if is_partial && CHANNEL.starts_with(text) => None,
+            None => Some(0),
+        }
+    }
+
     fn initial_state(self, starts_in_thinking: bool, pending: &mut String) -> ThinkingState {
         if starts_in_thinking {
             if let Self::GemmaChannel {
@@ -744,6 +766,9 @@ struct ThinkingStreamParser {
     state: ThinkingState,
     pending: String,
     reasoning_format: ReasoningFormat,
+    /// A reasoning block has opened and its header ([`ReasoningFormat::block_header_len`])
+    /// is not cut yet.
+    at_block_start: bool,
 }
 
 #[derive(Debug, Clone, Copy, Default, Eq, PartialEq)]
@@ -764,6 +789,7 @@ impl ThinkingStreamParser {
             state,
             pending,
             reasoning_format,
+            at_block_start: state == ThinkingState::Thinking,
         }
     }
 
@@ -775,6 +801,16 @@ impl ThinkingStreamParser {
         let tool_tag = self.reasoning_format.tool_calls_tag();
 
         loop {
+            if self.state == ThinkingState::Thinking && self.at_block_start {
+                let Some(header) = self
+                    .reasoning_format
+                    .block_header_len(&self.pending, is_partial)
+                else {
+                    break;
+                };
+                self.pending.drain(..header);
+                self.at_block_start = false;
+            }
             match self.state {
                 ThinkingState::Content => match first_marker(&self.pending, open_tag, tool_tag) {
                     Some((pos, Marker::Tag)) => {
@@ -784,6 +820,7 @@ impl ThinkingStreamParser {
                         }
                         self.pending.drain(..pos + open_tag.len());
                         self.state = ThinkingState::Thinking;
+                        self.at_block_start = true;
                     }
                     Some((_, Marker::ToolCalls)) => self.state = ThinkingState::ToolCalls,
                     None => {
@@ -802,9 +839,7 @@ impl ThinkingStreamParser {
                 },
                 ThinkingState::Thinking => match first_marker(&self.pending, close_tag, tool_tag) {
                     Some((pos, marker)) => {
-                        let thinking = self
-                            .reasoning_format
-                            .strip_reasoning_prefix(&self.pending[..pos]);
+                        let thinking = self.pending[..pos].to_string();
                         if !thinking.trim().is_empty() {
                             deltas.push(ParsedDelta::Thinking(thinking));
                         }
@@ -826,9 +861,7 @@ impl ThinkingStreamParser {
                         if emit_len == 0 {
                             break;
                         }
-                        let thinking = self
-                            .reasoning_format
-                            .strip_reasoning_prefix(&self.pending[..emit_len]);
+                        let thinking = self.pending[..emit_len].to_string();
                         self.pending.drain(..emit_len);
                         if !thinking.is_empty() {
                             deltas.push(ParsedDelta::Thinking(thinking));
@@ -852,7 +885,7 @@ impl ThinkingStreamParser {
                     deltas.push(ParsedDelta::Content(remaining));
                 }
                 ThinkingState::Thinking => {
-                    let thinking = self.reasoning_format.strip_reasoning_prefix(&remaining);
+                    let thinking = remaining;
                     if !thinking.is_empty() {
                         deltas.push(ParsedDelta::Thinking(thinking));
                     }
@@ -1493,6 +1526,94 @@ mod tests {
                 ParsedDelta::Thinking("plan".to_string()),
                 ParsedDelta::Content("Done".to_string())
             ]
+        );
+    }
+
+    /// Reasoning and answer of `pieces` streamed one after another, then finished.
+    fn stream_gemma(pieces: &[&str], starts_in_thinking: bool) -> (String, String) {
+        let format = ReasoningFormat::GemmaChannel {
+            implicit_leading_reasoning_prefix: starts_in_thinking,
+        };
+        let chunks: Vec<(&str, bool)> = pieces.iter().map(|piece| (*piece, true)).collect();
+        let (mut reasoning, mut answer) = (String::new(), String::new());
+        for delta in collect(&chunks, format, starts_in_thinking) {
+            match delta {
+                ParsedDelta::Thinking(text) => reasoning.push_str(&text),
+                ParsedDelta::Content(text) => answer.push_str(&text),
+            }
+        }
+        (reasoning, answer)
+    }
+
+    /// The channel name `thought` and the whitespace after it open the block, as in
+    /// llama.cpp's gemma4 parser; they are not reasoning however the stream is cut (#1411).
+    #[test]
+    fn gemma_channel_name_is_not_reasoning_at_any_split() {
+        let text = "<|channel>thought\nHere's a plan.<channel|>QMT-7341";
+        let expected = ("Here's a plan.".to_string(), "QMT-7341".to_string());
+        // Token by token, as the model emits it.
+        assert_eq!(
+            stream_gemma(
+                &[
+                    "<|channel>",
+                    "thought",
+                    "\n",
+                    "Here's",
+                    " a plan.",
+                    "<channel|>",
+                    "QMT-7341"
+                ],
+                false
+            ),
+            expected
+        );
+        // Every single cut, and every pair of cuts.
+        let cuts: Vec<usize> = (0..=text.len())
+            .filter(|&i| text.is_char_boundary(i))
+            .collect();
+        for &a in &cuts {
+            assert_eq!(
+                stream_gemma(&[&text[..a], &text[a..]], false),
+                expected,
+                "cut at {a}"
+            );
+            for &b in cuts.iter().filter(|&&b| b >= a) {
+                assert_eq!(
+                    stream_gemma(&[&text[..a], &text[a..b], &text[b..]], false),
+                    expected,
+                    "cuts at {a} and {b}"
+                );
+            }
+        }
+        // Byte by byte.
+        let bytes: Vec<&str> = cuts.windows(2).map(|w| &text[w[0]..w[1]]).collect();
+        assert_eq!(stream_gemma(&bytes, false), expected);
+    }
+
+    #[test]
+    fn gemma_channel_header_is_cut_once_per_block() {
+        // Reasoning that itself starts a later line with "thought" keeps it.
+        assert_eq!(
+            stream_gemma(
+                &["<|channel>thought\n", "a\n", "thought\nb", "<channel|>x"],
+                false
+            ),
+            ("a\nthought\nb".to_string(), "x".to_string())
+        );
+        // The name is a literal followed by optional whitespace, as in llama.cpp's parser.
+        assert_eq!(
+            stream_gemma(&["<|channel>", "thoughtful", "<channel|>x"], false),
+            ("ful".to_string(), "x".to_string())
+        );
+        // A block without the name.
+        assert_eq!(
+            stream_gemma(&["<|channel>", "plan", "<channel|>x"], false),
+            ("plan".to_string(), "x".to_string())
+        );
+        // A stream that ends right after the name.
+        assert_eq!(
+            stream_gemma(&["<|channel>", "thought"], false),
+            (String::new(), String::new())
         );
     }
 
