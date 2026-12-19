@@ -388,7 +388,7 @@ web_icons!(
     // Text and fonts settings.
     ALargeSmall,
     Archive,
-    // Quotes of agent replies.
+    // Quotes of messages.
     Quote,
     // Diff layout toggle.
     Columns2,

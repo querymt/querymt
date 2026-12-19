@@ -648,7 +648,10 @@ fn render_user_message(
                                                             text.clone(),
                                                             p,
                                                         )
-                                                        .session_references(rc.references.clone()),
+                                                        .session_references(rc.references.clone())
+                                                        .quotable(
+                                                            rc.quotable.then(|| rc.weak.clone()),
+                                                        ),
                                                 ),
                                             )
                                         }),
@@ -665,7 +668,8 @@ fn render_user_message(
                                                 text.clone(),
                                                 p,
                                             )
-                                            .session_references(rc.references.clone()),
+                                            .session_references(rc.references.clone())
+                                            .quotable(rc.quotable.then(|| rc.weak.clone())),
                                     )
                                 },
                             ),

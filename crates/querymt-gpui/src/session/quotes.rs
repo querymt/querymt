@@ -1,8 +1,8 @@
-//! Quotes of agent replies waiting to go with the next prompt (change
+//! Quotes of messages waiting to go with the next prompt (change
 //! `add-message-quotes`, design D1): each is sent as a Markdown blockquote,
 //! followed by its comment, after the typed text.
 
-/// A selection of an agent reply the user quoted, with their comment.
+/// A selection of a message the user quoted, with their comment.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(crate) struct PendingQuote {
     pub(crate) id: u64,
