@@ -3,6 +3,7 @@ use log::{Level, log_enabled};
 use querymt::ToolCall;
 use querymt::chat::{ChatMessage, MediaKind, MediaPart, MediaSource};
 use querymt::plugin::HTTPLLMProviderFactory;
+use querymt_provider_common::audio_file_mime;
 use rustyline::{Config, Editor, error::ReadlineError};
 use serde_json::Value;
 use std::io::{Write, stdout};
@@ -76,11 +77,10 @@ pub fn parse_kv(s: &str) -> Result<(String, Value), String> {
 /// Detects an image or audio file from its leading bytes: its media kind and MIME type.
 ///
 /// Images: jpeg, png, gif, webp. Audio: wav, mp3, flac, the formats llama.cpp's mtmd
-/// helper decodes, recognized the way it does (`is_audio_file`: `RIFF....WAVE`, `ID3` or
-/// an MPEG frame sync, `fLaC`).
+/// helper decodes, by the rules the llama_cpp provider checks them with
+/// ([`audio_file_mime`]): text that only starts like an mp3 stays text.
 pub fn detect_media(data: &[u8]) -> Option<(MediaKind, &'static str)> {
     let riff = |form: &[u8]| data.len() >= 12 && data.starts_with(b"RIFF") && &data[8..12] == form;
-    let mpeg_sync = data.len() >= 2 && data[0] == 0xFF && data[1] & 0xE0 == 0xE0;
     if data.starts_with(&[0xFF, 0xD8, 0xFF]) {
         Some((MediaKind::Image, "image/jpeg"))
     } else if data.starts_with(&[0x89, 0x50, 0x4E, 0x47]) {
@@ -89,14 +89,8 @@ pub fn detect_media(data: &[u8]) -> Option<(MediaKind, &'static str)> {
         Some((MediaKind::Image, "image/gif"))
     } else if riff(b"WEBP") {
         Some((MediaKind::Image, "image/webp"))
-    } else if riff(b"WAVE") {
-        Some((MediaKind::Audio, "audio/wav"))
-    } else if data.starts_with(b"fLaC") {
-        Some((MediaKind::Audio, "audio/flac"))
-    } else if data.starts_with(b"ID3") || mpeg_sync {
-        Some((MediaKind::Audio, "audio/mpeg"))
     } else {
-        None
+        audio_file_mime(data).map(|mime| (MediaKind::Audio, mime))
     }
 }
 
@@ -374,18 +368,27 @@ mod media_tests {
             (riff(b"WEBP"), Some((MediaKind::Image, "image/webp"))),
             (riff(b"WAVE"), Some((MediaKind::Audio, "audio/wav"))),
             (
-                b"fLaC\0\0\0\x22".to_vec(),
+                b"fLaC\0\0\0\x22\x10\0\x10\0".to_vec(),
                 Some((MediaKind::Audio, "audio/flac")),
             ),
             (
-                b"ID3\x04\0\0".to_vec(),
+                b"ID3\x04\0\0\0\0\x04\x57\0\0".to_vec(),
                 Some((MediaKind::Audio, "audio/mpeg")),
             ),
             (
-                vec![0xFF, 0xFB, 0x90, 0x64],
+                vec![0xFF, 0xFB, 0x90, 0x64, 0, 0, 0, 0, 0, 0, 0, 0],
                 Some((MediaKind::Audio, "audio/mpeg")),
             ),
             (b"Describe this.".to_vec(), None),
+            // Text is not audio: a note that starts with "ID3", a UTF-16LE file with its BOM.
+            (b"ID3 tag notes: artist, title\n".to_vec(), None),
+            (
+                [0xFF, 0xFE]
+                    .into_iter()
+                    .chain("hello, world".encode_utf16().flat_map(u16::to_le_bytes))
+                    .collect(),
+                None,
+            ),
         ];
         for (data, expected) in cases {
             assert_eq!(detect_media(&data), expected, "{data:?}");
@@ -411,6 +414,17 @@ mod media_tests {
             Some("audio/wav".into())
         );
         assert!(matches!(media.source(), MediaSource::Inline { data } if *data == wav));
+    }
+
+    /// A text file that begins with "ID3" is piped in as text, appended to the prompt.
+    #[test]
+    fn piped_text_starting_with_id3_stays_text() {
+        let messages = process_input(b"ID3 tag notes\nartist: x\n", "Summarize.".into());
+        assert_eq!(messages.len(), 1);
+        assert_eq!(
+            messages[0].text(),
+            "Summarize.\n\nID3 tag notes\nartist: x\n"
+        );
     }
 
     #[test]

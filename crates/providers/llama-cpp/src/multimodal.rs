@@ -339,7 +339,7 @@ impl MediaAttachment {
                     .into(),
             ));
         }
-        if !is_audio_file(&self.data) {
+        if querymt_provider_common::audio_file_mime(&self.data).is_none() {
             let actual = infer::get(&self.data).map_or("unknown", |t| t.mime_type());
             return Err(LLMError::InvalidRequest(format!(
                 "Unsupported audio data ({}, detected: {actual}); wav, mp3 and flac are supported",
@@ -349,17 +349,6 @@ impl MediaAttachment {
         MtmdBitmap::from_buffer(ctx, &self.data, false)
             .map_err(|e| LLMError::ProviderError(format!("Failed to create audio bitmap: {e}")))
     }
-}
-
-/// Whether `data` is a file llama.cpp's mtmd helper decodes as audio: wav, mp3 or flac,
-/// recognized by its leading bytes as `audio_helpers::is_audio_file` does.
-fn is_audio_file(data: &[u8]) -> bool {
-    if data.len() < 12 {
-        return false;
-    }
-    let wav = data.starts_with(b"RIFF") && &data[8..12] == b"WAVE";
-    let mp3 = data.starts_with(b"ID3") || (data[0] == 0xFF && data[1] & 0xE0 == 0xE0);
-    wav || mp3 || data.starts_with(b"fLaC")
 }
 
 /// Decodes a webp image to packed RGB8, as `(width, height, pixels)`.
@@ -731,17 +720,22 @@ mod tests {
         assert_eq!(markers, 0);
     }
 
+    /// The provider accepts as audio what qmt detects as audio: the shared rules of
+    /// `audio_file_mime`, so text that starts like an mp3 is refused, not decoded.
     #[test]
-    fn audio_files_are_recognized_like_llama_cpp() {
-        assert!(is_audio_file(&wav_header()));
-        assert!(is_audio_file(b"fLaC\0\0\0\x22\x10\0\x10\0"));
-        assert!(is_audio_file(b"ID3\x04\0\0\0\0\0\0\0\0"));
-        assert!(is_audio_file(&[
-            0xFF, 0xFB, 0x90, 0x64, 0, 0, 0, 0, 0, 0, 0, 0
+    fn audio_files_are_recognized_by_the_shared_rules() {
+        let is_audio = |data: &[u8]| querymt_provider_common::audio_file_mime(data).is_some();
+        assert!(is_audio(&wav_header()));
+        assert!(is_audio(b"fLaC\0\0\0\x22\x10\0\x10\0"));
+        assert!(is_audio(b"ID3\x04\0\0\0\0\x04\x57\0\0"));
+        assert!(is_audio(&[0xFF, 0xFB, 0x90, 0x64, 0, 0, 0, 0, 0, 0, 0, 0]));
+        assert!(!is_audio(b"RIFF\x24\0\0\0WEBPVP8 "));
+        assert!(!is_audio(b"OggS\0\x02\0\0\0\0\0\0"));
+        assert!(!is_audio(b"RIFF"), "too short");
+        assert!(!is_audio(b"ID3 tag notes: artist"));
+        assert!(!is_audio(&[
+            0xFF, 0xFE, b'h', 0, b'i', 0, b'!', 0, b'\n', 0, 0, 0
         ]));
-        assert!(!is_audio_file(b"RIFF\x24\0\0\0WEBPVP8 "));
-        assert!(!is_audio_file(b"OggS\0\x02\0\0\0\0\0\0"));
-        assert!(!is_audio_file(b"RIFF"), "too short");
     }
 
     #[test]
