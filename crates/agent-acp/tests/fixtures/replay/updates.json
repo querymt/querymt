@@ -119,6 +119,11 @@
                       "description": "Use model-specific defaults"
                     },
                     {
+                      "value": "none",
+                      "name": "None",
+                      "description": "No thinking, where the model can turn it off"
+                    },
+                    {
                       "value": "low",
                       "name": "Low",
                       "description": "Minimal thinking, fastest responses"
@@ -2239,6 +2244,11 @@
                 "value": "auto",
                 "name": "Auto",
                 "description": "Use model-specific defaults"
+              },
+              {
+                "value": "none",
+                "name": "None",
+                "description": "No thinking, where the model can turn it off"
               },
               {
                 "value": "low",

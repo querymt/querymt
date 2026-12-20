@@ -4291,6 +4291,7 @@ mod tests {
                 AgentEventKind::SessionConfigChanged {
                     mode: querymt_agent_kernel::agent::core::AgentMode::Plan,
                     reasoning_effort: Some("high".into()),
+                    reasoning_effort_levels: None,
                 },
                 AgentEventKind::ProviderChanged {
                     provider: "anthropic".into(),

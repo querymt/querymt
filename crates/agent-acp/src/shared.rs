@@ -9244,6 +9244,7 @@ mod session_update_tests {
             AgentEventKind::SessionConfigChanged {
                 mode: AgentMode::Build,
                 reasoning_effort: None,
+                reasoning_effort_levels: None,
             },
         );
         for translator in [&mut full, &mut compaction_only, &mut legacy] {
@@ -9485,6 +9486,7 @@ mod session_update_tests {
             AgentEventKind::SessionConfigChanged {
                 mode: AgentMode::Plan,
                 reasoning_effort: Some("high".into()),
+                reasoning_effort_levels: None,
             },
         );
         translator.translate_updates(&config);
@@ -9516,6 +9518,7 @@ mod session_update_tests {
             AgentEventKind::SessionConfigChanged {
                 mode: AgentMode::Review,
                 reasoning_effort: None,
+                reasoning_effort_levels: None,
             },
         );
         let updates = translator.translate_updates(&changed);
@@ -9677,6 +9680,7 @@ mod session_update_tests {
             AgentEventKind::SessionConfigChanged {
                 mode: AgentMode::Plan,
                 reasoning_effort: Some("high".to_string()),
+                reasoning_effort_levels: None,
             },
         ));
         let [SessionUpdate::ConfigOptionUpdate(config)] = updates.as_slice() else {
@@ -9722,6 +9726,7 @@ mod session_update_tests {
                     AgentEventKind::SessionConfigChanged {
                         mode: AgentMode::Build,
                         reasoning_effort: None,
+                        reasoning_effort_levels: None,
                     },
                 ))
                 .remove(0),
@@ -11475,6 +11480,7 @@ mod session_update_tests {
                 AgentEventKind::SessionConfigChanged {
                     mode: AgentMode::Plan,
                     reasoning_effort: Some("high".to_string()),
+                    reasoning_effort_levels: None,
                 },
             ),
             agent_event(
@@ -11703,6 +11709,7 @@ mod session_update_tests {
                 AgentEventKind::SessionConfigChanged {
                     mode: AgentMode::Build,
                     reasoning_effort: None,
+                    reasoning_effort_levels: None,
                 },
             ),
             agent_event(

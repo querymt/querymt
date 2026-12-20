@@ -1100,6 +1100,13 @@ pub enum AgentEventKind {
         /// Current reasoning effort as its wire string; `None` means auto.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         reasoning_effort: Option<String>,
+        /// The reasoning-effort levels (wire strings, lowest first) the
+        /// session's model distinguishes, when its provider has reported them;
+        /// the effort option then offers only these. `None` offers every level.
+        /// Names a reader does not know are skipped.
+        #[typeshare(serialized_as = "Option<Vec<String>>")]
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        reasoning_effort_levels: Option<querymt::chat::ReasoningEffortLevels>,
     },
     /// Emitted after mutable session metadata (title / last-activity) persists
     /// successfully. Fields follow patch semantics: an absent field is
