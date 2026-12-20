@@ -89,7 +89,8 @@ pub(crate) fn messages_to_json(
             .unwrap_or_default();
 
         let mut tool_calls_array: Vec<Value> = Vec::new();
-        // Count only inline images. This must exactly match what extract_media() collects.
+        // Count only inline images and audio (in tool results: images). This must exactly
+        // match what extract_media() collects.
         let mut image_count: usize = 0;
 
         // Generated function calls are replayed from structured output.
@@ -125,7 +126,7 @@ pub(crate) fn messages_to_json(
                     text_parts.push(text.clone());
                 }
                 ChatInputPart::Attachment(media) => match (&media.kind, media.source()) {
-                    (MediaKind::Image, MediaSource::Inline { .. }) => {
+                    (MediaKind::Image | MediaKind::Audio, MediaSource::Inline { .. }) => {
                         image_count += 1;
                         pending_markers += 1;
                     }
@@ -141,6 +142,20 @@ pub(crate) fn messages_to_json(
                 // Tool changes are rejected before a request is built.
                 ChatInputPart::ToolChange(_) => {}
                 ChatInputPart::ToolResult(result) => {
+                    // What the message held before this result goes out first, so that its
+                    // markers come before the result's, in the order extract_media() collects
+                    // the media.
+                    for _ in 0..pending_markers {
+                        text_parts.push(marker.to_string());
+                    }
+                    pending_markers = 0;
+                    if !text_parts.is_empty() {
+                        json_messages.push(serde_json::json!({
+                            "role": role,
+                            "content": text_parts.join("\n"),
+                        }));
+                        text_parts.clear();
+                    }
                     let output_text = result.text_content();
                     json_messages.push(serde_json::json!({
                         "role": "tool",
