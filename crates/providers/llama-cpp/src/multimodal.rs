@@ -310,10 +310,7 @@ impl MediaAttachment {
     /// Create a bitmap from this attachment.
     pub fn to_bitmap(&self, ctx: &MtmdContext) -> Result<MtmdBitmap, LLMError> {
         if self.is_audio {
-            // Audio support - future enhancement
-            return Err(LLMError::NotImplemented(
-                "Audio input not yet supported".into(),
-            ));
+            return self.audio_bitmap(ctx);
         }
 
         // Validate MIME type matches actual image data
@@ -332,6 +329,27 @@ impl MediaAttachment {
         // Create bitmap from image buffer
         MtmdBitmap::from_buffer(ctx, &self.data, false)
             .map_err(|e| LLMError::ProviderError(format!("Failed to create image bitmap: {}", e)))
+    }
+
+    /// An audio bitmap: llama.cpp's mtmd helper decodes the wav, mp3 or flac file and
+    /// resamples it to the projector's rate, as for `llama-server` and `mtmd-cli`.
+    fn audio_bitmap(&self, ctx: &MtmdContext) -> Result<MtmdBitmap, LLMError> {
+        if !ctx.support_audio() {
+            return Err(LLMError::InvalidRequest(
+                "Audio provided but the model's multimodal projector does not support audio \
+                 input."
+                    .into(),
+            ));
+        }
+        if querymt_provider_common::audio_file_mime(&self.data).is_none() {
+            let actual = infer::get(&self.data).map_or("unknown", |t| t.mime_type());
+            return Err(LLMError::InvalidRequest(format!(
+                "Unsupported audio data ({}, detected: {actual}); wav, mp3 and flac are supported",
+                self.mime
+            )));
+        }
+        MtmdBitmap::from_buffer(ctx, &self.data, false)
+            .map_err(|e| LLMError::ProviderError(format!("Failed to create audio bitmap: {e}")))
     }
 }
 
@@ -454,14 +472,17 @@ pub(crate) fn extract_media(messages: &[ChatMessage]) -> Vec<MediaAttachment> {
         for part in msg.portable_input_parts() {
             match part {
                 ChatInputPart::Attachment(media) => match (&media.kind, media.source()) {
-                    (MediaKind::Image, MediaSource::Inline { data }) => {
+                    (
+                        kind @ (MediaKind::Image | MediaKind::Audio),
+                        MediaSource::Inline { data },
+                    ) => {
                         attachments.push(MediaAttachment {
                             data: data.clone(),
                             mime: media
                                 .media_type()
                                 .map(ToString::to_string)
                                 .unwrap_or_default(),
-                            is_audio: false,
+                            is_audio: *kind == MediaKind::Audio,
                         });
                     }
                     (_, MediaSource::DataUrl { .. } | MediaSource::Url { .. }) => {
@@ -645,6 +666,192 @@ mod tests {
         assert_eq!(image_token_cap(Some(280), 2048), None, "never raised");
         assert_eq!(image_token_cap(None, 512), None, "probe failed");
         assert_eq!(image_token_cap(Some(usize::MAX), u32::MAX), None);
+    }
+
+    fn wav_header() -> Vec<u8> {
+        let mut data = b"RIFF\x24\0\0\0WAVEfmt ".to_vec();
+        data.resize(44, 0);
+        data
+    }
+
+    #[test]
+    fn extract_media_includes_inline_audio_in_order() {
+        let messages = vec![user_msg(vec![
+            ChatInputPart::text("Transcribe, then describe."),
+            attach(MediaKind::Audio, "audio/wav", wav_header()),
+            attach(MediaKind::Image, "image/png", vec![0x89, 0x50, 0x4E, 0x47]),
+        ])];
+        let media = extract_media(&messages);
+        let kinds: Vec<(bool, &str)> = media
+            .iter()
+            .map(|m| (m.is_audio, m.mime.as_str()))
+            .collect();
+        assert_eq!(kinds, [(true, "audio/wav"), (false, "image/png")]);
+
+        // Every collected part has its marker.
+        let cfg = LlamaCppConfig {
+            model: "test.gguf".to_string(),
+            ..Default::default()
+        };
+        let (_, markers) =
+            crate::messages::messages_to_json(&cfg, &messages, Some("<__media__>")).unwrap();
+        assert_eq!(markers, media.len());
+    }
+
+    #[test]
+    fn extract_media_skips_audio_in_tool_results() {
+        let messages = vec![user_msg(vec![tool_result_msg(
+            "call_1",
+            Some("record"),
+            vec![ToolResultPart::Attachment(Box::new(
+                MediaPart::new(
+                    MediaKind::Audio,
+                    Some("audio/wav".parse::<MediaType>().unwrap()),
+                    MediaSource::Inline { data: wav_header() },
+                )
+                .unwrap(),
+            ))],
+        )])];
+        assert!(extract_media(&messages).is_empty());
+        let cfg = LlamaCppConfig {
+            model: "test.gguf".to_string(),
+            ..Default::default()
+        };
+        let (_, markers) =
+            crate::messages::messages_to_json(&cfg, &messages, Some("<__media__>")).unwrap();
+        assert_eq!(markers, 0);
+    }
+
+    /// For each media marker of the prompt `messages` render to, in order, the label of the
+    /// media it stands for: the last `<<label>>` text before it in the prompt (`start`
+    /// before any label).
+    fn marker_owners(messages: &[ChatMessage]) -> Vec<String> {
+        const MARKER: &str = "<__media__>";
+        let cfg = LlamaCppConfig {
+            model: "test.gguf".to_string(),
+            ..Default::default()
+        };
+        let (json, count) =
+            crate::messages::messages_to_json(&cfg, messages, Some(MARKER)).unwrap();
+        let json: Vec<serde_json::Value> = serde_json::from_str(&json).unwrap();
+        let prompt: String = json
+            .iter()
+            .filter_map(|message| message["content"].as_str())
+            .collect::<Vec<_>>()
+            .join("\n");
+        let mut owners = Vec::new();
+        let mut label = "start".to_string();
+        let mut rest = prompt.as_str();
+        loop {
+            let next_label = rest.find("<<");
+            let next_marker = rest.find(MARKER);
+            match (next_label, next_marker) {
+                (Some(l), Some(m)) if l < m => {
+                    let end = rest[l..].find(">>").unwrap() + l;
+                    label = rest[l + 2..end].to_string();
+                    rest = &rest[end + 2..];
+                }
+                (_, Some(m)) => {
+                    owners.push(label.clone());
+                    rest = &rest[m + MARKER.len()..];
+                }
+                (Some(l), None) => {
+                    let end = rest[l..].find(">>").unwrap() + l;
+                    label = rest[l + 2..end].to_string();
+                    rest = &rest[end + 2..];
+                }
+                (None, None) => break,
+            }
+        }
+        assert_eq!(owners.len(), count, "every marker is counted");
+        owners
+    }
+
+    fn labelled_result(call: &str, label: &str, data: Vec<u8>) -> ChatInputPart {
+        tool_result_msg(
+            call,
+            Some("screenshot"),
+            vec![
+                ToolResultPart::Text {
+                    text: format!("<<{label}>>"),
+                },
+                image_result_part("image/png", data),
+            ],
+        )
+    }
+
+    /// The n-th marker of the prompt stands for the n-th bitmap of extract_media(): a
+    /// message's own media before a tool result in it come before the result's images.
+    #[test]
+    fn media_markers_follow_the_bitmap_order() {
+        let png = |byte: u8| vec![0x89, b'P', b'N', b'G', byte];
+        let mut audio = wav_header();
+        audio.push(0xA1);
+        let label_of = |media: &[MediaAttachment], table: &[(&[u8], &str)]| -> Vec<String> {
+            media
+                .iter()
+                .map(|m| {
+                    let (_, label) = table.iter().find(|(data, _)| *data == m.data).unwrap();
+                    label.to_string()
+                })
+                .collect()
+        };
+
+        // Audio, then a tool result with an image (the reviewed case).
+        let messages = vec![user_msg(vec![
+            attach(MediaKind::Audio, "audio/wav", audio.clone()),
+            labelled_result("call_1", "I", png(1)),
+        ])];
+        let bitmaps = label_of(
+            &extract_media(&messages),
+            &[(&audio, "start"), (&png(1), "I")],
+        );
+        assert_eq!(bitmaps, ["start", "I"]);
+        assert_eq!(marker_owners(&messages), bitmaps);
+
+        // Text, media and tool results mixed, in one message and across messages.
+        let messages = vec![
+            user_msg(vec![
+                ChatInputPart::text("<<X>> look at this"),
+                attach(MediaKind::Image, "image/png", png(2)),
+                labelled_result("call_2", "J", png(3)),
+                ChatInputPart::text("<<B>> and listen"),
+                attach(MediaKind::Audio, "audio/wav", audio.clone()),
+                labelled_result("call_3", "K", png(4)),
+            ]),
+            user_msg(vec![
+                ChatInputPart::text("<<Y>>"),
+                attach(MediaKind::Image, "image/png", png(5)),
+            ]),
+        ];
+        let table: [(&[u8], &str); 5] = [
+            (&png(2), "X"),
+            (&png(3), "J"),
+            (&audio, "B"),
+            (&png(4), "K"),
+            (&png(5), "Y"),
+        ];
+        let bitmaps = label_of(&extract_media(&messages), &table);
+        assert_eq!(bitmaps, ["X", "J", "B", "K", "Y"]);
+        assert_eq!(marker_owners(&messages), bitmaps);
+    }
+
+    /// The provider accepts as audio what qmt detects as audio: the shared rules of
+    /// `audio_file_mime`, so text that starts like an mp3 is refused, not decoded.
+    #[test]
+    fn audio_files_are_recognized_by_the_shared_rules() {
+        let is_audio = |data: &[u8]| querymt_provider_common::audio_file_mime(data).is_some();
+        assert!(is_audio(&wav_header()));
+        assert!(is_audio(b"fLaC\0\0\0\x22\x10\0\x10\0"));
+        assert!(is_audio(b"ID3\x04\0\0\0\0\x04\x57\0\0"));
+        assert!(is_audio(&[0xFF, 0xFB, 0x90, 0x64, 0, 0, 0, 0, 0, 0, 0, 0]));
+        assert!(!is_audio(b"RIFF\x24\0\0\0WEBPVP8 "));
+        assert!(!is_audio(b"OggS\0\x02\0\0\0\0\0\0"));
+        assert!(!is_audio(b"RIFF"), "too short");
+        assert!(!is_audio(b"ID3 tag notes: artist"));
+        assert!(!is_audio(&[
+            0xFF, 0xFE, b'h', 0, b'i', 0, b'!', 0, b'\n', 0, 0, 0
+        ]));
     }
 
     #[test]

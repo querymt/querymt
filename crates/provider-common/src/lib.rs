@@ -8,8 +8,11 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant, SystemTime};
 
+mod audio;
 mod hf_files;
 mod hf_gguf;
+
+pub use audio::audio_file_mime;
 
 pub use hf_files::{
     cached_hf_file, cached_hf_file_at, cached_hf_file_in, download_files_with, download_hf_files,

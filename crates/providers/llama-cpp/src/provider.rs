@@ -2039,7 +2039,7 @@ impl ChatProvider for LlamaCppProvider {
         // Validate: if images present but no multimodal support, error
         if !media.is_empty() && self.multimodal.is_none() {
             return Err(LLMError::InvalidRequest(
-                "Images provided but model does not support vision. \
+                "Images or audio provided but model does not support multimodal input. \
                  Please configure mmproj_path or use a vision-capable model."
                     .into(),
             ));
@@ -2237,7 +2237,7 @@ impl ChatProvider for LlamaCppProvider {
         // Validate multimodal support
         if !media.is_empty() && self.multimodal.is_none() {
             return Err(LLMError::InvalidRequest(
-                "Images provided but model does not support vision.".into(),
+                "Images or audio provided but model does not support multimodal input.".into(),
             ));
         }
 

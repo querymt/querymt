@@ -1,8 +1,9 @@
 use colored::*;
 use log::{Level, log_enabled};
 use querymt::ToolCall;
-use querymt::chat::ChatMessage;
+use querymt::chat::{ChatMessage, MediaKind, MediaPart, MediaSource};
 use querymt::plugin::HTTPLLMProviderFactory;
+use querymt_provider_common::audio_file_mime;
 use rustyline::{Config, Editor, error::ReadlineError};
 use serde_json::Value;
 use std::io::{Write, stdout};
@@ -73,30 +74,40 @@ pub fn parse_kv(s: &str) -> Result<(String, Value), String> {
     }
 }
 
-/// Detects the MIME type of an image from its binary data
-pub fn detect_image_mime(data: &[u8]) -> Option<&'static str> {
+/// Detects an image or audio file from its leading bytes: its media kind and MIME type.
+///
+/// Images: jpeg, png, gif, webp. Audio: wav, mp3, flac, the formats llama.cpp's mtmd
+/// helper decodes, by the rules the llama_cpp provider checks them with
+/// ([`audio_file_mime`]): text that only starts like an mp3 stays text.
+pub fn detect_media(data: &[u8]) -> Option<(MediaKind, &'static str)> {
+    let riff = |form: &[u8]| data.len() >= 12 && data.starts_with(b"RIFF") && &data[8..12] == form;
     if data.starts_with(&[0xFF, 0xD8, 0xFF]) {
-        Some("image/jpeg")
+        Some((MediaKind::Image, "image/jpeg"))
     } else if data.starts_with(&[0x89, 0x50, 0x4E, 0x47]) {
-        Some("image/png")
+        Some((MediaKind::Image, "image/png"))
     } else if data.starts_with(&[0x47, 0x49, 0x46]) {
-        Some("image/gif")
+        Some((MediaKind::Image, "image/gif"))
+    } else if riff(b"WEBP") {
+        Some((MediaKind::Image, "image/webp"))
     } else {
-        None
+        audio_file_mime(data).map(|mime| (MediaKind::Audio, mime))
     }
 }
 
 /// Processes input data and creates appropriate chat messages
 pub fn process_input(input: &[u8], prompt: String) -> Vec<ChatMessage> {
     let mut messages = Vec::new();
-    if let Some(mime) = detect_image_mime(input) {
+    if let Some((kind, mime)) = detect_media(input) {
         messages.push(ChatMessage::user().text(prompt).build());
-        messages.push(
-            ChatMessage::user()
-                .try_image(mime, input.to_vec())
-                .expect("detected image MIME is valid")
-                .build(),
-        );
+        let media = MediaPart::new(
+            kind,
+            Some(mime.parse().expect("detected MIME is valid")),
+            MediaSource::Inline {
+                data: input.to_vec(),
+            },
+        )
+        .expect("typed inline media satisfies media invariants");
+        messages.push(ChatMessage::user().attachment(media).build());
     } else if !input.is_empty() {
         let input_str = String::from_utf8_lossy(input);
         messages.push(
@@ -328,5 +339,98 @@ impl ToolLoadingStats {
             self.enabled_tools,
             self.disabled_tools
         );
+    }
+}
+
+#[cfg(test)]
+mod media_tests {
+    use super::*;
+
+    fn riff(form: &[u8]) -> Vec<u8> {
+        let mut data = b"RIFF\x24\0\0\0".to_vec();
+        data.extend_from_slice(form);
+        data.extend_from_slice(b"fmt ");
+        data
+    }
+
+    #[test]
+    fn stdin_media_is_detected_by_its_leading_bytes() {
+        let cases = [
+            (
+                vec![0xFF, 0xD8, 0xFF, 0xE0],
+                Some((MediaKind::Image, "image/jpeg")),
+            ),
+            (
+                b"\x89PNG\r\n\x1a\n".to_vec(),
+                Some((MediaKind::Image, "image/png")),
+            ),
+            (b"GIF89a".to_vec(), Some((MediaKind::Image, "image/gif"))),
+            (riff(b"WEBP"), Some((MediaKind::Image, "image/webp"))),
+            (riff(b"WAVE"), Some((MediaKind::Audio, "audio/wav"))),
+            (
+                b"fLaC\0\0\0\x22\x10\0\x10\0".to_vec(),
+                Some((MediaKind::Audio, "audio/flac")),
+            ),
+            (
+                b"ID3\x04\0\0\0\0\x04\x57\0\0".to_vec(),
+                Some((MediaKind::Audio, "audio/mpeg")),
+            ),
+            (
+                vec![0xFF, 0xFB, 0x90, 0x64, 0, 0, 0, 0, 0, 0, 0, 0],
+                Some((MediaKind::Audio, "audio/mpeg")),
+            ),
+            (b"Describe this.".to_vec(), None),
+            // Text is not audio: a note that starts with "ID3", a UTF-16LE file with its BOM.
+            (b"ID3 tag notes: artist, title\n".to_vec(), None),
+            (
+                [0xFF, 0xFE]
+                    .into_iter()
+                    .chain("hello, world".encode_utf16().flat_map(u16::to_le_bytes))
+                    .collect(),
+                None,
+            ),
+        ];
+        for (data, expected) in cases {
+            assert_eq!(detect_media(&data), expected, "{data:?}");
+        }
+        // A RIFF file of another form (AVI) and a truncated header are not media.
+        assert_eq!(detect_media(&riff(b"AVI ")), None);
+        assert_eq!(detect_media(b"RIFF"), None);
+    }
+
+    #[test]
+    fn piped_audio_becomes_an_audio_attachment_after_the_prompt() {
+        let wav = riff(b"WAVE");
+        let messages = process_input(&wav, "Transcribe this audio.".into());
+        assert_eq!(messages.len(), 2);
+        assert_eq!(messages[0].text(), "Transcribe this audio.");
+        let parts = messages[1].portable_input_parts();
+        let [querymt::chat::ChatInputPart::Attachment(media)] = parts.as_slice() else {
+            panic!("expected one attachment, got {parts:?}");
+        };
+        assert_eq!(media.kind, MediaKind::Audio);
+        assert_eq!(
+            media.media_type().map(|t| t.to_string()),
+            Some("audio/wav".into())
+        );
+        assert!(matches!(media.source(), MediaSource::Inline { data } if *data == wav));
+    }
+
+    /// A text file that begins with "ID3" is piped in as text, appended to the prompt.
+    #[test]
+    fn piped_text_starting_with_id3_stays_text() {
+        let messages = process_input(b"ID3 tag notes\nartist: x\n", "Summarize.".into());
+        assert_eq!(messages.len(), 1);
+        assert_eq!(
+            messages[0].text(),
+            "Summarize.\n\nID3 tag notes\nartist: x\n"
+        );
+    }
+
+    #[test]
+    fn piped_text_stays_text() {
+        let messages = process_input(b"some notes", "Summarize.".into());
+        assert_eq!(messages.len(), 1);
+        assert_eq!(messages[0].text(), "Summarize.\n\nsome notes");
     }
 }
