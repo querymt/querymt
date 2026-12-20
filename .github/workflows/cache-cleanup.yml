@@ -12,6 +12,10 @@ name: Cache cleanup
 #   - on dev, the `knowledge-bin-` entries beyond the three created last.
 # It never touches a cache of an open pull request or another entry of dev.
 #
+# The token of a run may make about 1000 API requests an hour, and a pull request
+# leaves thousands of small sccache entries, so one run deletes at most 900 of the
+# selected caches, the largest first; the daily run (or the next close) continues.
+#
 # `pull_request_target`, which this workflow used before, is restricted by
 # GitHub on public repositories ("configure an Actions policy"); every run of it
 # was a startup_failure. `pull_request` with `closed` deletes at once for pull
@@ -59,13 +63,15 @@ jobs:
                       | select(.ref != "refs/heads/dev" and .ref != "refs/heads/main") ]
               + ( [ .[] | select(.ref == "refs/heads/dev" and (.key | startswith("knowledge-bin-"))) ]
                   | sort_by(.createdAt) | reverse | .[3:] )
-            ) | unique_by(.id) | .[] | "\(.id)\t\(.ref)\t\(.key)"
+            ) | unique_by(.id) | sort_by(-.sizeInBytes) | .[] | "\(.id)\t\(.ref)\t\(.key)"
           ' "$work/before.json" > "$work/delete.tsv"
+          selected="$(wc -l < "$work/delete.tsv" | tr -d ' ')"
+          head -n 900 "$work/delete.tsv" > "$work/delete-now.tsv"
 
           total="$(jq length "$work/before.json")"
           bytes="$(jq '[.[].sizeInBytes] | add // 0' "$work/before.json")"
-          todo="$(wc -l < "$work/delete.tsv" | tr -d ' ')"
-          echo "caches before: $total ($((bytes / 1000000)) MB); to delete: $todo"
+          todo="$(wc -l < "$work/delete-now.tsv" | tr -d ' ')"
+          echo "caches before: $total ($((bytes / 1000000)) MB); selected: $selected; deleting now: $todo"
 
           cat > "$work/delete-one.sh" <<'SH'
           #!/usr/bin/env bash
@@ -73,13 +79,13 @@ jobs:
           if out="$(gh api -X DELETE "repos/$REPO/actions/caches/$id" 2>&1)"; then
             echo "$id" >> "$WORK/deleted.txt"
           else
-            echo "$id $out" >> "$WORK/failed.txt"
+            echo "$id ${out//$'\n'/ }" >> "$WORK/failed.txt"
           fi
           SH
           chmod +x "$work/delete-one.sh"
           : > "$work/deleted.txt"; : > "$work/failed.txt"
           export REPO WORK="$work"
-          cut -f1 "$work/delete.tsv" | xargs -P 8 -n 1 "$work/delete-one.sh"
+          cut -f1 "$work/delete-now.tsv" | xargs -P 2 -n 1 "$work/delete-one.sh"
 
           deleted="$(wc -l < "$work/deleted.txt" | tr -d ' ')"
           failed="$(wc -l < "$work/failed.txt" | tr -d ' ')"
@@ -95,14 +101,14 @@ jobs:
             echo "| before | $total | $((bytes / 1000000)) MB |"
             echo "| after | $after | $((after_bytes / 1000000)) MB |"
             echo
-            echo "Selected $todo, deleted $deleted, failed $failed."
+            echo "Selected $selected, tried $todo, deleted $deleted, failed $failed."
           } | tee -a "$GITHUB_STEP_SUMMARY"
 
           if [[ $failed -gt 0 ]]; then
-            if grep -q -i -E 'Resource not accessible|must have admin|forbidden|403' "$work/failed.txt"; then
-              echo "The token of this run may not delete caches (a pull request from a fork); the scheduled run does it."
-            elif grep -q -i 'rate limit' "$work/failed.txt"; then
+            if grep -q -i -E 'rate limit|secondary' "$work/failed.txt"; then
               echo "The API rate limit was reached; the next run continues."
+            elif grep -q -i -E 'Resource not accessible|must have admin' "$work/failed.txt"; then
+              echo "The token of this run may not delete caches (a pull request from a fork); the scheduled run does it."
             else
               echo "::warning::$failed deletions failed; first: $(head -n 1 "$work/failed.txt")"
             fi
