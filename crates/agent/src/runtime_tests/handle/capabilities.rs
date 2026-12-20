@@ -127,6 +127,7 @@ async fn test_querymt_capabilities_lists_control_surface() {
         "querymt/session/undoStack",
         "querymt/session/history",
         "querymt/session/toolContent",
+        "querymt/session/toolImage",
         "querymt/session/getLifecycle",
         "querymt/session/setLifecycle",
         "querymt/session/setPinned",

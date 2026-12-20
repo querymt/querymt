@@ -492,8 +492,39 @@ impl Drop for ToolCallEndGuard<'_> {
                 tool_name: self.call.function.name.clone(),
                 is_error: true,
                 result: result.to_owned(),
+                image_preview: None,
             },
         );
+    }
+}
+
+/// Preview of the image a successful built-in file read returned, for the
+/// clients to show (the model keeps the original). `None` for other calls and
+/// when no preview can be made; a preview never changes the call's outcome.
+async fn read_image_preview(
+    target: &ToolTarget,
+    is_error: bool,
+    parts: &[querymt::chat::ToolResultPart],
+) -> Option<querymt_agent_core::events::ToolImagePreview> {
+    let read = crate::tools::builtins::ReadTool::new();
+    if is_error || !target.builtin().is_some_and(|tool| tool.name() == read.name()) {
+        return None;
+    }
+    let image = crate::agent::messages::ToolImage::from_parts(parts)?;
+    let preview = tokio::task::spawn_blocking(move || {
+        crate::tools::builtins::image_preview::image_preview(&image.mime_type, &image.data)
+    })
+    .await;
+    match preview {
+        Ok(Ok(preview)) => Some(preview),
+        Ok(Err(reason)) => {
+            debug!("no image preview: {reason}");
+            None
+        }
+        Err(error) => {
+            log::warn!("image preview task failed: {error}");
+            None
+        }
     }
 }
 
@@ -654,6 +685,7 @@ async fn execute_prepared_inner(
         .filter_map(|b| b.as_text())
         .collect::<Vec<_>>()
         .join("\n");
+    let image_preview = read_image_preview(&target, is_error, &result_blocks).await;
 
     end_guard.armed = false;
     config.emit_event(
@@ -663,6 +695,7 @@ async fn execute_prepared_inner(
             tool_name: call.function.name.clone(),
             is_error,
             result: result_text,
+            image_preview,
         },
     );
 
@@ -2556,6 +2589,72 @@ mod genai_trace_tests {
         assert!(plain.starts_with("exit_code: 3\n"), "{plain:.80}");
         assert!(plain.contains("=== stdout ===\n1\n2\n3\n"));
         assert!(plain.ends_with("=== stderr ===\nboom\n"));
+    }
+
+    /// Reading an image gives the model the original and the end event a
+    /// preview of it, for the clients to show.
+    #[tokio::test]
+    async fn image_read_keeps_the_original_and_ends_with_a_preview() {
+        use crate::tools::{ToolRegistry, builtins::ReadTool};
+        use base64::Engine as _;
+        // A 1x1 PNG: small enough to be its own preview.
+        const PNG: [u8; 67] = [
+            0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 0x00, 0x00, 0x00, 0x0D, 0x49, 0x48,
+            0x44, 0x52, 0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x01, 0x08, 0x06, 0x00, 0x00,
+            0x00, 0x1F, 0x15, 0xC4, 0x89, 0x00, 0x00, 0x00, 0x0A, 0x49, 0x44, 0x41, 0x54, 0x78,
+            0x9C, 0x63, 0x00, 0x01, 0x00, 0x00, 0x05, 0x00, 0x01, 0x0D, 0x0A, 0x2D, 0xB4, 0x00,
+            0x00, 0x00, 0x00, 0x49, 0x45, 0x4E, 0x44, 0xAE, 0x42, 0x60, 0x82,
+        ];
+
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("shot.png");
+        std::fs::write(&path, PNG).unwrap();
+        let fixture =
+            TestAgent::with_mock_provider(SharedLlmProvider::new(MockLlmProvider::new(), vec![]))
+                .await;
+        let (exec, turn) = fixture.turn().await;
+        let mut registry = ToolRegistry::new();
+        registry.add(Arc::new(ReadTool::new()));
+        let config = AgentConfigBuilder::from_provider(
+            fixture.storage.clone(),
+            fixture.config.provider.clone(),
+            fixture.storage.event_journal(),
+        )
+        .with_tool_registry(registry)
+        .build();
+        let exec = exec.tools_from(&config);
+        let mut events = config.event_sink.fanout().subscribe();
+
+        let args = serde_json::json!({ "path": path, "root": dir.path() });
+        let call = mock_tool_call("read-image", "read_tool", &args.to_string());
+        let result = execute_tool_call(&config, &call, &exec, &turn)
+            .await
+            .unwrap();
+
+        assert!(!result.is_error, "{:?}", result.content);
+        let image = crate::agent::messages::ToolImage::from_parts(&result.content)
+            .expect("the model gets the image");
+        assert_eq!(
+            (image.mime_type.as_str(), image.data.as_slice()),
+            ("image/png", &PNG[..])
+        );
+        let events =
+            crate::test_utils::mcp_tool_rig::collect(
+                &mut events,
+                std::time::Duration::from_millis(300),
+            ).await;
+        let preview = events
+            .iter()
+            .find_map(|event| match event.kind() {
+                AgentEventKind::ToolCallEnd { image_preview, .. } => image_preview.clone(),
+                _ => None,
+            })
+            .expect("the end event carries a preview");
+        assert_eq!(
+            preview.data,
+            base64::engine::general_purpose::STANDARD.encode(PNG)
+        );
+        assert_eq!((preview.original_width, preview.original_height), (1, 1));
     }
 
     /// A provider tool that shares the built-in shell's name, run because

@@ -38,6 +38,7 @@ async fn session_with_runs(f: &RealStorageHandleFixture, runs: usize) -> String 
                 tool_name: "shell".into(),
                 is_error: false,
                 result: format!("result {n} {}", "x".repeat(40 * 1024)),
+                image_preview: None,
             },
         )
         .await
@@ -618,6 +619,75 @@ async fn history_and_tool_content_errors_are_typed() {
     .await
     .unwrap_err();
     assert_eq!(error.data.unwrap()["code"], "session_not_found");
+}
+
+#[tokio::test]
+async fn tool_image_returns_the_stored_original() {
+    use base64::Engine as _;
+    use querymt::chat::{ChatRole, MediaKind, MediaPart, MediaSource, ToolResultPart};
+    use querymt_agent_core::model::{AgentMessage, MessagePart};
+    use querymt_agent_core::session::store::SessionStore;
+    let f = RealStorageHandleFixture::new().await;
+    let id = session_with_runs(&f, 1).await;
+    let bytes = vec![0x89, b'P', b'N', b'G', 7, 8, 9];
+    let media = MediaPart::new(
+        MediaKind::Image,
+        "image/png".parse().ok(),
+        MediaSource::Inline {
+            data: bytes.clone(),
+        },
+    )
+    .unwrap();
+    let result = |call_id: &str, content| MessagePart::ToolResult {
+        call_id: call_id.into(),
+        content,
+        is_error: false,
+        tool_name: Some("read_tool".into()),
+        tool_arguments: None,
+        compacted_at: None,
+    };
+    f.storage
+        .add_message(
+            &id,
+            AgentMessage {
+                id: "results".into(),
+                session_id: id.clone(),
+                role: ChatRole::User,
+                parts: vec![
+                    result("text", vec![ToolResultPart::text("fn main() {}")]),
+                    result("img", vec![ToolResultPart::attachment(media)]),
+                ],
+                created_at: 1,
+                parent_message_id: None,
+                source_provider: None,
+                source_model: None,
+            },
+        )
+        .await
+        .unwrap();
+
+    let image = call(
+        &f,
+        "querymt/session/toolImage",
+        serde_json::json!({"sessionId": id, "toolCallId": "img"}),
+    )
+    .await
+    .unwrap();
+    assert_eq!(image["mimeType"], "image/png");
+    assert_eq!(
+        image["data"],
+        base64::engine::general_purpose::STANDARD.encode(&bytes)
+    );
+    for missing in ["text", "nope"] {
+        let error = call(
+            &f,
+            "querymt/session/toolImage",
+            serde_json::json!({"sessionId": id, "toolCallId": missing}),
+        )
+        .await
+        .unwrap_err();
+        assert_eq!(error.data.unwrap()["code"], "tool_image_not_found");
+    }
 }
 
 #[tokio::test]

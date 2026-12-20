@@ -142,6 +142,7 @@ mod session_atif_tests {
                     tool_name: "read_tool".into(),
                     is_error: false,
                     result: "fn main() {}".into(),
+                    image_preview: None,
                 },
             ),
             ev(

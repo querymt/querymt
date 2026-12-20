@@ -254,6 +254,7 @@ fn extract_turn(
                 tool_name,
                 result,
                 is_error,
+                ..
             } => {
                 tool_results.push(TurnToolResult {
                     call_id: tool_call_id.clone(),
@@ -444,6 +445,7 @@ mod tests {
                     tool_name: "read_tool".to_string(),
                     is_error: false,
                     result: "fn main() {}".to_string(),
+                    image_preview: None,
                 },
             ),
             make_event(
@@ -519,6 +521,7 @@ mod tests {
                     tool_name: "read_tool".to_string(),
                     is_error: false,
                     result: "# Plan".to_string(),
+                    image_preview: None,
                 },
             ),
             make_event(

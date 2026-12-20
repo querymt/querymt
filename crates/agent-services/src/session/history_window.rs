@@ -828,6 +828,7 @@ mod tests {
             tool_name: "shell".into(),
             is_error: false,
             result,
+            image_preview: None,
         }
     }
 

@@ -283,6 +283,31 @@ pub trait SessionStore: Send + Sync {
         ))
     }
 
+    /// The stored result of tool call `call_id` (what the model received,
+    /// media included, also after compaction marked it), or `None` when the
+    /// session's history has none.
+    ///
+    /// The default scans the full history; stores should override it with a
+    /// read of that one part.
+    async fn get_tool_result(
+        &self,
+        session_id: &str,
+        call_id: &str,
+    ) -> SessionResult<Option<Vec<querymt::chat::ToolResultPart>>> {
+        let history = self.get_history(session_id).await?;
+        Ok(history
+            .into_iter()
+            .flat_map(|message| message.parts)
+            .find_map(|part| match part {
+                crate::model::MessagePart::ToolResult {
+                    call_id: id,
+                    content,
+                    ..
+                } if id == call_id => Some(content),
+                _ => None,
+            }))
+    }
+
     /// Appends a rich agent message to the session.
     async fn add_message(&self, session_id: &str, message: AgentMessage) -> SessionResult<()>;
 

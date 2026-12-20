@@ -193,6 +193,13 @@ pub trait SessionEndpoint: std::fmt::Debug + Send + Sync + 'static {
         message_ids: Option<Vec<String>>,
     ) -> Result<Vec<crate::session::load_snapshot::UserPromptRecord>, AgentError>;
 
+    /// The image tool call `call_id` returned to the model, from the owner's
+    /// stored history; `None` when there is none.
+    async fn get_tool_image(
+        &self,
+        call_id: String,
+    ) -> Result<Option<messages::ToolImage>, AgentError>;
+
     /// The whole durable event stream, ordered by sequence number.
     async fn get_event_stream(&self) -> Result<Vec<AgentEvent>, AcpError>;
 

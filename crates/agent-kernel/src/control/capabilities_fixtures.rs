@@ -302,6 +302,7 @@ pub fn fixture_params(method: &str) -> Option<&'static str> {
         "querymt/session/toolContent" => {
             r#"{"sessionId":"no-such-session","toolCallId":"t","part":"result"}"#
         }
+        "querymt/session/toolImage" => r#"{"sessionId":"no-such-session","toolCallId":"t"}"#,
         "querymt/session/runtimeState"
         | "querymt/session/tools"
         | "querymt/session/redo"

@@ -374,6 +374,45 @@ fn text_block(content: &str) -> ContentBlock {
     ContentBlock::Text(TextContent::new(content.to_owned()))
 }
 
+/// `_meta.querymt` key of a tool image block that is a preview: its size and
+/// the original's MIME type, size and byte count. The original is fetched with
+/// `querymt/session/toolImage`.
+pub const IMAGE_PREVIEW_META_KEY: &str = "imagePreview";
+
+/// The content of a finished tool call: its text, and its image preview as an
+/// image block. An image-only result has no text to show, only its preview.
+fn tool_end_content(
+    result: &str,
+    image_preview: Option<&crate::events::ToolImagePreview>,
+) -> Vec<ToolCallContent> {
+    let mut content = Vec::with_capacity(2);
+    if !result.is_empty() || image_preview.is_none() {
+        content.push(ToolCallContent::Content(Content::new(text_block(result))));
+    }
+    if let Some(preview) = image_preview {
+        let image = ContentBlock::Image(image_preview_block(preview));
+        content.push(ToolCallContent::Content(Content::new(image)));
+    }
+    content
+}
+
+/// A tool result's image preview as an ACP image block.
+fn image_preview_block(preview: &crate::events::ToolImagePreview) -> crate::protocol::ImageContent {
+    crate::protocol::ImageContent::new(preview.data.clone(), preview.mime_type.clone()).meta(
+        serde_json::Map::from_iter([(
+            QUERYMT_META_NAMESPACE.to_owned(),
+            serde_json::json!({ IMAGE_PREVIEW_META_KEY: {
+                "width": preview.width,
+                "height": preview.height,
+                "originalMimeType": preview.original_mime_type,
+                "originalWidth": preview.original_width,
+                "originalHeight": preview.original_height,
+                "originalBytes": preview.original_bytes,
+            }}),
+        )]),
+    )
+}
+
 /// A reasoning chunk; a non-empty `part_id` is carried in `_meta` so a client
 /// can tell reasoning parts of one message apart.
 pub fn thought_chunk(content: &str, message_id: &str, part_id: Option<&str>) -> ContentChunk {
@@ -629,6 +668,7 @@ pub fn replayable_updates(kind: &AgentEventKind) -> Vec<SessionUpdate> {
             tool_name,
             result,
             is_error,
+            image_preview,
         } => {
             if is_todo_write_tool(tool_name) {
                 return Vec::new();
@@ -639,15 +679,14 @@ pub fn replayable_updates(kind: &AgentEventKind) -> Vec<SessionUpdate> {
                 ToolCallStatus::Completed
             };
             let raw_output = serde_json::from_str(result).ok();
+            let content = tool_end_content(result, image_preview.as_ref());
             vec![SessionUpdate::ToolCallUpdate(ToolCallUpdate::new(
                 ToolCallId::from(tool_call_id.clone()),
                 ToolCallUpdateFields::new()
                     .kind(tool_kind_for_tool(tool_name))
                     .status(status)
                     .title(format!("Run {tool_name}"))
-                    .content(vec![ToolCallContent::Content(Content::new(text_block(
-                        result,
-                    )))])
+                    .content(content)
                     .raw_output(raw_output),
             ))]
         }
@@ -1569,8 +1608,45 @@ mod tests {
             tool_name: "todowrite".into(),
             result: "ok".into(),
             is_error: false,
+            image_preview: None,
         };
         assert!(replayable_updates(&end).is_empty());
+    }
+
+    #[test]
+    fn image_preview_projects_to_an_image_block() {
+        let end = AgentEventKind::ToolCallEnd {
+            tool_call_id: "t".into(),
+            tool_name: "read_tool".into(),
+            result: String::new(),
+            is_error: false,
+            image_preview: Some(crate::events::ToolImagePreview {
+                mime_type: "image/png".into(),
+                data: "AQID".into(),
+                width: 2,
+                height: 1,
+                original_mime_type: "image/png".into(),
+                original_width: 20,
+                original_height: 10,
+                original_bytes: 300,
+            }),
+        };
+        let updates = replayable_updates(&end);
+        let SessionUpdate::ToolCallUpdate(update) = &updates[0] else {
+            panic!("expected a tool call update, got {updates:?}");
+        };
+        let value = serde_json::to_value(update.fields.content.as_ref().unwrap()).unwrap();
+        // Image only: no empty text block beside it.
+        assert_eq!(
+            value,
+            serde_json::json!([{ "type": "content", "content": {
+                "type": "image", "data": "AQID", "mimeType": "image/png",
+                "_meta": { "querymt": { "imagePreview": {
+                    "width": 2, "height": 1, "originalMimeType": "image/png",
+                    "originalWidth": 20, "originalHeight": 10, "originalBytes": 300,
+                }}},
+            }}])
+        );
     }
 
     #[test]

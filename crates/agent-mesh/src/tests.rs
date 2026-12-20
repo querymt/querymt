@@ -3656,6 +3656,7 @@ mod node_manager_tests {
         let expected_session = BTreeMap::from([
             ("querymt::session::GetHistory", Sessions),
             ("querymt::session::GetUserPrompts", Sessions),
+            ("querymt::session::GetToolImage", Sessions),
             ("querymt::session::GetEventStreamChunk", Sessions),
             ("querymt::session::SessionDeliveryBarrier", Sessions),
             ("querymt::session::GetSessionControl", Sessions),

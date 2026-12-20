@@ -5054,6 +5054,7 @@ mod tests {
                 tool_name: tool_name.to_string(),
                 result: "{}".to_string(),
                 is_error: false,
+                image_preview: None,
             },
         })
     }
@@ -12355,6 +12356,7 @@ mod session_update_tests {
                     tool_name: "shell".to_string(),
                     result: "ok".to_string(),
                     is_error: false,
+                    image_preview: None,
                 },
             ),
             run_completed(6, "r1"),
@@ -12452,6 +12454,7 @@ mod session_update_tests {
                     tool_name: "shell".to_string(),
                     result: "ok".to_string(),
                     is_error: false,
+                    image_preview: None,
                 },
             ),
             agent_event(

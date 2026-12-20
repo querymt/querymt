@@ -9,6 +9,7 @@ pub mod get_function;
 pub mod get_symbol;
 pub mod glob;
 pub mod helpers;
+pub mod image_preview;
 pub mod index;
 pub mod knowledge_consolidate;
 pub mod knowledge_ingest;

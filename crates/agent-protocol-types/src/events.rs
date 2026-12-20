@@ -410,6 +410,26 @@ impl ElicitationOutcome {
     }
 }
 
+/// A small, display-only preview of an image a tool returned. The model keeps
+/// the original in the stored tool result; clients fetch it with
+/// `querymt/session/toolImage`.
+#[typeshare]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ToolImagePreview {
+    /// MIME type of `data`.
+    pub mime_type: String,
+    /// Base64 of the encoded preview.
+    pub data: String,
+    pub width: u32,
+    pub height: u32,
+    /// The image the model received.
+    pub original_mime_type: String,
+    pub original_width: u32,
+    pub original_height: u32,
+    #[typeshare(serialized_as = "number")]
+    pub original_bytes: u64,
+}
+
 /// All agent event kinds.
 /// Typeshare-annotated: generated for TypeScript and Swift.
 /// Uses adjacently tagged serde (`tag = "type", content = "data"`) for typeshare compatibility.
@@ -693,6 +713,10 @@ pub enum AgentEventKind {
         tool_name: String,
         is_error: bool,
         result: String,
+        /// Preview of the image the call returned (built-in file reads).
+        /// Absent for other results and on events written before previews.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        image_preview: Option<ToolImagePreview>,
     },
     /// Progress of an in-flight MCP tool call. Transient: throttled, never
     /// persisted or replayed, and never published after the call's

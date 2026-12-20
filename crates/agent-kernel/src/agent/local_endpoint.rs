@@ -150,6 +150,24 @@ impl LocalSession {
             .map_err(|e| LocalCallError::Handler(AgentError::Internal(e.to_string())))
     }
 
+    /// The image tool call `call_id` returned to the model.
+    ///
+    /// # Errors
+    ///
+    /// As [`Self::history`].
+    pub async fn tool_image(
+        &self,
+        call_id: &str,
+    ) -> Result<Option<messages::ToolImage>, LocalCallError<AgentError>> {
+        self.running()?;
+        let store = self.context().provider.history_store();
+        let parts = store
+            .get_tool_result(self.session_id(), call_id)
+            .await
+            .map_err(|e| LocalCallError::Handler(AgentError::Internal(e.to_string())))?;
+        Ok(parts.and_then(|parts| messages::ToolImage::from_parts(&parts)))
+    }
+
     /// One size-bounded chunk of the session's durable event stream.
     ///
     /// # Errors
@@ -501,6 +519,13 @@ impl SessionEndpoint for LocalSession {
         self.user_prompts(message_ids.as_deref())
             .await
             .map_err(read_error)
+    }
+
+    async fn get_tool_image(
+        &self,
+        call_id: String,
+    ) -> Result<Option<messages::ToolImage>, AgentError> {
+        self.tool_image(&call_id).await.map_err(read_error)
     }
 
     #[tracing::instrument(

@@ -103,6 +103,7 @@ plain!(GetUserPrompts {
     #[serde(default)]
     message_ids: Option<Vec<String>>,
 });
+plain!(GetToolImage { call_id: String });
 plain!(GetEventStreamChunk {
     #[serde(default)]
     after_source_seq: Option<i64>,

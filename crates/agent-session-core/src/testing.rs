@@ -360,6 +360,7 @@ fn delegation(events: &mut Vec<Value>, seq: &mut i64, ids: &DelegationIds) {
             } else {
                 "sit amet".to_owned()
             },
+            image_preview: None,
         },
     );
 }
@@ -387,6 +388,7 @@ fn queued_delegation(events: &mut Vec<Value>, seq: &mut i64, cancelled: bool) {
             tool_name: "delegate".to_owned(),
             is_error: false,
             result: "{}".to_owned(),
+            image_preview: None,
         },
     );
     push(
@@ -601,6 +603,7 @@ pub fn generate(spec: TraceSpec) -> Trace {
                     tool_name: "todowrite".to_owned(),
                     is_error: false,
                     result: "ok".to_owned(),
+                    image_preview: None,
                 },
             );
         }
@@ -648,6 +651,7 @@ pub fn generate(spec: TraceSpec) -> Trace {
                     tool_name: "shell".to_owned(),
                     is_error: tool == 1,
                     result,
+                    image_preview: None,
                 },
             );
         }

@@ -153,6 +153,7 @@ fn delegate_tool_end(is_error: bool) -> EventEnvelope {
             tool_name: "delegate".into(),
             is_error,
             result: "{}".into(),
+            image_preview: None,
         },
     )
 }
@@ -732,6 +733,7 @@ fn delegation_history_ending(
                 tool_name: "delegate".into(),
                 is_error: false,
                 result: "{}".into(),
+                image_preview: None,
             },
         ),
         agent_event(

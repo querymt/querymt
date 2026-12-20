@@ -149,6 +149,7 @@ async fn close_open_tool_calls(config: &KernelContext, session_id: &str) {
             tool_name,
             is_error: true,
             result: INTERRUPTED_CALL_RESULT.to_owned(),
+            image_preview: None,
         };
         if let Err(error) = config.event_sink.emit_durable(session_id, end).await {
             log::warn!("failed to close an open tool call of {session_id}: {error}");
@@ -344,6 +345,7 @@ mod tests {
             tool_name: "shell".into(),
             is_error: false,
             result: "done".into(),
+            image_preview: None,
         }
     }
 

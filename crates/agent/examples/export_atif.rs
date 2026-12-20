@@ -78,6 +78,7 @@ fn main() {
                 tool_name: "search_stock_price".to_string(),
                 is_error: false,
                 result: "GOOGL is currently trading at $142.50".to_string(),
+                image_preview: None,
             },
         },
         AgentEvent {

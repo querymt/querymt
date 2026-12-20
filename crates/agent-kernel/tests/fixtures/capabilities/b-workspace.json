@@ -64,6 +64,7 @@
     "querymt/session/history",
     "querymt/session/lookup",
     "querymt/session/toolContent",
+    "querymt/session/toolImage",
     "querymt/schedules/create",
     "querymt/schedules/list",
     "querymt/schedules/get",

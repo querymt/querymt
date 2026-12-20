@@ -80,6 +80,16 @@ pub(super) const HISTORY_MESSAGES_SQL: &str = "SELECT id, public_id, role, creat
 /// All parts of a session, walked per message through `idx_message_parts_message`.
 pub(super) const HISTORY_PARTS_SQL: &str = "SELECT message_id, content_json, id FROM message_parts WHERE message_id IN (SELECT id FROM messages WHERE session_id = ?) ORDER BY message_id, sort_order";
 
+/// The stored result of one tool call: `?1` is the internal session id, `?2`
+/// the call id.
+pub(super) const TOOL_RESULT_SQL: &str = "SELECT content_json, id FROM message_parts
+WHERE part_type = 'tool_result'
+  AND message_id IN (SELECT id FROM messages WHERE session_id = ?1)
+  AND instr(content_json, ?2) > 0
+  AND CASE WHEN json_valid(content_json)
+      THEN json_extract(content_json, '$.data.call_id') = ?2 ELSE 0 END
+ORDER BY message_id DESC, sort_order LIMIT 1";
+
 /// Prompt and steering records with their position in history order.
 ///
 /// The `part_type IN ('prompt', 'steering')` term must stay textually identical
@@ -845,6 +855,47 @@ impl SessionStore for SqliteStorage {
         }
         .instrument(span)
         .await
+    }
+
+    async fn get_tool_result(
+        &self,
+        session_id: &str,
+        call_id: &str,
+    ) -> SessionResult<Option<Vec<querymt::chat::ToolResultPart>>> {
+        let session_internal_id = self.resolve_session_internal_id(session_id).await?;
+        let call_id = call_id.to_owned();
+        let part = self
+            .run_blocking(move |conn| {
+                let conn: &rusqlite::Connection = conn;
+                content_store::in_snapshot(conn, || {
+                    // `instr` skips most rows before any JSON is parsed.
+                    let stored = conn
+                        .prepare_cached(TOOL_RESULT_SQL)?
+                        .query_row(params![session_internal_id, call_id], |row| {
+                            Ok((row.get::<_, String>(0)?, row.get::<_, i64>(1)?))
+                        })
+                        .optional()?;
+                    let Some((text, part_id)) = stored else {
+                        return Ok(None);
+                    };
+                    let plain = content_store::PlainRows::load(conn)?;
+                    let resolved = content_store::decode_rows::<MessagePart>(
+                        conn,
+                        &[(text.as_str(), plain.part(part_id))],
+                    )?;
+                    let part = resolved
+                        .into_iter()
+                        .next()
+                        .map(|resolved| decode_part(resolved, 0, part_id))
+                        .transpose()?;
+                    Ok(part)
+                })
+            })
+            .await?;
+        Ok(match part {
+            Some(MessagePart::ToolResult { content, .. }) => Some(content),
+            _ => None,
+        })
     }
 
     async fn add_message(&self, session_id: &str, message: AgentMessage) -> SessionResult<()> {

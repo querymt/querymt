@@ -52,7 +52,6 @@ ed25519-dalek = { version = "2", features = ["pem"] }
 either = { version = "1", features = ["use_std"] }
 fallible-iterator = { version = "0.3", features = ["std"] }
 fastrand = { version = "2" }
-flate2 = { version = "1" }
 fnv = { version = "1" }
 foldhash = { version = "0.2" }
 form_urlencoded = { version = "1" }
@@ -80,6 +79,7 @@ hyper-util = { version = "0.1", features = ["client-legacy", "http1", "http2", "
 icu_locale_core = { version = "2", default-features = false, features = ["alloc", "zerovec"] }
 icu_provider = { version = "2", default-features = false, features = ["alloc", "baked"] }
 idna = { version = "1" }
+image = { version = "0.25", default-features = false, features = ["gif", "jpeg", "png", "webp"] }
 indexmap = { version = "2", features = ["serde"] }
 iroh = { version = "1", default-features = false, features = ["metrics", "tls-ring"] }
 iroh-metrics = { version = "1", default-features = false, features = ["service"] }
@@ -144,6 +144,7 @@ sha1 = { version = "0.11" }
 sha2 = { version = "0.10", features = ["oid"] }
 signature-7b89eefb6aaa9bf3 = { package = "signature", version = "3", default-features = false, features = ["alloc", "digest", "rand_core"] }
 signature-f595c2ba2a3f28df = { package = "signature", version = "2", default-features = false, features = ["digest", "rand_core", "std"] }
+simd-adler32 = { version = "0.3" }
 simdutf8 = { version = "0.1", features = ["aarch64_neon"] }
 slab = { version = "0.4" }
 smallvec = { version = "1", default-features = false, features = ["const_new", "serde", "union", "write"] }
@@ -201,7 +202,6 @@ displaydoc = { version = "0.2" }
 either = { version = "1", features = ["use_std"] }
 fallible-iterator = { version = "0.3", features = ["std"] }
 fastrand = { version = "2" }
-flate2 = { version = "1" }
 fnv = { version = "1" }
 foldhash = { version = "0.2" }
 generic-array = { version = "0.14", default-features = false, features = ["more_lengths", "zeroize"] }
@@ -235,6 +235,7 @@ serde_core = { version = "1", features = ["alloc", "rc"] }
 serde_json = { version = "1", features = ["float_roundtrip", "preserve_order", "raw_value"] }
 serde_with_macros = { version = "3", default-features = false, features = ["schemars_1"] }
 sha2 = { version = "0.10", features = ["oid"] }
+simd-adler32 = { version = "0.3" }
 smallvec = { version = "1", default-features = false, features = ["const_new", "serde", "union", "write"] }
 stable_deref_trait = { version = "1" }
 subtle = { version = "2", features = ["const-generics"] }
