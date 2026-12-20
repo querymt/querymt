@@ -167,10 +167,12 @@
   built from, so a change that touches none of them runs without a build.
 - `querymt-mobile-ffi`, the wasm32-wasip1 build of `qmt-openai`, type generation
   (`scripts/generate-types.sh`), the root's test without the mesh feature and the
-  architecture boundary (`scripts/arch-boundary.py`) run in `extended.yml` on pushes to
-  `dev` and `main` and on manual runs of `ci.yml`, not on pull requests. A failure there
-  shows as a red `CI` on the commit. `querymt-mobile-ffi` is checked there without
-  `-D warnings`.
+  architecture boundary (`scripts/arch-boundary.py`) are the extended set
+  (`extended.yml`). It is not part of `ci.yml`: `extended-trigger.yml` runs it every
+  night at 02:30 UTC when `dev` moved, on a pull request that carries the label
+  `extended` (add it to a change to the set itself, the root's feature sets or the
+  boundary), and by hand. A failed nightly run is red on the workflow's page, not on a
+  commit. `querymt-mobile-ffi` is checked there without `-D warnings`.
 - Cargo runs with `--locked` in the CI workflows, except after `cargo hakari disable`.
   `.cargo/config.toml` has `[net] retry = 10` and `git-fetch-with-cli = true` for every
   cargo call (locally too: git dependencies are fetched with the `git` command and your

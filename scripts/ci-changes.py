@@ -505,7 +505,7 @@ def agent_codecov_specs(graph: Graph, resolved: list) -> list:
 
 EVENTS = ("pull_request", "push", "workflow_dispatch")
 # Areas decided by a rule of their own rather than by packages and paths.
-SPECIAL_AREAS = ("knowledge", "extended")
+SPECIAL_AREAS = ("knowledge",)
 
 
 def knowledge_inputs(root: Path = ROOT) -> dict:
@@ -617,25 +617,6 @@ def plan(
             "selected": reason is not None,
             "reason": reason or "no corpus input changed",
         }
-
-    # extended
-    ext = cfg["areas"]["extended"]
-    if event == "pull_request":
-        areas["extended"] = {"selected": False, "reason": "not run on pull requests"}
-    elif everything:
-        areas["extended"] = {"selected": True, "reason": "manual run"}
-    else:
-        hit = [p for p in ext["packages"] if p in affected]
-        path_hit = next((f for f in changed if any_glob(ext["paths"], f)), None)
-        if shared_file:
-            areas["extended"] = {"selected": True, "reason": why_all}
-        elif hit or path_hit:
-            areas["extended"] = {
-                "selected": True,
-                "reason": f"path: {path_hit}" if path_hit else f"affected: {', '.join(hit)}",
-            }
-        else:
-            areas["extended"] = {"selected": False, "reason": "no affected package and no path"}
 
     areas["lint"] = {"selected": True, "reason": "every run"}
     return {

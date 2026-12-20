@@ -17,7 +17,7 @@ See proposal.md for the motivation. The facts the design builds on were read on 
 - **Rust setup**: the workflows that use `.github/actions/rust-setup` get its environment; `test-providers.yml`, `lint.yml`, `nix.yml` and `renovate-hakari.yml` install Rust directly. Environment set by a caller does not reach a reusable workflow.
 - **Caches** (read on 2026-12-20): the repository's limit is 10 GB with 7 days of retention, and 10.76 GB are in use. Two rust-cache entries exist in the whole repository, both on `dev`: `gpui-dashboard-embed` (2.93 GB) and `agent-test` (2.51 GB); the other twelve shared keys have no entry. sccache holds 9 entries on `dev` and about 5.5 GB in about 8,300 entries in the scopes of four open pull requests. A pull request reads its own scope, its base branch and `dev`, and writes only its own. rust-cache entries are saved only by pushes to `dev`; sccache is read-write on pull requests (read-only when the pull request changes `Cargo.lock`), so a later push of a pull request reuses what its first push compiled. Every rust-cache use sets `shared-key`, so no key holds a job id; the key does hold a hash of `.cargo/config.toml`, `rust-toolchain.toml`, `Cargo.lock` and every member's `Cargo.toml`.
 - **`cache-cleanup.yml` has never run.** All 61 runs since it was added (2026-12-04) are `startup_failure`: "GitHub restricts `pull_request_target` on public repositories by default. To allow the event trigger, configure an Actions policy." The caches of closed pull requests leave only by eviction.
-- **Manual starts**: GitHub starts a workflow by hand only if its file is on the default branch or the workflow has run at least once. `ci.yml`, `knowledge.yml` and `extended.yml` are new; the last two only ever run as called workflows, so before this change is on `dev` they run only through `ci.yml`.
+- **Manual starts**: GitHub starts a workflow by hand only if its file is on the default branch or the workflow has run at least once. `ci.yml`, `knowledge.yml`, `extended.yml` and `extended-trigger.yml` are new. `knowledge.yml` and `extended.yml` only ever run as called workflows, so before this change is on `dev` they run only through `ci.yml` and `extended-trigger.yml`. A schedule runs only from the default branch, so the nightly run starts once this change is on `dev`.
 - **Renovate**: every job skips `renovate[bot]`; `renovate-hakari.yml` regenerates the workspace-hack and pushes, and CI runs on that push.
 - **Tools on the runner**: `ubuntu-latest` has Python 3.12 (`tomllib`, no guaranteed PyYAML), cargo and `jq`. Locally Python is 3.9; `/opt/homebrew/bin/python3.15` exists. `scripts/sync_python_package_versions.py` already falls back from `tomllib` to `tomli`.
 
@@ -50,12 +50,10 @@ flowchart TD
     C --> A[test-agent.yml]
     C --> K[knowledge.yml]
     C --> O[gpui, qmacp, querymt, remote, support, providers, python, nix, native-abi]
-    C --> X[extended.yml: push and manual runs only]
     L --> G[CI: gate]
     A --> G
     K --> G
     O --> G
-    X --> G
     C --> G
 ```
 
@@ -126,7 +124,6 @@ Areas and their packages:
 | `nix` | none | `flake.nix`, `flake.lock`, `nix/**`, `nix.yml` (and `shared`) |
 | `native-abi` | none | the `paths:` list `test-native-abi.yml` has today (it is narrower than the `querymt` package on purpose) |
 | `knowledge` | none | D4 |
-| `extended` | `querymt-agent`, `querymt-mobile-ffi`, `qmt-openai` | `extended.yml`, `scripts/generate-types.sh`, `scripts/arch-boundary.py` |
 
 **Features** are read from the `t-` alias in `[alias]` of `.cargo/config.toml` whose `-p` argument names the package (the alias names are short forms: `t-protocol` is `querymt-agent-protocol-types`), so `AGENT_FEATURES` and the feature strings of `ci-agent-affected.sh` disappear. `querymt-agent-session-core` and `querymt-recipes` get `t-` and `cl-` aliases for that. One feature set differs today: the `t-protocol` alias has `--features test-support`, and the old script passes no feature for `querymt-agent-protocol-types`. CI takes the alias's set, so local and CI builds are the same; task 2.5 lists it as a difference.
 
@@ -144,7 +141,6 @@ Areas and their packages:
 |---|---|---|---|
 | Selection | affected packages | affected packages; the agent area widens to all its packages when any is selected (as today, which keeps every coverage flag fresh) | everything |
 | `knowledge` | when its inputs changed (D4) | always | always |
-| `extended` | never | when selected | always |
 
 The `changes` job calls cargo with `RUSTUP_TOOLCHAIN=stable`, so rustup does not install the targets `rust-toolchain.toml` lists just to read manifests.
 
@@ -203,7 +199,17 @@ Alternatives considered:
 - *Move the tool into `querymt-agent-knowledge`.* It needs `querymt_agent::knowledge::host`; that is a code change outside this change (proposal.md, Non-goals).
 - *Report on pull requests, block on `dev` only.* Rejected by the user.
 
-### D5. The extended set runs on `dev`, `main` and manual runs
+### D5. The extended set runs nightly, on a pull-request label and by hand
+
+`extended-trigger.yml` decides whether the set runs and calls `extended.yml`. It is not part of `ci.yml`, so the plan has no `extended` area and `CI` does not wait for it.
+
+| Trigger | Runs when |
+|---|---|
+| `schedule` (02:30 UTC daily, from `dev`) | the head of `dev` differs from the head of the last successful scheduled run (`gh run list --workflow extended-trigger.yml --event schedule --status success --branch dev`); a night with no new commit costs a few seconds |
+| `pull_request` (`labeled`, `synchronize`, `reopened`) | the pull request has the label `extended`; the run repeats on every push while the label stays, and a push to a pull request without the label starts the workflow and skips its jobs |
+| `workflow_dispatch` | always |
+
+Pushes to `dev` and `main` do not run it. The first version of this design ran it on every push that reached `querymt-agent`, `querymt-mobile-ffi` or `qmt-openai` or a `shared` file; replayed over the last 40 pushes to `dev`, that was 24 of them (every Renovate bump of `Cargo.lock`, and almost every agent change, because `querymt-agent` is at the top of the graph), and one run costs about 20 minutes of runner time. Nightly bounds the cost to one run a day whatever is merged.
 
 `extended.yml` has three jobs:
 
@@ -215,11 +221,11 @@ Alternatives considered:
 
 These are the commands of tasks 8.2 and 8.3 of `merge-runtime-split-into-dev` that no workflow runs. `cargo check -p querymt-agent --no-default-features` and the kernel doctest are already covered (`standalone` and "Run doctests"), and `querymt-agent-py` by `test-python-packages.yml`.
 
-Why not on pull requests: `builds` compiles the root twice more with other feature sets, and `boundary` indexes about twenty crates. A manual run of `ci.yml` on a branch shows the whole set before it merges.
+Why not on every pull request: `builds` compiles the root twice more with other feature sets, and `boundary` indexes about twenty crates, one after the other (four at once ran a runner out of resources in the first run). The label shows the whole set on a branch before it merges; a change to `extended.yml`, `scripts/generate-types.sh` or `scripts/arch-boundary.py` should carry it.
 
-All three jobs set Rust up with the registry-only key (`cache-key: small-crates`, `cache-targets: "false"`) and sccache, and save no `target/` entry (D11). They run on `dev` and block no pull request, so a colder build costs runner time only.
+All three jobs set Rust up with the registry-only key (`cache-key: small-crates`, `cache-targets: "false"`) and sccache, and save no `target/` entry (D11). They block no pull request, so a colder build costs runner time only.
 
-A failure here shows as a red `CI` on the `dev` or `main` commit; GitHub notifies the author of the push. It blocks no pull request (their gate does not run this set); the author of the merged change fixes it.
+A failed nightly run is red on the `extended-trigger.yml` page of `dev` and GitHub emails the person who last changed the workflow's schedule (the repository's usual place for a failed scheduled run); it names no commit, because a night can hold several, and the run's log names the failing job. A failed labelled run is a red check of the pull request, which no gate waits for.
 
 `querymt-mobile-ffi` is checked without `-D warnings`: it has 23 warnings of its own today, and fixing them is not part of this change. `AGENTS.md` stops saying it is not built in CI.
 
@@ -267,7 +273,7 @@ The quota is full with two `target/` entries and the sccache of four open pull r
 | Cache | Written by | After this change |
 |---|---|---|
 | rust-cache `target/` entries (`agent-test`, `agent-clippy`, `agent-standalone`, `gpui-*`, `querymt-*`, `python-packages`, `providers-test`) | pushes to `dev` | Same keys and writers. A called workflow sees the caller's `github.ref` and event, and no key holds a job id, so the move under `ci.yml` keeps every entry usable |
-| rust-cache registry-only (`small-crates`) | pushes to `dev` | Also used by the miss path of `knowledge` (D4) and the three jobs of `extended.yml` (D5) |
+| rust-cache registry-only (`small-crates`) | pushes to `dev` | Also used by the miss path of `knowledge` (D4) and the three jobs of `extended.yml` (D5); the nightly run is on `dev`, so it may write it |
 | sccache | pull requests in their own scope (read-only when they change `Cargo.lock`), pushes to `dev` | Unchanged: the second push of a pull request reuses the first |
 | The knowledge tool's executable (D4) | pushes to `dev` and `main`, pull requests | New: one small entry per state of the tool's sources |
 
@@ -293,9 +299,10 @@ Alternative considered for the cleanup: *allow `pull_request_target` with an Act
 - [Check names change, so existing protections or bookmarks by the old names stop matching] → Stated in proposal.md; the user sets protection after this change.
 - [A pull request that changes the tool's sources and touches the corpus builds `querymt-agent` once more, without a `target/` cache] → Only on a miss of the executable's key (D4); the registry and sccache are restored; both times are recorded in task 4.3; moving the tool is the named follow-up.
 - [The cached executable does not match the sources, because an input of the build is missing from the key] → The key takes the packages from `cargo metadata` and their `reads` paths, which the test of D9 keeps complete; the restore is exact; raising `v1` in the key discards every saved executable.
+- [The nightly run does not start until this change is on `dev`, and a failure there has no commit to blame] → The first label run on the pull request proves the set; the run log names the failing job; a night without new commits skips the work.
 - [A pull request runs before `dev` has saved the executable for its base] → A miss: the job builds, slower and still correct.
 - [The sweep deletes a cache that is still useful] → It touches only closed pull requests, branch scopes no pull request can read, and older executables on `dev`; it never deletes a cache of an open pull request or another entry of `dev`.
-- [`knowledge.yml` and `extended.yml` cannot be started by hand before they are on `dev`] → They are verified through `ci.yml`: the pull-request run for `knowledge`, a manual run of `ci.yml` (possible once it has run for the pull request) for the extended set (tasks 8.1 and 8.3).
+- [`knowledge.yml`, `extended.yml` and `extended-trigger.yml` cannot be started by hand before they are on `dev`] → They are verified through `ci.yml`: the pull-request run for `knowledge`, a run of `extended-trigger.yml` started by the label on the pull request, which is possible because it has then run once (tasks 8.1 and 8.3).
 - [The knowledge check judges the whole corpus: a pull request that touches one corpus file fails for every stale record in its tree, including those its base made stale; records hash whole files, so an edit that does not change behaviour still makes them stale; two pull requests that are green on their own can leave `dev` stale together] → Every push to `dev` runs the check, so a stale `dev` shows on the merge that caused it; the failure text names the acknowledge command for each finding; `AGENTS.md` describes the rule; a per-record selection is a follow-up with the move of the tool.
 - [#1419 is not fixed when this change is verified, so `knowledge` and the kernel boundary job fail on this change's pull request for reasons outside it] → Task 1.1 records #1419's findings by owner; task 8.2 records the green run after the rebase onto #1419's fixes.
 - [A timeout from the three-times rule is too tight on a cold cache] → The minimum is 10 minutes, the rule uses the longest of ten runs, and task 8.4 corrects values after the first runs.
@@ -309,7 +316,7 @@ Alternative considered for the cleanup: *allow `pull_request_target` with an Act
 1. Script, data file, tests and aliases land first; nothing calls them yet (group 2).
 2. The area workflows get `workflow_call` next to their old triggers, with timeouts and `--locked` (groups 3 to 7). CI still runs the old way.
 3. `ci.yml` is added and the old `push` and `pull_request` triggers are removed in one commit, so no push runs both (task 7.2).
-4. Verification on this change's pull request: a push that shows the blocking path, the acknowledgement push, and a manual run of `ci.yml` (group 8).
+4. Verification on this change's pull request: a push that shows the blocking path, the acknowledgement push, and a run of the extended set by the label (group 8). The nightly run starts only after the merge; its first result is the first morning after it.
 
 Rollback is reverting the commit of step 3: the area workflows still have their jobs, and their old triggers come back with it. `scripts/ci-agent-affected.sh` is deleted in step 3, in the same commit, for the same reason.
 

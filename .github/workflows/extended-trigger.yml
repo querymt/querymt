@@ -1,0 +1,86 @@
+name: Extended trigger
+
+# Decides whether the extended set (extended.yml) runs, and calls it. Pull requests
+# and pushes do not run the set (ci.yml has no such area); it runs:
+#   - every night at 02:30 UTC on `dev`, if `dev` moved since the last successful
+#     scheduled run;
+#   - on a pull request that has the label `extended`, and again on each push
+#     while the label stays: add it to a pull request that changes extended.yml,
+#     scripts/generate-types.sh, scripts/arch-boundary.py or the root's feature
+#     sets;
+#   - when started by hand.
+# A push to a pull request without the label starts this workflow and skips its
+# jobs. A schedule runs only from the default branch.
+on:
+  schedule:
+    - cron: '30 2 * * *'
+  pull_request:
+    types: [labeled, synchronize, reopened]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# One run per ref; a newer push to a pull request supersedes the one in progress.
+concurrency:
+  group: extended-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  decide:
+    name: Decide
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      actions: read
+    outputs:
+      run: ${{ steps.decide.outputs.run }}
+    steps:
+      - name: Decide
+        id: decide
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          EVENT: ${{ github.event_name }}
+          HEAD_SHA: ${{ github.sha }}
+          LABELS: ${{ toJSON(github.event.pull_request.labels.*.name) }}
+          ADDED_LABEL: ${{ github.event.label.name }}
+        run: |
+          run=false
+          case "$EVENT" in
+            workflow_dispatch)
+              run=true
+              reason="manual run"
+              ;;
+            pull_request)
+              # `labeled` with another label starts this workflow too: skip it.
+              if jq -e 'index("extended")' <<<"$LABELS" >/dev/null \
+                && { [[ -z $ADDED_LABEL ]] || [[ $ADDED_LABEL == extended ]]; }; then
+                run=true
+                reason="the pull request has the label extended"
+              else
+                reason="no label extended on the pull request (or another label was added)"
+              fi
+              ;;
+            schedule)
+              last="$(gh run list --repo "$REPO" --workflow extended-trigger.yml \
+                --event schedule --branch dev --status success --limit 1 \
+                --json headSha --jq '.[0].headSha // ""')"
+              if [[ $last == "$HEAD_SHA" ]]; then
+                reason="dev has not moved since the last successful scheduled run ($last)"
+              else
+                run=true
+                reason="dev moved: ${last:-no earlier successful run} -> $HEAD_SHA"
+              fi
+              ;;
+          esac
+          echo "run=$run" >> "$GITHUB_OUTPUT"
+          echo "extended set: $run ($reason)" | tee -a "$GITHUB_STEP_SUMMARY"
+
+  run:
+    name: Extended
+    needs: decide
+    if: needs.decide.outputs.run == 'true'
+    uses: ./.github/workflows/extended.yml

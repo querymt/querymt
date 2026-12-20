@@ -319,18 +319,6 @@
         ".github/workflows/knowledge.yml",
         ".qmt/**"
       ]
-    },
-    "extended": {
-      "packages": [
-        "querymt-agent",
-        "querymt-mobile-ffi",
-        "qmt-openai"
-      ],
-      "paths": [
-        ".github/workflows/extended.yml",
-        "scripts/generate-types.sh",
-        "scripts/arch-boundary.py"
-      ]
     }
   }
 }

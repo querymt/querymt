@@ -1,14 +1,13 @@
 name: Extended checks
 
-# Checks that no pull request runs: they compile the root with other feature
-# sets or index about twenty crates. ci.yml calls this workflow on pushes to dev
-# and main when a package or path of the `extended` area changed, and on manual
-# runs. A manual run of ci.yml on a branch shows the whole set before it merges.
+# Checks that no ordinary pull request runs: they compile the root with other
+# feature sets or index about twenty crates. extended-trigger.yml calls this
+# workflow nightly (when `dev` moved), on a pull request that carries the label
+# `extended`, and on manual runs; it is not part of ci.yml.
 #
 # All three jobs use the registry-only rust-cache key and sccache and save no
 # `target/` entry: the repository's cache is full (design D11 of
-# restructure-agent-ci). A failure shows as a red `CI` on the commit; it blocks no
-# pull request.
+# restructure-agent-ci). A failure blocks no pull request.
 on:
   workflow_call:
   workflow_dispatch:

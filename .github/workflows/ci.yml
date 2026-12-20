@@ -55,7 +55,6 @@ jobs:
       python: ${{ steps.plan.outputs.python }}
       nix: ${{ steps.plan.outputs.nix }}
       native_abi: ${{ steps.plan.outputs.native_abi }}
-      extended: ${{ steps.plan.outputs.extended }}
     env:
       # Only reads manifests: do not let rustup install the targets of rust-toolchain.toml.
       RUSTUP_TOOLCHAIN: stable
@@ -210,12 +209,6 @@ jobs:
     if: needs.changes.outputs.native_abi == 'true'
     uses: ./.github/workflows/test-native-abi.yml
 
-  extended:
-    name: Extended
-    needs: changes
-    if: needs.changes.outputs.extended == 'true'
-    uses: ./.github/workflows/extended.yml
-
   # The check to require. It runs whatever happened before: `failure` and
   # `cancelled` fail it, `success` and `skipped` pass.
   gate:
@@ -235,7 +228,6 @@ jobs:
       - python
       - nix
       - native-abi
-      - extended
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:

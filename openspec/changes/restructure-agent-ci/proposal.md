@@ -20,7 +20,7 @@ The split of `querymt-agent-runtime` into the kernel and its feature packages la
 - **`querymt-recipes` and `querymt-agent-session-core` are tested** in the agent job, and changes to them select the packages that depend on them.
 - **The repository-knowledge check becomes its own job**, selected by the corpus itself (the globs of `.qmt/knowledge.toml`, the dependency paths of the evidence, `.qmt/**`, and the tool's sources) and run on every push to `dev` and `main`. It blocks: a pull request that changes a selected file and leaves stale evidence fails `CI` (the user's decision of 2026-12-19). Coverage no longer depends on it. The job caches the tool's executable under a key of the sources it is built from, so a pull request that changes none of them (a gpui, documentation or spec change) runs the check without a build.
 - **The kernel boundary check and `scripts/count-test-support.py` become their own job** in the agent workflow, so a failure there no longer skips Clippy, the standalone builds and the tests.
-- **Checks that ran only by hand run on `dev`, `main` and manual runs**: `cargo check -p querymt-mobile-ffi`, the root's test without the mesh feature, the wasm32-wasip1 build of `qmt-openai`, type generation (`scripts/generate-types.sh`), and the architecture boundary (`scripts/arch-boundary.py`).
+- **Checks that ran only by hand run nightly, on the pull-request label `extended` and on manual runs**: `cargo check -p querymt-mobile-ffi`, the root's test without the mesh feature, the wasm32-wasip1 build of `qmt-openai`, type generation (`scripts/generate-types.sh`), and the architecture boundary (`scripts/arch-boundary.py`).
 - **Every job of every workflow gets a timeout**, and network-only steps get a step timeout.
 - **Cargo runs with `--locked`** in every test workflow, except after `cargo hakari disable`.
 - **One coverage upload step** replaces the 19 copies.
@@ -57,7 +57,7 @@ None.
 
 ## Impact
 
-- **Workflows**: new `.github/workflows/ci.yml`, `knowledge.yml`, `extended.yml`; `test-agent.yml`, `lint.yml`, `test-gpui.yml`, `test-qmacp.yml`, `test-querymt.yml`, `test-querymt-remote.yml`, `test-support-crates.yml`, `test-providers.yml`, `test-python-packages.yml`, `nix.yml`, `test-native-abi.yml` become reusable (called by `ci.yml`, still runnable by hand); `cache-cleanup.yml` gets new triggers and a sweep; every other workflow gets timeouts.
+- **Workflows**: new `.github/workflows/ci.yml`, `knowledge.yml`, `extended.yml`, `extended-trigger.yml`; `test-agent.yml`, `lint.yml`, `test-gpui.yml`, `test-qmacp.yml`, `test-querymt.yml`, `test-querymt-remote.yml`, `test-support-crates.yml`, `test-providers.yml`, `test-python-packages.yml`, `nix.yml`, `test-native-abi.yml` become reusable (called by `ci.yml`, still runnable by hand); `cache-cleanup.yml` gets new triggers and a sweep; every other workflow gets timeouts.
 - **Scripts**: new `scripts/ci-changes.py`, `scripts/ci-areas.json`, `scripts/test_ci_changes.py`; `scripts/ci-agent-affected.sh` is removed.
 - **Configuration**: `.cargo/config.toml` (four aliases, a `[net]` table), `codecov.yml` (two flags), `docs/requirements.txt` (`mike` pinned).
 - **Knowledge evidence**: the records of `crates/querymt-gpui/knowledge/development.md` (and any other note) that this change's edits make stale are acknowledged.

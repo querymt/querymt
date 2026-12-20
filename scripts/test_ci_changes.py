@@ -119,7 +119,6 @@ def mini_cfg():
             "native-abi": {"packages": [], "shared": False, "paths": ["crates/a/abi/**"]},
             "nix": {"packages": [], "paths": ["flake.nix"]},
             "knowledge": {"packages": [], "paths": [".qmt/**", "crates/a/tool/**"]},
-            "extended": {"packages": ["c"], "paths": ["scripts/ext.sh"]},
         },
     }
 
@@ -145,24 +144,22 @@ class EventsTests(unittest.TestCase):
         self.assertEqual(r["agent_packages"], ["b", "c"])
         self.assertEqual(selected(r), {"agent", "lint"})
 
-    def test_pull_request_never_runs_extended(self):
-        r = run_plan(["crates/c/src/lib.rs"])
-        self.assertTrue(r["areas"]["agent"]["selected"])
-        self.assertFalse(r["areas"]["extended"]["selected"])
+    def test_there_is_no_extended_area(self):
+        # The extended set is not part of ci.yml (extended-trigger.yml, design D5).
+        for event in cc.EVENTS:
+            self.assertNotIn("extended", run_plan(["crates/c/src/lib.rs"], event)["areas"])
 
-    def test_push_runs_extended_when_selected_and_widens_the_agent_area(self):
+    def test_push_widens_the_agent_area(self):
         r = run_plan(["crates/c/src/lib.rs"], "push")
-        self.assertTrue(r["areas"]["extended"]["selected"])
         self.assertEqual(r["agent_packages"], ["a", "b", "c"])
         r = run_plan(["crates/g/README.md"], "push")
-        self.assertFalse(r["areas"]["extended"]["selected"])
         self.assertEqual(r["agent_packages"], [])
 
     def test_workflow_dispatch_selects_everything(self):
         r = run_plan([], "workflow_dispatch")
         self.assertEqual(
             selected(r),
-            {"agent", "providers", "gpui", "native-abi", "nix", "knowledge", "extended", "lint"},
+            {"agent", "providers", "gpui", "native-abi", "nix", "knowledge", "lint"},
         )
         self.assertEqual(r["agent_packages"], ["a", "b", "c"])
         self.assertEqual(r["providers"], ["f", "g"])
@@ -171,7 +168,6 @@ class EventsTests(unittest.TestCase):
         r = cc.plan(None, "pull_request", fixed_graph(), mini_cfg(), ROOT, kin=KIN)
         self.assertTrue(r["areas"]["agent"]["selected"])
         self.assertTrue(r["areas"]["knowledge"]["selected"])
-        self.assertFalse(r["areas"]["extended"]["selected"])  # never on a pull request
 
     def test_a_shared_path_selects_everything_but_areas_that_opt_out(self):
         r = run_plan(["Cargo.lock"])
