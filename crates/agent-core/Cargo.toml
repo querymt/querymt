@@ -31,6 +31,7 @@ rust-stemmers = { workspace = true }
 schemars.workspace = true
 serde.workspace = true
 serde_json.workspace = true
+serde_bytes = "0.11"
 sha2 = "0.11"
 stop-words = "0.10"
 thiserror = { workspace = true }

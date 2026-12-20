@@ -476,7 +476,16 @@ pub(crate) fn register_session_history(router: &InboundRouter, scope: SessionSco
         scope,
         InboundAccess::Sessions,
         |_, wire, session| async move {
-            read_within(READ, session.tool_image(&wire.call_id))
+            use querymt_agent_kernel::extension::SessionEndpoint as _;
+            let read = async {
+                // A stopped session answers as for the other reads.
+                if !session.is_alive() {
+                    return Err(LocalCallError::NotRunning);
+                }
+                let image = session.get_tool_image(wire.call_id).await;
+                image.map_err(LocalCallError::Handler)
+            };
+            read_within(READ, read)
                 .await
                 .map_err(wire_failure::<_, AgentError>)
         },

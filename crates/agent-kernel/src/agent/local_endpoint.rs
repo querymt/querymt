@@ -13,7 +13,7 @@ use crate::agent::session_control::{
 use crate::agent::undo::{RedoResult, UndoError, UndoResult};
 use crate::error::AgentError;
 use crate::extension::SessionEndpoint;
-use crate::session::store::LLMConfig;
+use crate::session::store::{LLMConfig, ToolImage};
 use async_trait::async_trait;
 use querymt::chat::ReasoningEffort;
 use querymt_agent_core::events::{AgentEvent, SessionLimits};
@@ -148,24 +148,6 @@ impl LocalSession {
             .get_user_prompts(self.session_id(), message_ids)
             .await
             .map_err(|e| LocalCallError::Handler(AgentError::Internal(e.to_string())))
-    }
-
-    /// The image tool call `call_id` returned to the model.
-    ///
-    /// # Errors
-    ///
-    /// As [`Self::history`].
-    pub async fn tool_image(
-        &self,
-        call_id: &str,
-    ) -> Result<Option<messages::ToolImage>, LocalCallError<AgentError>> {
-        self.running()?;
-        let store = self.context().provider.history_store();
-        let parts = store
-            .get_tool_result(self.session_id(), call_id)
-            .await
-            .map_err(|e| LocalCallError::Handler(AgentError::Internal(e.to_string())))?;
-        Ok(parts.and_then(|parts| messages::ToolImage::from_parts(&parts)))
     }
 
     /// One size-bounded chunk of the session's durable event stream.
@@ -521,11 +503,11 @@ impl SessionEndpoint for LocalSession {
             .map_err(read_error)
     }
 
-    async fn get_tool_image(
-        &self,
-        call_id: String,
-    ) -> Result<Option<messages::ToolImage>, AgentError> {
-        self.tool_image(&call_id).await.map_err(read_error)
+    async fn get_tool_image(&self, call_id: String) -> Result<Option<ToolImage>, AgentError> {
+        self.running().map_err(read_error)?;
+        let store = self.context().provider.history_store();
+        let image = store.get_tool_image(self.session_id(), &call_id).await;
+        image.map_err(|e| AgentError::Internal(e.to_string()))
     }
 
     #[tracing::instrument(

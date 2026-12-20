@@ -329,43 +329,11 @@ pub struct GetUserPrompts {
     pub message_ids: Option<Vec<String>>,
 }
 
-/// The image tool call `call_id` returned to the model, read from the owner's
-/// stored history (the original a `ToolImagePreview` stands for).
-///
-/// Reply: `Result<Option<ToolImage>, Error>`; `None` when the session has no
-/// stored result of that call or the result holds no inline image.
+/// The image tool call `call_id` returned to the model. Reply:
+/// `Result<Option<ToolImage>, Error>`.
 #[derive(Clone, Debug, Default)]
 pub struct GetToolImage {
     pub call_id: String,
-}
-
-/// An image as a tool returned it to the model.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub struct ToolImage {
-    pub mime_type: String,
-    #[serde(with = "serde_bytes")]
-    pub data: Vec<u8>,
-}
-
-impl ToolImage {
-    /// The first inline image among a tool result's parts.
-    pub fn from_parts(parts: &[querymt::chat::ToolResultPart]) -> Option<Self> {
-        use querymt::chat::{MediaKind, MediaSource, ToolResultPart};
-        parts.iter().find_map(|part| match part {
-            ToolResultPart::Attachment(media) if media.kind == MediaKind::Image => {
-                let media_type = media.media_type()?;
-                let mime_type = format!("{}/{}", media_type.type_(), media_type.subtype());
-                match media.source() {
-                    MediaSource::Inline { data } => Some(Self {
-                        mime_type,
-                        data: data.clone(),
-                    }),
-                    _ => None,
-                }
-            }
-            _ => None,
-        })
-    }
 }
 
 /// Retrieve the full durable event stream for this session.

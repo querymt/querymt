@@ -414,7 +414,7 @@ impl ElicitationOutcome {
 /// the original in the stored tool result; clients fetch it with
 /// `querymt/session/toolImage`.
 #[typeshare]
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ToolImagePreview {
     /// MIME type of `data`.
     pub mime_type: String,
@@ -428,6 +428,23 @@ pub struct ToolImagePreview {
     pub original_height: u32,
     #[typeshare(serialized_as = "number")]
     pub original_bytes: u64,
+}
+
+/// The length of `data`, not the data: event logs stay readable.
+impl std::fmt::Debug for ToolImagePreview {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("ToolImagePreview")
+            .field("mime_type", &self.mime_type)
+            .field("data_len", &self.data.len())
+            .field("size", &(self.width, self.height))
+            .field("original_mime_type", &self.original_mime_type)
+            .field(
+                "original_size",
+                &(self.original_width, self.original_height),
+            )
+            .field("original_bytes", &self.original_bytes)
+            .finish()
+    }
 }
 
 /// All agent event kinds.

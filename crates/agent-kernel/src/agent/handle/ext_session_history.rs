@@ -1,12 +1,9 @@
-//! `querymt/session/history` (older history page),
-//! `querymt/session/toolContent` (complete tool result / arguments) and
-//! `querymt/session/toolImage` (the original of a tool image preview).
+//! `querymt/session/history` (older history page) and
+//! `querymt/session/toolContent` (complete tool result / arguments).
 //!
-//! The first two read the event journal, for local and remote sessions alike.
-//! For a remote session the attaching agent first transfers any part of the
-//! needed range that is not local yet, so each event still crosses the mesh
-//! once. Tool images are not in the journal (only their previews are): they
-//! are read from the stored history, the owner's for a remote session.
+//! Both read the event journal, for local and remote sessions alike. For a
+//! remote session the attaching agent first transfers any part of the needed
+//! range that is not local yet, so each event still crosses the mesh once.
 
 use super::ext_methods::Sessions;
 use super::utils::ext_json_response;
@@ -73,27 +70,6 @@ struct SessionToolContentResponse {
     tool_call_id: String,
     part: ToolContentPart,
     content: String,
-}
-
-#[typeshare]
-#[derive(Debug, Deserialize)]
-#[serde(rename_all = "camelCase")]
-struct SessionToolImageRequest {
-    #[serde(alias = "session_id")]
-    session_id: String,
-    #[serde(alias = "tool_call_id")]
-    tool_call_id: String,
-}
-
-#[typeshare]
-#[derive(Debug, Serialize)]
-#[serde(rename_all = "camelCase")]
-struct SessionToolImageResponse {
-    session_id: String,
-    tool_call_id: String,
-    mime_type: String,
-    /// Base64 of the image.
-    data: String,
 }
 
 pub struct HistorySource {
@@ -384,71 +360,6 @@ impl Sessions {
             history: read.history,
             truncated: read.truncated,
             user_prompts,
-        })
-    }
-
-    pub(super) async fn handle_ext_session_tool_image(
-        runtime: &AgentRuntime,
-        req: ExtRequest,
-    ) -> Result<ExtResponse, Error> {
-        use base64::Engine as _;
-        let parsed: SessionToolImageRequest = parse_request(&req)?;
-        let session_id = parsed.session_id.as_str();
-        let bookmark = runtime
-            .config
-            .provider
-            .history_store()
-            .get_remote_session_bookmark(session_id)
-            .await
-            .map_err(|error| internal(session_id, error))?;
-        let image = if bookmark.is_some() {
-            // The owner's attachment, made when the session was loaded.
-            let Some(owner) = runtime.running_session_ref(session_id).await else {
-                return Err(coded_error(
-                    -32002,
-                    "owner_unavailable",
-                    session_id,
-                    "the session's owner is not connected",
-                ));
-            };
-            owner
-                .get_tool_image(parsed.tool_call_id.clone())
-                .await
-                .map_err(|error| internal(session_id, error))?
-        } else {
-            let profile_handle = Sessions::profile_session_op_handle(runtime, session_id).await?;
-            let handle: &AgentRuntime = profile_handle.as_deref().unwrap_or(runtime);
-            let store = handle.config.provider.history_store();
-            if store
-                .get_session(session_id)
-                .await
-                .map_err(|error| internal(session_id, error))?
-                .is_none()
-            {
-                return Err(session_not_found(session_id));
-            }
-            store
-                .get_tool_result(session_id, &parsed.tool_call_id)
-                .await
-                .map_err(|error| internal(session_id, error))?
-                .and_then(|parts| crate::agent::messages::ToolImage::from_parts(&parts))
-        };
-        let Some(image) = image else {
-            return Err(coded_error(
-                -32002,
-                "tool_image_not_found",
-                session_id,
-                &format!(
-                    "tool call {} of session {session_id} has no stored image",
-                    parsed.tool_call_id
-                ),
-            ));
-        };
-        ext_json_response(&SessionToolImageResponse {
-            session_id: parsed.session_id,
-            tool_call_id: parsed.tool_call_id,
-            mime_type: image.mime_type,
-            data: base64::engine::general_purpose::STANDARD.encode(&image.data),
         })
     }
 

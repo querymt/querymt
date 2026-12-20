@@ -660,7 +660,7 @@ impl SessionEndpoint for RemoteSession {
     async fn get_tool_image(
         &self,
         call_id: String,
-    ) -> Result<Option<messages::ToolImage>, AgentError> {
+    ) -> Result<Option<querymt_agent_core::session::store::ToolImage>, AgentError> {
         self.ask_read::<_, _, AgentError, _>(messages::GetToolImage { call_id }, Self::HISTORY)
             .await
     }

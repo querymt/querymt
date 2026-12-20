@@ -21,6 +21,7 @@ use crate::middleware::ToolResult;
 use crate::session::domain::TaskStatus;
 use crate::tools::Tool;
 use crate::tools::args::{Repair, normalize_arguments};
+use crate::tools::builtins::image_preview::read_result_preview;
 use log::debug;
 use querymt::chat::ChatRole;
 use querymt::mcp::adapter::McpToolAdapter;
@@ -498,36 +499,6 @@ impl Drop for ToolCallEndGuard<'_> {
     }
 }
 
-/// Preview of the image a successful built-in file read returned, for the
-/// clients to show (the model keeps the original). `None` for other calls and
-/// when no preview can be made; a preview never changes the call's outcome.
-async fn read_image_preview(
-    target: &ToolTarget,
-    is_error: bool,
-    parts: &[querymt::chat::ToolResultPart],
-) -> Option<querymt_agent_core::events::ToolImagePreview> {
-    let read = crate::tools::builtins::ReadTool::new();
-    if is_error || !target.builtin().is_some_and(|tool| tool.name() == read.name()) {
-        return None;
-    }
-    let image = crate::agent::messages::ToolImage::from_parts(parts)?;
-    let preview = tokio::task::spawn_blocking(move || {
-        crate::tools::builtins::image_preview::image_preview(&image.mime_type, &image.data)
-    })
-    .await;
-    match preview {
-        Ok(Ok(preview)) => Some(preview),
-        Ok(Err(reason)) => {
-            debug!("no image preview: {reason}");
-            None
-        }
-        Err(error) => {
-            log::warn!("image preview task failed: {error}");
-            None
-        }
-    }
-}
-
 #[expect(
     clippy::too_many_lines,
     reason = "baseline debt; split, do not copy"
@@ -685,7 +656,8 @@ async fn execute_prepared_inner(
         .filter_map(|b| b.as_text())
         .collect::<Vec<_>>()
         .join("\n");
-    let image_preview = read_image_preview(&target, is_error, &result_blocks).await;
+    let builtin = target.builtin().map(|tool| tool.name());
+    let image_preview = read_result_preview(builtin, is_error, &result_blocks).await;
 
     end_guard.armed = false;
     config.emit_event(
@@ -2632,7 +2604,7 @@ mod genai_trace_tests {
             .unwrap();
 
         assert!(!result.is_error, "{:?}", result.content);
-        let image = crate::agent::messages::ToolImage::from_parts(&result.content)
+        let image = querymt_agent_core::session::store::ToolImage::from_parts(&result.content)
             .expect("the model gets the image");
         assert_eq!(
             (image.mime_type.as_str(), image.data.as_slice()),

@@ -308,6 +308,17 @@ pub trait SessionStore: Send + Sync {
             }))
     }
 
+    /// The image tool call `call_id` returned to the model, from
+    /// [`Self::get_tool_result`]; `None` when it returned none.
+    async fn get_tool_image(
+        &self,
+        session_id: &str,
+        call_id: &str,
+    ) -> SessionResult<Option<ToolImage>> {
+        let parts = self.get_tool_result(session_id, call_id).await?;
+        Ok(parts.and_then(|parts| ToolImage::from_parts(&parts)))
+    }
+
     /// Appends a rich agent message to the session.
     async fn add_message(&self, session_id: &str, message: AgentMessage) -> SessionResult<()>;
 

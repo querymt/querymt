@@ -11,6 +11,46 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use time::OffsetDateTime;
 
+/// An image as a tool returned it to the model (the original that a tool
+/// call's `ToolImagePreview` stands for).
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ToolImage {
+    pub mime_type: String,
+    #[serde(with = "serde_bytes")]
+    pub data: Vec<u8>,
+}
+
+/// The byte count, not the bytes: an image is often megabytes.
+impl std::fmt::Debug for ToolImage {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("ToolImage")
+            .field("mime_type", &self.mime_type)
+            .field("bytes", &self.data.len())
+            .finish()
+    }
+}
+
+impl ToolImage {
+    /// The first inline image among a tool result's parts.
+    pub fn from_parts(parts: &[querymt::chat::ToolResultPart]) -> Option<Self> {
+        use querymt::chat::{MediaKind, MediaSource, ToolResultPart};
+        parts.iter().find_map(|part| match part {
+            ToolResultPart::Attachment(media) if media.kind == MediaKind::Image => {
+                let media_type = media.media_type()?;
+                let mime_type = format!("{}/{}", media_type.type_(), media_type.subtype());
+                match media.source() {
+                    MediaSource::Inline { data } => Some(Self {
+                        mime_type,
+                        data: data.clone(),
+                    }),
+                    _ => None,
+                }
+            }
+            _ => None,
+        })
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SessionPin {
     pub session_id: String,

@@ -269,13 +269,6 @@ served!(
 );
 served!(
     Sessions,
-    SessionToolImage,
-    "querymt/session/toolImage",
-    serve_session_tool_image,
-    |h, req| Sessions::handle_ext_session_tool_image(h, req)
-);
-served!(
-    Sessions,
     SessionUndo,
     "querymt/session/undo",
     serve_session_undo,
@@ -358,8 +351,6 @@ impl Extension for Sessions {
         b.method::<SessionLookup, _, _>(&self, serve_session_lookup)
             .when(always);
         b.method::<SessionToolContent, _, _>(&self, serve_session_tool_content)
-            .when(always);
-        b.method::<SessionToolImage, _, _>(&self, serve_session_tool_image)
             .when(always);
         b.method::<SessionUndo, _, _>(&self, serve_session_undo)
             .when(always);
