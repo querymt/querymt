@@ -238,7 +238,13 @@ pub fn mock_llm_config() -> LLMConfig {
 /// # Returns
 /// A tuple of (PluginRegistry, TempDir) - the TempDir must be kept alive
 /// for the duration of the test.
+///
+/// Like every test registry here, it first gives the process a scratch home
+/// and an in-memory credential store (`querymt_utils::test_home::isolate`),
+/// so the agent built on it never reads or writes the user's `~/.qmt`,
+/// caches or keyring.
 pub fn empty_plugin_registry() -> Result<(PluginRegistry, TempDir)> {
+    querymt_utils::test_home::isolate();
     let temp_dir = TempDir::new()?;
     let config_path = temp_dir.path().join("providers.toml");
     std::fs::write(&config_path, "providers = []\n")?;
@@ -280,6 +286,7 @@ pub fn mock_plugin_registry_for(
     dir: &std::path::Path,
     factory: Arc<dyn querymt::plugin::LLMProviderFactory>,
 ) -> Result<PluginRegistry> {
+    querymt_utils::test_home::isolate();
     let wasm_path = dir.join("mock.wasm");
     std::fs::write(&wasm_path, "")?;
     let config_path = dir.join("providers.toml");

@@ -37,6 +37,9 @@ uuid.workspace = true
 querymt-workspace-hack = { version = "0.1", path = "../workspace-hack" }
 
 [dev-dependencies]
+# Tests run with a scratch home (`querymt_utils::test_home`, set up before main).
+ctor.workspace = true
+querymt-utils = { path = "../querymt-utils", features = ["test-support"] }
 env_logger = "0.11"
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }

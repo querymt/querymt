@@ -34,3 +34,11 @@ mod skill_approval_through_the_planner;
 mod skill_session_tools;
 mod skill_tool_calls;
 mod target_registry_tests;
+
+// Tests never touch the user's home: the test binary gets a scratch home and an
+// in-memory credential store before `main` (`querymt_utils::test_home`).
+#[cfg(test)]
+#[ctor::ctor(unsafe)]
+fn isolate_test_home() {
+    querymt_utils::test_home::isolate();
+}

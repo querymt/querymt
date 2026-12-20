@@ -1731,3 +1731,11 @@ mod log_target_tests {
         assert_eq!(WORKTREE_PATH, "querymt_agent_worktree::log_target_tests");
     }
 }
+
+// Tests never touch the user's home: the test binary gets a scratch home and an
+// in-memory credential store before `main` (`querymt_utils::test_home`).
+#[cfg(test)]
+#[ctor::ctor(unsafe)]
+fn isolate_test_home() {
+    querymt_utils::test_home::isolate();
+}

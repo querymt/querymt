@@ -2004,7 +2004,7 @@ paths = ["{}"]
         "alpha",
         AgentInfra {
             plugin_registry: Arc::new(plugin_registry),
-            storage: None,
+            storage: Some(fixture.storage.clone()),
             session_mcp_attachment_source: None,
             event_fanout: None,
         },

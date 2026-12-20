@@ -163,6 +163,8 @@ apple-native-keyring-store = { version = "1.0.2", features = ["keychain"] }
 windows-native-keyring-store = "1.1.0"
 linux-keyutils-keyring-store = "1.0.0"
 secret-service = { version = "5.2.0", features = ["crypto-rust"] }
+# Test binaries isolate their home before main (`querymt_utils::test_home`).
+ctor = "1.0.13"
 
 [profile.dev]
 debug = "line-tables-only"

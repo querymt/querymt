@@ -17,6 +17,8 @@ secret-store = [
 ]
 oauth = ["secret-store", "serde", "dep:anthropic-auth", "dep:openai-auth", "dep:kimi-auth", "dep:async-trait", "dep:anyhow", "dep:url", "dep:tokio", "dep:reqwest", "dep:base64", "dep:sha2", "dep:getrandom"]
 providers = ["dep:reqwest", "dep:dirs", "dep:anyhow"]
+# Test helpers: `secret_store::use_in_memory_store`.
+test-support = ["secret-store"]
 zbus-secret-service = ["querymt-keyring-store?/zbus-secret-service"]
 systemd-credentials = ["querymt-keyring-store?/systemd-credentials"]
 

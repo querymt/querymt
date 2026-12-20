@@ -61,6 +61,9 @@ rusqlite = { workspace = true, features = ["uuid", "time"], optional = true }
 querymt-workspace-hack = { version = "0.1", path = "../workspace-hack" }
 
 [dev-dependencies]
+# Tests run with a scratch home (`querymt_utils::test_home`, set up before main).
+ctor.workspace = true
+querymt-utils = { path = "../querymt-utils", features = ["test-support"] }
 querymt-agent-kernel = { path = "../agent-kernel", features = ["test-support"] }
 querymt-agent-core = { path = "../agent-core", features = ["test-support"] }
 querymt-agent-services = { path = "../agent-services", features = ["test-support"] }

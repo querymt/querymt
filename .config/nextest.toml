@@ -1,3 +1,14 @@
+# Every test runs with a scratch home (scripts/with-test-home.sh), so a plain
+# `cargo nextest run` never touches the user's ~/.qmt, ~/.config, caches or
+# keyring. Wrapper scripts need nextest 0.9.99 (`relative-to` the workspace root).
+nextest-version = { required = "0.9.99" }
+experimental = ["wrapper-scripts"]
+
+[scripts.wrapper.test-home]
+command = { command-line = "scripts/with-test-home.sh", relative-to = "workspace-root" }
+# A configured target runner (miri) runs inside the scratch home.
+target-runner = "within-wrapper"
+
 [profile.default]
 # Kill any test that takes longer than 60 s (2 strikes = termination).
 # This prevents a single stuck mesh/networking test from blocking the entire
@@ -9,6 +20,12 @@ slow-timeout = { period = "60s", terminate-after = 2 }
 [[profile.default.overrides]]
 filter = 'test(mesh) | test(remote) | test(relay) | test(forwarder)'
 slow-timeout = { period = "120s", terminate-after = 2 }
+
+# Listing too: test binaries run code before their tests start.
+[[profile.default.scripts]]
+platform = { host = 'cfg(unix)' }
+list-wrapper = 'test-home'
+run-wrapper = 'test-home'
 
 # Filming a demo clip (`demos/film.sh`) renders about 130 ms per frame, so a 30 s
 # clip takes over two minutes. The test is ignored by default and runs only there.

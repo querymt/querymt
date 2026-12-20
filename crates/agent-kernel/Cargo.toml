@@ -19,6 +19,7 @@ test-support = [
     "querymt-remote/test-support",
     "querymt-agent-core/test-support",
     "querymt-agent-services/test-support",
+    "querymt-utils/test-support",
     "dep:querymt-agent-sqlite",
     "querymt-agent-sqlite/test-support",
     "dep:mockall",
@@ -101,12 +102,15 @@ libc = "0.2"
 rmcp = { version = "3.11", features = ["transport-streamable-http-client-unix-socket"] }
 
 [dev-dependencies]
+# Tests run with a scratch home (`querymt_utils::test_home`, set up before main).
+ctor.workspace = true
 querymt-remote = { path = "../querymt-remote", features = ["test-support"] }
 rusqlite = { workspace = true, features = ["uuid", "time"] }
 querymt-agent-core = { path = "../agent-core", features = ["test-support"] }
 querymt-agent-sqlite = { path = "../agent-sqlite", features = ["test-support"] }
 querymt-agent-services = { path = "../agent-services", features = ["test-support"] }
 querymt-agent-session-core = { path = "../agent-session-core", features = ["test-support"] }
+querymt-utils = { path = "../querymt-utils", features = ["test-support"] }
 rmcp = { version = "3.11", features = ["server", "transport-streamable-http-server"] }
 mockall.workspace = true
 env_logger = "0.11"

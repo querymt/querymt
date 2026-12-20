@@ -45,3 +45,11 @@ fn unavailable_store_does_not_block_provider_listing_but_secret_commands_fail() 
     let secret = run(&["secrets", "get", "nonexistent-test-key"]);
     assert!(!secret.status.success());
 }
+
+// Tests never touch the user's home: the test binary gets a scratch home and an
+// in-memory credential store before `main` (`querymt_utils::test_home`).
+#[cfg(test)]
+#[ctor::ctor(unsafe)]
+fn isolate_test_home() {
+    querymt_utils::test_home::isolate();
+}

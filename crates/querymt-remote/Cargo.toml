@@ -51,6 +51,9 @@ querymt-workspace-hack = { version = "0.1", path = "../workspace-hack" }
 unused_dependencies = "allow"
 
 [dev-dependencies]
+# Tests run with a scratch home (`querymt_utils::test_home`, set up before main).
+ctor.workspace = true
+querymt-utils = { path = "../querymt-utils", features = ["test-support"] }
 iroh-relay = { version = "1.3", default-features = false, features = ["server", "tls-ring"] }
 iroh = { version = "1.3", default-features = false, features = ["tls-ring"] }
 qmt-openai = { path = "../providers/openai", default-features = false, features = ["api"] }

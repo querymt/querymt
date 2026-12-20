@@ -71,6 +71,9 @@ syn = { version = "2", features = ["full", "visit"] }
 querymt-workspace-hack = { version = "0.1", path = "../workspace-hack" }
 
 [dev-dependencies]
+# Tests run with a scratch home (`querymt_utils::test_home`, set up before main).
+ctor.workspace = true
+querymt-utils = { path = "../querymt-utils", features = ["test-support"] }
 tempfile = "3.0"
 tokio = { version = "1.0", features = ["full"] }
 serde_json.workspace = true

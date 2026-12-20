@@ -109,7 +109,7 @@ async fn runtimes_share_the_oauth_servers_of_every_profile() {
         "alpha",
         crate::api::AgentInfra {
             plugin_registry: fixture.config.provider.plugin_registry(),
-            storage: None,
+            storage: Some(fixture.storage.clone()),
             session_mcp_attachment_source: None,
             event_fanout: None,
         },
