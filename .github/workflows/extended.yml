@@ -108,20 +108,21 @@ jobs:
         timeout-minutes: 5
         run: python3 -m pip install --user protobuf==7.36.2
 
+      # One crate after the other: four parallel indexers of this size ran the
+      # runner out of resources (first run, "runner received a shutdown signal").
       - name: Index the crates
         shell: bash
         run: |
           mkdir -p target/scip
-          pids=()
+          failed=0
           for crate in agent-kernel:kernel agent-mesh:mesh agent-scheduler:scheduler agent:agent; do
             dir="crates/${crate%%:*}"
             name="${crate##*:}"
-            rust-analyzer scip "$dir" --output "target/scip/$name.scip" >"target/scip/$name.log" 2>&1 &
-            pids+=($!)
+            echo "::group::rust-analyzer scip $dir"
+            if ! rust-analyzer scip "$dir" --output "target/scip/$name.scip" 2>&1 | tail -n 20; then failed=1; fi
+            echo "::endgroup::"
+            test -s "target/scip/$name.scip" || { echo "::error::no index for $dir"; failed=1; }
           done
-          failed=0
-          for pid in "${pids[@]}"; do wait "$pid" || failed=1; done
-          for log in target/scip/*.log; do echo "::group::$log"; tail -n 20 "$log"; echo "::endgroup::"; done
           exit "$failed"
 
       - name: Check the boundary
