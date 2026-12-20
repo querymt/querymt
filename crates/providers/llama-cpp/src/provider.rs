@@ -200,6 +200,12 @@ pub(crate) struct ModelCacheKey {
     /// Resolved adapter paths in config order. Scales are deliberately not
     /// part of the key: they are applied per generation.
     pub lora_paths: Box<[PathBuf]>,
+    /// No projector is loaded (`text_only`): the cached multimodal context follows it.
+    pub text_only: bool,
+    /// The `revision` a projector is fetched at (`mmproj_path` or the one found in the model's
+    /// repository). A model given by a local path keeps its path when only the revision
+    /// changes, so without this a cache hit would keep the projector of the old revision.
+    pub projector_revision: Option<String>,
 }
 
 /// Load params for the target model, and what a fit decided.
@@ -1307,6 +1313,11 @@ fn cache_key(
             .and_then(|m| m.n_gpu_layers)
             .or(cfg.n_gpu_layers),
         lora_paths: lora_paths.into(),
+        text_only: cfg.text_only.unwrap_or(false),
+        projector_revision: cfg
+            .revision
+            .clone()
+            .filter(|_| !cfg.text_only.unwrap_or(false)),
     }
 }
 
@@ -1665,11 +1676,15 @@ impl LlamaCppProvider {
         }
     }
 
-    /// Resolve and download a Hugging Face model: Hugging Face names the file of a quantization
-    /// tag, a split model is fetched whole, unless `first_part_only` (the model's other files are
-    /// the configured `shards`). Returns the path of the first part.
-    fn fetch_hf_model(model: &HfModelRef, first_part_only: bool) -> Result<PathBuf, ModelRefError> {
-        let files = resolve_hf_model(model, first_part_only)?;
+    /// Resolve and download a Hugging Face model at `revision`: Hugging Face names the file of a
+    /// quantization tag, a split model is fetched whole, unless `first_part_only` (the model's
+    /// other files are the configured `shards`). Returns the path of the first part.
+    fn fetch_hf_model(
+        model: &HfModelRef,
+        first_part_only: bool,
+        revision: Option<&str>,
+    ) -> Result<PathBuf, ModelRefError> {
+        let files = resolve_hf_model(model, first_part_only, revision)?;
         if first_part_only {
             download_hf_first_part_sync(&files, |label| terminal_progress(label))
         } else {
@@ -1677,9 +1692,11 @@ impl LlamaCppProvider {
         }
     }
 
-    /// Fetch one shard from Hugging Face. A shard is a single file, not split-expanded.
-    fn fetch_hf_file(file: &HfFileRef) -> Result<PathBuf, ModelRefError> {
-        download_hf_file_sync(file, terminal_progress(&file.file))
+    /// Fetch one shard from Hugging Face at `revision`. A shard is a single file, not
+    /// split-expanded.
+    fn fetch_hf_file(file: &HfFileRef, revision: Option<&str>) -> Result<PathBuf, ModelRefError> {
+        let file = file.clone().or_revision(revision);
+        download_hf_file_sync(&file, terminal_progress(&file.file))
     }
 
     /// The first part of the model at `path` when it is a later part of a split model. With
@@ -1828,14 +1845,19 @@ impl LlamaCppProvider {
     ) -> Result<Self, LLMError> {
         // Validate adapters before anything is resolved, downloaded or loaded.
         let lora_paths = Self::resolve_lora_paths(&cfg)?;
-        let shard_paths = Self::resolve_shard_paths(&cfg, &Self::fetch_hf_file)?;
+        let revision = cfg.revision.as_deref();
+        let shard_paths =
+            Self::resolve_shard_paths(&cfg, &|file| Self::fetch_hf_file(file, revision))?;
         install_abort_callback();
 
         let mut backend = llama_backend()?;
         apply_log_mode(&mut backend, cfg.log.unwrap_or(LlamaCppLogMode::Off));
-        let model_path = Self::resolve_target_path(&cfg, &Self::fetch_hf_model)?;
-        let mtp_model_path =
-            Self::resolve_sidecar_path(&cfg, &|model| Self::fetch_hf_model(model, false))?;
+        let model_path = Self::resolve_target_path(&cfg, &|model, first_part_only| {
+            Self::fetch_hf_model(model, first_part_only, revision)
+        })?;
+        let mtp_model_path = Self::resolve_sidecar_path(&cfg, &|model| {
+            Self::fetch_hf_model(model, false, revision)
+        })?;
         let key = cache_key(
             &cfg,
             &model_path,
@@ -2548,6 +2570,8 @@ mod tests {
             lora_paths: Box::default(),
             load: LoadOptions::default(),
             shard_paths: Box::default(),
+            text_only: false,
+            projector_revision: None,
         };
         let mut other = base.clone();
         other.placement = placement_for(r#""tensor_split":[1,1]"#);
@@ -2626,6 +2650,43 @@ mod tests {
         assert!(message.contains("selector"), "{message}");
     }
 
+    /// `text_only` decides whether the cached model has a projector: the same model with and
+    /// without it is two cache entries, so neither load reuses the other's multimodal state.
+    #[test]
+    fn cache_key_distinguishes_text_only() {
+        let mut text_only = base_config();
+        text_only.text_only = Some(true);
+        let mut with_projector = base_config();
+        with_projector.text_only = Some(false);
+        assert_ne!(key_for(&text_only, &[]), key_for(&with_projector, &[]));
+        assert_eq!(
+            key_for(&with_projector, &[]),
+            key_for(&base_config(), &[]),
+            "unset is false"
+        );
+    }
+
+    /// A local model with a Hugging Face projector: only the revision tells the projectors of
+    /// two revisions apart, so it is part of the key; with `text_only` no projector is loaded
+    /// and the revision does not matter.
+    #[test]
+    fn cache_key_distinguishes_the_projector_revision() {
+        let with = |revision: Option<&str>, text_only: Option<bool>| {
+            let mut cfg = base_config();
+            cfg.model = "/models/local.gguf".into();
+            cfg.mmproj_path = Some("hf:o/r:mmproj-F16.gguf".into());
+            cfg.revision = revision.map(str::to_string);
+            cfg.text_only = text_only;
+            key_for(&cfg, &[])
+        };
+        let a = "29b3d2c34632b7d5f2df1a915c00cba1657d00b2";
+        let b = "8078d149286eec7193795413b9e0643da6d11fa1";
+        assert_ne!(with(Some(a), None), with(Some(b), None));
+        assert_ne!(with(Some(a), None), with(None, None));
+        assert_eq!(with(Some(a), None), with(Some(a), None));
+        assert_eq!(with(Some(a), Some(true)), with(Some(b), Some(true)));
+    }
+
     /// A request's own `max_tokens` is kept apart from the config's: only the config default
     /// is capped at the context (#1410), a request's is refused when it does not fit.
     #[test]
@@ -2661,6 +2722,8 @@ mod tests {
             lora_paths: Box::default(),
             load: LoadOptions::default(),
             shard_paths: Box::default(),
+            text_only: false,
+            projector_revision: None,
         };
         let mut with_mtp = base.clone();
         with_mtp.load_mtp = true;

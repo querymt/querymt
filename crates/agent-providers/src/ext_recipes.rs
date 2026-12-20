@@ -399,8 +399,12 @@ fn recipe_targets(
     let list: Vec<Value> = targets
         .iter()
         .map(|target| {
-            let support =
-                querymt_recipes::provider::support(recipe, None, target.fact.schema.as_ref());
+            let support = querymt_recipes::provider::support(
+                recipe,
+                None,
+                target.fact.schema.as_ref(),
+                &target.fact.name,
+            );
             let mut entry = json!({
                 "provider": target.fact.name,
                 "model_id": recipe.model_id(&target.fact.name, None),

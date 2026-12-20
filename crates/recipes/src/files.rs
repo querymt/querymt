@@ -2,7 +2,7 @@
 
 use std::path::Path;
 
-use querymt_provider_common::{HfFileRef, cached_hf_file_in, split_parts};
+use querymt_provider_common::{HfFileRef, cached_hf_file_at, split_parts};
 
 use crate::document::{HfFile, Recipe};
 
@@ -43,17 +43,30 @@ pub fn needed_files(recipe: &Recipe) -> Vec<HfFile> {
     files
 }
 
-/// The files of the recipe that are not in the cache at `cache_root`.
+/// The files of the recipe that are not in the cache at `cache_root`, at the recipe's revision
+/// when it has one (a file of another snapshot does not count).
 pub fn missing_files(recipe: &Recipe, cache_root: &Path) -> Vec<HfFile> {
+    missing_files_at(recipe, cache_root, recipe.model.revision.as_deref())
+}
+
+/// [`missing_files`] at `revision` instead of the recipe's: the revision a provider fetches the
+/// files at ([`crate::provider::fetch_revision`]). `None` looks in any snapshot, as for a recipe
+/// without a revision.
+pub fn missing_files_at(recipe: &Recipe, cache_root: &Path, revision: Option<&str>) -> Vec<HfFile> {
     needed_files(recipe)
         .into_iter()
-        .filter(|file| cached_hf_file_in(cache_root, &file.repo, &file.path).is_none())
+        .filter(|file| cached_hf_file_at(cache_root, &file.repo, &file.path, revision).is_none())
         .collect()
 }
 
 /// `ready` when every file is cached, `missing` otherwise.
 pub fn state(recipe: &Recipe, cache_root: &Path) -> State {
-    if missing_files(recipe, cache_root).is_empty() {
+    state_at(recipe, cache_root, recipe.model.revision.as_deref())
+}
+
+/// [`state`] at `revision` (see [`missing_files_at`]).
+pub fn state_at(recipe: &Recipe, cache_root: &Path, revision: Option<&str>) -> State {
+    if missing_files_at(recipe, cache_root, revision).is_empty() {
         State::Ready
     } else {
         State::Missing
@@ -62,18 +75,34 @@ pub fn state(recipe: &Recipe, cache_root: &Path) -> State {
 
 /// [`state`] on a provider that may need its pinned artifact: `pin_fetched` is `None` on a
 /// configured provider, and on a host-added one whether the pinned artifact has been fetched.
-pub fn state_with_pin(recipe: &Recipe, cache_root: &Path, pin_fetched: Option<bool>) -> State {
+/// The files are looked for at `revision` (see [`missing_files_at`]).
+pub fn state_with_pin(
+    recipe: &Recipe,
+    cache_root: &Path,
+    pin_fetched: Option<bool>,
+    revision: Option<&str>,
+) -> State {
     if pin_fetched == Some(false) {
         return State::Missing;
     }
-    state(recipe, cache_root)
+    state_at(recipe, cache_root, revision)
 }
 
 /// The references to download for the files that are missing, at the recipe's revision.
 pub fn download_refs(recipe: &Recipe, cache_root: &Path) -> Vec<HfFileRef> {
-    missing_files(recipe, cache_root)
+    download_refs_at(recipe, cache_root, recipe.model.revision.as_deref())
+}
+
+/// [`download_refs`] at `revision`: the files missing there (see [`missing_files_at`]), to
+/// download at it.
+pub fn download_refs_at(
+    recipe: &Recipe,
+    cache_root: &Path,
+    revision: Option<&str>,
+) -> Vec<HfFileRef> {
+    missing_files_at(recipe, cache_root, revision)
         .iter()
-        .map(|file| file.to_ref(recipe.model.revision.as_deref()))
+        .map(|file| file.to_ref(revision))
         .collect()
 }
 
@@ -126,9 +155,15 @@ mod tests {
         let r = recipe("", "m.gguf");
         cache_file(root.path(), REPO, "m.gguf");
         // Every file is cached; only the artifact of a host-added provider is missing.
-        assert_eq!(state_with_pin(&r, root.path(), Some(false)), State::Missing);
-        assert_eq!(state_with_pin(&r, root.path(), Some(true)), State::Ready);
-        assert_eq!(state_with_pin(&r, root.path(), None), State::Ready);
+        assert_eq!(
+            state_with_pin(&r, root.path(), Some(false), None),
+            State::Missing
+        );
+        assert_eq!(
+            state_with_pin(&r, root.path(), Some(true), None),
+            State::Ready
+        );
+        assert_eq!(state_with_pin(&r, root.path(), None, None), State::Ready);
         // The artifact is not a file to download from Hugging Face.
         assert!(download_refs(&r, root.path()).is_empty());
     }
@@ -146,6 +181,52 @@ mod tests {
         );
         cache_file(root.path(), REPO, "extra.bin");
         assert_eq!(state(&with_shards, root.path()), State::Ready);
+    }
+
+    #[test]
+    fn pinned_files_count_only_in_their_snapshot() {
+        let root = tempfile::tempdir().unwrap();
+        // `cache_file` writes to the snapshot `abc`; the recipe pins another commit.
+        cache_file(root.path(), REPO, "m.gguf");
+        let pinned = "29b3d2c34632b7d5f2df1a915c00cba1657d00b2";
+        let r = recipe(&format!("revision = \"{pinned}\"\n"), "m.gguf");
+        assert_eq!(state(&r, root.path()), State::Missing);
+        let refs = download_refs(&r, root.path());
+        assert_eq!(refs[0].revision.as_deref(), Some(pinned));
+
+        let snapshot = root
+            .path()
+            .join(format!("models--{}", REPO.replace('/', "--")))
+            .join("snapshots")
+            .join(pinned);
+        std::fs::create_dir_all(&snapshot).unwrap();
+        std::fs::write(snapshot.join("m.gguf"), b"gguf").unwrap();
+        assert_eq!(state(&r, root.path()), State::Ready);
+    }
+
+    /// A provider that cannot pin revisions fetches at the repository default: its lookup
+    /// (revision `None`) finds the file in the snapshot it downloaded, and the download it
+    /// would need is unpinned.
+    #[test]
+    fn files_for_a_provider_that_drops_the_revision() {
+        let root = tempfile::tempdir().unwrap();
+        let pinned = "29b3d2c34632b7d5f2df1a915c00cba1657d00b2";
+        let r = recipe(&format!("revision = \"{pinned}\"\n"), "m.gguf");
+        assert_eq!(state_at(&r, root.path(), None), State::Missing);
+        let refs = download_refs_at(&r, root.path(), None);
+        assert_eq!(refs.len(), 1);
+        assert_eq!(refs[0].revision, None);
+        // The old build downloaded the file into the snapshot of the default branch.
+        cache_file(root.path(), REPO, "m.gguf");
+        assert_eq!(state_at(&r, root.path(), None), State::Ready);
+        assert_eq!(state_with_pin(&r, root.path(), None, None), State::Ready);
+        assert!(download_refs_at(&r, root.path(), None).is_empty());
+        // At the pin it is still missing: a build that pins fetches it there.
+        assert_eq!(state(&r, root.path()), State::Missing);
+        assert_eq!(
+            state_with_pin(&r, root.path(), None, Some(pinned)),
+            State::Missing
+        );
     }
 }
 

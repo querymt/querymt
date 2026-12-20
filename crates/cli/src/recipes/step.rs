@@ -336,11 +336,12 @@ pub async fn run_step(
         Some(draw) => Box::new(move |p| draw(&progress_line(&p))),
         None => Box::new(|_| {}),
     };
-    let revision = action.recipe.model.revision.clone();
+    // Each reference names the revision it is fetched at (`files::download_refs_at`): the
+    // recipe's, or none for a provider build that fetches at the repository's default.
     let hint = action.recipe.model.size_bytes;
     let download = io
         .downloader
-        .download(&action.download, revision.as_deref(), hint, callback);
+        .download(&action.download, None, hint, callback);
     tokio::pin!(download);
     tokio::pin!(cancel);
     let result = tokio::select! {

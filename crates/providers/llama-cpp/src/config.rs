@@ -33,6 +33,10 @@ fn declare_ple_alias(schema: &mut Schema) {
 pub struct LlamaCppConfig {
     /// Model reference. Supports local GGUF paths and Hugging Face refs `<repo>:<selector>`.
     pub model: String,
+    /// Hugging Face revision (branch, tag or commit) every Hugging Face file of this config is
+    /// fetched at: `model`, `shards`, `mmproj_path`, `speculative.model` and the auto-discovered
+    /// projector. Unset: the repository default. A recipe sets it from `[model] revision`.
+    pub revision: Option<String>,
     /// Maximum tokens to generate.
     pub max_tokens: Option<u32>,
     /// Sampling temperature; set to 0 for greedy.
@@ -880,6 +884,10 @@ impl LlamaCppConfig {
         let invalid = |msg: String| querymt::error::LLMError::InvalidRequest(msg);
         // A config parsed from JSON is checked while deserializing; one built in code is not.
         parse_override_tensor(&self.override_tensor).map_err(invalid)?;
+        if let Some(revision) = &self.revision {
+            querymt_provider_common::validate_hf_revision(revision)
+                .map_err(|e| invalid(e.to_string()))?;
+        }
         if let Some(speculative) = &self.speculative {
             speculative.params().map_err(invalid)?;
         }
@@ -1475,6 +1483,23 @@ fit_margin_mib = 2816
         );
     }
 
+    /// `revision` becomes a path in the Hugging Face cache: it is checked before anything is
+    /// resolved or downloaded.
+    #[test]
+    fn revision_is_validated_before_loading() {
+        let with = |revision: &str| LlamaCppConfig {
+            model: "m.gguf".into(),
+            revision: Some(revision.into()),
+            ..LlamaCppConfig::default()
+        };
+        let err = with("../../etc")
+            .validate_load_options()
+            .unwrap_err()
+            .to_string();
+        assert!(err.contains("invalid Hugging Face revision"), "{err}");
+        assert!(with("refs/pr/5").validate_load_options().is_ok());
+    }
+
     #[test]
     fn override_tensor_built_in_code_is_validated() {
         let cfg = LlamaCppConfig {
@@ -1859,13 +1884,13 @@ mod recipe_tests {
             "format = 1\nid = \"all-options\"\ntitle = \"All options\"\n\
              [provider]\nfactory = \"llama_cpp\"\n[model]\nref = \"hf:o/r:m.gguf\"\n\
              mmproj = \"hf:o/r:mmproj.gguf\"\nshards = [\"hf:o/r:extra.gguf_file\"]\n\
-             draft = \"hf:o/r:draft.gguf\"\n{}",
+             draft = \"hf:o/r:draft.gguf\"\n             revision = \"29b3d2c3\"\n{}",
             toml::to_string(&config).unwrap()
         );
         let recipe = Recipe::parse(&document).unwrap();
         // The recipe that sets every allowed key is supported against the provider's own schema.
         let schema = schemars::schema_for!(LlamaCppConfig).to_value();
-        let all = querymt_recipes::provider::support_all(&recipe, Some(&schema));
+        let all = querymt_recipes::provider::support_all(&recipe, Some(&schema), "llama_cpp");
         assert!(all.recipe.is_supported(), "{:?}", all.recipe);
         let options = recipe.effective_options(None).unwrap();
         for (key, _) in allowed::all_keys() {
@@ -1873,6 +1898,7 @@ mod recipe_tests {
         }
         let parsed: LlamaCppConfig = serde_json::from_value(Value::Object(options)).unwrap();
         assert_eq!(parsed.model, "hf:o/r:m.gguf");
+        assert_eq!(parsed.revision.as_deref(), Some("29b3d2c3"));
         assert_eq!(parsed.mmproj_path.as_deref(), Some("hf:o/r:mmproj.gguf"));
         assert_eq!(parsed.shards, ["hf:o/r:extra.gguf_file"]);
         let speculative = parsed.speculative.unwrap();

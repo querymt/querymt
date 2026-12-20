@@ -80,6 +80,34 @@ pub(crate) struct RepoListing {
 /// Seam for the one repository lookup resolution needs.
 pub(crate) trait RepoLookup {
     fn lookup(&self, repo: &str) -> Result<RepoListing, String>;
+
+    /// Whether nothing may ask the Hub ([`crate::hf_hub_offline`]): resolution then uses only
+    /// what the machine remembers and the files come from the cache.
+    fn offline(&self) -> bool {
+        false
+    }
+
+    /// Offline: the commit the local cache records for the repository's default branch.
+    fn cached_default_commit(&self, _repo: &str) -> Option<String> {
+        None
+    }
+}
+
+/// Lookup under `HF_HUB_OFFLINE`: never asks the Hub.
+struct OfflineLookup;
+
+impl RepoLookup for OfflineLookup {
+    fn lookup(&self, _repo: &str) -> Result<RepoListing, String> {
+        Err(crate::offline_error("the repository listing"))
+    }
+
+    fn offline(&self) -> bool {
+        true
+    }
+
+    fn cached_default_commit(&self, repo: &str) -> Option<String> {
+        crate::hf_files::cached_commit(&hf_hub::resolve_cache_dir(), repo, "main")
+    }
 }
 
 /// Production lookup: one `hf-hub` `info()` call.
@@ -230,7 +258,15 @@ fn expand_and_pin(
     let split = files.len() > 1;
     let loaded = if first_part_only { 1 } else { files.len() };
     let mut revision = None;
-    if split || pin_single {
+    // Offline the parts come from the cache: read the commit of the default branch once and
+    // fetch every part from that snapshot, so a branch pointer that moves between two parts
+    // cannot mix commits. A remembered pin (a tag's record) is used as it is.
+    if split && lookup.offline() {
+        revision = remembered
+            .map(str::to_string)
+            .or_else(|| lookup.cached_default_commit(repo));
+    }
+    if (split || pin_single) && !lookup.offline() {
         match lookup.lookup(repo) {
             Ok(listing) => {
                 if split
@@ -332,28 +368,31 @@ fn resolve_core(
     validate_hf_tag(tag)?;
     validate_repo(repo)?;
 
+    // The answer remembered from an earlier resolution, when Hugging Face cannot answer now.
+    let remembered_answer = |err: String| match read_record(records, repo, tag)
+        .filter(|record| first_part_only || !record.partial)
+    {
+        Some(record) => {
+            info!(
+                "Hugging Face could not be reached ({err}); using the remembered answer for {repo}:{tag}"
+            );
+            Ok(HfModelFiles {
+                repo: repo.to_string(),
+                revision: record.revision,
+                files: record.files,
+            })
+        }
+        None => Err(ModelRefError::Download(format!(
+            "Hugging Face could not be reached ({err}) and the tag '{tag}' of {repo} \
+             has not been resolved before on this machine"
+        ))),
+    };
+    if lookup.offline() {
+        return remembered_answer(crate::offline_error("the tag"));
+    }
     let (status, body) = match request_manifest(endpoint, token, repo, tag) {
         Ok(answer) => answer,
-        Err(err) => {
-            return match read_record(records, repo, tag)
-                .filter(|record| first_part_only || !record.partial)
-            {
-                Some(record) => {
-                    info!(
-                        "Hugging Face could not be reached ({err}); using the remembered answer for {repo}:{tag}"
-                    );
-                    Ok(HfModelFiles {
-                        repo: repo.to_string(),
-                        revision: record.revision,
-                        files: record.files,
-                    })
-                }
-                None => Err(ModelRefError::Download(format!(
-                    "Hugging Face could not be reached ({err}) and the tag '{tag}' of {repo} \
-                     has not been resolved before on this machine"
-                ))),
-            };
-        }
+        Err(err) => return remembered_answer(err),
     };
 
     match status {
@@ -436,24 +475,58 @@ fn resolve_core(
 ///
 /// With `first_part_only` only the first part of a split model is validated (it must exist), as
 /// the caller loads just that part; see [`HfModelFiles::first_part_only`].
+///
+/// `revision` pins the files to that branch, tag or commit: a `File` selector is then not sent
+/// to Hugging Face at all. A quantization tag cannot be pinned: Hugging Face's manifest endpoint
+/// resolves a tag only at the repository's default branch, so the file it names, and its split
+/// parts, may not exist at `revision`; a tag with a revision is refused. With `HF_HUB_OFFLINE`
+/// ([`crate::hf_hub_offline`]) nothing asks the Hub: a tag uses its remembered answer.
 pub fn resolve_hf_model(
     model: &HfModelRef,
     first_part_only: bool,
+    revision: Option<&str>,
 ) -> Result<HfModelFiles, ModelRefError> {
+    match (revision, &model.selector) {
+        (Some(revision), HfSelector::File(file)) => {
+            return Ok(HfModelFiles {
+                repo: model.repo.clone(),
+                revision: Some(revision.to_string()),
+                files: split_parts(file),
+            });
+        }
+        (Some(revision), HfSelector::Tag(tag)) => {
+            return Err(tag_with_revision(model, tag, revision));
+        }
+        (None, _) => {}
+    }
     let endpoint = std::env::var("HF_ENDPOINT")
         .ok()
         .filter(|e| !e.is_empty())
         .unwrap_or_else(|| DEFAULT_HF_ENDPOINT.to_string());
     let token = resolve_token(&|key| std::env::var(key).ok(), &hf_hub::hf_home());
     let records = dirs::cache_dir().map(|d| d.join("querymt").join("hf-gguf-tags"));
+    let lookup: &dyn RepoLookup = if crate::hf_hub_offline() {
+        &OfflineLookup
+    } else {
+        &HubLookup
+    };
     resolve_core(
         model,
         &endpoint,
         token.as_deref(),
         records.as_deref(),
-        &HubLookup,
+        lookup,
         first_part_only,
     )
+}
+
+fn tag_with_revision(model: &HfModelRef, tag: &str, revision: &str) -> ModelRefError {
+    let repo = &model.repo;
+    ModelRefError::Invalid(format!(
+        "the quantization tag '{tag}' of {repo} cannot be fetched at revision '{revision}': \
+         Hugging Face resolves tags only at the default branch. Name the file instead \
+         ({repo}:<path>.gguf) to pin it, or unset `revision`"
+    ))
 }
 
 /// Fetch every file of `files` in order with `fetch`, all at `files.revision`. Returns the path of
@@ -1463,6 +1536,146 @@ mod tests {
     }
 
     #[test]
+    fn offline_resolution_asks_nothing() {
+        let records = tempfile::tempdir().unwrap();
+        let hf = MockHf::answering_file(PART1);
+        let lookup = FakeLookup::with("c0ffee", &[PART1, PART2]);
+        let online = resolve_tag(&hf.endpoint, Some(records.path()), &lookup, "UD-Q5_K_M").unwrap();
+        hf.finish();
+
+        // A tag uses its remembered answer without sending the manifest request.
+        let hf = MockHf::answering_file("other.gguf");
+        let offline = resolve_tag(
+            &hf.endpoint,
+            Some(records.path()),
+            &OfflineLookup,
+            "UD-Q5_K_M",
+        )
+        .unwrap();
+        assert!(hf.finish().is_empty(), "a request was sent offline");
+        assert_eq!(offline, online);
+
+        // A split file is not looked up to be pinned: every part is read from the snapshot of
+        // the commit the cache records for the default branch, read once.
+        let cached = CachedOffline::at(Some("a".repeat(40)));
+        let files = resolve_core(
+            &file_ref(REPO, PART1),
+            &unreachable_endpoint(),
+            None,
+            None,
+            &cached,
+            false,
+        )
+        .unwrap();
+        assert_eq!(files.files, [PART1, PART2]);
+        assert_eq!(files.revision, Some("a".repeat(40)));
+        assert_eq!(cached.reads.get(), 1, "the branch pointer is read once");
+        assert_eq!(cached.lookups.get(), 0);
+    }
+
+    /// An offline lookup over a cache whose default branch records `commit`.
+    struct CachedOffline {
+        commit: Option<String>,
+        reads: Cell<u32>,
+        lookups: Cell<u32>,
+    }
+
+    impl CachedOffline {
+        fn at(commit: Option<String>) -> Self {
+            Self {
+                commit,
+                reads: Cell::new(0),
+                lookups: Cell::new(0),
+            }
+        }
+    }
+
+    impl RepoLookup for CachedOffline {
+        fn lookup(&self, _repo: &str) -> Result<RepoListing, String> {
+            self.lookups.set(self.lookups.get() + 1);
+            Err("offline".into())
+        }
+        fn offline(&self) -> bool {
+            true
+        }
+        fn cached_default_commit(&self, _repo: &str) -> Option<String> {
+            self.reads.set(self.reads.get() + 1);
+            self.commit.clone()
+        }
+    }
+
+    #[test]
+    fn offline_split_parts_come_from_one_commit() {
+        // Every part is fetched at the commit read once, not through the branch per part.
+        let cached = CachedOffline::at(Some("b".repeat(40)));
+        let files = resolve_core(
+            &file_ref(REPO, PART2),
+            &unreachable_endpoint(),
+            None,
+            None,
+            &cached,
+            false,
+        )
+        .unwrap();
+        let mut fetched = Vec::new();
+        download_core(&files, &mut |f| {
+            fetched.push(f.revision.clone());
+            Ok(PathBuf::from(&f.file))
+        })
+        .unwrap();
+        assert_eq!(fetched, [Some("b".repeat(40)), Some("b".repeat(40))]);
+        // A cache without the branch pointer leaves the parts unpinned (they are not cached).
+        let empty = CachedOffline::at(None);
+        let files = resolve_core(
+            &file_ref(REPO, PART1),
+            &unreachable_endpoint(),
+            None,
+            None,
+            &empty,
+            false,
+        )
+        .unwrap();
+        assert_eq!(files.revision, None);
+        // A single file needs no pin.
+        let single = CachedOffline::at(Some("b".repeat(40)));
+        let files = resolve_core(
+            &file_ref(REPO, "single.gguf"),
+            &unreachable_endpoint(),
+            None,
+            None,
+            &single,
+            false,
+        )
+        .unwrap();
+        assert_eq!(files.revision, None);
+        assert_eq!(single.reads.get(), 0);
+    }
+
+    #[test]
+    fn a_given_revision_pins_a_file_without_asking_the_hub() {
+        let files = resolve_hf_model(&file_ref(REPO, PART2), false, Some("29b3d2c3")).unwrap();
+        assert_eq!(files.files, [PART1, PART2]);
+        assert_eq!(files.revision.as_deref(), Some("29b3d2c3"));
+    }
+
+    /// Hugging Face resolves a tag only at the default branch: the file it names at another
+    /// revision is a guess, so a tag with a revision is refused before anything is asked.
+    #[test]
+    fn a_tag_with_a_revision_is_refused() {
+        let err =
+            resolve_hf_model(&tag_ref(REPO, "UD-Q5_K_M"), false, Some("29b3d2c3")).unwrap_err();
+        let ModelRefError::Invalid(message) = err else {
+            panic!("expected Invalid, got {err:?}");
+        };
+        assert!(
+            message.contains("UD-Q5_K_M")
+                && message.contains("29b3d2c3")
+                && message.contains("Name the file"),
+            "{message}"
+        );
+    }
+
+    #[test]
     fn cut_off_answer_uses_the_remembered_answer() {
         let records = tempfile::tempdir().unwrap();
         let hf = MockHf::answering_file(PART1);
@@ -1594,8 +1807,12 @@ mod tests {
             eprintln!("QMT_RUN_LIVE_HF_GGUF=1 is not set; skipping");
             return;
         }
-        let files = resolve_hf_model(&tag_ref("unsloth/Qwen4-35B-A3B-GGUF", "UD-Q5_K_M"), false)
-            .expect("live resolution");
+        let files = resolve_hf_model(
+            &tag_ref("unsloth/Qwen4-35B-A3B-GGUF", "UD-Q5_K_M"),
+            false,
+            None,
+        )
+        .expect("live resolution");
         assert_eq!(files.files.len(), 2, "{files:?}");
         assert!(
             files.files.iter().all(|f| f.starts_with("UD-Q5_K_M/")),

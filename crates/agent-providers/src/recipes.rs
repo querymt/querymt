@@ -8,9 +8,11 @@ use std::sync::{Arc, Mutex, RwLock};
 use querymt::LLMParams;
 use querymt_recipes::catalog::CatalogManager;
 use querymt_recipes::document::{Recipe, Variant};
-use querymt_recipes::files::{self, State};
+use querymt_recipes::files;
 use querymt_recipes::machine::{Fit, MachineFacts, fit};
-use querymt_recipes::provider::{Pins, SignatureChecker, Support, support};
+use querymt_recipes::provider::{
+    Pins, SignatureChecker, Support, fetch_revision, provider_options, support,
+};
 use querymt_recipes::reference::{HttpTransport, Transport};
 use querymt_recipes::resolve::RecipeSet;
 use querymt_recipes::store::{Found, Source, Store};
@@ -405,7 +407,8 @@ impl RecipeService {
     }
 
     /// The state of `recipe` on `fact`: a recipe on a host-added provider is not ready until
-    /// the pinned artifact is on this machine too.
+    /// the pinned artifact is on this machine too. On a provider the files are looked for at
+    /// the revision it fetches them at ([`fetch_revision`]), without one at the recipe's.
     pub fn state_on(&self, recipe: &Recipe, fact: Option<&ProviderFact>) -> &'static str {
         if self
             .active_download()
@@ -414,16 +417,36 @@ impl RecipeService {
             return "downloading";
         }
         let pin_fetched = fact.filter(|f| f.host_added).map(ProviderFact::fetched);
-        files::state_with_pin(recipe, &self.cache_root, pin_fetched).as_str()
+        let revision = Self::revision_on(recipe, fact);
+        files::state_with_pin(recipe, &self.cache_root, pin_fetched, revision).as_str()
+    }
+
+    /// The revision `fact` fetches the files of `recipe` at; without a provider, the recipe's.
+    fn revision_on<'r>(recipe: &'r Recipe, fact: Option<&ProviderFact>) -> Option<&'r str> {
+        match fact {
+            Some(fact) => fetch_revision(recipe, fact.schema.as_ref(), &fact.name),
+            None => recipe.model.revision.as_deref(),
+        }
     }
 
     /// Bytes still to download, when the recipe states its size.
     pub fn missing_bytes(&self, recipe: &Recipe) -> Option<u64> {
+        self.missing_bytes_on(recipe, None)
+    }
+
+    /// [`Self::missing_bytes`] for the files `fact` fetches (see [`Self::state_on`]).
+    pub fn missing_bytes_on(&self, recipe: &Recipe, fact: Option<&ProviderFact>) -> Option<u64> {
         let total = recipe.model.size_bytes?;
+        let revision = Self::revision_on(recipe, fact);
         let cached: u64 = files::needed_files(recipe)
             .iter()
             .filter_map(|file| {
-                querymt_provider_common::cached_hf_file_in(&self.cache_root, &file.repo, &file.path)
+                querymt_provider_common::cached_hf_file_at(
+                    &self.cache_root,
+                    &file.repo,
+                    &file.path,
+                    revision,
+                )
             })
             .filter_map(|path| std::fs::metadata(path).ok())
             .map(|m| m.len())
@@ -452,6 +475,7 @@ impl RecipeService {
             recipe,
             variant.map(|v| v.id.as_str()),
             target.fact.schema.as_ref(),
+            &target.fact.name,
         );
         RecipeSummary {
             id: recipe.id.clone(),
@@ -537,9 +561,7 @@ impl RecipeService {
         let snapshot = self.snapshot();
         snapshot
             .set
-            .covering(repo, path, &fact.view(), &self.machine)
-            .into_iter()
-            .find(|found| files::state(found.recipe, &self.cache_root) == State::Ready)
+            .covering_ready(repo, path, &fact.view(), &self.machine, &self.cache_root)
             .map(|found| found.recipe.model_id(&fact.name, None))
     }
 
@@ -556,14 +578,16 @@ impl RecipeService {
             .find(id)
             .map_err(|_| SelectError::Unknown(id.to_string()))?;
         let recipe = found.recipe;
+        // The options this provider gets: without `revision` on a build that has no such
+        // option (see `provider_options`).
         let options =
-            recipe
-                .effective_options(variant)
-                .map_err(|e| SelectError::UnknownVariant {
+            provider_options(recipe, variant, fact.schema.as_ref(), &fact.name).map_err(|e| {
+                SelectError::UnknownVariant {
                     id: id.to_string(),
                     message: e.to_string(),
                     variants: recipe.variants.iter().map(|v| v.id.clone()).collect(),
-                })?;
+                }
+            })?;
         let mismatch = || SelectError::ProviderMismatch {
             recipe: id.to_string(),
             recipe_type: recipe.provider.factory.clone(),
@@ -590,7 +614,7 @@ impl RecipeService {
             }
         }
         if let Support::Unsupported { option, reason } =
-            support(recipe, variant, fact.schema.as_ref())
+            support(recipe, variant, fact.schema.as_ref(), &fact.name)
         {
             return Err(SelectError::NotSupported {
                 id: id.to_string(),
@@ -601,7 +625,7 @@ impl RecipeService {
         if self.state_on(recipe, Some(fact)) != "ready" {
             return Err(SelectError::NotDownloaded {
                 id: id.to_string(),
-                missing_bytes: self.missing_bytes(recipe),
+                missing_bytes: self.missing_bytes_on(recipe, Some(fact)),
             });
         }
         Ok(ResolvedRecipe {
@@ -1663,6 +1687,75 @@ pub(crate) mod select_tests {
         assert_eq!(data["error"], "recipe_not_supported");
         assert_eq!(data["option"], "dspark_window");
         assert_eq!(f.bound().await.effective_model, before);
+    }
+
+    const PINNED_REVISION: &str = "29b3d2c34632b7d5f2df1a915c00cba1657d00b2";
+
+    /// A llama_cpp build without the option `revision` (1.2.0, which denies unknown options)
+    /// runs a pinned recipe at the repository default: selection succeeds, the session's
+    /// options have no `revision`, and its files count where that build fetches them.
+    #[tokio::test]
+    async fn pinned_recipe_on_a_build_without_revision_runs_unpinned() {
+        let f = Fx::new().await;
+        f.config
+            .provider
+            .plugin_registry()
+            .register_static_as("old", Arc::new(Typed::new("llama_cpp", CLOSED_SCHEMA)));
+        save_typed(
+            &f.fixture,
+            "pinned",
+            "llama_cpp",
+            None,
+            &format!("revision = \"{PINNED_REVISION}\"\n[config]\nn_ctx = 4096\n"),
+        );
+        // Downloaded by that build: into the snapshot of the default branch, not the pin.
+        cache_file(&f.fixture, "m.gguf");
+        f.select("old/recipe:pinned", None).await.unwrap();
+        let custom = f.stored().await.custom.unwrap();
+        assert_eq!(custom["n_ctx"], json!(4096));
+        assert!(!custom.contains_key("revision"), "{custom:?}");
+    }
+
+    /// A build whose schema has `revision` gets it, and its files count only at the pin.
+    #[tokio::test]
+    async fn pinned_recipe_on_a_build_with_revision_is_pinned() {
+        let f = Fx::new().await;
+        f.config.provider.plugin_registry().register_static_as(
+            "new",
+            Arc::new(Typed::new(
+                "llama_cpp",
+                r#"{"properties":{"model":{},"n_ctx":{},"revision":{"type":"string"}},"additionalProperties":false}"#,
+            )),
+        );
+        save_typed(
+            &f.fixture,
+            "pinned",
+            "llama_cpp",
+            None,
+            &format!("revision = \"{PINNED_REVISION}\"\nsize_bytes = 4\n[config]\nn_ctx = 4096\n"),
+        );
+        cache_file(&f.fixture, "m.gguf");
+        let data = rejection(f.select("new/recipe:pinned", None).await.unwrap_err());
+        assert_eq!(data["error"], "recipe_not_downloaded");
+        assert_eq!(
+            data["missing_bytes"], 4,
+            "the file of another snapshot does not count"
+        );
+
+        let snapshot = f
+            .fixture
+            .cache
+            .path()
+            .join(format!("models--{}", REPO.replace('/', "--")))
+            .join("snapshots")
+            .join(PINNED_REVISION);
+        std::fs::create_dir_all(&snapshot).unwrap();
+        std::fs::write(snapshot.join("m.gguf"), b"gguf").unwrap();
+        f.select("new/recipe:pinned", None).await.unwrap();
+        assert_eq!(
+            f.stored().await.custom.unwrap()["revision"],
+            json!(PINNED_REVISION)
+        );
     }
 
     #[tokio::test]

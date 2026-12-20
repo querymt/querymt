@@ -15,7 +15,8 @@ mod hf_gguf;
 pub use audio::audio_file_mime;
 
 pub use hf_files::{
-    cached_hf_file, cached_hf_file_in, download_files_with, download_hf_files, hf_cache_root,
+    cached_hf_file, cached_hf_file_at, cached_hf_file_in, download_files_with, download_hf_files,
+    hf_cache_root,
 };
 
 pub use hf_gguf::{
@@ -70,6 +71,29 @@ pub fn validate_hf_tag(tag: &str) -> Result<(), ModelRefError> {
     }
 }
 
+/// Check a Hugging Face revision (branch, tag or commit) before it is used as a path in the
+/// cache, where a branch or tag is read from `refs/<revision>`. Git ref names may contain `/`
+/// (`refs/pr/5`), so `/` is allowed inside; a revision that is empty, starts with `/`, has an
+/// empty, `.` or `..` component, or contains a backslash or a NUL is refused.
+pub fn validate_hf_revision(revision: &str) -> Result<(), ModelRefError> {
+    let bad_component = revision
+        .split('/')
+        .any(|part| part.is_empty() || part == "." || part == "..");
+    if revision.is_empty() || bad_component || revision.contains(['\\', '\0']) {
+        return Err(ModelRefError::Invalid(format!(
+            "invalid Hugging Face revision {revision:?}: a branch, tag or commit may not be \
+             empty, start with '/', contain an empty, '.' or '..' path component, a backslash \
+             or a NUL"
+        )));
+    }
+    Ok(())
+}
+
+/// Whether `text` is a full commit hash: 40 hexadecimal digits.
+pub fn is_commit_hash(text: &str) -> bool {
+    text.len() == 40 && text.bytes().all(|b| b.is_ascii_hexdigit())
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct HfFileRef {
     pub repo: String,
@@ -88,6 +112,14 @@ impl HfFileRef {
 
     pub fn with_revision(mut self, revision: impl Into<String>) -> Self {
         self.revision = Some(revision.into());
+        self
+    }
+
+    /// This file at `revision` unless it names a revision of its own.
+    pub fn or_revision(mut self, revision: Option<&str>) -> Self {
+        if self.revision.is_none() {
+            self.revision = revision.map(str::to_string);
+        }
         self
     }
 }
@@ -807,6 +839,26 @@ fn finish_download<E: std::fmt::Display>(
     }
 }
 
+/// Whether `HF_HUB_OFFLINE` is set to a true value (`1`, `ON`, `YES` or `TRUE`, any case), as
+/// huggingface_hub reads it. Then files come only from the local cache and nothing asks the Hub.
+pub fn hf_hub_offline() -> bool {
+    std::env::var("HF_HUB_OFFLINE").is_ok_and(|value| is_true(&value))
+}
+
+fn is_true(value: &str) -> bool {
+    matches!(
+        value.to_ascii_uppercase().as_str(),
+        "1" | "ON" | "YES" | "TRUE"
+    )
+}
+
+/// The error for a Hub request that [`hf_hub_offline`] forbids.
+fn offline_error(what: &str) -> String {
+    format!("HF_HUB_OFFLINE is set, so {what} is not asked from Hugging Face")
+}
+
+/// Download `file` into the Hugging Face cache, or find it there: at its revision when it names
+/// one, else at the repository default. With [`hf_hub_offline`] only the cache is read.
 pub async fn download_hf_file(
     file: &HfFileRef,
     progress_cb: ProgressCallback,
@@ -820,24 +872,14 @@ pub async fn download_hf_file(
         .build()
         .map_err(|e| ModelRefError::Download(e.to_string()))?;
     progress_cb(starting_progress());
-    let repo = model_repository(&client, &file.repo);
-    let result = match &file.revision {
-        Some(revision) => {
-            repo.download_file()
-                .filename(&file.file)
-                .progress(HfDownloadProgressHandler::new(Arc::clone(&progress_cb)))
-                .revision(revision)
-                .send()
-                .await
-        }
-        None => {
-            repo.download_file()
-                .filename(&file.file)
-                .progress(HfDownloadProgressHandler::new(Arc::clone(&progress_cb)))
-                .send()
-                .await
-        }
-    };
+    let result = model_repository(&client, &file.repo)
+        .download_file()
+        .filename(&file.file)
+        .progress(HfDownloadProgressHandler::new(Arc::clone(&progress_cb)))
+        .maybe_revision(file.revision.clone())
+        .local_files_only(hf_hub_offline())
+        .send()
+        .await;
 
     finish_download(result, &progress_cb)
 }
@@ -855,20 +897,13 @@ pub fn download_hf_file_sync(
         .build_sync()
         .map_err(|e| ModelRefError::Download(e.to_string()))?;
     progress_cb(starting_progress());
-    let repo = model_repository_sync(&client, &file.repo);
-    let result = match &file.revision {
-        Some(revision) => repo
-            .download_file()
-            .filename(&file.file)
-            .progress(HfDownloadProgressHandler::new(Arc::clone(&progress_cb)))
-            .revision(revision)
-            .send(),
-        None => repo
-            .download_file()
-            .filename(&file.file)
-            .progress(HfDownloadProgressHandler::new(Arc::clone(&progress_cb)))
-            .send(),
-    };
+    let result = model_repository_sync(&client, &file.repo)
+        .download_file()
+        .filename(&file.file)
+        .progress(HfDownloadProgressHandler::new(Arc::clone(&progress_cb)))
+        .maybe_revision(file.revision.clone())
+        .local_files_only(hf_hub_offline())
+        .send();
 
     finish_download(result, &progress_cb)
 }
@@ -876,52 +911,55 @@ pub fn download_hf_file_sync(
 /// Preferred mmproj filenames in priority order (best quality/size tradeoff first).
 const MMPROJ_PREFERENCES: &[&str] = &["mmproj-F16.gguf", "mmproj-BF16.gguf", "mmproj-F32.gguf"];
 
-/// Discover mmproj GGUF files in a Hugging Face repo by querying the repo's file listing.
+/// Discover the mmproj GGUF file of a Hugging Face repo at `revision` (the repository default
+/// when `None`).
 ///
-/// Queries the HF API for the repo's siblings and looks for filenames matching
-/// `mmproj*.gguf` (case-insensitive). Returns the best-matched filename according
-/// to [`MMPROJ_PREFERENCES`], or the first discovered file if none of the preferred
-/// names match.
+/// Lists the repo's files and looks for names matching `mmproj*.gguf` (case-insensitive), then
+/// returns the best match according to [`MMPROJ_PREFERENCES`], or the first one found. With
+/// [`hf_hub_offline`] the files of the cached snapshot of that revision are listed instead, and
+/// nothing asks the Hub.
 ///
-/// Returns `Ok(None)` if no mmproj files are found or the repo cannot be queried.
-/// Errors are suppressed and returned as `Ok(None)` so that callers can treat
-/// auto-discovery as a best-effort operation.
-pub fn discover_mmproj_in_hf_repo(repo: &str) -> Result<Option<String>, ModelRefError> {
-    let client = HFClient::builder()
-        .build_sync()
-        .map_err(|e| ModelRefError::Download(e.to_string()))?;
-    let info = model_repository_sync(&client, repo)
-        .info()
-        .send()
-        .map_err(|e| ModelRefError::Download(e.to_string()))?;
+/// Returns `Ok(None)` if no mmproj files are found. Fails if the repo cannot be listed.
+pub fn discover_mmproj_in_hf_repo(
+    repo: &str,
+    revision: Option<&str>,
+) -> Result<Option<String>, ModelRefError> {
+    let files = if hf_hub_offline() {
+        hf_files::cached_snapshot_files(&hf_hub::resolve_cache_dir(), repo, revision)
+    } else {
+        let client = HFClient::builder()
+            .build_sync()
+            .map_err(|e| ModelRefError::Download(e.to_string()))?;
+        model_repository_sync(&client, repo)
+            .info()
+            .maybe_revision(revision.map(str::to_string))
+            .send()
+            .map_err(|e| ModelRefError::Download(e.to_string()))?
+            .siblings
+            .unwrap_or_default()
+            .into_iter()
+            .map(|s| s.rfilename)
+            .collect()
+    };
+    Ok(pick_mmproj(files))
+}
 
-    let mmproj_files: Vec<String> = info
-        .siblings
-        .unwrap_or_default()
+/// The best mmproj file among `files` (repository-relative paths), see
+/// [`discover_mmproj_in_hf_repo`].
+fn pick_mmproj(files: Vec<String>) -> Option<String> {
+    let base = |f: &str| f.rsplit('/').next().unwrap_or(f).to_string();
+    let mmproj_files: Vec<String> = files
         .into_iter()
-        .map(|s| s.rfilename)
         .filter(|f| {
-            // Grab just the filename portion (repos may have subdirectories)
-            let name = f.rsplit('/').next().unwrap_or(f).to_lowercase();
+            let name = base(f).to_lowercase();
             name.starts_with("mmproj") && name.ends_with(".gguf")
         })
         .collect();
-
-    if mmproj_files.is_empty() {
-        return Ok(None);
-    }
-
-    // Pick the best match: check preferences first, then fall back to the first found
-    for pref in MMPROJ_PREFERENCES {
-        if let Some(f) = mmproj_files
-            .iter()
-            .find(|f| f.rsplit('/').next().unwrap_or(f.as_str()) == *pref)
-        {
-            return Ok(Some(f.clone()));
-        }
-    }
-
-    Ok(Some(mmproj_files[0].clone()))
+    MMPROJ_PREFERENCES
+        .iter()
+        .find_map(|pref| mmproj_files.iter().find(|f| base(f) == *pref))
+        .or(mmproj_files.first())
+        .cloned()
 }
 
 #[cfg(test)]
@@ -1105,7 +1143,7 @@ mod tests {
     #[test]
     #[ignore]
     fn discover_mmproj_qwen3vl() {
-        let result = discover_mmproj_in_hf_repo("unsloth/Qwen3-VL-8B-Instruct-GGUF");
+        let result = discover_mmproj_in_hf_repo("unsloth/Qwen3-VL-8B-Instruct-GGUF", None);
         assert!(result.is_ok(), "API call failed: {:?}", result.err());
         let file = result.unwrap();
         assert_eq!(file.as_deref(), Some("mmproj-F16.gguf"));
@@ -1115,7 +1153,7 @@ mod tests {
     #[ignore]
     fn discover_mmproj_text_only_repo() {
         // A text-only repo should return None
-        let result = discover_mmproj_in_hf_repo("bartowski/Qwen2.5-Coder-32B-Instruct-GGUF");
+        let result = discover_mmproj_in_hf_repo("bartowski/Qwen2.5-Coder-32B-Instruct-GGUF", None);
         assert!(result.is_ok());
         assert!(result.unwrap().is_none());
     }
@@ -1241,5 +1279,33 @@ mod tests {
         let meta = parse_gguf_metadata("UD-Q5_K_M/Qwen4-35B-A3B-UD-Q5_K_M-00001-of-00002.gguf");
         assert_eq!(meta.quant, "Q5_K_M");
         assert_eq!(meta.family, "Qwen4-35B-A3B-UD");
+    }
+
+    #[test]
+    fn hf_hub_offline_reads_true_values_as_huggingface_hub_does() {
+        for value in ["1", "on", "YES", "True"] {
+            assert!(is_true(value), "{value}");
+        }
+        for value in ["", "0", "false", "off", " 1"] {
+            assert!(!is_true(value), "{value}");
+        }
+    }
+
+    #[test]
+    fn mmproj_preference_picks_f16_then_the_first() {
+        let files = |names: &[&str]| names.iter().map(|n| n.to_string()).collect::<Vec<_>>();
+        assert_eq!(
+            pick_mmproj(files(&[
+                "m.gguf",
+                "mmproj-Q8_0.gguf",
+                "sub/mmproj-F16.gguf"
+            ])),
+            Some("sub/mmproj-F16.gguf".to_string())
+        );
+        assert_eq!(
+            pick_mmproj(files(&["mmproj-Q8_0.gguf", "MMPROJ-Q4.gguf"])),
+            Some("mmproj-Q8_0.gguf".to_string())
+        );
+        assert_eq!(pick_mmproj(files(&["m.gguf", "mmproj.txt"])), None);
     }
 }

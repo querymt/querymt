@@ -3,7 +3,6 @@
 use std::path::Path;
 
 use querymt_recipes::document::HfFile;
-use querymt_recipes::files::{self, State};
 use querymt_recipes::machine::MachineFacts;
 use querymt_recipes::resolve::{ProviderView, RecipeSet};
 use querymt_recipes::store::Found;
@@ -32,7 +31,5 @@ pub fn matching_recipe<'a>(
     facts: &MachineFacts,
     cache_root: &Path,
 ) -> Option<Found<'a>> {
-    set.covering(&file.repo, &file.path, provider, facts)
-        .into_iter()
-        .find(|found| files::state(found.recipe, cache_root) == State::Ready)
+    set.covering_ready(&file.repo, &file.path, provider, facts, cache_root)
 }
