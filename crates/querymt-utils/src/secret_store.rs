@@ -47,6 +47,23 @@ fn ensure_store_initialized() -> io::Result<()> {
         .map_err(|error| io::Error::new(error.kind(), error.to_string()))
 }
 
+/// Makes every [`SecretStore`] of this process use an in-memory credential
+/// store, so tests never reach the user's keyring, systemd credentials or
+/// kernel keyring (part of [`crate::test_home::isolate`]). Effective before
+/// the process opens its first `SecretStore`; returns `false` when a store
+/// was already selected.
+#[cfg(feature = "test-support")]
+pub(crate) fn use_in_memory_store() -> bool {
+    let mut installed = false;
+    STORE_INIT.get_or_init(|| {
+        installed = true;
+        let store = keyring_core::mock::Store::new().map_err(map_keyring_error)?;
+        keyring_core::set_default_store(store);
+        Ok(())
+    });
+    installed
+}
+
 /// Install the Android host-backed keyring store before any secret operations.
 #[cfg(target_os = "android")]
 pub fn install_android_default_store(store: std::sync::Arc<keyring_core::CredentialStore>) {

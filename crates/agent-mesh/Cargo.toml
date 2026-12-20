@@ -57,6 +57,9 @@ typeshare.workspace = true
 querymt-workspace-hack = { version = "0.1", path = "../workspace-hack" }
 
 [dev-dependencies]
+# Tests run with a scratch home (`querymt_utils::test_home`, set up before main).
+ctor.workspace = true
+querymt-utils = { path = "../querymt-utils", features = ["test-support"] }
 # `api`: the capabilities golden tests compare against the baseline of a build with it.
 querymt-agent-kernel = { path = "../agent-kernel", features = ["test-support"] }
 # The providers package is a test-only dev-dependency (DEV-135, design D1): seven tests build a runtime with the providers extensions. No production code of the mesh names it.

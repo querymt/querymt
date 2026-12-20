@@ -1,5 +1,19 @@
 # scripts
 
+## Test home isolation
+
+Tests never use the user's `~/.qmt`, `~/.config`, caches or keyring. The test
+binaries of the agent packages, `querymt-remote` and the CLI call
+`querymt_utils::test_home::isolate` before `main`, and the kernel's test fixtures
+call it too: the process gets a scratch `HOME` (XDG directories, `QMT_HOME`,
+`QMT_CONFIG_DIR`), unreachable D-Bus addresses and an in-memory credential store.
+That holds for `cargo nextest run` and `cargo test` alike. A new test package that
+reaches the user's state registers the same function (see its documentation).
+
+As a second layer, nextest runs every test through `with-test-home.sh`
+(`.config/nextest.toml`), which gives each test its own scratch home and removes
+it afterwards. It is not used for `cargo run`.
+
 ## Tool failure report
 
 `tool-failure-report.sql` reports tool-call volume, failures, failure rates and

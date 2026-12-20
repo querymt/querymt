@@ -135,6 +135,9 @@ wasm-bindgen-cli-support = { version = "=0.2.130", optional = true }
 flate2 = { version = "1", optional = true }
 
 [dev-dependencies]
+# Tests run with a scratch home (`querymt_utils::test_home`, set up before main).
+ctor.workspace = true
+querymt-utils = { path = "../querymt-utils", features = ["test-support"] }
 querymt-agent-kernel = { path = "../agent-kernel", features = ["test-support"] }
 querymt-agent-providers = { path = "../agent-providers", features = ["test-support"] }
 querymt-agent-mesh = { path = "../agent-mesh", features = ["test-support"] }

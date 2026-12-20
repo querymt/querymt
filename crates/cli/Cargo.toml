@@ -46,6 +46,9 @@ open = "5"
 tracing.workspace = true
 
 [dev-dependencies]
+# Tests run with a scratch home (`querymt_utils::test_home`, set up before main).
+ctor.workspace = true
+querymt-utils = { path = "../querymt-utils", features = ["test-support"] }
 tempfile = "3"
 querymt-recipes = { path = "../recipes", features = ["test-support"] }
 

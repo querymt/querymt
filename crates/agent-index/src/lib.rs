@@ -26,3 +26,11 @@ pub use workspace_manager_actor::{
     get_or_create_workspace_with_timeout,
 };
 pub use workspace_root::{normalize_cwd, resolve_workspace_root};
+
+// Tests never touch the user's home: the test binary gets a scratch home and an
+// in-memory credential store before `main` (`querymt_utils::test_home`).
+#[cfg(test)]
+#[ctor::ctor(unsafe)]
+fn isolate_test_home() {
+    querymt_utils::test_home::isolate();
+}

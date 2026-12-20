@@ -122,11 +122,20 @@ impl TemplateInfo {
 #[cfg(target_family = "wasm")]
 const UNAVAILABLE: &str = "Profile templates are only available in the desktop app.";
 
-#[cfg(not(target_family = "wasm"))]
+#[cfg(all(not(target_family = "wasm"), not(test)))]
 fn user_dir() -> Result<std::path::PathBuf, String> {
     dirs::home_dir()
         .map(|home| home.join(".qmt").join("profiles"))
         .ok_or_else(|| "Could not find the home directory.".into())
+}
+
+/// Tests build the settings state, which lists the templates: never the
+/// user's profiles (`list_in`/`enable_in` take their own directory).
+#[cfg(all(not(target_family = "wasm"), test))]
+fn user_dir() -> Result<std::path::PathBuf, String> {
+    Ok(std::env::temp_dir()
+        .join(format!("querymt-gpui-test-{}", std::process::id()))
+        .join("profiles"))
 }
 
 /// All templates, with their enabled state.

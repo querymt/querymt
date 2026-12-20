@@ -502,6 +502,7 @@ mod tests {
         http: Vec<AccountProvider>,
         local: Option<LocalProvider>,
     ) -> Fixture {
+        querymt_utils::test_home::isolate();
         let dir = TempDir::new().unwrap();
         let mut toml = String::new();
         for (name, api_key) in configured {

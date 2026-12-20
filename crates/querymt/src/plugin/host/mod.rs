@@ -698,9 +698,24 @@ mod tests {
         let cfg_path = unique_tmp_path("providers").with_extension("toml");
         fs::write(&cfg_path, "providers = []\n").unwrap();
 
-        let registry = PluginRegistry::from_path(&cfg_path).expect("from_path should succeed");
+        // The default cache directory, under a scratch XDG cache home (Linux):
+        // never the user's ~/.cache.
+        let previous = std::env::var_os("XDG_CACHE_HOME");
+        // SAFETY: the variable is restored below; other tests of this process
+        // would at most resolve the scratch cache home.
+        unsafe { std::env::set_var("XDG_CACHE_HOME", unique_tmp_path("cache-home")) };
+        let expected = dirs::cache_dir().map(|dir| dir.join("querymt"));
+        let registry = PluginRegistry::from_path(&cfg_path);
+        // SAFETY: as above.
+        unsafe {
+            match previous {
+                Some(value) => std::env::set_var("XDG_CACHE_HOME", value),
+                None => std::env::remove_var("XDG_CACHE_HOME"),
+            }
+        }
+        let registry = registry.expect("from_path should succeed");
 
-        assert!(registry.cache_path.ends_with("querymt"));
+        assert_eq!(Some(&registry.cache_path), expected.as_ref());
         assert!(
             registry.cache_path.is_dir(),
             "default cache dir should exist"

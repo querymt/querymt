@@ -16,6 +16,9 @@ pub mod oauth;
 #[cfg(feature = "providers")]
 pub mod providers;
 
+#[cfg(feature = "test-support")]
+pub mod test_home;
+
 /// OAuth flow interaction mode.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize))]
