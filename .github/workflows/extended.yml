@@ -26,7 +26,7 @@ jobs:
   builds:
     name: Builds (mobile-ffi, root without mesh)
     runs-on: ubuntu-latest
-    timeout-minutes: 60
+    timeout-minutes: 35
     steps:
       - name: Checkout code
         uses: actions/checkout@v7
@@ -55,7 +55,7 @@ jobs:
   wasm-types:
     name: wasm32-wasip1 plugin and TypeScript types
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 10
     steps:
       - name: Checkout code
         uses: actions/checkout@v7
@@ -89,7 +89,7 @@ jobs:
   boundary:
     name: Architecture boundary
     runs-on: ubuntu-latest
-    timeout-minutes: 60
+    timeout-minutes: 100
     steps:
       - name: Checkout code
         uses: actions/checkout@v7

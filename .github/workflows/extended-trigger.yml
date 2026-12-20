@@ -65,9 +65,10 @@ jobs:
               fi
               ;;
             schedule)
+              # If the lookup fails, run: a night too many is cheaper than a missed one.
               last="$(gh run list --repo "$REPO" --workflow extended-trigger.yml \
                 --event schedule --branch dev --status success --limit 1 \
-                --json headSha --jq '.[0].headSha // ""')"
+                --json headSha --jq '.[0].headSha // ""')" || last=""
               if [[ $last == "$HEAD_SHA" ]]; then
                 reason="dev has not moved since the last successful scheduled run ($last)"
               else

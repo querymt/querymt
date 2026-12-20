@@ -82,3 +82,20 @@ Run 50591631790 (`workflow_dispatch`, 2026-12-20 06:32 to 06:47 UTC, 14 min 50 s
 - `Knowledge` **hit** the cache (`Cache hit for: knowledge-bin-v1-ubuntu26-X64-8750587124ea1c99`), set up no Rust toolchain and compiled nothing: the job took 11 s (checkout 3 s, restore 1 s, `check` 5 s), against 8.4 min on the miss.
 - `check` reported only the 18 findings of #1419 (none of this change's).
 - `CI` failed with `agent (failure), knowledge (failure)`: `Kernel boundary`, `Clippy` and the 18 records are #1419's. **The last part of 8.2 (a green `CI` after the base has #1419's fixes) is not done**: #1419 is open and unfixed, and fixing it is outside this change (proposal.md, Non-goals).
+
+## 5.5 and 8.3 The extended set, by label (run 50608124061, `0d46c48da`)
+
+<https://github.com/querymt/querymt/actions/runs/50608124061>, started 2026-12-20 09:33 UTC by adding the label `extended` to #1428 (the push before it started a run whose `Decide` found no label; adding the label cancelled it by the concurrency group).
+
+| Job | Result | Duration |
+|---|---|---|
+| Decide | success | 2 s ("extended set: true (the pull request has the label extended)") |
+| Extended / wasm32-wasip1 plugin and TypeScript types | success | 3 min |
+| Extended / Builds (mobile-ffi, root without mesh) | success | 10 min 48 s |
+| Extended / Architecture boundary | success | 33 min 15 s |
+
+- `Index the crates` (one `rust-analyzer scip` after the other) took 33 min 12 s; `Check the boundary` exited 0. The first manual run (`ci.yml` run 50600475955), with four indexers in parallel, ended with "The runner has received a shutdown signal" after 9 min; sequential indexing is what made it pass.
+- `scripts/generate-types.sh` wrote `target/generated/types.ts` with 3,678 lines on the runner, the same as the local run (4.3).
+- The `decide` script answered as expected in eight cases against a stub `gh` (manual, labelled pull request, push to a labelled pull request, another label added, no label, schedule with `dev` moved, unchanged and without an earlier run). The lookup of the schedule case, `gh run list --workflow <file> --event schedule --branch dev --status success --limit 1 --json headSha --jq '.[0].headSha // ""'`, returns an empty string and exit 0 against the real API. **The scheduled path itself has not run**: a schedule starts only from the default branch, so its first run is the night after this change reaches `dev`.
+- Timeouts by the rule of D6 (three times the duration, rounded up to a multiple of 5, at least 10): `builds` 35, `wasm-types` 10, `boundary` 100 (the 60 it had left a margin of 1.8 on a run that was cold in the registry cache).
+- The label was removed again before the push that carries these timeouts, so that push does not repeat a 33-minute run.
