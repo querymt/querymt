@@ -30,7 +30,7 @@ platforms = [
 workspace-members = [
     "qmt-alibaba", "qmt-anthropic", "qmt-codex", "qmt-deepseek", "qmt-google", "qmt-groq",
     "qmt-izwi", "qmt-kimi-code", "qmt-llama-cpp", "qmt-mistral", "qmt-moonshot", "qmt-mrs",
-    "qmt-ollama", "qmt-openai", "qmt-openrouter", "qmt-xai", "qmt-zai",
+    "qmt-ollama", "qmt-openai", "qmt-openrouter", "qmt-vllm-cpp", "qmt-xai", "qmt-zai",
     "querymt-agent-py", "querymt-py", "querymt-mobile-ffi", "querymt-extism-macros",
     "querymt-provider-common", "querymt-cli",
     # Standalone ACP/MCP client binaries: keep the agent stack out of their builds.
