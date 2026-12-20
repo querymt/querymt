@@ -1,0 +1,336 @@
+{
+  "shared": [
+    "Cargo.toml",
+    "Cargo.lock",
+    ".cargo/**",
+    ".config/**",
+    "rust-toolchain.toml",
+    ".github/actions/rust-setup/**",
+    ".github/workflows/ci.yml",
+    "scripts/ci-changes.py",
+    "scripts/ci-areas.json"
+  ],
+  "reads": {
+    "crates/agent/examples/**": [
+      "qmt-anthropic",
+      "querymt-agent-config",
+      "querymt-agent-middleware"
+    ],
+    "crates/agent/src/**": [
+      "querymt-agent-kernel"
+    ],
+    "crates/agent-delegation/src/**": [
+      "querymt-agent-kernel"
+    ],
+    "crates/providers/anthropic/tests/fixtures/**": [
+      "querymt-agent-kernel",
+      "querymt-remote"
+    ],
+    "docs/docs/agent/**": [
+      "querymt-agent-config",
+      "querymt-agent-delegation",
+      "querymt-agent-middleware",
+      "querymt-agent-services"
+    ],
+    "docs/docs/core/available-providers.md": [
+      "querymt-provider-common"
+    ],
+    "docs/docs/core/recipes.md": [
+      "querymt-recipes"
+    ],
+    "recipes/**": [
+      "querymt-recipes"
+    ],
+    "demos/clips/**": [
+      "querymt-agent-config",
+      "querymt-gpui"
+    ],
+    ".github/workflows/build.yml": [
+      "querymt-gpui"
+    ],
+    "crates/querymt-utils/build_support/**": [
+      "querymt-gpui"
+    ],
+    "skills/qmacp/**": [
+      "qmacp"
+    ],
+    "providers.example.toml": [
+      "querymt"
+    ],
+    "scripts/testdata/**": [
+      "querymt-agent-services"
+    ]
+  },
+  "areas": {
+    "agent": {
+      "packages": {
+        "querymt-agent-protocol-types": {
+          "group": "lower",
+          "checks": [
+            "-p querymt-agent-protocol-types --no-default-features",
+            "-p querymt-agent-protocol-types --features test-support",
+            "-p querymt-agent-protocol-types --target wasm32-unknown-unknown"
+          ]
+        },
+        "querymt-agent-core": {
+          "group": "lower",
+          "checks": [
+            "-p querymt-agent-core --no-default-features",
+            "-p querymt-agent-core --features test-support"
+          ]
+        },
+        "querymt-agent-index": {
+          "group": "lower",
+          "checks": [
+            "-p querymt-agent-index --no-default-features"
+          ]
+        },
+        "querymt-agent-knowledge": {
+          "group": "lower",
+          "checks": [
+            "-p querymt-agent-knowledge --no-default-features"
+          ]
+        },
+        "querymt-agent-sqlite": {
+          "group": "lower",
+          "checks": [
+            "-p querymt-agent-sqlite --no-default-features",
+            "-p querymt-agent-sqlite --features test-support"
+          ]
+        },
+        "querymt-agent-services": {
+          "group": "lower",
+          "checks": [
+            "-p querymt-agent-services --no-default-features",
+            "-p querymt-agent-services --features test-support"
+          ]
+        },
+        "querymt-agent-config": {
+          "group": "lower",
+          "checks": [
+            "-p querymt-agent-config"
+          ]
+        },
+        "querymt-agent-kernel": {
+          "group": "upper",
+          "checks": [
+            "-p querymt-agent-kernel --no-default-features",
+            "-p querymt-agent-kernel --features test-support"
+          ]
+        },
+        "querymt-agent-acp": {
+          "group": "upper",
+          "checks": [
+            "-p querymt-agent-acp"
+          ]
+        },
+        "querymt-agent-providers": {
+          "group": "upper",
+          "checks": [
+            "-p querymt-agent-providers --no-default-features",
+            "-p querymt-agent-providers --features oauth,plugin-loaders,test-support"
+          ]
+        },
+        "querymt-agent-middleware": {
+          "group": "upper",
+          "checks": [
+            "-p querymt-agent-middleware"
+          ]
+        },
+        "querymt-agent-mesh": {
+          "group": "upper",
+          "checks": [
+            "-p querymt-agent-mesh",
+            "-p querymt-agent-mesh --features test-support"
+          ]
+        },
+        "querymt-agent-scheduler": {
+          "group": "upper",
+          "checks": [
+            "-p querymt-agent-scheduler"
+          ]
+        },
+        "querymt-agent-hooks": {
+          "group": "upper",
+          "checks": [
+            "-p querymt-agent-hooks"
+          ]
+        },
+        "querymt-agent-worktree": {
+          "group": "upper",
+          "checks": [
+            "-p querymt-agent-worktree"
+          ]
+        },
+        "querymt-agent-delegation": {
+          "group": "upper",
+          "checks": [
+            "-p querymt-agent-delegation",
+            "-p querymt-agent-delegation --features test-support"
+          ]
+        },
+        "querymt-agent-skills": {
+          "group": "upper",
+          "checks": [
+            "-p querymt-agent-skills",
+            "-p querymt-agent-skills --features test-support"
+          ]
+        },
+        "querymt-agent-dotagents": {
+          "group": "upper",
+          "checks": [
+            "-p querymt-agent-dotagents",
+            "-p querymt-agent-dotagents --features test-support"
+          ]
+        },
+        "querymt-agent": {
+          "group": "upper",
+          "checks": [
+            "-p querymt-agent --lib --no-default-features"
+          ]
+        },
+        "querymt-agent-session-core": {
+          "group": "lower",
+          "checks": [
+            "-p querymt-agent-session-core --no-default-features",
+            "-p querymt-agent-session-core --features test-support"
+          ]
+        },
+        "querymt-recipes": {
+          "group": "lower",
+          "checks": [
+            "-p querymt-recipes --no-default-features",
+            "-p querymt-recipes --features test-support"
+          ]
+        }
+      },
+      "paths": [
+        ".github/workflows/test-agent.yml",
+        "scripts/split-codecov.py",
+        "scripts/check-agent-kernel.py",
+        "scripts/count-test-support.py",
+        "scripts/agent-kernel-*.json",
+        "scripts/agent-kernel-*.txt"
+      ]
+    },
+    "gpui": {
+      "packages": [
+        "querymt-gpui"
+      ],
+      "paths": [
+        ".github/workflows/test-gpui.yml"
+      ],
+      "dashboard_embed_paths": [
+        "crates/agent/build.rs",
+        "crates/agent/build_support/**",
+        "crates/agent/dashboard-placeholder/**",
+        "crates/agent/Cargo.toml",
+        "crates/agent/src/server.rs",
+        "crates/agent/src/acp/websocket.rs"
+      ]
+    },
+    "qmacp": {
+      "packages": [
+        "qmacp",
+        "qmcp"
+      ],
+      "paths": [
+        ".github/workflows/test-qmacp.yml"
+      ]
+    },
+    "querymt": {
+      "packages": [
+        "querymt"
+      ],
+      "paths": [
+        ".github/workflows/test-querymt.yml"
+      ]
+    },
+    "remote": {
+      "packages": [
+        "querymt-remote"
+      ],
+      "paths": [
+        ".github/workflows/test-querymt-remote.yml"
+      ]
+    },
+    "support": {
+      "packages": [
+        "querymt-utils",
+        "querymt-service-client",
+        "querymt-cli"
+      ],
+      "paths": [
+        ".github/workflows/test-support-crates.yml"
+      ]
+    },
+    "providers": {
+      "packages": [
+        "qmt-anthropic",
+        "qmt-codex",
+        "qmt-kimi-code",
+        "qmt-ollama",
+        "qmt-openai"
+      ],
+      "paths": [
+        ".github/workflows/test-providers.yml"
+      ]
+    },
+    "python": {
+      "packages": [
+        "querymt-py",
+        "querymt-agent-py"
+      ],
+      "paths": [
+        ".github/workflows/test-python-packages.yml"
+      ]
+    },
+    "nix": {
+      "packages": [],
+      "paths": [
+        "flake.nix",
+        "flake.lock",
+        "nix/**",
+        ".github/workflows/nix.yml"
+      ]
+    },
+    "native-abi": {
+      "packages": [],
+      "shared": false,
+      "paths": [
+        "crates/querymt/src/plugin/**",
+        "crates/querymt/src/chat/**",
+        "crates/querymt/src/completion/**",
+        "crates/querymt/src/embedding/**",
+        "crates/querymt/src/stt/**",
+        "crates/querymt/src/tts/**",
+        "crates/querymt/src/error.rs",
+        "crates/querymt/Cargo.toml",
+        "crates/native-plugin-fixture/**",
+        ".github/actions/rust-setup/**",
+        ".github/workflows/test-native-abi.yml"
+      ]
+    },
+    "knowledge": {
+      "packages": [],
+      "paths": [
+        "crates/agent-knowledge/**",
+        "crates/agent/examples/repository_knowledge.rs",
+        ".github/workflows/knowledge.yml",
+        ".qmt/**"
+      ]
+    },
+    "extended": {
+      "packages": [
+        "querymt-agent",
+        "querymt-mobile-ffi",
+        "qmt-openai"
+      ],
+      "paths": [
+        ".github/workflows/extended.yml",
+        "scripts/generate-types.sh",
+        "scripts/arch-boundary.py"
+      ]
+    }
+  }
+}
