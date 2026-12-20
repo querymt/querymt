@@ -15763,7 +15763,7 @@ dependencies = [
  "tracing-opentelemetry",
  "tracing-subscriber",
  "tray-icon",
- "tungstenite 0.29.0",
+ "tungstenite 0.30.0",
  "two-face 0.5.3+bat-0.27.0",
  "ureq 3.5.2",
  "url",
@@ -21053,11 +21053,8 @@ dependencies = [
  "httparse",
  "log",
  "rand 0.9.5",
- "rustls 0.23.46",
- "rustls-pki-types",
  "sha1 0.10.7",
  "thiserror 2.0.21",
- "webpki-roots 0.26.11",
 ]
 
 [[package]]
@@ -21076,6 +21073,7 @@ dependencies = [
  "rustls-pki-types",
  "sha1 0.11.0",
  "thiserror 2.0.21",
+ "webpki-roots 0.26.11",
 ]
 
 [[package]]
