@@ -328,7 +328,7 @@ flowchart TD
 
 The rule assumes that native streams a cut call's arguments as they were generated and does not close them itself. G3 records this, and the live test `real_cut_tool_reply_finishes_as_length` asserts it.
 
-The definitive fix is upstream: keep `length` when a limit ended the generation. See Open Questions.
+Native behaviour is used as it is; this is entry 1 of "Known upstream issues".
 
 ### D16. Error classification
 
@@ -529,7 +529,7 @@ If G3 shows that a native fact in this design is wrong, the implementer proposes
 
 - **The pinned rev is on an unmerged draft branch.** → If the branch is deleted or squashed the rev can become unfetchable, and builds from a clean cache fail. Mitigation: G0 checks it; the pin moves to the merged commit as soon as there is one; the provider is not merged to `dev` before then (Open Question 3).
 - **Native facts come from source, not from a run.** → G3 records each one before the implementation relies on it, and the live tests keep asserting them across re-pins.
-- **The 4,096 output cap makes the agent's escalation futile.** A `length` reply is discarded and retried at the ceiling, native caps the retry at 4,096 again, and the same tokens are generated twice, which is slow on a local model. → A warning at load when the cap is on, and `VT_SERVER_MAX_NEW_TOKENS=0` documented for agent use (D13). The real fix is an API setting upstream (Open Question 1).
+- **The 4,096 output cap makes the agent's escalation futile.** A `length` reply is discarded and retried at the ceiling, native caps the retry at 4,096 again, and the same tokens are generated twice, which is slow on a local model. → A warning at load when the cap is on, and `VT_SERVER_MAX_NEW_TOKENS=0` documented for agent use (D13). Listed under "Known upstream issues".
 - **A cancel during prefill waits for the first token** unless `VT_SERVER_SSE_PING_S` is set. → Documented with the variable (D10). A slot is held meanwhile; with `max_num_seqs = 1` the next request waits that long. Only a native chat cancel handle removes this for everyone.
 - **A derived pool can be large or too small.** Memory grows with `max_model_len` times `max_num_seqs` and is allocated at load; a model with several KV cache groups needs more blocks than derived. → The load line names the block count; native's load error is passed on; `num_blocks` and `kv_cache_memory_bytes` override; G3 records the memory of one load.
 - **Teardown during a load is not covered.** The blocking closure of an open holds the factory, and the host does not wait for a cancelled open. `release_factory` can return while a download or load is still running, and the process can exit under it. `qmt-llama-cpp` has the same exposure. → Recorded at G3 (item 13). Not fixed here: the fix belongs in the host shim, which this change does not touch.
@@ -585,21 +585,33 @@ The review of 2026-12-20 (`/tmp/vprov-review-20261220T0350Z.md` on flkr) against
 | 5.4 `max_model_len` required | Accepted | The first design made it optional. Unset means an unreported fit of about 8,160 tokens. D12 |
 | 5.5 `max_num_seqs = 1` | Agreed | The derived pool scales with it. D9, D12 |
 | 5.6 Smoke model | Agreed | `Qwen/Qwen3-0.6B` at `c1899de`, with thinking off. D20 |
-| 5.7 Upstream report with more asks | For the owner | Open Question 1 |
+| 5.7 Upstream report with more asks | Answered by the owner | Nothing is filed (decision 0147); the asks are kept as "Known upstream issues". Open Question 1 |
 | 5.8 `chat_template_kwargs` now, `reasoning_effort` later | Accepted | D23 |
 | 5.9 Stashes | For the owner | Open Question 2 |
 | 5.10 More backend features | Agreed | Not in this change; `mlx` not until native is fixed |
 | 5.11 Credentials and where the branch lives | Closed | The operator pushes the branch from another host. Not a design question |
 
+## Known upstream issues
+
+Collected for the owner (decision 0147). Nothing here is filed or patched; the provider uses native at the pinned revision as it is.
+
+| # | Native behaviour | Effect on the provider | Our workaround or limit |
+| --- | --- | --- | --- |
+| 1 | `finish_reason` is `tool_calls` whenever a tool call was streamed, also when the output cap or the context limit ended the generation | The true finish reason of a cut tool reply is lost, and the last call's arguments may be cut | D15: a reply whose call arguments are not all complete JSON objects ends as `length`; complete calls are kept. A malformed call that was not cut also ends as `length` |
+| 2 | A chat cannot be cancelled while native processes the prompt; the only stop is the stream callback, which gets no event before the first token | A cancel during a long prefill takes effect at the first token, and the slot stays held meanwhile | D10: `VT_SERVER_SSE_PING_S` (operator-set) makes native send keep-alive events during prefill, so a cancel stops within about that interval; documented |
+| 3 | The new-token cap is process-wide (`VT_SERVER_MAX_NEW_TOKENS`, default 4096) and lowers `max_tokens` silently | The agent's `length` retry at its ceiling is capped again, so the same tokens are generated twice | D13: a warning at engine load when the cap is on; `VT_SERVER_MAX_NEW_TOKENS=0` documented for agent use; `max_tokens` sent unchanged |
+| 4 | No query for the effective `max_model_len` or the pool size of a loaded engine; an unset `max_model_len` is fitted down to the 256-block pool and reported only on stderr | The provider cannot read the window it got | D12: `max_model_len` is required, the pool is derived from it, and the configured value is reported as the context window |
+| 5 | `tool_parser` and `reasoning_parser` names are checked at the first chat, not at load | A wrong name loads fine and then fails every chat | D16: the chat error carries native's text and is classified as an invalid request; documented |
+| 6 | `gpu_memory_utilization` is accepted and sizes nothing (the profile run is not implemented) | A user expecting vLLM's meaning gets the 256-block default pool | D12: not a configuration key; documented |
+| 7 | The header comment of `max_num_seqs` says 8 where `vllm_model_params_default()` sets 32 | None at runtime | The provider sets `max_num_seqs` itself (default 1) |
+| 8 | Native streaming refuses processed media before the first event | No image, audio or file input over the stream path | Non-goal: the provider rejects attachments (D7) |
+| 9 | MLX returns corrupt text from the second request on; CUTLASS batches can differ from serial runs | Those backends are not usable for agent sessions | D4: `mlx`, `cuda-cutlass` and `triton-aot` are not forwarded |
+| 10 | Native diagnostics (load fit, warnings) go to stderr only | They bypass the host logger | D18: not routed in this change |
+
 ## Open Questions
 
 Only what needs the owner. Every technical question of the first version is decided above.
 
-1. **Upstream reports in `localai-org/vllm.cpp`.** Nothing has been filed and nothing was authorized. May they be filed? The asks, in order of value to this provider:
-   - keep `finish_reason: "length"` when a limit ended a reply that holds tool calls (D15 is a workaround);
-   - a way to cancel a chat during prompt processing, for example a cancel handle for chat requests;
-   - an API setting for the new-token cap, per engine or per request, in place of the process-wide `VT_SERVER_MAX_NEW_TOKENS`;
-   - a query for the effective `max_model_len` and the pool size of a loaded engine;
-   - smaller: check `tool_parser` and `reasoning_parser` names at load; the header comment for `max_num_seqs` says 8 where `vllm_model_params_default()` sets 32.
+1. **Upstream reports in `localai-org/vllm.cpp`.** Answered by the owner (decision 0147, amended 2026-12-20): nothing is filed upstream by this work, and the owner alone decides whether anything ever is. The provider uses native as it is. The native behaviours that shape the provider are collected for the owner in "Known upstream issues" below.
 2. **The two prototype stashes** (`00020b0f4`, `252fe5147`) in the main checkout. May both be dropped once the new provider has passed G3? Until then they stay as the reference.
 3. **Merge order.** The provider cannot be merged to QueryMT `dev` before the bindings stack #30 to #48 is merged to the bindings' `main`: `dev` must not depend on a revision that only a draft branch keeps alive. The stack is the owner's to merge. The provider's pull request moves the pin to the merged commit in the same change.
