@@ -1,0 +1,49 @@
+[package]
+name = "qmt-vllm-cpp"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[package.metadata.qmt]
+type = "native"
+
+[lints]
+workspace = true
+
+# CPU is the build without a backend feature. `--all-features` cannot build this
+# crate: the bindings assert on feature combinations, and `cuda` needs
+# `VLLM_CPP_CUDA_ARCHITECTURES` at build time. Name the features on every command.
+[features]
+default = ["native"]
+api = ["querymt", "querymt/tracing"]
+native = ["api", "querymt/native-plugin"]
+cuda = ["api", "vllm-cpp/cuda"]
+vulkan = ["api", "vllm-cpp/vulkan"]
+metal = ["api", "vllm-cpp/metal"]
+rocm = ["api", "vllm-cpp/rocm"]
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+async-trait.workspace = true
+futures.workspace = true
+log.workspace = true
+querymt = { path = "../../querymt", default-features = false, optional = true }
+schemars.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+# Names the offending key in a configuration error.
+serde_path_to_error = "0.1"
+tokio = { version = "1", features = ["sync"] }
+# The draft head of the ABI 30 stack (querymt/vllm-cpp-rs #48, 0.0.3-pre, native
+# c68008b). Moves to the merged commit, then to crates.io, as a one-line change.
+# The default feature set written out, so a later default change does not alter the build.
+vllm-cpp = { git = "https://github.com/querymt/vllm-cpp-rs", rev = "f9e264b925e467a00662ac2b27d3001e70d933b1", default-features = false, features = ["bundled", "hf"] }
+
+[dev-dependencies]
+# `native`: the host loader for tests/native_plugin.rs and `provider_config` for the host-JSON test.
+querymt = { path = "../../querymt", default-features = false, features = ["native"] }
+tempfile = "3"
+toml.workspace = true
+tokio = { version = "1", features = ["macros", "rt", "rt-multi-thread", "sync", "time"] }

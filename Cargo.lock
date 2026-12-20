@@ -14784,6 +14784,24 @@ dependencies = [
 ]
 
 [[package]]
+name = "qmt-vllm-cpp"
+version = "2.0.0"
+dependencies = [
+ "async-trait",
+ "futures",
+ "log",
+ "querymt",
+ "schemars 1.2.3",
+ "serde",
+ "serde_json",
+ "serde_path_to_error",
+ "tempfile",
+ "tokio",
+ "toml 1.2.3+spec-1.1.0",
+ "vllm-cpp",
+]
+
+[[package]]
 name = "qmt-xai"
 version = "2.0.0"
 dependencies = [
@@ -21625,6 +21643,24 @@ name = "version_check"
 version = "0.9.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "0b928f33d975fc6ad9f86c8f283853ad26bdd5b10b7f1542aa2fa15e2289105a"
+
+[[package]]
+name = "vllm-cpp"
+version = "0.0.3-pre"
+source = "git+https://github.com/querymt/vllm-cpp-rs?rev=f9e264b925e467a00662ac2b27d3001e70d933b1#f9e264b925e467a00662ac2b27d3001e70d933b1"
+dependencies = [
+ "hf-hub 0.5.0",
+ "serde_json",
+ "vllm-cpp-sys",
+]
+
+[[package]]
+name = "vllm-cpp-sys"
+version = "0.0.3-pre"
+source = "git+https://github.com/querymt/vllm-cpp-rs?rev=f9e264b925e467a00662ac2b27d3001e70d933b1#f9e264b925e467a00662ac2b27d3001e70d933b1"
+dependencies = [
+ "cmake",
+]
 
 [[package]]
 name = "vob"
