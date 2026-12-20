@@ -1966,6 +1966,55 @@ mod session_actor_ref_remote_tests {
         assert_eq!(got, [("p1", 0), ("p2", 2)]);
     }
 
+    /// A peer reads the original of a tool image from the owner's stored
+    /// history, over the mesh.
+    #[tokio::test]
+    async fn peer_reads_a_tool_image_from_the_owner() {
+        use querymt::chat::{ChatRole, MediaKind, MediaPart, MediaSource, ToolResultPart};
+        use querymt_agent_core::session::store::SessionStore;
+
+        let (session_ref, _local, storage, session_id) =
+            remote_session_ref_with_storage("tool-image").await;
+        let bytes = vec![0x89, b'P', b'N', b'G', 1, 2, 3];
+        let media = MediaPart::new(
+            MediaKind::Image,
+            "image/png".parse().ok(),
+            MediaSource::Inline {
+                data: bytes.clone(),
+            },
+        )
+        .unwrap();
+        let part = querymt_agent_core::model::MessagePart::ToolResult {
+            call_id: "call-img".to_string(),
+            content: vec![ToolResultPart::attachment(media)],
+            is_error: false,
+            tool_name: Some("read_tool".to_string()),
+            tool_arguments: None,
+            compacted_at: None,
+        };
+        storage
+            .add_message(
+                &session_id,
+                prompt_record_message(&session_id, "t1", ChatRole::User, part, 1),
+            )
+            .await
+            .expect("store message");
+
+        let image = session_ref
+            .get_tool_image("call-img".to_string())
+            .await
+            .expect("peer tool image request")
+            .expect("the stored image");
+        assert_eq!((image.mime_type.as_str(), image.data), ("image/png", bytes));
+        assert!(
+            session_ref
+                .get_tool_image("call-1".to_string())
+                .await
+                .expect("peer tool image request")
+                .is_none()
+        );
+    }
+
     // ── E.12 ─────────────────────────────────────────────────────────────────
 
     #[tokio::test]

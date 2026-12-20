@@ -334,6 +334,26 @@ required = true
 help = "which part to fetch: result or arguments"
 
 [[command]]
+name = "session tool-image"
+method = "_querymt/session/toolImage"
+about = "Fetch the original image a tool call returned to the model (base64 in data)"
+params = { "sessionId" = "{session_id}", "toolCallId" = "{tool_call_id}" }
+[command.requires]
+method = "_querymt/capabilities"
+pointer = "/methods"
+contains = "querymt/session/toolImage"
+[[command.arg]]
+name = "session_id"
+positional = true
+required = true
+help = "session id"
+[[command.arg]]
+name = "tool_call_id"
+positional = true
+required = true
+help = "tool call id"
+
+[[command]]
 name = "session undo"
 method = "_querymt/session/undo"
 about = "Undo a session back to a message"

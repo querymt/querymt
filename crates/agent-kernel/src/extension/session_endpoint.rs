@@ -8,7 +8,7 @@ use crate::agent::session_control::{
 };
 use crate::agent::undo::{RedoResult, UndoError, UndoResult};
 use crate::error::AgentError;
-use crate::session::store::LLMConfig;
+use crate::session::store::{LLMConfig, ToolImage};
 use async_trait::async_trait;
 use querymt::chat::ReasoningEffort;
 use querymt_agent_core::events::{AgentEvent, SessionLimits};
@@ -192,6 +192,10 @@ pub trait SessionEndpoint: std::fmt::Debug + Send + Sync + 'static {
         &self,
         message_ids: Option<Vec<String>>,
     ) -> Result<Vec<crate::session::load_snapshot::UserPromptRecord>, AgentError>;
+
+    /// The image tool call `call_id` returned to the model, from the owner's
+    /// stored history; `None` when there is none.
+    async fn get_tool_image(&self, call_id: String) -> Result<Option<ToolImage>, AgentError>;
 
     /// The whole durable event stream, ordered by sequence number.
     async fn get_event_stream(&self) -> Result<Vec<AgentEvent>, AcpError>;

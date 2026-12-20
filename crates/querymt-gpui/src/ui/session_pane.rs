@@ -37,10 +37,21 @@ pub(crate) enum SessionPaneEvent {
     /// positions: the request may be taken up after the transcript changed
     /// (a quick panel hand-off waiting for the main window).
     Fork { turn: String, message_id: String },
+    /// Show tool call `0`'s image in the lightbox: the window that owns the
+    /// lightbox fetches the original, so its arrival reaches that lightbox
+    /// (a quick panel hands the request to the main window and closes).
+    OpenToolImage(String),
     /// Show images in the lightbox.
     OpenImage {
         images: Vec<PreviewImage>,
         index: usize,
+    },
+    /// The original of tool call `tool_call`'s image arrived: it replaces
+    /// the preview the lightbox shows once decoded. `None`: it could not be
+    /// loaded, the preview stays.
+    ReplaceImage {
+        tool_call: String,
+        image: Option<std::sync::Arc<Image>>,
     },
     /// Ask before rolling the workspace back to this user message.
     ConfirmUndo(String),
@@ -759,6 +770,92 @@ impl SessionPane {
         self.set_option(&option.id, &value, cx);
     }
 
+    /// Ask the window that owns the lightbox to show the image tool call
+    /// `id` returned ([`SessionPaneEvent::OpenToolImage`]).
+    pub(crate) fn open_tool_image(&mut self, id: &str, cx: &mut Context<Self>) {
+        cx.emit(SessionPaneEvent::OpenToolImage(id.to_owned()));
+    }
+
+    /// Show the image tool call `id` returned: its preview at once, then the
+    /// original (`querymt/session/toolImage`) in its place. A call without a
+    /// preview (a session from before previews) opens when the original
+    /// arrives.
+    pub(super) fn show_tool_image(&mut self, id: &str, cx: &mut Context<Self>) {
+        use crate::session::ContentFetch;
+        let Some(session) = self.session.clone() else {
+            return;
+        };
+        let Some(call) = self.view(cx).and_then(|view| view.truncated_tool(id)) else {
+            return;
+        };
+        let summary = call.summary();
+        let name = summary
+            .rsplit(['/', '\\'])
+            .next()
+            .unwrap_or(&summary)
+            .to_owned();
+        let preview = call.image.clone();
+        let in_flight = matches!(call.fetch, Some(ContentFetch::Loading(_)));
+        let request = if in_flight {
+            None
+        } else {
+            session.update(cx, |o, cx| o.request_tool_image(id, cx))
+        };
+        // The preview at once, laid out at the original's size, loading until
+        // the original replaces it.
+        if let Some(preview) = &preview {
+            let mut shown = PreviewImage::new(name.clone(), preview.preview.clone());
+            shown.tool_call = Some(id.to_owned());
+            shown.size = preview.original.map(|(w, h, _)| (w, h));
+            shown.loading = in_flight || request.is_some();
+            cx.emit(SessionPaneEvent::OpenImage {
+                images: vec![shown],
+                index: 0,
+            });
+        }
+        let Some(request) = request else {
+            return;
+        };
+        let id = id.to_owned();
+        let opened = preview.is_some();
+        cx.spawn(async move |this, cx| {
+            let image = match request.await {
+                Ok(reply) => {
+                    cx.background_executor()
+                        .spawn(async move { decode_tool_image(&reply) })
+                        .await
+                }
+                Err(error) => Err(error),
+            };
+            session.update(cx, |o, cx| {
+                let failed = image.as_ref().err().map(|error| {
+                    tracing::warn!(%error, tool = %id, "tool image fetch failed");
+                    ContentFetch::Failed(format!("Could not load the original image: {error}"))
+                });
+                o.view.set_tool_fetch(&id, failed);
+                cx.notify();
+            });
+            let _ = this.update(cx, |_, cx| match image {
+                // The lightbox shows the preview: the original replaces it,
+                // or, on failure, the preview stays without the spinner.
+                _ if opened => cx.emit(SessionPaneEvent::ReplaceImage {
+                    tool_call: id.clone(),
+                    image: image.ok(),
+                }),
+                Ok(image) => {
+                    let mut shown = PreviewImage::new(name, image);
+                    shown.tool_call = Some(id.clone());
+                    cx.emit(SessionPaneEvent::OpenImage {
+                        images: vec![shown],
+                        index: 0,
+                    });
+                }
+                Err(_) => {}
+            });
+        })
+        .detach();
+    }
+
     /// Open attachment `ix` of transcript item `key` in the lightbox.
     pub(super) fn open_chat_image(&mut self, key: &str, ix: usize, cx: &mut Context<Self>) {
         let Some(view) = self.view(cx) else {
@@ -769,6 +866,19 @@ impl SessionPane {
             cx.emit(SessionPaneEvent::OpenImage { images, index });
         }
     }
+}
+
+/// The image of a `querymt/session/toolImage` reply.
+fn decode_tool_image(reply: &serde_json::Value) -> Result<std::sync::Arc<Image>, String> {
+    use base64::Engine as _;
+    let field = |key: &str| reply.get(key).and_then(serde_json::Value::as_str);
+    let mime = field("mimeType").ok_or("the agent returned no image")?;
+    let format = ImageFormat::from_mime_type(mime)
+        .ok_or_else(|| format!("unsupported image type {mime}"))?;
+    let bytes = base64::engine::general_purpose::STANDARD
+        .decode(field("data").ok_or("the agent returned no image")?)
+        .map_err(|e| format!("invalid image data: {e}"))?;
+    Ok(std::sync::Arc::new(Image::from_bytes(format, bytes)))
 }
 
 impl AttachmentHost for SessionPane {
@@ -906,8 +1016,15 @@ impl QmtApp {
             SessionPaneEvent::Fork { turn, message_id } => {
                 self.request_fork(&turn, &message_id, cx)
             }
+            SessionPaneEvent::OpenToolImage(id) => {
+                self.pane
+                    .update(cx, |pane, cx| pane.show_tool_image(&id, cx));
+            }
             SessionPaneEvent::OpenImage { images, index } => {
                 self.open_preview(images, index, window, cx)
+            }
+            SessionPaneEvent::ReplaceImage { tool_call, image } => {
+                self.replace_preview_image(&tool_call, image, cx)
             }
             SessionPaneEvent::ConfirmUndo(message_id) => {
                 if let Some(key) = self.main_key(cx) {

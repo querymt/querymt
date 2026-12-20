@@ -286,6 +286,7 @@ async fn seed_scenario(spec: SyntheticSessionSpec) -> Scenario {
                 } else {
                     repeated_payload("tool-result", index, 3_550)
                 },
+                image_preview: None,
             },
         )
         .await;

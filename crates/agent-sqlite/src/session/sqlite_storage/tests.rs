@@ -10500,6 +10500,7 @@ mod content_sharing {
                 tool_name: "read".into(),
                 is_error: false,
                 result: result.clone(),
+                image_preview: None,
             },
         )
         .await;
@@ -10894,6 +10895,7 @@ mod content_sharing {
                 tool_name: "read".into(),
                 is_error: false,
                 result: result.clone(),
+                image_preview: None,
             },
         )
         .await;
@@ -11642,6 +11644,7 @@ mod maintenance_tests {
             tool_name: "read".into(),
             is_error: false,
             result: result.clone(),
+            image_preview: None,
         })
         .await;
         emit(AgentEventKind::AssistantMessageStored {
@@ -12514,6 +12517,7 @@ mod maintenance_tests {
                     tool_name: "read".into(),
                     is_error: false,
                     result,
+                    image_preview: None,
                 },
             ] {
                 storage

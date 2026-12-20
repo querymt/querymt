@@ -653,6 +653,19 @@ impl SessionEndpoint for RemoteSession {
     }
 
     #[tracing::instrument(
+        name = "remote.session_ref.get_tool_image",
+        skip(self),
+        fields(is_remote = true, peer_label = %self.peer_label)
+    )]
+    async fn get_tool_image(
+        &self,
+        call_id: String,
+    ) -> Result<Option<querymt_agent_core::session::store::ToolImage>, AgentError> {
+        self.ask_read::<_, _, AgentError, _>(messages::GetToolImage { call_id }, Self::HISTORY)
+            .await
+    }
+
+    #[tracing::instrument(
         name = "remote.session_ref.get_event_stream",
         skip(self),
         fields(is_remote = true, peer_label = %self.peer_label)

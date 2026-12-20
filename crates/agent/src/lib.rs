@@ -44,6 +44,7 @@ pub mod profiles;
 pub mod runner;
 #[cfg(feature = "api")]
 pub mod server;
+mod tool_images;
 
 // Runtime layer.
 pub use querymt_agent_config::{config, template};
@@ -180,6 +181,7 @@ pub fn local_handle_with_workspace(
     // directly after it (and after the in-place `plugins`).
     extensions.insert(0, querymt_agent_acp::extension::factory());
     extensions.insert(0, plugins::Plugins::factory());
+    extensions.insert(0, tool_images::ToolImages::factory());
     extensions.insert(0, profile_methods::Profiles::factory());
     extensions.insert(0, delivery::Delivery::factory());
     let handle = querymt_agent_kernel::AgentRuntime::from_config_with(config, extensions);

@@ -27,8 +27,8 @@ use super::overlay::{Notice, Overlay};
 use super::worktree_reply::WorktreeReply;
 use super::{
     CommandState, Compaction, CompactionStatus, ContentFetch, Diff, Item, ItemKind, PendingInput,
-    PlanEntry, Thought, ToolCall, UndoFrame, UserCommand, WorkEntry, content_text, diff_stats,
-    prompt_parts, synthesized_diffs,
+    PlanEntry, Thought, ToolCall, ToolImage, UndoFrame, UserCommand, WorkEntry, content_text,
+    diff_stats, prompt_parts, synthesized_diffs,
 };
 use crate::usage::{Accounting, Breakdown, TokenUsage};
 
@@ -882,7 +882,9 @@ fn build_tool_call(entry: &ToolCallEntry) -> ToolCall {
         for c in &entry.content {
             match c.get("type").and_then(Value::as_str) {
                 Some("content") => {
-                    if let Some(inner) = c.get("content") {
+                    if let Some(image) = c.get("content").and_then(ToolImage::from_block) {
+                        call.image.get_or_insert(image);
+                    } else if let Some(inner) = c.get("content") {
                         if !output.is_empty() {
                             output.push('\n');
                         }
@@ -1390,6 +1392,42 @@ mod tests {
         let call = tool_of(&p, "t1");
         assert_eq!(call.truncated_result, None);
         assert_eq!(call.output(), "the whole result");
+    }
+
+    /// A reloaded image read shows the preview its end event kept, and what
+    /// the original is.
+    #[test]
+    fn reloaded_image_read_has_its_preview() {
+        let mut p = Projection::new("s1");
+        let events = vec![
+            history_event(
+                1,
+                "prompt_received",
+                json!({ "content": "x", "message_id": "u1" }),
+            ),
+            history_event(
+                2,
+                "tool_call_start",
+                json!({ "tool_call_id": "t1", "tool_name": "read_tool",
+                        "arguments": "{\"path\":\"/tmp/s.png\"}" }),
+            ),
+            history_event(
+                3,
+                "tool_call_end",
+                json!({ "tool_call_id": "t1", "tool_name": "read_tool", "is_error": false,
+                        "result": "", "image_preview": {
+                            "mime_type": "image/png", "data": "iVBORw0KGgo=",
+                            "width": 768, "height": 432, "original_mime_type": "image/png",
+                            "original_width": 1920, "original_height": 1080,
+                            "original_bytes": 245000 } }),
+            ),
+        ];
+        p.feed(&[snapshot(events, json!({}))]);
+        let call = tool_of(&p, "t1");
+        let image = call.image.as_ref().expect("the preview");
+        assert_eq!(image.size, Some((768, 432)));
+        assert_eq!(image.original, Some((1920, 1080, 245_000)));
+        assert_eq!(call.output(), "");
     }
 
     #[test]

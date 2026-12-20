@@ -77,7 +77,9 @@ generation, so any connect or disconnect in between makes it moot.
   `has_exited` and `wait(timeout)` read it. Closing the outgoing sender tears the transport
   down (a local process is then killed and reaped). The native `incoming` queue is bounded
   (`INBOUND_CAPACITY`, 1024): when the UI falls behind, the reader threads wait
-  (`send_blocking`), which slows the peer down instead of letting the queue grow. In test builds `transport::connect` asks
+  (`send_blocking`), which slows the peer down instead of letting the queue grow. The native
+  WebSocket accepts a frame as large as a message (64 MiB): the agent sends each message as one
+  frame, and a tool's original image can exceed tungstenite's 16 MiB frame default. In test builds `transport::connect` asks
   `transport::fake` first: a connector installed on the thread (`fake::install`, used by the
   film harness) can hand back a scripted `Connection` instead of starting a process; `None`
   falls through to the real transport.

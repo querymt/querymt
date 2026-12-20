@@ -34,6 +34,59 @@ const BOTTOM_BAR: f32 = 44.;
 pub(crate) struct PreviewImage {
     pub name: String,
     pub image: Arc<Image>,
+    /// The tool call whose image this is: its original replaces the preview
+    /// when it arrives ([`QmtApp::replace_preview_image`]).
+    pub tool_call: Option<String>,
+    /// Size the image is laid out at, when known before it decodes: a
+    /// preview takes its original's size, so the swap does not move it.
+    pub size: Option<(u32, u32)>,
+    /// A spinner over the image: a better one is on its way.
+    pub loading: bool,
+    /// The arrived replacement, shown once decoded (until then the current
+    /// image stays).
+    pending: Option<Arc<Image>>,
+}
+
+impl PreviewImage {
+    pub(crate) fn new(name: String, image: Arc<Image>) -> Self {
+        Self {
+            name,
+            image,
+            tool_call: None,
+            size: None,
+            loading: false,
+            pending: None,
+        }
+    }
+
+    /// A replacement arrived (`None`: none will): it waits, the current
+    /// image stays.
+    fn arrive(&mut self, image: Option<Arc<Image>>) {
+        self.loading = image.is_some();
+        self.pending = image;
+    }
+
+    /// The replacement waiting to be decoded.
+    #[cfg(test)]
+    pub(crate) fn pending_for_test(&self) -> Option<&Arc<Image>> {
+        self.pending.as_ref()
+    }
+
+    /// Show the waiting replacement, now that it is `decoded`.
+    fn commit(&mut self, decoded: bool) {
+        if decoded && let Some(image) = self.pending.take() {
+            self.image = image;
+            self.loading = false;
+        }
+    }
+
+    /// Size to lay the image out at: the known size, else the `decoded` one.
+    fn layout_size(&self, decoded: Option<(f32, f32)>) -> Option<(f32, f32)> {
+        self.size
+            .filter(|&(w, h)| w > 0 && h > 0)
+            .map(|(w, h)| (w as f32, h as f32))
+            .or(decoded)
+    }
 }
 
 pub(super) struct Preview {
@@ -91,6 +144,48 @@ impl QmtApp {
         // Keys (arrows, Escape) go to the lightbox while it is open.
         self.preview_focus.focus(window, cx);
         cx.notify();
+    }
+
+    /// Show the original of tool call `tool_call`'s image in place of its
+    /// preview, when the lightbox still shows that image.
+    pub(super) fn replace_preview_image(
+        &mut self,
+        tool_call: &str,
+        image: Option<Arc<Image>>,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(pv) = self.preview.as_mut() else {
+            return;
+        };
+        for shown in &mut pv.images {
+            if shown.tool_call.as_deref() == Some(tool_call) {
+                shown.arrive(image.clone());
+                cx.notify();
+            }
+        }
+    }
+
+    /// Show the shown image's replacement once it is decoded: until then the
+    /// current image stays on screen (`render_preview` re-renders when the
+    /// decode finishes).
+    fn swap_decoded(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(pv) = self.preview.as_mut() else {
+            return;
+        };
+        let Some(shown) = pv.images.get_mut(pv.index) else {
+            return;
+        };
+        let Some(pending) = shown.pending.clone() else {
+            return;
+        };
+        shown.commit(pending.use_render_image(window, cx).is_some());
+    }
+
+    /// The image the lightbox shows, while it is open.
+    #[cfg(test)]
+    pub(crate) fn shown_preview_for_test(&self) -> Option<&PreviewImage> {
+        let pv = self.preview.as_ref()?;
+        pv.images.get(pv.index)
     }
 
     /// Open the start page composer's image attachment `id`, with the
@@ -154,18 +249,22 @@ impl QmtApp {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
+        self.swap_decoded(window, cx);
         let pv = self.preview.as_ref()?;
         let current = pv.images.get(pv.index)?;
         let (count, index, zoom) = (pv.images.len(), pv.index, pv.zoom);
         let scroll = pv.scroll.clone();
         let image = current.image.clone();
         let name = current.name.clone();
+        let loading = current.loading;
 
-        // Natural size once decoded (re-renders when ready), fitted to the stage.
-        let natural = image.clone().use_render_image(window, cx).map(|r| {
+        // The known size, else the natural size once decoded (re-renders
+        // when ready), fitted to the stage.
+        let decoded = image.clone().use_render_image(window, cx).map(|r| {
             let s = r.size(0);
             (s.width.0 as f32, s.height.0 as f32)
         });
+        let natural = current.layout_size(decoded);
         let viewport = window.viewport_size();
         let stage = (
             f32::from(viewport.width) - INSET * 2.,
@@ -202,13 +301,33 @@ impl QmtApp {
         };
 
         let picture = match rendered {
-            Some((w, h)) => img(image)
+            Some((w, h)) => div()
                 .id("preview-image")
+                .relative()
                 .flex_none()
                 .w(px(w))
                 .h(px(h))
-                .object_fit(ObjectFit::Fill)
                 .on_click(|_, _, cx| cx.stop_propagation())
+                .child(img(image).size_full().object_fit(ObjectFit::Fill))
+                // Over the image, so it never leaves the screen while the
+                // original loads.
+                .when(loading, |el| {
+                    el.child(
+                        div()
+                            .absolute()
+                            .inset_0()
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .child(
+                                div()
+                                    .p_2()
+                                    .rounded_full()
+                                    .bg(rgba(0x18181bb3))
+                                    .child(kit::spinner("preview-loading", 20., white())),
+                            ),
+                    )
+                })
                 .into_any_element(),
             None => kit::spinner("preview-loading", 20., white()).into_any_element(),
         };
@@ -374,10 +493,7 @@ pub(super) fn composer_gallery(list: &[Attachment], id: &str) -> (Vec<PreviewIma
         .filter_map(|a| {
             Some((
                 a.id.clone(),
-                PreviewImage {
-                    name: a.name.clone(),
-                    image: a.image.clone()?,
-                },
+                PreviewImage::new(a.name.clone(), a.image.clone()?),
             ))
         })
         .collect();
@@ -405,10 +521,7 @@ pub(super) fn chat_gallery(
             if item.key == key && i == ix {
                 start = images.len();
             }
-            images.push(PreviewImage {
-                name: a.name.clone(),
-                image,
-            });
+            images.push(PreviewImage::new(a.name.clone(), image));
         }
     }
     (images, start)
@@ -567,7 +680,48 @@ fn remove_button(
 
 #[cfg(test)]
 mod tests {
-    use super::{fit_scale, step_zoom};
+    use super::{PreviewImage, fit_scale, step_zoom};
+    use gpui_kit::{Image, ImageFormat};
+    use std::sync::Arc;
+
+    fn image(byte: u8) -> Arc<Image> {
+        Arc::new(Image::from_bytes(ImageFormat::Png, vec![byte]))
+    }
+
+    /// A tool preview stays on screen at its original's size, under a
+    /// spinner, until the original is decoded; then the original shows.
+    #[test]
+    fn the_preview_stays_until_the_original_is_decoded() {
+        let (preview, original) = (image(1), image(2));
+        let mut shown = PreviewImage::new("s.png".into(), preview.clone());
+        shown.size = Some((2560, 1440));
+        shown.loading = true;
+        // Laid out at the original's size even before anything decodes.
+        assert_eq!(shown.layout_size(None), Some((2560., 1440.)));
+
+        shown.arrive(Some(original.clone()));
+        shown.commit(false);
+        assert!(Arc::ptr_eq(&shown.image, &preview), "not decoded yet");
+        assert!(shown.loading);
+
+        shown.commit(true);
+        assert!(Arc::ptr_eq(&shown.image, &original));
+        assert!(!shown.loading);
+        assert_eq!(shown.layout_size(Some((768., 432.))), Some((2560., 1440.)));
+    }
+
+    #[test]
+    fn a_failed_original_leaves_the_preview_without_a_spinner() {
+        let preview = image(1);
+        let mut shown = PreviewImage::new("s.png".into(), preview.clone());
+        shown.loading = true;
+        shown.arrive(None);
+        shown.commit(true);
+        assert!(Arc::ptr_eq(&shown.image, &preview));
+        assert!(!shown.loading);
+        // Without a known size the decoded size lays it out.
+        assert_eq!(shown.layout_size(Some((768., 432.))), Some((768., 432.)));
+    }
 
     #[test]
     fn fits_without_upscaling() {

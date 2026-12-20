@@ -975,6 +975,7 @@ mod tests {
                     tool_name: "shell".into(),
                     is_error: false,
                     result: "ok".into(),
+                    image_preview: None,
                 },
             );
         }

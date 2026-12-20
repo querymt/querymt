@@ -283,6 +283,42 @@ pub trait SessionStore: Send + Sync {
         ))
     }
 
+    /// The stored result of tool call `call_id` (what the model received,
+    /// media included, also after compaction marked it), or `None` when the
+    /// session's history has none.
+    ///
+    /// The default scans the full history; stores should override it with a
+    /// read of that one part.
+    async fn get_tool_result(
+        &self,
+        session_id: &str,
+        call_id: &str,
+    ) -> SessionResult<Option<Vec<querymt::chat::ToolResultPart>>> {
+        let history = self.get_history(session_id).await?;
+        Ok(history
+            .into_iter()
+            .flat_map(|message| message.parts)
+            .find_map(|part| match part {
+                crate::model::MessagePart::ToolResult {
+                    call_id: id,
+                    content,
+                    ..
+                } if id == call_id => Some(content),
+                _ => None,
+            }))
+    }
+
+    /// The image tool call `call_id` returned to the model, from
+    /// [`Self::get_tool_result`]; `None` when it returned none.
+    async fn get_tool_image(
+        &self,
+        session_id: &str,
+        call_id: &str,
+    ) -> SessionResult<Option<ToolImage>> {
+        let parts = self.get_tool_result(session_id, call_id).await?;
+        Ok(parts.and_then(|parts| ToolImage::from_parts(&parts)))
+    }
+
     /// Appends a rich agent message to the session.
     async fn add_message(&self, session_id: &str, message: AgentMessage) -> SessionResult<()>;
 
@@ -822,4 +858,63 @@ pub trait SessionStore: Send + Sync {
     /// with no local session row; `SessionNotFound` when nothing was stored
     /// for the id.
     async fn delete_session_with_remote_copy(&self, session_id: &str) -> SessionResult<()>;
+}
+
+#[cfg(test)]
+mod tests {
+    use super::SessionStore as _;
+    use crate::model::{AgentMessage, MessagePart};
+    use crate::test_support::MockSessionStore;
+    use querymt::chat::{ChatRole, MediaKind, MediaPart, MediaSource, ToolResultPart};
+
+    fn result(call_id: &str, content: Vec<ToolResultPart>) -> MessagePart {
+        MessagePart::ToolResult {
+            call_id: call_id.into(),
+            content,
+            is_error: false,
+            tool_name: Some("read_tool".into()),
+            tool_arguments: None,
+            compacted_at: None,
+        }
+    }
+
+    /// A store without its own lookup finds a tool's result, and its image,
+    /// in the full history.
+    #[tokio::test]
+    async fn the_default_lookup_reads_the_history() {
+        let image = MediaPart::new(
+            MediaKind::Image,
+            "image/png".parse().ok(),
+            MediaSource::Inline { data: vec![7, 8] },
+        )
+        .unwrap();
+        let message = AgentMessage {
+            id: "m".into(),
+            session_id: "s".into(),
+            role: ChatRole::User,
+            parts: vec![
+                result("text", vec![ToolResultPart::text("ok")]),
+                result("img", vec![ToolResultPart::attachment(image)]),
+            ],
+            created_at: 1,
+            parent_message_id: None,
+            source_provider: None,
+            source_model: None,
+        };
+        let mut store = MockSessionStore::new();
+        store
+            .expect_get_history()
+            .returning(move |_| Ok(vec![message.clone()]));
+
+        let image = store.get_tool_image("s", "img").await.unwrap().unwrap();
+        assert_eq!(image.data, [7, 8]);
+        assert!(store.get_tool_image("s", "text").await.unwrap().is_none());
+        assert!(
+            store
+                .get_tool_result("s", "missing")
+                .await
+                .unwrap()
+                .is_none()
+        );
+    }
 }

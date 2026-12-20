@@ -55,6 +55,7 @@ base64.workspace = true
 hex = "0.4"
 infer = "0.22"
 imagesize = "0.15"
+image = { version = "0.25", default-features = false, features = ["png", "jpeg", "gif", "webp"] }
 indexmap = { version = "2", features = ["serde"] }
 fast_html2md = { package = "fast_html2md", version = "0.0.66", features = ["scraper"] }
 mdq = "0.10.0"

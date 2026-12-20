@@ -105,6 +105,7 @@ impl AgentsStore {
             caps: SessionCaps {
                 can_control_run: rt.is_some_and(AgentRuntime::can_control_run),
                 tool_content: has("querymt/session/toolContent"),
+                tool_image: has("querymt/session/toolImage"),
                 undo: [
                     "querymt/session/undoStack",
                     "querymt/session/undo",

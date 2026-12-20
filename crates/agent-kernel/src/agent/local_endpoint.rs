@@ -13,7 +13,7 @@ use crate::agent::session_control::{
 use crate::agent::undo::{RedoResult, UndoError, UndoResult};
 use crate::error::AgentError;
 use crate::extension::SessionEndpoint;
-use crate::session::store::LLMConfig;
+use crate::session::store::{LLMConfig, ToolImage};
 use async_trait::async_trait;
 use querymt::chat::ReasoningEffort;
 use querymt_agent_core::events::{AgentEvent, SessionLimits};
@@ -501,6 +501,13 @@ impl SessionEndpoint for LocalSession {
         self.user_prompts(message_ids.as_deref())
             .await
             .map_err(read_error)
+    }
+
+    async fn get_tool_image(&self, call_id: String) -> Result<Option<ToolImage>, AgentError> {
+        self.running().map_err(read_error)?;
+        let store = self.context().provider.history_store();
+        let image = store.get_tool_image(self.session_id(), &call_id).await;
+        image.map_err(|e| AgentError::Internal(e.to_string()))
     }
 
     #[tracing::instrument(

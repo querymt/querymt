@@ -11,6 +11,46 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use time::OffsetDateTime;
 
+/// An image as a tool returned it to the model (the original that a tool
+/// call's `ToolImagePreview` stands for).
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ToolImage {
+    pub mime_type: String,
+    #[serde(with = "serde_bytes")]
+    pub data: Vec<u8>,
+}
+
+/// The byte count, not the bytes: an image is often megabytes.
+impl std::fmt::Debug for ToolImage {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("ToolImage")
+            .field("mime_type", &self.mime_type)
+            .field("bytes", &self.data.len())
+            .finish()
+    }
+}
+
+impl ToolImage {
+    /// The first inline image among a tool result's parts.
+    pub fn from_parts(parts: &[querymt::chat::ToolResultPart]) -> Option<Self> {
+        use querymt::chat::{MediaKind, MediaSource, ToolResultPart};
+        parts.iter().find_map(|part| match part {
+            ToolResultPart::Attachment(media) if media.kind == MediaKind::Image => {
+                let media_type = media.media_type()?;
+                let mime_type = format!("{}/{}", media_type.type_(), media_type.subtype());
+                match media.source() {
+                    MediaSource::Inline { data } => Some(Self {
+                        mime_type,
+                        data: data.clone(),
+                    }),
+                    _ => None,
+                }
+            }
+            _ => None,
+        })
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SessionPin {
     pub session_id: String,
@@ -313,6 +353,35 @@ pub fn extract_llm_config_values(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn tool_image_is_the_first_inline_image_and_debugs_without_its_bytes() {
+        use querymt::chat::{MediaKind, MediaPart, MediaSource, ToolResultPart};
+        let image = |bytes: &[u8]| {
+            let media = MediaPart::new(
+                MediaKind::Image,
+                "image/png".parse().ok(),
+                MediaSource::Inline {
+                    data: bytes.to_vec(),
+                },
+            )
+            .unwrap();
+            ToolResultPart::attachment(media)
+        };
+        let parts = [
+            ToolResultPart::text("no image"),
+            image(&[1, 2, 3]),
+            image(&[4]),
+        ];
+        let found = ToolImage::from_parts(&parts).unwrap();
+        assert_eq!(found.mime_type, "image/png");
+        assert_eq!(found.data, [1, 2, 3]);
+        assert_eq!(
+            format!("{found:?}"),
+            r#"ToolImage { mime_type: "image/png", bytes: 3 }"#
+        );
+        assert!(ToolImage::from_parts(&[ToolResultPart::text("text")]).is_none());
+    }
 
     #[test]
     fn test_extract_llm_config_values_filters_meta_fields() {

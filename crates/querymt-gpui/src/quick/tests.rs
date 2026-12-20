@@ -5401,3 +5401,75 @@ fn same_session_in_the_quick_panel_shows_its_quotes(cx: &mut TestAppContext) {
     assert!(vcx.debug_bounds("quotes-bubble").is_some());
     assert!(vcx.debug_bounds("quotes-count-1").is_some());
 }
+
+// ---- a read image opened from the panel -------------------------------------
+
+/// Opening a read image in the panel hands the lightbox to the main window;
+/// the original, fetched after the panel closed, still takes the preview's
+/// place there.
+#[gpui_kit::test]
+fn a_read_image_opened_in_the_panel_gets_its_original_in_main(cx: &mut TestAppContext) {
+    // A 1x1 PNG.
+    const PNG: &str = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAACklEQVR4nGMAAQAABQABDQottAAAAABJRU5ErkJggg==";
+    let rig = rig(cx);
+    cx.update(|cx| {
+        rig.store.update(cx, |s, _| {
+            s.runtime_mut_for_test("test-agent").connection.capabilities =
+                Some(json!({ "methods": ["querymt/session/toolImage"] }));
+        })
+    });
+    let a = summary("a", "Session A", "idle", "2");
+    rig.summaries(cx, vec![a.clone()]);
+    let (window, panel) = rig.open_panel(cx);
+    pick(cx, window, &panel, &a);
+    rig.pump(cx);
+    let session = pane_entity(cx, &panel).expect("session shown");
+    cx.update(|cx| {
+        session.update(cx, |o, cx| {
+            o.view.apply(&json!({ "sessionUpdate": "tool_call", "toolCallId": "t0",
+                "title": "Run read_tool", "kind": "other", "status": "completed",
+                "rawInput": { "path": "/tmp/shot.png" },
+                "content": [{ "type": "content", "content": { "type": "image", "data": PNG,
+                    "mimeType": "image/png", "_meta": { "querymt": { "imagePreview": {
+                        "width": 1, "height": 1, "originalMimeType": "image/png",
+                        "originalWidth": 2560, "originalHeight": 1440, "originalBytes": 9 } } } } }] }));
+            cx.notify();
+        })
+    });
+
+    // The click on the card's preview.
+    cx.update_window(window, |_, _, cx| {
+        let pane = panel.read(cx).pane_for_test().clone();
+        pane.update(cx, |pane, cx| pane.open_tool_image("t0", cx));
+    })
+    .unwrap();
+    cx.run_until_parked();
+
+    // The main window shows the preview, loading; the panel is gone.
+    assert!(closed(cx, &rig));
+    let loading = |cx: &mut TestAppContext| {
+        rig.app
+            .read_with(cx, |app, _| app.shown_preview_for_test().map(|s| s.loading))
+    };
+    assert_eq!(loading(cx), Some(true), "the lightbox opens in main");
+    let request = rig
+        .sent(cx)
+        .into_iter()
+        .find(|r| r["method"] == "_querymt/session/toolImage")
+        .expect("the original is asked for");
+    let reply =
+        json!({ "sessionId": "a", "toolCallId": "t0", "mimeType": "image/png", "data": PNG });
+    rig.reply(cx, &request, reply);
+    cx.update_window(rig.main, |_, window, cx| window.render_frame(cx))
+        .unwrap();
+    cx.run_until_parked();
+    cx.update_window(rig.main, |_, window, cx| window.render_frame(cx))
+        .unwrap();
+
+    // The original replaced the preview: no spinner, nothing waiting.
+    let shown = rig.app.read_with(cx, |app, _| {
+        app.shown_preview_for_test()
+            .map(|s| (s.loading, s.pending_for_test().is_some()))
+    });
+    assert_eq!(shown, Some((false, false)), "the original shows in main");
+}

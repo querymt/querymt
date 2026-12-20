@@ -218,6 +218,9 @@ mod native {
                 return;
             }
         };
+        // The agent sends each message as one frame: allow a frame as large as
+        // a message (a full tool image can exceed the 16 MiB frame default).
+        socket.set_config(|config| config.max_frame_size = config.max_message_size);
         // Short read timeout so the same thread can also flush outgoing frames.
         let timeout = Some(Duration::from_millis(15));
         let _ = match socket.get_ref() {

@@ -329,6 +329,13 @@ pub struct GetUserPrompts {
     pub message_ids: Option<Vec<String>>,
 }
 
+/// The image tool call `call_id` returned to the model. Reply:
+/// `Result<Option<ToolImage>, Error>`.
+#[derive(Clone, Debug, Default)]
+pub struct GetToolImage {
+    pub call_id: String,
+}
+
 /// Retrieve the full durable event stream for this session.
 ///
 /// Reply: `Result<Vec<AgentEvent>, Error>`

@@ -74,7 +74,10 @@ impl SessionPane {
                 session: skey,
             }),
             quotable: view.access.is_none(),
-            tool_content: open.supports_tool_content(),
+            tool_fetch: ToolFetch {
+                content: open.supports_tool_content(),
+                image: open.supports_tool_image(),
+            },
             developer: store.prefs().developer_mode,
             rem: window.rem_size(),
             sans: kit::sans_family(cx),

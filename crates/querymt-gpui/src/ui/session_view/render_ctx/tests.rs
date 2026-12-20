@@ -264,6 +264,44 @@ fn expanded_shell_output_over_glass(cx: &mut gpui_kit::TestAppContext) {
     assert!(vcx.debug_bounds("tool-card-t0").is_some());
 }
 
+/// An expanded read of an image shows the agent's preview, not the empty
+/// text note.
+#[gpui_kit::test]
+fn expanded_image_read_shows_its_preview(cx: &mut gpui_kit::TestAppContext) {
+    use serde_json::json;
+    // A 1x1 PNG.
+    const PNG: &str = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAACklEQVR4nGMAAQAABQABDQottAAAAABJRU5ErkJggg==";
+    cx.update(|cx| {
+        gpui_kit::init(cx);
+        crate::theme::apply(crate::theme::Appearance::builtin(true), cx);
+    });
+    let mut view = crate::session::SessionView::new("test-agent", "s", "/w", "image");
+    view.apply(
+        &json!({ "sessionUpdate": "user_message_chunk", "messageId": "u1",
+        "content": { "type": "text", "text": "look" } }),
+    );
+    view.apply(&json!({ "sessionUpdate": "tool_call", "toolCallId": "t0",
+        "title": "Run read_tool", "kind": "other", "status": "completed",
+        "rawInput": { "path": "/tmp/s300.png" },
+        "content": [{ "type": "content", "content": { "type": "image", "data": PNG,
+            "mimeType": "image/png", "_meta": { "querymt": { "imagePreview": {
+                "width": 1, "height": 1, "originalMimeType": "image/png",
+                "originalWidth": 1, "originalHeight": 1, "originalBytes": 67 } } } } }] }));
+    view.phase = "running".into();
+    let (handle, pane) = open_pane_with_density_for_test(
+        cx,
+        crate::store::automations::schedule_ui_fixture(),
+        view,
+        Density::Comfortable,
+    );
+    expand(cx, handle, &pane, "t0");
+    let mut vcx = gpui_kit::VisualTestContext::from_window(handle, cx);
+    assert!(
+        vcx.debug_bounds("read-img-t0").is_some(),
+        "the preview shows"
+    );
+}
+
 // quick-panel / Expanded file read and fetch over glass
 #[gpui_kit::test]
 fn expanded_file_read_and_fetch_over_glass() {
@@ -679,7 +717,7 @@ fn agent_reply(
         md: Default::default(),
         references: None,
         quotable: false,
-        tool_content: false,
+        tool_fetch: Default::default(),
         developer: false,
         rem: gpui_kit::px(16.),
         sans: crate::ui::session_view::kit::sans_family(cx),

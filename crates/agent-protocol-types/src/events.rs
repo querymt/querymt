@@ -410,6 +410,43 @@ impl ElicitationOutcome {
     }
 }
 
+/// A small, display-only preview of an image a tool returned. The model keeps
+/// the original in the stored tool result; clients fetch it with
+/// `querymt/session/toolImage`.
+#[typeshare]
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ToolImagePreview {
+    /// MIME type of `data`.
+    pub mime_type: String,
+    /// Base64 of the encoded preview.
+    pub data: String,
+    pub width: u32,
+    pub height: u32,
+    /// The image the model received.
+    pub original_mime_type: String,
+    pub original_width: u32,
+    pub original_height: u32,
+    #[typeshare(serialized_as = "number")]
+    pub original_bytes: u64,
+}
+
+/// The length of `data`, not the data: event logs stay readable.
+impl std::fmt::Debug for ToolImagePreview {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("ToolImagePreview")
+            .field("mime_type", &self.mime_type)
+            .field("data_len", &self.data.len())
+            .field("size", &(self.width, self.height))
+            .field("original_mime_type", &self.original_mime_type)
+            .field(
+                "original_size",
+                &(self.original_width, self.original_height),
+            )
+            .field("original_bytes", &self.original_bytes)
+            .finish()
+    }
+}
+
 /// All agent event kinds.
 /// Typeshare-annotated: generated for TypeScript and Swift.
 /// Uses adjacently tagged serde (`tag = "type", content = "data"`) for typeshare compatibility.
@@ -693,6 +730,10 @@ pub enum AgentEventKind {
         tool_name: String,
         is_error: bool,
         result: String,
+        /// Preview of the image the call returned (built-in file reads).
+        /// Absent for other results and on events written before previews.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        image_preview: Option<ToolImagePreview>,
     },
     /// Progress of an in-flight MCP tool call. Transient: throttled, never
     /// persisted or replayed, and never published after the call's
@@ -1660,6 +1701,42 @@ pub fn classify_durability(kind: &AgentEventKind) -> Durability {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A preview in a logged event shows its size, not its data; an end
+    /// event from before previews still reads.
+    #[test]
+    fn tool_image_preview_debugs_without_its_data_and_is_optional() {
+        let preview = ToolImagePreview {
+            mime_type: "image/jpeg".into(),
+            data: "A".repeat(1000),
+            width: 768,
+            height: 432,
+            original_mime_type: "image/png".into(),
+            original_width: 2560,
+            original_height: 1440,
+            original_bytes: 1_876_246,
+        };
+        let debug = format!("{preview:?}");
+        assert!(debug.contains("data_len: 1000"), "{debug}");
+        assert!(!debug.contains("AAAA"), "{debug}");
+
+        let stored = serde_json::json!({ "type": "tool_call_end", "data": {
+            "tool_call_id": "t", "tool_name": "read_tool", "is_error": false, "result": "" } });
+        let kind: AgentEventKind = serde_json::from_value(stored).unwrap();
+        assert!(matches!(
+            kind,
+            AgentEventKind::ToolCallEnd {
+                image_preview: None,
+                ..
+            }
+        ));
+        // Absent previews stay off the wire.
+        assert!(
+            !serde_json::to_string(&kind)
+                .unwrap()
+                .contains("image_preview")
+        );
+    }
 
     #[test]
     fn provider_changed_without_model_id_deserializes() {

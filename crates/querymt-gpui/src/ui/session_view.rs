@@ -38,6 +38,8 @@ mod items;
 mod quotes;
 #[cfg(test)]
 mod quotes_tests;
+#[cfg(test)]
+mod read_image_tests;
 mod render_ctx;
 #[cfg(test)]
 mod split_send_tests;
@@ -61,7 +63,7 @@ use items::{
 };
 pub(crate) use quotes::QuoteComment;
 pub(crate) use render_ctx::Density;
-use render_ctx::RenderCtx;
+use render_ctx::{RenderCtx, ToolFetch};
 pub(super) use tools::workspace_relative;
 #[cfg(test)]
 use tools::{

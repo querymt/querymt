@@ -70,6 +70,7 @@ fn turn() -> Vec<AgentEvent> {
                 tool_name: "shell".into(),
                 is_error: false,
                 result: "{}".into(),
+                image_preview: None,
             },
         ),
         agent_event(

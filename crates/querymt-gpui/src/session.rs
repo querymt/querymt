@@ -282,6 +282,56 @@ pub struct ToolCall {
     /// not created yet). `None` once a child is linked, and for agents that do
     /// not report it.
     pub delegation_stage: Option<String>,
+    /// The image the call returned, as the agent's preview of it (a file
+    /// read of an image). `querymt/session/toolImage` returns the original.
+    pub image: Option<ToolImage>,
+}
+
+/// A tool's image preview: an ACP `image` content block of a tool call, with
+/// what `_meta.querymt.imagePreview` says of the original.
+#[derive(Clone)]
+pub struct ToolImage {
+    pub preview: Arc<gpui_kit::Image>,
+    /// Size of the preview in pixels, when the agent reported it.
+    pub size: Option<(u32, u32)>,
+    /// Size in pixels and bytes of the image the model received.
+    pub original: Option<(u32, u32, u64)>,
+}
+
+/// Without the image bytes: a call's debug output stays short.
+impl std::fmt::Debug for ToolImage {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("ToolImage")
+            .field("preview_bytes", &self.preview.bytes().len())
+            .field("size", &self.size)
+            .field("original", &self.original)
+            .finish()
+    }
+}
+
+impl ToolImage {
+    /// From an ACP `image` content block; `None` for other blocks and for
+    /// images that are not valid base64 of a known format.
+    pub(crate) fn from_block(block: &Value) -> Option<Self> {
+        use base64::Engine as _;
+        if block.get("type").and_then(Value::as_str) != Some("image") {
+            return None;
+        }
+        let format = gpui_kit::ImageFormat::from_mime_type(block.get("mimeType")?.as_str()?)?;
+        let bytes = base64::engine::general_purpose::STANDARD
+            .decode(block.get("data")?.as_str()?)
+            .ok()?;
+        let meta = block.pointer("/_meta/querymt/imagePreview");
+        let num = |key: &str| meta?.get(key)?.as_u64();
+        let dims =
+            |w: &str, h: &str| Some((u32::try_from(num(w)?).ok()?, u32::try_from(num(h)?).ok()?));
+        Some(Self {
+            preview: Arc::new(gpui_kit::Image::from_bytes(format, bytes)),
+            size: dims("width", "height"),
+            original: dims("originalWidth", "originalHeight")
+                .and_then(|(w, h)| Some((w, h, num("originalBytes")?))),
+        })
+    }
 }
 
 /// A fresh [`ToolCall::uid`].
