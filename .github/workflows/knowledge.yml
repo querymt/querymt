@@ -40,8 +40,9 @@ jobs:
         run: |
           echo "key=$(python3 scripts/ci-changes.py knowledge-key)" >> "$GITHUB_OUTPUT"
           # The features of the `t-agent` alias, the only copy of the list.
-          python3 scripts/ci-changes.py agent-plan --packages '["querymt-agent"]' \
-            | grep '^features=' >> "$GITHUB_OUTPUT"
+          GITHUB_OUTPUT="$RUNNER_TEMP/agent-plan.out" GITHUB_STEP_SUMMARY=/dev/null \
+            python3 scripts/ci-changes.py agent-plan --packages '["querymt-agent"]'
+          grep '^features=' "$RUNNER_TEMP/agent-plan.out" >> "$GITHUB_OUTPUT"
 
       # Exact key only. There are no `restore-keys`: an executable built from
       # other sources would report with another tool.
@@ -81,7 +82,7 @@ jobs:
       # Saved before `check` runs, so a failing check still leaves the executable
       # for the next push. A manual run on another ref only restores.
       - name: Save the executable
-        if: ${{ steps.restore.outputs.cache-hit != 'true' && (github.event_name == 'push' || github.event_name == 'pull_request') && !cancelled() }}
+        if: ${{ steps.restore.outcome == 'success' && steps.restore.outputs.cache-hit != 'true' && (github.event_name == 'push' || github.event_name == 'pull_request') && !cancelled() }}
         uses: actions/cache/save@v6
         with:
           path: ${{ runner.temp }}/knowledge-bin
