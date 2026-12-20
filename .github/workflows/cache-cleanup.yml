@@ -12,8 +12,8 @@ name: Cache cleanup
 #   - on dev, the `knowledge-bin-` entries beyond the three created last.
 # It never touches a cache of an open pull request or another entry of dev.
 #
-# The token of a run may make about 1000 API requests an hour, and a pull request
-# leaves thousands of small sccache entries, so one run deletes at most 900 of the
+# The token of a run may make about 1000 API requests an hour (listing the caches takes about 90 of them), and a pull request
+# leaves thousands of small sccache entries, so one run deletes at most 600 of the
 # selected caches, the largest first; the daily run (or the next close) continues.
 #
 # `pull_request_target`, which this workflow used before, is restricted by
@@ -66,7 +66,7 @@ jobs:
             ) | unique_by(.id) | sort_by(-.sizeInBytes) | .[] | "\(.id)\t\(.ref)\t\(.key)"
           ' "$work/before.json" > "$work/delete.tsv"
           selected="$(wc -l < "$work/delete.tsv" | tr -d ' ')"
-          head -n 900 "$work/delete.tsv" > "$work/delete-now.tsv"
+          head -n 600 "$work/delete.tsv" > "$work/delete-now.tsv"
 
           total="$(jq length "$work/before.json")"
           bytes="$(jq '[.[].sizeInBytes] | add // 0' "$work/before.json")"
