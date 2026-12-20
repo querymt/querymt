@@ -1982,9 +1982,11 @@ is dotagents to skills; the allowed edges are listed in
 4. Add a <code>test-support</code> feature if other packages' tests need its fixtures; the
    root's tests name it in the <code>dev-dependencies</code> of <code>crates/agent/Cargo.toml</code>.
 5. Add aliases <code>t-&lt;name&gt;</code> and <code>cl-&lt;name&gt;</code> to <code>.cargo/config.toml</code>.
-6. CI: add a flag, its dependents and a standalone check to
-   <code>scripts/ci-agent-affected.sh</code>, a path filter and a coverage upload to
-   <code>.github/workflows/test-agent.yml</code>, and a flag to <code>codecov.yml</code>.
+6. CI: add the package to <code>areas.agent.packages</code> in <code>scripts/ci-areas.json</code> with its
+   standalone group and checks, and a flag named like the package without the
+   <code>querymt-</code> prefix to <code>codecov.yml</code>. The dependents come from the dependency graph;
+   <code>python3 scripts/ci-changes.py check</code> fails when the package, its aliases, its
+   flag and the data file disagree.
 7. Run <code>cargo hakari generate</code> and <code>cargo hakari manage-deps</code> (see <code>AGENTS.md</code>).
 8. Add the package to <code>scripts/arch-boundary.py</code> if its references to the kernel
    are to be measured.
