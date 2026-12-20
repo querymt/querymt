@@ -41,6 +41,7 @@ use querymt_agent_core::events::{
 };
 use querymt_agent_core::model::{AgentMessage, MessagePart};
 use querymt_agent_core::projection::{FollowKind, request_follows};
+use querymt_agent_services::accounting::AccountingError;
 use std::collections::HashMap;
 use std::pin::Pin;
 use std::sync::Arc;
@@ -623,9 +624,7 @@ pub(super) fn provider_error(
 /// Map a failed LLM setup/call into either `Cancelled` or a contextualized error.
 ///
 /// Cancel must never bubble as `Err`; it is an execution state, not a provider failure.
-fn accounting_failure(
-    error: &querymt_agent_services::accounting::AccountingError,
-) -> anyhow::Error {
+fn accounting_failure(error: &AccountingError) -> anyhow::Error {
     anyhow::anyhow!("accounting failure: {error}")
 }
 
