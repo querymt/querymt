@@ -11,11 +11,11 @@
     },
     "section:[\"Building, testing and changing querymt-gpui\",\"Commands (from the repository root)\"]": {
       "dependencies": {
-        ".github/workflows/test-gpui.yml": "sha256-v1:8bf191a605999160e5477982ffc8d7e7b8b5a92723c3c75b7d9456347f8b8de6",
+        ".github/workflows/test-gpui.yml": "sha256-v1:bb2ab64cfbec56e4f4db0a4555ffc6ca67c22e9e0906ee8d6f7b8bee7084012d",
         "crates/querymt-gpui/Cargo.toml": "sha256-v1:c85db4318f06f24c84eba0d212bdfb7c8c0bbe79d2d60f1695b762e49ce3cbfe",
         "crates/querymt-gpui/web/build.sh": "sha256-v1:058b245cb745e09b2b8f815335ffae02dafea9fcd93affbb87ec0b24b884d80b"
       },
-      "text": "sha256-v1:7c12ff7bbe5ecd9664f9f3177a8922d0766fc88a44b8e050ba8ac060682ff2c9"
+      "text": "sha256-v1:bc3be15fc348dd19d2db12462237c5d2c8e59abc7193e35553cb3142fba47e8e"
     },
     "section:[\"Building, testing and changing querymt-gpui\",\"Driving the app\"]": {
       "dependencies": {
