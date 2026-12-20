@@ -742,6 +742,25 @@ mod tests {
     }
 
     #[cfg(unix)]
+    /// Wait for the `shell.pid` file a test command writes. It reads synchronously:
+    /// Tokio fs would queue behind a blocked lookup.
+    #[cfg(target_os = "linux")]
+    async fn wait_for_pid_file(dir: &std::path::Path) -> i32 {
+        use std::time::Duration;
+
+        tokio::time::timeout(Duration::from_secs(5), async {
+            loop {
+                let contents = std::fs::read_to_string(dir.join("shell.pid")).unwrap_or_default();
+                if let Ok(pid) = contents.trim().parse::<i32>() {
+                    break pid;
+                }
+                tokio::task::yield_now().await;
+            }
+        })
+        .await
+        .expect("process did not write its PID in time")
+    }
+
     async fn assert_process_exits(pid: i32) {
         use std::time::Duration;
 
@@ -942,19 +961,7 @@ mod tests {
                     .instrument(span),
                 );
                 assert!(futures_util::poll!(&mut future).is_pending());
-                // Read readiness synchronously: Tokio fs would queue behind the blocked lookup.
-                let pid = tokio::time::timeout(Duration::from_secs(5), async {
-                    loop {
-                        if let Ok(contents) = std::fs::read_to_string(dir.path().join("shell.pid"))
-                            && let Ok(pid) = contents.trim().parse::<i32>()
-                        {
-                            break pid;
-                        }
-                        tokio::task::yield_now().await;
-                    }
-                })
-                .await
-                .expect("process did not write its PID in time");
+                let pid = wait_for_pid_file(dir.path()).await;
                 if cancelled {
                     token.cancel();
                 } else {
