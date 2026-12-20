@@ -61,7 +61,7 @@ use items::{
 };
 pub(crate) use quotes::QuoteComment;
 pub(crate) use render_ctx::Density;
-use render_ctx::RenderCtx;
+use render_ctx::{RenderCtx, ToolFetch};
 pub(super) use tools::workspace_relative;
 #[cfg(test)]
 use tools::{

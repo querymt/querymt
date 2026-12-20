@@ -1,5 +1,6 @@
 use super::*;
 mod delegation;
+mod read_image;
 mod skill;
 pub(super) use delegation::{
     DelegateBrief, accepted_delegation, child_pill, delegate_pill, render_delegate_content,
@@ -1026,6 +1027,11 @@ pub(super) fn attached_content(call: &ToolCall, rc: &RenderCtx) -> Div {
                 .into_any_element()
         });
     }
+    if is_read(call)
+        && let Some(image) = read_image::read_image_card(call, rc)
+    {
+        return body.child(image);
+    }
     if output.trim().is_empty() {
         return body.child(flat_note(
             if call.running() {
@@ -1372,8 +1378,10 @@ pub(super) fn render_tool(call: &ToolCall, rc: &RenderCtx) -> AnyElement {
     let p = &rc.p;
     let hover = p.card_hover.opacity(0.55);
     let open = rc.expanded.contains(&call.id);
-    let expandable =
-        !call.diffs.is_empty() || !call.output().trim().is_empty() || !call.args().rows.is_empty();
+    let expandable = !call.diffs.is_empty()
+        || !call.output().trim().is_empty()
+        || call.image.is_some()
+        || !call.args().rows.is_empty();
     let status = tool_status(call, rc);
     // Every call opens as a card attached to its row: its own card, or the
     // generic one, under the same header strip.
@@ -1383,7 +1391,7 @@ pub(super) fn render_tool(call: &ToolCall, rc: &RenderCtx) -> AnyElement {
     // Opening an edit whose arguments a load shortened fetches them, so its
     // diff can be built (desktop `editNeedsFullArguments`).
     let fetch_args = !open
-        && rc.tool_content
+        && rc.tool_fetch.content
         && call.is_edit()
         && call.truncated_args.is_some()
         && call.fetch.is_none();
@@ -1531,7 +1539,7 @@ pub(super) fn truncation_strip(call: &ToolCall, rc: &RenderCtx) -> Option<AnyEle
             ))
             .child(format!("Loading full {noun}…"))
             .into_any_element(),
-        _ if !rc.tool_content => div().into_any_element(),
+        _ if !rc.tool_fetch.content => div().into_any_element(),
         Some(ContentFetch::Failed(_)) => kit::flat_btn(
             SharedString::from(format!("tc-retry-{}", call.id)),
             true,

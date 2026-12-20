@@ -506,6 +506,23 @@ output, `shell_notes` (`shell-notes`) lists `ShellView::notes` in dim small text
 the agent's truncation notice with the full output's file when one was saved, or the error saving
 it (with discarded overflow storage it names neither). A result with no notes draws nothing there.
 
+**Image reads.** A read whose tool content holds an ACP `image` block (the agent's preview of an
+image file it read; `_meta.querymt.imagePreview` gives the preview's and the original's size)
+parses into `ToolCall::image` (`ToolImage::from_block`). Its Read file card
+(`session_view/tools/read_image.rs`, `read-img-{call id}`) shows the preview fitted into
+420x240 px, centred with its centred caption (the original's size and bytes); a click calls
+`SessionPane::open_tool_image`, which opens the lightbox on the preview at once and asks
+`_querymt/session/toolImage` (when the agent lists it, `ToolFetch::image`) for the original.
+In the lightbox the preview is laid out at the original's size (`PreviewImage::size`) under a
+spinner (`loading`); the arrived original (`SessionPaneEvent::ReplaceImage`, matched by
+`PreviewImage::tool_call`) waits in `pending` and replaces the preview only once decoded
+(`swap_decoded`), so the image never leaves the screen. A failed fetch drops the spinner and
+keeps the preview. A read of an image file
+without a preview (a session from before previews) offers "Open image", which opens the lightbox
+when the original arrives. Loading and failure show under the image through the call's
+`ContentFetch` (`Loading("image")`). The native transport allows frames up to the 64 MiB message
+size, since the agent sends a whole original in one frame.
+
 **Command rows.** `render_command` draws an `ItemKind::Command` (a slash command the agent runs
 itself; see "Command rows" in [sessions.md](sessions.md)) as a record, not a message: a 1 px
 `p.border` outline with the theme's corner radius (`RenderCtx.radius`, from `kit::radius`,

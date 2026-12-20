@@ -150,6 +150,15 @@ impl Density {
     }
 }
 
+/// What tool content the agent returns on request.
+#[derive(Clone, Copy, Debug, Default, Hash, PartialEq, Eq)]
+pub(super) struct ToolFetch {
+    /// Complete tool content a load shortened (`querymt/session/toolContent`).
+    pub(super) content: bool,
+    /// The original of a tool's image (`querymt/session/toolImage`).
+    pub(super) image: bool,
+}
+
 /// Per-render facts the item renderer needs besides the item itself.
 pub(super) struct RenderCtx {
     pub(super) p: Palette,
@@ -202,8 +211,8 @@ pub(super) struct RenderCtx {
     pub(super) references: Option<md::ReferenceLinks>,
     /// The session takes prompts: its messages can be quoted.
     pub(super) quotable: bool,
-    /// The agent returns complete tool content a load shortened.
-    pub(super) tool_content: bool,
+    /// What tool content the agent returns on request.
+    pub(super) tool_fetch: ToolFetch,
     /// Developer mode: message metadata, `exit 0` of shell calls.
     pub(super) developer: bool,
     /// The window's rem size: text sizes and the line heights paired with
@@ -359,7 +368,7 @@ impl RenderCtx {
             [c.h, c.s, c.l, c.a].map(f32::to_bits).hash(h);
         }
         (std::sync::Arc::as_ptr(&self.syntax) as usize).hash(h);
-        self.tool_content.hash(h);
+        self.tool_fetch.hash(h);
         self.developer.hash(h);
         // Rem and the interface and monospace families change text metrics,
         // hence wrapping and row heights, without changing any item.

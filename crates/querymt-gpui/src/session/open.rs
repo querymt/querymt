@@ -154,6 +154,8 @@ pub(crate) struct SessionCaps {
     pub(crate) can_control_run: bool,
     /// `querymt/session/toolContent`: full tool content a load shortened.
     pub(crate) tool_content: bool,
+    /// `querymt/session/toolImage`: the original of a tool's image preview.
+    pub(crate) tool_image: bool,
     /// Workspace undo and redo (`undoStack`, `undo`, `redo`).
     pub(crate) undo: bool,
     /// `querymt/session/discardQueuedInput`.
@@ -393,6 +395,32 @@ impl OpenSession {
     /// Full tool content can be fetched after a windowed load.
     pub(crate) fn supports_tool_content(&self) -> bool {
         self.link.caps.tool_content
+    }
+
+    /// The original of a tool's image can be fetched.
+    pub(crate) fn supports_tool_image(&self) -> bool {
+        self.link.caps.tool_image
+    }
+
+    /// Request the original image tool call `id` returned
+    /// (`querymt/session/toolImage`); `None` when the agent cannot return it
+    /// or is not connected. Marks the call as loading it.
+    pub(crate) fn request_tool_image(
+        &mut self,
+        id: &str,
+        cx: &mut Context<Self>,
+    ) -> Option<impl std::future::Future<Output = Result<Value, String>> + 'static + use<>> {
+        if !self.supports_tool_image() {
+            return None;
+        }
+        let rpc = self.link.rpc.clone()?;
+        self.view
+            .set_tool_fetch(id, Some(ContentFetch::Loading("image")));
+        cx.notify();
+        Some(rpc.request(
+            "_querymt/session/toolImage",
+            json!({ "sessionId": self.key.session.as_str(), "toolCallId": id }),
+        ))
     }
 
     /// Queued messages can be removed before they start.
