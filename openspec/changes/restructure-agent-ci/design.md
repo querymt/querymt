@@ -265,7 +265,7 @@ The `changes` job installs PyYAML 6.0.3 and `actionlint` (a pinned release, its 
 
 This change applies on `chore/refactor_ci`, stacked on PR #1419 (`chore/clippy_flags` at `8f9b443da`), by the user's decision of 2026-12-19. Its pull request targets `chore/clippy_flags` while #1419 is open, so its diff is this change alone, and `dev` after #1419 merges.
 
-#1419's failures are fixed on this branch, on the user's decision of 2026-12-20 ("fix them"), in commits of their own so that they can be dropped when #1419 fixes them: the `clippy::excessive_nesting` finding in the Linux-only test `shell_with_pending_identity` (`crates/agent-services/src/tools/builtins/shell.rs`, a helper `wait_for_pid_file` takes the loop out; no behaviour changes), and the 18 stale records of `sessions.md` and `profiles.md` (acknowledged after reading the diff: only lint attributes changed in `crates/agent-kernel/src/session/provider.rs` and `crates/agent/src/profiles.rs`). The kernel budget (one line over) was broken before this branch; it is not touched here. The no-Rust-source rule of this change has this one exception.
+#1419's failures are fixed on this branch, on the user's decision of 2026-12-20 ("fix them"), in commits of their own so that they can be dropped when #1419 fixes them: the `clippy::excessive_nesting` finding in the Linux-only test `shell_with_pending_identity` (`crates/agent-services/src/tools/builtins/shell.rs`, a helper `wait_for_pid_file` takes the loop out; no behaviour changes), and the 18 stale records of `sessions.md` and `profiles.md` (acknowledged after reading the diff: only lint attributes changed in `crates/agent-kernel/src/session/provider.rs` and `crates/agent/src/profiles.rs`). The kernel budget, one line over (49644 against 49643) since #1419, is fixed the same way: `transitions.rs` imports `AccountingError`, and `accounting_failure` takes one line instead of three (`check-agent-kernel.py`: 49643, the allowance is not raised). The no-Rust-source rule of this change has these two files as its exception.
 
 This change edits files the corpus selects (`.github/workflows/test-gpui.yml`, `crates/querymt-gpui/knowledge/development.md`), so under D4 its pull request must acknowledge the records those edits make stale. It does so in its last commit, pushed on its own: the push before it shows `CI` failing in `knowledge` on a real run (the blocking path of D4), and the push with it shows `CI` green once #1419's fixes are in the base.
 
@@ -290,9 +290,25 @@ The quota is full with two `target/` entries and the sccache of four open pull r
 
 One sweep, instead of "delete this pull request's caches", keeps the job independent of the event payload, which GitHub documents as empty for merged pull requests. The `closed` trigger deletes at once for pull requests from branches of this repository. The schedule covers what that trigger does not: pull requests from forks (their token cannot delete), pull requests closed while in conflict (no `pull_request` run starts for them), and branch scopes. A run whose token may not delete ends green and says so. The schedule runs from `dev` only, so it starts when this change has landed.
 
+A run deletes at most 600 caches, largest first, so that the listing and the deletions stay within the hourly limit of the job's token (D12); the daily schedule removes the rest.
+
 Not addressed: how much each open pull request holds (1 to 2 GB), and which of the `target/` entries are worth their size (proposal.md, Non-goals). Task 1.4 records the state before, and the follow-up the state after.
 
 Alternative considered for the cleanup: *allow `pull_request_target` with an Actions policy.* It needs a repository setting this change can neither make nor test, for a trigger GitHub restricts because of its risks; the job does not need that trigger.
+
+### D12. Deviations found while applying
+
+Each is a decision of this change that differs from the first text of its design or tasks, with its record.
+
+- **The cleanup deletes at most 600 caches per run, largest first** (D11). The first version had no cap and 8 parallel deletions; it hit the hourly limit of the job's token after about 976 deletions and counted every refused call as a failure (run 50593456360). A run that reaches the limit now ends green and says the next run continues; the daily schedule removes the rest. `records/caches.md`.
+- **A pull request's sccache can take most of the quota.** D11 says an open pull request holds 1 to 2 GB; #1428's runs wrote about 4 GB (7.24 GB at the last read) into its own scope, and GitHub evicted the caches of the other open pull requests (#1414, #1416, #1419, #1422, #1321) while it did. Not fixed here; it is the reason for the follow-up on how much a pull request may hold (Non-goals). `records/caches.md`.
+- **`.github/actionlint.yaml`** ignores, per file, the findings that were in the workflows before this change (the `freebsd` runner label of `build.yml`, shellcheck findings in five files, a runner notice of `publish-providers.yml`), so that `actionlint` over the directory is clean and a new finding fails the `changes` job. `records/runs.md`, 6.1.
+- **`querymt-agent-session-core/test-support`** is in the features of the `t-session-core` and `cl-session-core` aliases: the package's tests do not compile without it. Task 2.1.
+- **Pins**: `protobuf==7.36.2` in `boundary` of `extended.yml` (the decoder of `scripts/arch-boundary.py`) and `typeshare-cli` 1.13.4 in `wasm-types`, so that neither moves between runs.
+- **Triggers of the extended set** (D5, the user's decision of 2026-12-20): nightly and the label `extended`, not on pushes; `extended-trigger.yml` decides.
+- **Selection** (D2, the user's decision of 2026-12-20): a push selects like a pull request, and a note under `<package>/knowledge/` is not a change to its package. `Cargo.lock` diffing is a follow-up.
+- **Three workflows also start on a push and skip their jobs**: `test-native-abi-extended.yml`, `test-providers-native.yml` and `extended-trigger.yml` keep their own triggers and decide in a job, so a push shows them as skipped or succeeded without work.
+- **Two Rust files** (D10): the fixes of #1419's Clippy and kernel-budget failures.
 
 ## Risks / Trade-offs
 

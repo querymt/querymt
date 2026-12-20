@@ -60,3 +60,25 @@ The design (Context) says "the other twelve"; the count is 13 on this read becau
 
 The reason GitHub shows on the run page for the pull-request-target runs is "GitHub restricts `pull_request_target` on public repositories by default. To allow the event trigger, configure an Actions policy" (quoted from the run page in design.md, Context; the API and the CLI return no annotation text for a `startup_failure` run, so it is not reproduced here from a command).
 The workflow file's only trigger is `pull_request_target` with `types: [closed]`, so it has never started a job: the caches of closed pull requests leave only by eviction.
+
+## State after, task 6.3
+
+`cache-cleanup.yml` was rewritten (triggers `pull_request` closed, a daily schedule and `workflow_dispatch`; one job; design D11) and started by hand on `chore/refactor_ci` three times. It deletes at most 600 caches per run, largest first, because the hourly limit of the job's token (1000 calls) covers the listing (about 100 calls) and about 700 deletions.
+
+| Run | Commit | Caches before | Selected | Deleted | Failed | Note |
+|---|---|---|---|---|---|---|
+| 50593456360 | `331db12fa` | 8674 (10.8 GB) | 1807 | 976 | counted 97,227 error lines | The first version had no cap and 8 parallel deletions; it hit the API limit after about 976 and counted every refused call as a failure. Led to the cap and to the limit message ("the next run continues"). |
+| 50600099479 | `095690396` | 6863 (10.8 GB) | 831 | 600 | 0 | |
+| 50618749021 | `4b212858b` | 10,000 as listed (10.55 GB; the usage call says 10,833 and 11.03 GB; the paginated listing stops at 10,000) | 997 | 600 | 0 | 11:23 to 11:26 UTC; after it 10,000 as listed and 10.44 GB |
+
+Run 50618749021, the cache list before and after by ref (`gh api --paginate 'repos/querymt/querymt/actions/caches?per_page=100'`, read just before the start and after the end):
+
+| Ref | Before | After | Open pull request? |
+|---|---|---|---|
+| `refs/pull/1428/merge` | 8993 (7.24 GB) | 8993 | yes, #1428 |
+| `refs/heads/chore/refactor_ci` | 1848 (0.85 GB) | 1248 | no (branch scope) |
+| `refs/heads/dev` | 10 (2.94 GB) | 10 | |
+
+The 600 ids that are in the list before and not after are all `refs/heads/chore/refactor_ci` (0.37 GB): no cache of an open pull request or of `dev` was deleted. The open pull requests listed by `gh pr list` are 30; of them only #1428 has caches in the store (the others were evicted by GitHub while #1428's runs wrote about 4 GB of sccache into its own scope: 1414, 1416, 1419, 1422 and 1321 held caches on 2026-12-20 06:00 and held none at 11:00).
+
+**What is not as the task says:** the caches of the branch's scope are not all gone after one run: 1248 remain, and the cap takes 600 per run, so two more runs (or the daily schedule) remove them. The caches of closed pull requests: none were in the store, and none of the three runs found one to select beyond the branch scope. A pull request's own scope is deleted when it closes (`pull_request` closed); #1428 stays open, so its 7.24 GB stay, which is the reason the store is over the limit of 10 GB now.

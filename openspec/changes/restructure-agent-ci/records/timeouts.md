@@ -1,4 +1,4 @@
-# Timeouts (task 1.2, design D6)
+# Timeouts (task 1.2, design D6; the new jobs are recomputed at the end, task 8.4)
 
 Rule: three times the longest of the job's last ten successful runs, rounded up to a multiple of 5, at least 10. Jobs with no successful run get 30 (existing job). GitHub caps a hosted job at 360 minutes, so values above that are written as 360.
 
@@ -72,3 +72,23 @@ Longest duration is over the matrix entries of the job, from the last ten succes
 Rows: 62. Job blocks without `uses:` across `.github/workflows/*.yml`: 62.
 
 Job blocks counted with `awk` over the `jobs:` section of every workflow file: 67; of those 5 have `uses:` (reusable-workflow callers, no timeout possible), leaving 62 rows.
+
+# The new jobs, recomputed after their first runs (task 8.4)
+
+Rule of design D6: three times the longest measured run, rounded up to a multiple of 5, at least 10. The floor is 5 for a job whose steps only run scripts or API calls and neither build, test, install nor download anything (the user's decision of 2026-12-20: a 10-minute floor is far too much for a job that takes seconds). The durations are from `records/runs.md`: the `CI` run 50598248051 (`095690396`) for the first six rows, the label run 50608124061 (`0d46c48da`) for the three of `extended.yml`, the run of `extended-trigger.yml` of the same push for `Decide`. They are runs without a saved cache for the new jobs, so the values are upper bounds, and each job has one run, not ten.
+
+| Job | File | Measured | 3x, rounded | Floor | Timeout | Was | Why that floor |
+|---|---|---|---|---|---|---|---|
+| `changes` | `ci.yml` | 0.2 min | 5 | 10 | 10 | 10 | installs `actionlint` and PyYAML |
+| `knowledge` | `knowledge.yml` | 8.4 min (miss), 11 s (hit) | 30 | 10 | 30 | 30 | builds the executable on a miss |
+| `boundary` | `test-agent.yml` | 0.5 min | 5 | 10 | 10 | 10 | the floor of 10 stays; the job is plain Python but is the old job of the kernel check, and nothing is gained by 5 |
+| `plan` | `test-agent.yml` | 0.1 min | 5 | 10 | 10 | 10 | runs `cargo metadata` |
+| `CI` (the gate) | `ci.yml` | 0.1 min | 5 | 5 | 5 | 5 | one script, no install |
+| `decide` | `extended-trigger.yml` | 2 s | 5 | 5 | 5 | 5 | one script and one `gh` call |
+| `builds` | `extended.yml` | 10.8 min | 35 | 10 | 35 | 35 | |
+| `wasm-types` | `extended.yml` | 3 min | 10 | 10 | 10 | 10 | |
+| `boundary` | `extended.yml` | 33.25 min | 100 | 10 | 100 | 100 | |
+
+No value changed: the timeouts already had the values the rule gives, because they were set from these runs (the three of `extended.yml` in `e9f6a19df`, the two 5-minute jobs by the exception above instead of the floor of 10 that D6 first required).
+
+`python3 scripts/ci-changes.py check` exits 0 (every job of every workflow has a timeout or calls a reusable workflow; it does not check the value).

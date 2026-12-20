@@ -31,7 +31,7 @@ No case selects fewer packages than the old script without a reason from the gra
 | pull_request F_AGENT_READ | `crates/agent/examples/confs/single_coder.toml` | 4 | 13 | none | acp, delegation, dotagents, mesh, middleware, providers, scheduler, skills, worktree | Wider, by 2.3: `crates/agent/examples/**` is read by `querymt-agent-config`, `querymt-agent-middleware` and `qmt-anthropic`, and `crates/agent/src/**` by the kernel, so the kernel and everything above it come with the config/middleware readers. `querymt-agent-hooks` was marked by the old filter and has no reader (records/reads.md): it is selected here only because it depends on the kernel. |
 | pull_request F_CORPUS | `.qmt/knowledge.toml` | 1 | 0 | agent | none | Narrower on purpose (design D2 narrowing 4, D4): the corpus no longer selects `querymt-agent`; the `knowledge` area runs the check. |
 | pull_request F_DOCS | `docs/docs/agent/configuration.md` | 7 | 14 | none | acp, hooks, mesh, middleware, providers, scheduler, worktree | Wider, by 2.3: `docs/docs/agent/**` is read by config, delegation, middleware and services; the kernel, skills and dotagents were marked by the old filter and have no reader, and are selected here only through the graph above config and delegation. |
-| push F_KERNEL | `crates/agent-kernel/src/lib.rs` | 19 | 21 | none | session-core, recipes | Push widening is kept (all packages of the area when any is selected); the two new packages are added. |
+| push F_KERNEL | `crates/agent-kernel/src/lib.rs` | 19 | 12 | none | none | Changed on 2026-12-20 by the user's decision: a push no longer widens the agent area, so it selects what a pull request selects (the 12 of F_KERNEL). The row of the first version of this record read 21 ("push widening is kept"). Coverage of the other packages is carried forward by `codecov.yml`. |
 | workflow_dispatch (no input) | `-` | 19 | 21 | none | session-core, recipes | Everything: the two new packages are added. |
 
 ## `F_SHARED`, once per path of the old `shared` filter (12 paths)
@@ -60,3 +60,15 @@ The new selection is the agent area's packages on `pull_request`. "Old" is all 1
 - New packages: `querymt-agent-session-core` and `querymt-recipes` appear wherever the graph reaches them (F_SHARED, F_PROTOCOL, push, dispatch).
 - The feature of `t-protocol` (`querymt-agent-protocol-types/test-support`) and of `t-session-core` (`querymt-agent-session-core/test-support`) is added to the `features` output, which the old script did not do; `scripts/ci-changes.py agent-plan` prints it (test `test_agent_plan_without_a_list_resolves_all_21_with_alias_features`).
 - The old script marked `hooks` for F_AGENT_READ and `kernel`, `skills`, `dotagents`, `agent` for F_DOCS without a reader (records/reads.md); the new one selects those packages only where the graph reaches them.
+
+## Replay of the last 40 pushes to `dev`, after the two changes of 2026-12-20
+
+Command: for each of the first-parent commits `git log --first-parent -40 origin/dev` (`935804c72` back to `2c7fc7676`), the files of `git diff --name-only <sha>^1 <sha>` through `plan(files, "push", ...)` of the committed script (before: push widening, a note counts as code) and of the working copy (after). Graph and areas as at this branch.
+
+| | Before | After |
+|---|---|---|
+| Agent packages run, summed over the 40 pushes | 504 | 465 |
+| Pushes that select the agent area | 24 | 23 |
+| Pushes that select all 21 packages | 24 | 20 |
+
+Why the 20 pushes still select all 21: `Cargo.lock` 14, the graph 3 (the changed package is low in it), `.cargo/config.toml` 2, `.config/nextest.toml` 1. The `Cargo.lock` case is the follow-up (design D2, "Not done"): diffing the lock against the base to see which packages changed. Push `07f499b47` (`chore(kb): update docs and evidence`: notes and evidence files only) went from all 21 packages to none; it still selects `knowledge`.
