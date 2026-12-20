@@ -17,6 +17,7 @@ use crate::response::LlamaCppChatResponse;
 use crate::slot::bypass_reason;
 use crate::template::plain_text_reply;
 use crate::text_context::{ModelEnv, ModelWorker, TargetSlot};
+use crate::tools::prefill::MaxTokensSource;
 use crate::tools::{
     apply_template_for_thinking, apply_template_with_tools, generate_streaming_with_tools,
     generate_with_tools, parse_tool_response, structured_output_text,
@@ -27,7 +28,9 @@ use futures::channel::mpsc;
 use llama_cpp_2::model::LlamaModel;
 use llama_cpp_2::model::params::LlamaModelParams;
 use querymt::LLMProvider;
-use querymt::chat::{ChatCall, ChatCapabilities, ChatOutput, ChatProvider, ChatStream};
+use querymt::chat::{
+    ChatCall, ChatCapabilities, ChatOutput, ChatProvider, ChatStream, GenerationOptions,
+};
 use querymt::completion::{CompletionProvider, CompletionRequest, CompletionResponse};
 use querymt::embedding::EmbeddingProvider;
 use querymt::error::LLMError;
@@ -1984,6 +1987,17 @@ impl LlamaCppProvider {
     }
 }
 
+/// Where a chat request's `max_tokens` comes from: the request's options, else the provider
+/// config (a recipe) or the provider default. Only a default is capped at the context; a
+/// request's own `max_tokens` that does not fit is refused, as the agent's compact-and-retry
+/// expects (#109, #1381).
+fn max_tokens_source(options: GenerationOptions) -> MaxTokensSource {
+    if options.max_tokens.is_some() {
+        MaxTokensSource::Request
+    } else {
+        MaxTokensSource::Default
+    }
+}
 #[async_trait]
 impl ChatProvider for LlamaCppProvider {
     fn capabilities(&self) -> ChatCapabilities {
@@ -1995,6 +2009,7 @@ impl ChatProvider for LlamaCppProvider {
         let (messages, tools) = (call.messages, call.tools);
         let cfg = self.cfg.with_overrides(call.options);
         let max_tokens = cfg.max_tokens.unwrap_or(DEFAULT_MAX_TOKENS);
+        let max_tokens_source = max_tokens_source(call.options);
 
         // Extract media from messages (empty vec if none)
         let media = crate::multimodal::extract_media(messages);
@@ -2049,6 +2064,7 @@ impl ChatProvider for LlamaCppProvider {
                             &job_template,
                             OutputParams {
                                 max_tokens,
+                                max_tokens_source,
                                 temperature: None,
                             },
                             media,
@@ -2086,6 +2102,7 @@ impl ChatProvider for LlamaCppProvider {
                             &job_template,
                             OutputParams {
                                 max_tokens,
+                                max_tokens_source,
                                 temperature: None,
                             },
                             media,
@@ -2146,6 +2163,7 @@ impl ChatProvider for LlamaCppProvider {
                     Some(&job_reply),
                     OutputParams {
                         max_tokens,
+                        max_tokens_source,
                         temperature: None,
                     },
                     media,
@@ -2188,6 +2206,7 @@ impl ChatProvider for LlamaCppProvider {
         let (messages, tools) = (call.messages, call.tools);
         let cfg = self.cfg.with_overrides(call.options);
         let max_tokens = cfg.max_tokens.unwrap_or(DEFAULT_MAX_TOKENS);
+        let max_tokens_source = max_tokens_source(call.options);
         let (tx, rx) = mpsc::unbounded();
 
         // Extract media from messages
@@ -2254,6 +2273,7 @@ impl ChatProvider for LlamaCppProvider {
                             &template_result,
                             OutputParams {
                                 max_tokens,
+                                max_tokens_source,
                                 temperature: None,
                             },
                             &job_tx,
@@ -2312,6 +2332,7 @@ impl ChatProvider for LlamaCppProvider {
                         &thinking_template,
                         OutputParams {
                             max_tokens,
+                            max_tokens_source,
                             temperature: None,
                         },
                         &job_tx,
@@ -2349,6 +2370,11 @@ impl CompletionProvider for LlamaCppProvider {
             .max_tokens
             .or(self.cfg.max_tokens)
             .unwrap_or(DEFAULT_MAX_TOKENS);
+        let max_tokens_source = if req.max_tokens.is_some() {
+            MaxTokensSource::Request
+        } else {
+            MaxTokensSource::Default
+        };
         // Completions are text-only, no multimodal support
         let _turn = hold_generation(self.generation_gate.as_deref());
         let (job_cfg, prompt, temperature) =
@@ -2364,6 +2390,7 @@ impl CompletionProvider for LlamaCppProvider {
                     None,
                     OutputParams {
                         max_tokens,
+                        max_tokens_source,
                         temperature,
                     },
                     media,
@@ -2597,6 +2624,28 @@ mod tests {
             panic!("expected an InvalidRequest error");
         };
         assert!(message.contains("selector"), "{message}");
+    }
+
+    /// A request's own `max_tokens` is kept apart from the config's: only the config default
+    /// is capped at the context (#1410), a request's is refused when it does not fit.
+    #[test]
+    fn max_tokens_on_the_request_is_not_the_default() {
+        use crate::tools::prefill::MaxTokensSource;
+        use querymt::chat::GenerationOptions;
+        assert_eq!(
+            super::max_tokens_source(GenerationOptions::NONE),
+            MaxTokensSource::Default
+        );
+        assert_eq!(
+            super::max_tokens_source(GenerationOptions::NONE.with_max_tokens(32_768)),
+            MaxTokensSource::Request
+        );
+        // A reasoning effort alone leaves max_tokens to the config.
+        let effort = GenerationOptions {
+            reasoning_effort: Some(querymt::chat::ReasoningEffort::Low),
+            ..GenerationOptions::NONE
+        };
+        assert_eq!(super::max_tokens_source(effort), MaxTokensSource::Default);
     }
 
     #[test]

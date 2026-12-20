@@ -125,6 +125,28 @@ impl ReasoningFormat {
         }
     }
 
+    /// How much of `text`, the start of a reasoning block, belongs to the block's opening
+    /// rather than to its reasoning; `None` while a partial stream cannot tell yet.
+    ///
+    /// Gemma's block opens with `<|channel>thought` and whitespace, as llama.cpp's gemma4
+    /// parser reads it (`channel_start + "thought" + space`); the open tag is matched
+    /// alone, so the channel name and whitespace are cut here, however the stream splits.
+    fn block_header_len(self, text: &str, is_partial: bool) -> Option<usize> {
+        const CHANNEL: &str = "thought";
+        if !matches!(self, Self::GemmaChannel { .. }) {
+            return Some(0);
+        }
+        match text.strip_prefix(CHANNEL) {
+            Some(rest) => {
+                let space = rest.len() - rest.trim_start().len();
+                // More whitespace may follow.
+                (!is_partial || space < rest.len()).then_some(CHANNEL.len() + space)
+            }
+            None if is_partial && CHANNEL.starts_with(text) => None,
+            None => Some(0),
+        }
+    }
+
     fn initial_state(self, starts_in_thinking: bool, pending: &mut String) -> ThinkingState {
         if starts_in_thinking {
             if let Self::GemmaChannel {
@@ -199,7 +221,11 @@ impl ChatTemplateResult {
                 parser: StreamParser::Flint(FlintStreamParser::new(self.starts_in_thinking)),
             }
         } else {
-            ChatStreamingState::new(self.reasoning_format, self.starts_in_thinking)
+            ChatStreamingState::after_prompt(
+                self.reasoning_format,
+                self.starts_in_thinking,
+                &self.prompt,
+            )
         }
     }
 }
@@ -261,7 +287,34 @@ enum StreamParser {
 }
 
 impl ChatStreamingState {
+    /// A parser for a reply whose prompt holds no reasoning header; generation uses
+    /// [`ChatTemplateResult::streaming_state`], which reads it from the prompt.
+    #[cfg(test)]
     pub(crate) fn new(reasoning_format: ReasoningFormat, starts_in_thinking: bool) -> Self {
+        Self::with_header_in_prompt(reasoning_format, starts_in_thinking, false)
+    }
+
+    /// The parser for the reply to `prompt`. A reasoning block the prompt leaves open may
+    /// already hold its header (`<|channel>thought\n`); llama.cpp parses the reply after the
+    /// generation prompt, so such a header is never looked for in the reply.
+    fn after_prompt(
+        reasoning_format: ReasoningFormat,
+        starts_in_thinking: bool,
+        prompt: &str,
+    ) -> Self {
+        let open_tag = reasoning_format.open_tag();
+        let tail = prompt
+            .rfind(open_tag)
+            .map_or("", |pos| &prompt[pos + open_tag.len()..]);
+        let header_in_prompt = reasoning_format.block_header_len(tail, false) != Some(0);
+        Self::with_header_in_prompt(reasoning_format, starts_in_thinking, header_in_prompt)
+    }
+
+    fn with_header_in_prompt(
+        reasoning_format: ReasoningFormat,
+        starts_in_thinking: bool,
+        header_in_prompt: bool,
+    ) -> Self {
         Self {
             parser: match reasoning_format {
                 ReasoningFormat::Inkling => StreamParser::Inkling(InklingStreamParser::default()),
@@ -269,6 +322,7 @@ impl ChatStreamingState {
                 _ => StreamParser::Tagged(ThinkingStreamParser::new(
                     reasoning_format,
                     starts_in_thinking,
+                    header_in_prompt,
                 )),
             },
         }
@@ -751,6 +805,9 @@ struct ThinkingStreamParser {
     state: ThinkingState,
     pending: String,
     reasoning_format: ReasoningFormat,
+    /// A reasoning block has opened and its header ([`ReasoningFormat::block_header_len`])
+    /// is not cut yet.
+    at_block_start: bool,
 }
 
 #[derive(Debug, Clone, Copy, Default, Eq, PartialEq)]
@@ -764,11 +821,20 @@ enum ThinkingState {
 }
 
 impl ThinkingStreamParser {
-    fn new(reasoning_format: ReasoningFormat, starts_in_thinking: bool) -> Self {
+    /// `header_in_prompt`: the reasoning block the prompt leaves open already has its header.
+    fn new(
+        reasoning_format: ReasoningFormat,
+        starts_in_thinking: bool,
+        header_in_prompt: bool,
+    ) -> Self {
         let mut pending = String::new();
         let state = reasoning_format.initial_state(starts_in_thinking, &mut pending);
         Self {
             state,
+            // A header the format implies (`initial_state`) is cut, one the prompt holds is not
+            // looked for in the reply.
+            at_block_start: state == ThinkingState::Thinking
+                && (!pending.is_empty() || !header_in_prompt),
             pending,
             reasoning_format,
         }
@@ -782,6 +848,16 @@ impl ThinkingStreamParser {
         let tool_tag = self.reasoning_format.tool_calls_tag();
 
         loop {
+            if self.state == ThinkingState::Thinking && self.at_block_start {
+                let Some(header) = self
+                    .reasoning_format
+                    .block_header_len(&self.pending, is_partial)
+                else {
+                    break;
+                };
+                self.pending.drain(..header);
+                self.at_block_start = false;
+            }
             match self.state {
                 ThinkingState::Content => match first_marker(&self.pending, open_tag, tool_tag) {
                     Some((pos, Marker::Tag)) => {
@@ -791,6 +867,7 @@ impl ThinkingStreamParser {
                         }
                         self.pending.drain(..pos + open_tag.len());
                         self.state = ThinkingState::Thinking;
+                        self.at_block_start = true;
                     }
                     Some((_, Marker::ToolCalls)) => self.state = ThinkingState::ToolCalls,
                     None => {
@@ -809,9 +886,7 @@ impl ThinkingStreamParser {
                 },
                 ThinkingState::Thinking => match first_marker(&self.pending, close_tag, tool_tag) {
                     Some((pos, marker)) => {
-                        let thinking = self
-                            .reasoning_format
-                            .strip_reasoning_prefix(&self.pending[..pos]);
+                        let thinking = self.pending[..pos].to_string();
                         if !thinking.trim().is_empty() {
                             deltas.push(ParsedDelta::Thinking(thinking));
                         }
@@ -833,9 +908,7 @@ impl ThinkingStreamParser {
                         if emit_len == 0 {
                             break;
                         }
-                        let thinking = self
-                            .reasoning_format
-                            .strip_reasoning_prefix(&self.pending[..emit_len]);
+                        let thinking = self.pending[..emit_len].to_string();
                         self.pending.drain(..emit_len);
                         if !thinking.is_empty() {
                             deltas.push(ParsedDelta::Thinking(thinking));
@@ -859,7 +932,7 @@ impl ThinkingStreamParser {
                     deltas.push(ParsedDelta::Content(remaining));
                 }
                 ThinkingState::Thinking => {
-                    let thinking = self.reasoning_format.strip_reasoning_prefix(&remaining);
+                    let thinking = remaining;
                     if !thinking.is_empty() {
                         deltas.push(ParsedDelta::Thinking(thinking));
                     }
@@ -1500,6 +1573,162 @@ mod tests {
                 ParsedDelta::Thinking("plan".to_string()),
                 ParsedDelta::Content("Done".to_string())
             ]
+        );
+    }
+
+    /// Reasoning and answer of `pieces` streamed one after another, then finished.
+    fn stream_gemma(pieces: &[&str], starts_in_thinking: bool) -> (String, String) {
+        let format = ReasoningFormat::GemmaChannel {
+            implicit_leading_reasoning_prefix: starts_in_thinking,
+        };
+        let chunks: Vec<(&str, bool)> = pieces.iter().map(|piece| (*piece, true)).collect();
+        let (mut reasoning, mut answer) = (String::new(), String::new());
+        for delta in collect(&chunks, format, starts_in_thinking) {
+            match delta {
+                ParsedDelta::Thinking(text) => reasoning.push_str(&text),
+                ParsedDelta::Content(text) => answer.push_str(&text),
+            }
+        }
+        (reasoning, answer)
+    }
+
+    /// The channel name `thought` and the whitespace after it open the block, as in
+    /// llama.cpp's gemma4 parser; they are not reasoning however the stream is cut (#1411).
+    #[test]
+    fn gemma_channel_name_is_not_reasoning_at_any_split() {
+        let text = "<|channel>thought\nHere's a plan.<channel|>QMT-7341";
+        let expected = ("Here's a plan.".to_string(), "QMT-7341".to_string());
+        // Token by token, as the model emits it.
+        assert_eq!(
+            stream_gemma(
+                &[
+                    "<|channel>",
+                    "thought",
+                    "\n",
+                    "Here's",
+                    " a plan.",
+                    "<channel|>",
+                    "QMT-7341"
+                ],
+                false
+            ),
+            expected
+        );
+        // Every single cut, and every pair of cuts.
+        let cuts: Vec<usize> = (0..=text.len())
+            .filter(|&i| text.is_char_boundary(i))
+            .collect();
+        for &a in &cuts {
+            assert_eq!(
+                stream_gemma(&[&text[..a], &text[a..]], false),
+                expected,
+                "cut at {a}"
+            );
+            for &b in cuts.iter().filter(|&&b| b >= a) {
+                assert_eq!(
+                    stream_gemma(&[&text[..a], &text[a..b], &text[b..]], false),
+                    expected,
+                    "cuts at {a} and {b}"
+                );
+            }
+        }
+        // Byte by byte.
+        let bytes: Vec<&str> = cuts.windows(2).map(|w| &text[w[0]..w[1]]).collect();
+        assert_eq!(stream_gemma(&bytes, false), expected);
+    }
+
+    #[test]
+    fn gemma_channel_header_is_cut_once_per_block() {
+        // Reasoning that itself starts a later line with "thought" keeps it.
+        assert_eq!(
+            stream_gemma(
+                &["<|channel>thought\n", "a\n", "thought\nb", "<channel|>x"],
+                false
+            ),
+            ("a\nthought\nb".to_string(), "x".to_string())
+        );
+        // The name is a literal followed by optional whitespace, as in llama.cpp's parser.
+        assert_eq!(
+            stream_gemma(&["<|channel>", "thoughtful", "<channel|>x"], false),
+            ("ful".to_string(), "x".to_string())
+        );
+        // A block without the name.
+        assert_eq!(
+            stream_gemma(&["<|channel>", "plan", "<channel|>x"], false),
+            ("plan".to_string(), "x".to_string())
+        );
+        // A stream that ends right after the name.
+        assert_eq!(
+            stream_gemma(&["<|channel>", "thought"], false),
+            (String::new(), String::new())
+        );
+    }
+
+    /// Reasoning and answer of a Gemma reply to `prompt`, streamed in `pieces`.
+    fn stream_after_prompt(prompt: &str, implicit: bool, pieces: &[&str]) -> (String, String) {
+        let format = ReasoningFormat::GemmaChannel {
+            implicit_leading_reasoning_prefix: implicit,
+        };
+        let starts_in_thinking = prompt_starts_in_thinking(prompt, format);
+        let mut state = ChatStreamingState::after_prompt(format, starts_in_thinking, prompt);
+        let mut deltas = Vec::new();
+        for piece in pieces {
+            deltas.extend(state.update(piece, true));
+        }
+        deltas.extend(state.finish());
+        let (mut reasoning, mut answer) = (String::new(), String::new());
+        for delta in deltas {
+            match delta {
+                ParsedDelta::Thinking(text) => reasoning.push_str(&text),
+                ParsedDelta::Content(text) => answer.push_str(&text),
+            }
+        }
+        (reasoning, answer)
+    }
+
+    /// The two init flags set independently: a prompt that opens the block (starts in
+    /// thinking) with or without its header, and with or without the implicit prefix.
+    #[test]
+    fn gemma_header_is_cut_only_when_the_prompt_did_not_supply_it() {
+        let reply = ["thought", "ful plan", "<channel|>Done"];
+        let user = "<|turn>user\nhi<turn|>\n<|turn>model\n";
+        let full_header = format!("{user}<|channel>thought\n");
+        let open_tag_only = format!("{user}<|channel>");
+        let plan = |reasoning: &str| (reasoning.to_string(), "Done".to_string());
+
+        // starts_in_thinking, header in the prompt, no implicit prefix: the reply's
+        // "thought" is reasoning text.
+        assert_eq!(
+            stream_after_prompt(&full_header, false, &reply),
+            plan("thoughtful plan")
+        );
+        // starts_in_thinking, only the open tag in the prompt: the model writes the header.
+        assert_eq!(
+            stream_after_prompt(
+                &open_tag_only,
+                false,
+                &["thought", "\nplan", "<channel|>Done"]
+            ),
+            plan("plan")
+        );
+        // Implicit prefix with the header in the prompt: only the implied header is cut.
+        assert_eq!(
+            stream_after_prompt(&format!("<|think|>{full_header}"), true, &reply),
+            plan("thoughtful plan")
+        );
+        // Implicit prefix without starting in thinking: the block the model opens is cut.
+        assert_eq!(
+            stream_after_prompt(
+                &format!("<|think|>{user}"),
+                true,
+                &["<|channel>thought\n", "plan", "<channel|>Done"]
+            ),
+            plan("plan")
+        );
+        // Neither: a block the model opens loses its header, as always.
+        assert_eq!(
+            stream_after_prompt(user, false, &["<|channel>thought\nplan<channel|>Done"]),
+            plan("plan")
         );
     }
 

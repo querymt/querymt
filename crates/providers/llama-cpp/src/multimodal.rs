@@ -9,8 +9,12 @@
 //! - Bitmap management for MTMD API
 
 use crate::config::LlamaCppConfig;
+use crate::context::ContextSettings;
 use llama_cpp_2::model::{LlamaModel, RopeType};
-use llama_cpp_2::mtmd::{MtmdBitmap, MtmdContext, MtmdContextParams, mtmd_default_marker};
+use llama_cpp_2::mtmd::{
+    MtmdBitmap, MtmdContext, MtmdContextParams, MtmdInputChunkType, MtmdInputText,
+    mtmd_default_marker,
+};
 use querymt::chat::{ChatInputPart, ChatMessage, MediaKind, MediaSource, ToolResultPart};
 use querymt::error::LLMError;
 use querymt_provider_common::{
@@ -182,22 +186,52 @@ impl MultimodalContext {
             // (e.g. Metal on Apple Silicon), so the mmproj should follow suit.
             .unwrap_or_else(|| cfg.n_gpu_layers.is_none_or(|n| n > 0));
 
-        let params = MtmdContextParams {
+        let mut params = MtmdContextParams {
             use_gpu,
             print_timings: false,
-            n_threads: cfg.mmproj_threads.unwrap_or(cfg.n_threads.unwrap_or(4)),
+            n_threads: cfg
+                .mmproj_threads
+                .or(cfg.n_threads)
+                .unwrap_or_else(cpu_num_math),
             media_marker: media_marker_cstr,
             image_min_tokens: -1,
             image_max_tokens: -1,
         };
 
         log::info!(
-            "Loading multimodal projection from: {} (use_gpu={})",
+            "Loading multimodal projection from: {} (use_gpu={}, n_threads={})",
             path.display(),
-            use_gpu
+            use_gpu,
+            params.n_threads
         );
-        MtmdContext::init_from_file(&path.to_string_lossy(), model, &params)
-            .map_err(|e| LLMError::ProviderError(format!("Failed to load mmproj: {}", e)))
+        let load = |params: &MtmdContextParams| {
+            MtmdContext::init_from_file(&path.to_string_lossy(), model, params)
+                .map_err(|e| LLMError::ProviderError(format!("Failed to load mmproj: {}", e)))
+        };
+        let ctx = load(&params)?;
+
+        // llama-server: the image must fit in one ubatch if the projector needs
+        // non-causal attention on it, so its image token budget is capped at n_ubatch.
+        if !ctx.decode_use_non_causal() || !ctx.support_vision() {
+            return Ok(ctx);
+        }
+        let settings = ContextSettings::from_config(cfg);
+        // A media request's ubatch (`ContextSettings::n_ubatch`); without a configured
+        // `n_ctx` its batch is at most the default cap, and at least the prompt that holds
+        // the image.
+        let n_ubatch = settings.n_ubatch(settings.n_batch(cfg.n_ctx.unwrap_or(u32::MAX)), true);
+        let marker = params.media_marker.to_string_lossy().into_owned();
+        let Some(cap) = image_token_cap(largest_image_tokens(&ctx, &marker), n_ubatch) else {
+            return Ok(ctx);
+        };
+        log::warn!(
+            "cap image_max_tokens to {cap} (n_ubatch = {n_ubatch}) because the model needs \
+             non-causal attention on images; increase n_ubatch to increase the vision token budget"
+        );
+        params.image_max_tokens = cap;
+        params.image_min_tokens = params.image_min_tokens.min(cap);
+        drop(ctx);
+        load(&params)
     }
 
     /// Resolve an explicit mmproj_path value (local path or hf: ref) to a local PathBuf.
@@ -310,6 +344,105 @@ fn decode_webp_rgb(data: &[u8]) -> Result<(u32, u32, Vec<u8>), LLMError> {
     Ok((rgb.width(), rgb.height(), rgb.into_raw()))
 }
 
+/// The number of CPUs that are useful for math, the thread count llama.cpp's tools give the
+/// projector when none is set (`common_cpu_get_num_math`, used by llama-server and mtmd-cli).
+///
+/// On Linux that is the number of physical cores: the distinct
+/// `/sys/devices/system/cpu/cpuN/topology/thread_siblings` sets
+/// (`common_cpu_get_num_physical_cores`), and on a hybrid Intel CPU only the performance
+/// cores, see [`linux_num_math`]. Elsewhere, or when sysfs cannot be read, it is
+/// llama.cpp's fallback: all logical CPUs up to 4, else half of them.
+fn cpu_num_math() -> i32 {
+    #[cfg(target_os = "linux")]
+    if let Some(cores) = linux_num_math(Path::new("/sys/devices")) {
+        return cores;
+    }
+    let logical = std::thread::available_parallelism().map_or(0, usize::from);
+    fallback_num_math(logical)
+}
+
+/// llama.cpp's fallback when it cannot count physical cores.
+fn fallback_num_math(logical: usize) -> i32 {
+    match i32::try_from(logical).unwrap_or(i32::MAX) {
+        0 => 4,
+        n @ 1..=4 => n,
+        n => n / 2,
+    }
+}
+
+/// Math CPUs from sysfs under `devices` (`/sys/devices`). `None` when there are none.
+///
+/// A hybrid Intel CPU lists its performance and efficiency cores in `cpu_core/cpus` and
+/// `cpu_atom/cpus`. llama.cpp (x86-64 Linux, CPUID hybrid flag) pins itself to each CPU and
+/// counts the non-Atom cores, one per hyperthread pair: efficiency cores harm lockstep
+/// threading. Here that is the physical cores among the `cpu_core` CPUs. Every other CPU
+/// counts all physical cores (`common_cpu_get_num_physical_cores`).
+#[cfg(any(target_os = "linux", test))]
+fn linux_num_math(devices: &Path) -> Option<i32> {
+    let cpu_dir = devices.join("system/cpu");
+    let read = |path: PathBuf| std::fs::read_to_string(path).ok();
+    let performance = read(devices.join("cpu_core/cpus"))
+        .filter(|_| devices.join("cpu_atom/cpus").exists())
+        .and_then(|list| parse_cpu_list(&list));
+    let cpus: Box<dyn Iterator<Item = usize>> = match performance {
+        Some(cpus) => Box::new(cpus.into_iter()),
+        // cpu0, cpu1, ... up to the first CPU without a topology, as llama.cpp reads them.
+        None => Box::new(0..),
+    };
+    let mut siblings = std::collections::HashSet::new();
+    for cpu in cpus {
+        let Some(mask) = read(cpu_dir.join(format!("cpu{cpu}/topology/thread_siblings"))) else {
+            break;
+        };
+        siblings.insert(mask.lines().next().unwrap_or_default().to_string());
+    }
+    i32::try_from(siblings.len()).ok().filter(|&n| n > 0)
+}
+
+/// A sysfs CPU list (`0-7,16,18-19`). `None` when it is malformed or empty.
+#[cfg(any(target_os = "linux", test))]
+fn parse_cpu_list(list: &str) -> Option<Vec<usize>> {
+    let mut cpus = Vec::new();
+    for range in list.trim().split(',').filter(|range| !range.is_empty()) {
+        let (first, last) = range.split_once('-').unwrap_or((range, range));
+        let (first, last) = (first.parse::<usize>().ok()?, last.parse::<usize>().ok()?);
+        cpus.extend(first..=last);
+    }
+    (!cpus.is_empty()).then_some(cpus)
+}
+
+/// The image token budget a projector that needs non-causal attention gets: `n_ubatch`, when
+/// its largest image (`largest`) has more tokens, as llama-server caps it
+/// (`server-context.cpp`, "cap image_max_tokens"). `None` keeps the model's own budget.
+fn image_token_cap(largest: Option<usize>, n_ubatch: u32) -> Option<i32> {
+    let n_max = i32::try_from(n_ubatch).ok()?;
+    (largest? > n_ubatch as usize).then_some(n_max)
+}
+
+/// Side of the blank image whose tokens measure a context's image token budget: larger than
+/// the pixel limit of any projector, so it is downscaled to the most tokens an image gets.
+const PROBE_IMAGE_SIDE: u32 = 4096;
+
+/// The most tokens one image chunk gets with `ctx`'s image token budget, measured by
+/// tokenizing a large blank image. llama-server reads the budget from
+/// `mtmd_get_memory_usage`, a C++-only API that llama-cpp-2 does not expose.
+fn largest_image_tokens(ctx: &MtmdContext, marker: &str) -> Option<usize> {
+    let side = PROBE_IMAGE_SIDE;
+    let pixels = vec![0u8; (side * side * 3) as usize];
+    let bitmap = MtmdBitmap::from_image_data(side, side, &pixels).ok()?;
+    let text = MtmdInputText {
+        text: marker.to_string(),
+        add_special: false,
+        parse_special: true,
+    };
+    let chunks = ctx.tokenize(text, &[&bitmap]).ok()?;
+    (0..chunks.len())
+        .filter_map(|i| chunks.get(i))
+        .filter(|chunk| chunk.chunk_type() == MtmdInputChunkType::Image)
+        .map(|chunk| chunk.n_tokens())
+        .max()
+}
+
 /// Extract media attachments from messages.
 /// Returns Vec of attachments in the order they appear in messages.
 pub(crate) fn extract_media(messages: &[ChatMessage]) -> Vec<MediaAttachment> {
@@ -410,6 +543,106 @@ mod tests {
             )
             .expect("valid inline attachment"),
         ))
+    }
+
+    /// Math CPUs of a fake `/sys/devices` with one `thread_siblings` mask per CPU and,
+    /// for a hybrid CPU, the `cpu_core` and `cpu_atom` lists.
+    fn num_math_of(name: &str, masks: &[&str], hybrid: Option<(&str, &str)>) -> Option<i32> {
+        let dir = std::env::temp_dir().join(format!("qmt-cpu-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        for (cpu, mask) in masks.iter().enumerate() {
+            let topology = dir.join(format!("system/cpu/cpu{cpu}/topology"));
+            std::fs::create_dir_all(&topology).unwrap();
+            std::fs::write(topology.join("thread_siblings"), format!("{mask}\n")).unwrap();
+        }
+        if let Some((core, atom)) = hybrid {
+            for (pmu, list) in [("cpu_core", core), ("cpu_atom", atom)] {
+                std::fs::create_dir_all(dir.join(pmu)).unwrap();
+                std::fs::write(dir.join(pmu).join("cpus"), format!("{list}\n")).unwrap();
+            }
+        }
+        let cores = linux_num_math(&dir);
+        let _ = std::fs::remove_dir_all(&dir);
+        cores
+    }
+
+    fn physical_cores_of(name: &str, masks: &[&str]) -> Option<i32> {
+        num_math_of(name, masks, None)
+    }
+
+    /// An Alder Lake i9-12900K: 8 performance cores with 2 threads (cpu0-15, siblings
+    /// adjacent) and 8 efficiency cores (cpu16-23). llama.cpp counts 8.
+    #[test]
+    fn hybrid_intel_counts_only_performance_cores() {
+        let mut masks: Vec<String> = (0..16)
+            .map(|cpu| format!("{:06x}", 3u32 << (cpu & !1)))
+            .collect();
+        masks.extend((16..24).map(|cpu| format!("{:06x}", 1u32 << cpu)));
+        let masks: Vec<&str> = masks.iter().map(String::as_str).collect();
+        assert_eq!(
+            num_math_of("hybrid", &masks, Some(("0-15", "16-23"))),
+            Some(8)
+        );
+        assert_eq!(
+            physical_cores_of("hybrid-all", &masks),
+            Some(16),
+            "all physical cores"
+        );
+        // Without an efficiency-core list the CPU is not hybrid.
+        let dir = std::env::temp_dir().join(format!("qmt-cpu-core-only-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("cpu_core")).unwrap();
+        std::fs::write(dir.join("cpu_core/cpus"), "0-1\n").unwrap();
+        for cpu in 0..4 {
+            let topology = dir.join(format!("system/cpu/cpu{cpu}/topology"));
+            std::fs::create_dir_all(&topology).unwrap();
+            std::fs::write(
+                topology.join("thread_siblings"),
+                format!("{:x}\n", 1 << cpu),
+            )
+            .unwrap();
+        }
+        assert_eq!(linux_num_math(&dir), Some(4));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn cpu_lists_parse_like_sysfs() {
+        assert_eq!(parse_cpu_list("0-3\n"), Some(vec![0, 1, 2, 3]));
+        assert_eq!(parse_cpu_list("0-1,4,6-7"), Some(vec![0, 1, 4, 6, 7]));
+        assert_eq!(parse_cpu_list("\n"), None);
+        assert_eq!(parse_cpu_list("0-x"), None);
+    }
+
+    #[test]
+    fn physical_cores_count_distinct_sibling_sets() {
+        // 12 cores without SMT (Jetson AGX Orin).
+        let masks: Vec<String> = (0..12).map(|cpu| format!("{:03x}", 1u32 << cpu)).collect();
+        let masks: Vec<&str> = masks.iter().map(String::as_str).collect();
+        assert_eq!(physical_cores_of("no-smt", &masks), Some(12));
+        // 4 cores with 2 threads each: cpuN and cpuN+4 are siblings.
+        let smt = ["11", "22", "44", "88", "11", "22", "44", "88"];
+        assert_eq!(physical_cores_of("smt", &smt), Some(4));
+        assert_eq!(physical_cores_of("none", &[]), None);
+    }
+
+    #[test]
+    fn fallback_thread_count_follows_llama_cpp() {
+        assert_eq!(fallback_num_math(0), 4);
+        assert_eq!(fallback_num_math(3), 3);
+        assert_eq!(fallback_num_math(4), 4);
+        assert_eq!(fallback_num_math(12), 6);
+        assert!(cpu_num_math() >= 1);
+    }
+
+    #[test]
+    fn image_budget_is_capped_only_above_the_ubatch() {
+        assert_eq!(image_token_cap(Some(1600), 512), Some(512));
+        assert_eq!(image_token_cap(Some(513), 512), Some(512));
+        assert_eq!(image_token_cap(Some(512), 512), None, "fits exactly");
+        assert_eq!(image_token_cap(Some(280), 2048), None, "never raised");
+        assert_eq!(image_token_cap(None, 512), None, "probe failed");
+        assert_eq!(image_token_cap(Some(usize::MAX), u32::MAX), None);
     }
 
     #[test]
