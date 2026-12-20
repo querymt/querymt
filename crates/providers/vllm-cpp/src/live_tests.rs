@@ -1,1 +1,357 @@
-//! Real-model tests (design D20). Ignored; they need `QMT_RUN_LIVE_VLLM_CPP=1`.
+//! Real-model tests (design D20). Ignored; they need `QMT_RUN_LIVE_VLLM_CPP=1` and
+//! print "skipped" and pass without it.
+//!
+//! They load `Qwen/Qwen3-0.6B` at a fixed revision (about 1.5 GB, downloaded into the
+//! Hugging Face cache) unless `QMT_VLLM_CPP_MODEL` names a local copy, on the CPU unless
+//! `QMT_VLLM_CPP_DEVICE=cuda`. Reasoning is switched off through `chat_template_kwargs`.
+//!
+//! ```sh
+//! QMT_RUN_LIVE_VLLM_CPP=1 VLLM_CPP_CPU_THREADS=8 cargo nextest run -p qmt-vllm-cpp \
+//!   --no-default-features --features native --lib --run-ignored only -E 'test(/live_tests/)'
+//! ```
+
+use std::sync::atomic::Ordering;
+
+use futures::StreamExt;
+use querymt::LLMProvider;
+use querymt::chat::{
+    ChatCall, ChatMessage, FinishReason, FunctionTool, GenerationOptions, StreamChunk, Tool,
+    ToolResultPart,
+};
+use querymt::error::{LLMError, ProviderErrorKind};
+use querymt::plugin::LLMProviderFactory;
+use serde_json::{Value, json};
+
+use crate::VllmCppFactory;
+
+const MODEL: &str = "Qwen/Qwen3-0.6B";
+const REVISION: &str = "c1899de289a04d12100db370d81485cdf75e47ca";
+
+fn enabled(test: &str) -> bool {
+    let on = std::env::var("QMT_RUN_LIVE_VLLM_CPP").is_ok_and(|v| v == "1");
+    if !on {
+        println!("skipped {test}: set QMT_RUN_LIVE_VLLM_CPP=1");
+    }
+    on
+}
+
+fn config(extra: &Value) -> String {
+    let mut cfg = match std::env::var("QMT_VLLM_CPP_MODEL") {
+        Ok(path) => json!({"model": path}),
+        Err(_) => json!({"model": MODEL, "hf_revision": REVISION}),
+    };
+    let device = std::env::var("QMT_VLLM_CPP_DEVICE").unwrap_or_else(|_| "cpu".to_owned());
+    let object = cfg.as_object_mut().unwrap();
+    object.insert("device".into(), json!(device));
+    object.insert("max_model_len".into(), json!(2048));
+    object.insert(
+        "chat_template_kwargs".into(),
+        json!({"enable_thinking": false}),
+    );
+    object.extend(extra.as_object().unwrap().clone());
+    cfg.to_string()
+}
+
+fn user(text: &str) -> Vec<ChatMessage> {
+    vec![ChatMessage::user().text(text).build()]
+}
+
+fn with_max_tokens(messages: &[ChatMessage], max_tokens: u32) -> ChatCall<'_> {
+    let mut call = ChatCall::new(messages);
+    call.options = GenerationOptions::NONE.with_max_tokens(max_tokens);
+    call
+}
+
+fn tool(name: &str, properties: &Value, required: &[&str]) -> Tool {
+    Tool {
+        tool_type: "function".into(),
+        function: FunctionTool {
+            name: name.into(),
+            description: format!("The {name} tool."),
+            parameters: json!({"type": "object", "properties": properties, "required": required}),
+            strict: None,
+        },
+    }
+}
+
+/// Collect a stream; an error from the call or the stream ends the collection.
+async fn collect(
+    provider: &dyn LLMProvider,
+    call: &ChatCall<'_>,
+) -> (Vec<StreamChunk>, Option<LLMError>) {
+    let mut stream = match provider.chat_stream(call).await {
+        Ok(stream) => stream,
+        Err(err) => return (Vec::new(), Some(err)),
+    };
+    let mut chunks = Vec::new();
+    while let Some(item) = stream.next().await {
+        match item {
+            Ok(chunk) => chunks.push(chunk),
+            Err(err) => return (chunks, Some(err)),
+        }
+    }
+    (chunks, None)
+}
+
+fn finish(chunks: &[StreamChunk]) -> Option<FinishReason> {
+    chunks.iter().find_map(|chunk| match chunk {
+        StreamChunk::Done { finish_reason } => Some(*finish_reason),
+        _ => None,
+    })
+}
+
+fn text(chunks: &[StreamChunk]) -> String {
+    chunks
+        .iter()
+        .filter_map(|chunk| match chunk {
+            StreamChunk::Text(text) => Some(text.as_str()),
+            _ => None,
+        })
+        .collect()
+}
+
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs QMT_RUN_LIVE_VLLM_CPP=1 and a model download"]
+async fn small_model_answers_on_cpu() {
+    if !enabled("small_model_answers_on_cpu") {
+        return;
+    }
+    let factory = VllmCppFactory::new();
+    let provider = factory.from_config(&config(&json!({}))).expect("open");
+    let messages = user("What is the sum of 17 and 25?");
+    let output = provider
+        .chat(&with_max_tokens(&messages, 64))
+        .await
+        .expect("blocking chat");
+    let reply = output.text().unwrap_or_default();
+    assert!(reply.contains("42"), "{reply}");
+    assert_eq!(output.finish_reason, Some(FinishReason::Stop));
+    let usage = output.usage.expect("usage");
+    assert!(
+        usage.input_tokens > 0 && usage.output_tokens > 0,
+        "{usage:?}"
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs QMT_RUN_LIVE_VLLM_CPP=1 and a model download"]
+async fn second_provider_reuses_the_loaded_engine() {
+    if !enabled("second_provider_reuses_the_loaded_engine") {
+        return;
+    }
+    let factory = VllmCppFactory::new();
+    let first = factory.from_config(&config(&json!({}))).expect("open");
+    let second = factory
+        .from_config(&config(&json!({})))
+        .expect("open again");
+    assert_eq!(factory.loads.load(Ordering::SeqCst), 1);
+    for provider in [&first, &second] {
+        let messages = user("Say hello.");
+        let (chunks, err) = collect(provider.as_ref(), &with_max_tokens(&messages, 32)).await;
+        assert!(err.is_none(), "{err:?}");
+        assert!(finish(&chunks).is_some());
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs QMT_RUN_LIVE_VLLM_CPP=1 and a model download"]
+async fn real_model_streams_one_usage_and_one_done() {
+    if !enabled("real_model_streams_one_usage_and_one_done") {
+        return;
+    }
+    let factory = VllmCppFactory::new();
+    let provider = factory.from_config(&config(&json!({}))).expect("open");
+    let messages = user("Name a primary color.");
+    let (chunks, err) = collect(provider.as_ref(), &with_max_tokens(&messages, 64)).await;
+    assert!(err.is_none(), "{err:?}");
+    assert!(!text(&chunks).is_empty());
+    let usages = chunks
+        .iter()
+        .filter(|c| matches!(c, StreamChunk::Usage(_)))
+        .count();
+    let dones = chunks
+        .iter()
+        .filter(|c| matches!(c, StreamChunk::Done { .. }))
+        .count();
+    assert_eq!((usages, dones), (1, 1));
+    assert!(matches!(chunks.last(), Some(StreamChunk::Done { .. })));
+    let usage_at = chunks
+        .iter()
+        .position(|c| matches!(c, StreamChunk::Usage(_)));
+    assert_eq!(usage_at, Some(chunks.len() - 2));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs QMT_RUN_LIVE_VLLM_CPP=1 and a model download"]
+async fn real_overlong_prompt_is_a_context_window_error() {
+    if !enabled("real_overlong_prompt_is_a_context_window_error") {
+        return;
+    }
+    let factory = VllmCppFactory::new();
+    let provider = factory
+        .from_config(&config(&json!({"max_model_len": 128})))
+        .expect("open");
+    let messages = user(&"word ".repeat(400));
+    let (_, err) = collect(provider.as_ref(), &with_max_tokens(&messages, 16)).await;
+    match err {
+        Some(LLMError::ProviderResponseError(failure)) => {
+            assert_eq!(failure.kind(), ProviderErrorKind::ContextWindowExceeded);
+            assert!(
+                failure.message().contains("maximum model length"),
+                "{}",
+                failure.message()
+            );
+        }
+        other => panic!("expected a context-window error, got {other:?}"),
+    }
+    let messages = user("Say hi.");
+    let (chunks, err) = collect(provider.as_ref(), &with_max_tokens(&messages, 16)).await;
+    assert!(err.is_none(), "{err:?}");
+    assert!(finish(&chunks).is_some());
+}
+
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs QMT_RUN_LIVE_VLLM_CPP=1 and a model download"]
+async fn real_cancelled_stream_frees_the_engine() {
+    if !enabled("real_cancelled_stream_frees_the_engine") {
+        return;
+    }
+    let factory = VllmCppFactory::new();
+    let provider = factory.from_config(&config(&json!({}))).expect("open");
+    let messages = user("Write a long story about a lighthouse keeper.");
+    let call = with_max_tokens(&messages, 512);
+    let mut stream = provider.chat_stream(&call).await.expect("stream");
+    let first = stream.next().await.expect("a first delta");
+    assert!(first.is_ok(), "{first:?}");
+    drop(stream);
+    let messages = user("Say hi.");
+    let (chunks, err) = collect(provider.as_ref(), &with_max_tokens(&messages, 16)).await;
+    assert!(err.is_none(), "{err:?}");
+    assert!(finish(&chunks).is_some());
+}
+
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs QMT_RUN_LIVE_VLLM_CPP=1 and a model download"]
+async fn real_concurrent_requests_both_complete() {
+    if !enabled("real_concurrent_requests_both_complete") {
+        return;
+    }
+    for seqs in [1, 2] {
+        let factory = VllmCppFactory::new();
+        let provider = factory
+            .from_config(&config(&json!({"max_num_seqs": seqs})))
+            .expect("open");
+        let a = user("Say hello.");
+        let b = user("Name a fruit.");
+        let call_a = with_max_tokens(&a, 64);
+        let call_b = with_max_tokens(&b, 64);
+        let ((one, err_one), (two, err_two)) = futures::join!(
+            collect(provider.as_ref(), &call_a),
+            collect(provider.as_ref(), &call_b)
+        );
+        assert!(
+            err_one.is_none() && err_two.is_none(),
+            "{err_one:?} {err_two:?}"
+        );
+        assert_eq!(
+            finish(&one),
+            Some(FinishReason::Stop),
+            "max_num_seqs {seqs}"
+        );
+        assert_eq!(
+            finish(&two),
+            Some(FinishReason::Stop),
+            "max_num_seqs {seqs}"
+        );
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs QMT_RUN_LIVE_VLLM_CPP=1 and a model download"]
+async fn real_tool_round_trip() {
+    if !enabled("real_tool_round_trip") {
+        return;
+    }
+    let factory = VllmCppFactory::new();
+    // `kolibri1` is native's alias of the Hermes parser without the lazy
+    // structural-tag constraint that `hermes`/`qwen3` get for `tool_choice: auto`;
+    // with that constraint the model cannot end after a call and repeats it until
+    // the output cap (G3, design "Known upstream issues"). A re-pin that changes
+    // either fact fails this test.
+    let provider = factory
+        .from_config(&config(&json!({"tool_parser": "kolibri1"})))
+        .expect("open");
+    let tools = [tool(
+        "get_weather",
+        &json!({"city": {"type": "string"}}),
+        &["city"],
+    )];
+    let messages = user("What is the weather in Paris?");
+    let output = provider
+        .chat(&with_max_tokens(&messages, 256).tools(&tools))
+        .await
+        .expect("first reply");
+    assert_eq!(
+        output.finish_reason,
+        Some(FinishReason::ToolCalls),
+        "{output:?}"
+    );
+    let calls: Vec<_> = output.function_calls().cloned().collect();
+    let call = calls.first().expect("a completed call");
+    assert_eq!(call.name, "get_weather");
+    let arguments: Value = serde_json::from_str(&call.arguments).expect("JSON arguments");
+    assert!(arguments.is_object());
+
+    let mut history = messages.clone();
+    history.push(ChatMessage::from_assistant_output(output.clone()));
+    let mut results = ChatMessage::user();
+    for call in &calls {
+        results = results.tool_result(
+            call.call_id.clone(),
+            Some(call.name.clone()),
+            false,
+            vec![ToolResultPart::text("Sunny, 21 degrees Celsius.")],
+        );
+    }
+    history.push(results.build());
+    let reply = provider
+        .chat(&with_max_tokens(&history, 128).tools(&tools))
+        .await
+        .expect("second reply");
+    assert_eq!(reply.finish_reason, Some(FinishReason::Stop), "{reply:?}");
+    assert!(!reply.text().unwrap_or_default().is_empty());
+}
+
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs QMT_RUN_LIVE_VLLM_CPP=1 and a model download"]
+async fn real_cut_tool_reply_finishes_as_length() {
+    if !enabled("real_cut_tool_reply_finishes_as_length") {
+        return;
+    }
+    let factory = VllmCppFactory::new();
+    let provider = factory.from_config(&config(&json!({}))).expect("open");
+    let tools = [tool(
+        "write_file",
+        &json!({"path": {"type": "string"}, "content": {"type": "string"}}),
+        &["path", "content"],
+    )];
+    let messages =
+        user("Use write_file to write a text of about 200 words about the sea to /tmp/sea.txt.");
+    let (chunks, err) = collect(
+        provider.as_ref(),
+        &with_max_tokens(&messages, 24).tools(&tools),
+    )
+    .await;
+    assert!(err.is_none(), "{err:?}");
+    assert!(
+        chunks
+            .iter()
+            .any(|c| matches!(c, StreamChunk::ToolUseStart { .. }))
+    );
+    assert!(
+        !chunks
+            .iter()
+            .any(|c| matches!(c, StreamChunk::ToolUseComplete { .. }))
+    );
+    assert_eq!(finish(&chunks), Some(FinishReason::Length));
+}

@@ -154,8 +154,9 @@ pub(crate) async fn start(
         let started = Instant::now();
         log::debug!("generation started");
         let outcome = catch_unwind(AssertUnwindSafe(|| {
-            drive(owned.driver.as_ref(), &request, &tx, &guard.stop);
+            drive(owned.driver.as_ref(), &request, &tx, &guard.stop)
         }));
+        let counts = outcome.as_ref().map_or((0, 0), |counts| *counts);
         if let Err(payload) = outcome {
             let message = payload
                 .downcast_ref::<&str>()
@@ -166,7 +167,12 @@ pub(crate) async fn start(
                 "vllm_cpp: generation panicked: {message}"
             ))));
         }
-        log::debug!("generation ended after {:?}", started.elapsed());
+        log::debug!(
+            "generation ended after {:?}: {} native events, {} of them keep-alive frames",
+            started.elapsed(),
+            counts.0,
+            counts.1
+        );
         // Order matters (design D8): the reply ends, the engine reference goes
         // (native teardown runs here if it was the last), then the slot, and the
         // tracker guard last, so a factory release cannot return before teardown.
@@ -181,17 +187,24 @@ pub(crate) async fn start(
     Ok(rx)
 }
 
-/// Run one native generation and send its chunks.
+/// Run one native generation and send its chunks. Returns the number of native
+/// events and of keep-alive frames among them, for the debug log.
 fn drive(
     driver: &dyn ChatDriver,
     request: &NativeRequest,
     tx: &UnboundedSender<ChunkResult>,
     stop: &AtomicBool,
-) {
+) -> (usize, usize) {
     let mut decoder = Decoder::new(request.offered.clone());
     let mut failed = false;
     let mut released = false;
+    let mut events = 0usize;
+    let mut keepalives = 0usize;
     let mut on_event = |event: StreamEvent| {
+        events += 1;
+        if event.delta.starts_with(':') {
+            keepalives += 1;
+        }
         if !event.finished {
             if tx.is_closed() {
                 return StreamControl::Stop;
@@ -216,8 +229,9 @@ fn drive(
         }
     };
     let result = driver.chat_stream(&request.json, &mut on_event);
+    let counts = (events, keepalives);
     if failed {
-        return;
+        return counts;
     }
     match result {
         Err(err) => {
@@ -244,6 +258,7 @@ fn drive(
         },
         Ok(_) => {}
     }
+    counts
 }
 
 #[cfg(test)]
