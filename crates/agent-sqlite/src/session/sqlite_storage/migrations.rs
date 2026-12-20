@@ -260,7 +260,31 @@ pub(super) const MIGRATIONS: &[Migration] = &[
         version: "0047_drop_redundant_indexes",
         apply: MigrationFn::Atomic(migration_0047_drop_redundant_indexes),
     },
+    Migration {
+        version: "0048_reasoning_effort_none",
+        apply: MigrationFn::Atomic(migration_0048_reasoning_effort_none),
+    },
 ];
+
+/// Store reasoning effort `none` as a flag beside `reasoning_effort`, which
+/// then holds NULL: a build that predates the level decodes the column
+/// strictly and would fail to load the session's control state on `"none"`;
+/// it reads NULL as no effort set and ignores the new column.
+fn migration_0048_reasoning_effort_none(tx: &Transaction) -> Result<(), rusqlite::Error> {
+    let exists: i64 = tx.query_row(
+        "SELECT EXISTS (SELECT 1 FROM pragma_table_info('session_control_states') \
+         WHERE name = 'reasoning_effort_none')",
+        [],
+        |row| row.get(0),
+    )?;
+    if exists == 0 {
+        tx.execute_batch(
+            "ALTER TABLE session_control_states \
+             ADD COLUMN reasoning_effort_none INTEGER NOT NULL DEFAULT 0;",
+        )?;
+    }
+    Ok(())
+}
 
 /// Remove the journal events and per-session state that sessions deleted in the
 /// past left behind (`session-deletion` / "Leftovers of earlier deletions are

@@ -122,9 +122,39 @@ plain!(GetReasoningEffort {});
 // ── Controls ────────────────────────────────────────────────────────────
 
 plain!(SetMode { mode: AgentMode });
-plain!(SetReasoningEffort {
-    effort: Option<ReasoningEffort>,
-});
+/// Sets the session's reasoning effort. Effort `none` travels as
+/// `effort_none` with no `effort` ([`ReasoningEffort::split_legacy`]): an owner
+/// built before the level existed decodes it as "auto" instead of rejecting it.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct SetReasoningEffort {
+    pub session_id: String,
+    pub effort: Option<ReasoningEffort>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub effort_none: bool,
+}
+
+wire_id!(SetReasoningEffort);
+
+impl PlainWire for SetReasoningEffort {
+    fn into_local(self) -> messages::SetReasoningEffort {
+        messages::SetReasoningEffort {
+            effort: ReasoningEffort::join_legacy(self.effort, self.effort_none),
+        }
+    }
+}
+
+impl ToWire for messages::SetReasoningEffort {
+    type Wire = SetReasoningEffort;
+
+    fn to_wire(&self, session_id: &str) -> SetReasoningEffort {
+        let (effort, effort_none) = ReasoningEffort::split_legacy(self.effort);
+        SetReasoningEffort {
+            session_id: session_id.to_owned(),
+            effort,
+            effort_none,
+        }
+    }
+}
 plain!(SetLlmConfig {
     config: LLMParams,
     #[serde(default)]
@@ -492,6 +522,7 @@ mod tests {
         let decoded = msgpack_roundtrip(&SetReasoningEffort {
             session_id: "s".into(),
             effort: Some(ReasoningEffort::High),
+            effort_none: false,
         });
         assert_eq!(decoded.effort, Some(ReasoningEffort::High));
     }
@@ -501,8 +532,44 @@ mod tests {
         let decoded = msgpack_roundtrip(&SetReasoningEffort {
             session_id: "s".into(),
             effort: None,
+            effort_none: false,
         });
         assert_eq!(decoded.effort, None);
+    }
+
+    /// The `none` level reaches a new owner as `none` and an owner built
+    /// before it existed as "auto" (it decodes the message, it does not fail).
+    #[test]
+    fn set_reasoning_effort_level_none_reaches_old_and_new_owners() {
+        /// The message as an owner built before the level decodes it.
+        #[derive(Deserialize)]
+        #[allow(dead_code)]
+        enum OldEffort {
+            #[serde(rename = "low")]
+            Low,
+            #[serde(rename = "medium")]
+            Medium,
+            #[serde(rename = "high")]
+            High,
+            #[serde(rename = "max")]
+            Max,
+        }
+        #[derive(Deserialize)]
+        struct OldSetReasoningEffort {
+            session_id: String,
+            effort: Option<OldEffort>,
+        }
+
+        let wire = messages::SetReasoningEffort {
+            effort: Some(ReasoningEffort::None),
+        }
+        .to_wire("s");
+        let bytes = rmp_serde::to_vec_named(&wire).expect("encode");
+        let old: OldSetReasoningEffort = rmp_serde::from_slice(&bytes).expect("old owner decodes");
+        assert_eq!(old.session_id, "s");
+        assert!(old.effort.is_none(), "an old owner reads auto");
+        let new: SetReasoningEffort = rmp_serde::from_slice(&bytes).expect("decode");
+        assert_eq!(new.into_local().effort, Some(ReasoningEffort::None));
     }
 
     #[test]

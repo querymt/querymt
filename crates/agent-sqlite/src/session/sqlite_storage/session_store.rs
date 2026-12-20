@@ -1,7 +1,7 @@
 use crate::error::{SqliteResultExt, session_db_error};
 use async_trait::async_trait;
 use querymt::LLMParams;
-use querymt::chat::ChatRole;
+use querymt::chat::{ChatRole, ReasoningEffort};
 use rusqlite::{OptionalExtension, params};
 use std::path::{Path, PathBuf};
 use time::OffsetDateTime;
@@ -1458,8 +1458,8 @@ impl SessionStore for SqliteStorage {
             // Forks inherit an independent copy of the source session's control state.
             tx.execute(
                 "INSERT INTO session_control_states
-                 (session_id, active_mode, reasoning_effort, revision, created_at, updated_at)
-                 SELECT ?1, active_mode, reasoning_effort, revision, ?2, ?2
+                 (session_id, active_mode, reasoning_effort, reasoning_effort_none, revision, created_at, updated_at)
+                 SELECT ?1, active_mode, reasoning_effort, reasoning_effort_none, revision, ?2, ?2
                  FROM session_control_states WHERE session_id = ?3",
                 params![new_session_internal_id, now, source_session_internal_id],
             )?;
@@ -1627,14 +1627,14 @@ impl SessionStore for SqliteStorage {
     ) -> SessionResult<Option<SessionControlState>> {
         let session_id = session_id.to_string();
         self.run_blocking(move |conn| {
-            let Some((session_internal_id, active_mode, reasoning_effort, revision, effective_config_id, effective_node)) = conn
+            let Some((session_internal_id, active_mode, reasoning_effort, revision, effective_config_id, effective_node, reasoning_effort_none)) = conn
                 .query_row(
-                    "SELECT s.id, c.active_mode, c.reasoning_effort, c.revision, s.llm_config_id, s.provider_node_id
+                    "SELECT s.id, c.active_mode, c.reasoning_effort, c.revision, s.llm_config_id, s.provider_node_id, c.reasoning_effort_none
                      FROM sessions s
                      JOIN session_control_states c ON c.session_id = s.id
                      WHERE s.public_id = ?1",
                     params![session_id],
-                    |row| Ok((row.get::<_, i64>(0)?, row.get::<_, String>(1)?, row.get::<_, Option<String>>(2)?, row.get::<_, i64>(3)? as u64, row.get::<_, Option<i64>>(4)?, row.get::<_, Option<String>>(5)?)),
+                    |row| Ok((row.get::<_, i64>(0)?, row.get::<_, String>(1)?, row.get::<_, Option<String>>(2)?, row.get::<_, i64>(3)? as u64, row.get::<_, Option<i64>>(4)?, row.get::<_, Option<String>>(5)?, row.get::<_, bool>(6)?)),
                 )
                 .optional()?
             else {
@@ -1652,6 +1652,8 @@ impl SessionStore for SqliteStorage {
                 .map(|value| serde_json::from_str(&format!("\"{value}\"")))
                 .transpose()
                 .map_err(|error| rusqlite::Error::FromSqlConversionFailure(2, rusqlite::types::Type::Text, Box::new(error)))?;
+            // `none` is stored as a flag (migration 0048) so older builds can still read the row.
+            let reasoning_effort = ReasoningEffort::join_legacy(reasoning_effort, reasoning_effort_none);
 
             let mut stmt = conn.prepare(
                 "SELECT mode, model_id, provider, model, llm_config_id, provider_node_id
@@ -1883,16 +1885,18 @@ impl SessionStore for SqliteStorage {
                 let now = OffsetDateTime::now_utc()
                     .format(&time::format_description::well_known::Rfc3339)
                     .unwrap_or_default();
-                let reasoning_effort = state
-                    .reasoning_effort
-                    .map(|effort| serde_json::to_value(effort).unwrap_or_default().as_str().unwrap_or_default().to_string());
+                // `none` goes to its own column and `reasoning_effort` holds NULL, which a build
+                // that predates the level reads as no effort set (migration 0048).
+                let (reasoning_effort, reasoning_effort_none) = ReasoningEffort::split_legacy(state.reasoning_effort);
+                let reasoning_effort = reasoning_effort.map(ReasoningEffort::as_str);
                 tx.execute(
-                    "INSERT INTO session_control_states (session_id, active_mode, reasoning_effort, revision, created_at, updated_at)
-                     VALUES (?1, ?2, ?3, ?4, ?5, ?5)
+                    "INSERT INTO session_control_states (session_id, active_mode, reasoning_effort, reasoning_effort_none, revision, created_at, updated_at)
+                     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?6)
                      ON CONFLICT(session_id) DO UPDATE SET active_mode = excluded.active_mode,
-                        reasoning_effort = excluded.reasoning_effort, revision = excluded.revision,
+                        reasoning_effort = excluded.reasoning_effort,
+                        reasoning_effort_none = excluded.reasoning_effort_none, revision = excluded.revision,
                         updated_at = excluded.updated_at",
-                    params![session_internal_id, state.active_mode.as_str(), reasoning_effort, state.revision as i64, now],
+                    params![session_internal_id, state.active_mode.as_str(), reasoning_effort, reasoning_effort_none, state.revision as i64, now],
                 )
                 .map_err(session_db_error)?;
                 tx.execute(

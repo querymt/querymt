@@ -2234,6 +2234,86 @@ async fn session_control_commit_is_revisioned_and_session_scoped() {
     ));
 }
 
+/// Reasoning effort `none` round-trips, and the row holds what a build that
+/// predates the level reads: no effort (NULL) instead of a value it cannot
+/// decode (migration 0048). Its fork keeps the level.
+#[tokio::test]
+async fn session_control_stores_effort_none_readably_by_older_builds() {
+    let storage = SqliteStorage::connect(":memory:".into())
+        .await
+        .expect("in-memory storage");
+    let session = storage
+        .create_session(None, None, None, None)
+        .await
+        .expect("session");
+    let config = storage
+        .create_or_get_llm_config(&LLMParams::new().provider("mock").model("model-a"))
+        .await
+        .expect("LLM config");
+    storage
+        .set_session_llm_config(&session.public_id, config.id)
+        .await
+        .expect("bind LLM config");
+    let binding = SessionModelBinding {
+        model_id: "mock/model-a".to_string(),
+        provider: "mock".to_string(),
+        model: "model-a".to_string(),
+        llm_config_id: config.id,
+        provider_node_id: None,
+    };
+    let mut state = SessionControlState {
+        revision: 1,
+        active_mode: AgentMode::Build,
+        reasoning_effort: Some(querymt::chat::ReasoningEffort::None),
+        effective_model: binding.clone(),
+        mode_models: HashMap::from([("build".to_string(), binding)]),
+    };
+    storage
+        .commit_session_control(&session.public_id, 0, &state)
+        .await
+        .expect("commit");
+    let loaded = storage
+        .get_session_control(&session.public_id)
+        .await
+        .unwrap()
+        .expect("state");
+    assert_eq!(
+        loaded.reasoning_effort,
+        Some(querymt::chat::ReasoningEffort::None)
+    );
+
+    let public_id = session.public_id.clone();
+    let raw = storage
+        .run_blocking(move |conn| {
+            conn.query_row(
+                "SELECT c.reasoning_effort, c.reasoning_effort_none FROM session_control_states c
+                 JOIN sessions s ON s.id = c.session_id WHERE s.public_id = ?1",
+                [public_id],
+                |row| Ok((row.get::<_, Option<String>>(0)?, row.get::<_, i64>(1)?)),
+            )
+        })
+        .await
+        .unwrap();
+    assert_eq!(raw, (None, 1), "older builds read no effort");
+
+    // Another level clears the flag.
+    state.revision = 2;
+    state.reasoning_effort = Some(querymt::chat::ReasoningEffort::High);
+    storage
+        .commit_session_control(&session.public_id, 1, &state)
+        .await
+        .expect("commit high");
+    let loaded = storage
+        .get_session_control(&session.public_id)
+        .await
+        .unwrap()
+        .expect("state");
+    assert_eq!(
+        loaded.reasoning_effort,
+        Some(querymt::chat::ReasoningEffort::High)
+    );
+}
+
 #[tokio::test]
 async fn set_session_llm_config_rejects_changes_after_control_initialization() {
     let storage = SqliteStorage::connect(":memory:".into())

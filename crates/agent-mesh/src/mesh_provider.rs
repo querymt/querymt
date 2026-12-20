@@ -341,11 +341,18 @@ impl ProviderSnapshotMeshInternalExt for ProviderSnapshot {
         querymt_remote::ProviderContractInfo {
             item_aware_chat_version: Some(querymt_remote::ITEM_AWARE_CHAT_CONTRACT_VERSION),
             protocol_version: Some(querymt_remote::provider_protocol::MESH_PROTOCOL_VERSION),
-            capabilities: self.provider.capabilities(),
+            // This host decodes reasoning effort `none` and hands its provider
+            // only what that provider can decode.
+            capabilities: self.provider.capabilities().with_reasoning_effort_none(),
             generation: querymt_remote::provider_protocol::ProviderGenerationProfile {
                 initial_max_tokens: self.output_caps.map(|caps| caps.initial),
                 output_ceiling: self.output_caps.map(|caps| caps.ceiling),
-                reasoning_effort: self.reasoning_effort,
+                // A requester built before `none` could not decode the contract;
+                // `none` only lowers the planned cap, as an unset effort does.
+                reasoning_effort: querymt::chat::ReasoningEffort::split_legacy(
+                    self.reasoning_effort,
+                )
+                .0,
             },
             charged_peer: None,
         }
@@ -447,8 +454,26 @@ mod tests {
             let remote = ProviderSnapshot::from_remote_contract(host.provider.clone(), &contract);
             assert_eq!(remote.output_caps, Some(caps));
             assert_eq!(remote.reasoning_effort, host.reasoning_effort);
-            assert_eq!(contract.capabilities, host.provider.capabilities());
+            // The host states that it decodes effort `none`.
+            assert_eq!(
+                contract.capabilities,
+                host.provider.capabilities().with_reasoning_effort_none()
+            );
         }
+    }
+
+    /// A host's configured effort `none` is not sent in the contract: a
+    /// requester built before the level could not decode it, and for the
+    /// output cap plan it reads like no effort.
+    #[test]
+    fn contract_sends_no_effort_none_to_requesters() {
+        let host = ProviderSnapshot {
+            reasoning_effort: Some(querymt::chat::ReasoningEffort::None),
+            ..snapshot_of(MockProvider::new())
+        };
+        let contract = host.contract_info();
+        assert_eq!(contract.generation.reasoning_effort, None);
+        assert!(contract.capabilities.reasoning_effort_none);
     }
 
     #[tokio::test]
