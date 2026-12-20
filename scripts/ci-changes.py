@@ -568,7 +568,9 @@ def plan(
     changed_pkgs = set()
     for f in changed:
         owner = graph.package_of(f)
-        if owner:
+        # A note under `<package>/knowledge/` is read by the knowledge check only,
+        # never compiled or tested with the package.
+        if owner and not f.startswith(graph.dir_of(owner) + "/knowledge/"):
             changed_pkgs.add(owner)
         for glob, readers in cfg["reads"].items():
             if glob_match(glob, f):
@@ -603,10 +605,6 @@ def plan(
             else:
                 areas[name] = {"selected": False, "reason": "no affected package and no path"}
                 selected_packages[name] = []
-
-    if event == "push" and areas["agent"]["selected"]:
-        selected_packages["agent"] = list(area_packages(cfg, "agent"))
-        areas["agent"]["reason"] += "; all packages on a push"
 
     # knowledge
     if everything or event == "push":

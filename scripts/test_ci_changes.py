@@ -149,11 +149,23 @@ class EventsTests(unittest.TestCase):
         for event in cc.EVENTS:
             self.assertNotIn("extended", run_plan(["crates/c/src/lib.rs"], event)["areas"])
 
-    def test_push_widens_the_agent_area(self):
-        r = run_plan(["crates/c/src/lib.rs"], "push")
-        self.assertEqual(r["agent_packages"], ["a", "b", "c"])
-        r = run_plan(["crates/g/README.md"], "push")
+    def test_push_selects_like_a_pull_request(self):
+        # A push does not widen the agent area; coverage of the rest is carried forward.
+        for files in (["crates/c/src/lib.rs"], ["crates/b/src/lib.rs"], ["crates/g/README.md"]):
+            pr = run_plan(files, "pull_request")
+            push = run_plan(files, "push")
+            self.assertEqual(push["agent_packages"], pr["agent_packages"], files)
+            self.assertEqual(selected(push) - {"knowledge"}, selected(pr) - {"knowledge"}, files)
+        self.assertEqual(run_plan(["crates/c/src/lib.rs"], "push")["agent_packages"], ["c"])
+
+    def test_a_knowledge_note_is_not_code(self):
+        # `crates/b/knowledge/` is the note of package b: no package is changed by it.
+        r = run_plan(["crates/b/knowledge/x.md"])
         self.assertEqual(r["agent_packages"], [])
+        self.assertNotIn("agent", selected(r))
+        # A source file next to it still counts.
+        r = run_plan(["crates/b/knowledge/x.md", "crates/b/src/lib.rs"])
+        self.assertEqual(r["agent_packages"], ["b", "c"])
 
     def test_workflow_dispatch_selects_everything(self):
         r = run_plan([], "workflow_dispatch")

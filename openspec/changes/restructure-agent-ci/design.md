@@ -132,6 +132,9 @@ Areas and their packages:
 - `crates/providers/openai/**` (in `shared` today) selects the packages that depend on `qmt-openai`, including through dev edges (`querymt-agent-core`, `querymt-agent-services`, `querymt-remote`), not every agent package.
 - `crates/workspace-hack/**` (in `shared` today) no longer selects `querymt-agent-protocol-types`, which does not depend on it.
 - A `querymt-agent-sqlite` change no longer selects `querymt-agent-config`; a corpus change no longer selects `querymt-agent` (D4).
+- A note under `<package>/knowledge/` is not a change to the package: nothing compiles or tests it with the package (no `include_str!` of a note exists), so it selects the `knowledge` area (D4) and no package. Over the last 40 pushes to `dev` (records/selection-diff.md) this and the missing push widening drop the agent packages run from 504 to 465.
+
+Not done, a follow-up (the user's decision of 2026-12-20): `Cargo.lock` still counts as `shared` and selects everything. Diffing the lock against the base to find the packages whose version or dependencies changed would narrow that; 14 of the 20 pushes that still select all 21 packages do so for `Cargo.lock`.
 
 **Changed files** come from git, not from the pull-request API (which lists at most 3000 files; PR #1400 had more). On a pull request `HEAD` is the merge commit and its first parent is the base, which `.github/actions/rust-setup/action.yml` ("Read-only sccache for pull requests that change Cargo.lock") already relies on: fetch that parent with depth 1 and run `git diff --name-only --no-renames <base> HEAD`. On a push the base is `github.event.before`. If the base cannot be fetched, or on `workflow_dispatch`, everything is selected.
 
@@ -139,7 +142,7 @@ Areas and their packages:
 
 | | `pull_request` | `push` to `dev`, `main` | `workflow_dispatch` |
 |---|---|---|---|
-| Selection | affected packages | affected packages; the agent area widens to all its packages when any is selected (as today, which keeps every coverage flag fresh) | everything |
+| Selection | affected packages | affected packages, as on a pull request (the user's decision of 2026-12-20: no widening; `carryforward` in `codecov.yml` keeps the coverage of the packages a push leaves out) | everything |
 | `knowledge` | when its inputs changed (D4) | always | always |
 
 The `changes` job calls cargo with `RUSTUP_TOOLCHAIN=stable`, so rustup does not install the targets `rust-toolchain.toml` lists just to read manifests.
@@ -231,7 +234,7 @@ A failed nightly run is red on the `extended-trigger.yml` page of `dev` and GitH
 
 ### D6. Timeouts everywhere
 
-Every job that has steps gets `timeout-minutes`. The value is three times the longest of the job's last ten successful runs, rounded up to a multiple of 5, at least 10. New jobs start at: `changes` 10, gate 5, `knowledge` 30, `boundary` of `test-agent.yml` 10, `builds` 60, `wasm-types` 30, `boundary` of `extended.yml` 60, and are corrected by the same rule after their first runs (task 8.4). Jobs that call a reusable workflow cannot carry a timeout; the jobs inside do.
+Every job that has steps gets `timeout-minutes`. The value is three times the longest of the job's last ten successful runs, rounded up to a multiple of 5, at least 10. The floor is 5 for a job whose steps only run scripts or API calls and neither build, test, install nor download anything (`changes` is not one: it installs `actionlint` and PyYAML; the gate and `Decide` are). New jobs start at: `changes` 10, gate 5, `knowledge` 30, `boundary` of `test-agent.yml` 10, `builds` 60, `wasm-types` 30, `boundary` of `extended.yml` 60, and are corrected by the same rule after their first runs (task 8.4). Jobs that call a reusable workflow cannot carry a timeout; the jobs inside do.
 
 Steps that only download get a step timeout: tool installs and `pip install` 5 minutes; `cargo fetch` and `cargo hakari disable`, which take minutes, by the job rule from their measured durations (at least 10). This covers all 27 workflows, including publish, release, nightly and build.
 
@@ -262,7 +265,7 @@ The `changes` job installs PyYAML 6.0.3 and `actionlint` (a pinned release, its 
 
 This change applies on `chore/refactor_ci`, stacked on PR #1419 (`chore/clippy_flags` at `8f9b443da`), by the user's decision of 2026-12-19. Its pull request targets `chore/clippy_flags` while #1419 is open, so its diff is this change alone, and `dev` after #1419 merges.
 
-#1419 owns its two failures (the kernel one line over budget, and the 18 stale records of `sessions.md` and `profiles.md`) and fixes them on its branch; this branch is rebased onto it when it does, and onto `dev` after it merges.
+#1419's failures are fixed on this branch, on the user's decision of 2026-12-20 ("fix them"), in commits of their own so that they can be dropped when #1419 fixes them: the `clippy::excessive_nesting` finding in the Linux-only test `shell_with_pending_identity` (`crates/agent-services/src/tools/builtins/shell.rs`, a helper `wait_for_pid_file` takes the loop out; no behaviour changes), and the 18 stale records of `sessions.md` and `profiles.md` (acknowledged after reading the diff: only lint attributes changed in `crates/agent-kernel/src/session/provider.rs` and `crates/agent/src/profiles.rs`). The kernel budget (one line over) was broken before this branch; it is not touched here. The no-Rust-source rule of this change has this one exception.
 
 This change edits files the corpus selects (`.github/workflows/test-gpui.yml`, `crates/querymt-gpui/knowledge/development.md`), so under D4 its pull request must acknowledge the records those edits make stale. It does so in its last commit, pushed on its own: the push before it shows `CI` failing in `knowledge` on a real run (the blocking path of D4), and the push with it shows `CI` green once #1419's fixes are in the base.
 
@@ -293,7 +296,7 @@ Alternative considered for the cleanup: *allow `pull_request_target` with an Act
 
 ## Risks / Trade-offs
 
-- [A selection bug skips a job that should run, and the gate counts `skipped` as passing] → The rule is unit-tested; `shared` paths select everything; a push to `dev` widens the agent area to all its packages; the plan table is in the step summary of every run; `workflow_dispatch` selects everything.
+- [A selection bug skips a job that should run, and the gate counts `skipped` as passing] → The rule is unit-tested; `shared` paths select everything; the nightly run of the extended set and the manual `workflow_dispatch` run cover what a push leaves out; the plan table is in the step summary of every run; `workflow_dispatch` selects everything.
 - [A new out-of-package read is added and its package is not selected when the file changes] → The reads completeness test of D9 runs in the `changes` job of every run and fails until the read is listed.
 - [The `changes` job fails, for example because cargo cannot read a manifest] → The gate fails with it, so nothing merges unchecked; the cause is in one small job.
 - [Check names change, so existing protections or bookmarks by the old names stop matching] → Stated in proposal.md; the user sets protection after this change.
