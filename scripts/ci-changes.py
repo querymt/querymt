@@ -900,12 +900,12 @@ def emit_outputs(outputs: dict) -> None:
 
 
 def emit_summary(text: str) -> None:
+    """To the step summary, and always to the log."""
     target = os.environ.get("GITHUB_STEP_SUMMARY")
     if target:
         with open(target, "a", encoding="utf-8") as fh:
             fh.write(text)
-    else:
-        sys.stdout.write(text)
+    sys.stdout.write(text)
 
 
 def cmd_plan(args) -> int:
