@@ -572,6 +572,7 @@ agent/messages.rs: field struct GetEventStreamChunk::tail
 agent/messages.rs: field struct GetEventStreamSince::after_source_seq
 agent/messages.rs: field struct GetEventStreamSince::limit
 agent/messages.rs: field struct GetRuntimeStatus::authority
+agent/messages.rs: field struct GetToolImage::call_id
 agent/messages.rs: field struct GetUserPrompts::message_ids
 agent/messages.rs: field struct ListPendingInteractions::assign_authority
 agent/messages.rs: field struct Prompt::authority
@@ -628,6 +629,7 @@ agent/messages.rs: struct GetRuntime
 agent/messages.rs: struct GetRuntimeStatus
 agent/messages.rs: struct GetSessionControl
 agent/messages.rs: struct GetSessionLimits
+agent/messages.rs: struct GetToolImage
 agent/messages.rs: struct GetToolInventory
 agent/messages.rs: struct GetUserPrompts
 agent/messages.rs: struct ListPendingInteractions
@@ -1650,6 +1652,7 @@ extension/session_endpoint.rs: fn trait SessionEndpoint::get_runtime_status
 extension/session_endpoint.rs: fn trait SessionEndpoint::get_runtime_status_with_timeout
 extension/session_endpoint.rs: fn trait SessionEndpoint::get_session_control
 extension/session_endpoint.rs: fn trait SessionEndpoint::get_session_limits
+extension/session_endpoint.rs: fn trait SessionEndpoint::get_tool_image
 extension/session_endpoint.rs: fn trait SessionEndpoint::get_user_prompts
 extension/session_endpoint.rs: fn trait SessionEndpoint::is_remote
 extension/session_endpoint.rs: fn trait SessionEndpoint::list_pending_interactions

@@ -2,7 +2,7 @@
 
 ### Index of entries
 
-Entries that are open or decided and not built stay in this file, with DEV-145 (live until task 9.6); every closed entry is in deviations-archive.md, unchanged and in its original order (entries closed since the last archive commit, DEV-126, DEV-128, DEV-140, DEV-149, DEV-150 and DEV-160 onward, stay here until the next one). Highest id: DEV-253 (DEV-200 is taken by an archived entry; the highest sequential id is DEV-253; the next free id is DEV-254). Whole-change review at `e6e28de59`: every entry is `resolved` or `accepted`; the index rows below agree with the entries' status lines. DEV-252 was opened after that review by the change `merge-runtime-split-into-dev` and closed at its stage 6 (final figure 49903).
+Entries that are open or decided and not built stay in this file, with DEV-145 (live until task 9.6); every closed entry is in deviations-archive.md, unchanged and in its original order (entries closed since the last archive commit, DEV-126, DEV-128, DEV-140, DEV-149, DEV-150 and DEV-160 onward, stay here until the next one). Highest id: DEV-254 (DEV-200 is taken by an archived entry; the highest sequential id is DEV-254; the next free id is DEV-255). Whole-change review at `e6e28de59`: every entry is `resolved` or `accepted`; the index rows below agree with the entries' status lines. DEV-252 was opened after that review by the change `merge-runtime-split-into-dev` and closed at its stage 6 (final figure 49903). DEV-254 was opened and closed by #1422 (images a tool reads, 49667).
 
 | DEV | Title | Status | File |
 |---|---|---|---|
@@ -258,6 +258,7 @@ Entries that are open or decided and not built stay in this file, with DEV-145 (
 | DEV-251 | the pre-archive task, a permanent home for the baseline readers | accepted | deviations.md |
 | DEV-252 | kernel allowance raised to the measured size after each stage of the merge of `dev` (change `merge-runtime-split-into-dev`) | accepted (closed at stage 6: 49903) | deviations.md |
 | DEV-253 | lint guardrails (branch `chore/clippy_flags`): lint attributes leave the line budget, and the test-support scan reads multi-line attributes | accepted | deviations.md |
+| DEV-254 | kernel allowance raised by 24 lines for the images a tool reads (#1422) | accepted | deviations.md |
 | DEV-187 | 9.2 built: one more test-body line changed than the two the user named (`websocket_tests.rs`, `.with_extensions(...)`); `delegation` lists before `acp` in a root without the mesh | resolved | deviations.md |
 
 ## DEV-126: 7.12 is split: the port is wired, the recipe slot stays on `SessionProvider`
@@ -6865,3 +6866,14 @@ The workspace gets structure lints (`too_many_lines`, `excessive_nesting`, `larg
 3. **`test_support_items` 167 to 168.** The fixed scan now sees `agent/session_registry.rs: fn impl SessionRegistry::local_sessions`, which is `pub` only under `test-support` and sat behind a multi-line `#[allow(dead_code, ..)]` that hid it from the old scan. No visibility changed; the item was uncounted, not added. The list `scripts/agent-kernel-test-support.txt` gains the line.
 
 The public-item list (`scripts/agent-kernel-public-api.txt`) is unchanged.
+
+## DEV-254: the kernel allowance rises by 24 lines for the images a tool reads (#1422)
+
+- Ref: PR #1422 (`feat/read-image-preview`); `scripts/check-agent-kernel.py`, `scripts/agent-kernel-allowance.json`, `scripts/agent-kernel-public-api.txt`; DEV-252 and DEV-253 (the figure before, 49643 once DEV-253 stopped counting lint attributes).
+- The user's decision of 2026-12-20, quoted (question, then answer, as given in the session that built #1422):
+  > "The kernel boundary check fails on PR #1422: kernel production lines 49927 vs budget 49903 (+24). [...] The remaining 24 lines are the minimum seam for the remote path [...] How do you want to handle it?" Answer: "Raise by 24 + DEV-253"
+  The entry was built as DEV-253 and renumbered DEV-254 when #1422 was rebased onto `dev` (`7daa791ec`), where DEV-253 is the lint guardrails; the figures of the question are those before DEV-253.
+- Planned: a built-in read of an image puts a bounded preview on its `ToolCallEnd` event, and `querymt/session/toolImage` returns the stored original, from the owner over the mesh for a remote session.
+- Implemented with the least in the kernel: the method is served by the facade's `tool images` extension (`crates/agent/src/tool_images.rs`), `ToolImage` and `SessionStore::get_tool_image` are in `querymt-agent-core`, the preview code (`read_result_preview`) in `querymt-agent-services`. What stays is the seam the remote path needs and the event field: `agent/execution/tool_calls.rs` 2222 to 2227 (+5: the preview call and the field), `agent/messages.rs` 515 to 522 (+7: `GetToolImage`, the mesh request), `agent/local_endpoint.rs` 689 to 696 (+7: `LocalSession`'s `get_tool_image`), `extension/session_endpoint.rs` 272 to 276 (+4: `SessionEndpoint::get_tool_image`), `session/run_reconcile.rs` 200 to 201 (+1: the field on a reconciled `ToolCallEnd`). Public items 2217 to 2220: `GetToolImage`, its `call_id`, `SessionEndpoint::get_tool_image`. `test_support_items` stays 167.
+- Contradicts a requirement or design decision: no requirement; like DEV-252 it moves the kernel further from the 25k target of design D1/D15.
+- Status: accepted (49643 to 49667 production lines in 146 files, as DEV-253 counts them; 49903 to 49927 before it).
