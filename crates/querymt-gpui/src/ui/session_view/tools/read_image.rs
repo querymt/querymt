@@ -1,6 +1,7 @@
 //! The image a file read returned, in its Read file card: the agent's
 //! preview, and the original in the lightbox on click
-//! (`SessionPane::open_tool_image`).
+//! (`SessionPane::open_tool_image`, then `show_tool_image` in the window that
+//! owns the lightbox).
 
 use super::*;
 use crate::session::{ContentFetch, ToolImage};

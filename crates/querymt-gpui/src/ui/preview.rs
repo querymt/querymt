@@ -183,7 +183,7 @@ impl QmtApp {
 
     /// The image the lightbox shows, while it is open.
     #[cfg(test)]
-    pub(super) fn shown_preview_for_test(&self) -> Option<&PreviewImage> {
+    pub(crate) fn shown_preview_for_test(&self) -> Option<&PreviewImage> {
         let pv = self.preview.as_ref()?;
         pv.images.get(pv.index)
     }

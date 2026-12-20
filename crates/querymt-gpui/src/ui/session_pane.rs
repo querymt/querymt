@@ -37,6 +37,10 @@ pub(crate) enum SessionPaneEvent {
     /// positions: the request may be taken up after the transcript changed
     /// (a quick panel hand-off waiting for the main window).
     Fork { turn: String, message_id: String },
+    /// Show tool call `0`'s image in the lightbox: the window that owns the
+    /// lightbox fetches the original, so its arrival reaches that lightbox
+    /// (a quick panel hands the request to the main window and closes).
+    OpenToolImage(String),
     /// Show images in the lightbox.
     OpenImage {
         images: Vec<PreviewImage>,
@@ -766,11 +770,17 @@ impl SessionPane {
         self.set_option(&option.id, &value, cx);
     }
 
+    /// Ask the window that owns the lightbox to show the image tool call
+    /// `id` returned ([`SessionPaneEvent::OpenToolImage`]).
+    pub(crate) fn open_tool_image(&mut self, id: &str, cx: &mut Context<Self>) {
+        cx.emit(SessionPaneEvent::OpenToolImage(id.to_owned()));
+    }
+
     /// Show the image tool call `id` returned: its preview at once, then the
     /// original (`querymt/session/toolImage`) in its place. A call without a
     /// preview (a session from before previews) opens when the original
     /// arrives.
-    pub(super) fn open_tool_image(&mut self, id: &str, cx: &mut Context<Self>) {
+    pub(super) fn show_tool_image(&mut self, id: &str, cx: &mut Context<Self>) {
         use crate::session::ContentFetch;
         let Some(session) = self.session.clone() else {
             return;
@@ -1005,6 +1015,10 @@ impl QmtApp {
             SessionPaneEvent::Leave => self.go(Page::Sessions, cx),
             SessionPaneEvent::Fork { turn, message_id } => {
                 self.request_fork(&turn, &message_id, cx)
+            }
+            SessionPaneEvent::OpenToolImage(id) => {
+                self.pane
+                    .update(cx, |pane, cx| pane.show_tool_image(&id, cx));
             }
             SessionPaneEvent::OpenImage { images, index } => {
                 self.open_preview(images, index, window, cx)

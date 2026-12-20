@@ -511,7 +511,9 @@ image file it read; `_meta.querymt.imagePreview` gives the preview's and the ori
 parses into `ToolCall::image` (`ToolImage::from_block`). Its Read file card
 (`session_view/tools/read_image.rs`, `read-img-{call id}`) shows the preview fitted into
 420x240 px, centred with its centred caption (the original's size and bytes); a click calls
-`SessionPane::open_tool_image`, which opens the lightbox on the preview at once and asks
+`SessionPane::open_tool_image`, which emits `SessionPaneEvent::OpenToolImage`: the window that
+owns the lightbox (the main window; a quick panel forwards it there and closes) calls
+`show_tool_image` on its own pane, which opens the lightbox on the preview at once and asks
 `_querymt/session/toolImage` (when the agent lists it, `ToolFetch::image`) for the original.
 In the lightbox the preview is laid out at the original's size (`PreviewImage::size`) under a
 spinner (`loading`); the arrived original (`SessionPaneEvent::ReplaceImage`, matched by
