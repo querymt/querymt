@@ -678,6 +678,14 @@ async fn tool_image_returns_the_stored_original() {
         image["data"],
         base64::engine::general_purpose::STANDARD.encode(&bytes)
     );
+    let error = call(
+        &f,
+        "querymt/session/toolImage",
+        serde_json::json!({"sessionId": "no-such-session", "toolCallId": "img"}),
+    )
+    .await
+    .unwrap_err();
+    assert_eq!(error.data.unwrap()["code"], "session_not_found");
     for missing in ["text", "nope"] {
         let error = call(
             &f,

@@ -37,6 +37,10 @@ pub(in super::super) fn read_image_card(call: &ToolCall, rc: &RenderCtx) -> Opti
                         p,
                     )
                     .h(px(24.))
+                    .debug_selector({
+                        let id = call.id.clone();
+                        move || format!("read-img-open-{id}")
+                    })
                     .child(kit::icon(IconName::Image, 13., p.text))
                     .child("Open image")
                     .on_click(open(call, rc)),

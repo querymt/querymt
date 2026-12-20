@@ -355,6 +355,35 @@ mod tests {
     use super::*;
 
     #[test]
+    fn tool_image_is_the_first_inline_image_and_debugs_without_its_bytes() {
+        use querymt::chat::{MediaKind, MediaPart, MediaSource, ToolResultPart};
+        let image = |bytes: &[u8]| {
+            let media = MediaPart::new(
+                MediaKind::Image,
+                "image/png".parse().ok(),
+                MediaSource::Inline {
+                    data: bytes.to_vec(),
+                },
+            )
+            .unwrap();
+            ToolResultPart::attachment(media)
+        };
+        let parts = [
+            ToolResultPart::text("no image"),
+            image(&[1, 2, 3]),
+            image(&[4]),
+        ];
+        let found = ToolImage::from_parts(&parts).unwrap();
+        assert_eq!(found.mime_type, "image/png");
+        assert_eq!(found.data, [1, 2, 3]);
+        assert_eq!(
+            format!("{found:?}"),
+            r#"ToolImage { mime_type: "image/png", bytes: 3 }"#
+        );
+        assert!(ToolImage::from_parts(&[ToolResultPart::text("text")]).is_none());
+    }
+
+    #[test]
     fn test_extract_llm_config_values_filters_meta_fields() {
         let params = LLMParams::new()
             .provider("ollama")

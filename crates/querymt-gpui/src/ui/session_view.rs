@@ -38,6 +38,8 @@ mod items;
 mod quotes;
 #[cfg(test)]
 mod quotes_tests;
+#[cfg(test)]
+mod read_image_tests;
 mod render_ctx;
 #[cfg(test)]
 mod split_send_tests;

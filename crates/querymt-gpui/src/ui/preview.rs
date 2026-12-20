@@ -66,6 +66,12 @@ impl PreviewImage {
         self.pending = image;
     }
 
+    /// The replacement waiting to be decoded.
+    #[cfg(test)]
+    pub(crate) fn pending_for_test(&self) -> Option<&Arc<Image>> {
+        self.pending.as_ref()
+    }
+
     /// Show the waiting replacement, now that it is `decoded`.
     fn commit(&mut self, decoded: bool) {
         if decoded && let Some(image) = self.pending.take() {
@@ -173,6 +179,13 @@ impl QmtApp {
             return;
         };
         shown.commit(pending.use_render_image(window, cx).is_some());
+    }
+
+    /// The image the lightbox shows, while it is open.
+    #[cfg(test)]
+    pub(super) fn shown_preview_for_test(&self) -> Option<&PreviewImage> {
+        let pv = self.preview.as_ref()?;
+        pv.images.get(pv.index)
     }
 
     /// Open the start page composer's image attachment `id`, with the

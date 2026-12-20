@@ -1702,6 +1702,42 @@ pub fn classify_durability(kind: &AgentEventKind) -> Durability {
 mod tests {
     use super::*;
 
+    /// A preview in a logged event shows its size, not its data; an end
+    /// event from before previews still reads.
+    #[test]
+    fn tool_image_preview_debugs_without_its_data_and_is_optional() {
+        let preview = ToolImagePreview {
+            mime_type: "image/jpeg".into(),
+            data: "A".repeat(1000),
+            width: 768,
+            height: 432,
+            original_mime_type: "image/png".into(),
+            original_width: 2560,
+            original_height: 1440,
+            original_bytes: 1_876_246,
+        };
+        let debug = format!("{preview:?}");
+        assert!(debug.contains("data_len: 1000"), "{debug}");
+        assert!(!debug.contains("AAAA"), "{debug}");
+
+        let stored = serde_json::json!({ "type": "tool_call_end", "data": {
+            "tool_call_id": "t", "tool_name": "read_tool", "is_error": false, "result": "" } });
+        let kind: AgentEventKind = serde_json::from_value(stored).unwrap();
+        assert!(matches!(
+            kind,
+            AgentEventKind::ToolCallEnd {
+                image_preview: None,
+                ..
+            }
+        ));
+        // Absent previews stay off the wire.
+        assert!(
+            !serde_json::to_string(&kind)
+                .unwrap()
+                .contains("image_preview")
+        );
+    }
+
     #[test]
     fn provider_changed_without_model_id_deserializes() {
         let stored = serde_json::json!({
