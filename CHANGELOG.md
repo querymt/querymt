@@ -4,6 +4,17 @@
 
 ### Added
 
+- **New native provider `vllm_cpp` (`qmt-vllm-cpp`).** A provider plugin on
+  [vllm.cpp](https://github.com/localai-org/vllm.cpp) through the `vllm-cpp`
+  bindings (git revision `f9e264b`, 0.0.3-pre, native ABI 30): text chat,
+  streaming, tool calls, cancellation, usage and a context window equal to the
+  required `max_model_len`. The KV block pool is sized from `max_model_len` and
+  `max_num_seqs` unless `num_blocks` or `kv_cache_memory_bytes` is set; requests
+  above `max_num_seqs` wait for a slot; a prompt over the limit is a
+  `context_window_exceeded` failure; a tool reply cut inside a call's arguments
+  finishes as `length`. Built from source (features `cuda`, `vulkan`, `metal`,
+  `rocm`; CPU without a feature); no image is published yet. Completion,
+  embeddings and media input are not supported.
 - **llama.cpp provider: `moe_cache_fit`.** `moe_cache_fit = true` (llama.cpp
   `--moe-cache-fit`) picks the MoE cache arguments from free device memory
   when the model loads: for a Mixture-of-Experts model larger than the GPU it
