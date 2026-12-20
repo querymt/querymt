@@ -1,0 +1,1367 @@
+## lark Qwen3 Schema
+start: call (open_t call)*
+open_t: "<tool_call>"
+close_t: "</tool_call>"
+WS: /[ \t\n\r]+/
+NUMBER: /-?([0-9]|[1-9][0-9]*)(\.[0-9]+)?([eE][+\-]?[0-9]+)?/
+IDENT: /[A-Za-z_][A-Za-z0-9_\-]*/
+head: WS? "{" WS? "\"name\"" WS? ":" WS?
+mid: WS? "," WS? "\"arguments\"" WS? ":" WS?
+tail: WS? "}" WS? close_t WS?
+call: c0 | c1 | c2
+c0: head "\"write_file\"" mid %json {"type":"object","properties":{"path":{"type":"string"},"content":{"type":"string"}},"required":["path","content"],"x-guidance":{"coerce_one_of":true,"lenient":true}} tail
+c1: head "\"glob\"" mid %json {"type":"object","properties":{"pattern":{"type":"string"},"limit":{"type":"integer"},"hidden":{"type":"boolean"},"mode":{"type":"string","enum":["fast","full"]}},"required":["pattern"],"x-guidance":{"coerce_one_of":true,"lenient":true}} tail
+c2: head "\"every_kind\"" mid %json {"type":"object","properties":{"text":{"type":"string"},"choice":{"type":"string","enum":["a","b c","<x>"]},"untyped_choice":{"enum":["on","off"]},"int":{"type":"integer"},"num":{"type":"number"},"flag":{"type":"boolean"},"nothing":{"type":"null"},"list":{"type":"array","items":{"type":"string"}},"map":{"type":"object","properties":{"k":{"type":"integer"}}},"any":{},"odd":{"type":"foo"},"maybe_text":{"type":["string","null"]},"maybe_choice":{"type":["string","null"],"enum":["x","y"]}},"required":["text","int"],"x-guidance":{"coerce_one_of":true,"lenient":true}} tail
+
+## lark Qwen3 Generic
+start: call (open_t call)*
+open_t: "<tool_call>"
+close_t: "</tool_call>"
+WS: /[ \t\n\r]+/
+NUMBER: /-?([0-9]|[1-9][0-9]*)(\.[0-9]+)?([eE][+\-]?[0-9]+)?/
+IDENT: /[A-Za-z_][A-Za-z0-9_\-]*/
+JSTRING: /"([^"\\]|\\(["\\\/bfnrt]|u[0-9a-fA-F]{4}))*"/
+jvalue: jobject | jarray | JSTRING | NUMBER | "true" | "false" | "null"
+jobject: "{" WS? (jmember (WS? "," WS? jmember)*)? WS? "}"
+jmember: JSTRING WS? ":" WS? jvalue
+jarray: "[" WS? (jvalue (WS? "," WS? jvalue)*)? WS? "]"
+head: WS? "{" WS? "\"name\"" WS? ":" WS?
+mid: WS? "," WS? "\"arguments\"" WS? ":" WS?
+tail: WS? "}" WS? close_t WS?
+call: head name mid jobject tail
+name: "\"write_file\"" | "\"glob\"" | "\"every_kind\""
+
+## gbnf Qwen3
+root ::= qwen-tool-call+
+qwen-tool-call ::= "<tool_call>" ws "{" ws "\"name\"" ws ":" ws tool-name ws "," ws "\"arguments\"" ws ":" ws object ws "}" ws "</tool_call>" ws
+
+tool-name ::= "\"write_file\"" | "\"glob\"" | "\"every_kind\""
+object ::= "{" ws (member (ws "," ws member)*)? ws "}"
+member ::= string ws ":" ws value
+array ::= "[" ws (value (ws "," ws value)*)? ws "]"
+value ::= object | array | string | number | "true" | "false" | "null"
+string ::= "\"" characters "\""
+characters ::= ([^"\\] | "\\" escape)*
+escape ::= ["\\/bfnrt] | "u" [0-9a-fA-F] [0-9a-fA-F] [0-9a-fA-F] [0-9a-fA-F]
+number ::= "-"? ([0-9] | [1-9] [0-9]*) ("." [0-9]+)? ([eE] [+-]? [0-9]+)?
+ws ::= [ \t\n\r]*
+
+## lark QwenFunction Schema
+start: "\n" alt close_t (open_t "\n" alt close_t)*
+open_t: "<tool_call>"
+close_t: "</tool_call>"
+alt: f0 | f1 | f2
+text_value[suffix="\n</parameter>\n"]: TEXT_VALUE
+TEXT_VALUE: /(?s:.*)/ & ~/(?s:.*)<\/parameter>(?s:.*)/
+WS: /[ \t\n\r]+/
+NUMBER: /-?([0-9]|[1-9][0-9]*)(\.[0-9]+)?([eE][+\-]?[0-9]+)?/
+IDENT: /[A-Za-z_][A-Za-z0-9_\-]*/
+XN0: /[A-Za-z_][A-Za-z0-9_\-]*/ & ~/(path|content)/
+f0_more: ("<parameter=" XN0 ">\n" text_value)*
+f0_first: "<parameter=" XN0 ">\n" text_value f0_more
+f0_r1: "<parameter=content>\n" text_value f0_more
+f0_s1: "<parameter=content>\n" text_value f0_more
+f0_r0: "<parameter=path>\n" text_value f0_r1
+f0_s0: "<parameter=path>\n" text_value f0_r1
+f0: "<function=write_file>\n" f0_s0 "</function>\n"
+XN1: /[A-Za-z_][A-Za-z0-9_\-]*/ & ~/(pattern|limit|hidden|mode)/
+f1_more: ("<parameter=" XN1 ">\n" text_value)*
+f1_first: "<parameter=" XN1 ">\n" text_value f1_more
+f1_r3: "<parameter=mode>\n" ("fast" | "full") "\n</parameter>\n" f1_more | f1_more
+f1_s3: "<parameter=mode>\n" ("fast" | "full") "\n</parameter>\n" f1_more | f1_first?
+f1_r2: "<parameter=hidden>\n" ("true" | "false") "\n</parameter>\n" f1_r3 | f1_r3
+f1_s2: "<parameter=hidden>\n" ("true" | "false") "\n</parameter>\n" f1_r3 | f1_s3
+f1_r1: "<parameter=limit>\n" NUMBER "\n</parameter>\n" f1_r2 | f1_r2
+f1_s1: "<parameter=limit>\n" NUMBER "\n</parameter>\n" f1_r2 | f1_s2
+f1_r0: "<parameter=pattern>\n" text_value f1_r1
+f1_s0: "<parameter=pattern>\n" text_value f1_r1
+f1: "<function=glob>\n" f1_s0 "</function>\n"
+XN2: /[A-Za-z_][A-Za-z0-9_\-]*/ & ~/(text|choice|untyped_choice|int|num|flag|nothing|list|map|any|odd|maybe_text|maybe_choice)/
+f2_more: ("<parameter=" XN2 ">\n" text_value)*
+f2_first: "<parameter=" XN2 ">\n" text_value f2_more
+f2_r12: "<parameter=maybe_choice>\n" ("x" | "y") "\n</parameter>\n" f2_more | f2_more
+f2_s12: "<parameter=maybe_choice>\n" ("x" | "y") "\n</parameter>\n" f2_more | f2_first?
+f2_r11: "<parameter=maybe_text>\n" text_value f2_r12 | f2_r12
+f2_s11: "<parameter=maybe_text>\n" text_value f2_r12 | f2_s12
+f2_r10: "<parameter=odd>\n" text_value f2_r11 | f2_r11
+f2_s10: "<parameter=odd>\n" text_value f2_r11 | f2_s11
+f2_r9: "<parameter=any>\n" text_value f2_r10 | f2_r10
+f2_s9: "<parameter=any>\n" text_value f2_r10 | f2_s10
+f2_r8: "<parameter=map>\n" %json {"type":"object","properties":{"k":{"type":"integer"}},"x-guidance":{"coerce_one_of":true,"lenient":true}} "\n</parameter>\n" f2_r9 | f2_r9
+f2_s8: "<parameter=map>\n" %json {"type":"object","properties":{"k":{"type":"integer"}},"x-guidance":{"coerce_one_of":true,"lenient":true}} "\n</parameter>\n" f2_r9 | f2_s9
+f2_r7: "<parameter=list>\n" %json {"type":"array","items":{"type":"string"},"x-guidance":{"coerce_one_of":true,"lenient":true}} "\n</parameter>\n" f2_r8 | f2_r8
+f2_s7: "<parameter=list>\n" %json {"type":"array","items":{"type":"string"},"x-guidance":{"coerce_one_of":true,"lenient":true}} "\n</parameter>\n" f2_r8 | f2_s8
+f2_r6: "<parameter=nothing>\n" "null" "\n</parameter>\n" f2_r7 | f2_r7
+f2_s6: "<parameter=nothing>\n" "null" "\n</parameter>\n" f2_r7 | f2_s7
+f2_r5: "<parameter=flag>\n" ("true" | "false") "\n</parameter>\n" f2_r6 | f2_r6
+f2_s5: "<parameter=flag>\n" ("true" | "false") "\n</parameter>\n" f2_r6 | f2_s6
+f2_r4: "<parameter=num>\n" NUMBER "\n</parameter>\n" f2_r5 | f2_r5
+f2_s4: "<parameter=num>\n" NUMBER "\n</parameter>\n" f2_r5 | f2_s5
+f2_r3: "<parameter=int>\n" NUMBER "\n</parameter>\n" f2_r4
+f2_s3: "<parameter=int>\n" NUMBER "\n</parameter>\n" f2_r4
+f2_r2: "<parameter=untyped_choice>\n" ("on" | "off") "\n</parameter>\n" f2_r3 | f2_r3
+f2_s2: "<parameter=untyped_choice>\n" ("on" | "off") "\n</parameter>\n" f2_r3 | f2_s3
+f2_r1: "<parameter=choice>\n" ("a" | "b c" | "<x>") "\n</parameter>\n" f2_r2 | f2_r2
+f2_s1: "<parameter=choice>\n" ("a" | "b c" | "<x>") "\n</parameter>\n" f2_r2 | f2_s2
+f2_r0: "<parameter=text>\n" text_value f2_r1
+f2_s0: "<parameter=text>\n" text_value f2_r1
+f2: "<function=every_kind>\n" f2_s0 "</function>\n"
+
+## lark QwenFunction Generic
+start: "\n" alt close_t (open_t "\n" alt close_t)*
+open_t: "<tool_call>"
+close_t: "</tool_call>"
+alt: f0 | f1 | f2
+text_value[suffix="\n</parameter>\n"]: TEXT_VALUE
+TEXT_VALUE: /(?s:.*)/ & ~/(?s:.*)<\/parameter>(?s:.*)/
+WS: /[ \t\n\r]+/
+NUMBER: /-?([0-9]|[1-9][0-9]*)(\.[0-9]+)?([eE][+\-]?[0-9]+)?/
+IDENT: /[A-Za-z_][A-Za-z0-9_\-]*/
+JSTRING: /"([^"\\]|\\(["\\\/bfnrt]|u[0-9a-fA-F]{4}))*"/
+jvalue: jobject | jarray | JSTRING | NUMBER | "true" | "false" | "null"
+jobject: "{" WS? (jmember (WS? "," WS? jmember)*)? WS? "}"
+jmember: JSTRING WS? ":" WS? jvalue
+jarray: "[" WS? (jvalue (WS? "," WS? jvalue)*)? WS? "]"
+f0_r1: "<parameter=content>\n" text_value
+f0_s1: "<parameter=content>\n" text_value
+f0_r0: "<parameter=path>\n" text_value f0_r1
+f0_s0: "<parameter=path>\n" text_value f0_r1
+f0: "<function=write_file>\n" f0_s0 "</function>\n"
+f1_r3: ("<parameter=mode>\n" ("fast" | "full") "\n</parameter>\n")?
+f1_s3: ("<parameter=mode>\n" ("fast" | "full") "\n</parameter>\n")?
+f1_r2: "<parameter=hidden>\n" ("true" | "false") "\n</parameter>\n" f1_r3 | f1_r3
+f1_s2: "<parameter=hidden>\n" ("true" | "false") "\n</parameter>\n" f1_r3 | f1_s3
+f1_r1: "<parameter=limit>\n" NUMBER "\n</parameter>\n" f1_r2 | f1_r2
+f1_s1: "<parameter=limit>\n" NUMBER "\n</parameter>\n" f1_r2 | f1_s2
+f1_r0: "<parameter=pattern>\n" text_value f1_r1
+f1_s0: "<parameter=pattern>\n" text_value f1_r1
+f1: "<function=glob>\n" f1_s0 "</function>\n"
+f2_r12: ("<parameter=maybe_choice>\n" ("x" | "y") "\n</parameter>\n")?
+f2_s12: ("<parameter=maybe_choice>\n" ("x" | "y") "\n</parameter>\n")?
+f2_r11: "<parameter=maybe_text>\n" text_value f2_r12 | f2_r12
+f2_s11: "<parameter=maybe_text>\n" text_value f2_r12 | f2_s12
+f2_r10: "<parameter=odd>\n" text_value f2_r11 | f2_r11
+f2_s10: "<parameter=odd>\n" text_value f2_r11 | f2_s11
+f2_r9: "<parameter=any>\n" text_value f2_r10 | f2_r10
+f2_s9: "<parameter=any>\n" text_value f2_r10 | f2_s10
+f2_r8: "<parameter=map>\n" jobject "\n</parameter>\n" f2_r9 | f2_r9
+f2_s8: "<parameter=map>\n" jobject "\n</parameter>\n" f2_r9 | f2_s9
+f2_r7: "<parameter=list>\n" jarray "\n</parameter>\n" f2_r8 | f2_r8
+f2_s7: "<parameter=list>\n" jarray "\n</parameter>\n" f2_r8 | f2_s8
+f2_r6: "<parameter=nothing>\n" "null" "\n</parameter>\n" f2_r7 | f2_r7
+f2_s6: "<parameter=nothing>\n" "null" "\n</parameter>\n" f2_r7 | f2_s7
+f2_r5: "<parameter=flag>\n" ("true" | "false") "\n</parameter>\n" f2_r6 | f2_r6
+f2_s5: "<parameter=flag>\n" ("true" | "false") "\n</parameter>\n" f2_r6 | f2_s6
+f2_r4: "<parameter=num>\n" NUMBER "\n</parameter>\n" f2_r5 | f2_r5
+f2_s4: "<parameter=num>\n" NUMBER "\n</parameter>\n" f2_r5 | f2_s5
+f2_r3: "<parameter=int>\n" NUMBER "\n</parameter>\n" f2_r4
+f2_s3: "<parameter=int>\n" NUMBER "\n</parameter>\n" f2_r4
+f2_r2: "<parameter=untyped_choice>\n" ("on" | "off") "\n</parameter>\n" f2_r3 | f2_r3
+f2_s2: "<parameter=untyped_choice>\n" ("on" | "off") "\n</parameter>\n" f2_r3 | f2_s3
+f2_r1: "<parameter=choice>\n" ("a" | "b c" | "<x>") "\n</parameter>\n" f2_r2 | f2_r2
+f2_s1: "<parameter=choice>\n" ("a" | "b c" | "<x>") "\n</parameter>\n" f2_r2 | f2_s2
+f2_r0: "<parameter=text>\n" text_value f2_r1
+f2_s0: "<parameter=text>\n" text_value f2_r1
+f2: "<function=every_kind>\n" f2_s0 "</function>\n"
+
+## gbnf QwenFunction
+root ::= toolcall+
+toolcall ::= "<tool_call>\n" tool-alt "</tool_call>"
+tool-alt ::= qwen-fn-0-call | qwen-fn-1-call | qwen-fn-2-call
+json-string ::= "\"" json-characters "\""
+json-characters ::= ([^"\\] | "\\" json-escape)*
+json-escape ::= ["\\/bfnrt] | "u" [0-9a-fA-F] [0-9a-fA-F] [0-9a-fA-F] [0-9a-fA-F]
+json-number ::= "-"? ([0-9] | [1-9] [0-9]*) ("." [0-9]+)? ([eE] [+-]? [0-9]+)?
+json-array ::= "[" ws (json-value (ws "," ws json-value)*)? ws "]"
+json-member ::= json-string ws ":" ws json-value
+json-object ::= "{" ws (json-member (ws "," ws json-member)*)? ws "}"
+json-value ::= json-object | json-array | json-string | json-number | "true" | "false" | "null"
+identifier ::= [A-Za-z_][A-Za-z0-9_-]*
+ws ::= [ \t\n\r]*
+value-text ::= value-text-0
+value-text-0 ::= [^\x3C] value-text-0 | "<" value-text-1 | ""
+value-text-1 ::= [^\x2F\x3C] value-text-0 | "/" value-text-2 | "<" value-text-1 | ""
+value-text-2 ::= [^\x3Cp] value-text-0 | "<" value-text-1 | "p" value-text-3 | ""
+value-text-3 ::= [^\x3Ca] value-text-0 | "<" value-text-1 | "a" value-text-4 | ""
+value-text-4 ::= [^\x3Cr] value-text-0 | "<" value-text-1 | "r" value-text-5 | ""
+value-text-5 ::= [^\x3Ca] value-text-0 | "<" value-text-1 | "a" value-text-6 | ""
+value-text-6 ::= [^\x3Cm] value-text-0 | "<" value-text-1 | "m" value-text-7 | ""
+value-text-7 ::= [^\x3Ce] value-text-0 | "<" value-text-1 | "e" value-text-8 | ""
+value-text-8 ::= [^\x3Ct] value-text-0 | "<" value-text-1 | "t" value-text-9 | ""
+value-text-9 ::= [^\x3Ce] value-text-0 | "<" value-text-1 | "e" value-text-10 | ""
+value-text-10 ::= [^\x3Cr] value-text-0 | "<" value-text-1 | "r" value-text-11 | ""
+value-text-11 ::= [^\x3C\x3E] value-text-0 | "<" value-text-1 | ""
+
+qwen-fn-0-path-value ::= value-text
+qwen-fn-0-path-param ::= "<parameter=path>\n" qwen-fn-0-path-value "\n</parameter>\n"
+qwen-fn-0-content-value ::= value-text
+qwen-fn-0-content-param ::= "<parameter=content>\n" qwen-fn-0-content-value "\n</parameter>\n"
+qwen-fn-0-call ::= "<function=write_file>\n" qwen-fn-0-path-param qwen-fn-0-content-param "</function>\n"
+qwen-fn-1-pattern-value ::= value-text
+qwen-fn-1-pattern-param ::= "<parameter=pattern>\n" qwen-fn-1-pattern-value "\n</parameter>\n"
+qwen-fn-1-limit-value ::= json-number
+qwen-fn-1-limit-param ::= "<parameter=limit>\n" qwen-fn-1-limit-value "\n</parameter>\n"
+qwen-fn-1-hidden-value ::= "true" | "false"
+qwen-fn-1-hidden-param ::= "<parameter=hidden>\n" qwen-fn-1-hidden-value "\n</parameter>\n"
+qwen-fn-1-mode-value ::= "fast" | "full"
+qwen-fn-1-mode-param ::= "<parameter=mode>\n" qwen-fn-1-mode-value "\n</parameter>\n"
+qwen-fn-1-call ::= "<function=glob>\n" qwen-fn-1-pattern-param (qwen-fn-1-limit-param)? (qwen-fn-1-hidden-param)? (qwen-fn-1-mode-param)? "</function>\n"
+qwen-fn-2-text-value ::= value-text
+qwen-fn-2-text-param ::= "<parameter=text>\n" qwen-fn-2-text-value "\n</parameter>\n"
+qwen-fn-2-choice-value ::= "a" | "b c" | "<x>"
+qwen-fn-2-choice-param ::= "<parameter=choice>\n" qwen-fn-2-choice-value "\n</parameter>\n"
+qwen-fn-2-untyped-choice-value ::= "on" | "off"
+qwen-fn-2-untyped-choice-param ::= "<parameter=untyped_choice>\n" qwen-fn-2-untyped-choice-value "\n</parameter>\n"
+qwen-fn-2-int-value ::= json-number
+qwen-fn-2-int-param ::= "<parameter=int>\n" qwen-fn-2-int-value "\n</parameter>\n"
+qwen-fn-2-num-value ::= json-number
+qwen-fn-2-num-param ::= "<parameter=num>\n" qwen-fn-2-num-value "\n</parameter>\n"
+qwen-fn-2-flag-value ::= "true" | "false"
+qwen-fn-2-flag-param ::= "<parameter=flag>\n" qwen-fn-2-flag-value "\n</parameter>\n"
+qwen-fn-2-nothing-value ::= "null"
+qwen-fn-2-nothing-param ::= "<parameter=nothing>\n" qwen-fn-2-nothing-value "\n</parameter>\n"
+qwen-fn-2-list-value ::= json-array
+qwen-fn-2-list-param ::= "<parameter=list>\n" qwen-fn-2-list-value "\n</parameter>\n"
+qwen-fn-2-map-value ::= json-object
+qwen-fn-2-map-param ::= "<parameter=map>\n" qwen-fn-2-map-value "\n</parameter>\n"
+qwen-fn-2-any-value ::= value-text
+qwen-fn-2-any-param ::= "<parameter=any>\n" qwen-fn-2-any-value "\n</parameter>\n"
+qwen-fn-2-odd-value ::= value-text
+qwen-fn-2-odd-param ::= "<parameter=odd>\n" qwen-fn-2-odd-value "\n</parameter>\n"
+qwen-fn-2-maybe-text-value ::= value-text
+qwen-fn-2-maybe-text-param ::= "<parameter=maybe_text>\n" qwen-fn-2-maybe-text-value "\n</parameter>\n"
+qwen-fn-2-maybe-choice-value ::= "x" | "y"
+qwen-fn-2-maybe-choice-param ::= "<parameter=maybe_choice>\n" qwen-fn-2-maybe-choice-value "\n</parameter>\n"
+qwen-fn-2-call ::= "<function=every_kind>\n" qwen-fn-2-text-param (qwen-fn-2-choice-param)? (qwen-fn-2-untyped-choice-param)? qwen-fn-2-int-param (qwen-fn-2-num-param)? (qwen-fn-2-flag-param)? (qwen-fn-2-nothing-param)? (qwen-fn-2-list-param)? (qwen-fn-2-map-param)? (qwen-fn-2-any-param)? (qwen-fn-2-odd-param)? (qwen-fn-2-maybe-text-param)? (qwen-fn-2-maybe-choice-param)? "</function>\n"
+## lark Ministral3 Schema
+start: call (open_t call)*
+open_t: "[TOOL_CALLS]"
+args_t: "[ARGS]"
+WS: /[ \t\n\r]+/
+NUMBER: /-?([0-9]|[1-9][0-9]*)(\.[0-9]+)?([eE][+\-]?[0-9]+)?/
+IDENT: /[A-Za-z_][A-Za-z0-9_\-]*/
+call: c0 | c1 | c2
+c0: "write_file" args_t %json {"type":"object","properties":{"path":{"type":"string"},"content":{"type":"string"}},"required":["path","content"],"x-guidance":{"coerce_one_of":true,"lenient":true}} WS?
+c1: "glob" args_t %json {"type":"object","properties":{"pattern":{"type":"string"},"limit":{"type":"integer"},"hidden":{"type":"boolean"},"mode":{"type":"string","enum":["fast","full"]}},"required":["pattern"],"x-guidance":{"coerce_one_of":true,"lenient":true}} WS?
+c2: "every_kind" args_t %json {"type":"object","properties":{"text":{"type":"string"},"choice":{"type":"string","enum":["a","b c","<x>"]},"untyped_choice":{"enum":["on","off"]},"int":{"type":"integer"},"num":{"type":"number"},"flag":{"type":"boolean"},"nothing":{"type":"null"},"list":{"type":"array","items":{"type":"string"}},"map":{"type":"object","properties":{"k":{"type":"integer"}}},"any":{},"odd":{"type":"foo"},"maybe_text":{"type":["string","null"]},"maybe_choice":{"type":["string","null"],"enum":["x","y"]}},"required":["text","int"],"x-guidance":{"coerce_one_of":true,"lenient":true}} WS?
+
+## lark Ministral3 Generic
+start: call (open_t call)*
+open_t: "[TOOL_CALLS]"
+args_t: "[ARGS]"
+WS: /[ \t\n\r]+/
+NUMBER: /-?([0-9]|[1-9][0-9]*)(\.[0-9]+)?([eE][+\-]?[0-9]+)?/
+IDENT: /[A-Za-z_][A-Za-z0-9_\-]*/
+JSTRING: /"([^"\\]|\\(["\\\/bfnrt]|u[0-9a-fA-F]{4}))*"/
+jvalue: jobject | jarray | JSTRING | NUMBER | "true" | "false" | "null"
+jobject: "{" WS? (jmember (WS? "," WS? jmember)*)? WS? "}"
+jmember: JSTRING WS? ":" WS? jvalue
+jarray: "[" WS? (jvalue (WS? "," WS? jvalue)*)? WS? "]"
+call: name args_t jobject WS?
+name: "write_file" | "glob" | "every_kind"
+
+## gbnf Ministral3
+root ::= ministral-call+
+ministral-call ::= "[TOOL_CALLS]" tool-name "[ARGS]" object ws
+tool-name ::= "write_file" | "glob" | "every_kind"
+object ::= "{" ws (member (ws "," ws member)*)? ws "}"
+member ::= string ws ":" ws value
+array ::= "[" ws (value (ws "," ws value)*)? ws "]"
+value ::= object | array | string | number | "true" | "false" | "null"
+string ::= "\"" characters "\""
+characters ::= ([^"\\] | "\\" escape)*
+escape ::= ["\\/bfnrt] | "u" [0-9a-fA-F] [0-9a-fA-F] [0-9a-fA-F] [0-9a-fA-F]
+number ::= "-"? ([0-9] | [1-9] [0-9]*) ("." [0-9]+)? ([eE] [+-]? [0-9]+)?
+ws ::= [ \t\n\r]*
+
+## lark Lfm2 Schema
+start: "[" call ("," WS? call)* "]" end_t WS?
+end_t: (<[256]> | "<|tool_call_end|>")
+WS: /[ \t\n\r]+/
+NUMBER: /-?([0-9]|[1-9][0-9]*)(\.[0-9]+)?([eE][+\-]?[0-9]+)?/
+IDENT: /[A-Za-z_][A-Za-z0-9_\-]*/
+call: c0 | c1 | c2
+XN0: /[A-Za-z_][A-Za-z0-9_\-]*/ & ~/(path|content)/
+c0_more: ("," WS? XN0 WS? "=" WS? %json {})*
+c0_first: XN0 WS? "=" WS? %json {} c0_more
+c0_r1: "," WS? "content" WS? "=" WS? %json {"type":"string","x-guidance":{"coerce_one_of":true,"lenient":true}} c0_more
+c0_s1: "content" WS? "=" WS? %json {"type":"string","x-guidance":{"coerce_one_of":true,"lenient":true}} c0_more
+c0_r0: "," WS? "path" WS? "=" WS? %json {"type":"string","x-guidance":{"coerce_one_of":true,"lenient":true}} c0_r1
+c0_s0: "path" WS? "=" WS? %json {"type":"string","x-guidance":{"coerce_one_of":true,"lenient":true}} c0_r1
+c0: "write_file" "(" WS? c0_s0 WS? ")"
+XN1: /[A-Za-z_][A-Za-z0-9_\-]*/ & ~/(pattern|limit|hidden|mode)/
+c1_more: ("," WS? XN1 WS? "=" WS? %json {})*
+c1_first: XN1 WS? "=" WS? %json {} c1_more
+c1_r3: "," WS? "mode" WS? "=" WS? %json {"type":"string","enum":["fast","full"],"x-guidance":{"coerce_one_of":true,"lenient":true}} c1_more | c1_more
+c1_s3: "mode" WS? "=" WS? %json {"type":"string","enum":["fast","full"],"x-guidance":{"coerce_one_of":true,"lenient":true}} c1_more | c1_first?
+c1_r2: "," WS? "hidden" WS? "=" WS? %json {"type":"boolean","x-guidance":{"coerce_one_of":true,"lenient":true}} c1_r3 | c1_r3
+c1_s2: "hidden" WS? "=" WS? %json {"type":"boolean","x-guidance":{"coerce_one_of":true,"lenient":true}} c1_r3 | c1_s3
+c1_r1: "," WS? "limit" WS? "=" WS? %json {"type":"integer","x-guidance":{"coerce_one_of":true,"lenient":true}} c1_r2 | c1_r2
+c1_s1: "limit" WS? "=" WS? %json {"type":"integer","x-guidance":{"coerce_one_of":true,"lenient":true}} c1_r2 | c1_s2
+c1_r0: "," WS? "pattern" WS? "=" WS? %json {"type":"string","x-guidance":{"coerce_one_of":true,"lenient":true}} c1_r1
+c1_s0: "pattern" WS? "=" WS? %json {"type":"string","x-guidance":{"coerce_one_of":true,"lenient":true}} c1_r1
+c1: "glob" "(" WS? c1_s0 WS? ")"
+XN2: /[A-Za-z_][A-Za-z0-9_\-]*/ & ~/(text|choice|untyped_choice|int|num|flag|nothing|list|map|any|odd|maybe_text|maybe_choice)/
+c2_more: ("," WS? XN2 WS? "=" WS? %json {})*
+c2_first: XN2 WS? "=" WS? %json {} c2_more
+c2_r12: "," WS? "maybe_choice" WS? "=" WS? %json {"type":["string","null"],"enum":["x","y"],"x-guidance":{"coerce_one_of":true,"lenient":true}} c2_more | c2_more
+c2_s12: "maybe_choice" WS? "=" WS? %json {"type":["string","null"],"enum":["x","y"],"x-guidance":{"coerce_one_of":true,"lenient":true}} c2_more | c2_first?
+c2_r11: "," WS? "maybe_text" WS? "=" WS? %json {"type":["string","null"],"x-guidance":{"coerce_one_of":true,"lenient":true}} c2_r12 | c2_r12
+c2_s11: "maybe_text" WS? "=" WS? %json {"type":["string","null"],"x-guidance":{"coerce_one_of":true,"lenient":true}} c2_r12 | c2_s12
+c2_r10: "," WS? "odd" WS? "=" WS? %json {"type":"foo","x-guidance":{"coerce_one_of":true,"lenient":true}} c2_r11 | c2_r11
+c2_s10: "odd" WS? "=" WS? %json {"type":"foo","x-guidance":{"coerce_one_of":true,"lenient":true}} c2_r11 | c2_s11
+c2_r9: "," WS? "any" WS? "=" WS? %json {"x-guidance":{"coerce_one_of":true,"lenient":true}} c2_r10 | c2_r10
+c2_s9: "any" WS? "=" WS? %json {"x-guidance":{"coerce_one_of":true,"lenient":true}} c2_r10 | c2_s10
+c2_r8: "," WS? "map" WS? "=" WS? %json {"type":"object","properties":{"k":{"type":"integer"}},"x-guidance":{"coerce_one_of":true,"lenient":true}} c2_r9 | c2_r9
+c2_s8: "map" WS? "=" WS? %json {"type":"object","properties":{"k":{"type":"integer"}},"x-guidance":{"coerce_one_of":true,"lenient":true}} c2_r9 | c2_s9
+c2_r7: "," WS? "list" WS? "=" WS? %json {"type":"array","items":{"type":"string"},"x-guidance":{"coerce_one_of":true,"lenient":true}} c2_r8 | c2_r8
+c2_s7: "list" WS? "=" WS? %json {"type":"array","items":{"type":"string"},"x-guidance":{"coerce_one_of":true,"lenient":true}} c2_r8 | c2_s8
+c2_r6: "," WS? "nothing" WS? "=" WS? %json {"type":"null","x-guidance":{"coerce_one_of":true,"lenient":true}} c2_r7 | c2_r7
+c2_s6: "nothing" WS? "=" WS? %json {"type":"null","x-guidance":{"coerce_one_of":true,"lenient":true}} c2_r7 | c2_s7
+c2_r5: "," WS? "flag" WS? "=" WS? %json {"type":"boolean","x-guidance":{"coerce_one_of":true,"lenient":true}} c2_r6 | c2_r6
+c2_s5: "flag" WS? "=" WS? %json {"type":"boolean","x-guidance":{"coerce_one_of":true,"lenient":true}} c2_r6 | c2_s6
+c2_r4: "," WS? "num" WS? "=" WS? %json {"type":"number","x-guidance":{"coerce_one_of":true,"lenient":true}} c2_r5 | c2_r5
+c2_s4: "num" WS? "=" WS? %json {"type":"number","x-guidance":{"coerce_one_of":true,"lenient":true}} c2_r5 | c2_s5
+c2_r3: "," WS? "int" WS? "=" WS? %json {"type":"integer","x-guidance":{"coerce_one_of":true,"lenient":true}} c2_r4
+c2_s3: "int" WS? "=" WS? %json {"type":"integer","x-guidance":{"coerce_one_of":true,"lenient":true}} c2_r4
+c2_r2: "," WS? "untyped_choice" WS? "=" WS? %json {"enum":["on","off"],"x-guidance":{"coerce_one_of":true,"lenient":true}} c2_r3 | c2_r3
+c2_s2: "untyped_choice" WS? "=" WS? %json {"enum":["on","off"],"x-guidance":{"coerce_one_of":true,"lenient":true}} c2_r3 | c2_s3
+c2_r1: "," WS? "choice" WS? "=" WS? %json {"type":"string","enum":["a","b c","<x>"],"x-guidance":{"coerce_one_of":true,"lenient":true}} c2_r2 | c2_r2
+c2_s1: "choice" WS? "=" WS? %json {"type":"string","enum":["a","b c","<x>"],"x-guidance":{"coerce_one_of":true,"lenient":true}} c2_r2 | c2_s2
+c2_r0: "," WS? "text" WS? "=" WS? %json {"type":"string","x-guidance":{"coerce_one_of":true,"lenient":true}} c2_r1
+c2_s0: "text" WS? "=" WS? %json {"type":"string","x-guidance":{"coerce_one_of":true,"lenient":true}} c2_r1
+c2: "every_kind" "(" WS? c2_s0 WS? ")"
+
+## lark Lfm2 Generic
+start: "[" call ("," WS? call)* "]" end_t WS?
+end_t: (<[256]> | "<|tool_call_end|>")
+WS: /[ \t\n\r]+/
+NUMBER: /-?([0-9]|[1-9][0-9]*)(\.[0-9]+)?([eE][+\-]?[0-9]+)?/
+IDENT: /[A-Za-z_][A-Za-z0-9_\-]*/
+JSTRING: /"([^"\\]|\\(["\\\/bfnrt]|u[0-9a-fA-F]{4}))*"/
+jvalue: jobject | jarray | JSTRING | NUMBER | "true" | "false" | "null"
+jobject: "{" WS? (jmember (WS? "," WS? jmember)*)? WS? "}"
+jmember: JSTRING WS? ":" WS? jvalue
+jarray: "[" WS? (jvalue (WS? "," WS? jvalue)*)? WS? "]"
+call: name "(" WS? kwargs? WS? ")"
+kwargs: kwarg ("," WS? kwarg)*
+kwarg: IDENT WS? "=" WS? jvalue
+name: "write_file" | "glob" | "every_kind"
+
+## gbnf Lfm2
+root ::= "<|tool_call_start|>" "[" lfm-call ("," ws lfm-call)* "]" "<|tool_call_end|>" ws
+lfm-call ::= tool-name "(" ws (kwarg ("," ws kwarg)*)? ws ")"
+kwarg ::= identifier ws "=" ws value
+tool-name ::= "write_file" | "glob" | "every_kind"
+identifier ::= [A-Za-z_][A-Za-z0-9_-]*
+object ::= "{" ws (member (ws "," ws member)*)? ws "}"
+member ::= string ws ":" ws value
+array ::= "[" ws (value (ws "," ws value)*)? ws "]"
+value ::= object | array | string | number | "true" | "false" | "null"
+string ::= "\"" characters "\""
+characters ::= ([^"\\] | "\\" escape)*
+escape ::= ["\\/bfnrt] | "u" [0-9a-fA-F] [0-9a-fA-F] [0-9a-fA-F] [0-9a-fA-F]
+number ::= "-"? ([0-9] | [1-9] [0-9]*) ("." [0-9]+)? ([eE] [+-]? [0-9]+)?
+ws ::= [ \t\n\r]*
+
+## lark FunctionGemma Schema
+start: call (open_t call)*
+open_t: (<[258]> | "<start_function_call>")
+end_t: (<[256]> | "<end_function_call>")
+esc_t: (<[257]> | "<escape>")
+esc_text: ESC_TEXT (<[257]> | "<escape>")
+ESC_TEXT: /(?s:.*)/ & ~/(?s:.*)<escape>(?s:.*)/
+WS: /[ \t\n\r]+/
+NUMBER: /-?([0-9]|[1-9][0-9]*)(\.[0-9]+)?([eE][+\-]?[0-9]+)?/
+IDENT: /[A-Za-z_][A-Za-z0-9_\-]*/
+call: c0 | c1 | c2
+XN0: /[A-Za-z_][A-Za-z0-9_\-]*/ & ~/(path|content)/
+c0_more: ("," WS? XN0 WS? ":" WS? esc_t esc_text)*
+c0_first: XN0 WS? ":" WS? esc_t esc_text c0_more
+c0_r1: "," WS? "content" WS? ":" WS? esc_t esc_text c0_more
+c0_s1: "content" WS? ":" WS? esc_t esc_text c0_more
+c0_r0: "," WS? "path" WS? ":" WS? esc_t esc_text c0_r1
+c0_s0: "path" WS? ":" WS? esc_t esc_text c0_r1
+c0: "call:" "write_file" "{" WS? c0_s0 WS? "}" end_t WS?
+XN1: /[A-Za-z_][A-Za-z0-9_\-]*/ & ~/(pattern|limit|hidden|mode)/
+c1_more: ("," WS? XN1 WS? ":" WS? esc_t esc_text)*
+c1_first: XN1 WS? ":" WS? esc_t esc_text c1_more
+c1_r3: "," WS? "mode" WS? ":" WS? esc_t ("fast" | "full") esc_t c1_more | c1_more
+c1_s3: "mode" WS? ":" WS? esc_t ("fast" | "full") esc_t c1_more | c1_first?
+c1_r2: "," WS? "hidden" WS? ":" WS? esc_t ("true" | "false") esc_t c1_r3 | c1_r3
+c1_s2: "hidden" WS? ":" WS? esc_t ("true" | "false") esc_t c1_r3 | c1_s3
+c1_r1: "," WS? "limit" WS? ":" WS? esc_t NUMBER esc_t c1_r2 | c1_r2
+c1_s1: "limit" WS? ":" WS? esc_t NUMBER esc_t c1_r2 | c1_s2
+c1_r0: "," WS? "pattern" WS? ":" WS? esc_t esc_text c1_r1
+c1_s0: "pattern" WS? ":" WS? esc_t esc_text c1_r1
+c1: "call:" "glob" "{" WS? c1_s0 WS? "}" end_t WS?
+XN2: /[A-Za-z_][A-Za-z0-9_\-]*/ & ~/(text|choice|untyped_choice|int|num|flag|nothing|list|map|any|odd|maybe_text|maybe_choice)/
+c2_more: ("," WS? XN2 WS? ":" WS? esc_t esc_text)*
+c2_first: XN2 WS? ":" WS? esc_t esc_text c2_more
+c2_r12: "," WS? "maybe_choice" WS? ":" WS? esc_t ("x" | "y") esc_t c2_more | c2_more
+c2_s12: "maybe_choice" WS? ":" WS? esc_t ("x" | "y") esc_t c2_more | c2_first?
+c2_r11: "," WS? "maybe_text" WS? ":" WS? esc_t esc_text c2_r12 | c2_r12
+c2_s11: "maybe_text" WS? ":" WS? esc_t esc_text c2_r12 | c2_s12
+c2_r10: "," WS? "odd" WS? ":" WS? esc_t esc_text c2_r11 | c2_r11
+c2_s10: "odd" WS? ":" WS? esc_t esc_text c2_r11 | c2_s11
+c2_r9: "," WS? "any" WS? ":" WS? esc_t esc_text c2_r10 | c2_r10
+c2_s9: "any" WS? ":" WS? esc_t esc_text c2_r10 | c2_s10
+c2_r8: "," WS? "map" WS? ":" WS? esc_t %json {"type":"object","properties":{"k":{"type":"integer"}},"x-guidance":{"coerce_one_of":true,"lenient":true}} esc_t c2_r9 | c2_r9
+c2_s8: "map" WS? ":" WS? esc_t %json {"type":"object","properties":{"k":{"type":"integer"}},"x-guidance":{"coerce_one_of":true,"lenient":true}} esc_t c2_r9 | c2_s9
+c2_r7: "," WS? "list" WS? ":" WS? esc_t %json {"type":"array","items":{"type":"string"},"x-guidance":{"coerce_one_of":true,"lenient":true}} esc_t c2_r8 | c2_r8
+c2_s7: "list" WS? ":" WS? esc_t %json {"type":"array","items":{"type":"string"},"x-guidance":{"coerce_one_of":true,"lenient":true}} esc_t c2_r8 | c2_s8
+c2_r6: "," WS? "nothing" WS? ":" WS? esc_t "null" esc_t c2_r7 | c2_r7
+c2_s6: "nothing" WS? ":" WS? esc_t "null" esc_t c2_r7 | c2_s7
+c2_r5: "," WS? "flag" WS? ":" WS? esc_t ("true" | "false") esc_t c2_r6 | c2_r6
+c2_s5: "flag" WS? ":" WS? esc_t ("true" | "false") esc_t c2_r6 | c2_s6
+c2_r4: "," WS? "num" WS? ":" WS? esc_t NUMBER esc_t c2_r5 | c2_r5
+c2_s4: "num" WS? ":" WS? esc_t NUMBER esc_t c2_r5 | c2_s5
+c2_r3: "," WS? "int" WS? ":" WS? esc_t NUMBER esc_t c2_r4
+c2_s3: "int" WS? ":" WS? esc_t NUMBER esc_t c2_r4
+c2_r2: "," WS? "untyped_choice" WS? ":" WS? esc_t ("on" | "off") esc_t c2_r3 | c2_r3
+c2_s2: "untyped_choice" WS? ":" WS? esc_t ("on" | "off") esc_t c2_r3 | c2_s3
+c2_r1: "," WS? "choice" WS? ":" WS? esc_t ("a" | "b c" | "<x>") esc_t c2_r2 | c2_r2
+c2_s1: "choice" WS? ":" WS? esc_t ("a" | "b c" | "<x>") esc_t c2_r2 | c2_s2
+c2_r0: "," WS? "text" WS? ":" WS? esc_t esc_text c2_r1
+c2_s0: "text" WS? ":" WS? esc_t esc_text c2_r1
+c2: "call:" "every_kind" "{" WS? c2_s0 WS? "}" end_t WS?
+
+## lark FunctionGemma Generic
+start: call (open_t call)*
+open_t: (<[258]> | "<start_function_call>")
+end_t: (<[256]> | "<end_function_call>")
+esc_t: (<[257]> | "<escape>")
+esc_text: ESC_TEXT (<[257]> | "<escape>")
+ESC_TEXT: /(?s:.*)/ & ~/(?s:.*)<escape>(?s:.*)/
+WS: /[ \t\n\r]+/
+NUMBER: /-?([0-9]|[1-9][0-9]*)(\.[0-9]+)?([eE][+\-]?[0-9]+)?/
+IDENT: /[A-Za-z_][A-Za-z0-9_\-]*/
+call: "call:" name "{" WS? members? WS? "}" end_t WS?
+members: member ("," WS? member)*
+member: IDENT WS? ":" WS? esc_t esc_text
+name: "write_file" | "glob" | "every_kind"
+
+## gbnf FunctionGemma
+root ::= gemma-fn-call+
+gemma-fn-call ::= "<start_function_call>" "call:" tool-name "{" ws (gemma-param ("," ws gemma-param)*)? ws "}" "<end_function_call>" ws
+gemma-param ::= identifier ws ":" ws "<escape>" value-text "<escape>"
+identifier ::= [A-Za-z_][A-Za-z0-9_-]*
+tool-name ::= "write_file" | "glob" | "every_kind"
+ws ::= [ \t\n\r]*
+value-text ::= value-text-0
+value-text-0 ::= [^\x3C] value-text-0 | "<" value-text-1 | ""
+value-text-1 ::= [^\x3Ce] value-text-0 | "<" value-text-1 | "e" value-text-2 | ""
+value-text-2 ::= [^\x3Cs] value-text-0 | "<" value-text-1 | "s" value-text-3 | ""
+value-text-3 ::= [^\x3Cc] value-text-0 | "<" value-text-1 | "c" value-text-4 | ""
+value-text-4 ::= [^\x3Ca] value-text-0 | "<" value-text-1 | "a" value-text-5 | ""
+value-text-5 ::= [^\x3Cp] value-text-0 | "<" value-text-1 | "p" value-text-6 | ""
+value-text-6 ::= [^\x3Ce] value-text-0 | "<" value-text-1 | "e" value-text-7 | ""
+value-text-7 ::= [^\x3C\x3E] value-text-0 | "<" value-text-1 | ""
+
+## lark Gemma4 Schema
+start: one (open_t one)*
+one: "call:" call end_t WS?
+open_t: (<[258]> | "<|tool_call>")
+end_t: (<[256]> | "<tool_call|>")
+q_t: (<[257]> | "<|\"|>")
+gtext: GTEXT (<[257]> | "<|\"|>")
+GTEXT: /(?s:.*)/ & ~/(?s:.*)<\|"\|>(?s:.*)/
+WS: /[ \t\n\r]+/
+NUMBER: /-?([0-9]|[1-9][0-9]*)(\.[0-9]+)?([eE][+\-]?[0-9]+)?/
+IDENT: /[A-Za-z_][A-Za-z0-9_\-]*/
+gvalue: gobject | garray | gstring | NUMBER | "true" | "false" | "null"
+gstring: q_t gtext
+gobject: "{" WS? (gmember ("," WS? gmember)*)? WS? "}"
+gmember: IDENT WS? ":" WS? gvalue
+garray: "[" WS? (gvalue ("," WS? gvalue)*)? WS? "]"
+call: c0 | c1 | c2
+XN0: /[A-Za-z_][A-Za-z0-9_\-]*/ & ~/(path|content)/
+c0_more: ("," WS? XN0 WS? ":" WS? gvalue)*
+c0_first: XN0 WS? ":" WS? gvalue c0_more
+c0_r1: "," WS? "content" WS? ":" WS? gstring c0_more
+c0_s1: "content" WS? ":" WS? gstring c0_more
+c0_r0: "," WS? "path" WS? ":" WS? gstring c0_r1
+c0_s0: "path" WS? ":" WS? gstring c0_r1
+c0: "write_file" "{" WS? c0_s0 WS? "}"
+XN1: /[A-Za-z_][A-Za-z0-9_\-]*/ & ~/(pattern|limit|hidden|mode)/
+c1_more: ("," WS? XN1 WS? ":" WS? gvalue)*
+c1_first: XN1 WS? ":" WS? gvalue c1_more
+c1_r3: "," WS? "mode" WS? ":" WS? (q_t "fast" q_t | q_t "full" q_t) c1_more | c1_more
+c1_s3: "mode" WS? ":" WS? (q_t "fast" q_t | q_t "full" q_t) c1_more | c1_first?
+c1_r2: "," WS? "hidden" WS? ":" WS? ("true" | "false") c1_r3 | c1_r3
+c1_s2: "hidden" WS? ":" WS? ("true" | "false") c1_r3 | c1_s3
+c1_r1: "," WS? "limit" WS? ":" WS? NUMBER c1_r2 | c1_r2
+c1_s1: "limit" WS? ":" WS? NUMBER c1_r2 | c1_s2
+c1_r0: "," WS? "pattern" WS? ":" WS? gstring c1_r1
+c1_s0: "pattern" WS? ":" WS? gstring c1_r1
+c1: "glob" "{" WS? c1_s0 WS? "}"
+XN2: /[A-Za-z_][A-Za-z0-9_\-]*/ & ~/(text|choice|untyped_choice|int|num|flag|nothing|list|map|any|odd|maybe_text|maybe_choice)/
+c2_more: ("," WS? XN2 WS? ":" WS? gvalue)*
+c2_first: XN2 WS? ":" WS? gvalue c2_more
+c2_r12: "," WS? "maybe_choice" WS? ":" WS? (q_t "x" q_t | q_t "y" q_t) c2_more | c2_more
+c2_s12: "maybe_choice" WS? ":" WS? (q_t "x" q_t | q_t "y" q_t) c2_more | c2_first?
+c2_r11: "," WS? "maybe_text" WS? ":" WS? gvalue c2_r12 | c2_r12
+c2_s11: "maybe_text" WS? ":" WS? gvalue c2_r12 | c2_s12
+c2_r10: "," WS? "odd" WS? ":" WS? gvalue c2_r11 | c2_r11
+c2_s10: "odd" WS? ":" WS? gvalue c2_r11 | c2_s11
+c2_r9: "," WS? "any" WS? ":" WS? gvalue c2_r10 | c2_r10
+c2_s9: "any" WS? ":" WS? gvalue c2_r10 | c2_s10
+c2_r8: "," WS? "map" WS? ":" WS? gobject c2_r9 | c2_r9
+c2_s8: "map" WS? ":" WS? gobject c2_r9 | c2_s9
+c2_r7: "," WS? "list" WS? ":" WS? garray c2_r8 | c2_r8
+c2_s7: "list" WS? ":" WS? garray c2_r8 | c2_s8
+c2_r6: "," WS? "nothing" WS? ":" WS? "null" c2_r7 | c2_r7
+c2_s6: "nothing" WS? ":" WS? "null" c2_r7 | c2_s7
+c2_r5: "," WS? "flag" WS? ":" WS? ("true" | "false") c2_r6 | c2_r6
+c2_s5: "flag" WS? ":" WS? ("true" | "false") c2_r6 | c2_s6
+c2_r4: "," WS? "num" WS? ":" WS? NUMBER c2_r5 | c2_r5
+c2_s4: "num" WS? ":" WS? NUMBER c2_r5 | c2_s5
+c2_r3: "," WS? "int" WS? ":" WS? NUMBER c2_r4
+c2_s3: "int" WS? ":" WS? NUMBER c2_r4
+c2_r2: "," WS? "untyped_choice" WS? ":" WS? (q_t "on" q_t | q_t "off" q_t) c2_r3 | c2_r3
+c2_s2: "untyped_choice" WS? ":" WS? (q_t "on" q_t | q_t "off" q_t) c2_r3 | c2_s3
+c2_r1: "," WS? "choice" WS? ":" WS? (q_t "a" q_t | q_t "b c" q_t | q_t "<x>" q_t) c2_r2 | c2_r2
+c2_s1: "choice" WS? ":" WS? (q_t "a" q_t | q_t "b c" q_t | q_t "<x>" q_t) c2_r2 | c2_s2
+c2_r0: "," WS? "text" WS? ":" WS? gstring c2_r1
+c2_s0: "text" WS? ":" WS? gstring c2_r1
+c2: "every_kind" "{" WS? c2_s0 WS? "}"
+
+## lark Gemma4 Generic
+start: one (open_t one)*
+one: "call:" call end_t WS?
+open_t: (<[258]> | "<|tool_call>")
+end_t: (<[256]> | "<tool_call|>")
+q_t: (<[257]> | "<|\"|>")
+gtext: GTEXT (<[257]> | "<|\"|>")
+GTEXT: /(?s:.*)/ & ~/(?s:.*)<\|"\|>(?s:.*)/
+WS: /[ \t\n\r]+/
+NUMBER: /-?([0-9]|[1-9][0-9]*)(\.[0-9]+)?([eE][+\-]?[0-9]+)?/
+IDENT: /[A-Za-z_][A-Za-z0-9_\-]*/
+gvalue: gobject | garray | gstring | NUMBER | "true" | "false" | "null"
+gstring: q_t gtext
+gobject: "{" WS? (gmember ("," WS? gmember)*)? WS? "}"
+gmember: IDENT WS? ":" WS? gvalue
+garray: "[" WS? (gvalue ("," WS? gvalue)*)? WS? "]"
+call: name gobject
+name: "write_file" | "glob" | "every_kind"
+
+## gbnf Gemma4
+root ::= gemma4-call+
+gemma4-call ::= "<|tool_call>" "call:" tool-name gemma4-object "<tool_call|>" ws
+gemma4-object ::= "{" ws (gemma4-member ("," ws gemma4-member)*)? ws "}"
+gemma4-member ::= identifier ws ":" ws gemma4-value
+gemma4-array ::= "[" ws (gemma4-value ("," ws gemma4-value)*)? ws "]"
+gemma4-value ::= gemma4-object | gemma4-array | gemma4-string | number | "true" | "false" | "null"
+gemma4-string ::= "<|\"|>" gemma4-text "<|\"|>"
+identifier ::= [A-Za-z_][A-Za-z0-9_-]*
+tool-name ::= "write_file" | "glob" | "every_kind"
+number ::= "-"? ([0-9] | [1-9] [0-9]*) ("." [0-9]+)? ([eE] [+-]? [0-9]+)?
+ws ::= [ \t\n\r]*
+gemma4-text ::= gemma4-text-0
+gemma4-text-0 ::= [^\x3C] gemma4-text-0 | "<" gemma4-text-1 | ""
+gemma4-text-1 ::= [^\x3C\x7C] gemma4-text-0 | "<" gemma4-text-1 | "|" gemma4-text-2 | ""
+gemma4-text-2 ::= [^\x22\x3C] gemma4-text-0 | "\"" gemma4-text-3 | "<" gemma4-text-1 | ""
+gemma4-text-3 ::= [^\x3C\x7C] gemma4-text-0 | "<" gemma4-text-1 | "|" gemma4-text-4 | ""
+gemma4-text-4 ::= [^\x3C\x3E] gemma4-text-0 | "<" gemma4-text-1 | ""
+
+## lark Inkling Schema
+start: call (more call)* stop_t?
+more: header_t name_t? json_t
+header_t: (<[256]> | "<|message_model|>")
+json_t: (<[257]> | "<|content_invoke_tool_json|>")
+end_t: (<[258]> | "<|end_message|>")
+stop_t: (<[259]> | "<|content_model_end_sampling|>")
+name_t: "write_file" | "glob" | "every_kind"
+WS: /[ \t\n\r]+/
+NUMBER: /-?([0-9]|[1-9][0-9]*)(\.[0-9]+)?([eE][+\-]?[0-9]+)?/
+IDENT: /[A-Za-z_][A-Za-z0-9_\-]*/
+head: "{\"name\":"
+mid: ",\"args\":"
+tail: "}" end_t
+call: c0 | c1 | c2
+c0: head "\"write_file\"" mid %json {"type":"object","properties":{"path":{"type":"string"},"content":{"type":"string"}},"required":["path","content"],"x-guidance":{"coerce_one_of":true,"lenient":true}} tail
+c1: head "\"glob\"" mid %json {"type":"object","properties":{"pattern":{"type":"string"},"limit":{"type":"integer"},"hidden":{"type":"boolean"},"mode":{"type":"string","enum":["fast","full"]}},"required":["pattern"],"x-guidance":{"coerce_one_of":true,"lenient":true}} tail
+c2: head "\"every_kind\"" mid %json {"type":"object","properties":{"text":{"type":"string"},"choice":{"type":"string","enum":["a","b c","<x>"]},"untyped_choice":{"enum":["on","off"]},"int":{"type":"integer"},"num":{"type":"number"},"flag":{"type":"boolean"},"nothing":{"type":"null"},"list":{"type":"array","items":{"type":"string"}},"map":{"type":"object","properties":{"k":{"type":"integer"}}},"any":{},"odd":{"type":"foo"},"maybe_text":{"type":["string","null"]},"maybe_choice":{"type":["string","null"],"enum":["x","y"]}},"required":["text","int"],"x-guidance":{"coerce_one_of":true,"lenient":true}} tail
+
+## lark Inkling Generic
+start: call (more call)* stop_t?
+more: header_t name_t? json_t
+header_t: (<[256]> | "<|message_model|>")
+json_t: (<[257]> | "<|content_invoke_tool_json|>")
+end_t: (<[258]> | "<|end_message|>")
+stop_t: (<[259]> | "<|content_model_end_sampling|>")
+name_t: "write_file" | "glob" | "every_kind"
+WS: /[ \t\n\r]+/
+NUMBER: /-?([0-9]|[1-9][0-9]*)(\.[0-9]+)?([eE][+\-]?[0-9]+)?/
+IDENT: /[A-Za-z_][A-Za-z0-9_\-]*/
+JSTRING: /"([^"\\]|\\(["\\\/bfnrt]|u[0-9a-fA-F]{4}))*"/
+jvalue: jobject | jarray | JSTRING | NUMBER | "true" | "false" | "null"
+jobject: "{" WS? (jmember (WS? "," WS? jmember)*)? WS? "}"
+jmember: JSTRING WS? ":" WS? jvalue
+jarray: "[" WS? (jvalue (WS? "," WS? jvalue)*)? WS? "]"
+head: "{\"name\":"
+mid: ",\"args\":"
+tail: "}" end_t
+call: head name mid jobject tail
+name: "\"write_file\"" | "\"glob\"" | "\"every_kind\""
+
+## gbnf Inkling
+root ::= inkling-call inkling-next* "<|content_model_end_sampling|>"?
+inkling-call ::= "<|content_invoke_tool_json|>" "{\"name\":" json-tool-name ",\"args\":" object "}" "<|end_message|>"
+inkling-next ::= "<|message_model|>" tool-name? inkling-call
+tool-name ::= "write_file" | "glob" | "every_kind"
+json-tool-name ::= "\"write_file\"" | "\"glob\"" | "\"every_kind\""
+object ::= "{" ws (member (ws "," ws member)*)? ws "}"
+member ::= string ws ":" ws value
+array ::= "[" ws (value (ws "," ws value)*)? ws "]"
+value ::= object | array | string | number | "true" | "false" | "null"
+string ::= "\"" characters "\""
+characters ::= ([^"\\] | "\\" escape)*
+escape ::= ["\\/bfnrt] | "u" [0-9a-fA-F] [0-9a-fA-F] [0-9a-fA-F] [0-9a-fA-F]
+number ::= "-"? ([0-9] | [1-9] [0-9]*) ("." [0-9]+)? ([eE] [+-]? [0-9]+)?
+ws ::= [ \t\n\r]*
+
+## lark Flint Schema
+start: one (WS? open_t one)* WS?
+one: WS? call WS? close_t
+open_t: "<tool_call>"
+close_t: "</tool_call>"
+ko_t: "<arg_key>"
+kc_t: "</arg_key>"
+vo_t: "<arg_value>"
+vc_t: "</arg_value>"
+call: c0 | c1 | c2
+text_value[suffix="</arg_value>"]: TEXT_VALUE
+TEXT_VALUE: /(?s:.*)/ & ~/(?s:.*)<\/arg_value>(?s:.*)/
+WS: /[ \t\n\r]+/
+NUMBER: /-?([0-9]|[1-9][0-9]*)(\.[0-9]+)?([eE][+\-]?[0-9]+)?/
+IDENT: /[A-Za-z_][A-Za-z0-9_\-]*/
+XN0: /[A-Za-z_][A-Za-z0-9_\-]*/ & ~/(path|content)/
+c0_opt: ko_t XN0 kc_t WS? vo_t text_value
+c0: "write_file" ko_t "path" kc_t WS? vo_t text_value WS? ko_t "content" kc_t WS? vo_t text_value (WS? c0_opt)*
+XN1: /[A-Za-z_][A-Za-z0-9_\-]*/ & ~/(pattern|limit|hidden|mode)/
+c1_opt: ko_t "limit" kc_t WS? vo_t NUMBER vc_t | ko_t "hidden" kc_t WS? vo_t ("true" | "false") vc_t | ko_t "mode" kc_t WS? vo_t ("fast" | "full") vc_t | ko_t XN1 kc_t WS? vo_t text_value
+c1: "glob" ko_t "pattern" kc_t WS? vo_t text_value (WS? c1_opt)*
+XN2: /[A-Za-z_][A-Za-z0-9_\-]*/ & ~/(text|choice|untyped_choice|int|num|flag|nothing|list|map|any|odd|maybe_text|maybe_choice)/
+c2_opt: ko_t "choice" kc_t WS? vo_t ("a" | "b c" | "<x>") vc_t | ko_t "untyped_choice" kc_t WS? vo_t ("on" | "off") vc_t | ko_t "num" kc_t WS? vo_t NUMBER vc_t | ko_t "flag" kc_t WS? vo_t ("true" | "false") vc_t | ko_t "nothing" kc_t WS? vo_t "null" vc_t | ko_t "list" kc_t WS? vo_t %json {"type":"array","items":{"type":"string"},"x-guidance":{"coerce_one_of":true,"lenient":true}} vc_t | ko_t "map" kc_t WS? vo_t %json {"type":"object","properties":{"k":{"type":"integer"}},"x-guidance":{"coerce_one_of":true,"lenient":true}} vc_t | ko_t "any" kc_t WS? vo_t text_value | ko_t "odd" kc_t WS? vo_t text_value | ko_t "maybe_text" kc_t WS? vo_t text_value | ko_t "maybe_choice" kc_t WS? vo_t ("x" | "y") vc_t | ko_t XN2 kc_t WS? vo_t text_value
+c2: "every_kind" ko_t "text" kc_t WS? vo_t text_value WS? ko_t "int" kc_t WS? vo_t NUMBER vc_t (WS? c2_opt)*
+
+## lark Flint Generic
+start: one (WS? open_t one)* WS?
+one: WS? call WS? close_t
+open_t: "<tool_call>"
+close_t: "</tool_call>"
+ko_t: "<arg_key>"
+kc_t: "</arg_key>"
+vo_t: "<arg_value>"
+vc_t: "</arg_value>"
+call: c0 | c1 | c2
+text_value[suffix="</arg_value>"]: TEXT_VALUE
+TEXT_VALUE: /(?s:.*)/ & ~/(?s:.*)<\/arg_value>(?s:.*)/
+WS: /[ \t\n\r]+/
+NUMBER: /-?([0-9]|[1-9][0-9]*)(\.[0-9]+)?([eE][+\-]?[0-9]+)?/
+IDENT: /[A-Za-z_][A-Za-z0-9_\-]*/
+JSTRING: /"([^"\\]|\\(["\\\/bfnrt]|u[0-9a-fA-F]{4}))*"/
+jvalue: jobject | jarray | JSTRING | NUMBER | "true" | "false" | "null"
+jobject: "{" WS? (jmember (WS? "," WS? jmember)*)? WS? "}"
+jmember: JSTRING WS? ":" WS? jvalue
+jarray: "[" WS? (jvalue (WS? "," WS? jvalue)*)? WS? "]"
+c0: "write_file" ko_t "path" kc_t WS? vo_t text_value WS? ko_t "content" kc_t WS? vo_t text_value
+c1_opt: ko_t "limit" kc_t WS? vo_t NUMBER vc_t | ko_t "hidden" kc_t WS? vo_t ("true" | "false") vc_t | ko_t "mode" kc_t WS? vo_t ("fast" | "full") vc_t
+c1: "glob" ko_t "pattern" kc_t WS? vo_t text_value (WS? c1_opt)*
+c2_opt: ko_t "choice" kc_t WS? vo_t ("a" | "b c" | "<x>") vc_t | ko_t "untyped_choice" kc_t WS? vo_t ("on" | "off") vc_t | ko_t "num" kc_t WS? vo_t NUMBER vc_t | ko_t "flag" kc_t WS? vo_t ("true" | "false") vc_t | ko_t "nothing" kc_t WS? vo_t "null" vc_t | ko_t "list" kc_t WS? vo_t jarray vc_t | ko_t "map" kc_t WS? vo_t jobject vc_t | ko_t "any" kc_t WS? vo_t text_value | ko_t "odd" kc_t WS? vo_t text_value | ko_t "maybe_text" kc_t WS? vo_t text_value | ko_t "maybe_choice" kc_t WS? vo_t ("x" | "y") vc_t
+c2: "every_kind" ko_t "text" kc_t WS? vo_t text_value WS? ko_t "int" kc_t WS? vo_t NUMBER vc_t (WS? c2_opt)*
+
+## gbnf Flint
+root ::= call (ws call)* ws
+call ::= "<tool_call>" ws tool-alt ws "</tool_call>"
+tool-alt ::= flint-0-call | flint-1-call | flint-2-call
+json-string ::= "\"" json-characters "\""
+json-characters ::= ([^"\\] | "\\" json-escape)*
+json-escape ::= ["\\/bfnrt] | "u" [0-9a-fA-F] [0-9a-fA-F] [0-9a-fA-F] [0-9a-fA-F]
+json-number ::= "-"? ([0-9] | [1-9] [0-9]*) ("." [0-9]+)? ([eE] [+-]? [0-9]+)?
+json-array ::= "[" ws (json-value (ws "," ws json-value)*)? ws "]"
+json-member ::= json-string ws ":" ws json-value
+json-object ::= "{" ws (json-member (ws "," ws json-member)*)? ws "}"
+json-value ::= json-object | json-array | json-string | json-number | "true" | "false" | "null"
+ws ::= [ \t\n\r]*
+value-text ::= value-text-0
+value-text-0 ::= [^\x3C] value-text-0 | "<" value-text-1 | ""
+value-text-1 ::= [^\x2F\x3C] value-text-0 | "/" value-text-2 | "<" value-text-1 | ""
+value-text-2 ::= [^\x3Ca] value-text-0 | "<" value-text-1 | "a" value-text-3 | ""
+value-text-3 ::= [^\x3Cr] value-text-0 | "<" value-text-1 | "r" value-text-4 | ""
+value-text-4 ::= [^\x3Cg] value-text-0 | "<" value-text-1 | "g" value-text-5 | ""
+value-text-5 ::= [^\x3C\x5F] value-text-0 | "<" value-text-1 | "_" value-text-6 | ""
+value-text-6 ::= [^\x3Cv] value-text-0 | "<" value-text-1 | "v" value-text-7 | ""
+value-text-7 ::= [^\x3Ca] value-text-0 | "<" value-text-1 | "a" value-text-8 | ""
+value-text-8 ::= [^\x3Cl] value-text-0 | "<" value-text-1 | "l" value-text-9 | ""
+value-text-9 ::= [^\x3Cu] value-text-0 | "<" value-text-1 | "u" value-text-10 | ""
+value-text-10 ::= [^\x3Ce] value-text-0 | "<" value-text-1 | "e" value-text-11 | ""
+value-text-11 ::= [^\x3C\x3E] value-text-0 | "<" value-text-1 | ""
+
+flint-0-path-value ::= value-text
+flint-0-path-param ::= "<arg_key>path</arg_key>" ws "<arg_value>" flint-0-path-value "</arg_value>" ws
+flint-0-content-value ::= value-text
+flint-0-content-param ::= "<arg_key>content</arg_key>" ws "<arg_value>" flint-0-content-value "</arg_value>" ws
+flint-0-call ::= "write_file" flint-0-path-param flint-0-content-param
+flint-1-pattern-value ::= value-text
+flint-1-pattern-param ::= "<arg_key>pattern</arg_key>" ws "<arg_value>" flint-1-pattern-value "</arg_value>" ws
+flint-1-limit-value ::= json-number
+flint-1-limit-param ::= "<arg_key>limit</arg_key>" ws "<arg_value>" flint-1-limit-value "</arg_value>" ws
+flint-1-hidden-value ::= "true" | "false"
+flint-1-hidden-param ::= "<arg_key>hidden</arg_key>" ws "<arg_value>" flint-1-hidden-value "</arg_value>" ws
+flint-1-mode-value ::= "fast" | "full"
+flint-1-mode-param ::= "<arg_key>mode</arg_key>" ws "<arg_value>" flint-1-mode-value "</arg_value>" ws
+flint-1-opt ::= flint-1-limit-param | flint-1-hidden-param | flint-1-mode-param
+flint-1-call ::= "glob" flint-1-pattern-param flint-1-opt*
+flint-2-text-value ::= value-text
+flint-2-text-param ::= "<arg_key>text</arg_key>" ws "<arg_value>" flint-2-text-value "</arg_value>" ws
+flint-2-choice-value ::= "a" | "b c" | "<x>"
+flint-2-choice-param ::= "<arg_key>choice</arg_key>" ws "<arg_value>" flint-2-choice-value "</arg_value>" ws
+flint-2-untyped-choice-value ::= "on" | "off"
+flint-2-untyped-choice-param ::= "<arg_key>untyped_choice</arg_key>" ws "<arg_value>" flint-2-untyped-choice-value "</arg_value>" ws
+flint-2-int-value ::= json-number
+flint-2-int-param ::= "<arg_key>int</arg_key>" ws "<arg_value>" flint-2-int-value "</arg_value>" ws
+flint-2-num-value ::= json-number
+flint-2-num-param ::= "<arg_key>num</arg_key>" ws "<arg_value>" flint-2-num-value "</arg_value>" ws
+flint-2-flag-value ::= "true" | "false"
+flint-2-flag-param ::= "<arg_key>flag</arg_key>" ws "<arg_value>" flint-2-flag-value "</arg_value>" ws
+flint-2-nothing-value ::= "null"
+flint-2-nothing-param ::= "<arg_key>nothing</arg_key>" ws "<arg_value>" flint-2-nothing-value "</arg_value>" ws
+flint-2-list-value ::= json-array
+flint-2-list-param ::= "<arg_key>list</arg_key>" ws "<arg_value>" flint-2-list-value "</arg_value>" ws
+flint-2-map-value ::= json-object
+flint-2-map-param ::= "<arg_key>map</arg_key>" ws "<arg_value>" flint-2-map-value "</arg_value>" ws
+flint-2-any-value ::= value-text
+flint-2-any-param ::= "<arg_key>any</arg_key>" ws "<arg_value>" flint-2-any-value "</arg_value>" ws
+flint-2-odd-value ::= value-text
+flint-2-odd-param ::= "<arg_key>odd</arg_key>" ws "<arg_value>" flint-2-odd-value "</arg_value>" ws
+flint-2-maybe-text-value ::= value-text
+flint-2-maybe-text-param ::= "<arg_key>maybe_text</arg_key>" ws "<arg_value>" flint-2-maybe-text-value "</arg_value>" ws
+flint-2-maybe-choice-value ::= "x" | "y"
+flint-2-maybe-choice-param ::= "<arg_key>maybe_choice</arg_key>" ws "<arg_value>" flint-2-maybe-choice-value "</arg_value>" ws
+flint-2-opt ::= flint-2-choice-param | flint-2-untyped-choice-param | flint-2-num-param | flint-2-flag-param | flint-2-nothing-param | flint-2-list-param | flint-2-map-param | flint-2-any-param | flint-2-odd-param | flint-2-maybe-text-param | flint-2-maybe-choice-param
+flint-2-call ::= "every_kind" flint-2-text-param flint-2-int-param flint-2-opt*
+## lark MuseGlimmer Schema
+start: WS? call WS? close_t more*
+open_t: "<atem:function_calls>"
+close_t: "</atem:function_calls>"
+eom_t: (<[256]> | "<|eom|>")
+start_t: (<[257]> | "<|start|>")
+message_t: (<[258]> | "<|message|>")
+invoke_close_t: "</atem:invoke>"
+pc_t: "</atem:parameter>"
+call: c0 | c1 | c2
+more: m0 | m1 | m2
+text_value[suffix="</atem:parameter>"]: TEXT_VALUE
+TEXT_VALUE: /(?s:.*)/ & ~/(?s:.*)<\/atem:parameter>(?s:.*)/
+WS: /[ \t\n\r]+/
+NUMBER: /-?([0-9]|[1-9][0-9]*)(\.[0-9]+)?([eE][+\-]?[0-9]+)?/
+IDENT: /[A-Za-z_][A-Za-z0-9_\-]*/
+XN0: /[A-Za-z_][A-Za-z0-9_\-]*/ & ~/(path|content)/
+c0_arg: "<atem:parameter name=\"path\">" text_value | "<atem:parameter name=\"content\">" text_value | "<atem:parameter name=\"" XN0 "\">" text_value
+c0: "<atem:invoke name=\"write_file\">" WS? (c0_arg WS?)* invoke_close_t
+m0: eom_t start_t "assistant to=write_file" message_t open_t WS? c0 WS? close_t
+XN1: /[A-Za-z_][A-Za-z0-9_\-]*/ & ~/(pattern|limit|hidden|mode)/
+c1_arg: "<atem:parameter name=\"pattern\">" text_value | "<atem:parameter name=\"limit\">" NUMBER pc_t | "<atem:parameter name=\"hidden\">" ("true" | "false") pc_t | "<atem:parameter name=\"mode\">" ("fast" | "full") pc_t | "<atem:parameter name=\"" XN1 "\">" text_value
+c1: "<atem:invoke name=\"glob\">" WS? (c1_arg WS?)* invoke_close_t
+m1: eom_t start_t "assistant to=glob" message_t open_t WS? c1 WS? close_t
+XN2: /[A-Za-z_][A-Za-z0-9_\-]*/ & ~/(text|choice|untyped_choice|int|num|flag|nothing|list|map|any|odd|maybe_text|maybe_choice)/
+c2_arg: "<atem:parameter name=\"text\">" text_value | "<atem:parameter name=\"choice\">" ("a" | "b c" | "<x>") pc_t | "<atem:parameter name=\"untyped_choice\">" ("on" | "off") pc_t | "<atem:parameter name=\"int\">" NUMBER pc_t | "<atem:parameter name=\"num\">" NUMBER pc_t | "<atem:parameter name=\"flag\">" ("true" | "false") pc_t | "<atem:parameter name=\"nothing\">" "null" pc_t | "<atem:parameter name=\"list\">" %json {"type":"array","items":{"type":"string"},"x-guidance":{"coerce_one_of":true,"lenient":true}} pc_t | "<atem:parameter name=\"map\">" %json {"type":"object","properties":{"k":{"type":"integer"}},"x-guidance":{"coerce_one_of":true,"lenient":true}} pc_t | "<atem:parameter name=\"any\">" text_value | "<atem:parameter name=\"odd\">" text_value | "<atem:parameter name=\"maybe_text\">" text_value | "<atem:parameter name=\"maybe_choice\">" ("x" | "y") pc_t | "<atem:parameter name=\"" XN2 "\">" text_value
+c2: "<atem:invoke name=\"every_kind\">" WS? (c2_arg WS?)* invoke_close_t
+m2: eom_t start_t "assistant to=every_kind" message_t open_t WS? c2 WS? close_t
+
+## lark MuseGlimmer Generic
+start: WS? call WS? close_t more*
+open_t: "<atem:function_calls>"
+close_t: "</atem:function_calls>"
+eom_t: (<[256]> | "<|eom|>")
+start_t: (<[257]> | "<|start|>")
+message_t: (<[258]> | "<|message|>")
+invoke_close_t: "</atem:invoke>"
+pc_t: "</atem:parameter>"
+call: c0 | c1 | c2
+more: m0 | m1 | m2
+text_value[suffix="</atem:parameter>"]: TEXT_VALUE
+TEXT_VALUE: /(?s:.*)/ & ~/(?s:.*)<\/atem:parameter>(?s:.*)/
+WS: /[ \t\n\r]+/
+NUMBER: /-?([0-9]|[1-9][0-9]*)(\.[0-9]+)?([eE][+\-]?[0-9]+)?/
+IDENT: /[A-Za-z_][A-Za-z0-9_\-]*/
+JSTRING: /"([^"\\]|\\(["\\\/bfnrt]|u[0-9a-fA-F]{4}))*"/
+jvalue: jobject | jarray | JSTRING | NUMBER | "true" | "false" | "null"
+jobject: "{" WS? (jmember (WS? "," WS? jmember)*)? WS? "}"
+jmember: JSTRING WS? ":" WS? jvalue
+jarray: "[" WS? (jvalue (WS? "," WS? jvalue)*)? WS? "]"
+c0_arg: "<atem:parameter name=\"path\">" text_value | "<atem:parameter name=\"content\">" text_value
+c0: "<atem:invoke name=\"write_file\">" WS? (c0_arg WS?)* invoke_close_t
+m0: eom_t start_t "assistant to=write_file" message_t open_t WS? c0 WS? close_t
+c1_arg: "<atem:parameter name=\"pattern\">" text_value | "<atem:parameter name=\"limit\">" NUMBER pc_t | "<atem:parameter name=\"hidden\">" ("true" | "false") pc_t | "<atem:parameter name=\"mode\">" ("fast" | "full") pc_t
+c1: "<atem:invoke name=\"glob\">" WS? (c1_arg WS?)* invoke_close_t
+m1: eom_t start_t "assistant to=glob" message_t open_t WS? c1 WS? close_t
+c2_arg: "<atem:parameter name=\"text\">" text_value | "<atem:parameter name=\"choice\">" ("a" | "b c" | "<x>") pc_t | "<atem:parameter name=\"untyped_choice\">" ("on" | "off") pc_t | "<atem:parameter name=\"int\">" NUMBER pc_t | "<atem:parameter name=\"num\">" NUMBER pc_t | "<atem:parameter name=\"flag\">" ("true" | "false") pc_t | "<atem:parameter name=\"nothing\">" "null" pc_t | "<atem:parameter name=\"list\">" jarray pc_t | "<atem:parameter name=\"map\">" jobject pc_t | "<atem:parameter name=\"any\">" text_value | "<atem:parameter name=\"odd\">" text_value | "<atem:parameter name=\"maybe_text\">" text_value | "<atem:parameter name=\"maybe_choice\">" ("x" | "y") pc_t
+c2: "<atem:invoke name=\"every_kind\">" WS? (c2_arg WS?)* invoke_close_t
+m2: eom_t start_t "assistant to=every_kind" message_t open_t WS? c2 WS? close_t
+
+## gbnf MuseGlimmer
+root ::= "<atem:function_calls>" ws muse-call ws "</atem:function_calls>" muse-more*
+muse-call ::= muse-0-call | muse-1-call | muse-2-call
+muse-more ::= muse-0-more | muse-1-more | muse-2-more
+json-string ::= "\"" json-characters "\""
+json-characters ::= ([^"\\] | "\\" json-escape)*
+json-escape ::= ["\\/bfnrt] | "u" [0-9a-fA-F] [0-9a-fA-F] [0-9a-fA-F] [0-9a-fA-F]
+json-number ::= "-"? ([0-9] | [1-9] [0-9]*) ("." [0-9]+)? ([eE] [+-]? [0-9]+)?
+json-array ::= "[" ws (json-value (ws "," ws json-value)*)? ws "]"
+json-member ::= json-string ws ":" ws json-value
+json-object ::= "{" ws (json-member (ws "," ws json-member)*)? ws "}"
+json-value ::= json-object | json-array | json-string | json-number | "true" | "false" | "null"
+ws ::= [ \t\n\r]*
+value-text ::= value-text-0
+value-text-0 ::= [^\x3C] value-text-0 | "<" value-text-1 | ""
+value-text-1 ::= [^\x2F\x3C] value-text-0 | "/" value-text-2 | "<" value-text-1 | ""
+value-text-2 ::= [^\x3Ca] value-text-0 | "<" value-text-1 | "a" value-text-3 | ""
+value-text-3 ::= [^\x3Ct] value-text-0 | "<" value-text-1 | "t" value-text-4 | ""
+value-text-4 ::= [^\x3Ce] value-text-0 | "<" value-text-1 | "e" value-text-5 | ""
+value-text-5 ::= [^\x3Cm] value-text-0 | "<" value-text-1 | "m" value-text-6 | ""
+value-text-6 ::= [^\x3A\x3C] value-text-0 | ":" value-text-7 | "<" value-text-1 | ""
+value-text-7 ::= [^\x3Cp] value-text-0 | "<" value-text-1 | "p" value-text-8 | ""
+value-text-8 ::= [^\x3Ca] value-text-0 | "<" value-text-1 | "a" value-text-9 | ""
+value-text-9 ::= [^\x3Cr] value-text-0 | "<" value-text-1 | "r" value-text-10 | ""
+value-text-10 ::= [^\x3Ca] value-text-0 | "<" value-text-1 | "a" value-text-11 | ""
+value-text-11 ::= [^\x3Cm] value-text-0 | "<" value-text-1 | "m" value-text-12 | ""
+value-text-12 ::= [^\x3Ce] value-text-0 | "<" value-text-1 | "e" value-text-13 | ""
+value-text-13 ::= [^\x3Ct] value-text-0 | "<" value-text-1 | "t" value-text-14 | ""
+value-text-14 ::= [^\x3Ce] value-text-0 | "<" value-text-1 | "e" value-text-15 | ""
+value-text-15 ::= [^\x3Cr] value-text-0 | "<" value-text-1 | "r" value-text-16 | ""
+value-text-16 ::= [^\x3C\x3E] value-text-0 | "<" value-text-1 | ""
+
+muse-0-path ::= "<atem:parameter name=\"path\">" value-text "</atem:parameter>" ws
+muse-0-content ::= "<atem:parameter name=\"content\">" value-text "</atem:parameter>" ws
+muse-0-arg ::= muse-0-path | muse-0-content
+muse-0-call ::= "<atem:invoke name=\"write_file\">" ws muse-0-arg* "</atem:invoke>"
+muse-0-more ::= "<|eom|><|start|>assistant to=write_file<|message|>" "<atem:function_calls>" ws muse-0-call ws "</atem:function_calls>"
+muse-1-pattern ::= "<atem:parameter name=\"pattern\">" value-text "</atem:parameter>" ws
+muse-1-limit ::= "<atem:parameter name=\"limit\">" json-number "</atem:parameter>" ws
+muse-1-hidden ::= "<atem:parameter name=\"hidden\">" "true" | "false" "</atem:parameter>" ws
+muse-1-mode ::= "<atem:parameter name=\"mode\">" "fast" | "full" "</atem:parameter>" ws
+muse-1-arg ::= muse-1-pattern | muse-1-limit | muse-1-hidden | muse-1-mode
+muse-1-call ::= "<atem:invoke name=\"glob\">" ws muse-1-arg* "</atem:invoke>"
+muse-1-more ::= "<|eom|><|start|>assistant to=glob<|message|>" "<atem:function_calls>" ws muse-1-call ws "</atem:function_calls>"
+muse-2-text ::= "<atem:parameter name=\"text\">" value-text "</atem:parameter>" ws
+muse-2-choice ::= "<atem:parameter name=\"choice\">" "a" | "b c" | "<x>" "</atem:parameter>" ws
+muse-2-untyped-choice ::= "<atem:parameter name=\"untyped_choice\">" "on" | "off" "</atem:parameter>" ws
+muse-2-int ::= "<atem:parameter name=\"int\">" json-number "</atem:parameter>" ws
+muse-2-num ::= "<atem:parameter name=\"num\">" json-number "</atem:parameter>" ws
+muse-2-flag ::= "<atem:parameter name=\"flag\">" "true" | "false" "</atem:parameter>" ws
+muse-2-nothing ::= "<atem:parameter name=\"nothing\">" "null" "</atem:parameter>" ws
+muse-2-list ::= "<atem:parameter name=\"list\">" json-array "</atem:parameter>" ws
+muse-2-map ::= "<atem:parameter name=\"map\">" json-object "</atem:parameter>" ws
+muse-2-any ::= "<atem:parameter name=\"any\">" value-text "</atem:parameter>" ws
+muse-2-odd ::= "<atem:parameter name=\"odd\">" value-text "</atem:parameter>" ws
+muse-2-maybe-text ::= "<atem:parameter name=\"maybe_text\">" value-text "</atem:parameter>" ws
+muse-2-maybe-choice ::= "<atem:parameter name=\"maybe_choice\">" "x" | "y" "</atem:parameter>" ws
+muse-2-arg ::= muse-2-text | muse-2-choice | muse-2-untyped-choice | muse-2-int | muse-2-num | muse-2-flag | muse-2-nothing | muse-2-list | muse-2-map | muse-2-any | muse-2-odd | muse-2-maybe-text | muse-2-maybe-choice
+muse-2-call ::= "<atem:invoke name=\"every_kind\">" ws muse-2-arg* "</atem:invoke>"
+muse-2-more ::= "<|eom|><|start|>assistant to=every_kind<|message|>" "<atem:function_calls>" ws muse-2-call ws "</atem:function_calls>"
+## lark Qwen3 Schema
+start: call (open_t call)*
+open_t: "<tool_call>"
+close_t: "</tool_call>"
+WS: /[ \t\n\r]+/
+NUMBER: /-?([0-9]|[1-9][0-9]*)(\.[0-9]+)?([eE][+\-]?[0-9]+)?/
+IDENT: /[A-Za-z_][A-Za-z0-9_\-]*/
+head: WS? "{" WS? "\"name\"" WS? ":" WS?
+mid: WS? "," WS? "\"arguments\"" WS? ":" WS?
+tail: WS? "}" WS? close_t WS?
+call: c0
+c0: head "\"glob\"" mid %json {"type":"object","properties":{"pattern":{"type":"string"}},"required":["pattern"],"additionalProperties":false,"x-guidance":{"coerce_one_of":true,"lenient":true}} tail
+
+## lark Qwen3 Generic
+start: call (open_t call)*
+open_t: "<tool_call>"
+close_t: "</tool_call>"
+WS: /[ \t\n\r]+/
+NUMBER: /-?([0-9]|[1-9][0-9]*)(\.[0-9]+)?([eE][+\-]?[0-9]+)?/
+IDENT: /[A-Za-z_][A-Za-z0-9_\-]*/
+JSTRING: /"([^"\\]|\\(["\\\/bfnrt]|u[0-9a-fA-F]{4}))*"/
+jvalue: jobject | jarray | JSTRING | NUMBER | "true" | "false" | "null"
+jobject: "{" WS? (jmember (WS? "," WS? jmember)*)? WS? "}"
+jmember: JSTRING WS? ":" WS? jvalue
+jarray: "[" WS? (jvalue (WS? "," WS? jvalue)*)? WS? "]"
+head: WS? "{" WS? "\"name\"" WS? ":" WS?
+mid: WS? "," WS? "\"arguments\"" WS? ":" WS?
+tail: WS? "}" WS? close_t WS?
+call: head name mid jobject tail
+name: "\"glob\""
+
+## gbnf Qwen3
+root ::= qwen-tool-call+
+qwen-tool-call ::= "<tool_call>" ws "{" ws "\"name\"" ws ":" ws tool-name ws "," ws "\"arguments\"" ws ":" ws object ws "}" ws "</tool_call>" ws
+
+tool-name ::= "\"glob\""
+object ::= "{" ws (member (ws "," ws member)*)? ws "}"
+member ::= string ws ":" ws value
+array ::= "[" ws (value (ws "," ws value)*)? ws "]"
+value ::= object | array | string | number | "true" | "false" | "null"
+string ::= "\"" characters "\""
+characters ::= ([^"\\] | "\\" escape)*
+escape ::= ["\\/bfnrt] | "u" [0-9a-fA-F] [0-9a-fA-F] [0-9a-fA-F] [0-9a-fA-F]
+number ::= "-"? ([0-9] | [1-9] [0-9]*) ("." [0-9]+)? ([eE] [+-]? [0-9]+)?
+ws ::= [ \t\n\r]*
+
+## lark QwenFunction Schema
+start: "\n" alt close_t (open_t "\n" alt close_t)*
+open_t: "<tool_call>"
+close_t: "</tool_call>"
+alt: f0
+text_value[suffix="\n</parameter>\n"]: TEXT_VALUE
+TEXT_VALUE: /(?s:.*)/ & ~/(?s:.*)<\/parameter>(?s:.*)/
+WS: /[ \t\n\r]+/
+NUMBER: /-?([0-9]|[1-9][0-9]*)(\.[0-9]+)?([eE][+\-]?[0-9]+)?/
+IDENT: /[A-Za-z_][A-Za-z0-9_\-]*/
+f0_r0: "<parameter=pattern>\n" text_value
+f0_s0: "<parameter=pattern>\n" text_value
+f0: "<function=glob>\n" f0_s0 "</function>\n"
+
+## lark QwenFunction Generic
+start: "\n" alt close_t (open_t "\n" alt close_t)*
+open_t: "<tool_call>"
+close_t: "</tool_call>"
+alt: f0
+text_value[suffix="\n</parameter>\n"]: TEXT_VALUE
+TEXT_VALUE: /(?s:.*)/ & ~/(?s:.*)<\/parameter>(?s:.*)/
+WS: /[ \t\n\r]+/
+NUMBER: /-?([0-9]|[1-9][0-9]*)(\.[0-9]+)?([eE][+\-]?[0-9]+)?/
+IDENT: /[A-Za-z_][A-Za-z0-9_\-]*/
+JSTRING: /"([^"\\]|\\(["\\\/bfnrt]|u[0-9a-fA-F]{4}))*"/
+jvalue: jobject | jarray | JSTRING | NUMBER | "true" | "false" | "null"
+jobject: "{" WS? (jmember (WS? "," WS? jmember)*)? WS? "}"
+jmember: JSTRING WS? ":" WS? jvalue
+jarray: "[" WS? (jvalue (WS? "," WS? jvalue)*)? WS? "]"
+f0_r0: "<parameter=pattern>\n" text_value
+f0_s0: "<parameter=pattern>\n" text_value
+f0: "<function=glob>\n" f0_s0 "</function>\n"
+
+## gbnf QwenFunction
+root ::= toolcall+
+toolcall ::= "<tool_call>\n" tool-alt "</tool_call>"
+tool-alt ::= qwen-fn-0-call
+json-string ::= "\"" json-characters "\""
+json-characters ::= ([^"\\] | "\\" json-escape)*
+json-escape ::= ["\\/bfnrt] | "u" [0-9a-fA-F] [0-9a-fA-F] [0-9a-fA-F] [0-9a-fA-F]
+json-number ::= "-"? ([0-9] | [1-9] [0-9]*) ("." [0-9]+)? ([eE] [+-]? [0-9]+)?
+json-array ::= "[" ws (json-value (ws "," ws json-value)*)? ws "]"
+json-member ::= json-string ws ":" ws json-value
+json-object ::= "{" ws (json-member (ws "," ws json-member)*)? ws "}"
+json-value ::= json-object | json-array | json-string | json-number | "true" | "false" | "null"
+identifier ::= [A-Za-z_][A-Za-z0-9_-]*
+ws ::= [ \t\n\r]*
+value-text ::= value-text-0
+value-text-0 ::= [^\x3C] value-text-0 | "<" value-text-1 | ""
+value-text-1 ::= [^\x2F\x3C] value-text-0 | "/" value-text-2 | "<" value-text-1 | ""
+value-text-2 ::= [^\x3Cp] value-text-0 | "<" value-text-1 | "p" value-text-3 | ""
+value-text-3 ::= [^\x3Ca] value-text-0 | "<" value-text-1 | "a" value-text-4 | ""
+value-text-4 ::= [^\x3Cr] value-text-0 | "<" value-text-1 | "r" value-text-5 | ""
+value-text-5 ::= [^\x3Ca] value-text-0 | "<" value-text-1 | "a" value-text-6 | ""
+value-text-6 ::= [^\x3Cm] value-text-0 | "<" value-text-1 | "m" value-text-7 | ""
+value-text-7 ::= [^\x3Ce] value-text-0 | "<" value-text-1 | "e" value-text-8 | ""
+value-text-8 ::= [^\x3Ct] value-text-0 | "<" value-text-1 | "t" value-text-9 | ""
+value-text-9 ::= [^\x3Ce] value-text-0 | "<" value-text-1 | "e" value-text-10 | ""
+value-text-10 ::= [^\x3Cr] value-text-0 | "<" value-text-1 | "r" value-text-11 | ""
+value-text-11 ::= [^\x3C\x3E] value-text-0 | "<" value-text-1 | ""
+
+qwen-fn-0-pattern-value ::= value-text
+qwen-fn-0-pattern-param ::= "<parameter=pattern>\n" qwen-fn-0-pattern-value "\n</parameter>\n"
+qwen-fn-0-call ::= "<function=glob>\n" qwen-fn-0-pattern-param "</function>\n"
+## lark Ministral3 Schema
+start: call (open_t call)*
+open_t: "[TOOL_CALLS]"
+args_t: "[ARGS]"
+WS: /[ \t\n\r]+/
+NUMBER: /-?([0-9]|[1-9][0-9]*)(\.[0-9]+)?([eE][+\-]?[0-9]+)?/
+IDENT: /[A-Za-z_][A-Za-z0-9_\-]*/
+call: c0
+c0: "glob" args_t %json {"type":"object","properties":{"pattern":{"type":"string"}},"required":["pattern"],"additionalProperties":false,"x-guidance":{"coerce_one_of":true,"lenient":true}} WS?
+
+## lark Ministral3 Generic
+start: call (open_t call)*
+open_t: "[TOOL_CALLS]"
+args_t: "[ARGS]"
+WS: /[ \t\n\r]+/
+NUMBER: /-?([0-9]|[1-9][0-9]*)(\.[0-9]+)?([eE][+\-]?[0-9]+)?/
+IDENT: /[A-Za-z_][A-Za-z0-9_\-]*/
+JSTRING: /"([^"\\]|\\(["\\\/bfnrt]|u[0-9a-fA-F]{4}))*"/
+jvalue: jobject | jarray | JSTRING | NUMBER | "true" | "false" | "null"
+jobject: "{" WS? (jmember (WS? "," WS? jmember)*)? WS? "}"
+jmember: JSTRING WS? ":" WS? jvalue
+jarray: "[" WS? (jvalue (WS? "," WS? jvalue)*)? WS? "]"
+call: name args_t jobject WS?
+name: "glob"
+
+## gbnf Ministral3
+root ::= ministral-call+
+ministral-call ::= "[TOOL_CALLS]" tool-name "[ARGS]" object ws
+tool-name ::= "glob"
+object ::= "{" ws (member (ws "," ws member)*)? ws "}"
+member ::= string ws ":" ws value
+array ::= "[" ws (value (ws "," ws value)*)? ws "]"
+value ::= object | array | string | number | "true" | "false" | "null"
+string ::= "\"" characters "\""
+characters ::= ([^"\\] | "\\" escape)*
+escape ::= ["\\/bfnrt] | "u" [0-9a-fA-F] [0-9a-fA-F] [0-9a-fA-F] [0-9a-fA-F]
+number ::= "-"? ([0-9] | [1-9] [0-9]*) ("." [0-9]+)? ([eE] [+-]? [0-9]+)?
+ws ::= [ \t\n\r]*
+
+## lark Lfm2 Schema
+start: "[" call ("," WS? call)* "]" end_t WS?
+end_t: (<[256]> | "<|tool_call_end|>")
+WS: /[ \t\n\r]+/
+NUMBER: /-?([0-9]|[1-9][0-9]*)(\.[0-9]+)?([eE][+\-]?[0-9]+)?/
+IDENT: /[A-Za-z_][A-Za-z0-9_\-]*/
+call: c0
+c0_r0: "," WS? "pattern" WS? "=" WS? %json {"type":"string","x-guidance":{"coerce_one_of":true,"lenient":true}}
+c0_s0: "pattern" WS? "=" WS? %json {"type":"string","x-guidance":{"coerce_one_of":true,"lenient":true}}
+c0: "glob" "(" WS? c0_s0 WS? ")"
+
+## lark Lfm2 Generic
+start: "[" call ("," WS? call)* "]" end_t WS?
+end_t: (<[256]> | "<|tool_call_end|>")
+WS: /[ \t\n\r]+/
+NUMBER: /-?([0-9]|[1-9][0-9]*)(\.[0-9]+)?([eE][+\-]?[0-9]+)?/
+IDENT: /[A-Za-z_][A-Za-z0-9_\-]*/
+JSTRING: /"([^"\\]|\\(["\\\/bfnrt]|u[0-9a-fA-F]{4}))*"/
+jvalue: jobject | jarray | JSTRING | NUMBER | "true" | "false" | "null"
+jobject: "{" WS? (jmember (WS? "," WS? jmember)*)? WS? "}"
+jmember: JSTRING WS? ":" WS? jvalue
+jarray: "[" WS? (jvalue (WS? "," WS? jvalue)*)? WS? "]"
+call: name "(" WS? kwargs? WS? ")"
+kwargs: kwarg ("," WS? kwarg)*
+kwarg: IDENT WS? "=" WS? jvalue
+name: "glob"
+
+## gbnf Lfm2
+root ::= "<|tool_call_start|>" "[" lfm-call ("," ws lfm-call)* "]" "<|tool_call_end|>" ws
+lfm-call ::= tool-name "(" ws (kwarg ("," ws kwarg)*)? ws ")"
+kwarg ::= identifier ws "=" ws value
+tool-name ::= "glob"
+identifier ::= [A-Za-z_][A-Za-z0-9_-]*
+object ::= "{" ws (member (ws "," ws member)*)? ws "}"
+member ::= string ws ":" ws value
+array ::= "[" ws (value (ws "," ws value)*)? ws "]"
+value ::= object | array | string | number | "true" | "false" | "null"
+string ::= "\"" characters "\""
+characters ::= ([^"\\] | "\\" escape)*
+escape ::= ["\\/bfnrt] | "u" [0-9a-fA-F] [0-9a-fA-F] [0-9a-fA-F] [0-9a-fA-F]
+number ::= "-"? ([0-9] | [1-9] [0-9]*) ("." [0-9]+)? ([eE] [+-]? [0-9]+)?
+ws ::= [ \t\n\r]*
+
+## lark FunctionGemma Schema
+start: call (open_t call)*
+open_t: (<[258]> | "<start_function_call>")
+end_t: (<[256]> | "<end_function_call>")
+esc_t: (<[257]> | "<escape>")
+esc_text: ESC_TEXT (<[257]> | "<escape>")
+ESC_TEXT: /(?s:.*)/ & ~/(?s:.*)<escape>(?s:.*)/
+WS: /[ \t\n\r]+/
+NUMBER: /-?([0-9]|[1-9][0-9]*)(\.[0-9]+)?([eE][+\-]?[0-9]+)?/
+IDENT: /[A-Za-z_][A-Za-z0-9_\-]*/
+call: c0
+c0_r0: "," WS? "pattern" WS? ":" WS? esc_t esc_text
+c0_s0: "pattern" WS? ":" WS? esc_t esc_text
+c0: "call:" "glob" "{" WS? c0_s0 WS? "}" end_t WS?
+
+## lark FunctionGemma Generic
+start: call (open_t call)*
+open_t: (<[258]> | "<start_function_call>")
+end_t: (<[256]> | "<end_function_call>")
+esc_t: (<[257]> | "<escape>")
+esc_text: ESC_TEXT (<[257]> | "<escape>")
+ESC_TEXT: /(?s:.*)/ & ~/(?s:.*)<escape>(?s:.*)/
+WS: /[ \t\n\r]+/
+NUMBER: /-?([0-9]|[1-9][0-9]*)(\.[0-9]+)?([eE][+\-]?[0-9]+)?/
+IDENT: /[A-Za-z_][A-Za-z0-9_\-]*/
+call: "call:" name "{" WS? members? WS? "}" end_t WS?
+members: member ("," WS? member)*
+member: IDENT WS? ":" WS? esc_t esc_text
+name: "glob"
+
+## gbnf FunctionGemma
+root ::= gemma-fn-call+
+gemma-fn-call ::= "<start_function_call>" "call:" tool-name "{" ws (gemma-param ("," ws gemma-param)*)? ws "}" "<end_function_call>" ws
+gemma-param ::= identifier ws ":" ws "<escape>" value-text "<escape>"
+identifier ::= [A-Za-z_][A-Za-z0-9_-]*
+tool-name ::= "glob"
+ws ::= [ \t\n\r]*
+value-text ::= value-text-0
+value-text-0 ::= [^\x3C] value-text-0 | "<" value-text-1 | ""
+value-text-1 ::= [^\x3Ce] value-text-0 | "<" value-text-1 | "e" value-text-2 | ""
+value-text-2 ::= [^\x3Cs] value-text-0 | "<" value-text-1 | "s" value-text-3 | ""
+value-text-3 ::= [^\x3Cc] value-text-0 | "<" value-text-1 | "c" value-text-4 | ""
+value-text-4 ::= [^\x3Ca] value-text-0 | "<" value-text-1 | "a" value-text-5 | ""
+value-text-5 ::= [^\x3Cp] value-text-0 | "<" value-text-1 | "p" value-text-6 | ""
+value-text-6 ::= [^\x3Ce] value-text-0 | "<" value-text-1 | "e" value-text-7 | ""
+value-text-7 ::= [^\x3C\x3E] value-text-0 | "<" value-text-1 | ""
+
+## lark Gemma4 Schema
+start: one (open_t one)*
+one: "call:" call end_t WS?
+open_t: (<[258]> | "<|tool_call>")
+end_t: (<[256]> | "<tool_call|>")
+q_t: (<[257]> | "<|\"|>")
+gtext: GTEXT (<[257]> | "<|\"|>")
+GTEXT: /(?s:.*)/ & ~/(?s:.*)<\|"\|>(?s:.*)/
+WS: /[ \t\n\r]+/
+NUMBER: /-?([0-9]|[1-9][0-9]*)(\.[0-9]+)?([eE][+\-]?[0-9]+)?/
+IDENT: /[A-Za-z_][A-Za-z0-9_\-]*/
+gvalue: gobject | garray | gstring | NUMBER | "true" | "false" | "null"
+gstring: q_t gtext
+gobject: "{" WS? (gmember ("," WS? gmember)*)? WS? "}"
+gmember: IDENT WS? ":" WS? gvalue
+garray: "[" WS? (gvalue ("," WS? gvalue)*)? WS? "]"
+call: c0
+c0_r0: "," WS? "pattern" WS? ":" WS? gstring
+c0_s0: "pattern" WS? ":" WS? gstring
+c0: "glob" "{" WS? c0_s0 WS? "}"
+
+## lark Gemma4 Generic
+start: one (open_t one)*
+one: "call:" call end_t WS?
+open_t: (<[258]> | "<|tool_call>")
+end_t: (<[256]> | "<tool_call|>")
+q_t: (<[257]> | "<|\"|>")
+gtext: GTEXT (<[257]> | "<|\"|>")
+GTEXT: /(?s:.*)/ & ~/(?s:.*)<\|"\|>(?s:.*)/
+WS: /[ \t\n\r]+/
+NUMBER: /-?([0-9]|[1-9][0-9]*)(\.[0-9]+)?([eE][+\-]?[0-9]+)?/
+IDENT: /[A-Za-z_][A-Za-z0-9_\-]*/
+gvalue: gobject | garray | gstring | NUMBER | "true" | "false" | "null"
+gstring: q_t gtext
+gobject: "{" WS? (gmember ("," WS? gmember)*)? WS? "}"
+gmember: IDENT WS? ":" WS? gvalue
+garray: "[" WS? (gvalue ("," WS? gvalue)*)? WS? "]"
+call: name gobject
+name: "glob"
+
+## gbnf Gemma4
+root ::= gemma4-call+
+gemma4-call ::= "<|tool_call>" "call:" tool-name gemma4-object "<tool_call|>" ws
+gemma4-object ::= "{" ws (gemma4-member ("," ws gemma4-member)*)? ws "}"
+gemma4-member ::= identifier ws ":" ws gemma4-value
+gemma4-array ::= "[" ws (gemma4-value ("," ws gemma4-value)*)? ws "]"
+gemma4-value ::= gemma4-object | gemma4-array | gemma4-string | number | "true" | "false" | "null"
+gemma4-string ::= "<|\"|>" gemma4-text "<|\"|>"
+identifier ::= [A-Za-z_][A-Za-z0-9_-]*
+tool-name ::= "glob"
+number ::= "-"? ([0-9] | [1-9] [0-9]*) ("." [0-9]+)? ([eE] [+-]? [0-9]+)?
+ws ::= [ \t\n\r]*
+gemma4-text ::= gemma4-text-0
+gemma4-text-0 ::= [^\x3C] gemma4-text-0 | "<" gemma4-text-1 | ""
+gemma4-text-1 ::= [^\x3C\x7C] gemma4-text-0 | "<" gemma4-text-1 | "|" gemma4-text-2 | ""
+gemma4-text-2 ::= [^\x22\x3C] gemma4-text-0 | "\"" gemma4-text-3 | "<" gemma4-text-1 | ""
+gemma4-text-3 ::= [^\x3C\x7C] gemma4-text-0 | "<" gemma4-text-1 | "|" gemma4-text-4 | ""
+gemma4-text-4 ::= [^\x3C\x3E] gemma4-text-0 | "<" gemma4-text-1 | ""
+
+## lark Inkling Schema
+start: call (more call)* stop_t?
+more: header_t name_t? json_t
+header_t: (<[256]> | "<|message_model|>")
+json_t: (<[257]> | "<|content_invoke_tool_json|>")
+end_t: (<[258]> | "<|end_message|>")
+stop_t: (<[259]> | "<|content_model_end_sampling|>")
+name_t: "glob"
+WS: /[ \t\n\r]+/
+NUMBER: /-?([0-9]|[1-9][0-9]*)(\.[0-9]+)?([eE][+\-]?[0-9]+)?/
+IDENT: /[A-Za-z_][A-Za-z0-9_\-]*/
+head: "{\"name\":"
+mid: ",\"args\":"
+tail: "}" end_t
+call: c0
+c0: head "\"glob\"" mid %json {"type":"object","properties":{"pattern":{"type":"string"}},"required":["pattern"],"additionalProperties":false,"x-guidance":{"coerce_one_of":true,"lenient":true}} tail
+
+## lark Inkling Generic
+start: call (more call)* stop_t?
+more: header_t name_t? json_t
+header_t: (<[256]> | "<|message_model|>")
+json_t: (<[257]> | "<|content_invoke_tool_json|>")
+end_t: (<[258]> | "<|end_message|>")
+stop_t: (<[259]> | "<|content_model_end_sampling|>")
+name_t: "glob"
+WS: /[ \t\n\r]+/
+NUMBER: /-?([0-9]|[1-9][0-9]*)(\.[0-9]+)?([eE][+\-]?[0-9]+)?/
+IDENT: /[A-Za-z_][A-Za-z0-9_\-]*/
+JSTRING: /"([^"\\]|\\(["\\\/bfnrt]|u[0-9a-fA-F]{4}))*"/
+jvalue: jobject | jarray | JSTRING | NUMBER | "true" | "false" | "null"
+jobject: "{" WS? (jmember (WS? "," WS? jmember)*)? WS? "}"
+jmember: JSTRING WS? ":" WS? jvalue
+jarray: "[" WS? (jvalue (WS? "," WS? jvalue)*)? WS? "]"
+head: "{\"name\":"
+mid: ",\"args\":"
+tail: "}" end_t
+call: head name mid jobject tail
+name: "\"glob\""
+
+## gbnf Inkling
+root ::= inkling-call inkling-next* "<|content_model_end_sampling|>"?
+inkling-call ::= "<|content_invoke_tool_json|>" "{\"name\":" json-tool-name ",\"args\":" object "}" "<|end_message|>"
+inkling-next ::= "<|message_model|>" tool-name? inkling-call
+tool-name ::= "glob"
+json-tool-name ::= "\"glob\""
+object ::= "{" ws (member (ws "," ws member)*)? ws "}"
+member ::= string ws ":" ws value
+array ::= "[" ws (value (ws "," ws value)*)? ws "]"
+value ::= object | array | string | number | "true" | "false" | "null"
+string ::= "\"" characters "\""
+characters ::= ([^"\\] | "\\" escape)*
+escape ::= ["\\/bfnrt] | "u" [0-9a-fA-F] [0-9a-fA-F] [0-9a-fA-F] [0-9a-fA-F]
+number ::= "-"? ([0-9] | [1-9] [0-9]*) ("." [0-9]+)? ([eE] [+-]? [0-9]+)?
+ws ::= [ \t\n\r]*
+
+## lark Flint Schema
+start: one (WS? open_t one)* WS?
+one: WS? call WS? close_t
+open_t: "<tool_call>"
+close_t: "</tool_call>"
+ko_t: "<arg_key>"
+kc_t: "</arg_key>"
+vo_t: "<arg_value>"
+vc_t: "</arg_value>"
+call: c0
+text_value[suffix="</arg_value>"]: TEXT_VALUE
+TEXT_VALUE: /(?s:.*)/ & ~/(?s:.*)<\/arg_value>(?s:.*)/
+WS: /[ \t\n\r]+/
+NUMBER: /-?([0-9]|[1-9][0-9]*)(\.[0-9]+)?([eE][+\-]?[0-9]+)?/
+IDENT: /[A-Za-z_][A-Za-z0-9_\-]*/
+c0: "glob" ko_t "pattern" kc_t WS? vo_t text_value
+
+## lark Flint Generic
+start: one (WS? open_t one)* WS?
+one: WS? call WS? close_t
+open_t: "<tool_call>"
+close_t: "</tool_call>"
+ko_t: "<arg_key>"
+kc_t: "</arg_key>"
+vo_t: "<arg_value>"
+vc_t: "</arg_value>"
+call: c0
+text_value[suffix="</arg_value>"]: TEXT_VALUE
+TEXT_VALUE: /(?s:.*)/ & ~/(?s:.*)<\/arg_value>(?s:.*)/
+WS: /[ \t\n\r]+/
+NUMBER: /-?([0-9]|[1-9][0-9]*)(\.[0-9]+)?([eE][+\-]?[0-9]+)?/
+IDENT: /[A-Za-z_][A-Za-z0-9_\-]*/
+JSTRING: /"([^"\\]|\\(["\\\/bfnrt]|u[0-9a-fA-F]{4}))*"/
+jvalue: jobject | jarray | JSTRING | NUMBER | "true" | "false" | "null"
+jobject: "{" WS? (jmember (WS? "," WS? jmember)*)? WS? "}"
+jmember: JSTRING WS? ":" WS? jvalue
+jarray: "[" WS? (jvalue (WS? "," WS? jvalue)*)? WS? "]"
+c0: "glob" ko_t "pattern" kc_t WS? vo_t text_value
+
+## gbnf Flint
+root ::= call (ws call)* ws
+call ::= "<tool_call>" ws tool-alt ws "</tool_call>"
+tool-alt ::= flint-0-call
+json-string ::= "\"" json-characters "\""
+json-characters ::= ([^"\\] | "\\" json-escape)*
+json-escape ::= ["\\/bfnrt] | "u" [0-9a-fA-F] [0-9a-fA-F] [0-9a-fA-F] [0-9a-fA-F]
+json-number ::= "-"? ([0-9] | [1-9] [0-9]*) ("." [0-9]+)? ([eE] [+-]? [0-9]+)?
+json-array ::= "[" ws (json-value (ws "," ws json-value)*)? ws "]"
+json-member ::= json-string ws ":" ws json-value
+json-object ::= "{" ws (json-member (ws "," ws json-member)*)? ws "}"
+json-value ::= json-object | json-array | json-string | json-number | "true" | "false" | "null"
+ws ::= [ \t\n\r]*
+value-text ::= value-text-0
+value-text-0 ::= [^\x3C] value-text-0 | "<" value-text-1 | ""
+value-text-1 ::= [^\x2F\x3C] value-text-0 | "/" value-text-2 | "<" value-text-1 | ""
+value-text-2 ::= [^\x3Ca] value-text-0 | "<" value-text-1 | "a" value-text-3 | ""
+value-text-3 ::= [^\x3Cr] value-text-0 | "<" value-text-1 | "r" value-text-4 | ""
+value-text-4 ::= [^\x3Cg] value-text-0 | "<" value-text-1 | "g" value-text-5 | ""
+value-text-5 ::= [^\x3C\x5F] value-text-0 | "<" value-text-1 | "_" value-text-6 | ""
+value-text-6 ::= [^\x3Cv] value-text-0 | "<" value-text-1 | "v" value-text-7 | ""
+value-text-7 ::= [^\x3Ca] value-text-0 | "<" value-text-1 | "a" value-text-8 | ""
+value-text-8 ::= [^\x3Cl] value-text-0 | "<" value-text-1 | "l" value-text-9 | ""
+value-text-9 ::= [^\x3Cu] value-text-0 | "<" value-text-1 | "u" value-text-10 | ""
+value-text-10 ::= [^\x3Ce] value-text-0 | "<" value-text-1 | "e" value-text-11 | ""
+value-text-11 ::= [^\x3C\x3E] value-text-0 | "<" value-text-1 | ""
+
+flint-0-pattern-value ::= value-text
+flint-0-pattern-param ::= "<arg_key>pattern</arg_key>" ws "<arg_value>" flint-0-pattern-value "</arg_value>" ws
+flint-0-call ::= "glob" flint-0-pattern-param
+## lark MuseGlimmer Schema
+start: WS? call WS? close_t more*
+open_t: "<atem:function_calls>"
+close_t: "</atem:function_calls>"
+eom_t: (<[256]> | "<|eom|>")
+start_t: (<[257]> | "<|start|>")
+message_t: (<[258]> | "<|message|>")
+invoke_close_t: "</atem:invoke>"
+pc_t: "</atem:parameter>"
+call: c0
+more: m0
+text_value[suffix="</atem:parameter>"]: TEXT_VALUE
+TEXT_VALUE: /(?s:.*)/ & ~/(?s:.*)<\/atem:parameter>(?s:.*)/
+WS: /[ \t\n\r]+/
+NUMBER: /-?([0-9]|[1-9][0-9]*)(\.[0-9]+)?([eE][+\-]?[0-9]+)?/
+IDENT: /[A-Za-z_][A-Za-z0-9_\-]*/
+c0_arg: "<atem:parameter name=\"pattern\">" text_value
+c0: "<atem:invoke name=\"glob\">" WS? (c0_arg WS?)* invoke_close_t
+m0: eom_t start_t "assistant to=glob" message_t open_t WS? c0 WS? close_t
+
+## lark MuseGlimmer Generic
+start: WS? call WS? close_t more*
+open_t: "<atem:function_calls>"
+close_t: "</atem:function_calls>"
+eom_t: (<[256]> | "<|eom|>")
+start_t: (<[257]> | "<|start|>")
+message_t: (<[258]> | "<|message|>")
+invoke_close_t: "</atem:invoke>"
+pc_t: "</atem:parameter>"
+call: c0
+more: m0
+text_value[suffix="</atem:parameter>"]: TEXT_VALUE
+TEXT_VALUE: /(?s:.*)/ & ~/(?s:.*)<\/atem:parameter>(?s:.*)/
+WS: /[ \t\n\r]+/
+NUMBER: /-?([0-9]|[1-9][0-9]*)(\.[0-9]+)?([eE][+\-]?[0-9]+)?/
+IDENT: /[A-Za-z_][A-Za-z0-9_\-]*/
+JSTRING: /"([^"\\]|\\(["\\\/bfnrt]|u[0-9a-fA-F]{4}))*"/
+jvalue: jobject | jarray | JSTRING | NUMBER | "true" | "false" | "null"
+jobject: "{" WS? (jmember (WS? "," WS? jmember)*)? WS? "}"
+jmember: JSTRING WS? ":" WS? jvalue
+jarray: "[" WS? (jvalue (WS? "," WS? jvalue)*)? WS? "]"
+c0_arg: "<atem:parameter name=\"pattern\">" text_value
+c0: "<atem:invoke name=\"glob\">" WS? (c0_arg WS?)* invoke_close_t
+m0: eom_t start_t "assistant to=glob" message_t open_t WS? c0 WS? close_t
+
+## gbnf MuseGlimmer
+root ::= "<atem:function_calls>" ws muse-call ws "</atem:function_calls>" muse-more*
+muse-call ::= muse-0-call
+muse-more ::= muse-0-more
+json-string ::= "\"" json-characters "\""
+json-characters ::= ([^"\\] | "\\" json-escape)*
+json-escape ::= ["\\/bfnrt] | "u" [0-9a-fA-F] [0-9a-fA-F] [0-9a-fA-F] [0-9a-fA-F]
+json-number ::= "-"? ([0-9] | [1-9] [0-9]*) ("." [0-9]+)? ([eE] [+-]? [0-9]+)?
+json-array ::= "[" ws (json-value (ws "," ws json-value)*)? ws "]"
+json-member ::= json-string ws ":" ws json-value
+json-object ::= "{" ws (json-member (ws "," ws json-member)*)? ws "}"
+json-value ::= json-object | json-array | json-string | json-number | "true" | "false" | "null"
+ws ::= [ \t\n\r]*
+value-text ::= value-text-0
+value-text-0 ::= [^\x3C] value-text-0 | "<" value-text-1 | ""
+value-text-1 ::= [^\x2F\x3C] value-text-0 | "/" value-text-2 | "<" value-text-1 | ""
+value-text-2 ::= [^\x3Ca] value-text-0 | "<" value-text-1 | "a" value-text-3 | ""
+value-text-3 ::= [^\x3Ct] value-text-0 | "<" value-text-1 | "t" value-text-4 | ""
+value-text-4 ::= [^\x3Ce] value-text-0 | "<" value-text-1 | "e" value-text-5 | ""
+value-text-5 ::= [^\x3Cm] value-text-0 | "<" value-text-1 | "m" value-text-6 | ""
+value-text-6 ::= [^\x3A\x3C] value-text-0 | ":" value-text-7 | "<" value-text-1 | ""
+value-text-7 ::= [^\x3Cp] value-text-0 | "<" value-text-1 | "p" value-text-8 | ""
+value-text-8 ::= [^\x3Ca] value-text-0 | "<" value-text-1 | "a" value-text-9 | ""
+value-text-9 ::= [^\x3Cr] value-text-0 | "<" value-text-1 | "r" value-text-10 | ""
+value-text-10 ::= [^\x3Ca] value-text-0 | "<" value-text-1 | "a" value-text-11 | ""
+value-text-11 ::= [^\x3Cm] value-text-0 | "<" value-text-1 | "m" value-text-12 | ""
+value-text-12 ::= [^\x3Ce] value-text-0 | "<" value-text-1 | "e" value-text-13 | ""
+value-text-13 ::= [^\x3Ct] value-text-0 | "<" value-text-1 | "t" value-text-14 | ""
+value-text-14 ::= [^\x3Ce] value-text-0 | "<" value-text-1 | "e" value-text-15 | ""
+value-text-15 ::= [^\x3Cr] value-text-0 | "<" value-text-1 | "r" value-text-16 | ""
+value-text-16 ::= [^\x3C\x3E] value-text-0 | "<" value-text-1 | ""
+
+muse-0-pattern ::= "<atem:parameter name=\"pattern\">" value-text "</atem:parameter>" ws
+muse-0-arg ::= muse-0-pattern
+muse-0-call ::= "<atem:invoke name=\"glob\">" ws muse-0-arg* "</atem:invoke>"
+muse-0-more ::= "<|eom|><|start|>assistant to=glob<|message|>" "<atem:function_calls>" ws muse-0-call ws "</atem:function_calls>"

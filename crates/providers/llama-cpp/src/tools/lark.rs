@@ -1585,6 +1585,77 @@ mod tests {
         }
     }
 
+    /// Schemas the grammars supported before type unions and enums of other than strings: every
+    /// kind of parameter, and the union with `"string"` that already was free text.
+    fn existing_tools() -> Vec<Tool> {
+        let mut tools = tools();
+        tools.push(tool(
+            "every_kind",
+            json!({
+                "type": "object",
+                "properties": {
+                    "text": {"type": "string"},
+                    "choice": {"type": "string", "enum": ["a", "b c", "<x>"]},
+                    "untyped_choice": {"enum": ["on", "off"]},
+                    "int": {"type": "integer"},
+                    "num": {"type": "number"},
+                    "flag": {"type": "boolean"},
+                    "nothing": {"type": "null"},
+                    "list": {"type": "array", "items": {"type": "string"}},
+                    "map": {"type": "object", "properties": {"k": {"type": "integer"}}},
+                    "any": {},
+                    "odd": {"type": "foo"},
+                    "maybe_text": {"type": ["string", "null"]},
+                    "maybe_choice": {"type": ["string", "null"], "enum": ["x", "y"]}
+                },
+                "required": ["text", "int"]
+            }),
+        ));
+        tools
+    }
+
+    /// Every grammar the schemas of [`existing_tools`] and [`closed_tools`] produce: each Lark
+    /// format in both tiers, and the GBNF of each format.
+    fn existing_grammars() -> String {
+        let mut out = String::new();
+        for set in [existing_tools(), closed_tools()] {
+            each_case(|case, vocab| {
+                for tier in [Tier::Schema, Tier::Generic] {
+                    let lark = case.lark(vocab, &set, tier);
+                    let _ = writeln!(out, "## lark {:?} {tier:?}\n{lark}", case.format);
+                }
+                let gbnf = case.format.grammar(&set).expect("gbnf grammar");
+                let _ = writeln!(out, "## gbnf {:?}\n{}", case.format, gbnf.grammar);
+            });
+        }
+        out
+    }
+
+    /// The grammars of schemas that worked before stay byte for byte what they were. The file
+    /// was written by the code before type unions and enums of other than strings were handled;
+    /// `QMT_UPDATE_GRAMMAR_FIXTURE=1` rewrites it.
+    #[test]
+    fn existing_schemas_keep_their_grammars() {
+        let path = concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/src/tools/testdata/existing_grammars.txt"
+        );
+        let now = existing_grammars();
+        if std::env::var_os("QMT_UPDATE_GRAMMAR_FIXTURE").is_some() {
+            std::fs::write(path, &now).expect("write fixture");
+        }
+        let pinned = std::fs::read_to_string(path).expect("read fixture");
+        if let Some((i, (a, b))) = pinned
+            .lines()
+            .zip(now.lines())
+            .enumerate()
+            .find(|(_, (a, b))| a != b)
+        {
+            panic!("line {}: was\n{a}\nis now\n{b}", i + 1);
+        }
+        assert_eq!(pinned.lines().count(), now.lines().count());
+    }
+
     #[test]
     fn gemma4_nested_values_stay_structural() {
         let vocab = Vocab::new(&["<tool_call|>", "<|\"|>"]);
