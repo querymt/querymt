@@ -1,33 +1,8 @@
 name: Test querymt-remote
 
 on:
-  push:
-    branches: [dev, main]
-    paths:
-      - 'crates/querymt-remote/**'
-      - 'crates/querymt/**'
-      - 'crates/querymt-utils/**'
-      - 'crates/provider-common/**'
-      - 'Cargo.toml'
-      - 'Cargo.lock'
-      - '.config/nextest.toml'
-      - '.github/actions/rust-setup/**'
-      - '.github/workflows/test-querymt-remote.yml'
-  pull_request:
-    paths:
-      - 'crates/querymt-remote/**'
-      - 'crates/querymt/**'
-      - 'crates/querymt-utils/**'
-      - 'crates/provider-common/**'
-      - 'Cargo.toml'
-      - 'Cargo.lock'
-      - '.config/nextest.toml'
-      - '.github/actions/rust-setup/**'
-      - '.github/workflows/test-querymt-remote.yml'
-
-concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+  workflow_call:
+  workflow_dispatch:
 
 jobs:
   # FIXME: make sure that clippy passes
@@ -55,6 +30,7 @@ jobs:
   test:
     name: Tests
     runs-on: ubuntu-latest
+    timeout-minutes: 25
     if: github.actor != 'renovate[bot]'  # handled by renovate-hakari.yml
 
     steps:
@@ -69,16 +45,18 @@ jobs:
 
       - name: Install cargo-llvm-cov
         uses: taiki-e/install-action@cargo-llvm-cov
+        timeout-minutes: 5
 
       - name: Install cargo-nextest
         uses: taiki-e/install-action@nextest
+        timeout-minutes: 5
 
       - name: Create coverage directory
         run: mkdir -p ./coverage
 
       - name: Run tests with coverage
         run: |
-          cargo llvm-cov nextest \
+          cargo llvm-cov nextest --locked \
             --package querymt-remote \
             --lib --tests \
             --all-features \
@@ -100,6 +78,7 @@ jobs:
   standalone:
     name: Standalone (feature forms)
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     if: github.actor != 'renovate[bot]'  # handled by renovate-hakari.yml
 
     steps:
@@ -115,9 +94,11 @@ jobs:
         uses: taiki-e/install-action@v2
         with:
           tool: cargo-hakari
+        timeout-minutes: 5
 
       - name: Disable workspace-hack
         run: cargo hakari disable
+        timeout-minutes: 10
 
       # Every form is run and every failing form is reported, not only the first.
       - name: Check every feature form of querymt-remote (library only)

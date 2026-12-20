@@ -3,42 +3,17 @@ name: Test qmacp and qmcp
 # Standalone ACP/MCP client binaries. They do not depend on other workspace
 # crates, so only their own sources and the shared build inputs trigger this.
 on:
-  push:
-    branches: [dev, main]
-    paths:
-      - 'crates/qmacp/**'
-      - 'crates/qmcp/**'
-      - '.config/nextest.toml'
-      - '.cargo/**'
-      - 'rust-toolchain.toml'
-      - 'Cargo.toml'
-      - 'Cargo.lock'
-      - '.github/actions/rust-setup/**'
-      - '.github/workflows/test-qmacp.yml'
-  pull_request:
-    paths:
-      - 'crates/qmacp/**'
-      - 'crates/qmcp/**'
-      - '.config/nextest.toml'
-      - '.cargo/**'
-      - 'rust-toolchain.toml'
-      - 'Cargo.toml'
-      - 'Cargo.lock'
-      - '.github/actions/rust-setup/**'
-      - '.github/workflows/test-qmacp.yml'
+  workflow_call:
   workflow_dispatch:
 
 permissions:
   contents: read
 
-concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
-
 jobs:
   clippy:
     name: Clippy lints
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     if: github.actor != 'renovate[bot]'  # handled by renovate-hakari.yml
     steps:
       - name: Checkout code
@@ -64,6 +39,7 @@ jobs:
   test:
     name: Tests
     runs-on: ubuntu-latest
+    timeout-minutes: 25
     if: github.actor != 'renovate[bot]'  # handled by renovate-hakari.yml
     steps:
       - name: Checkout code
@@ -80,6 +56,7 @@ jobs:
 
       - name: Install cargo-nextest
         uses: taiki-e/install-action@nextest
+        timeout-minutes: 5
 
       - name: Run tests
         run: >

@@ -1,5 +1,36 @@
 # scripts
 
+## CI selection
+
+`ci-changes.py` decides what `.github/workflows/ci.yml` runs. Standard library only,
+except `check`, which reads YAML (`pip install PyYAML==6.0.3`). Python 3.11 or newer
+(`tomllib`).
+
+| Command | Does |
+|---|---|
+| `ci-changes.py plan --event pull_request < changed-files.txt` | The areas to run, from the changed paths (one per line on stdin), the event and the dependency graph. Prints the job outputs and a table; `--unknown-base` selects everything |
+| `ci-changes.py agent-plan [--packages '["querymt-agent-core"]']` | What `test-agent.yml` runs for a package list (empty means all): `test_args`, `features` (from the `t-` aliases of `.cargo/config.toml`), Codecov uploads, the standalone matrix |
+| `ci-changes.py knowledge-key` | The cache key of the repository-knowledge executable (a hash of what it is built from, `git ls-tree` of `HEAD`) |
+| `ci-changes.py check` | The consistency check: agent packages, aliases, Codecov flags, `reads` paths, job timeouts |
+| `ci-changes.py gate --needs '<json of needs>'` | The result of the `CI` job |
+
+`ci-areas.json` holds what `cargo metadata` cannot know: the `shared` paths that select
+everything, the `reads` (a file a package reads outside its own directory, and the
+packages that read it) and the areas with their packages, paths and, for the agent area,
+each package's standalone checks. `test_ci_changes.py` tests the script, including a scan
+of the tree for `include_str!`, `include_bytes!`, `#[path]` and `CARGO_MANIFEST_DIR`
+reads that fails when one needs a `reads` entry and has none:
+
+```sh
+python3 -m unittest scripts/test_ci_changes.py
+python3 scripts/ci-changes.py agent-plan | head
+git diff --name-only origin/dev | python3 scripts/ci-changes.py plan --event pull_request
+```
+
+`check-agent-kernel.py`, `count-test-support.py` (the kernel boundary job),
+`split-codecov.py` (per-package coverage reports) and `arch-boundary.py` (the
+architecture boundary of the extended checks) are run by the workflows.
+
 ## Tool failure report
 
 `tool-failure-report.sql` reports tool-call volume, failures, failure rates and

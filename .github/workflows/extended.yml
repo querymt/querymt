@@ -1,0 +1,132 @@
+name: Extended checks
+
+# Checks that no ordinary pull request runs: they compile the root with other
+# feature sets or index about twenty crates. extended-trigger.yml calls this
+# workflow nightly (when `dev` moved), on a pull request that carries the label
+# `extended`, and on manual runs; it is not part of ci.yml.
+#
+# All three jobs use the registry-only rust-cache key and sccache and save no
+# `target/` entry: the repository's cache is full (design D11 of
+# restructure-agent-ci). A failure blocks no pull request.
+on:
+  workflow_call:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  # `querymt-mobile-ffi` is checked without `-D warnings`: it has warnings of its
+  # own, and fixing them is not part of restructure-agent-ci. The second command
+  # builds the root without the mesh feature and runs the one test that pins the
+  # configuration of such a build.
+  builds:
+    name: Builds (mobile-ffi, root without mesh)
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v7
+
+      - name: Set up Rust
+        uses: ./.github/actions/rust-setup
+        with:
+          cache-key: small-crates
+          cache-targets: "false"
+
+      - name: Install cargo-nextest
+        timeout-minutes: 5
+        uses: taiki-e/install-action@nextest
+
+      - name: Check querymt-mobile-ffi
+        run: cargo check --locked -p querymt-mobile-ffi
+
+      - name: Test the root without the mesh feature
+        run: >
+          cargo nextest run --locked --profile ci -p querymt-agent --lib --tests
+          --features dashboard-server,oauth
+          -E 'test(/mesh_section_in_a_build_without_the_mesh_feature/)'
+
+  # The plugin build of a provider for wasm, and the TypeScript types generated
+  # from the #[typeshare] types (consumed by querymt-gpui).
+  wasm-types:
+    name: wasm32-wasip1 plugin and TypeScript types
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v7
+
+      - name: Set up Rust
+        uses: ./.github/actions/rust-setup
+        with:
+          cache-key: small-crates
+          cache-targets: "false"
+
+      - name: Build qmt-openai for wasm32-wasip1
+        run: |
+          rustup target add wasm32-wasip1
+          cargo build --locked -p qmt-openai --release --target wasm32-wasip1
+
+      - name: Install typeshare-cli
+        timeout-minutes: 15
+        run: cargo install --locked --version 1.13.4 typeshare-cli
+
+      - name: Generate the TypeScript types
+        run: |
+          scripts/generate-types.sh
+          test -s target/generated/types.ts
+          wc -l target/generated/types.ts
+
+  # The architecture boundary from resolved references (rust-analyzer SCIP
+  # indexes): the kernel does not reach the mesh, the root or the scheduler, and
+  # the mesh and the scheduler reach no other feature package. The command is that
+  # of openspec/changes/merge-runtime-split-into-dev/records/stage-3.md ("The
+  # boundary with resolved references").
+  boundary:
+    name: Architecture boundary
+    runs-on: ubuntu-latest
+    timeout-minutes: 100
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v7
+
+      - name: Set up Rust
+        uses: ./.github/actions/rust-setup
+        with:
+          components: rust-analyzer
+          cache-key: small-crates
+          cache-targets: "false"
+
+      # scripts/arch-boundary.py decodes the indexes with protobuf; the version is
+      # the one scripts/scip_pb2.py was generated with ("Protobuf Python Version").
+      - name: Install protobuf for the decoder
+        timeout-minutes: 5
+        run: python3 -m pip install --user protobuf==7.36.2
+
+      # One crate after the other: four parallel indexers of this size ran the
+      # runner out of resources (first run, "runner received a shutdown signal").
+      - name: Index the crates
+        shell: bash
+        run: |
+          mkdir -p target/scip
+          failed=0
+          for crate in agent-kernel:kernel agent-mesh:mesh agent-scheduler:scheduler agent:agent; do
+            dir="crates/${crate%%:*}"
+            name="${crate##*:}"
+            echo "::group::rust-analyzer scip $dir"
+            if ! rust-analyzer scip "$dir" --output "target/scip/$name.scip" 2>&1 | tail -n 20; then failed=1; fi
+            echo "::endgroup::"
+            test -s "target/scip/$name.scip" || { echo "::error::no index for $dir"; failed=1; }
+          done
+          exit "$failed"
+
+      - name: Check the boundary
+        run: >
+          python3 scripts/arch-boundary.py --dir target/scip
+          --expect-zero 'kernel->mesh' --expect-zero 'kernel->root'
+          --expect-zero 'kernel->scheduler' --expect-zero 'mesh->*'
+          --expect-zero 'scheduler->*'

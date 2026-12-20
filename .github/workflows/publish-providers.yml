@@ -15,6 +15,7 @@ permissions:
 jobs:
   detect-changes:
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     outputs:
       matrix: ${{ steps.compute.outputs.matrix }}
 
@@ -104,6 +105,7 @@ jobs:
   publish-providers-json:
     needs: [detect-changes, publish-plugins]
     runs-on: ubuntu-latest
+    timeout-minutes: 30
     if: ${{ needs.publish-plugins.result == 'success' && !contains(needs.detect-changes.outputs.matrix, '"crate":"noop"') }}
 
     steps:
@@ -201,6 +203,7 @@ jobs:
   publish-plugins:
     needs: detect-changes
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     strategy:
       matrix: ${{ fromJson(needs.detect-changes.outputs.matrix) }}
 

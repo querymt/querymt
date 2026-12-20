@@ -52,11 +52,15 @@ nix develop -c crates/querymt-gpui/web/build.sh [--release]           # wasm int
 
 CI (`.github/workflows/test-gpui.yml`): clippy with `-D warnings`, then
 `cargo llvm-cov nextest -p querymt-gpui --bins --locked` on Ubuntu, and the release web
-build. It runs when the crate, `crates/agent-session-core`, `crates/agent-protocol-types`,
-`crates/querymt`, the workspace manifests and toolchain or cargo configuration, or the
-files through which `qmtcode --dashboard` embeds the web build (`crates/agent/build.rs`,
-`build_support/`, `dashboard-placeholder/`, `Cargo.toml`, `src/server.rs`,
-`src/acp/websocket.rs`) change. Formatting and the workspace-hack check are in
+build. `ci.yml` calls it when `scripts/ci-changes.py plan` says the app is affected: a
+change to the crate, to a package it depends on (`crates/agent-session-core`,
+`crates/agent-protocol-types`, `crates/querymt`, ...), to a file it reads outside its
+directory (`demos/clips`, `.github/workflows/build.yml`,
+`crates/querymt-utils/build_support`), to the workspace manifests, toolchain or cargo
+configuration, or to the files through which `qmtcode --dashboard` embeds the web build
+(`crates/agent/build.rs`, `build_support/`, `dashboard-placeholder/`, `Cargo.toml`,
+`src/server.rs`, `src/acp/websocket.rs`). A manual run of the workflow can leave out the
+`dashboard-embed` job with its `dashboard_embed` input. Formatting and the workspace-hack check are in
 `lint.yml`. Code must compile on both native and `wasm32-unknown-unknown`: native-only
 code (quick panel, processes, sockets, tray) is gated with
 `#[cfg(not(target_family = "wasm"))]`.

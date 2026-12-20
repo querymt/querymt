@@ -1,181 +1,81 @@
 name: Test Agent
 
-# The agent stack is split into layered packages (see AGENTS.md). A `detect` job
-# maps the changed paths to the packages they reach, including reverse and
-# dev-dependencies (scripts/ci-agent-affected.sh), and everything downstream runs
-# only for those. querymt-mobile-ffi is deliberately not built here yet (deferred:
-# under heavy development); add a `cargo check -p querymt-mobile-ffi` job when it
-# stabilises. There is no workflow-level `paths:` filter on purpose: a
-# workflow skipped by `paths:` never reports, which blocks required checks.
+# The agent stack is split into layered packages (see AGENTS.md). ci.yml decides
+# which packages a change reaches (scripts/ci-changes.py, from the dependency
+# graph) and calls this workflow with them; a run by hand tests all of them, or
+# the packages named in `packages`. The `plan` job resolves the list once and every
+# later job reads it.
 on:
-  push:
-    branches: [dev, main]
-  pull_request:
+  workflow_call:
+    inputs:
+      packages:
+        description: JSON array of agent packages to test; empty or [] means all
+        type: string
+        default: '[]'
   workflow_dispatch:
+    inputs:
+      packages:
+        description: JSON array of agent packages to test; empty or [] means all
+        type: string
+        default: '[]'
 
 permissions:
   contents: read
 
-concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
-
-env:
-  # Keep in sync with .cargo/config.toml and scripts/ci-agent-affected.sh.
-  AGENT_FEATURES: 'dashboard-server,oauth,zbus-secret-service,systemd-credentials,remote'
-
 jobs:
-  detect:
-    name: Detect affected packages
+  # Resolves the package list (never empty) and what the later jobs run for it:
+  # test arguments, features (from the `t-` aliases of .cargo/config.toml),
+  # Codecov uploads and the standalone matrix. Conditions in this workflow test
+  # membership in `packages`, never the input: with `[]` they would skip.
+  plan:
+    name: Plan
     runs-on: ubuntu-latest
     if: github.actor != 'renovate[bot]'  # handled by renovate-hakari.yml
-    permissions:
-      contents: read
-      # dorny/paths-filter lists the files of a pull request through the API
-      pull-requests: read
+    timeout-minutes: 10
     outputs:
-      any: ${{ steps.affected.outputs.any }}
-      protocol: ${{ steps.affected.outputs.protocol }}
-      core: ${{ steps.affected.outputs.core }}
-      index: ${{ steps.affected.outputs.index }}
-      knowledge: ${{ steps.affected.outputs.knowledge }}
-      sqlite: ${{ steps.affected.outputs.sqlite }}
-      services: ${{ steps.affected.outputs.services }}
-      config: ${{ steps.affected.outputs.config }}
-      kernel: ${{ steps.affected.outputs.kernel }}
-      mesh: ${{ steps.affected.outputs.mesh }}
-      scheduler: ${{ steps.affected.outputs.scheduler }}
-      hooks: ${{ steps.affected.outputs.hooks }}
-      worktree: ${{ steps.affected.outputs.worktree }}
-      delegation: ${{ steps.affected.outputs.delegation }}
-      acp: ${{ steps.affected.outputs.acp }}
-      middleware: ${{ steps.affected.outputs.middleware }}
-      skills: ${{ steps.affected.outputs.skills }}
-      dotagents: ${{ steps.affected.outputs.dotagents }}
-      providers: ${{ steps.affected.outputs.providers }}
-      agent: ${{ steps.affected.outputs.agent }}
-      test_args: ${{ steps.affected.outputs.test_args }}
-      features: ${{ steps.affected.outputs.features }}
-      codecov_specs: ${{ steps.affected.outputs.codecov_specs }}
-      standalone: ${{ steps.affected.outputs.standalone }}
+      packages: ${{ steps.plan.outputs.packages }}
+      test_args: ${{ steps.plan.outputs.test_args }}
+      features: ${{ steps.plan.outputs.features }}
+      codecov_specs: ${{ steps.plan.outputs.codecov_specs }}
+      codecov_uploads: ${{ steps.plan.outputs.codecov_uploads }}
+      standalone: ${{ steps.plan.outputs.standalone }}
     steps:
       - name: Checkout code
         uses: actions/checkout@v7
 
-      - name: Detect path changes
-        id: filter
-        uses: dorny/paths-filter@v4
-        with:
-          filters: |
-            shared:
-              - 'crates/querymt/**'
-              - 'crates/providers/openai/**'
-              - 'crates/workspace-hack/**'
-              - '.config/**'
-              - '.cargo/**'
-              - 'rust-toolchain.toml'
-              - 'Cargo.toml'
-              - 'Cargo.lock'
-              - '.github/workflows/test-agent.yml'
-              - '.github/actions/rust-setup/**'
-              - 'scripts/ci-agent-affected.sh'
-              - 'scripts/split-codecov.py'
-            protocol:
-              - 'crates/agent-protocol-types/**'
-            core:
-              - 'crates/agent-core/**'
-            index:
-              - 'crates/agent-index/**'
-            knowledge:
-              - 'crates/agent-knowledge/**'
-            sqlite:
-              - 'crates/agent-sqlite/**'
-            services:
-              - 'crates/agent-services/**'
-              - 'crates/querymt-utils/**'
-            config:
-              - 'crates/agent-config/**'
-              # config depends on querymt-remote (config/mesh.rs)
-              - 'crates/querymt-remote/**'
-            kernel:
-              - 'crates/agent-kernel/**'
-              - 'crates/querymt-remote/**'
-              - 'crates/provider-common/**'
-            mesh:
-              - 'crates/agent-mesh/**'
-            scheduler:
-              - 'crates/agent-scheduler/**'
-            delegation:
-              - 'crates/agent-delegation/**'
-            acp:
-              - 'crates/agent-acp/**'
-            middleware:
-              - 'crates/agent-middleware/**'
-            skills:
-              - 'crates/agent-skills/**'
-            dotagents:
-              - 'crates/agent-dotagents/**'
-            providers:
-              - 'crates/agent-providers/**'
-            hooks:
-              - 'crates/agent-hooks/**'
-            worktree:
-              - 'crates/agent-worktree/**'
-            agent:
-              - 'crates/agent/**'
-            agent_read:
-              # kernel tests read these by relative path
-              - 'crates/agent/src/**'
-              - 'crates/agent/examples/**'
-            corpus:
-              - '.qmt/**'
-              - 'crates/*/knowledge/**'
-              - 'openspec/specs/**'
-            docs:
-              # doc-sync tests in services/kernel read these by relative path
-              - 'docs/docs/agent/**'
-              - 'scripts/testdata/**'
-
-      - name: Select affected packages
-        id: affected
+      - name: Resolve the packages
+        id: plan
         env:
-          EVENT_NAME: ${{ github.event_name }}
-          F_SHARED: ${{ steps.filter.outputs.shared }}
-          F_PROTOCOL: ${{ steps.filter.outputs.protocol }}
-          F_CORE: ${{ steps.filter.outputs.core }}
-          F_INDEX: ${{ steps.filter.outputs.index }}
-          F_KNOWLEDGE: ${{ steps.filter.outputs.knowledge }}
-          F_SQLITE: ${{ steps.filter.outputs.sqlite }}
-          F_SERVICES: ${{ steps.filter.outputs.services }}
-          F_CONFIG: ${{ steps.filter.outputs.config }}
-          F_KERNEL: ${{ steps.filter.outputs.kernel }}
-          F_MESH: ${{ steps.filter.outputs.mesh }}
-          F_SCHEDULER: ${{ steps.filter.outputs.scheduler }}
-          F_HOOKS: ${{ steps.filter.outputs.hooks }}
-          F_WORKTREE: ${{ steps.filter.outputs.worktree }}
-          F_DELEGATION: ${{ steps.filter.outputs.delegation }}
-          F_ACP: ${{ steps.filter.outputs.acp }}
-          F_MIDDLEWARE: ${{ steps.filter.outputs.middleware }}
-          F_SKILLS: ${{ steps.filter.outputs.skills }}
-          F_DOTAGENTS: ${{ steps.filter.outputs.dotagents }}
-          F_PROVIDERS: ${{ steps.filter.outputs.providers }}
-          F_AGENT: ${{ steps.filter.outputs.agent }}
-          F_AGENT_READ: ${{ steps.filter.outputs.agent_read }}
-          F_CORPUS: ${{ steps.filter.outputs.corpus }}
-          F_DOCS: ${{ steps.filter.outputs.docs }}
-        # `-eo pipefail`: a failing script is not masked by `tee`.
+          PACKAGES: ${{ inputs.packages }}
+          # Only reads manifests: do not let rustup install the targets of rust-toolchain.toml.
+          RUSTUP_TOOLCHAIN: stable
         shell: bash
-        run: bash scripts/ci-agent-affected.sh | tee -a "$GITHUB_STEP_SUMMARY"
+        run: python3 scripts/ci-changes.py agent-plan --packages "$PACKAGES"
 
-      # The kernel boundary (design D15 of split-runtime-into-kernel-and-extensions):
-      # line budget, package edges, the committed list of the kernel's public items
-      # and the test-support items. Plain Python, no
-      # build, so it runs on every change and not only for the packages affected.
+  # The kernel boundary (design D15 of split-runtime-into-kernel-and-extensions):
+  # line budget, package edges, the committed list of the kernel's public items
+  # and the test-support items. Plain Python, no build. It needs nothing and
+  # nothing needs it: a failure here reports on its own and does not skip
+  # Clippy, the standalone builds or the tests.
+  boundary:
+    name: Kernel boundary
+    runs-on: ubuntu-latest
+    if: github.actor != 'renovate[bot]'  # handled by renovate-hakari.yml
+    timeout-minutes: 10
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v7
+
+      # `shell: bash` runs with `-eo pipefail`, so a failing check is not
+      # masked by `tee` (the default shell has no pipefail).
       - name: Check the agent kernel boundary
-        # `shell: bash` runs with `-eo pipefail`, so a failing check is not
-        # masked by `tee` (the default shell has no pipefail).
         shell: bash
         run: python3 scripts/check-agent-kernel.py | tee -a "$GITHUB_STEP_SUMMARY"
+
+      - name: Count what test-support compiles
+        if: ${{ !cancelled() }}
+        shell: bash
+        run: python3 scripts/count-test-support.py | tee -a "$GITHUB_STEP_SUMMARY"
 
   # One clippy run over every affected package with the same package and feature
   # selection as the test job. A single job (instead of one per layer group) pays
@@ -184,9 +84,8 @@ jobs:
   clippy:
     name: Clippy
     runs-on: ubuntu-latest
-    needs: detect
-    if: ${{ needs.detect.outputs.any == 'true' }}
-    timeout-minutes: 45
+    needs: plan
+    timeout-minutes: 35
     steps:
       - name: Checkout code
         uses: actions/checkout@v7
@@ -199,27 +98,27 @@ jobs:
 
       - name: Run Clippy
         run: >
-          cargo clippy
-          ${{ needs.detect.outputs.test_args }}
+          cargo clippy --locked
+          ${{ needs.plan.outputs.test_args }}
           --all-targets
-          ${{ needs.detect.outputs.features }}
+          ${{ needs.plan.outputs.features }}
           -- -D warnings
 
   # Each package must build on its own with only the features it declares. The
   # workspace-hack crate unifies third-party features across the stack and would
   # hide a missing feature, so it is disabled here (only in this job's checkout).
   # Packages are grouped into two jobs (`lower`: protocol..config, `upper`:
-  # kernel, scheduler and agent; see scripts/ci-agent-affected.sh) so the setup and the
+  # kernel, scheduler and agent; see scripts/ci-areas.json) so the setup and the
   # `cargo hakari disable` are paid twice, not once per package.
   standalone:
     name: Standalone (${{ matrix.name }})
     runs-on: ubuntu-latest
-    needs: detect
-    if: ${{ needs.detect.outputs.standalone != '[]' }}
+    timeout-minutes: 50
+    needs: plan
     strategy:
       fail-fast: false
       matrix:
-        include: ${{ fromJSON(needs.detect.outputs.standalone) }}
+        include: ${{ fromJSON(needs.plan.outputs.standalone) }}
     steps:
       - name: Checkout code
         uses: actions/checkout@v7
@@ -234,17 +133,25 @@ jobs:
           save-cache: ${{ matrix.name == 'upper' }}
 
       - name: Install cargo-hakari
+        timeout-minutes: 5
         uses: taiki-e/install-action@v2
         with:
           tool: cargo-hakari
 
+      # Dependencies are fetched against the lock file before the lock is
+      # changed by `cargo hakari disable`, so the network time shows as its own step.
+      - name: Fetch dependencies
+        timeout-minutes: 10
+        run: cargo fetch --locked
+
       - name: Disable workspace-hack
+        timeout-minutes: 10
         run: cargo hakari disable
 
       # The protocol types must stay light: no async runtime, no database and no
       # workspace-hack in their closure (design D1), on any target.
       - name: Check querymt-agent-protocol-types dependency exclusions
-        if: ${{ matrix.name == 'lower' && needs.detect.outputs.protocol == 'true' }}
+        if: ${{ matrix.name == 'lower' && contains(fromJSON(needs.plan.outputs.packages), 'querymt-agent-protocol-types') }}
         run: |
           tree="$(cargo tree --package querymt-agent-protocol-types --edges normal --target all)"
           for forbidden in tokio rusqlite querymt-workspace-hack; do
@@ -257,7 +164,7 @@ jobs:
       # Core must not depend on rmcp, querymt-utils or rusqlite (design D7 of
       # split-agent-crate). The workspace-hack lists them, so it is pruned.
       - name: Check querymt-agent-core dependency exclusions
-        if: ${{ matrix.name == 'lower' && needs.detect.outputs.core == 'true' }}
+        if: ${{ matrix.name == 'lower' && contains(fromJSON(needs.plan.outputs.packages), 'querymt-agent-core') }}
         run: |
           tree="$(cargo tree --package querymt-agent-core --edges normal --prune querymt-workspace-hack)"
           for forbidden in rmcp querymt-utils rusqlite; do
@@ -273,10 +180,10 @@ jobs:
       # workspace-hack lists these crates, so it is pruned; with it disabled here,
       # this is the check that no normal edge of either package leads to them.
       # It runs once, in `upper`: a config change also marks the kernel
-      # (scripts/ci-agent-affected.sh), so `upper` is in the matrix whenever
+      # (scripts/ci-changes.py), so `upper` is in the matrix whenever
       # either package is.
       - name: Check querymt-agent-kernel and querymt-agent-config dependency exclusions
-        if: ${{ matrix.name == 'upper' && (needs.detect.outputs.kernel == 'true' || needs.detect.outputs.config == 'true') }}
+        if: ${{ matrix.name == 'upper' && (contains(fromJSON(needs.plan.outputs.packages), 'querymt-agent-kernel') || contains(fromJSON(needs.plan.outputs.packages), 'querymt-agent-config')) }}
         run: |
           failed=0
           for package in querymt-agent-kernel querymt-agent-config; do
@@ -314,9 +221,8 @@ jobs:
   test:
     name: Tests
     runs-on: ubuntu-latest
-    needs: detect
-    if: ${{ needs.detect.outputs.any == 'true' }}
-    timeout-minutes: 60
+    needs: plan
+    timeout-minutes: 55
     steps:
       - name: Checkout code
         uses: actions/checkout@v7
@@ -328,9 +234,11 @@ jobs:
           cache-key: agent-test
 
       - name: Install cargo-llvm-cov
+        timeout-minutes: 5
         uses: taiki-e/install-action@cargo-llvm-cov
 
       - name: Install cargo-nextest
+        timeout-minutes: 5
         uses: taiki-e/install-action@nextest
 
       # No `cargo llvm-cov clean --workspace` here: the runner starts without
@@ -350,41 +258,18 @@ jobs:
       - name: Run tests
         run: |
           source "$RUNNER_TEMP/llvm-cov-env.sh"
-          cargo nextest run --profile ci \
-            ${{ needs.detect.outputs.test_args }} \
-            --lib --tests ${{ needs.detect.outputs.agent == 'true' && '--example repository_knowledge' || '' }} \
-            ${{ needs.detect.outputs.features }}
+          cargo nextest run --locked --profile ci \
+            ${{ needs.plan.outputs.test_args }} \
+            --lib --tests ${{ contains(fromJSON(needs.plan.outputs.packages), 'querymt-agent') && '--example repository_knowledge' || '' }} \
+            ${{ needs.plan.outputs.features }}
 
       # nextest does not run doctests.
       - name: Run doctests
         run: |
           source "$RUNNER_TEMP/llvm-cov-env.sh"
-          cargo test --doc \
-            ${{ needs.detect.outputs.test_args }} \
-            ${{ needs.detect.outputs.features }}
-
-      # This repository's own knowledge corpus must stay consistent: a moved
-      # note or an include pattern that matches nothing fails here.
-      #
-      # Built with the test run's exact package and feature selection (not
-      # `cargo run --package querymt-agent`): with a single package, cargo
-      # unifies third-party features differently (e.g. `either` loses `serde`),
-      # which recompiled itertools, rayon, wasmtime, libp2p, ... (about 4 min).
-      # The executable path comes from cargo's JSON output so it does not depend
-      # on where `llvm-cov show-env` puts the target directory.
-      - name: Check repository knowledge corpus
-        if: ${{ needs.detect.outputs.agent == 'true' }}
-        run: |
-          source "$RUNNER_TEMP/llvm-cov-env.sh"
-          exe="$(cargo build \
-            ${{ needs.detect.outputs.test_args }} \
-            --example repository_knowledge \
-            ${{ needs.detect.outputs.features }} \
-            --message-format=json-render-diagnostics \
-            | jq -r 'select(.reason == "compiler-artifact" and .target.name == "repository_knowledge" and (.target.kind | index("example"))) | .executable' \
-            | tail -n 1)"
-          test -x "$exe" || { echo "::error::example executable not found (got '$exe')"; exit 1; }
-          "$exe" --root . check
+          cargo test --locked --doc \
+            ${{ needs.plan.outputs.test_args }} \
+            ${{ needs.plan.outputs.features }}
 
       - name: Create coverage reports
         run: |
@@ -392,177 +277,43 @@ jobs:
           cargo llvm-cov report --codecov --output-path ./coverage/codecov.json
           # shellcheck disable=SC2086
           python3 scripts/split-codecov.py ./coverage/codecov.json ./coverage \
-            ${{ needs.detect.outputs.codecov_specs }}
+            ${{ needs.plan.outputs.codecov_specs }}
 
       # One upload per package, each with its own flag (see codecov.yml). Flags
       # of packages that were not tested carry forward from the last upload.
-      - name: Upload coverage (protocol)
-        if: ${{ needs.detect.outputs.protocol == 'true' }}
-        uses: codecov/codecov-action@v7
-        with:
-          token: ${{ secrets.CODECOV_TOKEN }}
-          files: ./coverage/codecov-querymt-agent-protocol-types.json
-          flags: agent-protocol-types
-          fail_ci_if_error: false
-
-      - name: Upload coverage (core)
-        if: ${{ needs.detect.outputs.core == 'true' }}
-        uses: codecov/codecov-action@v7
-        with:
-          token: ${{ secrets.CODECOV_TOKEN }}
-          files: ./coverage/codecov-querymt-agent-core.json
-          flags: agent-core
-          fail_ci_if_error: false
-
-      - name: Upload coverage (index)
-        if: ${{ needs.detect.outputs.index == 'true' }}
-        uses: codecov/codecov-action@v7
-        with:
-          token: ${{ secrets.CODECOV_TOKEN }}
-          files: ./coverage/codecov-querymt-agent-index.json
-          flags: agent-index
-          fail_ci_if_error: false
-
-      - name: Upload coverage (knowledge)
-        if: ${{ needs.detect.outputs.knowledge == 'true' }}
-        uses: codecov/codecov-action@v7
-        with:
-          token: ${{ secrets.CODECOV_TOKEN }}
-          files: ./coverage/codecov-querymt-agent-knowledge.json
-          flags: agent-knowledge
-          fail_ci_if_error: false
-
-      - name: Upload coverage (sqlite)
-        if: ${{ needs.detect.outputs.sqlite == 'true' }}
-        uses: codecov/codecov-action@v7
-        with:
-          token: ${{ secrets.CODECOV_TOKEN }}
-          files: ./coverage/codecov-querymt-agent-sqlite.json
-          flags: agent-sqlite
-          fail_ci_if_error: false
-
-      - name: Upload coverage (services)
-        if: ${{ needs.detect.outputs.services == 'true' }}
-        uses: codecov/codecov-action@v7
-        with:
-          token: ${{ secrets.CODECOV_TOKEN }}
-          files: ./coverage/codecov-querymt-agent-services.json
-          flags: agent-services
-          fail_ci_if_error: false
-
-      - name: Upload coverage (config)
-        if: ${{ needs.detect.outputs.config == 'true' }}
-        uses: codecov/codecov-action@v7
-        with:
-          token: ${{ secrets.CODECOV_TOKEN }}
-          files: ./coverage/codecov-querymt-agent-config.json
-          flags: agent-config
-          fail_ci_if_error: false
-
-      - name: Upload coverage (kernel)
-        if: ${{ needs.detect.outputs.kernel == 'true' }}
-        uses: codecov/codecov-action@v7
-        with:
-          token: ${{ secrets.CODECOV_TOKEN }}
-          files: ./coverage/codecov-querymt-agent-kernel.json
-          flags: agent-kernel
-          fail_ci_if_error: false
-
-      - name: Upload coverage (mesh)
-        if: ${{ needs.detect.outputs.mesh == 'true' }}
-        uses: codecov/codecov-action@v7
-        with:
-          token: ${{ secrets.CODECOV_TOKEN }}
-          files: ./coverage/codecov-querymt-agent-mesh.json
-          flags: agent-mesh
-          fail_ci_if_error: false
-
-      - name: Upload coverage (scheduler)
-        if: ${{ needs.detect.outputs.scheduler == 'true' }}
-        uses: codecov/codecov-action@v7
-        with:
-          token: ${{ secrets.CODECOV_TOKEN }}
-          files: ./coverage/codecov-querymt-agent-scheduler.json
-          flags: agent-scheduler
-          fail_ci_if_error: false
-
-      - name: Upload coverage (hooks)
-        if: ${{ needs.detect.outputs.hooks == 'true' }}
-        uses: codecov/codecov-action@v7
-        with:
-          token: ${{ secrets.CODECOV_TOKEN }}
-          files: ./coverage/codecov-querymt-agent-hooks.json
-          flags: agent-hooks
-          fail_ci_if_error: false
-
-      - name: Upload coverage (worktree)
-        if: ${{ needs.detect.outputs.worktree == 'true' }}
-        uses: codecov/codecov-action@v7
-        with:
-          token: ${{ secrets.CODECOV_TOKEN }}
-          files: ./coverage/codecov-querymt-agent-worktree.json
-          flags: agent-worktree
-          fail_ci_if_error: false
-
-      - name: Upload coverage (delegation)
-        if: ${{ needs.detect.outputs.delegation == 'true' }}
-        uses: codecov/codecov-action@v7
-        with:
-          token: ${{ secrets.CODECOV_TOKEN }}
-          files: ./coverage/codecov-querymt-agent-delegation.json
-          flags: agent-delegation
-          fail_ci_if_error: false
-
-      - name: Upload coverage (acp)
-        if: ${{ needs.detect.outputs.acp == 'true' }}
-        uses: codecov/codecov-action@v7
-        with:
-          token: ${{ secrets.CODECOV_TOKEN }}
-          files: ./coverage/codecov-querymt-agent-acp.json
-          flags: agent-acp
-          fail_ci_if_error: false
-
-      - name: Upload coverage (middleware)
-        if: ${{ needs.detect.outputs.middleware == 'true' }}
-        uses: codecov/codecov-action@v7
-        with:
-          token: ${{ secrets.CODECOV_TOKEN }}
-          files: ./coverage/codecov-querymt-agent-middleware.json
-          flags: agent-middleware
-          fail_ci_if_error: false
-
-      - name: Upload coverage (skills)
-        if: ${{ needs.detect.outputs.skills == 'true' }}
-        uses: codecov/codecov-action@v7
-        with:
-          token: ${{ secrets.CODECOV_TOKEN }}
-          files: ./coverage/codecov-querymt-agent-skills.json
-          flags: agent-skills
-          fail_ci_if_error: false
-
-      - name: Upload coverage (dotagents)
-        if: ${{ needs.detect.outputs.dotagents == 'true' }}
-        uses: codecov/codecov-action@v7
-        with:
-          token: ${{ secrets.CODECOV_TOKEN }}
-          files: ./coverage/codecov-querymt-agent-dotagents.json
-          flags: agent-dotagents
-          fail_ci_if_error: false
-
-      - name: Upload coverage (providers)
-        if: ${{ needs.detect.outputs.providers == 'true' }}
-        uses: codecov/codecov-action@v7
-        with:
-          token: ${{ secrets.CODECOV_TOKEN }}
-          files: ./coverage/codecov-querymt-agent-providers.json
-          flags: agent-providers
-          fail_ci_if_error: false
-
-      - name: Upload coverage (agent)
-        if: ${{ needs.detect.outputs.agent == 'true' }}
-        uses: codecov/codecov-action@v7
-        with:
-          token: ${{ secrets.CODECOV_TOKEN }}
-          files: ./coverage/codecov-querymt-agent.json
-          flags: agent
-          fail_ci_if_error: false
+      # The Codecov CLI is pinned and its checksum is checked before it runs; a
+      # failed upload is a warning, as `fail_ci_if_error: false` was.
+      - name: Upload coverage
+        timeout-minutes: 15
+        env:
+          CODECOV_TOKEN: ${{ secrets.CODECOV_TOKEN }}
+          CODECOV_CLI_VERSION: v11.3.2
+          CODECOV_CLI_SHA256: 8e1bfb71661378530f6ea21e82b414095899e565cbb4cf555c613064be17b973
+          UPLOADS: ${{ needs.plan.outputs.codecov_uploads }}
+        shell: bash
+        run: |
+          cli="$RUNNER_TEMP/codecov"
+          if ! curl -sSfL --retry 5 --retry-all-errors -o "$cli" \
+            "https://cli.codecov.io/${CODECOV_CLI_VERSION}/linux/codecov"; then
+            echo "::warning::could not download the Codecov CLI; no coverage uploaded"
+            exit 0
+          fi
+          echo "${CODECOV_CLI_SHA256}  ${cli}" | sha256sum --check --strict - \
+            || { echo "::error::checksum of the Codecov CLI does not match"; exit 1; }
+          chmod +x "$cli"
+          token_args=()
+          if [[ -n ${CODECOV_TOKEN:-} ]]; then token_args=(--token "$CODECOV_TOKEN"); fi
+          uploaded=0
+          while read -r file flag; do
+            if [[ ! -f $file ]]; then
+              echo "::warning::$file does not exist; flag $flag not uploaded"
+              continue
+            fi
+            if "$cli" upload-process --disable-search --file "$file" --flag "$flag" "${token_args[@]}"; then
+              uploaded=$((uploaded + 1))
+              echo "uploaded $file with flag $flag"
+            else
+              echo "::warning::upload of $file with flag $flag failed"
+            fi
+          done < <(jq -r '.[] | "\(.file) \(.flag)"' <<<"$UPLOADS")
+          echo "uploads: $uploaded"

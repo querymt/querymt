@@ -70,9 +70,11 @@ The examples name `crates/agent-mesh`, which has every file a package can have.
 4. Add a `test-support` feature if other packages' tests need its fixtures; the
    root's tests name it in the `dev-dependencies` of `crates/agent/Cargo.toml`.
 5. Add aliases `t-<name>` and `cl-<name>` to `.cargo/config.toml`.
-6. CI: add a flag, its dependents and a standalone check to
-   `scripts/ci-agent-affected.sh`, a path filter and a coverage upload to
-   `.github/workflows/test-agent.yml`, and a flag to `codecov.yml`.
+6. CI: add the package to `areas.agent.packages` in `scripts/ci-areas.json` with its
+   standalone group and checks, and a flag named like the package without the
+   `querymt-` prefix to `codecov.yml`. The dependents come from the dependency graph;
+   `python3 scripts/ci-changes.py check` fails when the package, its aliases, its
+   flag and the data file disagree.
 7. Run `cargo hakari generate` and `cargo hakari manage-deps` (see `AGENTS.md`).
 8. Add the package to `scripts/arch-boundary.py` if its references to the kernel
    are to be measured.

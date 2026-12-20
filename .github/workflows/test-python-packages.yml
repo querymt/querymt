@@ -1,33 +1,8 @@
 name: Test Python Packages
 
 on:
-  push:
-    branches: [dev, main]
-    paths:
-      - 'crates/py/**'
-      - 'crates/agent*/**'
-      - 'crates/querymt/**'
-      - 'crates/querymt-remote/**'
-      - 'crates/querymt-utils/**'
-      - 'Cargo.toml'
-      - 'Cargo.lock'
-      - '.github/actions/rust-setup/**'
-      - '.github/workflows/test-python-packages.yml'
-  pull_request:
-    paths:
-      - 'crates/py/**'
-      - 'crates/agent*/**'
-      - 'crates/querymt/**'
-      - 'crates/querymt-remote/**'
-      - 'crates/querymt-utils/**'
-      - 'Cargo.toml'
-      - 'Cargo.lock'
-      - '.github/actions/rust-setup/**'
-      - '.github/workflows/test-python-packages.yml'
-
-concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+  workflow_call:
+  workflow_dispatch:
 
 env:
   CARGO_TERM_COLOR: always
@@ -37,6 +12,7 @@ jobs:
   test-python-packages:
     name: ${{ matrix.package_name }}
     runs-on: ubuntu-latest
+    timeout-minutes: 50
     if: github.actor != 'renovate[bot]'  # handled by renovate-hakari.yml
     strategy:
       fail-fast: false
@@ -79,13 +55,14 @@ jobs:
           python -m venv .venv
           source .venv/bin/activate
           python -m pip install --upgrade pip maturin
+        timeout-minutes: 5
 
       - name: Run Rust tests
         shell: bash
         run: |
           set -euo pipefail
           source .venv/bin/activate
-          cargo test -p ${{ matrix.cargo_package }}
+          cargo test --locked -p ${{ matrix.cargo_package }}
 
       - name: Run Python smoke test
         shell: bash
@@ -110,3 +87,4 @@ jobs:
           source .venv/bin/activate
           python -m pip install pytest
           QMT_HOME="$(mktemp -d)" python -m pytest crates/py/querymt-agent-py/tests -q
+        timeout-minutes: 5
