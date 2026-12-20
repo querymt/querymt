@@ -1,0 +1,90 @@
+[
+  {
+    "path": ".gitattributes",
+    "size": 2956
+  },
+  {
+    "path": "BF16/Muse-Glimmer-30B-BF16-00001-of-00002.gguf",
+    "size": 29805191936
+  },
+  {
+    "path": "BF16/Muse-Glimmer-30B-BF16-00002-of-00002.gguf",
+    "size": 25920319232
+  },
+  {
+    "path": "Muse-Glimmer-30B-Q8_0.gguf",
+    "size": 29612957984
+  },
+  {
+    "path": "Muse-Glimmer-30B-UD-IQ2_M.gguf",
+    "size": 12255421472
+  },
+  {
+    "path": "Muse-Glimmer-30B-UD-IQ2_XS.gguf",
+    "size": 11513104416
+  },
+  {
+    "path": "Muse-Glimmer-30B-UD-IQ2_XXS.gguf",
+    "size": 10746373152
+  },
+  {
+    "path": "Muse-Glimmer-30B-UD-IQ3_M.gguf",
+    "size": 14122705696
+  },
+  {
+    "path": "Muse-Glimmer-30B-UD-IQ3_XXS.gguf",
+    "size": 13130658848
+  },
+  {
+    "path": "Muse-Glimmer-30B-UD-Q2_K_XL.gguf",
+    "size": 12444212256
+  },
+  {
+    "path": "Muse-Glimmer-30B-UD-Q3_K_XL.gguf",
+    "size": 13360983072
+  },
+  {
+    "path": "Muse-Glimmer-30B-UD-Q4_K_XL.gguf",
+    "size": 15878222368
+  },
+  {
+    "path": "Muse-Glimmer-30B-UD-Q5_K_L.gguf",
+    "size": 19768527904
+  },
+  {
+    "path": "Muse-Glimmer-30B-UD-Q5_K_M.gguf",
+    "size": 19194274848
+  },
+  {
+    "path": "Muse-Glimmer-30B-UD-Q5_K_XL.gguf",
+    "size": 21789618976
+  },
+  {
+    "path": "Muse-Glimmer-30B-UD-Q6_K_XL.gguf",
+    "size": 26265362976
+  },
+  {
+    "path": "Muse-Glimmer-30B-UD-Q8_K_XL.gguf",
+    "size": 32300651040
+  },
+  {
+    "path": "README.md",
+    "size": 18526
+  },
+  {
+    "path": "dflash-kquant.gguf",
+    "size": 1631205312
+  },
+  {
+    "path": "mmproj-Muse-Glimmer-30B-BF16.gguf",
+    "size": 3849173728
+  },
+  {
+    "path": "mmproj-Muse-Glimmer-30B-Q8_0.gguf",
+    "size": 2051685088
+  },
+  {
+    "path": "mmproj-kquant.gguf",
+    "size": 1400328928
+  }
+]

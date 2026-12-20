@@ -1,0 +1,9 @@
+{
+  "id": "unsloth/Muse-Glimmer-30B-GGUF",
+  "sha": "faa5b025c584459c13febfa5c59883516710ae39",
+  "lastModified": "2026-08-10T17:24:23.000Z",
+  "cardData": {
+    "license": "apache-2.0",
+    "license_name": null
+  }
+}

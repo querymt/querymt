@@ -1,0 +1,30 @@
+# Generated from an Unsloth model guide (https://unsloth.ai/docs) by scripts/recipes/unsloth.py.
+# Do not edit by hand; change the spec in scripts/recipes/unsloth/models and re-run the generator.
+format = 1
+id = "muse-glimmer-30b-ud-q4-k-xl"
+title = "Muse Glimmer 30B UD-Q4_K_XL, 24 GB GPU"
+source = "https://unsloth.ai/docs/models/muse-glimmer"
+author = "Unsloth"
+license = "Apache-2.0"
+status = "experimental"
+
+[provider]
+factory = "llama_cpp"
+
+[model]
+ref = "hf:unsloth/Muse-Glimmer-30B-GGUF:Muse-Glimmer-30B-UD-Q4_K_XL.gguf"
+mmproj = "hf:unsloth/Muse-Glimmer-30B-GGUF:mmproj-Muse-Glimmer-30B-Q8_0.gguf"
+revision = "faa5b025c584459c13febfa5c59883516710ae39"
+size_bytes = 17929907456
+
+[config]
+temperature = 1.0
+top_p = 0.95
+top_k = 64
+min_p = 0.0
+max_tokens = 32768
+mmproj_use_gpu = true
+fit_margin_mib = 3584
+
+[requires]
+vram_gb = 24

@@ -1,0 +1,33 @@
+# Muse Glimmer 1.0 30B (dense, vision). Source: https://unsloth.ai/docs/models/muse-glimmer
+# The guide now covers Muse Glimmer 1.5 and says 1.0 keeps the same sampler; the 1.0 files are in
+# unsloth/Muse-Glimmer-30B-GGUF. Muse Glimmer 1.5 waits for llama.cpp #35153 (vision, querymt#1420).
+id: muse-glimmer-30b
+title: Muse Glimmer 30B
+page: https://unsloth.ai/docs/models/muse-glimmer
+repo: unsloth/Muse-Glimmer-30B-GGUF
+# The 8-bit projector, half the size of the BF16 one. `mmproj-kquant.gguf` is Meta's own quant.
+mmproj: mmproj-Muse-Glimmer-30B-Q8_0.gguf
+
+moe_cache_fit_reason: "A dense model: it has no experts for the fit to place."
+
+# Meta's and Unsloth's sampler (temperature 1.0, top_p 0.95, top_k 64); min_p from the model's
+# generation_config.json. The reasoning strength (low to xhigh) is the session's reasoning effort.
+config:
+  temperature: 1.0
+  top_p: 0.95
+  top_k: 64
+  min_p: 0.0
+  max_tokens: 32768
+  # Encoding an image took 54 s with the projector on the CPU and 0.55 s on an RTX 3090.
+  # Only 13 of the 52 layers attend to the whole context (the others keep a 2048-token window),
+  # so the KV cache is left at f16: about 1.6 GiB at the trained 128K context (Unsloth).
+  mmproj_use_gpu: true
+
+# Meta: the 4-bit model with its projector and the DFlash drafter fits a 24 GB GPU.
+tiers:
+  - quant: UD-Q4_K_XL
+    vram_gb: 24
+
+waiting:
+  - what: DFlash drafter (dflash-kquant.gguf)
+    reason: needs the DFlash speculative type in the llama_cpp provider; llama.cpp has it (`--spec-type draft-dflash`), but the llama-cpp-rs bindings QueryMT uses only create MTP drafts.
