@@ -138,6 +138,7 @@ async fn lifecycle_order_of_the_default_composition() {
             "member knowledge delivery",
             "knowledge delivery",
             "profiles",
+            "tool images",
             "plugins",
             "acp",
             "worktree",

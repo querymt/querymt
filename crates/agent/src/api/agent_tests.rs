@@ -256,6 +256,35 @@ async fn build_test_profile_multi_agent(
     Ok(runtime.agent().clone().with_profiles(profiles))
 }
 
+/// A runtime the builder makes (what qmtcode's profiles run) lists and
+/// serves `querymt/session/toolImage`, the original of a read image.
+#[tokio::test]
+async fn built_agent_serves_tool_images() -> Result<()> {
+    let agent = test_agent().await?;
+    let handle = agent.handle();
+    let capabilities = crate::control::capabilities::get_capabilities(&handle);
+    assert!(
+        capabilities
+            .methods
+            .iter()
+            .any(|method| method == "querymt/session/toolImage"),
+        "{:?}",
+        capabilities.methods
+    );
+    let error = handle
+        .ext_method(crate::acp::protocol::ExtRequest::new(
+            "querymt/session/toolImage",
+            Arc::from(serde_json::value::RawValue::from_string(
+                r#"{"sessionId":"no-such-session","toolCallId":"t"}"#.into(),
+            )?),
+        ))
+        .await
+        .expect_err("no such session");
+    // Its handler answered, not the router's method-not-found.
+    assert_eq!(error.data.expect("error data")["code"], "session_not_found");
+    Ok(())
+}
+
 #[tokio::test]
 async fn with_profiles_reuses_root_agent_for_active_profile() -> Result<()> {
     let dir = tempfile::TempDir::new()?;

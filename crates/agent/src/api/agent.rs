@@ -1236,6 +1236,7 @@ impl AgentBuilder {
         let leading = vec![
             crate::delivery::Delivery::factory(),
             crate::profile_methods::Profiles::factory(),
+            crate::tool_images::ToolImages::factory(),
             crate::plugins::Plugins::factory(),
             querymt_agent_acp::extension::factory(),
         ];
