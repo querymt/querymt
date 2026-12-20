@@ -572,7 +572,9 @@ impl HTTPChatProvider for Ollama {
             model: self.model.clone(),
             messages: chat_messages,
             stream: self.stream.unwrap_or(false),
-            think: self.reasoning_effort.is_some(),
+            think: self
+                .reasoning_effort
+                .is_some_and(|effort| effort != ReasoningEffort::None),
             options: Some(self.build_options()),
             format,
             tools: tools.map(|t| t.to_vec()),
@@ -797,6 +799,24 @@ mod tests {
             use_mmap: None,
             numa: None,
             num_ctx: None,
+        }
+    }
+
+    #[test]
+    fn effort_none_sends_think_false() {
+        for (effort, think) in [
+            (None, false),
+            (Some(ReasoningEffort::None), false),
+            (Some(ReasoningEffort::Low), true),
+        ] {
+            let mut ollama = test_ollama(None);
+            ollama.reasoning_effort = effort;
+            let req = ollama
+                .prepare_chat_request(&ChatCall::new(&[]), false)
+                .map(|p| p.request)
+                .expect("chat_request should succeed");
+            let body: serde_json::Value = serde_json::from_slice(req.body()).unwrap();
+            assert_eq!(body["think"], think, "{effort:?}");
         }
     }
 

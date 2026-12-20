@@ -170,14 +170,99 @@ pub fn resolve_binding_provider_config(
     builder.prune_for_factory(factory)
 }
 
+/// Keeps only the configuration keys `schema` declares, recursively.
+///
+/// A `reasoning_effort` of `none` (or `off`) is dropped, with a warning, when
+/// the schema lists the effort levels it accepts and `none` is not one of
+/// them: a plugin built before [`ReasoningEffort::None`] existed would fail to
+/// decode it, and without it keeps its default effort.
+///
+/// [`ReasoningEffort::None`]: crate::chat::ReasoningEffort::None
 pub fn prune_config_by_schema(cfg: &Value, schema: &Value) -> Value {
+    let mut pruned = prune_keys_by_schema(cfg, schema);
+    if let Some(map) = pruned.as_object_mut()
+        && map
+            .get("reasoning_effort")
+            .and_then(Value::as_str)
+            .is_some_and(|effort| matches!(effort.to_ascii_lowercase().as_str(), "none" | "off"))
+        && schema_rejects_reasoning_effort_none(schema)
+    {
+        log::warn!(
+            "The provider plugin predates reasoning effort `none` (its configuration schema does not list it); not passing it, so the provider keeps its default effort. Update the plugin, or turn thinking off with a provider option such as enable_thinking = false"
+        );
+        map.remove("reasoning_effort");
+    }
+    pruned
+}
+
+/// Whether `schema`'s `reasoning_effort` property lists the string values it
+/// accepts and `none` is not one of them. A property that takes any string, or
+/// one this cannot read, does not reject it.
+fn schema_rejects_reasoning_effort_none(schema: &Value) -> bool {
+    let Some(property) = schema
+        .get("properties")
+        .and_then(|props| props.get("reasoning_effort"))
+    else {
+        return false;
+    };
+    let mut values = Vec::new();
+    if !collect_string_values(schema, property, &mut values, 0) || values.is_empty() {
+        return false;
+    }
+    !values.iter().any(|value| value == "none")
+}
+
+/// Collects the string values `node` accepts into `out`. Returns `false` when
+/// it accepts an open set (a plain `string`) or cannot be read.
+fn collect_string_values(root: &Value, node: &Value, out: &mut Vec<String>, depth: u8) -> bool {
+    if depth > 8 {
+        return false;
+    }
+    if let Some(reference) = node.get("$ref").and_then(Value::as_str) {
+        let target = reference
+            .strip_prefix('#')
+            .and_then(|pointer| root.pointer(pointer));
+        return target.is_some_and(|target| collect_string_values(root, target, out, depth + 1));
+    }
+    if let Some(value) = node.get("const") {
+        return match value {
+            Value::String(value) => {
+                out.push(value.clone());
+                true
+            }
+            Value::Null => true,
+            _ => false,
+        };
+    }
+    if let Some(values) = node.get("enum").and_then(Value::as_array) {
+        for value in values {
+            match value {
+                Value::String(value) => out.push(value.clone()),
+                Value::Null => {}
+                _ => return false,
+            }
+        }
+        return true;
+    }
+    for key in ["anyOf", "oneOf"] {
+        if let Some(branches) = node.get(key).and_then(Value::as_array) {
+            return branches
+                .iter()
+                .all(|branch| collect_string_values(root, branch, out, depth + 1));
+        }
+    }
+    // Only `null` adds no value; any other bare type is an open set.
+    node.get("type").and_then(Value::as_str) == Some("null")
+}
+
+fn prune_keys_by_schema(cfg: &Value, schema: &Value) -> Value {
     match (cfg, schema.get("properties")) {
         (Value::Object(cfg_map), Some(Value::Object(props))) => {
             let mut out = Map::with_capacity(cfg_map.len());
             for (k, v) in cfg_map {
                 if let Some(prop_schema) = props.get(k) {
                     let pruned_val = if prop_schema.get("properties").is_some() {
-                        prune_config_by_schema(v, prop_schema)
+                        prune_keys_by_schema(v, prop_schema)
                     } else {
                         v.clone()
                     };
@@ -306,5 +391,71 @@ mod tests {
             })
         );
         assert_eq!(resolved.pruned_keys, vec!["extra".to_string()]);
+    }
+
+    /// The effort type of a plugin built before the `none` level, documented
+    /// per variant as the core type is (schemars then emits `oneOf` consts).
+    #[derive(schemars::JsonSchema, serde::Deserialize)]
+    #[serde(rename_all = "snake_case")]
+    #[allow(dead_code)]
+    enum OldEffort {
+        /// Low.
+        Low,
+        /// Medium.
+        Medium,
+        /// High.
+        High,
+        /// Max.
+        Max,
+    }
+
+    /// The configuration of such a plugin.
+    #[derive(schemars::JsonSchema, serde::Deserialize)]
+    #[allow(dead_code)]
+    struct OldPluginConfig {
+        model: String,
+        reasoning_effort: Option<OldEffort>,
+    }
+
+    /// The configuration of a plugin built with the `none` level.
+    #[derive(schemars::JsonSchema, serde::Deserialize)]
+    #[allow(dead_code)]
+    struct NewPluginConfig {
+        model: String,
+        reasoning_effort: Option<crate::chat::ReasoningEffort>,
+    }
+
+    #[test]
+    fn effort_none_is_not_passed_to_a_plugin_that_predates_it() {
+        let old_schema = serde_json::to_value(schemars::schema_for!(OldPluginConfig)).unwrap();
+        for effort in ["none", "off"] {
+            let cfg = serde_json::json!({"model": "m", "reasoning_effort": effort});
+            // Unpruned, the old plugin fails to read its configuration.
+            assert!(serde_json::from_value::<OldPluginConfig>(cfg.clone()).is_err());
+            let pruned = prune_config_by_schema(&cfg, &old_schema);
+            assert_eq!(pruned, serde_json::json!({"model": "m"}));
+            let old: OldPluginConfig = serde_json::from_value(pruned).expect("old plugin reads it");
+            assert!(
+                old.reasoning_effort.is_none(),
+                "it keeps its default effort"
+            );
+        }
+        // Other levels still reach it.
+        let high = serde_json::json!({"model": "m", "reasoning_effort": "high"});
+        assert_eq!(prune_config_by_schema(&high, &old_schema), high);
+    }
+
+    #[test]
+    fn effort_none_reaches_a_plugin_that_knows_it_or_takes_any_string() {
+        let cfg = serde_json::json!({"model": "m", "reasoning_effort": "none"});
+        let new_schema = serde_json::to_value(schemars::schema_for!(NewPluginConfig)).unwrap();
+        assert_eq!(prune_config_by_schema(&cfg, &new_schema), cfg);
+        let any_string = serde_json::json!({"properties": {
+            "model": {"type": "string"},
+            "reasoning_effort": {"type": ["string", "null"]}
+        }});
+        assert_eq!(prune_config_by_schema(&cfg, &any_string), cfg);
+        let plain = serde_json::json!({"properties": {"model": {}, "reasoning_effort": {}}});
+        assert_eq!(prune_config_by_schema(&cfg, &plain), cfg);
     }
 }

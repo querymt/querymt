@@ -916,24 +916,31 @@ impl NativeProviderProxy {
     }
 }
 
-fn chat_request<'a>(call: &'a ChatCall<'a>) -> ChatRequestRef<'a> {
+/// The request of `call`, with options the plugin can decode (see
+/// [`ChatCapabilities::options_for_peer`]).
+fn chat_request<'a>(
+    call: &'a ChatCall<'a>,
+    options: &'a crate::chat::GenerationOptions,
+) -> ChatRequestRef<'a> {
     ChatRequestRef {
         messages: call.messages,
         tools: call.tools,
-        options: &call.options,
+        options,
     }
 }
 
 #[async_trait]
 impl ChatProvider for NativeProviderProxy {
     async fn chat(&self, call: &ChatCall<'_>) -> Result<ChatOutput, LLMError> {
-        let request = chat_request(call);
+        let options = self.capabilities.options_for_peer(call.options);
+        let request = chat_request(call, &options);
         self.unary::<ChatOutput>(NativeOp::Chat, |buf| native_abi::encode_into(buf, &request))?
             .await
     }
 
     async fn chat_stream(&self, call: &ChatCall<'_>) -> Result<ChatStream, LLMError> {
-        let request = chat_request(call);
+        let options = self.capabilities.options_for_peer(call.options);
+        let request = chat_request(call, &options);
         begin_stream(
             self.library,
             self.handle.get(),
@@ -1372,7 +1379,7 @@ mod native_table_tests {
         let provider = provider();
         let messages = vec![ChatMessage::user().text("slow").build()];
         let call = ChatCall::new(&messages);
-        let request = chat_request(&call);
+        let request = chat_request(&call, &call.options);
         let pending = provider
             .unary::<ChatOutput>(NativeOp::Chat, |buf| native_abi::encode_into(buf, &request))
             .expect("call");

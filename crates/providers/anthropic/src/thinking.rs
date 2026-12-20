@@ -17,6 +17,21 @@ pub(crate) struct ThinkingConfig {
     pub(crate) budget_tokens: Option<u32>,
 }
 
+impl ThinkingConfig {
+    /// `thinking: {type: "disabled"}`, which turns default-on thinking off.
+    fn disabled() -> Self {
+        Self {
+            thinking_type: "disabled".to_string(),
+            budget_tokens: None,
+        }
+    }
+
+    /// Whether the request thinks with this configuration.
+    pub(crate) fn is_on(&self) -> bool {
+        self.thinking_type != "disabled"
+    }
+}
+
 /// Output configuration (thinking depth) for adaptive models.
 #[derive(Serialize, Debug)]
 pub(crate) struct OutputConfig {
@@ -32,7 +47,8 @@ impl Anthropic {
     /// Maps generic reasoning effort to Anthropic default budget tokens.
     pub(crate) fn effort_budget_tokens(effort: ReasoningEffort) -> u32 {
         match effort {
-            ReasoningEffort::Low => 1_024,
+            // `thinking_for_request` sends no budget for `none`.
+            ReasoningEffort::None | ReasoningEffort::Low => 1_024,
             ReasoningEffort::Medium => 8_000,
             ReasoningEffort::High => 16_000,
             ReasoningEffort::Max => 31_999,
@@ -51,7 +67,8 @@ impl Anthropic {
     /// Wire name of an effort level for `output_config.effort`.
     pub(crate) fn effort_wire_name(effort: ReasoningEffort) -> &'static str {
         match effort {
-            ReasoningEffort::Low => "low",
+            // `thinking_for_request` sends no effort for `none`.
+            ReasoningEffort::None | ReasoningEffort::Low => "low",
             ReasoningEffort::Medium => "medium",
             ReasoningEffort::High => "high",
             ReasoningEffort::Max => "max",
@@ -69,6 +86,14 @@ impl Anthropic {
                 (None, None)
             }
             (ThinkingClass::OptInAdaptive, None) => (Some(adaptive()), None),
+            // `none` turns thinking off: default-on models are told so, the
+            // others think only when asked.
+            (ThinkingClass::DefaultOnAdaptive, Some(ReasoningEffort::None)) => {
+                (Some(ThinkingConfig::disabled()), None)
+            }
+            (ThinkingClass::OptInAdaptive | ThinkingClass::Budget, Some(ReasoningEffort::None)) => {
+                (None, None)
+            }
             (ThinkingClass::DefaultOnAdaptive | ThinkingClass::OptInAdaptive, Some(effort)) => (
                 Some(adaptive()),
                 Some(OutputConfig {

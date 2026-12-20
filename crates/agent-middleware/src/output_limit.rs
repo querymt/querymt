@@ -73,11 +73,13 @@ impl Default for OutputLimitConfig {
 }
 
 /// One step down from `current`, never below `Low`. Provider default (`None`)
-/// is treated as `Medium` so the continuation is no more costly than that.
+/// is treated as `Medium` so the continuation is no more costly than that;
+/// reasoning that is off stays off.
 fn lowered_effort(current: Option<ReasoningEffort>) -> ReasoningEffort {
     match current {
         None | Some(ReasoningEffort::High | ReasoningEffort::Max) => ReasoningEffort::Medium,
         Some(ReasoningEffort::Medium | ReasoningEffort::Low) => ReasoningEffort::Low,
+        Some(ReasoningEffort::None) => ReasoningEffort::None,
     }
 }
 

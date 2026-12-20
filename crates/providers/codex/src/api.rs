@@ -1847,10 +1847,12 @@ fn resolve_instructions<'a>(
 
 /// Map unified `ReasoningEffort` to the Codex API string.
 ///
-/// Codex uses `"xhigh"` where the unified enum uses `Max`.
-/// `None` is handled by the caller (omit field = provider/model default).
+/// Codex uses `"xhigh"` where the unified enum uses `Max`, and the Responses
+/// API's `"none"` for no reasoning.
+/// An unset effort is handled by the caller (omit field = provider/model default).
 fn codex_effort_str(e: ReasoningEffort) -> &'static str {
     match e {
+        ReasoningEffort::None => "none",
         ReasoningEffort::Low => "low",
         ReasoningEffort::Medium => "medium",
         ReasoningEffort::High => "high",
@@ -3760,5 +3762,6 @@ data: {"type":"response.completed","response":{"id":"resp_1"}}
         assert_eq!(codex_effort_str(ReasoningEffort::High), "high");
         // Max must map to "xhigh" — Codex API does not accept "max"
         assert_eq!(codex_effort_str(ReasoningEffort::Max), "xhigh");
+        assert_eq!(codex_effort_str(ReasoningEffort::None), "none");
     }
 }

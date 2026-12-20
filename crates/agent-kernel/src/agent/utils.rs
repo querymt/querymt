@@ -369,12 +369,7 @@ pub mod genai {
             let effort = config.get("reasoning_effort").and_then(|value| {
                 serde_json::from_value::<querymt::chat::ReasoningEffort>(value.clone()).ok()
             });
-            let level = effort.map(|effort| match effort {
-                querymt::chat::ReasoningEffort::Low => "low",
-                querymt::chat::ReasoningEffort::Medium => "medium",
-                querymt::chat::ReasoningEffort::High => "high",
-                querymt::chat::ReasoningEffort::Max => "xhigh",
-            });
+            let level = effort.map(openai_level);
             if matches!(provider, "xai" | "google") {
                 let model = config.get("model").and_then(serde_json::Value::as_str);
                 let reasoning = model
@@ -384,10 +379,12 @@ pub mod genai {
                             // Match xAI's Responses gate even on custom Chat Completions routes.
                             let name = model.trim().to_ascii_lowercase();
                             let name = name.rsplit('/').next().unwrap_or(name.as_str());
-                            level.filter(|_| {
-                                ["grok-3-mini", "grok-4.20-multi-agent", "grok-4.3"]
-                                    .iter()
-                                    .any(|prefix| name.starts_with(prefix))
+                            // xAI sends no effort for `none`.
+                            level.filter(|level| {
+                                *level != "none"
+                                    && ["grok-3-mini", "grok-4.20-multi-agent", "grok-4.3"]
+                                        .iter()
+                                        .any(|prefix| name.starts_with(prefix))
                             })
                         } else if model.contains("2.5")
                             || config
@@ -396,12 +393,10 @@ pub mod genai {
                         {
                             None // Google sends a budget instead of a level in these cases.
                         } else {
-                            effort.map(|effort| match effort {
-                                querymt::chat::ReasoningEffort::Low => "low",
-                                querymt::chat::ReasoningEffort::Medium
-                                | querymt::chat::ReasoningEffort::High
-                                | querymt::chat::ReasoningEffort::Max => "high",
-                            })
+                            // Gemini sends `low` or `high`, and no thinking level for `none`.
+                            level
+                                .filter(|level| *level != "none")
+                                .map(|level| if level == "low" { "low" } else { "high" })
                         }
                     });
                 return Self {
@@ -425,7 +420,9 @@ pub mod genai {
                         .and_then(|value| u32::try_from(value).ok())
                         .map(i64::from)
                 },
-                temperature: if provider == "anthropic" && effort.is_some() {
+                temperature: if provider == "anthropic"
+                    && effort.is_some_and(|effort| effort != querymt::chat::ReasoningEffort::None)
+                {
                     Some(1.0)
                 } else {
                     number("temperature", 2.0)
@@ -448,12 +445,7 @@ pub mod genai {
                 self.max_tokens = Some(i64::from(max_tokens));
             }
             if let (Some(effort), Some(_)) = (applied.reasoning_effort, self.reasoning) {
-                self.reasoning = Some(match effort {
-                    querymt::chat::ReasoningEffort::Low => "low",
-                    querymt::chat::ReasoningEffort::Medium => "medium",
-                    querymt::chat::ReasoningEffort::High => "high",
-                    querymt::chat::ReasoningEffort::Max => "xhigh",
-                });
+                self.reasoning = Some(openai_level(effort));
             }
             self
         }
@@ -471,6 +463,14 @@ pub mod genai {
             if let Some(value) = self.reasoning {
                 span.set_attribute("gen_ai.request.reasoning.level", value);
             }
+        }
+    }
+
+    /// The OpenAI-style level of an effort: `max` is sent as `xhigh`.
+    fn openai_level(effort: querymt::chat::ReasoningEffort) -> &'static str {
+        match effort {
+            querymt::chat::ReasoningEffort::Max => "xhigh",
+            other => other.as_str(),
         }
     }
 

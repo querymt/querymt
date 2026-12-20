@@ -639,6 +639,33 @@ mod item_aware_tests {
         assert_eq!(decoded.options, Some(options));
     }
 
+    /// A Wasm plugin built before reasoning effort `none` reports capabilities
+    /// without the `none` flag; the host then sends it no effort, and a request
+    /// left with no override carries no `options` at all, as before.
+    #[test]
+    fn extism_request_for_an_old_plugin_carries_no_none_effort() {
+        use crate::chat::{ChatCapabilities, ReasoningEffort};
+
+        let old_caps: ChatCapabilities = serde_json::from_str(
+            r#"{"streaming":true,"options":{"max_tokens":true,"reasoning_effort":true}}"#,
+        )
+        .unwrap();
+        let requested = GenerationOptions::NONE.with_reasoning_effort(ReasoningEffort::None);
+        let request = ExtismChatRequest {
+            cfg: json!({}),
+            messages: Vec::new(),
+            tools: None,
+            item_aware_contract_version: None,
+            options: old_caps.options_for_peer(requested).non_empty(),
+        };
+        let value = serde_json::to_value(&request).expect("serialize request");
+        assert!(value.get("options").is_none());
+
+        // The plugin shim of this build states the flag, and gets `none`.
+        let new_caps = old_caps.with_reasoning_effort_none();
+        assert_eq!(new_caps.options_for_peer(requested), requested);
+    }
+
     #[test]
     fn extism_chat_request_omits_unset_options_from_wire() {
         let request = ExtismChatRequest {

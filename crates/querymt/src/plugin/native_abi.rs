@@ -690,4 +690,92 @@ mod tests {
         assert_eq!(buf, first);
         let _ = TtsRequest::default();
     }
+
+    /// A native plugin built before reasoning effort `none` decodes a chat
+    /// request whose options the host gated with the plugin's capabilities
+    /// (it keeps its configured effort), and fails on an ungated one.
+    #[test]
+    fn old_plugin_decodes_a_request_gated_for_it() {
+        use crate::chat::ReasoningEffort;
+
+        #[derive(Deserialize)]
+        #[serde(rename_all = "snake_case")]
+        #[allow(dead_code)]
+        enum OldEffort {
+            Low,
+            Medium,
+            High,
+            Max,
+        }
+        #[derive(Deserialize)]
+        #[allow(dead_code)]
+        struct OldOptions {
+            #[serde(default)]
+            max_tokens: Option<u32>,
+            #[serde(default)]
+            reasoning_effort: Option<OldEffort>,
+        }
+        #[derive(Deserialize)]
+        #[allow(dead_code)]
+        struct OldChatRequest {
+            messages: Vec<ChatMessage>,
+            #[serde(default)]
+            tools: Option<Vec<Tool>>,
+            options: OldOptions,
+        }
+
+        let messages = sample_messages();
+        let requested = GenerationOptions::NONE
+            .with_max_tokens(32)
+            .with_reasoning_effort(ReasoningEffort::None);
+        let encode_with = |options: &GenerationOptions| {
+            encode(&ChatRequestRef {
+                messages: &messages,
+                tools: None,
+                options,
+            })
+            .unwrap()
+        };
+
+        // What the plugin stated at `Open`: an old shim sets no `none` flag.
+        let old_caps = ChatCapabilities::NONE;
+        let gated = old_caps.options_for_peer(requested);
+        let old: OldChatRequest = decode(&encode_with(&gated)).expect("old plugin decodes");
+        assert!(old.options.reasoning_effort.is_none());
+        assert_eq!(old.options.max_tokens, Some(32));
+        assert!(decode::<OldChatRequest>(&encode_with(&requested)).is_err());
+
+        // A plugin built with the level gets it.
+        let new_caps = ChatCapabilities::NONE.with_reasoning_effort_none();
+        let request: ChatRequestOwned =
+            decode(&encode_with(&new_caps.options_for_peer(requested))).unwrap();
+        assert_eq!(
+            request.options.reasoning_effort,
+            Some(ReasoningEffort::None)
+        );
+    }
+
+    /// An `OpenResult` of a plugin built before the new capability fields
+    /// decodes without them; the host then gates `none` for it.
+    #[test]
+    fn open_result_of_an_old_plugin_has_no_none_flag() {
+        #[derive(Serialize)]
+        struct OldOpenResult {
+            provider: u64,
+            capabilities: OldCaps,
+        }
+        #[derive(Serialize)]
+        struct OldCaps {
+            streaming: bool,
+        }
+        let bytes = encode(&OldOpenResult {
+            provider: 3,
+            capabilities: OldCaps { streaming: true },
+        })
+        .unwrap();
+        let open: OpenResult = decode(&bytes).unwrap();
+        assert!(open.capabilities.streaming);
+        assert!(!open.capabilities.reasoning_effort_none);
+        assert_eq!(open.capabilities.reasoning_effort_levels, None);
+    }
 }
