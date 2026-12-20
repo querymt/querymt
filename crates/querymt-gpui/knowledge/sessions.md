@@ -25,7 +25,9 @@ cites D9 of the archived slash-commands change. See the map in [README.md](READM
   agent's `Rc<RpcClient>`, `connected`, `generation`, `SessionCaps`, which include
   `mcp_replace` and `session_tools`, read only by tests (the store decides from
   `AgentRuntime`), and `remote_attach` (`querymt/remote/attachSession`), which gates
-  reconnecting a detached remote session) and an `McpSnapshot`: the session's attached MCP servers, the saved list,
+  reconnecting a detached remote session, `tool_content` and `tool_image`
+  (`querymt/session/toolContent`, `querymt/session/toolImage`; `request_tool_image` asks for
+  the original of a tool's image and marks the call `ContentFetch::Loading("image")`) and an `McpSnapshot`: the session's attached MCP servers, the saved list,
   the agent's connectors, the secrets cache and whether the session is remote, which the
   store hands it at `adopt` and replaces with `set_mcp` whenever they change (see
   [mcp-servers.md](mcp-servers.md)). It also holds `mode_models` (mode id -> model selection
@@ -296,7 +298,7 @@ an older page loaded, or the turn changed, before the request is taken up).
 
 | File | Purpose |
 |------|---------|
-| `../src/session.rs` | The `SessionView` struct, display types (`Item`, `ItemKind` including `Command` (with its decoded `reply`) and its `CommandState`, `ToolCall` with its `view()` and `args()`; `command()` is the shell command, an argument vector's program and arguments each quoted as one shell word), the load's remote attachment (`RemoteLink`, `Detached`), the wasm-safe `Instant`, and the session module root. |
+| `../src/session.rs` | The `SessionView` struct, display types (`Item`, `ItemKind` including `Command` (with its decoded `reply`) and its `CommandState`, `ToolCall` with its `view()` and `args()` and its `image` (`ToolImage`: the preview an ACP `image` block of the tool content carries, its size and the original's from `_meta.querymt.imagePreview`, read by `build_tool_call` in the projection); `command()` is the shell command, an argument vector's program and arguments each quoted as one shell word), the load's remote attachment (`RemoteLink`, `Detached`), the wasm-safe `Instant`, and the session module root. |
 | `../src/session/open.rs` | `SessionKey`, `SessionRef`, `Delivery`, `Link`, `OpenSession` and its events; building `mcpServers` for `session/load` and guarding load titles against newer patches; config options and serialized model changes (`WantedModel`, `model_inflight`, `intended_model`); the per-mode model memory (`mode_model`, `leave_mode`); reconnecting a detached remote session (`ReconnectOrigin`, `may_retry`, `note_owner_reached`). |
 | `../src/session/view.rs` | `impl SessionView`: queueing, flushing, prompts, inputs, title presence in the header (`effective_title`), loads (`remote_link`; an empty options list keeps the controls), turn tables (including `turn_patch`, `turn_signature`, `calls_with_diffs`), failed prompts' records (`record_failure`, `failure`, `dismiss_failure`), option lookups (`mode_option`, `mode_change_pending`); `next_client_id`. |
 | `../src/session/patch.rs` | `TurnPatch`: the patch text of each file a turn changed (`diffy`), line anchors and the unanchored marker, and the composition of successive edits of one file; UI-free. |
