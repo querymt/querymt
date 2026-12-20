@@ -55,8 +55,9 @@ fn capabilities() -> AcpSessionUpdateCapabilities {
 
 /// An event kind from its wire form.
 fn kind(tag: &str, data: Value) -> AgentEventKind {
-    serde_json::from_value(json!({"type": tag, "data": data}))
-        .unwrap_or_else(|error| panic!("{tag} does not decode: {error}"))
+    let mut wire = json!({"type": tag});
+    wire["data"] = data;
+    serde_json::from_value(wire).unwrap_or_else(|error| panic!("{tag} does not decode: {error}"))
 }
 
 fn unit(tag: &str) -> AgentEventKind {

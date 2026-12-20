@@ -1,33 +1,15 @@
 name: Test querymt
 
 on:
-  push:
-    branches: [dev, main]
-    paths:
-      - 'crates/querymt/**'
-      - 'crates/provider-common/**'
-      - 'Cargo.toml'
-      - 'Cargo.lock'
-      - '.github/actions/rust-setup/**'
-      - '.github/workflows/test-querymt.yml'
-  pull_request:
-    paths:
-      - 'crates/querymt/**'
-      - 'crates/provider-common/**'
-      - 'Cargo.toml'
-      - 'Cargo.lock'
-      - '.github/actions/rust-setup/**'
-      - '.github/workflows/test-querymt.yml'
-
-concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+  workflow_call:
+  workflow_dispatch:
 
 jobs:
   # Clippy and tests run in parallel: they share no build artifacts.
   clippy:
     name: Clippy lints
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     if: github.actor != 'renovate[bot]'  # handled by renovate-hakari.yml
     steps:
       - name: Checkout code
@@ -44,12 +26,13 @@ jobs:
           cache-targets: "false"
 
       - name: Run Clippy
-        run: cargo clippy --package querymt --all-targets --all-features -- -D warnings
+        run: cargo clippy --locked --package querymt --all-targets --all-features -- -D warnings
 
   # Job 3: Run tests with coverage
   test:
     name: Tests
     runs-on: ubuntu-latest
+    timeout-minutes: 25
     if: github.actor != 'renovate[bot]'  # handled by renovate-hakari.yml
 
     steps:
@@ -64,16 +47,18 @@ jobs:
 
       - name: Install cargo-llvm-cov
         uses: taiki-e/install-action@cargo-llvm-cov
+        timeout-minutes: 5
 
       - name: Install cargo-nextest
         uses: taiki-e/install-action@nextest
+        timeout-minutes: 5
 
       - name: Create coverage directory
         run: mkdir -p ./coverage
 
       - name: Run tests with coverage
         run: |
-          cargo llvm-cov nextest \
+          cargo llvm-cov nextest --locked \
             --package querymt \
             --lib --tests \
             --all-features \

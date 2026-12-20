@@ -120,12 +120,19 @@ pub(crate) async fn lookup_peer_node_manager(
     None
 }
 
-#[allow(async_fn_in_trait)]
+#[expect(
+    async_fn_in_trait,
+    reason = "workspace-internal trait; no `Send` bound needed"
+)]
 pub trait RemoteNodesExt {
     async fn list_remote_nodes(&self) -> Vec<crate::NodeInfo>;
 }
 
 impl RemoteNodesExt for AgentRuntime {
+    #[expect(
+        clippy::excessive_nesting,
+        reason = "baseline debt; split, do not copy"
+    )]
     async fn list_remote_nodes(&self) -> Vec<crate::NodeInfo> {
         use crate::RemoteNodeManager;
         use futures_util::StreamExt;

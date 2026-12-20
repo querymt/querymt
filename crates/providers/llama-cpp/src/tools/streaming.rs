@@ -53,6 +53,7 @@ fn generate_streaming_with_tools_inner<'m>(
     let OutputParams {
         max_tokens,
         temperature,
+        ..
     } = limits;
     let model = models.target;
     let MediaInputs {
@@ -66,6 +67,7 @@ fn generate_streaming_with_tools_inner<'m>(
         let mut decoder = encoding_rs::UTF_8.new_decoder();
         let preserved = preserved_token_set(model, &result.preserved_tokens);
         let mut stream_state = result.streaming_state();
+        let content_live = stream_state.content_is_call_free();
         let mut reasoning = result.reasoning_counter();
         let gone = consumer_gone(tx);
         let stats = crate::mtp::run_mtp(
@@ -91,10 +93,8 @@ fn generate_streaming_with_tools_inner<'m>(
                     .iter()
                     .any(|s| !s.is_empty() && text.ends_with(s));
                 for delta in stream_state.update(&piece, !stop_now) {
-                    if let ParsedDelta::Thinking(thinking) = delta
-                        && tx
-                            .unbounded_send(Ok(querymt::chat::StreamChunk::Thinking(thinking)))
-                            .is_err()
+                    if let Some(chunk) = live_chunk(delta, content_live)
+                        && tx.unbounded_send(Ok(chunk)).is_err()
                     {
                         return Ok(Some(GenerationTermination::ConsumerClosed));
                     }
@@ -126,23 +126,12 @@ fn generate_streaming_with_tools_inner<'m>(
         }
         // The reasoning was streamed as it came; only what the parser still holds is left.
         for delta in stream_state.finish() {
-            if let ParsedDelta::Thinking(thinking) = delta {
-                let _ = tx.unbounded_send(Ok(querymt::chat::StreamChunk::Thinking(thinking)));
+            if let Some(chunk) = live_chunk(delta, content_live) {
+                let _ = tx.unbounded_send(Ok(chunk));
             }
         }
         let (content, _, calls, _) = parse_tool_response(result, &text)?;
-        let has_calls = calls.is_some();
-        if let Some(calls) = calls {
-            for (index, tool_call) in calls.into_iter().enumerate() {
-                let _ = tx.unbounded_send(Ok(querymt::chat::StreamChunk::ToolUseComplete {
-                    index,
-                    tool_call,
-                    extensions: Default::default(),
-                }));
-            }
-        } else if !content.is_empty() {
-            let _ = tx.unbounded_send(Ok(querymt::chat::StreamChunk::Text(content)));
-        }
+        let has_calls = send_reply(tx, unsent(content, content_live), calls);
         return Ok((
             Usage {
                 input_tokens: stats.input_tokens,
@@ -162,7 +151,7 @@ fn generate_streaming_with_tools_inner<'m>(
         models,
         cfg,
         &result.prompt,
-        max_tokens,
+        limits,
         media,
         slot,
         Cancel::with_probe(&gone),
@@ -209,6 +198,7 @@ fn generate_streaming_with_tools_inner<'m>(
     let preserved = preserved_token_set(model, &result.preserved_tokens);
 
     let mut stream_state = result.streaming_state();
+    let content_live = stream_state.content_is_call_free();
     let params = SamplingParams::from_config(cfg, temperature);
     let mut sampler = build_request_sampler(model, cfg, result, &params)?;
     let mut output_tokens = 0u32;
@@ -220,7 +210,7 @@ fn generate_streaming_with_tools_inner<'m>(
         model,
         cfg.effective_thinking_budget(),
         result,
-        max_tokens,
+        state.max_tokens,
     );
 
     let kept = state.holder.kept();
@@ -258,10 +248,8 @@ fn generate_streaming_with_tools_inner<'m>(
         for delta in stream_state.update(&chunk, !stop_now) {
             // In tool-capable streaming, buffer normal text until final parse so
             // partially generated tool syntax never leaks to the UI.
-            if let ParsedDelta::Thinking(thinking) = delta
-                && tx
-                    .unbounded_send(Ok(querymt::chat::StreamChunk::Thinking(thinking)))
-                    .is_err()
+            if let Some(chunk) = live_chunk(delta, content_live)
+                && tx.unbounded_send(Ok(chunk)).is_err()
             {
                 let (output_tokens, reasoning_tokens) = reasoning.split(output_tokens);
                 return Ok((
@@ -313,8 +301,8 @@ fn generate_streaming_with_tools_inner<'m>(
             output_tokens += added;
             reasoning.observe_forced(forced, added);
             for delta in stream_state.update(forced, true) {
-                if let ParsedDelta::Thinking(thinking) = delta {
-                    let _ = tx.unbounded_send(Ok(querymt::chat::StreamChunk::Thinking(thinking)));
+                if let Some(chunk) = live_chunk(delta, content_live) {
+                    let _ = tx.unbounded_send(Ok(chunk));
                 }
             }
         }
@@ -329,10 +317,8 @@ fn generate_streaming_with_tools_inner<'m>(
     }
 
     for delta in stream_state.finish() {
-        if let ParsedDelta::Thinking(thinking) = delta
-            && tx
-                .unbounded_send(Ok(querymt::chat::StreamChunk::Thinking(thinking)))
-                .is_err()
+        if let Some(chunk) = live_chunk(delta, content_live)
+            && tx.unbounded_send(Ok(chunk)).is_err()
         {
             let (output_tokens, reasoning_tokens) = reasoning.split(output_tokens);
             return Ok((
@@ -367,26 +353,7 @@ fn generate_streaming_with_tools_inner<'m>(
     }
 
     let (content, _, tool_calls, _) = parse_tool_response(result, &generated_text)?;
-    let has_tool_calls = if let Some(calls) = tool_calls {
-        for (index, call) in calls.into_iter().enumerate() {
-            if tx
-                .unbounded_send(Ok(querymt::chat::StreamChunk::ToolUseComplete {
-                    index,
-                    tool_call: call,
-                    extensions: Default::default(),
-                }))
-                .is_err()
-            {
-                break;
-            }
-        }
-        true
-    } else {
-        if !content.is_empty() {
-            let _ = tx.unbounded_send(Ok(querymt::chat::StreamChunk::Text(content)));
-        }
-        false
-    };
+    let has_tool_calls = send_reply(tx, unsent(content, content_live), tool_calls);
 
     Ok((
         Usage {
@@ -400,4 +367,119 @@ fn generate_streaming_with_tools_inner<'m>(
         termination,
         has_tool_calls,
     ))
+}
+
+/// The chunk to stream for `delta` while the reply is generated: reasoning always, content only
+/// when the parser keeps tool-call syntax out of it (`content_live`, Muse Glimmer, whose
+/// commentary then arrives before the call it announces, as llama.cpp streams it). Other
+/// content waits for the final parse, so partial call syntax never reaches the client.
+fn live_chunk(delta: ParsedDelta, content_live: bool) -> Option<querymt::chat::StreamChunk> {
+    match delta {
+        ParsedDelta::Thinking(thinking) => Some(querymt::chat::StreamChunk::Thinking(thinking)),
+        ParsedDelta::Content(content) if content_live => {
+            Some(querymt::chat::StreamChunk::Text(content))
+        }
+        ParsedDelta::Content(_) => None,
+    }
+}
+
+/// The final parse's content that was not streamed yet: none when it was sent live.
+fn unsent(content: String, content_live: bool) -> String {
+    if content_live { String::new() } else { content }
+}
+
+/// Send the end of a tool-enabled reply: its content first (text the model wrote before or
+/// between its tool calls, such as Muse Glimmer's commentary, as llama.cpp streams it), then
+/// each complete tool call. Returns whether the reply has tool calls.
+fn send_reply(
+    tx: &mpsc::UnboundedSender<Result<querymt::chat::StreamChunk, LLMError>>,
+    content: String,
+    calls: Option<Vec<querymt::ToolCall>>,
+) -> bool {
+    if !content.is_empty() {
+        let _ = tx.unbounded_send(Ok(querymt::chat::StreamChunk::Text(content)));
+    }
+    let Some(calls) = calls else {
+        return false;
+    };
+    for (index, tool_call) in calls.into_iter().enumerate() {
+        let chunk = querymt::chat::StreamChunk::ToolUseComplete {
+            index,
+            tool_call,
+            extensions: Default::default(),
+        };
+        if tx.unbounded_send(Ok(chunk)).is_err() {
+            break;
+        }
+    }
+    true
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use futures::StreamExt;
+
+    #[test]
+    fn muse_commentary_streams_before_the_call_is_complete() {
+        use crate::common_chat::{ChatStreamingState, ReasoningFormat};
+        let mut state = ChatStreamingState::new(ReasoningFormat::MuseGlimmer, false);
+        let live = state.content_is_call_free();
+        assert!(live);
+        let partial = concat!(
+            " to=self<|message|>Plan.<|eom|>",
+            "<|start|>assistant to=commentary<|message|>Listing the directory.<|eom|>",
+            "<|start|>assistant to=ls<|message|><atem:function_calls>\n<atem:invoke name=\"ls\">",
+        );
+        let sent: Vec<_> = state
+            .update(partial, true)
+            .into_iter()
+            .filter_map(|delta| live_chunk(delta, live))
+            .collect();
+        assert!(
+            matches!(&sent[..], [
+                querymt::chat::StreamChunk::Thinking(plan),
+                querymt::chat::StreamChunk::Text(note),
+            ] if plan == "Plan." && note == "Listing the directory."),
+            "{sent:?}"
+        );
+        // The final emission does not send it again.
+        assert_eq!(unsent("Listing the directory.".into(), live), "");
+
+        // Other formats keep their content (it may hold call syntax) for the final parse.
+        let tagged = ChatStreamingState::new(ReasoningFormat::ThinkTags, false);
+        assert!(!tagged.content_is_call_free());
+        assert!(live_chunk(ParsedDelta::Content("<tool_call>".into()), false).is_none());
+        assert_eq!(unsent("text".into(), false), "text");
+    }
+
+    #[test]
+    fn content_written_with_tool_calls_is_streamed_before_them() {
+        let (tx, mut rx) = mpsc::unbounded();
+        let call = querymt::ToolCall {
+            id: "call_0".into(),
+            call_type: "function".into(),
+            function: querymt::FunctionCall {
+                name: "ls".into(),
+                arguments: "{}".into(),
+            },
+        };
+        assert!(send_reply(
+            &tx,
+            "Listing the directory.".into(),
+            Some(vec![call])
+        ));
+        drop(tx);
+        let chunks: Vec<_> = futures::executor::block_on(rx.by_ref().collect::<Vec<_>>())
+            .into_iter()
+            .map(Result::unwrap)
+            .collect();
+        assert!(
+            matches!(&chunks[..], [
+                querymt::chat::StreamChunk::Text(text),
+                querymt::chat::StreamChunk::ToolUseComplete { index: 0, .. },
+            ] if text == "Listing the directory."),
+            "{chunks:?}"
+        );
+    }
 }

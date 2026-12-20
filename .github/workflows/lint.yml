@@ -1,25 +1,20 @@
 name: Lint
 
-# Cheap checks that apply to the whole workspace. They run on every pull request
-# (no `paths:` filter), so a change to any Cargo.toml is checked against the
-# workspace-hack, and a skipped workflow can never block a required check.
+# Cheap checks that apply to the whole workspace. ci.yml calls this workflow on
+# every pull request and push, so a change to any Cargo.toml is checked against
+# the workspace-hack.
 on:
-  push:
-    branches: [dev, main]
-  pull_request:
+  workflow_call:
   workflow_dispatch:
 
 permissions:
   contents: read
 
-concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
-
 jobs:
   format:
     name: Check formatting
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     if: github.actor != 'renovate[bot]'  # handled by renovate-hakari.yml
     steps:
       - name: Checkout code
@@ -39,6 +34,7 @@ jobs:
   hakari:
     name: Verify workspace-hack
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     if: github.actor != 'renovate[bot]'  # handled by renovate-hakari.yml
     steps:
       - name: Checkout code
@@ -51,6 +47,7 @@ jobs:
         uses: taiki-e/install-action@v2
         with:
           tool: cargo-hakari
+        timeout-minutes: 5
 
       - name: Verify workspace-hack
         run: |

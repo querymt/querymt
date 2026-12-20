@@ -722,6 +722,7 @@ pub(crate) async fn notify_state_update(
 }
 
 /// Handle one live event: elicitations, permissions and session updates.
+#[expect(clippy::too_many_lines, reason = "baseline debt; split, do not copy")]
 async fn forward_stdio_event(
     agent: &Arc<querymt_agent_kernel::agent::AgentRuntime>,
     bridge: &ClientBridgeSender,
@@ -1298,6 +1299,7 @@ async fn forward_mesh_access_updates(
 ///
 /// The server handles SIGTERM and SIGINT (Ctrl+C) for graceful shutdown.
 /// Current operations are allowed to complete before exit.
+#[expect(clippy::too_many_lines, reason = "baseline debt; split, do not copy")]
 pub async fn serve_stdio(
     agent: Arc<querymt_agent_kernel::agent::AgentRuntime>,
 ) -> anyhow::Result<()> {
@@ -2307,6 +2309,10 @@ mod stdio_tests {
     }
 
     #[tokio::test]
+    #[expect(
+        clippy::excessive_nesting,
+        reason = "baseline debt; split, do not copy"
+    )]
     async fn live_and_replayed_metadata_agree_with_persisted_titles() {
         use querymt_agent_kernel::acp::protocol::{ListSessionsRequest, MaybeUndefined};
         use querymt_agent_kernel::send_agent::SendAgent;
@@ -2566,6 +2572,10 @@ mod stdio_tests {
         assert_eq!(thoughts, ["considering options", " and more"], "{seen:?}");
     }
 
+    #[expect(
+        clippy::multiple_inherent_impl,
+        reason = "baseline debt; split, do not copy"
+    )]
     impl LoadRig {
         /// Publish one generated envelope through the agent's event sink:
         /// durable events are journaled, ephemeral ones only streamed.

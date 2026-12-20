@@ -211,7 +211,10 @@ fn error_text(err: &Error) -> String {
 /// A skipped server is logged and announced with `McpServerAuthRequired`.
 /// Settings that fail validation are always request errors: callers validate
 /// client servers first (`validate_client_servers`).
-#[allow(clippy::too_many_arguments)]
+#[expect(
+    clippy::too_many_arguments,
+    reason = "baseline debt; use a parameter struct"
+)]
 pub(crate) async fn connect_server(
     server: &McpServer,
     connect_ctx: &McpConnectContext,
@@ -333,7 +336,11 @@ pub(crate) async fn connect_server(
 /// client-supplied servers, which are skipped instead of failing the session.
 ///
 /// Returns the `RunningService` map (must be kept alive to maintain connections).
-#[allow(clippy::too_many_arguments)]
+#[expect(
+    clippy::too_many_arguments,
+    reason = "baseline debt; use a parameter struct"
+)]
+#[expect(clippy::large_futures, reason = "baseline debt; split, do not copy")]
 pub(crate) async fn build_mcp_state(
     servers: &[McpServer],
     connect_ctx: &McpConnectContext,
@@ -569,7 +576,10 @@ fn prepare_server(
 /// Start one MCP server: validate, then connect. Returns the server name, the
 /// connection and whether OAuth was applied.
 #[cfg(test)]
-#[allow(clippy::too_many_arguments)]
+#[expect(
+    clippy::too_many_arguments,
+    reason = "baseline debt; use a parameter struct"
+)]
 async fn start_mcp_server(
     server: &McpServer,
     connect_ctx: &McpConnectContext,
@@ -600,7 +610,10 @@ async fn start_mcp_server(
 /// Start a validated server: process or transport, handshake. Returns the
 /// server name, the connection and whether OAuth was really applied (only
 /// then can a 401 later mean "log in").
-#[allow(clippy::too_many_arguments)]
+#[expect(
+    clippy::too_many_arguments,
+    reason = "baseline debt; use a parameter struct"
+)]
 async fn start_prepared(
     server: &McpServer,
     config: &crate::config::McpServerConfig,
@@ -1972,6 +1985,10 @@ done"#,
 
     /// Minimal HTTP/1.1 MCP endpoint on a Unix socket; records request headers.
     #[cfg(unix)]
+    #[expect(
+        clippy::excessive_nesting,
+        reason = "baseline debt; split, do not copy"
+    )]
     async fn serve_unix_mcp(
         listener: tokio::net::UnixListener,
         seen: Arc<parking_lot::Mutex<Vec<(String, String)>>>,
@@ -2104,9 +2121,17 @@ done"#,
 /// stays crate-private. Forwarding only; fixed value: `pending_elicitations` is
 /// `Default::default()` (an empty map).
 #[cfg(any(test, feature = "test-support"))]
-#[allow(clippy::too_many_arguments)]
+#[expect(
+    clippy::too_many_arguments,
+    reason = "baseline debt; use a parameter struct"
+)]
 // Reason: a test-support wrapper after the test module, so the kernel check counts no line of it (DEV-140).
-#[allow(clippy::items_after_test_module)]
+#[expect(clippy::allow_attributes, reason = "fires in some build configs only")]
+#[allow(
+    clippy::items_after_test_module,
+    reason = "test-support item after the test mod"
+)]
+#[expect(clippy::large_futures, reason = "baseline debt; split, do not copy")]
 pub async fn build_mcp_state_for_tests(
     servers: &[McpServer],
     config_servers: &[crate::config::McpServerConfig],

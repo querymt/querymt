@@ -277,12 +277,14 @@ impl From<AgentRunner> for Box<dyn ChatRunner> {
 /// # Ok(())
 /// # }
 /// ```
+#[expect(clippy::large_futures, reason = "baseline debt; split, do not copy")]
 pub async fn from_config(source: impl Into<ConfigSource>) -> Result<AgentRunner> {
     let config = load_config(source).await?;
     build_runner_from_config(config, None).await
 }
 
 /// Build a runner from config while reusing caller-provided infrastructure.
+#[expect(clippy::large_futures, reason = "baseline debt; split, do not copy")]
 pub async fn from_config_with_infra(
     source: impl Into<ConfigSource>,
     infra: AgentInfra,
@@ -292,6 +294,7 @@ pub async fn from_config_with_infra(
 }
 
 /// Build a runner from an already-loaded config while reusing caller-provided infrastructure.
+#[expect(clippy::large_futures, reason = "baseline debt; split, do not copy")]
 pub async fn from_config_value_with_infra(
     config: Config,
     infra: AgentInfra,

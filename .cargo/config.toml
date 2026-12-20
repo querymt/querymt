@@ -19,6 +19,13 @@
 #   cargo t-kernel -E 'test(/compaction/)'
 #   cargo t-agent --no-run
 
+# Network: every cargo call reads this, in CI and locally. `retry` repeats
+# failed downloads; `git-fetch-with-cli` fetches git dependencies (a dozen in the
+# workspace) with the `git` command and so with the developer's own credentials.
+[net]
+retry = 10
+git-fetch-with-cli = true
+
 [alias]
 t-agent = "nextest run -p querymt-agent --lib --tests --features dashboard-server,oauth,zbus-secret-service,systemd-credentials,remote"
 t-kernel = "nextest run -p querymt-agent-kernel --lib --tests"
@@ -39,6 +46,8 @@ t-index = "nextest run -p querymt-agent-index --lib --tests"
 t-protocol = "nextest run -p querymt-agent-protocol-types --lib --tests --features test-support"
 t-core = "nextest run -p querymt-agent-core --lib --tests"
 t-config = "nextest run -p querymt-agent-config --lib --tests"
+t-session-core = "nextest run -p querymt-agent-session-core --lib --tests --features test-support"
+t-recipes = "nextest run -p querymt-recipes --lib --tests"
 # QueryMT Desktop (crates/querymt-gpui): its tests live in the bin target.
 t-gpui = "nextest run -p querymt-gpui --bins"
 # Run QueryMT Desktop as an optimized build (Cargo's default release profile:
@@ -70,4 +79,6 @@ cl-index = "clippy -p querymt-agent-index --all-targets -- -D warnings"
 cl-protocol = "clippy -p querymt-agent-protocol-types --all-targets --features test-support -- -D warnings"
 cl-core = "clippy -p querymt-agent-core --all-targets -- -D warnings"
 cl-config = "clippy -p querymt-agent-config --all-targets -- -D warnings"
+cl-session-core = "clippy -p querymt-agent-session-core --all-targets --features test-support -- -D warnings"
+cl-recipes = "clippy -p querymt-recipes --all-targets -- -D warnings"
 cl-gpui = "clippy -p querymt-gpui --all-targets -- -D warnings"

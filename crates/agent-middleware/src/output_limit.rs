@@ -677,7 +677,7 @@ mod tests {
         mw.on_stopped(stop_type).await.unwrap()
     }
 
-    fn recovered(state: Step) {
+    fn recovered(state: &Step) {
         assert!(
             matches!(state, Step::Continue(Stage::BeforeRequest)),
             "expected BeforeLlmCall, got {state:?}"
@@ -710,7 +710,7 @@ mod tests {
         let mut mw = Run::default();
         let runtime = profile_for(128_000, 128_000);
 
-        recovered(stop(&mut mw, &runtime, StopType::ModelTokenLimit).await);
+        recovered(&stop(&mut mw, &runtime, StopType::ModelTokenLimit).await);
 
         assert_eq!(mw.rig.pending.len(), 1);
         let notice = &mw.rig.pending[0];
@@ -735,7 +735,7 @@ mod tests {
             assert!(matches!(state, Step::Continue(Stage::Stopping(_))));
         }
         // Nothing was spent: the one continuation is still available.
-        recovered(stop(&mut mw, &runtime, StopType::ModelTokenLimit).await);
+        recovered(&stop(&mut mw, &runtime, StopType::ModelTokenLimit).await);
     }
 
     #[tokio::test]
@@ -761,7 +761,7 @@ mod tests {
                 },
             ),
         ]);
-        recovered(stop(&mut mw, &profile, StopType::ModelTokenLimit).await);
+        recovered(&stop(&mut mw, &profile, StopType::ModelTokenLimit).await);
         // The reply stays as it was; the guidance is queued to be stored after it.
         assert_eq!(mw.rig.cx().history().len(), 2);
         assert_eq!(mw.rig.pending.len(), 1);
@@ -797,7 +797,7 @@ mod tests {
         }));
         let profile = profile_for(128_000, 128_000);
         for _ in 1..=2 {
-            recovered(stop(&mut mw, &profile, StopType::ModelTokenLimit).await);
+            recovered(&stop(&mut mw, &profile, StopType::ModelTokenLimit).await);
             let _ = mw
                 .on_after_llm(reply(FinishReason::ToolCalls))
                 .await
@@ -817,7 +817,7 @@ mod tests {
         let _ = after_llm(&mut mw, FinishReason::Length, &runtime).await;
         let at_ceiling = GenerationOptions::NONE.with_max_tokens(128_000);
 
-        recovered(stop_with(&mut mw, &runtime, at_ceiling, StopType::ModelTokenLimit).await);
+        recovered(&stop_with(&mut mw, &runtime, at_ceiling, StopType::ModelTokenLimit).await);
 
         assert_eq!(mw.rig.overrides.max_tokens, Some(128_000));
     }
@@ -840,7 +840,7 @@ mod tests {
             .unwrap();
 
         mw.consume_request_overrides();
-        recovered(stop(&mut mw, &with_effort, StopType::ModelTokenLimit).await);
+        recovered(&stop(&mut mw, &with_effort, StopType::ModelTokenLimit).await);
         assert_eq!(
             mw.rig.overrides.reasoning_effort,
             Some(ReasoningEffort::Medium)
@@ -850,7 +850,7 @@ mod tests {
         let mut unsupported = (*with_effort).clone();
         unsupported.capabilities.options.reasoning_effort = false;
         mw.consume_request_overrides();
-        recovered(stop(&mut mw, &Arc::new(unsupported), StopType::ModelTokenLimit).await);
+        recovered(&stop(&mut mw, &Arc::new(unsupported), StopType::ModelTokenLimit).await);
         assert_eq!(mw.rig.overrides.reasoning_effort, None);
     }
 
@@ -862,7 +862,7 @@ mod tests {
         let _ = after_llm(&mut mw, FinishReason::Length, &runtime).await;
 
         mw.consume_request_overrides();
-        recovered(stop(&mut mw, &runtime, StopType::ModelTokenLimit).await);
+        recovered(&stop(&mut mw, &runtime, StopType::ModelTokenLimit).await);
 
         assert_eq!(mw.rig.overrides.reasoning_effort, None);
     }
@@ -871,7 +871,7 @@ mod tests {
     async fn instruction_stays_in_history_after_the_next_normal_reply() {
         let mut mw = Run::default();
         let runtime = profile_for(128_000, 128_000);
-        recovered(stop(&mut mw, &runtime, StopType::ModelTokenLimit).await);
+        recovered(&stop(&mut mw, &runtime, StopType::ModelTokenLimit).await);
         let with_notice = mw.rig.pending.clone();
         let history = mw.rig.cx().history().len();
 
@@ -894,7 +894,7 @@ mod tests {
         }));
         let runtime = profile_for(128_000, 128_000);
         for _ in 0..2 {
-            recovered(stop(&mut mw, &runtime, StopType::ModelTokenLimit).await);
+            recovered(&stop(&mut mw, &runtime, StopType::ModelTokenLimit).await);
         }
 
         let state = stop(&mut mw, &runtime, StopType::ModelTokenLimit).await;
@@ -980,7 +980,7 @@ mod tests {
         let runtime = profile_for(128_000, 128_000);
 
         for expected in 1..=2 {
-            recovered(stop(&mut mw, &runtime, StopType::ModelTokenLimit).await);
+            recovered(&stop(&mut mw, &runtime, StopType::ModelTokenLimit).await);
             let (kind, _) = next_recovery(&mut rx).await;
             let AgentEventKind::OutputLimitRecovery {
                 attempt,
@@ -1071,7 +1071,7 @@ mod tests {
     async fn unbound_middleware_recovers_silently() {
         let mut mw = Run::default();
         let runtime = profile_for(128_000, 128_000);
-        recovered(stop(&mut mw, &runtime, StopType::ModelTokenLimit).await);
+        recovered(&stop(&mut mw, &runtime, StopType::ModelTokenLimit).await);
     }
 
     #[tokio::test]

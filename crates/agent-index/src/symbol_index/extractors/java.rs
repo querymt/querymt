@@ -137,7 +137,10 @@ fn container_symbol(
     )
 }
 
-#[allow(clippy::too_many_arguments)]
+#[expect(
+    clippy::too_many_arguments,
+    reason = "baseline debt; use a parameter struct"
+)]
 fn symbol_entry(
     node: &Node,
     source: &str,

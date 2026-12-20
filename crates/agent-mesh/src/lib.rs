@@ -1,6 +1,25 @@
+// Lint guardrails (see "Lint guardrails" in AGENTS.md; thresholds in clippy.toml).
+// Suppress with `#[expect(.., reason = "..")]`, never `#[allow]`: an `expect` fails
+// the build once the code no longer needs it, so the suppressions only shrink.
+#![warn(
+    clippy::allow_attributes,
+    clippy::allow_attributes_without_reason,
+    clippy::dbg_macro,
+    clippy::multiple_inherent_impl,
+    clippy::todo
+)]
+#![cfg_attr(
+    not(test),
+    warn(
+        clippy::excessive_nesting,
+        clippy::fn_params_excessive_bools,
+        clippy::large_futures,
+        clippy::struct_excessive_bools,
+        clippy::too_many_lines
+    )
+)]
 #![warn(unreachable_pub)]
 #![recursion_limit = "256"]
-#![cfg_attr(test, allow(clippy::needless_pass_by_value))]
 //! `querymt-agent-mesh`: the mesh as an extension of the runtime. Remote
 //! sessions (`RemoteSession`, a `SessionEndpoint` over the wire messages), the
 //! session gateway that serves local sessions to peers, the node manager, the

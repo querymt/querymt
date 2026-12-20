@@ -400,7 +400,7 @@ pub enum ElicitationOutcome {
 
 impl ElicitationOutcome {
     /// Map a client's response action to an outcome.
-    pub fn from_action(action: &crate::elicitation::ElicitationAction) -> Self {
+    pub fn from_action(action: crate::elicitation::ElicitationAction) -> Self {
         use crate::elicitation::ElicitationAction;
         match action {
             ElicitationAction::Accept => Self::Accepted,

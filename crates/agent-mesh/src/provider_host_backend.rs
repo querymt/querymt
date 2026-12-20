@@ -302,6 +302,10 @@ mod tests {
     }
 
     #[tokio::test]
+    #[expect(
+        clippy::excessive_nesting,
+        reason = "baseline debt; split, do not copy"
+    )]
     async fn finite_http_chat_reserves_with_known_and_missing_model_metadata() {
         use axum::{Json, Router, routing::post};
         use querymt::chat::{ChatMessage, GenerationOptions};

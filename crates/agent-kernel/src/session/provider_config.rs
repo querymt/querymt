@@ -640,7 +640,11 @@ mod tests {
 /// As `resolve_provider_config`.
 #[cfg(any(test, feature = "test-support"))]
 // Reason: a test-support wrapper after the test module, so the kernel check counts no line of it (DEV-140).
-#[allow(clippy::items_after_test_module)]
+#[expect(clippy::allow_attributes, reason = "fires in some build configs only")]
+#[allow(
+    clippy::items_after_test_module,
+    reason = "test-support item after the test mod"
+)]
 pub async fn runtime_config_for_tests(
     binding: &ProviderBinding,
     initial_config: &LLMParams,

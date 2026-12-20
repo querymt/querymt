@@ -153,7 +153,7 @@ mod member_spec {
         serde_json::from_value(value)
     }
 
-    fn local(extra: serde_json::Value) -> serde_json::Value {
+    fn local(extra: &serde_json::Value) -> serde_json::Value {
         let mut base = json!({
             "kind": "local", "id": "coder", "provider": "anthropic", "model": "m"
         });
@@ -165,7 +165,10 @@ mod member_spec {
 
     #[test]
     fn local_member_parses() {
-        let spec = parse(local(json!({"tools": ["read_tool"], "system": "be brief"}))).unwrap();
+        let spec = parse(local(
+            &json!({"tools": ["read_tool"], "system": "be brief"}),
+        ))
+        .unwrap();
         assert!(matches!(spec, MemberSpec::Local(_)));
         assert_eq!(spec.raw_id(), "coder");
         spec.check_external(&AgentId::try_from(spec.raw_id()).unwrap())
@@ -193,7 +196,7 @@ mod member_spec {
 
     #[test]
     fn unknown_field_is_rejected_inside_a_tagged_member() {
-        assert!(parse(local(json!({"colour": "red"}))).is_err());
+        assert!(parse(local(&json!({"colour": "red"}))).is_err());
         assert!(
             parse(json!({"kind": "remote", "id": "g", "name": "G", "peer": "p", "colour": 1}))
                 .is_err()
@@ -202,7 +205,7 @@ mod member_spec {
 
     #[test]
     fn file_prompt_part_is_not_accepted_from_a_client() {
-        let spec = parse(local(json!({"system": [{"file": "/etc/passwd"}]}))).unwrap();
+        let spec = parse(local(&json!({"system": [{"file": "/etc/passwd"}]}))).unwrap();
         let error = spec
             .check_external(&AgentId::try_from("coder").unwrap())
             .unwrap_err();
@@ -215,7 +218,10 @@ mod member_spec {
 
     #[test]
     fn api_key_placeholder_is_not_expanded() {
-        let spec = parse(local(json!({"api_key": "${QMT_TEST_SECRET_NOT_EXPANDED}"}))).unwrap();
+        let spec = parse(local(
+            &json!({"api_key": "${QMT_TEST_SECRET_NOT_EXPANDED}"}),
+        ))
+        .unwrap();
         let MemberSpec::Local(delegate) = spec else {
             panic!("local expected")
         };

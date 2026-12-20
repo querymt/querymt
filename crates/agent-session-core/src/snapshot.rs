@@ -320,6 +320,10 @@ impl SessionCore {
     }
 }
 
+#[expect(
+    clippy::multiple_inherent_impl,
+    reason = "baseline debt; split, do not copy"
+)]
 impl SessionCore {
     /// Whole-session state from the snapshot: runtime, accounting,
     /// subagents and, for windowed loads, the summary and paging state.
@@ -352,6 +356,10 @@ impl SessionCore {
     }
 }
 
+#[expect(
+    clippy::multiple_inherent_impl,
+    reason = "baseline debt; split, do not copy"
+)]
 impl SessionCore {
     /// Active time: the total of the ended runs from the summary, and the
     /// start of the run active now from the runtime status (both on the
@@ -379,6 +387,10 @@ impl SessionCore {
     }
 }
 
+#[expect(
+    clippy::multiple_inherent_impl,
+    reason = "baseline debt; split, do not copy"
+)]
 impl SessionCore {
     /// Whole-session state comes from the summary every snapshot carries,
     /// windowed or not; shortened tool content is marked with its full size.

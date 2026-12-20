@@ -86,10 +86,10 @@ pub enum McpServerConfig {
         #[serde(default)]
         env: HashMap<String, String>,
         /// Declare the MCP tasks extension to this server (default `false`).
-        #[serde(default, skip_serializing_if = "is_false")]
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         tasks: bool,
         /// Honour server cache hints for tool listings (default `true`).
-        #[serde(default = "default_true", skip_serializing_if = "is_true")]
+        #[serde(default = "default_true", skip_serializing_if = "bool::clone")]
         cache: bool,
     },
     /// Remote HTTP-based MCP server.
@@ -112,10 +112,10 @@ pub enum McpServerConfig {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         socket_path: Option<PathBuf>,
         /// Declare the MCP tasks extension to this server (default `false`).
-        #[serde(default, skip_serializing_if = "is_false")]
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         tasks: bool,
         /// Honour server cache hints for tool listings (default `true`).
-        #[serde(default = "default_true", skip_serializing_if = "is_true")]
+        #[serde(default = "default_true", skip_serializing_if = "bool::clone")]
         cache: bool,
     },
 }
@@ -144,7 +144,7 @@ pub enum McpAuth {
         /// credentials with such a grant are not used to connect. Checked
         /// against the token response `scope` and, for JWT access tokens, the
         /// `scope` / `scp` claim. Requires a nonempty `scopes`.
-        #[serde(default, skip_serializing_if = "is_false")]
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         strict_scopes: bool,
     },
 }
@@ -162,22 +162,6 @@ impl McpAuth {
     }
 }
 
-#[allow(
-    clippy::trivially_copy_pass_by_ref,
-    reason = "serde's `skip_serializing_if` passes the field by reference"
-)]
-fn is_false(v: &bool) -> bool {
-    !*v
-}
-
-#[allow(
-    clippy::trivially_copy_pass_by_ref,
-    reason = "serde's `skip_serializing_if` passes the field by reference"
-)]
-fn is_true(v: &bool) -> bool {
-    *v
-}
-
 /// Key in ACP `_meta` under which QueryMT-specific MCP settings travel.
 const ACP_META_KEY: &str = "querymt";
 
@@ -190,9 +174,9 @@ struct AcpMeta {
     auth: Option<McpAuth>,
     #[serde(skip_serializing_if = "Option::is_none")]
     socket_path: Option<PathBuf>,
-    #[serde(skip_serializing_if = "is_false")]
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
     tasks: bool,
-    #[serde(skip_serializing_if = "is_true")]
+    #[serde(skip_serializing_if = "bool::clone")]
     cache: bool,
 }
 

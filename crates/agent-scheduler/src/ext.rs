@@ -98,6 +98,10 @@ fn always(_: &AgentRuntime) -> bool {
     true
 }
 
+#[expect(
+    clippy::multiple_inherent_impl,
+    reason = "baseline debt; split, do not copy"
+)]
 impl Schedules {
     /// The scheduler extension of the runtime described by `env`, over the
     /// schedule repository of its storage backend (design D5).
@@ -205,6 +209,10 @@ schedule_method!(
     ScheduleActionResult
 );
 
+#[expect(
+    clippy::multiple_inherent_impl,
+    reason = "baseline debt; split, do not copy"
+)]
 impl Schedules {
     async fn create(
         &self,

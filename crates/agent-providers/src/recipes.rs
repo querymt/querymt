@@ -643,7 +643,9 @@ pub(crate) mod test_support {
     use querymt_recipes::reference::fake::FakeTransport;
 
     pub(crate) struct Fixture {
-        #[allow(dead_code)] // keeps the folder alive
+        #[expect(clippy::allow_attributes, reason = "fires in some build configs only")]
+        #[allow(dead_code, reason = "unused in some build configs")]
+        // keeps the folder alive
         pub dir: tempfile::TempDir,
         pub cache: tempfile::TempDir,
         pub service: Arc<RecipeService>,

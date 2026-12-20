@@ -124,6 +124,10 @@ fn root_model_reference(
 /// Type alias for middleware factory closures
 type MiddlewareFactory = crate::delegation::root::MiddlewareFactory;
 
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "baseline debt; split, do not copy"
+)]
 pub struct AgentBuilder {
     pub(super) llm_config: Option<LLMParams>,
     pub(super) tools: Vec<ToolSpec>,
@@ -367,6 +371,7 @@ impl AgentBuilder {
 
         let local_tools = available_local_tool_names();
         for delegate in delegates {
+            #[expect(clippy::allow_attributes, reason = "fires in some build configs only")]
             #[allow(
                 clippy::redundant_clone,
                 reason = "`delegate.peer` is read below when the `remote` feature is on"
@@ -807,6 +812,7 @@ impl AgentBuilder {
         self
     }
 
+    #[expect(clippy::too_many_lines, reason = "baseline debt; split, do not copy")]
     pub async fn build(mut self) -> Result<Agent> {
         if let Some(error) = self.tool_error.take() {
             return Err(anyhow!("invalid `tools` selector: {error}"));
@@ -1003,7 +1009,8 @@ impl AgentBuilder {
         }
 
         // Remote agents from config are registered ahead of the delegates.
-        #[allow(unused_mut)]
+        #[expect(clippy::allow_attributes, reason = "fires in some build configs only")]
+        #[allow(unused_mut, reason = "mutated in some build configs only")]
         let mut preregistered = std::mem::take(&mut self.preregistered);
         #[cfg(feature = "remote")]
         let mesh_handle = match &self.mesh {
@@ -1359,7 +1366,14 @@ pub struct Agent {
     pub(super) inner: Arc<AgentHandle>,
     /// The members the root can delegate to; the roster `build_root` gave the root.
     roster: Arc<crate::delegation::roster::AgentRoster>,
-    #[cfg_attr(not(feature = "api"), allow(dead_code))]
+    #[cfg_attr(
+        not(feature = "api"),
+        expect(clippy::allow_attributes, reason = "fires in some build configs only")
+    )]
+    #[cfg_attr(
+        not(feature = "api"),
+        allow(dead_code, reason = "read only by the `api` feature's server code")
+    )]
     pub(super) storage: Arc<dyn StorageBackend>,
     pub(super) default_session_id: Arc<Mutex<Option<String>>>,
     pub(super) cwd: Option<PathBuf>,
@@ -1370,7 +1384,7 @@ pub struct Agent {
     /// [`Agent::activate_dotagents`] once the runtime topology is complete.
     pub(super) dotagents: Option<Arc<AgentDotagentsState>>,
     /// The scheduler extension of the root runtime, from its factory.
-    #[cfg_attr(not(test), allow(dead_code))]
+    #[cfg_attr(not(test), expect(dead_code, reason = "unused in some build configs"))]
     pub(super) schedules: Arc<crate::Schedules>,
 }
 
@@ -2086,11 +2100,13 @@ impl Agent {
     /// agent.chat("hello").await.unwrap();
     /// # }
     /// ```
+    #[expect(clippy::large_futures, reason = "baseline debt; split, do not copy")]
     pub async fn from_config(config: SingleAgentConfig, infra: AgentInfra) -> Result<Self> {
         Self::from_single_config_with_optional_infra(config, Some(infra)).await
     }
 
     /// Build an Agent from a single agent config (default infrastructure).
+    #[expect(clippy::large_futures, reason = "baseline debt; split, do not copy")]
     pub async fn from_single_config(config: SingleAgentConfig) -> Result<Self> {
         Self::from_single_config_with_optional_infra(config, None).await
     }
@@ -2100,6 +2116,7 @@ impl Agent {
     /// Unlike the old mobile-specific path, this constructor treats
     /// `SingleAgentConfig.mesh` as the single source of truth and performs mesh
     /// setup through the shared remote setup path.
+    #[expect(clippy::large_futures, reason = "baseline debt; split, do not copy")]
     pub async fn from_single_config_with_infra(
         config: SingleAgentConfig,
         infra: AgentInfra,
@@ -2236,6 +2253,10 @@ impl Agent {
 /// Construction from the deprecated `[quorum]` config shape. It lowers to the
 /// same `AgentBuilder` as everything else: the planner is the root and the
 /// delegates are its members.
+#[expect(
+    clippy::multiple_inherent_impl,
+    reason = "baseline debt; split, do not copy"
+)]
 impl Agent {
     /// Create an agent from a serializable quorum config + custom infrastructure.
     #[deprecated(

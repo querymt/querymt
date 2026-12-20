@@ -3,7 +3,7 @@
 use serde::{Deserialize, Serialize};
 
 /// Action taken in response to an elicitation request
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "lowercase")]
 pub enum ElicitationAction {
     Accept,

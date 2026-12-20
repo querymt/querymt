@@ -363,6 +363,10 @@ async fn genai_delegation_concurrent_parent_prompts_reach_child_agents_without_p
 }
 
 #[tokio::test(flavor = "current_thread")]
+#[expect(
+    clippy::excessive_nesting,
+    reason = "baseline debt; split, do not copy"
+)]
 async fn genai_delegation_absent_remote_and_replayed_events_do_not_inherit_consumer_context() {
     use opentelemetry::{Value, trace::SpanId};
     use querymt_agent_core::events::{DurableEvent, EventEnvelope, EventOrigin};
@@ -2359,6 +2363,10 @@ async fn a_run_cut_off_after_its_grace_period_is_still_reported_cancelled() {
 }
 
 #[tokio::test]
+#[expect(
+    clippy::excessive_nesting,
+    reason = "baseline debt; split, do not copy"
+)]
 async fn verification_failure_resolves_terminal_delegate_child() {
     let mut harness = TestHarness::new(vec![], DelegateBehavior::AlwaysOk).await;
     harness.stop_harness_orchestrator();

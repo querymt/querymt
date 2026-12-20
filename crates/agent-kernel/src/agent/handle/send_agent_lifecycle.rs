@@ -178,6 +178,7 @@ impl AgentRuntime {
         Ok(response)
     }
 
+    #[expect(clippy::large_futures, reason = "baseline debt; split, do not copy")]
     pub(super) async fn handle_resume_session(
         &self,
         req: ResumeSessionRequest,
@@ -259,6 +260,7 @@ impl AgentRuntime {
     /// Resume `req`'s session in this runtime. Also returns the servers the
     /// session skips, read while the session's guard is still held, so a
     /// concurrent resume cannot change what this answer reports.
+    #[expect(clippy::large_futures, reason = "baseline debt; split, do not copy")]
     async fn resume_session_in_runtime(
         &self,
         req: ResumeSessionRequest,

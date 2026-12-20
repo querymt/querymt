@@ -497,6 +497,10 @@ impl Drop for ToolCallEndGuard<'_> {
     }
 }
 
+#[expect(
+    clippy::too_many_lines,
+    reason = "baseline debt; split, do not copy"
+)]
 async fn execute_prepared_inner(
     config: &KernelContext,
     call: &MiddlewareToolCall,
@@ -1554,7 +1558,7 @@ impl ElicitationRelay {
         let answer = relay_rx.await.ok();
         let (outcome, selection) = match &answer {
             Some(response) => (
-                ElicitationOutcome::from_action(&response.action),
+                ElicitationOutcome::from_action(response.action),
                 (response.action == ElicitationAction::Accept)
                     .then(|| selection_labels(&source, &requested_schema, response))
                     .flatten(),
@@ -3586,6 +3590,10 @@ pub mod harness {
         turn: Turn,
     }
 
+    #[expect(
+        clippy::multiple_inherent_impl,
+        reason = "baseline debt; split, do not copy"
+    )]
     impl Fixture {
         /// A harness over a turn of the fixture's session.
         pub async fn harness(&self, config: KernelContext) -> Harness {

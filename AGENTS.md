@@ -135,13 +135,54 @@
   11 traits), against 10-16 s once it has its own file. Keep new `dyn` traits out of
   files with other frequently edited code, and do not add code above them in their file;
   editing the trait itself still rebuilds everything above it.
-- CI (`.github/workflows/test-agent.yml`) tests only the agent packages a change
-  reaches: `scripts/ci-agent-affected.sh` maps changed paths to packages through the
-  dependency edges (sqlite is a dev-dependency of services and the kernel, so a sqlite
-  change retests both). Mirror that locally. Standalone builds run with the
-  workspace-hack disabled (`cargo hakari disable`, never commit the result) so a
-  package that forgets a feature it needs fails. `querymt-mobile-ffi` is not built
-  in CI yet (deferred while it is under heavy development).
+- CI has one entry workflow, `.github/workflows/ci.yml`, and one check to require,
+  `CI` (the last job of that workflow; `Regenerate workspace-hack` is the other). Its
+  `changes` job runs `actionlint`, `python3 scripts/ci-changes.py check` and the unit
+  tests of the selection (`scripts/test_ci_changes.py`), then `ci-changes.py plan`,
+  which derives what runs from the workspace's dependency graph (`cargo metadata`) and
+  `scripts/ci-areas.json`: the `shared` paths that select everything, the `reads` (files
+  a package reads outside its own directory), and the areas with their packages and
+  standalone checks. A change reaches the packages that depend on it, and the packages
+  with a dev-dependency on any of those (dev edges are not followed further): a sqlite
+  change retests services and the kernel, not config. Mirror that locally. A test scans
+  the tree for `include_str!`, `include_bytes!`, `#[path]` and `CARGO_MANIFEST_DIR` reads
+  that leave their package's directory and fails when one needs a `reads` entry and has
+  none: add the entry. The plan table of each run is in its step summary. One job per
+  area calls the workflow of that area; a job that is not selected is skipped and passes
+  the gate.
+- The kernel boundary (`scripts/check-agent-kernel.py`, `scripts/count-test-support.py`)
+  is its own job, `Kernel boundary`, in `test-agent.yml`: a failure there no longer skips
+  Clippy, the standalone builds or the tests. Standalone builds run with the
+  workspace-hack disabled (`cargo hakari disable`, never commit the result) so a package
+  that forgets a feature it needs fails.
+- Repository knowledge is the job `knowledge` (`knowledge.yml`): it runs
+  `repository_knowledge --root . check` on every push to `dev` and `main` and on a pull
+  request that changes a file the corpus selects (the globs of `.qmt/knowledge.toml`, a
+  dependency path named in an evidence file, `.qmt/**`, or the tool's sources). It
+  blocks, and `check` judges the whole corpus: any stale record in the tree fails a pull
+  request that touches the corpus, including records its base made stale. Read the
+  changed source against the note, then acknowledge the record in the same pull request
+  (`repository_knowledge acknowledge <document> --record <key> --apply`; the job prints
+  the commands). The job caches the tool's executable under a hash of the sources it is
+  built from, so a change that touches none of them runs without a build.
+- `querymt-mobile-ffi`, the wasm32-wasip1 build of `qmt-openai`, type generation
+  (`scripts/generate-types.sh`), the root's test without the mesh feature and the
+  architecture boundary (`scripts/arch-boundary.py`) are the extended set
+  (`extended.yml`). It is not part of `ci.yml`: `extended-trigger.yml` runs it every
+  night at 02:30 UTC when `dev` moved, on a pull request that carries the label
+  `extended` (add it to a change to the set itself, the root's feature sets or the
+  boundary), and by hand. A failed nightly run is red on the workflow's page, not on a
+  commit. `querymt-mobile-ffi` is checked there without `-D warnings`.
+- Cargo runs with `--locked` in the CI workflows, except after `cargo hakari disable`.
+  `.cargo/config.toml` has `[net] retry = 10` and `git-fetch-with-cli = true` for every
+  cargo call (locally too: git dependencies are fetched with the `git` command and your
+  credentials). Every CI job has a timeout (`ci-changes.py check` fails without one).
+- Caches: the repository's cache quota is full, so the CI jobs add no new `target/`
+  entry. The new jobs use the registry-only rust-cache key (`small-crates`) and sccache,
+  and `knowledge` saves one small executable per state of the tool's sources.
+  `cache-cleanup.yml` deletes the caches of closed pull requests and of branch scopes
+  (on a pull request's close and daily), and the `knowledge-bin-` entries of `dev` beyond
+  the newest three.
 - Expand validation to affected consumers and feature combinations. Consult the
   relevant `.github/workflows/` file for CI commands/features and `.config/nextest.toml`
   for test timeouts.
@@ -178,3 +219,38 @@
 - Draw diagrams (flows, sequences, state machines, architecture) as ` ```mermaid `
   code blocks, never as ASCII art or box drawings. This applies to docs, OpenSpec
   artifacts and Markdown in general; `docs/mkdocs.yml` renders mermaid.
+
+## Lint Guardrails
+
+The 20 agent packages (`querymt-agent*`) keep their functions, types and attributes small
+through clippy lints, so a feature does not grow into one unreviewable blob. `cargo cl-<pkg>`
+and the Clippy job of `test-agent.yml` run them with `-D warnings`; a new violation fails the
+pull request.
+
+- Each package's `src/lib.rs` starts with the lint block; its `clippy.toml` holds the
+  thresholds: `too-many-lines-threshold` (200 in `agent`, `-acp`, `-delegation`, `-index`,
+  `-kernel`, `-knowledge`, `-mesh`, `-sqlite`; 150 elsewhere), `excessive-nesting-threshold`
+  (6), and `inherent-impl-lint-scope = "file"` (an `impl` split over files is fine, two in
+  one file are not). Never raise a threshold: split the code. When a package has no
+  `too_many_lines` suppression left, lower its threshold to 150.
+- Checked in production code (not in `cfg(test)` builds): `too_many_lines`,
+  `excessive_nesting`, `large_futures`, `struct_excessive_bools`, `fn_params_excessive_bools`.
+  Checked everywhere: `multiple_inherent_impl`, `allow_attributes`,
+  `allow_attributes_without_reason`, `dbg_macro`, `todo`. `too_many_arguments` (the default
+  limit of 7) is `forbid`den in the packages that have no suppression left, so a new one is a
+  compile error there; `querymt-agent-core` cannot (`mockall` generates an `allow`).
+- Fix the code. Suppress only with `#[expect(<lint>, reason = "..")]`, never `#[allow]`: an
+  `expect` fails the build once the code no longer needs it, so the suppressions only
+  shrink. The existing ones say `baseline debt; split, do not copy`; they are the list to
+  work down, and a PR that fixes one removes its attribute. Do not add one to new code.
+- A lint that fires in some build configurations only (feature sets, test versus non-test)
+  cannot be an `expect`: it would be unfulfilled in the others. Use
+  `#[allow(<lint>, reason = "..")]` and put `#[expect(clippy::allow_attributes, reason = "..")]`
+  next to it, under the same `cfg_attr` condition; on a `use` also `clippy::useless_attribute`;
+  on an item that derives, one `#![expect(clippy::allow_attributes, ..)]` on the module,
+  because `derive` copies the `allow` onto its generated impls.
+- Only the configurations CI runs are held to zero warnings (`cargo cl-<pkg>`, which use the
+  features of `.cargo/config.toml`). Another feature set, such as `querymt-agent` with
+  `--no-default-features`, can report an unfulfilled `expect` for `large_futures`.
+- `scripts/check-agent-kernel.py` does not count lint attributes (or the comments above them)
+  in the kernel's line budget.

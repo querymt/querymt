@@ -1,0 +1,27 @@
+# Configuration of actionlint, which the `changes` job of ci.yml runs over
+# .github/workflows (scripts/ci-changes.py check). Everything here is a finding
+# that was in the workflows before restructure-agent-ci; each is ignored per file
+# so that a new finding in the same file with another code still fails.
+self-hosted-runner:
+  labels:
+    # build.yml builds the FreeBSD binary with a FreeBSD runner label.
+    - freebsd
+paths:
+  .github/workflows/build.yml:
+    ignore:
+      - 'SC2086:info'
+  .github/workflows/native-create-manifests.yml:
+    ignore:
+      - 'SC1090:warning'
+      - 'SC2181:style'
+  .github/workflows/publish-docs.yml:
+    ignore:
+      - 'SC2086:info'
+  .github/workflows/publish-providers.yml:
+    ignore:
+      - 'SC2076:warning'
+      - 'SC2086:info'
+      - 'the runner of "actions-rs/toolchain@v1" action is too old'
+  .github/workflows/test-gpui.yml:
+    ignore:
+      - 'SC2337:warning'

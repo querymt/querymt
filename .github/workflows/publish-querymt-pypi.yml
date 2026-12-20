@@ -17,6 +17,7 @@ jobs:
   validate-version:
     name: Validate release version
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     steps:
       - name: Checkout code
         uses: actions/checkout@v7
@@ -36,6 +37,7 @@ jobs:
     name: Build querymt wheels (${{ matrix.artifact_suffix }})
     needs: validate-version
     runs-on: ${{ matrix.os }}
+    timeout-minutes: 85
     strategy:
       fail-fast: false
       matrix:
@@ -102,6 +104,7 @@ jobs:
     name: Build querymt sdist
     needs: validate-version
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     steps:
       - name: Checkout code
         uses: actions/checkout@v7
@@ -124,6 +127,7 @@ jobs:
 
       - name: Install maturin
         run: python -m pip install --upgrade pip maturin
+        timeout-minutes: 5
 
       - name: Build sdist
         run: maturin sdist --manifest-path crates/py/querymt-py/Cargo.toml --out dist
@@ -141,6 +145,7 @@ jobs:
       - build-querymt
       - build-querymt-sdist
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     environment:
       name: pypi-querymt
       url: https://pypi.org/project/querymt/

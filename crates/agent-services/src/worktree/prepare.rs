@@ -786,6 +786,10 @@ mod tests {
     /// real index bytes, and every working file. Objects legitimately grow
     /// (the merged tree), so `.git` is fingerprinted selectively.
     fn fingerprint(root: &Path) -> Vec<(String, Vec<u8>)> {
+        #[expect(
+            clippy::excessive_nesting,
+            reason = "baseline debt; split, do not copy"
+        )]
         fn walk(dir: &Path, root: &Path, out: &mut Vec<(String, Vec<u8>)>) {
             let mut entries: Vec<_> = std::fs::read_dir(dir)
                 .unwrap()

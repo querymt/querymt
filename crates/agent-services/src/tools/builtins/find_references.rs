@@ -156,7 +156,15 @@ impl Tool for FindSymbolReferencesTool {
     }
 }
 
+#[expect(
+    clippy::multiple_inherent_impl,
+    reason = "baseline debt; split, do not copy"
+)]
 impl FindSymbolReferencesTool {
+    #[expect(
+        clippy::excessive_nesting,
+        reason = "baseline debt; split, do not copy"
+    )]
     async fn search_file(
         &self,
         path: &Path,

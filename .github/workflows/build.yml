@@ -30,6 +30,7 @@ jobs:
     # internal `dashboard-ui` artifact), so the wasm is built once.
     needs: desktop-web
     runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
 
     # This job has no rust-cache step on purpose. Nightly and release builds ran
     # one per target (28 entries of 1.5-2.8 GB) into the 10 GB repository cache,
@@ -353,6 +354,7 @@ jobs:
   desktop:
     name: Build QueryMT Desktop for ${{ matrix.target }}
     runs-on: ${{ matrix.platform }}
+    timeout-minutes: 30
     strategy:
       fail-fast: false
       matrix:
@@ -422,6 +424,7 @@ jobs:
     name: Package QueryMT Desktop for ${{ matrix.target }}
     needs: [desktop, build]
     runs-on: ${{ matrix.platform }}
+    timeout-minutes: 30
     strategy:
       fail-fast: false
       matrix:
@@ -594,6 +597,7 @@ jobs:
   desktop-web:
     name: Build QueryMT Desktop web
     runs-on: ubuntu-latest
+    timeout-minutes: 30
     env:
       QMT_VERSION: ${{ inputs.qmt_version }}
       VERSION_NAME: ${{ inputs.version_name }}
@@ -617,6 +621,7 @@ jobs:
         uses: taiki-e/install-action@v2
         with:
           tool: wasm-bindgen@${{ env.WASM_BINDGEN_VERSION }}
+        timeout-minutes: 5
 
       - name: Install wasm-opt (binaryen)
         run: |

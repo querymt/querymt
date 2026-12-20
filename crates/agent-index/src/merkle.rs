@@ -24,6 +24,10 @@ impl MerkleTree {
         Self::scan_with_previous(root, None)
     }
 
+    #[expect(
+        clippy::excessive_nesting,
+        reason = "baseline debt; split, do not copy"
+    )]
     pub fn scan_with_previous(root: &Path, previous: Option<&MerkleTree>) -> Self {
         let mut entries = HashMap::new();
         let mut metadata = HashMap::new();

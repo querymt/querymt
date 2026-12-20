@@ -197,6 +197,10 @@ impl HooksConfig {
         }
     }
 
+    #[expect(
+        clippy::excessive_nesting,
+        reason = "baseline debt; split, do not copy"
+    )]
     pub fn validate(&self) -> Result<(), HookConfigError> {
         if !self.extra.is_empty() {
             let mut keys: Vec<_> = self.extra.keys().cloned().collect();

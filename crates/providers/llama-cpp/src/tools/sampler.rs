@@ -1713,6 +1713,7 @@ mod grammar_tests {
                 &result,
                 crate::generation::OutputParams {
                     max_tokens: 160,
+                    max_tokens_source: crate::tools::prefill::MaxTokensSource::Request,
                     temperature: None,
                 },
                 crate::multimodal::MediaInputs::default(),

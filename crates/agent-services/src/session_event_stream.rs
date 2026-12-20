@@ -139,7 +139,10 @@ struct Shared {
 /// Messages to a session's writer task, processed strictly in order.
 // `Write` is the common message; boxing it would add an allocation per durable
 // event on the emit path just to shrink the rare `Flush` variant.
-#[allow(clippy::large_enum_variant)]
+#[expect(
+    clippy::large_enum_variant,
+    reason = "boxing costs an allocation on the hot path"
+)]
 enum WriterMsg {
     Write(PendingWrite),
     /// Acknowledged once every write queued before it has been persisted and
@@ -779,6 +782,10 @@ mod tests {
     }
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+    #[expect(
+        clippy::excessive_nesting,
+        reason = "baseline debt; split, do not copy"
+    )]
     async fn concurrent_emitters_get_strictly_increasing_numbers() {
         const THREADS: usize = 8;
         const PER_THREAD: usize = 100;

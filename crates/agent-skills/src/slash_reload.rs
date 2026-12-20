@@ -91,6 +91,10 @@ fn as_value(commands: &[AvailableCommand]) -> serde_json::Value {
     serde_json::to_value(commands).unwrap_or_default()
 }
 
+#[expect(
+    clippy::multiple_inherent_impl,
+    reason = "baseline debt; split, do not copy"
+)]
 impl SlashCore {
     /// The registry the session of `cx` expands with, and so advertises:
     /// the one resolved from its project root, else the agent-level one. A

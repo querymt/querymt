@@ -257,7 +257,8 @@ pub fn convert_elicitation_response_value(
 /// JSON-RPC 2.0 method call envelope for both requests and notifications.
 #[derive(Deserialize)]
 pub struct RpcMessage {
-    #[allow(dead_code)]
+    #[expect(clippy::allow_attributes, reason = "fires in some build configs only")]
+    #[allow(dead_code, reason = "unused in some build configs")]
     pub jsonrpc: String,
     pub method: String,
     pub params: serde_json::Value,
@@ -806,16 +807,14 @@ pub trait AcpSessionHooks: Send + Sync {
 
 pub use querymt_agent_protocol_types::names::*;
 
-#[allow(
-    clippy::needless_pass_by_value,
-    reason = "callers build `params` inline with `json!`; a reference would only add noise"
-)]
 fn ext_notification(method: &str, params: serde_json::Value) -> serde_json::Value {
-    serde_json::json!({
-        "jsonrpc": "2.0",
-        "method": method,
-        "params": params,
-    })
+    // Built by hand so `params` is moved into the envelope; `json!` would
+    // serialize it again from a reference.
+    let mut envelope = serde_json::Map::with_capacity(3);
+    envelope.insert("jsonrpc".to_owned(), "2.0".into());
+    envelope.insert("method".to_owned(), method.into());
+    envelope.insert("params".to_owned(), params);
+    serde_json::Value::Object(envelope)
 }
 
 /// JSON-RPC notification for a run state update.
@@ -1776,6 +1775,10 @@ impl AcpSessionLoadPreferences {
 /// `false`, and the snapshot is immutable for the rest of the connection so
 /// one client's Preview support never affects another connection.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "baseline debt; split, do not copy"
+)]
 pub struct AcpSessionUpdateCapabilities {
     /// Client advertised `plan_update` / `plan_removed` support.
     pub plan_operations: bool,
@@ -1927,6 +1930,10 @@ struct ModelIdentity {
 /// `LlmRequestEnd` events and keeps its scope. Money is derived only from the
 /// shared accounting reducer; request-end cumulative costs are never read.
 #[derive(Debug, Clone, Default)]
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "baseline debt; split, do not copy"
+)]
 struct SessionUsageProjection {
     context_limit: Option<u64>,
     /// Shared reducer over attempt records; created on first accounting
@@ -3120,6 +3127,7 @@ impl AcpLiveEventTranslator {
 
     /// Live-only projection for stateful session updates plus fallthrough to
     /// the shared stateless translation.
+    #[expect(clippy::too_many_lines, reason = "baseline debt; split, do not copy")]
     fn translate_live_event(&mut self, event: &EventEnvelope) -> Vec<SessionUpdate> {
         let session_id = event.session_id().to_owned();
         match event.kind() {
@@ -3691,6 +3699,11 @@ pub async fn handle_rpc_message<S: SendAgent>(
     .await
 }
 
+#[expect(
+    clippy::excessive_nesting,
+    clippy::too_many_lines,
+    reason = "baseline debt; split, do not copy"
+)]
 pub async fn handle_rpc_message_with_context<S: SendAgent>(
     agent: &S,
     session_owners: &SessionOwnerMap,
@@ -4327,6 +4340,10 @@ fn rpc_session_load<'a, S: SendAgent>(
 /// on the wire and the SDK keeps it; WebSocket clients may send either
 /// shape, so `method` is normalized here (stdio does the same via
 /// `normalize_querymt_ext_request`).
+#[expect(
+    clippy::excessive_nesting,
+    reason = "baseline debt; split, do not copy"
+)]
 fn rpc_querymt_ext_method<'a, S: SendAgent>(
     agent: &'a S,
     session_owners: &'a SessionOwnerMap,
@@ -5006,7 +5023,7 @@ mod tests {
         assert!(result.is_ok());
     }
 
-    fn tool_start_event(tool_name: &str, arguments: serde_json::Value) -> EventEnvelope {
+    fn tool_start_event(tool_name: &str, arguments: &serde_json::Value) -> EventEnvelope {
         EventEnvelope::Durable(DurableEvent {
             session_seq: 0,
             event_id: "evt-1".into(),
@@ -5745,7 +5762,7 @@ mod tests {
     fn todo_tool_start_translates_to_plan_update() {
         let event = tool_start_event(
             "todowrite",
-            serde_json::json!({
+            &serde_json::json!({
                 "todos": [
                     {"id": "a", "content": "task a", "status": "pending", "priority": "high"},
                     {"id": "b", "content": "task b", "status": "in_progress", "priority": "medium"},
@@ -5769,7 +5786,7 @@ mod tests {
     fn cancelled_todos_are_omitted_from_plan() {
         let event = tool_start_event(
             "mcp_todowrite",
-            serde_json::json!({
+            &serde_json::json!({
                 "todos": [
                     {"id": "a", "content": "task a", "status": "cancelled", "priority": "high"},
                     {"id": "b", "content": "task b", "status": "pending", "priority": "low"}
@@ -5815,7 +5832,7 @@ mod tests {
 
     #[test]
     fn non_todo_tools_still_emit_tool_call_updates() {
-        let start = tool_start_event("read_tool", serde_json::json!({"path": "src/main.rs"}));
+        let start = tool_start_event("read_tool", &serde_json::json!({"path": "src/main.rs"}));
         let end = tool_end_event("read_tool");
 
         assert!(matches!(
@@ -11892,11 +11909,14 @@ mod session_update_tests {
     }
 
     /// `_meta.querymt.compaction` of a compaction update, by status.
-    fn compaction_counts(updates: &[SessionUpdate], status: CompactionStatus) -> serde_json::Value {
+    fn compaction_counts(
+        updates: &[SessionUpdate],
+        status: &CompactionStatus,
+    ) -> serde_json::Value {
         updates
             .iter()
             .find_map(|update| match update {
-                SessionUpdate::CompactionUpdate(c) if c.status == status => Some(c),
+                SessionUpdate::CompactionUpdate(c) if c.status == *status => Some(c),
                 _ => None,
             })
             .and_then(|c| match &c.meta {
@@ -11943,11 +11963,11 @@ mod session_update_tests {
             updates.extend(translator.translate_updates(&EventEnvelope::from(event)));
         }
         assert_eq!(
-            compaction_counts(&updates, CompactionStatus::InProgress),
+            compaction_counts(&updates, &CompactionStatus::InProgress),
             serde_json::json!({ "tokensBefore": 150_000 })
         );
         assert_eq!(
-            compaction_counts(&updates, CompactionStatus::Completed),
+            compaction_counts(&updates, &CompactionStatus::Completed),
             serde_json::json!({ "tokensBefore": 150_000, "tokensAfter": 20_000 })
         );
     }
@@ -11956,7 +11976,7 @@ mod session_update_tests {
     fn replay_reports_the_same_counts() {
         let updates = replay_updates(counted_compaction_events(), plan_ops());
         assert_eq!(
-            compaction_counts(&updates, CompactionStatus::Completed),
+            compaction_counts(&updates, &CompactionStatus::Completed),
             serde_json::json!({ "tokensBefore": 150_000, "tokensAfter": 20_000 })
         );
     }
@@ -11992,16 +12012,16 @@ mod session_update_tests {
             live.extend(translator.translate_updates(&EventEnvelope::from(event)));
         }
         assert_eq!(
-            compaction_counts(&live, CompactionStatus::InProgress),
+            compaction_counts(&live, &CompactionStatus::InProgress),
             expected
         );
         assert_eq!(
-            compaction_counts(&live, CompactionStatus::Completed),
+            compaction_counts(&live, &CompactionStatus::Completed),
             expected
         );
         let replayed = replay_updates(events, plan_ops());
         assert_eq!(
-            compaction_counts(&replayed, CompactionStatus::Completed),
+            compaction_counts(&replayed, &CompactionStatus::Completed),
             expected
         );
     }
@@ -12074,7 +12094,7 @@ mod session_update_tests {
 
     fn states(
         translator: &mut AcpLiveEventTranslator,
-        events: Vec<EventEnvelope>,
+        events: &[EventEnvelope],
     ) -> Vec<serde_json::Value> {
         events
             .iter()
@@ -12161,7 +12181,7 @@ mod session_update_tests {
         let mut translator = AcpLiveEventTranslator::new();
         let updates = states(
             &mut translator,
-            vec![
+            &[
                 run_started(1, "r1", "interactive"),
                 envelope(
                     2,
@@ -12194,7 +12214,7 @@ mod session_update_tests {
         let mut translator = AcpLiveEventTranslator::new();
         let updates = states(
             &mut translator,
-            vec![
+            &[
                 run_started(1, "r-sched", "scheduled"),
                 run_completed(2, "r-sched"),
             ],
@@ -12212,7 +12232,7 @@ mod session_update_tests {
         let mut translator = AcpLiveEventTranslator::new();
         let updates = states(
             &mut translator,
-            vec![
+            &[
                 run_started(1, "r1", "interactive"),
                 permission_requested(2, "p1"),
                 permission_granted(3, "p1", true),
@@ -12231,7 +12251,7 @@ mod session_update_tests {
         let mut translator = AcpLiveEventTranslator::new();
         let updates = states(
             &mut translator,
-            vec![
+            &[
                 run_started(1, "r1", "interactive"),
                 permission_requested(2, "p1"),
                 permission_requested(3, "p2"),
@@ -12253,7 +12273,7 @@ mod session_update_tests {
         let mut translator = AcpLiveEventTranslator::new();
         let updates = states(
             &mut translator,
-            vec![run_started(1, "r1", "interactive"), run_completed(2, "r1")],
+            &[run_started(1, "r1", "interactive"), run_completed(2, "r1")],
         );
         assert_eq!(updates.len(), 2);
         assert_eq!(updates[0]["state"], "running");
@@ -12276,7 +12296,7 @@ mod session_update_tests {
         };
         let updates = states(
             &mut translator,
-            vec![run_started(1, "r1", "interactive"), cancelled("r1", 2)],
+            &[run_started(1, "r1", "interactive"), cancelled("r1", 2)],
         );
         assert_eq!(updates[1]["stopReason"], "cancelled");
     }
@@ -12509,7 +12529,7 @@ mod session_update_tests {
         let mut translator = AcpLiveEventTranslator::new();
         states(
             &mut translator,
-            vec![
+            &[
                 run_started(1, "r1", "interactive"),
                 permission_requested(2, "p1"),
             ],

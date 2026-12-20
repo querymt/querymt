@@ -30,6 +30,7 @@ pub enum SessionOperation {
     Redo,
     /// A read of the session (load, resume, history, configuration). Only
     /// the remote load paths use it.
+    #[expect(clippy::allow_attributes, reason = "fires in some build configs only")]
     #[allow(dead_code, reason = "constructed by the mesh's remote load paths")]
     Read,
 }
@@ -99,6 +100,7 @@ pub struct ResolvedSession {
     pub(crate) attachment_id: Option<u64>,
     /// The connection result of a remote attachment: how it was obtained and
     /// the durable bookmark. `None` for a local session.
+    #[expect(clippy::allow_attributes, reason = "fires in some build configs only")]
     #[allow(dead_code, reason = "read by the mesh's remote load paths")]
     pub connected: Option<ConnectedRemoteSession>,
 }
@@ -406,7 +408,10 @@ impl AgentRuntime {
     /// gate included), so a caller with its own budget does not spend a second
     /// one on recovery. A replacement that runs out of time fails as a connect
     /// timeout.
-    #[allow(clippy::too_many_arguments)]
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "baseline debt; use a parameter struct"
+    )]
     pub async fn with_remote_attachment_until<T, F, Fut>(
         &self,
         session_id: &str,
@@ -659,7 +664,8 @@ pub mod fixtures {
 }
 
 #[cfg(test)]
-#[allow(dead_code, unused_imports)]
+#[expect(clippy::allow_attributes, reason = "fires in some build configs only")]
+#[allow(dead_code, unused_imports, reason = "unused in some build configs")]
 pub mod tests {
     use super::fixtures::{
         bookmark, failure, handle_with_real_storage, handle_with_real_storage_and,

@@ -103,7 +103,7 @@ impl RemoteHistoryInternalExt for AgentRuntime {
         let ownership = store
             .resolve_session_locations(&[id.to_owned()])
             .await
-            .map_err(|error| internal(id, error))?;
+            .map_err(|error| internal(id, &error))?;
         use querymt_agent_core::session::location::SessionLocation;
         Ok(matches!(ownership.get(id), Some(SessionLocation::Remote { bookmark }) if bookmark.node_id == owner_node_id).then_some(found).flatten())
     }
@@ -137,7 +137,7 @@ impl RemoteHistoryInternalExt for AgentRuntime {
                 window,
             )
             .await
-            .map_err(|error| internal(session_id, error))?;
+            .map_err(|error| internal(session_id, &error))?;
             let end = position - 1;
             let needed_start = if read.history.complete {
                 1
@@ -243,7 +243,7 @@ impl RemoteHistoryInternalExt for AgentRuntime {
         state
             .hydrate()
             .await
-            .map_err(|error| internal(session_id, error))?;
+            .map_err(|error| internal(session_id, &error))?;
         let work = async {
             if state.tip() == 0 && !state.has_data() {
                 sync.open(false).await?;

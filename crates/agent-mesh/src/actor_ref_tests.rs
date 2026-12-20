@@ -350,7 +350,7 @@ mod remote_paths {
         );
     }
 
-    fn session_ask<M: crate::wire::ToWire>(actor_id: ActorId, message: M) -> SwarmRequest
+    fn session_ask<M: crate::wire::ToWire>(actor_id: ActorId, message: &M) -> SwarmRequest
     where
         M::Wire: serde::Serialize,
         crate::session_gateway::SessionGateway: RemoteMessage<M::Wire>,
@@ -361,7 +361,7 @@ mod remote_paths {
     fn session_ask_for<M: crate::wire::ToWire>(
         actor_id: ActorId,
         session_id: &str,
-        message: M,
+        message: &M,
     ) -> SwarmRequest
     where
         M::Wire: serde::Serialize,
@@ -424,7 +424,7 @@ mod remote_paths {
         let reply = router
             .handle_v1(
                 peer,
-                session_ask(gateway_id(&actor), messages::GetFileIndex),
+                session_ask(gateway_id(&actor), &messages::GetFileIndex),
             )
             .await;
         let Ok(SwarmResponse::Ask(Ok(bytes))) = reply else {
@@ -482,11 +482,11 @@ mod remote_paths {
             .unwrap();
         let router = InboundRouter::new(host, store.clone());
         register_file_proxy(&router, &actor, &fixture.config, SESSION_ID);
-        let index_request = || session_ask(gateway_id(&actor), messages::GetFileIndex);
+        let index_request = || session_ask(gateway_id(&actor), &messages::GetFileIndex);
         let read_request = |path: &str| {
             session_ask(
                 gateway_id(&actor),
-                messages::ReadRemoteFile {
+                &messages::ReadRemoteFile {
                     path: path.into(),
                     offset: 1,
                     limit: 1,

@@ -94,6 +94,7 @@ impl DelegateTool {
     }
 }
 
+#[expect(clippy::too_many_lines, reason = "baseline debt; split, do not copy")]
 #[async_trait]
 impl ToolTrait for DelegateTool {
     fn name(&self) -> &str {

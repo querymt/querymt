@@ -24,7 +24,7 @@ pub struct FunctionIndex {
     /// Configuration
     pub(super) config: FunctionIndexConfig,
     /// Root directory that was indexed
-    #[allow(dead_code)]
+    #[expect(dead_code, reason = "unused in some build configs")]
     pub(super) root: PathBuf,
 }
 
@@ -71,6 +71,7 @@ impl FunctionIndex {
             files_indexed = tracing::field::Empty,
         )
     )]
+    #[expect(clippy::too_many_lines, reason = "baseline debt; split, do not copy")]
     fn build_sync(root: &Path, config: FunctionIndexConfig) -> Result<Self, IndexError> {
         // Collect all supported source files
         let files = collect_source_files(root);

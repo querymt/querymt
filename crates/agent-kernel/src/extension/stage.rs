@@ -74,7 +74,10 @@ pub fn handler_cause(error: StageError) -> anyhow::Error {
 /// table of the original; installing extensions on a runtime replaces the
 /// table of that runtime's config (the same table the runtime raises
 /// through). It is the field that becomes part of `KernelContext` (task 7.7).
-#[cfg_attr(not(any(test, feature = "test-support")), expect(unreachable_pub))]
+#[cfg_attr(
+    not(any(test, feature = "test-support")),
+    expect(unreachable_pub, reason = "pub for test-support users")
+)]
 pub struct StageSlot(arc_swap::ArcSwap<StageTable>);
 
 impl StageSlot {
@@ -257,7 +260,10 @@ pub(crate) type Predicate = Arc<dyn Fn() -> bool + Send + Sync>;
 /// extensions state at install (tasks 7.1a and 7.6, design D6 "Facts an
 /// extension states at install", "Restricted cold resume").
 #[derive(Default)]
-#[cfg_attr(not(any(test, feature = "test-support")), expect(unreachable_pub))]
+#[cfg_attr(
+    not(any(test, feature = "test-support")),
+    expect(unreachable_pub, reason = "pub for test-support users")
+)]
 pub struct StageTable {
     lists: TypeMap,
     erased: HashMap<TypeId, ErasedRaise>,

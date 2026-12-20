@@ -241,7 +241,8 @@ impl RemoteSync {
 
     #[cfg(test)]
     // Read by the `session_actor` tests that task 6.6 moves here.
-    #[allow(dead_code)]
+    #[expect(clippy::allow_attributes, reason = "fires in some build configs only")]
+    #[allow(dead_code, reason = "unused in some build configs")]
     pub(crate) fn with_window_events(mut self, events: usize) -> Self {
         self.window_events = events;
         self
@@ -559,6 +560,10 @@ impl RemoteSync {
     }
 }
 
+#[expect(
+    clippy::multiple_inherent_impl,
+    reason = "baseline debt; split, do not copy"
+)]
 impl RemoteSync {
     /// Backfill durable events for a freshly (re)attached remote session.
     ///

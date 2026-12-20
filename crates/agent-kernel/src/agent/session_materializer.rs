@@ -461,6 +461,11 @@ impl SessionMaterializer {
         Box::pin(self.prepare_new_session_with_workspace(req, None)).await
     }
 
+    #[expect(
+        clippy::large_futures,
+        clippy::too_many_lines,
+        reason = "baseline debt; split, do not copy"
+    )]
     pub(crate) async fn prepare_new_session_with_workspace(
         &self,
         req: NewSessionRequest,
@@ -771,6 +776,7 @@ impl SessionMaterializer {
     /// Uses single-flight mechanism to prevent duplicate materialization of the same session.
     /// The returned `PreparedSession` keeps the per-session guard alive so the caller can
     /// safely register and finalize before concurrent waiters continue.
+    #[expect(clippy::large_futures, reason = "baseline debt; split, do not copy")]
     pub async fn prepare_load_session(
         &self,
         req: LoadSessionRequest,
@@ -779,6 +785,7 @@ impl SessionMaterializer {
         self.prepare_load_session_inner(req, registry, false).await
     }
 
+    #[expect(clippy::large_futures, reason = "baseline debt; split, do not copy")]
     pub async fn prepare_peer_load_session(
         &self,
         req: LoadSessionRequest,
@@ -788,6 +795,7 @@ impl SessionMaterializer {
             .await
     }
 
+    #[expect(clippy::large_futures, reason = "baseline debt; split, do not copy")]
     async fn prepare_load_session_inner(
         &self,
         req: LoadSessionRequest,
@@ -891,6 +899,7 @@ impl SessionMaterializer {
     /// Uses single-flight mechanism to prevent duplicate materialization of the same session.
     /// The returned `PreparedSession` keeps the per-session guard alive so the caller can
     /// safely register and finalize before concurrent waiters continue.
+    #[expect(clippy::large_futures, reason = "baseline debt; split, do not copy")]
     pub async fn prepare_resume_session(
         &self,
         req: ResumeSessionRequest,
@@ -905,6 +914,7 @@ impl SessionMaterializer {
     /// [`Self::prepare_resume_session`] for a caller that already holds the
     /// session's single-flight guard (from [`Self::lock_session`]) and
     /// validated the request's servers.
+    #[expect(clippy::large_futures, reason = "baseline debt; split, do not copy")]
     pub(crate) async fn prepare_resume_session_locked(
         &self,
         req: ResumeSessionRequest,
@@ -1404,6 +1414,10 @@ impl SessionMaterializer {
             && self.config.restricted_cold_resume_allowed()
     }
 
+    #[expect(
+        clippy::excessive_nesting,
+        reason = "baseline debt; split, do not copy"
+    )]
     pub async fn finalize_session_with_index(
         &self,
         prepared: &PreparedSession,
@@ -1587,6 +1601,7 @@ impl SessionMaterializer {
 
     /// Internal: Materialize a session actor: connect its MCP servers, record
     /// where each came from, and spawn the actor.
+    #[expect(clippy::large_futures, reason = "baseline debt; split, do not copy")]
     async fn materialize_session_actor(
         &self,
         session_id: String,
@@ -2270,7 +2285,7 @@ mod worktree_binding_tests {
         }
     }
 
-    fn worktree_meta(value: serde_json::Value) -> serde_json::Map<String, serde_json::Value> {
+    fn worktree_meta(value: &serde_json::Value) -> serde_json::Map<String, serde_json::Value> {
         let mut meta = serde_json::Map::new();
         meta.insert(
             "querymt".to_string(),
@@ -2280,7 +2295,7 @@ mod worktree_binding_tests {
     }
 
     fn isolation_meta() -> serde_json::Map<String, serde_json::Value> {
-        worktree_meta(serde_json::json!({ "execution": "worktree" }))
+        worktree_meta(&serde_json::json!({ "execution": "worktree" }))
     }
 
     #[tokio::test]
@@ -2761,7 +2776,7 @@ mod worktree_binding_tests {
             forbid_place_new: true,
         })
         .await;
-        let meta = worktree_meta(serde_json::json!({
+        let meta = worktree_meta(&serde_json::json!({
             "execution": "worktree",
             "sourceSessionId": "no-such-session",
         }));
@@ -3148,9 +3163,18 @@ mod repository_warmup_tests {
 /// `querymt-agent-worktree` (the preallocated-delegate tests and their helper). Forwarding only:
 /// same arguments, same return type.
 #[cfg(any(test, feature = "test-support"))]
+#[expect(
+    clippy::multiple_inherent_impl,
+    reason = "baseline debt; split, do not copy"
+)]
 impl SessionMaterializer {
     // Reason: a test-support wrapper after the test module, so the kernel check counts no line of it (DEV-140).
-    #[allow(clippy::items_after_test_module)]
+    #[expect(clippy::allow_attributes, reason = "fires in some build configs only")]
+    #[allow(
+        clippy::items_after_test_module,
+        reason = "test-support item after the test mod"
+    )]
+    #[expect(clippy::large_futures, reason = "baseline debt; split, do not copy")]
     pub async fn prepare_new_session_with_workspace_for_tests(
         &self,
         req: NewSessionRequest,
@@ -3161,7 +3185,11 @@ impl SessionMaterializer {
     }
 
     // Reason: a test-support accessor after the test module, so the kernel check counts no line of it (DEV-140).
-    #[allow(clippy::items_after_test_module)]
+    #[expect(clippy::allow_attributes, reason = "fires in some build configs only")]
+    #[allow(
+        clippy::items_after_test_module,
+        reason = "test-support item after the test mod"
+    )]
     pub fn config_for_tests(&self) -> &Arc<KernelContext> {
         &self.config
     }

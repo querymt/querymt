@@ -1239,6 +1239,10 @@ mod node_manager_tests {
     }
 
     #[tokio::test]
+    #[expect(
+        clippy::excessive_nesting,
+        reason = "baseline debt; split, do not copy"
+    )]
     async fn guarded_turns_do_not_control_owner_work_and_recheck_on_revocation() {
         use kameo::remote::messaging::SwarmResponse;
         use querymt_agent_core::events::AgentEventKind;
@@ -2642,6 +2646,10 @@ mod node_manager_tests {
         /// queues behind the peer's running turn, the steer is accepted by it,
         /// and the cancel discards the steer, never the other way round.
         #[tokio::test]
+        #[expect(
+            clippy::excessive_nesting,
+            reason = "baseline debt; split, do not copy"
+        )]
         async fn prompt_steer_cancel_from_one_peer_keep_their_order() {
             use crate::test_helpers::seed_loopback_peer_run;
             use querymt_agent_kernel::agent::messages::{Cancel, Prompt, SubmitSessionInput};
@@ -2714,6 +2722,10 @@ mod node_manager_tests {
         }
 
         #[tokio::test]
+        #[expect(
+            clippy::excessive_nesting,
+            reason = "baseline debt; split, do not copy"
+        )]
         async fn event_produced_right_after_the_acknowledgement() {
             let owner = Owner::start("event-after-ack", sessions_grant()).await;
             let mut viewer = owner.viewer.event_sink.fanout().subscribe();
@@ -2772,6 +2784,10 @@ mod node_manager_tests {
         }
 
         #[tokio::test]
+        #[expect(
+            clippy::excessive_nesting,
+            reason = "baseline debt; split, do not copy"
+        )]
         async fn same_relay_subscribes_twice() {
             let owner = Owner::start("same-relay-twice", sessions_grant()).await;
             let mut viewer = owner.viewer.event_sink.fanout().subscribe();
@@ -2841,7 +2857,7 @@ mod node_manager_tests {
             let egress = owner.mesh.sharing_egress();
             let handle = || {
                 EventForwarder::start(
-                    owner.config.event_sink.fanout().clone(),
+                    owner.config.event_sink.fanout(),
                     owner.relay_ref.clone(),
                     "test".into(),
                     owner.id.clone(),
@@ -3067,6 +3083,10 @@ mod node_manager_tests {
         }
 
         #[tokio::test]
+        #[expect(
+            clippy::excessive_nesting,
+            reason = "baseline debt; split, do not copy"
+        )]
         async fn v1_subscription_survives_quota_edits_but_not_revocation() {
             use crate::EventRelayActor;
             use crate::event_relay::RelayLagged;

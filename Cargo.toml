@@ -104,9 +104,10 @@ license = "MIT"
 #   (`-A unused` stops rustc's own unused-import/`mut` fixes from riding along.)
 # - `ptr_arg`, `needless_lifetimes`: already on by default (`clippy::style`).
 [workspace.lints.clippy]
-# Owned argument that the function only borrows. Allow it where the owned type
-# is needed so the function can be passed to `map_err`, or where the by-value
-# parameter performs an unsizing/upcast coercion (`Arc<dyn A>` -> `Arc<dyn B>`).
+# Owned argument that the function only borrows. Do not suppress it: take a
+# reference and write `.map_err(|e| f(&e))` for error mappers, derive `Copy`
+# on small fieldless enums, and move an `Arc` on its last use instead of
+# cloning it (a by-value `Arc<dyn A>` still upcasts to `Arc<dyn B>`).
 needless_pass_by_value = "warn"
 # `&Option<T>` forces callers to own an `Option<T>`; `Option<&T>` does not.
 ref_option = "warn"
@@ -115,7 +116,9 @@ unnecessary_to_owned = "warn"
 implicit_clone = "warn"
 # `x = y.clone()` instead of `x.clone_from(&y)`, which can reuse x's allocation.
 assigning_clones = "warn"
-# Small `Copy` types passed by reference, and big types passed by value.
+# Small `Copy` types passed by reference, and big types passed by value. For
+# serde's `skip_serializing_if` on a `bool`, use `std::ops::Not::not` or
+# `bool::clone` rather than a hand-written `fn(&bool)` helper.
 trivially_copy_pass_by_ref = "warn"
 large_types_passed_by_value = "warn"
 

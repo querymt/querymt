@@ -289,7 +289,10 @@ impl RuntimeContext {
     /// `isolation` is the resolved execution policy (`shared` or `isolated`)
     /// for this delegate; callers resolve the raw request against the
     /// parent's execution mode before recording.
-    #[allow(clippy::too_many_arguments)]
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "baseline debt; use a parameter struct"
+    )]
     pub async fn record_delegation(
         &self,
         target_agent_id: String,

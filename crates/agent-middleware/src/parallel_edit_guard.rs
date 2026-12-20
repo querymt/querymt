@@ -407,7 +407,7 @@ mod tests {
         }
     }
 
-    fn call(id: &str, name: &str, args: Value) -> ToolCall {
+    fn call(id: &str, name: &str, args: &Value) -> ToolCall {
         ToolCall {
             id: id.to_string(),
             function: ToolFunction {
@@ -422,7 +422,7 @@ mod tests {
         call(
             id,
             "edit",
-            json!({"file_path": path.to_string_lossy(), "old_string": "a", "new_string": "b"}),
+            &json!({"file_path": path.to_string_lossy(), "old_string": "a", "new_string": "b"}),
         )
     }
 
@@ -545,11 +545,11 @@ mod tests {
         let guard = ParallelEditGuard::new(registry(), ParallelEditMode::Warn);
         let calls = vec![
             edit("1", &root.join("a.md")),
-            call("2", "shell", json!({"command": "echo hi"})),
+            call("2", "shell", &json!({"command": "echo hi"})),
             call(
                 "3",
                 "read_tool",
-                json!({"path": root.join("a.md").to_string_lossy()}),
+                &json!({"path": root.join("a.md").to_string_lossy()}),
             ),
         ];
 
@@ -784,7 +784,7 @@ mod tests {
             edit("1", &root.join("design.md")),
             edit("2", &root.join("design.md")),
             edit("3", &root.join("other.md")),
-            call("4", "shell", json!({"command": "echo hi"})),
+            call("4", "shell", &json!({"command": "echo hi"})),
             edit("5", &root.join("design.md")),
         ];
 

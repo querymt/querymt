@@ -2,7 +2,7 @@ use crate::backend::llama_backend;
 use crate::config::LlamaCppConfig;
 use crate::context::ContextSettings;
 use crate::generation::{
-    DecodeBounds, acquire_text_context, check_media_chunks, context_creation_error,
+    DecodeBounds, OutputParams, acquire_text_context, check_media_chunks, context_creation_error,
     request_context, tokenize_media,
 };
 use crate::lora::{Models, new_target_context};
@@ -23,6 +23,8 @@ pub(crate) struct ToolPrefillState<'a, 'm> {
     pub(crate) cancelled: bool,
     pub(crate) n_cur: i32,
     pub(crate) bounds: DecodeBounds,
+    /// The output budget: `max_tokens`; a default one capped at what the context has left.
+    pub(crate) max_tokens: u32,
 }
 
 /// Build and prefill a llama context for tool generation.
@@ -38,11 +40,16 @@ pub(crate) fn prefill_for_tool_generation<'a, 'm>(
     models: Models<'m>,
     cfg: &LlamaCppConfig,
     prompt: &str,
-    max_tokens: u32,
+    limits: OutputParams,
     media: MediaInputs<'_>,
     slot: Option<&'a mut TargetSlot<'m>>,
     cancelled: Cancel<'_>,
 ) -> Result<ToolPrefillState<'a, 'm>, LLMError> {
+    let OutputParams {
+        max_tokens,
+        max_tokens_source,
+        ..
+    } = limits;
     let model = models.target;
     let MediaInputs {
         ctx: mm_ctx,
@@ -74,12 +81,14 @@ pub(crate) fn prefill_for_tool_generation<'a, 'm>(
             &settings,
             chunks.total_tokens(),
             max_tokens,
+            max_tokens_source,
             true,
         )?;
-        let (n_ctx, n_batch, n_len_total) = (own.n_ctx, own.n_batch, own.n_len_total);
+        let (n_ctx, n_batch, n_len_total, max_tokens) =
+            (own.n_ctx, own.n_batch, own.n_len_total, own.max_tokens);
         // `request_context` checked that the prompt and the output fit in `u32` positions.
         let input_tokens = u32::try_from(chunks.total_tokens()).unwrap_or(u32::MAX);
-        check_media_chunks(&chunks, settings.n_ubatch(n_batch, true) as usize)?;
+        check_media_chunks(&mm_ctx, &chunks, settings.n_ubatch(n_batch, true) as usize)?;
 
         if let Some(slot) = slot {
             slot.release();
@@ -103,6 +112,7 @@ pub(crate) fn prefill_for_tool_generation<'a, 'm>(
                 n_batch: n_batch as usize,
                 n_len_total,
             },
+            max_tokens,
         });
     }
 
@@ -117,8 +127,16 @@ pub(crate) fn prefill_for_tool_generation<'a, 'm>(
     }
 
     let settings = ContextSettings::from_config(cfg);
-    let own = request_context(cfg, model, &settings, tokens.len(), max_tokens, false)?;
-    let n_len_total = own.n_len_total;
+    let own = request_context(
+        cfg,
+        model,
+        &settings,
+        tokens.len(),
+        max_tokens,
+        max_tokens_source,
+        false,
+    )?;
+    let (n_len_total, max_tokens) = (own.n_len_total, own.max_tokens);
     let text = acquire_text_context(models, cfg, &backend, own, &tokens, slot, cancelled)?;
 
     Ok(ToolPrefillState {
@@ -131,30 +149,73 @@ pub(crate) fn prefill_for_tool_generation<'a, 'm>(
             n_batch: text.n_batch,
             n_len_total,
         },
+        max_tokens,
     })
 }
 
-// Both tokenizers feed this check before allocating a native context.
+/// The sizes of one request's context.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct PrefillBounds {
+    /// The context size: the configured `n_ctx`, else the request's size capped at the
+    /// model's trained size.
+    pub(crate) n_ctx: NonZeroU32,
+    /// The output budget: `max_tokens`, or for a default one what the context has left after
+    /// the prompt when it is smaller.
+    pub(crate) max_tokens: u32,
+    /// The positions the request may fill: the prompt plus `max_tokens`.
+    pub(crate) n_len_total: i32,
+}
+
+/// Where a request's `max_tokens` comes from.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum MaxTokensSource {
+    /// Set on the request (`GenerationOptions::max_tokens`, a completion's `max_tokens`).
+    Request,
+    /// The provider config's (a recipe's) `max_tokens`, or the provider default.
+    Default,
+}
+
+/// Size the context of a request with a prompt of `input` tokens and `max_tokens` of output.
+/// Both tokenizers feed this check before allocating a native context.
+///
+/// A request whose prompt and `max_tokens` do not fit is refused with "Prompt + max_tokens
+/// (N) exceeds context window (M)", which [`LLMError::is_context_overflow`] recognizes, so an
+/// agent compacts and retries. Only a default `max_tokens` ([`MaxTokensSource::Default`]) is
+/// capped instead at what the context has left after the prompt: a recipe whose `max_tokens`
+/// equals its `n_ctx` then still answers, and stops when the context is full. A prompt that
+/// leaves no room for output is refused either way.
 pub(crate) fn prefill_bounds(
     input: usize,
-    output: u32,
+    max_tokens: u32,
+    source: MaxTokensSource,
     configured_ctx: Option<u32>,
     trained_ctx: u32,
-) -> Result<(u32, i32, NonZeroU32), LLMError> {
+) -> Result<PrefillBounds, LLMError> {
     let input = u32::try_from(input)
         .map_err(|_| LLMError::InvalidRequest("prompt token count exceeds u32".into()))?;
-    let (needed, positions) = input
-        .checked_add(output)
+    let wanted = input.saturating_add(max_tokens);
+    let n_ctx = NonZeroU32::new(configured_ctx.unwrap_or(wanted.min(trained_ctx)))
+        .ok_or_else(|| LLMError::InvalidRequest("n_ctx must be greater than zero".into()))?;
+    let max_tokens = match source {
+        MaxTokensSource::Default if wanted > n_ctx.get() && input < n_ctx.get() => {
+            n_ctx.get() - input
+        }
+        _ => max_tokens,
+    };
+    let (needed, n_len_total) = input
+        .checked_add(max_tokens)
         .and_then(|needed| Some((needed, i32::try_from(needed).ok()?)))
         .ok_or_else(|| {
             LLMError::InvalidRequest(
                 "prompt and output token count exceeds supported positions".into(),
             )
         })?;
-    let n_ctx = NonZeroU32::new(configured_ctx.unwrap_or(needed.min(trained_ctx)))
-        .ok_or_else(|| LLMError::InvalidRequest("n_ctx must be greater than zero".into()))?;
     check_context_fit(needed, n_ctx.get())?;
-    Ok((input, positions, n_ctx))
+    Ok(PrefillBounds {
+        n_ctx,
+        max_tokens,
+        n_len_total,
+    })
 }
 
 fn check_context_fit(needed: u32, n_ctx: u32) -> Result<(), LLMError> {
@@ -168,22 +229,106 @@ fn check_context_fit(needed: u32, n_ctx: u32) -> Result<(), LLMError> {
 
 #[cfg(test)]
 mod tests {
+    use super::MaxTokensSource::{Default, Request};
     use super::*;
 
+    fn bounds(n_ctx: u32, max_tokens: u32, n_len_total: i32) -> PrefillBounds {
+        PrefillBounds {
+            n_ctx: NonZeroU32::new(n_ctx).unwrap(),
+            max_tokens,
+            n_len_total,
+        }
+    }
+
     #[test]
-    fn prefill_checks_positions_and_window_before_allocating_context() {
-        let (input, positions, window) = prefill_bounds(512, 128, None, 1024).unwrap();
-        assert_eq!((input, positions, window.get()), (512, 640, 640));
+    fn context_is_sized_to_the_request_when_n_ctx_is_not_set() {
+        for source in [Request, Default] {
+            assert_eq!(
+                prefill_bounds(512, 128, source, None, 1024).unwrap(),
+                bounds(640, 128, 640)
+            );
+        }
+    }
+
+    /// #1410: a recipe's `max_tokens = 32768` with `n_ctx = 32768` answers; a default that
+    /// does not fit runs until the context is full.
+    #[test]
+    fn a_default_max_tokens_is_capped_at_the_rest_of_the_context() {
+        assert_eq!(
+            prefill_bounds(405, 32768, Default, Some(32768), 262144).unwrap(),
+            bounds(32768, 32363, 32768)
+        );
+        assert_eq!(
+            prefill_bounds(512, 128, Default, Some(639), 1024).unwrap(),
+            bounds(639, 127, 639)
+        );
+        // Autosized context: capped at the trained size.
+        assert_eq!(
+            prefill_bounds(512, 128, Default, None, 639).unwrap(),
+            bounds(639, 127, 639)
+        );
+        // A default near u32::MAX does not overflow.
+        assert_eq!(
+            prefill_bounds(512, u32::MAX, Default, None, 1024).unwrap(),
+            bounds(1024, 512, 1024)
+        );
+        // One that fits is kept as it is.
+        assert_eq!(
+            prefill_bounds(512, 100, Default, Some(1024), 4096).unwrap(),
+            bounds(1024, 100, 612)
+        );
+    }
+
+    /// A `max_tokens` set on the request is refused when it does not fit, with the wording
+    /// the agent's compact-and-retry recognizes (#109, #1381).
+    #[test]
+    fn a_request_max_tokens_that_does_not_fit_is_refused() {
+        for (configured, trained) in [(Some(639), 1024), (None, 639)] {
+            let err = prefill_bounds(512, 128, Request, configured, trained).unwrap_err();
+            let LLMError::InvalidRequest(message) = &err else {
+                panic!("{err:?}");
+            };
+            assert_eq!(
+                message,
+                "Prompt + max_tokens (640) exceeds context window (639)"
+            );
+            assert!(err.is_context_overflow(), "{err:?}");
+        }
+        assert_eq!(
+            prefill_bounds(405, 32768, Request, Some(32768), 262144)
+                .unwrap_err()
+                .to_string(),
+            "Invalid Request: Prompt + max_tokens (33173) exceeds context window (32768)"
+        );
+    }
+
+    #[test]
+    fn a_prompt_that_does_not_fit_is_refused_either_way() {
+        for source in [Request, Default] {
+            for (input, configured, trained) in [(639, Some(639), 1024), (700, None, 639)] {
+                let err = prefill_bounds(input, 1, source, configured, trained).unwrap_err();
+                assert!(err.is_context_overflow(), "{source:?} {input}: {err:?}");
+            }
+            // A request for no output fits a context of its own size.
+            assert_eq!(
+                prefill_bounds(512, 0, source, None, 1024).unwrap(),
+                bounds(512, 0, 512)
+            );
+        }
+    }
+
+    #[test]
+    fn positions_beyond_i32_are_refused() {
         assert!(matches!(
-            prefill_bounds(512, 128, None, 639),
+            prefill_bounds(512, i32::MAX as u32, Request, None, 1024),
             Err(LLMError::InvalidRequest(_))
         ));
         assert!(matches!(
-            prefill_bounds(512, 128, Some(639), 1024),
+            prefill_bounds(512, u32::MAX, Request, Some(u32::MAX), u32::MAX),
             Err(LLMError::InvalidRequest(_))
         ));
         assert!(matches!(
-            prefill_bounds(512, i32::MAX as u32, None, 1024),
+            prefill_bounds(0, 1, Default, Some(0), 1024),
             Err(LLMError::InvalidRequest(_))
         ));
     }

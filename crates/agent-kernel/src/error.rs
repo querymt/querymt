@@ -442,6 +442,10 @@ impl From<serde_json::Error> for AgentError {
     }
 }
 
+#[expect(
+    clippy::multiple_inherent_impl,
+    reason = "baseline debt; split, do not copy"
+)]
 impl AgentError {
     pub(crate) fn is_session_control_revision_conflict(&self) -> bool {
         matches!(self, Self::SessionControlRevisionConflict { .. })

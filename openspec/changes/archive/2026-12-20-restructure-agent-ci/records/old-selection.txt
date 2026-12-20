@@ -1,0 +1,650 @@
+=== pull_request F_SHARED=true (changed path: crates/querymt/src/lib.rs) ===
+any=true
+protocol=true
+core=true
+index=true
+knowledge=true
+sqlite=true
+services=true
+config=true
+kernel=true
+acp=true
+providers=true
+middleware=true
+mesh=true
+scheduler=true
+hooks=true
+worktree=true
+delegation=true
+skills=true
+dotagents=true
+agent=true
+test_args=-p querymt-agent-protocol-types -p querymt-agent-core -p querymt-agent-index -p querymt-agent-knowledge -p querymt-agent-sqlite -p querymt-agent-services -p querymt-agent-config -p querymt-agent-kernel -p querymt-agent-acp -p querymt-agent-providers -p querymt-agent-middleware -p querymt-agent-mesh -p querymt-agent-scheduler -p querymt-agent-hooks -p querymt-agent-worktree -p querymt-agent-delegation -p querymt-agent-skills -p querymt-agent-dotagents -p querymt-agent
+features=--features querymt-agent/dashboard-server,querymt-agent/oauth,querymt-agent/zbus-secret-service,querymt-agent/systemd-credentials,querymt-agent/remote,querymt-agent-providers/oauth,querymt-agent-providers/plugin-loaders
+codecov_specs=querymt-agent-protocol-types=crates/agent-protocol-types/ querymt-agent-core=crates/agent-core/ querymt-agent-index=crates/agent-index/ querymt-agent-knowledge=crates/agent-knowledge/ querymt-agent-sqlite=crates/agent-sqlite/ querymt-agent-services=crates/agent-services/ querymt-agent-config=crates/agent-config/ querymt-agent-kernel=crates/agent-kernel/ querymt-agent-acp=crates/agent-acp/ querymt-agent-providers=crates/agent-providers/ querymt-agent-middleware=crates/agent-middleware/ querymt-agent-mesh=crates/agent-mesh/ querymt-agent-scheduler=crates/agent-scheduler/ querymt-agent-hooks=crates/agent-hooks/ querymt-agent-worktree=crates/agent-worktree/ querymt-agent-delegation=crates/agent-delegation/ querymt-agent-skills=crates/agent-skills/ querymt-agent-dotagents=crates/agent-dotagents/ querymt-agent=crates/agent/
+standalone=[{"name":"lower","checks":"-p querymt-agent-protocol-types --no-default-features|-p querymt-agent-protocol-types --features test-support|-p querymt-agent-protocol-types --target wasm32-unknown-unknown|-p querymt-agent-core --no-default-features|-p querymt-agent-core --features test-support|-p querymt-agent-index --no-default-features|-p querymt-agent-knowledge --no-default-features|-p querymt-agent-sqlite --no-default-features|-p querymt-agent-sqlite --features test-support|-p querymt-agent-services --no-default-features|-p querymt-agent-services --features test-support|-p querymt-agent-config"},{"name":"upper","checks":"-p querymt-agent-kernel --no-default-features|-p querymt-agent-kernel --features test-support|-p querymt-agent-providers --no-default-features|-p querymt-agent-providers --features oauth,plugin-loaders,test-support|-p querymt-agent-mesh|-p querymt-agent-mesh --features test-support|-p querymt-agent-scheduler|-p querymt-agent-hooks|-p querymt-agent-worktree|-p querymt-agent-delegation|-p querymt-agent-delegation --features test-support|-p querymt-agent-acp|-p querymt-agent-middleware|-p querymt-agent-skills|-p querymt-agent-skills --features test-support|-p querymt-agent-dotagents|-p querymt-agent-dotagents --features test-support|-p querymt-agent --lib --no-default-features"}]
+
+=== pull_request F_PROTOCOL=true (changed path: crates/agent-protocol-types/src/lib.rs) ===
+any=true
+protocol=true
+core=true
+index=true
+knowledge=true
+sqlite=true
+services=true
+config=true
+kernel=true
+acp=true
+providers=true
+middleware=true
+mesh=true
+scheduler=true
+hooks=true
+worktree=true
+delegation=true
+skills=true
+dotagents=true
+agent=true
+test_args=-p querymt-agent-protocol-types -p querymt-agent-core -p querymt-agent-index -p querymt-agent-knowledge -p querymt-agent-sqlite -p querymt-agent-services -p querymt-agent-config -p querymt-agent-kernel -p querymt-agent-acp -p querymt-agent-providers -p querymt-agent-middleware -p querymt-agent-mesh -p querymt-agent-scheduler -p querymt-agent-hooks -p querymt-agent-worktree -p querymt-agent-delegation -p querymt-agent-skills -p querymt-agent-dotagents -p querymt-agent
+features=--features querymt-agent/dashboard-server,querymt-agent/oauth,querymt-agent/zbus-secret-service,querymt-agent/systemd-credentials,querymt-agent/remote,querymt-agent-providers/oauth,querymt-agent-providers/plugin-loaders
+codecov_specs=querymt-agent-protocol-types=crates/agent-protocol-types/ querymt-agent-core=crates/agent-core/ querymt-agent-index=crates/agent-index/ querymt-agent-knowledge=crates/agent-knowledge/ querymt-agent-sqlite=crates/agent-sqlite/ querymt-agent-services=crates/agent-services/ querymt-agent-config=crates/agent-config/ querymt-agent-kernel=crates/agent-kernel/ querymt-agent-acp=crates/agent-acp/ querymt-agent-providers=crates/agent-providers/ querymt-agent-middleware=crates/agent-middleware/ querymt-agent-mesh=crates/agent-mesh/ querymt-agent-scheduler=crates/agent-scheduler/ querymt-agent-hooks=crates/agent-hooks/ querymt-agent-worktree=crates/agent-worktree/ querymt-agent-delegation=crates/agent-delegation/ querymt-agent-skills=crates/agent-skills/ querymt-agent-dotagents=crates/agent-dotagents/ querymt-agent=crates/agent/
+standalone=[{"name":"lower","checks":"-p querymt-agent-protocol-types --no-default-features|-p querymt-agent-protocol-types --features test-support|-p querymt-agent-protocol-types --target wasm32-unknown-unknown|-p querymt-agent-core --no-default-features|-p querymt-agent-core --features test-support|-p querymt-agent-index --no-default-features|-p querymt-agent-knowledge --no-default-features|-p querymt-agent-sqlite --no-default-features|-p querymt-agent-sqlite --features test-support|-p querymt-agent-services --no-default-features|-p querymt-agent-services --features test-support|-p querymt-agent-config"},{"name":"upper","checks":"-p querymt-agent-kernel --no-default-features|-p querymt-agent-kernel --features test-support|-p querymt-agent-providers --no-default-features|-p querymt-agent-providers --features oauth,plugin-loaders,test-support|-p querymt-agent-mesh|-p querymt-agent-mesh --features test-support|-p querymt-agent-scheduler|-p querymt-agent-hooks|-p querymt-agent-worktree|-p querymt-agent-delegation|-p querymt-agent-delegation --features test-support|-p querymt-agent-acp|-p querymt-agent-middleware|-p querymt-agent-skills|-p querymt-agent-skills --features test-support|-p querymt-agent-dotagents|-p querymt-agent-dotagents --features test-support|-p querymt-agent --lib --no-default-features"}]
+
+=== pull_request F_CORE=true (changed path: crates/agent-core/src/lib.rs) ===
+any=true
+protocol=true
+core=true
+index=true
+knowledge=true
+sqlite=true
+services=true
+config=true
+kernel=true
+acp=true
+providers=true
+middleware=true
+mesh=true
+scheduler=true
+hooks=true
+worktree=true
+delegation=true
+skills=true
+dotagents=true
+agent=true
+test_args=-p querymt-agent-protocol-types -p querymt-agent-core -p querymt-agent-index -p querymt-agent-knowledge -p querymt-agent-sqlite -p querymt-agent-services -p querymt-agent-config -p querymt-agent-kernel -p querymt-agent-acp -p querymt-agent-providers -p querymt-agent-middleware -p querymt-agent-mesh -p querymt-agent-scheduler -p querymt-agent-hooks -p querymt-agent-worktree -p querymt-agent-delegation -p querymt-agent-skills -p querymt-agent-dotagents -p querymt-agent
+features=--features querymt-agent/dashboard-server,querymt-agent/oauth,querymt-agent/zbus-secret-service,querymt-agent/systemd-credentials,querymt-agent/remote,querymt-agent-providers/oauth,querymt-agent-providers/plugin-loaders
+codecov_specs=querymt-agent-protocol-types=crates/agent-protocol-types/ querymt-agent-core=crates/agent-core/ querymt-agent-index=crates/agent-index/ querymt-agent-knowledge=crates/agent-knowledge/ querymt-agent-sqlite=crates/agent-sqlite/ querymt-agent-services=crates/agent-services/ querymt-agent-config=crates/agent-config/ querymt-agent-kernel=crates/agent-kernel/ querymt-agent-acp=crates/agent-acp/ querymt-agent-providers=crates/agent-providers/ querymt-agent-middleware=crates/agent-middleware/ querymt-agent-mesh=crates/agent-mesh/ querymt-agent-scheduler=crates/agent-scheduler/ querymt-agent-hooks=crates/agent-hooks/ querymt-agent-worktree=crates/agent-worktree/ querymt-agent-delegation=crates/agent-delegation/ querymt-agent-skills=crates/agent-skills/ querymt-agent-dotagents=crates/agent-dotagents/ querymt-agent=crates/agent/
+standalone=[{"name":"lower","checks":"-p querymt-agent-protocol-types --no-default-features|-p querymt-agent-protocol-types --features test-support|-p querymt-agent-protocol-types --target wasm32-unknown-unknown|-p querymt-agent-core --no-default-features|-p querymt-agent-core --features test-support|-p querymt-agent-index --no-default-features|-p querymt-agent-knowledge --no-default-features|-p querymt-agent-sqlite --no-default-features|-p querymt-agent-sqlite --features test-support|-p querymt-agent-services --no-default-features|-p querymt-agent-services --features test-support|-p querymt-agent-config"},{"name":"upper","checks":"-p querymt-agent-kernel --no-default-features|-p querymt-agent-kernel --features test-support|-p querymt-agent-providers --no-default-features|-p querymt-agent-providers --features oauth,plugin-loaders,test-support|-p querymt-agent-mesh|-p querymt-agent-mesh --features test-support|-p querymt-agent-scheduler|-p querymt-agent-hooks|-p querymt-agent-worktree|-p querymt-agent-delegation|-p querymt-agent-delegation --features test-support|-p querymt-agent-acp|-p querymt-agent-middleware|-p querymt-agent-skills|-p querymt-agent-skills --features test-support|-p querymt-agent-dotagents|-p querymt-agent-dotagents --features test-support|-p querymt-agent --lib --no-default-features"}]
+
+=== pull_request F_INDEX=true (changed path: crates/agent-index/src/lib.rs) ===
+any=true
+protocol=false
+core=false
+index=true
+knowledge=true
+sqlite=false
+services=true
+config=true
+kernel=true
+acp=true
+providers=true
+middleware=true
+mesh=true
+scheduler=true
+hooks=true
+worktree=true
+delegation=true
+skills=true
+dotagents=true
+agent=true
+test_args=-p querymt-agent-index -p querymt-agent-knowledge -p querymt-agent-services -p querymt-agent-config -p querymt-agent-kernel -p querymt-agent-acp -p querymt-agent-providers -p querymt-agent-middleware -p querymt-agent-mesh -p querymt-agent-scheduler -p querymt-agent-hooks -p querymt-agent-worktree -p querymt-agent-delegation -p querymt-agent-skills -p querymt-agent-dotagents -p querymt-agent
+features=--features querymt-agent/dashboard-server,querymt-agent/oauth,querymt-agent/zbus-secret-service,querymt-agent/systemd-credentials,querymt-agent/remote,querymt-agent-providers/oauth,querymt-agent-providers/plugin-loaders
+codecov_specs=querymt-agent-index=crates/agent-index/ querymt-agent-knowledge=crates/agent-knowledge/ querymt-agent-services=crates/agent-services/ querymt-agent-config=crates/agent-config/ querymt-agent-kernel=crates/agent-kernel/ querymt-agent-acp=crates/agent-acp/ querymt-agent-providers=crates/agent-providers/ querymt-agent-middleware=crates/agent-middleware/ querymt-agent-mesh=crates/agent-mesh/ querymt-agent-scheduler=crates/agent-scheduler/ querymt-agent-hooks=crates/agent-hooks/ querymt-agent-worktree=crates/agent-worktree/ querymt-agent-delegation=crates/agent-delegation/ querymt-agent-skills=crates/agent-skills/ querymt-agent-dotagents=crates/agent-dotagents/ querymt-agent=crates/agent/
+standalone=[{"name":"lower","checks":"-p querymt-agent-index --no-default-features|-p querymt-agent-knowledge --no-default-features|-p querymt-agent-services --no-default-features|-p querymt-agent-services --features test-support|-p querymt-agent-config"},{"name":"upper","checks":"-p querymt-agent-kernel --no-default-features|-p querymt-agent-kernel --features test-support|-p querymt-agent-providers --no-default-features|-p querymt-agent-providers --features oauth,plugin-loaders,test-support|-p querymt-agent-mesh|-p querymt-agent-mesh --features test-support|-p querymt-agent-scheduler|-p querymt-agent-hooks|-p querymt-agent-worktree|-p querymt-agent-delegation|-p querymt-agent-delegation --features test-support|-p querymt-agent-acp|-p querymt-agent-middleware|-p querymt-agent-skills|-p querymt-agent-skills --features test-support|-p querymt-agent-dotagents|-p querymt-agent-dotagents --features test-support|-p querymt-agent --lib --no-default-features"}]
+
+=== pull_request F_KNOWLEDGE=true (changed path: crates/agent-knowledge/src/lib.rs) ===
+any=true
+protocol=false
+core=false
+index=false
+knowledge=true
+sqlite=false
+services=true
+config=true
+kernel=true
+acp=true
+providers=true
+middleware=true
+mesh=true
+scheduler=true
+hooks=true
+worktree=true
+delegation=true
+skills=true
+dotagents=true
+agent=true
+test_args=-p querymt-agent-knowledge -p querymt-agent-services -p querymt-agent-config -p querymt-agent-kernel -p querymt-agent-acp -p querymt-agent-providers -p querymt-agent-middleware -p querymt-agent-mesh -p querymt-agent-scheduler -p querymt-agent-hooks -p querymt-agent-worktree -p querymt-agent-delegation -p querymt-agent-skills -p querymt-agent-dotagents -p querymt-agent
+features=--features querymt-agent/dashboard-server,querymt-agent/oauth,querymt-agent/zbus-secret-service,querymt-agent/systemd-credentials,querymt-agent/remote,querymt-agent-providers/oauth,querymt-agent-providers/plugin-loaders
+codecov_specs=querymt-agent-knowledge=crates/agent-knowledge/ querymt-agent-services=crates/agent-services/ querymt-agent-config=crates/agent-config/ querymt-agent-kernel=crates/agent-kernel/ querymt-agent-acp=crates/agent-acp/ querymt-agent-providers=crates/agent-providers/ querymt-agent-middleware=crates/agent-middleware/ querymt-agent-mesh=crates/agent-mesh/ querymt-agent-scheduler=crates/agent-scheduler/ querymt-agent-hooks=crates/agent-hooks/ querymt-agent-worktree=crates/agent-worktree/ querymt-agent-delegation=crates/agent-delegation/ querymt-agent-skills=crates/agent-skills/ querymt-agent-dotagents=crates/agent-dotagents/ querymt-agent=crates/agent/
+standalone=[{"name":"lower","checks":"-p querymt-agent-knowledge --no-default-features|-p querymt-agent-services --no-default-features|-p querymt-agent-services --features test-support|-p querymt-agent-config"},{"name":"upper","checks":"-p querymt-agent-kernel --no-default-features|-p querymt-agent-kernel --features test-support|-p querymt-agent-providers --no-default-features|-p querymt-agent-providers --features oauth,plugin-loaders,test-support|-p querymt-agent-mesh|-p querymt-agent-mesh --features test-support|-p querymt-agent-scheduler|-p querymt-agent-hooks|-p querymt-agent-worktree|-p querymt-agent-delegation|-p querymt-agent-delegation --features test-support|-p querymt-agent-acp|-p querymt-agent-middleware|-p querymt-agent-skills|-p querymt-agent-skills --features test-support|-p querymt-agent-dotagents|-p querymt-agent-dotagents --features test-support|-p querymt-agent --lib --no-default-features"}]
+
+=== pull_request F_SQLITE=true (changed path: crates/agent-sqlite/src/lib.rs) ===
+any=true
+protocol=false
+core=false
+index=false
+knowledge=false
+sqlite=true
+services=true
+config=true
+kernel=true
+acp=true
+providers=true
+middleware=true
+mesh=true
+scheduler=true
+hooks=true
+worktree=true
+delegation=true
+skills=true
+dotagents=true
+agent=true
+test_args=-p querymt-agent-sqlite -p querymt-agent-services -p querymt-agent-config -p querymt-agent-kernel -p querymt-agent-acp -p querymt-agent-providers -p querymt-agent-middleware -p querymt-agent-mesh -p querymt-agent-scheduler -p querymt-agent-hooks -p querymt-agent-worktree -p querymt-agent-delegation -p querymt-agent-skills -p querymt-agent-dotagents -p querymt-agent
+features=--features querymt-agent/dashboard-server,querymt-agent/oauth,querymt-agent/zbus-secret-service,querymt-agent/systemd-credentials,querymt-agent/remote,querymt-agent-providers/oauth,querymt-agent-providers/plugin-loaders
+codecov_specs=querymt-agent-sqlite=crates/agent-sqlite/ querymt-agent-services=crates/agent-services/ querymt-agent-config=crates/agent-config/ querymt-agent-kernel=crates/agent-kernel/ querymt-agent-acp=crates/agent-acp/ querymt-agent-providers=crates/agent-providers/ querymt-agent-middleware=crates/agent-middleware/ querymt-agent-mesh=crates/agent-mesh/ querymt-agent-scheduler=crates/agent-scheduler/ querymt-agent-hooks=crates/agent-hooks/ querymt-agent-worktree=crates/agent-worktree/ querymt-agent-delegation=crates/agent-delegation/ querymt-agent-skills=crates/agent-skills/ querymt-agent-dotagents=crates/agent-dotagents/ querymt-agent=crates/agent/
+standalone=[{"name":"lower","checks":"-p querymt-agent-sqlite --no-default-features|-p querymt-agent-sqlite --features test-support|-p querymt-agent-services --no-default-features|-p querymt-agent-services --features test-support|-p querymt-agent-config"},{"name":"upper","checks":"-p querymt-agent-kernel --no-default-features|-p querymt-agent-kernel --features test-support|-p querymt-agent-providers --no-default-features|-p querymt-agent-providers --features oauth,plugin-loaders,test-support|-p querymt-agent-mesh|-p querymt-agent-mesh --features test-support|-p querymt-agent-scheduler|-p querymt-agent-hooks|-p querymt-agent-worktree|-p querymt-agent-delegation|-p querymt-agent-delegation --features test-support|-p querymt-agent-acp|-p querymt-agent-middleware|-p querymt-agent-skills|-p querymt-agent-skills --features test-support|-p querymt-agent-dotagents|-p querymt-agent-dotagents --features test-support|-p querymt-agent --lib --no-default-features"}]
+
+=== pull_request F_SERVICES=true (changed path: crates/agent-services/src/lib.rs) ===
+any=true
+protocol=false
+core=false
+index=false
+knowledge=false
+sqlite=false
+services=true
+config=true
+kernel=true
+acp=true
+providers=true
+middleware=true
+mesh=true
+scheduler=true
+hooks=true
+worktree=true
+delegation=true
+skills=true
+dotagents=true
+agent=true
+test_args=-p querymt-agent-services -p querymt-agent-config -p querymt-agent-kernel -p querymt-agent-acp -p querymt-agent-providers -p querymt-agent-middleware -p querymt-agent-mesh -p querymt-agent-scheduler -p querymt-agent-hooks -p querymt-agent-worktree -p querymt-agent-delegation -p querymt-agent-skills -p querymt-agent-dotagents -p querymt-agent
+features=--features querymt-agent/dashboard-server,querymt-agent/oauth,querymt-agent/zbus-secret-service,querymt-agent/systemd-credentials,querymt-agent/remote,querymt-agent-providers/oauth,querymt-agent-providers/plugin-loaders
+codecov_specs=querymt-agent-services=crates/agent-services/ querymt-agent-config=crates/agent-config/ querymt-agent-kernel=crates/agent-kernel/ querymt-agent-acp=crates/agent-acp/ querymt-agent-providers=crates/agent-providers/ querymt-agent-middleware=crates/agent-middleware/ querymt-agent-mesh=crates/agent-mesh/ querymt-agent-scheduler=crates/agent-scheduler/ querymt-agent-hooks=crates/agent-hooks/ querymt-agent-worktree=crates/agent-worktree/ querymt-agent-delegation=crates/agent-delegation/ querymt-agent-skills=crates/agent-skills/ querymt-agent-dotagents=crates/agent-dotagents/ querymt-agent=crates/agent/
+standalone=[{"name":"lower","checks":"-p querymt-agent-services --no-default-features|-p querymt-agent-services --features test-support|-p querymt-agent-config"},{"name":"upper","checks":"-p querymt-agent-kernel --no-default-features|-p querymt-agent-kernel --features test-support|-p querymt-agent-providers --no-default-features|-p querymt-agent-providers --features oauth,plugin-loaders,test-support|-p querymt-agent-mesh|-p querymt-agent-mesh --features test-support|-p querymt-agent-scheduler|-p querymt-agent-hooks|-p querymt-agent-worktree|-p querymt-agent-delegation|-p querymt-agent-delegation --features test-support|-p querymt-agent-acp|-p querymt-agent-middleware|-p querymt-agent-skills|-p querymt-agent-skills --features test-support|-p querymt-agent-dotagents|-p querymt-agent-dotagents --features test-support|-p querymt-agent --lib --no-default-features"}]
+
+=== pull_request F_CONFIG=true (changed path: crates/agent-config/src/lib.rs) ===
+any=true
+protocol=false
+core=false
+index=false
+knowledge=false
+sqlite=false
+services=false
+config=true
+kernel=true
+acp=true
+providers=true
+middleware=true
+mesh=true
+scheduler=true
+hooks=true
+worktree=true
+delegation=true
+skills=true
+dotagents=true
+agent=true
+test_args=-p querymt-agent-config -p querymt-agent-kernel -p querymt-agent-acp -p querymt-agent-providers -p querymt-agent-middleware -p querymt-agent-mesh -p querymt-agent-scheduler -p querymt-agent-hooks -p querymt-agent-worktree -p querymt-agent-delegation -p querymt-agent-skills -p querymt-agent-dotagents -p querymt-agent
+features=--features querymt-agent/dashboard-server,querymt-agent/oauth,querymt-agent/zbus-secret-service,querymt-agent/systemd-credentials,querymt-agent/remote,querymt-agent-providers/oauth,querymt-agent-providers/plugin-loaders
+codecov_specs=querymt-agent-config=crates/agent-config/ querymt-agent-kernel=crates/agent-kernel/ querymt-agent-acp=crates/agent-acp/ querymt-agent-providers=crates/agent-providers/ querymt-agent-middleware=crates/agent-middleware/ querymt-agent-mesh=crates/agent-mesh/ querymt-agent-scheduler=crates/agent-scheduler/ querymt-agent-hooks=crates/agent-hooks/ querymt-agent-worktree=crates/agent-worktree/ querymt-agent-delegation=crates/agent-delegation/ querymt-agent-skills=crates/agent-skills/ querymt-agent-dotagents=crates/agent-dotagents/ querymt-agent=crates/agent/
+standalone=[{"name":"lower","checks":"-p querymt-agent-config"},{"name":"upper","checks":"-p querymt-agent-kernel --no-default-features|-p querymt-agent-kernel --features test-support|-p querymt-agent-providers --no-default-features|-p querymt-agent-providers --features oauth,plugin-loaders,test-support|-p querymt-agent-mesh|-p querymt-agent-mesh --features test-support|-p querymt-agent-scheduler|-p querymt-agent-hooks|-p querymt-agent-worktree|-p querymt-agent-delegation|-p querymt-agent-delegation --features test-support|-p querymt-agent-acp|-p querymt-agent-middleware|-p querymt-agent-skills|-p querymt-agent-skills --features test-support|-p querymt-agent-dotagents|-p querymt-agent-dotagents --features test-support|-p querymt-agent --lib --no-default-features"}]
+
+=== pull_request F_KERNEL=true (changed path: crates/agent-kernel/src/lib.rs) ===
+any=true
+protocol=false
+core=false
+index=false
+knowledge=false
+sqlite=false
+services=false
+config=false
+kernel=true
+acp=true
+providers=true
+middleware=true
+mesh=true
+scheduler=true
+hooks=true
+worktree=true
+delegation=true
+skills=true
+dotagents=true
+agent=true
+test_args=-p querymt-agent-kernel -p querymt-agent-acp -p querymt-agent-providers -p querymt-agent-middleware -p querymt-agent-mesh -p querymt-agent-scheduler -p querymt-agent-hooks -p querymt-agent-worktree -p querymt-agent-delegation -p querymt-agent-skills -p querymt-agent-dotagents -p querymt-agent
+features=--features querymt-agent/dashboard-server,querymt-agent/oauth,querymt-agent/zbus-secret-service,querymt-agent/systemd-credentials,querymt-agent/remote,querymt-agent-providers/oauth,querymt-agent-providers/plugin-loaders
+codecov_specs=querymt-agent-kernel=crates/agent-kernel/ querymt-agent-acp=crates/agent-acp/ querymt-agent-providers=crates/agent-providers/ querymt-agent-middleware=crates/agent-middleware/ querymt-agent-mesh=crates/agent-mesh/ querymt-agent-scheduler=crates/agent-scheduler/ querymt-agent-hooks=crates/agent-hooks/ querymt-agent-worktree=crates/agent-worktree/ querymt-agent-delegation=crates/agent-delegation/ querymt-agent-skills=crates/agent-skills/ querymt-agent-dotagents=crates/agent-dotagents/ querymt-agent=crates/agent/
+standalone=[{"name":"upper","checks":"-p querymt-agent-kernel --no-default-features|-p querymt-agent-kernel --features test-support|-p querymt-agent-providers --no-default-features|-p querymt-agent-providers --features oauth,plugin-loaders,test-support|-p querymt-agent-mesh|-p querymt-agent-mesh --features test-support|-p querymt-agent-scheduler|-p querymt-agent-hooks|-p querymt-agent-worktree|-p querymt-agent-delegation|-p querymt-agent-delegation --features test-support|-p querymt-agent-acp|-p querymt-agent-middleware|-p querymt-agent-skills|-p querymt-agent-skills --features test-support|-p querymt-agent-dotagents|-p querymt-agent-dotagents --features test-support|-p querymt-agent --lib --no-default-features"}]
+
+=== pull_request F_MESH=true (changed path: crates/agent-mesh/src/lib.rs) ===
+any=true
+protocol=false
+core=false
+index=false
+knowledge=false
+sqlite=false
+services=false
+config=false
+kernel=false
+acp=false
+providers=false
+middleware=false
+mesh=true
+scheduler=false
+hooks=false
+worktree=false
+delegation=false
+skills=false
+dotagents=false
+agent=true
+test_args=-p querymt-agent-mesh -p querymt-agent
+features=--features querymt-agent/dashboard-server,querymt-agent/oauth,querymt-agent/zbus-secret-service,querymt-agent/systemd-credentials,querymt-agent/remote
+codecov_specs=querymt-agent-mesh=crates/agent-mesh/ querymt-agent=crates/agent/
+standalone=[{"name":"upper","checks":"-p querymt-agent-mesh|-p querymt-agent-mesh --features test-support|-p querymt-agent --lib --no-default-features"}]
+
+=== pull_request F_SCHEDULER=true (changed path: crates/agent-scheduler/src/lib.rs) ===
+any=true
+protocol=false
+core=false
+index=false
+knowledge=false
+sqlite=false
+services=false
+config=false
+kernel=false
+acp=false
+providers=false
+middleware=false
+mesh=false
+scheduler=true
+hooks=false
+worktree=false
+delegation=false
+skills=false
+dotagents=false
+agent=true
+test_args=-p querymt-agent-scheduler -p querymt-agent
+features=--features querymt-agent/dashboard-server,querymt-agent/oauth,querymt-agent/zbus-secret-service,querymt-agent/systemd-credentials,querymt-agent/remote
+codecov_specs=querymt-agent-scheduler=crates/agent-scheduler/ querymt-agent=crates/agent/
+standalone=[{"name":"upper","checks":"-p querymt-agent-scheduler|-p querymt-agent --lib --no-default-features"}]
+
+=== pull_request F_HOOKS=true (changed path: crates/agent-hooks/src/lib.rs) ===
+any=true
+protocol=false
+core=false
+index=false
+knowledge=false
+sqlite=false
+services=false
+config=false
+kernel=false
+acp=false
+providers=false
+middleware=false
+mesh=false
+scheduler=false
+hooks=true
+worktree=false
+delegation=false
+skills=false
+dotagents=false
+agent=true
+test_args=-p querymt-agent-hooks -p querymt-agent
+features=--features querymt-agent/dashboard-server,querymt-agent/oauth,querymt-agent/zbus-secret-service,querymt-agent/systemd-credentials,querymt-agent/remote
+codecov_specs=querymt-agent-hooks=crates/agent-hooks/ querymt-agent=crates/agent/
+standalone=[{"name":"upper","checks":"-p querymt-agent-hooks|-p querymt-agent --lib --no-default-features"}]
+
+=== pull_request F_WORKTREE=true (changed path: crates/agent-worktree/src/lib.rs) ===
+any=true
+protocol=false
+core=false
+index=false
+knowledge=false
+sqlite=false
+services=false
+config=false
+kernel=false
+acp=false
+providers=false
+middleware=false
+mesh=false
+scheduler=false
+hooks=false
+worktree=true
+delegation=true
+skills=false
+dotagents=false
+agent=true
+test_args=-p querymt-agent-worktree -p querymt-agent-delegation -p querymt-agent
+features=--features querymt-agent/dashboard-server,querymt-agent/oauth,querymt-agent/zbus-secret-service,querymt-agent/systemd-credentials,querymt-agent/remote
+codecov_specs=querymt-agent-worktree=crates/agent-worktree/ querymt-agent-delegation=crates/agent-delegation/ querymt-agent=crates/agent/
+standalone=[{"name":"upper","checks":"-p querymt-agent-worktree|-p querymt-agent-delegation|-p querymt-agent-delegation --features test-support|-p querymt-agent --lib --no-default-features"}]
+
+=== pull_request F_DELEGATION=true (changed path: crates/agent-delegation/src/lib.rs) ===
+any=true
+protocol=false
+core=false
+index=false
+knowledge=false
+sqlite=false
+services=false
+config=false
+kernel=false
+acp=false
+providers=false
+middleware=false
+mesh=false
+scheduler=false
+hooks=false
+worktree=false
+delegation=true
+skills=false
+dotagents=false
+agent=true
+test_args=-p querymt-agent-delegation -p querymt-agent
+features=--features querymt-agent/dashboard-server,querymt-agent/oauth,querymt-agent/zbus-secret-service,querymt-agent/systemd-credentials,querymt-agent/remote
+codecov_specs=querymt-agent-delegation=crates/agent-delegation/ querymt-agent=crates/agent/
+standalone=[{"name":"upper","checks":"-p querymt-agent-delegation|-p querymt-agent-delegation --features test-support|-p querymt-agent --lib --no-default-features"}]
+
+=== pull_request F_ACP=true (changed path: crates/agent-acp/src/lib.rs) ===
+any=true
+protocol=false
+core=false
+index=false
+knowledge=false
+sqlite=false
+services=false
+config=false
+kernel=false
+acp=true
+providers=false
+middleware=false
+mesh=false
+scheduler=false
+hooks=false
+worktree=false
+delegation=false
+skills=false
+dotagents=false
+agent=true
+test_args=-p querymt-agent-acp -p querymt-agent
+features=--features querymt-agent/dashboard-server,querymt-agent/oauth,querymt-agent/zbus-secret-service,querymt-agent/systemd-credentials,querymt-agent/remote
+codecov_specs=querymt-agent-acp=crates/agent-acp/ querymt-agent=crates/agent/
+standalone=[{"name":"upper","checks":"-p querymt-agent-acp|-p querymt-agent --lib --no-default-features"}]
+
+=== pull_request F_MIDDLEWARE=true (changed path: crates/agent-middleware/src/lib.rs) ===
+any=true
+protocol=false
+core=false
+index=false
+knowledge=false
+sqlite=false
+services=false
+config=false
+kernel=false
+acp=false
+providers=false
+middleware=true
+mesh=false
+scheduler=false
+hooks=false
+worktree=false
+delegation=true
+skills=false
+dotagents=false
+agent=true
+test_args=-p querymt-agent-middleware -p querymt-agent-delegation -p querymt-agent
+features=--features querymt-agent/dashboard-server,querymt-agent/oauth,querymt-agent/zbus-secret-service,querymt-agent/systemd-credentials,querymt-agent/remote
+codecov_specs=querymt-agent-middleware=crates/agent-middleware/ querymt-agent-delegation=crates/agent-delegation/ querymt-agent=crates/agent/
+standalone=[{"name":"upper","checks":"-p querymt-agent-delegation|-p querymt-agent-delegation --features test-support|-p querymt-agent-middleware|-p querymt-agent --lib --no-default-features"}]
+
+=== pull_request F_SKILLS=true (changed path: crates/agent-skills/src/lib.rs) ===
+any=true
+protocol=false
+core=false
+index=false
+knowledge=false
+sqlite=false
+services=false
+config=false
+kernel=false
+acp=false
+providers=false
+middleware=false
+mesh=false
+scheduler=false
+hooks=false
+worktree=false
+delegation=false
+skills=true
+dotagents=true
+agent=true
+test_args=-p querymt-agent-skills -p querymt-agent-dotagents -p querymt-agent
+features=--features querymt-agent/dashboard-server,querymt-agent/oauth,querymt-agent/zbus-secret-service,querymt-agent/systemd-credentials,querymt-agent/remote
+codecov_specs=querymt-agent-skills=crates/agent-skills/ querymt-agent-dotagents=crates/agent-dotagents/ querymt-agent=crates/agent/
+standalone=[{"name":"upper","checks":"-p querymt-agent-skills|-p querymt-agent-skills --features test-support|-p querymt-agent-dotagents|-p querymt-agent-dotagents --features test-support|-p querymt-agent --lib --no-default-features"}]
+
+=== pull_request F_DOTAGENTS=true (changed path: crates/agent-dotagents/src/lib.rs) ===
+any=true
+protocol=false
+core=false
+index=false
+knowledge=false
+sqlite=false
+services=false
+config=false
+kernel=false
+acp=false
+providers=false
+middleware=false
+mesh=false
+scheduler=false
+hooks=false
+worktree=false
+delegation=false
+skills=false
+dotagents=true
+agent=true
+test_args=-p querymt-agent-dotagents -p querymt-agent
+features=--features querymt-agent/dashboard-server,querymt-agent/oauth,querymt-agent/zbus-secret-service,querymt-agent/systemd-credentials,querymt-agent/remote
+codecov_specs=querymt-agent-dotagents=crates/agent-dotagents/ querymt-agent=crates/agent/
+standalone=[{"name":"upper","checks":"-p querymt-agent-dotagents|-p querymt-agent-dotagents --features test-support|-p querymt-agent --lib --no-default-features"}]
+
+=== pull_request F_PROVIDERS=true (changed path: crates/agent-providers/src/lib.rs) ===
+any=true
+protocol=false
+core=false
+index=false
+knowledge=false
+sqlite=false
+services=false
+config=false
+kernel=false
+acp=false
+providers=true
+middleware=false
+mesh=true
+scheduler=false
+hooks=false
+worktree=false
+delegation=false
+skills=false
+dotagents=false
+agent=true
+test_args=-p querymt-agent-providers -p querymt-agent-mesh -p querymt-agent
+features=--features querymt-agent/dashboard-server,querymt-agent/oauth,querymt-agent/zbus-secret-service,querymt-agent/systemd-credentials,querymt-agent/remote,querymt-agent-providers/oauth,querymt-agent-providers/plugin-loaders
+codecov_specs=querymt-agent-providers=crates/agent-providers/ querymt-agent-mesh=crates/agent-mesh/ querymt-agent=crates/agent/
+standalone=[{"name":"upper","checks":"-p querymt-agent-providers --no-default-features|-p querymt-agent-providers --features oauth,plugin-loaders,test-support|-p querymt-agent-mesh|-p querymt-agent-mesh --features test-support|-p querymt-agent --lib --no-default-features"}]
+
+=== pull_request F_AGENT=true (changed path: crates/agent/Cargo.toml) ===
+any=true
+protocol=false
+core=false
+index=false
+knowledge=false
+sqlite=false
+services=false
+config=false
+kernel=false
+acp=false
+providers=false
+middleware=false
+mesh=false
+scheduler=false
+hooks=false
+worktree=false
+delegation=false
+skills=false
+dotagents=false
+agent=true
+test_args=-p querymt-agent
+features=--features querymt-agent/dashboard-server,querymt-agent/oauth,querymt-agent/zbus-secret-service,querymt-agent/systemd-credentials,querymt-agent/remote
+codecov_specs=querymt-agent=crates/agent/
+standalone=[{"name":"upper","checks":"-p querymt-agent --lib --no-default-features"}]
+
+=== pull_request F_AGENT_READ=true (changed path: crates/agent/examples/confs/single_coder.toml) ===
+any=true
+protocol=false
+core=false
+index=false
+knowledge=false
+sqlite=false
+services=false
+config=true
+kernel=true
+acp=false
+providers=false
+middleware=false
+mesh=false
+scheduler=false
+hooks=true
+worktree=false
+delegation=false
+skills=false
+dotagents=false
+agent=true
+test_args=-p querymt-agent-config -p querymt-agent-kernel -p querymt-agent-hooks -p querymt-agent
+features=--features querymt-agent/dashboard-server,querymt-agent/oauth,querymt-agent/zbus-secret-service,querymt-agent/systemd-credentials,querymt-agent/remote
+codecov_specs=querymt-agent-config=crates/agent-config/ querymt-agent-kernel=crates/agent-kernel/ querymt-agent-hooks=crates/agent-hooks/ querymt-agent=crates/agent/
+standalone=[{"name":"lower","checks":"-p querymt-agent-config"},{"name":"upper","checks":"-p querymt-agent-kernel --no-default-features|-p querymt-agent-kernel --features test-support|-p querymt-agent-hooks|-p querymt-agent --lib --no-default-features"}]
+
+=== pull_request F_CORPUS=true (changed path: .qmt/knowledge.toml) ===
+any=true
+protocol=false
+core=false
+index=false
+knowledge=false
+sqlite=false
+services=false
+config=false
+kernel=false
+acp=false
+providers=false
+middleware=false
+mesh=false
+scheduler=false
+hooks=false
+worktree=false
+delegation=false
+skills=false
+dotagents=false
+agent=true
+test_args=-p querymt-agent
+features=--features querymt-agent/dashboard-server,querymt-agent/oauth,querymt-agent/zbus-secret-service,querymt-agent/systemd-credentials,querymt-agent/remote
+codecov_specs=querymt-agent=crates/agent/
+standalone=[{"name":"upper","checks":"-p querymt-agent --lib --no-default-features"}]
+
+=== pull_request F_DOCS=true (changed path: docs/docs/agent/configuration.md) ===
+any=true
+protocol=false
+core=false
+index=false
+knowledge=false
+sqlite=false
+services=true
+config=true
+kernel=true
+acp=false
+providers=false
+middleware=false
+mesh=false
+scheduler=false
+hooks=false
+worktree=false
+delegation=true
+skills=true
+dotagents=true
+agent=true
+test_args=-p querymt-agent-services -p querymt-agent-config -p querymt-agent-kernel -p querymt-agent-delegation -p querymt-agent-skills -p querymt-agent-dotagents -p querymt-agent
+features=--features querymt-agent/dashboard-server,querymt-agent/oauth,querymt-agent/zbus-secret-service,querymt-agent/systemd-credentials,querymt-agent/remote
+codecov_specs=querymt-agent-services=crates/agent-services/ querymt-agent-config=crates/agent-config/ querymt-agent-kernel=crates/agent-kernel/ querymt-agent-delegation=crates/agent-delegation/ querymt-agent-skills=crates/agent-skills/ querymt-agent-dotagents=crates/agent-dotagents/ querymt-agent=crates/agent/
+standalone=[{"name":"lower","checks":"-p querymt-agent-services --no-default-features|-p querymt-agent-services --features test-support|-p querymt-agent-config"},{"name":"upper","checks":"-p querymt-agent-kernel --no-default-features|-p querymt-agent-kernel --features test-support|-p querymt-agent-delegation|-p querymt-agent-delegation --features test-support|-p querymt-agent-skills|-p querymt-agent-skills --features test-support|-p querymt-agent-dotagents|-p querymt-agent-dotagents --features test-support|-p querymt-agent --lib --no-default-features"}]
+
+=== push F_KERNEL=true (changed path: crates/agent-kernel/src/lib.rs) ===
+any=true
+protocol=true
+core=true
+index=true
+knowledge=true
+sqlite=true
+services=true
+config=true
+kernel=true
+acp=true
+providers=true
+middleware=true
+mesh=true
+scheduler=true
+hooks=true
+worktree=true
+delegation=true
+skills=true
+dotagents=true
+agent=true
+test_args=-p querymt-agent-protocol-types -p querymt-agent-core -p querymt-agent-index -p querymt-agent-knowledge -p querymt-agent-sqlite -p querymt-agent-services -p querymt-agent-config -p querymt-agent-kernel -p querymt-agent-acp -p querymt-agent-providers -p querymt-agent-middleware -p querymt-agent-mesh -p querymt-agent-scheduler -p querymt-agent-hooks -p querymt-agent-worktree -p querymt-agent-delegation -p querymt-agent-skills -p querymt-agent-dotagents -p querymt-agent
+features=--features querymt-agent/dashboard-server,querymt-agent/oauth,querymt-agent/zbus-secret-service,querymt-agent/systemd-credentials,querymt-agent/remote,querymt-agent-providers/oauth,querymt-agent-providers/plugin-loaders
+codecov_specs=querymt-agent-protocol-types=crates/agent-protocol-types/ querymt-agent-core=crates/agent-core/ querymt-agent-index=crates/agent-index/ querymt-agent-knowledge=crates/agent-knowledge/ querymt-agent-sqlite=crates/agent-sqlite/ querymt-agent-services=crates/agent-services/ querymt-agent-config=crates/agent-config/ querymt-agent-kernel=crates/agent-kernel/ querymt-agent-acp=crates/agent-acp/ querymt-agent-providers=crates/agent-providers/ querymt-agent-middleware=crates/agent-middleware/ querymt-agent-mesh=crates/agent-mesh/ querymt-agent-scheduler=crates/agent-scheduler/ querymt-agent-hooks=crates/agent-hooks/ querymt-agent-worktree=crates/agent-worktree/ querymt-agent-delegation=crates/agent-delegation/ querymt-agent-skills=crates/agent-skills/ querymt-agent-dotagents=crates/agent-dotagents/ querymt-agent=crates/agent/
+standalone=[{"name":"lower","checks":"-p querymt-agent-protocol-types --no-default-features|-p querymt-agent-protocol-types --features test-support|-p querymt-agent-protocol-types --target wasm32-unknown-unknown|-p querymt-agent-core --no-default-features|-p querymt-agent-core --features test-support|-p querymt-agent-index --no-default-features|-p querymt-agent-knowledge --no-default-features|-p querymt-agent-sqlite --no-default-features|-p querymt-agent-sqlite --features test-support|-p querymt-agent-services --no-default-features|-p querymt-agent-services --features test-support|-p querymt-agent-config"},{"name":"upper","checks":"-p querymt-agent-kernel --no-default-features|-p querymt-agent-kernel --features test-support|-p querymt-agent-providers --no-default-features|-p querymt-agent-providers --features oauth,plugin-loaders,test-support|-p querymt-agent-mesh|-p querymt-agent-mesh --features test-support|-p querymt-agent-scheduler|-p querymt-agent-hooks|-p querymt-agent-worktree|-p querymt-agent-delegation|-p querymt-agent-delegation --features test-support|-p querymt-agent-acp|-p querymt-agent-middleware|-p querymt-agent-skills|-p querymt-agent-skills --features test-support|-p querymt-agent-dotagents|-p querymt-agent-dotagents --features test-support|-p querymt-agent --lib --no-default-features"}]
+
+=== workflow_dispatch (no input) ===
+any=true
+protocol=true
+core=true
+index=true
+knowledge=true
+sqlite=true
+services=true
+config=true
+kernel=true
+acp=true
+providers=true
+middleware=true
+mesh=true
+scheduler=true
+hooks=true
+worktree=true
+delegation=true
+skills=true
+dotagents=true
+agent=true
+test_args=-p querymt-agent-protocol-types -p querymt-agent-core -p querymt-agent-index -p querymt-agent-knowledge -p querymt-agent-sqlite -p querymt-agent-services -p querymt-agent-config -p querymt-agent-kernel -p querymt-agent-acp -p querymt-agent-providers -p querymt-agent-middleware -p querymt-agent-mesh -p querymt-agent-scheduler -p querymt-agent-hooks -p querymt-agent-worktree -p querymt-agent-delegation -p querymt-agent-skills -p querymt-agent-dotagents -p querymt-agent
+features=--features querymt-agent/dashboard-server,querymt-agent/oauth,querymt-agent/zbus-secret-service,querymt-agent/systemd-credentials,querymt-agent/remote,querymt-agent-providers/oauth,querymt-agent-providers/plugin-loaders
+codecov_specs=querymt-agent-protocol-types=crates/agent-protocol-types/ querymt-agent-core=crates/agent-core/ querymt-agent-index=crates/agent-index/ querymt-agent-knowledge=crates/agent-knowledge/ querymt-agent-sqlite=crates/agent-sqlite/ querymt-agent-services=crates/agent-services/ querymt-agent-config=crates/agent-config/ querymt-agent-kernel=crates/agent-kernel/ querymt-agent-acp=crates/agent-acp/ querymt-agent-providers=crates/agent-providers/ querymt-agent-middleware=crates/agent-middleware/ querymt-agent-mesh=crates/agent-mesh/ querymt-agent-scheduler=crates/agent-scheduler/ querymt-agent-hooks=crates/agent-hooks/ querymt-agent-worktree=crates/agent-worktree/ querymt-agent-delegation=crates/agent-delegation/ querymt-agent-skills=crates/agent-skills/ querymt-agent-dotagents=crates/agent-dotagents/ querymt-agent=crates/agent/
+standalone=[{"name":"lower","checks":"-p querymt-agent-protocol-types --no-default-features|-p querymt-agent-protocol-types --features test-support|-p querymt-agent-protocol-types --target wasm32-unknown-unknown|-p querymt-agent-core --no-default-features|-p querymt-agent-core --features test-support|-p querymt-agent-index --no-default-features|-p querymt-agent-knowledge --no-default-features|-p querymt-agent-sqlite --no-default-features|-p querymt-agent-sqlite --features test-support|-p querymt-agent-services --no-default-features|-p querymt-agent-services --features test-support|-p querymt-agent-config"},{"name":"upper","checks":"-p querymt-agent-kernel --no-default-features|-p querymt-agent-kernel --features test-support|-p querymt-agent-providers --no-default-features|-p querymt-agent-providers --features oauth,plugin-loaders,test-support|-p querymt-agent-mesh|-p querymt-agent-mesh --features test-support|-p querymt-agent-scheduler|-p querymt-agent-hooks|-p querymt-agent-worktree|-p querymt-agent-delegation|-p querymt-agent-delegation --features test-support|-p querymt-agent-acp|-p querymt-agent-middleware|-p querymt-agent-skills|-p querymt-agent-skills --features test-support|-p querymt-agent-dotagents|-p querymt-agent-dotagents --features test-support|-p querymt-agent --lib --no-default-features"}]
+

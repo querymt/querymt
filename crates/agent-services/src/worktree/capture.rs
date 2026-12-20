@@ -2255,6 +2255,6 @@ mod tests {
     }
 
     /// Silence unused-variable lint for helpers used only under cfg(unix).
-    #[allow(dead_code)]
+    #[expect(dead_code, reason = "unused in some build configs")]
     fn unused(_p: PathBuf) {}
 }

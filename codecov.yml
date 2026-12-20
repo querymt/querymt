@@ -1,4 +1,4 @@
-# Agent packages are tested selectively (scripts/ci-agent-affected.sh): a pull
+# Agent packages are tested selectively (scripts/ci-changes.py agent-plan): a pull
 # request only uploads the packages its change reaches. `carryforward` keeps the
 # last known coverage of the others, so skipped packages do not read as 0%.
 flag_management:
@@ -19,6 +19,10 @@ flag_management:
       paths: [crates/agent-sqlite/]
     - name: agent-config
       paths: [crates/agent-config/]
+    - name: agent-session-core
+      paths: [crates/agent-session-core/]
+    - name: recipes
+      paths: [crates/recipes/]
     - name: agent-services
       paths: [crates/agent-services/]
     - name: agent-kernel
