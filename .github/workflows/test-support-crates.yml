@@ -3,45 +3,11 @@ name: Test querymt-utils, service-client and cli
 # These crates are dependencies of the agent stack but were not tested by any
 # workflow (the agent workflow only runs agent packages).
 on:
-  push:
-    branches: [dev, main]
-    paths:
-      - 'crates/querymt-utils/**'
-      - 'crates/service-client/**'
-      - 'crates/cli/**'
-      - 'crates/querymt/**'
-      - 'crates/provider-common/**'
-      - 'crates/workspace-hack/**'
-      - '.config/nextest.toml'
-      - '.cargo/**'
-      - 'rust-toolchain.toml'
-      - 'Cargo.toml'
-      - 'Cargo.lock'
-      - '.github/actions/rust-setup/**'
-      - '.github/workflows/test-support-crates.yml'
-  pull_request:
-    paths:
-      - 'crates/querymt-utils/**'
-      - 'crates/service-client/**'
-      - 'crates/cli/**'
-      - 'crates/querymt/**'
-      - 'crates/provider-common/**'
-      - 'crates/workspace-hack/**'
-      - '.config/nextest.toml'
-      - '.cargo/**'
-      - 'rust-toolchain.toml'
-      - 'Cargo.toml'
-      - 'Cargo.lock'
-      - '.github/actions/rust-setup/**'
-      - '.github/workflows/test-support-crates.yml'
+  workflow_call:
   workflow_dispatch:
 
 permissions:
   contents: read
-
-concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   # FIXME: querymt-cli does not pass clippy yet (dead code, large enum variant,
@@ -49,6 +15,7 @@ jobs:
   clippy:
     name: Clippy lints
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     if: github.actor != 'renovate[bot]'  # handled by renovate-hakari.yml
     steps:
       - name: Checkout code
@@ -66,7 +33,7 @@ jobs:
 
       - name: Run Clippy
         run: >
-          cargo clippy
+          cargo clippy --locked
           --package querymt-utils
           --package querymt-service-client
           --all-targets -- -D warnings
@@ -74,6 +41,7 @@ jobs:
   test:
     name: Tests
     runs-on: ubuntu-latest
+    timeout-minutes: 30
     if: github.actor != 'renovate[bot]'  # handled by renovate-hakari.yml
     steps:
       - name: Checkout code
@@ -90,10 +58,11 @@ jobs:
 
       - name: Install cargo-nextest
         uses: taiki-e/install-action@nextest
+        timeout-minutes: 5
 
       - name: Run tests
         run: >
-          cargo nextest run --profile ci
+          cargo nextest run --locked --profile ci
           --package querymt-utils
           --package querymt-service-client
           --package querymt-cli

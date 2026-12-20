@@ -1,77 +1,27 @@
 name: Test Providers
 
 on:
-  push:
-    branches: [dev, main]
-    paths:
-      - 'crates/providers/**'
-      - 'crates/querymt/**'
-      - 'crates/provider-common/**'
-      - 'Cargo.toml'
-      - 'Cargo.lock'
-      - '.github/workflows/test-providers.yml'
-  pull_request:
-    paths:
-      - 'crates/providers/**'
-      - 'crates/querymt/**'
-      - 'crates/provider-common/**'
-      - 'Cargo.toml'
-      - 'Cargo.lock'
-      - '.github/workflows/test-providers.yml'
-
-concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+  workflow_call:
+    inputs:
+      providers:
+        description: JSON array of provider packages to test; empty or [] means all
+        type: string
+        default: '[]'
+  workflow_dispatch:
+    inputs:
+      providers:
+        description: JSON array of provider packages to test; empty or [] means all
+        type: string
+        default: '[]'
 
 jobs:
-  # Job 1: Detect which providers (or their shared deps) have changed.
-  # Outputs one boolean per provider; downstream jobs use these to skip
-  # unchanged packages and avoid rebuilding the world on every push.
-  detect-changes:
-    name: Detect changed providers
-    runs-on: ubuntu-latest
-    if: github.actor != 'renovate[bot]'  # handled by renovate-hakari.yml
-    outputs:
-      anthropic:    ${{ steps.filter.outputs.anthropic }}
-      codex:        ${{ steps.filter.outputs.codex }}
-      kimi-code:    ${{ steps.filter.outputs.kimi-code }}
-      ollama:       ${{ steps.filter.outputs.ollama }}
-      openai:       ${{ steps.filter.outputs.openai }}
-      # querymt / shared changes should re-test every provider
-      shared:       ${{ steps.filter.outputs.shared }}
-
-    steps:
-      - name: Checkout code
-        uses: actions/checkout@v7
-
-      - name: Detect path changes
-        id: filter
-        uses: dorny/paths-filter@v4
-        with:
-          filters: |
-            anthropic:
-              - 'crates/providers/anthropic/**'
-            codex:
-              - 'crates/providers/codex/**'
-            kimi-code:
-              - 'crates/providers/kimi-code/**'
-            ollama:
-              - 'crates/providers/ollama/**'
-            openai:
-              - 'crates/providers/openai/**'
-            shared:
-              - 'crates/querymt/**'
-              - 'crates/provider-common/**'
-              - 'Cargo.toml'
-              - 'Cargo.lock'
-
-  # Job 2: Run tests for each wasm/extism-style provider.
-  # Each matrix entry only executes when its own paths changed OR when
-  # a shared dependency (querymt, Cargo.toml, …) changed.
+  # Tests each wasm/extism-style provider that is in `providers` (ci.yml passes the
+  # providers its plan selected; empty or [] means all, as on a manual run). The other matrix entries start and skip their steps.
   test:
     name: Test ${{ matrix.provider }}
     runs-on: ubuntu-latest
-    needs: detect-changes
+    timeout-minutes: 15
+    if: github.actor != 'renovate[bot]'  # handled by renovate-hakari.yml
 
     strategy:
       fail-fast: false
@@ -81,38 +31,38 @@ jobs:
             package: qmt-anthropic
             # 'native' feature gates the querymt dep that tests import
             features: native
-            changed: ${{ needs.detect-changes.outputs.anthropic }}
+            changed: ${{ inputs.providers == '' || inputs.providers == '[]' || contains(fromJSON(inputs.providers), 'qmt-anthropic') }}
 
           - provider: codex
             package: qmt-codex
             features: native
-            changed: ${{ needs.detect-changes.outputs.codex }}
+            changed: ${{ inputs.providers == '' || inputs.providers == '[]' || contains(fromJSON(inputs.providers), 'qmt-codex') }}
 
           - provider: kimi-code
             package: qmt-kimi-code
             features: native
-            changed: ${{ needs.detect-changes.outputs.kimi-code }}
+            changed: ${{ inputs.providers == '' || inputs.providers == '[]' || contains(fromJSON(inputs.providers), 'qmt-kimi-code') }}
 
           - provider: ollama
             package: qmt-ollama
             features: native
-            changed: ${{ needs.detect-changes.outputs.ollama }}
+            changed: ${{ inputs.providers == '' || inputs.providers == '[]' || contains(fromJSON(inputs.providers), 'qmt-ollama') }}
 
           - provider: openai
             package: qmt-openai
             features: native
-            changed: ${{ needs.detect-changes.outputs.openai }}
+            changed: ${{ inputs.providers == '' || inputs.providers == '[]' || contains(fromJSON(inputs.providers), 'qmt-openai') }}
 
     steps:
       - name: Checkout code
         uses: actions/checkout@v7
 
       - name: Install Rust toolchain
-        if: ${{ matrix.changed == 'true' || needs.detect-changes.outputs.shared == 'true' }}
+        if: ${{ matrix.changed }}
         uses: dtolnay/rust-toolchain@stable
 
       - name: Cache Cargo dependencies
-        if: ${{ matrix.changed == 'true' || needs.detect-changes.outputs.shared == 'true' }}
+        if: ${{ matrix.changed }}
         uses: swatinem/rust-cache@v2
         with:
           # One cache shared by every provider (they build mostly the same
@@ -123,28 +73,30 @@ jobs:
           save-if: ${{ github.ref == 'refs/heads/dev' }}
 
       - name: Install cargo-llvm-cov
-        if: ${{ matrix.changed == 'true' || needs.detect-changes.outputs.shared == 'true' }}
+        if: ${{ matrix.changed }}
         uses: taiki-e/install-action@cargo-llvm-cov
+        timeout-minutes: 5
 
       - name: Install cargo-nextest
-        if: ${{ matrix.changed == 'true' || needs.detect-changes.outputs.shared == 'true' }}
+        if: ${{ matrix.changed }}
         uses: taiki-e/install-action@nextest
+        timeout-minutes: 5
 
       - name: Create coverage directory
-        if: ${{ matrix.changed == 'true' || needs.detect-changes.outputs.shared == 'true' }}
+        if: ${{ matrix.changed }}
         run: mkdir -p ./coverage
 
       - name: Run tests with coverage
-        if: ${{ matrix.changed == 'true' || needs.detect-changes.outputs.shared == 'true' }}
+        if: ${{ matrix.changed }}
         run: |
-          cargo llvm-cov nextest \
+          cargo llvm-cov nextest --locked \
             --package ${{ matrix.package }} \
             --lib --tests \
             --features ${{ matrix.features }} --no-default-features \
             --codecov --output-path ./coverage/codecov-${{ matrix.provider }}.json
 
       - name: Upload coverage to Codecov
-        if: ${{ matrix.changed == 'true' || needs.detect-changes.outputs.shared == 'true' }}
+        if: ${{ matrix.changed }}
         uses: codecov/codecov-action@v7
         with:
           token: ${{ secrets.CODECOV_TOKEN }}

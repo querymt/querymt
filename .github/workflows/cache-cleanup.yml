@@ -1,28 +1,111 @@
 name: Cache cleanup
 
-# Delete a pull request's caches once it is closed or merged. They are scoped to
-# the PR's merge ref (refs/pull/<n>/merge), so nothing else can ever restore
-# them, but they count against the repository's 10 GB cache quota and would
-# otherwise evict dev's caches until they age out (7 days without access).
+# The repository's cache quota is 10 GB. Caches of a pull request are scoped to
+# its merge ref (refs/pull/<n>/merge) and of a branch to its ref, so once the pull
+# request is closed or no pull request can read a branch scope, nothing restores
+# them, but they count against the quota and evict the caches of `dev`.
 #
-# pull_request_target, so the token can delete caches for pull requests from
-# forks too. Safe: the job checks out nothing and runs no code from the PR.
+# One sweep, whatever the trigger, so it does not depend on the event payload
+# (GitHub documents it as empty for merged pull requests). It deletes:
+#   - every cache of a refs/pull/<n>/merge of a pull request that is not open;
+#   - every cache of a branch other than dev and main (manual runs write there);
+#   - on dev, the `knowledge-bin-` entries beyond the three created last.
+# It never touches a cache of an open pull request or another entry of dev.
+#
+# `pull_request_target`, which this workflow used before, is restricted by
+# GitHub on public repositories ("configure an Actions policy"); every run of it
+# was a startup_failure. `pull_request` with `closed` deletes at once for pull
+# requests from branches of this repository; the daily schedule covers the rest
+# (pull requests from forks, whose token cannot delete, pull requests closed
+# while in conflict, branch scopes). The schedule runs from dev only.
 on:
-  pull_request_target:
+  pull_request:
     types: [closed]
+  schedule:
+    - cron: '30 1 * * *'
+  workflow_dispatch:
 
 permissions:
   actions: write
+  pull-requests: read
 
 jobs:
-  cleanup:
+  sweep:
+    name: Delete stale caches
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     steps:
-      - name: Delete the pull request's caches
+      - name: Sweep
+        shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
-          REF: refs/pull/${{ github.event.pull_request.number }}/merge
+          REPO: ${{ github.repository }}
         run: |
-          gh cache list --repo "$GITHUB_REPOSITORY" --ref "$REF" --limit 10000 \
-            --json sizeInBytes --jq '"Deleting \(length) caches (\(map(.sizeInBytes) | add // 0 | . / 1e6 | floor) MB) for \(env.REF)"'
-          gh cache delete --repo "$GITHUB_REPOSITORY" --all --ref "$REF" --succeed-on-no-caches
+          set -uo pipefail
+          work="$RUNNER_TEMP/cache-sweep"
+          mkdir -p "$work"
+
+          gh cache list --repo "$REPO" --limit 10000 \
+            --json id,ref,key,sizeInBytes,createdAt > "$work/before.json"
+          open="$(gh pr list --repo "$REPO" --state open --limit 1000 --json number --jq '[.[].number]')"
+
+          # id, ref, key of every cache to delete.
+          jq -r --argjson open "$open" '
+            def pr_number: capture("^refs/pull/(?<n>[0-9]+)/merge$").n | tonumber;
+            (
+              [ .[] | select(.ref | test("^refs/pull/[0-9]+/merge$"))
+                    | select((.ref | pr_number) as $n | ($open | index($n)) == null) ]
+              + [ .[] | select(.ref | startswith("refs/heads/"))
+                      | select(.ref != "refs/heads/dev" and .ref != "refs/heads/main") ]
+              + ( [ .[] | select(.ref == "refs/heads/dev" and (.key | startswith("knowledge-bin-"))) ]
+                  | sort_by(.createdAt) | reverse | .[3:] )
+            ) | unique_by(.id) | .[] | "\(.id)\t\(.ref)\t\(.key)"
+          ' "$work/before.json" > "$work/delete.tsv"
+
+          total="$(jq length "$work/before.json")"
+          bytes="$(jq '[.[].sizeInBytes] | add // 0' "$work/before.json")"
+          todo="$(wc -l < "$work/delete.tsv" | tr -d ' ')"
+          echo "caches before: $total ($((bytes / 1000000)) MB); to delete: $todo"
+
+          cat > "$work/delete-one.sh" <<'SH'
+          #!/usr/bin/env bash
+          id="$1"
+          if out="$(gh api -X DELETE "repos/$REPO/actions/caches/$id" 2>&1)"; then
+            echo "$id" >> "$WORK/deleted.txt"
+          else
+            echo "$id $out" >> "$WORK/failed.txt"
+          fi
+          SH
+          chmod +x "$work/delete-one.sh"
+          : > "$work/deleted.txt"; : > "$work/failed.txt"
+          export REPO WORK="$work"
+          cut -f1 "$work/delete.tsv" | xargs -P 8 -n 1 "$work/delete-one.sh"
+
+          deleted="$(wc -l < "$work/deleted.txt" | tr -d ' ')"
+          failed="$(wc -l < "$work/failed.txt" | tr -d ' ')"
+          gh cache list --repo "$REPO" --limit 10000 --json id,ref,key,sizeInBytes > "$work/after.json"
+          after="$(jq length "$work/after.json")"
+          after_bytes="$(jq '[.[].sizeInBytes] | add // 0' "$work/after.json")"
+
+          {
+            echo "### Cache cleanup"
+            echo
+            echo "| | Caches | Size |"
+            echo "|---|---|---|"
+            echo "| before | $total | $((bytes / 1000000)) MB |"
+            echo "| after | $after | $((after_bytes / 1000000)) MB |"
+            echo
+            echo "Selected $todo, deleted $deleted, failed $failed."
+          } | tee -a "$GITHUB_STEP_SUMMARY"
+
+          if [[ $failed -gt 0 ]]; then
+            if grep -q -i -E 'Resource not accessible|must have admin|forbidden|403' "$work/failed.txt"; then
+              echo "The token of this run may not delete caches (a pull request from a fork); the scheduled run does it."
+            elif grep -q -i 'rate limit' "$work/failed.txt"; then
+              echo "The API rate limit was reached; the next run continues."
+            else
+              echo "::warning::$failed deletions failed; first: $(head -n 1 "$work/failed.txt")"
+            fi
+          fi
+          # A run that may not delete, or hit a limit, is not a failure of the repository.
+          exit 0

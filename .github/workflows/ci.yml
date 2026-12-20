@@ -1,0 +1,248 @@
+name: CI
+
+# The one entry workflow for pull requests, pushes to dev and main, and manual
+# runs. The `changes` job checks the workflows, runs the tests of the selection
+# script and decides what runs (scripts/ci-changes.py plan, from the dependency
+# graph of the workspace and scripts/ci-areas.json); one job per area calls the
+# workflow of that area; the last job, `CI`, reports the result of the run and is
+# the single check to require. A job that is not selected is skipped, and a
+# skipped job passes the gate, so `CI` reports on every pull request whatever
+# was selected.
+#
+# Renovate's own commits are handled by renovate-hakari.yml: `changes` is skipped
+# for them, every area with it, and the gate passes.
+on:
+  pull_request:
+  push:
+    branches: [dev, main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# A newer push to a pull request supersedes the run in progress. Pushes to dev
+# and main use a group per commit: GitHub keeps one pending run per group and
+# drops the older pending one, and the selection of a push is the diff of that
+# push alone, so a shared group would leave a merged commit untested when
+# several merges arrive during one run.
+concurrency:
+  group: ci-${{ github.ref }}${{ github.event_name != 'pull_request' && format('-{0}', github.sha) || '' }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  # Pinned; the checksum is checked before the tool runs.
+  ACTIONLINT_VERSION: '1.7.12'
+  ACTIONLINT_SHA256: 8aca8db96f1b94770f1b0d72b6dddcb1ebb8123cb3712530b08cc387b349a3d8
+
+jobs:
+  changes:
+    name: Changes
+    runs-on: ubuntu-latest
+    if: github.actor != 'renovate[bot]'  # handled by renovate-hakari.yml
+    timeout-minutes: 10
+    outputs:
+      lint: ${{ steps.plan.outputs.lint }}
+      agent: ${{ steps.plan.outputs.agent }}
+      agent_packages: ${{ steps.plan.outputs.agent_packages }}
+      knowledge: ${{ steps.plan.outputs.knowledge }}
+      gpui: ${{ steps.plan.outputs.gpui }}
+      qmacp: ${{ steps.plan.outputs.qmacp }}
+      querymt: ${{ steps.plan.outputs.querymt }}
+      remote: ${{ steps.plan.outputs.remote }}
+      support: ${{ steps.plan.outputs.support }}
+      providers: ${{ steps.plan.outputs.providers }}
+      providers_selected: ${{ steps.plan.outputs.providers_selected }}
+      python: ${{ steps.plan.outputs.python }}
+      nix: ${{ steps.plan.outputs.nix }}
+      native_abi: ${{ steps.plan.outputs.native_abi }}
+      extended: ${{ steps.plan.outputs.extended }}
+    env:
+      # Only reads manifests: do not let rustup install the targets of rust-toolchain.toml.
+      RUSTUP_TOOLCHAIN: stable
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v7
+
+      - name: Install PyYAML
+        timeout-minutes: 5
+        run: python3 -m pip install --user PyYAML==6.0.3
+
+      - name: Install actionlint
+        timeout-minutes: 5
+        shell: bash
+        run: |
+          archive="actionlint_${ACTIONLINT_VERSION}_linux_amd64.tar.gz"
+          curl -sSfL --retry 5 -o "$RUNNER_TEMP/$archive" \
+            "https://github.com/rhysd/actionlint/releases/download/v${ACTIONLINT_VERSION}/${archive}"
+          echo "${ACTIONLINT_SHA256}  $RUNNER_TEMP/$archive" | sha256sum --check --strict -
+          mkdir -p "$RUNNER_TEMP/actionlint"
+          tar -xzf "$RUNNER_TEMP/$archive" -C "$RUNNER_TEMP/actionlint" actionlint
+          echo "$RUNNER_TEMP/actionlint" >> "$GITHUB_PATH"
+
+      - name: Check the workflows
+        run: actionlint
+
+      - name: Check the consistency of the CI data
+        run: python3 scripts/ci-changes.py check
+
+      - name: Test the selection script
+        run: python3 -m unittest scripts/test_ci_changes.py
+
+      # The changed files come from git, not from the pull-request API (which
+      # lists at most 3000 files). On a pull request HEAD is the merge commit and
+      # its first parent is the base; on a push the base is the commit before it.
+      # A base that cannot be fetched, or a manual run, selects everything.
+      - name: Find the changed files
+        id: files
+        shell: bash
+        env:
+          EVENT: ${{ github.event_name }}
+          BEFORE: ${{ github.event.before }}
+        run: |
+          base=""
+          case "$EVENT" in
+            pull_request) base="$(git cat-file -p HEAD | awk '/^parent /{print $2; exit}')" ;;
+            push) base="$BEFORE" ;;
+          esac
+          if [[ -z $base || $base =~ ^0+$ ]] || ! git fetch --no-tags --depth=1 --quiet origin "$base"; then
+            echo "unknown_base=true" >> "$GITHUB_OUTPUT"
+            : > "$RUNNER_TEMP/changed.txt"
+            echo "No base to diff against; everything is selected."
+          else
+            echo "unknown_base=false" >> "$GITHUB_OUTPUT"
+            git diff --name-only --no-renames "$base" HEAD > "$RUNNER_TEMP/changed.txt"
+            echo "$(wc -l < "$RUNNER_TEMP/changed.txt") changed files against $base"
+          fi
+
+      - name: Plan
+        id: plan
+        shell: bash
+        env:
+          EVENT: ${{ github.event_name }}
+          UNKNOWN_BASE: ${{ steps.files.outputs.unknown_base }}
+        run: |
+          args=(plan --event "$EVENT")
+          if [[ $UNKNOWN_BASE == true ]]; then args+=(--unknown-base); fi
+          python3 scripts/ci-changes.py "${args[@]}" < "$RUNNER_TEMP/changed.txt"
+
+  lint:
+    name: Lint
+    needs: changes
+    if: needs.changes.outputs.lint == 'true'
+    uses: ./.github/workflows/lint.yml
+
+  agent:
+    name: Agent
+    needs: changes
+    if: needs.changes.outputs.agent == 'true'
+    uses: ./.github/workflows/test-agent.yml
+    with:
+      packages: ${{ needs.changes.outputs.agent_packages }}
+    secrets: inherit
+
+  knowledge:
+    name: Knowledge
+    needs: changes
+    if: needs.changes.outputs.knowledge == 'true'
+    uses: ./.github/workflows/knowledge.yml
+
+  gpui:
+    name: GPUI
+    needs: changes
+    if: needs.changes.outputs.gpui == 'true'
+    uses: ./.github/workflows/test-gpui.yml
+    with:
+      dashboard_embed: true
+    secrets: inherit
+
+  qmacp:
+    name: qmacp
+    needs: changes
+    if: needs.changes.outputs.qmacp == 'true'
+    uses: ./.github/workflows/test-qmacp.yml
+    secrets: inherit
+
+  querymt:
+    name: querymt
+    needs: changes
+    if: needs.changes.outputs.querymt == 'true'
+    uses: ./.github/workflows/test-querymt.yml
+    secrets: inherit
+
+  remote:
+    name: querymt-remote
+    needs: changes
+    if: needs.changes.outputs.remote == 'true'
+    uses: ./.github/workflows/test-querymt-remote.yml
+    secrets: inherit
+
+  support:
+    name: Support crates
+    needs: changes
+    if: needs.changes.outputs.support == 'true'
+    uses: ./.github/workflows/test-support-crates.yml
+    secrets: inherit
+
+  providers:
+    name: Providers
+    needs: changes
+    if: needs.changes.outputs.providers == 'true'
+    uses: ./.github/workflows/test-providers.yml
+    with:
+      providers: ${{ needs.changes.outputs.providers_selected }}
+    secrets: inherit
+
+  python:
+    name: Python packages
+    needs: changes
+    if: needs.changes.outputs.python == 'true'
+    uses: ./.github/workflows/test-python-packages.yml
+
+  nix:
+    name: Nix
+    needs: changes
+    if: needs.changes.outputs.nix == 'true'
+    uses: ./.github/workflows/nix.yml
+
+  native-abi:
+    name: Native plugin ABI
+    needs: changes
+    if: needs.changes.outputs.native_abi == 'true'
+    uses: ./.github/workflows/test-native-abi.yml
+
+  extended:
+    name: Extended
+    needs: changes
+    if: needs.changes.outputs.extended == 'true'
+    uses: ./.github/workflows/extended.yml
+
+  # The check to require. It runs whatever happened before: `failure` and
+  # `cancelled` fail it, `success` and `skipped` pass.
+  gate:
+    name: CI
+    if: always()
+    needs:
+      - changes
+      - lint
+      - agent
+      - knowledge
+      - gpui
+      - qmacp
+      - querymt
+      - remote
+      - support
+      - providers
+      - python
+      - nix
+      - native-abi
+      - extended
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v7
+
+      - name: Report the result
+        env:
+          NEEDS: ${{ toJSON(needs) }}
+        run: python3 scripts/ci-changes.py gate --needs "$NEEDS"

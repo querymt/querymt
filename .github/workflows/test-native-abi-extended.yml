@@ -51,6 +51,7 @@ jobs:
   fixture-extended:
     name: Other compilers and benchmark
     runs-on: ubuntu-latest
+    timeout-minutes: 105
     if: >-
       github.actor != 'renovate[bot]' &&
       (github.event_name != 'pull_request' ||
@@ -68,6 +69,7 @@ jobs:
 
       - name: Install cargo-nextest
         uses: taiki-e/install-action@nextest
+        timeout-minutes: 5
 
       # The tests start a nested `cargo build` of the fixture on first use. On a
       # fresh runner that build outlasts nextest's 120 s limit, so both the
@@ -126,6 +128,7 @@ jobs:
   miri:
     name: Miri
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     if: >-
       github.actor != 'renovate[bot]' &&
       (github.event_name != 'pull_request' ||
@@ -141,6 +144,7 @@ jobs:
 
       - name: Install cargo-nextest
         uses: taiki-e/install-action@nextest
+        timeout-minutes: 5
 
       # The plugin keeps its runtime thread for the life of the process, as a
       # loaded library does; Miri would report it as a leaked thread at exit.

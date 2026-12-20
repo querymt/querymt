@@ -3,59 +3,26 @@ name: Test querymt-gpui
 # The QueryMT Desktop app (crates/querymt-gpui). It consumes the session core
 # and the protocol types from this workspace, so a change to either is checked
 # against the app (clippy, the golden transcript tests, the wasm build) in the
-# same pull request. It is also the UI that `qmtcode --dashboard` embeds, so the
+# same pull request. ci.yml calls this workflow when the app or what it consumes
+# changed. It is also the UI that `qmtcode --dashboard` embeds, so the
 # dashboard-embed job builds that path for real. Formatting and the
 # workspace-hack check run in lint.yml.
 on:
-  push:
-    branches: [dev, main]
-    paths:
-      - 'crates/querymt-gpui/**'
-      - 'crates/agent-session-core/**'
-      - 'crates/agent-protocol-types/**'
-      - 'crates/querymt/**'
-      - '.config/nextest.toml'
-      - '.cargo/**'
-      - 'rust-toolchain.toml'
-      - 'Cargo.toml'
-      - 'Cargo.lock'
-      - '.github/actions/rust-setup/**'
-      - '.github/workflows/test-gpui.yml'
-      # qmtcode --dashboard embeds this app (dashboard-embed job).
-      - 'crates/agent/build.rs'
-      - 'crates/agent/build_support/**'
-      - 'crates/agent/dashboard-placeholder/**'
-      - 'crates/agent/Cargo.toml'
-      - 'crates/agent/src/server.rs'
-      - 'crates/agent/src/acp/websocket.rs'
-  pull_request:
-    paths:
-      - 'crates/querymt-gpui/**'
-      - 'crates/agent-session-core/**'
-      - 'crates/agent-protocol-types/**'
-      - 'crates/querymt/**'
-      - '.config/nextest.toml'
-      - '.cargo/**'
-      - 'rust-toolchain.toml'
-      - 'Cargo.toml'
-      - 'Cargo.lock'
-      - '.github/actions/rust-setup/**'
-      - '.github/workflows/test-gpui.yml'
-      # qmtcode --dashboard embeds this app (dashboard-embed job).
-      - 'crates/agent/build.rs'
-      - 'crates/agent/build_support/**'
-      - 'crates/agent/dashboard-placeholder/**'
-      - 'crates/agent/Cargo.toml'
-      - 'crates/agent/src/server.rs'
-      - 'crates/agent/src/acp/websocket.rs'
+  workflow_call:
+    inputs:
+      dashboard_embed:
+        description: Run the embedded dashboard job
+        type: boolean
+        default: true
   workflow_dispatch:
+    inputs:
+      dashboard_embed:
+        description: Run the embedded dashboard job
+        type: boolean
+        default: true
 
 permissions:
   contents: read
-
-concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 env:
   CARGO_TERM_COLOR: always
@@ -68,6 +35,7 @@ jobs:
   clippy:
     name: Clippy lints
     runs-on: ubuntu-latest
+    timeout-minutes: 25
     if: github.actor != 'renovate[bot]'  # handled by renovate-hakari.yml
     steps:
       - name: Checkout code
@@ -97,6 +65,7 @@ jobs:
   test:
     name: Tests
     runs-on: ubuntu-latest
+    timeout-minutes: 35
     if: github.actor != 'renovate[bot]'  # handled by renovate-hakari.yml
     steps:
       - name: Checkout code
@@ -117,9 +86,11 @@ jobs:
 
       - name: Install cargo-llvm-cov
         uses: taiki-e/install-action@cargo-llvm-cov
+        timeout-minutes: 5
 
       - name: Install cargo-nextest
         uses: taiki-e/install-action@nextest
+        timeout-minutes: 5
 
       - name: Create coverage directory
         run: mkdir -p ./coverage
@@ -160,6 +131,7 @@ jobs:
   web:
     name: Web build
     runs-on: ubuntu-latest
+    timeout-minutes: 35
     if: github.actor != 'renovate[bot]'  # handled by renovate-hakari.yml
     steps:
       - name: Checkout code
@@ -182,6 +154,7 @@ jobs:
         uses: taiki-e/install-action@v2
         with:
           tool: wasm-bindgen@${{ env.WASM_BINDGEN_VERSION }}
+        timeout-minutes: 5
 
       - name: Install wasm-opt (binaryen)
         run: |
@@ -211,7 +184,8 @@ jobs:
   dashboard-embed:
     name: Embedded dashboard (qmtcode --dashboard)
     runs-on: ubuntu-latest
-    if: github.actor != 'renovate[bot]'  # handled by renovate-hakari.yml
+    timeout-minutes: 65
+    if: ${{ github.actor != 'renovate[bot]' && inputs.dashboard_embed }}  # renovate is handled by renovate-hakari.yml
     steps:
       - name: Checkout code
         uses: actions/checkout@v7

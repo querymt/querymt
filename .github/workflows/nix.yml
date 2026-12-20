@@ -1,33 +1,14 @@
 name: Nix
 
 on:
-  push:
-    branches: [dev, main]
-    paths:
-      - flake.nix
-      - flake.lock
-      - nix/**
-      - Cargo.toml
-      - Cargo.lock
-      - .github/workflows/nix.yml
-  pull_request:
-    paths:
-      - flake.nix
-      - flake.lock
-      - nix/**
-      - Cargo.toml
-      - Cargo.lock
-      - .github/workflows/nix.yml
-
-# A newer push to a pull request supersedes the run in progress.
-concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+  workflow_call:
+  workflow_dispatch:
 
 jobs:
   format:
     name: Check Nix formatting
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     if: github.actor != 'renovate[bot]'  # handled by renovate-hakari.yml
     steps:
       - name: Checkout code
@@ -42,6 +23,7 @@ jobs:
   nix-build:
     name: Nix Flake Build
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     needs: [format]
     steps:
       - name: Checkout code

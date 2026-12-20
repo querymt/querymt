@@ -12,44 +12,14 @@ name: Test native plugin ABI
 # catches drift that comes in through the lockfile.
 
 on:
-  push:
-    branches: [dev, main]
-    paths:
-      - 'crates/querymt/src/plugin/**'
-      # Types that are serialized across the interface.
-      - 'crates/querymt/src/chat/**'
-      - 'crates/querymt/src/completion/**'
-      - 'crates/querymt/src/embedding/**'
-      - 'crates/querymt/src/stt/**'
-      - 'crates/querymt/src/tts/**'
-      - 'crates/querymt/src/error.rs'
-      - 'crates/querymt/Cargo.toml'
-      - 'crates/native-plugin-fixture/**'
-      - '.github/actions/rust-setup/**'
-      - '.github/workflows/test-native-abi.yml'
-  pull_request:
-    paths:
-      - 'crates/querymt/src/plugin/**'
-      # Types that are serialized across the interface.
-      - 'crates/querymt/src/chat/**'
-      - 'crates/querymt/src/completion/**'
-      - 'crates/querymt/src/embedding/**'
-      - 'crates/querymt/src/stt/**'
-      - 'crates/querymt/src/tts/**'
-      - 'crates/querymt/src/error.rs'
-      - 'crates/querymt/Cargo.toml'
-      - 'crates/native-plugin-fixture/**'
-      - '.github/actions/rust-setup/**'
-      - '.github/workflows/test-native-abi.yml'
-
-concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+  workflow_call:
+  workflow_dispatch:
 
 jobs:
   fixture:
     name: Fixture tests
     runs-on: ubuntu-latest
+    timeout-minutes: 25
     if: github.actor != 'renovate[bot]'  # handled by renovate-hakari.yml
     steps:
       - name: Checkout code
@@ -62,11 +32,12 @@ jobs:
 
       - name: Install cargo-nextest
         uses: taiki-e/install-action@nextest
+        timeout-minutes: 5
 
       # The tests start a nested `cargo build` of the fixture on first use. On a
       # fresh runner that build outlasts nextest's 120 s limit, so build it first.
       - name: Build the fixture plugin
-        run: cargo build -p querymt-native-plugin-fixture --lib
+        run: cargo build --locked -p querymt-native-plugin-fixture --lib
 
       - name: Fixture tests
-        run: cargo nextest run --profile ci -p querymt-native-plugin-fixture --features bench-support
+        run: cargo nextest run --locked --profile ci -p querymt-native-plugin-fixture --features bench-support

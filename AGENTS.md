@@ -135,13 +135,52 @@
   11 traits), against 10-16 s once it has its own file. Keep new `dyn` traits out of
   files with other frequently edited code, and do not add code above them in their file;
   editing the trait itself still rebuilds everything above it.
-- CI (`.github/workflows/test-agent.yml`) tests only the agent packages a change
-  reaches: `scripts/ci-agent-affected.sh` maps changed paths to packages through the
-  dependency edges (sqlite is a dev-dependency of services and the kernel, so a sqlite
-  change retests both). Mirror that locally. Standalone builds run with the
-  workspace-hack disabled (`cargo hakari disable`, never commit the result) so a
-  package that forgets a feature it needs fails. `querymt-mobile-ffi` is not built
-  in CI yet (deferred while it is under heavy development).
+- CI has one entry workflow, `.github/workflows/ci.yml`, and one check to require,
+  `CI` (the last job of that workflow; `Regenerate workspace-hack` is the other). Its
+  `changes` job runs `actionlint`, `python3 scripts/ci-changes.py check` and the unit
+  tests of the selection (`scripts/test_ci_changes.py`), then `ci-changes.py plan`,
+  which derives what runs from the workspace's dependency graph (`cargo metadata`) and
+  `scripts/ci-areas.json`: the `shared` paths that select everything, the `reads` (files
+  a package reads outside its own directory), and the areas with their packages and
+  standalone checks. A change reaches the packages that depend on it, and the packages
+  with a dev-dependency on any of those (dev edges are not followed further): a sqlite
+  change retests services and the kernel, not config. Mirror that locally. A test scans
+  the tree for `include_str!`, `include_bytes!`, `#[path]` and `CARGO_MANIFEST_DIR` reads
+  that leave their package's directory and fails when one needs a `reads` entry and has
+  none: add the entry. The plan table of each run is in its step summary. One job per
+  area calls the workflow of that area; a job that is not selected is skipped and passes
+  the gate.
+- The kernel boundary (`scripts/check-agent-kernel.py`, `scripts/count-test-support.py`)
+  is its own job, `Kernel boundary`, in `test-agent.yml`: a failure there no longer skips
+  Clippy, the standalone builds or the tests. Standalone builds run with the
+  workspace-hack disabled (`cargo hakari disable`, never commit the result) so a package
+  that forgets a feature it needs fails.
+- Repository knowledge is the job `knowledge` (`knowledge.yml`): it runs
+  `repository_knowledge --root . check` on every push to `dev` and `main` and on a pull
+  request that changes a file the corpus selects (the globs of `.qmt/knowledge.toml`, a
+  dependency path named in an evidence file, `.qmt/**`, or the tool's sources). It
+  blocks, and `check` judges the whole corpus: any stale record in the tree fails a pull
+  request that touches the corpus, including records its base made stale. Read the
+  changed source against the note, then acknowledge the record in the same pull request
+  (`repository_knowledge acknowledge <document> --record <key> --apply`; the job prints
+  the commands). The job caches the tool's executable under a hash of the sources it is
+  built from, so a change that touches none of them runs without a build.
+- `querymt-mobile-ffi`, the wasm32-wasip1 build of `qmt-openai`, type generation
+  (`scripts/generate-types.sh`), the root's test without the mesh feature and the
+  architecture boundary (`scripts/arch-boundary.py`) run in `extended.yml` on pushes to
+  `dev` and `main` and on manual runs of `ci.yml`, not on pull requests. A failure there
+  shows as a red `CI` on the commit. `querymt-mobile-ffi` is checked there without
+  `-D warnings`.
+- Cargo runs with `--locked` in the CI workflows, except after `cargo hakari disable`.
+  `.cargo/config.toml` has `[net] retry = 10` and `git-fetch-with-cli = true` for every
+  cargo call (locally too: git dependencies are fetched with the `git` command and your
+  credentials). Every CI job has a timeout (`ci-changes.py check` fails without one).
+- Caches: the repository's cache quota is full, so the CI jobs add no new `target/`
+  entry. The new jobs use the registry-only rust-cache key (`small-crates`) and sccache,
+  and `knowledge` saves one small executable per state of the tool's sources.
+  `cache-cleanup.yml` deletes the caches of closed pull requests and of branch scopes
+  (on a pull request's close and daily), and the `knowledge-bin-` entries of `dev` beyond
+  the newest three.
 - Expand validation to affected consumers and feature combinations. Consult the
   relevant `.github/workflows/` file for CI commands/features and `.config/nextest.toml`
   for test timeouts.

@@ -31,6 +31,7 @@ jobs:
   # since the last successful run; tags and manual runs always build.
   changes:
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     permissions:
       contents: read
       actions: read
@@ -54,6 +55,7 @@ jobs:
     needs: changes
     if: needs.changes.outputs.build == 'true'
     runs-on: ${{ matrix.runner }}
+    timeout-minutes: 360
     strategy:
       fail-fast: false
       # Keep the publish builds from filling the concurrent-job pool (20 on the

@@ -13,6 +13,7 @@ jobs:
   check-changes:
     name: Check for changes since last nightly
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     outputs:
       has_changes: ${{ steps.check.outputs.has_changes }}
       last_commit: ${{ steps.check.outputs.last_commit }}
@@ -85,6 +86,7 @@ jobs:
     needs: [check-changes, build]
     if: needs.check-changes.outputs.has_changes == 'true' || github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     permissions:
       contents: write
       id-token: write      # keyless Sigstore signing of the attestation
