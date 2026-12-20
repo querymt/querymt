@@ -841,24 +841,24 @@ muse-0-call ::= "<atem:invoke name=\"write_file\">" ws muse-0-arg* "</atem:invok
 muse-0-more ::= "<|eom|><|start|>assistant to=write_file<|message|>" "<atem:function_calls>" ws muse-0-call ws "</atem:function_calls>"
 muse-1-pattern ::= "<atem:parameter name=\"pattern\">" value-text "</atem:parameter>" ws
 muse-1-limit ::= "<atem:parameter name=\"limit\">" json-number "</atem:parameter>" ws
-muse-1-hidden ::= "<atem:parameter name=\"hidden\">" "true" | "false" "</atem:parameter>" ws
-muse-1-mode ::= "<atem:parameter name=\"mode\">" "fast" | "full" "</atem:parameter>" ws
+muse-1-hidden ::= "<atem:parameter name=\"hidden\">" ( "true" | "false" ) "</atem:parameter>" ws
+muse-1-mode ::= "<atem:parameter name=\"mode\">" ( "fast" | "full" ) "</atem:parameter>" ws
 muse-1-arg ::= muse-1-pattern | muse-1-limit | muse-1-hidden | muse-1-mode
 muse-1-call ::= "<atem:invoke name=\"glob\">" ws muse-1-arg* "</atem:invoke>"
 muse-1-more ::= "<|eom|><|start|>assistant to=glob<|message|>" "<atem:function_calls>" ws muse-1-call ws "</atem:function_calls>"
 muse-2-text ::= "<atem:parameter name=\"text\">" value-text "</atem:parameter>" ws
-muse-2-choice ::= "<atem:parameter name=\"choice\">" "a" | "b c" | "<x>" "</atem:parameter>" ws
-muse-2-untyped-choice ::= "<atem:parameter name=\"untyped_choice\">" "on" | "off" "</atem:parameter>" ws
+muse-2-choice ::= "<atem:parameter name=\"choice\">" ( "a" | "b c" | "<x>" ) "</atem:parameter>" ws
+muse-2-untyped-choice ::= "<atem:parameter name=\"untyped_choice\">" ( "on" | "off" ) "</atem:parameter>" ws
 muse-2-int ::= "<atem:parameter name=\"int\">" json-number "</atem:parameter>" ws
 muse-2-num ::= "<atem:parameter name=\"num\">" json-number "</atem:parameter>" ws
-muse-2-flag ::= "<atem:parameter name=\"flag\">" "true" | "false" "</atem:parameter>" ws
+muse-2-flag ::= "<atem:parameter name=\"flag\">" ( "true" | "false" ) "</atem:parameter>" ws
 muse-2-nothing ::= "<atem:parameter name=\"nothing\">" "null" "</atem:parameter>" ws
 muse-2-list ::= "<atem:parameter name=\"list\">" json-array "</atem:parameter>" ws
 muse-2-map ::= "<atem:parameter name=\"map\">" json-object "</atem:parameter>" ws
 muse-2-any ::= "<atem:parameter name=\"any\">" value-text "</atem:parameter>" ws
 muse-2-odd ::= "<atem:parameter name=\"odd\">" value-text "</atem:parameter>" ws
 muse-2-maybe-text ::= "<atem:parameter name=\"maybe_text\">" value-text "</atem:parameter>" ws
-muse-2-maybe-choice ::= "<atem:parameter name=\"maybe_choice\">" "x" | "y" "</atem:parameter>" ws
+muse-2-maybe-choice ::= "<atem:parameter name=\"maybe_choice\">" ( "x" | "y" ) "</atem:parameter>" ws
 muse-2-arg ::= muse-2-text | muse-2-choice | muse-2-untyped-choice | muse-2-int | muse-2-num | muse-2-flag | muse-2-nothing | muse-2-list | muse-2-map | muse-2-any | muse-2-odd | muse-2-maybe-text | muse-2-maybe-choice
 muse-2-call ::= "<atem:invoke name=\"every_kind\">" ws muse-2-arg* "</atem:invoke>"
 muse-2-more ::= "<|eom|><|start|>assistant to=every_kind<|message|>" "<atem:function_calls>" ws muse-2-call ws "</atem:function_calls>"

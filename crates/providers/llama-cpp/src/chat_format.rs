@@ -509,10 +509,17 @@ fn muse_tool_grammar(tools: &[Tool]) -> Option<ToolGrammar> {
         {
             for (name, schema) in props {
                 let rule = format!("{prefix}-{}", sanitize_rule_name(name));
+                // The value sits inside the sequence, so alternatives (`"true" | "false"`, an
+                // enum) are grouped; a single item stays as it is.
+                let value = parameter_value_expr(schema, &rule);
+                let value = if value.contains(" | ") {
+                    format!("( {value} )")
+                } else {
+                    value
+                };
                 rules.push(format!(
-                    "{rule} ::= {} {} {} ws",
+                    "{rule} ::= {} {value} {} ws",
                     gbnf_literal(&format!("{PARAM_OPEN}{name}\">")),
-                    parameter_value_expr(schema, &rule),
                     gbnf_literal(PARAM_CLOSE),
                 ));
                 args.push(rule);

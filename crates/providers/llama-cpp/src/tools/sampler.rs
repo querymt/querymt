@@ -1508,6 +1508,102 @@ mod grammar_tests {
         }
     }
 
+    /// A boolean or enum value of a Muse Glimmer argument is one of its alternatives between the
+    /// parameter tags, in the GBNF as in the llguidance grammar.
+    #[test]
+    fn muse_glimmer_boolean_and_enum_arguments_on_the_real_tokenizer() {
+        let Some(model) = test_vocab::vocab_model(Vocab::MuseGlimmer) else {
+            return;
+        };
+        let tools = [Tool {
+            tool_type: "function".to_string(),
+            function: FunctionTool {
+                name: "pick".to_string(),
+                description: String::new(),
+                parameters: serde_json::json!({
+                    "type": "object",
+                    "properties": {
+                        "flag": {"type": "boolean"},
+                        "mode": {"type": "string", "enum": ["fast", "full"]}
+                    }
+                }),
+                strict: None,
+            },
+        }];
+        let call = |k: &str, v: &str| {
+            format!(
+                "<atem:function_calls>\n<atem:invoke name=\"pick\">\n<atem:parameter name=\"{k}\">{v}</atem:parameter>\n</atem:invoke>\n</atem:function_calls>"
+            )
+        };
+        for backend in BACKENDS {
+            for (k, v) in [
+                ("flag", "true"),
+                ("flag", "false"),
+                ("mode", "fast"),
+                ("mode", "full"),
+            ] {
+                let text = call(k, v);
+                let mut sampler =
+                    replay_tools(&model, ToolFormat::MuseGlimmer, backend, &tools, &text)
+                        .unwrap_or_else(|(i, piece)| {
+                            panic!("{backend:?} rejects token {i} {piece:?} of {text}")
+                        });
+                assert!(
+                    end_of_turn_allowed(&model, &mut sampler),
+                    "{backend:?}: {text} is not complete"
+                );
+            }
+            for (k, v) in [("flag", "yes"), ("mode", "slow")] {
+                let text = call(k, v);
+                assert!(
+                    replay_tools(&model, ToolFormat::MuseGlimmer, backend, &tools, &text).is_err(),
+                    "{backend:?}: {text}"
+                );
+            }
+        }
+    }
+
+    /// Like [`replay`], with the grammar of `tools`.
+    fn replay_tools(
+        model: &Arc<LlamaModel>,
+        format: ToolFormat,
+        backend: GrammarBackend,
+        tools: &[Tool],
+        text: &str,
+    ) -> Result<ConstrainedSampler, (usize, String)> {
+        let mut result = template_result(format.grammar(tools).unwrap());
+        result.tools = tools.to_vec();
+        let cfg: LlamaCppConfig =
+            serde_json::from_value(serde_json::json!({ "model": "vocab-only" })).unwrap();
+        let mut sampler = build_tool_sampler(
+            model,
+            &result,
+            &SamplingParams::from_config(&cfg, None),
+            backend,
+        )
+        .expect("sampler");
+        if backend == GrammarBackend::Llguidance {
+            assert_eq!(
+                sampler.llg_tier(),
+                Some(crate::tools::llg::Tier::Schema),
+                "{format:?}"
+            );
+        }
+        for (i, token) in model
+            .vocab()
+            .tokenize(text.as_bytes(), false, true)
+            .into_iter()
+            .enumerate()
+        {
+            if !sampler.allows(token) {
+                let piece = model.vocab().token_to_piece(token, true, None);
+                return Err((i, String::from_utf8_lossy(&piece).into_owned()));
+            }
+            sampler.accept(token);
+        }
+        Ok(sampler)
+    }
+
     fn tool_with_options_schema(options: serde_json::Value) -> Tool {
         let mut tool = write_file_tool();
         tool.function.parameters["properties"]["options"] = options;
