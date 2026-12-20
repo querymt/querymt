@@ -318,11 +318,11 @@ impl EndpointResolver for MeshEndpoints {
         let node_manager = runtime
             .find_node_manager(node_id)
             .await
-            .map_err(remote_lifecycle_error)?;
+            .map_err(|e| remote_lifecycle_error(&e))?;
         runtime
             .get_remote_session_lifecycle(&node_manager, session_id.to_owned())
             .await
-            .map_err(remote_lifecycle_error)
+            .map_err(|e| remote_lifecycle_error(&e))
     }
 
     async fn patch_remote_lifecycle(
@@ -335,11 +335,11 @@ impl EndpointResolver for MeshEndpoints {
         let node_manager = runtime
             .find_node_manager(node_id)
             .await
-            .map_err(remote_lifecycle_error)?;
+            .map_err(|e| remote_lifecycle_error(&e))?;
         runtime
             .patch_remote_session_lifecycle(&node_manager, session_id.to_owned(), patch)
             .await
-            .map_err(remote_lifecycle_error)
+            .map_err(|e| remote_lifecycle_error(&e))
     }
 
     async fn fork_remote_session(
@@ -572,11 +572,7 @@ impl DeleteHold for MeshDeleteHold {
     }
 }
 
-#[allow(
-    clippy::needless_pass_by_value,
-    reason = "used as a `map_err` callback, so it must take the error by value"
-)]
-fn remote_lifecycle_error(error: agent_client_protocol::Error) -> SessionError {
+fn remote_lifecycle_error(error: &agent_client_protocol::Error) -> SessionError {
     SessionError::InvalidOperation(format!(
         "Remote session lifecycle owner request failed: {error}"
     ))

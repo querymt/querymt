@@ -621,7 +621,8 @@ impl OAuthService {
 
 #[cfg(any(test, feature = "test-support"))]
 #[doc(hidden)]
-#[allow(dead_code, unused_imports)]
+#[expect(clippy::allow_attributes, reason = "fires in some build configs only")]
+#[allow(dead_code, unused_imports, reason = "unused in some build configs")]
 pub mod fixtures {
     use super::*;
     use axum::{

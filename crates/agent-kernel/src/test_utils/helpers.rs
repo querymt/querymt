@@ -31,6 +31,10 @@ pub(crate) mod genai_metrics {
     /// Number of recorded samples of f64 histogram `name` for `model`. With
     /// `error = None` only points without an `error.type` attribute count;
     /// otherwise only points carrying exactly that `error.type`.
+    #[expect(
+        clippy::excessive_nesting,
+        reason = "baseline debt; split, do not copy"
+    )]
     pub(crate) fn histogram_count(name: &str, model: &str, error: Option<&str>) -> u64 {
         let (exporter, provider) = state();
         exporter.reset();
@@ -70,6 +74,10 @@ pub(crate) mod genai_metrics {
 
     /// Current cumulative value of counter `name` summed over every data point
     /// whose attributes include all of `want`.
+    #[expect(
+        clippy::excessive_nesting,
+        reason = "baseline debt; split, do not copy"
+    )]
     pub(crate) fn sum(name: &str, want: &[(&str, Value)]) -> u64 {
         let (exporter, provider) = state();
         exporter.reset();

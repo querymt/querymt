@@ -675,6 +675,10 @@ struct RemoteAttachmentCleanupParts<'a> {
     mesh: Option<&'a crate::MeshHandle>,
 }
 
+#[expect(
+    clippy::multiple_inherent_impl,
+    reason = "baseline debt; split, do not copy"
+)]
 impl PreparedRemoteAttachment {
     fn cleanup_parts(&self) -> RemoteAttachmentCleanupParts<'_> {
         RemoteAttachmentCleanupParts {

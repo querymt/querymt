@@ -49,11 +49,7 @@ struct CallFailure {
     output: Option<Box<ChatOutput>>,
 }
 
-#[allow(
-    clippy::needless_pass_by_value,
-    reason = "used as a `map_err` callback, so it must take the error by value"
-)]
-fn accounting_failure(error: AccountingError) -> SessionError {
+fn accounting_failure(error: &AccountingError) -> SessionError {
     SessionError::InvalidOperation(format!("Delegation summary accounting failure: {error}"))
 }
 
@@ -276,7 +272,7 @@ impl DelegationSummarizer {
                 .map_err(|error| {
                     // Nothing was dispatched.
                     outer.record("outcome", "skipped");
-                    accounting_failure(error)
+                    accounting_failure(&error)
                 })?;
             let collected = tokio::time::timeout(
                 timeout,
@@ -303,7 +299,7 @@ impl DelegationSummarizer {
                                 "rejected"
                             },
                         );
-                        accounting_failure(error)
+                        accounting_failure(&error)
                     })?;
                     match validation {
                         Ok(()) => Ok(output),
@@ -330,7 +326,7 @@ impl DelegationSummarizer {
                         }
                     };
                     outer.record("outcome", "rejected");
-                    settled.map_err(accounting_failure)?;
+                    settled.map_err(|e| accounting_failure(&e))?;
                     genai::llm_error(&failure.error);
                     Err(SessionError::InvalidOperation(format!(
                         "Delegation summary LLM call failed: {}",
@@ -346,7 +342,7 @@ impl DelegationSummarizer {
                     };
                     let settled = attempt.settle_error(&timed_out, false, None).await;
                     outer.record("outcome", "timeout");
-                    settled.map_err(accounting_failure)?;
+                    settled.map_err(|e| accounting_failure(&e))?;
                     genai::error("timeout");
                     Err(SessionError::InvalidOperation(format!(
                         "Delegation summary generation timed out after {} seconds",
@@ -524,6 +520,10 @@ impl DelegationSummarizer {
     /// This produces a clean context dump suitable for direct injection into
     /// a delegate agent's context. It does NOT include LLM meta-instructions.
     /// History is expected to be pre-filtered via `get_effective_history`.
+    #[expect(
+        clippy::excessive_nesting,
+        reason = "baseline debt; split, do not copy"
+    )]
     fn format_conversation(&self, history: &[AgentMessage], objective: &str) -> String {
         let mut conversation = String::new();
 

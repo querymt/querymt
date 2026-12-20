@@ -199,13 +199,14 @@ mod tests {
     }
 
     fn event(session_seq: i64, kind: Value) -> Value {
-        json!({
+        let mut event = json!({
             "seq": session_seq,
             "session_seq": session_seq,
             "timestamp": 1,
             "session_id": "s",
-            "kind": kind,
-        })
+        });
+        event["kind"] = kind;
+        event
     }
 
     fn compaction_end() -> Value {

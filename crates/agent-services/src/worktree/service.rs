@@ -59,6 +59,10 @@ impl WorkspaceBinding {
     }
 }
 
+#[expect(
+    clippy::multiple_inherent_impl,
+    reason = "baseline debt; split, do not copy"
+)]
 impl WorkspaceBinding {
     /// Disclosure of the resolved binding for a `session/new` response
     /// (`_meta.querymt.sessionWorkspace`): the actual execution cwd, workspace
@@ -747,6 +751,7 @@ impl WorkspaceService {
     /// provisioning intent, so it survives a crash between allocation and
     /// session creation. The parent's checkout, index, HEAD, and stash are
     /// never modified.
+    #[expect(clippy::large_futures, reason = "baseline debt; split, do not copy")]
     pub async fn allocate_for_delegation(
         &self,
         parent_session_id: &str,
@@ -770,7 +775,10 @@ impl WorkspaceService {
 
     /// Check whether delegation may still allocate after waiting for the batch lock
     /// and immediately before starting provisioning.
-    #[allow(clippy::too_many_arguments)]
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "baseline debt; use a parameter struct"
+    )]
     pub async fn allocate_for_delegation_checked<F>(
         &self,
         parent_session_id: &str,

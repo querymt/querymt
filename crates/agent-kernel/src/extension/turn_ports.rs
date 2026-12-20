@@ -18,7 +18,10 @@ use std::sync::Arc;
 /// The providers of the ports the kernel reads from the config, during a turn
 /// and when a session is created, loaded or forked.
 #[derive(Default)]
-#[cfg_attr(not(any(test, feature = "test-support")), expect(unreachable_pub))]
+#[cfg_attr(
+    not(any(test, feature = "test-support")),
+    expect(unreachable_pub, reason = "pub for test-support users")
+)]
 pub struct TurnPorts {
     pub(super) session_tools: Vec<Arc<dyn SessionTools>>,
     pub(super) prompt_expansion: Option<Arc<dyn PromptExpansion>>,
@@ -83,7 +86,10 @@ impl TurnPorts {
 /// The config's slot of [`TurnPorts`]. A clone of a config starts with the
 /// original's providers; installing extensions on a runtime replaces the
 /// providers of that runtime's config.
-#[cfg_attr(not(any(test, feature = "test-support")), expect(unreachable_pub))]
+#[cfg_attr(
+    not(any(test, feature = "test-support")),
+    expect(unreachable_pub, reason = "pub for test-support users")
+)]
 pub struct TurnPortsSlot(arc_swap::ArcSwap<TurnPorts>);
 
 impl TurnPortsSlot {

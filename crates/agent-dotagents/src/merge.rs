@@ -42,6 +42,10 @@ use std::collections::BTreeMap;
 /// A layer is produced by parsing one protocol root. Merging many layers in
 /// precedence order yields the effective [`DotagentsManifest`].
 #[derive(Debug, Clone, Default)]
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "baseline debt; split, do not copy"
+)]
 pub struct DotagentsLayerContent {
     /// Which layer this content came from.
     pub layer: DotagentsLayer,

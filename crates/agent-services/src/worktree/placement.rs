@@ -47,7 +47,14 @@ pub fn is_local_execution_path(path: &Path) -> bool {
 
 /// Classify a Windows path spelling. Pure string logic so it is testable on
 /// every platform.
-#[cfg_attr(not(windows), allow(dead_code))]
+#[cfg_attr(
+    not(windows),
+    expect(clippy::allow_attributes, reason = "fires in some build configs only")
+)]
+#[cfg_attr(
+    not(windows),
+    allow(dead_code, reason = "unused in some build configs")
+)]
 fn is_local_windows_spelling(path: &str) -> bool {
     let rest = if let Some(rest) = path
         .strip_prefix(r"\\?\")

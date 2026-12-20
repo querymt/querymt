@@ -8,7 +8,10 @@ use crate::handle::remote_connect::RemoteConnectCoordinatorInternalExt as _;
 use crate::handle::remote_mesh::RemoteMeshExt as _;
 use crate::handle::remote_sessions::RemoteSessionsInternalExt as _;
 
-#[allow(async_fn_in_trait)]
+#[expect(
+    async_fn_in_trait,
+    reason = "workspace-internal trait; no `Send` bound needed"
+)]
 pub trait RemoteSessionLoadExt {
     /// Build the load snapshot of a remote session from the local journal,
     /// after the sync barrier (see [`Self::load_remote_snapshot`]).

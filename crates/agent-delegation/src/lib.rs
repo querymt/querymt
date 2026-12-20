@@ -1,4 +1,23 @@
-#![cfg_attr(test, allow(clippy::needless_pass_by_value))]
+// Lint guardrails (see "Lint guardrails" in AGENTS.md; thresholds in clippy.toml).
+// Suppress with `#[expect(.., reason = "..")]`, never `#[allow]`: an `expect` fails
+// the build once the code no longer needs it, so the suppressions only shrink.
+#![warn(
+    clippy::allow_attributes,
+    clippy::allow_attributes_without_reason,
+    clippy::dbg_macro,
+    clippy::multiple_inherent_impl,
+    clippy::todo
+)]
+#![cfg_attr(
+    not(test),
+    warn(
+        clippy::excessive_nesting,
+        clippy::fn_params_excessive_bools,
+        clippy::large_futures,
+        clippy::struct_excessive_bools,
+        clippy::too_many_lines
+    )
+)]
 #![warn(unreachable_pub)]
 //! Delegation of the querymt agent: the orchestrator, the roster and its
 //! members, the `delegate` tool, the roster methods of `querymt/agents/*` and
@@ -35,13 +54,34 @@ pub use service::DelegationHandle;
 pub use summarizer::DelegationSummarizer;
 
 #[cfg(any(test, feature = "test-support"))]
-#[cfg_attr(not(test), allow(unused_imports, dead_code))]
+#[cfg_attr(
+    not(test),
+    expect(clippy::allow_attributes, reason = "fires in some build configs only")
+)]
+#[cfg_attr(
+    not(test),
+    allow(unused_imports, dead_code, reason = "unused in some build configs")
+)]
 pub mod delegation_loop_fixtures;
 #[cfg(any(test, feature = "test-support"))]
-#[cfg_attr(not(test), allow(unused_imports, dead_code))]
+#[cfg_attr(
+    not(test),
+    expect(clippy::allow_attributes, reason = "fires in some build configs only")
+)]
+#[cfg_attr(
+    not(test),
+    allow(unused_imports, dead_code, reason = "unused in some build configs")
+)]
 pub mod root_fixtures;
 #[cfg(any(test, feature = "test-support"))]
-#[cfg_attr(not(test), allow(unused_imports, dead_code))]
+#[cfg_attr(
+    not(test),
+    expect(clippy::allow_attributes, reason = "fires in some build configs only")
+)]
+#[cfg_attr(
+    not(test),
+    allow(unused_imports, dead_code, reason = "unused in some build configs")
+)]
 pub mod test_utils;
 
 #[cfg(test)]

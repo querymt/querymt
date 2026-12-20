@@ -302,7 +302,10 @@ impl WorkspaceAllocator {
     /// 3. create the linked checkout unless the path is already a registered
     ///    worktree of the managed branch,
     /// 4. validate the session-relative cwd exists in the checkout.
-    #[allow(clippy::too_many_arguments)]
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "baseline debt; use a parameter struct"
+    )]
     async fn provision(
         &self,
         id: &WorkspaceId,
@@ -333,7 +336,10 @@ impl WorkspaceAllocator {
         .await
     }
 
-    #[allow(clippy::too_many_arguments)]
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "baseline debt; use a parameter struct"
+    )]
     async fn provision_steps(
         &self,
         id: &WorkspaceId,
@@ -2547,6 +2553,6 @@ mod tests {
     }
 
     // Re-exported materialize helper keeps the import used in every cfg.
-    #[allow(unused_imports)]
+    #[expect(unused_imports, reason = "unused in some build configs")]
     use materialize as _materialize;
 }

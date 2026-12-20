@@ -12,7 +12,11 @@
 //! is one table, so an extraction adds one row here and nothing else.
 //!
 //! Test-only: compiled for the kernel's tests and the `test-support` feature.
-#![allow(missing_docs, unreachable_pub)]
+#![allow(
+    missing_docs,
+    unreachable_pub,
+    reason = "test-only table; its items are public for other packages' tests and need no docs"
+)]
 
 use serde_json::{Map, Value};
 

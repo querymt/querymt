@@ -1261,6 +1261,10 @@ fn match_from_row(row: &rusqlite::Row<'_>, exact: bool) -> rusqlite::Result<Sect
     })
 }
 
+#[expect(
+    clippy::multiple_inherent_impl,
+    reason = "baseline debt; split, do not copy"
+)]
 impl RepositoryStore {
     /// Read the matching sections and code records from one snapshot, so a
     /// commit cannot split a result across generations.

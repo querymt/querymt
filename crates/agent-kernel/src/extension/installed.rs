@@ -12,7 +12,10 @@ use std::sync::Arc;
 /// produces: the contributions of every extension, checked, and the lifecycle
 /// that starts and stops them. A runtime takes it once with
 /// `AgentRuntime::install_extensions`.
-#[cfg_attr(not(any(test, feature = "test-support")), expect(unreachable_pub))]
+#[cfg_attr(
+    not(any(test, feature = "test-support")),
+    expect(unreachable_pub, reason = "pub for test-support users")
+)]
 pub struct InstalledExtensions {
     pub(super) ports: Ports,
     pub(super) stages: Arc<StageTable>,

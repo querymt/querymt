@@ -522,7 +522,7 @@ mod store {
             StoredCredentials::new("c".into(), Some(token), vec![], Some(0))
         }
 
-        fn jwt(claims: serde_json::Value) -> String {
+        fn jwt(claims: &serde_json::Value) -> String {
             use base64::Engine as _;
             let enc = |v: &serde_json::Value| {
                 base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(v.to_string())
@@ -530,7 +530,7 @@ mod store {
             format!(
                 "{}.{}.sig",
                 enc(&serde_json::json!({"alg": "RS256"})),
-                enc(&claims)
+                enc(claims)
             )
         }
 
@@ -551,12 +551,12 @@ mod store {
             // Opaque token without `scope`: nothing to object to.
             assert!(excess_scopes(&allowed, &creds_with(None, "opaque")).is_empty());
             // The JWT says more than the (absent) response scope.
-            let token = jwt(serde_json::json!({"scp": ["mcp.read", "mcp.write"]}));
+            let token = jwt(&serde_json::json!({"scp": ["mcp.read", "mcp.write"]}));
             assert_eq!(
                 excess_scopes(&allowed, &creds_with(None, &token)),
                 ["mcp.write"]
             );
-            let token = jwt(serde_json::json!({"scope": "mcp.read"}));
+            let token = jwt(&serde_json::json!({"scope": "mcp.read"}));
             assert!(excess_scopes(&allowed, &creds_with(None, &token)).is_empty());
         }
 

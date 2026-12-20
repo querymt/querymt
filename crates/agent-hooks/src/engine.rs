@@ -382,6 +382,10 @@ impl Hooks {
         Ok(result)
     }
 
+    #[expect(
+        clippy::excessive_nesting,
+        reason = "baseline debt; split, do not copy"
+    )]
     pub async fn run_pre_tool_use(
         &self,
         request: PreToolUseRequest,
@@ -569,6 +573,10 @@ impl Hooks {
         Ok(result)
     }
 
+    #[expect(
+        clippy::excessive_nesting,
+        reason = "baseline debt; split, do not copy"
+    )]
     pub async fn run_context(
         &self,
         request: ContextHookRequest,

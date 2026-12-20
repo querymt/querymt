@@ -881,6 +881,10 @@ fn open_gate(factory: &Arc<dyn LLMProviderFactory>) -> Arc<tokio::sync::Mutex<()
     Arc::clone(gates.entry(key).or_default())
 }
 
+#[expect(
+    clippy::multiple_inherent_impl,
+    reason = "baseline debt; split, do not copy"
+)]
 impl SessionProvider {
     /// Adds default cache hints to the system prompt when the provider
     /// declares explicit breakpoints.
@@ -1078,7 +1082,8 @@ pub struct ProviderSnapshot {
     pub provider: Arc<dyn LLMProvider>,
     /// The `system` value of the provider's configuration, when it has one;
     /// the mesh estimates the quota of a hosted turn from it.
-    #[allow(dead_code)]
+    #[expect(clippy::allow_attributes, reason = "fires in some build configs only")]
+    #[allow(dead_code, reason = "unused in some build configs")]
     pub system_prompt: Option<serde_json::Value>,
     pub settings: crate::agent::utils::genai::GenerationSettings,
     /// Output caps resolved with the provider; `None` when unknown.
@@ -1203,7 +1208,8 @@ impl SessionHandle {
 
     /// The provider the session's turns build their models with. Read by the
     /// principals of the mesh.
-    #[allow(dead_code)]
+    #[expect(clippy::allow_attributes, reason = "fires in some build configs only")]
+    #[allow(dead_code, reason = "unused in some build configs")]
     pub fn session_provider(&self) -> &Arc<SessionProvider> {
         &self.provider
     }
@@ -1956,7 +1962,7 @@ impl<'a> ProviderRequest<'a> {
 }
 
 #[cfg(test)]
-#[allow(dead_code, unused_imports)]
+#[expect(dead_code, unused_imports, reason = "unused in some build configs")]
 mod tests {
     use super::fixtures::{InvalidConfigFactory, MockProvider};
     use super::*;
@@ -2630,6 +2636,10 @@ mod tests {
     }
 
     #[tokio::test]
+    #[expect(
+        clippy::excessive_nesting,
+        reason = "baseline debt; split, do not copy"
+    )]
     async fn resolve_records_auth_source_on_current_span() {
         use AuthMethod::{ApiKey, EnvVar, OAuth};
         use querymt_agent_services::tools::trace_support::genai_trace::{attr, capture_info};
@@ -2789,7 +2799,8 @@ pub mod fixtures {
             }
         }
 
-        #[allow(dead_code)]
+        #[expect(clippy::allow_attributes, reason = "fires in some build configs only")]
+        #[allow(dead_code, reason = "unused in some build configs")]
         pub fn with_response(response: String) -> Self {
             Self {
                 response_text: response,

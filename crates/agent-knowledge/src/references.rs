@@ -299,6 +299,10 @@ pub fn extract_links(body: &str, first_line: usize) -> Vec<RawLink> {
     out
 }
 
+#[expect(
+    clippy::excessive_nesting,
+    reason = "baseline debt; split, do not copy"
+)]
 fn scan_line(line: &str, lineno: usize, out: &mut Vec<RawLink>) {
     let chars: Vec<char> = line.chars().collect();
     let n = chars.len();

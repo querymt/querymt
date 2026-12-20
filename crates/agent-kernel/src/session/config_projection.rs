@@ -134,6 +134,10 @@ mod tests {
 mod test_access {
     use super::*;
 
+    #[expect(
+        clippy::multiple_inherent_impl,
+        reason = "baseline debt; split, do not copy"
+    )]
     impl SessionConfigProjection {
         /// The options as last set.
         #[must_use]

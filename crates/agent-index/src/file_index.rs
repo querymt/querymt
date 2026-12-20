@@ -259,6 +259,7 @@ impl FileIndexWatcher {
     }
 
     /// Create a new file index watcher with custom configuration.
+    #[expect(clippy::too_many_lines, reason = "baseline debt; split, do not copy")]
     pub async fn with_config(
         root: PathBuf,
         config: FileIndexConfig,

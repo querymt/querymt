@@ -113,6 +113,7 @@ fn offer_to_session_tools(
         steps = turn.stats.steps
     )
 )]
+#[expect(clippy::too_many_lines, reason = "baseline debt; split, do not copy")]
 pub(super) async fn transition_before_llm_call(
     config: &KernelContext,
     env: &TurnEnv,
@@ -622,11 +623,9 @@ pub(super) fn provider_error(
 /// Map a failed LLM setup/call into either `Cancelled` or a contextualized error.
 ///
 /// Cancel must never bubble as `Err`; it is an execution state, not a provider failure.
-#[allow(
-    clippy::needless_pass_by_value,
-    reason = "used as a `map_err` callback, so it must take the error by value"
-)]
-fn accounting_failure(error: querymt_agent_services::accounting::AccountingError) -> anyhow::Error {
+fn accounting_failure(
+    error: &querymt_agent_services::accounting::AccountingError,
+) -> anyhow::Error {
     anyhow::anyhow!("accounting failure: {error}")
 }
 
@@ -789,11 +788,7 @@ async fn store_results_then_stop_on_length(
 }
 
 /// Wrap an accumulator violation as a transient provider stream failure.
-#[allow(
-    clippy::needless_pass_by_value,
-    reason = "used as a `map_err` callback, so it must take the error by value"
-)]
-fn stream_accumulation_error(error: ChatStreamAccumulatorError) -> LLMError {
+fn stream_accumulation_error(error: &ChatStreamAccumulatorError) -> LLMError {
     LLMError::from(
         ProviderFailure::new(ProviderErrorKind::UnknownTransient, error.to_string())
             .with_code(Some("stream_accumulation".into())),
@@ -1114,6 +1109,7 @@ fn gate_function_calls_for_execution(
         tool_count = request.offered_tools.len()
     )
 )]
+#[expect(clippy::too_many_lines, reason = "baseline debt; split, do not copy")]
 pub(super) async fn transition_call_llm(
     config: &KernelContext,
     request: &PreparedModelRequest,
@@ -1260,7 +1256,7 @@ pub(super) async fn transition_call_llm(
             // Usage events that arrive after the terminal chunk bypass the
             // accumulator (which rejects post-terminal events) and are merged
             // into the attempt output afterwards.
-            #[allow(unused_assignments)]
+            #[expect(unused_assignments, reason = "overwritten before read on some paths")]
             let mut drained_usage: Option<querymt::Usage> = None;
 
             // Batching buffers — we flush at most every 50ms or 256 chars to
@@ -1272,7 +1268,7 @@ pub(super) async fn transition_call_llm(
             // First id for a reasoning part sticks. A later item id must not split it.
             let mut pinned_reasoning_part_ids: HashMap<(usize, usize, UiReasoningKind), String> =
                 HashMap::new();
-            #[allow(unused_assignments)]
+            #[expect(unused_assignments, reason = "overwritten before read on some paths")]
             let mut last_flush = Instant::now();
             const BATCH_INTERVAL: Duration = Duration::from_millis(50);
             const BATCH_CHARS: usize = 256;
@@ -1323,7 +1319,14 @@ pub(super) async fn transition_call_llm(
                         emit_thinking_part!(part_id, thinking_delta);
                     }
                     if $reset_timer {
-                        #[allow(unused_assignments)]
+                        #[expect(
+                            clippy::allow_attributes,
+                            reason = "fires in some build configs only"
+                        )]
+                        #[allow(
+                            unused_assignments,
+                            reason = "overwritten before read on some paths"
+                        )]
                         {
                             last_flush = Instant::now();
                         }
@@ -1356,7 +1359,7 @@ pub(super) async fn transition_call_llm(
                 // recreated per attempt (and consumed by finalization) so retries
                 // never mix partial items.
                 let mut accumulator = ChatStreamAccumulator::new();
-                #[allow(unused_assignments)]
+                #[expect(unused_assignments, reason = "overwritten before read on some paths")]
                 {
                     drained_usage = None;
                 }
@@ -1396,14 +1399,14 @@ pub(super) async fn transition_call_llm(
                         if let Some(stop) = budget_stop(&operation) {
                             return Ok(stop);
                         }
-                        return Err(accounting_failure(error).into());
+                        return Err(accounting_failure(&error).into());
                     }
                 };
                 if let Err(error) = env.require_turn_authority().await {
                     attempt
                         .settle_error(&LLMError::InvalidRequest(error.to_string()), false, None)
                         .await
-                        .map_err(accounting_failure)?;
+                        .map_err(|e| accounting_failure(&e))?;
                     return Err(anyhow::Error::from(error).into());
                 }
                 let mut response_started = false;
@@ -1428,7 +1431,7 @@ pub(super) async fn transition_call_llm(
                             attempt
                                 .settle_error(&error, false, None)
                                 .await
-                                .map_err(accounting_failure)?;
+                                .map_err(|e| accounting_failure(&e))?;
                             error
                         },
                         &mut retry_budget,
@@ -1490,7 +1493,7 @@ pub(super) async fn transition_call_llm(
                                         accumulator.output().usage,
                                     )
                                     .await
-                                    .map_err(accounting_failure)?;
+                                    .map_err(|e| accounting_failure(&e))?;
                                 error
                             },
                             &mut retry_budget,
@@ -1538,11 +1541,11 @@ pub(super) async fn transition_call_llm(
                             config,
                             session_id,
                             {
-                                let error = stream_accumulation_error(error);
+                                let error = stream_accumulation_error(&error);
                                 attempt
                                     .settle_error(&error, true, accumulator.output().usage)
                                     .await
-                                    .map_err(accounting_failure)?;
+                                    .map_err(|e| accounting_failure(&e))?;
                                 error
                             },
                             &mut retry_budget,
@@ -1612,7 +1615,7 @@ pub(super) async fn transition_call_llm(
                                     attempt
                                         .settle_error(&LLMError::Cancelled, true, partial)
                                         .await
-                                        .map_err(accounting_failure)?;
+                                        .map_err(|e| accounting_failure(&e))?;
                                     return Ok(Step::Break(CycleOutcome::Cancelled));
                                 }
                                 break;
@@ -1709,7 +1712,7 @@ pub(super) async fn transition_call_llm(
                                     attempt
                                         .settle_error(&LLMError::Cancelled, true, partial)
                                         .await
-                                        .map_err(accounting_failure)?;
+                                        .map_err(|e| accounting_failure(&e))?;
                                     return Ok(Step::Break(CycleOutcome::Cancelled));
                                 }
 
@@ -1729,7 +1732,7 @@ pub(super) async fn transition_call_llm(
                                             attempt
                                                 .settle_rejected_output(&rejected, false)
                                                 .await
-                                                .map_err(accounting_failure)?;
+                                                .map_err(|e| accounting_failure(&e))?;
                                             error
                                         },
                                         &mut retry_budget,
@@ -1780,7 +1783,7 @@ pub(super) async fn transition_call_llm(
                         attempt
                             .settle_output(&output)
                             .await
-                            .map_err(accounting_failure)?;
+                            .map_err(|e| accounting_failure(&e))?;
                         break 'stream output;
                     }
                     ChatStreamFinish::Incomplete { output, .. } => {
@@ -1794,7 +1797,7 @@ pub(super) async fn transition_call_llm(
                         attempt
                             .settle_output(&output)
                             .await
-                            .map_err(accounting_failure)?;
+                            .map_err(|e| accounting_failure(&e))?;
                         break 'stream output;
                     }
                     ChatStreamFinish::Failed { output, error } => {
@@ -1806,12 +1809,12 @@ pub(super) async fn transition_call_llm(
                             config,
                             session_id,
                             {
-                                let error = stream_accumulation_error(error);
+                                let error = stream_accumulation_error(&error);
                                 let rejected = merge_drained_usage(output, drained_usage.take());
                                 attempt
                                     .settle_rejected_output(&rejected, true)
                                     .await
-                                    .map_err(accounting_failure)?;
+                                    .map_err(|e| accounting_failure(&e))?;
                                 error
                             },
                             &mut retry_budget,
@@ -2020,6 +2023,7 @@ pub(super) async fn transition_call_llm(
     skip(config, response, env, turn),
     fields(session_id = %env.session_id, has_tool_calls = response.has_tool_calls())
 )]
+#[expect(clippy::too_many_lines, reason = "baseline debt; split, do not copy")]
 pub(super) async fn transition_after_llm(
     config: &KernelContext,
     response: &LlmResponse,
@@ -3420,6 +3424,10 @@ mod tests {
         }
 
         #[tokio::test]
+        #[expect(
+            clippy::excessive_nesting,
+            reason = "baseline debt; split, do not copy"
+        )]
         async fn genai_compacted_requires_retained_typed_effective_summary() {
             use crate::agent::agent_config_builder::AgentConfigBuilder;
             use crate::session::backend::StorageBackend;
@@ -3904,13 +3912,13 @@ mod tests {
 
         /// The stopped context's tool results, keyed by call id.
         fn stopped_results(
-            state: Step,
+            state: &Step,
             messages: Vec<querymt::chat::ChatMessage>,
         ) -> (Vec<querymt::chat::ChatMessage>, HashMap<String, String>) {
             let Step::Continue(Stage::Stopping(Stop { stop_type, .. })) = state else {
                 panic!("expected Stopped, got {state:?}");
             };
-            assert_eq!(stop_type, StopType::ModelTokenLimit);
+            assert_eq!(*stop_type, StopType::ModelTokenLimit);
             let results = messages
                 .iter()
                 .flat_map(|message| message.input().unwrap_or_default().to_vec())
@@ -3951,7 +3959,7 @@ mod tests {
             ])
             .await;
 
-            let (messages, results) = stopped_results(state, held);
+            let (messages, results) = stopped_results(&state, held);
             assert_eq!(results.len(), 1, "exactly one result: {results:?}");
             let text = &results["toolu_cut"];
             assert!(text.contains("INVALID_JSON"), "{text}");
@@ -3986,7 +3994,7 @@ mod tests {
             .await;
 
             assert!(factory.provider.attempts.lock().unwrap().is_empty());
-            let (_, results) = stopped_results(state, held);
+            let (_, results) = stopped_results(&state, held);
             assert_eq!(results.len(), 2, "{results:?}");
             assert!(!results["call_ok"].contains("INVALID_JSON"));
             assert!(results["call_ok"].contains("split the write"));
@@ -4123,7 +4131,7 @@ mod tests {
             assert!(!has_retry_wait(&events), "a length cut-off must not retry");
             assert!(factory.provider.attempts.lock().unwrap().is_empty());
             // `stopped_results` also asserts the stop type is the model token limit.
-            let (_, results) = stopped_results(state, held);
+            let (_, results) = stopped_results(&state, held);
             assert_eq!(results.len(), 1, "exactly one result: {results:?}");
             let text = &results["toolu_cut"];
             assert!(text.contains("INVALID_JSON"), "{text}");
@@ -5776,6 +5784,10 @@ mod tests {
         }
 
         #[tokio::test]
+        #[expect(
+            clippy::excessive_nesting,
+            reason = "baseline debt; split, do not copy"
+        )]
         async fn genai_stream_first_chunk_counts_setup_and_retries_but_not_provider_resolution() {
             for mode in [
                 "metadata",
@@ -5967,6 +5979,10 @@ mod tests {
         }
 
         #[tokio::test]
+        #[expect(
+            clippy::excessive_nesting,
+            reason = "baseline debt; split, do not copy"
+        )]
         async fn genai_effective_settings_stay_bound_to_the_actual_cached_provider() {
             for (with_tools, streaming) in [(false, false), (true, true)] {
                 for (provider, identity) in [
@@ -7200,9 +7216,9 @@ mod tests {
     }
 
     /// Assemble a stream the way the provider emits it, then project to middleware calls.
-    fn assembled_calls(chunks: Vec<querymt::chat::StreamChunk>) -> Vec<MiddlewareToolCall> {
+    fn assembled_calls(chunks: &[querymt::chat::StreamChunk]) -> Vec<MiddlewareToolCall> {
         let mut accumulator = querymt::chat::streaming::ChatStreamAccumulator::new();
-        for chunk in &chunks {
+        for chunk in chunks {
             accumulator.push(chunk).unwrap();
         }
         middleware_calls_from_output(&accumulator.output())
@@ -7232,7 +7248,7 @@ mod tests {
 
     #[test]
     fn invalid_marker_survives_assembly_even_when_the_buffer_is_valid_json() {
-        let calls = assembled_calls(vec![complete_chunk("c1", r#"{"q":1}"#, true)]);
+        let calls = assembled_calls(&[complete_chunk("c1", r#"{"q":1}"#, true)]);
         assert_eq!(calls.len(), 1);
         assert!(
             calls[0].invalid_input,
@@ -7252,7 +7268,7 @@ mod tests {
 
     #[test]
     fn unmarked_valid_call_is_executable_and_marker_is_per_call() {
-        let calls = assembled_calls(vec![
+        let calls = assembled_calls(&[
             complete_chunk("ok", r#"{"q":1}"#, false),
             complete_chunk("bad", r#"{"q":1}"#, true),
         ]);
@@ -8135,6 +8151,10 @@ mod tests {
         }
 
         #[tokio::test]
+        #[expect(
+            clippy::excessive_nesting,
+            reason = "baseline debt; split, do not copy"
+        )]
         async fn unconfirmed_failure_stays_uncertain_and_confirmed_rejection_does_not() {
             let _guard = CACHE_ENV_LOCK.lock().await;
             let _pricing = InjectedPricing::install(pricing());

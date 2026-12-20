@@ -285,6 +285,7 @@ fn encode_peer_session_origin(
     serde_json::to_string(&origin).map_err(|err| SessionError::InvalidOperation(err.to_string()))
 }
 
+#[expect(clippy::too_many_lines, reason = "baseline debt; split, do not copy")]
 #[async_trait]
 impl SessionStore for SqliteStorage {
     async fn create_session(

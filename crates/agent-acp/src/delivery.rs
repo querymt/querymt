@@ -585,6 +585,10 @@ impl ConnectionDelivery {
     /// session it has seen events of. Call [`Self::finish_lag_recovery`] after
     /// the returned events were handled.
     #[doc(hidden)]
+    #[expect(
+        clippy::excessive_nesting,
+        reason = "baseline debt; split, do not copy"
+    )]
     pub async fn recover_after_lag(&self) -> Vec<Admitted> {
         let tracked: Vec<(String, SessionState, i64)> = {
             let sessions = self.sessions.lock().unwrap_or_else(|p| p.into_inner());

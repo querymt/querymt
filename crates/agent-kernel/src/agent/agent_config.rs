@@ -230,6 +230,10 @@ pub(crate) enum StoredShapeCheck {
     Off,
 }
 
+#[expect(
+    clippy::multiple_inherent_impl,
+    reason = "baseline debt; split, do not copy"
+)]
 impl KernelContext {
     /// Whether layer (b) of the request-shape check runs. (Kept here, not in
     /// `execution/mod.rs`, so no `cfg(test)` line hides its dispatch sites

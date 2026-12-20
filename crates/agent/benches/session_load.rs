@@ -482,6 +482,10 @@ fn load_request(session_id: &str) -> LoadSessionRequest {
     LoadSessionRequest::new(SessionId::from(session_id.to_string()), PathBuf::new())
 }
 
+#[expect(
+    clippy::excessive_nesting,
+    reason = "baseline debt; split, do not copy"
+)]
 fn bench_session_load(c: &mut Criterion) {
     let rt = Runtime::new().expect("create tokio runtime for session load benchmark");
     let scenarios: Vec<Scenario> = scales_from_env()
