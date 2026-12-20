@@ -87,3 +87,16 @@ path = "oci://ghcr.io/querymt/mrs:stable"
 # GPU variants: stable-metal  stable-accelerate  stable-cuda12.9-sm{80,86,87,89,120}
 [providers.config]
 model = "/path/to/model"
+
+# vllm_cpp has no published image yet: build it from a checkout
+# (`cargo build --release -p qmt-vllm-cpp --features native`, add `,cuda` with
+# VLLM_CPP_CUDA_ARCHITECTURES set) and point `path` at the library. See
+# https://docs.query.mt/latest/core/available-providers/#vllm_cpp
+# [[providers]]
+# name = "vllm_cpp"
+# path = "/path/to/libqmt_vllm_cpp.so"
+# [providers.config]
+# model = "Qwen/Qwen3-0.6B"     # an `owner/repo`, a model directory or a .gguf file
+# max_model_len = 8192          # required: the context limit; the KV pool is sized from it
+# tool_parser = "kolibri1"      # Hermes-format models (Qwen3): see the docs
+# chat_template_kwargs = { enable_thinking = false }

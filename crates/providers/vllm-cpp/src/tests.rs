@@ -496,3 +496,48 @@ async fn provider_chats_after_its_factory_was_released() {
     let out = texts(stream.collect().await);
     assert_eq!(out.last(), Some(&Ok(done_stop())));
 }
+
+// --- documentation ----------------------------------------------------------
+
+const DOCS: &str = include_str!("../../../../docs/docs/core/available-providers.md");
+
+/// The `vllm_cpp` section of the providers page.
+fn docs_section() -> &'static str {
+    let start = DOCS.find("\n### vllm_cpp\n").expect("a vllm_cpp section");
+    let rest = &DOCS[start..];
+    let end = rest.find("\n---\n").unwrap_or(rest.len());
+    &rest[..end]
+}
+
+#[test]
+fn documented_vllm_cpp_options_are_in_the_option_table() {
+    let schema: Value = serde_json::from_str(&create_factory().config_schema()).unwrap();
+    let section = docs_section();
+    for key in schema["properties"].as_object().unwrap().keys() {
+        assert!(
+            section.contains(&format!("| `{key}` |")),
+            "`{key}` is missing from the option table"
+        );
+    }
+}
+
+#[test]
+fn documented_vllm_cpp_example_parses() {
+    let section = docs_section();
+    let example = &section[section.find("**Example:**").expect("an example")..];
+    let start = example.find("```toml\n").expect("a TOML block") + "```toml\n".len();
+    let body = &example[start..start + example[start..].find("```").unwrap()];
+    let parsed: toml::Value = toml::from_str(body).expect("the example is TOML");
+    let provider = &parsed["providers"][0];
+    assert_eq!(provider["name"].as_str(), Some("vllm_cpp"));
+    let config = serde_json::to_string(&provider["config"]).unwrap();
+    VllmCppConfig::from_json(&config).expect("the example configuration is valid");
+}
+
+#[test]
+fn documented_vllm_cpp_environment_variables_are_named() {
+    let section = docs_section();
+    for variable in ["VT_SERVER_MAX_NEW_TOKENS", "VT_SERVER_SSE_PING_S"] {
+        assert!(section.contains(variable), "{variable} is not documented");
+    }
+}

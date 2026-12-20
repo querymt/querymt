@@ -45,4 +45,5 @@ vllm-cpp = { git = "https://github.com/querymt/vllm-cpp-rs", rev = "f9e264b925e4
 # `native`: the host loader for tests/native_plugin.rs and `provider_config` for the host-JSON test.
 querymt = { path = "../../querymt", default-features = false, features = ["native"] }
 tempfile = "3"
+toml.workspace = true
 tokio = { version = "1", features = ["macros", "rt", "rt-multi-thread", "sync", "time"] }
