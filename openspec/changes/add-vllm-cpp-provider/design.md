@@ -5,7 +5,7 @@
 Sources read for this design, all read-only:
 
 - QueryMT `dev` at `935804c72ed8c6d2b5d234bd941a4cf429cc5cfa`.
-- The prototype: stash commits `00020b0f4660520c1221ee2eabf64951b96d3925` (provider, 11 files, 2,071 lines) and `252fe51477bd51a3b384d3b85c30971581dd4970` (host library lifetime) in the main checkout on flkr.
+- The prototype: stash commits `00020b0f4660520c1221ee2eabf64951b96d3925` (provider, 11 files, 2,071 lines) and `252fe51477bd51a3b384d3b85c30971581dd4970` (host library lifetime): the October prototype, an unmerged stash that is not in the repository.
 - The readiness audit of 2026-12-16 (section 13 of the ABI 30 implementation report) and the status page of 2026-12-14.
 - `querymt/vllm-cpp-rs` at `f9e264b925e467a00662ac2b27d3001e70d933b1` (draft pull request #48, branch `chore/repin-upstream-0.0.3-pre`, crate version `0.0.3-pre`, native ABI 30).
 - The native sources `localai-org/vllm.cpp` at `c68008bfb7f804e08ac9e0c4612f67c3e1274330`, the submodule commit of that revision.
@@ -398,7 +398,7 @@ Native code writes its own diagnostics to stderr. Routing them through the host 
 - **Not in the general lanes**: `lint.yml` runs `cargo fmt --all` and the hakari checks and builds no provider; `test-providers.yml` is for the wasm providers. The implementer confirms both and leaves them alone.
 - **No publish lane** in this change (non-goal). `publish-llama-cpp.yml` and `scripts/ci-native-changed.sh` are the models for it later.
 - **Docs**: a `vllm_cpp` section in `docs/docs/core/available-providers.md`, a commented native entry in `providers.example.toml`, and `CHANGELOG.md` under "Unreleased". The section has the option table, the devices and build features (with the limits of D4), the context and pool model of D12, the two environment variables `VT_SERVER_MAX_NEW_TOKENS` and `VT_SERVER_SSE_PING_S`, when parser names are checked, that the host drops unknown keys, and a TOML example that a test parses. The crate has no README of its own, like the other providers.
-- **Build environment on flkr**: the default devShell for CPU; `nix develop .#cuda` (`flake.nix` `devShells.cuda`, CUDA 12 toolkit) with `VLLM_CPP_CUDA_ARCHITECTURES=86` and a separate `CARGO_TARGET_DIR` for the RTX 3090.
+- **Build environment** (a Linux x86_64 host: Ryzen 9 7950X, 124 GB RAM, RTX 3090 24 GB): the default devShell for CPU; `nix develop .#cuda` (`flake.nix` `devShells.cuda`, CUDA 12 toolkit) with `VLLM_CPP_CUDA_ARCHITECTURES=86` and a separate `CARGO_TARGET_DIR` for the RTX 3090.
 
 ### D20. Tests and the seams that make them model-free
 
@@ -501,11 +501,11 @@ Check these in order, before writing provider logic. Each has a stop condition; 
 
 | Gate | Check | Stop when |
 | --- | --- | --- |
-| G0 Environment | On flkr: `/projects` has at least 40 GB free; the devShell enters; `cargo nextest --version` works (or the fallback is recorded); `git ls-remote https://github.com/querymt/vllm-cpp-rs` still lists `f9e264b925e467a00662ac2b27d3001e70d933b1`, or a successor named by the owner; `git fetch --depth 1 https://github.com/localai-org/vllm.cpp c68008bfb7f804e08ac9e0c4612f67c3e1274330` works in a scratch repository | Less than 40 GB free (it fell from 82 GB to 24 GB within half an hour on 2026-12-20, from unrelated builds, and a later attempt at this revision hit a full disk); either revision cannot be fetched and no successor is named |
+| G0 Environment | On the build host: the disk that holds the checkout and the build has at least 40 GB free; the devShell enters; `cargo nextest --version` works (or the fallback is recorded); `git ls-remote https://github.com/querymt/vllm-cpp-rs` still lists `f9e264b925e467a00662ac2b27d3001e70d933b1`, or a successor named by the owner; `git fetch --depth 1 https://github.com/localai-org/vllm.cpp c68008bfb7f804e08ac9e0c4612f67c3e1274330` works in a scratch repository | Less than 40 GB free (it fell from 82 GB to 24 GB within half an hour on 2026-12-20, from unrelated builds, and a later attempt at this revision hit a full disk); either revision cannot be fetched and no successor is named |
 | G1 It builds | A skeleton crate (factory that fails every open, `export_native_plugin!`) passes `cargo check -p qmt-vllm-cpp --no-default-features --features native` and `cargo build` of the same. Record a cold build with `CMAKE_BUILD_PARALLEL_LEVEL=4` in an empty target directory (wall-clock time, size of the target directory) and a warm rebuild. Apply the push-lane rule of D19 to the numbers | The bundled native build fails on the stock pin; it needs a patch to native or to the bindings; the submodule cannot be fetched |
 | G2 The plugin loads | The built `libqmt_vllm_cpp.so` is listed in a scratch `QMT_HOME/providers.toml` and loaded by an isolated `qmtcode` built from the same checkout (fresh `HOME`, config, database and ports, as in `skills/querymt-dev/runtime.md`): the provider is described and its schema is shown. Never use the running development agent | The host refuses the ABI; loading crashes or hangs; a second provider plugin in the same process conflicts with it (symbol clash with the `llama_cpp` plugin's native code) |
 | G3 A small model answers | Through the provider, on CPU, `Qwen/Qwen3-0.6B`: one blocking and one streaming reply. Record every item of the list below | Output is garbled or repeats (the stale-token fault of the October patch); a refusal crashes instead of returning an error; teardown crashes; any of this needs a native patch. No native patch is allowed (decision 0105) |
-| G4 CUDA, optional | Only after G3. `nvidia-smi` shows enough free memory on the RTX 3090 (other models are served from this host; do not evict them). Build with `nix develop .#cuda`, `VLLM_CPP_CUDA_ARCHITECTURES=86`, a separate `CARGO_TARGET_DIR`; run the G3 checks with `device = "cuda"` | The card is in use and has less than 6 GB free; the build passes one hour; `/projects` falls under 40 GB; output differs from CPU in a way that is not a later-token variation |
+| G4 CUDA, optional | Only after G3. `nvidia-smi` shows enough free memory on the RTX 3090 (other models are served from this host; do not evict them). Build with `nix develop .#cuda`, `VLLM_CPP_CUDA_ARCHITECTURES=86`, a separate `CARGO_TARGET_DIR`; run the G3 checks with `device = "cuda"` | The card is in use and has less than 6 GB free; the build passes one hour; the build disk falls under 40 GB; output differs from CPU in a way that is not a later-token variation |
 
 G3 records, each with the command and the observed text:
 
@@ -556,7 +556,7 @@ The two prototype stashes stay untouched until the owner decides (Open Question 
 
 ## Review disposition
 
-The review of 2026-12-20 (`/tmp/vprov-review-20261220T0350Z.md` on flkr) against commit `bfc8513f`. Each finding was checked against the sources named in Context.
+An independent review of 2026-12-20 against commit `bfc8513f`. Each finding was checked against the sources named in Context.
 
 | Finding | Outcome | Why |
 | --- | --- | --- |
@@ -620,5 +620,5 @@ Collected for the owner (decision 0147). Nothing here is filed or patched; the p
 Only what needs the owner. Every technical question of the first version is decided above.
 
 1. **Upstream reports in `localai-org/vllm.cpp`.** Answered by the owner (decision 0147, amended 2026-12-20): nothing is filed upstream by this work, and the owner alone decides whether anything ever is. The provider uses native as it is. The native behaviours that shape the provider are collected for the owner in "Known upstream issues" below.
-2. **The two prototype stashes** (`00020b0f4`, `252fe5147`) in the main checkout. May both be dropped once the new provider has passed G3? Until then they stay as the reference.
+2. **The two prototype stashes** (`00020b0f4`, `252fe5147`), unmerged and not in the repository. May both be dropped once the new provider has passed G3? Until then they stay as the reference.
 3. **Merge order.** The provider cannot be merged to QueryMT `dev` before the bindings stack #30 to #48 is merged to the bindings' `main`: `dev` must not depend on a revision that only a draft branch keeps alive. The stack is the owner's to merge. The provider's pull request moves the pin to the merged commit in the same change.
