@@ -778,13 +778,7 @@ pub(crate) fn gemma4_lark(tools: &[Tool], tag: Tag<'_>, tier: Tier) -> Option<St
                             Kind::Null => "\"null\"".to_string(),
                             Kind::Array => "garray".to_string(),
                             Kind::Object => "gobject".to_string(),
-                            // Strings in the string delimiters, nested values structural.
-                            Kind::Values(values) => values_expr(&values, |v| match v {
-                                Value::String(text) => format!("q_t {} q_t", lark_string(text)),
-                                Value::Array(_) => "garray".to_string(),
-                                Value::Object(_) => "gobject".to_string(),
-                                other => lark_string(&other.to_string()),
-                            }),
+                            Kind::Values(values) => values_expr(&values, gemma4_literal),
                             Kind::Union(kinds) => union_expr(&kinds, |kind| match kind {
                                 Kind::Number => "NUMBER".to_string(),
                                 Kind::Bool => "(\"true\" | \"false\")".to_string(),
@@ -821,6 +815,39 @@ pub(crate) fn gemma4_lark(tools: &[Tool], tag: Tag<'_>, tier: Tier) -> Option<St
         }
     }
     Some(out)
+}
+
+/// One enum value in Gemma 4's syntax, written compactly: strings in the string delimiters,
+/// keys bare. An object with a key that is not an identifier, which [`gemma4_lark`]'s `gmember`
+/// cannot spell, is any object.
+fn gemma4_literal(value: &Value) -> String {
+    let seq = |open: &str, items: Vec<String>, close: &str| {
+        let mut parts = vec![lark_string(open)];
+        parts.push(items.join(" \",\" "));
+        parts.push(lark_string(close));
+        parts.retain(|part| !part.is_empty());
+        parts.join(" ")
+    };
+    let ident = |key: &str| {
+        let mut chars = key.chars();
+        chars
+            .next()
+            .is_some_and(|c| c.is_ascii_alphabetic() || c == '_')
+            && chars.all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-')
+    };
+    match value {
+        Value::String(text) => format!("q_t {} q_t", lark_string(text)),
+        Value::Array(items) => seq("[", items.iter().map(gemma4_literal).collect(), "]"),
+        Value::Object(map) if map.keys().all(|key| ident(key)) => seq(
+            "{",
+            map.iter()
+                .map(|(key, value)| format!("{} \":\" {}", lark_string(key), gemma4_literal(value)))
+                .collect(),
+            "}",
+        ),
+        Value::Object(_) => "gobject".to_string(),
+        other => lark_string(&other.to_string()),
+    }
 }
 
 /// Inkling format, after `<|content_invoke_tool_json|>`:
@@ -1956,6 +1983,72 @@ mod tests {
                 }
             }
         });
+    }
+
+    /// An enum value that is not a string comes back as that value, also where the type allows
+    /// a string, and a composite enum value allows that value only.
+    #[test]
+    fn mixed_and_composite_enum_values_round_trip() {
+        let tools = vec![tool(
+            "opt",
+            json!({
+                "type": "object",
+                "properties": {
+                    "m": {"type": ["string", "integer"], "enum": ["auto", 0]},
+                    "shape": {"enum": ["none", [1, 2], {"k": true}]}
+                }
+            }),
+        )];
+        each_case(|case, vocab| {
+            let schema = case.lark(vocab, &tools, Tier::Schema);
+            // Gemma 4 writes objects with bare keys; its object literal is checked below.
+            let gemma4 = case.format == ToolFormat::Gemma4;
+            let mut valid = vec![
+                ("m", json!("auto")),
+                ("m", json!(0)),
+                ("shape", json!("none")),
+                ("shape", json!([1, 2])),
+            ];
+            if !gemma4 {
+                valid.push(("shape", json!({"k": true})));
+            }
+            for arg in valid {
+                let body = case.call("opt", std::slice::from_ref(&arg));
+                assert!(
+                    vocab.accepts(&schema, &body),
+                    "{:?} refuses {body:?}\n{schema}",
+                    case.format
+                );
+                assert_eq!(
+                    case.parsed(&tools, &body),
+                    Some(json!({arg.0: arg.1})),
+                    "{:?}: {body:?}",
+                    case.format
+                );
+            }
+            let mut invalid = vec![
+                ("m", json!(1)),
+                ("shape", json!([2])),
+                ("shape", json!([])),
+                ("shape", json!([1, 2, 3])),
+            ];
+            if !gemma4 {
+                invalid.push(("shape", json!({"k": false})));
+            }
+            for arg in invalid {
+                let body = case.call("opt", &[arg]);
+                assert!(
+                    !vocab.accepts(&schema, &body),
+                    "{:?} accepts {body:?}\n{schema}",
+                    case.format
+                );
+            }
+        });
+        let vocab = Vocab::new(CASES[5].specials);
+        let lark = CASES[5].lark(&vocab, &tools, Tier::Schema);
+        assert!(vocab.accepts(&lark, "call:opt{shape:{k:true}}<tool_call|>"));
+        assert!(!vocab.accepts(&lark, "call:opt{shape:{k:false}}<tool_call|>"));
+        assert!(!vocab.accepts(&lark, "call:opt{shape:{j:true}}<tool_call|>"));
     }
 
     /// Where a value is JSON of its schema (the schema tier of every format but Gemma 4, whose

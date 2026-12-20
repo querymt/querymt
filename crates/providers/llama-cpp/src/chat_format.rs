@@ -976,13 +976,21 @@ fn is_text_param(schema: &Value) -> bool {
 }
 
 /// Value for a text parameter: the raw text, except a literal `null` when
-/// the schema explicitly allows `"null"`.
+/// the schema explicitly allows `"null"`, and the JSON of an enum value that is
+/// not a string (`0` of `["auto", 0]`), which is that value.
 fn text_param_value(raw: &str, schema: &Value) -> Value {
     if raw == "null" && schema_types(schema).any(|t| t == "null") {
-        Value::Null
-    } else {
-        Value::String(raw.to_string())
+        return Value::Null;
     }
+    if let Some(values) = schema.get("enum").and_then(Value::as_array)
+        && !values.iter().any(|value| value.as_str() == Some(raw))
+        && let Ok(value) = serde_json::from_str::<Value>(raw)
+        && !value.is_string()
+        && values.contains(&value)
+    {
+        return value;
+    }
+    Value::String(raw.to_string())
 }
 
 /// Look up the JSON schema of parameter `param` of tool `tool`, if declared.
