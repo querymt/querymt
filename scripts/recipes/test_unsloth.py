@@ -26,6 +26,17 @@ ALLOWED = {
     "fit_margin_mib", "load_mode", "lazy_mode", "override_tensor", "moe_cache_mib",
     "moe_cache_cpu_share", "moe_cache_fit", "mmproj_use_gpu", "speculative",
 }
+# The options of the released llama_cpp plugin 1.2.0 (`LlamaCppConfig` at 4767bd2ef), which refuses
+# any other option, and of the recipe format of qmt 1.1.0 (crates/recipes/src/allowed.rs at v1.1.0).
+PLUGIN_1_2_0 = {
+    "max_tokens", "temperature", "top_p", "min_p", "top_k", "repeat_penalty", "presence_penalty",
+    "frequency_penalty", "penalty_last_n", "n_ctx", "n_batch", "n_ubatch", "n_gpu_layers",
+    "enable_thinking", "preserve_reasoning", "thinking_budget", "flash_attention",
+    "kv_cache_type_k", "kv_cache_type_v", "swa_full", "fit", "fit_min_ctx", "fit_margin_mib",
+    "mmproj_use_gpu", "speculative", "load_mode", "lazy_mode", "override_tensor", "moe_cache_mib",
+    "moe_cache_cpu_share", "moe_cache_fit",
+}
+QMT_1_1_0 = ALLOWED - {"moe_cache_fit"}
 
 
 @pytest.fixture(scope="module")
@@ -398,6 +409,35 @@ def test_no_recipe_uses_an_unsupported_speculative_type_or_a_drafter(run):
             speculative = table.get("speculative")
             if speculative:
                 assert speculative["type"] == "mtp", g.recipe_id
+
+
+def test_muse_glimmer_runs_the_projector_on_the_gpu_without_the_drafter(run):
+    r = recipe(run, "muse-glimmer-30b-ud-q4-k-xl")
+    assert r["model"]["ref"] == "hf:unsloth/Muse-Glimmer-30B-GGUF:Muse-Glimmer-30B-UD-Q4_K_XL.gguf"
+    assert r["model"]["mmproj"] == "hf:unsloth/Muse-Glimmer-30B-GGUF:mmproj-Muse-Glimmer-30B-Q8_0.gguf"
+    assert r["model"]["revision"] == "faa5b025c584459c13febfa5c59883516710ae39"
+    assert r["model"]["size_bytes"] == 15878222368 + 2051685088
+    c = r["config"]
+    # Meta's sampler; the projector on the GPU (an image took 54 s to encode on the CPU).
+    assert (c["temperature"], c["top_p"], c["top_k"], c["min_p"]) == (1.0, 0.95, 64, 0.0)
+    assert c["mmproj_use_gpu"] is True
+    # The DFlash drafter is listed as waiting, never set: no variant, no speculative table.
+    assert "variant" not in r and "speculative" not in c and "draft" not in r["model"]
+    assert "dflash-kquant.gguf" in unsloth.render_report(run).split("## Waiting", 1)[1]
+
+
+def test_muse_glimmer_loads_on_the_released_plugin_and_qmt(run):
+    # Old peers: the llama_cpp plugin 1.2.0 refuses an unknown option, and qmt 1.1.0 refuses an
+    # option outside its recipe table, so every option of the recipe must be known to both.
+    r = recipe(run, "muse-glimmer-30b-ud-q4-k-xl")
+    for table in [r["config"], *[v["config"] for v in r.get("variant", [])]]:
+        assert set(table) <= PLUGIN_1_2_0, set(table) - PLUGIN_1_2_0
+        assert set(table) <= QMT_1_1_0, set(table) - QMT_1_1_0
+    # Only the keys of the recipe format of qmt 1.1.0 (format 1).
+    assert set(r) <= {"format", "id", "title", "source", "author", "license", "status",
+                      "caveats", "provider", "model", "config", "variant", "requires"}
+    assert set(r["model"]) <= {"ref", "mmproj", "revision", "size_bytes"}
+    assert r["format"] == 1
 
 
 def test_large_moe_recipes_have_a_gpu_and_ram_and_a_fixed_context(run):
