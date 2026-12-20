@@ -1604,6 +1604,115 @@ mod grammar_tests {
         Ok(sampler)
     }
 
+    /// A nullable integer and an integer enum on the real tokenizers, through the GBNF and the
+    /// llguidance grammar of each format that types values. The GBNF of Gemma 4 and
+    /// FunctionGemma checks structure only, so it lets the invalid values through.
+    #[test]
+    fn type_unions_and_integer_enums_on_the_real_tokenizer() {
+        let tools = [Tool {
+            tool_type: "function".to_string(),
+            function: FunctionTool {
+                name: "pick".to_string(),
+                description: String::new(),
+                parameters: serde_json::json!({
+                    "type": "object",
+                    "properties": {
+                        "count": {"type": ["integer", "null"]},
+                        "level": {"type": "integer", "enum": [1, 2, 3]},
+                        "flag": {"type": "boolean"}
+                    },
+                    "required": ["count"]
+                }),
+                strict: None,
+            },
+        }];
+        let call = |format: ToolFormat, args: &[(&str, &str)]| -> String {
+            let each = |f: &dyn Fn(&str, &str) -> String| {
+                args.iter().map(|(k, v)| f(k, v)).collect::<String>()
+            };
+            match format {
+                ToolFormat::QwenFunction => format!(
+                    "<tool_call>\n<function=pick>\n{}</function>\n</tool_call>",
+                    each(&|k, v| format!("<parameter={k}>\n{v}\n</parameter>\n"))
+                ),
+                ToolFormat::Flint => format!(
+                    "<tool_call>pick{}</tool_call>",
+                    each(&|k, v| format!("<arg_key>{k}</arg_key><arg_value>{v}</arg_value>"))
+                ),
+                ToolFormat::MuseGlimmer => format!(
+                    "<atem:function_calls>\n<atem:invoke name=\"pick\">\n{}</atem:invoke>\n</atem:function_calls>",
+                    each(&|k, v| format!("<atem:parameter name=\"{k}\">{v}</atem:parameter>\n"))
+                ),
+                ToolFormat::FunctionGemma => {
+                    let args: Vec<String> = args
+                        .iter()
+                        .map(|(k, v)| format!("{k}:<escape>{v}<escape>"))
+                        .collect();
+                    format!(
+                        "<start_function_call>call:pick{{{}}}<end_function_call>",
+                        args.join(",")
+                    )
+                }
+                ToolFormat::Gemma4 => {
+                    let args: Vec<String> = args
+                        .iter()
+                        .map(|(k, v)| match v.parse::<f64>() {
+                            Ok(_) => format!("{k}:{v}"),
+                            Err(_) if matches!(*v, "null" | "true") => format!("{k}:{v}"),
+                            Err(_) => format!("{k}:<|\"|>{v}<|\"|>"),
+                        })
+                        .collect();
+                    format!("<|tool_call>call:pick{{{}}}<tool_call|>", args.join(","))
+                }
+                other => unreachable!("{other:?}"),
+            }
+        };
+        let valid: [&[(&str, &str)]; 5] = [
+            &[("count", "5")],
+            &[("count", "null")],
+            &[("count", "7"), ("level", "2")],
+            &[("count", "null"), ("level", "3")],
+            &[("count", "1"), ("flag", "true")],
+        ];
+        let invalid: [&[(&str, &str)]; 4] = [
+            &[("count", "five")],
+            &[("count", "1"), ("level", "4")],
+            &[("count", "1"), ("level", "null")],
+            &[("count", "1"), ("flag", "yes")],
+        ];
+        for format in [
+            ToolFormat::QwenFunction,
+            ToolFormat::Flint,
+            ToolFormat::MuseGlimmer,
+            ToolFormat::FunctionGemma,
+            ToolFormat::Gemma4,
+        ] {
+            let Some(model) = test_vocab::vocab_model(vocab_for(format)) else {
+                continue;
+            };
+            for backend in BACKENDS {
+                for args in valid {
+                    let text = call(format, args);
+                    let mut sampler = replay_tools(&model, format, backend, &tools, &text)
+                        .unwrap_or_else(|(i, piece)| {
+                            panic!("{format:?} {backend:?} rejects token {i} {piece:?} of {text}")
+                        });
+                    assert!(
+                        end_of_turn_allowed(&model, &mut sampler),
+                        "{format:?} {backend:?}: {text} is not complete"
+                    );
+                }
+                let typed = backend == GrammarBackend::Llguidance
+                    || !matches!(format, ToolFormat::FunctionGemma | ToolFormat::Gemma4);
+                for args in invalid {
+                    let text = call(format, args);
+                    let refused = replay_tools(&model, format, backend, &tools, &text).is_err();
+                    assert_eq!(refused, typed, "{format:?} {backend:?}: {text}");
+                }
+            }
+        }
+    }
+
     fn tool_with_options_schema(options: serde_json::Value) -> Tool {
         let mut tool = write_file_tool();
         tool.function.parameters["properties"]["options"] = options;
