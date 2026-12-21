@@ -33,6 +33,7 @@ pub(crate) struct SpecKey {
     p_min: Option<u32>,
     n_gpu_layers: Option<u32>,
     main_gpu: Option<u32>,
+    probabilistic: bool,
 }
 
 impl SpecKey {
@@ -45,6 +46,7 @@ impl SpecKey {
             p_min: cfg.p_min.map(f32::to_bits),
             n_gpu_layers: cfg.n_gpu_layers,
             main_gpu: cfg.main_gpu,
+            probabilistic: cfg.probabilistic(),
         }
     }
 }
@@ -532,6 +534,56 @@ mod tests {
         );
         assert!(slot.is_empty());
         assert_eq!(bypass("", false), None, "on by default");
+    }
+
+    /// `speculative.probabilistic` changes how the drafter samples, so a kept pair made with
+    /// the other value is not reused. Unset and `false` are the same setting.
+    #[test]
+    fn probabilistic_is_part_of_the_kept_context_key() {
+        let off = key(r#", "speculative": {"type": "mtp"}"#);
+        let off_explicit = key(r#", "speculative": {"type": "mtp", "probabilistic": false}"#);
+        let on = key(r#", "speculative": {"type": "mtp", "probabilistic": true}"#);
+        assert_eq!(off, off_explicit);
+        assert_ne!(off, on);
+    }
+
+    /// reuse / Changing the speculative type releases the kept context
+    #[test]
+    fn changing_the_speculative_type_releases_the_kept_context() {
+        let spec = |kind: &str| {
+            format!(r#", "speculative": {{"type": "{kind}", "model": "/models/draft.gguf"}}"#)
+        };
+        let (mtp, dflash, dflash2) = (
+            key(&spec("mtp")),
+            key(&spec("dflash")),
+            key(&spec("dflash2")),
+        );
+        // Everything but the type is equal, so the type alone tells the keys apart.
+        assert_ne!(mtp, dflash);
+        assert_ne!(dflash, dflash2);
+        assert_ne!(mtp, dflash2);
+        // The documented alias is the same type.
+        assert_eq!(dflash, key(&spec("draft-dflash")));
+
+        let log = Log::default();
+        let mut slot = ModelSlot::<Logged, Logged>::default();
+        let acquire = |slot: &mut ModelSlot<Logged, Logged>, key: &ContextKey| {
+            slot.pair()
+                .acquire(key, None, || create(&log, 8192))
+                .unwrap()
+                .1
+        };
+        assert!(acquire(&mut slot, &dflash), "the first pair is created");
+        assert!(!acquire(&mut slot, &dflash), "the same type reuses it");
+        assert!(
+            acquire(&mut slot, &dflash2),
+            "another type creates a new pair"
+        );
+        assert_eq!(
+            *log.borrow(),
+            ["context created", "context dropped", "context created"],
+            "the kept pair is released before the new one is created"
+        );
     }
 
     /// reuse / Switching speculative decoding on or off

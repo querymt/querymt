@@ -60,7 +60,7 @@ fn generate_streaming_with_tools_inner<'m>(
         ctx: mm_ctx,
         bitmaps,
     } = media;
-    if cfg.speculative.is_some() && bitmaps.is_empty() {
+    if cfg.speculative.is_some() {
         let params = SamplingParams::from_config(cfg, temperature);
         let sampler = build_request_sampler(model, cfg, result, &params)?;
         let mut text = String::new();
@@ -70,13 +70,14 @@ fn generate_streaming_with_tools_inner<'m>(
         let content_live = stream_state.content_is_call_free();
         let mut reasoning = result.reasoning_counter();
         let gone = consumer_gone(tx);
-        let stats = crate::mtp::run_mtp(
+        let stats = crate::speculative::run_speculative(
             models,
             cfg,
-            crate::mtp::MtpRequest {
+            crate::speculative::SpeculativeRequest {
                 prompt: &result.prompt,
                 limits,
                 sampler: Some(sampler),
+                media,
             },
             slot,
             Cancel::with_probe(&gone),

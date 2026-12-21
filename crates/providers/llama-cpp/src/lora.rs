@@ -478,7 +478,7 @@ mod tests {
     fn adapter_applies_to_tool_call_multimodal_and_speculative_generation() {
         let sources = [
             ("generation.rs", include_str!("generation.rs")),
-            ("mtp.rs", include_str!("mtp.rs")),
+            ("speculative.rs", include_str!("speculative.rs")),
             ("multimodal.rs", include_str!("multimodal.rs")),
             ("provider.rs", include_str!("provider.rs")),
             ("context.rs", include_str!("context.rs")),
@@ -503,10 +503,10 @@ mod tests {
         }
         // The one context created without LoRA is the MTP draft: the draft head was not
         // trained with the adapter, and the target verifies every draft token. It is linked
-        // to its target with `LinkedContexts::new`, and only `mtp.rs` may do that.
+        // to its target with `LinkedContexts::new`, and only `speculative.rs` may do that.
         for (name, text) in &sources {
             let linked = text.matches("LinkedContexts::new(").count();
-            let allowed = usize::from(*name == "mtp.rs");
+            let allowed = usize::from(*name == "speculative.rs");
             assert_eq!(
                 linked, allowed,
                 "{name} creates a linked context without LoRA"
@@ -519,7 +519,7 @@ mod tests {
         assert_eq!(count("generation.rs", "new_target_context("), 2);
         assert_eq!(count("tools/prefill.rs", "new_target_context("), 1);
         assert_eq!(count("text_context.rs", "new_target_context("), 1);
-        assert_eq!(count("mtp.rs", "new_target_context("), 1);
+        assert_eq!(count("speculative.rs", "new_target_context("), 1);
 
         // Other source files must not create contexts either.
         let src = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src");

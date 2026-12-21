@@ -473,17 +473,18 @@ fn generate_inner<'a, 'm>(
     } = media;
     let preserved_tokens = reply.map_or(&[][..], |reply| reply.preserved_tokens.as_slice());
     let mut reasoning = reply.map(ChatTemplateResult::reasoning_counter);
-    if cfg.speculative.is_some() && bitmaps.is_empty() {
+    if cfg.speculative.is_some() {
         let mut output = String::new();
         let mut decoder = encoding_rs::UTF_8.new_decoder();
         let preserved = preserved_token_set(model, preserved_tokens);
-        let stats = crate::mtp::run_mtp(
+        let stats = crate::speculative::run_speculative(
             models,
             cfg,
-            crate::mtp::MtpRequest {
+            crate::speculative::SpeculativeRequest {
                 prompt,
                 limits,
                 sampler: None,
+                media,
             },
             slot,
             Cancel::never(),
@@ -509,9 +510,6 @@ fn generate_inner<'a, 'm>(
             },
             termination: stats.termination,
         });
-    }
-    if cfg.speculative.is_some() && !bitmaps.is_empty() {
-        log::warn!("MTP is disabled for multimodal requests");
     }
     let backend = llama_backend()?;
 
@@ -786,19 +784,20 @@ fn generate_streaming_inner<'a, 'm>(
         ctx: mm_ctx,
         bitmaps,
     } = media;
-    if cfg.speculative.is_some() && bitmaps.is_empty() {
+    if cfg.speculative.is_some() {
         let mut stream_state = result.streaming_state();
         let mut reasoning = result.reasoning_counter();
         let mut decoder = encoding_rs::UTF_8.new_decoder();
         let preserved = preserved_token_set(model, &result.preserved_tokens);
         let gone = consumer_gone(tx);
-        let stats = crate::mtp::run_mtp(
+        let stats = crate::speculative::run_speculative(
             models,
             cfg,
-            crate::mtp::MtpRequest {
+            crate::speculative::SpeculativeRequest {
                 prompt: &result.prompt,
                 limits,
                 sampler: None,
+                media,
             },
             slot,
             // The consumer is checked before and during each prompt batch.

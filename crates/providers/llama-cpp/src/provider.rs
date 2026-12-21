@@ -3,7 +3,7 @@ use crate::chat_format::ParsedFormat;
 use crate::common_chat::ChatTemplateResult;
 use crate::config::{
     CpuExperts, DEFAULT_MAX_TOKENS, FittedContext, LazyMode, LlamaCppConfig, LlamaCppLogMode,
-    LoadMode, SpeculativeConfig, SplitMode, parse_override_tensor,
+    LoadMode, SpeculativeConfig, SpeculativeType, SplitMode, parse_override_tensor,
 };
 use crate::context::{ContextSettings, estimate_context_memory};
 use crate::generation::{
@@ -197,6 +197,9 @@ pub(crate) struct ModelCacheKey {
     pub mtp_model_path: Option<PathBuf>,
     /// Sidecar GPU layers.
     pub mtp_n_gpu_layers: Option<u32>,
+    /// The speculative type the sidecar is loaded for: MTP layers are loaded only for `mtp`,
+    /// so an MTP load and a DFlash load of the same file are not the same model.
+    pub sidecar_kind: SpeculativeType,
     /// Resolved adapter paths in config order. Scales are deliberately not
     /// part of the key: they are applied per generation.
     pub lora_paths: Box<[PathBuf]>,
@@ -454,17 +457,20 @@ fn target_model_params(
 /// read and held apply (`load_mode`, `no_host`, `check_tensors`, `repack`): lazy mode, tensor
 /// overrides, expert placement and shards describe the target's files.
 ///
-/// The MTP layers are loaded, as llama.cpp's `common` does for every model of an MTP run:
-/// a sidecar is only ever a draft, and some architectures (NemoChonk) refuse to load an
-/// MTP-only file without them.
+/// For an MTP run the MTP layers are loaded, as llama.cpp's `common` does for every model of
+/// an MTP run: a sidecar is only ever a draft, and some architectures (NemoChonk) refuse to
+/// load an MTP-only file without them. A DFlash draft is loaded without them, as llama.cpp's
+/// `common_model_params_to_llama` does for `draft-dflash`.
 fn sidecar_model_params(
     placement: &ResolvedPlacement,
     n_gpu_layers: Option<u32>,
     load: &LoadOptions,
+    kind: SpeculativeType,
 ) -> Result<LlamaModelParams, LLMError> {
-    let mut params = load
-        .apply_file_options(LlamaModelParams::default())
-        .with_load_mtp(true);
+    let mut params = load.apply_file_options(LlamaModelParams::default());
+    if kind == SpeculativeType::Mtp {
+        params = params.with_load_mtp(true);
+    }
     if let Some(n) = n_gpu_layers {
         params = params.with_n_gpu_layers(n);
     }
@@ -579,8 +585,8 @@ fn bundled_mtp_n_max(cfg: &LlamaCppConfig) -> Option<u32> {
         .as_ref()
         .filter(|speculative| speculative.uses_bundled_mtp())
         // An invalid value is rejected where the provider is built.
-        .and_then(|speculative| speculative.params().ok())
-        .and_then(|params| u32::try_from(params.n_max).ok())
+        .and_then(|speculative| speculative.params(None).ok())
+        .and_then(|(params, _)| u32::try_from(params.n_max()).ok())
 }
 
 /// Settings of a MoE cache fit (`moe_cache_fit = true`): every input it measures or keeps, so
@@ -915,9 +921,12 @@ fn fit_inputs(
     let mtp = bundled_mtp.then(|| {
         (
             LlamaModelParams::default().with_load_mtp(true),
-            settings
-                .context
-                .mtp_draft_params(cparams.n_ctx(), cparams.n_batch()),
+            settings.context.draft_params(
+                SpeculativeType::Mtp,
+                cparams.n_ctx(),
+                cparams.n_batch(),
+                0,
+            ),
         )
     });
     Some(FitInputs { paths, mtp })
@@ -1038,7 +1047,7 @@ fn settle_fit(
 
 /// The bundled-MTP draft as the layer fit measures it: a context on the target's weights
 /// (`shares_model`) that generation creates linked to the target context (`LinkedContexts` in
-/// `mtp.rs`), so llama.cpp may count the larger of the two compute buffers once
+/// `speculative.rs`), so llama.cpp may count the larger of the two compute buffers once
 /// (`shares_compute`). Where the two contexts cannot share, llama.cpp counts both.
 #[cfg(feature = "common")]
 fn mtp_extra_model<'a>(
@@ -1312,6 +1321,10 @@ fn cache_key(
             .as_ref()
             .and_then(|m| m.n_gpu_layers)
             .or(cfg.n_gpu_layers),
+        sidecar_kind: cfg
+            .speculative
+            .as_ref()
+            .map_or(SpeculativeType::Mtp, |m| m.kind),
         lora_paths: lora_paths.into(),
         text_only: cfg.text_only.unwrap_or(false),
         projector_revision: cfg
@@ -1495,9 +1508,16 @@ fn load_models(
             LlamaModel::load_from_file(
                 backend,
                 path,
-                &sidecar_model_params(&key.placement, key.mtp_n_gpu_layers, &key.load)?,
+                &sidecar_model_params(
+                    &key.placement,
+                    key.mtp_n_gpu_layers,
+                    &key.load,
+                    key.sidecar_kind,
+                )?,
             )
-            .map_err(|e| LLMError::ProviderError(format!("Failed to load MTP sidecar: {e}")))?,
+            .map_err(|e| {
+                LLMError::ProviderError(format!("Failed to load {} sidecar: {e}", key.sidecar_kind))
+            })?,
         )),
         None => None,
     };
@@ -2481,14 +2501,19 @@ mod tests {
     }
 
     fn speculative(model: Option<&str>) -> Option<SpeculativeConfig> {
+        speculative_of(SpeculativeType::Mtp, model)
+    }
+
+    fn speculative_of(kind: SpeculativeType, model: Option<&str>) -> Option<SpeculativeConfig> {
         Some(SpeculativeConfig {
-            kind: SpeculativeType::Mtp,
+            kind,
             model: model.map(str::to_string),
             n_max: None,
             n_min: None,
             p_min: None,
             n_gpu_layers: None,
             main_gpu: None,
+            probabilistic: None,
         })
     }
 
@@ -2551,7 +2576,9 @@ mod tests {
     #[test]
     fn sidecar_params_never_split() {
         let p = placement_for(r#""tensor_split":[3,1],"split_mode":"layer""#);
-        let params = sidecar_model_params(&p, Some(7), &LoadOptions::default()).unwrap();
+        let params =
+            sidecar_model_params(&p, Some(7), &LoadOptions::default(), SpeculativeType::Mtp)
+                .unwrap();
         assert!(params.tensor_split().is_empty(), "sidecar is not split");
         assert_eq!(params.n_gpu_layers(), 7);
         assert!(params.load_mtp(), "a sidecar is loaded with its MTP layers");
@@ -2567,6 +2594,7 @@ mod tests {
             load_mtp: false,
             mtp_model_path: None,
             mtp_n_gpu_layers: None,
+            sidecar_kind: SpeculativeType::Mtp,
             lora_paths: Box::default(),
             load: LoadOptions::default(),
             shard_paths: Box::default(),
@@ -2719,6 +2747,7 @@ mod tests {
             load_mtp: false,
             mtp_model_path: None,
             mtp_n_gpu_layers: None,
+            sidecar_kind: SpeculativeType::Mtp,
             lora_paths: Box::default(),
             load: LoadOptions::default(),
             shard_paths: Box::default(),
@@ -2967,6 +2996,20 @@ mod tests {
             Some(Path::new("/models/draft.gguf"))
         );
         assert!(!key.load_mtp, "a sidecar replaces the bundled tensors");
+        assert_eq!(key.sidecar_kind, SpeculativeType::Mtp);
+        // The same file loaded for DFlash is another load: `load_mtp` differs.
+        let mut dflash = cfg.clone();
+        dflash.speculative = speculative_of(SpeculativeType::Dflash2, Some("/models/draft.gguf"));
+        let dflash_key = cache_key(
+            &dflash,
+            Path::new("/path/to/model.gguf"),
+            Some(Path::new("/models/draft.gguf")),
+            &[],
+            &[],
+            ResolvedPlacement::default(),
+        );
+        assert_eq!(dflash_key.sidecar_kind, SpeculativeType::Dflash2);
+        assert_ne!(key, dflash_key, "the kind is part of the key");
         // The sidecar follows the target's layer count unless it sets its own.
         assert_eq!(key.mtp_n_gpu_layers, Some(20));
 
@@ -3088,6 +3131,111 @@ mod tests {
             super::LlamaCppProvider::resolve_sidecar_path(&cfg, &fetch).unwrap(),
             None
         );
+    }
+
+    /// llama-cpp-speculative-decoding / DFlash target loads without MTP tensors
+    #[test]
+    fn dflash_target_loads_without_mtp_tensors() {
+        let p = ResolvedPlacement::default();
+        for kind in [SpeculativeType::Dflash, SpeculativeType::Dflash2] {
+            let mut cfg = base_config();
+            cfg.speculative = speculative_of(kind, Some("/models/draft.gguf"));
+            assert!(!bundled_mtp_requested(&cfg), "{kind}: no bundled MTP");
+            let key = key_for(&cfg, &[]);
+            assert!(!key.load_mtp, "{kind}: the key does not load MTP layers");
+            let target = target_model_params(&p, None, key.load_mtp, &key.load).unwrap();
+            assert!(!target.load_mtp(), "{kind}: the target loads without MTP");
+            let sidecar = sidecar_model_params(&p, None, &key.load, key.sidecar_kind).unwrap();
+            assert!(!sidecar.load_mtp(), "{kind}: the sidecar loads without MTP");
+        }
+        // An MTP sidecar keeps its MTP layers.
+        let mtp =
+            sidecar_model_params(&p, None, &LoadOptions::default(), SpeculativeType::Mtp).unwrap();
+        assert!(mtp.load_mtp());
+        // The target of a bundled-MTP config does load them, so the check is not vacuous.
+        let mut cfg = base_config();
+        cfg.speculative = speculative(None);
+        let key = key_for(&cfg, &[]);
+        assert!(key.load_mtp);
+        assert!(
+            target_model_params(&p, None, key.load_mtp, &key.load)
+                .unwrap()
+                .load_mtp()
+        );
+    }
+
+    /// llama-cpp-speculative-decoding / DFlash sidecar skips the fit
+    #[test]
+    fn dflash_sidecar_skips_the_fit() {
+        for kind in [SpeculativeType::Dflash, SpeculativeType::Dflash2] {
+            let mut cfg = base_config();
+            cfg.speculative = speculative_of(kind, Some("/models/draft.gguf"));
+            assert_eq!(
+                super::fit_skip_reason(&cfg, &ResolvedPlacement::default()),
+                Some("a speculative sidecar model is configured"),
+                "{kind}"
+            );
+            assert!(fit_settings(&cfg, &ResolvedPlacement::default()).is_none());
+            assert!(matches!(
+                offload(&cfg, &ResolvedPlacement::default()),
+                Offload::Fixed(None)
+            ));
+            let warning = missing_context_size_warning(&cfg, &ResolvedPlacement::default())
+                .expect("a warning");
+            assert!(
+                warning.contains("a speculative sidecar model is configured"),
+                "{kind}: {warning}"
+            );
+        }
+    }
+
+    /// hf-gguf-model-resolution / DFlash draft reference fetched like the model
+    #[test]
+    fn dflash_draft_reference_fetched_like_the_model() {
+        use querymt_provider_common::{HfModelRef, HfSelector, resolve_hf_model};
+        use std::cell::RefCell;
+
+        let requested = RefCell::new(Vec::new());
+        let resolved = RefCell::new(Vec::new());
+        let mut cfg = base_config();
+        cfg.revision = Some("29b3d2c3".to_string());
+        cfg.speculative = speculative_of(
+            SpeculativeType::Dflash2,
+            Some("hf:owner/draft-GGUF:dflash2/draft-Q8_0.gguf"),
+        );
+        let revision = cfg.revision.clone();
+        // What the provider's fetch does, minus the download: it resolves the reference at the
+        // configured revision. A file reference at a revision is never sent to Hugging Face,
+        // so an unpinned or tag request would fail here instead of resolving.
+        let fetch = |model: &HfModelRef| {
+            requested.borrow_mut().push(model.clone());
+            let files = resolve_hf_model(model, false, revision.as_deref())?;
+            resolved.borrow_mut().push(files);
+            Ok(PathBuf::from("/cache/dflash2/draft-Q8_0.gguf"))
+        };
+
+        let path = super::LlamaCppProvider::resolve_sidecar_path(&cfg, &fetch).unwrap();
+        assert_eq!(
+            path.as_deref(),
+            Some(Path::new("/cache/dflash2/draft-Q8_0.gguf"))
+        );
+        assert_eq!(
+            requested.borrow().clone(),
+            vec![HfModelRef {
+                repo: "owner/draft-GGUF".to_string(),
+                selector: HfSelector::File("dflash2/draft-Q8_0.gguf".to_string()),
+            }],
+            "exactly the named file is requested, and never as a tag"
+        );
+        let resolved = resolved.borrow();
+        assert_eq!(resolved.len(), 1);
+        assert_eq!(resolved[0].repo, "owner/draft-GGUF");
+        assert_eq!(resolved[0].revision.as_deref(), Some("29b3d2c3"));
+        assert_eq!(resolved[0].files, ["dflash2/draft-Q8_0.gguf"]);
+
+        // A draft given by tag cannot be pinned to a revision: it is refused, not resolved.
+        cfg.speculative = speculative_of(SpeculativeType::Dflash2, Some("owner/draft-GGUF:Q8_0"));
+        assert!(super::LlamaCppProvider::resolve_sidecar_path(&cfg, &fetch).is_err());
     }
 
     // ---- load options, shards, MoE cache and the MTP fit ----
@@ -3213,7 +3361,13 @@ mod tests {
             cpu_experts: CpuExperts::All,
             ..overrides(&[("token_embd", "CPU")])
         };
-        let params = sidecar_model_params(&ResolvedPlacement::default(), None, &load).unwrap();
+        let params = sidecar_model_params(
+            &ResolvedPlacement::default(),
+            None,
+            &load,
+            SpeculativeType::Mtp,
+        )
+        .unwrap();
         assert_eq!(params.load_mode(), LlamaLoadMode::Mlock);
         assert!(params.no_host());
         assert!(params.check_tensors());
@@ -3223,7 +3377,13 @@ mod tests {
     }
 
     fn sidecar_with(load: &LoadOptions) -> llama_cpp_2::model::params::LlamaModelParams {
-        sidecar_model_params(&ResolvedPlacement::default(), None, load).unwrap()
+        sidecar_model_params(
+            &ResolvedPlacement::default(),
+            None,
+            load,
+            SpeculativeType::Mtp,
+        )
+        .unwrap()
     }
 
     fn load_of(edit: impl FnOnce(&mut LlamaCppConfig)) -> LoadOptions {
@@ -3874,7 +4034,7 @@ mod tests {
             assert_eq!(settings.mtp_n_max, Some(n_max));
             let fit = super::fit_context_params(&settings).unwrap();
             let run = crate::context::ContextSettings::from_config(&cfg)
-                .mtp_target_params(std::num::NonZeroU32::new(16_384).unwrap(), n_max)
+                .mtp_target_params(std::num::NonZeroU32::new(16_384).unwrap(), n_max, false)
                 .unwrap();
             assert_eq!(fit.n_ctx(), run.n_ctx(), "n_max {n_max}");
             assert_eq!(fit.n_batch(), run.n_batch(), "n_max {n_max}");
@@ -4087,6 +4247,7 @@ mod moe_cache_fit_tests {
             p_min: None,
             n_gpu_layers: None,
             main_gpu: None,
+            probabilistic: None,
         })
     }
 
@@ -4673,7 +4834,7 @@ mod moe_cache_fit_tests {
         assert_eq!(settings.n_ubatch(4096, false), 2048);
         // The MTP target context too, and the thread counts of target contexts.
         let mtp = settings
-            .mtp_target_params(std::num::NonZeroU32::new(65_536).unwrap(), 3)
+            .mtp_target_params(std::num::NonZeroU32::new(65_536).unwrap(), 3, false)
             .unwrap();
         assert_eq!(mtp.n_ubatch(), 2048);
         assert_eq!(cfg.target_n_threads(), Some(3));
@@ -4697,7 +4858,7 @@ mod moe_cache_fit_tests {
             c.n_batch = Some(4);
         });
         let mtp = ContextSettings::from_config(&cfg)
-            .mtp_target_params(std::num::NonZeroU32::new(65_536).unwrap(), 15)
+            .mtp_target_params(std::num::NonZeroU32::new(65_536).unwrap(), 15, false)
             .unwrap();
         assert_eq!(mtp.n_batch(), 16, "n_max + 1");
         assert_eq!(
@@ -4754,7 +4915,12 @@ mod moe_cache_fit_tests {
     fn draft_context_has_no_fitted_cache() {
         let cfg = fitted_cfg(|c| c.speculative = bundled_mtp());
         let settings = ContextSettings::from_config(&cfg);
-        let draft = settings.mtp_draft_params(std::num::NonZeroU32::new(8192), 4096);
+        let draft = settings.draft_params(
+            SpeculativeType::Mtp,
+            std::num::NonZeroU32::new(8192),
+            4096,
+            3,
+        );
         assert_eq!(draft.moe_cache_size(), 0);
         assert_eq!(draft.n_ubatch(), 512, "not the fitted ubatch");
         assert_eq!(
@@ -4969,6 +5135,7 @@ mod live_tests {
                 p_min: None,
                 n_gpu_layers: None,
                 main_gpu: None,
+                probabilistic: None,
             }),
             ..base
         });

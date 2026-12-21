@@ -17,7 +17,10 @@ fn test_config_schema_generation() {
     assert!(adapter["scale"].is_object());
     let schema_json = serde_json::to_string(schema).unwrap();
     assert!(schema_json.contains("mtp"));
-    assert!(!schema_json.contains("draft-dflash"));
+    assert!(schema_json.contains("dflash"));
+    assert!(schema_json.contains("dflash2"));
+    assert!(schema_json.contains("probabilistic"));
+    assert!(!schema_json.contains("eagle3"));
 }
 
 #[test]
@@ -84,6 +87,7 @@ fn test_speculative_config_serialization() {
         p_min: Some(0.0),
         n_gpu_layers: None,
         main_gpu: None,
+        probabilistic: None,
     };
 
     let json = serde_json::to_value(&speculative).unwrap();
@@ -104,11 +108,24 @@ fn test_speculative_config_requires_supported_type() {
     assert!(serde_json::from_value::<SpeculativeConfig>(serde_json::json!({"n_max": 3})).is_err());
     assert!(
         serde_json::from_value::<SpeculativeConfig>(serde_json::json!({
-            "type": "draft-dflash",
+            "type": "eagle3",
             "model": "draft.gguf"
         }))
         .is_err()
     );
+    for (spelling, kind) in [
+        ("draft-dflash", SpeculativeType::Dflash),
+        ("dflash", SpeculativeType::Dflash),
+        ("draft-dflash2", SpeculativeType::Dflash2),
+        ("dflash2", SpeculativeType::Dflash2),
+    ] {
+        let parsed: SpeculativeConfig = serde_json::from_value(serde_json::json!({
+            "type": spelling,
+            "model": "draft.gguf"
+        }))
+        .unwrap();
+        assert_eq!(parsed.kind, kind, "{spelling}");
+    }
 }
 
 #[test]

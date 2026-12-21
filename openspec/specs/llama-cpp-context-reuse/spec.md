@@ -198,7 +198,7 @@ When the consumer of a streaming request goes away, the provider SHALL stop befo
 - **THEN** the request returns the error, and the next request reports `cache_read = 0`
 
 ### Requirement: Speculative decoding reuses with its draft state
-A request with speculative decoding (`speculative.type = "mtp"`) SHALL reuse under the same rules. The target and the draft state SHALL be kept, checkpointed and restored together, so that after preparation both stand at the same position. Draft tokens the target rejected SHALL NOT remain in the kept state.
+A request with speculative decoding (any `speculative.type`: `mtp`, `dflash` or `dflash2`) SHALL reuse under the same rules. The target and the draft state SHALL be kept, checkpointed and restored together, so that after preparation both stand at the same position. Draft tokens the target rejected SHALL NOT remain in the kept state.
 
 #### Scenario: Speculative request continues a conversation
 - **GIVEN** a completed speculative request with a prompt of 8,238 tokens
@@ -216,4 +216,13 @@ A request with speculative decoding (`speculative.type = "mtp"`) SHALL reuse und
 
 #### Scenario: Switching speculative decoding on or off
 - **WHEN** a request with `speculative` follows one without it on the same model, or the other way round
+- **THEN** the kept context is released and the whole prompt is processed
+
+#### Scenario: DFlash request continues a conversation
+- **GIVEN** a completed request with `speculative = { type = "dflash", model = <a DFlash draft> }`
+- **WHEN** the next request's prompt starts with that request's prompt and reply
+- **THEN** it reports the shared tokens as `cache_read`, and its reply equals the reply of the same request run without a kept context at temperature 0
+
+#### Scenario: Changing the speculative type releases the kept context
+- **WHEN** a request with `speculative.type = "dflash"` follows one with `speculative.type = "mtp"` on the same target model
 - **THEN** the kept context is released and the whole prompt is processed

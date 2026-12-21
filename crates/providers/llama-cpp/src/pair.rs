@@ -13,7 +13,7 @@
 use crate::reuse::{AbortProbe, ContextOps, Kept};
 use llama_cpp_2::context::LlamaContext;
 use llama_cpp_2::llama_batch::LlamaBatch;
-use llama_cpp_2::speculative::MtpSpeculative;
+use llama_cpp_2::speculative::Speculative;
 use llama_cpp_2::token::LlamaToken;
 
 /// What the pair is made of: two contexts and the speculative object that ties them.
@@ -159,13 +159,13 @@ pub(crate) fn finish_run<P: PairParts>(kept: &mut Kept<Pair<P>>) -> bool {
 
 /// The real pair: the speculative object, which owns the target and the draft context.
 pub(crate) struct SpecPair<'m> {
-    pub(crate) spec: MtpSpeculative<'m>,
+    pub(crate) spec: Speculative<'m>,
     /// The speculative state of the pair when it was created.
     initial_spec: Option<Vec<u8>>,
 }
 
 impl<'m> SpecPair<'m> {
-    pub(crate) fn new(mut spec: MtpSpeculative<'m>) -> Self {
+    pub(crate) fn new(mut spec: Speculative<'m>) -> Self {
         let initial_spec = match spec.state() {
             Ok(state) => state,
             Err(err) => {
