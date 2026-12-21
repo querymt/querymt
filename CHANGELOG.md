@@ -4,6 +4,20 @@
 
 ### Added
 
+- **llama.cpp provider: DFlash speculative decoding.** `speculative.type`
+  accepts `dflash` and `dflash2` (and llama.cpp's `draft-dflash` and
+  `draft-dflash2`) beside `mtp`. Both need `speculative.model`, a DFlash-family
+  draft of the target (plain DFlash, DFlash2, DSpark or LiliCorr: the draft's own
+  head selects the driver); a draft of another kind, or one that does not match
+  the target, is refused with an error naming the type. `n_max` defaults to the
+  draft's block size minus one and is clamped to it. A DFlash draft is a
+  sidecar, so the memory fit is skipped. Recipes may set the types.
+- **llama.cpp provider: `speculative.probabilistic`.** With
+  `probabilistic = true` (default `false`), a sampled request (`temperature > 0`)
+  without a grammar or schema verifies its draft tokens by rejection sampling
+  against the target's distribution after the configured sampler chain, instead
+  of sample-and-match. Greedy requests and requests with a tool grammar or JSON
+  schema keep verifying by match.
 - **llama.cpp provider: `moe_cache_fit`.** `moe_cache_fit = true` (llama.cpp
   `--moe-cache-fit`) picks the MoE cache arguments from free device memory
   when the model loads: for a Mixture-of-Experts model larger than the GPU it
@@ -27,6 +41,16 @@
 
 ### Changed
 
+- **BREAKING (provider behavior): media requests use speculative decoding.**
+  A llama.cpp request with images or audio used to skip `speculative` with a
+  warning ("MTP is disabled for multimodal requests"); it now runs the
+  configured speculative decoding in a context pair of its own, which is not
+  kept, so the next request starts from an empty cache.
+- **BREAKING (Rust API of `qmt-llama-cpp`): `SpeculativeType` and
+  `SpeculativeConfig`.** `SpeculativeType` gains `Dflash` and `Dflash2`, so an
+  exhaustive `match` must handle them, and `SpeculativeConfig` gains the field
+  `probabilistic`, so a struct literal must set it. The crate now builds against
+  llama.cpp b13568 (`llama-cpp-2` branch `chore/b13568`).
 - **BREAKING (provider behavior): MTP fit.** The llama.cpp provider's layer fit
   now measures a bundled-MTP draft linked to its target context, as generation
   creates it, and counts compute buffers the two can share once. A fitted

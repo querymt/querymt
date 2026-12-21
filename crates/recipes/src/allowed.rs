@@ -369,6 +369,18 @@ mod tests {
         assert!(text.contains("config.speculative"), "{text}");
     }
 
+    /// A DFlash type takes its draft from `model.draft` like `mtp` does.
+    #[test]
+    fn draft_model_with_dflash2_type_accepted() {
+        for kind in ["dflash", "dflash2"] {
+            let recipe = Recipe::parse(&format!(
+                "format = 1\nid = \"r\"\ntitle = \"R\"\n[provider]\nfactory = \"llama_cpp\"\n[model]\nref = \"hf:o/r:m.gguf\"\ndraft = \"hf:o/r:d.gguf\"\n[config]\nspeculative = {{ type = \"{kind}\" }}\n"
+            ))
+            .unwrap_or_else(|e| panic!("{kind}: {e}"));
+            assert!(recipe.config.contains_key("speculative"), "{kind}");
+        }
+    }
+
     #[test]
     fn system_prompt_refused() {
         let error = recipe_with_config("[config]\nsystem = \"You are...\"\n").unwrap_err();

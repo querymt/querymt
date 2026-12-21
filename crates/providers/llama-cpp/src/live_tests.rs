@@ -69,6 +69,7 @@ fn config(model: String, cache_prompt: bool, speculative: bool) -> LlamaCppConfi
             p_min: None,
             n_gpu_layers: None,
             main_gpu: None,
+            probabilistic: None,
         }),
         ..Default::default()
     }
@@ -732,5 +733,405 @@ fn live_inkling_streams_a_tool_call() {
             !thinking.contains(marker) && !text.contains(marker),
             "{marker} leaked"
         );
+    }
+}
+
+/// Live checks of the speculative types, probabilistic verification and media requests (the
+/// change `add-dflash-speculative`). They need models, set by these variables:
+///
+/// ```text
+/// QMT_LLAMA_DFLASH_TARGET   target model of the DFlash drafts
+/// QMT_LLAMA_DFLASH_MODEL    a plain DFlash draft of that target
+/// QMT_LLAMA_DFLASH2_MODEL   a DFlash2 draft of that target
+/// QMT_LLAMA_REUSE_MTP_MODEL a model with MTP tensors (probabilistic checks)
+/// QMT_LLAMA_VISION_MTP_MODEL / QMT_LLAMA_VISION_MTP_MMPROJ  a vision model with MTP tensors
+///
+/// QMT_RUN_LIVE_LLAMA_REUSE=1 QMT_LLAMA_DFLASH_TARGET=... QMT_LLAMA_DFLASH_MODEL=... \
+///   QMT_LLAMA_DFLASH2_MODEL=... QMT_LLAMA_REUSE_MODEL=... \
+///   cargo nextest run -p qmt-llama-cpp --no-default-features --features native \
+///   --run-ignored only --no-capture -E 'test(/live_speculative/)'
+/// ```
+mod live_speculative {
+    use super::*;
+    use crate::generation::OutputParams;
+    use crate::multimodal::MediaInputs;
+    use crate::reuse::Cancel;
+    use crate::speculative::{SpeculativeRequest, SpeculativeRunStats, Verify, run_speculative};
+    use crate::tools::prefill::MaxTokensSource;
+    use llama_cpp_2::model::DflashVariant;
+    use querymt::error::LLMError;
+
+    /// A config for a DFlash type: `target` with the draft `draft`.
+    pub(super) fn spec_config(
+        target: String,
+        kind: SpeculativeType,
+        draft: Option<String>,
+    ) -> LlamaCppConfig {
+        LlamaCppConfig {
+            speculative: Some(SpeculativeConfig {
+                kind,
+                model: draft,
+                n_max: None,
+                n_min: None,
+                p_min: None,
+                n_gpu_layers: None,
+                main_gpu: None,
+                probabilistic: None,
+            }),
+            // `QMT_LLAMA_LIVE_LOG=1` shows llama.cpp's own messages, for a load that fails.
+            log: std::env::var_os("QMT_LLAMA_LIVE_LOG")
+                .map(|_| crate::config::LlamaCppLogMode::Stderr),
+            ..config(target, true, false)
+        }
+    }
+
+    /// Run the speculative loop on `provider` for a plain prompt, and return what it reports
+    /// and the tokens it delivered.
+    pub(super) fn run(
+        provider: &LlamaCppProvider,
+        cfg: &LlamaCppConfig,
+        temperature: Option<f32>,
+    ) -> (Result<SpeculativeRunStats, LLMError>, Vec<i32>) {
+        let mut delivered = Vec::new();
+        let result = run_speculative(
+            provider.models(),
+            cfg,
+            SpeculativeRequest {
+                prompt: "The first ten prime numbers are: 2, 3, 5, 7,",
+                limits: OutputParams {
+                    max_tokens: 48,
+                    max_tokens_source: MaxTokensSource::Request,
+                    temperature,
+                },
+                sampler: None,
+                media: MediaInputs::default(),
+            },
+            None,
+            Cancel::never(),
+            |token| {
+                delivered.push(token.0);
+                Ok(None)
+            },
+        );
+        (result, delivered)
+    }
+
+    fn invalid(result: Result<SpeculativeRunStats, LLMError>) -> String {
+        match result {
+            Err(LLMError::InvalidRequest(msg)) => msg,
+            other => panic!("expected an invalid-request error, got {other:?}"),
+        }
+    }
+
+    /// llama-cpp-speculative-decoding / Non-DFlash draft rejected
+    #[test]
+    #[ignore = "needs QMT_RUN_LIVE_LLAMA_REUSE=1, QMT_LLAMA_DFLASH_TARGET and QMT_LLAMA_REUSE_MODEL"]
+    fn non_dflash_draft_rejected() {
+        if !gate() {
+            return;
+        }
+        let target = model("QMT_LLAMA_DFLASH_TARGET");
+        let draft = model("QMT_LLAMA_REUSE_MODEL");
+        let cfg = spec_config(target, SpeculativeType::Dflash, Some(draft));
+        let provider = LlamaCppProvider::new(cfg.clone()).expect("provider");
+        let (result, delivered) = run(&provider, &cfg, Some(0.0));
+        let msg = invalid(result);
+        eprintln!("{msg}");
+        assert!(
+            msg.contains("\"dflash\"") && msg.contains("found draft type none"),
+            "{msg}"
+        );
+        assert!(delivered.is_empty(), "no output token is produced");
+    }
+
+    /// llama-cpp-speculative-decoding / DFlash draft for dflash2 rejected
+    #[test]
+    #[ignore = "needs QMT_RUN_LIVE_LLAMA_REUSE=1, QMT_LLAMA_DFLASH_TARGET and QMT_LLAMA_DFLASH_MODEL"]
+    fn dflash_draft_for_dflash2_rejected() {
+        if !gate() {
+            return;
+        }
+        let target = model("QMT_LLAMA_DFLASH_TARGET");
+        let draft = model("QMT_LLAMA_DFLASH_MODEL");
+        let cfg = spec_config(target, SpeculativeType::Dflash2, Some(draft));
+        let provider = LlamaCppProvider::new(cfg.clone()).expect("provider");
+        let (result, delivered) = run(&provider, &cfg, Some(0.0));
+        let msg = invalid(result);
+        eprintln!("{msg}");
+        assert!(
+            msg.contains("\"dflash2\"") && msg.contains("found draft type dflash"),
+            "{msg}"
+        );
+        assert!(delivered.is_empty(), "no output token is produced");
+    }
+
+    /// llama-cpp-speculative-decoding / dflash runs a DFlash2 draft
+    #[test]
+    #[ignore = "needs QMT_RUN_LIVE_LLAMA_REUSE=1, QMT_LLAMA_DFLASH_TARGET and QMT_LLAMA_DFLASH2_MODEL"]
+    fn dflash_runs_a_dflash2_draft() {
+        if !gate() {
+            return;
+        }
+        let target = model("QMT_LLAMA_DFLASH_TARGET");
+        let draft = model("QMT_LLAMA_DFLASH2_MODEL");
+        let cfg = spec_config(target, SpeculativeType::Dflash, Some(draft));
+        let provider = LlamaCppProvider::new(cfg.clone()).expect("provider");
+        let (result, delivered) = run(&provider, &cfg, Some(0.0));
+        let stats = result.expect("speculative run");
+        eprintln!("{stats:?}");
+        assert_eq!(stats.driver, Some(DflashVariant::Dflash2));
+        assert_eq!(stats.kind, SpeculativeType::Dflash);
+        assert!(stats.rounds >= 1, "{stats:?}");
+        assert!(!delivered.is_empty(), "tokens were generated");
+    }
+
+    /// `dflash` and `dflash2` both run a plain DFlash draft: its head selects the driver, and the
+    /// debug summary names it.
+    #[test]
+    #[ignore = "needs QMT_RUN_LIVE_LLAMA_REUSE=1, QMT_LLAMA_DFLASH_TARGET and QMT_LLAMA_DFLASH_MODEL"]
+    fn dflash_runs_a_plain_dflash_draft() {
+        if !gate() {
+            return;
+        }
+        let target = model("QMT_LLAMA_DFLASH_TARGET");
+        let draft = model("QMT_LLAMA_DFLASH_MODEL");
+        let cfg = spec_config(target, SpeculativeType::Dflash, Some(draft));
+        let provider = LlamaCppProvider::new(cfg.clone()).expect("provider");
+        let (result, delivered) = run(&provider, &cfg, Some(0.0));
+        let stats = result.expect("speculative run");
+        eprintln!("{stats:?}");
+        assert_eq!(stats.driver, Some(DflashVariant::Dflash));
+        assert!(stats.rounds >= 1 && stats.drafted >= 1, "{stats:?}");
+        assert!(stats.accepted <= stats.drafted);
+        assert!(!delivered.is_empty(), "tokens were generated");
+    }
+
+    /// An MTP config on the model of `QMT_LLAMA_REUSE_MTP_MODEL`, with `speculative.probabilistic`
+    /// set to `probabilistic`.
+    fn mtp_config(probabilistic: bool) -> LlamaCppConfig {
+        let mut cfg = spec_config(
+            model("QMT_LLAMA_REUSE_MTP_MODEL"),
+            SpeculativeType::Mtp,
+            None,
+        );
+        cfg.speculative
+            .as_mut()
+            .expect("speculative config")
+            .probabilistic = Some(probabilistic);
+        cfg
+    }
+
+    /// llama-cpp-speculative-decoding / Greedy request ignores probabilistic drafting
+    #[test]
+    #[ignore = "needs QMT_RUN_LIVE_LLAMA_REUSE=1 and QMT_LLAMA_REUSE_MTP_MODEL"]
+    fn greedy_request_ignores_probabilistic_drafting() {
+        if !gate() {
+            return;
+        }
+        let run_with = |probabilistic: bool| {
+            let cfg = mtp_config(probabilistic);
+            let provider = LlamaCppProvider::new(cfg.clone()).expect("provider");
+            let (result, delivered) = run(&provider, &cfg, Some(0.0));
+            (result.expect("speculative run"), delivered)
+        };
+        let (on, with) = run_with(true);
+        let (off, without) = run_with(false);
+        eprintln!("probabilistic on:  {on:?}\nprobabilistic off: {off:?}");
+        assert_eq!(on.verify, Verify::Match, "{on:?}");
+        assert_eq!(off.verify, Verify::Match, "{off:?}");
+        assert!(!with.is_empty(), "tokens were generated");
+        assert_eq!(with, without, "greedy output does not depend on the option");
+    }
+
+    /// llama-cpp-speculative-decoding / Sampled request accepts drafts by rejection
+    #[test]
+    #[ignore = "needs QMT_RUN_LIVE_LLAMA_REUSE=1 and QMT_LLAMA_REUSE_MTP_MODEL"]
+    fn sampled_request_accepts_drafts_by_rejection() {
+        if !gate() {
+            return;
+        }
+        let cfg = mtp_config(true);
+        let provider = LlamaCppProvider::new(cfg.clone()).expect("provider");
+        let (result, delivered) = run(&provider, &cfg, Some(0.8));
+        let stats = result.expect("speculative run");
+        eprintln!("{stats:?}");
+        assert_eq!(stats.verify, Verify::Rejection, "{stats:?}");
+        assert!(stats.rounds >= 1 && stats.drafted >= 1, "{stats:?}");
+        assert!(stats.accepted <= stats.drafted, "{stats:?}");
+        assert_eq!(delivered.len() as u32, stats.output_tokens);
+        assert!(!delivered.is_empty(), "tokens were generated");
+    }
+
+    /// One request, with the reasoning of the reply counted as part of it. The models of the
+    /// DFlash drafts (Qwen3.5) start with reasoning and spend the 64-token budget on it, so the
+    /// text may be empty; reasoning is output too, and greedy replies must still match.
+    fn ask_any(provider: &LlamaCppProvider, messages: &[ChatMessage]) -> (String, Usage) {
+        let output = block_on(provider.chat(&ChatCall::new(messages))).expect("chat");
+        let mut reply = output.thinking().unwrap_or_default();
+        reply.push_str(&output.text().unwrap_or_default());
+        assert!(
+            !reply.trim().is_empty(),
+            "the reply has no text or reasoning"
+        );
+        (reply, output.usage.unwrap_or_default())
+    }
+
+    /// llama-cpp-context-reuse / DFlash request continues a conversation
+    #[test]
+    #[ignore = "needs QMT_RUN_LIVE_LLAMA_REUSE=1, QMT_LLAMA_DFLASH_TARGET and QMT_LLAMA_DFLASH2_MODEL"]
+    fn dflash_request_continues_a_conversation() {
+        if !gate() {
+            return;
+        }
+        let target = model("QMT_LLAMA_DFLASH_TARGET");
+        let draft = model("QMT_LLAMA_DFLASH2_MODEL");
+        let spec = |cache: bool| LlamaCppConfig {
+            cache_prompt: Some(cache),
+            ..spec_config(target.clone(), SpeculativeType::Dflash, Some(draft.clone()))
+        };
+        let cached = LlamaCppProvider::new(spec(true)).expect("provider");
+        let (reply, first) = ask_any(&cached, &first_request());
+        let request = second_request(&reply);
+        let (second_reply, second) = ask_any(&cached, &request);
+        eprintln!("first:  {first:?}\nsecond: {second:?}");
+        assert_eq!(first.cache_read, 0);
+        assert!(second.cache_read > 0, "the second DFlash request reuses");
+        assert!(second.input_tokens < first.input_tokens);
+        let (tokens, sizes) = pair_checkpoint_sizes(&cached).expect("a kept pair");
+        eprintln!(
+            "the kept pair holds {tokens} tokens, {} checkpoints",
+            sizes.len()
+        );
+
+        // The same second request without the cache gives the same greedy reply.
+        drop(cached);
+        let plain = LlamaCppProvider::new(spec(false)).expect("provider");
+        let (without_cache, control) = ask_any(&plain, &request);
+        assert_eq!(control.cache_read, 0);
+        compare("dflash", &second_reply, &without_cache);
+    }
+
+    /// An MTP config on `QMT_LLAMA_VISION_MTP_MODEL` with its projector
+    /// `QMT_LLAMA_VISION_MTP_MMPROJ`.
+    fn vision_config() -> LlamaCppConfig {
+        LlamaCppConfig {
+            mmproj_path: Some(model("QMT_LLAMA_VISION_MTP_MMPROJ")),
+            ..spec_config(
+                model("QMT_LLAMA_VISION_MTP_MODEL"),
+                SpeculativeType::Mtp,
+                None,
+            )
+        }
+    }
+
+    /// A request with a picture: the text of `question` after the image of the fixture.
+    fn image_request(system: &str, question: &str) -> Vec<ChatMessage> {
+        use querymt::chat::{ChatInputPart, MediaKind, MediaPart, MediaSource};
+        let image = MediaPart::new(
+            MediaKind::Image,
+            Some("image/webp".parse().expect("media type")),
+            MediaSource::Inline {
+                data: include_bytes!("../tests/fixtures/lossy_128x96.webp").to_vec(),
+            },
+        )
+        .expect("inline attachment");
+        vec![
+            ChatMessage::user().text(system.to_owned()).build(),
+            ChatMessage::from_user_parts(vec![
+                ChatInputPart::attachment(image),
+                ChatInputPart::text(question),
+            ]),
+        ]
+    }
+
+    /// llama-cpp-speculative-decoding / Image request decodes speculatively
+    #[test]
+    #[ignore = "needs QMT_RUN_LIVE_LLAMA_REUSE=1, QMT_LLAMA_VISION_MTP_MODEL and QMT_LLAMA_VISION_MTP_MMPROJ"]
+    fn image_request_decodes_speculatively() {
+        if !gate() {
+            return;
+        }
+        let cfg = vision_config();
+        let provider = LlamaCppProvider::new(cfg.clone()).expect("provider");
+        let mm = provider.multimodal.as_ref().expect("the projector loaded");
+
+        // The speculative loop runs on the prompt with its image, and does not fall back.
+        let pixels: Vec<u8> = (0..64u32 * 64)
+            .flat_map(|i| [(i % 64 * 4) as u8, (i / 64 * 4) as u8, 160])
+            .collect();
+        let bitmap =
+            llama_cpp_2::mtmd::MtmdBitmap::from_image_data(64, 64, &pixels).expect("bitmap");
+        let prompt = format!(
+            "<|im_start|>user\n{}Describe the picture.<|im_end|>\n<|im_start|>assistant\n<think>\n\n</think>\n\n",
+            mm.marker
+        );
+        let mut delivered = Vec::new();
+        let stats = run_speculative(
+            provider.models(),
+            &cfg,
+            SpeculativeRequest {
+                prompt: &prompt,
+                limits: OutputParams {
+                    max_tokens: 48,
+                    max_tokens_source: MaxTokensSource::Request,
+                    temperature: Some(0.0),
+                },
+                sampler: None,
+                media: MediaInputs {
+                    ctx: Some(mm),
+                    bitmaps: std::slice::from_ref(&bitmap),
+                },
+            },
+            None,
+            Cancel::never(),
+            |token| {
+                delivered.push(token.0);
+                Ok(None)
+            },
+        )
+        .expect("a request with an image runs speculatively");
+        eprintln!("{stats:?}");
+        assert!(stats.rounds >= 1, "{stats:?}");
+        assert_eq!(stats.cache_read, 0, "{stats:?}");
+        assert!(
+            stats.input_tokens > 16,
+            "the image counts as input: {stats:?}"
+        );
+        assert!(!delivered.is_empty(), "tokens were generated");
+
+        // The same request through the provider (the three generation paths share the branch).
+        let (reply, usage) = ask_any(
+            &provider,
+            &image_request("Answer briefly.", "What is this?"),
+        );
+        eprintln!("{reply:?}\n{usage:?}");
+        assert_eq!(usage.cache_read, 0);
+        assert!(usage.input_tokens > 16);
+    }
+
+    /// llama-cpp-speculative-decoding / Media request does not keep its pair
+    #[test]
+    #[ignore = "needs QMT_RUN_LIVE_LLAMA_REUSE=1, QMT_LLAMA_VISION_MTP_MODEL and QMT_LLAMA_VISION_MTP_MMPROJ"]
+    fn media_request_does_not_keep_its_pair() {
+        if !gate() {
+            return;
+        }
+        let provider = LlamaCppProvider::new(vision_config()).expect("provider");
+        let text = first_request();
+        let (_, first) = ask_any(&provider, &text);
+        let (_, again) = ask_any(&provider, &text);
+        eprintln!("first: {first:?}\nagain: {again:?}");
+        assert_eq!(first.cache_read, 0);
+        assert!(again.cache_read > 0, "the text request reuses its pair");
+
+        // The request with an image runs in a pair of its own, after the kept one is released.
+        let (_, image) = ask_any(&provider, &image_request(&system_prompt(), "What is this?"));
+        eprintln!("image: {image:?}");
+        assert_eq!(image.cache_read, 0);
+
+        // Nothing is kept: the text request that shares its leading text starts again.
+        let (_, after) = ask_any(&provider, &text);
+        eprintln!("after: {after:?}");
+        assert_eq!(after.cache_read, 0, "the media request kept no pair");
     }
 }

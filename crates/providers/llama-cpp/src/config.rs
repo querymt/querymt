@@ -496,6 +496,23 @@ fn deserialize_moe_cache_fit<'de, D: serde::Deserializer<'de>>(
     deserialize_named_bool(deserializer, "moe_cache_fit")
 }
 
+/// Reads `speculative.probabilistic`, naming the option in the error when it is not a boolean.
+fn deserialize_probabilistic<'de, D: serde::Deserializer<'de>>(
+    deserializer: D,
+) -> Result<Option<bool>, D::Error> {
+    deserialize_named_bool(deserializer, "speculative.probabilistic")
+}
+
+/// Reads `speculative.type`, naming the option in the error when the value is not one of the
+/// speculative types. The enum's own error names only the variant.
+fn deserialize_speculative_type<'de, D: serde::Deserializer<'de>>(
+    deserializer: D,
+) -> Result<SpeculativeType, D::Error> {
+    let value = Value::deserialize(deserializer)?;
+    serde_json::from_value(value)
+        .map_err(|e| serde::de::Error::custom(format!("invalid speculative.type: {e}")))
+}
+
 /// Reads `ctx_checkpoints`, naming the option in the error when it is not a
 /// non-negative integer.
 fn deserialize_ctx_checkpoints<'de, D: serde::Deserializer<'de>>(
@@ -889,7 +906,8 @@ impl LlamaCppConfig {
                 .map_err(|e| invalid(e.to_string()))?;
         }
         if let Some(speculative) = &self.speculative {
-            speculative.params().map_err(invalid)?;
+            speculative.check_model().map_err(invalid)?;
+            speculative.params(None).map_err(invalid)?;
         }
         if self.lazy_mode == Some(LazyMode::On)
             && let Some(mode) = self.load_mode
@@ -975,17 +993,59 @@ pub enum SpeculativeType {
     /// `draft-mtp` is llama.cpp's `--spec-type` spelling.
     #[serde(alias = "draft-mtp")]
     Mtp,
+    /// DFlash block-diffusion drafting with any DFlash-family draft model, run with the driver
+    /// its head selects. Needs `speculative.model`. `draft-dflash` is llama.cpp's spelling.
+    #[serde(alias = "draft-dflash")]
+    Dflash,
+    /// DFlash with a selector head. Needs a DFlash2 draft in `speculative.model`.
+    /// `draft-dflash2` is llama.cpp's spelling.
+    #[serde(alias = "draft-dflash2")]
+    Dflash2,
+}
+
+impl SpeculativeType {
+    /// The spelling used in configuration and messages.
+    pub(crate) fn name(self) -> &'static str {
+        match self {
+            Self::Mtp => "mtp",
+            Self::Dflash => "dflash",
+            Self::Dflash2 => "dflash2",
+        }
+    }
+
+    /// Whether the drafter is a separate DFlash-family GGUF.
+    pub(crate) fn is_dflash(self) -> bool {
+        matches!(self, Self::Dflash | Self::Dflash2)
+    }
+
+    pub(crate) fn kind(self) -> llama_cpp_2::speculative::SpeculativeKind {
+        use llama_cpp_2::speculative::SpeculativeKind;
+        match self {
+            Self::Mtp => SpeculativeKind::Mtp,
+            Self::Dflash => SpeculativeKind::Dflash,
+            Self::Dflash2 => SpeculativeKind::Dflash2,
+        }
+    }
+}
+
+impl std::fmt::Display for SpeculativeType {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(self.name())
+    }
 }
 
 #[derive(Debug, Clone, Deserialize, Serialize, JsonSchema)]
 #[serde(rename_all = "snake_case", deny_unknown_fields)]
 pub struct SpeculativeConfig {
-    /// Speculative decoding implementation.
-    #[serde(rename = "type")]
+    /// Speculative decoding implementation: `mtp`, `dflash` or `dflash2`.
+    #[serde(rename = "type", deserialize_with = "deserialize_speculative_type")]
     pub kind: SpeculativeType,
-    /// Optional MTP sidecar model. If omitted, use bundled MTP tensors.
+    /// Draft model. Optional MTP sidecar (if omitted, bundled MTP tensors are used); required
+    /// for `dflash` and `dflash2`, whose drafts are separate GGUF files.
     pub model: Option<String>,
-    /// Maximum number of draft tokens proposed per step. Defaults to 3.
+    /// Maximum number of draft tokens proposed per step. Defaults to 3 for `mtp`, and to the
+    /// draft's trained block size minus one for `dflash` and `dflash2`, which is also the
+    /// largest value they accept (a larger one is clamped).
     pub n_max: Option<u32>,
     /// Minimum useful draft length. Defaults to 0.
     pub n_min: Option<u32>,
@@ -997,6 +1057,18 @@ pub struct SpeculativeConfig {
     /// selected `devices` list. A sidecar is small, so it is always loaded on
     /// a single device rather than split. Defaults to the target's `main_gpu`.
     pub main_gpu: Option<u32>,
+    /// Sample drafts at the request's temperature and verify them by rejection sampling
+    /// instead of sample-and-match. Defaults to `false`. Only requests with a temperature
+    /// above 0 and no grammar use it.
+    #[serde(default, deserialize_with = "deserialize_probabilistic")]
+    pub probabilistic: Option<bool>,
+}
+
+/// A configured `n_max` that was lowered to what the DFlash draft supports.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct NMaxClamp {
+    pub(crate) requested: u32,
+    pub(crate) limit: u32,
 }
 
 impl SpeculativeConfig {
@@ -1004,18 +1076,86 @@ impl SpeculativeConfig {
     ///
     /// True only when no sidecar model is configured; llama-cpp-2 keeps
     /// `load_mtp` disabled by default, so the provider must opt in when the
-    /// target model is loaded.
+    /// target model is loaded. Always false for the DFlash types, which need a sidecar.
     pub(crate) fn uses_bundled_mtp(&self) -> bool {
-        self.model.is_none()
+        self.kind == SpeculativeType::Mtp && self.model.is_none()
     }
 
-    pub(crate) fn params(&self) -> Result<llama_cpp_2::speculative::MtpSpeculativeParams, String> {
-        let n_max = self.n_max.unwrap_or(3);
+    /// Whether drafts are verified by rejection when the request allows it.
+    pub(crate) fn probabilistic(&self) -> bool {
+        self.probabilistic.unwrap_or(false)
+    }
+
+    /// A DFlash type needs its draft model: there is no bundled fallback.
+    pub(crate) fn check_model(&self) -> Result<(), String> {
+        if self.kind.is_dflash() && self.model.is_none() {
+            return Err(format!(
+                "speculative.model is required for speculative.type = \"{}\": \
+                 DFlash drafts are separate GGUF files",
+                self.kind
+            ));
+        }
+        Ok(())
+    }
+
+    /// The parameters of the drafter, and the clamp when a DFlash `n_max` was lowered.
+    ///
+    /// `block_size` is the trained block size of the DFlash draft
+    /// (`LlamaModel::dflash_block_size`). At most `block_size - 1` tokens are drafted, so that
+    /// is the default `n_max` and its limit. Without a block size (a check of the
+    /// configuration, before any model is loaded) the DFlash default and limit are unknown and
+    /// skipped.
+    pub(crate) fn params(
+        &self,
+        block_size: Option<u32>,
+    ) -> Result<
+        (
+            llama_cpp_2::speculative::SpeculativeParams,
+            Option<NMaxClamp>,
+        ),
+        String,
+    > {
+        let limit = if self.kind.is_dflash() {
+            match block_size {
+                Some(block) if block < 2 => {
+                    return Err(format!(
+                        "the {} draft model has a block size of {block}, which leaves no room to draft",
+                        self.kind
+                    ));
+                }
+                Some(block) => Some(block - 1),
+                None => None,
+            }
+        } else {
+            None
+        };
+        let default = match (self.kind.is_dflash(), limit) {
+            (false, _) => Some(3),
+            (true, limit) => limit,
+        };
+        let mut clamp = None;
+        let n_max = match (self.n_max, default) {
+            (Some(n_max), _) => match limit {
+                Some(limit) if n_max > limit => {
+                    clamp = Some(NMaxClamp {
+                        requested: n_max,
+                        limit,
+                    });
+                    limit
+                }
+                _ => n_max,
+            },
+            (None, Some(default)) => default,
+            // A DFlash type without `n_max`, before the draft is known.
+            (None, None) => 1,
+        };
         let n_min = self.n_min.unwrap_or(0);
         let p_min = self.p_min.unwrap_or(0.0);
+        let n_min_exceeds = n_min > n_max && !(self.n_max.is_none() && default.is_none());
         if n_max == 0
             || n_max > i32::MAX as u32
-            || n_min > n_max
+            || n_min > i32::MAX as u32
+            || n_min_exceeds
             || !p_min.is_finite()
             || !(0.0..=1.0).contains(&p_min)
         {
@@ -1024,11 +1164,12 @@ impl SpeculativeConfig {
                     .into(),
             );
         }
-        Ok(llama_cpp_2::speculative::MtpSpeculativeParams {
-            n_max: n_max as i32,
-            n_min: n_min as i32,
-            p_min,
-        })
+        let params = llama_cpp_2::speculative::SpeculativeParams::new(self.kind.kind())
+            .with_n_max(n_max as i32)
+            .with_n_min(n_min as i32)
+            .with_p_min(p_min)
+            .with_probabilistic(self.probabilistic());
+        Ok((params, clamp))
     }
 }
 
@@ -1084,9 +1225,11 @@ pub enum FlashAttentionPolicy {
 
 #[cfg(test)]
 mod tests {
+    use llama_cpp_2::speculative::SpeculativeKind;
+
     use super::{
         CpuExperts, FFN_EXPS_REGEX, FittedContext, GrammarBackend, LazyMode, LlamaCppConfig,
-        LoadMode, LoraScale, SpeculativeConfig, SpeculativeType,
+        LoadMode, LoraScale, NMaxClamp, SpeculativeConfig, SpeculativeType,
     };
 
     fn parse_json(lora: &str) -> Result<LlamaCppConfig, serde_json::Error> {
@@ -1338,6 +1481,7 @@ fit_margin_mib = 2816
             "check_tensors",
             "repack",
             "moe_cache_fit",
+            "speculative",
         ] {
             assert!(
                 docs.contains(&format!("| `{key}` |")),
@@ -1345,6 +1489,18 @@ fit_margin_mib = 2816
             );
         }
         assert!(docs.contains("`fit = false`") && docs.contains("speculative.model"));
+        // The keys of the `speculative` row, including the probabilistic verification.
+        for key in [
+            "`dflash2`",
+            "`probabilistic` (bool",
+            "`n_max`",
+            "`draft-dflash2`",
+        ] {
+            assert!(
+                docs.contains(key),
+                "{key} is missing from the speculative row"
+            );
+        }
     }
 
     fn parse(extra: &str) -> Result<LlamaCppConfig, serde_json::Error> {
@@ -1631,26 +1787,252 @@ fit_margin_mib = 2816
         assert!(LlamaCppConfig::from_json(r#"{"model": "m.gguf", "ple": ["b"]}"#).is_ok());
     }
 
+    impl SpeculativeConfig {
+        /// `type = "mtp"` with every other key unset.
+        fn mtp_default() -> Self {
+            Self {
+                kind: SpeculativeType::Mtp,
+                model: None,
+                n_max: None,
+                n_min: None,
+                p_min: None,
+                n_gpu_layers: None,
+                main_gpu: None,
+                probabilistic: None,
+            }
+        }
+    }
+
     fn config(n_max: u32, n_min: u32, p_min: f32) -> SpeculativeConfig {
         SpeculativeConfig {
-            kind: SpeculativeType::Mtp,
-            model: None,
             n_max: Some(n_max),
             n_min: Some(n_min),
             p_min: Some(p_min),
-            n_gpu_layers: None,
-            main_gpu: None,
+            ..SpeculativeConfig::mtp_default()
         }
     }
 
     #[test]
     fn speculative_params_validate_bounds() {
-        assert!(config(3, 0, 0.0).params().is_ok());
-        assert!(config(0, 0, 0.0).params().is_err());
-        assert!(config(3, 4, 0.0).params().is_err());
-        assert!(config(3, 0, -0.1).params().is_err());
-        assert!(config(3, 0, 1.1).params().is_err());
-        assert!(config(i32::MAX as u32 + 1, 0, 0.0).params().is_err());
+        assert!(config(3, 0, 0.0).params(None).is_ok());
+        assert!(config(0, 0, 0.0).params(None).is_err());
+        assert!(config(3, 4, 0.0).params(None).is_err());
+        assert!(config(3, 0, -0.1).params(None).is_err());
+        assert!(config(3, 0, 1.1).params(None).is_err());
+        assert!(config(i32::MAX as u32 + 1, 0, 0.0).params(None).is_err());
+    }
+
+    fn dflash(kind: SpeculativeType, n_max: Option<u32>) -> SpeculativeConfig {
+        SpeculativeConfig {
+            kind,
+            model: Some("/models/draft.gguf".into()),
+            n_max,
+            ..SpeculativeConfig::mtp_default()
+        }
+    }
+
+    /// llama-cpp-speculative-decoding / DFlash draft length defaults to the block
+    #[test]
+    fn dflash_draft_length_defaults_to_the_block() {
+        let (params, clamp) = dflash(SpeculativeType::Dflash, None)
+            .params(Some(16))
+            .unwrap();
+        assert_eq!(params.n_max(), 15);
+        assert_eq!(clamp, None);
+        assert_eq!(params.kind(), SpeculativeKind::Dflash);
+    }
+
+    /// llama-cpp-speculative-decoding / Large DFlash draft length clamped
+    #[test]
+    fn large_dflash_draft_length_clamped() {
+        let (params, clamp) = dflash(SpeculativeType::Dflash2, Some(64))
+            .params(Some(16))
+            .unwrap();
+        assert_eq!(params.n_max(), 15);
+        assert_eq!(
+            clamp,
+            Some(NMaxClamp {
+                requested: 64,
+                limit: 15
+            })
+        );
+        // A value within the limit is kept, and reports no clamp.
+        let (params, clamp) = dflash(SpeculativeType::Dflash2, Some(7))
+            .params(Some(16))
+            .unwrap();
+        assert_eq!((params.n_max(), clamp), (7, None));
+        // A block that leaves no room to draft is an error, not an `n_max` of 0.
+        assert!(
+            dflash(SpeculativeType::Dflash, None)
+                .params(Some(1))
+                .is_err()
+        );
+    }
+
+    /// llama-cpp-speculative-decoding / MTP draft length default kept
+    #[test]
+    fn mtp_draft_length_default_kept() {
+        let cfg = SpeculativeConfig::mtp_default();
+        let (params, clamp) = cfg.params(None).unwrap();
+        assert_eq!((params.n_max(), clamp), (3, None));
+        assert_eq!(params.kind(), SpeculativeKind::Mtp);
+        // The draft's block size means nothing to MTP.
+        let (params, _) = cfg.params(Some(16)).unwrap();
+        assert_eq!(params.n_max(), 3);
+    }
+
+    /// The configuration check has no draft yet: the DFlash default and limit are skipped.
+    #[test]
+    fn dflash_config_check_skips_the_block_default() {
+        assert!(dflash(SpeculativeType::Dflash, None).params(None).is_ok());
+        let with_min = SpeculativeConfig {
+            n_min: Some(4),
+            ..dflash(SpeculativeType::Dflash, None)
+        };
+        assert!(with_min.params(None).is_ok());
+        // The same `n_min` against a small block is an error once the block is known.
+        assert!(with_min.params(Some(4)).is_err());
+        assert!(
+            dflash(SpeculativeType::Dflash, Some(0))
+                .params(None)
+                .is_err()
+        );
+    }
+
+    fn toml_speculative(table: &str) -> Result<LlamaCppConfig, toml::de::Error> {
+        parse_toml(&format!("speculative = {table}"))
+    }
+
+    /// llama-cpp-speculative-decoding / dflash type accepted
+    #[test]
+    fn dflash_type_accepted() {
+        let cfg = toml_speculative(r#"{ type = "draft-dflash", model = "/models/dflash.gguf" }"#)
+            .unwrap();
+        let spec = cfg.speculative.unwrap();
+        assert_eq!(spec.kind, SpeculativeType::Dflash);
+        assert_eq!(spec.model.as_deref(), Some("/models/dflash.gguf"));
+        let cfg =
+            toml_speculative(r#"{ type = "dflash", model = "/models/dflash.gguf" }"#).unwrap();
+        assert_eq!(cfg.speculative.unwrap().kind, SpeculativeType::Dflash);
+        let cfg =
+            parse(r#""speculative": {"type": "draft-dflash", "model": "/models/dflash.gguf"}"#)
+                .unwrap();
+        assert_eq!(cfg.speculative.unwrap().kind, SpeculativeType::Dflash);
+    }
+
+    /// llama-cpp-speculative-decoding / dflash2 type accepted
+    #[test]
+    fn dflash2_type_accepted() {
+        let cfg = toml_speculative(r#"{ type = "draft-dflash2", model = "/models/dflash2.gguf" }"#)
+            .unwrap();
+        assert_eq!(cfg.speculative.unwrap().kind, SpeculativeType::Dflash2);
+        let cfg =
+            toml_speculative(r#"{ type = "dflash2", model = "/models/dflash2.gguf" }"#).unwrap();
+        assert_eq!(cfg.speculative.unwrap().kind, SpeculativeType::Dflash2);
+    }
+
+    /// llama-cpp-model-loading / draft-dflash2 spelling selects DFlash2
+    #[test]
+    fn draft_dflash2_spelling_selects_dflash2() {
+        let cfg = parse(r#""speculative": {"type": "draft-dflash2", "model": "m.gguf"}"#).unwrap();
+        let spec = cfg.speculative.unwrap();
+        assert_eq!(spec.kind, SpeculativeType::Dflash2);
+        // It is not read as plain DFlash.
+        assert_ne!(spec.kind, SpeculativeType::Dflash);
+        assert_eq!(spec.kind.kind(), SpeculativeKind::Dflash2);
+    }
+
+    /// llama-cpp-speculative-decoding / Unknown speculative type rejected
+    #[test]
+    fn unknown_speculative_type_rejected() {
+        let err = toml_speculative(r#"{ type = "eagle3", model = "/models/d.gguf" }"#)
+            .unwrap_err()
+            .to_string();
+        assert!(
+            err.contains("speculative.type") && err.contains("eagle3"),
+            "{err}"
+        );
+        let err = LlamaCppConfig::from_json(
+            r#"{"model": "m", "speculative": {"type": "eagle3", "model": "/models/d.gguf"}}"#,
+        )
+        .unwrap_err()
+        .to_string();
+        assert!(
+            err.contains("speculative.type") && err.contains("eagle3"),
+            "{err}"
+        );
+    }
+
+    /// llama-cpp-speculative-decoding / DFlash without a draft model rejected
+    #[test]
+    fn dflash_without_a_draft_model_rejected() {
+        for kind in ["dflash", "dflash2"] {
+            let cfg = toml_speculative(&format!(r#"{{ type = "{kind}" }}"#)).unwrap();
+            let err = cfg.validate_load_options().unwrap_err();
+            assert!(
+                matches!(err, querymt::error::LLMError::InvalidRequest(_)),
+                "{err:?}"
+            );
+            let err = err.to_string();
+            assert!(err.contains("speculative.model"), "{err}");
+            assert!(err.contains(kind), "{err}");
+            assert!(err.contains("separate GGUF"), "{err}");
+        }
+        // With a draft, and for MTP without one, the configuration is fine.
+        let ok = toml_speculative(r#"{ type = "dflash2", model = "/models/d.gguf" }"#).unwrap();
+        assert!(ok.validate_load_options().is_ok());
+        let mtp = toml_speculative(r#"{ type = "mtp" }"#).unwrap();
+        assert!(mtp.validate_load_options().is_ok());
+    }
+
+    /// llama-cpp-speculative-decoding / Probabilistic drafting off by default
+    #[test]
+    fn probabilistic_drafting_off_by_default() {
+        let spec = toml_speculative(r#"{ type = "mtp" }"#)
+            .unwrap()
+            .speculative
+            .unwrap();
+        assert_eq!(spec.probabilistic, None);
+        assert!(!spec.probabilistic());
+        assert!(!spec.params(None).unwrap().0.probabilistic());
+        // The run's verification is sample-and-match, even for a sampled, unconstrained request.
+        assert_eq!(
+            crate::speculative::verify_mode(spec.probabilistic(), 0.8, false),
+            crate::speculative::Verify::Match
+        );
+    }
+
+    /// llama-cpp-speculative-decoding / Non-boolean probabilistic rejected
+    #[test]
+    fn non_boolean_probabilistic_rejected() {
+        for value in ["\"yes\"", "1"] {
+            let err = toml_speculative(&format!(r#"{{ type = "mtp", probabilistic = {value} }}"#))
+                .unwrap_err()
+                .to_string();
+            assert!(err.contains("speculative.probabilistic"), "{err}");
+            let err = LlamaCppConfig::from_json(&format!(
+                r#"{{"model": "m", "speculative": {{"type": "mtp", "probabilistic": {value}}}}}"#
+            ))
+            .unwrap_err()
+            .to_string();
+            assert!(err.contains("speculative.probabilistic"), "{err}");
+        }
+    }
+
+    #[test]
+    fn probabilistic_true_is_read() {
+        let spec = toml_speculative(r#"{ type = "mtp", probabilistic = true }"#)
+            .unwrap()
+            .speculative
+            .unwrap();
+        assert_eq!(spec.probabilistic, Some(true));
+        assert!(spec.probabilistic());
+        assert!(spec.params(None).unwrap().0.probabilistic());
+        let spec = toml_speculative(r#"{ type = "mtp", probabilistic = false }"#)
+            .unwrap()
+            .speculative
+            .unwrap();
+        assert!(!spec.probabilistic());
     }
 
     #[test]

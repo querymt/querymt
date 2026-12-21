@@ -133,3 +133,10 @@ When the llama-cpp provider has a non-empty `shards`, it SHALL fetch only the fi
 #### Scenario: Shards with a reference to a later part fetch the first part
 - **WHEN** `model = "hf:owner/repo-GGUF:Q8_0/model-Q8_0-00002-of-00003.gguf"` and a non-empty `shards` are configured
 - **THEN** only `Q8_0/model-Q8_0-00001-of-00003.gguf` is fetched for `model`, and the model is loaded from it followed by the shards
+
+### Requirement: DFlash draft references resolve like sidecars
+For `speculative.type` `dflash` or `dflash2`, `speculative.model` SHALL accept the same reference forms as an MTP sidecar, and SHALL be resolved and fetched the same way, at the configured `revision` when one is set. Leaving it unset is a configuration error (see `llama-cpp-speculative-decoding`), not a fallback to bundled MTP tensors.
+
+#### Scenario: DFlash draft reference fetched like the model
+- **WHEN** `speculative = { type = "dflash2", model = "hf:owner/draft-GGUF:dflash2/draft-Q8_0.gguf" }` and `revision = "29b3d2c3"` are configured
+- **THEN** exactly `dflash2/draft-Q8_0.gguf` is fetched from `owner/draft-GGUF` at `29b3d2c3`, and no tag resolution request is sent

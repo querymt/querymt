@@ -1,6 +1,6 @@
 use crate::config::{
     FlashAttentionPolicy, LLAMA_FLASH_ATTN_TYPE_AUTO, LLAMA_FLASH_ATTN_TYPE_DISABLED,
-    LLAMA_FLASH_ATTN_TYPE_ENABLED, LlamaCppConfig,
+    LLAMA_FLASH_ATTN_TYPE_ENABLED, LlamaCppConfig, SpeculativeType,
 };
 use crate::memory::{
     MemoryEstimate, kv_cache_bytes_per_element, parse_kv_cache_type, query_gpu_memory,
@@ -80,7 +80,15 @@ impl ContextSettings {
         })
     }
 
-    /// Context parameters of the MTP draft context, which runs on the target model's weights.
+    /// Context parameters of the draft context of a speculative `kind`.
+    ///
+    /// For MTP the draft runs on the target model's weights, in an MTP context. A DFlash draft
+    /// is a model of its own and gets a default context (`LlamaContextType::Default`). It decodes
+    /// its whole noise block (the anchor and `n_max` masks) in one pass with an output at every
+    /// position, and samples them on the backend, so the context must hold `n_max + 1` outputs
+    /// per sequence: with llama.cpp's default of one a block decode fails ("backend sampling
+    /// supports at most 1 outputs per sequence") and the drafter proposes nothing. This is what
+    /// llama.cpp's own `common_speculative_context_params` sets for the block drafters.
     ///
     /// The single place that builds it: the memory fit measures this context next to the
     /// target's, and generation creates it, so both must agree. It does not inherit the target's
@@ -91,24 +99,39 @@ impl ContextSettings {
     /// the same way (`FitExtraModel::with_shares_compute`): where llama.cpp reports that both
     /// contexts can share, the larger compute buffer is counted once; elsewhere both are added.
     /// To leave the memory of one more draft compute buffer free, raise `fit_margin_mib`.
-    pub(crate) fn mtp_draft_params(
+    pub(crate) fn draft_params(
         &self,
+        kind: SpeculativeType,
         n_ctx: Option<std::num::NonZeroU32>,
         n_batch: u32,
+        n_max: u32,
     ) -> LlamaContextParams {
-        LlamaContextParams::default()
+        let context_type = match kind {
+            SpeculativeType::Mtp => LlamaContextType::Mtp,
+            SpeculativeType::Dflash | SpeculativeType::Dflash2 => LlamaContextType::Default,
+        };
+        let params = LlamaContextParams::default()
             .with_n_ctx(n_ctx)
             .with_n_batch(n_batch)
             .with_n_ubatch(self.draft_n_ubatch())
             .with_n_rs_seq(0)
             .with_swa_full(false)
-            .with_context_type(LlamaContextType::Mtp)
+            .with_context_type(context_type)
             .with_no_perf(false)
-            .with_moe_cache_size(0)
+            .with_moe_cache_size(0);
+        if kind.is_dflash() {
+            let outputs = n_max.saturating_add(1);
+            params
+                .with_n_outputs_max(outputs)
+                .with_n_outputs_max_per_seq(outputs)
+        } else {
+            params
+        }
     }
 
     /// Context parameters of the MTP target context for a context of `n_ctx` tokens and
-    /// `n_max` draft tokens per step, before thread settings.
+    /// `n_max` draft tokens per step, before thread settings. A request with media
+    /// (`has_multimodal`) gets `n_ubatch = n_batch`, as every context with media does.
     ///
     /// The single place that builds it: generation creates the target context from it, and the
     /// memory fit measures [`mtp_target_params`] of its own params, so both must agree.
@@ -116,6 +139,7 @@ impl ContextSettings {
         &self,
         n_ctx: std::num::NonZeroU32,
         n_max: u32,
+        has_multimodal: bool,
     ) -> Result<LlamaContextParams, LLMError> {
         let params = mtp_target_params(
             LlamaContextParams::default()
@@ -124,7 +148,7 @@ impl ContextSettings {
             n_max,
         );
         // The ubatch is capped at the batch the context gets, which holds the draft tokens.
-        let n_ubatch = self.n_ubatch(params.n_batch(), false);
+        let n_ubatch = self.n_ubatch(params.n_batch(), has_multimodal);
         self.apply(params.with_n_ubatch(n_ubatch))
     }
 
@@ -571,13 +595,39 @@ mod tests {
         assert_eq!(target.moe_cache_size(), 2048 << 20);
 
         let n_ctx = std::num::NonZeroU32::new(8192);
-        let draft = settings.mtp_draft_params(n_ctx, 1024);
+        let draft = settings.draft_params(SpeculativeType::Mtp, n_ctx, 1024, 3);
         assert_eq!(draft.moe_cache_size(), 0);
         assert_eq!(draft.context_type(), LlamaContextType::Mtp);
         assert_eq!(draft.n_rs_seq(), 0);
         assert_eq!(draft.n_ctx(), n_ctx);
         assert_eq!(draft.n_batch(), 1024);
         assert!(!draft.swa_full());
+    }
+
+    /// A DFlash draft gets a default context; everything else is as for MTP.
+    #[test]
+    fn dflash_draft_context_is_a_default_context() {
+        let mut cfg = cfg();
+        cfg.moe_cache_mib = Some(2048);
+        let settings = ContextSettings::from_config(&cfg);
+        let n_ctx = std::num::NonZeroU32::new(8192);
+        let mtp = settings.draft_params(SpeculativeType::Mtp, n_ctx, 1024, 15);
+        // MTP keeps llama.cpp's defaults for the outputs.
+        assert_eq!(mtp.n_outputs_max(), 0);
+        assert_eq!(mtp.n_outputs_max_per_seq(), 1);
+        for kind in [SpeculativeType::Dflash, SpeculativeType::Dflash2] {
+            let draft = settings.draft_params(kind, n_ctx, 1024, 15);
+            // The noise block is the anchor and `n_max` masks, with an output at each.
+            assert_eq!(draft.n_outputs_max(), 16, "{kind}");
+            assert_eq!(draft.n_outputs_max_per_seq(), 16, "{kind}");
+            assert_eq!(draft.context_type(), LlamaContextType::Default, "{kind}");
+            assert_eq!(draft.moe_cache_size(), 0, "{kind}");
+            assert_eq!(draft.n_rs_seq(), 0, "{kind}");
+            assert_eq!(draft.n_ctx(), n_ctx, "{kind}");
+            assert_eq!(draft.n_batch(), 1024, "{kind}");
+            assert_eq!(draft.n_ubatch(), mtp.n_ubatch(), "{kind}");
+            assert!(!draft.swa_full(), "{kind}");
+        }
     }
 
     #[test]

@@ -63,7 +63,8 @@ See proposal.md for the motivation. All code is in the `qmt-llama-cpp` package (
 - `ModelCacheKey` gains the kind, so an MTP sidecar load and a DFlash load of the same path are not shared (their `load_mtp` differs).
 
 ### D3. Context parameters per kind
-- `mtp_draft_params` becomes `draft_params(kind, …)`: `LlamaContextType::Mtp` for MTP, `Default` for DFlash. Everything else is unchanged (no `n_rs_seq`, no `swa_full`, no MoE cache, the configured threads).
+- `mtp_draft_params` becomes `draft_params(kind, …, n_max)`: `LlamaContextType::Mtp` for MTP, `Default` for DFlash. Everything else is unchanged (no `n_rs_seq`, no `swa_full`, no MoE cache, the configured threads), except the output limits of a DFlash draft context.
+- **Draft output limits (found by the live test on a real draft):** DFlash decodes its whole noise block (the anchor and `n_max` masks) in one pass, with an output at every position, and samples them on the backend (`SpeculativeParams::backend_sampling` defaults to on). llama.cpp's default of one output per sequence refuses that decode (`backend sampling supports at most 1 outputs per sequence`), `draft` then returns nothing, and every round degrades to a plain step with no error. So for DFlash `draft_params` sets `n_outputs_max` and `n_outputs_max_per_seq` to `n_max + 1`, as llama.cpp's `common_speculative_context_params` does for the block drafters. MTP keeps the defaults. DFlash2 does not sample on the backend, so it ran without this, but gets the same limits.
 - The target needs `n_batch >= n_max + 1` and `n_rs_seq = n_max` **before** the pair is created. So `run_speculative` computes the effective `n_max` first: `models.draft.dflash_block_size()` feeds `SpeculativeConfig::params`.
 - After `Speculative::from_linked`, `debug_assert!(spec.n_max() == params.n_max)` guards against upstream clamping differently. In release builds a mismatch logs a warning; generation is still correct, because `draft` never returns more than `spec.n_max()`.
 
@@ -111,9 +112,9 @@ Everything else stays sample-and-match. Rejection under a grammar would need the
 
 ### D7. Media requests
 - In `generation.rs` (complete and streaming) and `tools/generation.rs`, the `cfg.speculative.is_some() && bitmaps.is_empty()` branch drops the `bitmaps.is_empty()` condition, and the "MTP is disabled for multimodal requests" warning goes.
-- `SpeculativeRequest` gains `media: Option<MediaPrompt { chunks, mtmd guard }>`. With media, `run_speculative`:
+- `SpeculativeRequest` gains `media: MediaInputs` (the multimodal context and the bitmaps; empty means no media), and `run_speculative` tokenizes the prompt itself. With media, `run_speculative`:
   1. releases the slot (as the plain media path does);
-  2. creates its own pair, sized from the chunks' total positions (`MtmdInputChunks::total_positions`) plus `max_tokens`, with `n_ubatch = n_batch` (as `request_context` does for media);
+  2. creates its own pair, sized from the chunks' total tokens (`MtmdInputChunks::total_tokens`, the cells the prompt fills; `total_positions` is smaller for M-RoPE images) plus `max_tokens`, with `n_ubatch = n_batch` (as `request_context` does for media);
   3. runs `check_media_chunks`;
   4. calls `spec.eval_chunk` for each chunk, with `logits_last` on the last chunk;
   5. calls `begin` with the chunks' text tokens, which MTP and DFlash use only for a size warning.

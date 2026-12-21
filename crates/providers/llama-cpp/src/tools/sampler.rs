@@ -495,8 +495,15 @@ fn regex_escape(value: &str) -> String {
     escaped
 }
 
-/// Build a standard sampler without grammar constraints.
-pub(crate) fn build_standard_sampler(model: &LlamaModel, params: &SamplingParams) -> LlamaSampler {
+/// The part of the standard sampler that shapes the distribution: penalties, top-k, top-p,
+/// min-p and, for a sampled request, the temperature. The terminal step that draws a token
+/// ([`terminal`]) is not part of it.
+///
+/// One function builds the chain for both the sampler that draws tokens
+/// ([`build_standard_sampler`]) and the one that reports their probabilities
+/// ([`DistributionSampler`]), so what a draft is verified against cannot drift from what is
+/// sampled.
+fn standard_chain(n_vocab: i32, params: &SamplingParams) -> Vec<LlamaSampler> {
     let mut samplers = Vec::new();
 
     // Penalties first — they modify logits before temperature/top-p sampling.
@@ -505,7 +512,7 @@ pub(crate) fn build_standard_sampler(model: &LlamaModel, params: &SamplingParams
         || params.frequency_penalty.is_some()
     {
         samplers.push(LlamaSampler::penalties(
-            model.n_vocab(),
+            n_vocab,
             params.penalty_last_n.unwrap_or(64),
             params.repeat_penalty.unwrap_or(1.0),
             params.frequency_penalty.unwrap_or(0.0),
@@ -522,16 +529,103 @@ pub(crate) fn build_standard_sampler(model: &LlamaModel, params: &SamplingParams
     if let Some(min_p) = params.min_p {
         samplers.push(LlamaSampler::min_p(min_p, 1));
     }
+    if let Some(t) = params.temperature.filter(|t| *t > 0.0) {
+        samplers.push(LlamaSampler::temp(t));
+    }
+    samplers
+}
 
+/// The step that draws the token: a seeded draw for a sampled request, the argmax otherwise.
+fn terminal(params: &SamplingParams) -> LlamaSampler {
     match params.temperature {
-        Some(t) if t > 0.0 => {
-            samplers.push(LlamaSampler::temp(t));
-            samplers.push(LlamaSampler::dist(params.seed));
-        }
-        _ => samplers.push(LlamaSampler::greedy()),
+        Some(t) if t > 0.0 => LlamaSampler::dist(params.seed),
+        _ => LlamaSampler::greedy(),
+    }
+}
+
+/// The standard sampler for a vocabulary of `n_vocab` tokens.
+fn standard_sampler(n_vocab: i32, params: &SamplingParams) -> LlamaSampler {
+    let mut samplers = standard_chain(n_vocab, params);
+    samplers.push(terminal(params));
+    LlamaSampler::chain_simple(samplers)
+}
+
+/// Build a standard sampler without grammar constraints.
+pub(crate) fn build_standard_sampler(model: &LlamaModel, params: &SamplingParams) -> LlamaSampler {
+    standard_sampler(model.n_vocab(), params)
+}
+
+/// The target's distribution at a position, after the request's sampler chain: what a drafted
+/// token is accepted against by rejection sampling.
+///
+/// It holds a second instance of the chain of [`build_standard_sampler`] without the
+/// terminal draw, so it sees the same penalties and truncation. The caller accepts every token
+/// the request emits on it, as on the sampler that draws, so both keep the same history.
+pub(crate) struct DistributionSampler {
+    chain: LlamaSampler,
+    /// Reused candidate buffer (n_vocab entries).
+    cur: LlamaTokenDataArray,
+}
+
+impl DistributionSampler {
+    pub(crate) fn new(model: &LlamaModel, params: &SamplingParams) -> Self {
+        Self::with_vocab(model.n_vocab(), params)
     }
 
-    LlamaSampler::chain_simple(samplers)
+    fn with_vocab(n_vocab: i32, params: &SamplingParams) -> Self {
+        Self {
+            chain: LlamaSampler::chain_simple(standard_chain(n_vocab, params)),
+            cur: LlamaTokenDataArray::new(Vec::new(), false),
+        }
+    }
+
+    /// The probabilities over the candidates left by the chain, from output `idx` of the last
+    /// decode. Every entry has a positive probability and they sum to 1.
+    pub(crate) fn p(&mut self, ctx: &LlamaContext<'_>, idx: i32) -> Vec<LlamaTokenData> {
+        self.p_from_logits(ctx.get_logits_ith(idx))
+    }
+
+    /// As [`Self::p`], from raw logits.
+    pub(crate) fn p_from_logits(&mut self, logits: &[f32]) -> Vec<LlamaTokenData> {
+        fill_candidates(&mut self.cur, logits);
+        self.chain.apply(&mut self.cur);
+        softmax(&self.cur.data)
+    }
+
+    /// Record a token that was added to the context.
+    pub(crate) fn accept(&mut self, token: LlamaToken) {
+        self.chain.accept(token);
+    }
+}
+
+/// The softmax of the finite logits of `candidates`; a masked candidate (a logit of minus
+/// infinity) has probability 0 and is left out.
+fn softmax(candidates: &[LlamaTokenData]) -> Vec<LlamaTokenData> {
+    let max = candidates
+        .iter()
+        .map(LlamaTokenData::logit)
+        .filter(|logit| logit.is_finite())
+        .fold(f32::NEG_INFINITY, f32::max);
+    if !max.is_finite() {
+        return Vec::new();
+    }
+    let weights: Vec<f64> = candidates
+        .iter()
+        .map(|c| {
+            if c.logit().is_finite() {
+                f64::from(c.logit() - max).exp()
+            } else {
+                0.0
+            }
+        })
+        .collect();
+    let total: f64 = weights.iter().sum();
+    candidates
+        .iter()
+        .zip(&weights)
+        .filter(|(_, weight)| **weight > 0.0)
+        .map(|(c, weight)| LlamaTokenData::new(c.id(), c.logit(), (weight / total) as f32))
+        .collect()
 }
 
 /// The end-of-sequence token id handed to llguidance.
@@ -1659,12 +1753,15 @@ mod grammar_tests {
         }
     }
 
-    /// Speculative (MTP) decoding on a real MTP model, with tools. Needs a
-    /// 521 MB model, so it only runs with `QMT_RUN_LIVE_LLAMA_MTP=1` (plus
+    /// Speculative (MTP) decoding on a real MTP model, with tools: every token passes the
+    /// grammar, and a grammar-constrained request verifies by match even when
+    /// `speculative.probabilistic` is on and the request is sampled
+    /// (llama-cpp-speculative-decoding / Grammar-constrained request verifies by match).
+    /// Needs a 521 MB model, so it only runs with `QMT_RUN_LIVE_LLAMA_MTP=1` (plus
     /// `QMT_LLAMA_VOCAB_DOWNLOAD=1` unless the model is already cached).
     #[test]
     #[ignore = "live: set QMT_RUN_LIVE_LLAMA_MTP=1 and use --run-ignored"]
-    fn speculative_decoding_respects_the_tool_grammar() {
+    fn grammar_constrained_request_verifies_by_match() {
         use crate::provider::LlamaCppProvider;
         use crate::test_vocab::{MTP_MODEL, VocabError, ensure_full_model};
         use querymt::chat::ChatMessage;
@@ -1686,7 +1783,7 @@ mod grammar_tests {
             "max_tokens": 160,
             "temperature": 0.0,
             "enable_thinking": false,
-            "speculative": { "type": "mtp" },
+            "speculative": { "type": "mtp", "probabilistic": true },
         }))
         .unwrap();
         let provider = LlamaCppProvider::new(cfg).expect("load MTP model");
@@ -1752,7 +1849,179 @@ mod grammar_tests {
             for key in ["path", "content"] {
                 assert!(args[key].is_string(), "{backend:?}: {key} in {args}");
             }
+
+            // The same request, sampled: with a grammar it still verifies by match, and
+            // the delivered tokens pass a fresh grammar.
+            let sampled = SamplingParams::from_config(&cfg, Some(0.8));
+            let mut delivered = Vec::new();
+            let stats = crate::speculative::run_speculative(
+                provider.models(),
+                &cfg,
+                crate::speculative::SpeculativeRequest {
+                    prompt: &result.prompt,
+                    limits: crate::generation::OutputParams {
+                        max_tokens: 160,
+                        max_tokens_source: crate::tools::prefill::MaxTokensSource::Request,
+                        temperature: Some(0.8),
+                    },
+                    sampler: Some(
+                        build_tool_sampler(model, &result, &sampled, backend).expect("sampler"),
+                    ),
+                    media: crate::multimodal::MediaInputs::default(),
+                },
+                None,
+                crate::reuse::Cancel::never(),
+                |token| {
+                    delivered.push(token);
+                    Ok(None)
+                },
+            )
+            .expect("speculative run");
+            eprintln!("{backend:?}: {stats:?}");
+            assert_eq!(
+                stats.verify,
+                crate::speculative::Verify::Match,
+                "{backend:?}"
+            );
+            assert!(stats.rounds >= 1, "{backend:?}: {stats:?}");
+            let mut replay =
+                build_tool_sampler(model, &result, &sampled, backend).expect("sampler");
+            for token in delivered {
+                assert!(
+                    replay.allows(token),
+                    "{backend:?}: sampled token {token:?} violates the grammar"
+                );
+                replay.accept(token);
+            }
         }
+    }
+
+    // ---- DistributionSampler (add-dflash-speculative D6) ----
+
+    fn dist_params(edit: impl FnOnce(&mut SamplingParams)) -> SamplingParams {
+        let mut params = SamplingParams {
+            temperature: Some(0.8),
+            top_p: None,
+            top_k: None,
+            min_p: None,
+            repeat_penalty: None,
+            presence_penalty: None,
+            frequency_penalty: None,
+            penalty_last_n: None,
+            seed: 7,
+        };
+        edit(&mut params);
+        params
+    }
+
+    /// Fixed logits over a 32-token vocabulary with a clear top.
+    fn dist_logits() -> Vec<f32> {
+        (0..32)
+            .map(|i| ((i * 7919) % 31) as f32 / 4.0 - 3.0)
+            .collect()
+    }
+
+    fn argmax(p: &[LlamaTokenData]) -> LlamaToken {
+        p.iter()
+            .max_by(|a, b| a.p().total_cmp(&b.p()))
+            .map(LlamaTokenData::id)
+            .unwrap()
+    }
+
+    /// llama-cpp-speculative-decoding / Probabilistic verification keeps the target's output:
+    /// at temperature 0 the distribution's top token is the greedy chain's token.
+    #[test]
+    fn distribution_matches_greedy_at_temperature_zero_argmax() {
+        let logits = dist_logits();
+        for edit in [
+            (|_: &mut SamplingParams| {}) as fn(&mut SamplingParams),
+            |p| p.top_k = Some(5),
+            |p| p.top_p = Some(0.9),
+            |p| p.min_p = Some(0.05),
+        ] {
+            let params = dist_params(|p| {
+                p.temperature = Some(0.0);
+                edit(p);
+            });
+            let greedy = ConstrainedSampler::unconstrained(standard_sampler(32, &params))
+                .sample_logits(&logits);
+            let p = DistributionSampler::with_vocab(32, &params).p_from_logits(&logits);
+            assert_eq!(argmax(&p), greedy, "{params:?}");
+        }
+    }
+
+    /// The probabilities are a distribution: positive, summing to 1, over what the chain keeps.
+    #[test]
+    fn distribution_probabilities_sum_to_one() {
+        let logits = dist_logits();
+        for (name, edit) in [
+            (
+                "temperature",
+                (|_: &mut SamplingParams| {}) as fn(&mut SamplingParams),
+            ),
+            ("top_k", |p| p.top_k = Some(5)),
+            ("top_p", |p| p.top_p = Some(0.7)),
+            ("min_p", |p| p.min_p = Some(0.2)),
+            ("penalties", |p| {
+                p.repeat_penalty = Some(1.3);
+                p.presence_penalty = Some(0.2);
+            }),
+        ] {
+            let params = dist_params(edit);
+            let p = DistributionSampler::with_vocab(32, &params).p_from_logits(&logits);
+            assert!(!p.is_empty(), "{name}");
+            assert!(p.iter().all(|c| c.p() > 0.0), "{name}");
+            let sum: f64 = p.iter().map(|c| f64::from(c.p())).sum();
+            assert!((sum - 1.0).abs() < 1e-5, "{name}: sum {sum}");
+        }
+        // top_k keeps at most k candidates.
+        let params = dist_params(|p| p.top_k = Some(5));
+        let p = DistributionSampler::with_vocab(32, &params).p_from_logits(&logits);
+        assert_eq!(p.len(), 5);
+        // A hotter temperature flattens the distribution: the top token loses mass.
+        let hot = dist_params(|p| p.temperature = Some(2.0));
+        let cold = dist_params(|p| p.temperature = Some(0.3));
+        let top = |params: &SamplingParams| {
+            let p = DistributionSampler::with_vocab(32, params).p_from_logits(&logits);
+            p.iter().map(LlamaTokenData::p).fold(0.0, f32::max)
+        };
+        assert!(top(&hot) < top(&cold));
+    }
+
+    /// Penalties see the history the request accepted, on the distribution and on the sampler
+    /// that draws alike: a repeated token loses its lead in both.
+    #[test]
+    fn distribution_penalties_see_the_same_accepted_history() {
+        // Token 3 leads without history; token 9 follows.
+        let mut logits = vec![0.0_f32; 32];
+        logits[3] = 5.0;
+        logits[9] = 4.0;
+        let params = dist_params(|p| {
+            p.temperature = Some(0.0);
+            p.repeat_penalty = Some(1.5);
+            p.penalty_last_n = Some(8);
+        });
+        let mut dist = DistributionSampler::with_vocab(32, &params);
+        let mut draw = ConstrainedSampler::unconstrained(standard_sampler(32, &params));
+
+        assert_eq!(argmax(&dist.p_from_logits(&logits)), LlamaToken(3));
+        assert_eq!(draw.sample_logits(&logits), LlamaToken(3));
+
+        // The same accepted tokens on both.
+        for token in [3, 3, 7] {
+            dist.accept(LlamaToken(token));
+            draw.accept(LlamaToken(token));
+        }
+        let p = dist.p_from_logits(&logits);
+        assert_eq!(
+            argmax(&p),
+            LlamaToken(9),
+            "the penalised token lost its lead"
+        );
+        assert_eq!(draw.sample_logits(&logits), LlamaToken(9));
+        // A distribution that did not see them still prefers token 3.
+        let mut fresh = DistributionSampler::with_vocab(32, &params);
+        assert_eq!(argmax(&fresh.p_from_logits(&logits)), LlamaToken(3));
     }
 
     /// Per-token grammar cost inside a long string value. Run with

@@ -51,20 +51,21 @@ fn generate_with_tools_inner<'m>(
         ctx: mm_ctx,
         bitmaps,
     } = media;
-    if cfg.speculative.is_some() && bitmaps.is_empty() {
+    if cfg.speculative.is_some() {
         let params = SamplingParams::from_config(cfg, temperature);
         let sampler = build_request_sampler(model, cfg, result, &params)?;
         let mut output = String::new();
         let mut reasoning = result.reasoning_counter();
         let mut decoder = encoding_rs::UTF_8.new_decoder();
         let preserved = preserved_token_set(model, &result.preserved_tokens);
-        let stats = crate::mtp::run_mtp(
+        let stats = crate::speculative::run_speculative(
             models,
             cfg,
-            crate::mtp::MtpRequest {
+            crate::speculative::SpeculativeRequest {
                 prompt: &result.prompt,
                 limits,
                 sampler: Some(sampler),
+                media,
             },
             slot,
             Cancel::never(),

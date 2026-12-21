@@ -10,7 +10,6 @@ mod live_tests;
 mod lora;
 mod memory;
 mod messages;
-mod mtp;
 mod multimodal;
 mod pair;
 mod placement;
@@ -18,6 +17,7 @@ mod provider;
 mod response;
 mod reuse;
 mod slot;
+mod speculative;
 mod template;
 #[cfg(all(test, feature = "common"))]
 mod test_vocab;
