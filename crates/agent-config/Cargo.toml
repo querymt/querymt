@@ -34,7 +34,7 @@ toml.workspace = true
 minijinja = { version = "3", default-features = false, features = ["builtins", "serde", "unstable_machinery"] }
 iana-time-zone = "0.1"
 regex.workspace = true
-gix = { version = "0.90", default-features = false, features = ["basic", "worktree-mutation", "attributes", "sha1", "status", "merge"] }
+gix = { version = "0.91", default-features = false, features = ["basic", "worktree-mutation", "attributes", "sha1", "status", "merge"] }
 querymt-workspace-hack = { version = "0.1", path = "../workspace-hack" }
 
 [target.'cfg(unix)'.dependencies]
