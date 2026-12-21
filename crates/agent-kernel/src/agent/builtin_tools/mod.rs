@@ -39,6 +39,27 @@ mod name_list_tests {
                 .collect();
         assert_eq!(super::builtin_tool_names(), expected);
     }
+
+    /// Telemetry sent to `otel.query.mt` names only these tools; any other tool
+    /// is reported as `other`. A new built-in tool must be added to
+    /// `querymt_telemetry_scrub::KNOWN_TOOL_NAMES`, or its metrics and spans lose
+    /// their tool name.
+    #[test]
+    fn every_builtin_tool_is_known_to_telemetry_scrubbing() {
+        let known = querymt_telemetry_scrub::KNOWN_TOOL_NAMES;
+        let names = super::builtin_tool_names().into_iter().chain(
+            querymt_agent_services::tools::builtins::REPOSITORY_TOOL_NAMES
+                .iter()
+                .map(|name| (*name).to_string()),
+        );
+        let missing: Vec<String> = names
+            .filter(|name| !known.contains(&name.as_str()))
+            .collect();
+        assert!(
+            missing.is_empty(),
+            "add to KNOWN_TOOL_NAMES in crates/telemetry-scrub/src/lib.rs: {missing:?}"
+        );
+    }
 }
 
 #[cfg(test)]

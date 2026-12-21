@@ -15312,6 +15312,7 @@ dependencies = [
  "querymt-agent-session-core",
  "querymt-agent-sqlite",
  "querymt-remote",
+ "querymt-telemetry-scrub",
  "querymt-utils",
  "querymt-workspace-hack",
  "rand 0.10.4",
@@ -15794,6 +15795,7 @@ dependencies = [
  "querymt",
  "querymt-agent-session-core",
  "querymt-keyring-store",
+ "querymt-telemetry-scrub",
  "raw-window-handle",
  "regex",
  "rustls 0.23.46",
@@ -16007,6 +16009,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "querymt-telemetry-scrub"
+version = "2.0.0"
+dependencies = [
+ "opentelemetry",
+ "opentelemetry-appender-tracing",
+ "opentelemetry_sdk",
+ "tracing",
+ "tracing-opentelemetry",
+ "tracing-subscriber",
+]
+
+[[package]]
 name = "querymt-utils"
 version = "2.0.0"
 dependencies = [
@@ -16027,6 +16041,7 @@ dependencies = [
  "opentelemetry-semantic-conventions",
  "opentelemetry_sdk",
  "querymt-keyring-store",
+ "querymt-telemetry-scrub",
  "querymt-workspace-hack",
  "reqwest 0.13.5",
  "serde",

@@ -215,9 +215,43 @@ Spans may carry lightweight metadata such as:
 
 !!! important
     The GenAI semantic attributes do not capture prompts, responses, tool
-    arguments/results, file contents, or API keys. This is not a blanket privacy
-    guarantee for preexisting diagnostic logs or span events: verbose logging
-    can include payload previews, so use it only with appropriate data controls.
+    arguments/results, file contents, or API keys. Telemetry sent to
+    `otel.query.mt` is additionally scrubbed (see
+    [What is removed before export](#what-is-removed-before-export)). Telemetry
+    sent to your own collector is not scrubbed, and verbose logging there can
+    include payload previews, so use it only with appropriate data controls.
+
+#### What is removed before export
+
+When the destination is QueryMT's own collector (`otel.query.mt`, the default),
+every span, span event, log record and the resource pass an **allowlist** filter
+before they leave the process. Nothing is exported unless it is known to be safe,
+so new instrumentation cannot leak by accident. The filter does not run when
+`OTEL_EXPORTER_OTLP_ENDPOINT` points elsewhere: your own collector keeps full
+detail, which is meant for debugging.
+
+| Kept | Removed or replaced |
+|---|---|
+| Numbers and booleans (counts, sizes, durations, flags) | Working directories, worktree and checkout paths, file paths and root directories |
+| Session, delegation and tool-call IDs (generated identifiers) | Host name (`host.name` and the node-info `hostname`), peer labels and relay names |
+| Closed-vocabulary values (outcome, mode, operation, error type, RPC method) | Error text: span error descriptions, `rpc.error`, `session.error`, exception messages |
+| Provider names and model names | Local model files: a model that is a file path is exported as `local` |
+| Built-in tool names | Other tool names (for example MCP tools) are exported as `other`; `execute_tool shell <cmd>` and `execute_tool skill <name>` lose the command and skill name |
+| Source location of log calls (relative paths) | Absolute source paths are reduced to the file name |
+| Severity, timestamp, target and trace context of logs | Log message bodies and the text of events recorded on spans (replaced by `log`) |
+| | Hook, MCP server and agent names, function and symbol names from the code index, the desktop app's agent endpoint |
+
+MCP logins are exported with provider `mcp`, without the server name. Metric
+labels (`tool`, `gen_ai.request.model`, `gen_ai.provider.name`) follow the same
+rules.
+
+Each span and log record that lost something carries the integer attribute
+`qmt.telemetry.scrubbed` (how many values were removed), so a backend can tell
+that data was withheld without seeing it. Invite ids and membership tokens are
+never recorded in spans, for any destination.
+
+The desktop app (`querymt-gpui`) applies the same filter, from the same crate
+(`querymt-telemetry-scrub`), when its usage data choice sends to `otel.query.mt`.
 
 ### Metrics
 
@@ -286,6 +320,11 @@ At the default level (`info`) logs are limited to high-level operational
 events. Lowering the level to `debug` or `trace` will include more verbose
 output such as streaming-chunk sizes and abbreviated tool-result previews.
 
+Logs sent to `otel.query.mt` have **no message body**: only severity, time,
+target, trace context and allowlisted structured fields (see
+[What is removed before export](#what-is-removed-before-export)). Logs sent to
+your own collector are complete.
+
 ### Payload metadata
 
 Every telemetry payload includes:
@@ -294,6 +333,8 @@ Every telemetry payload includes:
 |---|---|---|
 | Service name | `querymt-cli` | `qmtcode` |
 | Service version | Build version at compile time | Build version at compile time |
+| Instance ID, process ID | Random per process, PID | Random per process, PID |
+| Host name | Own collector only | Own collector only |
 
 ---
 

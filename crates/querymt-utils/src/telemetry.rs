@@ -15,6 +15,9 @@ use opentelemetry_sdk::{
     trace::{IdGenerator, RandomIdGenerator, SdkTracerProvider},
 };
 use opentelemetry_semantic_conventions::{SCHEMA_URL, resource::SERVICE_VERSION};
+use querymt_telemetry_scrub::{
+    ScrubbingLogProcessor, ScrubbingSpanExporter, is_querymt_endpoint, scrub_resource,
+};
 use tracing_log::LogTracer;
 use tracing_opentelemetry::OpenTelemetryLayer;
 use tracing_subscriber::fmt as ts_fmt;
@@ -71,6 +74,18 @@ pub fn resource(service_name: &str, service_version: &str) -> Resource {
             SCHEMA_URL,
         )
         .build()
+}
+
+/// The resource that is exported. Telemetry for QueryMT's own collector
+/// (`otel.query.mt`) is scrubbed of anything that identifies the machine or the
+/// user (`host.name`); a developer's own collector gets the full resource.
+fn exported_resource(service_name: &str, service_version: &str, scrub: bool) -> Resource {
+    let resource = resource(service_name, service_version);
+    if scrub {
+        scrub_resource(&resource)
+    } else {
+        resource
+    }
 }
 
 // ─── Error type ────────────────────────────────────────────────────────────────
@@ -155,11 +170,18 @@ pub fn init_tracer_provider(
         .build()
         .map_err(|e| TelemetryInitError::TracerProvider(e.to_string()))?;
 
-    Ok(SdkTracerProvider::builder()
+    // Only QueryMT's own collector gets scrubbed telemetry; see `querymt_telemetry_scrub`.
+    let scrub = is_querymt_endpoint(endpoint);
+    let builder = SdkTracerProvider::builder()
         .with_id_generator(RandomIdGenerator::default())
-        .with_resource(resource(service_name, service_version))
-        .with_batch_exporter(exporter)
-        .build())
+        .with_resource(exported_resource(service_name, service_version, scrub));
+    Ok(if scrub {
+        builder
+            .with_batch_exporter(ScrubbingSpanExporter::new(exporter))
+            .build()
+    } else {
+        builder.with_batch_exporter(exporter).build()
+    })
 }
 
 /// Initialize an OTLP logger provider.
@@ -182,6 +204,7 @@ pub fn init_logger_provider(
         service_name,
         service_version,
         exporter,
+        is_querymt_endpoint(endpoint),
     ))
 }
 
@@ -203,7 +226,11 @@ pub fn init_meter_provider(
         .map_err(|e| TelemetryInitError::MeterProvider(e.to_string()))?;
 
     Ok(SdkMeterProvider::builder()
-        .with_resource(resource(service_name, service_version))
+        .with_resource(exported_resource(
+            service_name,
+            service_version,
+            is_querymt_endpoint(endpoint),
+        ))
         .with_periodic_exporter(exporter)
         .build())
 }
@@ -240,13 +267,20 @@ fn build_logger_provider(
     service_name: &str,
     service_version: &str,
     exporter: impl LogExporter + 'static,
+    scrub: bool,
 ) -> SdkLoggerProvider {
-    SdkLoggerProvider::builder()
-        .with_resource(resource(service_name, service_version))
+    let builder = SdkLoggerProvider::builder()
+        .with_resource(exported_resource(service_name, service_version, scrub))
         // Normalize before the batch processor clones the record into its queue.
-        .with_log_processor(EventTimestampProcessor)
-        .with_batch_exporter(exporter)
-        .build()
+        .with_log_processor(EventTimestampProcessor);
+    let builder = if scrub {
+        // After the timestamp fix, before the queue: the record that is queued
+        // and exported has no message body and only allowlisted attributes.
+        builder.with_log_processor(ScrubbingLogProcessor::new())
+    } else {
+        builder
+    };
+    builder.with_batch_exporter(exporter).build()
 }
 
 // ─── Boxed layer alias ─────────────────────────────────────────────────────────
@@ -335,6 +369,8 @@ pub fn try_setup_telemetry_with_layers(
         let log_filter = EnvFilter::new(&telemetry_level);
 
         let endpoint = config.resolve_endpoint();
+        // Metric labels cannot be rewritten at the exporter; call sites ask this flag.
+        querymt_telemetry_scrub::set_active(is_querymt_endpoint(&endpoint));
 
         let tracer_provider =
             init_tracer_provider(config.service_name, config.service_version, &endpoint)?;
@@ -850,9 +886,51 @@ mod tests {
     #[test]
     fn normalizes_upstream_bridge_logs_before_batch_export() {
         let exporter = InMemoryLogExporter::default();
-        let provider = build_logger_provider("timestamp-test", "1", exporter.clone());
+        let provider = build_logger_provider("timestamp-test", "1", exporter.clone(), false);
 
         assert_bridge_pipeline(provider, exporter);
+    }
+
+    #[test]
+    fn query_mt_logs_are_scrubbed_and_keep_their_timestamp() {
+        let exporter = InMemoryLogExporter::default();
+        let provider = build_logger_provider("scrub-test", "1", exporter.clone(), true);
+        let layer = OpenTelemetryTracingBridge::new(&provider);
+        let subscriber = Registry::default().with(layer);
+        tracing::subscriber::with_default(subscriber, || {
+            tracing::warn!(
+                session_id = "s-1",
+                cwd = "/Users/alice/proj",
+                "opened /Users/alice/proj"
+            );
+        });
+        provider.force_flush().unwrap();
+        let logs = exporter.get_emitted_logs().unwrap();
+        assert_eq!(logs.len(), 1);
+        let record = &logs[0].record;
+        assert!(record.timestamp().is_some(), "timestamp survives scrubbing");
+        assert!(record.body().is_none());
+        assert!(!format!("{record:?}").contains("alice"));
+        assert!(
+            record
+                .attributes_iter()
+                .any(|(k, _)| k.as_str() == "session_id")
+        );
+        provider.shutdown().unwrap();
+    }
+
+    #[test]
+    fn only_query_mt_export_drops_the_host_name() {
+        let has_host = |scrub| {
+            exported_resource("t", "1", scrub)
+                .iter()
+                .any(|(key, _)| key.as_str() == "host.name")
+        };
+        // `host.name` is only present when the machine reports one.
+        assert!(!has_host(true));
+        if has_host(false) {
+            assert!(!has_host(true));
+        }
     }
 
     fn assert_bridge_pipeline(provider: SdkLoggerProvider, exporter: InMemoryLogExporter) {

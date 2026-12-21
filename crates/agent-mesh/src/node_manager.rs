@@ -3063,7 +3063,9 @@ mod remote_impl {
 
         #[tracing::instrument(
             name = "remote.node_manager.admission",
-            skip(self, _ctx),
+            // `msg` is skipped: it holds the invite id or the whole membership
+            // token, which must not be recorded through `Debug`.
+            skip_all,
             fields(variant = tracing::field::Empty, peer_id = tracing::field::Empty)
         )]
         async fn handle(

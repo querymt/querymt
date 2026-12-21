@@ -5,7 +5,9 @@
 //!
 //! Where it goes (see [`Destination`]), as QueryMT does it:
 //! - **Usage data on** (the user's choice, `crate::usage_data`): to
-//!   `https://otel.query.mt`, the collector `qmtcode` reports to. The choice is
+//!   `https://otel.query.mt`, the collector `qmtcode` reports to, scrubbed by
+//!   `querymt-telemetry-scrub` (no paths, host name, error text or log
+//!   messages; see `docs/docs/telemetry.md`). The choice is
 //!   read when the app starts; turning it off later closes the export at once,
 //!   turning it on later applies at the next start.
 //! - **`OTEL_EXPORTER_OTLP_ENDPOINT` set**: to that collector instead, in full
@@ -211,7 +213,7 @@ mod native {
         };
         let providers = endpoint
             .as_ref()
-            .map(|endpoint| build_providers(to_querymt.then_some(endpoint.as_str())));
+            .map(|endpoint| build_providers(to_querymt.then_some(endpoint.as_str()), to_querymt));
         if let Some(Ok(Providers { tracer, logger, .. })) = &providers {
             let level = std::env::var("QMT_TELEMETRY_LEVEL").unwrap_or_else(|_| "info".into());
             // The usage data choice is checked on every event, so turning it
@@ -260,8 +262,12 @@ mod native {
     }
 
     /// `endpoint`: the collector to send to; `None` leaves it to the
-    /// exporters, which read `OTEL_EXPORTER_OTLP_ENDPOINT` themselves.
-    fn build_providers(endpoint: Option<&str>) -> Result<Providers, String> {
+    /// exporters, which read `OTEL_EXPORTER_OTLP_ENDPOINT` themselves. `scrub`:
+    /// the destination is `otel.query.mt`, so spans, logs and the resource are
+    /// scrubbed (see `querymt_telemetry_scrub`); a developer's own collector
+    /// gets full detail.
+    fn build_providers(endpoint: Option<&str>, scrub: bool) -> Result<Providers, String> {
+        querymt_telemetry_scrub::set_active(scrub);
         use opentelemetry_otlp::{WithExportConfig as _, WithTonicConfig as _};
         // tonic spawns each channel's connection worker on the runtime that is
         // current when the exporter is built; the SDK's export threads then
@@ -295,18 +301,31 @@ mod native {
             .build()
             .map_err(|e| e.to_string())?;
         drop(guard);
-        let resource = resource();
+        let resource = if scrub {
+            querymt_telemetry_scrub::scrub_resource(&resource())
+        } else {
+            resource()
+        };
+        let tracer = SdkTracerProvider::builder().with_resource(resource.clone());
+        let tracer = if scrub {
+            tracer
+                .with_batch_exporter(querymt_telemetry_scrub::ScrubbingSpanExporter::new(spans))
+                .build()
+        } else {
+            tracer.with_batch_exporter(spans).build()
+        };
+        let logger = SdkLoggerProvider::builder()
+            .with_resource(resource.clone())
+            // Normalize before the batch processor clones the record.
+            .with_log_processor(EventTimestampProcessor);
+        let logger = if scrub {
+            logger.with_log_processor(querymt_telemetry_scrub::ScrubbingLogProcessor::new())
+        } else {
+            logger
+        };
         Ok(Providers {
-            tracer: SdkTracerProvider::builder()
-                .with_resource(resource.clone())
-                .with_batch_exporter(spans)
-                .build(),
-            logger: SdkLoggerProvider::builder()
-                .with_resource(resource.clone())
-                // Normalize before the batch processor clones the record.
-                .with_log_processor(EventTimestampProcessor)
-                .with_batch_exporter(logs)
-                .build(),
+            tracer,
+            logger: logger.with_batch_exporter(logs).build(),
             meter: SdkMeterProvider::builder()
                 .with_resource(resource)
                 .with_periodic_exporter(metrics)
