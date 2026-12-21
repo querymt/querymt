@@ -1435,7 +1435,7 @@ impl OciDownloader {
             }
             Err(e) => {
                 match e {
-                    OciDistributionError::RegistryError { envelope, url } => {
+                    OciDistributionError::RegistryError { envelope, url, .. } => {
                         // Prioritize auth-related errors as they are most actionable
                         let auth_error = envelope.errors.iter().find(|e| {
                             matches!(e.code, OciErrorCode::Denied | OciErrorCode::Unauthorized)
@@ -1490,8 +1490,8 @@ impl OciDownloader {
                         });
                         return Err(msg.into());
                     }
-                    OciDistributionError::AuthenticationFailure(err) => {
-                        let msg = format!("Authentication failure: {:?}", err);
+                    OciDistributionError::AuthenticationFailure { status, reason } => {
+                        let msg = format!("Authentication failure (HTTP {status}): {reason}");
                         progress(OciDownloadProgress {
                             phase: OciDownloadPhase::Failed(msg.clone()),
                             bytes_downloaded: 0,
