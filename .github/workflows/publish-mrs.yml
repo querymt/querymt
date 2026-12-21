@@ -55,7 +55,8 @@ jobs:
     needs: changes
     if: needs.changes.outputs.build == 'true'
     runs-on: ${{ matrix.runner }}
-    timeout-minutes: 80
+    # Slowest observed build is 200 minutes (cold-cache Linux CUDA).
+    timeout-minutes: 270
     strategy:
       fail-fast: false
       # Keep the publish builds from filling the concurrent-job pool (20 on the
