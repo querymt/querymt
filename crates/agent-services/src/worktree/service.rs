@@ -751,7 +751,6 @@ impl WorkspaceService {
     /// provisioning intent, so it survives a crash between allocation and
     /// session creation. The parent's checkout, index, HEAD, and stash are
     /// never modified.
-    #[expect(clippy::large_futures, reason = "baseline debt; split, do not copy")]
     pub async fn allocate_for_delegation(
         &self,
         parent_session_id: &str,

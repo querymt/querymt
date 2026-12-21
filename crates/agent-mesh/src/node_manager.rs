@@ -1207,7 +1207,6 @@ mod remote_impl {
         /// 1. Prepare (NO lock): DB creation, MCP init, actor spawn
         /// 2. Register (lock held): Insert into in-memory maps (microseconds)
         /// 3. Finalize (NO lock): DHT registration, event emission
-        #[expect(clippy::large_futures, reason = "baseline debt; split, do not copy")]
         async fn materialize_remote_session(
             &self,
             session_id: String,
@@ -1426,7 +1425,6 @@ mod remote_impl {
         reason = "baseline debt; split, do not copy"
     )]
     impl RemoteNodeManagerState {
-        #[expect(clippy::large_futures, reason = "baseline debt; split, do not copy")]
         async fn create_session(
             &self,
             cwd: Option<String>,
@@ -1574,7 +1572,6 @@ mod remote_impl {
                 actor_id = tracing::field::Empty,
             )
         )]
-        #[expect(clippy::large_futures, reason = "baseline debt; split, do not copy")]
         async fn handle(
             &mut self,
             msg: CreateRemoteSession,
@@ -1596,7 +1593,6 @@ mod remote_impl {
             skip(self, ctx),
             fields(session_id = tracing::field::Empty)
         )]
-        #[expect(clippy::large_futures, reason = "baseline debt; split, do not copy")]
         async fn handle(
             &mut self,
             msg: CreateRemoteDelegationSession,
@@ -1646,7 +1642,6 @@ mod remote_impl {
     impl RemoteNodeManager {
         #[expect(
             clippy::excessive_nesting,
-            clippy::large_futures,
             reason = "baseline debt; split, do not copy"
         )]
         async fn handle_fork(
@@ -1879,7 +1874,6 @@ mod remote_impl {
 
     impl Message<CreateRemoteSessionWithProfile> for RemoteNodeManager {
         type Reply = kameo::reply::DelegatedReply<Result<CreateRemoteSessionResponse, AgentError>>;
-        #[expect(clippy::large_futures, reason = "baseline debt; split, do not copy")]
         async fn handle(
             &mut self,
             msg: CreateRemoteSessionWithProfile,
@@ -1897,7 +1891,6 @@ mod remote_impl {
     impl Message<PeerNodeRequest<CreateRemoteSession>> for RemoteNodeManager {
         type Reply = kameo::reply::DelegatedReply<Result<CreateRemoteSessionResponse, AgentError>>;
 
-        #[expect(clippy::large_futures, reason = "baseline debt; split, do not copy")]
         async fn handle(
             &mut self,
             msg: PeerNodeRequest<CreateRemoteSession>,
@@ -1915,7 +1908,6 @@ mod remote_impl {
     impl Message<PeerNodeRequest<CreateRemoteSessionWithProfile>> for RemoteNodeManager {
         type Reply = kameo::reply::DelegatedReply<Result<CreateRemoteSessionResponse, AgentError>>;
 
-        #[expect(clippy::large_futures, reason = "baseline debt; split, do not copy")]
         async fn handle(
             &mut self,
             msg: PeerNodeRequest<CreateRemoteSessionWithProfile>,
@@ -2929,7 +2921,6 @@ mod remote_impl {
             skip(self, ctx),
             fields(session_id = %msg.session_id)
         )]
-        #[expect(clippy::large_futures, reason = "baseline debt; split, do not copy")]
         async fn handle(
             &mut self,
             msg: ResumeRemoteSession,
@@ -2943,7 +2934,6 @@ mod remote_impl {
     impl Message<PeerNodeRequest<ResumeRemoteSession>> for RemoteNodeManager {
         type Reply = kameo::reply::DelegatedReply<Result<CreateRemoteSessionResponse, AgentError>>;
 
-        #[expect(clippy::large_futures, reason = "baseline debt; split, do not copy")]
         async fn handle(
             &mut self,
             msg: PeerNodeRequest<ResumeRemoteSession>,
@@ -2963,7 +2953,6 @@ mod remote_impl {
         reason = "baseline debt; split, do not copy"
     )]
     impl RemoteNodeManagerState {
-        #[expect(clippy::large_futures, reason = "baseline debt; split, do not copy")]
         async fn resume_session(
             &self,
             session_id: String,

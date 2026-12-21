@@ -171,7 +171,18 @@ impl WorkspaceAllocator {
     /// A preset baseline takes precedence over `base_ref`/`baseline_mode`
     /// (no capture runs); combining a preset with an explicit `base_ref` is
     /// rejected as ambiguous.
+    ///
+    /// Provisioning is a large state machine (baseline capture, Git
+    /// worktree setup, registry writes), so it is boxed here once instead of
+    /// being inlined into every caller's future.
     pub async fn allocate_with(
+        &self,
+        request: AllocationRequest<'_>,
+    ) -> WorktreeResult<WorkspaceRecord> {
+        Box::pin(self.allocate_with_unboxed(request)).await
+    }
+
+    async fn allocate_with_unboxed(
         &self,
         request: AllocationRequest<'_>,
     ) -> WorktreeResult<WorkspaceRecord> {

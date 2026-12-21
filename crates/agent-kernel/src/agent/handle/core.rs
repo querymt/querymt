@@ -1032,7 +1032,6 @@ impl AgentRuntime {
         Box::pin(self.load_session_unboxed(req))
     }
 
-    #[expect(clippy::large_futures, reason = "baseline debt; split, do not copy")]
     async fn load_session_unboxed(
         &self,
         req: crate::acp::protocol::LoadSessionRequest,

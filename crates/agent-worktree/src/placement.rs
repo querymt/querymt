@@ -592,7 +592,6 @@ impl SessionPlacement for WorktreePlacement {
         Ok(Some(ForkPlan::new(plan, intent)))
     }
 
-    #[expect(clippy::large_futures, reason = "baseline debt; split, do not copy")]
     async fn commit_fork(&self, plan: ForkPlan, fork_session_id: &str) -> Result<Placement, Error> {
         let binding = match plan.downcast::<ForkWorkspacePlan>() {
             Ok(plan) => self.execute_fork_isolation(*plan, fork_session_id).await?,
