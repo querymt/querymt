@@ -39,6 +39,11 @@ fn only_the_query_mt_collector_is_scrubbed() {
         "https://user:pw@otel.query.mt",
         "otel.query.mt",
         "https://query.mt",
+        // Schemeless with `://` later on: the exporter adds a scheme in front
+        // of all of it and connects to `otel.query.mt`.
+        "otel.query.mt:4317/x://y",
+        "otel.query.mt/?a=b://c",
+        "otel.query.mt#frag://x",
     ] {
         assert!(is_querymt_endpoint(endpoint), "{endpoint}");
     }
@@ -50,9 +55,75 @@ fn only_the_query_mt_collector_is_scrubbed() {
         "https://notquery.mt",
         "http://localhost:4317/otel.query.mt",
         "https://example.com/?host=otel.query.mt",
+        "localhost:4317/x://otel.query.mt",
     ] {
         assert!(!is_querymt_endpoint(endpoint), "{endpoint}");
     }
+}
+
+fn env<'a>(vars: &'a [(&'a str, &'a str)]) -> impl Fn(&str) -> Option<String> + 'a {
+    move |name| {
+        vars.iter()
+            .find(|(key, _)| *key == name)
+            .map(|(_, value)| (*value).to_owned())
+    }
+}
+
+const HOSTED: &str = "https://otel.query.mt";
+const LOCAL: &str = "http://localhost:4317";
+
+#[test]
+fn routes_resolve_like_the_otlp_exporters() {
+    let local = Route::to(LOCAL);
+    let hosted = Route::to(HOSTED);
+    assert!(hosted.scrub && !local.scrub);
+
+    // Nothing set: the default for every signal.
+    assert_eq!(Routes::resolve(None, env(&[]), HOSTED), Routes::all(HOSTED));
+
+    // The general variable, then a signal's own variable for that signal.
+    let vars = [
+        (GENERAL_ENDPOINT_VAR, LOCAL),
+        ("OTEL_EXPORTER_OTLP_METRICS_ENDPOINT", HOSTED),
+    ];
+    let routes = Routes::resolve(None, env(&vars), HOSTED);
+    assert_eq!(routes.traces, local);
+    assert_eq!(routes.logs, local);
+    assert_eq!(routes.metrics, hosted);
+
+    // An explicit endpoint wins over every variable.
+    assert_eq!(
+        Routes::resolve(Some(LOCAL), env(&vars), HOSTED),
+        Routes::all(LOCAL)
+    );
+}
+
+#[test]
+fn an_empty_endpoint_is_unset_so_a_hosted_signal_is_still_scrubbed() {
+    // The exporters skip an empty endpoint and read the signal's variable:
+    // the route must be that collector, scrubbed.
+    let vars = [
+        (GENERAL_ENDPOINT_VAR, ""),
+        ("OTEL_EXPORTER_OTLP_TRACES_ENDPOINT", HOSTED),
+        ("OTEL_EXPORTER_OTLP_LOGS_ENDPOINT", "  "),
+    ];
+    for explicit in [None, Some(""), Some("  ")] {
+        let routes = Routes::resolve(explicit, env(&vars), LOCAL);
+        assert_eq!(routes.traces, Route::to(HOSTED), "{explicit:?}");
+        assert_eq!(routes.logs, Route::to(LOCAL), "{explicit:?}");
+        assert_eq!(routes.metrics, Route::to(LOCAL), "{explicit:?}");
+        assert!(routes.iter().all(|(_, route)| !route.endpoint.is_empty()));
+    }
+}
+
+#[test]
+fn routes_describe_one_endpoint_or_each_signal() {
+    assert_eq!(Routes::all(LOCAL).to_string(), LOCAL);
+    let vars = [("OTEL_EXPORTER_OTLP_LOGS_ENDPOINT", HOSTED)];
+    assert_eq!(
+        Routes::resolve(None, env(&vars), LOCAL).to_string(),
+        format!("traces={LOCAL} logs={HOSTED} metrics={LOCAL}")
+    );
 }
 
 #[test]

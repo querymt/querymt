@@ -88,15 +88,17 @@ One saved choice, `Prefs::telemetry` (`Option<bool>`), governs three things, opt
   `OTEL_EXPORTER_OTLP_ENDPOINT` replaces `otel.query.mt`, exports in full detail and ignores
   the switch (`telemetry::destination`), unless it is `otel.query.mt` itself (below).
 - **Scrubbed per signal, by where it goes.** `telemetry::routes` resolves the collector of
-  traces, logs and metrics as the OTLP exporters do (a signal's own
-  `OTEL_EXPORTER_OTLP_{TRACES,LOGS,METRICS}_ENDPOINT` before the general one) and marks each
-  route `scrub` when it is `otel.query.mt`. `telemetry::build_providers(&routes)` passes every
+  traces, logs and metrics with `querymt_telemetry_scrub::Routes::resolve` (shared with
+  `querymt-utils`; a signal's own `OTEL_EXPORTER_OTLP_{TRACES,LOGS,METRICS}_ENDPOINT` before
+  the general one, empty values unset, schemeless endpoints read as the exporter reads them)
+  and marks each route `scrub` when it is `otel.query.mt`. `telemetry::build_providers(&routes)` passes every
   endpoint explicitly; for a scrubbed route it scrubs that signal's resource, wraps the span
   exporter in `ScrubbingSpanExporter` or adds `ScrubbingLogProcessor`, and the metrics route
   sets `querymt_telemetry_scrub::set_active` (allowlist, deny by default: no paths, host name,
   error text or log messages; shared crate `crates/telemetry-scrub`, policy in
-  `docs/docs/telemetry.md`). Any route to `otel.query.mt` puts the export under the usage data
-  switch. A user's own collector gets full detail and no scrubbing.
+  `docs/docs/telemetry.md`). Each signal routed to `otel.query.mt` is under the usage data
+  switch (`HOSTED` bits, `gate_open(signal)`, set before the subscriber is installed); a signal
+  routed to the user's own collector is not, and gets full detail and no scrubbing.
 - **The UI copy still says "not anonymised".** The update counter keeps only coarse fields; the
   Settings and setup text (`ui/usage_data.rs`; one short line in the row, the details behind an
   (i) in Settings and always shown on the setup page) still warns that diagnostics can include

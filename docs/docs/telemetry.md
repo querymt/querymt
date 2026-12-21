@@ -228,9 +228,11 @@ every span, span event, log record and the resource pass an **allowlist** filter
 before they leave the process. Nothing is exported unless it is known to be safe,
 so new instrumentation cannot leak by accident. The filter does not run when
 `OTEL_EXPORTER_OTLP_ENDPOINT` points elsewhere: your own collector keeps full
-detail, which is meant for debugging. The desktop app decides this per signal:
-a signal whose own variable (`OTEL_EXPORTER_OTLP_TRACES_ENDPOINT`, ...) or the
-general one names `otel.query.mt` is filtered.
+detail, which is meant for debugging. This is decided per signal, in the agent
+and in the desktop app alike: a signal whose own variable
+(`OTEL_EXPORTER_OTLP_TRACES_ENDPOINT`, ...) or the general one names
+`otel.query.mt` (with or without a scheme) is filtered. An empty variable counts
+as unset.
 
 | Kept | Removed or replaced |
 |---|---|
@@ -367,6 +369,7 @@ endpoint. You can redirect telemetry to your own collector by setting the
 | `QMT_NO_TELEMETRY` | *(unset)* | Set to **any value** to disable all OTLP export. Only local console logging remains active. |
 | `QMT_TELEMETRY_LEVEL` | `info` | Filter level for exported traces and logs. Accepts standard levels: `trace`, `debug`, `info`, `warn`, `error`. |
 | `OTEL_EXPORTER_OTLP_ENDPOINT` | `https://otel.query.mt` | OTLP collector endpoint (gRPC). |
+| `OTEL_EXPORTER_OTLP_{TRACES,LOGS,METRICS}_ENDPOINT` | *(unset)* | Collector for one signal; wins over `OTEL_EXPORTER_OTLP_ENDPOINT` for that signal. |
 | `RUST_LOG` | `error` | Console output filter. Independent of the OTLP telemetry level. |
 
 ### Disabling telemetry entirely

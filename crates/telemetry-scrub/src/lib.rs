@@ -24,7 +24,9 @@
 //! - the resource keeps only the fields QueryMT sets itself.
 //!
 //! Which destination gets scrubbed is the caller's decision;
-//! [`is_querymt_endpoint`] answers it for an OTLP endpoint URL.
+//! [`is_querymt_endpoint`] answers it for an OTLP endpoint URL, and
+//! [`Routes::resolve`] resolves the endpoint of each signal the way the OTLP
+//! exporters do, so the scrub decision and the collector actually used agree.
 
 use std::borrow::Cow;
 use std::collections::HashSet;
@@ -49,9 +51,14 @@ pub const SCRUBBED_ATTRIBUTE: &str = "qmt.telemetry.scrubbed";
 /// Only that destination is scrubbed: a developer's own collector keeps full
 /// detail.
 pub fn is_querymt_endpoint(endpoint: &str) -> bool {
-    let rest = endpoint
-        .split_once("://")
-        .map_or(endpoint, |(_, rest)| rest);
+    // Read the endpoint as the OTLP exporters do: `://` ends a scheme only when
+    // no path, query or fragment delimiter comes before it. Otherwise the
+    // endpoint is schemeless and the exporter puts a scheme in front of all
+    // of it, so the host is what comes first.
+    let rest = match endpoint.split_once("://") {
+        Some((scheme, rest)) if !scheme.contains(['/', '?', '#']) => rest,
+        _ => endpoint,
+    };
     let authority = rest.split(['/', '?', '#']).next().unwrap_or_default();
     let host_port = authority.rsplit('@').next().unwrap_or_default();
     let host = host_port.split(':').next().unwrap_or_default();
@@ -609,6 +616,9 @@ impl LogProcessor for ScrubbingLogProcessor {
         false
     }
 }
+
+mod route;
+pub use route::{GENERAL_ENDPOINT_VAR, Route, Routes, Signal};
 
 #[cfg(test)]
 mod tests;

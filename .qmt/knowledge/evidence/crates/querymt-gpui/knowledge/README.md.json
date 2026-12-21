@@ -75,7 +75,7 @@
     },
     "row:crates/querymt-gpui/src/telemetry.rs": {
       "dependencies": {
-        "crates/querymt-gpui/src/telemetry.rs": "sha256-v1:91c6aab88dd26a7606f4a0043e2e5413970b237c8a85e894e060ad04e6f73f2c"
+        "crates/querymt-gpui/src/telemetry.rs": "sha256-v1:2512fca2345b16eb4353d1040003918de372305202d7e5398174ea1582c7f688"
       },
       "text": "sha256-v1:56bd1f809138c96a32387235790962461e93001b18999347fa769a6660bede79"
     },
