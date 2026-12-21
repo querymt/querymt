@@ -296,23 +296,24 @@ impl PluginRegistry {
                 // in (specs/model-recipes "How a trusted artifact is verified when loaded").
                 let verify_at_load = provider_cfg.signature_policy != SignaturePolicy::DigestOnly
                     && self.added.read().unwrap().contains_key(&provider_cfg.name);
-                provider_plugin = self
-                    .oci_downloader
-                    .pull_and_extract_with_policy(
-                        image_reference,
-                        None,
-                        &self.cache_path,
-                        verify_at_load,
-                        None,
-                        &provider_cfg.signature_policy,
-                    )
-                    .await
-                    .map_err(|e| {
-                        LLMError::PluginError(format!(
-                            "Failed to fetch OCI plugin for provider '{}' from '{}': {}",
-                            provider_cfg.name, provider_cfg.path, e
-                        ))
-                    })?;
+                // The registry pull (auth, manifest, layers, signature) is a large state
+                // machine and a cold path: box it so it is not inlined into every caller of
+                // `get`, and from there into `AgentBuilder::build`.
+                provider_plugin = Box::pin(self.oci_downloader.pull_and_extract_with_policy(
+                    image_reference,
+                    None,
+                    &self.cache_path,
+                    verify_at_load,
+                    None,
+                    &provider_cfg.signature_policy,
+                ))
+                .await
+                .map_err(|e| {
+                    LLMError::PluginError(format!(
+                        "Failed to fetch OCI plugin for provider '{}' from '{}': {}",
+                        provider_cfg.name, provider_cfg.path, e
+                    ))
+                })?;
                 log::debug!(
                     "Discovered type '{:?}' via OCI annotation.",
                     provider_plugin.plugin_type
