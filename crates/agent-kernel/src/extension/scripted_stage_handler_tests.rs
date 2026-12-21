@@ -14,6 +14,7 @@ fn stop() -> StopRequest {
         model: "m".into(),
         permission_mode: "default".into(),
         stop_reason: "end_turn".into(),
+        last_assistant_message: String::new(),
     }
 }
 

@@ -288,6 +288,9 @@ pub struct StopRequest {
     pub model: String,
     pub permission_mode: String,
     pub stop_reason: String,
+    /// The text of the assistant reply that ended the turn: its text parts in
+    /// order, without reasoning or tool calls. Empty when the reply has no text.
+    pub last_assistant_message: String,
 }
 
 #[derive(Debug, Clone, Default)]

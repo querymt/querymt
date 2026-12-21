@@ -25,6 +25,8 @@ pub enum RosterError {
     MeshRequired,
     #[error("`peer` is only supported for configured delegates")]
     PeerRoutingUnsupported,
+    #[error("`hooks` is only supported for configured delegates")]
+    HooksUnsupported,
     #[error(
         "agent '{id}': system prompt parts that name a file are not accepted here; send the text instead"
     )]

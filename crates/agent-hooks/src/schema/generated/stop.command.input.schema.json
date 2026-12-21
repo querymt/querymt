@@ -17,6 +17,10 @@
       "const": "stop",
       "type": "string"
     },
+    "last_assistant_message": {
+      "description": "Text of the assistant reply that ended the turn: its text parts in\norder, without reasoning or tool calls. Empty when the reply has no text.",
+      "type": "string"
+    },
     "model": {
       "type": "string"
     },
@@ -49,7 +53,8 @@
     "hook_event_name",
     "model",
     "permission_mode",
-    "stop_reason"
+    "stop_reason",
+    "last_assistant_message"
   ],
   "title": "stop.command.input",
   "type": "object"

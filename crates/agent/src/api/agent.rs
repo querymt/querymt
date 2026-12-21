@@ -1238,6 +1238,9 @@ impl AgentBuilder {
         if let Some(hooks) = hooks {
             extensions.insert(0, crate::hooks::extension::factory(hooks));
         }
+        // A delegate's own `hooks` are installed on the member, not inherited
+        // from the root's.
+        extensions.push(crate::hooks::extension::member_factory());
         // The ACP extension stays directly after the in-place `plugins`
         // extension, ahead of everything the root lists (deviations.md
         // DEV-185): it goes in `leading`, which `build_root` lists ahead of

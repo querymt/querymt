@@ -2353,7 +2353,8 @@ features = ["cuda12.9"]
             Config::Multi(_) => panic!("expected a single agent config with delegates"),
         };
 
-        // The roster: a coder and a reviewer that run isolated, a shared explorer.
+        // The roster: a coder and a reviewer that run isolated, a shared
+        // arbiter and a shared explorer.
         let isolation: Vec<(&str, DelegationIsolation)> = config
             .delegates
             .iter()
@@ -2364,6 +2365,7 @@ features = ["cuda12.9"]
             [
                 ("coder", DelegationIsolation::Isolated),
                 ("reviewer", DelegationIsolation::Isolated),
+                ("arbiter", DelegationIsolation::Shared),
                 ("explorer", DelegationIsolation::Shared),
             ]
         );
@@ -2451,6 +2453,11 @@ features = ["cuda12.9"]
                 "repo_knowledge_stats",
             ]
         );
+        assert_eq!(
+            repository_tools("arbiter"),
+            repository_tools("explorer"),
+            "the arbiter reads the repository knowledge too"
+        );
         for id in ["coder", "reviewer"] {
             assert!(repository_tools(id).is_empty(), "{id}");
         }
@@ -2476,6 +2483,513 @@ features = ["cuda12.9"]
 
         crate::api::Agent::builder_from_config(*config)
             .expect("embedded coder-team tools should validate");
+    }
+
+    // ── coder-team: roster, modes, settings, prompts and guards ──────────
+
+    const EDITING_AND_SHELL_TOOLS: [&str; 6] = [
+        "edit",
+        "multiedit",
+        "write_file",
+        "replace_symbol",
+        "delete_file",
+        "shell",
+    ];
+
+    /// The embedded `coder-team` profile as the catalog loads it.
+    async fn coder_team_config() -> crate::config::SingleAgentConfig {
+        let catalog = standard_embedded_profile_catalog_builder()
+            .expect("standard catalog should build")
+            .embedded_profile_toml(
+                embedded_coder_team_profile_toml().expect("coder-team config inlines"),
+            )
+            .expect("coder-team is a valid embedded profile")
+            .build();
+        let document = catalog
+            .load_profile("coder-team")
+            .await
+            .expect("coder-team profile should load");
+        match document.config {
+            Config::Single(config) => *config,
+            Config::Multi(_) => panic!("expected a single agent config with delegates"),
+        }
+    }
+
+    fn team_delegate<'a>(
+        config: &'a crate::config::SingleAgentConfig,
+        id: &str,
+    ) -> &'a crate::config::DelegateConfig {
+        config
+            .delegates
+            .iter()
+            .find(|delegate| delegate.id == id)
+            .unwrap_or_else(|| panic!("{id} is a delegate"))
+    }
+
+    fn tool_names(tools: &[crate::config::ToolSpec]) -> Vec<String> {
+        tools
+            .iter()
+            .filter_map(|tool| tool.as_builtin())
+            .map(str::to_string)
+            .collect()
+    }
+
+    /// The resolved text of a member's system prompt.
+    fn prompt_text(parts: &[crate::config::SystemPart]) -> String {
+        parts
+            .iter()
+            .filter_map(|part| part.resolved())
+            .map(|text| text.text().to_string())
+            .collect::<Vec<_>>()
+            .join("\n")
+    }
+
+    /// `(warn_at_percent, compact_at_percent)` of a member's `context` middleware.
+    fn context_thresholds(entries: &[crate::config::MiddlewareEntry]) -> (u64, u64) {
+        let entry = entries
+            .iter()
+            .find(|entry| entry.middleware_type == "context")
+            .expect("the member has a context middleware");
+        let percent = |key: &str| {
+            entry.config[key]
+                .as_u64()
+                .unwrap_or_else(|| panic!("{key} is a percentage"))
+        };
+        (percent("warn_at_percent"), percent("compact_at_percent"))
+    }
+
+    #[tokio::test]
+    async fn coder_team_roster_and_isolation() {
+        use crate::worktree::DelegationIsolation;
+
+        let config = coder_team_config().await;
+        let roster: Vec<(&str, DelegationIsolation)> = config
+            .delegates
+            .iter()
+            .map(|delegate| (delegate.id.as_str(), delegate.isolation))
+            .collect();
+        assert_eq!(
+            roster,
+            [
+                ("coder", DelegationIsolation::Isolated),
+                ("reviewer", DelegationIsolation::Isolated),
+                ("arbiter", DelegationIsolation::Shared),
+                ("explorer", DelegationIsolation::Shared),
+            ]
+        );
+    }
+
+    #[tokio::test]
+    async fn arbiter_has_no_editing_or_shell_tool() {
+        let config = coder_team_config().await;
+        for id in ["arbiter", "explorer"] {
+            let tools = tool_names(&team_delegate(&config, id).tools);
+            assert!(!tools.is_empty(), "{id} has tools");
+            for forbidden in EDITING_AND_SHELL_TOOLS {
+                assert!(
+                    !tools.iter().any(|tool| tool == forbidden),
+                    "{id} must not have {forbidden}: {tools:?}"
+                );
+            }
+        }
+        crate::api::Agent::builder_from_config(config)
+            .expect("the profile builds into a runtime without a tool validation error");
+    }
+
+    #[tokio::test]
+    async fn orchestrator_mode_and_tools() {
+        let config = coder_team_config().await;
+        assert_eq!(
+            config.agent.mode,
+            querymt_agent_core::agent_mode::AgentMode::Build
+        );
+        let tools = tool_names(&config.agent.tools);
+        for needed in [
+            "delegate",
+            "accept_delegation_result",
+            "question",
+            "todowrite",
+            "todoread",
+        ] {
+            assert!(
+                tools.iter().any(|tool| tool == needed),
+                "{needed}: {tools:?}"
+            );
+        }
+        for forbidden in EDITING_AND_SHELL_TOOLS {
+            assert!(
+                !tools.iter().any(|tool| tool == forbidden),
+                "the orchestrator must not have {forbidden}: {tools:?}"
+            );
+        }
+        assert!(
+            !config
+                .middleware
+                .iter()
+                .any(|entry| entry.middleware_type == "agent_mode"),
+            "the orchestrator's prompt carries its role in every mode"
+        );
+    }
+
+    #[tokio::test]
+    async fn thresholds_per_member() {
+        let config = coder_team_config().await;
+        assert_eq!(context_thresholds(&config.middleware), (25, 30));
+        for (id, expected) in [
+            ("coder", (15, 25)),
+            ("reviewer", (15, 25)),
+            ("arbiter", (30, 40)),
+        ] {
+            assert_eq!(
+                context_thresholds(&team_delegate(&config, id).middleware),
+                expected,
+                "{id}"
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn orchestrator_cache_lifetime() {
+        let config = coder_team_config().await;
+        assert_eq!(config.agent.execution.prompt_cache.ttl_secs, 3600);
+        assert_eq!(config.agent.execution.max_stop_hook_continuations, 3);
+    }
+
+    #[tokio::test]
+    async fn arbiter_prompt_states_its_authority_and_escalation() {
+        let config = coder_team_config().await;
+        let prompt = prompt_text(&team_delegate(&config, "arbiter").system);
+        for line in ["RULING DEV-", "ESCALATE DEV-"] {
+            assert!(prompt.contains(line), "the reply line {line}");
+        }
+        for escalated in [
+            "requirement in the change's specs",
+            "decision in `design.md`",
+            "public API",
+            "wire shape",
+            "user-visible error text",
+            "test's assertion",
+            "test's name",
+        ] {
+            assert!(prompt.contains(escalated), "it escalates {escalated}");
+        }
+        assert!(prompt.contains("tasks.md"), "it may amend tasks.md");
+    }
+
+    #[tokio::test]
+    async fn reviewer_prompt_names_the_verdict_lines() {
+        let config = coder_team_config().await;
+        let prompt = prompt_text(&team_delegate(&config, "reviewer").system);
+        for line in [
+            "VERDICT: PASS",
+            "VERDICT: FAIL",
+            "NEEDS-CODER:",
+            "NEEDS-DECISION:",
+        ] {
+            assert!(prompt.contains(line), "{line}");
+        }
+        assert!(!prompt.contains("NEEDS-USER:"));
+    }
+
+    #[tokio::test]
+    async fn ledger_format_in_the_prompts() {
+        let config = coder_team_config().await;
+        let coder = prompt_text(&team_delegate(&config, "coder").system);
+        assert!(coder.contains("- Decision: reviewer | arbiter | user"));
+        assert!(coder.contains("about 150 words"));
+        assert!(coder.contains("from tool output"));
+        assert!(!coder.contains("Contradicts a requirement"));
+        let reviewer = prompt_text(&team_delegate(&config, "reviewer").system);
+        assert!(reviewer.contains("deviations-archive.md"));
+        assert!(reviewer.contains("from tool output"));
+    }
+
+    #[tokio::test]
+    async fn orchestrator_prompt_routes_decisions_through_the_arbiter() {
+        let config = coder_team_config().await;
+        let prompt = prompt_text(&config.agent.system);
+        assert!(
+            prompt.contains("delegate every one of them to `arbiter`"),
+            "NEEDS-DECISION entries go to the arbiter"
+        );
+        assert!(prompt.contains("`NEEDS-DECISION: DEV-<n> ...`"));
+        assert!(
+            prompt
+                .contains("ask the user only about these,\n     in one `question` call per batch"),
+            "only escalations reach the user, in one question call per batch"
+        );
+        assert!(prompt.contains("`ESCALATE` entries"));
+        assert!(prompt.contains("a recommended option"));
+        for status in ["STATUS: DONE", "STATUS: WAITING-USER", "STATUS: BLOCKED"] {
+            assert!(prompt.contains(status), "{status}");
+        }
+        assert!(prompt.contains("todo list"), "run state lives in the todos");
+    }
+
+    #[tokio::test]
+    async fn prompts_state_worktree_reuse_and_check_tiers() {
+        let config = coder_team_config().await;
+        let orchestrator = prompt_text(&config.agent.system);
+        assert!(
+            orchestrator.contains("Decisions go to the next delegate in the same worktree"),
+            "decisions reuse the worktree"
+        );
+        assert!(orchestrator.contains("`handoff_from` = D1 (the worktree's delegation"));
+        assert!(orchestrator.contains("Merge first only when a task group is done"));
+        let coder = prompt_text(&team_delegate(&config, "coder").system);
+        for tier in [
+            "**While building**",
+            "**End of your round**",
+            "records-only round",
+        ] {
+            assert!(coder.contains(tier), "the coder's prompt names {tier}");
+        }
+        let reviewer = prompt_text(&team_delegate(&config, "reviewer").system);
+        for tier in [
+            "Check tiers",
+            "**While building**",
+            "**Review**",
+            "records-only round",
+        ] {
+            assert!(
+                reviewer.contains(tier),
+                "the reviewer's prompt names {tier}"
+            );
+        }
+    }
+
+    // The guards run the hook commands of the loaded profile with `sh`, on
+    // the inputs the hooks crate builds.
+
+    /// The command of the first command hook of the matcher group `matcher`.
+    fn hook_command(groups: &[crate::config::MatcherGroupConfig], matcher: Option<&str>) -> String {
+        let group = groups
+            .iter()
+            .find(|group| group.matcher.as_deref() == matcher)
+            .unwrap_or_else(|| panic!("a hook group with matcher {matcher:?}"));
+        match &group.hooks[0] {
+            crate::config::HookHandlerConfig::Command(command) => command.command.clone(),
+            other => panic!("expected a command hook, got {other:?}"),
+        }
+    }
+
+    /// Runs `command` with `sh -c`, `input` on stdin; the hook's JSON answer.
+    fn run_hook(command: &str, input: &impl serde::Serialize) -> serde_json::Value {
+        use std::io::Write as _;
+        use std::process::Stdio;
+
+        let mut child = std::process::Command::new("sh")
+            .arg("-c")
+            .arg(command)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .spawn()
+            .expect("sh runs");
+        child
+            .stdin
+            .take()
+            .expect("stdin")
+            .write_all(serde_json::to_string(input).unwrap().as_bytes())
+            .unwrap();
+        let output = child.wait_with_output().unwrap();
+        assert!(output.status.success(), "the hook exits 0");
+        serde_json::from_slice(&output.stdout).expect("the hook prints JSON")
+    }
+
+    fn pre_tool_input(
+        tool: &str,
+        arguments: serde_json::Value,
+    ) -> crate::hooks::schema::PreToolUseCommandInput {
+        crate::hooks::schema::PreToolUseCommandInput {
+            session_id: "s".into(),
+            turn_id: "t".into(),
+            transcript_path: crate::hooks::schema::NullableString::from_string(None),
+            cwd: "/repo".into(),
+            hook_event_name: "pre_tool_use".into(),
+            model: "m".into(),
+            permission_mode: "default".into(),
+            mcp_server: None,
+            tool_name: tool.into(),
+            tool_input: arguments,
+            tool_use_id: "u".into(),
+        }
+    }
+
+    fn stop_input(reply: &str) -> crate::hooks::schema::StopCommandInput {
+        crate::hooks::schema::StopCommandInput {
+            session_id: "s".into(),
+            turn_id: "t".into(),
+            transcript_path: crate::hooks::schema::NullableString::from_string(None),
+            cwd: "/repo".into(),
+            hook_event_name: "stop".into(),
+            model: "m".into(),
+            permission_mode: "default".into(),
+            stop_reason: "EndTurn".into(),
+            last_assistant_message: reply.into(),
+        }
+    }
+
+    fn is_blocked(answer: &serde_json::Value) -> bool {
+        answer["decision"] == "block"
+    }
+
+    /// The shell guard of `id`, run on the shell call `arguments`.
+    async fn shell_guard_answer(id: &str, arguments: serde_json::Value) -> serde_json::Value {
+        let config = coder_team_config().await;
+        let command = hook_command(
+            &team_delegate(&config, id).hooks.pre_tool_use,
+            Some("^shell$"),
+        );
+        run_hook(&command, &pre_tool_input("shell", arguments))
+    }
+
+    #[tokio::test]
+    async fn sed_in_place_is_blocked() {
+        for id in ["coder", "reviewer"] {
+            for arguments in [
+                serde_json::json!({"command": "sed -i '' 's/a/b/' src/lib.rs"}),
+                serde_json::json!({"command": "sed", "args": ["-i", "", "s/a/b/", "src/lib.rs"]}),
+                serde_json::json!({"command": "perl -pi -e 's/a/b/' src/lib.rs"}),
+            ] {
+                let answer = shell_guard_answer(id, arguments.clone()).await;
+                assert!(is_blocked(&answer), "{id} {arguments}: {answer}");
+                let reason = answer["reason"].as_str().unwrap();
+                for tool in ["edit", "multiedit", "replace_symbol", "ast-grep"] {
+                    assert!(reason.contains(tool), "the reason names {tool}: {reason}");
+                }
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn inline_python_file_write_is_blocked() {
+        for arguments in [
+            serde_json::json!({
+                "command": "python3 -c \"from pathlib import Path; Path('a.rs').write_text('x')\""
+            }),
+            serde_json::json!({
+                "command": "python3 - <<'EOF'\nopen('a.rs', 'w').write('x')\nEOF"
+            }),
+        ] {
+            let answer = shell_guard_answer("reviewer", arguments.clone()).await;
+            assert!(is_blocked(&answer), "{arguments}: {answer}");
+            assert!(answer["reason"].as_str().unwrap().contains("multiedit"));
+        }
+    }
+
+    #[tokio::test]
+    async fn build_and_read_commands_run() {
+        for arguments in [
+            serde_json::json!({"command": "cargo check -p foo"}),
+            serde_json::json!({"command": "sed -n '1,20p' src/lib.rs"}),
+            serde_json::json!({"command": "git status"}),
+            serde_json::json!({"command": "sed", "args": ["-n", "1,20p", "src/lib.rs"]}),
+            serde_json::json!({"command": "python3 -c \"print(open('a.rs').read())\""}),
+        ] {
+            let answer = shell_guard_answer("coder", arguments.clone()).await;
+            assert!(!is_blocked(&answer), "{arguments}: {answer}");
+        }
+    }
+
+    /// Every member that has `search_text` or `glob` has the guard.
+    fn search_guards(config: &crate::config::SingleAgentConfig) -> Vec<(String, String)> {
+        let mut guards = Vec::new();
+        let has_search = |tools: &[crate::config::ToolSpec]| {
+            let names = tool_names(tools);
+            names
+                .iter()
+                .any(|tool| tool == "search_text" || tool == "glob")
+        };
+        if has_search(&config.agent.tools) {
+            guards.push((
+                "orchestrator".to_string(),
+                hook_command(
+                    &config.agent.hooks.pre_tool_use,
+                    Some("^(search_text|glob)$"),
+                ),
+            ));
+        }
+        for delegate in &config.delegates {
+            if has_search(&delegate.tools) {
+                guards.push((
+                    delegate.id.clone(),
+                    hook_command(&delegate.hooks.pre_tool_use, Some("^(search_text|glob)$")),
+                ));
+            }
+        }
+        guards
+    }
+
+    #[tokio::test]
+    async fn search_from_the_root_is_blocked() {
+        let config = coder_team_config().await;
+        let guards = search_guards(&config);
+        assert_eq!(
+            guards.len(),
+            5,
+            "orchestrator, coder, reviewer, arbiter, explorer"
+        );
+        let home = std::env::var("HOME").unwrap_or_else(|_| "/nonexistent".into());
+        for (member, command) in &guards {
+            for tool in ["search_text", "glob"] {
+                for path in ["/", "~", home.as_str()] {
+                    let answer = run_hook(
+                        command,
+                        &pre_tool_input(tool, serde_json::json!({"pattern": "x", "path": path})),
+                    );
+                    assert!(is_blocked(&answer), "{member} {tool} {path}: {answer}");
+                    assert!(
+                        answer["reason"].as_str().unwrap().contains("checkout"),
+                        "the reason tells it to search the checkout"
+                    );
+                }
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn search_inside_the_checkout_runs() {
+        let config = coder_team_config().await;
+        for (member, command) in search_guards(&config) {
+            for arguments in [
+                serde_json::json!({"pattern": "x", "path": "crates"}),
+                serde_json::json!({"pattern": "x"}),
+            ] {
+                let answer = run_hook(&command, &pre_tool_input("search_text", arguments.clone()));
+                assert!(!is_blocked(&answer), "{member} {arguments}: {answer}");
+            }
+        }
+    }
+
+    async fn status_guard_answer(reply: &str) -> serde_json::Value {
+        let config = coder_team_config().await;
+        let command = hook_command(&config.agent.hooks.stop, None);
+        run_hook(&command, &stop_input(reply))
+    }
+
+    #[tokio::test]
+    async fn run_ends_without_a_status_line() {
+        for reply in [
+            "Merged 3.1.",
+            "",
+            "I will write STATUS: DONE when it is true",
+        ] {
+            let answer = status_guard_answer(reply).await;
+            assert!(is_blocked(&answer), "{reply:?}: {answer}");
+            assert!(answer["reason"].as_str().unwrap().contains("STATUS:"));
+        }
+    }
+
+    #[tokio::test]
+    async fn run_ends_with_a_status_line() {
+        for reply in [
+            "STATUS: WAITING-USER",
+            "Merged 3.1.\nSTATUS: DONE",
+            "Report\n\nSTATUS: BLOCKED review failed twice",
+        ] {
+            let answer = status_guard_answer(reply).await;
+            assert!(!is_blocked(&answer), "{reply:?}: {answer}");
+        }
     }
 
     #[test]

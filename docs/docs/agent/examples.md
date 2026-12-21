@@ -437,35 +437,53 @@ Two profiles for Interactive Brokers' hosted MCP server. The analyst logs in wit
 
 ### `coder_team.toml` — Orchestrator, coder and reviewer in one worktree
 
-The `coder-team` profile (embedded in `qmtcode`, profile id `coder-team`) is a coding team that reviews its own work before anything is merged. It turns on `[dotagents]` and `[agent.workspace]` (`baseline = "current_working_tree"`, so delegates start from your current edits) and has four roles:
+The `coder-team` profile (embedded in `qmtcode`, profile id `coder-team`) is a coding team that reviews its own work before anything is merged, and that settles small decisions inside the team so a long run does not wait for you. It turns on `[dotagents]` and `[agent.workspace]` (`baseline = "current_working_tree"`, so delegates start from your current edits) and has five members:
 
 | Member | Isolation | What it does |
 |---|---|---|
-| orchestrator | - | Read-only tools plus `delegate` and `accept_delegation_result`; its loop is in its system prompt (`prompts/coder_team_orchestrator.md`). Plans, delegates and merges; never edits or runs commands. |
-| `coder` | isolated | Works through all remaining task groups in its own private Git worktree and stops at its context warning (30%) with a `Handoff` note (`prompts/coder_team_coder.md`). Records deviations from the plan. |
-| `reviewer` | isolated | Runs with `handoff_from` set to the coder's delegation, so it takes over the **coder's worktree**, reviews the work, reruns the checks, fixes what it finds in place, rules on every deviation and ends with a verdict block. Replies `BLOCKED` if it does not see the described work. |
+| orchestrator | - | Runs in `build` mode with a read-only tool list (no edit or shell tool) plus `delegate`, `accept_delegation_result` and `question`; its loop is in its system prompt (`prompts/coder_team_orchestrator.md`). Plans, delegates and merges; never edits or runs commands. Ends every run with a `STATUS:` line. |
+| `coder` | isolated | Works through all remaining task groups in its own private Git worktree and stops at its context warning (15%) with a `Handoff` note (`prompts/coder_team_coder.md`). Records deviations from the plan. |
+| `reviewer` | isolated | Runs with `handoff_from` set to the coder's delegation, so it takes over the **coder's worktree**, reviews the work, reruns the checks, fixes what it finds in place, keeps the deviation ledger and ends with a verdict block (`prompts/coder_team_reviewer.md`). It never asks you anything. Replies `BLOCKED` if it does not see the described work. |
+| `arbiter` | shared | Read-only, the strongest model of the team (`prompts/coder_team_arbiter.md`). Rules on the decisions a review leaves open and escalates the rest. |
 | `explorer` | shared | Read-only code search and explanation in the orchestrator's checkout. |
 
-Work is chunked by context budget, not by plan section: each coder pays the discovery cost once and does as much as fits; the next coder continues from its `Handoff`. The loop the orchestrator follows:
+Work is chunked by context budget, not by plan section: each coder pays the discovery cost once and does as much as fits; the next coder continues from its `Handoff`. The loop the orchestrator follows, with the decision flow in the middle:
 
 ```mermaid
-flowchart TD
-  A[Plan] --> B[delegate coder with all remaining task groups: D1]
-  B --> C[delegate reviewer, handoff_from D1, coder's deviations verbatim]
-  C --> D{verdict}
-  D -- NEEDS-CODER --> E[delegate coder, handoff_from D1, with the reasons]
-  E --> C
-  D -- NEEDS-USER --> Q[ask the user per deviation]
-  Q --> R[delegate reviewer, handoff_from D1, with the decisions]
-  R --> D
-  D -- PASS --> F[accept_delegation_result D1, latest result]
-  F --> G[One commit on your branch, after you approve; worktree removal attempted]
-  G --> H{tasks left?}
-  H -- yes --> B
-  H -- no --> I[whole-change review, merged on PASS]
+sequenceDiagram
+    participant O as orchestrator
+    participant R as reviewer (worktree W)
+    participant A as arbiter (read-only)
+    participant U as you
+    participant C as coder (worktree W)
+    O->>R: review D1 (handoff_from D1)
+    R-->>O: VERDICT FAIL: NEEDS-DECISION DEV-7, DEV-9, NEEDS-CODER ...
+    O->>A: rule on DEV-7, DEV-9 (entries verbatim, with options)
+    A-->>O: RULING DEV-7: option b / ESCALATE DEV-9: changes a design decision
+    O->>U: one question call: DEV-9, options, recommendation, reason
+    U-->>O: DEV-9: option a
+    O->>C: handoff_from D1: rulings verbatim + NEEDS-CODER work
+    C-->>O: Done / Checks run / Deviations / Handoff
+    O->>R: review D1 again
+    R-->>O: VERDICT PASS
+    O->>O: accept_delegation_result D1
 ```
 
-**Deviations.** For an OpenSpec change the coder appends every deviation from the proposal, design, specs or tasks to `openspec/changes/<change>/deviations.md` (`DEV-<n>` entries with `Status: open`). The reviewer marks each `resolved` (code changed to follow the plan), `accepted` (`tasks.md` or `design.md` updated; only when no requirement or design decision is contradicted) or `open`. Its final reply ends with `VERDICT: PASS` (no open entry), or `VERDICT: FAIL` and one `NEEDS-CODER:` or `NEEDS-USER:` line per reason. The ledger is merged with the result, so it survives the orchestrator's context.
+**Decisions.** The reviewer decides nothing that is not plainly its own: every open decision comes back as `NEEDS-DECISION: DEV-<n> <options and the recommended option>`, and the orchestrator sends each one to the arbiter before it asks you anything. The arbiter may choose among the options the review gave and may amend `tasks.md` (task text, notes, `Verify` lines). It must escalate anything that would change a requirement in the change's specs or a decision in `design.md`, a public API, a wire shape, user-visible error text, or a test's assertion or name, and anything it cannot decide from the plan and the code. It replies with one `RULING DEV-<n>:` or `ESCALATE DEV-<n>:` line per entry. Only escalations reach you, in one `question` call per batch, each with the options, a recommended option and the reason for the escalation. The rulings and your answers go word for word to the next delegate in the same worktree (`handoff_from` the worktree's delegation); the orchestrator merges first only when a task group is done or the next step moves files. After each merged task it reports one line (coder runs, reviewer runs, questions asked, wall time, rulings), so you see the arbiter's rulings without being asked.
+
+**Deviations.** For an OpenSpec change the coder appends every deviation from the proposal, design, specs or tasks to `openspec/changes/<change>/deviations.md` (`DEV-<n>` entries of about 150 words at most, with `Ref`, `Planned`, `Implemented`, `Why`, `Decision: reviewer | arbiter | user` and `Status`). The reviewer closes entries (`resolved`: code changed to follow the plan; `accepted`: `tasks.md` updated) with a `Decided by:` line, and moves closed entries to `deviations-archive.md` at the end of each round, so the open ledger stays small. Its final reply ends with `VERDICT: PASS` (no open entry), or `VERDICT: FAIL` and one `NEEDS-CODER:` or `NEEDS-DECISION:` line per reason. Dates and commit ids in the ledger come from tool output. The ledger is merged with the result, so it survives the orchestrator's context.
+
+**Check tiers.** While building, a coder runs only the changed packages, filtered. At the end of its round it runs the project's full check list once and reports the commit. The reviewer reuses those results when `HEAD` is that commit, and reruns only the `Verify` lines of the tasks ticked in the round, the checks of the packages its own fixes touch and the project's scripts. A records-only round (applying rulings to the ledger and plan files) runs no build and no external review tool.
+
+**Run state and status line.** The orchestrator keeps its worktree delegation id, open rulings and round counters in its todo list, which survives compaction. Every run ends with one line: `STATUS: DONE`, `STATUS: WAITING-USER` or `STATUS: BLOCKED <reason>`. A `stop` hook continues the orchestrator's turn, up to `max_stop_hook_continuations = 3` times, when its final reply has none of them.
+
+**Guards.** The profile enforces three habits with hooks (see [Hooks](hooks.md#delegate-hooks)); each hook is an inline POSIX `sh` command that reads the hook input and prints a decision, so it needs no `jq` or Python:
+
+- `shell` commands that edit files in place are blocked for `coder` and `reviewer`: `sed -i`, `perl -i`/`-pi`, and `python`, `ruby` or `node` inline programs (`-c`, `-e` or a heredoc) that write a file. The reason names `edit`, `multiedit`, `replace_symbol` and `ast-grep`. Other commands run. The hook removes a habit, not every route.
+- `search_text` and `glob` refuse `/`, `~` and the home directory as `path`, in every member that has them.
+- The run-status `stop` hook above.
+
+**Settings.** The context thresholds are percentages of the model's window and assume the 1M-token models the profile pins: warn and compact at 25% and 30% for the orchestrator, 15% and 25% for `coder` and `reviewer`, 30% and 40% for `arbiter`. With a smaller model, raise them. The orchestrator's prompt cache lifetime is one hour (`[agent.execution.prompt_cache] ttl_secs = 3600`), because it idles while delegations run.
 
 `accept_delegation_result` is listed in `[agent.permissions] ask`, so the first merge of a session asks you; choosing "Allow for this session" lets later merges proceed without a prompt. Use `always_ask` instead to be asked on every merge. `[agent.workspace] after_accept = "remove"` tries to remove each worktree once it is merged. A worktree whose owner is still running, or that holds content no result preserves, stays; the failure does not fail the merge and the tool result says why. The worktree stays named by the coder's delegation, so every round and the merge use that one id, and the merge contains the coder's and the reviewer's changes. Delegates read `.agents` from their own checkout: a gitignored `.agents/` directory is not in a delegate's baseline. Because delegates start from your current edits, a merge that touches a file you had already changed (uncommitted) when the coder was delegated is refused with `baseline_local_edits`: the result cannot be separated from your edit. Commit or stash such edits before delegating; after this refusal, commit them and delegate the task again. See [Delegation](delegation.md#running-in-an-earlier-delegates-worktree-handoff_from) and [Git Worktree Workspaces](worktrees.md#delegating-to-a-successor-handoff_from).
 

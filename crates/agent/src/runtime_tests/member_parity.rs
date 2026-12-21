@@ -265,9 +265,10 @@ fn differences(
 }
 
 /// What a member does not get from its parent, and why. A member is not a
-/// root: it has no scheduler, no delegation of its own and no hooks.
+/// root: it has no scheduler, no delegation of its own and, unless its
+/// specification declares `hooks`, no hooks.
 fn accepted_differences() -> Vec<(String, &'static str)> {
-    const NO_HOOKS: &str = "a member has no hooks of its own: `MemberBuildSpec::hooks` is read by no production code, so the hooks extension has no installer (design Open Questions, \"Do members run hooks?\")";
+    const NO_HOOKS: &str = "the member declares no hooks";
     let mut accepted: Vec<(String, &'static str)> = [
         "session_end",
         "session_start",
@@ -362,6 +363,41 @@ async fn member_gets_what_its_parent_provides() {
     assert!(member_profiles.materialized_runtimes().await.is_empty());
     assert!(parent.ports().profile_host().is_some());
     fixture.agent.shutdown().await;
+}
+
+/// A member whose specification has `hooks` handles the hook stages like its
+/// root does: the hooks installer gives it the hooks extension. The member
+/// without hooks of `member_gets_what_its_parent_provides` is the contrast.
+#[tokio::test]
+async fn member_with_hooks_handles_the_hook_stages() {
+    use super::hook_stages::{DelegateRig, delegate_rig, group};
+    let rig = delegate_rig(
+        |_| {
+            let hooks = |command: &str| HooksConfig {
+                enabled: true,
+                user_prompt_submit: group(command.to_string()),
+                ..HooksConfig::default()
+            };
+            (
+                hooks("true"),
+                vec![DelegateRig::new("coder", false, hooks("true"))],
+            )
+        },
+        |_| Arc::new(|_, _| Ok(MockChatResponse::text_only("done"))),
+    )
+    .await;
+    let parent = rig.agent.inner();
+    let member = rig.agent.delegate("coder").expect("the delegate is built");
+
+    let stages: Vec<_> = differences(&parent, &member)
+        .into_iter()
+        .filter(|difference| difference.starts_with("stage:"))
+        .collect();
+    assert!(
+        stages.is_empty(),
+        "a member with hooks handles every hook stage its root handles: {stages:?}"
+    );
+    rig.agent.shutdown().await;
 }
 
 /// The runtime `AgentBuilder::build` returns and the member derived from it

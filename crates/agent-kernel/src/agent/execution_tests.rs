@@ -550,6 +550,45 @@ async fn stop_hook_can_continue_after_unrecovered_token_limit_stop() {
     assert_eq!(harness.run().await, CycleOutcome::Completed);
 }
 
+/// The stop stage sees the text of the reply the turn loop just stored.
+#[tokio::test]
+async fn turn_passes_the_final_reply_to_the_stop_stage() {
+    let mut harness =
+        TestHarness::new_with_tools(vec![], None, vec![provider_tool("update_task")]).await;
+    let seen: Arc<StdMutex<Vec<String>>> = Arc::new(StdMutex::new(Vec::new()));
+    let seen_by_hook = seen.clone();
+    let hooks = stop_hooks(move |request| {
+        seen_by_hook
+            .lock()
+            .unwrap()
+            .push(request.last_assistant_message.clone());
+        StopResult::default()
+    });
+    let mut config = crate::agent::agent_config_builder::AgentConfigBuilder::from_provider(
+        harness.config.storage.clone(),
+        harness.config.provider.clone(),
+        harness.config.event_sink.journal().clone(),
+    )
+    .with_tool_policy(ToolPolicy::ProviderOnly)
+    .with_execution_policy(harness.config.execution_policy.clone())
+    .build();
+    hooks.apply(&mut config);
+    harness.config = Arc::new(config);
+    harness
+        .provider_mut()
+        .await
+        .expect_chat_with_tools()
+        .returning(|_, _| Ok(MockChatResponse::text_only("Merged 3.1. STATUS: DONE").into()))
+        .times(1);
+
+    assert_eq!(harness.run().await, CycleOutcome::Completed);
+
+    assert_eq!(
+        seen.lock().unwrap().as_slice(),
+        ["Merged 3.1. STATUS: DONE"]
+    );
+}
+
 /// "Prefix is stable after a reload": a Stop-hook continuation is sent to the
 /// model, so a session loaded from storage must contain it at the same place.
 /// Storage is what a reload reads, so the continuation has to be stored.

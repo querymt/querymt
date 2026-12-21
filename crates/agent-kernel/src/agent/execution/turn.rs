@@ -470,6 +470,29 @@ impl History {
         querymt_agent_core::projection::tool_baseline(&self.messages)
     }
 
+    /// The text of the most recent stored assistant message: its text parts
+    /// in order, joined without a separator, with no reasoning and no tool
+    /// calls. Empty when there is no such message or it has no text.
+    pub(crate) fn last_reply_text(&self) -> String {
+        let Some(message) = self
+            .messages
+            .iter()
+            .rev()
+            .find(|message| message.role == ChatRole::Assistant)
+        else {
+            return String::new();
+        };
+        message
+            .parts
+            .iter()
+            .filter_map(|part| match part {
+                MessagePart::Text { content } => Some(content.clone()),
+                MessagePart::Output { output } => output.text(),
+                _ => None,
+            })
+            .collect()
+    }
+
     /// Content of the most recent stored mode reminder.
     pub(crate) fn last_mode_notice(&self) -> Option<&str> {
         self.messages

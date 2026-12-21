@@ -451,6 +451,7 @@ printf '{"continue":false,"reason":"continue please","hook_specific_output":{"ho
             model: "mock".to_string(),
             permission_mode: "accept_edits".to_string(),
             stop_reason: "EndTurn".to_string(),
+            last_assistant_message: String::new(),
         })
         .await
         .expect("hook execution");
@@ -460,6 +461,88 @@ printf '{"continue":false,"reason":"continue please","hook_specific_output":{"ho
     assert_eq!(
         result.additional_contexts,
         vec!["one more pass".to_string()]
+    );
+}
+
+/// Runs the `stop` hooks of one command hook that stores its stdin, and returns
+/// the `last_assistant_message` the hook received.
+async fn stop_input_message(stop_reason: &str, last_assistant_message: &str) -> Value {
+    let dir = TempDir::new().expect("tempdir");
+    let hooks = Hooks::new(HooksConfig {
+        enabled: true,
+        stop: vec![MatcherGroupConfig {
+            matcher: None,
+            hooks: vec![command_hook("cat > stop-input.json; printf '{}'".into())],
+        }],
+        ..HooksConfig::default()
+    })
+    .expect("hooks");
+
+    hooks
+        .run_stop(StopRequest {
+            session_id: "s1".to_string(),
+            turn_id: "t1".to_string(),
+            cwd: Some(dir.path().to_path_buf()),
+            model: "mock".to_string(),
+            permission_mode: "default".to_string(),
+            stop_reason: stop_reason.to_string(),
+            last_assistant_message: last_assistant_message.to_string(),
+        })
+        .await
+        .expect("hook execution");
+
+    let input: Value =
+        serde_json::from_slice(&std::fs::read(dir.path().join("stop-input.json")).unwrap())
+            .expect("stop input is JSON");
+    assert_eq!(input["stop_reason"], stop_reason);
+    input["last_assistant_message"].clone()
+}
+
+#[tokio::test]
+async fn stop_input_carries_the_reply_text() {
+    assert_eq!(
+        stop_input_message("EndTurn", "Merged 3.1. STATUS: DONE").await,
+        json!("Merged 3.1. STATUS: DONE")
+    );
+}
+
+#[tokio::test]
+async fn reply_without_text() {
+    // Present as an empty string, not absent and not null.
+    assert_eq!(stop_input_message("EndTurn", "").await, json!(""));
+}
+
+#[tokio::test]
+async fn reply_cut_off_by_the_token_limit() {
+    assert_eq!(
+        stop_input_message("ModelTokenLimit", "Working on").await,
+        json!("Working on")
+    );
+}
+
+#[test]
+fn stop_input_schema_names_the_field() {
+    let dir = TempDir::new().expect("tempdir");
+    schema::write_schema_fixtures(dir.path()).expect("write schemas");
+    let generated: Value = serde_json::from_slice(
+        &std::fs::read(
+            dir.path()
+                .join("generated")
+                .join(schema::STOP_INPUT_FIXTURE),
+        )
+        .expect("generated stop input schema"),
+    )
+    .expect("schema is JSON");
+
+    assert_eq!(
+        generated["properties"]["last_assistant_message"]["type"],
+        "string"
+    );
+    assert!(
+        generated["required"]
+            .as_array()
+            .expect("required list")
+            .contains(&json!("last_assistant_message"))
     );
 }
 

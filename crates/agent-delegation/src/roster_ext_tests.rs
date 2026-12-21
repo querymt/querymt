@@ -164,6 +164,32 @@ async fn peer_routing_is_not_accepted_for_a_member_added_at_runtime() {
 }
 
 #[tokio::test]
+async fn hooks_are_not_accepted_for_a_member_added_at_runtime() {
+    let (root, _dir) = plain_root().await;
+    let before = ids(&root).await;
+    let mut agent = local("coder");
+    agent["hooks"] = json!({
+        "pre_tool_use": [{
+            "matcher": "^shell$",
+            "hooks": [{"type": "command", "command": "true"}],
+        }],
+    });
+    let error = call(&root, "querymt/agents/add", json!({"agent": agent}))
+        .await
+        .unwrap_err();
+    assert!(
+        message(&error).contains("`hooks` is only supported for configured delegates"),
+        "{error:?}"
+    );
+    assert_eq!(
+        ids(&root).await,
+        before,
+        "the roster and its generation are unchanged"
+    );
+    root.shutdown().await;
+}
+
+#[tokio::test]
 async fn adding_a_member_while_delegation_is_disabled_is_rejected() {
     let (root, _dir, _) = root_over(
         MockLlmProvider::new(),

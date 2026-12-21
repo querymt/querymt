@@ -4,6 +4,7 @@
 
 use super::Hooks;
 use async_trait::async_trait;
+use querymt_agent_config::config::MemberBuildSpec;
 use querymt_agent_core::stage::{Stage, StageError};
 use querymt_agent_kernel::extension::hook_stages::{
     ContextHookRequest, PermissionRequestRequest, PostCompactionRequest, PostToolUseRequest,
@@ -11,7 +12,8 @@ use querymt_agent_kernel::extension::hook_stages::{
     UserPromptSubmitRequest,
 };
 use querymt_agent_kernel::extension::{
-    AgentRuntimeBuilder, Extension, ExtensionId, Handles, InstallError, StageCx,
+    AgentRuntimeBuilder, Extension, ExtensionFactory, ExtensionId, Handles, InstallError,
+    MemberBuilder, MemberInstaller, StageCx,
 };
 use querymt_agent_services::control::delegation_stages::{
     DelegationFailureRequest, DelegationStartRequest, PostDelegationRequest, PreDelegationRequest,
@@ -39,6 +41,50 @@ impl HooksExtension {
 /// (`AgentRuntime::from_config_with`).
 pub fn factory(hooks: Hooks) -> querymt_agent_kernel::extension::ExtensionFactory {
     Box::new(move |_env| Arc::new(HooksExtension::new(hooks)))
+}
+
+/// What a member gets of the hooks: its own hooks, when it declares any. A
+/// member does not run the root's hooks, so one without `hooks` gets no
+/// hooks extension at all.
+struct HooksMember;
+
+impl MemberInstaller for HooksMember {
+    fn install_member(
+        &self,
+        member: &MemberBuildSpec,
+        builder: &mut MemberBuilder,
+    ) -> Result<(), InstallError> {
+        if !member.hooks.is_active() {
+            return Ok(());
+        }
+        let hooks = Hooks::new(member.hooks.clone()).map_err(|error| InstallError::Failed {
+            extension: ExtensionId::new("hooks"),
+            source: format!("member '{}' hooks: {error}", member.id).into(),
+        })?;
+        builder.extension(factory(hooks));
+        Ok(())
+    }
+}
+
+/// Registers the members' hooks installer on the runtime it is listed in.
+struct MemberHooks;
+
+impl Extension for MemberHooks {
+    fn id(&self) -> ExtensionId {
+        ExtensionId::new("member hooks")
+    }
+
+    fn install(self: Arc<Self>, b: &mut AgentRuntimeBuilder) -> Result<(), InstallError> {
+        b.ports().member_installer(Arc::new(HooksMember));
+        Ok(())
+    }
+}
+
+/// The factory of the extension that registers the members' hooks installer.
+/// The composition root lists it next to the root's own hooks factory, whether
+/// or not the root has hooks: a member's `hooks` are its own.
+pub fn member_factory() -> ExtensionFactory {
+    Box::new(|_env| Arc::new(MemberHooks))
 }
 
 impl Extension for HooksExtension {

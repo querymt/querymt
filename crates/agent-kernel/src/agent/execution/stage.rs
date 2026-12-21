@@ -523,7 +523,7 @@ impl Run<'_> {
         }
         debug!("Run reached its end");
 
-        let stop_hook = run_stop_hook(config, env, turn::StopHookKind::EndTurn).await?;
+        let stop_hook = run_stop_hook(config, env, turn, turn::StopHookKind::EndTurn).await?;
         if stop_hook.should_continue {
             let max_stop_hook_continuations = config.execution_policy.max_stop_hook_continuations;
             if turn
@@ -674,7 +674,8 @@ impl Run<'_> {
         // A token-limit stop that middleware could not recover still
         // gives Stop hooks a say, so unattended loops can carry on.
         if stop_type == StopType::ModelTokenLimit {
-            let stop_hook = run_stop_hook(config, env, turn::StopHookKind::ModelTokenLimit).await?;
+            let stop_hook =
+                run_stop_hook(config, env, turn, turn::StopHookKind::ModelTokenLimit).await?;
             if stop_hook.should_continue {
                 let max = config.execution_policy.max_stop_hook_continuations;
                 if turn

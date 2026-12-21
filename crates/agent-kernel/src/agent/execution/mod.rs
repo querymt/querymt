@@ -155,6 +155,7 @@ fn emit_stop_hook_cap_notice(
 async fn run_stop_hook(
     config: &crate::agent::agent_config::KernelContext,
     env: &TurnEnv,
+    turn: &Turn,
     kind: turn::StopHookKind,
 ) -> Result<crate::extension::hook_stages::StopResult, TurnError> {
     if env.policy().restricted {
@@ -171,6 +172,7 @@ async fn run_stop_hook(
                 .unwrap_or_default(),
             permission_mode: env.permission_mode().to_string(),
             stop_reason: <&'static str>::from(kind).to_string(),
+            last_assistant_message: turn.history.last_reply_text(),
         })
         .await
         .map_err(|error| TurnError::Hook(crate::extension::handler_cause(error)))?;

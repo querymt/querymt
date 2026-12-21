@@ -886,3 +886,363 @@ async fn a_blocking_hook_blocks_a_handle_composed_with_the_mesh_extensions() {
 
     assert_prompt_is_blocked(&handle, dir.path(), &requests).await;
 }
+
+// ── Delegates run their own hooks ─────────────────────────────────────────
+
+const BLOCK: &str = r#"{"decision":"block","reason":"blocked by the delegate hook"}"#;
+
+/// A git repository with one commit, for the workspace service.
+fn temp_repository(dir: &Path) {
+    let git = |args: &[&str]| {
+        let status = std::process::Command::new("git")
+            .args(["-c", "user.name=test", "-c", "user.email=test@example.com"])
+            .args(args)
+            .current_dir(dir)
+            .status()
+            .expect("git runs");
+        assert!(status.success(), "git {args:?}");
+    };
+    git(&["init", "-q"]);
+    std::fs::write(dir.join("README.md"), "repo\n").unwrap();
+    git(&["add", "."]);
+    git(&["commit", "-q", "-m", "initial"]);
+}
+
+/// One `[[delegates]]` entry of a rig: its id, whether it works in an isolated
+/// worktree, and its own hooks.
+pub(super) struct DelegateRig {
+    id: &'static str,
+    isolated: bool,
+    hooks: HooksConfig,
+}
+
+impl DelegateRig {
+    pub(super) fn new(id: &'static str, isolated: bool, hooks: HooksConfig) -> Self {
+        Self {
+            id,
+            isolated,
+            hooks,
+        }
+    }
+}
+
+/// An agent built from a configuration in a temporary repository, over a
+/// scripted model. `setup` gets the repository directory and returns the
+/// root's hooks and the delegates, each able to call `shell`. The workspace
+/// service is on when a delegate is isolated; its worktrees go to
+/// `<repository>/../store`.
+pub(super) async fn delegate_rig(
+    setup: impl FnOnce(&Path) -> (HooksConfig, Vec<DelegateRig>),
+    script: impl FnOnce(&Path) -> Arc<Script>,
+) -> Rig {
+    let temp = tempfile::tempdir().unwrap();
+    let dir = temp.path().join("repo");
+    std::fs::create_dir_all(&dir).unwrap();
+    temp_repository(&dir);
+    let store = temp.path().join("store");
+    let (root_hooks, delegates) = setup(&dir);
+    let (registry, requests, plugins) = scripted_registry(script(&dir));
+
+    let mut toml = format!(
+        "[agent]\nprovider = \"mock\"\nmodel = \"mock-model\"\ntools = [\"shell\", \"delegate\"]\ncwd = {:?}\n",
+        dir.display().to_string()
+    );
+    if delegates.iter().any(|delegate| delegate.isolated) {
+        toml.push_str(&format!(
+            "\n[agent.workspace]\nenabled = true\nstorage_root = {:?}\n",
+            store.display().to_string()
+        ));
+    }
+    for delegate in &delegates {
+        toml.push_str(&format!(
+            "\n[[delegates]]\nid = \"{}\"\nprovider = \"mock\"\nmodel = \"mock-model\"\ntools = [\"shell\"]\nisolation = \"{}\"\n",
+            delegate.id,
+            if delegate.isolated {
+                "isolated"
+            } else {
+                "inherit"
+            }
+        ));
+    }
+    let mut config: crate::config::SingleAgentConfig = toml::from_str(&toml).unwrap();
+    config.agent.hooks = root_hooks;
+    for (entry, delegate) in config.delegates.iter_mut().zip(delegates) {
+        entry.hooks = delegate.hooks;
+    }
+
+    let storage = Arc::new(
+        crate::session::sqlite_storage::SqliteStorage::connect(":memory:".into())
+            .await
+            .unwrap(),
+    );
+    let agent = Agent::builder_from_config(config)
+        .unwrap()
+        .infra(AgentInfra {
+            plugin_registry: registry,
+            storage: Some(storage),
+            session_mcp_attachment_source: None,
+            event_fanout: None,
+        })
+        .build()
+        .await
+        .unwrap();
+    Rig {
+        agent,
+        requests,
+        dir,
+        _temp: temp,
+        _plugins: plugins,
+    }
+}
+
+/// The root delegates to `coder` once; the delegate calls `shell` once, then
+/// answers.
+fn delegating_a_shell_call(dir: &Path) -> Arc<Script> {
+    let dir = dir.to_path_buf();
+    let parent_calls = std::sync::atomic::AtomicUsize::new(0);
+    let child_calls = std::sync::atomic::AtomicUsize::new(0);
+    Arc::new(move |_, messages| {
+        if flatten(messages).contains("delegate it") {
+            let call = parent_calls.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            return Ok(if call == 0 {
+                MockChatResponse::with_tools(
+                    "delegating",
+                    vec![mock_querymt_tool_call(
+                        "call-1",
+                        "delegate",
+                        r#"{"target_agent_id":"coder","objective":"CHILD-TASK write it"}"#,
+                    )],
+                )
+            } else {
+                MockChatResponse::text_only("done")
+            });
+        }
+        let call = child_calls.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        Ok(if call == 0 {
+            MockChatResponse::with_tools("working", vec![shell_call(&dir)])
+        } else {
+            MockChatResponse::text_only("child finished")
+        })
+    })
+}
+
+/// The text of the request a delegate was sent after its `shell` call.
+fn delegate_followup(rig: &Rig, objective: &str) -> String {
+    rig.requests()
+        .into_iter()
+        .find(|request| request.contains(objective) && request.contains("working"))
+        .expect("the delegate was sent its tool result")
+}
+
+/// Runs "delegate it" to the end of the first delegation.
+async fn run_delegation(rig: &Rig) {
+    let mut events = rig.agent.subscribe();
+    let session = rig.agent.chat_session().await.unwrap();
+    session.chat("delegate it").await.unwrap();
+    event_of(&mut events, "DelegationCompleted").await;
+}
+
+/// A delegate's `pre_tool_use` hook keeps its `shell` call from running, and
+/// the model sees the hook's reason.
+#[tokio::test]
+async fn delegate_pre_tool_use_hook_blocks_a_call() {
+    let rig = delegate_rig(
+        |dir| {
+            let hooks = enabled(|config| config.pre_tool_use = recording(dir, "coder_pre", BLOCK));
+            (
+                HooksConfig::default(),
+                vec![DelegateRig::new("coder", false, hooks)],
+            )
+        },
+        delegating_a_shell_call,
+    )
+    .await;
+    run_delegation(&rig).await;
+
+    assert_eq!(
+        stdin_of(&rig.dir, "coder_pre").unwrap()["tool_name"],
+        "shell"
+    );
+    assert!(!ran(&rig.dir), "the blocked command did not run");
+    assert!(
+        delegate_followup(&rig, "CHILD-TASK").contains("blocked by the delegate hook"),
+        "the tool result carries the hook's reason"
+    );
+    rig.agent.shutdown().await;
+}
+
+/// An isolated delegate's hook runs in the delegate's worktree checkout, not
+/// in the parent's.
+#[tokio::test]
+async fn hook_runs_in_the_delegates_worktree() {
+    let rig = delegate_rig(
+        |dir| {
+            let hooks = enabled(|config| {
+                config.pre_tool_use = group(format!(
+                    "pwd > '{}/hook-cwd'; printf '{{\"decision\":\"block\",\"reason\":\"cwd=%s\"}}' \"$(pwd)\"",
+                    dir.display()
+                ));
+            });
+            (
+                HooksConfig::default(),
+                vec![DelegateRig::new("coder", true, hooks)],
+            )
+        },
+        delegating_a_shell_call,
+    )
+    .await;
+    run_delegation(&rig).await;
+
+    let hook_cwd = PathBuf::from(
+        std::fs::read_to_string(rig.dir.join("hook-cwd"))
+            .expect("the hook ran")
+            .trim(),
+    )
+    .canonicalize()
+    .unwrap();
+    let parent = rig.dir.canonicalize().unwrap();
+    let store = rig
+        .dir
+        .parent()
+        .unwrap()
+        .join("store")
+        .canonicalize()
+        .unwrap();
+    assert_ne!(hook_cwd, parent, "not the parent's checkout");
+    assert!(
+        hook_cwd.starts_with(&store),
+        "{} is a checkout under {}",
+        hook_cwd.display(),
+        store.display()
+    );
+    assert!(!ran(&rig.dir));
+    assert!(
+        delegate_followup(&rig, "CHILD-TASK").contains("cwd="),
+        "the reason names the checkout"
+    );
+    rig.agent.shutdown().await;
+}
+
+/// The root delegates to `coder`, then to `reviewer` with `handoff_from` the
+/// coder's delegation; the reviewer calls `shell` once.
+fn delegating_with_handoff(dir: &Path) -> Arc<Script> {
+    let dir = dir.to_path_buf();
+    let parent_calls = std::sync::atomic::AtomicUsize::new(0);
+    let reviewer_calls = std::sync::atomic::AtomicUsize::new(0);
+    Arc::new(move |_, messages| {
+        let text = flatten(messages);
+        if text.contains("delegate it") {
+            let call = parent_calls.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            return match call {
+                0 => Ok(MockChatResponse::with_tools(
+                    "delegating",
+                    vec![mock_querymt_tool_call(
+                        "call-1",
+                        "delegate",
+                        r#"{"target_agent_id":"coder","objective":"CODER-TASK write it"}"#,
+                    )],
+                )),
+                1 => {
+                    let id = text
+                        .split("Delegation ID: ")
+                        .nth(1)
+                        .and_then(|rest| rest.split_whitespace().next())
+                        .ok_or_else(|| {
+                            querymt::error::LLMError::ProviderError(format!(
+                                "the coder's result names no handoff id: {text}"
+                            ))
+                        })?;
+                    let args = serde_json::json!({
+                        "target_agent_id": "reviewer",
+                        "objective": "REVIEW-TASK check it",
+                        "handoff_from": id,
+                    });
+                    Ok(MockChatResponse::with_tools(
+                        "handing off",
+                        vec![mock_querymt_tool_call(
+                            "call-2",
+                            "delegate",
+                            &args.to_string(),
+                        )],
+                    ))
+                }
+                _ => Ok(MockChatResponse::text_only("done")),
+            };
+        }
+        if text.contains("REVIEW-TASK") {
+            let call = reviewer_calls.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            return Ok(if call == 0 {
+                MockChatResponse::with_tools("working", vec![shell_call(&dir)])
+            } else {
+                MockChatResponse::text_only("review finished")
+            });
+        }
+        Ok(MockChatResponse::text_only("coder finished"))
+    })
+}
+
+/// A delegation by handoff runs the hooks of the delegate that was asked for,
+/// not those of the delegate whose worktree it continues.
+#[tokio::test]
+async fn handoff_delegate_runs_its_own_hooks() {
+    let rig = delegate_rig(
+        |dir| {
+            let reviewer =
+                enabled(|config| config.pre_tool_use = recording(dir, "reviewer_pre", BLOCK));
+            (
+                HooksConfig::default(),
+                vec![
+                    DelegateRig::new("coder", true, HooksConfig::default()),
+                    DelegateRig::new("reviewer", true, reviewer),
+                ],
+            )
+        },
+        delegating_with_handoff,
+    )
+    .await;
+    let mut events = rig.agent.subscribe();
+    let session = rig.agent.chat_session().await.unwrap();
+    session.chat("delegate it").await.unwrap();
+    // The coder's delegation, then the reviewer's.
+    event_of(&mut events, "DelegationCompleted").await;
+    event_of(&mut events, "DelegationCompleted").await;
+
+    assert_eq!(
+        stdin_of(&rig.dir, "reviewer_pre").unwrap()["tool_name"],
+        "shell"
+    );
+    assert!(!ran(&rig.dir), "the reviewer's command did not run");
+    assert!(
+        delegate_followup(&rig, "REVIEW-TASK").contains("blocked by the delegate hook"),
+        "the tool result carries the reviewer hook's reason"
+    );
+    rig.agent.shutdown().await;
+}
+
+/// The root's hooks are the root's: a delegate that declares none runs none.
+#[tokio::test]
+async fn delegate_without_hooks_runs_none() {
+    let rig = delegate_rig(
+        |dir| {
+            // Blocks every `shell` call, as the root would (not `delegate`).
+            let root = enabled(|config| {
+                config.pre_tool_use = recording(dir, "root_pre", BLOCK);
+                config.pre_tool_use[0].matcher = Some("^shell$".to_string());
+            });
+            (
+                root,
+                vec![DelegateRig::new("coder", false, HooksConfig::default())],
+            )
+        },
+        delegating_a_shell_call,
+    )
+    .await;
+    run_delegation(&rig).await;
+
+    assert!(
+        stdin_of(&rig.dir, "root_pre").is_none(),
+        "the root's hook did not run for the delegate"
+    );
+    assert!(ran(&rig.dir), "the delegate's command ran");
+    rig.agent.shutdown().await;
+}

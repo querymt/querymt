@@ -184,6 +184,9 @@ async fn build_config_from_toml_value(
             config.agent.workspace =
                 std::mem::take(&mut config.agent.workspace).anchored_at(base_path);
             config.agent.hooks.base_dir = std::path::absolute(base_path).ok();
+            for delegate in &mut config.delegates {
+                delegate.hooks.base_dir = std::path::absolute(base_path).ok();
+            }
             config.agent.repository_knowledge =
                 std::mem::take(&mut config.agent.repository_knowledge).anchored_at(base_path);
         }
@@ -208,6 +211,7 @@ async fn build_config_from_toml_value(
         validate_mcp_servers(&config.mcp)?;
         for delegate in &config.delegates {
             validate_mcp_servers(&delegate.mcp)?;
+            validate_delegate_hooks(delegate)?;
         }
         validate_peer_delegates(&config.delegates, &config.mesh)?;
         validate_compaction("planner", &config.planner.execution.compaction)?;
@@ -257,6 +261,9 @@ async fn build_config_from_toml_value(
         if let PromptResolution::ResolveFiles { base_path } = &resolution {
             config.quorum.workspace =
                 std::mem::take(&mut config.quorum.workspace).anchored_at(base_path);
+            for delegate in &mut config.delegates {
+                delegate.hooks.base_dir = std::path::absolute(base_path).ok();
+            }
             config.quorum.repository_knowledge =
                 std::mem::take(&mut config.quorum.repository_knowledge).anchored_at(base_path);
         }
@@ -385,6 +392,7 @@ pub(crate) fn validate_agent_delegation(config: &SingleAgentConfig) -> Result<()
             return Err(anyhow!("duplicate delegate id '{}'", delegate.id));
         }
         validate_mcp_servers(&delegate.mcp)?;
+        validate_delegate_hooks(delegate)?;
         validate_permissions(
             &format!("delegate '{}'", delegate.id),
             &delegate.tools,
@@ -410,6 +418,15 @@ pub(crate) fn validate_agent_delegation(config: &SingleAgentConfig) -> Result<()
         ));
     }
     Ok(())
+}
+
+/// A delegate's `hooks` follow the rules of `[agent.hooks]`; the error names
+/// the delegate.
+pub(crate) fn validate_delegate_hooks(delegate: &DelegateConfig) -> Result<()> {
+    delegate
+        .hooks
+        .validate()
+        .map_err(|error| anyhow!("delegate '{}' hooks: {error}", delegate.id))
 }
 
 /// The first repository knowledge tool a delegate's `tools` list selects.

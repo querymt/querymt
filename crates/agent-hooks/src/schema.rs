@@ -592,6 +592,9 @@ pub struct StopCommandInput {
     #[schemars(schema_with = "permission_mode_schema")]
     pub permission_mode: String,
     pub stop_reason: String,
+    /// Text of the assistant reply that ended the turn: its text parts in
+    /// order, without reasoning or tool calls. Empty when the reply has no text.
+    pub last_assistant_message: String,
 }
 
 #[derive(Debug, Clone, Serialize, JsonSchema)]
