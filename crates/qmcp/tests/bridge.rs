@@ -52,11 +52,18 @@ impl MockAcp {
     }
 
     async fn with_handshake_delay(behavior: SubmissionBehavior, delay: Duration) -> Self {
-        Self::with_options(behavior, delay, None, None).await
+        Self::with_options(behavior, delay, None, None, None).await
     }
 
     async fn with_listing_pages(pages: usize) -> Self {
-        Self::with_options(SubmissionBehavior::Idle, Duration::ZERO, Some(pages), None).await
+        Self::with_options(
+            SubmissionBehavior::Idle,
+            Duration::ZERO,
+            Some(pages),
+            None,
+            None,
+        )
+        .await
     }
 
     async fn with_extension_payload(payload: Value) -> Self {
@@ -65,6 +72,18 @@ impl MockAcp {
             Duration::ZERO,
             None,
             Some(payload),
+            None,
+        )
+        .await
+    }
+
+    async fn with_initialize_meta(meta: Value) -> Self {
+        Self::with_options(
+            SubmissionBehavior::Idle,
+            Duration::ZERO,
+            None,
+            None,
+            Some(meta),
         )
         .await
     }
@@ -74,6 +93,7 @@ impl MockAcp {
         delay: Duration,
         listing_pages: Option<usize>,
         extension_payload: Option<Value>,
+        initialize_meta: Option<Value>,
     ) -> Self {
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let url = format!("ws://{}/acp/ws", listener.local_addr().unwrap());
@@ -90,12 +110,13 @@ impl MockAcp {
                         let recorded = recorded.clone();
                         let active = connections.clone();
                         let payload = extension_payload.clone();
+                        let meta = initialize_meta.clone();
                         tasks.spawn(async move {
                             active.fetch_add(1, Ordering::SeqCst);
                             let _guard = ConnectionGuard(active);
                             tokio::time::sleep(delay).await;
                             let socket = accept_async(stream).await.unwrap();
-                            serve_acp(socket, recorded, behavior, listing_pages, payload).await;
+                            serve_acp(socket, recorded, behavior, listing_pages, payload, meta).await;
                         });
                     }
                     Some(result) = tasks.join_next(), if !tasks.is_empty() => { result.unwrap(); }
@@ -150,6 +171,7 @@ async fn serve_acp(
     behavior: SubmissionBehavior,
     listing_pages: Option<usize>,
     extension_payload: Option<Value>,
+    initialize_meta: Option<Value>,
 ) {
     let mut submitted = false;
     while let Some(Ok(message)) = socket.next().await {
@@ -187,7 +209,11 @@ async fn serve_acp(
         }
         let result = match method {
             "initialize" => {
-                json!({"protocolVersion": 1, "agentInfo": {"name": "fixture", "version": "1"}, "agentCapabilities": {"loadSession": true, "sessionCapabilities": {"list": {}, "resume": {}, "close": {}}}})
+                let mut init = json!({"protocolVersion": 1, "agentInfo": {"name": "fixture", "version": "1"}, "agentCapabilities": {"loadSession": true, "sessionCapabilities": {"list": {}, "resume": {}, "close": {}}}});
+                if let Some(meta) = &initialize_meta {
+                    init["agentCapabilities"]["_meta"] = meta.clone();
+                }
+                init
             }
             "_querymt/capabilities" => {
                 // Account support is advertised only by fixtures that can answer it.
@@ -1298,8 +1324,9 @@ async fn existing_sessions_keep_their_stored_cwd() {
 }
 
 #[tokio::test]
-async fn new_and_prompt_new_send_optional_parent_metadata() {
-    let backend = MockAcp::start().await;
+async fn new_and_prompt_new_send_metadata_for_explicit_parents() {
+    let backend =
+        MockAcp::with_initialize_meta(json!({"querymt": {"sessionNewParent": true}})).await;
     let mut mcp = Mcp::start(&backend.url, false).await;
     for (tool, arguments) in [
         (
@@ -1310,14 +1337,14 @@ async fn new_and_prompt_new_send_optional_parent_metadata() {
             "prompt",
             json!({"new": true, "cwd": "/tmp", "parent_session_id": "parent-2", "profile": "beta", "text": "work", "until_idle": false}),
         ),
-        ("new", json!({"cwd": "/tmp"})),
     ] {
         let result = mcp.tool(tool, arguments).await;
         assert_eq!(result["isError"], false, "{result}");
     }
-    let metadata: Vec<_> = backend
-        .recorded()
-        .into_iter()
+    let requests = backend.recorded();
+    assert!(requests.iter().any(|r| r["method"] == "session/prompt"));
+    let metadata: Vec<_> = requests
+        .iter()
         .filter(|r| r["method"] == "session/new")
         .map(|r| r["params"].get("_meta").cloned())
         .collect();
@@ -1326,9 +1353,67 @@ async fn new_and_prompt_new_send_optional_parent_metadata() {
         [
             Some(json!({"parent_session_id": "parent-1"})),
             Some(json!({"parent_session_id": "parent-2", "querymt": {"profile_id": "beta"}})),
-            None,
         ]
     );
+}
+
+#[tokio::test]
+async fn new_and_prompt_new_reject_unadvertised_explicit_parents_before_creation() {
+    for querymt in [
+        json!({"workspace": {"supported": true}}),
+        json!({"sessionNewParent": false}),
+    ] {
+        let backend = MockAcp::with_initialize_meta(json!({"querymt": querymt})).await;
+        let mut mcp = Mcp::start(&backend.url, false).await;
+        for (tool, arguments) in [
+            (
+                "new",
+                json!({"cwd": "/tmp", "parent_session_id": "parent-1"}),
+            ),
+            (
+                "prompt",
+                json!({"new": true, "cwd": "/tmp", "parent_session_id": "parent-1", "profile": "beta", "text": "work"}),
+            ),
+        ] {
+            let response = mcp.tool(tool, arguments).await;
+            assert_eq!(response["isError"], true, "{response}");
+            assert_eq!(response["structuredContent"]["code"], 3, "{response}");
+            let text = response["content"][0]["text"].as_str().unwrap();
+            assert!(text.contains("explicit parent"), "{response}");
+        }
+        let requests = backend.recorded();
+        assert!(!requests.is_empty());
+        assert!(
+            requests.iter().all(|r| r["method"] == "initialize"),
+            "{requests:?}"
+        );
+    }
+}
+
+#[tokio::test]
+async fn new_and_prompt_new_without_a_parent_need_no_advertisement() {
+    let backend = MockAcp::start().await;
+    let mut mcp = Mcp::start(&backend.url, false).await;
+    for (tool, arguments) in [
+        ("new", json!({"cwd": "/tmp"})),
+        ("new", json!({"cwd": "/tmp", "profile": "beta"})),
+        (
+            "prompt",
+            json!({"new": true, "cwd": "/tmp", "profile": "beta", "text": "work", "until_idle": false}),
+        ),
+    ] {
+        let result = mcp.tool(tool, arguments).await;
+        assert_eq!(result["isError"], false, "{result}");
+    }
+    let requests = backend.recorded();
+    assert!(requests.iter().any(|r| r["method"] == "session/prompt"));
+    let metadata: Vec<_> = requests
+        .iter()
+        .filter(|r| r["method"] == "session/new")
+        .map(|r| r["params"].get("_meta").cloned())
+        .collect();
+    let profile = Some(json!({"querymt": {"profile_id": "beta"}}));
+    assert_eq!(metadata, [None, profile.clone(), profile]);
 }
 
 #[tokio::test]

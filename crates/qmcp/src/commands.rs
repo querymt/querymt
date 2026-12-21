@@ -95,7 +95,7 @@ pub enum Command {
     New {
         cwd: Option<PathBuf>,
         profile: Option<String>,
-        /// Create a child of this session.
+        /// Create a child of this session; rejected unless the agent advertises explicit-parent support.
         parent_session_id: Option<String>,
         mode: Option<String>,
         model: Option<String>,
@@ -167,7 +167,7 @@ pub enum Command {
         text: String,
         cwd: Option<PathBuf>,
         profile: Option<String>,
-        /// Create a child of this session (only with new=true).
+        /// Create a child of this session (only with new=true); rejected unless the agent advertises explicit-parent support.
         parent_session_id: Option<String>,
         mode: Option<String>,
         model: Option<String>,
@@ -518,7 +518,12 @@ async fn run_inner(
             model,
             effort,
         } => {
-            let meta = session::new_session_meta(profile.as_deref(), parent_session_id.as_deref());
+            let initialized = client.initialize().await.map_err(CliError::from_request)?;
+            let meta = session::new_session_meta(
+                &initialized,
+                profile.as_deref(),
+                parent_session_id.as_deref(),
+            )?;
             new_session(client, state, cwd, meta, mode, model, effort).await?
         }
         Command::Sessions {
@@ -736,7 +741,6 @@ async fn new_session(
     model: Option<String>,
     effort: Option<String>,
 ) -> Result<Value, CliError> {
-    client.initialize().await.map_err(CliError::from_request)?;
     let cwd = new_session_cwd(cwd)?;
     let (created, _) = client
         .new_session_with_meta(cwd.clone(), meta)
@@ -1190,7 +1194,11 @@ async fn prompt(
     .map_err(|err| CliError::Usage(err.into()))?;
     let initialized = client.initialize().await.map_err(CliError::from_request)?;
     let session_id = if new {
-        let meta = session::new_session_meta(profile.as_deref(), parent_session_id.as_deref());
+        let meta = session::new_session_meta(
+            &initialized,
+            profile.as_deref(),
+            parent_session_id.as_deref(),
+        )?;
         let (created, _) = client
             .new_session_with_meta(cwd.clone().unwrap_or_default(), meta)
             .await

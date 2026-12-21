@@ -81,7 +81,8 @@ state after uncertain delivery rather than retrying blindly; see [live control](
 `new` still returns one object. Queue/steer prompts emit `submitted` with
 `clientInputId` and `receipt` before waiting; `done` retains them.
 
-`--parent <session-id>` is optional on `new` and `prompt --new` and sets the new session's parent.
+`--parent <session-id>` sets the parent on `new` and `prompt --new`.
+Without explicit-parent support advertised by the agent, qmacp exits with code 3 before creating anything.
 
 On failure, `recovery` preserves known IDs, the failing `stage`
 (`create|configure|submit|open|observe`), and creation/delivery state. `not_submitted`

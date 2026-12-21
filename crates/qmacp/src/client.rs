@@ -451,7 +451,7 @@ impl AcpClient {
         cwd: impl Into<std::path::PathBuf>,
         profile: Option<&str>,
     ) -> Result<(acp::NewSessionResponse, Value)> {
-        self.new_session_with_meta(cwd, crate::session::new_session_meta(profile, None))
+        self.new_session_with_meta(cwd, profile.map(crate::session::profile_meta))
             .await
     }
 

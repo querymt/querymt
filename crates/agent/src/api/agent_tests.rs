@@ -5812,14 +5812,14 @@ model = "gpt-4"
                 .meta
                 .expect("the delegation targets are in _meta");
             assert_eq!(
-                serde_json::to_string(&meta)?,
-                r#"{"mt.query.agent.delegation":{"version":"1","available":true,"agents":[{"id":"coder","name":"coder","description":"Writes code","capabilities":[]}]}}"#,
+                serde_json::to_string(&meta["mt.query.agent.delegation"])?,
+                r#"{"version":"1","available":true,"agents":[{"id":"coder","name":"coder","description":"Writes code","capabilities":[]}]}"#,
                 "delegation enabled: {enabled}"
             );
             agent.shutdown().await;
         }
 
-        // A root with no delegate has no block, and so no `_meta` at all.
+        // Explicit parent support is independent of the delegation roster.
         let (infra, _dir) = test_infra().await;
         let agent = Agent::builder()
             .cwd("/tmp")
@@ -5832,7 +5832,10 @@ model = "gpt-4"
             .inner()
             .initialize(InitializeRequest::new(ProtocolVersion::LATEST))
             .await?;
-        assert!(response.agent_capabilities.meta.is_none());
+        let response = serde_json::to_value(response)?;
+        let meta = &response["agentCapabilities"]["_meta"];
+        assert!(meta.get("mt.query.agent.delegation").is_none());
+        assert_eq!(meta["querymt"]["sessionNewParent"], true);
         agent.shutdown().await;
         Ok(())
     }
@@ -5873,7 +5876,7 @@ model = "gpt-4"
         );
         assert_eq!(
             meta["querymt"],
-            serde_json::json!({ "workspace": service.capability_meta() })
+            serde_json::json!({ "workspace": service.capability_meta(), "sessionNewParent": true })
         );
         agent.shutdown().await;
         Ok(())

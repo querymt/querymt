@@ -74,13 +74,30 @@ pub fn profile_meta(profile_id: &str) -> Map<String, Value> {
     meta
 }
 
-/// Metadata for a new session, omitted if neither option was supplied.
-pub fn new_session_meta(profile: Option<&str>, parent: Option<&str>) -> Option<Map<String, Value>> {
+/// Metadata for a new session. An explicit parent requires the agent to
+/// advertise support for the v1 `_meta.parent_session_id` request key.
+pub fn new_session_meta(
+    initialized: &acp::InitializeResponse,
+    profile: Option<&str>,
+    parent: Option<&str>,
+) -> Result<Option<Map<String, Value>>, CliError> {
     let mut meta = profile.map(profile_meta).unwrap_or_default();
     if let Some(parent) = parent {
+        let supported = initialized
+            .agent_capabilities
+            .meta
+            .as_ref()
+            .and_then(|meta| meta.get("querymt"))
+            .and_then(|querymt| querymt.get("sessionNewParent"))
+            .and_then(Value::as_bool);
+        if supported != Some(true) {
+            return Err(CliError::unsupported(
+                "the agent does not advertise support for an explicit parent on session/new",
+            ));
+        }
         meta.insert("parent_session_id".into(), json!(parent));
     }
-    (!meta.is_empty()).then_some(meta)
+    Ok((!meta.is_empty()).then_some(meta))
 }
 
 /// A usable self-execution phase requires an available backend observation.
