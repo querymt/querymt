@@ -22,9 +22,12 @@ jobs:
   # `querymt-mobile-ffi` is checked without `-D warnings`: it has warnings of its
   # own, and fixing them is not part of restructure-agent-ci. The second command
   # builds the root without the mesh feature and runs the one test that pins the
-  # configuration of such a build.
+  # configuration of such a build. `querymt-telemetry-scrub` is checked alone: it
+  # is in the hakari final-excludes, and in a build with its dependents the
+  # features of their OpenTelemetry crates would hide a feature missing from its
+  # own manifest.
   builds:
-    name: Builds (mobile-ffi, root without mesh)
+    name: Builds (mobile-ffi, root without mesh, telemetry-scrub alone)
     runs-on: ubuntu-latest
     timeout-minutes: 35
     steps:
@@ -43,6 +46,9 @@ jobs:
 
       - name: Check querymt-mobile-ffi
         run: cargo check --locked -p querymt-mobile-ffi
+
+      - name: Check querymt-telemetry-scrub alone
+        run: cargo check --locked -p querymt-telemetry-scrub --all-targets
 
       - name: Test the root without the mesh feature
         run: >
@@ -83,7 +89,9 @@ jobs:
 
   # The architecture boundary from resolved references (rust-analyzer SCIP
   # indexes): the kernel does not reach the mesh, the root or the scheduler, and
-  # the mesh and the scheduler reach no other feature package. The command is that
+  # the mesh and the scheduler reach no other feature package, and the leaf crate
+  # querymt-telemetry-scrub (which the kernel may use) reaches no other package of
+  # the workspace. The command is that
   # of openspec/changes/merge-runtime-split-into-dev/records/stage-3.md ("The
   # boundary with resolved references").
   boundary:
@@ -114,7 +122,7 @@ jobs:
         run: |
           mkdir -p target/scip
           failed=0
-          for crate in agent-kernel:kernel agent-mesh:mesh agent-scheduler:scheduler agent:agent; do
+          for crate in agent-kernel:kernel agent-mesh:mesh agent-scheduler:scheduler telemetry-scrub:scrub agent:agent; do
             dir="crates/${crate%%:*}"
             name="${crate##*:}"
             echo "::group::rust-analyzer scip $dir"
@@ -129,4 +137,4 @@ jobs:
           python3 scripts/arch-boundary.py --dir target/scip
           --expect-zero 'kernel->mesh' --expect-zero 'kernel->root'
           --expect-zero 'kernel->scheduler' --expect-zero 'mesh->*'
-          --expect-zero 'scheduler->*'
+          --expect-zero 'scheduler->*' --expect-zero 'scrub->*'

@@ -699,7 +699,7 @@ class RealGraphTests(unittest.TestCase):
 
     def test_knowledge_packages_on_the_real_tree(self):
         pkgs = cc.knowledge_packages(self.graph)
-        self.assertEqual(len(pkgs), 26)
+        self.assertEqual(len(pkgs), 27)
         self.assertNotIn("querymt-gpui", pkgs)
         self.assertNotIn("querymt-agent-session-core", pkgs)
         self.assertIn("querymt-recipes", pkgs)

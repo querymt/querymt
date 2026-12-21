@@ -1,4 +1,4 @@
-name: Test querymt-utils, service-client and cli
+name: Test querymt-utils, service-client, telemetry-scrub and cli
 
 # These crates are dependencies of the agent stack but were not tested by any
 # workflow (the agent workflow only runs agent packages).
@@ -36,7 +36,14 @@ jobs:
           cargo clippy --locked
           --package querymt-utils
           --package querymt-service-client
+          --package querymt-telemetry-scrub
           --all-targets -- -D warnings
+
+      # querymt-telemetry-scrub is in the hakari final-excludes: checked alone it
+      # gets only the features of its own manifest, not those the other crates of
+      # the run above add to the OpenTelemetry crates.
+      - name: Check querymt-telemetry-scrub alone
+        run: cargo check --locked --package querymt-telemetry-scrub --all-targets
 
   test:
     name: Tests
@@ -65,4 +72,5 @@ jobs:
           cargo nextest run --locked --profile ci
           --package querymt-utils
           --package querymt-service-client
+          --package querymt-telemetry-scrub
           --package querymt-cli

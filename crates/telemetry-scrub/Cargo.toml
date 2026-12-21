@@ -1,0 +1,23 @@
+[package]
+name = "querymt-telemetry-scrub"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Allowlist scrubbing of OpenTelemetry spans and logs before they leave the machine"
+
+# Depends on the OpenTelemetry SDK only, so both `querymt-utils` and the GPUI
+# desktop app (which cannot depend on `querymt-utils`) share one policy. Listed
+# in the hakari `final-excludes`, so it carries no workspace-hack dependency.
+[lints]
+workspace = true
+
+[dependencies]
+opentelemetry = "0.33"
+opentelemetry_sdk = { version = "0.33", features = ["logs", "trace"] }
+
+[dev-dependencies]
+opentelemetry_sdk = { version = "0.33", features = ["logs", "trace", "testing"] }
+opentelemetry-appender-tracing = "0.33"
+tracing = "0.1"
+tracing-opentelemetry = "0.34"
+tracing-subscriber = { version = "0.3", features = ["env-filter"] }

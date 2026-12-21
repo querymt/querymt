@@ -43,8 +43,16 @@ pub(crate) mod llm_metrics {
     fn model_attrs(provider: &str, model: &str) -> [KeyValue; 3] {
         [
             KeyValue::new("gen_ai.operation.name", "chat"),
-            KeyValue::new("gen_ai.provider.name", provider.to_owned()),
-            KeyValue::new("gen_ai.request.model", model.to_owned()),
+            // Metric data cannot be rewritten at the exporter, so these labels are
+            // scrubbed here when export goes to `otel.query.mt`.
+            KeyValue::new(
+                "gen_ai.provider.name",
+                querymt_telemetry_scrub::label("provider", provider).into_owned(),
+            ),
+            KeyValue::new(
+                "gen_ai.request.model",
+                querymt_telemetry_scrub::label("gen_ai.request.model", model).into_owned(),
+            ),
         ]
     }
 
@@ -524,7 +532,10 @@ pub mod genai {
             counter.add(
                 1,
                 &[
-                    opentelemetry::KeyValue::new("tool", tool.to_owned()),
+                    opentelemetry::KeyValue::new(
+                        "tool",
+                        querymt_telemetry_scrub::label("tool", tool).into_owned(),
+                    ),
                     opentelemetry::KeyValue::new("rule", *rule),
                 ],
             );
@@ -553,7 +564,10 @@ pub mod genai {
             .add(
                 1,
                 &[
-                    opentelemetry::KeyValue::new("tool", tool.to_owned()),
+                    opentelemetry::KeyValue::new(
+                        "tool",
+                        querymt_telemetry_scrub::label("tool", tool).into_owned(),
+                    ),
                     opentelemetry::KeyValue::new("repaired", repaired),
                     opentelemetry::KeyValue::new("outcome", outcome),
                 ],

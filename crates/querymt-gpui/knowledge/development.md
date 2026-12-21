@@ -50,7 +50,8 @@ cargo fmt --all -- --check
 nix develop -c crates/querymt-gpui/web/build.sh [--release]           # wasm into crates/querymt-gpui/dist
 ```
 
-CI (`.github/workflows/test-gpui.yml`): clippy with `-D warnings`, then
+CI (`.github/workflows/test-gpui.yml`): clippy with `-D warnings` (plus a `cargo check` of the
+`driver,hot-patch` developer features), then
 `cargo llvm-cov nextest -p querymt-gpui --bins --locked` on Ubuntu, and the release web
 build. `ci.yml` calls it when `scripts/ci-changes.py plan` says the app is affected: a
 change to the crate, to a package it depends on (`crates/agent-session-core`,
@@ -64,6 +65,10 @@ configuration, or to the files through which `qmtcode --dashboard` embeds the we
 `lint.yml`. Code must compile on both native and `wasm32-unknown-unknown`: native-only
 code (quick panel, processes, sockets, tray) is gated with
 `#[cfg(not(target_family = "wasm"))]`.
+
+The OpenTelemetry export to `otel.query.mt` is scrubbed by the workspace crate
+`querymt-telemetry-scrub` (`crates/telemetry-scrub`, a path dependency in `Cargo.toml`, shared
+with `querymt-utils`); see [updates.md](updates.md).
 
 Saved MCP server secrets use the OS credential store through `querymt-keyring-store`
 (`crates/keyring-store`, default features, so Linux also gets Secret Service and systemd

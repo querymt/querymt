@@ -29,7 +29,8 @@ git diff --name-only origin/dev | python3 scripts/ci-changes.py plan --event pul
 
 `check-agent-kernel.py`, `count-test-support.py` (the kernel boundary job),
 `split-codecov.py` (per-package coverage reports) and `arch-boundary.py` (the
-architecture boundary of the extended checks) are run by the workflows.
+architecture boundary of the extended checks, which indexes the kernel, the mesh,
+the scheduler, `crates/telemetry-scrub` and the root) are run by the workflows.
 
 ## Tool failure report
 

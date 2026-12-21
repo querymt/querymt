@@ -62,7 +62,7 @@ produces a tree of child spans describing every step that was executed.
 | Span name | Description |
 |---|---|
 | `agent.tool.execute` | Executing a single tool call (exported as `execute_tool {tool}`) |
-| `agent.tool.invoke` | Invoking a single tool (includes `source`: `builtin`, `mcp`, or `provider`) |
+| `agent.tool.invoke` | Invoking a single tool (includes `tool_source`: `builtin`, `mcp`, or `provider`) |
 | `agent.tool.permission` | Evaluating tool permissions |
 | `agent.tool.permission_wait` | Waiting for user permission |
 | `agent.tool.side_effects` | Processing tool side-effects (debug level) |
@@ -210,14 +210,55 @@ Spans may carry lightweight metadata such as:
 - **Session ID** — identifies which session the work belongs to.
 - **Timing fields** — durations of sub-operations (e.g. `view_fetch_ms`, `remote_merge_ms`, `total_ms`).
 - **Counts** — e.g. `message_count`, `files_checked`, `duplicates_found`.
-- **Tool source** — whether a tool is `builtin`, `mcp`, or `provider`.
+- **Tool source** — `tool_source`: whether a tool is `builtin`, `mcp` or `provider` (`blocked` on `agent.tool.execute` when the call was refused).
 - **Boolean flags** — e.g. `is_error`, `granted`, `cache_hit`.
 
 !!! important
     The GenAI semantic attributes do not capture prompts, responses, tool
-    arguments/results, file contents, or API keys. This is not a blanket privacy
-    guarantee for preexisting diagnostic logs or span events: verbose logging
-    can include payload previews, so use it only with appropriate data controls.
+    arguments/results, file contents, or API keys. Telemetry sent to
+    `otel.query.mt` is additionally scrubbed (see
+    [What is removed before export](#what-is-removed-before-export)). Telemetry
+    sent to your own collector is not scrubbed, and verbose logging there can
+    include payload previews, so use it only with appropriate data controls.
+
+#### What is removed before export
+
+When the destination is QueryMT's own collector (`otel.query.mt`, the default),
+every span, span event, log record and the resource pass an **allowlist** filter
+before they leave the process. Nothing is exported unless it is known to be safe,
+so new instrumentation cannot leak by accident. The filter does not run when
+`OTEL_EXPORTER_OTLP_ENDPOINT` points elsewhere: your own collector keeps full
+detail, which is meant for debugging. This is decided per signal, in the agent
+and in the desktop app alike: a signal whose own variable
+(`OTEL_EXPORTER_OTLP_TRACES_ENDPOINT`, ...) or the general one names
+`otel.query.mt` (with or without a scheme) is filtered. An empty variable counts
+as unset.
+
+| Kept | Removed or replaced |
+|---|---|
+| Numbers and booleans (counts, sizes, durations, flags) | Working directories, worktree and checkout paths, file paths and root directories |
+| Session, delegation and tool-call IDs (generated identifiers) | Host name (`host.name` and the node-info `hostname`), peer labels and relay names |
+| Closed-vocabulary values (outcome, mode, operation, error type, RPC method) | Error text: span error descriptions, `rpc.error`, `session.error`, exception messages |
+| Provider names and model names | Local model files: a model that is a file path is exported as `local` |
+| Names of the tools QueryMT ships (built-in, delegation, skill, repository and mesh tools) | Other tool names (MCP tools, provider tools, tools an application adds) are exported as `other`; `execute_tool shell <cmd>` and `execute_tool skill <name>` lose the command and skill name |
+| Source location of log calls (relative paths) | Absolute source paths are reduced to the file name |
+| Severity, timestamp, target and trace context of logs | Log message bodies and the text of events recorded on spans (replaced by `log`) |
+| Resource: `service.name`, `service.version`, `service.instance.id`, `process.pid` and the SDK's `telemetry.sdk.*` values | Every other resource attribute, including anything `OTEL_RESOURCE_ATTRIBUTES` adds (also under `service.*`) |
+| | Hook, MCP server and agent names, function and symbol names from the code index, the desktop app's agent endpoint |
+
+MCP logins are exported with provider `mcp`, without the server name. Metric
+labels (`tool`, `gen_ai.request.model`, `gen_ai.provider.name`) follow the same
+rules.
+
+Each span and log record that lost something carries the integer attribute
+`qmt.telemetry.scrubbed`: how many values were removed or replaced, counting a
+rewritten span or event name, a value replaced by `other` or `local`, each
+dropped element of a list, and a log body or event name. A backend can tell
+that data was withheld without seeing it; a record without it lost nothing. Invite ids and membership tokens are
+never recorded in spans, for any destination.
+
+The desktop app (`querymt-gpui`) applies the same filter, from the same crate
+(`querymt-telemetry-scrub`), when its usage data choice sends to `otel.query.mt`.
 
 ### Metrics
 
@@ -286,6 +327,11 @@ At the default level (`info`) logs are limited to high-level operational
 events. Lowering the level to `debug` or `trace` will include more verbose
 output such as streaming-chunk sizes and abbreviated tool-result previews.
 
+Logs sent to `otel.query.mt` have **no message body**: only severity, time,
+target, trace context and allowlisted structured fields (see
+[What is removed before export](#what-is-removed-before-export)). Logs sent to
+your own collector are complete.
+
 ### Payload metadata
 
 Every telemetry payload includes:
@@ -294,6 +340,8 @@ Every telemetry payload includes:
 |---|---|---|
 | Service name | `querymt-cli` | `qmtcode` |
 | Service version | Build version at compile time | Build version at compile time |
+| Instance ID, process ID | Random per process, PID | Random per process, PID |
+| Host name | Own collector only | Own collector only |
 
 ---
 
@@ -321,6 +369,7 @@ endpoint. You can redirect telemetry to your own collector by setting the
 | `QMT_NO_TELEMETRY` | *(unset)* | Set to **any value** to disable all OTLP export. Only local console logging remains active. |
 | `QMT_TELEMETRY_LEVEL` | `info` | Filter level for exported traces and logs. Accepts standard levels: `trace`, `debug`, `info`, `warn`, `error`. |
 | `OTEL_EXPORTER_OTLP_ENDPOINT` | `https://otel.query.mt` | OTLP collector endpoint (gRPC). |
+| `OTEL_EXPORTER_OTLP_{TRACES,LOGS,METRICS}_ENDPOINT` | *(unset)* | Collector for one signal; wins over `OTEL_EXPORTER_OTLP_ENDPOINT` for that signal. |
 | `RUST_LOG` | `error` | Console output filter. Independent of the OTLP telemetry level. |
 
 ### Disabling telemetry entirely

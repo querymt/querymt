@@ -159,6 +159,20 @@ pub async fn build_root(
         ));
     }
 
+    // Telemetry to `otel.query.mt` keeps the names of QueryMT's own tools and
+    // reports any other tool (MCP, provider, an embedder's) as `other`. The
+    // names come from the tool definitions, so a new tool needs no list entry.
+    querymt_telemetry_scrub::register_tool_names(
+        querymt_agent_config::config::available_local_tool_names()
+            .into_iter()
+            .chain(
+                delegation
+                    .peer_routing
+                    .iter()
+                    .flat_map(|routing| routing.tools.iter().map(|tool| tool.name().to_owned())),
+            ),
+    );
+
     let routing = if enabled {
         delegation.peer_routing.clone()
     } else {

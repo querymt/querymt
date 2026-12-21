@@ -108,6 +108,8 @@ tonic = { version = "0.14", default-features = false, features = ["tls-webpki-ro
 tokio = { version = "1", features = ["rt-multi-thread"] }
 opentelemetry-appender-tracing = "0.33"
 opentelemetry-semantic-conventions = "0.33"
+# Allowlist scrubbing of what goes to otel.query.mt (shared with querymt-utils).
+querymt-telemetry-scrub = { path = "../telemetry-scrub" }
 # Quick panel (desktop only): the global shortcut on macOS, Windows and X11,
 # the tray icon, and the local socket a second instance forwards `--quick` over.
 global-hotkey = "0.10"

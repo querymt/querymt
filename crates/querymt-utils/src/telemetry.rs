@@ -15,6 +15,9 @@ use opentelemetry_sdk::{
     trace::{IdGenerator, RandomIdGenerator, SdkTracerProvider},
 };
 use opentelemetry_semantic_conventions::{SCHEMA_URL, resource::SERVICE_VERSION};
+use querymt_telemetry_scrub::{
+    Routes, ScrubbingLogProcessor, ScrubbingSpanExporter, is_querymt_endpoint, scrub_resource,
+};
 use tracing_log::LogTracer;
 use tracing_opentelemetry::OpenTelemetryLayer;
 use tracing_subscriber::fmt as ts_fmt;
@@ -73,6 +76,18 @@ pub fn resource(service_name: &str, service_version: &str) -> Resource {
         .build()
 }
 
+/// The resource that is exported. Telemetry for QueryMT's own collector
+/// (`otel.query.mt`) is scrubbed of anything that identifies the machine or the
+/// user (`host.name`); a developer's own collector gets the full resource.
+fn exported_resource(service_name: &str, service_version: &str, scrub: bool) -> Resource {
+    let resource = resource(service_name, service_version);
+    if scrub {
+        scrub_resource(&resource)
+    } else {
+        resource
+    }
+}
+
 // ─── Error type ────────────────────────────────────────────────────────────────
 
 /// Errors that can occur during telemetry initialization.
@@ -120,26 +135,34 @@ pub struct TelemetryConfig<'a> {
     /// Whether to enable OTLP export. When `false`, only the console fmt layer
     /// is installed (plus any extra layers supplied by the caller).
     pub enable_otlp: bool,
-    /// Override the OTLP endpoint. When `None`, falls back to the
-    /// `OTEL_EXPORTER_OTLP_ENDPOINT` env var, then [`DEFAULT_OTLP_ENDPOINT`].
+    /// Override the OTLP endpoint for every signal. When `None` (or empty),
+    /// each signal uses its own `OTEL_EXPORTER_OTLP_{TRACES,LOGS,METRICS}_ENDPOINT`,
+    /// then `OTEL_EXPORTER_OTLP_ENDPOINT`, then [`DEFAULT_OTLP_ENDPOINT`].
     pub endpoint: Option<String>,
 }
 
 impl<'a> TelemetryConfig<'a> {
-    /// Resolve the effective OTLP endpoint.
-    ///
-    /// Priority: explicit override → `OTEL_EXPORTER_OTLP_ENDPOINT` env → default.
-    fn resolve_endpoint(&self) -> String {
-        self.endpoint
-            .clone()
-            .or_else(|| std::env::var("OTEL_EXPORTER_OTLP_ENDPOINT").ok())
-            .unwrap_or_else(|| DEFAULT_OTLP_ENDPOINT.to_string())
+    /// Resolve the collector of each signal (see [`Routes::resolve`]). `var`
+    /// reads one environment variable.
+    fn resolve_routes(&self, var: impl Fn(&str) -> Option<String>) -> Routes {
+        Routes::resolve(self.endpoint.as_deref(), var, DEFAULT_OTLP_ENDPOINT)
     }
 }
 
 // ─── Provider construction (fallible) ──────────────────────────────────────────
 
-/// Initialize an OTLP tracer provider.
+/// The exporters treat an empty endpoint as unset and pick one from the
+/// environment themselves, past the scrub decision made for `endpoint`.
+fn require_endpoint(endpoint: &str) -> Result<(), String> {
+    if endpoint.trim().is_empty() {
+        Err("empty OTLP endpoint".to_owned())
+    } else {
+        Ok(())
+    }
+}
+
+/// Initialize an OTLP tracer provider. `endpoint` must not be empty (see
+/// `querymt_telemetry_scrub::Routes::resolve`).
 ///
 /// Returns an error instead of panicking when the exporter cannot be built.
 pub fn init_tracer_provider(
@@ -148,6 +171,7 @@ pub fn init_tracer_provider(
     endpoint: &str,
 ) -> Result<SdkTracerProvider, TelemetryInitError> {
     use opentelemetry_otlp::WithTonicConfig;
+    require_endpoint(endpoint).map_err(TelemetryInitError::TracerProvider)?;
     let exporter = opentelemetry_otlp::SpanExporter::builder()
         .with_tonic()
         .with_endpoint(endpoint)
@@ -155,14 +179,21 @@ pub fn init_tracer_provider(
         .build()
         .map_err(|e| TelemetryInitError::TracerProvider(e.to_string()))?;
 
-    Ok(SdkTracerProvider::builder()
+    // Only QueryMT's own collector gets scrubbed telemetry; see `querymt_telemetry_scrub`.
+    let scrub = is_querymt_endpoint(endpoint);
+    let builder = SdkTracerProvider::builder()
         .with_id_generator(RandomIdGenerator::default())
-        .with_resource(resource(service_name, service_version))
-        .with_batch_exporter(exporter)
-        .build())
+        .with_resource(exported_resource(service_name, service_version, scrub));
+    Ok(if scrub {
+        builder
+            .with_batch_exporter(ScrubbingSpanExporter::new(exporter))
+            .build()
+    } else {
+        builder.with_batch_exporter(exporter).build()
+    })
 }
 
-/// Initialize an OTLP logger provider.
+/// Initialize an OTLP logger provider. `endpoint` must not be empty.
 ///
 /// Returns an error instead of panicking when the exporter cannot be built.
 pub fn init_logger_provider(
@@ -171,6 +202,7 @@ pub fn init_logger_provider(
     endpoint: &str,
 ) -> Result<SdkLoggerProvider, TelemetryInitError> {
     use opentelemetry_otlp::WithTonicConfig;
+    require_endpoint(endpoint).map_err(TelemetryInitError::LoggerProvider)?;
     let exporter = opentelemetry_otlp::LogExporter::builder()
         .with_tonic()
         .with_endpoint(endpoint)
@@ -182,10 +214,11 @@ pub fn init_logger_provider(
         service_name,
         service_version,
         exporter,
+        is_querymt_endpoint(endpoint),
     ))
 }
 
-/// Initialize an OTLP meter provider.
+/// Initialize an OTLP meter provider. `endpoint` must not be empty.
 ///
 /// Counters recorded through `opentelemetry::global::meter` (for example
 /// `querymt.tool.args_repaired`) are exported by this provider.
@@ -195,6 +228,7 @@ pub fn init_meter_provider(
     endpoint: &str,
 ) -> Result<SdkMeterProvider, TelemetryInitError> {
     use opentelemetry_otlp::WithTonicConfig;
+    require_endpoint(endpoint).map_err(TelemetryInitError::MeterProvider)?;
     let exporter = opentelemetry_otlp::MetricExporter::builder()
         .with_tonic()
         .with_endpoint(endpoint)
@@ -203,7 +237,11 @@ pub fn init_meter_provider(
         .map_err(|e| TelemetryInitError::MeterProvider(e.to_string()))?;
 
     Ok(SdkMeterProvider::builder()
-        .with_resource(resource(service_name, service_version))
+        .with_resource(exported_resource(
+            service_name,
+            service_version,
+            is_querymt_endpoint(endpoint),
+        ))
         .with_periodic_exporter(exporter)
         .build())
 }
@@ -240,13 +278,20 @@ fn build_logger_provider(
     service_name: &str,
     service_version: &str,
     exporter: impl LogExporter + 'static,
+    scrub: bool,
 ) -> SdkLoggerProvider {
-    SdkLoggerProvider::builder()
-        .with_resource(resource(service_name, service_version))
+    let builder = SdkLoggerProvider::builder()
+        .with_resource(exported_resource(service_name, service_version, scrub))
         // Normalize before the batch processor clones the record into its queue.
-        .with_log_processor(EventTimestampProcessor)
-        .with_batch_exporter(exporter)
-        .build()
+        .with_log_processor(EventTimestampProcessor);
+    let builder = if scrub {
+        // After the timestamp fix, before the queue: the record that is queued
+        // and exported has no message body and only allowlisted attributes.
+        builder.with_log_processor(ScrubbingLogProcessor::new())
+    } else {
+        builder
+    };
+    builder.with_batch_exporter(exporter).build()
 }
 
 // ─── Boxed layer alias ─────────────────────────────────────────────────────────
@@ -262,8 +307,10 @@ pub type BoxedLayer = Box<dyn Layer<Registry> + Send + Sync + 'static>;
 
 /// Try to set up telemetry with the given configuration.
 ///
-/// On success, returns `Ok(Some(endpoint))` when OTLP was enabled, or
-/// `Ok(None)` when OTLP was disabled but the console subscriber was installed.
+/// On success, returns `Ok(Some(endpoint))` when OTLP was enabled (the
+/// collector, or `traces=… logs=… metrics=…` when the signals go to different
+/// ones), or `Ok(None)` when OTLP was disabled but the console subscriber was
+/// installed.
 ///
 /// This is the fallible counterpart to [`setup_telemetry`].
 pub fn try_setup_telemetry(
@@ -276,8 +323,9 @@ pub fn try_setup_telemetry(
 
 /// Try to set up telemetry, attaching extra [`Layer`]s to the subscriber.
 ///
-/// On success, returns `Ok(Some(endpoint))` when OTLP was enabled, or
-/// `Ok(None)` when OTLP was disabled but the console subscriber was installed.
+/// On success, returns `Ok(Some(endpoint))` when OTLP was enabled (see
+/// [`try_setup_telemetry`]), or `Ok(None)` when OTLP was disabled but the
+/// console subscriber was installed.
 ///
 /// Extra layers are appended **after** the fmt and OTLP layers, so they
 /// receive every event that passes the earlier filters.
@@ -334,18 +382,20 @@ pub fn try_setup_telemetry_with_layers(
         let trace_filter = telemetry_trace_filter(&telemetry_level);
         let log_filter = EnvFilter::new(&telemetry_level);
 
-        let endpoint = config.resolve_endpoint();
+        // Each exporter gets its signal's endpoint explicitly, so it sends to
+        // the collector its scrub decision was made for.
+        let routes = config.resolve_routes(|name| std::env::var(name).ok());
+        // Metric labels cannot be rewritten at the exporter; call sites ask this flag.
+        querymt_telemetry_scrub::set_active(routes.metrics.scrub);
+        let (name, version) = (config.service_name, config.service_version);
 
-        let tracer_provider =
-            init_tracer_provider(config.service_name, config.service_version, &endpoint)?;
+        let tracer_provider = init_tracer_provider(name, version, &routes.traces.endpoint)?;
         let tracer = tracer_provider.tracer("qmt-tracer");
 
-        let logger_provider =
-            init_logger_provider(config.service_name, config.service_version, &endpoint)?;
+        let logger_provider = init_logger_provider(name, version, &routes.logs.endpoint)?;
         let otel_log_layer = OpenTelemetryTracingBridge::new(&logger_provider);
 
-        let meter_provider =
-            init_meter_provider(config.service_name, config.service_version, &endpoint)?;
+        let meter_provider = init_meter_provider(name, version, &routes.metrics.endpoint)?;
         opentelemetry::global::set_meter_provider(meter_provider.clone());
 
         layers.push(
@@ -366,7 +416,7 @@ pub fn try_setup_telemetry_with_layers(
         // The providers are kept alive for the entire process lifetime.
         store_providers(tracer_provider, logger_provider, meter_provider);
 
-        return Ok(Some(endpoint));
+        return Ok(Some(routes.to_string()));
     }
 
     // OTLP disabled — just console + any caller layers.
@@ -850,9 +900,88 @@ mod tests {
     #[test]
     fn normalizes_upstream_bridge_logs_before_batch_export() {
         let exporter = InMemoryLogExporter::default();
-        let provider = build_logger_provider("timestamp-test", "1", exporter.clone());
+        let provider = build_logger_provider("timestamp-test", "1", exporter.clone(), false);
 
         assert_bridge_pipeline(provider, exporter);
+    }
+
+    #[test]
+    fn query_mt_logs_are_scrubbed_and_keep_their_timestamp() {
+        let exporter = InMemoryLogExporter::default();
+        let provider = build_logger_provider("scrub-test", "1", exporter.clone(), true);
+        let layer = OpenTelemetryTracingBridge::new(&provider);
+        let subscriber = Registry::default().with(layer);
+        tracing::subscriber::with_default(subscriber, || {
+            tracing::warn!(
+                session_id = "s-1",
+                cwd = "/Users/alice/proj",
+                "opened /Users/alice/proj"
+            );
+        });
+        provider.force_flush().unwrap();
+        let logs = exporter.get_emitted_logs().unwrap();
+        assert_eq!(logs.len(), 1);
+        let record = &logs[0].record;
+        assert!(record.timestamp().is_some(), "timestamp survives scrubbing");
+        assert!(record.body().is_none());
+        assert!(!format!("{record:?}").contains("alice"));
+        assert!(
+            record
+                .attributes_iter()
+                .any(|(k, _)| k.as_str() == "session_id")
+        );
+        provider.shutdown().unwrap();
+    }
+
+    #[test]
+    fn only_query_mt_export_drops_the_host_name() {
+        let has_host = |scrub| {
+            exported_resource("t", "1", scrub)
+                .iter()
+                .any(|(key, _)| key.as_str() == "host.name")
+        };
+        // `host.name` is only present when the machine reports one.
+        assert!(!has_host(true));
+        if has_host(false) {
+            assert!(!has_host(true));
+        }
+    }
+
+    #[test]
+    fn an_empty_endpoint_does_not_skip_scrubbing() {
+        let config = |endpoint: Option<&str>| TelemetryConfig {
+            service_name: "t",
+            service_version: "1",
+            use_stderr: true,
+            enable_otlp: true,
+            endpoint: endpoint.map(str::to_owned),
+        };
+        // An empty general endpoint is unset: the exporter would read the
+        // signal's own variable, so the route is that collector, scrubbed.
+        let var = |name: &str| match name {
+            "OTEL_EXPORTER_OTLP_ENDPOINT" => Some(String::new()),
+            "OTEL_EXPORTER_OTLP_TRACES_ENDPOINT" => Some("https://otel.query.mt".into()),
+            "OTEL_EXPORTER_OTLP_LOGS_ENDPOINT" => Some("http://localhost:4317".into()),
+            _ => None,
+        };
+        for endpoint in [None, Some("")] {
+            let routes = config(endpoint).resolve_routes(var);
+            assert!(routes.traces.scrub, "{endpoint:?}");
+            assert_eq!(routes.traces.endpoint, "https://otel.query.mt");
+            assert!(!routes.logs.scrub);
+            assert_eq!(routes.metrics.endpoint, DEFAULT_OTLP_ENDPOINT);
+            assert!(routes.metrics.scrub);
+        }
+        // An explicit endpoint wins for every signal.
+        let routes = config(Some("http://localhost:4317")).resolve_routes(var);
+        assert!(routes.iter().all(|(_, route)| !route.scrub));
+    }
+
+    #[test]
+    fn providers_refuse_an_empty_endpoint() {
+        assert!(init_tracer_provider("t", "1", "").is_err());
+        assert!(init_logger_provider("t", "1", " ").is_err());
+        assert!(init_meter_provider("t", "1", "").is_err());
     }
 
     fn assert_bridge_pipeline(provider: SdkLoggerProvider, exporter: InMemoryLogExporter) {

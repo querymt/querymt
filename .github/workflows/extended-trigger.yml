@@ -6,8 +6,8 @@ name: Extended trigger
 #     scheduled run;
 #   - on a pull request that has the label `extended`, and again on each push
 #     while the label stays: add it to a pull request that changes extended.yml,
-#     scripts/generate-types.sh, scripts/arch-boundary.py or the root's feature
-#     sets;
+#     scripts/generate-types.sh, scripts/arch-boundary.py, the root's feature
+#     sets or the manifest of crates/telemetry-scrub;
 #   - when started by hand.
 # A push to a pull request without the label starts this workflow and skips its
 # jobs. A schedule runs only from the default branch.

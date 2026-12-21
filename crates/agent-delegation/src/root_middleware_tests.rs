@@ -11,6 +11,7 @@ use querymt_agent_config::config::MiddlewareEntry;
 use querymt_agent_core::config::execution::SnapshotPolicy;
 use querymt_agent_kernel::agent::AgentRuntime;
 use querymt_agent_kernel::agent::agent_config_builder::AgentConfigBuilder;
+use querymt_agent_kernel::extension::{PeerRouting, RoutingTable};
 use querymt_agent_kernel::middleware::MiddlewareRegistry;
 use querymt_agent_kernel::session::sqlite_storage::SqliteStorage;
 use querymt_agent_kernel::test_utils::{
@@ -62,6 +63,17 @@ async fn build_with(
     root_entries: Vec<MiddlewareEntry>,
     member_entries: Option<Vec<MiddlewareEntry>>,
 ) -> (anyhow::Result<Arc<AgentRuntime>>, tempfile::TempDir) {
+    build_routed(table, max_steps, root_entries, member_entries, None).await
+}
+
+/// [`build_with`] with the mesh's peer routing.
+async fn build_routed(
+    table: Arc<MiddlewareRegistry>,
+    max_steps: Option<usize>,
+    root_entries: Vec<MiddlewareEntry>,
+    member_entries: Option<Vec<MiddlewareEntry>>,
+    peer_routing: Option<PeerRouting>,
+) -> (anyhow::Result<Arc<AgentRuntime>>, tempfile::TempDir) {
     let factory = Arc::new(TestProviderFactory::new(SharedLlmProvider::new(
         MockLlmProvider::new(),
         vec![],
@@ -105,7 +117,7 @@ async fn build_with(
             middleware_table: table.clone(),
             leading: vec![],
             extensions: vec![member_factory(table)],
-            peer_routing: None,
+            peer_routing,
         },
     )
     .await;
@@ -272,4 +284,77 @@ async fn a_root_built_without_the_table_has_no_defaults_and_no_named_factories()
     let (root, _dir) = build_with(empty(), None, vec![], None).await;
     let root = root.expect("a root without entries builds");
     assert!(names(&root).is_empty(), "{:?}", names(&root));
+}
+
+/// A tool the mesh contributes through peer routing (finding: its name was
+/// missing from the hand-kept list, so its metrics said `other`).
+struct PeerTool;
+
+#[async_trait::async_trait]
+impl querymt_agent_services::tools::Tool for PeerTool {
+    fn name(&self) -> &str {
+        "peer_tool_registered_by_build_root"
+    }
+    fn definition(&self) -> querymt::chat::Tool {
+        querymt::chat::Tool {
+            tool_type: "function".into(),
+            function: querymt::chat::FunctionTool {
+                name: self.name().into(),
+                description: String::new(),
+                parameters: serde_json::json!({"type": "object"}),
+                strict: None,
+            },
+        }
+    }
+    async fn call(
+        &self,
+        _args: serde_json::Value,
+        _ctx: &dyn querymt_agent_services::tools::ToolContext,
+    ) -> Result<Vec<querymt::chat::ToolResultPart>, querymt_agent_services::tools::ToolError> {
+        Ok(vec![])
+    }
+}
+
+struct NoPeers;
+
+impl RoutingTable for NoPeers {
+    fn resolved_provider_node(&self, _agent_id: &str) -> Option<String> {
+        None
+    }
+}
+
+/// `build_root` registers the names of QueryMT's own tools for telemetry
+/// scrubbing, from their definitions: built-ins, `delegate`, `skill`, the
+/// repository tools and the mesh's peer routing tools. Nothing else.
+#[tokio::test]
+async fn build_root_registers_querymt_tool_names_for_telemetry() {
+    let routing = PeerRouting {
+        table: Arc::new(NoPeers),
+        tools: vec![Arc::new(PeerTool)],
+    };
+    let (built, _dir) = build_routed(
+        Arc::new(middleware_table()),
+        None,
+        vec![],
+        None,
+        Some(routing),
+    )
+    .await;
+    built.expect("the root builds");
+    for name in [
+        "shell",
+        "read_tool",
+        "delegate",
+        "skill",
+        "repo_knowledge_get",
+        "peer_tool_registered_by_build_root",
+    ] {
+        assert!(
+            querymt_telemetry_scrub::is_registered_tool(name),
+            "{name} is not registered"
+        );
+    }
+    assert!(!querymt_telemetry_scrub::is_registered_tool(
+        "my-company-mcp__query"
+    ));
 }

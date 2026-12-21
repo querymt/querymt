@@ -63,7 +63,7 @@ One saved choice, `Prefs::telemetry` (`Option<bool>`), governs three things, opt
 |------|----|----------------------|
 | Update checks and downloads | Through `query.mt` (`/updates/desktop/<channel>/release.json?v=&t=`, `/download/desktop/release/<tag>/<file>`), which counts event, channel, version, platform and country, then redirects to the GitHub release. | Straight to the GitHub release; `query.mt` is not asked. |
 | Local agent processes | Started as they are. | Started with `QMT_NO_TELEMETRY=1`. |
-| The app's own OpenTelemetry export | To `https://otel.query.mt` (the collector `qmtcode` uses). | Nowhere. |
+| The app's own OpenTelemetry export | To `https://otel.query.mt` (the collector `qmtcode` uses), scrubbed. | Nowhere. |
 
 - **Undecided is off.** A fresh install has `None` until the setup page (`Step::UsageData`, right
   after Welcome, native only) is passed; the switch there is preset on, and nothing is shared
@@ -86,11 +86,24 @@ One saved choice, `Prefs::telemetry` (`Option<bool>`), governs three things, opt
   store exists (`usage_data::persisted_effective`, over `store::persist::persisted_telemetry`). Turning it off later closes export at once (a dynamic per-layer
   filter and `enabled()`); turning it on later applies at the next start. A user-set
   `OTEL_EXPORTER_OTLP_ENDPOINT` replaces `otel.query.mt`, exports in full detail and ignores
-  the switch (`telemetry::destination`).
-- **Not anonymised.** The update counter keeps only coarse fields, but the diagnostics can carry
-  agent names, commands, file paths and error messages; the UI says so
-  (`ui/usage_data.rs`; one short line in the row, the details behind an (i) in Settings and always
-  shown on the setup page), and must not call the setting anonymous until scrubbing exists.
+  the switch (`telemetry::destination`), unless it is `otel.query.mt` itself (below).
+- **Scrubbed per signal, by where it goes.** `telemetry::routes` resolves the collector of
+  traces, logs and metrics with `querymt_telemetry_scrub::Routes::resolve` (shared with
+  `querymt-utils`; a signal's own `OTEL_EXPORTER_OTLP_{TRACES,LOGS,METRICS}_ENDPOINT` before
+  the general one, empty values unset, schemeless endpoints read as the exporter reads them)
+  and marks each route `scrub` when it is `otel.query.mt`. `telemetry::build_providers(&routes)` passes every
+  endpoint explicitly; for a scrubbed route it scrubs that signal's resource, wraps the span
+  exporter in `ScrubbingSpanExporter` or adds `ScrubbingLogProcessor`, and the metrics route
+  sets `querymt_telemetry_scrub::set_active` (allowlist, deny by default: no paths, host name,
+  error text or log messages; shared crate `crates/telemetry-scrub`, policy in
+  `docs/docs/telemetry.md`). Each signal routed to `otel.query.mt` is under the usage data
+  switch (`HOSTED` bits, `gate_open(signal)`, set before the subscriber is installed); a signal
+  routed to the user's own collector is not, and gets full detail and no scrubbing.
+- **The UI copy still says "not anonymised".** The update counter keeps only coarse fields; the
+  Settings and setup text (`ui/usage_data.rs`; one short line in the row, the details behind an
+  (i) in Settings and always shown on the setup page) still warns that diagnostics can include
+  file paths, commands and error messages. That predates the scrubbing above; reword it, and
+  decide whether it may call the setting anonymous, when that copy is next changed.
 - The worker side is in the website repository (`worker.js`, `src/data/landing.ts`:
   `parseDesktopAppFeed`, `parseDesktopAppDownloadPath`); the signature request is redirected but
   not counted.
@@ -212,7 +225,7 @@ card and the sidebar item.
 | `../src/usage_data.rs` | The Usage data choice: upgrade default, effective value, environment override. |
 | `../src/store/usage_data.rs` | Usage data on `AgentsStore`: `set_telemetry`, restarting local agents started under the other value. |
 | `../src/ui/usage_data.rs` | The Usage data switch block of the setup page and Settings > General. |
-| `../src/telemetry.rs` | The app's own OpenTelemetry export and where it goes. |
+| `../src/telemetry.rs` | The app's own OpenTelemetry export, where it goes, and the scrubbing (`querymt-telemetry-scrub`) applied when it goes to `otel.query.mt`. |
 | `../src/local_agent.rs` | Which `qmtcode` a process agent runs. |
 
 Related: [agent-connection.md](agent-connection.md) for process agents and the store,

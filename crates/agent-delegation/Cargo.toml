@@ -55,6 +55,7 @@ sync_wrapper = "1.0"
 once_cell = "1.21"
 arc-swap = "1.7"
 querymt-agent-protocol-types = { path = "../agent-protocol-types" }
+querymt-telemetry-scrub = { path = "../telemetry-scrub" }
 tempfile = "3.0"
 mockall = { workspace = true, optional = true }
 rusqlite = { workspace = true, features = ["uuid", "time"], optional = true }

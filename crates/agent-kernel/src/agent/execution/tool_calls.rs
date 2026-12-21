@@ -1332,7 +1332,7 @@ async fn run_tool(
                 tool.call(args.clone(), &tool_context)
                     .instrument(info_span!(
                         "agent.tool.invoke",
-                        source = "builtin",
+                        tool_source = "builtin",
                         tool_name = %call.function.name,
                         tool_call_id = %call.id,
                     )),
@@ -1357,7 +1357,7 @@ async fn run_tool(
                 .call_tool(&call.function.name, args.clone())
                 .instrument(info_span!(
                     "agent.tool.invoke",
-                    source = "provider",
+                    tool_source = "provider",
                     tool_name = %call.function.name,
                     tool_call_id = %call.id,
                 ))
@@ -1410,7 +1410,7 @@ async fn run_mcp_tool(
         )
         .instrument(info_span!(
             "agent.tool.invoke",
-            source = "mcp",
+            tool_source = "mcp",
             tool_name = %call.function.name,
             tool_call_id = %call.id,
         ))

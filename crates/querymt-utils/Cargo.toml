@@ -32,6 +32,7 @@ opentelemetry-otlp = { version = "0.33", features = ["metrics", "grpc-tonic", "l
 tonic = { version = "0.14", default-features = false, features = ["tls-webpki-roots"] }
 opentelemetry-appender-tracing = { version = "0.33", features = ["log"] }
 opentelemetry-semantic-conventions = "0.33"
+querymt-telemetry-scrub = { path = "../telemetry-scrub" }
 
 # Secret store dependencies (optional, behind secret-store feature)
 keyring-core = { workspace = true, optional = true }

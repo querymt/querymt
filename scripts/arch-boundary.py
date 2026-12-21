@@ -15,6 +15,7 @@ Produce one index per crate (about 4 minutes each, they can run in parallel):
     rust-analyzer scip crates/agent-kernel   --output target/scip/kernel.scip
     rust-analyzer scip crates/agent-mesh      --output target/scip/mesh.scip
     rust-analyzer scip crates/agent-scheduler --output target/scip/scheduler.scip
+    rust-analyzer scip crates/telemetry-scrub --output target/scip/scrub.scip
     rust-analyzer scip crates/agent-testkit   --output target/scip/testkit.scip   # when it exists
 
 Decode (needs `protobuf`; `uv` provides it ad hoc; `scripts/scip_pb2.py` is
@@ -24,7 +25,7 @@ generated from sourcegraph/scip's scip.proto with `protoc --python_out=scripts`)
     uv run --with protobuf scripts/arch-boundary.py --dir target/scip --verbose
     uv run --with protobuf scripts/arch-boundary.py --dir target/scip --expect-zero 'mesh->*' --expect-zero 'scheduler->*'
 
-`--dir` loads `kernel`, `mesh`, `scheduler`, `testkit`, `agent` (the
+`--dir` loads `kernel`, `mesh`, `scheduler`, `scrub`, `testkit`, `agent` (the
 composition root) `.scip` files that exist; `--index crates/x=file` adds one by
 hand. A definition in a crate that has no index is attributed by crate name
 only when the referencing crate is indexed too, so index every package that
@@ -57,6 +58,8 @@ CRATE_PACKAGE = {
     "crates/agent-mesh": "mesh",
     "crates/agent-scheduler": "scheduler",
     "crates/agent-testkit": "testkit",
+    "crates/telemetry-scrub": "scrub",
+    "crates/cli": "cli",
     "crates/agent": "root",
     "crates/agent-kernel": "kernel",
     "crates/agent-config": "config",
@@ -84,6 +87,7 @@ DEFAULT_INDEXES = {
     "middleware": "crates/agent-middleware",
     "acp": "crates/agent-acp",
     "testkit": "crates/agent-testkit",
+    "scrub": "crates/telemetry-scrub",
     "agent": "crates/agent",
 }
 
@@ -100,8 +104,12 @@ PACKAGE_RULES = [
 
 # D1 edges. Every package may use the kernel and config; testkit is used from
 # tests only (dev edge), so a non-test reference into it is a violation.
+# `scrub` (querymt-telemetry-scrub) is a leaf: it references no other package, and
+# only the kernel, the cli and the root (every package) may use it.
 ALLOWED = {
-    "kernel": {"config"},
+    "kernel": {"config", "scrub"},
+    "cli": {"kernel", "config", "scrub"},
+    "scrub": set(),
     "config": set(),
     "testkit": {"kernel", "config"},
     "delegation": {"kernel", "config"},
