@@ -670,10 +670,19 @@
   fails once with a non-retryable error: the node keeps loading it, so a request
   made later finds it ready. A node that waits for a model to load holds none of
   its shared request slots between calls. A load that is cut short
-  is carried over by the provider plugin's own model cache, as the llama.cpp,
-  mistral.rs and izwi providers keep one; a plugin without one loads the model
-  again on each call. The wait is bounded by the requesting node's
-  `request_timeout_secs`, over all the calls together.
+  is carried over: the serving node keeps what the load produced once its call
+  had ended, the provider or the error, for 30 seconds, and the next call for
+  the same model takes it, also from a plugin that keeps no model of its own. A
+  model nobody asks for in that time is released. The wait is bounded by the
+  requesting node's `request_timeout_secs`, over all the calls together. A node
+  that never answers is still told from one that is loading, also when
+  `request_timeout_secs` is no longer than the 10-second control timeout: its
+  request fails with a retryable timeout and not with the loading failure. A
+  stream start whose model is still loading at the end of the wait reports the
+  loading failure like the handshake does. A serving node with a shorter
+  `request_timeout_secs` than the requesting node's call now answers that the
+  model is loading within its own limit, so the requesting node asks again
+  instead of seeing a dropped connection.
   The mesh provider protocol version is now 5: a node that answers
   `mesh_model_loading` is not understood by an older requesting node, which
   would fail the first request to a cold model, so the two refuse each other

@@ -836,31 +836,144 @@ struct HintedConfig {
     provider: Option<Box<dyn LLMProvider>>,
 }
 
+/// How long the result of an open whose caller had gone is kept for the next
+/// caller of the same open. What it holds, a loaded model, is freed after that.
+const ORPHANED_OPEN_TTL: std::time::Duration = std::time::Duration::from_secs(30);
+
+type OpenResult = Result<Box<dyn LLMProvider>, LLMError>;
+
+/// What an open is told from another by: its factory and its configuration.
+type OpenKey = (usize, String);
+
+struct Orphan {
+    id: u64,
+    result: OpenResult,
+}
+
+/// The results of opens that finished after their caller had gone, until the
+/// next caller of the same open claims them or [`ORPHANED_OPEN_TTL`] passes.
+fn orphans() -> &'static Mutex<HashMap<OpenKey, Orphan>> {
+    static ORPHANS: std::sync::OnceLock<Mutex<HashMap<OpenKey, Orphan>>> =
+        std::sync::OnceLock::new();
+    ORPHANS.get_or_init(Mutex::default)
+}
+
+fn locked<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
+    mutex.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+/// Keeps `result` for the next caller of the open `key`, and frees it when
+/// nobody claims it in time. Without a runtime to time it nothing could free
+/// it, so it is dropped at once.
+fn keep_orphan(key: OpenKey, result: OpenResult) {
+    static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    let Ok(runtime) = tokio::runtime::Handle::try_current() else {
+        return;
+    };
+    let id = NEXT.fetch_add(1, Ordering::Relaxed);
+    let replaced = locked(orphans()).insert(key.clone(), Orphan { id, result });
+    drop(replaced);
+    runtime.spawn(async move {
+        tokio::time::sleep(ORPHANED_OPEN_TTL).await;
+        // Only the entry this task was made for: a newer one has its own timer.
+        let expired = {
+            let mut orphans = locked(orphans());
+            if orphans.get(&key).is_some_and(|orphan| orphan.id == id) {
+                orphans.remove(&key)
+            } else {
+                None
+            }
+        };
+        drop(expired);
+    });
+}
+
+/// Where the result of one open goes: to its caller, or to the next caller of
+/// the same open when its own has gone. Both ends settle under one lock, so the
+/// result has exactly one owner whichever of them comes first.
+enum Handoff {
+    Running { abandoned: bool },
+    Done(OpenResult),
+    Taken,
+}
+
+/// The caller's end of an open. Dropping it, as a cancelled future does, hands
+/// whatever the open produced to the next caller.
+struct Opening {
+    key: OpenKey,
+    state: Arc<Mutex<Handoff>>,
+}
+
+impl Opening {
+    fn take(&self) -> Option<OpenResult> {
+        match std::mem::replace(&mut *locked(&self.state), Handoff::Taken) {
+            Handoff::Done(result) => Some(result),
+            _ => None,
+        }
+    }
+}
+
+impl Drop for Opening {
+    fn drop(&mut self) {
+        let mut state = locked(&self.state);
+        match std::mem::replace(&mut *state, Handoff::Taken) {
+            Handoff::Running { .. } => *state = Handoff::Running { abandoned: true },
+            Handoff::Done(result) => keep_orphan(self.key.clone(), result),
+            Handoff::Taken => {}
+        }
+    }
+}
+
 /// Opens a provider from `config` on a blocking thread.
 ///
 /// `from_config` is synchronous and can take minutes: a native plugin loads its
 /// model there, and may download files first. On the async executor it would
 /// hold a worker thread, and the run building the provider could not see its
 /// cancellation until the open returned. Dropping the returned future leaves the
-/// open running on its own thread; the provider it builds is then dropped.
+/// open running on its own thread.
 ///
 /// Opens of one factory run one at a time: the open holds its factory's gate
-/// until `from_config` returns, also after the future was dropped. A run
-/// started after a cancelled one waits (cancellably) for the cancelled open to
-/// finish instead of loading the same model a second time next to it.
-async fn open_provider(
-    factory: &Arc<dyn LLMProviderFactory>,
-    config: String,
-) -> Result<Box<dyn LLMProvider>, LLMError> {
+/// until `from_config` returns, also after the future was dropped. What an open
+/// produced after its caller had gone, the provider or the error, is kept for
+/// [`ORPHANED_OPEN_TTL`], and the next open of the same factory and
+/// configuration, which waits (cancellably) for the gate, takes it instead of
+/// opening again. A caller that asks again after giving up on a slow load, as a
+/// mesh peer does, therefore gets that load, also from a plugin that keeps no
+/// model of its own. A result is claimed once.
+async fn open_provider(factory: &Arc<dyn LLMProviderFactory>, config: String) -> OpenResult {
     let gate = open_gate(factory).lock_owned().await;
+    let key: OpenKey = (Arc::as_ptr(factory).cast::<()>() as usize, config);
+    let claimed = locked(orphans()).remove(&key);
+    if let Some(orphan) = claimed {
+        return orphan.result;
+    }
+    let state = Arc::new(Mutex::new(Handoff::Running { abandoned: false }));
+    let opening = Opening {
+        key: key.clone(),
+        state: Arc::clone(&state),
+    };
     let factory = Arc::clone(factory);
     let span = tracing::Span::current();
     let open = move || {
+        // Released after the result is placed, so whoever takes the gate next
+        // finds an orphaned result.
         let _gate = gate;
-        factory.from_config(&config)
+        let result = factory.from_config(&key.1);
+        let mut state = locked(&state);
+        match &*state {
+            Handoff::Running { abandoned: true } => {
+                *state = Handoff::Taken;
+                keep_orphan(key, result);
+            }
+            _ => *state = Handoff::Done(result),
+        }
     };
     match spawn_blocking_in_span(span, open).await {
-        Ok(opened) => opened,
+        Ok(()) => opening.take().unwrap_or_else(|| {
+            Err(LLMError::PluginError(
+                "provider open finished without a result".into(),
+            ))
+        }),
         Err(error) if error.is_panic() => std::panic::resume_unwind(error.into_panic()),
         Err(error) => Err(LLMError::PluginError(format!(
             "provider open task failed: {error}"
@@ -2764,6 +2877,149 @@ mod tests {
         assert!(is_non_billable_oauth_provider("codex"));
         assert!(is_non_billable_oauth_provider("kimi-code"));
         assert!(!is_non_billable_oauth_provider("openai"));
+    }
+
+    /// Factory whose open takes `delay` on the calling thread, as a native
+    /// plugin loading a model does, and fails after it when `fail` is set. It
+    /// keeps no model: every call to `from_config` is a full load.
+    struct SlowFactory {
+        delay: std::time::Duration,
+        fail: bool,
+        builds: std::sync::atomic::AtomicUsize,
+    }
+
+    impl SlowFactory {
+        fn new(delay_ms: u64, fail: bool) -> Arc<Self> {
+            Arc::new(Self {
+                delay: std::time::Duration::from_millis(delay_ms),
+                fail,
+                builds: std::sync::atomic::AtomicUsize::new(0),
+            })
+        }
+
+        fn builds(&self) -> usize {
+            self.builds.load(std::sync::atomic::Ordering::SeqCst)
+        }
+    }
+
+    impl LLMProviderFactory for SlowFactory {
+        fn name(&self) -> &str {
+            "slow"
+        }
+
+        fn config_schema(&self) -> String {
+            "{}".into()
+        }
+
+        fn from_config(&self, _cfg: &str) -> Result<Box<dyn LLMProvider>, LLMError> {
+            self.builds
+                .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            std::thread::sleep(self.delay);
+            if self.fail {
+                return Err(LLMError::ProviderError("load failed".into()));
+            }
+            Ok(Box::new(DeclaringProvider(
+                PromptCacheCapabilities::BREAKPOINTS,
+            )))
+        }
+
+        fn list_models<'a>(
+            &'a self,
+            _cfg: &str,
+        ) -> querymt::plugin::Fut<'a, Result<Vec<String>, LLMError>> {
+            Box::pin(async { Ok(Vec::new()) })
+        }
+    }
+
+    /// Opens `config` and gives up while the open is still running.
+    async fn open_and_give_up(factory: &Arc<dyn LLMProviderFactory>, config: &str) {
+        let outcome = tokio::time::timeout(
+            std::time::Duration::from_millis(50),
+            open_provider(factory, config.into()),
+        )
+        .await;
+        assert!(outcome.is_err(), "the open must outlast its caller");
+    }
+
+    /// The caller that gave up on a slow load asks again: it gets the load that
+    /// was running, not a second one, though the plugin keeps no model.
+    #[tokio::test]
+    async fn open_whose_caller_gave_up_is_claimed_by_the_next_caller() {
+        let slow = SlowFactory::new(300, false);
+        let factory: Arc<dyn LLMProviderFactory> = slow.clone();
+        open_and_give_up(&factory, "claimed").await;
+        let provider = open_provider(&factory, "claimed".into()).await;
+        assert!(provider.is_ok());
+        assert_eq!(slow.builds(), 1, "the load was not started again");
+        // The result is claimed once.
+        assert!(open_provider(&factory, "claimed".into()).await.is_ok());
+        assert_eq!(slow.builds(), 2);
+    }
+
+    /// A load that fails after its caller left reports its own error to the
+    /// next caller, once, instead of being replaced by a second attempt.
+    #[tokio::test]
+    async fn failure_of_an_open_whose_caller_gave_up_reaches_the_next_caller_once() {
+        let slow = SlowFactory::new(300, true);
+        let factory: Arc<dyn LLMProviderFactory> = slow.clone();
+        open_and_give_up(&factory, "failing").await;
+        let error = open_provider(&factory, "failing".into()).await.err();
+        assert!(
+            matches!(&error, Some(LLMError::ProviderError(message)) if message == "load failed"),
+            "{error:?}"
+        );
+        assert_eq!(slow.builds(), 1);
+        assert!(open_provider(&factory, "failing".into()).await.is_err());
+        assert_eq!(slow.builds(), 2, "the error is not served twice");
+    }
+
+    /// Only what nobody was waiting for is kept: a caller that received its
+    /// provider leaves nothing for a later one, which opens its own.
+    #[tokio::test]
+    async fn open_a_caller_received_is_not_kept_for_another() {
+        let slow = SlowFactory::new(0, false);
+        let factory: Arc<dyn LLMProviderFactory> = slow.clone();
+        assert!(open_provider(&factory, "own".into()).await.is_ok());
+        assert!(open_provider(&factory, "own".into()).await.is_ok());
+        assert_eq!(slow.builds(), 2);
+    }
+
+    /// A kept result is not for a different configuration of the same factory.
+    #[tokio::test]
+    async fn orphaned_open_is_not_claimed_for_another_configuration() {
+        let slow = SlowFactory::new(300, false);
+        let factory: Arc<dyn LLMProviderFactory> = slow.clone();
+        open_and_give_up(&factory, "first").await;
+        assert!(open_provider(&factory, "second".into()).await.is_ok());
+        assert_eq!(slow.builds(), 2);
+        assert!(open_provider(&factory, "first".into()).await.is_ok());
+        assert_eq!(
+            slow.builds(),
+            2,
+            "the first configuration's result was kept"
+        );
+    }
+
+    /// What nobody claims is dropped after the time limit, freeing the model.
+    #[tokio::test(start_paused = true)]
+    async fn unclaimed_open_is_dropped_after_the_time_limit() {
+        // No factory has this address.
+        let key: OpenKey = (0, "expiring".into());
+        keep_orphan(
+            key.clone(),
+            Err(LLMError::ProviderError("unclaimed".into())),
+        );
+        tokio::task::yield_now().await;
+        assert!(locked(orphans()).contains_key(&key));
+        tokio::time::advance(ORPHANED_OPEN_TTL / 2).await;
+        tokio::task::yield_now().await;
+        assert!(
+            locked(orphans()).contains_key(&key),
+            "kept within the limit"
+        );
+        tokio::time::advance(ORPHANED_OPEN_TTL).await;
+        tokio::task::yield_now().await;
+        assert!(!locked(orphans()).contains_key(&key));
     }
 }
 

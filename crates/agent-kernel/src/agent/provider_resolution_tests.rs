@@ -541,7 +541,8 @@ async fn run_cancelled_while_its_provider_is_opened() {
 
 /// A run is cancelled while its provider is being opened, and the next run
 /// starts at once. The next open waits until the cancelled one has returned,
-/// so a native plugin never loads its model twice at the same time.
+/// so a native plugin never loads its model twice at the same time, and then
+/// takes what the cancelled open produced instead of loading the model again.
 #[tokio::test]
 async fn next_open_waits_for_a_cancelled_open() {
     let chats = Arc::new(AtomicUsize::new(0));
@@ -589,7 +590,11 @@ async fn next_open_waits_for_a_cancelled_open() {
         .expect("the next run ends")
         .expect("the next run succeeds");
     assert_eq!(second.stop_reason, StopReason::EndTurn);
-    assert_eq!(factory.opens.load(Ordering::SeqCst), 2);
+    assert_eq!(
+        factory.opens.load(Ordering::SeqCst),
+        1,
+        "the next run took the cancelled open's provider, not a second load"
+    );
     assert_eq!(
         factory.most_running.load(Ordering::SeqCst),
         1,

@@ -215,10 +215,14 @@ impl KameoMeshClientTransport {
     /// is still loading ([`MODEL_LOADING`]) and keeps loading; this asks again
     /// until the model is up or [`Self::load_timeout`] has passed. A host that
     /// does not answer at all fails the call after the control timeout, so it is
-    /// told from one that is loading. The host ends such a call before it
-    /// reserves quota or accepts a stream, so repeating it is safe; a model that
-    /// is still loading after the budget is a permanent failure, as a retry would
-    /// wait just as long.
+    /// told from one that is loading: a call the budget cuts short counts as
+    /// the load only after the host has answered that it is loading, so a host
+    /// silent from the start stays a retryable timeout, also when the whole
+    /// budget is no longer than one control call. The host ends such a call
+    /// before it reserves quota or accepts a stream, so repeating it is safe; a
+    /// model that is still loading after the budget is a permanent failure, as a
+    /// retry would wait just as long. Less than half a control timeout of
+    /// budget is not spent on a further call.
     async fn ask_until_loaded<M, R>(
         &self,
         host: &kameo::actor::RemoteActorRef<ProviderHostActor>,
@@ -230,28 +234,46 @@ impl KameoMeshClientTransport {
         M: serde::Serialize + Send + Sync + 'static,
         R: serde::de::DeserializeOwned,
     {
+        use libp2p::request_response::OutboundFailure;
+
         let started = tokio::time::Instant::now();
         let deadline = started + self.load_timeout();
+        // A host that answers inside a call can only be answering that the
+        // model is loading; one that has not answered is not known to be loading.
+        let mut host_reported_loading = false;
         loop {
-            // A call never runs past the budget; one cut short by it is the
-            // model still loading, not a host that fell silent.
+            // A call never runs past the budget.
             let bound = self
                 .control_timeout
                 .min(deadline.saturating_duration_since(tokio::time::Instant::now()));
-            let result = ask(&self.mesh, host, message, bound, bound)
-                .await
-                .map_err(|error| provider_ask_error(error, idempotent));
-            let cut_short = bound < self.control_timeout;
-            match result {
-                Err(LLMError::ProviderResponseError(failure))
-                    if failure.code() == Some(MODEL_LOADING) => {}
-                Err(LLMError::Transport {
-                    kind: querymt::error::TransportErrorKind::Timeout,
-                    ..
-                }) if cut_short => {}
-                result => return result,
+            let result = ask(&self.mesh, host, message, bound, bound).await;
+            // Read the timeout before it is mapped: a stream start maps it to a
+            // permanent failure, which would hide it from this loop.
+            let timed_out = matches!(
+                &result,
+                Err(SharingAskError::Sharing(SharingCallError::Transport(
+                    OutboundFailure::Timeout
+                )))
+            );
+            let result = result.map_err(|error| provider_ask_error(error, idempotent));
+            let still_loading = match &result {
+                // A call the budget cut short ends in a timeout, which is the
+                // load again, but only once the host has said it is loading. A
+                // host silent from the first call is not: it may be retried.
+                Err(_) if timed_out => bound < self.control_timeout && host_reported_loading,
+                Err(LLMError::ProviderResponseError(failure)) => {
+                    failure.code() == Some(MODEL_LOADING)
+                }
+                Err(_) | Ok(_) => false,
+            };
+            if !still_loading {
+                return result;
             }
-            if tokio::time::Instant::now() >= deadline {
+            host_reported_loading = true;
+            // A call needs time to be answered at all; what is left of the
+            // budget below that is not spent on calls that cannot succeed.
+            let remaining = deadline.saturating_duration_since(tokio::time::Instant::now());
+            if remaining < self.control_timeout / 2 {
                 return Err(querymt::error::ProviderFailure::new(
                     querymt::error::ProviderErrorKind::UnknownPermanent,
                     format!(
@@ -1292,10 +1314,60 @@ mod tests {
             Duration::from_millis(400),
         )
         .await;
+        let (_router, request) = stream_request(&transport, &host).await;
+        transport
+            .send_stream_request(&host, request)
+            .await
+            .expect("a load longer than the control timeout is waited out");
+        assert_eq!(loads.started(), 1, "the model was loaded once");
+        assert!(
+            loads.calls() > 1,
+            "the start was repeated while the model loaded"
+        );
+    }
+
+    /// A stream start that outlasts the whole budget fails with the loading
+    /// failure too, not with a generic one: the timeout the budget causes is
+    /// not mapped to a permanent access failure before the budget is checked.
+    #[tokio::test]
+    async fn a_stream_start_past_the_budget_reports_the_loading_model() {
+        let (transport, host, loads, _one_at_a_time) = cold_host(
+            Duration::from_secs(5),
+            Duration::from_millis(500),
+            Duration::from_millis(100),
+        )
+        .await;
+        let (_router, request) = stream_request(&transport, &host).await;
+        let started = std::time::Instant::now();
+        let error = transport
+            .send_stream_request(&host, request)
+            .await
+            .expect_err("the load outlasts the budget");
+        assert!(started.elapsed() < Duration::from_secs(3), "{error:?}");
+        assert!(!error.is_retryable(), "{error:?}");
+        assert!(
+            matches!(
+                &error,
+                LLMError::ProviderResponseError(failure)
+                    if failure.code() == Some(MODEL_LOADING)
+            ),
+            "{error:?}"
+        );
+        assert_eq!(loads.started(), 1, "every call waited for the one load");
+    }
+
+    /// A registered stream router and the request that starts its stream.
+    async fn stream_request(
+        transport: &KameoMeshClientTransport,
+        host: &<KameoMeshClientTransport as RemoteProviderClientTransport>::HostRef,
+    ) -> (
+        kameo::actor::ActorRef<ProviderStreamRouterActor>,
+        GenericProviderStreamRequest<kameo::actor::RemoteActorRef<ProviderStreamRouterActor>>,
+    ) {
         let (consumer_tx, _consumer_rx) = mpsc::unbounded_channel();
         let request_id = uuid::Uuid::now_v7().to_string();
-        let (_router, remote_router) = transport
-            .prepare_stream_router(&host, "cold-stream", &request_id, consumer_tx)
+        let (router, remote_router) = transport
+            .prepare_stream_router(host, "cold-stream", &request_id, consumer_tx)
             .await
             .expect("stream router");
         let request = GenericProviderStreamRequest {
@@ -1314,15 +1386,7 @@ mod tests {
             options: None,
             pass: None,
         };
-        transport
-            .send_stream_request(&host, request)
-            .await
-            .expect("a load longer than the control timeout is waited out");
-        assert_eq!(loads.started(), 1, "the model was loaded once");
-        assert!(
-            loads.calls() > 1,
-            "the start was repeated while the model loaded"
-        );
+        (router, request)
     }
 
     /// A load that outlasts the whole budget fails once, at the budget, and the
@@ -1359,37 +1423,54 @@ mod tests {
     /// that its model is loading, which is waited for.
     #[tokio::test]
     async fn a_silent_host_fails_after_one_control_timeout_and_may_be_retried() {
-        let (commands, mut received) = mpsc::unbounded_channel();
-        let (mesh, _) = mesh_fixture_with_commands(commands);
-        let transport =
-            KameoMeshClientTransport::new(mesh).with_control_timeout(Duration::from_millis(100));
-        let silent: kameo::actor::RemoteActorRef<ProviderHostActor> = rmp_serde::from_slice(
-            &rmp_serde::to_vec(&(kameo::actor::ActorId::new_with_peer_id(7, PeerId::random()),))
+        // The node's wire budget is the load budget. When it is no longer than
+        // the control timeout, the whole budget is one call, and the call the
+        // budget ends is still a host that said nothing: not a loading model.
+        for request_timeout in [None, Some(100), Some(50)] {
+            let (commands, mut received) = mpsc::unbounded_channel();
+            let (mesh, _) = mesh_fixture_with_commands(commands);
+            let mesh = match request_timeout {
+                Some(millis) => mesh.with_request_timeout_for_test(Duration::from_millis(millis)),
+                None => mesh,
+            };
+            let transport = KameoMeshClientTransport::new(mesh)
+                .with_control_timeout(Duration::from_millis(100));
+            let silent: kameo::actor::RemoteActorRef<ProviderHostActor> = rmp_serde::from_slice(
+                &rmp_serde::to_vec(
+                    &(kameo::actor::ActorId::new_with_peer_id(7, PeerId::random()),),
+                )
                 .unwrap(),
-        )
-        .unwrap();
-        // The commands are held, so the exchange stays open and unanswered.
-        let held = tokio::spawn(async move {
-            let mut held = Vec::new();
-            while let Some(command) = received.recv().await {
-                held.push(command);
-            }
-        });
-        let started = std::time::Instant::now();
-        let error = transport
-            .get_contract_info(&silent, contract_request())
-            .await
-            .expect_err("nobody answers");
-        held.abort();
-        assert!(started.elapsed() < Duration::from_secs(3), "{error:?}");
-        assert!(error.is_retryable(), "{error:?}");
-        assert!(matches!(
-            error,
-            LLMError::Transport {
-                kind: querymt::error::TransportErrorKind::Timeout,
-                ..
-            }
-        ));
+            )
+            .unwrap();
+            // The commands are held, so the exchange stays open and unanswered.
+            let held = tokio::spawn(async move {
+                let mut held = Vec::new();
+                while let Some(command) = received.recv().await {
+                    held.push(command);
+                }
+            });
+            let started = std::time::Instant::now();
+            let error = transport
+                .get_contract_info(&silent, contract_request())
+                .await
+                .expect_err("nobody answers");
+            held.abort();
+            assert!(
+                started.elapsed() < Duration::from_secs(3),
+                "{request_timeout:?}: {error:?}"
+            );
+            assert!(error.is_retryable(), "{request_timeout:?}: {error:?}");
+            assert!(
+                matches!(
+                    error,
+                    LLMError::Transport {
+                        kind: querymt::error::TransportErrorKind::Timeout,
+                        ..
+                    }
+                ),
+                "{request_timeout:?}: {error:?}"
+            );
+        }
     }
 
     /// The reply budget of a call that may load a model is the node's wire

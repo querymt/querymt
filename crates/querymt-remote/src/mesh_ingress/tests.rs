@@ -289,6 +289,71 @@ async fn sharing_wire_expiry_drops_handler_and_reclaims_slot() {
     }
 }
 
+/// A handler that answers before its request is cut off reads the bound the
+/// host enforces: the smaller of the host's budget and the advertised one.
+#[tokio::test]
+async fn sharing_wire_hands_the_handler_the_enforced_reply_bound() {
+    struct BoundGate(mpsc::UnboundedSender<Option<Duration>>);
+
+    #[async_trait]
+    impl MeshIngress for BoundGate {
+        async fn handle_v1(
+            &self,
+            _: PeerId,
+            request: SwarmRequest,
+        ) -> Result<SwarmResponse, SharingRejection> {
+            let SwarmRequest::Ask { reply_timeout, .. } = request else {
+                unreachable!("only asks are sent");
+            };
+            self.0.send(reply_timeout).unwrap();
+            Err(SharingRejection::Denied)
+        }
+    }
+
+    let host_budget = Duration::from_secs(5);
+    for (advertised, enforced) in [
+        (Some(Duration::from_secs(10)), Some(host_budget)),
+        (Some(Duration::from_secs(2)), Some(Duration::from_secs(2))),
+        (None, None),
+    ] {
+        tokio::time::timeout(Duration::from_secs(10), async {
+            let (tx, mut seen) = mpsc::unbounded_channel();
+            let gate = Arc::new(BoundGate(tx));
+            let mut server = lan(|_| SharingWire::new(gate.clone(), host_budget));
+            let mut client = lan(|_| SharingWire::new(gate, Duration::from_secs(10)));
+            let addr = listening(&mut server, "/ip4/127.0.0.1/tcp/0".parse().unwrap()).await;
+            let host = *server.local_peer_id();
+            client.add_peer_address(host, addr);
+            let ask = SwarmRequest::Ask {
+                actor_id: ActorId::new_with_peer_id(17, host),
+                actor_remote_id: "test::Echo".into(),
+                message_remote_id: "test::EchoRequest".into(),
+                payload: vec![],
+                mailbox_timeout: None,
+                reply_timeout: advertised,
+                immediate: false,
+            };
+            let reply = exchange(
+                &mut client,
+                &mut server,
+                SharingRequest::Actor(Box::new(ask)),
+            )
+            .await;
+            assert!(matches!(
+                reply,
+                Ok(SharingResponse::Actor(Err(SharingRejection::Denied)))
+            ));
+            assert_eq!(
+                seen.recv().await,
+                Some(enforced),
+                "advertised {advertised:?}"
+            );
+        })
+        .await
+        .expect("the reply bound test timed out");
+    }
+}
+
 #[tokio::test]
 async fn sharing_wire_distinguishes_legacy_negotiation_from_denial() {
     tokio::time::timeout(Duration::from_secs(10), async {

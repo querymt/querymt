@@ -319,10 +319,13 @@ impl GuardedProvider {
 /// asks again.
 ///
 /// The build is dropped from this request, not stopped. Opening a provider
-/// runs on its own thread, holds its factory's gate until it returns, and a
-/// plugin keeps what it loaded, so the next request waits for the gate and
-/// finds the model resident. Nothing but the plugin's own cache carries the
-/// load over: a plugin that does not keep its model loads it again.
+/// runs on its own thread and holds its factory's gate until it returns. What
+/// it produces once its request has gone, the provider or the error, is kept
+/// for a short time (see `open_provider` in the agent kernel): the next request
+/// for the same provider waits for the gate and takes it, also from a plugin
+/// that keeps no model of its own. A backend that does not open providers
+/// through the agent's provider stack must make its build survive a dropped
+/// request itself.
 ///
 /// A request that advertised no reply bound is not limited. Only requests the
 /// caller repeats on [`MODEL_LOADING`] may use this: it ends them before any
