@@ -461,11 +461,7 @@ impl SessionMaterializer {
         Box::pin(self.prepare_new_session_with_workspace(req, None)).await
     }
 
-    #[expect(
-        clippy::large_futures,
-        clippy::too_many_lines,
-        reason = "baseline debt; split, do not copy"
-    )]
+    #[expect(clippy::too_many_lines, reason = "baseline debt; split, do not copy")]
     pub(crate) async fn prepare_new_session_with_workspace(
         &self,
         req: NewSessionRequest,
@@ -776,7 +772,6 @@ impl SessionMaterializer {
     /// Uses single-flight mechanism to prevent duplicate materialization of the same session.
     /// The returned `PreparedSession` keeps the per-session guard alive so the caller can
     /// safely register and finalize before concurrent waiters continue.
-    #[expect(clippy::large_futures, reason = "baseline debt; split, do not copy")]
     pub async fn prepare_load_session(
         &self,
         req: LoadSessionRequest,
@@ -785,7 +780,6 @@ impl SessionMaterializer {
         self.prepare_load_session_inner(req, registry, false).await
     }
 
-    #[expect(clippy::large_futures, reason = "baseline debt; split, do not copy")]
     pub async fn prepare_peer_load_session(
         &self,
         req: LoadSessionRequest,
@@ -795,7 +789,6 @@ impl SessionMaterializer {
             .await
     }
 
-    #[expect(clippy::large_futures, reason = "baseline debt; split, do not copy")]
     async fn prepare_load_session_inner(
         &self,
         req: LoadSessionRequest,
@@ -899,7 +892,6 @@ impl SessionMaterializer {
     /// Uses single-flight mechanism to prevent duplicate materialization of the same session.
     /// The returned `PreparedSession` keeps the per-session guard alive so the caller can
     /// safely register and finalize before concurrent waiters continue.
-    #[expect(clippy::large_futures, reason = "baseline debt; split, do not copy")]
     pub async fn prepare_resume_session(
         &self,
         req: ResumeSessionRequest,
@@ -914,7 +906,6 @@ impl SessionMaterializer {
     /// [`Self::prepare_resume_session`] for a caller that already holds the
     /// session's single-flight guard (from [`Self::lock_session`]) and
     /// validated the request's servers.
-    #[expect(clippy::large_futures, reason = "baseline debt; split, do not copy")]
     pub(crate) async fn prepare_resume_session_locked(
         &self,
         req: ResumeSessionRequest,
@@ -1601,7 +1592,6 @@ impl SessionMaterializer {
 
     /// Internal: Materialize a session actor: connect its MCP servers, record
     /// where each came from, and spawn the actor.
-    #[expect(clippy::large_futures, reason = "baseline debt; split, do not copy")]
     async fn materialize_session_actor(
         &self,
         session_id: String,
@@ -3174,7 +3164,6 @@ impl SessionMaterializer {
         clippy::items_after_test_module,
         reason = "test-support item after the test mod"
     )]
-    #[expect(clippy::large_futures, reason = "baseline debt; split, do not copy")]
     pub async fn prepare_new_session_with_workspace_for_tests(
         &self,
         req: NewSessionRequest,

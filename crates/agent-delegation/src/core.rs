@@ -1758,11 +1758,7 @@ fn execute_delegation_inner<'a>(
 /// The delegation's work, up to its outcome. It reports nothing itself:
 /// whatever it created is recorded in `ctx.progress` as it goes, for
 /// [`finish_delegation`].
-#[expect(
-    clippy::large_futures,
-    clippy::too_many_lines,
-    reason = "baseline debt; split, do not copy"
-)]
+#[expect(clippy::too_many_lines, reason = "baseline debt; split, do not copy")]
 async fn execute_delegation_inner_unboxed(
     ctx: &DelegationContext,
     target: MemberAgent,

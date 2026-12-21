@@ -232,7 +232,7 @@ pub(crate) async fn connect_server(
     let deadline =
         client_supplied.then(|| tokio::time::Instant::now() + CLIENT_MCP_CONNECT_TIMEOUT);
 
-    let attempt = async {
+    let attempt = Box::pin(async {
         let (name, running, oauth_applied) = start_prepared(
             server,
             &config,
@@ -262,7 +262,7 @@ pub(crate) async fn connect_server(
             deadline,
             scrub: client_supplied.then(|| config.clone()),
         })
-    };
+    });
     let result = if let Some(deadline) = deadline {
         match tokio::time::timeout_at(deadline, attempt).await {
             Ok(result) => result,
@@ -340,7 +340,6 @@ pub(crate) async fn connect_server(
     clippy::too_many_arguments,
     reason = "baseline debt; use a parameter struct"
 )]
-#[expect(clippy::large_futures, reason = "baseline debt; split, do not copy")]
 pub(crate) async fn build_mcp_state(
     servers: &[McpServer],
     connect_ctx: &McpConnectContext,
@@ -2131,7 +2130,6 @@ done"#,
     clippy::items_after_test_module,
     reason = "test-support item after the test mod"
 )]
-#[expect(clippy::large_futures, reason = "baseline debt; split, do not copy")]
 pub async fn build_mcp_state_for_tests(
     servers: &[McpServer],
     config_servers: &[crate::config::McpServerConfig],

@@ -183,7 +183,6 @@ impl SendAgent for AgentRuntime {
         self.handle_fork_session(req).await
     }
 
-    #[expect(clippy::large_futures, reason = "baseline debt; split, do not copy")]
     async fn resume_session(
         &self,
         req: ResumeSessionRequest,

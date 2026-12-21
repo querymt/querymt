@@ -812,8 +812,17 @@ impl AgentBuilder {
         self
     }
 
+    /// Build the agent.
+    ///
+    /// The build state machine is large (it awaits provider, plugin, MCP and
+    /// mesh setup), so it is boxed here once instead of being inlined into
+    /// every caller's future.
+    pub async fn build(self) -> Result<Agent> {
+        Box::pin(self.build_unboxed()).await
+    }
+
     #[expect(clippy::too_many_lines, reason = "baseline debt; split, do not copy")]
-    pub async fn build(mut self) -> Result<Agent> {
+    async fn build_unboxed(mut self) -> Result<Agent> {
         if let Some(error) = self.tool_error.take() {
             return Err(anyhow!("invalid `tools` selector: {error}"));
         }
@@ -2101,13 +2110,11 @@ impl Agent {
     /// agent.chat("hello").await.unwrap();
     /// # }
     /// ```
-    #[expect(clippy::large_futures, reason = "baseline debt; split, do not copy")]
     pub async fn from_config(config: SingleAgentConfig, infra: AgentInfra) -> Result<Self> {
         Self::from_single_config_with_optional_infra(config, Some(infra)).await
     }
 
     /// Build an Agent from a single agent config (default infrastructure).
-    #[expect(clippy::large_futures, reason = "baseline debt; split, do not copy")]
     pub async fn from_single_config(config: SingleAgentConfig) -> Result<Self> {
         Self::from_single_config_with_optional_infra(config, None).await
     }
@@ -2117,7 +2124,6 @@ impl Agent {
     /// Unlike the old mobile-specific path, this constructor treats
     /// `SingleAgentConfig.mesh` as the single source of truth and performs mesh
     /// setup through the shared remote setup path.
-    #[expect(clippy::large_futures, reason = "baseline debt; split, do not copy")]
     pub async fn from_single_config_with_infra(
         config: SingleAgentConfig,
         infra: AgentInfra,
