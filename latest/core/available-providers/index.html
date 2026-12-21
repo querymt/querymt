@@ -949,6 +949,17 @@
 </li>
         
           <li class="md-nav__item">
+  <a href="#speculative-decoding" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Speculative decoding
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
   <a href="#moe-cache-fit" class="md-nav__link">
     <span class="md-ellipsis">
       <span class="md-typeset">
@@ -3328,6 +3339,11 @@
 <td>Path to multimodal projection file (vision models only)</td>
 </tr>
 <tr>
+<td><code>speculative</code></td>
+<td>object</td>
+<td>Speculative decoding: a draft proposes tokens and the target verifies them, so output is the target's. Keys: <code>type</code> (<code>"mtp"</code>, <code>"dflash"</code> or <code>"dflash2"</code>; llama.cpp's <code>draft-mtp</code>, <code>draft-dflash</code> and <code>draft-dflash2</code> are accepted too), <code>model</code> (the draft; required for <code>dflash</code> and <code>dflash2</code>, optional for <code>mtp</code>), <code>n_max</code> (most draft tokens per step: <code>mtp</code> defaults to 3, <code>dflash</code> and <code>dflash2</code> default to the draft's block size minus one and are clamped to it, with an info message), <code>n_min</code>, <code>p_min</code>, <code>n_gpu_layers</code>, <code>main_gpu</code> and <code>probabilistic</code> (bool, default <code>false</code>: with a sampled request, accept drafts by rejection sampling; see <a href="#speculative-decoding">Speculative decoding</a>). <code>dflash</code> and <code>dflash2</code> accept any DFlash-family draft of the target (plain DFlash, DFlash2, DSpark, LiliCorr): the draft's own head selects the driver, and a draft that is not a DFlash draft, or is not compatible with the target, is refused with an error that names the type</td>
+</tr>
+<tr>
 <td><code>grammar_backend</code></td>
 <td>string</td>
 <td><code>"llguidance"</code> (default) | <code>"gbnf"</code>. Engine that enforces tool-call grammars; see <a href="#tool-call-grammars">Tool-call grammars</a></td>
@@ -3474,9 +3490,15 @@
 <li><strong><code>no_host</code></strong> bypasses the host (pinned) buffer type and the MoE cache's automatic registration of memory-mapped experts, so weights that stay in host memory are not pinned for GPU transfer (see "Pinned memory" in the llama.cpp MoE cache notes): uploads to the GPU are then slower. It does not cancel explicit locking: with <code>load_mode = "mlock"</code> or <code>"mmap+mlock"</code>, host memory is still locked in RAM. Without <code>no_host</code>, <code>load_mode</code> values <code>none</code>, <code>mlock</code> and <code>dio</code> place the host experts in pinned memory.</li>
 <li><strong>Models larger than RAM.</strong> With the MoE cache on, llama.cpp streams experts that do not fit in memory straight from the GGUF file with direct I/O (8 threads, pinned buffers), once the memory-mapped host experts exceed 1.2 times the available memory (free RAM, or the container limit if lower). There is no provider option for this. It is Linux and Windows only (macOS reads through mmap), wants a fast local NVMe disk, and falls back to mmap with a warning if a direct read fails. Experts pinned by <code>load_mode = "none"</code>, <code>"mlock"</code> or <code>"dio"</code> never go through it. Set <code>LLAMA_MOE_CACHE_DIRECT_IO=1</code> or <code>0</code> in the environment to force it on or off. The cache must hold at least the experts one batch selects in one layer, or llama.cpp stops with <code>the MoE cache is too small for the experts selected in layer N</code>; give it more MiB.</li>
 <li><strong><code>check_tensors</code></strong> makes llama.cpp validate every tensor's data while loading (slower loads); a file with invalid data fails to load. <strong><code>repack = false</code></strong> keeps CPU weights in their file layout instead of llama.cpp's repacked CPU buffer types; the MoE cache can only cache expert layers that were not repacked.</li>
-<li><strong><code>load_mode</code></strong>, <strong><code>no_host</code></strong>, <strong><code>check_tensors</code></strong> and <strong><code>repack</code></strong> also apply to an MTP sidecar model; <code>lazy_mode</code>, <code>override_tensor</code>, <code>cpu_moe</code>, <code>n_cpu_moe</code> and <code>shards</code> describe the target's files and do not.</li>
+<li><strong><code>load_mode</code></strong>, <strong><code>no_host</code></strong>, <strong><code>check_tensors</code></strong> and <strong><code>repack</code></strong> also apply to a speculative sidecar model (MTP or DFlash); <code>lazy_mode</code>, <code>override_tensor</code>, <code>cpu_moe</code>, <code>n_cpu_moe</code> and <code>shards</code> describe the target's files and do not.</li>
 <li><strong>Reloads.</strong> <code>load_mode</code>, <code>lazy_mode</code>, <code>override_tensor</code>, <code>cpu_moe</code>, <code>n_cpu_moe</code>, <code>no_host</code>, <code>check_tensors</code>, <code>repack</code> and <code>shards</code> are part of a loaded model's identity: a provider with a different value loads the model again instead of reusing the cached one. For a fitted model the MoE cache options are part of it too.</li>
-<li><strong>Speculative decoding.</strong> <code>speculative.type</code> also accepts llama.cpp's spelling <code>draft-mtp</code> for <code>mtp</code>; <code>--spec-draft-n-max</code> is <code>speculative.n_max</code>. A model with bundled MTP tensors is fitted to device memory like any other (the fit counts the MTP draft context linked to the target, as generation creates it, so compute buffers the two can share are counted once); a <code>speculative.model</code> sidecar still skips the fit.</li>
+<li><strong>Speculative decoding.</strong> <code>speculative.type</code> accepts <code>mtp</code>, <code>dflash</code> and <code>dflash2</code>, and llama.cpp's spellings <code>draft-mtp</code>, <code>draft-dflash</code> and <code>draft-dflash2</code>; <code>--spec-draft-n-max</code> is <code>speculative.n_max</code>. A model with bundled MTP tensors is fitted to device memory like any other (the fit counts the MTP draft context linked to the target, as generation creates it, so compute buffers the two can share are counted once); a <code>speculative.model</code> sidecar, which every DFlash type needs, still skips the fit. A DFlash draft keeps feature buffers of the target's hidden states on top of its weights and context, so leave memory free for it when you set <code>n_gpu_layers</code> by hand.</li>
+</ul>
+<h4 id="speculative-decoding">Speculative decoding</h4>
+<ul>
+<li><strong>Verification.</strong> By default a draft token is accepted when the target samples the same token at its position (sample and match). With <code>speculative.probabilistic = true</code>, a request with <code>temperature &gt; 0</code> and no grammar or schema is verified by rejection sampling instead: a draft token <code>x</code> is accepted with probability <code>min(1, p(x)/q(x))</code>, where <code>p</code> is the target's distribution after the configured sampler chain (penalties, <code>top_k</code>, <code>top_p</code>, <code>min_p</code>, temperature) and <code>q</code> the draft's, and the first rejected position is resampled from the residual. Output then follows the target's distribution. Greedy requests (<code>temperature</code> 0 or unset) and requests with a tool grammar or a JSON schema always verify by match, whatever <code>probabilistic</code> says; the plain <code>dflash</code> head does not sample, so its drafts fall back to match at each position. A fixed <code>seed</code> keeps a request reproducible.</li>
+<li><strong>Media requests.</strong> A request with images or audio uses speculative decoding too. It is processed whole in a context pair of its own, which is not kept: the next request starts from an empty cache, and the kept pair of the model is released first. The automatic fit measures a text request, so it does not reserve this pair (a draft context and <code>n_ubatch = n_batch</code>); leave headroom with <code>fit_margin_mib</code>, or a media request can fail to create its pair.</li>
+<li><strong>Reuse.</strong> DFlash and DFlash2 drafts keep no state of their own, so a checkpoint holds the two contexts' states. Reuse of DSpark and LiliCorr drafts, whose heads keep features across steps, is not tested.</li>
 </ul>
 <h4 id="moe-cache-fit">MoE cache fit</h4>
 <p><code>moe_cache_fit = true</code> runs llama.cpp's MoE cache fit (<code>--moe-cache-fit</code>) before the model is loaded. It measures the model, its context and the free memory of each device without allocating the weights, and picks the MoE cache arguments you did not set. For a Mixture-of-Experts model larger than the GPU, this replaces choosing <code>cpu_moe</code>, <code>moe_cache_mib</code> and <code>n_ubatch</code> by hand:</p>
@@ -3542,7 +3564,7 @@
 <li><strong>Order with <code>fit</code>.</strong> The MoE cache fit runs first; the layer fit (<code>fit</code>) runs after it, keeps the expert placement and the cache size and picks the rest. The MoE cache fit also runs with <code>fit = false</code>, with <code>n_gpu_layers</code> and with a device placement, which skip the layer fit.</li>
 <li><strong><code>n_ctx</code> unset.</strong> The fit then measures the model's trained context size, which can be far larger than the context <code>fit</code> would pick, and may move every expert to RAM. Set <code>n_ctx</code> with <code>moe_cache_fit</code>.</li>
 <li><strong><code>fit_margin_mib</code></strong> is the memory it leaves free on each device, the same margin as <code>fit</code> (default 1024). The fit does not measure the multimodal projector, and the cache takes all memory above the margin: with <code>mmproj_path</code> or a vision model, raise the margin by the projector's size.</li>
-<li><strong>When it does not run.</strong> With a speculative sidecar model (<code>speculative.model</code>) or <code>split_mode = "tensor"</code> the fit is skipped with an info message; in a build without the <code>common</code> feature with a warning. The model is then loaded as configured. A fit that fails is logged as a warning and the model loads as configured. Bundled MTP (<code>speculative = { type = "mtp" }</code>) is measured together with the target.</li>
+<li><strong>When it does not run.</strong> With a speculative sidecar model (<code>speculative.model</code>, always the case for <code>dflash</code> and <code>dflash2</code>) or <code>split_mode = "tensor"</code> the fit is skipped with an info message; in a build without the <code>common</code> feature with a warning. The model is then loaded as configured. A fit that fails is logged as a warning and the model loads as configured. Bundled MTP (<code>speculative = { type = "mtp" }</code>) is measured together with the target.</li>
 <li><strong>llama.cpp's own log.</strong> The decision block and the reason for "nothing changed" are written by llama.cpp to stderr, also with <code>log = "off"</code>; the provider's own log line says what was applied.</li>
 <li><strong>One generation at a time.</strong> The cache is sized for one context, so a model whose MoE cache fit changed something runs one generation at a time, like a fitted model. A MoE cache fit that was skipped (see above), failed or changed nothing does not by itself make generations wait; a configured <code>fit</code> still does.</li>
 <li><strong>Reloads.</strong> <code>moe_cache_fit</code> and, with it on, every option it measures or keeps (the context options, the MoE cache options, <code>fit_margin_mib</code>, <code>n_threads</code>, <code>n_threads_batch</code>) are part of the loaded model's identity.</li>
@@ -3564,7 +3586,7 @@
 <li><code>tensor_split</code> shares are relative and parallel to <code>devices</code>; they may be shorter than <code>devices</code> (remaining devices get no share) but not longer. Shares must be finite, non-negative and not all zero. It cannot be combined with <code>split_mode = "none"</code>.</li>
 <li><code>main_gpu</code> is an index into <code>devices</code>, and is range-checked against it.</li>
 <li>Changing any placement option reloads the model instead of reusing the cached one.</li>
-<li>An MTP <code>speculative</code> sidecar model is never split: it loads on a single device from the same <code>devices</code> list, chosen by <code>speculative.main_gpu</code> (default: the target's <code>main_gpu</code>). Bundled MTP tensors follow the target model's placement.</li>
+<li>A <code>speculative</code> sidecar model (an MTP sidecar, or the draft of <code>dflash</code> and <code>dflash2</code>) is never split: it loads on a single device from the same <code>devices</code> list, chosen by <code>speculative.main_gpu</code> (default: the target's <code>main_gpu</code>). Bundled MTP tensors follow the target model's placement.</li>
 <li>The startup memory advisory estimates against a single GPU, so it can over-warn for split setups.</li>
 </ul>
 <h4 id="lora-adapters">LoRA adapters</h4>
@@ -3582,8 +3604,8 @@
 <li>Adapters must be GGUF. Convert PEFT/safetensors adapters with llama.cpp's <code>convert_lora_to_gguf.py</code>.</li>
 <li>Entries are validated before the base model is loaded or downloaded. An adapter that does not match the base model (different architecture or tensor shapes, or a file that is not a LoRA adapter) fails configuration with an error naming <code>lora[0].path</code>.</li>
 <li>Changing the adapter <strong>path</strong> reloads the model. Changing only the <code>scale</code> reuses the loaded model, so delegates that share a model can use different scales.</li>
-<li>The adapter applies to chat, streaming, completion, tool-call and multimodal generation, and to the target model of speculative (MTP) decoding.</li>
-<li>The MTP draft model and the multimodal projector do not receive the adapter, so draft acceptance can drop with an adapter; output stays correct because the target verifies every draft token.</li>
+<li>The adapter applies to chat, streaming, completion, tool-call and multimodal generation, and to the target model of speculative decoding.</li>
+<li>The speculative draft model (bundled MTP layers, an MTP sidecar or a DFlash draft) and the multimodal projector do not receive the adapter, so draft acceptance can drop with an adapter; output stays correct because the target verifies every draft token.</li>
 <li>Activated LoRA (aLoRA) files are applied as plain LoRA, without invocation-token handling.</li>
 <li>Adapter memory is not counted in the startup memory advisory.</li>
 </ul>
@@ -3620,7 +3642,7 @@
 <li><strong><code>llguidance</code></strong> computes token masks from a token trie (about 0.3 ms per token with a 150k vocabulary, against 13 ms to 0.5 s for GBNF inside a long string value). It is schema-aware in every format: parameter names, value types, enums and required parameters follow the tool's JSON schema, and undeclared parameters are allowed only when the schema permits additional properties. Values nested inside Gemma 4 objects and arrays are checked for structure only.</li>
 <li><strong><code>gbnf</code></strong> is the previous engine. It checks call structure, and parameter schemas only for the Qwen XML-function format.</li>
 </ul>
-<p>Both engines are applied by rejection sampling: the sampled token is checked against the grammar, and the whole vocabulary is masked only when that token is rejected. This holds for streaming, non-streaming, structured output, speculative (MTP) decoding and tokens forced by <code>thinking_budget</code>.</p>
+<p>Both engines are applied by rejection sampling: the sampled token is checked against the grammar, and the whole vocabulary is masked only when that token is rejected. This holds for streaming, non-streaming, structured output, speculative decoding and tokens forced by <code>thinking_budget</code>.</p>
 <pre class="mermaid"><code>flowchart TD
   A[request with tools] --&gt; B{grammar_backend}
   B -- gbnf --&gt; G[GBNF grammar]
