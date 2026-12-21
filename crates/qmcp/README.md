@@ -51,6 +51,7 @@ as `session_id` to continue. A new session requires an absolute `cwd` on the
 QueryMT host; existing sessions keep their stored `cwd`, and `prompt` rejects a
 `cwd` when continuing one. `profiles`, `models`, `account`, lifecycle, and pin tools
 return provider data under `result`, separate from bridge status and event metadata.
+Only `new` and `prompt` with `new: true` accept an explicit `parent_session_id` to create a child session.
 
 ## Important Behavior
 

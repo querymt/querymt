@@ -81,6 +81,8 @@ state after uncertain delivery rather than retrying blindly; see [live control](
 `new` still returns one object. Queue/steer prompts emit `submitted` with
 `clientInputId` and `receipt` before waiting; `done` retains them.
 
+`--parent <session-id>` is optional on `new` and `prompt --new` and sets the new session's parent.
+
 On failure, `recovery` preserves known IDs, the failing `stage`
 (`create|configure|submit|open|observe`), and creation/delivery state. `not_submitted`
 or `rejected` differs from `unknown`; `accepted` means a receipt was received,

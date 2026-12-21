@@ -1150,6 +1150,51 @@ async fn rejected_and_uncertain_submissions_keep_the_generated_input_id() {
 }
 
 #[tokio::test]
+async fn new_and_prompt_new_send_optional_parent_metadata() {
+    for (args, meta) in [
+        (
+            &["new", "--parent", "parent-1"][..],
+            Some(json!({"parent_session_id": "parent-1"})),
+        ),
+        (
+            &[
+                "prompt",
+                "--new",
+                "--parent",
+                "parent-1",
+                "--profile",
+                "beta",
+                "--until-idle",
+                "false",
+                "work",
+            ][..],
+            Some(json!({"querymt": {"profile_id": "beta"}, "parent_session_id": "parent-1"})),
+        ),
+        (&["new"][..], None),
+    ] {
+        let server = MockServer::start(|request| match request["method"].as_str() {
+            Some("session/new") => Reply::Result(json!({"sessionId": "created-session"})),
+            Some("session/resume" | "session/load") => Reply::Result(json!({})),
+            Some("session/prompt") => Reply::Result(json!({"stopReason": "end_turn"})),
+            _ => unexpected(request),
+        })
+        .await;
+        let output = invoke(
+            cli().args(["--url", &server.url, "--quiet"]).args(args),
+            None,
+        )
+        .await;
+        assert!(output.status.success(), "{args:?}: {output:?}");
+        let requests = server.finish().await;
+        let created = requests
+            .iter()
+            .find(|request| request["method"] == "session/new")
+            .expect("session/new was sent");
+        assert_eq!(created["params"].get("_meta"), meta.as_ref(), "{args:?}");
+    }
+}
+
+#[tokio::test]
 async fn new_and_prompt_new_preserve_creation_on_configuration_failure() {
     for prompt in [false, true] {
         let server = MockServer::start(|request| match request["method"].as_str().unwrap() {
@@ -1227,6 +1272,7 @@ async fn exec_checks_cwd_before_any_mutation_including_nested_commands() {
         "exec 'new --cwd relative'",
         "prompt --cwd /tmp worker-b work",
         "prompt --profile beta worker-b work",
+        "prompt --parent parent-1 worker-b work",
     ] {
         let server = MockServer::start(unexpected).await;
         let output = invoke(

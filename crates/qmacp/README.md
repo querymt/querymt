@@ -308,6 +308,8 @@ for persistence and downgrade behavior.
 
 ### Session workflows
 
+`new` and `prompt --new` accept `--parent <session-id>` to create a child on a server that supports parent session metadata.
+
 `prompt --new TEXT` creates a session. `prompt SESSION_ID TEXT` continues one. `-` reads the prompt from stdin. `--delivery auto` prompts when idle, steers when the turn is steerable, otherwise queues. Auto delivery and idle waits require the updated backend observation metadata; unknown/unavailable status is not usable.
 
 Prompt/follow/watch wait for self-session idle, including queued turns, not for

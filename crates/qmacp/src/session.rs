@@ -74,6 +74,15 @@ pub fn profile_meta(profile_id: &str) -> Map<String, Value> {
     meta
 }
 
+/// Metadata for a new session, omitted if neither option was supplied.
+pub fn new_session_meta(profile: Option<&str>, parent: Option<&str>) -> Option<Map<String, Value>> {
+    let mut meta = profile.map(profile_meta).unwrap_or_default();
+    if let Some(parent) = parent {
+        meta.insert("parent_session_id".into(), json!(parent));
+    }
+    (!meta.is_empty()).then_some(meta)
+}
+
 /// A usable self-execution phase requires an available backend observation.
 /// Validate portable cwd syntax; the CLI can supply its current directory on creation.
 pub fn validate_cwd(cwd: Option<&Path>, required: bool) -> Result<(), &'static str> {
@@ -94,6 +103,18 @@ pub fn validate_prompt(
     profile: Option<&str>,
     delivery: Delivery,
 ) -> Result<(), &'static str> {
+    validate_prompt_with_parent(new, cwd, required, profile, None, delivery)
+}
+
+/// Validate prompt options, including the optional creation-only parent.
+pub fn validate_prompt_with_parent(
+    new: bool,
+    cwd: Option<&Path>,
+    required: bool,
+    profile: Option<&str>,
+    parent: Option<&str>,
+    delivery: Delivery,
+) -> Result<(), &'static str> {
     if !new && cwd.is_some() {
         return Err(
             "cwd applies only when creating a session; an existing session keeps its own cwd",
@@ -101,6 +122,9 @@ pub fn validate_prompt(
     }
     if !new && profile.is_some() {
         return Err("profile applies only when creating a session");
+    }
+    if !new && parent.is_some() {
+        return Err("parent applies only when creating a session");
     }
     if new && !matches!(delivery, Delivery::Auto | Delivery::Prompt) {
         return Err("new sessions require auto or prompt delivery");

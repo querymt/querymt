@@ -451,9 +451,19 @@ impl AcpClient {
         cwd: impl Into<std::path::PathBuf>,
         profile: Option<&str>,
     ) -> Result<(acp::NewSessionResponse, Value)> {
+        self.new_session_with_meta(cwd, crate::session::new_session_meta(profile, None))
+            .await
+    }
+
+    /// Create a session with optional ACP request metadata.
+    pub async fn new_session_with_meta(
+        &self,
+        cwd: impl Into<std::path::PathBuf>,
+        meta: Option<Map<String, Value>>,
+    ) -> Result<(acp::NewSessionResponse, Value)> {
         let mut request = acp::NewSessionRequest::new(cwd.into());
-        if let Some(profile_id) = profile {
-            request = request.meta(crate::session::profile_meta(profile_id));
+        if let Some(meta) = meta {
+            request = request.meta(meta);
         }
         self.request_json(request).await
     }

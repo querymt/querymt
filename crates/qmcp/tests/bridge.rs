@@ -1257,6 +1257,7 @@ async fn existing_sessions_keep_their_stored_cwd() {
         json!({"name": "prompt", "arguments": {"new": true, "cwd": "/tmp", "delivery": "steer", "text": "x"}}),
         json!({"name": "prompt", "arguments": {"session_id": "fixture-session", "cwd": "/tmp", "text": "x"}}),
         json!({"name": "prompt", "arguments": {"session_id": "fixture-session", "profile": "beta", "text": "x"}}),
+        json!({"name": "prompt", "arguments": {"session_id": "fixture-session", "parent_session_id": "parent-1", "text": "x"}}),
     ] {
         let result = mcp
             .tool(
@@ -1294,6 +1295,40 @@ async fn existing_sessions_keep_their_stored_cwd() {
         "{opened:?}"
     );
     backend.wait_disconnected().await;
+}
+
+#[tokio::test]
+async fn new_and_prompt_new_send_optional_parent_metadata() {
+    let backend = MockAcp::start().await;
+    let mut mcp = Mcp::start(&backend.url, false).await;
+    for (tool, arguments) in [
+        (
+            "new",
+            json!({"cwd": "/tmp", "parent_session_id": "parent-1"}),
+        ),
+        (
+            "prompt",
+            json!({"new": true, "cwd": "/tmp", "parent_session_id": "parent-2", "profile": "beta", "text": "work", "until_idle": false}),
+        ),
+        ("new", json!({"cwd": "/tmp"})),
+    ] {
+        let result = mcp.tool(tool, arguments).await;
+        assert_eq!(result["isError"], false, "{result}");
+    }
+    let metadata: Vec<_> = backend
+        .recorded()
+        .into_iter()
+        .filter(|r| r["method"] == "session/new")
+        .map(|r| r["params"].get("_meta").cloned())
+        .collect();
+    assert_eq!(
+        metadata,
+        [
+            Some(json!({"parent_session_id": "parent-1"})),
+            Some(json!({"parent_session_id": "parent-2", "querymt": {"profile_id": "beta"}})),
+            None,
+        ]
+    );
 }
 
 #[tokio::test]
