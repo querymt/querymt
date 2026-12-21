@@ -21,9 +21,9 @@
     },
     "row:crates/querymt-gpui/src/telemetry.rs": {
       "dependencies": {
-        "crates/querymt-gpui/src/telemetry.rs": "sha256-v1:ece0a395311d2b77f3babf5f5fcae8d7b4921e54bf28d3a057104f3b524e323a"
+        "crates/querymt-gpui/src/telemetry.rs": "sha256-v1:ea31430180c9657e35c0fb126f868fefeb5bf99543cec1a03301ef1dba049d66"
       },
-      "text": "sha256-v1:b3785571fd62e5d24722f16c8c8fa53a4c88993b268d311eddc3b4503006c953"
+      "text": "sha256-v1:4a4e8e9458009b2689532830cc16cd13821e3e4ae6ad501a44b0741420d551ed"
     },
     "row:crates/querymt-gpui/src/ui/updates.rs": {
       "dependencies": {
@@ -149,7 +149,7 @@
         "crates/querymt-gpui/src/update/verify.rs": "sha256-v1:2cb87db7ca14b12c7963db53fd7b8eee401099e4e2b837ca5f5d45aff1632cdd",
         "crates/querymt-gpui/src/usage_data.rs": "sha256-v1:ac3a94527435d308605e6b99eb6c04436d082c852f17007d811f9111c9236747"
       },
-      "text": "sha256-v1:874000ec7c1f42c52d879f0d238225307707a48ce4743fd62160c69ad66ee0d6"
+      "text": "sha256-v1:d1ef2a381701e89e8831f9bd1c64073dd4c176372e15cfd13294b0a6258636c5"
     },
     "section:[\"Self-update and the bundled qmtcode\",\"Installing\"]": {
       "dependencies": {
@@ -209,7 +209,7 @@
         "crates/querymt-gpui/src/update/verify.rs": "sha256-v1:2cb87db7ca14b12c7963db53fd7b8eee401099e4e2b837ca5f5d45aff1632cdd",
         "crates/querymt-gpui/src/usage_data.rs": "sha256-v1:ac3a94527435d308605e6b99eb6c04436d082c852f17007d811f9111c9236747"
       },
-      "text": "sha256-v1:780b389a134ead4ca457edd337698c9533503f5231435c521c3bd1c7887fac34"
+      "text": "sha256-v1:0394fb9f442a927ebdd91a6a0e1bb1100b827aeecdef19dd6f2f3afd33c52e0b"
     },
     "section:[\"Self-update and the bundled qmtcode\"]": {
       "dependencies": {
