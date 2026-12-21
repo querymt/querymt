@@ -77,6 +77,22 @@ impl querymt_agent_kernel::extension::LocalModels for LocalModelsPort {
         self.inventory.local_snapshot_entries_blocking()
     }
 
+    fn local_recipe_offers_blocking(&self) -> Vec<crate::model_registry::RecipeOffer> {
+        self.inventory.local_recipe_offers_blocking()
+    }
+
+    async fn resolve_peer_recipe(
+        &self,
+        provider: &str,
+        model: &str,
+    ) -> Result<
+        Option<querymt_agent_kernel::extension::PeerRecipeResolution>,
+        querymt_agent_kernel::error::AgentError,
+    > {
+        crate::ext_recipes::resolve_peer_recipe(self.inventory.kernel_config(), provider, model)
+            .await
+    }
+
     async fn ensure_local_refresh(&self) {
         let _ = self.inventory.ensure_local_refresh().await;
     }

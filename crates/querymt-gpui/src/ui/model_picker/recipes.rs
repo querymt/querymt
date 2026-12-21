@@ -329,10 +329,27 @@ pub(super) struct RowFacts {
     pub provider: Option<String>,
     /// "Not supported: <reason>"; the row has no action.
     pub unsupported: Option<String>,
+    /// The node a peer's recipe is on, by name: the row says `on <node>`.
+    pub node: Option<String>,
 }
 
-/// `provider` is the row's provider when the recipe is listed under more than one.
-pub(super) fn row_facts(info: &RecipeInfo, state: &RowState, provider: Option<&str>) -> RowFacts {
+/// What a peer's recipe that is not ready says: the files are on the peer's disk, not here.
+pub(super) fn not_downloaded_on(node: Option<&str>) -> String {
+    match node {
+        Some(node) => format!("Not downloaded on {node}"),
+        None => "Not downloaded".to_string(),
+    }
+}
+
+/// `provider` is the row's provider when the recipe is listed under more than one; `node` the
+/// name of the node a peer's recipe is on.
+pub(super) fn row_facts(
+    info: &RecipeInfo,
+    state: &RowState,
+    provider: Option<&str>,
+    node: Option<&str>,
+) -> RowFacts {
+    let node = node.filter(|_| info.is_peer());
     let unsupported = info.unsupported().then(|| {
         match info.support_reason.as_deref().filter(|r| !r.is_empty()) {
             Some(reason) => format!("Not supported: {reason}"),
@@ -342,6 +359,7 @@ pub(super) fn row_facts(info: &RecipeInfo, state: &RowState, provider: Option<&s
     let state_text = match state {
         _ if unsupported.is_some() => unsupported.clone(),
         RowState::Ready | RowState::Downloading { .. } => None,
+        RowState::Missing if info.is_peer() => Some(not_downloaded_on(node)),
         RowState::Missing => Some(
             info.size_bytes
                 .map_or_else(|| "Not downloaded".to_string(), size_text),
@@ -382,6 +400,7 @@ pub(super) fn row_facts(info: &RecipeInfo, state: &RowState, provider: Option<&s
         }),
         provider: provider.map(str::to_owned),
         unsupported,
+        node: node.map(str::to_owned),
     }
 }
 
@@ -649,6 +668,14 @@ impl ModelPicker {
         Some((model.clone(), info))
     }
 
+    /// The name of the node the model with selection key `key` is served by (a peer's recipe).
+    pub(super) fn recipe_node_name(&self, key: &str, cx: &App) -> Option<String> {
+        let agent = self.agent(cx)?;
+        let store = self.store.read(cx);
+        let model = crate::store::types::model::find_model_exact(store.models(&agent), key)?;
+        store.model_node_name(&agent, model)
+    }
+
     /// The id of the saved recipe a preview shows as its row.
     pub(super) fn saved_preview_id(&self) -> Option<String> {
         match &self.recipe_ui.preview {
@@ -703,7 +730,9 @@ impl ModelPicker {
     }
 
     /// What a recipe row's action is now, in words ("Use", "Download 14.4 GB", ...).
-    pub(super) fn recipe_action(&self, info: &RecipeInfo, cx: &App) -> String {
+    ///
+    /// `node` is the name of the node a peer's recipe is on.
+    pub(super) fn recipe_action(&self, info: &RecipeInfo, node: Option<&str>, cx: &App) -> String {
         let Some(agent) = self.agent(cx) else {
             return String::new();
         };
@@ -715,6 +744,13 @@ impl ModelPicker {
         }
         let store = self.store.read(cx);
         let state = store.recipe_row_state(&agent, info);
+        if info.is_peer() {
+            // Use it when the peer has it ready; nothing else can be done to a peer's recipe.
+            return match state {
+                RowState::Ready => "Use".to_string(),
+                _ => not_downloaded_on(node),
+            };
+        }
         let base = self.recipe_base_action(&agent, info, &state, cx);
         if info.untrusted_pin().is_some() && !matches!(state, RowState::Downloading { .. }) {
             let mut chars = base.chars();
@@ -777,6 +813,14 @@ impl ModelPicker {
             return;
         }
         let state = self.store.read(cx).recipe_row_state(&agent, &info);
+        if info.is_peer() {
+            // Pick it when the peer has it ready. Nothing is downloaded, trusted or cancelled
+            // on another node, so a recipe that is not ready does nothing.
+            if state == RowState::Ready {
+                self.pick_model(key, cx);
+            }
+            return;
+        }
         if let Some(pin) = info.untrusted_pin().cloned()
             && !matches!(state, RowState::Downloading { .. })
         {
@@ -997,8 +1041,9 @@ impl ModelPicker {
         if self.details_shown() {
             return None;
         }
-        let (_, info) = self.highlighted_recipe(cx)?;
-        Some(self.recipe_action(&info, cx))
+        let (key, info) = self.highlighted_recipe(cx)?;
+        let node = self.recipe_node_name(&key, cx);
+        Some(self.recipe_action(&info, node.as_deref(), cx))
     }
 
     // ---- the preview of a pasted reference ---------------------------------------------
@@ -1235,6 +1280,10 @@ impl ModelPicker {
         let Some((key, info)) = self.highlighted_recipe(cx) else {
             return;
         };
+        // The details are of a document this node holds; a peer's recipe has none here.
+        if info.is_peer() {
+            return;
+        }
         let row = info
             .variant
             .as_ref()
@@ -1763,14 +1812,19 @@ impl ModelPicker {
         let hover = p.card_hover;
         let p = *p;
         let detail_color = if is_selected { p.muted } else { p.dim };
-        let details_ok = self.recipe_ui.details_allowed.get();
+        // A peer's recipe has no details, and nothing on it can be changed from here.
+        let details_ok = self.recipe_ui.details_allowed.get() && !info.is_peer();
         let (cancel_id, details_key) = (info.id.clone(), key.clone());
 
         let store = self.store.read(cx);
         // The provider's name tells rows of one recipe apart when several providers list it.
-        let provider =
-            (store.recipe_provider_count(&agent, &info.id) > 1).then(|| m.provider.clone());
-        let facts = row_facts(info, &state, provider.as_deref());
+        let provider = (store.recipe_provider_count(&agent, &info.id, m.node_id.as_deref()) > 1)
+            .then(|| m.provider.clone());
+        let node = store.model_node_name(&agent, m);
+        let facts = row_facts(info, &state, provider.as_deref(), node.as_deref());
+        // Enter does something on this row (pick it, or start its download).
+        let peer_blocked = info.is_peer() && state != RowState::Ready;
+        let actionable = !info.unsupported() && !peer_blocked;
         let unsupported = facts.unsupported.is_some();
         let state_text: Option<(String, Hsla)> = facts.state.map(|text| {
             let danger =
@@ -1786,7 +1840,7 @@ impl ModelPicker {
             .role(Role::ListBoxOption)
             .aria_label(facts.title.clone())
             .aria_selected(is_selected)
-            .cursor_pointer()
+            .when(actionable, |el| el.cursor_pointer())
             .gap_3()
             .px_2p5()
             .py_1p5()
@@ -1808,6 +1862,9 @@ impl ModelPicker {
                                     .font_semibold()
                                     .truncate()
                                     .min_w_0()
+                                    // A peer's recipe that is not ready reads as disabled:
+                                    // quieter, and its state is said in words beside it.
+                                    .when(peer_blocked, |el| el.text_color(p.dim))
                                     .when(is_selected, |el| el.text_color(p.accent))
                                     .child(facts.title.clone()),
                             )
@@ -1815,16 +1872,24 @@ impl ModelPicker {
                                 el.child(kit::icon(IconName::Check, 12., p.accent))
                             })
                             .children(facts.provider.iter().map(|name| tag(name, p.dim)))
+                            .children(
+                                facts
+                                    .node
+                                    .iter()
+                                    .map(|name| tag(&format!("on {name}"), p.dim)),
+                            )
                             .children(facts.badges.iter().map(|badge| tag(badge, p.warn))),
                     )
-                    .child(
-                        div()
-                            .text_xs()
-                            .text_color(p.dim)
-                            .font_family(kit::mono_family(cx))
-                            .truncate()
-                            .child(facts.file),
-                    )
+                    .when(!facts.file.is_empty(), |el| {
+                        el.child(
+                            div()
+                                .text_xs()
+                                .text_color(p.dim)
+                                .font_family(kit::mono_family(cx))
+                                .truncate()
+                                .child(facts.file),
+                        )
+                    })
                     .children(
                         fit_reason.map(|reason| {
                             div().text_xs().text_color(p.warn).truncate().child(reason)

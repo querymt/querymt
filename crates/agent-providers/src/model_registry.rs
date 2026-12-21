@@ -15,7 +15,7 @@ use std::time::Duration;
 use crate::ext_recipes::recipe_service_of;
 use querymt_agent_kernel::agent::agent_config::KernelContext;
 pub use querymt_agent_protocol_types::models::{
-    ModelEntry, RecipeDownloadState, RecipePin, RecipeSummary, RecipeVariantRef,
+    ModelEntry, RecipeDownloadState, RecipeOffer, RecipePin, RecipeSummary, RecipeVariantRef,
 };
 
 /// TTL for local provider model listings (relatively stable).
@@ -135,6 +135,9 @@ pub(crate) struct LocalCatalog {
     /// Provider name -> why listing its models failed. Providers that are
     /// simply not configured (no credentials) are not listed.
     pub(crate) provider_errors: std::collections::BTreeMap<String, String>,
+    /// The recipes this node offers its peers, built by the refresh that built `models`, so
+    /// that the two describe the same moment.
+    pub(crate) recipe_offers: Vec<RecipeOffer>,
 }
 
 /// Shared local enumerator used by UI, ACP, and RemoteNodeManager.
@@ -222,7 +225,7 @@ pub(crate) async fn enumerate_local_catalog(config: &KernelContext) -> LocalCata
             catalog.provider_errors.insert(provider_name, error);
         }
     }
-    add_recipes(config, &mut catalog.models).await;
+    catalog.recipe_offers = add_recipes(config, &mut catalog.models).await;
     log::debug!(
         "enumerate_local_models: returning {} total models, {} provider errors",
         catalog.models.len(),
@@ -234,9 +237,11 @@ pub(crate) async fn enumerate_local_catalog(config: &KernelContext) -> LocalCata
 /// Mark the cached files a ready recipe covers and add the recipe entries, under every provider
 /// that runs them (design D14). Saved recipes, the trusted pins and catalog copies are read
 /// again, and the trusted pinned builds are registered as providers.
-async fn add_recipes(config: &KernelContext, models: &mut Vec<ModelEntry>) {
+///
+/// Returns the recipes offered to peers (computed from the same provider facts).
+async fn add_recipes(config: &KernelContext, models: &mut Vec<ModelEntry>) -> Vec<RecipeOffer> {
     let Some(recipes) = recipe_service_of(&config.provider) else {
-        return;
+        return Vec::new();
     };
     let registry = config.provider.plugin_registry();
     recipes.reload();
@@ -254,6 +259,7 @@ async fn add_recipes(config: &KernelContext, models: &mut Vec<ModelEntry>) {
         }
     }
     models.extend(recipes.entries(&providers));
+    recipes.offers(&providers)
 }
 
 // ── Provider-level helpers ────────────────────────────────────────────────────

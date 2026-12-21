@@ -94,7 +94,7 @@ pub use mesh_state::{
 };
 pub use names::{NODE_MANAGER, event_relay, node_manager_for_peer, provider_host, session};
 pub use node_id::NodeId;
-pub use provider_backend::{ProviderBuildRequest, RemoteProviderBackend};
+pub use provider_backend::{ProviderBuildRequest, RemoteProviderBackend, ResolvedModel};
 pub use provider_backend_helpers::{
     ClosureProviderBackend, ModelAllowlistBackend, RegistryProviderBackend, StaticCatalogBackend,
     StaticProviderBackend,
@@ -104,7 +104,8 @@ pub use provider_catalog::{
     GetProviderCatalog, ProviderCatalogActor, fallback_provider_host_catalog,
 };
 pub use provider_catalog::{
-    ProviderCatalogBackend, ProviderCatalogEntry, ProviderCatalogNodeInfo, ProviderCatalogSnapshot,
+    PeerRecipe, PeerRecipeVariant, ProviderCatalogBackend, ProviderCatalogEntry,
+    ProviderCatalogNodeInfo, ProviderCatalogSnapshot,
 };
 pub use provider_client::RemoteProviderClientConfig;
 pub use provider_client_runtime::{
@@ -113,7 +114,7 @@ pub use provider_client_runtime::{
 };
 #[cfg(feature = "kameo-mesh")]
 pub use provider_host_actor::ProviderHostActor;
-pub use provider_host_error::RemoteProviderHostError;
+pub use provider_host_error::{PeerRecipeFailure, RemoteProviderHostError, peer_recipe_failure};
 #[cfg(feature = "kameo-mesh")]
 pub use provider_host_support::{
     StreamReceiverActor, build_provider_for_request, merge_remote_provider_params,

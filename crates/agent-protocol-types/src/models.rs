@@ -90,6 +90,27 @@ pub struct RecipeSummary {
     pub download: Option<RecipeDownloadState>,
 }
 
+/// A recipe this node offers to its mesh peers on one provider: what the node says of the
+/// recipe, computed on this node. Plain data for the mesh, which turns it into a catalog
+/// entry; it is not a model list entry and is not sent to clients as is.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct RecipeOffer {
+    /// The provider that runs the recipe.
+    pub provider: String,
+    /// The recipe itself, not one of its variants.
+    pub summary: RecipeSummary,
+    /// The variants, selectable as `recipe:<id>@<variant>`.
+    pub variants: Vec<RecipeVariantRef>,
+    /// The model the recipe runs: what a peer's grant is judged against.
+    pub resolves_to: String,
+    /// The context window the recipe sets, when it sets one.
+    pub context_tokens: Option<u32>,
+    /// Model family, for display.
+    pub family: Option<String>,
+    /// Quantization, for display.
+    pub quant: Option<String>,
+}
+
 /// The pinned provider build of a recipe entry under a host-added provider.
 #[typeshare]
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]

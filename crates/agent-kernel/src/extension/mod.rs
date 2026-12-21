@@ -223,7 +223,7 @@ pub use ids::{ExtensionId, PortId};
 pub use installed::InstalledExtensions;
 #[cfg(not(any(test, feature = "test-support")))]
 pub(crate) use installed::InstalledExtensions;
-pub use local_models::LocalModels;
+pub use local_models::{LocalModels, PeerRecipeResolution};
 pub use member_installer::{MemberBuilder, MemberInstaller};
 pub use member_runtimes::MemberRuntimes;
 pub(crate) use model_selection::reported_model_id;

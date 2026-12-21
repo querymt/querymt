@@ -776,24 +776,192 @@ pub mod fixtures {
         pub actor_ref: ActorRef<ProviderHostActor>,
         pub _config: Arc<KernelContext>,
         pub _tempdir: TempDir,
+        /// The provider configs the node built for `llama_cpp` (see [`RecordingFactory`]).
+        pub built: Arc<std::sync::Mutex<Vec<serde_json::Value>>>,
     }
+
+    /// The recipes of a node for a peer: `recipe:r` resolves to `hf:o/r:m.gguf` with the
+    /// options `temperature = 0.5` and `n_ctx = 65536`; `recipe:gone` is a recipe the node no
+    /// longer has. Any other model is not a recipe.
+    struct FixtureRecipes;
+
+    #[async_trait::async_trait]
+    impl querymt_agent_kernel::extension::LocalModels for FixtureRecipes {
+        fn local_snapshot_entries_blocking(
+            &self,
+        ) -> Vec<querymt_agent_protocol_types::models::ModelEntry> {
+            Vec::new()
+        }
+        async fn ensure_local_refresh(&self) {}
+        fn subscribe_updates(&self) -> tokio::sync::broadcast::Receiver<u64> {
+            tokio::sync::broadcast::channel(1).1
+        }
+        async fn invalidate_remote(&self) {}
+        async fn provider_accounts(
+            &self,
+            _: Option<&str>,
+            _: bool,
+        ) -> Result<Vec<querymt_agent_protocol_types::models::ProviderAccountStatus>, String>
+        {
+            Ok(Vec::new())
+        }
+        async fn resolve_peer_recipe(
+            &self,
+            provider: &str,
+            model: &str,
+        ) -> Result<
+            Option<querymt_agent_kernel::extension::PeerRecipeResolution>,
+            querymt_agent_kernel::error::AgentError,
+        > {
+            match model.strip_prefix("recipe:") {
+                None => Ok(None),
+                Some("r") => Ok(Some(
+                    querymt_agent_kernel::extension::PeerRecipeResolution::new(
+                        "hf:o/r:m.gguf",
+                        LLMParams::new()
+                            .provider(provider)
+                            .model("hf:o/r:m.gguf")
+                            .temperature(0.5)
+                            .parameter("n_ctx", 65536),
+                    ),
+                )),
+                Some(id) => Err(
+                    querymt_agent_kernel::error::AgentError::ModelSelectionRejected {
+                        message: format!("no recipe with the id `{id}`"),
+                        data: serde_json::json!({"error": "recipe_unknown", "recipe": id}),
+                    },
+                ),
+            }
+        }
+    }
+
+    /// A `llama_cpp` provider that records the config it is built with and reports `n_ctx` as
+    /// its context window.
+    struct RecordingFactory {
+        built: Arc<std::sync::Mutex<Vec<serde_json::Value>>>,
+    }
+
+    impl querymt::plugin::LLMProviderFactory for RecordingFactory {
+        fn name(&self) -> &str {
+            "llama_cpp"
+        }
+
+        fn config_schema(&self) -> String {
+            r#"{"type":"object"}"#.into()
+        }
+
+        fn from_config(&self, config: &str) -> Result<Box<dyn LLMProvider>, LLMError> {
+            let config: serde_json::Value = serde_json::from_str(config)?;
+            self.built.lock().unwrap().push(config.clone());
+            Ok(Box::new(RecordingProvider {
+                context_window: config["n_ctx"].as_u64().and_then(std::num::NonZeroU64::new),
+            }))
+        }
+
+        fn list_models<'a>(
+            &'a self,
+            _: &str,
+        ) -> querymt::plugin::Fut<'a, Result<Vec<String>, LLMError>> {
+            Box::pin(async { Ok(Vec::new()) })
+        }
+    }
+
+    struct RecordingProvider {
+        context_window: Option<std::num::NonZeroU64>,
+    }
+
+    #[async_trait::async_trait]
+    impl querymt::chat::ChatProvider for RecordingProvider {
+        fn capabilities(&self) -> querymt::chat::ChatCapabilities {
+            let mut caps = querymt::chat::ChatCapabilities::default();
+            caps.context_window = self.context_window;
+            caps
+        }
+
+        async fn chat(&self, _: &querymt::chat::ChatCall<'_>) -> Result<ChatOutput, LLMError> {
+            Ok(ChatOutput::from_projections(
+                None,
+                Some("recorded".into()),
+                None,
+                Some(querymt::Usage {
+                    input_tokens: 12,
+                    output_tokens: 7,
+                    ..Default::default()
+                }),
+                Some(FinishReason::Stop),
+            ))
+        }
+    }
+
+    #[async_trait::async_trait]
+    impl CompletionProvider for RecordingProvider {
+        async fn complete(&self, _: &CompletionRequest) -> Result<CompletionResponse, LLMError> {
+            Err(LLMError::NotImplemented("recording".into()))
+        }
+    }
+
+    #[async_trait::async_trait]
+    impl EmbeddingProvider for RecordingProvider {
+        async fn embed(&self, _: Vec<String>) -> Result<Vec<Vec<f32>>, LLMError> {
+            Err(LLMError::NotImplemented("recording".into()))
+        }
+    }
+
+    impl LLMProvider for RecordingProvider {}
 
     impl ProviderHostFixture {
         /// The test mesh and its peer-derived provider locator are process-wide.
+        ///
+        /// The host serves the recipes of [`FixtureRecipes`] and a recording `llama_cpp`.
         pub async fn registered(mesh: &'static MeshHandle) -> &'static Self {
             static HOST: OnceCell<ProviderHostFixture> = OnceCell::const_new();
             HOST.get_or_init(|| async {
                 mesh_runtime()
                     .spawn(async move {
                         let f = AgentConfigFixture::new().await;
-                        let backend = crate::provider_host_backend::provider_backend_from_config(
+                        let built = Arc::new(std::sync::Mutex::new(Vec::new()));
+                        f.config
+                            .provider
+                            .plugin_registry()
+                            .register_static(Arc::new(RecordingFactory {
+                                built: built.clone(),
+                            }));
+                        let backend = crate::provider_host_backend::provider_backend_with_models(
                             f.config.clone(),
+                            Arc::new(FixtureRecipes),
                         );
-                        let catalog = querymt_remote::StaticCatalogBackend::provider_model(
-                            mesh.peer_id().to_string(),
-                            None,
-                            "nonexistent",
-                            "no-model",
+                        // What the node offers: a model no provider has, and its ready recipe
+                        // `r` (which admits the model it resolves to, as a catalog entry does).
+                        let entry =
+                            |provider: &str, model: &str| querymt_remote::ProviderCatalogEntry {
+                                provider: provider.into(),
+                                model: Some(model.into()),
+                                label: None,
+                                family: None,
+                                quant: None,
+                                recipe: None,
+                            };
+                        let mut recipe = entry("llama_cpp", "recipe:r");
+                        recipe.recipe = Some(querymt_remote::PeerRecipe {
+                            title: "R".into(),
+                            status: "production".into(),
+                            provider_type: "llama_cpp".into(),
+                            ready: true,
+                            fit: "yes".into(),
+                            support: "supported".into(),
+                            resolves_to: "hf:o/r:m.gguf".into(),
+                            context_tokens: Some(65_536),
+                            ..Default::default()
+                        });
+                        let catalog = querymt_remote::StaticCatalogBackend::new(
+                            querymt_remote::ProviderCatalogSnapshot {
+                                node: querymt_remote::ProviderCatalogNodeInfo {
+                                    node_id: mesh.peer_id().to_string(),
+                                    node_label: None,
+                                    capabilities: vec![],
+                                },
+                                providers: vec![entry("nonexistent", "no-model"), recipe],
+                            },
                         );
                         // Shared like an agent shares its providers: served through
                         // the mesh's router as well as published under its name.
@@ -806,6 +974,7 @@ pub mod fixtures {
                             actor_ref: share.provider_host().clone(),
                             _config: f.config,
                             _tempdir: f._tempdir,
+                            built,
                         }
                     })
                     .await
@@ -822,6 +991,7 @@ pub mod fixtures {
                 actor_ref,
                 _config: f.config,
                 _tempdir: f._tempdir,
+                built: Default::default(),
             }
         }
     }

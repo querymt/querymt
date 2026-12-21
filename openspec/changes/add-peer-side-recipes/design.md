@@ -63,11 +63,15 @@ A session on another node sets its model to `recipe:<id>[@<variant>]` on the pro
 
 Quotas, grants and the provider cache then see the same `provider/model/params` as a local session on that recipe would, so the node does not load the same weights twice.
 
+*As built.* `querymt-agent-mesh` does not depend on `querymt-agent-providers`, so the backend reaches the recipe service through the kernel's `LocalModels` port, which gained the defaulted `resolve_peer_recipe` (and `local_recipe_offers_blocking` for D4) (DEV-2). Before anything is resolved, the guarded route refuses a sender whose grant does not reach the provider at all: resolving may load a configured provider, and the reason a name does not resolve is not told to such a sender (DEV-6). The direct access also requires the model to be in the node's catalog; a recipe entry admits the model it resolves to only while the recipe is ready, since a build of weights that are not on the node would download them, and a `recipe:` id is never itself an admitted model (DEV-5).
+
 *Alternative.* Resolve after `access`: the check would run on `recipe:r`, which no grant lists, or, worse, a rule that lets `recipe:` pass would run any model a recipe names. Resolving first removes that class of mistake.
 
 ### D4. The recipe summary is cached next to the model snapshot
 
 `snapshot` stays synchronous. The inventory keeps a second cached list, built by the same refresh that builds the local snapshot, from `RecipeService::entries` (which already computes state, fit and support for the node). It is refreshed when a recipe is added or removed and when a download ends or is cancelled, through the `invalidate_local` call those paths already make. `AgentProviderCatalogBackend::snapshot` appends the recipe entries to the model entries.
+
+*As built.* The offers are cached in the inventory's `LocalCatalog.recipe_offers`, computed by `RecipeService::offers` in the refresh that builds the local models. A recipe on a host-added provider is offered only while its pin is trusted and the build is already loaded on the node, and a peer's request for one whose build is not loaded fails with `provider_unavailable`: a peer's request never fetches or loads a provider artifact (DEV-4). Task 2.1 found no difference from `add-model-recipes`: recipe rows of the model list were already kept out of the catalog.
 
 The first task pins today's behavior with a test: the node's own model entries are what the catalog lists, and no recipe entry reaches a peer. `add-model-recipes` states that recipes are local only, and this change is where that stops being true on purpose.
 
@@ -75,13 +79,15 @@ The first task pins today's behavior with a test: the node's own model entries a
 
 `enumerate_remote_models` maps an entry with `recipe` to a `ModelEntry` with `recipe: Some(RecipeSummary)`, the peer's `node_id` and `node_label`, and the state and fit the peer sent. Rows are keyed by node as well as by id, so `llama_cpp/recipe:r` on this node and on a peer are two rows.
 
-Selecting asks the one peer for a fresh catalog (the 10-second bound `enumerate_remote_models` uses), refuses with `recipe_not_downloaded`, `recipe_not_supported` or `recipe_unknown` naming the node when its entry says so, and otherwise sets the session's model and `provider_node_id`. The recipe's `context_tokens` becomes the session's context limit. The peer decides again on every request, so a recipe that changed in between fails there with the same error. `SelectError::LocalOnly` and `recipe_local_only` are removed.
+Selecting asks the one peer for a fresh catalog (the 10-second bound `enumerate_remote_models` uses), refuses with `recipe_not_downloaded`, `recipe_not_supported` or `recipe_unknown` naming the node when its entry says so, and otherwise sets the session's model and `provider_node_id`. The session's context limit is the window the peer's provider contract reports (DEV-7): the peer's contract route resolves the recipe and builds the provider with the recipe's options (its `n_ctx`), so the window the session gets is the one the recipe sets, as for a local recipe, whose window also comes from the provider's contract and not from the binding. The entry's `context_tokens` is for display only. The peer decides again on every request, so a recipe that changed in between fails there with the same error. `SelectError::LocalOnly` and `recipe_local_only` are removed.
 
 *Alternative.* Trust the cached list when selecting: a recipe removed a minute ago would be set and then fail on the first prompt. One extra request at selection is cheap next to a model load.
 
 ### D6. Failures keep their names across the mesh
 
-The serving node reports a recipe failure as a `RemoteProviderHostError` with a code (`recipe_unknown`, `recipe_variant_unknown`, `recipe_not_downloaded`, `recipe_not_supported`, `provider_not_trusted`) and the recipe's detail (variants, option, missing bytes). The requesting node maps these to the `AgentError::RecipeRejected` data a local selection gives, and adds the node's name. A node that does not know `recipe:` models fails with "model not found" (a refusal of the name), which the requesting node shows as is.
+The serving node reports a recipe failure as a `RemoteProviderHostError` with a code (`recipe_unknown`, `recipe_variant_unknown`, `recipe_not_downloaded`, `recipe_not_supported`, `provider_not_trusted`) and the recipe's detail (variants, option, missing bytes). The requesting node maps these to the `AgentError::ModelSelectionRejected` data a local selection gives (DEV-8), and adds the node's name.
+
+*As built.* No new `RemoteProviderHostError` variant, which a node that predates this change could not decode: the failure is an ordinary provider failure whose `code` is the recipe code and whose `error_type` carries the detail as JSON (`RemoteProviderHostError::recipe`, read back by `peer_recipe_failure`). `provider_unavailable` (DEV-4) travels the same way (DEV-3). A node that does not know `recipe:` models fails with "model not found" (a refusal of the name), which the requesting node shows as is. Selection-time rejections (D5) name the node by `node` and, when the peer's catalog has one, `node_label`; a failure on a prompt is mapped in the kernel (`provider_failure_from_execution_error`, from the session's `provider_node_id`) and names the node by `node` and in the message, without `node_label`, which the kernel has no lookup for; a client shows the label from the model list's entry of that node (DEV-11).
 
 ### D7. No remote management, and the picker shows it
 
@@ -95,7 +101,7 @@ A peer's row offers Enter (when ready) and nothing else: no download, cancel, tr
 - **The offered state is stale** (a download ended after the cache was built). → The cache is refreshed by the events that change it, selection asks again, and the serving node checks on every request.
 - **Two copies of the same weights are loaded** (a local session on the recipe, and a peer's). → Both resolve through the same code to the same provider, model and params, so the provider cache holds one.
 - **A peer's requests load a large model on the serving node.** → Not new: a peer with a grant can already request any model the grant covers. The fit the entry shows is the node's own, so a peer is not offered what the node knows it cannot run.
-- **An entry's `context_tokens` differs from what the recipe's options give on the node.** → The node derives it from the same options it applies; the requesting node only displays and records it.
+- **An entry's `context_tokens` differs from what the recipe's options give on the node.** → The node derives it from the same options it applies; the requesting node only displays it; the session's window comes from the peer's provider contract (D5).
 - **An old requesting node shows `recipe:r` as a plain model.** → It still works against a new peer, since the peer resolves the id. It cannot show state or variants, which is the old behavior for everything else.
 
 ## Migration Plan

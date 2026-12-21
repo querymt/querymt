@@ -757,6 +757,46 @@ mod tests {
         assert_eq!(summary.state, "ready");
     }
 
+    /// The offer a peer is given flips from not ready to ready when the download ends,
+    /// without a restart, and back when a download is cancelled.
+    #[tokio::test]
+    async fn offered_recipe_turns_ready_when_its_download_completes() {
+        let mut r = rig().await;
+        r.agent
+            .config
+            .provider
+            .plugin_registry()
+            .register_static_as("llama_cpp", Arc::new(Typed::new("llama_cpp", OPEN_SCHEMA)));
+        let recipe = recipe(&r, "a", "m.gguf", "");
+        let state = |r: &Rig| {
+            r.ctx
+                .inventory
+                .local_recipe_offers_blocking()
+                .into_iter()
+                .find(|offer| offer.summary.id == "a")
+                .map(|offer| offer.summary.state)
+        };
+        // A refresh made at start-up may still be in its debounce window: clear it, so that
+        // the snapshot read below includes the recipe saved since.
+        r.ctx.inventory.invalidate_local().await;
+        r.ctx.inventory.refresh_snapshot(true).await;
+        assert_eq!(state(&r).as_deref(), Some("missing"));
+
+        let mut scripted = Scripted::new(&r.f);
+        scripted.events = vec![(2, Some(4)), (4, Some(4))];
+        scripted.write = vec!["m.gguf".into()];
+        let downloads = RecipeDownloads::new(Arc::new(scripted), plenty());
+        downloads.start(&r.ctx, &recipe).unwrap();
+        until(&mut r.rx, |m, _| m == "querymt/models/changed").await;
+        for _ in 0..100 {
+            if state(&r).as_deref() == Some("ready") {
+                return;
+            }
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+        panic!("the offer stayed {:?}", state(&r));
+    }
+
     #[tokio::test]
     async fn download_fails() {
         let mut r = rig().await;

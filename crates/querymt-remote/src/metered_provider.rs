@@ -84,8 +84,16 @@ impl MeteredAccess {
                 if !allowed
                     || !catalog.snapshot().providers.iter().any(|entry| {
                         entry.provider == self.provider
-                            && (entry.model.as_deref() == Some(self.model.as_str())
-                                || (entry.model.is_none() && *grant == PeerGrant::Full))
+                            && match &entry.recipe {
+                                // A recipe entry advertises the model it resolves to, and only
+                                // while its files are on this node: weights that are not here
+                                // would be downloaded by the build. Its id is not a model.
+                                Some(recipe) => recipe.ready && recipe.resolves_to == self.model,
+                                None => {
+                                    entry.model.as_deref() == Some(self.model.as_str())
+                                        || (entry.model.is_none() && *grant == PeerGrant::Full)
+                                }
+                            }
                     }) =>
             {
                 Err(failure(

@@ -1444,9 +1444,10 @@ fn facts(cx: &mut TestAppContext, rig: &Rig, model_id: &str) -> super::recipes::
             .iter()
             .find(|m| m.id == model_id)
             .expect("a recipe row");
-        (store.recipe_provider_count("test-agent", &info.id) > 1).then(|| model.provider.clone())
+        (store.recipe_provider_count("test-agent", &info.id, model.node_id.as_deref()) > 1)
+            .then(|| model.provider.clone())
     });
-    super::recipes::row_facts(&info, &state, provider.as_deref())
+    super::recipes::row_facts(&info, &state, provider.as_deref(), None)
 }
 
 /// The model new sessions are given (what a pick in the Start page's picker sets).
@@ -3456,5 +3457,267 @@ mod recipe_details {
             lines.contains(&("Origin", "Catalog querymt".to_string())),
             "{lines:?}"
         );
+    }
+}
+
+// ---- a peer's recipes (add-peer-side-recipes, group 4) ---------------------------------
+
+mod peer_recipes {
+    use super::*;
+
+    const PEER: &str = "12D3KooWWorkstation";
+
+    /// The entry a peer's catalog gives for its recipe `id`: the peer's own state and fit, no
+    /// file, repository or size (`origin = "peer"`).
+    fn peer_entry(id: &str, title: &str, state: &str, fit: &str) -> serde_json::Value {
+        json!({
+            "id": format!("llama_cpp/recipe:{id}"), "label": title, "provider": "llama_cpp",
+            "model": format!("recipe:{id}"), "source": "recipe", "origin": "peer",
+            "node_id": PEER, "node_label": "workstation",
+            "recipe": {
+                "id": id, "title": title, "status": "production", "origin": "peer",
+                "fit": fit, "fit_reason": (fit == "no").then_some("needs 48 GB, the node has 16"),
+                "state": state, "caveat_count": 0, "model_file": "", "model_repo": "",
+                "provider_type": "llama_cpp", "support": "supported",
+            },
+        })
+    }
+
+    /// The agent lists `local` as its own models and `peer` as a node's.
+    fn with_peer(
+        local: Vec<serde_json::Value>,
+        peer: Vec<serde_json::Value>,
+    ) -> impl FnOnce(&mut AgentsStore) {
+        move |store| {
+            with_recipes(local)(store);
+            let rt = store.runtime_mut_for_test("test-agent");
+            rt.models_state
+                .models
+                .extend(peer.into_iter().map(|raw| StoreModel {
+                    id: raw["id"].as_str().unwrap().to_string(),
+                    label: raw["label"].as_str().unwrap().to_string(),
+                    provider: raw["provider"].as_str().unwrap().to_string(),
+                    model: raw["model"].as_str().unwrap().to_string(),
+                    node_id: raw["node_id"].as_str().map(str::to_string),
+                    node: None,
+                    context: None,
+                    modalities: Vec::new(),
+                    raw,
+                }));
+        }
+    }
+
+    fn peer_key() -> String {
+        crate::store::types::model::model_key(QWEN, Some(PEER))
+    }
+
+    fn listed_keys(cx: &mut TestAppContext, rig: &Rig) -> Vec<String> {
+        picker(cx, rig).read_with(cx, |picker, cx| {
+            picker
+                .groups(cx)
+                .into_iter()
+                .flat_map(|g| g.shown.into_iter().map(|m| m.key()))
+                .collect()
+        })
+    }
+
+    /// What the row of the peer's recipe says, and its action line.
+    fn peer_row(cx: &mut TestAppContext, rig: &Rig) -> (super::super::recipes::RowFacts, String) {
+        let key = peer_key();
+        rig.app.read_with(cx, |app, cx| {
+            let store = app.store.read(cx);
+            let model =
+                crate::store::types::model::find_model_exact(store.models("test-agent"), &key)
+                    .expect("the peer's row");
+            let info = model.recipe().expect("a recipe row");
+            let state = store.recipe_row_state("test-agent", &info);
+            let node = store.model_node_name("test-agent", model);
+            let facts = super::super::recipes::row_facts(&info, &state, None, node.as_deref());
+            let action = app
+                .model_picker
+                .read(cx)
+                .recipe_action(&info, node.as_deref(), cx);
+            (facts, action)
+        })
+    }
+
+    #[gpui_kit::test]
+    fn a_ready_peer_recipe_names_the_node_and_can_be_picked(cx: &mut TestAppContext) {
+        let rig = rig(
+            cx,
+            0,
+            Page::Start,
+            with_peer(vec![], vec![peer_entry("qwen4", "Qwen4", "ready", "yes")]),
+        );
+        let (facts, action) = peer_row(cx, &rig);
+        assert_eq!(facts.node.as_deref(), Some("workstation"));
+        assert_eq!(facts.state, None, "a ready recipe has no state to say");
+        assert_eq!(facts.title, "Qwen4");
+        assert_eq!(action, "Use");
+        highlight(cx, &rig, &peer_key());
+        keys(cx, &rig, "enter");
+        assert_eq!(launch_choice(cx, &rig), Some(peer_key()));
+        assert!(!is_open(cx, &rig));
+    }
+
+    #[gpui_kit::test]
+    fn the_same_id_here_and_on_a_peer_is_two_rows_and_each_picks_its_own(cx: &mut TestAppContext) {
+        let setup = || {
+            with_peer(
+                vec![recipe_entry("qwen4", "Qwen4", "ready", "yes", json!({}))],
+                vec![peer_entry("qwen4", "Qwen4", "ready", "yes")],
+            )
+        };
+        let rig = rig(cx, 0, Page::Start, setup());
+        let keys_listed = listed_keys(cx, &rig);
+        assert!(keys_listed.contains(&QWEN.to_string()), "{keys_listed:?}");
+        assert!(keys_listed.contains(&peer_key()), "{keys_listed:?}");
+        // The peer's row does not call the local one another provider of the recipe.
+        let count = rig.app.read_with(cx, |app, cx| {
+            app.store
+                .read(cx)
+                .recipe_provider_count("test-agent", "qwen4", None)
+        });
+        assert_eq!(count, 1);
+        highlight(cx, &rig, &peer_key());
+        keys(cx, &rig, "enter");
+        assert_eq!(
+            launch_choice(cx, &rig),
+            Some(peer_key()),
+            "the peer's, not ours"
+        );
+
+        let rig = self::rig(cx, 0, Page::Start, setup());
+        highlight(cx, &rig, QWEN);
+        keys(cx, &rig, "enter");
+        assert_eq!(
+            launch_choice(cx, &rig).as_deref(),
+            Some(QWEN),
+            "ours, not the peer's"
+        );
+    }
+
+    #[gpui_kit::test]
+    fn a_peer_recipe_that_is_not_ready_says_where_and_does_nothing(cx: &mut TestAppContext) {
+        let rig = rig(
+            cx,
+            0,
+            Page::Start,
+            with_peer(
+                // The same id is downloading here: it says nothing about the peer's.
+                vec![recipe_entry(
+                    "qwen4",
+                    "Qwen4",
+                    "downloading",
+                    "yes",
+                    json!({}),
+                )],
+                vec![peer_entry("qwen4", "Qwen4", "missing", "yes")],
+            ),
+        );
+        let (facts, action) = peer_row(cx, &rig);
+        assert_eq!(
+            facts.state.as_deref(),
+            Some("Not downloaded on workstation")
+        );
+        assert_eq!(action, "Not downloaded on workstation");
+        assert_eq!(facts.progress, None, "no download of ours is shown on it");
+        let _ = all_sent(&rig);
+        // Enter, a click's path (`pick`) and the cancel and details keys change nothing.
+        highlight(cx, &rig, &peer_key());
+        picker(cx, &rig).update(cx, |p, _| p.recipe_ui.details_allowed.set(true));
+        keys(cx, &rig, "enter");
+        picker(cx, &rig).update(cx, |p, cx| p.pick(peer_key(), cx));
+        secondary_key(cx, &rig, "backspace");
+        secondary_key(cx, &rig, "i");
+        assert_eq!(launch_choice(cx, &rig), None, "not selectable");
+        assert!(is_open(cx, &rig), "the picker stays open");
+        assert!(
+            !picker(cx, &rig).read_with(cx, |p, _| p.details_shown()),
+            "no details"
+        );
+        let requests = all_sent(&rig);
+        assert!(
+            requests.iter().all(|r| {
+                ![
+                    "recipes/download",
+                    "recipes/cancelDownload",
+                    "trustProvider",
+                    "recipes/get",
+                ]
+                .iter()
+                .any(|m| r.contains(m))
+            }),
+            "nothing is asked of the agent: {requests:?}"
+        );
+    }
+
+    #[gpui_kit::test]
+    fn a_peer_recipe_that_does_not_fit_says_so_with_the_peers_reason(cx: &mut TestAppContext) {
+        let rig = rig(
+            cx,
+            0,
+            Page::Start,
+            with_peer(vec![], vec![peer_entry("qwen4", "Qwen4", "missing", "no")]),
+        );
+        assert!(
+            listed_keys(cx, &rig).contains(&peer_key()),
+            "shown, with the reason"
+        );
+        let (facts, _) = peer_row(cx, &rig);
+        assert_eq!(
+            facts.fit_reason.as_deref(),
+            Some("Does not fit: needs 48 GB, the node has 16")
+        );
+        assert_eq!(
+            facts.state.as_deref(),
+            Some("Not downloaded on workstation")
+        );
+    }
+
+    #[gpui_kit::test]
+    fn an_unsupported_peer_recipe_is_not_picked(cx: &mut TestAppContext) {
+        let mut entry = peer_entry("qwen4", "Qwen4", "ready", "yes");
+        entry["recipe"]["support"] = json!("unsupported");
+        entry["recipe"]["support_reason"] = json!("the provider does not accept `dspark_window`");
+        let rig = rig(cx, 0, Page::Start, with_peer(vec![], vec![entry]));
+        highlight(cx, &rig, &peer_key());
+        keys(cx, &rig, "enter");
+        assert_eq!(launch_choice(cx, &rig), None);
+    }
+
+    /// 4.3: the rows in the light and the dark theme at the window's minimum size (900 x 560).
+    #[gpui_kit::test]
+    fn peer_rows_render_in_both_themes_at_the_minimum_window_size(cx: &mut TestAppContext) {
+        let rig = rig(
+            cx,
+            0,
+            Page::Start,
+            with_peer(
+                vec![],
+                vec![
+                    peer_entry("qwen4", "Qwen4", "ready", "yes"),
+                    peer_entry("gemma4", "Gemma4", "missing", "no"),
+                ],
+            ),
+        );
+        for dark in [true, false] {
+            cx.update(|cx| {
+                crate::theme::apply(crate::theme::Appearance::builtin(dark), cx);
+            });
+            cx.update_window(rig.handle, |_, window, cx| {
+                window.resize(gpui::size(gpui::px(900.), gpui::px(560.)));
+                window.render_frame(cx);
+            })
+            .unwrap();
+            assert!(is_open(cx, &rig));
+            // The rows are built and drawn: the two peer recipes, one of them blocked.
+            let rows = picker(cx, &rig).update(cx, |p, cx| p.rows(cx).len());
+            assert!(rows >= 2, "both peer rows are drawn (dark: {dark}): {rows}");
+            let (facts, _) = peer_row(cx, &rig);
+            assert_eq!(facts.node.as_deref(), Some("workstation"));
+            cx.update_window(rig.handle, |_, window, cx| window.render_frame(cx))
+                .unwrap();
+        }
     }
 }

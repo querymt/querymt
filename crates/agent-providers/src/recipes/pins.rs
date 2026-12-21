@@ -516,7 +516,54 @@ impl RecipeService {
                 }),
             };
         }
-        // The name a pin would be added under, but nothing is registered: not trusted.
+        self.configured_provider(registry, provider, recipe_id)
+            .await
+    }
+
+    /// The provider named in a recipe model id for a request from another node. Like
+    /// [`Self::provider_for_selection`], except that nothing pinned is ever fetched or loaded
+    /// on a peer's behalf: a trusted host-added provider that is not loaded here is refused.
+    pub async fn provider_for_peer(
+        &self,
+        registry: &PluginRegistry,
+        provider: &str,
+        recipe_id: &str,
+    ) -> Result<ProviderFact, SelectError> {
+        let Some(added) = registry.added_provider(provider) else {
+            return self
+                .configured_provider(registry, provider, recipe_id)
+                .await;
+        };
+        let entry = self
+            .pins()
+            .entries()
+            .iter()
+            .find(|entry| entry.provider_name() == provider)
+            .cloned()
+            .ok_or(SelectError::NotTrusted {
+                artifact: added.path,
+            })?;
+        match registry
+            .list_bindings()
+            .into_iter()
+            .find(|(name, _)| name == provider)
+        {
+            Some((_, factory)) => Ok(ProviderFact::from_factory(provider, factory.as_ref(), true)),
+            None => Err(SelectError::PinUnavailable {
+                artifact: entry.artifact,
+                message: "the build is not loaded on this node".to_string(),
+            }),
+        }
+    }
+
+    /// A configured provider, loaded when needed. The name a pin would be added under, with
+    /// nothing registered, is not trusted.
+    async fn configured_provider(
+        &self,
+        registry: &PluginRegistry,
+        provider: &str,
+        recipe_id: &str,
+    ) -> Result<ProviderFact, SelectError> {
         {
             let snapshot = self.snapshot();
             if let Ok(found) = snapshot.set.find(recipe_id)

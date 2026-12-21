@@ -338,8 +338,10 @@ impl Message<GuardedStreamStart> for ProviderHostActor {
                 failure(ProviderErrorKind::InvalidRequest, "mesh_stream_id", "invalid stream request ID")
             })?;
             validate_item_aware_request(&msg.messages, msg.item_aware_contract_version)?;
-            let request = policy.build_request(&msg.provider, &msg.model, msg.params.take())?;
-            let access = policy.access(&peer, &msg.provider, &msg.model)?;
+            let request = policy
+                .build_request(&peer, &msg.provider, &msg.model, msg.params.take())
+                .await?;
+            let access = policy.access(&peer, &request.provider_name, &request.model)?;
             let owner = Owner::peer(&peer);
             let (provider, mut reservation) = tokio::select! {
                 biased;

@@ -25,6 +25,17 @@
   schema keep verifying by match. Rollback: a build without this change rejects
   the `probabilistic` key, even as `false`; remove it from provider configs and
   saved recipes before running one.
+- **Recipes on mesh peers.** A node offers the model recipes it can run to its
+  peers in the provider catalog (a summary: title, status, variants, whether it
+  is ready and fits on that node, support, the model it resolves to, the
+  context window; never the recipe document). A peer's recipe is listed in the
+  model picker under the node's name and can be picked when it is ready there;
+  the serving node resolves `recipe:<id>[@<variant>]` itself, under the
+  peer's grant and quota for the model the recipe resolves to. Nothing is
+  downloaded, trusted or changed on a peer: a recipe that is not ready there
+  reads "Not downloaded on <node>". Old and new nodes interoperate (the catalog
+  key is optional). See `docs/docs/core/recipes.md` and
+  `docs/docs/agent/mesh.md`.
 - **llama.cpp provider: `moe_cache_fit`.** `moe_cache_fit = true` (llama.cpp
   `--moe-cache-fit`) picks the MoE cache arguments from free device memory
   when the model loads: for a Mixture-of-Experts model larger than the GPU it
@@ -62,6 +73,12 @@
   exhaustive `match` must handle them, and `SpeculativeConfig` gains the field
   `probabilistic`, so a struct literal must set it. The crate now builds against
   llama.cpp b13568 (`llama-cpp-2` branch `chore/b13568`).
+- **BREAKING (ACP): `recipe_local_only` is removed.** Selecting a recipe model
+  on another node no longer fails with `error = "recipe_local_only"`; it is
+  checked on that node and fails with `recipe_unknown`, `recipe_variant_unknown`,
+  `recipe_not_supported` or `recipe_not_downloaded`, with `node` (and
+  `node_label`) in the data. A client that matched `recipe_local_only` to
+  explain that recipes only work on this node must handle these codes instead.
 - **BREAKING (provider behavior): MTP fit.** The llama.cpp provider's layer fit
   now measures a bundled-MTP draft linked to its target context, as generation
   creates it, and counts compute buffers the two can share once. A fitted

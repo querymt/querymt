@@ -196,6 +196,29 @@ impl ProviderRoute for MeshRoute {
         )
     }
 
+    async fn check_peer_recipe(
+        &self,
+        node: &str,
+        provider: &str,
+        model: &str,
+    ) -> Result<(), querymt_agent_kernel::error::AgentError> {
+        let mesh = self.state.mesh.borrow().clone();
+        let snapshot = match mesh {
+            Some(mesh) => crate::model_enumerator::fresh_peer_catalog(&mesh, node).await,
+            None => None,
+        };
+        match snapshot {
+            Some(snapshot) => check_recipe_entry(&snapshot, node, provider, model),
+            None => Err(recipe_rejection(
+                "node_unreachable",
+                format!("node `{node}` did not answer; its recipe `{model}` cannot be checked"),
+                serde_json::json!({"recipe": model.strip_prefix("recipe:").unwrap_or(model)}),
+                node,
+                None,
+            )),
+        }
+    }
+
     async fn fallback(
         &self,
         req: &ProviderRequest<'_>,
@@ -487,5 +510,179 @@ mod tests {
             remote_error.to_string().contains("provider_host::"),
             "a different node must use mesh negotiation, not the local factory: {remote_error}"
         );
+    }
+}
+
+/// A recipe selection refused, with the node named in the message and the data.
+fn recipe_rejection(
+    code: &str,
+    message: String,
+    mut data: serde_json::Value,
+    node: &str,
+    node_label: Option<&str>,
+) -> querymt_agent_kernel::error::AgentError {
+    data["error"] = code.into();
+    data["node"] = node.into();
+    if let Some(label) = node_label {
+        data["node_label"] = label.into();
+    }
+    querymt_agent_kernel::error::AgentError::ModelSelectionRejected { message, data }
+}
+
+/// Whether the catalog `snapshot` of `node` offers the recipe `model` (`recipe:<id>[@<variant>]`)
+/// on `provider` as one that can run now. The peer's entry decides: nothing is computed here.
+pub(crate) fn check_recipe_entry(
+    snapshot: &querymt_remote::ProviderCatalogSnapshot,
+    node: &str,
+    provider: &str,
+    model: &str,
+) -> Result<(), querymt_agent_kernel::error::AgentError> {
+    let selector = model.strip_prefix("recipe:").unwrap_or(model);
+    let (id, variant) = match selector.split_once('@') {
+        Some((id, variant)) => (id, Some(variant)),
+        None => (selector, None),
+    };
+    let label = snapshot.node.node_label.as_deref();
+    let name = label.unwrap_or(node);
+    let reject = |code: &str, message: String, data: serde_json::Value| {
+        recipe_rejection(code, message, data, node, label)
+    };
+    let entry = snapshot.providers.iter().find(|entry| {
+        entry.provider == provider
+            && entry.recipe.is_some()
+            && entry.model.as_deref() == Some(&format!("recipe:{id}"))
+    });
+    let Some(recipe) = entry.and_then(|entry| entry.recipe.as_ref()) else {
+        return Err(reject(
+            "recipe_unknown",
+            format!("no recipe with the id `{id}` on {name}"),
+            serde_json::json!({"recipe": id}),
+        ));
+    };
+    if let Some(variant) = variant
+        && !recipe.variants.iter().any(|v| v.id == variant)
+    {
+        let variants: Vec<_> = recipe.variants.iter().map(|v| v.id.clone()).collect();
+        return Err(reject(
+            "recipe_variant_unknown",
+            format!("recipe `{id}` on {name} has no variant `{variant}`"),
+            serde_json::json!({"recipe": id, "variants": variants}),
+        ));
+    }
+    if recipe.support == "unsupported" {
+        let option = recipe.support_reason.clone().unwrap_or_default();
+        return Err(reject(
+            "recipe_not_supported",
+            format!("the provider on {name} does not support recipe `{id}`: {option}"),
+            serde_json::json!({"recipe": id, "option": option}),
+        ));
+    }
+    if !recipe.ready {
+        return Err(reject(
+            "recipe_not_downloaded",
+            format!("the files of recipe `{id}` are not downloaded on {name}"),
+            serde_json::json!({"recipe": id}),
+        ));
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod peer_recipe_tests {
+    use super::*;
+    use querymt_remote::{
+        PeerRecipe, PeerRecipeVariant, ProviderCatalogEntry, ProviderCatalogNodeInfo,
+        ProviderCatalogSnapshot,
+    };
+
+    fn snapshot(ready: bool, support: &str) -> ProviderCatalogSnapshot {
+        ProviderCatalogSnapshot {
+            node: ProviderCatalogNodeInfo {
+                node_id: "n".into(),
+                node_label: Some("workstation".into()),
+                capabilities: vec![],
+            },
+            providers: vec![ProviderCatalogEntry {
+                provider: "llama_cpp".into(),
+                model: Some("recipe:r".into()),
+                label: None,
+                family: None,
+                quant: None,
+                recipe: Some(PeerRecipe {
+                    title: "R".into(),
+                    ready,
+                    support: support.into(),
+                    support_reason: (support == "unsupported").then(|| "dspark_window".into()),
+                    variants: vec![PeerRecipeVariant {
+                        id: "fast".into(),
+                        name: "Fast".into(),
+                    }],
+                    ..Default::default()
+                }),
+            }],
+        }
+    }
+
+    fn data(result: Result<(), querymt_agent_kernel::error::AgentError>) -> serde_json::Value {
+        match result {
+            Err(querymt_agent_kernel::error::AgentError::ModelSelectionRejected {
+                data, ..
+            }) => data,
+            other => panic!("expected a rejection, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn a_ready_recipe_and_its_variant_are_accepted() {
+        let s = snapshot(true, "supported");
+        check_recipe_entry(&s, "n", "llama_cpp", "recipe:r").unwrap();
+        check_recipe_entry(&s, "n", "llama_cpp", "recipe:r@fast").unwrap();
+    }
+
+    #[test]
+    fn a_recipe_that_is_not_ready_on_the_peer_names_the_peer() {
+        let d = data(check_recipe_entry(
+            &snapshot(false, "supported"),
+            "n",
+            "llama_cpp",
+            "recipe:r",
+        ));
+        assert_eq!(d["error"], "recipe_not_downloaded");
+        assert_eq!(d["node"], "n");
+        assert_eq!(d["node_label"], "workstation");
+    }
+
+    #[test]
+    fn a_recipe_the_peer_no_longer_has_is_unknown_there() {
+        let s = snapshot(true, "supported");
+        let d = data(check_recipe_entry(&s, "n", "llama_cpp", "recipe:gone"));
+        assert_eq!(d["error"], "recipe_unknown");
+        assert_eq!(d["recipe"], "gone");
+        assert_eq!(d["node"], "n");
+        // Under another provider it is another entry.
+        assert_eq!(
+            data(check_recipe_entry(&s, "n", "other", "recipe:r"))["error"],
+            "recipe_unknown"
+        );
+    }
+
+    #[test]
+    fn a_variant_the_peer_lacks_and_an_unsupported_recipe_are_refused() {
+        let d = data(check_recipe_entry(
+            &snapshot(true, "supported"),
+            "n",
+            "llama_cpp",
+            "recipe:r@slow",
+        ));
+        assert_eq!(d["error"], "recipe_variant_unknown");
+        assert_eq!(d["variants"], serde_json::json!(["fast"]));
+        let d = data(check_recipe_entry(
+            &snapshot(true, "unsupported"),
+            "n",
+            "llama_cpp",
+            "recipe:r",
+        ));
+        assert_eq!(d["error"], "recipe_not_supported");
+        assert_eq!(d["option"], "dspark_window");
     }
 }

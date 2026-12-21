@@ -125,7 +125,9 @@ impl ModelPicker {
                 }
                 let shown = match store.recipe_row_state(&agent, &info) {
                     crate::store::recipes::RowState::Ready => true,
-                    _ => info.fit != "no" || info.state == "downloading",
+                    // A peer's recipe is shown whatever its fit: the fit is the peer's, and the
+                    // row says it.
+                    _ => info.is_peer() || info.fit != "no" || info.state == "downloading",
                 };
                 if !shown {
                     continue;

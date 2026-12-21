@@ -48,6 +48,33 @@ pub trait ProviderRoute: Send + Sync + 'static {
         local_error: &LLMError,
     ) -> Option<SessionResult<ProviderSnapshot>>;
 
+    /// Checks, before a session is set to it, that the recipe `model` (`recipe:<id>[@<variant>]`)
+    /// is one `node` offers for `provider` and can run now. The peer decides: its catalog is
+    /// asked afresh for this selection, and what it says of the recipe is what counts. Nothing is
+    /// downloaded or changed on the peer.
+    ///
+    /// # Errors
+    ///
+    /// The error a local selection of the recipe gives (`recipe_unknown`,
+    /// `recipe_variant_unknown`, `recipe_not_downloaded`, `recipe_not_supported`), naming the
+    /// node. The default, for a port that does not reach the peers' recipes, refuses with
+    /// `recipe_unknown`.
+    async fn check_peer_recipe(
+        &self,
+        node: &str,
+        _provider: &str,
+        model: &str,
+    ) -> Result<(), AgentError> {
+        Err(AgentError::ModelSelectionRejected {
+            message: format!("node `{node}` offers no recipe `{model}`"),
+            data: serde_json::json!({
+                "error": "recipe_unknown",
+                "recipe": model.strip_prefix("recipe:").unwrap_or(model),
+                "node": node,
+            }),
+        })
+    }
+
     /// The principal of the peer that a schedule or a delegation stored as
     /// its origin (`host` is this node's identity at the time, `peer` the
     /// caller), read against the mesh's current access state. A principal

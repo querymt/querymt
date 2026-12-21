@@ -29,9 +29,35 @@ impl ProviderBuildRequest {
     }
 }
 
+/// The model a request runs, after the host resolved the name the sender gave.
+#[derive(Debug, Clone, PartialEq)]
+pub struct ResolvedModel {
+    /// The model to authorize, meter and build.
+    pub model: String,
+    /// The options to run it with: what the name stands for, with the request's
+    /// own over them. Host defaults come under these.
+    pub params: Option<Value>,
+}
+
 #[async_trait]
 pub trait RemoteProviderBackend: Send + Sync {
     type Error: std::error::Error + Send + Sync + 'static;
+
+    /// Resolve the model name of a request, before the sender's grant and quota
+    /// are consulted, so that both see the model that runs. `params` are the
+    /// request's own options, already limited to what a peer may set. The
+    /// default runs the model by its name.
+    async fn resolve_model(
+        &self,
+        _provider_name: &str,
+        model: &str,
+        params: Option<&Value>,
+    ) -> Result<ResolvedModel, Self::Error> {
+        Ok(ResolvedModel {
+            model: model.to_owned(),
+            params: params.cloned(),
+        })
+    }
 
     /// Optional host-side defaults that should be merged with request params
     /// before constructing a provider.

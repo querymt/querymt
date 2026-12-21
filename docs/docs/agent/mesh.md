@@ -1004,6 +1004,14 @@ sequenceDiagram
     H-->>P: Session events
 ```
 
+#### Recipes in the model catalog
+
+A node that holds [model recipes](../core/recipes.md) offers them to its peers in the provider catalog, next to its models: one entry `<provider>/recipe:<id>` for each recipe and each provider that runs it. The entry carries a summary (title, status, variants, whether the recipe's files are ready on this node, whether it fits this machine, whether the provider supports it, the model it resolves to and the context window it sets), never the recipe document, its options or its source. A recipe whose provider type no configured provider has is not offered, and neither is one on a host-added provider whose pinned artifact is not trusted and loaded on this node.
+
+A recipe entry follows the peer's grant by the model it **resolves to**, not by its id. A Full grant covers it; a Custom grant covers it when the provider is listed and the grant lists the recipe's weights (a grant that lists only `recipe:` ids covers nothing); otherwise the entry is not in the catalog the peer gets, and a request for it is refused as a request for the weights would be.
+
+A chat request for `recipe:<id>[@<variant>]` is resolved on this node, before the grant is checked: it runs the node's current recipe with its options, the request's own options over them. The grant and the quotas are those of the resolved model, so the request is counted against the quota of the weights. A recipe that cannot be used fails with the recipe's error (`recipe_unknown`, `recipe_variant_unknown`, `recipe_not_downloaded`, `recipe_not_supported`, `provider_not_trusted`, `provider_unavailable`) and its detail, only for a peer whose grant reaches the provider. Nothing is downloaded, fetched or loaded for a peer, and there is no request for a peer to add, remove, download, trust or cancel a recipe. A node that predates recipes ignores the catalog key and refuses `recipe:<id>` as an unknown model.
+
 A peer without a saved grant gets the union of the host defaults that currently apply to it. A saved grant, including No access, always replaces the defaults. `outgoing.source` reports which applies: `{"kind":"explicit"}` or `{"kind":"default","defaults":["lan","trust:acme"]}`. `querymt/mesh/clearPeerAccess` (`version`, `peer_id`, `expected_revision`) removes a saved grant and keeps its quotas. Defaults are not saved and do not change the revision; they follow live connections and end when the peer disconnects.
 
 **LAN access (zeroconf).** `lan_access` applies to peers with a live connection from a private-network address: RFC 1918, loopback, IPv4/IPv6 link-local, or IPv6 unique-local. Public addresses, including CGNAT ranges such as Tailscale's `100.64.0.0/10`, do not qualify. The default is `"none"`. On a network you trust, turn it on with `--mesh-lan-access=full` (or `QMT_MESH_LAN_ACCESS=full`):

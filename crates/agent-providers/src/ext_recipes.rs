@@ -172,6 +172,41 @@ pub(crate) fn recipe_service_of(
     RecipeState::of(provider).service()
 }
 
+/// What recipe `model` (`recipe:<id>[@<variant>]`) comes to on `provider` for a request from a
+/// mesh peer, or `None` when `model` is not a recipe.
+///
+/// It is the check a local selection makes (the recipe is known, its variant is known, its
+/// files are ready, the provider runs and supports it, a pinned build is trusted), with these
+/// differences: it only reads, so nothing is downloaded, saved or trusted, and a pinned build
+/// that is not loaded here is refused rather than fetched or loaded.
+pub(crate) async fn resolve_peer_recipe(
+    config: &querymt_agent_kernel::agent::agent_config::KernelContext,
+    provider: &str,
+    model: &str,
+) -> Result<Option<querymt_agent_kernel::extension::PeerRecipeResolution>, AgentError> {
+    let Some((id, variant)) = querymt_recipes::document::parse_model_selector(model) else {
+        return Ok(None);
+    };
+    let reject = |error: SelectError| error.into_agent_error();
+    let Some(recipes) = recipe_service_of(&config.provider) else {
+        return Err(reject(SelectError::Unknown(id.to_string())));
+    };
+    let registry = config.provider.plugin_registry();
+    let resolved = async {
+        let fact = recipes.provider_for_peer(&registry, provider, id).await?;
+        recipes.resolve(&fact, id, variant)
+    }
+    .await
+    .map_err(reject)?;
+    let params = resolved.params(provider);
+    let Some(weights) = params.model.clone().filter(|model| !model.is_empty()) else {
+        return Err(reject(SelectError::Unknown(id.to_string())));
+    };
+    Ok(Some(
+        querymt_agent_kernel::extension::PeerRecipeResolution::new(weights, params),
+    ))
+}
+
 /// The recipes extension. Owns the running recipe download, if any (one per
 /// agent).
 pub(crate) struct Recipes {
@@ -222,10 +257,39 @@ impl Recipes {
         self.state.service()
     }
 
+    /// Binds a recipe that another node holds: the node decides (its catalog is asked afresh)
+    /// and the session is set to `<provider>/recipe:<id>[@<variant>]` on that node, which
+    /// resolves the recipe on every request. Nothing is downloaded or changed there, and no
+    /// recipe is read on this node. Refuses, leaving the model unchanged, with the node named.
+    async fn bind_peer_recipe(&self, request: &ModelSelectionRequest) -> SelectionAnswer {
+        let route = self
+            .provider
+            .upgrade()
+            .and_then(|provider| provider.provider_route());
+        let node = request.provider_node_id.as_deref().unwrap_or_default();
+        let Some(route) = route else {
+            return SelectionAnswer::Reject(SelectionRejection::new(AgentError::UnknownProvider {
+                name: request.provider.clone(),
+            }));
+        };
+        match route
+            .check_peer_recipe(node, &request.provider, &request.model)
+            .await
+        {
+            Ok(()) => SelectionAnswer::Bind(ModelBinding::new(
+                format!("{}/{}", request.provider, request.model),
+                querymt::LLMParams::new()
+                    .provider(&request.provider)
+                    .model(&request.model),
+            )),
+            Err(error) => SelectionAnswer::Reject(SelectionRejection::new(error)),
+        }
+    }
+
     /// Binds recipe `id` (and `variant`) on `request.provider`: the session runs the recipe's
     /// model files with its effective options and reports the recipe as its model. Refuses,
-    /// leaving the model unchanged, when the recipe is unknown, not downloaded or on another
-    /// node.
+    /// leaving the model unchanged, when the recipe is unknown or not downloaded; a recipe on
+    /// another node is the node's to decide ([`Self::bind_peer_recipe`]).
     async fn bind_recipe(
         &self,
         request: &ModelSelectionRequest,
@@ -236,7 +300,7 @@ impl Recipes {
             SelectionAnswer::Reject(SelectionRejection::new(error.into_agent_error()))
         };
         if !request.is_local_node {
-            return reject(SelectError::LocalOnly);
+            return self.bind_peer_recipe(request).await;
         }
         let Some(recipes) = self.service() else {
             return reject(SelectError::Unknown(id.to_string()));

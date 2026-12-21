@@ -3724,10 +3724,12 @@ async fn execute_prompt_inner_unboxed(
                         message: message.clone(),
                     },
                 );
-                Err(
-                    provider_failure_from_execution_error(&error, session_handle.llm_config())
-                        .unwrap_or(AgentError::Internal(message)),
+                Err(provider_failure_from_execution_error(
+                    &error,
+                    session_handle.llm_config(),
+                    session_handle.provider_node_id(),
                 )
+                .unwrap_or(AgentError::Internal(message)))
             }
         };
     }
@@ -3975,6 +3977,7 @@ async fn execute_prompt_inner_unboxed(
                 return Err(provider_failure_from_execution_error(
                     &error,
                     session_handle.llm_config(),
+                    session_handle.provider_node_id(),
                 )
                 .unwrap_or(AgentError::Internal(message)));
             }
@@ -4195,8 +4198,10 @@ async fn execute_prompt_inner_unboxed(
                     message: message.clone(),
                 },
             );
-            Err(provider_failure_from_execution_error(&e, env.llm_config())
-                .unwrap_or(AgentError::Internal(message)))
+            Err(
+                provider_failure_from_execution_error(&e, env.llm_config(), env.provider_node_id())
+                    .unwrap_or(AgentError::Internal(message)),
+            )
         }
     }
 }
@@ -4204,8 +4209,17 @@ async fn execute_prompt_inner_unboxed(
 fn provider_failure_from_execution_error(
     error: &TurnError,
     llm_config: Option<&LLMConfig>,
+    node: Option<&str>,
 ) -> Option<AgentError> {
     let llm_error = error.llm_error()?;
+
+    // A recipe of the peer that serves the session's model cannot be used: report it as a local
+    // selection does, naming the node (the peer's code and detail are kept).
+    if let Some(node) = node
+        && let Some(failure) = querymt_remote::peer_recipe_failure(llm_error)
+    {
+        return Some(peer_recipe_rejection(failure, node));
+    }
 
     Some(AgentError::ProviderFailure {
         message: error.to_string(),
@@ -4214,6 +4228,21 @@ fn provider_failure_from_execution_error(
         retryable: llm_error.is_retryable(),
         error: Box::new(llm_error.to_payload()),
     })
+}
+
+/// The `ModelSelectionRejected` a peer's recipe failure becomes: `error` is the peer's code, the
+/// detail is the peer's, and `node` names the peer.
+fn peer_recipe_rejection(failure: querymt_remote::PeerRecipeFailure, node: &str) -> AgentError {
+    let mut data = match failure.detail {
+        serde_json::Value::Object(map) => serde_json::Value::Object(map),
+        _ => serde_json::json!({}),
+    };
+    data["error"] = failure.code.into();
+    data["node"] = node.into();
+    AgentError::ModelSelectionRejected {
+        message: format!("{} (on node {node})", failure.message),
+        data,
+    }
 }
 
 #[instrument(
@@ -6189,8 +6218,9 @@ mod tests {
         );
         let error = TurnError::Other(anyhow::Error::new(llm_error).context("execute cycle failed"));
 
-        let provider_failure = provider_failure_from_execution_error(&error, env.llm_config())
-            .expect("recover provider failure");
+        let provider_failure =
+            provider_failure_from_execution_error(&error, env.llm_config(), None)
+                .expect("recover provider failure");
 
         match provider_failure {
             AgentError::ProviderFailure {
@@ -6239,8 +6269,9 @@ mod tests {
             source: llm_error,
         };
 
-        let provider_failure = provider_failure_from_execution_error(&error, env.llm_config())
-            .expect("provider failure");
+        let provider_failure =
+            provider_failure_from_execution_error(&error, env.llm_config(), None)
+                .expect("provider failure");
 
         match provider_failure {
             AgentError::ProviderFailure {
@@ -6279,7 +6310,44 @@ mod tests {
             anyhow::anyhow!("storage unavailable").context("execute cycle failed"),
         );
 
-        assert!(provider_failure_from_execution_error(&error, env.llm_config()).is_none());
+        assert!(provider_failure_from_execution_error(&error, env.llm_config(), None).is_none());
+    }
+
+    /// A recipe the serving peer no longer has reaches the client as the rejection a local
+    /// selection gives, with the peer's code and detail and the node named.
+    #[tokio::test]
+    async fn a_peer_recipe_failure_is_a_model_selection_rejection_naming_the_node() {
+        let fixture = ActorFixture::new().await;
+        let (env, _turn) = fixture.turn("test-session").await;
+        let sent = querymt_remote::RemoteProviderHostError::recipe(
+            "recipe_unknown",
+            "no recipe with the id `r`",
+            &serde_json::json!({"recipe": "r"}),
+        );
+        let llm_error = LLMError::from_payload(sent.to_payload());
+        let error = TurnError::Provider {
+            operation: "provider initialization",
+            provider: env.provider_name().to_string(),
+            model: env.model_name().to_string(),
+            source: llm_error,
+        };
+
+        let failure =
+            provider_failure_from_execution_error(&error, env.llm_config(), Some("12D3KooWPeer"))
+                .expect("a failure");
+        let AgentError::ModelSelectionRejected { message, data } = failure else {
+            panic!("expected a selection rejection, got {failure:?}");
+        };
+        assert_eq!(data["error"], "recipe_unknown");
+        assert_eq!(data["recipe"], "r");
+        assert_eq!(data["node"], "12D3KooWPeer");
+        assert!(message.contains("12D3KooWPeer"), "{message}");
+
+        // On this node (no peer named) it is an ordinary provider failure.
+        assert!(matches!(
+            provider_failure_from_execution_error(&error, env.llm_config(), None),
+            Some(AgentError::ProviderFailure { .. })
+        ));
     }
 
     // ── Actor message handler tests ──────────────────────────────────────────

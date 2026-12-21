@@ -320,6 +320,18 @@ impl ModelInventory {
         self.inner.local_snapshot.load().models.clone()
     }
 
+    /// The recipes this node offers its peers, of the last local refresh. Refreshed with the
+    /// local models: on a recipe added or removed and when a download ends or is cancelled,
+    /// through `invalidate_local`.
+    pub fn local_recipe_offers_blocking(&self) -> Vec<crate::model_registry::RecipeOffer> {
+        self.inner.local_snapshot.load().recipe_offers.clone()
+    }
+
+    /// The agent configuration this inventory lists the models of.
+    pub(crate) fn kernel_config(&self) -> &Arc<KernelContext> {
+        &self.inner.config
+    }
+
     /// Get current model snapshot immediately (never blocks).
     /// Returns whatever data is available, even if stale.
     #[tracing::instrument(

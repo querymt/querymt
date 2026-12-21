@@ -18,9 +18,13 @@ use querymt_recipes::resolve::RecipeSet;
 use querymt_recipes::store::{Found, Source, Store};
 use serde_json::{Map, Value, json};
 
-use crate::model_registry::{ModelEntry, RecipeDownloadState, RecipeSummary, RecipeVariantRef};
+use crate::model_registry::{
+    ModelEntry, RecipeDownloadState, RecipeOffer, RecipeSummary, RecipeVariantRef,
+};
 use querymt_agent_kernel::error::AgentError;
 
+#[cfg(test)]
+mod peer_tests;
 #[cfg(test)]
 mod pin_tests;
 mod pins;
@@ -133,7 +137,6 @@ pub enum SelectError {
         id: String,
         missing_bytes: Option<u64>,
     },
-    LocalOnly,
     /// No provider of that name.
     UnknownProvider(String),
     /// The provider named in the id does not run the recipe's type.
@@ -185,10 +188,6 @@ impl SelectError {
                     data,
                 )
             }
-            SelectError::LocalOnly => (
-                "recipes can only be used on this node".to_string(),
-                json!({"error": "recipe_local_only"}),
-            ),
             SelectError::UnknownProvider(name) => {
                 return AgentError::UnknownProvider { name };
             }
@@ -541,6 +540,55 @@ impl RecipeService {
                 for variant in &recipe.variants {
                     out.push(entry(Some(variant)));
                 }
+            }
+        }
+        out
+    }
+
+    /// The recipes this node offers its mesh peers: one per recipe and provider that runs it,
+    /// with the variants listed on it. State, fit and support are this node's own.
+    ///
+    /// A recipe on a host-added provider is offered only while the node trusts its pinned
+    /// artifact and has the build loaded: a request from a peer never fetches or loads one.
+    pub fn offers(&self, providers: &ProviderMap) -> Vec<RecipeOffer> {
+        let snapshot = self.snapshot();
+        let mut out = Vec::new();
+        for found in snapshot.set.entries() {
+            let recipe = found.recipe;
+            let metadata = querymt_provider_common::parse_gguf_metadata(&recipe.model.model.path);
+            for target in self.targets_of(recipe, providers) {
+                if target.fact.host_added
+                    && (!target.fact.loaded || !target.pin.as_ref().is_some_and(|pin| pin.trusted))
+                {
+                    continue;
+                }
+                let Ok(options) =
+                    provider_options(recipe, None, target.fact.schema.as_ref(), &target.fact.name)
+                else {
+                    continue;
+                };
+                let Some(resolves_to) = options.get("model").and_then(Value::as_str) else {
+                    continue;
+                };
+                out.push(RecipeOffer {
+                    provider: target.fact.name.clone(),
+                    summary: self.summary(&found, None, &target),
+                    variants: recipe
+                        .variants
+                        .iter()
+                        .map(|v| RecipeVariantRef {
+                            id: v.id.clone(),
+                            name: v.name.clone(),
+                        })
+                        .collect(),
+                    resolves_to: resolves_to.to_string(),
+                    context_tokens: options
+                        .get("n_ctx")
+                        .and_then(Value::as_u64)
+                        .and_then(|tokens| u32::try_from(tokens).ok()),
+                    family: Some(metadata.family.clone()),
+                    quant: Some(metadata.quant.clone()),
+                });
             }
         }
         out
@@ -1819,16 +1867,137 @@ pub(crate) mod select_tests {
         assert_eq!(data["variants"], json!(["instruct"]));
     }
 
+    /// A route to a peer that answers the check of a recipe as told, and records what it was
+    /// asked.
+    struct PeerRoute {
+        answer: Result<(), AgentError>,
+        asked: Mutex<Vec<(String, String, String)>>,
+    }
+
+    #[async_trait::async_trait]
+    impl querymt_agent_kernel::extension::ProviderRoute for PeerRoute {
+        fn is_local_node(&self, node: Option<&str>) -> bool {
+            node == Some("local")
+        }
+        fn has_mesh(&self) -> bool {
+            true
+        }
+        fn fallback_enabled(&self) -> bool {
+            false
+        }
+        async fn build_on_node(
+            &self,
+            _: &querymt_agent_kernel::session::provider::ProviderRequest<'_>,
+        ) -> Option<
+            querymt_agent_kernel::session::error::SessionResult<
+                querymt_agent_kernel::session::provider::ProviderSnapshot,
+            >,
+        > {
+            None
+        }
+        async fn fallback(
+            &self,
+            _: &querymt_agent_kernel::session::provider::ProviderRequest<'_>,
+            _: &LLMError,
+        ) -> Option<
+            querymt_agent_kernel::session::error::SessionResult<
+                querymt_agent_kernel::session::provider::ProviderSnapshot,
+            >,
+        > {
+            None
+        }
+        async fn stored_principal(
+            &self,
+            _: &str,
+            _: &str,
+        ) -> Result<Arc<dyn querymt_agent_kernel::extension::TurnPrincipal>, AgentError> {
+            Err(AgentError::Internal("not used".into()))
+        }
+        async fn check_peer_recipe(
+            &self,
+            node: &str,
+            provider: &str,
+            model: &str,
+        ) -> Result<(), AgentError> {
+            self.asked
+                .lock()
+                .unwrap()
+                .push((node.into(), provider.into(), model.into()));
+            self.answer.clone()
+        }
+    }
+
+    fn peer_route(f: &Fx, answer: Result<(), AgentError>) -> Arc<PeerRoute> {
+        let route = Arc::new(PeerRoute {
+            answer,
+            asked: Mutex::default(),
+        });
+        f.config.provider.set_provider_route(route.clone());
+        route
+    }
+
     #[tokio::test]
-    async fn recipe_on_another_node() {
+    async fn recipe_on_another_node_that_offers_it() {
         let f = Fx::new().await;
-        ready(&f, "r", "");
+        // The recipe is not on this node: the peer decides.
+        let route = peer_route(&f, Ok(()));
+        f.select("llama_cpp/recipe:r@fast", Some("some-peer"))
+            .await
+            .unwrap();
+        let binding = f.bound().await.effective_model;
+        assert_eq!(binding.provider, "llama_cpp");
+        assert_eq!(binding.model, "recipe:r@fast");
+        assert_eq!(binding.provider_node_id.as_deref(), Some("some-peer"));
+        assert_eq!(
+            *route.asked.lock().unwrap(),
+            [(
+                "some-peer".into(),
+                "llama_cpp".into(),
+                "recipe:r@fast".into()
+            )]
+        );
+        // The session reports the recipe as its model, as a local one does.
+        assert_eq!(f.reported(&binding), Some("llama_cpp/recipe:r@fast"));
+    }
+
+    #[tokio::test]
+    async fn recipe_on_another_node_that_is_not_ready_there() {
+        let f = Fx::new().await;
+        let before = f.bound().await.effective_model;
+        peer_route(
+            &f,
+            Err(AgentError::ModelSelectionRejected {
+                message: "not downloaded on workstation".into(),
+                data: json!({"error": "recipe_not_downloaded", "recipe": "r", "node": "some-peer"}),
+            }),
+        );
         let data = rejection(
             f.select("llama_cpp/recipe:r", Some("some-peer"))
                 .await
                 .unwrap_err(),
         );
-        assert_eq!(data["error"], "recipe_local_only");
+        assert_eq!(data["error"], "recipe_not_downloaded");
+        assert_eq!(data["node"], "some-peer");
+        assert_eq!(
+            f.bound().await.effective_model,
+            before,
+            "the model is unchanged"
+        );
+        assert!(f.fixture.service.active_download().is_none());
+    }
+
+    #[tokio::test]
+    async fn recipe_on_another_node_without_a_route_to_peers() {
+        // A node that is not in a mesh has no route: the node is not reachable, not "local only".
+        let f = Fx::new().await;
+        let error = f
+            .select("llama_cpp/recipe:r", Some("some-peer"))
+            .await
+            .unwrap_err();
+        assert!(
+            matches!(error, AgentError::UnknownProvider { .. }),
+            "{error:?}"
+        );
     }
 
     #[tokio::test]

@@ -222,6 +222,11 @@ impl TurnEnv {
         self.session_handle.llm_config()
     }
 
+    /// The mesh node serving the session's pinned model (`None` for this node).
+    pub(crate) fn provider_node_id(&self) -> Option<&str> {
+        self.session_handle.provider_node_id()
+    }
+
     /// The turn-pinned execution config snapshot.
     pub(crate) fn execution_config(&self) -> Option<&SessionExecutionConfig> {
         self.session_handle.execution_config()
