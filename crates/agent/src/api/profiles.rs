@@ -63,7 +63,6 @@ impl AgentProfiles {
         self.manager.clone()
     }
 
-    #[expect(clippy::large_futures, reason = "baseline debt; split, do not copy")]
     pub async fn active_runtime(&self) -> anyhow::Result<Arc<ProfileRuntime>> {
         self.manager.active_runtime().await
     }
