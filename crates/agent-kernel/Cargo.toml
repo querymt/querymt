@@ -109,6 +109,8 @@ querymt-agent-services = { path = "../agent-services", features = ["test-support
 querymt-agent-session-core = { path = "../agent-session-core", features = ["test-support"] }
 rmcp = { version = "3.11", features = ["server", "transport-streamable-http-server"] }
 mockall.workspace = true
+# `tokio::time::{pause, advance}` and `start_paused` in the unit tests.
+tokio = { version = "1.0", features = ["test-util"] }
 env_logger = "0.11"
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }
 opentelemetry_sdk = { version = "0.33", features = ["trace", "metrics", "testing"] }
