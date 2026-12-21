@@ -16125,6 +16125,7 @@ dependencies = [
  "iroh-metrics",
  "iroh-relay",
  "jiff 0.2.38",
+ "jiff 1.0.2",
  "jsonschema",
  "kameo",
  "lazy_static",
