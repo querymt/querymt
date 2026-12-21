@@ -30,7 +30,7 @@ jobs:
     # internal `dashboard-ui` artifact), so the wasm is built once.
     needs: desktop-web
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 30
+    timeout-minutes: 90
 
     # This job has no rust-cache step on purpose. Nightly and release builds ran
     # one per target (28 entries of 1.5-2.8 GB) into the 10 GB repository cache,
@@ -354,7 +354,7 @@ jobs:
   desktop:
     name: Build QueryMT Desktop for ${{ matrix.target }}
     runs-on: ${{ matrix.platform }}
-    timeout-minutes: 30
+    timeout-minutes: 90
     strategy:
       fail-fast: false
       matrix:
@@ -424,7 +424,7 @@ jobs:
     name: Package QueryMT Desktop for ${{ matrix.target }}
     needs: [desktop, build]
     runs-on: ${{ matrix.platform }}
-    timeout-minutes: 30
+    timeout-minutes: 90
     strategy:
       fail-fast: false
       matrix:
