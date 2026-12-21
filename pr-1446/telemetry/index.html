@@ -2526,9 +2526,11 @@ every span, span event, log record and the resource pass an <strong>allowlist</s
 before they leave the process. Nothing is exported unless it is known to be safe,
 so new instrumentation cannot leak by accident. The filter does not run when
 <code>OTEL_EXPORTER_OTLP_ENDPOINT</code> points elsewhere: your own collector keeps full
-detail, which is meant for debugging. The desktop app decides this per signal:
-a signal whose own variable (<code>OTEL_EXPORTER_OTLP_TRACES_ENDPOINT</code>, ...) or the
-general one names <code>otel.query.mt</code> is filtered.</p>
+detail, which is meant for debugging. This is decided per signal, in the agent
+and in the desktop app alike: a signal whose own variable
+(<code>OTEL_EXPORTER_OTLP_TRACES_ENDPOINT</code>, ...) or the general one names
+<code>otel.query.mt</code> (with or without a scheme) is filtered. An empty variable counts
+as unset.</p>
 <table>
 <thead>
 <tr>
@@ -2762,6 +2764,11 @@ endpoint. You can redirect telemetry to your own collector by setting the
 <td><code>OTEL_EXPORTER_OTLP_ENDPOINT</code></td>
 <td><code>https://otel.query.mt</code></td>
 <td>OTLP collector endpoint (gRPC).</td>
+</tr>
+<tr>
+<td><code>OTEL_EXPORTER_OTLP_{TRACES,LOGS,METRICS}_ENDPOINT</code></td>
+<td><em>(unset)</em></td>
+<td>Collector for one signal; wins over <code>OTEL_EXPORTER_OTLP_ENDPOINT</code> for that signal.</td>
 </tr>
 <tr>
 <td><code>RUST_LOG</code></td>
