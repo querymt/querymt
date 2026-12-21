@@ -618,6 +618,17 @@
   
 </li>
         
+          <li class="md-nav__item">
+  <a href="#what-is-removed-before-export" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        What is removed before export
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
       </ul>
     </nav>
   
@@ -2195,7 +2206,7 @@ produces a tree of child spans describing every step that was executed.</p>
 </tr>
 <tr>
 <td><code>agent.tool.invoke</code></td>
-<td>Invoking a single tool (includes <code>source</code>: <code>builtin</code>, <code>mcp</code>, or <code>provider</code>)</td>
+<td>Invoking a single tool (includes <code>tool_source</code>: <code>builtin</code>, <code>mcp</code>, or <code>provider</code>)</td>
 </tr>
 <tr>
 <td><code>agent.tool.permission</code></td>
@@ -2497,16 +2508,86 @@ server-side measurements. Otelite reads <code>llm.time_to_first_token</code> for
 <li><strong>Session ID</strong> — identifies which session the work belongs to.</li>
 <li><strong>Timing fields</strong> — durations of sub-operations (e.g. <code>view_fetch_ms</code>, <code>remote_merge_ms</code>, <code>total_ms</code>).</li>
 <li><strong>Counts</strong> — e.g. <code>message_count</code>, <code>files_checked</code>, <code>duplicates_found</code>.</li>
-<li><strong>Tool source</strong> — whether a tool is <code>builtin</code>, <code>mcp</code>, or <code>provider</code>.</li>
+<li><strong>Tool source</strong> — <code>tool_source</code>: whether a tool is <code>builtin</code>, <code>mcp</code> or <code>provider</code> (<code>blocked</code> on <code>agent.tool.execute</code> when the call was refused).</li>
 <li><strong>Boolean flags</strong> — e.g. <code>is_error</code>, <code>granted</code>, <code>cache_hit</code>.</li>
 </ul>
 <div class="admonition important">
 <p class="admonition-title">Important</p>
 <p>The GenAI semantic attributes do not capture prompts, responses, tool
-arguments/results, file contents, or API keys. This is not a blanket privacy
-guarantee for preexisting diagnostic logs or span events: verbose logging
-can include payload previews, so use it only with appropriate data controls.</p>
+arguments/results, file contents, or API keys. Telemetry sent to
+<code>otel.query.mt</code> is additionally scrubbed (see
+<a href="#what-is-removed-before-export">What is removed before export</a>). Telemetry
+sent to your own collector is not scrubbed, and verbose logging there can
+include payload previews, so use it only with appropriate data controls.</p>
 </div>
+<h4 id="what-is-removed-before-export">What is removed before export</h4>
+<p>When the destination is QueryMT's own collector (<code>otel.query.mt</code>, the default),
+every span, span event, log record and the resource pass an <strong>allowlist</strong> filter
+before they leave the process. Nothing is exported unless it is known to be safe,
+so new instrumentation cannot leak by accident. The filter does not run when
+<code>OTEL_EXPORTER_OTLP_ENDPOINT</code> points elsewhere: your own collector keeps full
+detail, which is meant for debugging. This is decided per signal, in the agent
+and in the desktop app alike: a signal whose own variable
+(<code>OTEL_EXPORTER_OTLP_TRACES_ENDPOINT</code>, ...) or the general one names
+<code>otel.query.mt</code> (with or without a scheme) is filtered. An empty variable counts
+as unset.</p>
+<table>
+<thead>
+<tr>
+<th>Kept</th>
+<th>Removed or replaced</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Numbers and booleans (counts, sizes, durations, flags)</td>
+<td>Working directories, worktree and checkout paths, file paths and root directories</td>
+</tr>
+<tr>
+<td>Session, delegation and tool-call IDs (generated identifiers)</td>
+<td>Host name (<code>host.name</code> and the node-info <code>hostname</code>), peer labels and relay names</td>
+</tr>
+<tr>
+<td>Closed-vocabulary values (outcome, mode, operation, error type, RPC method)</td>
+<td>Error text: span error descriptions, <code>rpc.error</code>, <code>session.error</code>, exception messages</td>
+</tr>
+<tr>
+<td>Provider names and model names</td>
+<td>Local model files: a model that is a file path is exported as <code>local</code></td>
+</tr>
+<tr>
+<td>Names of the tools QueryMT ships (built-in, delegation, skill, repository and mesh tools)</td>
+<td>Other tool names (MCP tools, provider tools, tools an application adds) are exported as <code>other</code>; <code>execute_tool shell &lt;cmd&gt;</code> and <code>execute_tool skill &lt;name&gt;</code> lose the command and skill name</td>
+</tr>
+<tr>
+<td>Source location of log calls (relative paths)</td>
+<td>Absolute source paths are reduced to the file name</td>
+</tr>
+<tr>
+<td>Severity, timestamp, target and trace context of logs</td>
+<td>Log message bodies and the text of events recorded on spans (replaced by <code>log</code>)</td>
+</tr>
+<tr>
+<td>Resource: <code>service.name</code>, <code>service.version</code>, <code>service.instance.id</code>, <code>process.pid</code> and the SDK's <code>telemetry.sdk.*</code> values</td>
+<td>Every other resource attribute, including anything <code>OTEL_RESOURCE_ATTRIBUTES</code> adds (also under <code>service.*</code>)</td>
+</tr>
+<tr>
+<td></td>
+<td>Hook, MCP server and agent names, function and symbol names from the code index, the desktop app's agent endpoint</td>
+</tr>
+</tbody>
+</table>
+<p>MCP logins are exported with provider <code>mcp</code>, without the server name. Metric
+labels (<code>tool</code>, <code>gen_ai.request.model</code>, <code>gen_ai.provider.name</code>) follow the same
+rules.</p>
+<p>Each span and log record that lost something carries the integer attribute
+<code>qmt.telemetry.scrubbed</code>: how many values were removed or replaced, counting a
+rewritten span or event name, a value replaced by <code>other</code> or <code>local</code>, each
+dropped element of a list, and a log body or event name. A backend can tell
+that data was withheld without seeing it; a record without it lost nothing. Invite ids and membership tokens are
+never recorded in spans, for any destination.</p>
+<p>The desktop app (<code>querymt-gpui</code>) applies the same filter, from the same crate
+(<code>querymt-telemetry-scrub</code>), when its usage data choice sends to <code>otel.query.mt</code>.</p>
 <h3 id="metrics">Metrics</h3>
 <p>The agent exports counters and histograms through the same OTLP endpoint as traces and
 logs (periodic export; <code>QMT_NO_TELEMETRY</code> disables them as well).</p>
@@ -2611,6 +2692,10 @@ alongside traces. These include operational events such as:</p>
 <p>At the default level (<code>info</code>) logs are limited to high-level operational
 events. Lowering the level to <code>debug</code> or <code>trace</code> will include more verbose
 output such as streaming-chunk sizes and abbreviated tool-result previews.</p>
+<p>Logs sent to <code>otel.query.mt</code> have <strong>no message body</strong>: only severity, time,
+target, trace context and allowlisted structured fields (see
+<a href="#what-is-removed-before-export">What is removed before export</a>). Logs sent to
+your own collector are complete.</p>
 <h3 id="payload-metadata">Payload metadata</h3>
 <p>Every telemetry payload includes:</p>
 <table>
@@ -2631,6 +2716,16 @@ output such as streaming-chunk sizes and abbreviated tool-result previews.</p>
 <td>Service version</td>
 <td>Build version at compile time</td>
 <td>Build version at compile time</td>
+</tr>
+<tr>
+<td>Instance ID, process ID</td>
+<td>Random per process, PID</td>
+<td>Random per process, PID</td>
+</tr>
+<tr>
+<td>Host name</td>
+<td>Own collector only</td>
+<td>Own collector only</td>
 </tr>
 </tbody>
 </table>
@@ -2669,6 +2764,11 @@ endpoint. You can redirect telemetry to your own collector by setting the
 <td><code>OTEL_EXPORTER_OTLP_ENDPOINT</code></td>
 <td><code>https://otel.query.mt</code></td>
 <td>OTLP collector endpoint (gRPC).</td>
+</tr>
+<tr>
+<td><code>OTEL_EXPORTER_OTLP_{TRACES,LOGS,METRICS}_ENDPOINT</code></td>
+<td><em>(unset)</em></td>
+<td>Collector for one signal; wins over <code>OTEL_EXPORTER_OTLP_ENDPOINT</code> for that signal.</td>
 </tr>
 <tr>
 <td><code>RUST_LOG</code></td>
