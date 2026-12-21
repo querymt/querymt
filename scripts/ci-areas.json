@@ -258,6 +258,7 @@
       "packages": [
         "querymt-utils",
         "querymt-service-client",
+        "querymt-telemetry-scrub",
         "querymt-cli"
       ],
       "paths": [
