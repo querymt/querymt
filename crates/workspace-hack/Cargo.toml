@@ -84,7 +84,8 @@ indexmap = { version = "2", features = ["serde"] }
 iroh = { version = "1", default-features = false, features = ["metrics", "tls-ring"] }
 iroh-metrics = { version = "1", default-features = false, features = ["service"] }
 iroh-relay = { version = "1", default-features = false, features = ["server"] }
-jiff = { version = "0.2", features = ["serde"] }
+jiff-6f8ce4dd05d13bba = { package = "jiff", version = "0.2", features = ["serde"] }
+jiff-dff4ba8e3ae991db = { package = "jiff", version = "1", default-features = false, features = ["serde", "std"] }
 jsonschema = { version = "0.61" }
 kameo = { version = "0.22", features = ["remote"] }
 lazy_static = { version = "1", default-features = false, features = ["spin_no_std"] }
@@ -279,7 +280,6 @@ tower-http = { version = "0.6", default-features = false, features = ["decompres
 [target.aarch64-apple-darwin.build-dependencies]
 bitflags = { version = "2", default-features = false, features = ["std"] }
 errno = { version = "0.3" }
-getrandom-468e82937335b1c9 = { package = "getrandom", version = "0.3", default-features = false, features = ["std"] }
 libc = { version = "0.2", features = ["extra_traits"] }
 once_cell = { version = "1", default-features = false, features = ["critical-section"] }
 portable-atomic = { version = "1", features = ["serde"] }
@@ -314,7 +314,6 @@ tower-http = { version = "0.6", default-features = false, features = ["decompres
 [target.x86_64-unknown-linux-gnu.build-dependencies]
 bitflags = { version = "2", default-features = false, features = ["std"] }
 crossbeam-utils = { version = "0.8" }
-getrandom-468e82937335b1c9 = { package = "getrandom", version = "0.3", default-features = false, features = ["std"] }
 libc = { version = "0.2", features = ["extra_traits"] }
 linux-raw-sys = { version = "0.12", default-features = false, features = ["auxvec", "elf", "errno", "general", "if_ether", "ioctl", "net", "netlink", "no_std", "prctl", "xdp"] }
 once_cell = { version = "1", default-features = false, features = ["critical-section"] }
