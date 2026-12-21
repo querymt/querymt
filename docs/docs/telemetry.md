@@ -62,7 +62,7 @@ produces a tree of child spans describing every step that was executed.
 | Span name | Description |
 |---|---|
 | `agent.tool.execute` | Executing a single tool call (exported as `execute_tool {tool}`) |
-| `agent.tool.invoke` | Invoking a single tool (includes `source`: `builtin`, `mcp`, or `provider`) |
+| `agent.tool.invoke` | Invoking a single tool (includes `tool_source`: `builtin`, `mcp`, or `provider`) |
 | `agent.tool.permission` | Evaluating tool permissions |
 | `agent.tool.permission_wait` | Waiting for user permission |
 | `agent.tool.side_effects` | Processing tool side-effects (debug level) |
@@ -210,7 +210,7 @@ Spans may carry lightweight metadata such as:
 - **Session ID** — identifies which session the work belongs to.
 - **Timing fields** — durations of sub-operations (e.g. `view_fetch_ms`, `remote_merge_ms`, `total_ms`).
 - **Counts** — e.g. `message_count`, `files_checked`, `duplicates_found`.
-- **Tool source** — whether a tool is `builtin`, `mcp`, or `provider`.
+- **Tool source** — `tool_source`: whether a tool is `builtin`, `mcp` or `provider` (`blocked` on `agent.tool.execute` when the call was refused).
 - **Boolean flags** — e.g. `is_error`, `granted`, `cache_hit`.
 
 !!! important
@@ -228,7 +228,9 @@ every span, span event, log record and the resource pass an **allowlist** filter
 before they leave the process. Nothing is exported unless it is known to be safe,
 so new instrumentation cannot leak by accident. The filter does not run when
 `OTEL_EXPORTER_OTLP_ENDPOINT` points elsewhere: your own collector keeps full
-detail, which is meant for debugging.
+detail, which is meant for debugging. The desktop app decides this per signal:
+a signal whose own variable (`OTEL_EXPORTER_OTLP_TRACES_ENDPOINT`, ...) or the
+general one names `otel.query.mt` is filtered.
 
 | Kept | Removed or replaced |
 |---|---|
@@ -236,9 +238,10 @@ detail, which is meant for debugging.
 | Session, delegation and tool-call IDs (generated identifiers) | Host name (`host.name` and the node-info `hostname`), peer labels and relay names |
 | Closed-vocabulary values (outcome, mode, operation, error type, RPC method) | Error text: span error descriptions, `rpc.error`, `session.error`, exception messages |
 | Provider names and model names | Local model files: a model that is a file path is exported as `local` |
-| Built-in tool names | Other tool names (for example MCP tools) are exported as `other`; `execute_tool shell <cmd>` and `execute_tool skill <name>` lose the command and skill name |
+| Names of the tools QueryMT ships (built-in, delegation, skill, repository and mesh tools) | Other tool names (MCP tools, provider tools, tools an application adds) are exported as `other`; `execute_tool shell <cmd>` and `execute_tool skill <name>` lose the command and skill name |
 | Source location of log calls (relative paths) | Absolute source paths are reduced to the file name |
 | Severity, timestamp, target and trace context of logs | Log message bodies and the text of events recorded on spans (replaced by `log`) |
+| Resource: `service.name`, `service.version`, `service.instance.id`, `process.pid` and the SDK's `telemetry.sdk.*` values | Every other resource attribute, including anything `OTEL_RESOURCE_ATTRIBUTES` adds (also under `service.*`) |
 | | Hook, MCP server and agent names, function and symbol names from the code index, the desktop app's agent endpoint |
 
 MCP logins are exported with provider `mcp`, without the server name. Metric
@@ -246,8 +249,10 @@ labels (`tool`, `gen_ai.request.model`, `gen_ai.provider.name`) follow the same
 rules.
 
 Each span and log record that lost something carries the integer attribute
-`qmt.telemetry.scrubbed` (how many values were removed), so a backend can tell
-that data was withheld without seeing it. Invite ids and membership tokens are
+`qmt.telemetry.scrubbed`: how many values were removed or replaced, counting a
+rewritten span or event name, a value replaced by `other` or `local`, each
+dropped element of a list, and a log body or event name. A backend can tell
+that data was withheld without seeing it; a record without it lost nothing. Invite ids and membership tokens are
 never recorded in spans, for any destination.
 
 The desktop app (`querymt-gpui`) applies the same filter, from the same crate

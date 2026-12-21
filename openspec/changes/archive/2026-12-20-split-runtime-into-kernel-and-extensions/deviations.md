@@ -2,7 +2,7 @@
 
 ### Index of entries
 
-Entries that are open or decided and not built stay in this file, with DEV-145 (live until task 9.6); every closed entry is in deviations-archive.md, unchanged and in its original order (entries closed since the last archive commit, DEV-126, DEV-128, DEV-140, DEV-149, DEV-150 and DEV-160 onward, stay here until the next one). Highest id: DEV-254 (DEV-200 is taken by an archived entry; the highest sequential id is DEV-254; the next free id is DEV-255). Whole-change review at `e6e28de59`: every entry is `resolved` or `accepted`; the index rows below agree with the entries' status lines. DEV-252 was opened after that review by the change `merge-runtime-split-into-dev` and closed at its stage 6 (final figure 49903). DEV-254 was opened and closed by #1422 (images a tool reads, 49667).
+Entries that are open or decided and not built stay in this file, with DEV-145 (live until task 9.6); every closed entry is in deviations-archive.md, unchanged and in its original order (entries closed since the last archive commit, DEV-126, DEV-128, DEV-140, DEV-149, DEV-150 and DEV-160 onward, stay here until the next one). Highest id: DEV-255 (DEV-200 is taken by an archived entry; the highest sequential id is DEV-255; the next free id is DEV-256). Whole-change review at `e6e28de59`: every entry is `resolved` or `accepted`; the index rows below agree with the entries' status lines. DEV-252 was opened after that review by the change `merge-runtime-split-into-dev` and closed at its stage 6 (final figure 49903). DEV-254 was opened and closed by #1422 (images a tool reads, 49667).
 
 | DEV | Title | Status | File |
 |---|---|---|---|

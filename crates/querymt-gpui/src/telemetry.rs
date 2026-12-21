@@ -12,6 +12,10 @@
 //!   turning it on later applies at the next start.
 //! - **`OTEL_EXPORTER_OTLP_ENDPOINT` set**: to that collector instead, in full
 //!   detail, whatever the usage data choice says (a developer's own collector).
+//!   A signal's own variable (`OTEL_EXPORTER_OTLP_TRACES_ENDPOINT`, ...) wins
+//!   for that signal, as in the OTLP exporters. Each signal is scrubbed by where
+//!   it actually goes: one that resolves to `otel.query.mt` is scrubbed and
+//!   governed by the usage data choice like the default (see [`routes`]).
 //! - **`QMT_NO_TELEMETRY` set**, or the choice off or not made yet: nowhere.
 //!
 //! Difference from QueryMT: **a dedicated one-thread Tokio runtime** hosts the
@@ -123,6 +127,49 @@ mod native {
         Developer(String),
     }
 
+    /// The collector one signal (traces, logs or metrics) is sent to.
+    #[derive(Clone, Debug, PartialEq, Eq)]
+    pub struct Route {
+        pub endpoint: String,
+        /// The collector is `otel.query.mt`: the signal is scrubbed.
+        pub scrub: bool,
+    }
+
+    impl Route {
+        fn to(endpoint: String) -> Self {
+            let scrub = querymt_telemetry_scrub::is_querymt_endpoint(&endpoint);
+            Self { endpoint, scrub }
+        }
+    }
+
+    /// The routes of traces, logs and metrics for `destination`, resolved as
+    /// the OTLP exporters resolve them: a signal's own variable
+    /// (`OTEL_EXPORTER_OTLP_TRACES_ENDPOINT`, ...) before the general one.
+    /// `var` reads one environment variable. Each route is scrubbed by where it
+    /// goes, so an own collector that is `otel.query.mt`, for every signal or
+    /// one, is scrubbed like the default. `None` when nothing is exported.
+    pub fn routes(
+        destination: &Destination,
+        var: impl Fn(&str) -> Option<String>,
+    ) -> Option<[Route; 3]> {
+        let general = match destination {
+            Destination::Off => return None,
+            Destination::QueryMt => {
+                return Some([(); 3].map(|()| Route {
+                    endpoint: crate::usage_data::OTLP_ENDPOINT.to_owned(),
+                    scrub: true,
+                }));
+            }
+            Destination::Developer(endpoint) => endpoint,
+        };
+        Some(["TRACES", "LOGS", "METRICS"].map(|signal| {
+            let endpoint = var(&format!("OTEL_EXPORTER_OTLP_{signal}_ENDPOINT"))
+                .filter(|e| !e.trim().is_empty())
+                .unwrap_or_else(|| general.clone());
+            Route::to(endpoint)
+        }))
+    }
+
     /// `no_telemetry`: `QMT_NO_TELEMETRY` is set. `own_endpoint`:
     /// `OTEL_EXPORTER_OTLP_ENDPOINT`. `usage_data`: the effective usage data
     /// choice (already off when the environment forbids it).
@@ -205,15 +252,14 @@ mod native {
             std::env::var("OTEL_EXPORTER_OTLP_ENDPOINT").ok(),
             usage_data,
         );
-        let to_querymt = destination == Destination::QueryMt;
-        let endpoint = match &destination {
-            Destination::Off => None,
-            Destination::QueryMt => Some(crate::usage_data::OTLP_ENDPOINT.to_owned()),
-            Destination::Developer(endpoint) => Some(endpoint.clone()),
-        };
-        let providers = endpoint
+        let routes = routes(&destination, |name| std::env::var(name).ok());
+        // Any signal sent to `otel.query.mt` puts the export under the usage
+        // data choice, whichever variable named the collector.
+        let to_querymt = routes
             .as_ref()
-            .map(|endpoint| build_providers(to_querymt.then_some(endpoint.as_str()), to_querymt));
+            .is_some_and(|routes| routes.iter().any(|route| route.scrub));
+        let endpoint = routes.as_ref().map(|[traces, ..]| traces.endpoint.clone());
+        let providers = routes.as_ref().map(build_providers);
         if let Some(Ok(Providers { tracer, logger, .. })) = &providers {
             let level = std::env::var("QMT_TELEMETRY_LEVEL").unwrap_or_else(|_| "info".into());
             // The usage data choice is checked on every event, so turning it
@@ -255,19 +301,18 @@ mod native {
         opentelemetry::global::set_meter_provider(providers.meter.clone());
         *slot = Some(providers);
         TO_QUERYMT.store(to_querymt, Ordering::Relaxed);
-        CHOICE.store(true, Ordering::Relaxed);
+        CHOICE.store(usage_data, Ordering::Relaxed);
         ENABLED.store(true, Ordering::Relaxed);
         tracing::info!(endpoint = %endpoint, "OTLP telemetry initialized");
         Some(endpoint)
     }
 
-    /// `endpoint`: the collector to send to; `None` leaves it to the
-    /// exporters, which read `OTEL_EXPORTER_OTLP_ENDPOINT` themselves. `scrub`:
-    /// the destination is `otel.query.mt`, so spans, logs and the resource are
-    /// scrubbed (see `querymt_telemetry_scrub`); a developer's own collector
-    /// gets full detail.
-    fn build_providers(endpoint: Option<&str>, scrub: bool) -> Result<Providers, String> {
-        querymt_telemetry_scrub::set_active(scrub);
+    /// One exporter per signal, each sent to its route's collector. A route
+    /// to `otel.query.mt` scrubs that signal and its resource (see
+    /// `querymt_telemetry_scrub`); a developer's own collector gets full detail.
+    fn build_providers([traces, logs, metrics]: &[Route; 3]) -> Result<Providers, String> {
+        // Metric labels cannot be rewritten at the exporter; call sites ask this flag.
+        querymt_telemetry_scrub::set_active(metrics.scrub);
         use opentelemetry_otlp::{WithExportConfig as _, WithTonicConfig as _};
         // tonic spawns each channel's connection worker on the runtime that is
         // current when the exporter is built; the SDK's export threads then
@@ -280,34 +325,37 @@ mod native {
             .map_err(|e| e.to_string())?;
         let guard = runtime.enter();
         let tls = || tonic::transport::ClientTlsConfig::new().with_enabled_roots();
-        let mut spans = opentelemetry_otlp::SpanExporter::builder().with_tonic();
-        let mut logs = opentelemetry_otlp::LogExporter::builder().with_tonic();
-        let mut metrics = opentelemetry_otlp::MetricExporter::builder().with_tonic();
-        if let Some(endpoint) = endpoint {
-            spans = spans.with_endpoint(endpoint);
-            logs = logs.with_endpoint(endpoint);
-            metrics = metrics.with_endpoint(endpoint);
-        }
-        let spans = spans
+        // The endpoint is always explicit, so no exporter reads another
+        // variable than the route was resolved from.
+        let spans = opentelemetry_otlp::SpanExporter::builder()
+            .with_tonic()
+            .with_endpoint(traces.endpoint.clone())
             .with_tls_config(tls())
             .build()
             .map_err(|e| e.to_string())?;
-        let logs = logs
+        let log_exporter = opentelemetry_otlp::LogExporter::builder()
+            .with_tonic()
+            .with_endpoint(logs.endpoint.clone())
             .with_tls_config(tls())
             .build()
             .map_err(|e| e.to_string())?;
-        let metrics = metrics
+        let metric_exporter = opentelemetry_otlp::MetricExporter::builder()
+            .with_tonic()
+            .with_endpoint(metrics.endpoint.clone())
             .with_tls_config(tls())
             .build()
             .map_err(|e| e.to_string())?;
         drop(guard);
-        let resource = if scrub {
-            querymt_telemetry_scrub::scrub_resource(&resource())
-        } else {
-            resource()
+        let full = resource();
+        let resource = |route: &Route| {
+            if route.scrub {
+                querymt_telemetry_scrub::scrub_resource(&full)
+            } else {
+                full.clone()
+            }
         };
-        let tracer = SdkTracerProvider::builder().with_resource(resource.clone());
-        let tracer = if scrub {
+        let tracer = SdkTracerProvider::builder().with_resource(resource(traces));
+        let tracer = if traces.scrub {
             tracer
                 .with_batch_exporter(querymt_telemetry_scrub::ScrubbingSpanExporter::new(spans))
                 .build()
@@ -315,20 +363,20 @@ mod native {
             tracer.with_batch_exporter(spans).build()
         };
         let logger = SdkLoggerProvider::builder()
-            .with_resource(resource.clone())
+            .with_resource(resource(logs))
             // Normalize before the batch processor clones the record.
             .with_log_processor(EventTimestampProcessor);
-        let logger = if scrub {
+        let logger = if logs.scrub {
             logger.with_log_processor(querymt_telemetry_scrub::ScrubbingLogProcessor::new())
         } else {
             logger
         };
         Ok(Providers {
             tracer,
-            logger: logger.with_batch_exporter(logs).build(),
+            logger: logger.with_batch_exporter(log_exporter).build(),
             meter: SdkMeterProvider::builder()
-                .with_resource(resource)
-                .with_periodic_exporter(metrics)
+                .with_resource(resource(metrics))
+                .with_periodic_exporter(metric_exporter)
                 .build(),
             _runtime: runtime,
         })
@@ -547,6 +595,49 @@ mod native {
         fn the_environment_switch_stops_everything() {
             assert_eq!(destination(true, own(), true), Destination::Off);
             assert_eq!(destination(true, None, true), Destination::Off);
+        }
+
+        fn route(endpoint: &str, scrub: bool) -> Route {
+            Route {
+                endpoint: endpoint.into(),
+                scrub,
+            }
+        }
+
+        #[test]
+        fn each_signal_is_scrubbed_by_the_collector_it_goes_to() {
+            let none = |_: &str| None;
+            assert_eq!(routes(&Destination::Off, none), None);
+            let hosted = route(crate::usage_data::OTLP_ENDPOINT, true);
+            assert_eq!(
+                routes(&Destination::QueryMt, none),
+                Some([hosted.clone(), hosted.clone(), hosted])
+            );
+
+            let local = route("http://localhost:4317", false);
+            let developer = Destination::Developer("http://localhost:4317".into());
+            assert_eq!(
+                routes(&developer, none),
+                Some([local.clone(), local.clone(), local.clone()])
+            );
+
+            // An own collector that is `otel.query.mt` is scrubbed.
+            let own_hosted = Destination::Developer("https://otel.query.mt".into());
+            let scrubbed = route("https://otel.query.mt", true);
+            assert_eq!(
+                routes(&own_hosted, none),
+                Some([scrubbed.clone(), scrubbed.clone(), scrubbed.clone()])
+            );
+
+            // A signal's own variable wins for that signal only.
+            let traces_hosted = |name: &str| {
+                (name == "OTEL_EXPORTER_OTLP_TRACES_ENDPOINT")
+                    .then(|| "https://otel.query.mt".to_owned())
+            };
+            assert_eq!(
+                routes(&developer, traces_hosted),
+                Some([scrubbed, local.clone(), local])
+            );
         }
 
         #[test]

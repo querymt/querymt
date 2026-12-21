@@ -15136,6 +15136,7 @@ dependencies = [
  "querymt-agent-sqlite",
  "querymt-agent-worktree",
  "querymt-remote",
+ "querymt-telemetry-scrub",
  "querymt-workspace-hack",
  "rmcp",
  "rusqlite",

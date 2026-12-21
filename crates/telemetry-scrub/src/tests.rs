@@ -17,6 +17,12 @@ const PRIVATE: &[&str] = &[
     "alice-mbp",
 ];
 
+/// The QueryMT tool names these tests expect to be kept. The registry is
+/// process-wide and only grows, so registering in every test is harmless.
+fn register_tools() {
+    register_tool_names(["read_tool", "shell", "skill"]);
+}
+
 fn assert_clean(dump: &str) {
     for marker in PRIVATE {
         assert!(!dump.contains(marker), "`{marker}` leaked into: {dump}");
@@ -88,7 +94,8 @@ fn string_policy() {
         assert_eq!(scrub_str("model", path), Some("local".into()), "{path}");
     }
 
-    // Tools: built-ins stay, everything else is `other`.
+    // Tools: registered names stay, everything else is `other`.
+    register_tools();
     assert_eq!(
         scrub_str("tool_name", "read_tool"),
         Some("read_tool".into())
@@ -117,7 +124,75 @@ fn string_policy() {
 }
 
 #[test]
+fn tool_source_is_a_fixed_set_and_a_bare_source_is_dropped() {
+    for kind in ["builtin", "mcp", "provider", "blocked"] {
+        assert_eq!(scrub_str("tool_source", kind), Some(kind.into()));
+    }
+    assert_eq!(scrub_str("tool_source", "alice-mbp"), None);
+    // `source` means different things at different call sites (the mesh logs a
+    // peer's label under it), so it has no rule.
+    assert_eq!(scrub_str("source", "builtin"), None);
+
+    let mut attributes = vec![
+        KeyValue::new("source", "alice-mbp"),
+        KeyValue::new("tool_source", "mcp"),
+    ];
+    assert_eq!(scrub_attributes(&mut attributes), 1);
+    assert_eq!(attributes, [KeyValue::new("tool_source", "mcp")]);
+}
+
+#[test]
+fn only_registered_tool_names_are_kept() {
+    assert!(!is_registered_tool("route_delegation_to_peer_test_only"));
+    assert_eq!(
+        scrub_str("tool", "route_delegation_to_peer_test_only"),
+        Some("other".into())
+    );
+    register_tool_names(["route_delegation_to_peer_test_only"]);
+    assert!(is_registered_tool("route_delegation_to_peer_test_only"));
+    assert_eq!(
+        scrub_str("tool", "route_delegation_to_peer_test_only"),
+        Some("route_delegation_to_peer_test_only".into())
+    );
+}
+
+#[test]
+fn every_lost_value_is_counted_and_kept_values_are_not() {
+    register_tools();
+    let mut untouched = vec![
+        KeyValue::new("mode", "build"),
+        KeyValue::new("tool", "shell"),
+        KeyValue::new("count", 3_i64),
+    ];
+    assert_eq!(scrub_attributes(&mut untouched), 0);
+    assert_eq!(untouched.len(), 3);
+
+    let mut changed = vec![
+        // Replaced by `other`: one.
+        KeyValue::new("tool", "my-company-mcp__query"),
+        // One element of two dropped: one, and the array stays.
+        KeyValue::new(
+            "mode",
+            Value::Array(Array::String(vec!["build".into(), "two words".into()])),
+        ),
+    ];
+    assert_eq!(scrub_attributes(&mut changed), 2);
+    assert_eq!(changed.len(), 2);
+
+    // Nested log lists count each dropped element.
+    let mut removed = 0;
+    let list = AnyValue::ListAny(Box::new(vec![
+        AnyValue::String("build".into()),
+        AnyValue::ListAny(Box::new(vec![AnyValue::String("/Users/alice".into())])),
+        AnyValue::Bytes(Box::new(vec![1])),
+    ]));
+    assert!(scrub_any("mode", &list, &mut removed).is_some());
+    assert_eq!(removed, 2);
+}
+
+#[test]
 fn span_names_are_rebuilt_from_safe_parts() {
+    register_tools();
     assert_eq!(scrub_span_name("agent.tool.invoke"), "agent.tool.invoke");
     assert_eq!(scrub_span_name("invoke_agent"), "invoke_agent");
     assert_eq!(scrub_span_name("chat gpt-5"), "chat gpt-5");
@@ -148,6 +223,49 @@ fn span_names_are_rebuilt_from_safe_parts() {
 }
 
 #[test]
+fn resource_keeps_only_the_fields_querymt_sets() {
+    let resource = Resource::builder_empty()
+        .with_attributes([
+            KeyValue::new("service.name", "qmtcode"),
+            KeyValue::new("service.version", "0.4.1"),
+            KeyValue::new("telemetry.sdk.name", "opentelemetry"),
+            KeyValue::new("telemetry.sdk.language", "rust"),
+            KeyValue::new("telemetry.sdk.version", "0.33.1"),
+            // What `OTEL_RESOURCE_ATTRIBUTES` can add, in the same namespaces.
+            KeyValue::new("service.namespace", "alice-mbp"),
+            KeyValue::new("telemetry.sdk.deployment", "secret-project"),
+            KeyValue::new("deployment.environment", "secret-project"),
+        ])
+        .build();
+    let scrubbed = scrub_resource(&resource);
+    let mut keys: Vec<String> = scrubbed
+        .iter()
+        .map(|(k, _)| k.as_str().to_owned())
+        .collect();
+    keys.sort();
+    assert_eq!(
+        keys,
+        [
+            "service.name",
+            "service.version",
+            "telemetry.sdk.language",
+            "telemetry.sdk.name",
+            "telemetry.sdk.version",
+        ]
+    );
+    assert_clean(&format!("{scrubbed:?}"));
+
+    // A known key with a value QueryMT never sets is dropped too.
+    let overridden = Resource::builder_empty()
+        .with_attributes([
+            KeyValue::new("telemetry.sdk.name", "alice-mbp"),
+            KeyValue::new("service.version", "secret-project"),
+        ])
+        .build();
+    assert_eq!(scrub_resource(&overridden).len(), 0);
+}
+
+#[test]
 fn resource_drops_the_host_name() {
     let resource = Resource::builder_empty()
         .with_attributes([
@@ -173,6 +291,7 @@ fn resource_drops_the_host_name() {
 
 #[test]
 fn exported_spans_carry_no_private_text() {
+    register_tools();
     let exporter = InMemorySpanExporter::default();
     let provider = SdkTracerProvider::builder()
         .with_simple_exporter(ScrubbingSpanExporter::new(exporter.clone()))
@@ -193,7 +312,7 @@ fn exported_spans_carry_no_private_text() {
             otel.status_code = "error",
             otel.status_description = "failed reading /Users/alice/secret-project",
         );
-        let _prompt = prompt.enter();
+        let entered = prompt.enter();
 
         let chat = tracing::info_span!(
             "agent.transition.call_llm",
@@ -218,10 +337,29 @@ fn exported_spans_carry_no_private_text() {
             "reading /Users/alice/secret-project"
         );
         tracing::error!(error = "do-not-leak", "request failed for alice");
+        drop(entered);
+
+        // Untouched: no marker. Only the name rewritten: marked.
+        drop(tracing::info_span!("agent.clean", session_id = "sess-1").entered());
+        drop(tracing::info_span!("agent.renamed", otel.name = "reading /Users/alice").entered());
     });
     provider.force_flush().unwrap();
 
     let spans = exporter.get_finished_spans().unwrap();
+    let marker = |name: &str| {
+        let span = spans.iter().find(|s| s.name == name).unwrap();
+        span.attributes
+            .iter()
+            .find(|kv| kv.key.as_str() == SCRUBBED_ATTRIBUTE)
+            .map(|kv| kv.value.clone())
+    };
+    assert_eq!(marker("agent.clean"), None);
+    assert_eq!(marker("span"), Some(Value::I64(1)));
+    let spans: Vec<_> = spans
+        .iter()
+        .filter(|s| s.name != "agent.clean" && s.name != "span")
+        .cloned()
+        .collect();
     assert_eq!(spans.len(), 3);
     let dump = format!("{spans:?}");
     assert_clean(&dump);

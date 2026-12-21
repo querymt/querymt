@@ -12,13 +12,16 @@
 //! - numbers and booleans pass;
 //! - a string passes only for a key with a rule (see `rule`), and only when the
 //!   value has the expected shape (an identifier, a short token, a model name
-//!   that is not a file path, a built-in tool name, ...);
+//!   that is not a file path, a tool name registered with
+//!   [`register_tool_names`], ...);
 //! - span and event names are rebuilt from static parts: `chat {model}` and
 //!   `execute_tool {tool}` keep the name only when it is safe;
 //! - event names (the text of a `tracing` event), error descriptions and log
 //!   bodies are dropped;
-//! - the number of dropped values is recorded as `qmt.telemetry.scrubbed`, so a
-//!   backend can see that something was removed without seeing what.
+//! - the number of values dropped or replaced (names included) is recorded as
+//!   `qmt.telemetry.scrubbed`, so a backend can see that something was
+//!   withheld without seeing what;
+//! - the resource keeps only the fields QueryMT sets itself.
 //!
 //! Which destination gets scrubbed is the caller's decision;
 //! [`is_querymt_endpoint`] answers it for an OTLP endpoint URL.
@@ -26,8 +29,8 @@
 use std::borrow::Cow;
 use std::collections::HashSet;
 use std::fmt;
-use std::sync::OnceLock;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{OnceLock, PoisonError, RwLock};
 use std::time::Duration;
 
 use opentelemetry::logs::{AnyValue, LogRecord as _, Logger as _, LoggerProvider as _};
@@ -38,7 +41,7 @@ use opentelemetry_sdk::error::OTelSdkResult;
 use opentelemetry_sdk::logs::{LogProcessor, SdkLogRecord, SdkLogger, SdkLoggerProvider};
 use opentelemetry_sdk::trace::{SpanData, SpanExporter};
 
-/// Attribute that counts the values removed from a span or log record.
+/// Attribute that counts the values removed or replaced in a span or log record.
 pub const SCRUBBED_ATTRIBUTE: &str = "qmt.telemetry.scrubbed";
 
 /// Whether `endpoint` is QueryMT's own collector (`otel.query.mt`).
@@ -65,9 +68,11 @@ enum Rule {
     Id,
     /// A short token from a closed vocabulary (an outcome, an operation, ...).
     Vocab,
+    /// One of the listed values; anything else is dropped.
+    OneOf(&'static [&'static str]),
     /// A model name, unless it is a path to a local file.
     Model,
-    /// A tool name: built-in names verbatim, anything else is `other`.
+    /// A tool name: registered names verbatim, anything else is `other`.
     Tool,
     /// A provider name; `mcp:<server>` is reduced to `mcp`.
     Provider,
@@ -110,8 +115,6 @@ const VOCAB_KEYS: &[&str] = &[
     "finish_reason",
     "rpc.system.name",
     "rpc.method",
-    "source",
-    "tool_source",
     "strategy",
     "outcome",
     "operation",
@@ -153,66 +156,43 @@ const VOCAB_KEYS: &[&str] = &[
     "code.module.name",
 ];
 
-/// Built-in tool names, exported verbatim. Anything else (an MCP server's tool,
-/// a provider-defined tool) is reported as `other`. The agent crates test that
-/// every built-in tool is listed here.
-pub const KNOWN_TOOL_NAMES: &[&str] = &[
-    "accept_delegation_result",
-    "browse",
-    "complete_task",
-    "create_task",
-    "delegate",
-    "delete_file",
-    "edit",
-    "find_symbol_references",
-    "get_function",
-    "get_symbol",
-    "glob",
-    "index",
-    "knowledge_consolidate",
-    "knowledge_ingest",
-    "knowledge_list_unconsolidated",
-    "knowledge_query",
-    "knowledge_stats",
-    "language_query",
-    "ls",
-    "mdq",
-    "multiedit",
-    "question",
-    "read_task",
-    "read_tool",
-    "replace_symbol",
-    "repo_knowledge_get",
-    "repo_knowledge_list",
-    "repo_knowledge_query",
-    "repo_knowledge_stats",
-    "search_text",
-    "session_history",
-    "shell",
-    "skill",
-    "todoread",
-    "todowrite",
-    "update_task",
-    "web_fetch",
-    "write_file",
-];
-
 fn rule(key: &str) -> Rule {
     match key {
         "gen_ai.request.model" | "gen_ai.response.model" | "model" => Rule::Model,
         "tool_name" | "gen_ai.tool.name" | "tool" => Rule::Tool,
         "provider" | "provider_id" => Rule::Provider,
         "code.filepath" | "code.file.path" => Rule::SourcePath,
+        // What kind of tool ran. A bare `source` is not kept: call sites use
+        // that name for unrelated values (a mesh peer's label).
+        "tool_source" => Rule::OneOf(&["builtin", "mcp", "provider", "blocked"]),
         k if ID_KEYS.contains(&k) => Rule::Id,
         k if VOCAB_KEYS.contains(&k) => Rule::Vocab,
-        k if k.starts_with("service.") || k.starts_with("telemetry.sdk.") => Rule::Vocab,
         _ => Rule::Drop,
     }
 }
 
-fn known_tools() -> &'static HashSet<&'static str> {
-    static TOOLS: OnceLock<HashSet<&'static str>> = OnceLock::new();
-    TOOLS.get_or_init(|| KNOWN_TOOL_NAMES.iter().copied().collect())
+/// Names of the tools QueryMT itself ships, exported verbatim.
+fn tool_names() -> &'static RwLock<HashSet<String>> {
+    static NAMES: OnceLock<RwLock<HashSet<String>>> = OnceLock::new();
+    NAMES.get_or_init(Default::default)
+}
+
+/// Record the names of tools QueryMT itself ships, so telemetry to
+/// `otel.query.mt` keeps them. Called by the code that builds those tools, so
+/// the list follows the tools without being kept by hand. Pass only names fixed
+/// in QueryMT's code: a name from configuration, a plugin, an MCP server or an
+/// embedder's own tool must stay unregistered, and is then exported as `other`.
+pub fn register_tool_names<S: Into<String>>(names: impl IntoIterator<Item = S>) {
+    let mut known = tool_names().write().unwrap_or_else(PoisonError::into_inner);
+    known.extend(names.into_iter().map(Into::into));
+}
+
+/// Whether `name` was registered with [`register_tool_names`].
+pub fn is_registered_tool(name: &str) -> bool {
+    tool_names()
+        .read()
+        .unwrap_or_else(PoisonError::into_inner)
+        .contains(name)
 }
 
 /// A generated identifier: short, no separators that make a path, no spaces.
@@ -263,12 +243,13 @@ fn scrub_str(key: &str, value: &str) -> Option<String> {
     match rule(key) {
         Rule::Id => is_id(value).then(|| value.to_owned()),
         Rule::Vocab => is_vocab(value).then(|| value.to_owned()),
+        Rule::OneOf(values) => values.contains(&value).then(|| value.to_owned()),
         Rule::Model => Some(if is_model_name(value) {
             value.to_owned()
         } else {
             "local".to_owned()
         }),
-        Rule::Tool => Some(if known_tools().contains(value) {
+        Rule::Tool => Some(if is_registered_tool(value) {
             value.to_owned()
         } else {
             "other".to_owned()
@@ -349,30 +330,36 @@ pub fn label<'a>(key: &str, value: &'a str) -> Cow<'a, str> {
 
 // ─── Spans ─────────────────────────────────────────────────────────────────────
 
-fn scrub_string_value(key: &str, value: &StringValue) -> Option<Value> {
-    scrub_str(key, value.as_str()).map(|s| Value::String(s.into()))
+/// `scrubbed`, the exported form of `original`; counts one in `removed` unless
+/// it is `original` unchanged (a value dropped or replaced loses information).
+fn counted(scrubbed: Option<String>, original: &str, removed: &mut i64) -> Option<String> {
+    if scrubbed.as_deref() != Some(original) {
+        *removed += 1;
+    }
+    scrubbed
 }
 
-/// Scrub one attribute list in place; returns how many values were removed.
+/// Scrub one attribute list in place; returns how many values were removed or
+/// replaced (each element of a string array counts on its own).
 fn scrub_attributes(attributes: &mut Vec<KeyValue>) -> i64 {
     let mut removed = 0_i64;
     let mut kept = Vec::with_capacity(attributes.len());
     for kv in attributes.drain(..) {
         let key = kv.key.as_str().to_owned();
         match kv.value {
-            Value::String(ref s) => match scrub_string_value(&key, s) {
-                Some(value) => kept.push(KeyValue::new(kv.key.clone(), value)),
-                None => removed += 1,
-            },
+            Value::String(ref s) => {
+                if let Some(value) = counted(scrub_str(&key, s.as_str()), s.as_str(), &mut removed)
+                {
+                    kept.push(KeyValue::new(kv.key.clone(), value));
+                }
+            }
             Value::Array(Array::String(ref items)) => {
                 let items: Vec<StringValue> = items
                     .iter()
-                    .filter_map(|s| scrub_str(&key, s.as_str()))
+                    .filter_map(|s| counted(scrub_str(&key, s.as_str()), s.as_str(), &mut removed))
                     .map(StringValue::from)
                     .collect();
-                if items.is_empty() {
-                    removed += 1;
-                } else {
+                if !items.is_empty() {
                     kept.push(KeyValue::new(
                         kv.key.clone(),
                         Value::Array(Array::String(items)),
@@ -390,10 +377,18 @@ fn scrub_attributes(attributes: &mut Vec<KeyValue>) -> i64 {
 /// Scrub one finished span: its name, attributes, events, links and status.
 pub fn scrub_span(span: &mut SpanData) {
     let mut removed = scrub_attributes(&mut span.attributes);
-    span.name = scrub_span_name(&span.name);
+    let name = scrub_span_name(&span.name);
+    if name != span.name {
+        removed += 1;
+    }
+    span.name = name;
     for event in &mut span.events.events {
         removed += scrub_attributes(&mut event.attributes);
-        event.name = scrub_event_name(&event.name);
+        let name = scrub_event_name(&event.name);
+        if name != event.name {
+            removed += 1;
+        }
+        event.name = name;
     }
     for link in &mut span.links.links {
         removed += scrub_attributes(&mut link.attributes);
@@ -411,16 +406,40 @@ pub fn scrub_span(span: &mut SpanData) {
     }
 }
 
-/// The resource without what identifies the machine or user: only `service.*`
-/// and `telemetry.sdk.*` strings survive (so `host.name` does not), numbers pass.
+/// A version string: `1.2.3`, `0.33.1-rc.1+build`.
+fn is_version(value: &str) -> bool {
+    (1..=64).contains(&value.len())
+        && value.starts_with(|c: char| c.is_ascii_digit())
+        && value
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | '+'))
+}
+
+/// The exported form of one resource attribute, or `None` to drop it. Only
+/// the fields QueryMT and the SDK set are known, each with the values they
+/// set. Anything else, including what `OTEL_RESOURCE_ATTRIBUTES` adds under
+/// any prefix, is deployment metadata and is dropped.
+fn scrub_resource_value(key: &str, value: &Value) -> Option<Value> {
+    let keep = match (key, value) {
+        ("process.pid", Value::I64(_)) => true,
+        ("service.name", Value::String(s)) => is_vocab(s.as_str()),
+        ("service.instance.id", Value::String(s)) => is_id(s.as_str()),
+        ("service.version" | "telemetry.sdk.version", Value::String(s)) => is_version(s.as_str()),
+        ("telemetry.sdk.name", Value::String(s)) => s.as_str() == "opentelemetry",
+        ("telemetry.sdk.language", Value::String(s)) => s.as_str() == "rust",
+        _ => false,
+    };
+    keep.then(|| value.clone())
+}
+
+/// The resource without what identifies the machine, user or deployment: only
+/// the known fields of `scrub_resource_value` survive (so `host.name` and any
+/// custom `service.*` attribute do not).
 pub fn scrub_resource(resource: &Resource) -> Resource {
     let attributes: Vec<KeyValue> = resource
         .iter()
         .filter_map(|(key, value)| {
-            let kv = KeyValue::new(key.clone(), value.clone());
-            let mut one = vec![kv];
-            scrub_attributes(&mut one);
-            one.pop()
+            scrub_resource_value(key.as_str(), value).map(|value| KeyValue::new(key.clone(), value))
         })
         .collect();
     let builder = Resource::builder_empty().with_attributes(attributes);
@@ -473,16 +492,25 @@ impl<E: SpanExporter> SpanExporter for ScrubbingSpanExporter<E> {
 
 // ─── Logs ──────────────────────────────────────────────────────────────────────
 
-fn scrub_any(key: &str, value: &AnyValue) -> Option<AnyValue> {
+/// The exported form of a log attribute value; counts in `removed` every value
+/// dropped or replaced, each element of a list on its own.
+fn scrub_any(key: &str, value: &AnyValue, removed: &mut i64) -> Option<AnyValue> {
     match value {
         AnyValue::Int(_) | AnyValue::Double(_) | AnyValue::Boolean(_) => Some(value.clone()),
-        AnyValue::String(s) => scrub_str(key, s.as_str()).map(|s| AnyValue::String(s.into())),
+        AnyValue::String(s) => counted(scrub_str(key, s.as_str()), s.as_str(), removed)
+            .map(|s| AnyValue::String(s.into())),
         AnyValue::ListAny(items) => {
-            let items: Vec<AnyValue> = items.iter().filter_map(|v| scrub_any(key, v)).collect();
+            let items: Vec<AnyValue> = items
+                .iter()
+                .filter_map(|v| scrub_any(key, v, removed))
+                .collect();
             (!items.is_empty()).then(|| AnyValue::ListAny(Box::new(items)))
         }
         // Bytes, maps and any future kind carry no vetted text.
-        _ => None,
+        _ => {
+            *removed += 1;
+            None
+        }
     }
 }
 
@@ -503,25 +531,24 @@ fn scrub_log_record(logger: &SdkLogger, record: &SdkLogRecord) -> SdkLogRecord {
     if let Some(text) = record.severity_text() {
         out.set_severity_text(text);
     }
-    if let Some(target) = record.target()
-        && is_vocab(target)
-    {
-        out.set_target(target.clone());
+    let mut removed = 0_i64;
+    if let Some(target) = record.target() {
+        if is_vocab(target) {
+            out.set_target(target.clone());
+        } else {
+            removed += 1;
+        }
     }
     if let Some(context) = record.trace_context() {
         out.set_trace_context(context.trace_id, context.span_id, context.trace_flags);
     }
-    let mut removed = 0_i64;
     for (key, value) in record.attributes_iter() {
-        match scrub_any(key.as_str(), value) {
-            Some(value) => out.add_attribute(key.clone(), value),
-            None => removed += 1,
+        if let Some(value) = scrub_any(key.as_str(), value, &mut removed) {
+            out.add_attribute(key.clone(), value);
         }
     }
-    // The body, and any event name, are removed by construction.
-    if record.body().is_some() {
-        removed += 1;
-    }
+    // The body and the event name are removed by construction.
+    removed += i64::from(record.body().is_some()) + i64::from(record.event_name().is_some());
     if removed > 0 {
         out.add_attribute(SCRUBBED_ATTRIBUTE, removed);
     }
