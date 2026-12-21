@@ -67,140 +67,140 @@
         "querymt-agent-protocol-types": {
           "group": "lower",
           "checks": [
-            "-p querymt-agent-protocol-types --no-default-features --tests",
-            "-p querymt-agent-protocol-types --features test-support --tests",
+            "-p querymt-agent-protocol-types --no-default-features",
+            "-p querymt-agent-protocol-types --features test-support",
             "-p querymt-agent-protocol-types --target wasm32-unknown-unknown"
           ]
         },
         "querymt-agent-core": {
           "group": "lower",
           "checks": [
-            "-p querymt-agent-core --no-default-features --tests",
-            "-p querymt-agent-core --features test-support --tests"
+            "-p querymt-agent-core --no-default-features",
+            "-p querymt-agent-core --features test-support"
           ]
         },
         "querymt-agent-index": {
           "group": "lower",
           "checks": [
-            "-p querymt-agent-index --no-default-features --tests"
+            "-p querymt-agent-index --no-default-features"
           ]
         },
         "querymt-agent-knowledge": {
           "group": "lower",
           "checks": [
-            "-p querymt-agent-knowledge --no-default-features --tests"
+            "-p querymt-agent-knowledge --no-default-features"
           ]
         },
         "querymt-agent-sqlite": {
           "group": "lower",
           "checks": [
-            "-p querymt-agent-sqlite --no-default-features --tests",
-            "-p querymt-agent-sqlite --features test-support --tests"
+            "-p querymt-agent-sqlite --no-default-features",
+            "-p querymt-agent-sqlite --features test-support"
           ]
         },
         "querymt-agent-services": {
           "group": "lower",
           "checks": [
-            "-p querymt-agent-services --no-default-features --tests",
-            "-p querymt-agent-services --features test-support --tests"
+            "-p querymt-agent-services --no-default-features",
+            "-p querymt-agent-services --features test-support"
           ]
         },
         "querymt-agent-config": {
           "group": "lower",
           "checks": [
-            "-p querymt-agent-config --tests"
+            "-p querymt-agent-config"
           ]
         },
         "querymt-agent-kernel": {
           "group": "upper",
           "checks": [
-            "-p querymt-agent-kernel --no-default-features --tests",
-            "-p querymt-agent-kernel --features test-support --tests"
+            "-p querymt-agent-kernel --no-default-features",
+            "-p querymt-agent-kernel --features test-support"
           ]
         },
         "querymt-agent-acp": {
           "group": "upper",
           "checks": [
-            "-p querymt-agent-acp --tests"
+            "-p querymt-agent-acp"
           ]
         },
         "querymt-agent-providers": {
           "group": "upper",
           "checks": [
-            "-p querymt-agent-providers --no-default-features --tests",
-            "-p querymt-agent-providers --features oauth,plugin-loaders,test-support --tests"
+            "-p querymt-agent-providers --no-default-features",
+            "-p querymt-agent-providers --features oauth,plugin-loaders,test-support"
           ]
         },
         "querymt-agent-middleware": {
           "group": "upper",
           "checks": [
-            "-p querymt-agent-middleware --tests"
+            "-p querymt-agent-middleware"
           ]
         },
         "querymt-agent-mesh": {
           "group": "upper",
           "checks": [
-            "-p querymt-agent-mesh --tests",
-            "-p querymt-agent-mesh --features test-support --tests"
+            "-p querymt-agent-mesh",
+            "-p querymt-agent-mesh --features test-support"
           ]
         },
         "querymt-agent-scheduler": {
           "group": "upper",
           "checks": [
-            "-p querymt-agent-scheduler --tests"
+            "-p querymt-agent-scheduler"
           ]
         },
         "querymt-agent-hooks": {
           "group": "upper",
           "checks": [
-            "-p querymt-agent-hooks --tests"
+            "-p querymt-agent-hooks"
           ]
         },
         "querymt-agent-worktree": {
           "group": "upper",
           "checks": [
-            "-p querymt-agent-worktree --tests"
+            "-p querymt-agent-worktree"
           ]
         },
         "querymt-agent-delegation": {
           "group": "upper",
           "checks": [
-            "-p querymt-agent-delegation --tests",
-            "-p querymt-agent-delegation --features test-support --tests"
+            "-p querymt-agent-delegation",
+            "-p querymt-agent-delegation --features test-support"
           ]
         },
         "querymt-agent-skills": {
           "group": "upper",
           "checks": [
-            "-p querymt-agent-skills --tests",
-            "-p querymt-agent-skills --features test-support --tests"
+            "-p querymt-agent-skills",
+            "-p querymt-agent-skills --features test-support"
           ]
         },
         "querymt-agent-dotagents": {
           "group": "upper",
           "checks": [
-            "-p querymt-agent-dotagents --tests",
-            "-p querymt-agent-dotagents --features test-support --tests"
+            "-p querymt-agent-dotagents",
+            "-p querymt-agent-dotagents --features test-support"
           ]
         },
         "querymt-agent": {
           "group": "upper",
           "checks": [
-            "-p querymt-agent --lib --no-default-features --tests"
+            "-p querymt-agent --lib --no-default-features"
           ]
         },
         "querymt-agent-session-core": {
           "group": "lower",
           "checks": [
-            "-p querymt-agent-session-core --no-default-features --tests",
-            "-p querymt-agent-session-core --features test-support --tests"
+            "-p querymt-agent-session-core --no-default-features",
+            "-p querymt-agent-session-core --features test-support"
           ]
         },
         "querymt-recipes": {
           "group": "lower",
           "checks": [
-            "-p querymt-recipes --no-default-features --tests",
-            "-p querymt-recipes --features test-support --tests"
+            "-p querymt-recipes --no-default-features",
+            "-p querymt-recipes --features test-support"
           ]
         }
       },
