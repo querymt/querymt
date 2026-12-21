@@ -403,6 +403,145 @@ mod access {
 
     type Catalog = std::collections::BTreeMap<String, std::collections::BTreeSet<String>>;
 
+    /// Whether saving `grant` over `current` would name a model this node does
+    /// not offer, for a provider the node lists in its `catalog`.
+    ///
+    /// The catalog is authoritative for the providers it lists, which is what
+    /// keeps a model recipe (`recipe:<id>`) out of a grant. A provider the node
+    /// does not list is not checked: its models cannot be told apart from ones
+    /// the node has not loaded into the catalog yet, for instance while the
+    /// model inventory is still refreshing. A model the saved grant already
+    /// names stays, so one that left the catalog can still be removed.
+    fn names_unoffered_model(grant: &PeerGrant, current: &PeerGrant, catalog: &Catalog) -> bool {
+        let PeerGrant::Custom { providers, .. } = grant else {
+            return false;
+        };
+        let already_named = |provider: &str, model: &str| {
+            match current {
+            PeerGrant::Custom { providers, .. } => providers.iter().any(|saved| {
+                saved.provider_id == provider
+                    && matches!(
+                        &saved.models,
+                        ModelSelection::Selected { model_ids } if model_ids.iter().any(|id| id == model)
+                    )
+            }),
+            PeerGrant::None | PeerGrant::Full => false,
+        }
+        };
+        providers.iter().any(|provider| match &provider.models {
+            ModelSelection::All => false,
+            ModelSelection::Selected { model_ids } => {
+                let Some(offered) = catalog.get(&provider.provider_id) else {
+                    return false;
+                };
+                model_ids.iter().any(|model| {
+                    !offered.contains(model) && !already_named(&provider.provider_id, model)
+                })
+            }
+        })
+    }
+
+    #[cfg(test)]
+    mod grant_catalog_tests {
+        use super::*;
+
+        fn selected(provider: &str, models: &[&str]) -> PeerGrant {
+            PeerGrant::Custom {
+                sessions: false,
+                filesystem: false,
+                shell: false,
+                providers: vec![ProviderGrant {
+                    provider_id: provider.into(),
+                    models: ModelSelection::Selected {
+                        model_ids: models.iter().map(|m| (*m).into()).collect(),
+                    },
+                }],
+            }
+        }
+
+        fn catalog() -> Catalog {
+            Catalog::from([(
+                "llama_cpp".to_string(),
+                ["hf:o/r:m.gguf".to_string()].into(),
+            )])
+        }
+
+        #[test]
+        fn a_grant_may_name_offered_models_only() {
+            let none = PeerGrant::None;
+            assert!(!names_unoffered_model(
+                &selected("llama_cpp", &["hf:o/r:m.gguf"]),
+                &none,
+                &catalog()
+            ));
+            // A recipe is not offered to peers, so a grant cannot name it.
+            assert!(names_unoffered_model(
+                &selected("llama_cpp", &["hf:o/r:m.gguf", "recipe:qwen4"]),
+                &none,
+                &catalog()
+            ));
+            assert!(names_unoffered_model(
+                &selected("llama_cpp", &["never-listed.gguf"]),
+                &none,
+                &catalog()
+            ));
+        }
+
+        /// A provider the node does not list cannot be checked: its models may
+        /// only be missing from a catalog that is still being filled.
+        #[test]
+        fn a_provider_the_node_does_not_list_is_not_checked() {
+            assert!(!names_unoffered_model(
+                &selected("other", &["anything"]),
+                &PeerGrant::None,
+                &catalog()
+            ));
+            assert!(!names_unoffered_model(
+                &selected("llama_cpp", &["anything"]),
+                &PeerGrant::None,
+                &Catalog::new()
+            ));
+        }
+
+        #[test]
+        fn a_model_that_left_the_catalog_can_stay_in_or_leave_a_grant() {
+            let saved = selected("llama_cpp", &["hf:o/r:m.gguf", "gone.gguf"]);
+            // Saved again unchanged, or with the missing model removed.
+            assert!(!names_unoffered_model(&saved, &saved, &catalog()));
+            assert!(!names_unoffered_model(
+                &selected("llama_cpp", &["hf:o/r:m.gguf"]),
+                &saved,
+                &catalog()
+            ));
+            // But it is not accepted as a new addition.
+            assert!(names_unoffered_model(
+                &selected("llama_cpp", &["gone.gguf"]),
+                &selected("llama_cpp", &["hf:o/r:m.gguf"]),
+                &catalog()
+            ));
+        }
+
+        #[test]
+        fn grants_that_name_no_model_are_not_checked() {
+            let none = PeerGrant::None;
+            for grant in [
+                PeerGrant::None,
+                PeerGrant::Full,
+                PeerGrant::Custom {
+                    sessions: true,
+                    filesystem: false,
+                    shell: false,
+                    providers: vec![ProviderGrant {
+                        provider_id: "llama_cpp".into(),
+                        models: ModelSelection::All,
+                    }],
+                },
+            ] {
+                assert!(!names_unoffered_model(&grant, &none, &catalog()));
+            }
+        }
+    }
+
     fn local_catalog(inventory: &dyn querymt_agent_kernel::extension::LocalModels) -> Catalog {
         let mut catalog = Catalog::new();
         // A recipe id is not a model a grant can name: it is not offered to peers.
@@ -857,6 +996,20 @@ mod access {
         }
         let key = PeerGrantKey { host, peer };
         let now = time::OffsetDateTime::now_utc().unix_timestamp();
+        // The store checks the shape of a grant; whether the models it names
+        // are ones this node offers is checked here, against the catalog.
+        if let Some((_, AccessEdit::Grant(grant))) = &edit {
+            // A malformed grant is invalid whatever the catalog holds.
+            grant.validate().map_err(|_| invalid())?;
+            let current = store.grant(&key).await.map_err(|e| grant_error(&e))?;
+            let catalog = local_catalog(agent.local_models().as_ref());
+            if names_unoffered_model(grant, &current.grant, &catalog) {
+                return Err(domain(
+                    "mesh_access_unknown_model",
+                    "grant names a model this node does not offer",
+                ));
+            }
+        }
         let (state, statuses) = if let Some((expected, edit)) = edit {
             use crate::node_manager::PeerAccessInvalidated;
             let (reason, scope) = match &edit {
@@ -1251,6 +1404,56 @@ mod access {
             .unwrap();
             handle.set_mesh(runtime.as_mesh_handle().clone());
             (handle, runtime)
+        }
+
+        /// Saving a grant checks the models it names against the catalog the
+        /// node offers, for a provider the node lists.
+        #[tokio::test]
+        async fn saving_a_grant_refuses_a_model_the_node_does_not_offer() {
+            let dir = tempfile::tempdir().unwrap();
+            let (handle, runtime) = local_node(&dir).await;
+            let inventory =
+                querymt_agent_providers::model_inventory::ModelInventory::of(&handle).unwrap();
+            tokio::time::timeout(
+                Duration::from_secs(5),
+                inventory.ensure_local_refresh().await.wait(),
+            )
+            .await
+            .expect("initial local catalog refresh");
+            let peer = NodeId::from_peer_id(libp2p::PeerId::random());
+            let initial = acp_access(&handle, &peer).await;
+            let revision = initial["outgoing"]["revision"].clone();
+            let grant = |models: &[&str]| {
+                json!({"mode": "custom", "sessions": false, "filesystem": false, "providers": [
+                    {"provider_id": "fixture", "models": {"mode": "selected", "model_ids": models}}
+                ]})
+            };
+            let set = |grant: serde_json::Value| {
+                let request = ExtRequest::new(
+                    "querymt/mesh/setPeerAccess",
+                    serde_json::value::to_raw_value(&json!({
+                        "version": 1, "peer_id": peer.to_string(),
+                        "expected_revision": revision, "grant": grant,
+                    }))
+                    .unwrap()
+                    .into(),
+                );
+                handle.ext_method(request)
+            };
+
+            let refused = set(grant(&["old-model", "recipe:qwen4"]))
+                .await
+                .unwrap_err();
+            assert_eq!(refused.data.unwrap()["code"], "mesh_access_unknown_model");
+            // Nothing was written: the revision the caller holds still applies.
+            let unchanged = acp_access(&handle, &peer).await;
+            assert_eq!(unchanged["outgoing"]["grant"], json!({"mode": "none"}));
+            assert_eq!(unchanged["outgoing"]["revision"], revision);
+
+            let saved: serde_json::Value =
+                serde_json::from_str(set(grant(&["old-model"])).await.unwrap().0.get()).unwrap();
+            assert_eq!(saved["outgoing"]["grant"]["mode"], "custom");
+            runtime.as_mesh_handle().shutdown().await;
         }
 
         #[tokio::test]

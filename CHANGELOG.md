@@ -662,15 +662,31 @@
   contract handshake and the start of a stream, which can take far longer than
   the 10 seconds the requesting node waited. The request failed while the
   serving node kept loading, and only a second request, finding the model
-  ready, succeeded. Both calls now wait up to the node's `request_timeout_secs`,
-  and the handshake is tried again when the wait ends, or the host gives up
-  first, because it changed nothing on the host. The wait is bounded by the
-  smaller `request_timeout_secs` of the two nodes.
+  ready, succeeded. The serving node now answers within each call that the
+  model is still loading, and keeps loading it; the requesting node asks again
+  until the model is up or its `request_timeout_secs` has passed. A call
+  is as short as a control call, so a node that does not answer is given up on
+  after 10 seconds, and a model that is still loading after `request_timeout_secs`
+  fails once with a non-retryable error: the node keeps loading it, so a request
+  made later finds it ready. A node that waits for a model to load holds none of
+  its shared request slots between calls. A load that is cut short
+  is carried over by the provider plugin's own model cache, as the llama.cpp,
+  mistral.rs and izwi providers keep one; a plugin without one loads the model
+  again on each call. The wait is bounded by the requesting node's
+  `request_timeout_secs`, over all the calls together.
+  The mesh provider protocol version is now 5: a node that answers
+  `mesh_model_loading` is not understood by an older requesting node, which
+  would fail the first request to a cold model, so the two refuse each other
+  with a message naming the mismatch.
 - **Mesh: model recipes are no longer offered to peers as models.** A node listed
   its local recipes (`recipe:<id>`) in the catalog it offers, so a peer showed
   rows it could not run: only the node that holds a recipe can resolve it. The
-  catalog, the models a grant can name and the peer access editor no longer
-  include them.
+  catalog and the peer access editor no longer include them, and saving a grant
+  that names a model the node does not offer for a provider it lists is refused
+  with `mesh_access_unknown_model`. A provider the node does not list is not
+  checked, since its models may only be missing from a catalog that is still
+  being filled. A model the saved grant already names may stay in it, so one
+  that left the catalog can still be removed.
 
 ## 1.1.0 - 2026-12-17
 

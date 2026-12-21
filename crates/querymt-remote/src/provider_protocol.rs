@@ -32,7 +32,12 @@ pub struct GetProviderContractInfo {
 /// via [`GetProviderContractInfo`] before the first provider call and fail
 /// fast with an actionable message on mismatch instead of surfacing opaque
 /// MessagePack decoding complaints.
-pub const MESH_PROTOCOL_VERSION: u32 = 4;
+pub const MESH_PROTOCOL_VERSION: u32 = 5;
+
+/// Code of the failure a host answers with when the model a request needs is
+/// still loading after the time the caller allows for one call. The host keeps
+/// loading; the caller asks again.
+pub(crate) const MODEL_LOADING: &str = "mesh_model_loading";
 
 /// Host-resolved generation settings used to plan output-limit recovery.
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]

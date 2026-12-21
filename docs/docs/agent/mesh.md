@@ -1755,9 +1755,11 @@ Key metrics to monitor:
 
 **Symptoms:** The first request to a model on another node is slow or fails, and a retry works.
 
-The node that serves a model loads it when a request needs it and it is not in memory: the first request after the node started, or after another request made it load a different model. A large model can take minutes. The requesting node waits for the load for up to `request_timeout_secs`, and tries again if the wait ends first, so a load that takes longer than that still completes on the serving node and a later attempt finds the model ready.
+The node that serves a model loads it when a request needs it and it is not in memory: the first request after the node started, or after another request made it load a different model. A large model can take minutes. The serving node answers each call within the requesting node's control timeout (10 seconds) that the model is still loading, and keeps loading it. The requesting node asks again until the model is up or `request_timeout_secs` has passed.
 
-The wait is bounded by the smaller `request_timeout_secs` of the two nodes. For models that load slowly, raise it on both. A node offers the models it has already downloaded, so a request does not normally wait for a download.
+A node that does not answer at all is given up on after one control timeout, and the agent turn retries the request. A model that is still loading when `request_timeout_secs` has passed fails the request once, without a retry; the serving node keeps loading it, so a request made later finds it ready. The load carries over between the calls through the provider plugin's own model cache; a plugin that keeps no loaded model loads it again on each call.
+
+The wait is bounded by the `request_timeout_secs` of the requesting node, counted over all the calls together; the serving node's own `request_timeout_secs` limits each short call, not the wait. For models that load slowly, raise it on the requesting node. A node offers the models it has already downloaded, so a request does not normally wait for a download.
 
 ### Peer Discovery Issues
 

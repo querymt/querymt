@@ -53,6 +53,8 @@ fn require_provider_host_peer(expected: PeerId, resolved: Option<&PeerId>) -> Re
     }
 }
 
+use crate::provider_protocol::MODEL_LOADING;
+
 const STALE_PROVIDER_HOST: &str = "mesh_provider_host_unavailable";
 
 fn provider_dispatch_error<E: std::fmt::Display>(
@@ -109,10 +111,11 @@ fn provider_ask_error(
 /// making it again is safe: if the host is still loading the model the repeat
 /// waits for that load, and once it is resident the repeat answers at once. A
 /// reply that never arrived — a timeout, a connection lost in flight or a stream
-/// the host dropped — therefore stays a retryable transport failure. A request that may have run an
-/// inference must not be re-dispatched with a fresh attempt id after an
-/// ambiguous failure, so only a failed dial (which sent nothing) is retryable
-/// there; every other outcome is reported as a permanent provider failure.
+/// the host dropped — therefore stays a retryable transport failure. A request
+/// that may have run an inference must not be re-dispatched with a fresh
+/// attempt id after an ambiguous failure, so only a failed dial (which sent
+/// nothing) is retryable there; every other outcome is reported as a permanent
+/// provider failure.
 fn sharing_error(error: SharingCallError, idempotent: bool) -> LLMError {
     use libp2p::request_response::OutboundFailure;
     use querymt::error::{ProviderErrorKind, ProviderFailure, TransportErrorKind};
@@ -166,8 +169,9 @@ fn sharing_error(error: SharingCallError, idempotent: bool) -> LLMError {
 #[derive(Clone)]
 pub struct KameoMeshClientTransport {
     mesh: MeshHandle,
-    /// How long a control call may wait for the host to take it up. The reply
-    /// of a call that cannot start a model load is bounded by it too.
+    /// The reply bound of every call but a chat: the longest the caller waits
+    /// for one answer, and so the longest a silent host holds it. A call that
+    /// can start a model load is repeated within [`Self::load_timeout`].
     control_timeout: Duration,
 }
 
@@ -190,19 +194,75 @@ impl KameoMeshClientTransport {
         self
     }
 
-    /// How long the reply to a call that may load a model on the host can take.
+    /// How long a call that may load a model on the host is repeated while the
+    /// host reports the model as still loading.
     ///
     /// The host builds the provider while it answers the contract handshake and
     /// the start of a stream, and a model that is not resident is loaded first:
     /// it can take minutes, far longer than [`Self::PROVIDER_CONTROL_TIMEOUT`].
-    /// A reply that late would otherwise be dropped while the host keeps
-    /// loading, and only a later request, finding the model resident, would
-    /// succeed. The budget is the node's `request_timeout`: the wire gives up
-    /// after it and the host shortens its work to what the caller sends, so
-    /// asking for more would change nothing. Only the reply may take this long;
-    /// the wait for the host to take the call up stays at the control timeout.
+    /// The budget is this node's `request_timeout`, counted over all the calls
+    /// together; the serving node's own `request_timeout` limits each call, not
+    /// the wait.
     fn load_timeout(&self) -> Duration {
         self.mesh.request_timeout().max(self.control_timeout)
+    }
+
+    /// Ask `host` for something that may need it to load a model, in calls that
+    /// are each as short as a control call.
+    ///
+    /// The host builds the provider before it answers. When the model is not
+    /// resident it answers, within the reply bound of the call, that the model
+    /// is still loading ([`MODEL_LOADING`]) and keeps loading; this asks again
+    /// until the model is up or [`Self::load_timeout`] has passed. A host that
+    /// does not answer at all fails the call after the control timeout, so it is
+    /// told from one that is loading. The host ends such a call before it
+    /// reserves quota or accepts a stream, so repeating it is safe; a model that
+    /// is still loading after the budget is a permanent failure, as a retry would
+    /// wait just as long.
+    async fn ask_until_loaded<M, R>(
+        &self,
+        host: &kameo::actor::RemoteActorRef<ProviderHostActor>,
+        message: &M,
+        idempotent: bool,
+    ) -> Result<R, LLMError>
+    where
+        ProviderHostActor: kameo::remote::RemoteMessage<M>,
+        M: serde::Serialize + Send + Sync + 'static,
+        R: serde::de::DeserializeOwned,
+    {
+        let started = tokio::time::Instant::now();
+        let deadline = started + self.load_timeout();
+        loop {
+            // A call never runs past the budget; one cut short by it is the
+            // model still loading, not a host that fell silent.
+            let bound = self
+                .control_timeout
+                .min(deadline.saturating_duration_since(tokio::time::Instant::now()));
+            let result = ask(&self.mesh, host, message, bound, bound)
+                .await
+                .map_err(|error| provider_ask_error(error, idempotent));
+            let cut_short = bound < self.control_timeout;
+            match result {
+                Err(LLMError::ProviderResponseError(failure))
+                    if failure.code() == Some(MODEL_LOADING) => {}
+                Err(LLMError::Transport {
+                    kind: querymt::error::TransportErrorKind::Timeout,
+                    ..
+                }) if cut_short => {}
+                result => return result,
+            }
+            if tokio::time::Instant::now() >= deadline {
+                return Err(querymt::error::ProviderFailure::new(
+                    querymt::error::ProviderErrorKind::UnknownPermanent,
+                    format!(
+                        "the model is still loading after {}s; the node keeps loading it",
+                        started.elapsed().as_secs()
+                    ),
+                )
+                .with_code(Some(MODEL_LOADING.into()))
+                .into());
+            }
+        }
     }
 
     fn provider_host_cache()
@@ -378,18 +438,9 @@ impl RemoteProviderClientTransport for KameoMeshClientTransport {
         request: GetProviderContractInfo,
     ) -> Result<ProviderContractInfo, LLMError> {
         // The host builds the provider to answer, which may load a model that
-        // is not resident, so the reply gets the load budget. The handshake runs
-        // no inference and a repeat finds the model already loading or loaded,
-        // so a reply that never arrives stays a retryable transport failure.
-        ask(
-            &self.mesh,
-            host,
-            &request,
-            self.control_timeout,
-            self.load_timeout(),
-        )
-        .await
-        .map_err(|error| provider_ask_error(error, true))
+        // is not resident. The handshake runs no inference, so a reply that
+        // never arrives stays a retryable transport failure.
+        self.ask_until_loaded(host, &request, true).await
     }
 
     async fn prepare_stream_router(
@@ -459,15 +510,7 @@ impl RemoteProviderClientTransport for KameoMeshClientTransport {
         // The host builds the provider before it accepts the stream, and a model
         // another request evicted since the handshake is loaded again first.
         // Opening a stream is not repeated after an ambiguous failure.
-        ask(
-            &self.mesh,
-            host,
-            &request,
-            self.control_timeout,
-            self.load_timeout(),
-        )
-        .await
-        .map_err(|error| provider_ask_error(error, false))
+        self.ask_until_loaded(host, &request, false).await
     }
 
     async fn cancel_stream(
@@ -1148,7 +1191,11 @@ mod tests {
     /// A node whose provider host builds its provider in `delay`, standing in
     /// for a model that is not resident yet, and whose sharing wire allows
     /// `request_timeout`. Returns a transport with the given control timeout, the
-    /// host to ask and the number of builds the host has run.
+    /// host to ask and what the host has been asked and loaded.
+    ///
+    /// The test swarm has one identity, so every cold host is registered at the
+    /// same locator: the guard returned with it keeps these tests from running
+    /// at the same time.
     async fn cold_host(
         delay: Duration,
         request_timeout: Duration,
@@ -1156,16 +1203,16 @@ mod tests {
     ) -> (
         KameoMeshClientTransport,
         <KameoMeshClientTransport as RemoteProviderClientTransport>::HostRef,
-        Arc<parking_lot::Mutex<usize>>,
+        Arc<Loads>,
+        tokio::sync::MutexGuard<'static, ()>,
     ) {
+        static ONE_AT_A_TIME: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+        let one_at_a_time = ONE_AT_A_TIME.lock().await;
         let (mesh, routes) = mesh_fixture();
         let mesh = mesh.with_request_timeout_for_test(request_timeout);
         mesh.grant_full_to_self().await;
-        let builds = Arc::new(parking_lot::Mutex::new(0usize));
-        let backend = Arc::new(SlowContractBackend {
-            delay,
-            seen: Arc::clone(&builds),
-        });
+        let loads = Arc::new(Loads::default());
+        let backend = Arc::new(SlowContractBackend::new(delay, Arc::clone(&loads)));
         let share = crate::provider_share::ProviderShare::new(
             backend,
             Arc::new(StaticCatalogBackend::provider_model(
@@ -1190,8 +1237,12 @@ mod tests {
         mesh.register_actor(host.clone(), &locator).await;
 
         let transport = KameoMeshClientTransport::new(mesh).with_control_timeout(control_timeout);
+        // The test swarm has one identity, so every test registers its host at
+        // the same locator. The process-wide host cache would otherwise hand
+        // this test the host another test registered, on a router of its own.
+        transport.invalidate_cached_provider_host(&locator).await;
         let host = transport.lookup_host(&locator).await.expect("host");
-        (transport, host, builds)
+        (transport, host, loads, one_at_a_time)
     }
 
     fn contract_request() -> GetProviderContractInfo {
@@ -1205,14 +1256,14 @@ mod tests {
 
     /// The contract handshake builds the provider, which may load a model that
     /// is not resident yet. The load takes far longer than the control timeout,
-    /// and the handshake must still be answered: with the control timeout as its
-    /// reply bound it would fail while the host keeps loading.
+    /// and the handshake must still be answered: the host says the model is
+    /// still loading within each short call and the caller asks again.
     #[tokio::test]
     async fn contract_handshake_waits_out_a_cold_model_load() {
-        let (transport, host, builds) = cold_host(
-            Duration::from_millis(400),
+        let (transport, host, loads, _one_at_a_time) = cold_host(
+            Duration::from_millis(700),
             Duration::from_secs(30),
-            Duration::from_millis(50),
+            Duration::from_millis(400),
         )
         .await;
         let info = transport
@@ -1223,7 +1274,11 @@ mod tests {
             info.protocol_version,
             Some(crate::provider_protocol::MESH_PROTOCOL_VERSION)
         );
-        assert_eq!(*builds.lock(), 1, "the slow build ran once");
+        assert_eq!(loads.started(), 1, "the model was loaded once");
+        assert!(
+            loads.calls() > 1,
+            "the load was waited out in several short calls"
+        );
     }
 
     /// Starting a stream builds the provider again on the host: a model another
@@ -1231,10 +1286,10 @@ mod tests {
     /// out too, and the stream is accepted once the model is up.
     #[tokio::test]
     async fn stream_start_waits_out_a_cold_model_load() {
-        let (transport, host, builds) = cold_host(
-            Duration::from_millis(400),
+        let (transport, host, loads, _one_at_a_time) = cold_host(
+            Duration::from_millis(700),
             Duration::from_secs(30),
-            Duration::from_millis(50),
+            Duration::from_millis(400),
         )
         .await;
         let (consumer_tx, _consumer_rx) = mpsc::unbounded_channel();
@@ -1263,23 +1318,70 @@ mod tests {
             .send_stream_request(&host, request)
             .await
             .expect("a load longer than the control timeout is waited out");
-        assert_eq!(*builds.lock(), 1, "the slow build ran once");
+        assert_eq!(loads.started(), 1, "the model was loaded once");
+        assert!(
+            loads.calls() > 1,
+            "the start was repeated while the model loaded"
+        );
     }
 
-    /// A load longer than the node's whole wire budget is not waited for: the
-    /// failure is retryable, because the handshake changed nothing on the host.
+    /// A load that outlasts the whole budget fails once, at the budget, and the
+    /// failure is not retryable: a retry would only wait for the same load. The
+    /// host keeps loading, so a request made later finds the model resident.
     #[tokio::test]
-    async fn a_load_past_the_wire_budget_is_a_retryable_failure() {
-        let (transport, host, _) = cold_host(
+    async fn a_load_past_the_budget_fails_once_and_is_not_retried() {
+        let (transport, host, loads, _one_at_a_time) = cold_host(
             Duration::from_secs(5),
-            Duration::from_millis(200),
+            Duration::from_millis(300),
             Duration::from_millis(50),
         )
         .await;
+        let started = std::time::Instant::now();
         let error = transport
             .get_contract_info(&host, contract_request())
             .await
             .expect_err("the load outlasts the budget");
+        assert!(started.elapsed() < Duration::from_secs(3), "{error:?}");
+        assert!(!error.is_retryable(), "{error:?}");
+        assert!(
+            matches!(
+                &error,
+                LLMError::ProviderResponseError(failure)
+                    if failure.code() == Some(MODEL_LOADING)
+            ),
+            "{error:?}"
+        );
+        assert_eq!(loads.started(), 1, "every call waited for the one load");
+    }
+
+    /// A host that never answers fails the call after one control timeout, and
+    /// the failure may be retried: a silent host is told from one that answers
+    /// that its model is loading, which is waited for.
+    #[tokio::test]
+    async fn a_silent_host_fails_after_one_control_timeout_and_may_be_retried() {
+        let (commands, mut received) = mpsc::unbounded_channel();
+        let (mesh, _) = mesh_fixture_with_commands(commands);
+        let transport =
+            KameoMeshClientTransport::new(mesh).with_control_timeout(Duration::from_millis(100));
+        let silent: kameo::actor::RemoteActorRef<ProviderHostActor> = rmp_serde::from_slice(
+            &rmp_serde::to_vec(&(kameo::actor::ActorId::new_with_peer_id(7, PeerId::random()),))
+                .unwrap(),
+        )
+        .unwrap();
+        // The commands are held, so the exchange stays open and unanswered.
+        let held = tokio::spawn(async move {
+            let mut held = Vec::new();
+            while let Some(command) = received.recv().await {
+                held.push(command);
+            }
+        });
+        let started = std::time::Instant::now();
+        let error = transport
+            .get_contract_info(&silent, contract_request())
+            .await
+            .expect_err("nobody answers");
+        held.abort();
+        assert!(started.elapsed() < Duration::from_secs(3), "{error:?}");
         assert!(error.is_retryable(), "{error:?}");
         assert!(matches!(
             error,
@@ -1491,11 +1593,45 @@ mod tests {
         }
     }
 
-    /// A backend whose contract handshake builds its provider slowly, standing in
-    /// for a peer that must load a model before it can answer.
+    /// What a [`SlowContractBackend`] has been asked and has loaded.
+    #[derive(Default)]
+    struct Loads {
+        started: std::sync::atomic::AtomicUsize,
+        calls: std::sync::atomic::AtomicUsize,
+    }
+
+    impl Loads {
+        /// How many loads were started.
+        fn started(&self) -> usize {
+            self.started.load(std::sync::atomic::Ordering::SeqCst)
+        }
+
+        /// How many times a provider was asked for.
+        fn calls(&self) -> usize {
+            self.calls.load(std::sync::atomic::Ordering::SeqCst)
+        }
+    }
+
+    /// A backend that loads its model slowly, standing in for a peer that must
+    /// load one before it can answer.
+    ///
+    /// It behaves as the node's provider stack does: the load runs on its own
+    /// task, so a call that gives up does not stop it, and every later call
+    /// waits for that one load instead of starting another.
     struct SlowContractBackend {
         delay: Duration,
-        seen: Arc<parking_lot::Mutex<usize>>,
+        loads: Arc<Loads>,
+        ready: tokio::sync::watch::Sender<bool>,
+    }
+
+    impl SlowContractBackend {
+        fn new(delay: Duration, loads: Arc<Loads>) -> Self {
+            Self {
+                delay,
+                loads,
+                ready: tokio::sync::watch::channel(false).0,
+            }
+        }
     }
 
     #[async_trait]
@@ -1506,8 +1642,25 @@ mod tests {
             &self,
             _request: crate::ProviderBuildRequest,
         ) -> Result<Arc<dyn LLMProvider>, Self::Error> {
-            *self.seen.lock() += 1;
-            tokio::time::sleep(self.delay).await;
+            use std::sync::atomic::Ordering::SeqCst;
+            self.loads.calls.fetch_add(1, SeqCst);
+            if self
+                .loads
+                .started
+                .compare_exchange(0, 1, SeqCst, SeqCst)
+                .is_ok()
+            {
+                let (ready, delay) = (self.ready.clone(), self.delay);
+                tokio::spawn(async move {
+                    tokio::time::sleep(delay).await;
+                    ready.send_replace(true);
+                });
+            }
+            self.ready
+                .subscribe()
+                .wait_for(|ready| *ready)
+                .await
+                .expect("the backend owns the sender");
             Ok(Arc::new(RecordingProvider {
                 seen: Arc::new(parking_lot::Mutex::new(Vec::new())),
             }))

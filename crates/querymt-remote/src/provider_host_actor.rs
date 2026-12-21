@@ -25,7 +25,7 @@ use crate::{
     MeshEgress,
     mesh_ingress::{InboundAccess, PeerRequest},
     provider_share::guarded::{
-        GuardedProvider, failure, policy_error, quota_error, rejection_error,
+        GuardedProvider, failure, policy_error, quota_error, rejection_error, within_load_slice,
     },
 };
 
@@ -347,7 +347,10 @@ impl Message<GuardedStreamStart> for ProviderHostActor {
                 _ = admission.cancelled() => return Err(RemoteProviderHostError::Internal("stream admission cancelled".into())),
                 result = async {
                     let call = streams::call(&msg);
-                    let provider = policy.prepare(&peer, request, &call, id).await?;
+                    // Ends before anything is reserved or accepted, so the
+                    // caller can send the same request again.
+                    let provider =
+                        within_load_slice(&peer, policy.prepare(&peer, request, &call, id)).await?;
                     let reservation = provider.reserve(&call).await.map_err(policy_error)?;
                     Ok::<_, RemoteProviderHostError>((provider, reservation))
                 } => result?,
