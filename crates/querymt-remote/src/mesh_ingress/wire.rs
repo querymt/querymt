@@ -134,15 +134,20 @@ impl InboundProtocol for Sharing {
         }
     }
 
-    fn dispatch_budget(request: &Self::ActorRequest, wire_budget: Duration) -> Duration {
+    fn dispatch_budget(request: &mut Self::ActorRequest, wire_budget: Duration) -> Duration {
         // V1 callers advertise their whole exchange budget as the reply timeout.
-        // A peer can shorten, but never extend, the host's wire budget.
+        // A peer can shorten, but never extend, the host's wire budget. The
+        // advertised bound is clamped in place, so a handler that must answer
+        // before the request is cut off reads the bound that will be enforced.
         match request {
-            SharingDispatch::Actor(request) => match request.as_ref() {
+            SharingDispatch::Actor(request) => match request.as_mut() {
                 SwarmRequest::Ask {
                     reply_timeout: Some(timeout),
                     ..
-                } => wire_budget.min(*timeout),
+                } => {
+                    *timeout = wire_budget.min(*timeout);
+                    *timeout
+                }
                 _ => wire_budget,
             },
             SharingDispatch::Trust(_) => wire_budget,

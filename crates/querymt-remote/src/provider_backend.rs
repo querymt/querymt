@@ -39,6 +39,15 @@ pub trait RemoteProviderBackend: Send + Sync {
         None
     }
 
+    /// Build the provider of `request`.
+    ///
+    /// A request that needs a slow build, the load of a model, does not wait
+    /// for it past the time its caller allows one call: the call is dropped,
+    /// and the caller asks again. The build must therefore survive a dropped
+    /// call, or what it built must be kept, so that the next call finds it
+    /// instead of starting over. Providers opened through the agent's provider
+    /// stack do: the open runs on its own thread, and its result, the provider
+    /// or the error, is kept for a short time for the next call to take.
     async fn build_provider(
         &self,
         request: ProviderBuildRequest,

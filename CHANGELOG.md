@@ -655,6 +655,48 @@
   `querymt-agent` with its `remote` feature and `querymt-agent-mesh` already
   enable it and need no change.
 
+### Fixed
+
+- **Mesh: the first request to a model that is not loaded on the remote node no
+  longer fails.** The node that serves a model loads it while it answers the
+  contract handshake and the start of a stream, which can take far longer than
+  the 10 seconds the requesting node waited. The request failed while the
+  serving node kept loading, and only a second request, finding the model
+  ready, succeeded. The serving node now answers within each call that the
+  model is still loading, and keeps loading it; the requesting node asks again
+  until the model is up or its `request_timeout_secs` has passed. A call
+  is as short as a control call, so a node that does not answer is given up on
+  after 10 seconds, and a model that is still loading after `request_timeout_secs`
+  fails once with a non-retryable error: the node keeps loading it, so a request
+  made later finds it ready. A node that waits for a model to load holds none of
+  its shared request slots between calls. A load that is cut short
+  is carried over: the serving node keeps what the load produced once its call
+  had ended, the provider or the error, for 30 seconds, and the next call for
+  the same model takes it, also from a plugin that keeps no model of its own. A
+  model nobody asks for in that time is released. The wait is bounded by the
+  requesting node's `request_timeout_secs`, over all the calls together. A node
+  that never answers is still told from one that is loading, also when
+  `request_timeout_secs` is no longer than the 10-second control timeout: its
+  request fails with a retryable timeout and not with the loading failure. A
+  stream start whose model is still loading at the end of the wait reports the
+  loading failure like the handshake does. A serving node with a shorter
+  `request_timeout_secs` than the requesting node's call now answers that the
+  model is loading within its own limit, so the requesting node asks again
+  instead of seeing a dropped connection.
+  The mesh provider protocol version is now 5: a node that answers
+  `mesh_model_loading` is not understood by an older requesting node, which
+  would fail the first request to a cold model, so the two refuse each other
+  with a message naming the mismatch.
+- **Mesh: model recipes are no longer offered to peers as models.** A node listed
+  its local recipes (`recipe:<id>`) in the catalog it offers, so a peer showed
+  rows it could not run: only the node that holds a recipe can resolve it. The
+  catalog and the peer access editor no longer include them, and saving a grant
+  that names a model the node does not offer for a provider it lists is refused
+  with `mesh_access_unknown_model`. A provider the node does not list is not
+  checked, since its models may only be missing from a catalog that is still
+  being filled. A model the saved grant already names may stay in it, so one
+  that left the catalog can still be removed.
+
 ## 1.1.0 - 2026-12-17
 
 ### Changed

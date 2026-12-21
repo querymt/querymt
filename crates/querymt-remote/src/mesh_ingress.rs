@@ -87,7 +87,9 @@ pub(crate) trait InboundProtocol: Default + 'static {
     ) -> impl Future<Output = Self::Response> + Send;
     fn overloaded(request: Self::ActorRequest) -> Self::Response;
 
-    fn dispatch_budget(_: &Self::ActorRequest, wire_budget: Duration) -> Duration {
+    /// How long the request may run. An implementation may clamp the reply
+    /// bound the request advertises to the budget it returns.
+    fn dispatch_budget(_: &mut Self::ActorRequest, wire_budget: Duration) -> Duration {
         wire_budget
     }
 
@@ -220,10 +222,10 @@ impl<P: InboundProtocol> NetworkBehaviour for Inbound<P> {
                     InboundRequest::Dispatch(request) if self.tasks.len() >= MAX_IN_FLIGHT => {
                         let _ = self.wire.send_response(channel, P::overloaded(request));
                     }
-                    InboundRequest::Dispatch(request) => {
+                    InboundRequest::Dispatch(mut request) => {
                         let gate = Arc::clone(&self.gate);
-                        let deadline =
-                            Instant::now() + P::dispatch_budget(&request, self.dispatch_timeout);
+                        let deadline = Instant::now()
+                            + P::dispatch_budget(&mut request, self.dispatch_timeout);
                         let task = self.tasks.spawn(async move {
                             if !channel.is_open() {
                                 return (request_id, None);

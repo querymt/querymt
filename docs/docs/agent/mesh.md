@@ -111,7 +111,7 @@ This is the config equivalent of `Mesh::hybrid()`: LAN stays enabled, and iroh t
 | `auto_fallback` | bool | `false` | Allow mesh provider discovery fallback |
 | `node_name` | string | OS hostname | Human-readable node name advertised to peers |
 | `identity_file` | string | `~/.qmt/mesh_identity.key` | Path to ed25519 identity keypair |
-| `request_timeout_secs` | u64 | `300` | Timeout for non-streaming requests (seconds) |
+| `request_timeout_secs` | u64 | `300` | Timeout for non-streaming requests (seconds). It is also how long a request may wait while the node serving a model loads it (see [Loading a model on a remote node](#loading-a-model-on-a-remote-node)) |
 | `stream_reconnect_grace_secs` | u64 | `120` | Grace period for stream reconnection (seconds) |
 | `invite` | string | - | Invite token to join existing mesh (supports `${VAR}` interpolation) |
 
@@ -1750,6 +1750,16 @@ Key metrics to monitor:
 2. Reduce mesh complexity (fewer peers)
 3. Use closer geographic nodes
 4. Increase `request_timeout_secs`
+
+### Loading a model on a remote node
+
+**Symptoms:** The first request to a model on another node is slow or fails, and a retry works.
+
+The node that serves a model loads it when a request needs it and it is not in memory: the first request after the node started, or after another request made it load a different model. A large model can take minutes. The serving node answers each call within the requesting node's control timeout (10 seconds) that the model is still loading, and keeps loading it. The requesting node asks again until the model is up or `request_timeout_secs` has passed.
+
+A node that does not answer at all is given up on after one control timeout, and the agent turn retries the request. A model that is still loading when `request_timeout_secs` has passed fails the request once, without a retry; the serving node keeps loading it, so a request made later finds it ready. The load carries over between the calls: the serving node keeps what a load produced after its call had ended, the loaded model or the load's error, for 30 seconds, and the next call for the same model takes it instead of loading again. A model that nobody asks for within that time is released.
+
+The wait is bounded by the `request_timeout_secs` of the requesting node, counted over all the calls together; the serving node's own `request_timeout_secs` limits each short call, not the wait. For models that load slowly, raise it on the requesting node. A node offers the models it has already downloaded, so a request does not normally wait for a download.
 
 ### Peer Discovery Issues
 
