@@ -655,6 +655,23 @@
   `querymt-agent` with its `remote` feature and `querymt-agent-mesh` already
   enable it and need no change.
 
+### Fixed
+
+- **Mesh: the first request to a model that is not loaded on the remote node no
+  longer fails.** The node that serves a model loads it while it answers the
+  contract handshake and the start of a stream, which can take far longer than
+  the 10 seconds the requesting node waited. The request failed while the
+  serving node kept loading, and only a second request, finding the model
+  ready, succeeded. Both calls now wait up to the node's `request_timeout_secs`,
+  and the handshake is tried again when the wait ends, or the host gives up
+  first, because it changed nothing on the host. The wait is bounded by the
+  smaller `request_timeout_secs` of the two nodes.
+- **Mesh: model recipes are no longer offered to peers as models.** A node listed
+  its local recipes (`recipe:<id>`) in the catalog it offers, so a peer showed
+  rows it could not run: only the node that holds a recipe can resolve it. The
+  catalog, the models a grant can name and the peer access editor no longer
+  include them.
+
 ## 1.1.0 - 2026-12-17
 
 ### Changed

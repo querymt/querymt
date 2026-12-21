@@ -576,8 +576,8 @@ pub(crate) mod tests {
 
     /// Provider that records the per-request options it receives.
     #[derive(Default)]
-    struct RecordingProvider {
-        seen: Arc<Mutex<Vec<GenerationOptions>>>,
+    pub(crate) struct RecordingProvider {
+        pub(crate) seen: Arc<Mutex<Vec<GenerationOptions>>>,
     }
 
     #[async_trait]

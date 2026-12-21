@@ -258,14 +258,23 @@ async fn sharing_wire_expiry_drops_handler_and_reclaims_slot() {
                 reply_timeout: reply_budget,
                 immediate: false,
             };
+            // The host drops the request and its response channel when its budget
+            // expires, so the caller sees a failure of the stream, not a reply
+            // and not its own timeout: the client's wire budget (`long`) is longer.
+            // `provider_ask_error` maps this failure for the contract handshake.
+            let error = exchange(
+                &mut client,
+                &mut server,
+                SharingRequest::Actor(Box::new(ask)),
+            )
+            .await
+            .expect_err("the host's budget expired");
             assert!(
-                exchange(
-                    &mut client,
-                    &mut server,
-                    SharingRequest::Actor(Box::new(ask))
-                )
-                .await
-                .is_err()
+                matches!(
+                    error,
+                    SharingCallError::Transport(libp2p::request_response::OutboundFailure::Io(_))
+                ),
+                "{error:?}"
             );
             assert!(dropped.recv().await.is_none());
             assert!(matches!(

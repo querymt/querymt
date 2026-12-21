@@ -111,7 +111,7 @@ This is the config equivalent of `Mesh::hybrid()`: LAN stays enabled, and iroh t
 | `auto_fallback` | bool | `false` | Allow mesh provider discovery fallback |
 | `node_name` | string | OS hostname | Human-readable node name advertised to peers |
 | `identity_file` | string | `~/.qmt/mesh_identity.key` | Path to ed25519 identity keypair |
-| `request_timeout_secs` | u64 | `300` | Timeout for non-streaming requests (seconds) |
+| `request_timeout_secs` | u64 | `300` | Timeout for non-streaming requests (seconds). It is also how long a request may wait while the node serving a model loads it (see [Loading a model on a remote node](#loading-a-model-on-a-remote-node)) |
 | `stream_reconnect_grace_secs` | u64 | `120` | Grace period for stream reconnection (seconds) |
 | `invite` | string | - | Invite token to join existing mesh (supports `${VAR}` interpolation) |
 
@@ -1750,6 +1750,14 @@ Key metrics to monitor:
 2. Reduce mesh complexity (fewer peers)
 3. Use closer geographic nodes
 4. Increase `request_timeout_secs`
+
+### Loading a model on a remote node
+
+**Symptoms:** The first request to a model on another node is slow or fails, and a retry works.
+
+The node that serves a model loads it when a request needs it and it is not in memory: the first request after the node started, or after another request made it load a different model. A large model can take minutes. The requesting node waits for the load for up to `request_timeout_secs`, and tries again if the wait ends first, so a load that takes longer than that still completes on the serving node and a later attempt finds the model ready.
+
+The wait is bounded by the smaller `request_timeout_secs` of the two nodes. For models that load slowly, raise it on both. A node offers the models it has already downloaded, so a request does not normally wait for a download.
 
 ### Peer Discovery Issues
 

@@ -888,6 +888,7 @@ async fn bootstrap_with_store(
         config.stream_reconnect_grace,
     );
     egress.iroh_diagnostics = diagnostics;
+    let egress = egress.with_request_timeout(config.request_timeout);
     egress.set_config_scopes(
         config
             .active_scopes()

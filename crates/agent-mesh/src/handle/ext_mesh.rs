@@ -405,7 +405,8 @@ mod access {
 
     fn local_catalog(inventory: &dyn querymt_agent_kernel::extension::LocalModels) -> Catalog {
         let mut catalog = Catalog::new();
-        for entry in inventory.local_snapshot_entries_blocking() {
+        // A recipe id is not a model a grant can name: it is not offered to peers.
+        for entry in crate::provider_catalog_backend::shareable_local_entries(inventory) {
             catalog
                 .entry(entry.provider)
                 .or_default()
