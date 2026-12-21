@@ -6,18 +6,25 @@
 
 - **llama.cpp provider: DFlash speculative decoding.** `speculative.type`
   accepts `dflash` and `dflash2` (and llama.cpp's `draft-dflash` and
-  `draft-dflash2`) beside `mtp`. Both need `speculative.model`, a DFlash-family
-  draft of the target (plain DFlash, DFlash2, DSpark or LiliCorr: the draft's own
-  head selects the driver); a draft of another kind, or one that does not match
-  the target, is refused with an error naming the type. `n_max` defaults to the
-  draft's block size minus one and is clamped to it. A DFlash draft is a
-  sidecar, so the memory fit is skipped. Recipes may set the types.
+  `draft-dflash2`) beside `mtp`. Both need `speculative.model`. `dflash` takes
+  any DFlash-family draft of the target (plain DFlash, DFlash2, DSpark or
+  LiliCorr: the draft's own head selects the driver); `dflash2` needs a DFlash2
+  draft. A draft of another kind, or one that does not match the target, is
+  refused with an error naming the type and the draft type found. `n_max`
+  defaults to the draft's block size minus one and is clamped to it. A DFlash
+  draft is a sidecar, so the memory fit is skipped. Recipes may set the types.
+  Rollback: a build without this change rejects `type = "dflash"` and
+  `"dflash2"`, so before running one, change the type back to `mtp` (or remove
+  `speculative`) in provider configs and saved recipes, or select a compatible
+  recipe; reverting the code alone does not restore these configurations.
 - **llama.cpp provider: `speculative.probabilistic`.** With
   `probabilistic = true` (default `false`), a sampled request (`temperature > 0`)
   without a grammar or schema verifies its draft tokens by rejection sampling
   against the target's distribution after the configured sampler chain, instead
   of sample-and-match. Greedy requests and requests with a tool grammar or JSON
-  schema keep verifying by match.
+  schema keep verifying by match. Rollback: a build without this change rejects
+  the `probabilistic` key, even as `false`; remove it from provider configs and
+  saved recipes before running one.
 - **llama.cpp provider: `moe_cache_fit`.** `moe_cache_fit = true` (llama.cpp
   `--moe-cache-fit`) picks the MoE cache arguments from free device memory
   when the model loads: for a Mixture-of-Experts model larger than the GPU it
@@ -45,7 +52,11 @@
   A llama.cpp request with images or audio used to skip `speculative` with a
   warning ("MTP is disabled for multimodal requests"); it now runs the
   configured speculative decoding in a context pair of its own, which is not
-  kept, so the next request starts from an empty cache.
+  kept, so the next request starts from an empty cache. The automatic fit
+  measures a text request; a media request also allocates a draft context with
+  `n_ubatch = n_batch`, which the fit does not reserve, so with little device
+  headroom it can fail to create its pair even though text requests work. Leave
+  headroom with `fit_margin_mib`.
 - **BREAKING (Rust API of `qmt-llama-cpp`): `SpeculativeType` and
   `SpeculativeConfig`.** `SpeculativeType` gains `Dflash` and `Dflash2`, so an
   exhaustive `match` must handle them, and `SpeculativeConfig` gains the field

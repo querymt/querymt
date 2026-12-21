@@ -267,8 +267,9 @@ impl ContextSettings {
     ///
     /// A request with images creates its own context with `n_ubatch` raised
     /// to `n_batch` (see [`Self::n_ubatch`]), which needs a larger compute
-    /// buffer that the fit does not reserve; leave headroom with
-    /// `fit_margin_mib` when sending large images.
+    /// buffer that the fit does not reserve. With speculative decoding the
+    /// request also allocates a draft context, which the fit does not reserve
+    /// either; leave headroom with `fit_margin_mib` when sending large images.
     pub(crate) fn fit_params(&self) -> Result<LlamaContextParams, LLMError> {
         let mut params = LlamaContextParams::default();
         let n_batch = match self.n_ctx {

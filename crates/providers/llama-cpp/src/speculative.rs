@@ -129,8 +129,9 @@ fn check_dflash_draft(
     }
     if !compatible {
         return Err(LLMError::InvalidRequest(format!(
-            "the {kind} draft model is not compatible with the target model: its vocabulary \
-             differs in type, BOS/EOS or size"
+            "speculative.type = \"{kind}\": the draft model (draft type {}) is not compatible \
+             with the target model: its vocabulary differs in type, BOS/EOS or size",
+            variant_name(variant)
         )));
     }
     Ok(())
@@ -825,7 +826,10 @@ mod tests {
         // Only a draft of the right type reaches the vocabulary check, which has its own error.
         let msg = rejected(KDflash, Dflash2, false);
         assert!(
-            msg.contains("not compatible") && msg.contains("vocabulary"),
+            msg.contains("not compatible")
+                && msg.contains("vocabulary")
+                && msg.contains("\"dflash\"")
+                && msg.contains("draft type dflash2"),
             "{msg}"
         );
         assert!(rejected(KDflash, NoHead, false).contains("found draft type none"));

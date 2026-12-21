@@ -143,4 +143,4 @@ Live tests follow `src/live_tests.rs`: `#[ignore]`, `gate()` on `QMT_RUN_LIVE_LL
 2. Rename to the new `Speculative*` API (mechanical), then implement D1–D8.
 3. Configs keep working: `type = "mtp"` behaves as before, except that media requests now use speculative decoding.
 
-Rollback: revert, and pin the previous branch.
+Rollback: revert, and pin the previous branch. Saved configuration rolls back with it: before running the reverted provider, remove `speculative.probabilistic` (even `false`) and change `speculative.type = "dflash"` / `"dflash2"` to `mtp` (or remove `speculative`) in provider configs and saved recipes, or select a compatible recipe. The old provider rejects these keys and values.
