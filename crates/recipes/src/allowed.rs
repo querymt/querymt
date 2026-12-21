@@ -116,6 +116,7 @@ pub const SPECULATIVE_KEYS: &[(&str, Kind)] = &[
     ("n_max", Kind::UInt),
     ("n_min", Kind::UInt),
     ("p_min", Kind::Float),
+    ("probabilistic", Kind::Bool),
 ];
 
 /// Keys no recipe may set, whatever its provider type: the prompt, the model files and their
@@ -379,6 +380,26 @@ mod tests {
             .unwrap_or_else(|e| panic!("{kind}: {e}"));
             assert!(recipe.config.contains_key("speculative"), "{kind}");
         }
+    }
+
+    /// `speculative.probabilistic` is a boolean of the speculative table.
+    #[test]
+    fn probabilistic_speculative_option_accepted() {
+        let recipe = Recipe::parse(
+            "format = 1\nid = \"r\"\ntitle = \"R\"\n[provider]\nfactory = \"llama_cpp\"\n[model]\nref = \"hf:o/r:m.gguf\"\ndraft = \"hf:o/r:d.gguf\"\n[config]\nspeculative = { type = \"dflash2\", n_max = 7, probabilistic = true }\n[[variant]]\nid = \"match\"\nname = \"Match\"\n[variant.config]\nspeculative = { type = \"dflash2\", probabilistic = false }\n",
+        )
+        .unwrap();
+        assert_eq!(recipe.config["speculative"]["probabilistic"], true);
+        let options = recipe.effective_options(None).unwrap();
+        assert_eq!(options["speculative"]["probabilistic"], true);
+        assert_eq!(options["speculative"]["model"], "hf:o/r:d.gguf");
+
+        let error = recipe_with_config(
+            "[config]\nspeculative = { type = \"dflash2\", probabilistic = \"yes\" }\n",
+        )
+        .unwrap_err();
+        assert_eq!(error.key, "config.speculative.probabilistic");
+        assert!(error.to_string().contains("true or false"), "{error}");
     }
 
     #[test]

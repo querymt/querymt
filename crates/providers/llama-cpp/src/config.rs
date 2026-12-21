@@ -2251,7 +2251,13 @@ mod recipe_tests {
             Kind::Str => json!("q8_0"),
             Kind::Enum(values) => json!(values[0]),
             Kind::StrList => json!(["per_layer_token_embd=CPU"]),
-            Kind::Speculative => json!({"type": "mtp", "n_max": 2, "n_min": 0, "p_min": 0.5}),
+            Kind::Speculative => json!({
+                "type": "mtp",
+                "n_max": 2,
+                "n_min": 0,
+                "p_min": 0.5,
+                "probabilistic": true
+            }),
         }
     }
 
