@@ -2206,7 +2206,7 @@ produces a tree of child spans describing every step that was executed.</p>
 </tr>
 <tr>
 <td><code>agent.tool.invoke</code></td>
-<td>Invoking a single tool (includes <code>source</code>: <code>builtin</code>, <code>mcp</code>, or <code>provider</code>)</td>
+<td>Invoking a single tool (includes <code>tool_source</code>: <code>builtin</code>, <code>mcp</code>, or <code>provider</code>)</td>
 </tr>
 <tr>
 <td><code>agent.tool.permission</code></td>
@@ -2508,7 +2508,7 @@ server-side measurements. Otelite reads <code>llm.time_to_first_token</code> for
 <li><strong>Session ID</strong> — identifies which session the work belongs to.</li>
 <li><strong>Timing fields</strong> — durations of sub-operations (e.g. <code>view_fetch_ms</code>, <code>remote_merge_ms</code>, <code>total_ms</code>).</li>
 <li><strong>Counts</strong> — e.g. <code>message_count</code>, <code>files_checked</code>, <code>duplicates_found</code>.</li>
-<li><strong>Tool source</strong> — whether a tool is <code>builtin</code>, <code>mcp</code>, or <code>provider</code>.</li>
+<li><strong>Tool source</strong> — <code>tool_source</code>: whether a tool is <code>builtin</code>, <code>mcp</code> or <code>provider</code> (<code>blocked</code> on <code>agent.tool.execute</code> when the call was refused).</li>
 <li><strong>Boolean flags</strong> — e.g. <code>is_error</code>, <code>granted</code>, <code>cache_hit</code>.</li>
 </ul>
 <div class="admonition important">
@@ -2526,7 +2526,9 @@ every span, span event, log record and the resource pass an <strong>allowlist</s
 before they leave the process. Nothing is exported unless it is known to be safe,
 so new instrumentation cannot leak by accident. The filter does not run when
 <code>OTEL_EXPORTER_OTLP_ENDPOINT</code> points elsewhere: your own collector keeps full
-detail, which is meant for debugging.</p>
+detail, which is meant for debugging. The desktop app decides this per signal:
+a signal whose own variable (<code>OTEL_EXPORTER_OTLP_TRACES_ENDPOINT</code>, ...) or the
+general one names <code>otel.query.mt</code> is filtered.</p>
 <table>
 <thead>
 <tr>
@@ -2552,8 +2554,8 @@ detail, which is meant for debugging.</p>
 <td>Local model files: a model that is a file path is exported as <code>local</code></td>
 </tr>
 <tr>
-<td>Built-in tool names</td>
-<td>Other tool names (for example MCP tools) are exported as <code>other</code>; <code>execute_tool shell &lt;cmd&gt;</code> and <code>execute_tool skill &lt;name&gt;</code> lose the command and skill name</td>
+<td>Names of the tools QueryMT ships (built-in, delegation, skill, repository and mesh tools)</td>
+<td>Other tool names (MCP tools, provider tools, tools an application adds) are exported as <code>other</code>; <code>execute_tool shell &lt;cmd&gt;</code> and <code>execute_tool skill &lt;name&gt;</code> lose the command and skill name</td>
 </tr>
 <tr>
 <td>Source location of log calls (relative paths)</td>
@@ -2562,6 +2564,10 @@ detail, which is meant for debugging.</p>
 <tr>
 <td>Severity, timestamp, target and trace context of logs</td>
 <td>Log message bodies and the text of events recorded on spans (replaced by <code>log</code>)</td>
+</tr>
+<tr>
+<td>Resource: <code>service.name</code>, <code>service.version</code>, <code>service.instance.id</code>, <code>process.pid</code> and the SDK's <code>telemetry.sdk.*</code> values</td>
+<td>Every other resource attribute, including anything <code>OTEL_RESOURCE_ATTRIBUTES</code> adds (also under <code>service.*</code>)</td>
 </tr>
 <tr>
 <td></td>
@@ -2573,8 +2579,10 @@ detail, which is meant for debugging.</p>
 labels (<code>tool</code>, <code>gen_ai.request.model</code>, <code>gen_ai.provider.name</code>) follow the same
 rules.</p>
 <p>Each span and log record that lost something carries the integer attribute
-<code>qmt.telemetry.scrubbed</code> (how many values were removed), so a backend can tell
-that data was withheld without seeing it. Invite ids and membership tokens are
+<code>qmt.telemetry.scrubbed</code>: how many values were removed or replaced, counting a
+rewritten span or event name, a value replaced by <code>other</code> or <code>local</code>, each
+dropped element of a list, and a log body or event name. A backend can tell
+that data was withheld without seeing it; a record without it lost nothing. Invite ids and membership tokens are
 never recorded in spans, for any destination.</p>
 <p>The desktop app (<code>querymt-gpui</code>) applies the same filter, from the same crate
 (<code>querymt-telemetry-scrub</code>), when its usage data choice sends to <code>otel.query.mt</code>.</p>

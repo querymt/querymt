@@ -3735,7 +3735,8 @@ call and its result.</p>
 <span class="normal"><a href="#__codelineno-17-10">10</a></span>
 <span class="normal"><a href="#__codelineno-17-11">11</a></span>
 <span class="normal"><a href="#__codelineno-17-12">12</a></span>
-<span class="normal"><a href="#__codelineno-17-13">13</a></span></pre></div></td><td class="code"><div><pre><span></span><code><a id="__codelineno-17-1" name="__codelineno-17-1"></a><span class="k">[mesh]</span>
+<span class="normal"><a href="#__codelineno-17-13">13</a></span>
+<span class="normal"><a href="#__codelineno-17-14">14</a></span></pre></div></td><td class="code"><div><pre><span></span><code><a id="__codelineno-17-1" name="__codelineno-17-1"></a><span class="k">[mesh]</span>
 <a id="__codelineno-17-2" name="__codelineno-17-2"></a><span class="n">enabled</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="kc">true</span>
 <a id="__codelineno-17-3" name="__codelineno-17-3"></a><span class="n">listen</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s2">"/ip4/0.0.0.0/tcp/9000"</span><span class="w">  </span><span class="c1"># Multiaddr to listen on</span>
 <a id="__codelineno-17-4" name="__codelineno-17-4"></a><span class="n">discovery</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s2">"mdns"</span><span class="w">                 </span><span class="c1"># "mdns" | "kademlia" | "none"</span>
@@ -3746,8 +3747,9 @@ call and its result.</p>
 <a id="__codelineno-17-9" name="__codelineno-17-9"></a><span class="n">name</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s2">"dev-gpu"</span>
 <a id="__codelineno-17-10" name="__codelineno-17-10"></a><span class="n">addr</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s2">"/ip4/192.168.1.100/tcp/9000"</span>
 <a id="__codelineno-17-11" name="__codelineno-17-11"></a>
-<a id="__codelineno-17-12" name="__codelineno-17-12"></a><span class="c1"># Request timeout for non-streaming calls</span>
-<a id="__codelineno-17-13" name="__codelineno-17-13"></a><span class="n">request_timeout_secs</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="mi">300</span>
+<a id="__codelineno-17-12" name="__codelineno-17-12"></a><span class="c1"># Request timeout for non-streaming calls, and how long a request may wait for</span>
+<a id="__codelineno-17-13" name="__codelineno-17-13"></a><span class="c1"># the node serving a model to load it (the smaller value of the two nodes applies)</span>
+<a id="__codelineno-17-14" name="__codelineno-17-14"></a><span class="n">request_timeout_secs</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="mi">300</span>
 </code></pre></div></td></tr></table></div>
 <h2 id="remote-agents">Remote Agents</h2>
 <p>Define agents running on remote mesh nodes:</p>
