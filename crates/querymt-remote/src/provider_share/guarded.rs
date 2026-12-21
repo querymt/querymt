@@ -261,7 +261,7 @@ impl GuardedProvider {
         let access = self.access(peer, &msg.provider, &msg.model)?;
         access.check().await.map_err(policy_error)?;
         let request = self.build_request(&msg.provider, &msg.model, msg.params)?;
-        let mut contract = self.backend.contract_info(request).await?;
+        let mut contract = within_load_slice(peer, self.backend.contract_info(request)).await?;
         access.check().await.map_err(policy_error)?;
         // Tell the caller whom this node charges, so that a host holding a pass
         // can tell that the pass was understood.
@@ -310,6 +310,42 @@ impl GuardedProvider {
             peer.clone(),
         ))
     }
+}
+
+/// Runs `build`, the part of a request that can load a model, until the share
+/// of the caller's reply bound that leaves the answer time to travel back has
+/// passed, counted from when the host took the request up; when the build is
+/// still running then, the request fails with [`MODEL_LOADING`] and the caller
+/// asks again.
+///
+/// The build is dropped from this request, not stopped. Opening a provider
+/// runs on its own thread and holds its factory's gate until it returns. What
+/// it produces once its request has gone, the provider or the error, is kept
+/// for a short time (see `open_provider` in the agent kernel): the next request
+/// for the same provider waits for the gate and takes it, also from a plugin
+/// that keeps no model of its own. A backend that does not open providers
+/// through the agent's provider stack must make its build survive a dropped
+/// request itself.
+///
+/// A request that advertised no reply bound is not limited. Only requests the
+/// caller repeats on [`MODEL_LOADING`] may use this: it ends them before any
+/// quota is reserved or stream accepted.
+pub(crate) async fn within_load_slice<T>(
+    peer: &PeerRequest,
+    build: impl std::future::Future<Output = Result<T, RemoteProviderHostError>>,
+) -> Result<T, RemoteProviderHostError> {
+    let Some((bound, received_at)) = peer.reply_bound() else {
+        return build.await;
+    };
+    tokio::time::timeout_at(received_at + (bound - bound / 4), build)
+        .await
+        .unwrap_or_else(|_| {
+            Err(failure(
+                ProviderErrorKind::UnknownTransient,
+                crate::provider_protocol::MODEL_LOADING,
+                "the model is still loading",
+            ))
+        })
 }
 
 async fn while_host_alive<R>(

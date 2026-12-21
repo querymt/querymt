@@ -125,11 +125,19 @@ single-slot model cache). Opening a provider (`LLMProviderFactory::from_config`,
 a model and download files for a native plugin, taking minutes) is synchronous, so
 `open_provider` runs it on a blocking thread (`spawn_blocking_in_span`) instead of an async
 worker. The run building the provider can then see its cancellation before the open returns.
-Dropping the future leaves the open running on its own thread; the provider it builds is
-dropped. Opens of one factory instance are serialized by a per-factory gate (`open_gate`,
-shared by every `SessionProvider`) that the open holds until `from_config` returns, also after
-the future was dropped, so a run started after a cancelled one waits (cancellably) for that
-open instead of loading the same model a second time. The cache-hint probe
+Dropping the future leaves the open running on its own thread. Opens of one factory instance
+are serialized by a per-factory gate (`open_gate`, shared by every `SessionProvider`) that the
+open holds until `from_config` returns, also after the future was dropped, so a run started
+after a cancelled one waits (cancellably) for that open instead of loading the same model a
+second time. What an open produces after its caller has gone, the provider or the error, is
+not dropped: it is kept as an orphan for `ORPHANED_OPEN_TTL` (30 seconds), keyed by factory
+and configuration string, and the next `open_provider` of the same factory and configuration
+takes it once it holds the gate instead of calling `from_config` again. A caller that asks
+again after giving up on a slow load (a mesh peer, for instance) therefore gets that load,
+also from a plugin that keeps no model of its own. The result has one owner, settled under one
+lock between the caller's end (`Opening`) and the open (`Handoff`); a result is claimed once,
+an unclaimed one is freed after the time limit (immediately when there is no tokio runtime to
+time it), and a result delivered to its caller is not kept. The cache-hint probe
 (`with_default_cache_hints`) opens through the same path. The native-HTTP fallback that
 attaches the key resolver still calls `from_config` directly.
 

@@ -744,7 +744,8 @@ auto_fallback = false              # Allow mesh provider discovery
 name = "dev-gpu"
 addr = "/ip4/192.168.1.100/tcp/9000"
 
-# Request timeout for non-streaming calls
+# Request timeout for non-streaming calls, and how long a request may wait for
+# the node serving a model to load it (the smaller value of the two nodes applies)
 request_timeout_secs = 300
 ```
 

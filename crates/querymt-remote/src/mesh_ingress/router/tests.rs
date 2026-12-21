@@ -157,6 +157,62 @@ async fn session_handler_receives_policy_watch_started_at_admission() {
     ));
 }
 
+/// The reply bound a caller advertises reaches the handler, so a handler that
+/// must answer before the caller gives up can apply it; a request that
+/// advertises none leaves the handler without one.
+#[tokio::test]
+async fn handler_sees_the_reply_bound_the_caller_advertised() {
+    let host = PeerId::random();
+    let peer = PeerId::random();
+    let actor = ActorId::new_with_peer_id(21, host);
+    let store = Arc::new(TestStore::default());
+    store
+        .replace_grant(&key(host, peer), Uuid::nil(), PeerGrant::Full)
+        .await
+        .unwrap();
+    let router = InboundRouter::new(host, store);
+    router.register::<FixtureActor, Echo, _, Option<u64>, _, _>(
+        actor,
+        InboundAccess::Sessions,
+        |origin, _| async move {
+            Ok(origin
+                .reply_bound()
+                .map(|(bound, _)| bound.as_millis() as u64))
+        },
+    );
+    let with_bound = |reply_timeout| {
+        let SwarmRequest::Ask {
+            actor_id,
+            actor_remote_id,
+            message_remote_id,
+            payload,
+            ..
+        } = request(actor, peer)
+        else {
+            unreachable!()
+        };
+        SwarmRequest::Ask {
+            actor_id,
+            actor_remote_id,
+            message_remote_id,
+            payload,
+            mailbox_timeout: None,
+            reply_timeout,
+            immediate: false,
+        }
+    };
+    let reply = |response: Result<SwarmResponse, SharingRejection>| match response {
+        Ok(SwarmResponse::Ask(Ok(bytes))) => rmp_serde::from_slice::<Option<u64>>(&bytes).unwrap(),
+        other => panic!("unexpected response: {other:?}"),
+    };
+    let advertised = Some(std::time::Duration::from_millis(250));
+    assert_eq!(
+        reply(router.handle_v1(peer, with_bound(advertised)).await),
+        Some(250)
+    );
+    assert_eq!(reply(router.handle_v1(peer, with_bound(None)).await), None);
+}
+
 #[tokio::test]
 async fn route_authorizes_custom_sessions() {
     let host = PeerId::random();

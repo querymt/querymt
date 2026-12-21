@@ -70,9 +70,21 @@ pub struct PeerRequest {
     policy_changes: Arc<Mutex<Option<broadcast::Receiver<PolicyChange>>>>,
     store: Arc<StoreRef>,
     selection: Arc<Mutex<Selection>>,
+    /// How long the caller waits for the reply, as it advertised it, counted
+    /// from `received_at`. The dispatch budget already ends the request at this
+    /// bound; a handler that must answer before it does reads it here.
+    reply_timeout: Option<std::time::Duration>,
+    /// When the host took the request up, before it was authorized.
+    received_at: tokio::time::Instant,
 }
 
 impl PeerRequest {
+    /// The reply bound the caller advertised, when it advertised one, and the
+    /// moment the host took the request up, which that bound is counted from.
+    pub(crate) fn reply_bound(&self) -> Option<(std::time::Duration, tokio::time::Instant)> {
+        self.reply_timeout.map(|bound| (bound, self.received_at))
+    }
+
     /// The transport-authenticated sender, which owns callbacks and streams of
     /// this request even when [`Self::key`] names a model pass issuer.
     pub fn sender(&self) -> &NodeId {
@@ -347,11 +359,13 @@ impl InboundRouter {
         peer: PeerId,
         request: SwarmRequest,
     ) -> Result<AskResult, SharingRejection> {
+        let received_at = tokio::time::Instant::now();
         let SwarmRequest::Ask {
             actor_id,
             actor_remote_id,
             message_remote_id,
             payload,
+            reply_timeout,
             ..
         } = request
         else {
@@ -413,6 +427,8 @@ impl InboundRouter {
             )),
             store: Arc::new(StoreRef(self.store.clone())),
             selection: Arc::default(),
+            reply_timeout,
+            received_at,
         };
         origin.grant = match self.authorize(&origin.key, route.access).await {
             Ok(grant) => grant,

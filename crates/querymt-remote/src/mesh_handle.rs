@@ -58,6 +58,10 @@ pub enum ScopeTeardown {
 /// How long a leave waits for the swarm to apply it.
 const TEARDOWN_TIMEOUT: Duration = Duration::from_secs(5);
 
+/// The sharing-wire budget of a node whose runtime did not configure one: the
+/// default of `request_timeout_secs`.
+const DEFAULT_REQUEST_TIMEOUT: Duration = Duration::from_secs(300);
+
 /// A teardown handed to the swarm: the membership change is already made,
 /// only the swarm's acknowledgement is left to wait for. Dropping it stops
 /// waiting and changes nothing.
@@ -123,6 +127,9 @@ pub struct MeshEgress {
     swarm_cmd_tx: mpsc::UnboundedSender<SwarmCommand>,
     shutdown_lock: Arc<tokio::sync::Mutex<()>>,
     stream_reconnect_grace: std::time::Duration,
+    /// The exchange budget of the node's sharing wire: no reply to a request can
+    /// take longer, whatever a caller asks for (see `MeshEgress::request_timeout`).
+    request_timeout: std::time::Duration,
     config_scopes: Arc<RwLock<Vec<MeshScopeId>>>,
     pub(crate) catalog_refresh_generation: Arc<std::sync::atomic::AtomicU64>,
     peer_node_resolver: Option<PeerNodeResolver>,
@@ -240,6 +247,13 @@ impl MeshHandle {
         self
     }
 
+    /// A handle that reports `request_timeout` as its sharing-wire budget.
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn with_request_timeout_for_test(mut self, request_timeout: std::time::Duration) -> Self {
+        self.egress = self.egress.with_request_timeout(request_timeout);
+        self
+    }
+
     /// The guarded route registry for local resource exports.
     pub fn inbound_router(&self) -> &Arc<InboundRouter> {
         &self.policy.router
@@ -325,6 +339,7 @@ impl MeshEgress {
             swarm_cmd_tx,
             shutdown_lock: Arc::new(tokio::sync::Mutex::new(())),
             stream_reconnect_grace,
+            request_timeout: DEFAULT_REQUEST_TIMEOUT,
             config_scopes: Arc::new(RwLock::new(Vec::new())),
             catalog_refresh_generation: Default::default(),
             peer_node_resolver: None,
@@ -337,6 +352,22 @@ impl MeshEgress {
     pub fn with_peer_node_resolver(mut self, resolver: PeerNodeResolver) -> Self {
         self.peer_node_resolver = Some(resolver);
         self
+    }
+
+    /// Record the node's configured sharing-wire budget.
+    pub(crate) fn with_request_timeout(mut self, request_timeout: std::time::Duration) -> Self {
+        self.request_timeout = request_timeout;
+        self
+    }
+
+    /// The longest a request to a peer can take to be answered.
+    ///
+    /// It is the node's `request_timeout`: the sharing wire gives up on a
+    /// request after it, and a host bounds its own work by the smaller of its
+    /// budget and the one the caller sends. A call that may have to load a model
+    /// first asks for this much, because asking for more changes nothing.
+    pub fn request_timeout(&self) -> std::time::Duration {
+        self.request_timeout
     }
 
     /// Relay health is independent of peer liveness and mesh authorization.
