@@ -16151,7 +16151,6 @@ dependencies = [
  "siphasher",
  "slab",
  "smallvec 1.16.5",
- "socket2 0.5.10",
  "spki 0.8.1",
  "stable_deref_trait",
  "subtle",
