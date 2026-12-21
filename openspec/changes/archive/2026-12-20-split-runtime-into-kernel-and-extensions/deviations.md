@@ -259,6 +259,7 @@ Entries that are open or decided and not built stay in this file, with DEV-145 (
 | DEV-252 | kernel allowance raised to the measured size after each stage of the merge of `dev` (change `merge-runtime-split-into-dev`) | accepted (closed at stage 6: 49903) | deviations.md |
 | DEV-253 | lint guardrails (branch `chore/clippy_flags`): lint attributes leave the line budget, and the test-support scan reads multi-line attributes | accepted | deviations.md |
 | DEV-254 | kernel allowance raised by 24 lines for the images a tool reads (#1422) | accepted | deviations.md |
+| DEV-255 | kernel allowance raised by 14 lines for the scrubbed metric labels (`querymt-telemetry-scrub`) | accepted | deviations.md |
 | DEV-187 | 9.2 built: one more test-body line changed than the two the user named (`websocket_tests.rs`, `.with_extensions(...)`); `delegation` lists before `acp` in a root without the mesh | resolved | deviations.md |
 
 ## DEV-126: 7.12 is split: the port is wired, the recipe slot stays on `SessionProvider`
@@ -6877,3 +6878,12 @@ The public-item list (`scripts/agent-kernel-public-api.txt`) is unchanged.
 - Implemented with the least in the kernel: the method is served by the facade's `tool images` extension (`crates/agent/src/tool_images.rs`), `ToolImage` and `SessionStore::get_tool_image` are in `querymt-agent-core`, the preview code (`read_result_preview`) in `querymt-agent-services`. What stays is the seam the remote path needs and the event field: `agent/execution/tool_calls.rs` 2222 to 2227 (+5: the preview call and the field), `agent/messages.rs` 515 to 522 (+7: `GetToolImage`, the mesh request), `agent/local_endpoint.rs` 689 to 696 (+7: `LocalSession`'s `get_tool_image`), `extension/session_endpoint.rs` 272 to 276 (+4: `SessionEndpoint::get_tool_image`), `session/run_reconcile.rs` 200 to 201 (+1: the field on a reconciled `ToolCallEnd`). Public items 2217 to 2220: `GetToolImage`, its `call_id`, `SessionEndpoint::get_tool_image`. `test_support_items` stays 167.
 - Contradicts a requirement or design decision: no requirement; like DEV-252 it moves the kernel further from the 25k target of design D1/D15.
 - Status: accepted (49643 to 49667 production lines in 146 files, as DEV-253 counts them; 49903 to 49927 before it).
+
+## DEV-255: the kernel allowance rises by 14 lines for the scrubbed metric labels (`querymt-telemetry-scrub`)
+
+- Ref: commit `abf9cd704` (`chore: anonymize spans going to otel.query.mt`, branch `chore/anonymize_spans`); `scripts/check-agent-kernel.py`, `scripts/agent-kernel-allowance.json`; the orphaned-open hand-off raise recorded in the allowance comment (the figure before, 49780; DEV-254 had 49667).
+- The user's decision of 2026-12-21: "raise it" (the kernel budget fails by 14 lines, 49794 against 49780; the other option was moving the label wrapping out of the kernel).
+- Planned: spans and logs sent to `otel.query.mt` are scrubbed at the exporter (`crates/telemetry-scrub`, shared by `querymt-utils` and the GPUI app). Metric data cannot be rewritten at the exporter, so the kernel scrubs the label values of its own metrics where it records them.
+- Implemented: `agent/utils.rs` passes the provider, the model and the tool name through `querymt_telemetry_scrub::label` (the four `KeyValue::new` calls and the comment above them, +14 production lines). The kernel gains the dependency `querymt-telemetry-scrub`, a leaf crate with no workspace dependency, so no feature package gains an edge: `allowed_edges` is unchanged. `scripts/arch-boundary.py` allows `kernel -> scrub` and `cli -> scrub` and nothing else into it, and the extended checks index the crate. The kernel test `every_builtin_tool_is_known_to_telemetry_scrubbing` is test code and not counted.
+- Contradicts a requirement or design decision: no requirement; like DEV-252 and DEV-254 it moves the kernel further from the 25k target of design D1/D15.
+- Status: accepted (49780 to 49794 production lines in 146 files).

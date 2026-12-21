@@ -39,6 +39,12 @@ jobs:
           --package querymt-telemetry-scrub
           --all-targets -- -D warnings
 
+      # querymt-telemetry-scrub is in the hakari final-excludes: checked alone it
+      # gets only the features of its own manifest, not those the other crates of
+      # the run above add to the OpenTelemetry crates.
+      - name: Check querymt-telemetry-scrub alone
+        run: cargo check --locked --package querymt-telemetry-scrub --all-targets
+
   test:
     name: Tests
     runs-on: ubuntu-latest
