@@ -1169,6 +1169,19 @@ pub(crate) mod tests {
             url: &str,
             credentials: StoredCredentials,
         ) {
+            // rmcp >= 3.16 discards stored credentials that are not recorded
+            // for the current authorization server. The mock serves no
+            // authorization server metadata, so rmcp falls back to the legacy
+            // endpoints and identifies the server by its token endpoint.
+            let credentials = match url::Url::parse(url) {
+                Ok(mut token_endpoint) if credentials.issuer.is_none() => {
+                    token_endpoint.set_query(None);
+                    token_endpoint.set_fragment(None);
+                    token_endpoint.set_path("/token");
+                    credentials.with_issuer(Some(token_endpoint.to_string()))
+                }
+                _ => credentials,
+            };
             SecretStoreCredentialStore::with_backend(
                 server,
                 url,
@@ -1267,6 +1280,43 @@ pub(crate) mod tests {
                 "{bearers:?}"
             );
             assert_eq!(mock.refreshes.load(std::sync::atomic::Ordering::SeqCst), 0);
+        }
+
+        /// rmcp >= 3.16 only restores credentials recorded for the current
+        /// authorization server; ones without an issuer (saved by older
+        /// versions) are cleared and the user must log in again.
+        #[tokio::test]
+        async fn credentials_without_a_recorded_issuer_yield_auth_required() {
+            let mock = Arc::new(Mock::default());
+            let url = format!("{}/mcp", serve(mock.clone()).await);
+            let backend = Arc::new(MemoryBackend::default());
+            SecretStoreCredentialStore::with_backend(
+                "secured",
+                &url,
+                crate::mcp_auth::redirect_uri(None),
+                backend.clone(),
+            )
+            .save(creds("good-token"))
+            .await
+            .unwrap();
+
+            let Err(err) = start_one(&oauth_server(&url), &backend).await else {
+                panic!("credentials without an issuer must not connect");
+            };
+            assert_eq!(
+                crate::error::mcp_auth_required_server(&err),
+                Some("secured"),
+                "{err:?}"
+            );
+            assert!(mock.bearers.lock().is_empty());
+            assert!(
+                backend
+                    .0
+                    .lock()
+                    .get(&crate::mcp_auth::credential_key("secured"))
+                    .is_none(),
+                "the unusable credentials are cleared"
+            );
         }
 
         #[tokio::test]
