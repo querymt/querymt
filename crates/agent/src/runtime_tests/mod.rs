@@ -2,6 +2,7 @@ mod accept_owner;
 mod api_builders;
 #[cfg(feature = "oauth")]
 mod auth_mcp_profiles;
+mod chat;
 mod handle;
 mod hook_stages;
 mod member_delivery_override;

@@ -69,7 +69,6 @@ test_support_pub! { use error::TurnError; }
 test_support_pub! { use maintenance::COMPACTION_CONTINUATION_NOTICE; }
 test_support_pub! { use self::{stage::{Stage, Step, run_turn}, wait::OpenWait}; }
 
-use crate::acp::protocol::StopReason;
 use crate::agent::execution::turn::{Turn, TurnEnv};
 use crate::extension::hook_stages::StopRequest;
 use log::warn;
@@ -81,13 +80,21 @@ use querymt_agent_core::projection::{FollowKind, RequestFollows, request_follows
 pub enum CycleOutcome {
     Completed,
     Cancelled,
-    /// The run ended on a middleware stop. `stop_reason` is the protocol-level
-    /// value for ACP; `stop_type` and `reason` keep the QueryMT cause for events.
+    /// The run ended early.
     Stopped {
-        stop_reason: StopReason,
         stop_type: StopType,
         reason: String,
     },
+}
+
+impl From<CycleOutcome> for querymt_agent_core::events::RunOutcome {
+    fn from(outcome: CycleOutcome) -> Self {
+        match outcome {
+            CycleOutcome::Completed => Self::Completed,
+            CycleOutcome::Cancelled => Self::Cancelled,
+            CycleOutcome::Stopped { stop_type, reason } => Self::Stopped { stop_type, reason },
+        }
+    }
 }
 
 /// Warn once per cycle and reason when a configured price cap is only

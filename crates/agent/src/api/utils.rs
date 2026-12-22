@@ -1,5 +1,9 @@
 //! Shared utility functions for the simple API
 
+use crate::acp::protocol::{ContentBlock, PromptRequest, TextContent};
+use crate::agent::AgentRuntime;
+use crate::events::{RunOutcome, StopType};
+use crate::send_agent::SendAgent;
 use anyhow::{Result, anyhow};
 #[cfg(feature = "plugin-loaders")]
 use querymt::dynamic::PluginRegistryDynamicExt;
@@ -41,4 +45,31 @@ pub(super) async fn default_registry() -> Result<PluginRegistry> {
     }
 }
 
-pub(super) use crate::agent::utils::latest_assistant_message;
+/// Send `prompt` to a session and return the text its run ended with. See
+/// [`AgentSession::chat`](super::session::AgentSession::chat).
+pub(super) async fn chat(agent: &AgentRuntime, session_id: &str, prompt: &str) -> Result<String> {
+    let request = PromptRequest::new(
+        session_id.to_string(),
+        vec![ContentBlock::Text(TextContent::new(prompt))],
+    );
+    let response = agent
+        .prompt(request)
+        .await
+        .map_err(|e| anyhow!(e.to_string()))?;
+    let (outcome, text) = querymt_agent_core::meta::run_outcome(&response).ok_or_else(|| {
+        anyhow!("the node that hosts the session did not report how the run ended; it may run an older version")
+    })?;
+    match outcome {
+        RunOutcome::Completed => Ok(text),
+        // What a declined reply had said is to be discarded.
+        RunOutcome::Stopped {
+            stop_type: StopType::ContentFilter,
+            ..
+        } => Err(outcome.into()),
+        _ if text.is_empty() => Err(outcome.into()),
+        _ => {
+            let message = format!("{outcome}. The last reply was: {text}");
+            Err(anyhow::Error::new(outcome).context(message))
+        }
+    }
+}

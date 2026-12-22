@@ -104,12 +104,7 @@ async fn reconcile_with_root(
             .event_sink
             .emit_durable(
                 session_id,
-                AgentEventKind::RunCompleted {
-                    run_id: run_id.clone(),
-                    outcome: RunOutcome::Interrupted.into(),
-                    stop_type: None,
-                    reason: None,
-                },
+                RunOutcome::Interrupted.into_run_completed(run_id.clone()),
             )
             .await
         {
@@ -362,7 +357,7 @@ mod tests {
             SID,
             AgentEventKind::RunCompleted {
                 run_id: "r0".into(),
-                outcome: RunOutcome::Completed.into(),
+                outcome: RunOutcome::Completed.as_str().to_string(),
                 stop_type: None,
                 reason: None,
             },
@@ -453,7 +448,7 @@ mod tests {
             SID,
             AgentEventKind::RunCompleted {
                 run_id: "r2".into(),
-                outcome: RunOutcome::Completed.into(),
+                outcome: RunOutcome::Completed.as_str().to_string(),
                 stop_type: None,
                 reason: None,
             },

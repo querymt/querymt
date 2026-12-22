@@ -7,8 +7,8 @@ use crate::acp::client_bridge::ClientBridgeSender;
 use crate::acp::protocol::{PromptResponse, StopReason};
 use crate::agent::agent_config::KernelContext;
 use crate::agent::core::{AgentMode, SessionRuntime, ToolConfig, TurnSnapshot};
+use crate::agent::execution::TurnError;
 use crate::agent::execution::turn::{ExecutionOrigin, PreTurnSnapshot, Turn, TurnEnv};
-use crate::agent::execution::{CycleOutcome, TurnError};
 use crate::agent::messages::*;
 use crate::agent::session_control::{
     SessionControlState, SessionControlTransition, SessionModelBinding,
@@ -816,13 +816,13 @@ impl SessionActor {
         self.run_tasks.retain(|task| !task.is_finished());
         let task = tokio::spawn(
             async move {
-                let run =
+                let mut run =
                     execute_prompt_guarded(exec, &authority, &config, &session_id, run_id).await;
-                let disposition = run_disposition(cancel_token.is_cancelled(), &run);
+                let outcome = settle_outcome(cancel_token.is_cancelled(), &mut run);
                 let finished = PromptFinished {
                     generation,
                     run_id,
-                    disposition,
+                    outcome,
                 };
                 let Completion { reply, .. } = completion;
                 match origin {
@@ -1025,8 +1025,8 @@ impl Message<PromptFinished> for SessionActor {
         // already, so this finds nothing for it.
         if let Some(run) = self.run.active() {
             let steering = run.steering.clone();
-            let reason = match msg.disposition {
-                RunCompletionDisposition::Failed => "run_failed",
+            let reason = match msg.outcome {
+                RunOutcome::Failed => "run_failed",
                 _ => "run_ended",
             };
             for input in steering.discard().await {
@@ -1041,14 +1041,6 @@ impl Message<PromptFinished> for SessionActor {
             }
         }
 
-        let (outcome, stop_type, reason) = match msg.disposition {
-            RunCompletionDisposition::Completed => (RunOutcome::Completed, None, None),
-            RunCompletionDisposition::Failed => (RunOutcome::Failed, None, None),
-            RunCompletionDisposition::Cancelled => (RunOutcome::Cancelled, None, None),
-            RunCompletionDisposition::Stopped { stop_type, reason } => {
-                (RunOutcome::Stopped, Some(stop_type), Some(reason))
-            }
-        };
         // The run lease is released only after the completion is recorded, so
         // a reconciler never sees a free lease with an unmatched run_started
         // that this process is still about to close.
@@ -1056,12 +1048,7 @@ impl Message<PromptFinished> for SessionActor {
             .config
             .emit_event_persisted(
                 &self.session_id,
-                AgentEventKind::RunCompleted {
-                    run_id: msg.run_id.to_string(),
-                    outcome: outcome.into(),
-                    stop_type,
-                    reason,
-                },
+                msg.outcome.into_run_completed(msg.run_id.to_string()),
             )
             .await
         {
@@ -3133,25 +3120,31 @@ async fn validate_execution_task(
     Ok(Some(task))
 }
 
-/// A prompt's ACP response plus the QueryMT stop that ended it, if any.
-///
-/// The stop travels to the actor for `run_completed`; the response keeps only
-/// the ACP stop reason.
+/// What a run that was not an error ended in. The ACP response, `run_completed`
+/// and the in-process caller's result all come from `outcome`.
 struct PromptRun {
-    response: PromptResponse,
-    stop: Option<(querymt_agent_core::events::StopType, String)>,
+    outcome: RunOutcome,
+    /// The text of the last model reply, or the answer of a built-in command.
+    text: String,
+    usage: Option<crate::acp::protocol::Usage>,
     /// Id of the user message the prompt inserted; `None` when the run did
     /// not insert one (a slash command).
     message_id: Option<String>,
 }
 
 impl PromptRun {
-    fn finished(response: PromptResponse) -> Self {
+    fn new(outcome: RunOutcome) -> Self {
         Self {
-            response,
-            stop: None,
+            outcome,
+            text: String::new(),
+            usage: None,
             message_id: None,
         }
+    }
+
+    fn with_text(mut self, text: String) -> Self {
+        self.text = text;
+        self
     }
 
     fn with_message_id(mut self, message_id: &str) -> Self {
@@ -3159,21 +3152,22 @@ impl PromptRun {
         self
     }
 
-    /// Attach the token usage of the run's execution cycle to the response.
-    /// `None` leaves `usage` omitted.
+    /// The token usage of the run's execution cycle. `None` leaves `usage`
+    /// omitted from the response.
     fn with_usage(mut self, usage: Option<crate::acp::protocol::Usage>) -> Self {
-        self.response = self.response.usage(usage);
+        self.usage = usage;
         self
     }
 
-    /// The reply the client receives: the ACP response with the inserted
-    /// message id in `_meta.querymt.messageId`.
+    /// The reply: the ACP response with, in `_meta.querymt`, the inserted
+    /// message id and, for the nodes only, the outcome and its text.
     fn into_reply(self) -> PromptResponse {
+        use querymt_agent_core::meta::{with_message_id, with_run_outcome};
+        let response = PromptResponse::new(StopReason::from(&self.outcome)).usage(self.usage);
+        let response = with_run_outcome(response, &self.outcome, self.text);
         match self.message_id {
-            Some(message_id) => {
-                querymt_agent_core::meta::with_message_id(self.response, &message_id)
-            }
-            None => self.response,
+            Some(message_id) => with_message_id(response, &message_id),
+            None => response,
         }
     }
 }
@@ -3206,24 +3200,18 @@ pub(crate) fn turn_usage(
     )
 }
 
-/// How a finished prompt task ended, for `run_completed`.
-fn run_disposition(
-    cancelled: bool,
-    result: &Result<PromptRun, AgentError>,
-) -> RunCompletionDisposition {
-    if cancelled {
-        return RunCompletionDisposition::Cancelled;
-    }
+/// How a finished prompt task ended. A cancelled run is that whatever it
+/// returned, in its reply too.
+fn settle_outcome(cancelled: bool, result: &mut Result<PromptRun, AgentError>) -> RunOutcome {
     match result {
-        Err(_) => RunCompletionDisposition::Failed,
-        Ok(PromptRun {
-            stop: Some((stop_type, reason)),
-            ..
-        }) => RunCompletionDisposition::Stopped {
-            stop_type: *stop_type,
-            reason: reason.clone(),
-        },
-        Ok(_) => RunCompletionDisposition::Completed,
+        Ok(run) => {
+            if cancelled {
+                run.outcome = RunOutcome::Cancelled;
+            }
+            run.outcome.clone()
+        }
+        Err(_) if cancelled => RunOutcome::Cancelled,
+        Err(_) => RunOutcome::Failed,
     }
 }
 
@@ -3444,9 +3432,7 @@ async fn execute_prompt_inner_unboxed(
     {
         PermitWaitOutcome::Acquired(permit) => permit,
         PermitWaitOutcome::Cancelled => {
-            return Ok(PromptRun::finished(PromptResponse::new(
-                StopReason::Cancelled,
-            )));
+            return Ok(PromptRun::new(RunOutcome::Cancelled));
         }
         PermitWaitOutcome::TimedOut => {
             debug!(
@@ -3469,9 +3455,7 @@ async fn execute_prompt_inner_unboxed(
             {
                 PermitWaitOutcome::Acquired(permit) => permit,
                 PermitWaitOutcome::Cancelled => {
-                    return Ok(PromptRun::finished(PromptResponse::new(
-                        StopReason::Cancelled,
-                    )));
+                    return Ok(PromptRun::new(RunOutcome::Cancelled));
                 }
                 PermitWaitOutcome::TimedOut => {
                     return Err(AgentError::SessionTimeout {
@@ -3493,9 +3477,7 @@ async fn execute_prompt_inner_unboxed(
         TurnAuthority::Local => None,
         TurnAuthority::External(principal) => {
             if cancel_token.is_cancelled() {
-                return Ok(PromptRun::finished(PromptResponse::new(
-                    StopReason::Cancelled,
-                )));
+                return Ok(PromptRun::new(RunOutcome::Cancelled));
             }
             let binding = pinned_session
                 .as_ref()
@@ -3680,10 +3662,13 @@ async fn execute_prompt_inner_unboxed(
                 .map_err(TurnError::from)
             };
         return match outcome {
-            Ok(crate::agent::execution::CompactionOutcome::Completed { .. }) => Ok(
-                PromptRun::finished(PromptResponse::new(StopReason::EndTurn))
-                    .with_usage(turn_usage(&usage_cycle)),
-            ),
+            Ok(crate::agent::execution::CompactionOutcome::Completed { context_tokens }) => {
+                Ok(PromptRun::new(RunOutcome::Completed)
+                    .with_text(format!(
+                        "Compacted the conversation to about {context_tokens} tokens"
+                    ))
+                    .with_usage(turn_usage(&usage_cycle)))
+            }
             Ok(crate::agent::execution::CompactionOutcome::Blocked { message }) => {
                 // The outcome has no compaction to carry the record, so a
                 // reply does, on the ordered stream before the response.
@@ -3691,38 +3676,34 @@ async fn execute_prompt_inner_unboxed(
                     &session_id,
                     AgentEventKind::SlashCommandReply {
                         slash_command: command.record(client_prompt_id.clone()),
-                        text: message,
+                        text: message.clone(),
                         code: Some("blocked_by_hook".to_string()),
                     },
                 );
-                Ok(
-                    PromptRun::finished(PromptResponse::new(StopReason::EndTurn))
-                        .with_usage(turn_usage(&usage_cycle)),
-                )
+                Ok(PromptRun::new(RunOutcome::Completed)
+                    .with_text(message)
+                    .with_usage(turn_usage(&usage_cycle)))
             }
             Ok(crate::agent::execution::CompactionOutcome::PriceLimit { message }) => {
-                Ok(PromptRun {
-                    response: PromptResponse::new(StopReason::from(
-                        querymt_agent_core::events::StopType::PriceLimit,
-                    )),
-                    stop: Some((querymt_agent_core::events::StopType::PriceLimit, message)),
-                    message_id: None,
-                }
+                Ok(PromptRun::new(RunOutcome::Stopped {
+                    stop_type: querymt_agent_core::events::StopType::PriceLimit,
+                    reason: message,
+                })
                 .with_usage(turn_usage(&usage_cycle)))
             }
             Ok(crate::agent::execution::CompactionOutcome::NothingToCompact) => {
+                let text = "Nothing to compact: the conversation is empty".to_string();
                 config.emit_event(
                     &session_id,
                     AgentEventKind::SlashCommandReply {
                         slash_command: command.record(client_prompt_id.clone()),
-                        text: "Nothing to compact: the conversation is empty".to_string(),
+                        text: text.clone(),
                         code: None,
                     },
                 );
-                Ok(
-                    PromptRun::finished(PromptResponse::new(StopReason::EndTurn))
-                        .with_usage(turn_usage(&usage_cycle)),
-                )
+                Ok(PromptRun::new(RunOutcome::Completed)
+                    .with_text(text)
+                    .with_usage(turn_usage(&usage_cycle)))
             }
             Err(error) => {
                 let message = error.to_string();
@@ -3968,11 +3949,9 @@ async fn execute_prompt_inner_unboxed(
         {
             Ok(Some(model)) => model,
             Ok(None) => {
-                return Ok(
-                    PromptRun::finished(PromptResponse::new(StopReason::Cancelled))
-                        .with_message_id(&message_id)
-                        .with_usage(turn_usage(&usage_cycle)),
-                );
+                return Ok(PromptRun::new(RunOutcome::Cancelled)
+                    .with_message_id(&message_id)
+                    .with_usage(turn_usage(&usage_cycle)));
             }
             Err(error) => {
                 let message = error.to_string();
@@ -4178,26 +4157,10 @@ async fn execute_prompt_inner_unboxed(
     let result = caught.unwrap_or_else(|payload| std::panic::resume_unwind(payload));
     let usage = turn_usage(&usage_cycle);
     match result {
-        Ok(CycleOutcome::Completed) => Ok(PromptRun::finished(PromptResponse::new(
-            StopReason::EndTurn,
-        ))
-        .with_message_id(&message_id)
-        .with_usage(usage)),
-        Ok(CycleOutcome::Cancelled) => Ok(PromptRun::finished(PromptResponse::new(
-            StopReason::Cancelled,
-        ))
-        .with_message_id(&message_id)
-        .with_usage(usage)),
-        Ok(CycleOutcome::Stopped {
-            stop_reason,
-            stop_type,
-            reason,
-        }) => Ok(PromptRun {
-            response: PromptResponse::new(stop_reason),
-            stop: Some((stop_type, reason)),
-            message_id: Some(message_id.clone()),
-        }
-        .with_usage(usage)),
+        Ok(outcome) => Ok(PromptRun::new(outcome.into())
+            .with_text(turn.last_reply_text)
+            .with_message_id(&message_id)
+            .with_usage(usage)),
         Err(e) => {
             let message = e.to_string();
             config.emit_event(
@@ -5064,7 +5027,9 @@ mod tests {
                         assert!(futures_util::poll!(&mut future).is_pending());
                         drop(future);
                     } else {
-                        let result = execute_prompt_detached(exec).await.map(|run| run.response);
+                        let result = execute_prompt_detached(exec)
+                            .await
+                            .map(PromptRun::into_reply);
                         assert_eq!(result.is_ok(), cancelled);
                     }
                 }
@@ -5657,7 +5622,7 @@ mod tests {
             .tell(PromptFinished {
                 generation: 1,
                 run_id: first_id,
-                disposition: RunCompletionDisposition::Completed,
+                outcome: RunOutcome::Completed,
             })
             .await
             .unwrap();
@@ -5828,7 +5793,7 @@ mod tests {
             .tell(PromptFinished {
                 generation: 1,
                 run_id: querymt_agent_core::model::TurnId::from_stored(&run_id),
-                disposition: RunCompletionDisposition::Completed,
+                outcome: RunOutcome::Completed,
             })
             .await
             .unwrap();
@@ -5872,7 +5837,7 @@ mod tests {
             .tell(PromptFinished {
                 generation: 1,
                 run_id: querymt_agent_core::model::TurnId::from_stored(&first),
-                disposition: RunCompletionDisposition::Completed,
+                outcome: RunOutcome::Completed,
             })
             .await
             .unwrap();
@@ -5901,7 +5866,7 @@ mod tests {
             .tell(PromptFinished {
                 generation: 1,
                 run_id: querymt_agent_core::model::TurnId::from_stored(&first),
-                disposition: RunCompletionDisposition::Completed,
+                outcome: RunOutcome::Completed,
             })
             .await
             .unwrap();
@@ -5942,7 +5907,7 @@ mod tests {
             .tell(PromptFinished {
                 generation: 2,
                 run_id: querymt_agent_core::model::TurnId::from_stored(&second),
-                disposition: RunCompletionDisposition::Completed,
+                outcome: RunOutcome::Completed,
             })
             .await
             .unwrap();
@@ -6572,7 +6537,7 @@ mod tests {
             .tell(PromptFinished {
                 generation: 0,
                 run_id: querymt_agent_core::model::TurnId::new(),
-                disposition: RunCompletionDisposition::Completed,
+                outcome: RunOutcome::Completed,
             })
             .await
             .expect("tell PromptFinished");
@@ -7074,7 +7039,7 @@ mod tests {
             .tell(PromptFinished {
                 generation: 0,
                 run_id: querymt_agent_core::model::TurnId::new(),
-                disposition: RunCompletionDisposition::Completed,
+                outcome: RunOutcome::Completed,
             })
             .await
             .expect("tell PromptFinished");
@@ -7093,39 +7058,34 @@ mod tests {
     }
 
     #[test]
-    fn run_disposition_reports_stops_without_touching_the_response() {
-        let stopped: Result<PromptRun, AgentError> = Ok(PromptRun {
-            response: PromptResponse::new(StopReason::MaxTokens),
-            stop: Some((
-                querymt_agent_core::events::StopType::ModelTokenLimit,
-                "cut off".into(),
-            )),
-            message_id: None,
-        });
+    fn reply_and_run_completed_come_from_one_outcome() {
+        let stopped = RunOutcome::Stopped {
+            stop_type: querymt_agent_core::events::StopType::ModelTokenLimit,
+            reason: "cut off".into(),
+        };
+        let run = || {
+            Ok(PromptRun::new(stopped.clone())
+                .with_text("partial".into())
+                .with_message_id("m1"))
+        };
+        assert_eq!(settle_outcome(false, &mut run()), stopped);
+        let reply = run().unwrap().into_reply();
+        assert_eq!(reply.stop_reason, StopReason::MaxTokens);
         assert_eq!(
-            run_disposition(false, &stopped),
-            RunCompletionDisposition::Stopped {
-                stop_type: querymt_agent_core::events::StopType::ModelTokenLimit,
-                reason: "cut off".into(),
-            }
+            querymt_agent_core::meta::run_outcome(&reply),
+            Some((stopped.clone(), "partial".to_string()))
         );
-        // Cancellation wins over a stop; plain completion and errors map as before.
-        assert_eq!(
-            run_disposition(true, &stopped),
-            RunCompletionDisposition::Cancelled
-        );
-        let done: Result<PromptRun, AgentError> = Ok(PromptRun::finished(PromptResponse::new(
-            StopReason::EndTurn,
-        )));
-        assert_eq!(
-            run_disposition(false, &done),
-            RunCompletionDisposition::Completed
-        );
-        let failed: Result<PromptRun, AgentError> = Err(AgentError::Internal("x".into()));
-        assert_eq!(
-            run_disposition(false, &failed),
-            RunCompletionDisposition::Failed
-        );
+        assert_eq!(reply.meta.unwrap()["querymt"]["messageId"], "m1");
+
+        // Cancellation wins over what the run returned, in the reply too.
+        let mut cancelled = run();
+        assert_eq!(settle_outcome(true, &mut cancelled), RunOutcome::Cancelled);
+        let reply = cancelled.unwrap().into_reply();
+        assert_eq!(reply.stop_reason, StopReason::Cancelled);
+
+        let failed = || Err(AgentError::Internal("x".into()));
+        assert_eq!(settle_outcome(false, &mut failed()), RunOutcome::Failed);
+        assert_eq!(settle_outcome(true, &mut failed()), RunOutcome::Cancelled);
     }
 
     #[tokio::test]
@@ -7152,7 +7112,7 @@ mod tests {
             .tell(PromptFinished {
                 generation: 1,
                 run_id: stop_run_id,
-                disposition: RunCompletionDisposition::Stopped {
+                outcome: RunOutcome::Stopped {
                     stop_type: querymt_agent_core::events::StopType::ModelTokenLimit,
                     reason: "output limit".to_string(),
                 },
@@ -7703,7 +7663,7 @@ mod tests {
             .tell(PromptFinished {
                 generation: 3,
                 run_id,
-                disposition: RunCompletionDisposition::Completed,
+                outcome: RunOutcome::Completed,
             })
             .await
             .expect("tell PromptFinished");

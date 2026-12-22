@@ -720,6 +720,14 @@ mod session_actor_ref_remote_tests {
         // The reply carries the last session_seq of the run across the mesh,
         // and it is exactly the host stream's tip once the run is over.
         let mut response = response;
+        // So does how it ended, which `chat()` reads for a remote session too.
+        assert_eq!(
+            querymt_agent_core::meta::run_outcome(&response),
+            Some((
+                crate::events::RunOutcome::Completed,
+                "remote hello".to_string()
+            ))
+        );
         let tip = crate::acp::delivery::take_event_tip(&mut response)
             .expect("remote prompt reply carries event_tip");
         assert!(tip > 0);

@@ -12,7 +12,6 @@ use super::{
     continue_for_stop_hook, drain_steering, has_effective_task_completion_tool, maintenance,
     prepare_model_request, queue_progress_review, transitions, wait, warn_incomplete_budget,
 };
-use crate::acp::protocol::StopReason;
 use crate::agent::agent_config::KernelContext;
 use crate::agent::execution::TurnError;
 use crate::agent::turn_control::RunPhase;
@@ -674,7 +673,6 @@ impl Run<'_> {
         );
 
         Ok(ControlFlow::Break(CycleOutcome::Stopped {
-            stop_reason: StopReason::from(stop_type),
             stop_type,
             reason: message.to_string(),
         }))

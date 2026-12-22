@@ -13,7 +13,7 @@ use querymt::error::LLMError;
 use serde_json::json;
 use tempfile::TempDir;
 
-use crate::acp::protocol::{ContentBlock, ImageContent, StopReason};
+use crate::acp::protocol::{ContentBlock, ImageContent};
 use crate::agent::core::ToolPolicy;
 use crate::agent::execution::CycleOutcome;
 use crate::extension::hook_stages::{
@@ -397,13 +397,7 @@ async fn recovery_guard_publishes_the_stop_after_the_limit() {
     let outcome = harness.run().await;
 
     assert!(
-        matches!(
-            &outcome,
-            CycleOutcome::Stopped {
-                stop_reason: StopReason::MaxTokens,
-                ..
-            }
-        ),
+        matches!(&outcome, CycleOutcome::Stopped { .. }),
         "{outcome:?}"
     );
     assert_eq!(
@@ -1715,13 +1709,7 @@ async fn test_middleware_stops_execution() {
     let outcome = harness.run().await;
 
     assert!(
-        matches!(
-            &outcome,
-            CycleOutcome::Stopped {
-                stop_reason: StopReason::EndTurn,
-                ..
-            }
-        ),
+        matches!(&outcome, CycleOutcome::Stopped { .. }),
         "{outcome:?}"
     );
 }

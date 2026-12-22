@@ -26,7 +26,7 @@ use std::sync::{Arc, Mutex};
 type Requests = Arc<Mutex<Vec<String>>>;
 
 /// The model's answer to request number `index` (from 0), given its messages.
-type Script = dyn Fn(usize, &[querymt::chat::ChatMessage]) -> Result<MockChatResponse, querymt::error::LLMError>
+pub(super) type Script<R = MockChatResponse> = dyn Fn(usize, &[querymt::chat::ChatMessage]) -> Result<R, querymt::error::LLMError>
     + Send
     + Sync;
 
@@ -103,8 +103,8 @@ pub(super) struct Rig {
 
 /// A plugin registry whose `mock` provider answers by `script` and records
 /// the text of every request it is sent.
-fn scripted_registry(
-    script: Arc<Script>,
+fn scripted_registry<R: Into<querymt::chat::ChatOutput> + 'static>(
+    script: Arc<Script<R>>,
 ) -> (
     Arc<querymt::plugin::host::PluginRegistry>,
     Requests,
@@ -154,11 +154,11 @@ impl Rig {
 
     /// A rig whose root can delegate to `delegates` (members built from
     /// configuration, on the same scripted model).
-    pub(super) async fn with_delegates(
+    pub(super) async fn with_delegates<R: Into<querymt::chat::ChatOutput> + 'static>(
         hooks: impl FnOnce(&Path) -> HooksConfig,
         permissions: Option<Permissions>,
         delegates: &[&str],
-        script: impl FnOnce(&Path) -> Arc<Script>,
+        script: impl FnOnce(&Path) -> Arc<Script<R>>,
     ) -> Self {
         let temp = tempfile::tempdir().unwrap();
         let dir = temp.path().to_path_buf();

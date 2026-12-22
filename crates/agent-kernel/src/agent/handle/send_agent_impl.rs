@@ -67,10 +67,13 @@ async fn unhandled_worktree_reply(
         "querymt.worktree".into(),
         serde_json::json!({ "error": error.error_data() }),
     );
-    querymt_agent_core::meta::with_event_tip(
-        PromptResponse::new(crate::acp::protocol::StopReason::EndTurn).meta(meta),
-        tip,
-    )
+    let response = PromptResponse::new(crate::acp::protocol::StopReason::EndTurn).meta(meta);
+    let response = querymt_agent_core::meta::with_run_outcome(
+        response,
+        &querymt_agent_core::events::RunOutcome::Completed,
+        error.to_string(),
+    );
+    querymt_agent_core::meta::with_event_tip(response, tip)
 }
 
 /// SendAgent implementation for AgentRuntime

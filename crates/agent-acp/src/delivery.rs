@@ -19,10 +19,9 @@
 
 use crate::snapshot_view::LoadSnapshotView;
 use querymt_agent_core::events::{AgentEventKind, EventEnvelope};
-use querymt_agent_core::meta::EVENT_TIP_META_KEY;
 #[cfg(test)]
 use querymt_agent_core::meta::with_event_tip;
-use querymt_agent_kernel::acp::protocol::{Meta, PromptResponse};
+use querymt_agent_kernel::acp::protocol::Meta;
 use querymt_agent_kernel::session::projection::EventJournal;
 use querymt_agent_services::event_fanout::{InflightText, LIVE_EVENT_CAPACITY};
 use std::collections::{HashMap, VecDeque};
@@ -34,23 +33,8 @@ use tokio_util::sync::CancellationToken;
 /// Longest a prompt response waits for its session updates.
 pub(crate) const PROMPT_WAIT_LIMIT: Duration = Duration::from_secs(30);
 
-/// Remove and return the event tip of a prompt reply. A missing (or malformed)
-/// tip means "no watermark": the response is not held back.
 #[doc(hidden)]
-pub fn take_event_tip(response: &mut PromptResponse) -> Option<i64> {
-    let meta = response.meta.as_mut()?;
-    let namespace = meta
-        .get_mut(querymt_agent_core::meta::QUERYMT_META_NAMESPACE)?
-        .as_object_mut()?;
-    let tip = namespace.remove(EVENT_TIP_META_KEY)?.as_i64();
-    if namespace.is_empty() {
-        meta.remove(querymt_agent_core::meta::QUERYMT_META_NAMESPACE);
-    }
-    if meta.is_empty() {
-        response.meta = None;
-    }
-    tip.filter(|tip| *tip > 0)
-}
+pub use querymt_agent_core::meta::take_event_tip;
 
 /// Why a waiting response was released without its updates being confirmed.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -1143,7 +1127,7 @@ mod tests {
 
     #[test]
     fn event_tip_round_trips_through_prompt_response_meta() {
-        use querymt_agent_kernel::acp::protocol::StopReason;
+        use querymt_agent_kernel::acp::protocol::{PromptResponse, StopReason};
         let response = with_event_tip(PromptResponse::new(StopReason::EndTurn), 42);
         let wire = serde_json::to_value(&response).unwrap();
         assert_eq!(wire["_meta"]["querymt"]["eventTip"], 42);
@@ -1155,6 +1139,17 @@ mod tests {
             "the tip is consumed, wire is clean"
         );
         assert_eq!(take_event_tip(&mut received), None);
+
+        // How the run ended is for the nodes: it goes with or without a tip.
+        let ended = querymt_agent_core::meta::with_run_outcome(
+            PromptResponse::new(StopReason::EndTurn),
+            &querymt_agent_core::events::RunOutcome::Completed,
+            "hi".into(),
+        );
+        for (mut response, tip) in [(ended.clone(), None), (with_event_tip(ended, 7), Some(7))] {
+            assert_eq!(take_event_tip(&mut response), tip);
+            assert!(response.meta.is_none());
+        }
 
         // No events: nothing attached; an old node's reply has no tip.
         let none = with_event_tip(PromptResponse::new(StopReason::EndTurn), 0);
