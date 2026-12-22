@@ -72,6 +72,26 @@
 
 ### Changed
 
+- **BREAKING (ACP): a refusal ends a prompt with `refusal`.** It was `end_turn`.
+  The declined turn, from its prompt on, is left out of later requests, because
+  providers keep declining a conversation that holds one; sessions refused before
+  this change recover on their next prompt. The transcript and undo keep the
+  turn, and a note tells the model which files it changed. Refusals of OpenAI and
+  Codex and blocked Gemini prompts are recognised too.
+- **BREAKING (Rust and Python API): `chat()` returns what its own run ended
+  with.** `Agent::chat` and `AgentSession::chat` return the text of the run's
+  final reply, for remote sessions too, and the answer of a built-in command such
+  as `/compact`. A run that did not complete (cancelled, declined, cut off, or
+  stopped by a step, cost or token limit) is an error that downcasts to
+  `events::RunOutcome`. `RunOutcome::Stopped` carries the stop type and reason,
+  and `agent::utils::latest_assistant_message` is removed.
+- **BREAKING: delegations and schedules see why a run ended.** A delegate whose
+  reply the provider broke off is a failed delegation, with the reason. A
+  scheduled run that was declined or broken off counts as failed for its
+  schedule's failure limit and backoff; one that reached a limit does not.
+- **BREAKING (`qmt-openai`): `parse_openai_sse_chunk` takes an
+  `OpenAIChatStreamState`** instead of the map of tool states, which is its field
+  `tool_calls`.
 - **BREAKING (profile behavior): the `coder-team` profile is tuned for long
   unattended runs.** A new read-only `arbiter` delegate (the orchestrator's
   model, run by `handoff_from` in the reviewed worktree) rules on the decisions
@@ -767,6 +787,16 @@
 
 ### Fixed
 
+- **Replies a provider reports as broken are not used.** A reply that ends with
+  Anthropic's `schema_enforcement_failed`, Gemini's `MALFORMED_FUNCTION_CALL` or
+  an upstream error (`error`, `network_error`, `insufficient_system_resource`,
+  `aborted`) is discarded and requested again within the retry limits. Its tool
+  calls could run before, or the run counted as completed.
+- **`chat()` no longer returns an empty string** for replies stored as structured
+  output, which is how every model reply is stored.
+- **Gemini tool calls run when streamed.** A stream whose finish reason comes in a
+  chunk without the call ended the run, and parallel calls in separate chunks
+  shared an id.
 - **Mesh: a refresh of the model list no longer ends a peer's request.** Adding
   a recipe or finishing a download emptied the node's catalog until every
   provider was listed again, and requests of peers were refused meanwhile, also
