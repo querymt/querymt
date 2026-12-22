@@ -769,7 +769,9 @@ The bar and its state live on `SessionPane` (`items.find: Option<FindBar>`, in `
     sent and the action line reads the reason. A row with an untrusted `pin` has a "Pinned
     provider" badge.
     Enter or a click on a recipe row (`activate_recipe`): pick when ready, start the download
-    when missing or failed, nothing while downloading or while another recipe downloads. On a
+    when missing or failed, nothing while downloading or while another recipe downloads. A
+    peer's recipe is picked when `pickable_entry` allows it (ready, supported) and does nothing
+    otherwise: nothing is downloaded, trusted or cancelled on another node. On a
     row with an untrusted pin Enter first calls `querymt/recipes/trustProvider` (`ask_trust`);
     when the agent trusts it, `act_on_recipe` follows with the row as trusted.
     Cmd/Ctrl+Backspace is captured as the search field's `DeleteToBeginningOfLine` /
@@ -778,11 +780,21 @@ The bar and its state live on `SessionPane` (`items.find: Option<FindBar>`, in `
     available", "<recipe> is downloading".
   - States of `RecipeUi`: `preview` (`Reading` / `Failed` / `Ready`; a pasted `https://` or
     `qmt://recipe/` text, read after 300 ms, one request at a time, an older answer dropped; a
-    saved unchanged recipe is shown as its row; Enter adds then acts on the row) and `details`
+    saved unchanged recipe is shown as its row; Enter adds then acts on the row; `preview_seq` is
+    bumped when the preview changes and when the picker opens or closes, and an add whose
+    answer comes after that, or when the picker chooses for another target
+    (`same_target` on `pick_target`), saves and reloads the list but does not pick or clear
+    the search) and `details`
     (`Loading` / `Failed` / `Ready` / `Peer`; `Peer` lists a peer recipe's variants by name from
     the model list, asking the agent for nothing; Cmd/Ctrl+I or the row's button; main window only,
     `details_allowed` is set by the card frame; the recipe and its variants are rows for Up/Down
-    and Enter; "Copy link", "Copy as TOML", "Remove" with an in-place confirmation for saved
+    and Enter; the highlighted row is the variant's id (`Details::variant`, `None`: the recipe as
+    written), not a position, so a list that changes under the details cannot move it, and
+    Up/Down from a variant that is gone go back to the recipe itself (`details_variants` takes
+    the rows from the document once read, else from the model list); `Details::seq` counts the
+    openings of the details (`RecipeUi::details_seq`), and an answer to a request of another
+    opening, `Remove` included, does not change them (`details_opened_as`), though a removal
+    still reloads the list; "Copy link", "Copy as TOML", "Remove" with an in-place confirmation for saved
     recipes; the details also show the provider type, the row's provider and, for a pin, the
     artifact, its digest, the signer and whether it is trusted: `provider_lines`),
     and `trust` (`TrustPrompt`, the `TrustPin` state: the agent answered
@@ -1067,7 +1079,7 @@ Settings > Appearance (font pickers, size inputs, presets).
 | `../src/store/request_help.rs` | `request_text`: an elicitation as plain text (title, detail, fields with what they take, options; a detail or description repeating already-shown text is left out), what its card's Copy puts on the clipboard. |
 | `../src/ui/model_picker.rs` | Shared model picker: "Recent", provider groups, flat search by match quality, the highlight (kept on its model, revealed when it returns), reasoning effort. |
 | `../src/ui/model_picker/rows.rs` | The picker's sections and rows: `sections`, `rows`, `model_row` (a listbox option named by the model's label, found by `role:listboxoption label:"..."`; a recipe row in `recipes.rs` the same by its title), the sticky heading, `pinned_list`. |
-| `../src/ui/model_picker/details.rs` | A recipe's details in place of the list: the recipe and its variants as rows, the document's facts and "Remove"; a peer's recipe lists its variants only. |
+| `../src/ui/model_picker/details.rs` | A recipe's details in place of the list: the recipe and its variants as rows (`VariantRow`, the highlight kept by variant id), the document's facts and "Remove"; a peer's recipe lists its variants only. |
 | `../src/ui/model_picker/search.rs` | The picker's search line (its input is labelled `Search models`) and the listing errors under it. |
 | `../src/ui/model_picker/card.rs` | The picker's card, with the reasoning-effort footer. |
 | `../src/ui/mesh_sharing.rs` | The Sharing page's shared row helpers and constants; its parts are the modules below. |

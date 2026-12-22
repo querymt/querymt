@@ -721,7 +721,8 @@ struct HintedConfig {
 }
 
 /// How long the result of an open whose caller had gone is kept for the next
-/// caller of the same open. What it holds, a loaded model, is freed after that.
+/// caller of the same open. What it holds, a loaded model, is freed after that,
+/// or earlier when another model of the factory is opened.
 const ORPHANED_OPEN_TTL: std::time::Duration = std::time::Duration::from_secs(30);
 
 type OpenResult = Result<Box<dyn LLMProvider>, LLMError>;
@@ -735,7 +736,9 @@ struct Orphan {
 }
 
 /// The results of opens that finished after their caller had gone, until the
-/// next caller of the same open claims them or [`ORPHANED_OPEN_TTL`] passes.
+/// next caller of the same open claims them, [`ORPHANED_OPEN_TTL`] passes or,
+/// for a provider, another model of the factory is opened
+/// ([`take_orphans_of_other_models`]).
 fn orphans() -> &'static Mutex<HashMap<OpenKey, Orphan>> {
     static ORPHANS: std::sync::OnceLock<Mutex<HashMap<OpenKey, Orphan>>> =
         std::sync::OnceLock::new();

@@ -444,19 +444,7 @@ impl RecipeService {
     pub fn missing_bytes_on(&self, recipe: &Recipe, fact: Option<&ProviderFact>) -> Option<u64> {
         let total = recipe.model.size_bytes?;
         let revision = Self::revision_on(recipe, fact);
-        let cached: u64 = files::needed_files(recipe)
-            .iter()
-            .filter_map(|file| {
-                querymt_provider_common::cached_hf_file_at(
-                    &self.cache_root,
-                    &file.repo,
-                    &file.path,
-                    revision,
-                )
-            })
-            .filter_map(|path| std::fs::metadata(path).ok())
-            .map(|m| m.len())
-            .sum();
+        let cached = files::cached_bytes_at(recipe, &self.cache_root, revision);
         Some(total.saturating_sub(cached))
     }
 
@@ -697,12 +685,7 @@ impl RecipeService {
             path(&cached(&file.repo, std::slice::from_ref(&file.path))?.files[0])
         };
         let model = &recipe.model;
-        let parts = if model.shards.is_empty() {
-            querymt_provider_common::split_parts(&model.model.path)
-        } else {
-            vec![model.model.path.clone()]
-        };
-        let weights = cached(&model.model.repo, &parts)?;
+        let weights = cached(&model.model.repo, &files::model_parts(recipe))?;
         options.insert("model".into(), path(weights.files.first()?)?);
         if !model.shards.is_empty() {
             let shards = model.shards.iter().map(file).collect::<Option<_>>()?;

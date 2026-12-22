@@ -111,6 +111,25 @@ async fn a_recipe_on_an_untrusted_or_unloaded_pin_is_not_offered() {
     assert!(offers[0].summary.pin.as_ref().unwrap().trusted);
 }
 
+/// The offer of a split model says `ready` only when a request for it would run: when one
+/// snapshot has every part.
+#[tokio::test]
+async fn a_split_model_in_two_snapshots_is_not_offered_as_ready() {
+    let l = listing(&[("llama_cpp", "llama_cpp", OPEN_SCHEMA)]).await;
+    save(&l.f, "split", "m-00001-of-00002.gguf", "");
+    cache_file(&l.f, "m-00001-of-00002.gguf");
+    let repo = format!("models--{}", REPO.replace('/', "--"));
+    let other = l.f.cache.path().join(repo).join("snapshots/other");
+    std::fs::create_dir_all(&other).unwrap();
+    std::fs::write(other.join("m-00002-of-00002.gguf"), b"gguf").unwrap();
+    assert_eq!(offers(&l).await[0].summary.state, "missing");
+    let error = resolve_peer_recipe(&l.config, "llama_cpp", "recipe:split").await;
+    assert_eq!(
+        rejection(error.unwrap_err())["error"],
+        "recipe_not_downloaded"
+    );
+}
+
 #[tokio::test]
 async fn offered_state_and_fit_are_the_nodes_own() {
     let l = listing(&[("llama_cpp", "llama_cpp", OPEN_SCHEMA)]).await;

@@ -3,7 +3,7 @@
 ## ADDED Requirements
 
 ### Requirement: Recipes group
-Without a search, the model picker SHALL list a "Recipes" group after "Recent" and before the provider groups, when the agent lists recipes. It SHALL hold one row per recipe and provider (not per variant; see "Variant buttons"): every recipe whose files are on disk, then recipes that are not downloaded and whose fit is not `no`, each part ordered by title. The group SHALL be cut and continued by a "more" line like a provider group. Without recipes there SHALL be no group.
+Without a search, the model picker SHALL list a "Recipes" group after "Recent" and before the provider groups, when the agent lists recipes. It SHALL hold one row per recipe and provider (not per variant; see "Variant buttons"): every recipe whose files are on disk, then recipes that are not downloaded, each part ordered by title. A recipe of this node that is not downloaded and whose fit is `no` SHALL be left out; a peer's recipe SHALL be listed whatever its fit. The group SHALL be cut and continued by a "more" line like a provider group. Without recipes there SHALL be no group.
 
 #### Scenario: Ready and downloadable recipes
 - **GIVEN** the agent lists a ready recipe "Qwen4 35B · 24 GB" and a not-downloaded recipe "Gemma 4 31B · 24 GB" that fits
@@ -43,7 +43,7 @@ A recipe row SHALL show the recipe's title, its model file name, and its state i
 - **THEN** the current model's row reads "Qwen3.8 27B · 24 GB" with its "No thinking" button marked
 
 ### Requirement: Variant buttons
-The row of a recipe with variants SHALL show a button for the recipe as written ("Default") and one for each variant. Activating a button SHALL do for that variant what activating a row does: pick it when the files are on disk, and start the download otherwise. A variant the provider does not support SHALL have a disabled button, and activating it SHALL do nothing. A recipe SHALL be listed once per provider and node, also in "Recent" and in search. The row, and Enter on it, SHALL stand for the chosen variant when there is one, else for the recipe as written, else (when the provider does not support that) for the first variant it does. With more than four variants, a row in a picker with details SHALL show "N more…" for the rest, which opens the details.
+The row of a recipe with variants SHALL show a button for the recipe as written ("Default") and one for each variant. Activating a button SHALL do for that variant what activating a row does: pick it when the files are on disk, and start the download otherwise. For a peer's recipe that is not ready, activating a button SHALL do nothing. A variant the provider does not support SHALL have a disabled button, and activating it SHALL do nothing. A recipe SHALL be listed once per provider and node, also in "Recent" and in search. The row, and Enter on it, SHALL stand for the chosen variant when there is one, else for the recipe as written, else (when the provider does not support that) for the first variant it does. With more than four variants, a row in a picker with details SHALL show "N more…" for the rest, which opens the details.
 
 #### Scenario: Pick a variant on its row
 - **GIVEN** a ready recipe with variant "No thinking"
@@ -115,7 +115,7 @@ A recipe row on a host-added provider whose artifact is not trusted SHALL show a
 - **THEN** the agent is asked to trust the artifact with confirmation, and the recipe's download starts
 
 ### Requirement: Enter on a recipe row
-Enter on a highlighted recipe row, like a click on it, SHALL do what the row's state allows: pick the recipe when it is ready, start its download when it is not downloaded, and nothing while it downloads. Starting a download SHALL keep the picker open with the highlight on the row. The picker SHALL name that action for the highlighted recipe row: "Use", "Download 14.4 GB" or "Downloading 43%".
+Enter on a highlighted recipe row, like a click on it, SHALL do what the row's state allows: pick the recipe when it is ready, start its download when it is not downloaded, and nothing while it downloads. On a peer's recipe that is not ready it SHALL do nothing. Starting a download SHALL keep the picker open with the highlight on the row. The picker SHALL name that action for the highlighted recipe row: "Use", "Download 14.4 GB" or "Downloading 43%".
 
 #### Scenario: Pick a ready recipe
 - **GIVEN** the highlight is on a ready recipe

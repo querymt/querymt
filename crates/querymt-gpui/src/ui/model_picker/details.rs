@@ -28,8 +28,11 @@ pub(super) struct Details {
     /// The selection key of the row the details were opened from.
     pub key: String,
     pub state: DetailsState,
-    /// 0: the recipe itself; n: its n-th variant.
-    pub row: usize,
+    /// The variant the highlight is on; `None`: the recipe itself.
+    pub variant: Option<String>,
+    /// Which opening of the details this is: an answer to a request of another one does not
+    /// change them, also when they are of a recipe with the same id.
+    pub seq: u64,
     pub confirm_remove: bool,
     pub copied: Option<&'static str>,
 }
@@ -188,10 +191,30 @@ pub(super) fn details_lines(value: &Value) -> Vec<(&'static str, String)> {
     lines
 }
 
-/// The recipe and its variants as rows the arrow keys move through, `(name, changes)` each.
+/// A row of the details the arrow keys move through.
+#[derive(Clone, Debug, PartialEq)]
+pub(super) struct VariantRow {
+    /// The variant; `None`: the recipe as written.
+    pub id: Option<String>,
+    pub name: String,
+    /// What the variant changes; empty when not known.
+    pub changes: String,
+}
+
+impl VariantRow {
+    fn as_written() -> Self {
+        Self {
+            id: None,
+            name: "The recipe as written".into(),
+            changes: String::new(),
+        }
+    }
+}
+
+/// The recipe and its variants as rows, the one of the variant `current` highlighted.
 fn variant_list(
-    rows: Vec<(String, String)>,
-    current: usize,
+    rows: Vec<VariantRow>,
+    current: Option<&str>,
     p: &Palette,
     cx: &mut Context<ModelPicker>,
 ) -> Vec<AnyElement> {
@@ -200,7 +223,7 @@ fn variant_list(
     let dim = p.dim;
     rows.into_iter()
         .enumerate()
-        .map(|(ix, (name, changes))| {
+        .map(|(ix, VariantRow { id, name, changes })| {
             h_flex()
                 .id(kit::keyed("recipe-variant", ix.to_string()))
                 .gap_3()
@@ -208,7 +231,7 @@ fn variant_list(
                 .px_2p5()
                 .py_1p5()
                 .rounded(px(8.))
-                .when(ix == current, |el| el.bg(hover))
+                .when(id.as_deref() == current, |el| el.bg(hover))
                 .child(
                     div()
                         .w(px(160.))
@@ -229,7 +252,7 @@ fn variant_list(
                 )
                 .on_click(cx.listener(move |this, _, _, cx| {
                     if let Some(details) = this.recipe_ui.details.as_mut() {
-                        details.row = ix;
+                        details.variant = id.clone();
                     }
                     this.pick_details_row(cx);
                 }))
@@ -238,10 +261,10 @@ fn variant_list(
         .collect()
 }
 
-/// The rows of the details the arrow keys move through: the recipe as written, then each
-/// variant with what it changes, as `(name, changes)`.
-pub(super) fn variant_changes(value: &Value) -> Vec<(String, String)> {
-    let mut rows: Vec<(String, String)> = vec![("The recipe as written".into(), String::new())];
+/// The rows of a recipe whose document was read: the recipe as written, then each variant with
+/// what it changes.
+pub(super) fn variant_changes(value: &Value) -> Vec<VariantRow> {
+    let mut rows = vec![VariantRow::as_written()];
     for variant in value
         .pointer("/recipe/variants")
         .and_then(Value::as_array)
@@ -258,14 +281,18 @@ pub(super) fn variant_changes(value: &Value) -> Vec<(String, String)> {
                     .join(", ")
             })
             .unwrap_or_default();
-        rows.push((
+        let text = |key: &str| {
             variant
-                .get("name")
+                .get(key)
                 .and_then(Value::as_str)
                 .unwrap_or("")
-                .to_string(),
+                .to_string()
+        };
+        rows.push(VariantRow {
+            id: Some(text("id")),
+            name: text("name"),
             changes,
-        ));
+        });
     }
     rows
 }
@@ -300,16 +327,8 @@ impl ModelPicker {
         if info.is_peer() && self.variants_of(&info.id, node, cx).is_empty() {
             return;
         }
-        let row = info
-            .variant
-            .as_ref()
-            .and_then(|(variant, _)| {
-                self.variants_of(&info.id, node, cx)
-                    .iter()
-                    .position(|(id, _)| id == variant)
-            })
-            .map_or(0, |at| at + 1);
-        self.open_details_of(key, info.id, row, cx);
+        let variant = info.variant.map(|(variant, _)| variant);
+        self.open_details_of(key, info.id, variant, cx);
     }
 
     /// `(variant id, variant name)` of the recipe `id` on `node` (`None`: this one), from the
@@ -341,19 +360,22 @@ impl ModelPicker {
         &mut self,
         key: String,
         id: String,
-        row: usize,
+        variant: Option<String>,
         cx: &mut Context<Self>,
     ) {
         let Some(agent) = self.agent(cx) else { return };
         let Some((model, info)) = self.recipe_of_key(&key, cx) else {
             return;
         };
+        self.recipe_ui.details_seq += 1;
+        let seq = self.recipe_ui.details_seq;
         let mut details = Details {
             id: id.clone(),
             node_id: model.node_id,
             key,
             state: DetailsState::Peer,
-            row,
+            variant,
+            seq,
             confirm_remove: false,
             copied: None,
         };
@@ -372,9 +394,7 @@ impl ModelPicker {
         cx.spawn(async move |this, cx| {
             let result = request.await;
             let _ = this.update(cx, |this, cx| {
-                if let Some(details) = this.recipe_ui.details.as_mut()
-                    && details.id == id
-                {
+                if let Some(details) = this.details_opened_as(seq) {
                     details.state = match result {
                         Ok(v) => DetailsState::Ready(Box::new(v)),
                         Err(e) => DetailsState::Failed(e.message),
@@ -385,6 +405,11 @@ impl ModelPicker {
         })
         .detach();
         cx.notify();
+    }
+
+    /// The details shown, when they are still those opened as `seq`.
+    fn details_opened_as(&mut self, seq: u64) -> Option<&mut Details> {
+        self.recipe_ui.details.as_mut().filter(|d| d.seq == seq)
     }
 
     /// Escape in the details: back to the list, the highlight on that recipe.
@@ -398,17 +423,33 @@ impl ModelPicker {
         true
     }
 
-    /// The model key of row `row` of the details (0: the recipe, n: its n-th variant).
-    fn details_row_key(&self, row: usize, cx: &App) -> Option<(String, RecipeInfo)> {
+    /// The rows of the details as they are shown: from the document when it was read, else from
+    /// the model list.
+    fn details_variants(&self, cx: &App) -> Vec<VariantRow> {
+        let Some(details) = self.recipe_ui.details.as_ref() else {
+            return Vec::new();
+        };
+        if let DetailsState::Ready(value) = &details.state {
+            return variant_changes(value);
+        }
+        let variants = self.variants_of(&details.id, details.node_id.as_deref(), cx);
+        std::iter::once(VariantRow::as_written())
+            .chain(variants.into_iter().map(|(id, name)| VariantRow {
+                id: Some(id),
+                name,
+                changes: String::new(),
+            }))
+            .collect()
+    }
+
+    /// The model key of the highlighted row of the details. `None` when the model list does not
+    /// have that variant (any more).
+    fn details_row_key(&self, cx: &App) -> Option<(String, RecipeInfo)> {
         let details = self.recipe_ui.details.as_ref()?;
         let agent = self.agent(cx)?;
         let store = self.store.read(cx);
         let node = details.node_id.as_deref();
-        let variants = self.variants_of(&details.id, node, cx);
-        let wanted = row
-            .checked_sub(1)
-            .and_then(|at| variants.get(at))
-            .map(|v| v.0.clone());
+        let wanted = details.variant.as_deref();
         // The row the details were opened from names the provider; its variants are on it.
         let provider = store
             .models(&agent)
@@ -419,7 +460,7 @@ impl ModelPicker {
             let info = m.recipe()?;
             (info.id == details.id
                 && m.node_id.as_deref() == node
-                && info.variant.as_ref().map(|v| v.0.clone()) == wanted)
+                && info.variant.as_ref().map(|v| v.0.as_str()) == wanted)
                 .then(|| (m.key(), info))
         };
         store
@@ -432,10 +473,7 @@ impl ModelPicker {
 
     /// Enter in the details: pick (or start the download of) the row's recipe or variant.
     pub(super) fn pick_details_row(&mut self, cx: &mut Context<Self>) {
-        let Some(row) = self.recipe_ui.details.as_ref().map(|d| d.row) else {
-            return;
-        };
-        if let Some((key, info)) = self.details_row_key(row, cx) {
+        if let Some((key, info)) = self.details_row_key(cx) {
             if !pickable_entry(&info) {
                 return;
             }
@@ -445,20 +483,18 @@ impl ModelPicker {
     }
 
     pub(super) fn move_details_row(&mut self, down: bool, cx: &mut Context<Self>) {
-        let Some(details) = self.recipe_ui.details.as_ref() else {
+        let mut rows = self.details_variants(cx);
+        let Some(details) = self.recipe_ui.details.as_mut() else {
             return;
         };
-        let rows = self
-            .variants_of(&details.id, details.node_id.as_deref(), cx)
-            .len()
-            + 1;
-        if let Some(details) = self.recipe_ui.details.as_mut() {
-            details.row = if down {
-                (details.row + 1) % rows
-            } else {
-                (details.row + rows - 1) % rows
-            };
-        }
+        let len = rows.len();
+        // From a variant that is gone, back to the recipe itself.
+        let next = match rows.iter().position(|row| row.id == details.variant) {
+            Some(at) if down => (at + 1) % len,
+            Some(at) => (at + len - 1) % len,
+            None => 0,
+        };
+        details.variant = rows.swap_remove(next).id;
         cx.notify();
     }
 
@@ -511,7 +547,12 @@ impl ModelPicker {
     }
 
     pub(super) fn confirm_remove(&mut self, cx: &mut Context<Self>) {
-        let Some(id) = self.recipe_ui.details.as_ref().map(|d| d.id.clone()) else {
+        let Some((id, seq)) = self
+            .recipe_ui
+            .details
+            .as_ref()
+            .map(|d| (d.id.clone(), d.seq))
+        else {
             return;
         };
         let Some(agent) = self.agent(cx) else { return };
@@ -527,13 +568,14 @@ impl ModelPicker {
             let _ = this.update(cx, |this, cx| {
                 match result {
                     Ok(_) => {
-                        this.leave_details(cx);
-                        if let Some(agent) = this.agent(cx) {
-                            this.store.update(cx, |s, cx| s.reload_models(&agent, cx));
+                        if this.details_opened_as(seq).is_some() {
+                            this.leave_details(cx);
                         }
+                        // Its list changed, whatever the picker shows by now.
+                        this.store.update(cx, |s, cx| s.reload_models(&agent, cx));
                     }
                     Err(CallError { message, .. }) => {
-                        if let Some(details) = this.recipe_ui.details.as_mut() {
+                        if let Some(details) = this.details_opened_as(seq) {
                             details.confirm_remove = false;
                             details.state = DetailsState::Failed(message);
                         }
@@ -617,7 +659,7 @@ impl ModelPicker {
                 },
             );
         }
-        let variant_rows = variant_list(variant_changes(&value), details.row, p, cx);
+        let variant_rows = variant_list(variant_changes(&value), details.variant.as_deref(), p, cx);
 
         let copied = details.copied;
         let title = text("/recipe/title");
@@ -719,12 +761,9 @@ impl ModelPicker {
             .child(div().min_w_0().font_semibold().child(info.title.clone()))
             .children(node.map(|name| tag(&format!("on {name}"), p.dim)))
             .child(tag(&info.status, p.dim));
-        let variants = self.variants_of(&details.id, details.node_id.as_deref(), cx);
-        let rows = std::iter::once(("The recipe as written".to_string(), String::new()))
-            .chain(variants.into_iter().map(|(_, name)| (name, String::new())))
-            .collect();
+        let rows = self.details_variants(cx);
         let mut out = vec![head.into_any_element()];
-        out.extend(variant_list(rows, details.row, p, cx));
+        out.extend(variant_list(rows, details.variant.as_deref(), p, cx));
         out
     }
 }

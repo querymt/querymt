@@ -30,9 +30,13 @@ pub fn cached_hf_file_in(root: &Path, repo: &str, file: &str) -> Option<PathBuf>
     found.pop()
 }
 
-/// [`cached_hf_file_in`] for the default cache directory.
-pub fn cached_hf_file(repo: &str, file: &str) -> Option<PathBuf> {
-    cached_hf_file_in(&hf_cache_root(), repo, file)
+/// The cached `file` in the cache directory `root`, in any snapshot. A part of a split model
+/// counts only in a snapshot that has all parts: they are opened from one.
+fn cached_whole(root: &Path, file: &HfFileRef) -> Option<PathBuf> {
+    let parts = crate::split_parts(&file.file);
+    let at = parts.iter().position(|part| *part == file.file)?;
+    let cached = cached_hf_files_together(root, &file.repo, &parts, None)?;
+    cached.files.into_iter().nth(at)
 }
 
 /// The cached file `file` of repository `repo` in the cache directory `root` at `revision`: in the
@@ -318,7 +322,8 @@ where
 
 /// Download `files` from Hugging Face into the cache, one after the other, with one aggregated
 /// progress. `revision` applies to files that name none. A file already cached (when no revision
-/// is asked for) is not fetched again. Dropping the returned future cancels the download: the
+/// is asked for) is not fetched again, a part of a split model only when one snapshot has all of
+/// them. Dropping the returned future cancels the download: the
 /// transfer stops, not only the wait for it.
 pub async fn download_hf_files(
     files: &[HfFileRef],
@@ -340,7 +345,7 @@ async fn download_cached_files(
 ) -> Result<Vec<PathBuf>, ModelRefError> {
     download_files_with(&files, total_hint, progress, |file, report| async move {
         if file.revision.is_none()
-            && let Some(path) = cached_hf_file(&file.repo, &file.file)
+            && let Some(path) = cached_whole(&hf_cache_root(), &file)
         {
             let size = std::fs::metadata(&path).map(|m| m.len()).unwrap_or(0);
             report(DownloadProgress {
@@ -504,6 +509,28 @@ mod tests {
         assert!(found.ends_with("snapshots/abc/sub/m.gguf"));
         assert!(cached_hf_file_in(root.path(), "o/r", "other.gguf").is_none());
         assert!(cached_hf_file_in(root.path(), "o/other", "sub/m.gguf").is_none());
+    }
+
+    /// A download skips a part of a split model only when one snapshot has every part.
+    #[test]
+    fn a_split_part_is_cached_only_with_the_others() {
+        let root = tempfile::tempdir().unwrap();
+        let cache = |snapshot: &str, file: &str| {
+            let dir = root.path().join("models--o--r/snapshots").join(snapshot);
+            std::fs::create_dir_all(&dir).unwrap();
+            std::fs::write(dir.join(file), b"x").unwrap();
+        };
+        let found = |file: &str| cached_whole(root.path(), &HfFileRef::new("o/r", file));
+        let (first, second) = ("m-00001-of-00002.gguf", "m-00002-of-00002.gguf");
+        cache("a", "single.gguf");
+        cache("a", first);
+        cache("b", second);
+        assert!(found("single.gguf").is_some());
+        assert_eq!(found(first), None);
+        assert_eq!(found(second), None);
+        cache("b", first);
+        assert!(found(first).unwrap().ends_with(format!("b/{first}")));
+        assert!(found(second).unwrap().ends_with(format!("b/{second}")));
     }
 
     /// A revision is joined to the cache path: one that could leave the repository's `refs`

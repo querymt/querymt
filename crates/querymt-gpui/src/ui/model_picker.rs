@@ -339,6 +339,7 @@ impl ModelPicker {
         self.recipe_ui.details = None;
         self.recipe_ui.trust = None;
         self.recipe_ui.trust_seq += 1;
+        self.recipe_ui.preview_seq += 1;
         *self.cursor.get_mut() = None;
         self.clear_query(window, cx);
         self.query.update(cx, |s, cx| s.focus(window, cx));
@@ -355,6 +356,7 @@ impl ModelPicker {
         let was = std::mem::replace(&mut self.open, false);
         if was {
             self.recipe_ui.trust_seq += 1;
+            self.recipe_ui.preview_seq += 1;
             cx.notify();
         }
         was

@@ -314,9 +314,13 @@ pub(super) struct RecipeUi {
     last_query: String,
     /// The search text of the last change event.
     pub seen_value: String,
-    preview_seq: u64,
+    /// The preview shown; bumped when it changes and when the picker opens or closes, so a late
+    /// answer to an abandoned one does nothing.
+    pub preview_seq: u64,
     inflight: bool,
     pub details: Option<Details>,
+    /// Counts the openings of the details ([`Details::seq`]).
+    pub details_seq: u64,
     /// Set by the frame: only the main window's picker offers details.
     pub details_allowed: Cell<bool>,
     /// The row to put the highlight on once the list has it (a recipe just added: the
@@ -600,6 +604,16 @@ pub(super) fn pickable_entry(info: &RecipeInfo) -> bool {
     !info.unsupported() && !(info.is_peer() && info.state != "ready")
 }
 
+/// Whether the picker still chooses for the same thing; `None` is a target no download can be
+/// picked for.
+fn same_target(then: Option<&PickTarget>, now: Option<&PickTarget>) -> bool {
+    match (then, now) {
+        (Some(then), Some(now)) => then.same_target(now),
+        (None, None) => true,
+        _ => false,
+    }
+}
+
 impl ModelPicker {
     pub(super) fn recipes_on(&self, cx: &App) -> bool {
         self.agent(cx)
@@ -765,18 +779,16 @@ impl ModelPicker {
         cx: &mut Context<Self>,
     ) {
         let Some(agent) = self.agent(cx) else { return };
-        if info.unsupported() {
+        // Nothing is downloaded, trusted or cancelled on another node, so a peer's recipe that
+        // is not ready does nothing.
+        if !pickable_entry(&info) {
+            return;
+        }
+        if info.is_peer() {
+            self.pick_model(key, cx);
             return;
         }
         let state = self.store.read(cx).recipe_row_state(&agent, &info);
-        if info.is_peer() {
-            // Pick it when the peer has it ready. Nothing is downloaded, trusted or cancelled
-            // on another node, so a recipe that is not ready does nothing.
-            if state == RowState::Ready {
-                self.pick_model(key, cx);
-            }
-            return;
-        }
         if let Some(pin) = info.untrusted_pin().cloned()
             && !matches!(state, RowState::Downloading { .. })
         {
@@ -1120,18 +1132,27 @@ impl ModelPicker {
             json!({ "reference": reference, "digest": digest, "replace": replace }),
         );
         let Some(request) = request else { return };
+        let seq = self.recipe_ui.preview_seq;
+        let target = self.pick_target(cx);
         cx.notify();
         cx.spawn_in(window, async move |this, cx| {
             let result = request.await;
             let _ = this.update_in(cx, |this, window, cx| match result {
+                // The user left this preview, or the picker now chooses for something else: the
+                // recipe is saved, but it is not picked and the search stays as it is.
+                result
+                    if this.recipe_ui.preview_seq != seq
+                        || !same_target(target.as_ref(), this.pick_target(cx).as_ref()) =>
+                {
+                    if result.is_ok() {
+                        this.store.update(cx, |s, cx| s.reload_models(&agent, cx));
+                    }
+                }
                 Ok(_) => {
-                    let agent = this.agent(cx);
                     this.recipe_ui.preview = None;
                     this.recipe_ui.preview_seq += 1;
                     this.clear_query(window, cx);
-                    if let Some(agent) = agent {
-                        this.store.update(cx, |s, cx| s.reload_models(&agent, cx));
-                    }
+                    this.store.update(cx, |s, cx| s.reload_models(&agent, cx));
                     // The model list has not heard of it yet: act on what the preview knew.
                     if let Some((model_id, info)) = acting.clone() {
                         this.activate_recipe(model_id, info, cx);

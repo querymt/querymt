@@ -15397,6 +15397,7 @@ dependencies = [
  "querymt-agent-services",
  "querymt-agent-session-core",
  "querymt-agent-sqlite",
+ "querymt-provider-common",
  "querymt-remote",
  "querymt-workspace-hack",
  "reqwest 0.13.5",

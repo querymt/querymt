@@ -157,19 +157,19 @@ impl ModelPicker {
                 let Some(info) = m.recipe() else {
                     continue;
                 };
-                let shown = match store.recipe_row_state(&agent, &info) {
-                    crate::store::recipes::RowState::Ready => true,
-                    // A peer's recipe is shown whatever its fit: the fit is the peer's, and the
-                    // row says it.
-                    _ => info.is_peer() || info.fit != "no" || info.state == "downloading",
-                };
-                if !shown {
+                let on_disk =
+                    store.recipe_row_state(&agent, &info) == crate::store::recipes::RowState::Ready;
+                // A peer's recipe is shown whatever its fit: the fit is the peer's, and the row
+                // says it.
+                if !on_disk && !info.is_peer() && info.fit == "no" && info.state != "downloading" {
                     continue;
                 }
-                match store.recipe_row_state(&agent, &info) {
-                    _ if info.unsupported() => unsupported.push(named(m)),
-                    crate::store::recipes::RowState::Ready => ready.push(named(m)),
-                    _ => missing.push(named(m)),
+                if info.unsupported() {
+                    unsupported.push(named(m));
+                } else if on_disk {
+                    ready.push(named(m));
+                } else {
+                    missing.push(named(m));
                 }
             }
             let title = |m: &Model| {

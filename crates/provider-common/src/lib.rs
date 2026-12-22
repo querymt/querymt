@@ -15,7 +15,7 @@ mod hf_gguf;
 pub use audio::audio_file_mime;
 
 pub use hf_files::{
-    CachedHfFiles, cached_hf_file, cached_hf_file_at, cached_hf_file_in, cached_hf_files_together,
+    CachedHfFiles, cached_hf_file_at, cached_hf_file_in, cached_hf_files_together,
     download_files_with, download_hf_files, hf_cache_root,
 };
 

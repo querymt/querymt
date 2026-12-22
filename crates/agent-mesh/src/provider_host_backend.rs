@@ -186,19 +186,29 @@ impl AgentConfigProviderBackend {
 
 /// Whether a file of the recipe that `options` came from is gone. These are the options that
 /// name a recipe's files, as paths in the cache; other texts, such as the system prompt, can
-/// look like a path too.
+/// look like a path too. A split model is named by its first part; the others count too, unless
+/// the recipe has shards, which replace them.
 fn names_missing_file(options: &serde_json::Value) -> bool {
+    let gone = |file: &str| {
+        let file = std::path::Path::new(file);
+        file.is_absolute() && !file.exists()
+    };
     let shards = options.get("shards").and_then(|shards| shards.as_array());
-    [
-        options.get("model"),
-        options.get("mmproj_path"),
-        options.pointer("/speculative/model"),
-    ]
-    .into_iter()
-    .flatten()
-    .chain(shards.into_iter().flatten())
-    .filter_map(|file| file.as_str().map(std::path::Path::new))
-    .any(|file| file.is_absolute() && !file.exists())
+    let model = options.get("model").and_then(|model| model.as_str());
+    let parts = match model {
+        Some(model) if shards.is_none() => querymt_provider_common::split_parts(model),
+        model => model.map(str::to_owned).into_iter().collect(),
+    };
+    parts.iter().any(|part| gone(part))
+        || [
+            options.get("mmproj_path"),
+            options.pointer("/speculative/model"),
+        ]
+        .into_iter()
+        .flatten()
+        .chain(shards.into_iter().flatten())
+        .filter_map(|file| file.as_str())
+        .any(gone)
 }
 
 #[cfg(any(test, feature = "test-support"))]
@@ -378,7 +388,15 @@ mod tests {
         let (backend, dir) = recipe_backend().await;
         let present = dir.path().join("m.gguf");
         std::fs::write(&present, b"").unwrap();
+        // The first part of a split model whose second part is gone.
+        let split = dir.path().join("s-00001-of-00002.gguf");
+        std::fs::write(&split, b"").unwrap();
         for (options, missing) in [
+            (serde_json::json!({"model": &split}), true),
+            (
+                serde_json::json!({"model": &split, "shards": [&present]}),
+                false,
+            ),
             (serde_json::json!({"system": "/no_think"}), false),
             (serde_json::json!({"system": ["/no_think"]}), false),
             (serde_json::json!({"model": "/cache/m.gguf"}), true),

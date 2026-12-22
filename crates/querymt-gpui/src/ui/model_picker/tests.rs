@@ -2967,6 +2967,40 @@ mod recipe_preview {
         assert!(is_open(cx, &rig));
     }
 
+    /// The answer to an "Add" the user walked away from saves the recipe but does not act on
+    /// it, whether the picker was closed or now chooses for something else.
+    #[gpui_kit::test]
+    fn late_add_answer_does_not_act(cx: &mut TestAppContext) {
+        let left: [fn(
+            &mut super::super::ModelPicker,
+            &mut gpui_kit::Context<super::super::ModelPicker>,
+        ); 2] = [
+            |p, cx| {
+                assert!(p.close(cx));
+            },
+            |p, _| {
+                p.set_target(Some(super::super::Target::Launch {
+                    agent: "test-agent".into(),
+                    local: true,
+                    mode: Some("another".into()),
+                    delegate: None,
+                }));
+            },
+        ];
+        for leave in left {
+            let rig = rig(cx, 0, Page::Start, with_recipes(vec![]));
+            read(cx, &rig, URL, Ok(answer("qwen4", "missing", json!({}))));
+            keys(cx, &rig, "enter");
+            let add = sent(&rig, "recipes/add").expect("the recipe is saved");
+            picker(cx, &rig).update(cx, leave);
+            // Answered before a frame aims the picker at the page's target again.
+            reply(cx, &rig, &add, json!({"id": "qwen4"}));
+            assert!(sent(&rig, "querymt/models").is_some(), "the list is read");
+            assert!(sent(&rig, "recipes/download").is_none(), "nothing starts");
+            assert!(launch_choice(cx, &rig).is_none(), "nothing is picked");
+        }
+    }
+
     /// The highlight the user moves with the mouse before the new row is listed stays
     /// where the user put it.
     #[gpui_kit::test]
@@ -3372,11 +3406,119 @@ mod recipe_details {
             ),
         );
         keys(cx, &rig, "down");
-        let row = picker(cx, &rig).read_with(cx, |p, _| p.recipe_ui.details.as_ref().unwrap().row);
-        assert_eq!(row, 1, "on the variant");
+        let variant = picker(cx, &rig).read_with(cx, |p, _| {
+            p.recipe_ui.details.as_ref().unwrap().variant.clone()
+        });
+        assert_eq!(variant.as_deref(), Some("no-thinking"), "on the variant");
         keys(cx, &rig, "enter");
         assert_eq!(launch_choice(cx, &rig).as_deref(), Some(VARIANT));
         assert!(!is_open(cx, &rig));
+    }
+
+    fn two_variants(order: [&str; 2]) -> serde_json::Value {
+        let variants = order.map(|id| json!({"id": id, "name": id, "sets": {}}));
+        get(
+            "saved",
+            json!({"id": "qwen38", "title": "Qwen3.8", "model": {}, "variants": variants}),
+        )
+    }
+
+    /// The row shown is the one picked, also when the model list has the variants in another
+    /// order than the document.
+    #[gpui_kit::test]
+    fn the_variant_picked_is_the_one_shown(cx: &mut TestAppContext) {
+        let rig = rig(
+            cx,
+            0,
+            Page::Start,
+            with_recipes(vec![
+                recipe_entry("qwen38", "Qwen3.8", "ready", "yes", json!({})),
+                variant_entry("qwen38", "Qwen3.8", "fast", "fast", "ready"),
+                variant_entry("qwen38", "Qwen3.8", "no-thinking", "no-thinking", "ready"),
+            ]),
+        );
+        let document = two_variants(["no-thinking", "fast"]);
+        open(cx, &rig, "llama_cpp/recipe:qwen38", document);
+        keys(cx, &rig, "down enter");
+        assert_eq!(launch_choice(cx, &rig).as_deref(), Some(VARIANT));
+    }
+
+    /// Enter on a variant the model list no longer has picks nothing, not the recipe itself.
+    #[gpui_kit::test]
+    fn a_variant_that_is_gone_is_not_picked(cx: &mut TestAppContext) {
+        let rig = rig(
+            cx,
+            0,
+            Page::Start,
+            with_recipes(vec![
+                recipe_entry("qwen38", "Qwen3.8", "ready", "yes", json!({})),
+                variant_entry("qwen38", "Qwen3.8", "no-thinking", "No thinking", "ready"),
+            ]),
+        );
+        let document = two_variants(["no-thinking", "fast"]);
+        open(cx, &rig, "llama_cpp/recipe:qwen38", document);
+        keys(cx, &rig, "down");
+        rig.app.update(cx, |app, cx| {
+            app.store.update(cx, |s, _| {
+                s.runtime_mut_for_test("test-agent")
+                    .models_state
+                    .models
+                    .retain(|m| m.key() != VARIANT);
+            })
+        });
+        keys(cx, &rig, "enter");
+        assert_eq!(launch_choice(cx, &rig), None);
+        assert!(is_open(cx, &rig));
+    }
+
+    /// An answer for details that were left does not change those opened since, also of the
+    /// same recipe; a removal still reads the models again.
+    #[gpui_kit::test]
+    fn late_answers_leave_newer_details_alone(cx: &mut TestAppContext) {
+        let document = || {
+            get(
+                "saved",
+                json!({"id": "qwen4", "title": "Qwen4", "model": {}, "variants": []}),
+            )
+        };
+        let rig = rig(cx, 0, Page::Start, one_recipe());
+        let state = |cx: &mut TestAppContext| {
+            picker(cx, &rig).read_with(cx, |p, _| {
+                p.recipe_ui.details.as_ref().map(|d| d.state.clone())
+            })
+        };
+        let reopen = |cx: &mut TestAppContext| {
+            picker(cx, &rig).update(cx, |p, cx| {
+                p.leave_details(cx);
+                p.open_details(cx);
+            });
+            cx.run_until_parked();
+            sent(&rig, "recipes/get").expect("the recipe is read")
+        };
+        let loading = Some(super::super::details::DetailsState::Loading);
+        highlight(cx, &rig, QWEN);
+        secondary_key(cx, &rig, "i");
+        let first = sent(&rig, "recipes/get").expect("the recipe is read");
+        let second = reopen(cx);
+        reply(cx, &rig, &first, document());
+        assert_eq!(state(cx), loading, "the answer is for the first opening");
+        reply(cx, &rig, &second, document());
+        assert_ne!(state(cx), loading);
+
+        for ok in [false, true] {
+            picker(cx, &rig).update(cx, |p, cx| p.confirm_remove(cx));
+            cx.run_until_parked();
+            let remove = sent(&rig, "recipes/remove").expect("the recipe is removed");
+            let read = reopen(cx);
+            if ok {
+                reply(cx, &rig, &remove, json!({"removed": true}));
+                assert!(sent(&rig, "querymt/models").is_some(), "the list is read");
+            } else {
+                reply_error(cx, &rig, &remove, json!({"error": "x", "message": "no"}));
+            }
+            assert_eq!(state(cx), loading, "removed: {ok}");
+            reply(cx, &rig, &read, document());
+        }
     }
 
     #[gpui_kit::test]
@@ -3390,10 +3532,13 @@ mod recipe_details {
         );
         open(cx, &rig, QWEN, value.clone());
         let rows = super::super::details::variant_changes(&value);
-        assert_eq!(rows[0].0, "The recipe as written");
-        assert_eq!(rows[1].0, "No thinking");
-        assert!(rows[1].1.contains("temperature = 0.7"), "{rows:?}");
-        assert!(rows[1].1.contains("enable_thinking = false"), "{rows:?}");
+        assert_eq!(rows[0].name, "The recipe as written");
+        assert_eq!(rows[1].name, "No thinking");
+        assert!(rows[1].changes.contains("temperature = 0.7"), "{rows:?}");
+        assert!(
+            rows[1].changes.contains("enable_thinking = false"),
+            "{rows:?}"
+        );
         // The picker shows the same rows from the agent's answer.
         assert!(picker(cx, &rig).read_with(cx, |p, _| p.details_shown()));
     }
