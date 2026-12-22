@@ -1257,7 +1257,7 @@ fn stop_notice_title(stop_type: querymt_agent_core::events::StopType) -> &'stati
         StopType::TurnLimit => "Turn limit reached",
         StopType::PriceLimit => "Cost limit reached",
         StopType::ContextThreshold => "Context limit reached",
-        StopType::ContentFilter => "Response blocked by content filter",
+        StopType::ContentFilter => "Request declined",
         StopType::DelegationBlocked => "Delegation blocked",
         StopType::Other => "Run stopped",
     }

@@ -647,6 +647,9 @@ pub enum NoticeSource {
     /// The run continues from a compaction summary (queued by automatic
     /// compaction so the next request ends with a user turn).
     Compaction,
+    /// Files a declined turn changed. Never stored: it takes the turn's place
+    /// in the effective history.
+    DeclinedTurn,
     /// Any source added by a later build.
     #[serde(other)]
     Unknown,

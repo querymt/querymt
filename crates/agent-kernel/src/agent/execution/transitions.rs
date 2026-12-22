@@ -789,25 +789,30 @@ async fn store_results_then_stop(
     })
 }
 
+/// Reason of a run that ends on a refusal, before the provider's explanation.
+/// See `drop_declined_turns` in `querymt_agent_core::history`.
+const REQUEST_DECLINED: &str = "The model declined this request. It is left out of the next one.";
+
 /// The stop a reply ends the run with when it did not finish normally; `None`
 /// when it did, or when the provider does not say how it finished.
-fn abnormal_stop(
-    finish_reason: Option<FinishReason>,
-    status: Option<ChatOutputStatus>,
-) -> Option<(StopType, String)> {
-    let (stop_type, reason) = match finish_reason {
+fn abnormal_stop(response: &LlmResponse) -> Option<(StopType, String)> {
+    let output = response.output.as_ref();
+    let (stop_type, reason) = match response.finish_reason {
         // A cut-off whatever status the provider reported: Anthropic flushes
         // interrupted tool blocks as completed (but invalid) calls.
         Some(FinishReason::Length) => (StopType::ModelTokenLimit, "Model hit token limit"),
-        Some(FinishReason::ContentFilter) => (
-            StopType::ContentFilter,
-            "Response blocked by content filter",
-        ),
+        Some(FinishReason::ContentFilter) => {
+            let reason = match output.and_then(ChatOutput::refusal) {
+                Some(explanation) => format!("{REQUEST_DECLINED} {explanation}"),
+                None => REQUEST_DECLINED.to_string(),
+            };
+            return Some((StopType::ContentFilter, reason));
+        }
         Some(FinishReason::Other) => (
             StopType::Other,
             "The provider ended the response before it was finished",
         ),
-        _ if status == Some(ChatOutputStatus::Incomplete) => {
+        _ if output.and_then(|output| output.status) == Some(ChatOutputStatus::Incomplete) => {
             (StopType::Other, "Response incomplete")
         }
         _ => return None,
@@ -2244,7 +2249,7 @@ pub(super) async fn transition_after_llm(
     let (executable_calls, mut gated_results) =
         gate_function_calls_for_execution(&response.tool_calls);
 
-    if let Some(stop) = abnormal_stop(response.finish_reason, output_status) {
+    if let Some(stop) = abnormal_stop(response) {
         // A reply that did not finish normally never authorizes execution, even
         // when some items completed. Every call gets exactly one error result:
         // invalid calls keep their `INVALID_JSON` result, the rest are skipped.
@@ -4060,14 +4065,31 @@ mod tests {
                 (FinishReason::ContentFilter, Some(StopType::ContentFilter)),
                 (FinishReason::Other, Some(StopType::Other)),
             ] {
+                let reply = LlmResponse::new(String::new(), Vec::new(), None, Some(finish_reason));
                 assert_eq!(
-                    abnormal_stop(Some(finish_reason), Some(ChatOutputStatus::Completed))
-                        .map(|(stop_type, _)| stop_type),
+                    abnormal_stop(&reply).map(|(stop_type, _)| stop_type),
                     stop,
                     "{finish_reason:?}"
                 );
             }
-            assert_eq!(abnormal_stop(None, None), None);
+            let unnamed = LlmResponse::new(String::new(), Vec::new(), None, None);
+            assert_eq!(abnormal_stop(&unnamed), None);
+
+            // The user reads why, when the provider says so.
+            let declined = LlmResponse::new(
+                String::new(),
+                Vec::new(),
+                None,
+                Some(FinishReason::ContentFilter),
+            );
+            let (_, reason) = abnormal_stop(&declined).unwrap();
+            assert_eq!(reason, REQUEST_DECLINED);
+            let declined = declined.with_output(Some(ChatOutput {
+                items: vec![ChatOutputItem::refusal("Cyber harm.")],
+                ..ChatOutput::default()
+            }));
+            let (_, reason) = abnormal_stop(&declined).unwrap();
+            assert_eq!(reason, format!("{REQUEST_DECLINED} Cyber harm."));
         }
 
         /// The provider says that the reply is broken (a strict tool's schema

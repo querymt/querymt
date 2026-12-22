@@ -1307,7 +1307,10 @@ impl OpenSession {
                 Some("max_tokens") => {
                     view.push_notice("Stopped: the model hit its token limit.", true)
                 }
-                Some("refusal") => view.push_notice("The model refused to continue.", true),
+                Some("refusal") => view.push_notice(
+                    "The model declined this request. It is left out of the next one.",
+                    true,
+                ),
                 _ => {}
             },
         }

@@ -185,7 +185,8 @@ impl From<StopType> for StopReason {
             StopType::PriceLimit | StopType::ContextThreshold | StopType::ModelTokenLimit => {
                 StopReason::MaxTokens
             }
-            StopType::ContentFilter | StopType::Other => StopReason::EndTurn,
+            StopType::ContentFilter => StopReason::Refusal,
+            StopType::Other => StopReason::EndTurn,
         }
     }
 }
@@ -2849,9 +2850,9 @@ mod tests {
     }
 
     #[test]
-    fn stop_type_content_filter_converts_to_end_turn() {
+    fn stop_type_content_filter_converts_to_refusal() {
         let stop_reason: StopReason = StopType::ContentFilter.into();
-        assert_eq!(stop_reason, StopReason::EndTurn);
+        assert_eq!(stop_reason, StopReason::Refusal);
     }
 
     #[test]
