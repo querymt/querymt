@@ -211,6 +211,8 @@ pub(crate) struct SharedWorker<E: Env> {
     make_env: Box<dyn Fn() -> E + Send + Sync>,
     name: String,
     current: Mutex<Option<Arc<Worker<E>>>>,
+    /// Whether another model has replaced the worker's model.
+    replaced: Arc<AtomicBool>,
 }
 
 impl<E: Env> SharedWorker<E> {
@@ -222,6 +224,7 @@ impl<E: Env> SharedWorker<E> {
             make_env: Box::new(make_env),
             name: name.into(),
             current: Mutex::new(None),
+            replaced: Arc::default(),
         }
     }
 
@@ -243,6 +246,41 @@ impl<E: Env> SharedWorker<E> {
         let worker = Arc::new(Worker::spawn((self.make_env)(), &self.name)?);
         *current = Some(Arc::clone(&worker));
         Ok(worker)
+    }
+
+    /// Another model replaces the worker's model: `release` the kept slot. An idle worker
+    /// releases it at once; a busy one as soon as its current job ends, without waiting for
+    /// another request on the old model, unless the model is [revived](Self::revive) by then.
+    pub(crate) fn replace<F>(&self, release: F)
+    where
+        F: for<'e> FnOnce(&mut <E as Env>::Slot<'e>, &'e E) + Send + 'static,
+    {
+        self.replaced.store(true, Ordering::SeqCst);
+        let Some(worker) = self.peek() else {
+            return;
+        };
+        let replaced = Arc::clone(&self.replaced);
+        let released = worker.try_run(move |slot, env| {
+            if replaced.load(Ordering::SeqCst) {
+                release(slot, env);
+            }
+        });
+        if let Err(TryRunError::Busy(release)) = released {
+            // Queued behind the running job; the thread holds the worker until then.
+            let spawned = std::thread::Builder::new()
+                .name("llama-cpp-release-replaced".into())
+                .spawn(move || {
+                    let _ = worker.run(release);
+                });
+            if let Err(err) = spawned {
+                log::warn!("could not defer the release of the replaced kept context: {err}");
+            }
+        }
+    }
+
+    /// The worker's model is in use again: a release that has not run yet keeps the slot.
+    pub(crate) fn revive(&self) {
+        self.replaced.store(false, Ordering::SeqCst);
     }
 }
 
@@ -450,6 +488,78 @@ mod tests {
         assert_eq!(held, [5, 6], "the slot is unchanged by the second request");
         // Idle again: try_run runs it.
         assert!(w.try_run(|_, _| ()).is_ok());
+    }
+
+    /// Runs `during` while a job that a request started holds the worker of a model that is
+    /// replaced meanwhile, and returns what the kept slot holds afterwards.
+    fn kept_after(during: impl FnOnce(&SharedWorker<TestEnv>)) -> Vec<u32> {
+        let log = Log::default();
+        let shared = SharedWorker::new("test", move || TestEnv {
+            log: Arc::clone(&log),
+            model: 1,
+        });
+        let w = shared.get().unwrap();
+        let (started_tx, started_rx) = channel();
+        let (finish_tx, finish_rx) = channel::<()>();
+        let holder = {
+            let w = Arc::clone(&w);
+            std::thread::spawn(move || {
+                w.run(move |slot, _| {
+                    slot.value.push(5);
+                    started_tx.send(()).unwrap();
+                    finish_rx.recv().unwrap();
+                })
+                .unwrap();
+            })
+        };
+        started_rx.recv().unwrap();
+        let queued = |jobs| {
+            while w.pending.load(Ordering::SeqCst) < jobs {
+                std::thread::sleep(Duration::from_millis(1));
+            }
+        };
+        shared.replace(|slot, _| slot.value.clear());
+        queued(2);
+        during(&shared);
+        finish_tx.send(()).unwrap();
+        holder.join().unwrap();
+        // The release is counted already, so an idle worker has run it.
+        while w.is_busy() {
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        w.run(|slot, _| slot.value.clone()).unwrap()
+    }
+
+    #[test]
+    fn a_replaced_model_releases_its_slot_when_its_job_ends() {
+        assert!(kept_after(|_| ()).is_empty());
+    }
+
+    #[test]
+    fn a_model_revived_during_its_job_keeps_its_slot() {
+        assert_eq!(kept_after(SharedWorker::revive), [5]);
+    }
+
+    #[test]
+    fn a_model_replaced_again_after_a_revival_releases_its_slot() {
+        let kept = kept_after(|shared| {
+            shared.revive();
+            shared.replace(|slot, _| slot.value.clear());
+        });
+        assert!(kept.is_empty());
+    }
+
+    #[test]
+    fn an_idle_worker_releases_its_slot_at_once() {
+        let log = Log::default();
+        let shared = SharedWorker::new("test", move || TestEnv {
+            log: Arc::clone(&log),
+            model: 1,
+        });
+        let w = shared.get().unwrap();
+        w.run(|slot, _| slot.value.push(5)).unwrap();
+        shared.replace(|slot, _| slot.value.clear());
+        assert!(w.run(|slot, _| slot.value.is_empty()).unwrap());
     }
 
     /// Of two requests that find the worker idle at the same time, one gets it and the

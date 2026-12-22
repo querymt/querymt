@@ -451,9 +451,9 @@ impl Loaded for CachedModel {
 
     /// Frees the kept context here, the model itself with the last provider built on it.
     fn replace(self) -> ReplacedModel {
-        if let Some(worker) = self.worker.peek() {
-            release_replaced_context(worker);
-        }
+        self.worker.replace(|slot, _| {
+            slot.release();
+        });
         ReplacedModel {
             model: Arc::downgrade(&self.model),
             multimodal: self.multimodal.as_ref().map(Arc::downgrade),
@@ -475,7 +475,7 @@ impl Loaded for CachedModel {
         fn part<T>(part: Option<&Weak<T>>) -> Option<Option<Arc<T>>> {
             part.map_or(Some(None), |part| part.upgrade().map(Some))
         }
-        Some(Self {
+        let revived = Self {
             model: replaced.model.upgrade()?,
             multimodal: part(replaced.multimodal.as_ref())?,
             mtp_model: part(replaced.mtp_model.as_ref())?,
@@ -484,7 +484,9 @@ impl Loaded for CachedModel {
             fitted_moe: replaced.fitted_moe,
             generation_gate: replaced.generation_gate.clone(),
             worker: replaced.worker.upgrade()?,
-        })
+        };
+        revived.worker.revive();
+        Some(revived)
     }
 }
 
@@ -1613,26 +1615,6 @@ pub(crate) struct LlamaCppProvider {
     pub(crate) generation_gate: Option<GenerationGate>,
     /// Owns the kept context of the model, shared with every provider built on it.
     pub(crate) worker: Arc<ModelWorker>,
-}
-
-/// Release the kept context of a model another model replaces. An idle worker releases
-/// it at once; a busy one releases it as soon as its current job ends, without waiting
-/// for another request on the old model.
-fn release_replaced_context(worker: Arc<crate::worker::Worker<ModelEnv>>) {
-    match worker.try_run(|slot, _| slot.release()) {
-        Ok(_) | Err(TryRunError::Gone) => {}
-        Err(TryRunError::Busy(release)) => {
-            // Queued behind the running job; the thread holds the worker until then.
-            let spawned = thread::Builder::new()
-                .name("llama-cpp-release-replaced".into())
-                .spawn(move || {
-                    let _ = worker.run(release);
-                });
-            if let Err(err) = spawned {
-                log::warn!("could not defer the release of the replaced kept context: {err}");
-            }
-        }
-    }
 }
 
 /// The job as the worker runs it: with the kept slot and without media (a request with

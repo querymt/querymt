@@ -1521,6 +1521,7 @@ pub(crate) mod select_tests {
                         model_id: model_id.to_string(),
                         provider_node_id: node.map(str::to_string),
                     },
+                    recipe_checked: false,
                 })
                 .await
                 .map(|_| ())

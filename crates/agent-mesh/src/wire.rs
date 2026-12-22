@@ -137,6 +137,10 @@ plain!(Undo { message_id: String });
 plain!(Redo {});
 plain!(SetSessionModel {
     selection: SessionModelSelection,
+    /// The sender found that the recipe `selection` names on a third node can
+    /// run. It grants nothing: the model node authorizes every request.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    recipe_checked: bool,
 });
 
 // ── Workspace files ─────────────────────────────────────────────────────
@@ -515,9 +519,33 @@ mod tests {
                 model_id: "mock/model".into(),
                 provider_node_id: Some("node".into()),
             },
+            recipe_checked: true,
         });
+        assert!(decoded.recipe_checked);
         assert_eq!(decoded.selection.model_id, "mock/model");
         assert_eq!(decoded.selection.provider_node_id.as_deref(), Some("node"));
+    }
+
+    /// A node on a build without the field sends none and ignores one.
+    #[test]
+    fn a_selection_without_a_recipe_check_is_unchecked() {
+        let mut message = SetSessionModel {
+            session_id: "s".into(),
+            selection: SessionModelSelection {
+                model_id: "p/recipe:r".into(),
+                provider_node_id: Some("node".into()),
+            },
+            recipe_checked: true,
+        };
+        assert_eq!(
+            serde_json::to_value(&message).unwrap()["recipe_checked"],
+            true
+        );
+        message.recipe_checked = false;
+        let json = serde_json::to_value(&message).unwrap();
+        assert!(json.get("recipe_checked").is_none());
+        let decoded: SetSessionModel = serde_json::from_value(json).unwrap();
+        assert!(!decoded.recipe_checked);
     }
 
     #[test]

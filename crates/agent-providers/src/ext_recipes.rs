@@ -266,6 +266,8 @@ impl Recipes {
     /// and the session is set to `<provider>/recipe:<id>[@<variant>]` on that node, which
     /// resolves the recipe on every request. Nothing is downloaded or changed there, and no
     /// recipe is read on this node. Refuses, leaving the model unchanged, with the node named.
+    /// A recipe that the asking node has checked is not checked again: this node may not be
+    /// allowed to see it, and the turns run under the asking node's access.
     async fn bind_peer_recipe(&self, request: &ModelSelectionRequest) -> SelectionAnswer {
         let route = self
             .provider
@@ -277,18 +279,19 @@ impl Recipes {
                 name: request.provider.clone(),
             }));
         };
-        match route
-            .check_peer_recipe(node, &request.provider, &request.model)
-            .await
+        if !request.peer_recipe_checked
+            && let Err(error) = route
+                .check_peer_recipe(node, &request.provider, &request.model)
+                .await
         {
-            Ok(()) => SelectionAnswer::Bind(ModelBinding::new(
-                format!("{}/{}", request.provider, request.model),
-                querymt::LLMParams::new()
-                    .provider(&request.provider)
-                    .model(&request.model),
-            )),
-            Err(error) => SelectionAnswer::Reject(SelectionRejection::new(error)),
+            return SelectionAnswer::Reject(SelectionRejection::new(error));
         }
+        SelectionAnswer::Bind(ModelBinding::new(
+            format!("{}/{}", request.provider, request.model),
+            querymt::LLMParams::new()
+                .provider(&request.provider)
+                .model(&request.model),
+        ))
     }
 
     /// Binds recipe `id` (and `variant`) on `request.provider`: the session runs the recipe's
@@ -337,11 +340,10 @@ impl ModelSelection for Recipes {
         {
             return self.bind_recipe(request, id, variant).await;
         }
-        // A cached file that a ready recipe covers runs with that recipe, unless the
-        // current-binding shortcut applies or it is the agent's own configured model.
-        if !request.shortcut_applies
+        // A cached file that a ready recipe covers runs with that recipe, unless it is the
+        // session's current model or the agent's own configured one.
+        if !request.is_current_or_profile_model
             && request.is_local_node
-            && !request.is_profile_model
             && let Some(recipes) = self.service()
             && let Some((repo, path)) = crate::recipes::split_hf_model(&request.model)
             && let Some(factory) = request.plugin_registry.get(&request.provider).await

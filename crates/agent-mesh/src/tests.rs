@@ -4707,7 +4707,8 @@ mod node_manager_tests {
         let own = fixture.issuer.public().to_peer_id();
 
         let third = binding(Some(fixture.node.clone()));
-        let node = third_node(&host, &own, &third).expect("a third node's model needs a pass");
+        let node = third_node(&host, &own, third.provider_node_id.as_deref())
+            .expect("a third node's model needs a pass");
         let pass = sign_owner_pass(&fixture.issuer, &host, &node, &third, &fixture.sid)
             .expect("the owner signs a pass");
         fixture
@@ -4722,7 +4723,7 @@ mod node_manager_tests {
             Some("local".to_string()),
             None,
         ] {
-            assert!(third_node(&host, &own, &binding(node)).is_none());
+            assert!(third_node(&host, &own, node.as_deref()).is_none());
         }
         fixture.mesh.shutdown().await;
     }
@@ -4833,6 +4834,7 @@ mod node_manager_tests {
                         model_id: "mock/peer-model".into(),
                         provider_node_id: node,
                     },
+                    recipe_checked: false,
                 },
             )
         };

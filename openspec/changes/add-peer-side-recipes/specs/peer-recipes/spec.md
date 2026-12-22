@@ -104,6 +104,22 @@ Selecting a peer's recipe for a session, and a chat request for one, SHALL fail 
 - **WHEN** a session is set to a recipe that node B no longer has
 - **THEN** the request fails with `error = "recipe_unknown"` naming B
 
+### Requirement: A hosted session can run a recipe of a third node
+When a client selects a recipe of a third node (neither the session host nor the client's own node) for a session on another host, the client's node SHALL check the recipe with its own access to that node, and the host SHALL NOT need access there. When the client's node does not see the recipe, the host SHALL check it with its own access.
+
+#### Scenario: Host without access to the third node
+- **GIVEN** a client with session access on host H, a Custom grant on node M that lists the weights of recipe `r`, and no grant for H on M
+- **WHEN** the client selects `r` on M for a session on H and prompts
+- **THEN** the turn runs on M and is counted against the client's quota there
+
+### Requirement: A model pass can name a recipe
+A client whose grant on a third node covers a recipe's weights SHALL get a model pass for the recipe. The pass SHALL cover the model the recipe runs when a request arrives, within the grant and quotas of its issuer.
+
+#### Scenario: Recipe retargeted while a pass is valid
+- **GIVEN** a valid pass for `recipe:r`, and `r` edited to run other weights
+- **WHEN** a request with the pass arrives
+- **THEN** it runs the new weights, counted against their quota, if the issuer's grant covers them, and is refused with `mesh_access_denied` otherwise
+
 ### Requirement: Nothing is downloaded or changed on a peer
 A request from another node SHALL NOT download files, save, replace, trust or remove a recipe, fetch or load a provider artifact, or cancel a download on the serving node. Those actions SHALL be possible only to the node's own user.
 

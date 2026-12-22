@@ -192,6 +192,9 @@ pub struct SetLlmConfig {
 /// Set the effective model and remember it for the current session mode.
 pub struct SetSessionModel {
     pub selection: SessionModelSelection,
+    /// Whether the node that asks found that the recipe `selection` names, on
+    /// another node, can run.
+    pub recipe_checked: bool,
 }
 
 /// Serializable reply aliases keep remote actor signatures explicit.

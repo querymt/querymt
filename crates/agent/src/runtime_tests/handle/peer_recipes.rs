@@ -231,65 +231,68 @@ async fn peer_recipe_host_helper() {
     runtime.shutdown().await;
 }
 
-/// Node A lists node B's recipe from B's live catalog, is refused a variant B cannot run with
-/// its model unchanged, selects the recipe and prompts: B runs the recipe's model with the
-/// recipe's options and none of B's profile, and A's session reports the recipe's window.
-#[tokio::test]
-async fn a_session_runs_a_recipe_of_another_node() {
-    let dir = tempfile::tempdir().unwrap();
-    // SAFETY: nextest runs each test in its own process, and nothing else runs yet.
-    unsafe {
-        std::env::set_var("QMT_CONFIG_DIR", dir.path().join("client-config"));
-    }
+fn free_listen_address() -> String {
     let port = std::net::TcpListener::bind("127.0.0.1:0")
         .unwrap()
         .local_addr()
         .unwrap()
         .port();
-    let listen = format!("/ip4/127.0.0.1/tcp/{port}");
-    let mut config =
-        schedule_mesh_config(dir.path().join("client.key"), "/ip4/127.0.0.1/tcp/0".into());
-    schedule_mesh_peer_id(config.identity_file.as_deref().unwrap());
-    let host_peer = schedule_mesh_peer_id(&dir.path().join("host.key"));
-    let node = host_peer.to_string();
-    let mut host = tokio::process::Command::new(std::env::current_exe().unwrap())
+    format!("/ip4/127.0.0.1/tcp/{port}")
+}
+
+/// Starts the node that the ignored test `helper` runs, and waits until it wrote `ready`.
+async fn start_node(
+    dir: &Path,
+    helper: &str,
+    ready: &str,
+    configure: impl FnOnce(&mut tokio::process::Command),
+) -> tokio::process::Child {
+    let mut command = tokio::process::Command::new(std::env::current_exe().unwrap());
+    command
         .args([
             "--exact",
-            "runtime_tests::handle::peer_recipes::peer_recipe_host_helper",
+            &format!("runtime_tests::handle::peer_recipes::{helper}"),
             "--ignored",
         ])
-        .env("HOME", dir.path())
+        .env("HOME", dir)
         .env_remove("HF_HUB_CACHE")
         .env_remove("HUGGINGFACE_HUB_CACHE")
         .env_remove("HF_HOME")
         .env_remove("XDG_CACHE_HOME")
-        .env("QMT_CONFIG_DIR", dir.path().join("host-config"))
-        .env("QMT_TEST_RECIPE_HOST_DIR", dir.path())
-        .env("QMT_TEST_RECIPE_LISTEN", &listen)
+        .env("QMT_CONFIG_DIR", dir.join("host-config"))
+        .env("QMT_TEST_RECIPE_HOST_DIR", dir)
         .stdin(std::process::Stdio::piped())
-        .kill_on_drop(true)
-        .spawn()
-        .unwrap();
+        .kill_on_drop(true);
+    configure(&mut command);
+    let mut node = command.spawn().unwrap();
     tokio::time::timeout(Duration::from_secs(20), async {
-        while !dir.path().join("ready").exists() {
-            assert!(host.try_wait().unwrap().is_none(), "the host exited early");
+        while !dir.join(ready).exists() {
+            assert!(
+                node.try_wait().unwrap().is_none(),
+                "{helper} exited before it was ready"
+            );
             tokio::time::sleep(Duration::from_millis(20)).await;
         }
     })
     .await
-    .expect("the host is ready");
+    .expect("the node is ready");
+    node
+}
 
-    config.peers.push(format!("{listen}/p2p/{node}"));
-    let runtime = crate::mesh_access::bootstrap_mesh_runtime(&config)
+async fn stop_node(mut node: tokio::process::Child) {
+    drop(node.stdin.take());
+    let status = tokio::time::timeout(Duration::from_secs(10), node.wait())
         .await
+        .expect("the node stops")
         .unwrap();
-    let mesh = runtime.as_mesh_handle();
-    let catalog = querymt_remote::scoped_provider_catalog(
-        &querymt_remote::MeshScopeId::lan_default(),
-        &host_peer,
-    );
+    assert!(status.success(), "the node failed: {status}");
+}
+
+async fn wait_for_catalog(mesh: &querymt_remote::MeshHandle, peer: &libp2p::PeerId) {
+    let catalog =
+        querymt_remote::scoped_provider_catalog(&querymt_remote::MeshScopeId::lan_default(), peer);
     tokio::time::timeout(Duration::from_secs(20), async {
-        while !mesh.is_peer_alive(&host_peer)
+        while !mesh.is_peer_alive(peer)
             || !matches!(
                 mesh.lookup_actor::<querymt_remote::ProviderCatalogActor>(&catalog)
                     .await,
@@ -300,7 +303,36 @@ async fn a_session_runs_a_recipe_of_another_node() {
         }
     })
     .await
-    .expect("the host's catalog is found");
+    .expect("the node's catalog is found");
+}
+
+/// Node A lists node B's recipe from B's live catalog, is refused a variant B cannot run with
+/// its model unchanged, selects the recipe and prompts: B runs the recipe's model with the
+/// recipe's options and none of B's profile, and A's session reports the recipe's window.
+#[tokio::test]
+async fn a_session_runs_a_recipe_of_another_node() {
+    let dir = tempfile::tempdir().unwrap();
+    // SAFETY: nextest runs each test in its own process, and nothing else runs yet.
+    unsafe {
+        std::env::set_var("QMT_CONFIG_DIR", dir.path().join("client-config"));
+    }
+    let listen = free_listen_address();
+    let mut config =
+        schedule_mesh_config(dir.path().join("client.key"), "/ip4/127.0.0.1/tcp/0".into());
+    schedule_mesh_peer_id(config.identity_file.as_deref().unwrap());
+    let host_peer = schedule_mesh_peer_id(&dir.path().join("host.key"));
+    let node = host_peer.to_string();
+    let host = start_node(dir.path(), "peer_recipe_host_helper", "ready", |command| {
+        command.env("QMT_TEST_RECIPE_LISTEN", &listen);
+    })
+    .await;
+
+    config.peers.push(format!("{listen}/p2p/{node}"));
+    let runtime = crate::mesh_access::bootstrap_mesh_runtime(&config)
+        .await
+        .unwrap();
+    let mesh = runtime.as_mesh_handle();
+    wait_for_catalog(mesh, &host_peer).await;
     let client = RealStorageHandleFixture::new().await;
     client.handle.set_mesh(mesh.clone());
     // The model list reads the mesh once the runtime's extensions have started.
@@ -413,10 +445,150 @@ async fn a_session_runs_a_recipe_of_another_node() {
         }
     }
 
-    drop(host.stdin.take());
-    let status = tokio::time::timeout(Duration::from_secs(10), host.wait())
+    stop_node(host).await;
+}
+
+/// The session host H of the test below. It gives the client session access only, and the node
+/// with the recipe gives H nothing.
+#[tokio::test]
+#[ignore = "subprocess of a_hosted_session_runs_a_recipe_of_a_third_node_with_a_pass"]
+async fn third_node_session_host_helper() {
+    use tokio::io::AsyncReadExt;
+
+    let dir = PathBuf::from(std::env::var_os("QMT_TEST_RECIPE_HOST_DIR").expect("directory"));
+    let recipe_peer = schedule_mesh_peer_id(&dir.join("host.key"));
+    let mut config = schedule_mesh_config(
+        dir.join("session-host.key"),
+        std::env::var("QMT_TEST_RECIPE_LISTEN").expect("listen address"),
+    );
+    config.peers.push(format!(
+        "{}/p2p/{recipe_peer}",
+        std::env::var("QMT_TEST_RECIPE_NODE").expect("recipe node address")
+    ));
+    let host = RealStorageHandleFixture::new().await;
+    let runtime = crate::mesh_access::bootstrap_mesh_runtime(&config)
         .await
-        .expect("the host stops")
         .unwrap();
-    assert!(status.success(), "the host failed: {status}");
+    let mesh = runtime.as_mesh_handle();
+    host.handle.set_mesh(mesh.clone());
+    let store = mesh.quota_store();
+    let key = PeerGrantKey {
+        host: querymt_remote::NodeId::from_peer_id(*mesh.peer_id()),
+        peer: querymt_remote::NodeId::from_peer_id(schedule_mesh_peer_id(&dir.join("client.key"))),
+    };
+    let revision = store.grant(&key).await.unwrap().revision;
+    let sessions_only = PeerGrant::Custom {
+        sessions: true,
+        filesystem: false,
+        shell: false,
+        providers: vec![],
+    };
+    store
+        .replace_grant(&key, revision, sessions_only)
+        .await
+        .unwrap();
+    let actors =
+        crate::agent::remote::remote_setup::spawn_and_register_local_mesh_actors_with_name(
+            &host.handle,
+            mesh,
+            Some("phone".into()),
+        )
+        .await;
+    host.handle.start_extensions().await.unwrap();
+    wait_for_catalog(mesh, &recipe_peer).await;
+
+    std::fs::write(dir.join("session-host-ready"), "").unwrap();
+    assert_eq!(tokio::io::stdin().read(&mut [0]).await.unwrap(), 0);
+    actors.node_manager.stop_gracefully().await.unwrap();
+    runtime.shutdown().await;
+}
+
+/// You prompt a session on H with a recipe of M. H may see nothing on M, and your grant there
+/// names the recipe's weights: you check the recipe, your node signs a pass for it, and M charges
+/// you (its helper waits for that before it stops). What the recipe cannot do is still told when
+/// it is selected.
+#[tokio::test]
+async fn a_hosted_session_runs_a_recipe_of_a_third_node_with_a_pass() {
+    let dir = tempfile::tempdir().unwrap();
+    // SAFETY: nextest runs each test in its own process, and nothing else runs yet.
+    unsafe {
+        std::env::set_var("QMT_CONFIG_DIR", dir.path().join("client-config"));
+    }
+    let (recipe_listen, host_listen) = (free_listen_address(), free_listen_address());
+    let mut config =
+        schedule_mesh_config(dir.path().join("client.key"), "/ip4/127.0.0.1/tcp/0".into());
+    schedule_mesh_peer_id(config.identity_file.as_deref().unwrap());
+    let recipe_peer = schedule_mesh_peer_id(&dir.path().join("host.key"));
+    let host_peer = schedule_mesh_peer_id(&dir.path().join("session-host.key"));
+    let recipe_node = start_node(dir.path(), "peer_recipe_host_helper", "ready", |command| {
+        command.env("QMT_TEST_RECIPE_LISTEN", &recipe_listen);
+    })
+    .await;
+    let session_host = start_node(
+        dir.path(),
+        "third_node_session_host_helper",
+        "session-host-ready",
+        |command| {
+            command
+                .env("QMT_CONFIG_DIR", dir.path().join("session-host-config"))
+                .env("QMT_TEST_RECIPE_LISTEN", &host_listen)
+                .env("QMT_TEST_RECIPE_NODE", &recipe_listen);
+        },
+    )
+    .await;
+
+    config
+        .peers
+        .push(format!("{recipe_listen}/p2p/{recipe_peer}"));
+    config.peers.push(format!("{host_listen}/p2p/{host_peer}"));
+    let runtime = crate::mesh_access::bootstrap_mesh_runtime(&config)
+        .await
+        .unwrap();
+    let mesh = runtime.as_mesh_handle();
+    wait_for_catalog(mesh, &recipe_peer).await;
+    wait_for_catalog(mesh, &host_peer).await;
+    let client = RealStorageHandleFixture::new().await;
+    client.handle.set_mesh(mesh.clone());
+    client.handle.start_extensions().await.unwrap();
+
+    let created = ext_method_json(
+        &client.handle,
+        "querymt/remote/createSession",
+        json!({"node_id": host_peer.to_string(), "attach": true}),
+    )
+    .await;
+    let session = created["session_id"].as_str().unwrap().to_owned();
+    let endpoint = client.handle.registry.lock().await.get(&session).cloned();
+    let endpoint = endpoint.expect("the session is attached");
+    let select = |model: &str| crate::agent::session_control::SessionModelSelection {
+        model_id: format!("llama_cpp/{model}"),
+        provider_node_id: Some(recipe_peer.to_string()),
+    };
+    let refused = endpoint
+        .set_session_model(select("recipe:r@flash"))
+        .await
+        .unwrap_err();
+    assert!(
+        matches!(
+            &refused,
+            crate::error::AgentError::ModelSelectionRejected { data, .. }
+                if data["error"] == "recipe_not_supported"
+        ),
+        "{refused:?}"
+    );
+    let bound = endpoint
+        .set_session_model(select("recipe:r"))
+        .await
+        .expect("the session host takes the recipe its client checked");
+    assert_eq!(bound.current.effective_model.model, "recipe:r");
+
+    let prompt = PromptRequest::new(session, vec![ContentBlock::Text(TextContent::new("hello"))]);
+    tokio::time::timeout(Duration::from_secs(30), endpoint.prompt_agent(prompt))
+        .await
+        .expect("the turn ends")
+        .expect("the turn runs with the client's pass");
+    assert!(dir.path().join("built").exists(), "the recipe node ran it");
+
+    stop_node(session_host).await;
+    stop_node(recipe_node).await;
 }

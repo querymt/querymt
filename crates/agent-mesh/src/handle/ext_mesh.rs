@@ -474,7 +474,7 @@ mod access {
                 &none,
                 &catalog()
             ));
-            // A recipe is not offered to peers, so a grant cannot name it.
+            // A recipe is shared through the weights it runs, so a grant cannot name it.
             assert!(names_unoffered_model(
                 &selected("llama_cpp", &["hf:o/r:m.gguf", "recipe:qwen4"]),
                 &none,
@@ -544,7 +544,7 @@ mod access {
 
     fn local_catalog(inventory: &dyn querymt_agent_kernel::extension::LocalModels) -> Catalog {
         let mut catalog = Catalog::new();
-        // A recipe id is not a model a grant can name: it is not offered to peers.
+        // A recipe id is not a model a grant can name: the grant names its weights.
         for entry in crate::provider_catalog_backend::shareable_local_entries(inventory) {
             catalog
                 .entry(entry.provider)
@@ -801,6 +801,11 @@ mod access {
 
     /// Ask `node` what it shares with this node, and whether that includes the
     /// model. An unreachable, incompatible or denying node reports no access.
+    ///
+    /// A grant names the weights a recipe runs, not the recipe, so for a
+    /// recipe that no grant entry covers by name the node's catalog decides: it
+    /// lists a recipe only to a node whose grant covers those weights. Whether
+    /// the recipe can run now is left to the request, which says why not.
     pub(crate) async fn model_node_reports_access(
         mesh: &querymt_remote::MeshHandle,
         node: &NodeId,
@@ -817,7 +822,7 @@ mod access {
             let Some(manager) = lookup_peer_node_manager(mesh, node.as_peer_id()).await else {
                 return false;
             };
-            ask::<_, _, MeshPeerIncomingAccess, AgentError>(
+            let Ok(access) = ask::<_, _, MeshPeerIncomingAccess, AgentError>(
                 mesh,
                 &manager,
                 &GetPeerSharing,
@@ -825,7 +830,19 @@ mod access {
                 timeout,
             )
             .await
-            .is_ok_and(|access| includes_model(&access, provider, model))
+            else {
+                return false;
+            };
+            if includes_model(&access, provider, model) {
+                return true;
+            }
+            matches!(access, MeshPeerIncomingAccess::Granted { .. })
+                && querymt_remote::parse_recipe_model(model).is_some()
+                && crate::model_enumerator::fresh_peer_catalog(mesh, node)
+                    .await
+                    .is_some_and(|catalog| {
+                        crate::mesh_provider::recipe_entry(&catalog, provider, model).is_some()
+                    })
         })
         .await
         .unwrap_or(false)

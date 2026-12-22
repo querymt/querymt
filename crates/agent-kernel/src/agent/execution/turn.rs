@@ -132,9 +132,7 @@ impl TurnEnv {
         match &self.turn_authority {
             TurnAuthority::Local => Ok(()),
             TurnAuthority::External(principal) => {
-                let binding = self
-                    .llm_config()
-                    .map(|config| (config.provider.as_str(), config.model.as_str()));
+                let binding = principal.host_binding(&self.session_handle);
                 principal.check(binding).await
             }
         }

@@ -169,7 +169,7 @@ impl QuotaStore for Store {
             return Err(QuotaError::Denied);
         }
         assert_eq!(attempt.provider_id, "fixture");
-        assert!(["allowed", "hf:o/r:m.gguf"].contains(&attempt.model_id.as_str()));
+        assert!(["allowed", WEIGHTS, "hf:o/q:m.gguf"].contains(&attempt.model_id.as_str()));
         assert_eq!(attempt.estimate.reserved_tokens, 25);
         use std::collections::hash_map::Entry;
         let id = match self
@@ -299,6 +299,8 @@ struct Backend {
     builds: Mutex<Vec<ProviderBuildRequest>>,
     /// The model names `resolve_model` was asked about.
     resolved: Mutex<Vec<String>>,
+    /// What `recipe:r` runs once its recipe was edited.
+    retargeted: Mutex<Option<String>>,
     block_preparation: Mutex<Option<BlockPreparation>>,
     calls: Arc<AtomicUsize>,
     finish_stream: Arc<tokio::sync::Notify>,
@@ -328,8 +330,9 @@ impl RemoteProviderBackend for Backend {
                 for (key, value) in params.and_then(Value::as_object).into_iter().flatten() {
                     options[key] = value.clone();
                 }
+                let edited = self.retargeted.lock().clone();
                 Ok(crate::ResolvedModel {
-                    model: "hf:o/r:m.gguf".into(),
+                    model: edited.unwrap_or_else(|| WEIGHTS.into()),
                     params: Some(options),
                     recipe: true,
                 })
@@ -3164,4 +3167,62 @@ async fn a_recipe_stream_is_judged_and_counted_by_the_model_it_resolves_to() {
         "mesh_access_denied"
     );
     assert_eq!(fixture.backend.builds.lock().len(), 1);
+}
+
+/// A pass names the recipe, so it covers what the recipe runs when the request arrives, within
+/// the issuer's grant and quotas.
+#[tokio::test]
+async fn a_pass_for_a_recipe_follows_an_edit_of_the_recipe_within_the_issuers_grant() {
+    const EDITED: &str = "hf:o/q:m.gguf";
+    let (router, host, peer, _catalog, provider, backend, store, _actor) =
+        recipe_host(PeerGrant::None).await;
+    let issuer = libp2p::identity::Keypair::generate_ed25519();
+    let issuer_key = key(host, issuer.public().to_peer_id());
+    let granted = store
+        .replace_grant(&issuer_key, Uuid::nil(), custom("fixture", &[WEIGHTS]))
+        .await
+        .unwrap();
+    let pass = ModelPass::issue_now(
+        &issuer,
+        crate::model_pass::ModelPassClaim {
+            audience: &peer.to_string(),
+            model_node: &host.to_string(),
+            provider: "fixture",
+            model: "recipe:r",
+            session_id: "fixture-session",
+        },
+    )
+    .unwrap();
+    let send = || async {
+        let mut chat = recipe_chat("recipe:r", None);
+        chat.request.pass = Some(pass.clone());
+        ask::<ProviderHostActor, _, ProviderChatResponse, RemoteProviderHostError>(
+            &router, peer, provider, &chat,
+        )
+        .await
+    };
+    send().await.expect("the recipe the pass was signed for");
+
+    *backend.retargeted.lock() = Some(EDITED.into());
+    assert_eq!(
+        code(send().await.unwrap_err()),
+        "mesh_access_denied",
+        "the issuer's grant does not cover the new weights"
+    );
+    assert_eq!(backend.builds.lock().len(), 1);
+
+    store
+        .replace_grant(
+            &issuer_key,
+            granted.revision,
+            custom("fixture", &[WEIGHTS, EDITED]),
+        )
+        .await
+        .unwrap();
+    send().await.expect("the same pass, within the new grant");
+    assert_eq!(
+        *store.reserved.lock(),
+        [WEIGHTS, EDITED].map(|model| ("fixture".to_owned(), model.to_owned())),
+        "each request is counted against the weights it ran"
+    );
 }

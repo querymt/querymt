@@ -83,6 +83,23 @@ impl NodeInfoProbes {
     }
 }
 
+/// The scopes to look `peer`'s actors up in: that of its best route first.
+pub(crate) fn peer_scopes(
+    mesh: &crate::MeshHandle,
+    peer: &libp2p::PeerId,
+) -> Vec<crate::scope::MeshScopeId> {
+    let mut scopes = vec![
+        mesh.best_route_for_peer(peer)
+            .map_or_else(crate::scope::MeshScopeId::lan_default, |route| route.scope),
+    ];
+    for scope in mesh.active_scopes() {
+        if !scopes.contains(&scope) {
+            scopes.push(scope);
+        }
+    }
+    scopes
+}
+
 /// The node manager `peer` registered under its per-peer name: looked up in
 /// the scope of its best route first, then the LAN scope when it has no
 /// route, then every other active scope. `None` when no scope has one that
@@ -91,21 +108,12 @@ pub(crate) async fn lookup_peer_node_manager(
     mesh: &crate::MeshHandle,
     peer: &libp2p::PeerId,
 ) -> Option<kameo::actor::RemoteActorRef<crate::RemoteNodeManager>> {
-    use crate::scope::{MeshScopeId, scoped_node_manager_for_peer};
+    use crate::scope::scoped_node_manager_for_peer;
     use crate::{MeshRuntimeHandle, RemoteNodeManager};
 
     let runtime = MeshRuntimeHandle::from(mesh.clone());
-    let mut scopes = vec![
-        mesh.best_route_for_peer(peer)
-            .map_or_else(MeshScopeId::lan_default, |route| route.scope),
-    ];
-    for scope in runtime.active_scopes() {
-        if !scopes.contains(&scope) {
-            scopes.push(scope);
-        }
-    }
-    for scope in &scopes {
-        let name = scoped_node_manager_for_peer(scope, peer);
+    for scope in peer_scopes(mesh, peer) {
+        let name = scoped_node_manager_for_peer(&scope, peer);
         match runtime
             .lookup_actor_no_retry::<RemoteNodeManager>(name.clone())
             .await

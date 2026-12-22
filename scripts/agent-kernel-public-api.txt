@@ -600,6 +600,7 @@ agent/messages.rs: field struct SetPlanningContext::summary
 agent/messages.rs: field struct SetProvider::model
 agent/messages.rs: field struct SetProvider::provider
 agent/messages.rs: field struct SetReasoningEffort::effort
+agent/messages.rs: field struct SetSessionModel::recipe_checked
 agent/messages.rs: field struct SetSessionModel::selection
 agent/messages.rs: field struct SetToolPolicy::policy
 agent/messages.rs: field struct SubmitSessionInput::authority
@@ -1432,13 +1433,13 @@ extension/mod.rs: use turn_principal::{
 extension/model_selection.rs: enum SelectionAnswer
 extension/model_selection.rs: field struct ModelBinding::model_id
 extension/model_selection.rs: field struct ModelBinding::params
+extension/model_selection.rs: field struct ModelSelectionRequest::is_current_or_profile_model
 extension/model_selection.rs: field struct ModelSelectionRequest::is_local_node
-extension/model_selection.rs: field struct ModelSelectionRequest::is_profile_model
 extension/model_selection.rs: field struct ModelSelectionRequest::model
+extension/model_selection.rs: field struct ModelSelectionRequest::peer_recipe_checked
 extension/model_selection.rs: field struct ModelSelectionRequest::plugin_registry
 extension/model_selection.rs: field struct ModelSelectionRequest::provider
 extension/model_selection.rs: field struct ModelSelectionRequest::provider_node_id
-extension/model_selection.rs: field struct ModelSelectionRequest::shortcut_applies
 extension/model_selection.rs: fn impl ModelBinding::new
 extension/model_selection.rs: fn impl SelectionRejection::new
 extension/model_selection.rs: fn trait ModelSelection::owns

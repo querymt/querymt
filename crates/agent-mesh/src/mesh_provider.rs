@@ -199,20 +199,7 @@ impl ProviderRoute for MeshRoute {
         model: &str,
     ) -> Result<(), querymt_agent_kernel::error::AgentError> {
         let mesh = self.state.mesh.borrow().clone();
-        let snapshot = match mesh {
-            Some(mesh) => crate::model_enumerator::fresh_peer_catalog(&mesh, node).await,
-            None => None,
-        };
-        match snapshot {
-            Some(snapshot) => check_recipe_entry(&snapshot, node, provider, model),
-            None => Err(recipe_rejection(
-                "node_unreachable",
-                format!("node `{node}` did not answer; its recipe `{model}` cannot be checked"),
-                serde_json::json!({"recipe": model.strip_prefix("recipe:").unwrap_or(model)}),
-                node,
-                None,
-            )),
-        }
+        check_peer_recipe(mesh.as_deref(), node, provider, model).await
     }
 
     async fn fallback(
@@ -525,6 +512,61 @@ fn recipe_rejection(
     querymt_agent_kernel::error::AgentError::ModelSelectionRejected { message, data }
 }
 
+/// Whether `node` offers this node the recipe `model` on `provider` as one that can run now.
+/// The node's catalog is asked afresh.
+pub(crate) async fn check_peer_recipe(
+    mesh: Option<&querymt_remote::MeshHandle>,
+    node: &str,
+    provider: &str,
+    model: &str,
+) -> Result<(), querymt_agent_kernel::error::AgentError> {
+    let snapshot = match (mesh, NodeId::parse(node)) {
+        (Some(mesh), Ok(id)) => crate::model_enumerator::fresh_peer_catalog(mesh, &id).await,
+        _ => None,
+    };
+    match snapshot {
+        Some(snapshot) => check_recipe_entry(&snapshot, node, provider, model),
+        None => Err(recipe_rejection(
+            "node_unreachable",
+            format!("node `{node}` did not answer; its recipe `{model}` cannot be checked"),
+            serde_json::json!({"recipe": model.strip_prefix("recipe:").unwrap_or(model)}),
+            node,
+            None,
+        )),
+    }
+}
+
+/// Whether [`check_peer_recipe`] refused a recipe this node does not see. Another node, with
+/// another grant, may see it. The other refusals are about the recipe itself and hold for
+/// every node.
+pub(crate) fn recipe_not_seen(error: &querymt_agent_kernel::error::AgentError) -> bool {
+    use querymt_agent_kernel::error::AgentError::ModelSelectionRejected;
+    match error {
+        ModelSelectionRejected { data, .. } => matches!(
+            data["error"].as_str(),
+            Some("node_unreachable" | "recipe_unknown")
+        ),
+        _ => true,
+    }
+}
+
+/// The recipe that `model` (`recipe:<id>[@<variant>]`) names on `provider`, in the catalog
+/// `snapshot`. The variant is not looked at. `None` too for a plain model entry of that name,
+/// which a node that predates peer recipes may list.
+pub(crate) fn recipe_entry<'s>(
+    snapshot: &'s querymt_remote::ProviderCatalogSnapshot,
+    provider: &str,
+    model: &str,
+) -> Option<&'s querymt_remote::PeerRecipe> {
+    let (id, _) = querymt_remote::parse_recipe_model(model)?;
+    snapshot.providers.iter().find_map(|entry| {
+        let (listed, _) = querymt_remote::parse_recipe_model(entry.model.as_deref()?)?;
+        (entry.provider == provider && listed == id)
+            .then_some(entry.recipe.as_ref())
+            .flatten()
+    })
+}
+
 /// Whether the catalog `snapshot` of `node` offers the recipe `model` (`recipe:<id>[@<variant>]`)
 /// on `provider` as one that can run now. The peer's entry decides: nothing is computed here.
 pub(crate) fn check_recipe_entry(
@@ -539,12 +581,7 @@ pub(crate) fn check_recipe_entry(
     let reject = |code: &str, message: String, data: serde_json::Value| {
         recipe_rejection(code, message, data, node, label)
     };
-    let entry = snapshot.providers.iter().find(|entry| {
-        entry.provider == provider
-            && entry.recipe.is_some()
-            && entry.model.as_deref() == Some(&format!("recipe:{id}"))
-    });
-    let Some(recipe) = entry.and_then(|entry| entry.recipe.as_ref()) else {
+    let Some(recipe) = recipe_entry(snapshot, provider, model) else {
         return Err(reject(
             "recipe_unknown",
             format!("no recipe with the id `{id}` on {name}"),
@@ -651,6 +688,51 @@ mod peer_recipe_tests {
         let s = snapshot(true, "supported");
         check_recipe_entry(&s, "n", "llama_cpp", "recipe:r").unwrap();
         check_recipe_entry(&s, "n", "llama_cpp", "recipe:r@fast").unwrap();
+    }
+
+    /// What decides whether a prompter gets a pass: the recipe is listed for it, whatever its
+    /// state and variant.
+    #[test]
+    fn a_recipe_is_found_by_provider_and_id() {
+        let mut s = snapshot(false, "unsupported");
+        for model in ["recipe:r", "recipe:r@fast", "recipe:r@gone"] {
+            assert!(recipe_entry(&s, "llama_cpp", model).is_some(), "{model}");
+        }
+        assert!(recipe_entry(&s, "other", "recipe:r").is_none());
+        assert!(recipe_entry(&s, "llama_cpp", "recipe:q").is_none());
+        assert!(recipe_entry(&s, "llama_cpp", "r").is_none(), "not a recipe");
+        // A node without peer recipes may list a model of that name.
+        s.providers[0].recipe = None;
+        assert!(recipe_entry(&s, "llama_cpp", "recipe:r").is_none());
+    }
+
+    /// Another node may see a recipe this one does not; what is wrong with a recipe that is
+    /// seen holds for both.
+    #[test]
+    fn only_a_recipe_that_is_not_seen_is_left_to_another_node() {
+        let ready = snapshot(true, "supported");
+        let refused = |s: &ProviderCatalogSnapshot, model: &str| {
+            check_recipe_entry(s, "n", "llama_cpp", model).unwrap_err()
+        };
+        assert!(recipe_not_seen(&refused(&ready, "recipe:gone")));
+        assert!(!recipe_not_seen(&refused(&ready, "recipe:r@slow")));
+        assert!(!recipe_not_seen(&refused(
+            &snapshot(false, "supported"),
+            "recipe:r"
+        )));
+        assert!(!recipe_not_seen(&refused(
+            &snapshot(true, "unsupported"),
+            "recipe:r"
+        )));
+    }
+
+    #[tokio::test]
+    async fn a_node_that_cannot_be_asked_is_not_seen() {
+        let error = check_peer_recipe(None, "n", "llama_cpp", "recipe:r")
+            .await
+            .unwrap_err();
+        assert!(recipe_not_seen(&error));
+        assert_eq!(data(Err(error))["error"], "node_unreachable");
     }
 
     #[test]

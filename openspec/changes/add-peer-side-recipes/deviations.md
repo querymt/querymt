@@ -141,3 +141,17 @@
 - Trade-off: a model without a cached projector is loaded again when the node's user and a peer alternate on it.
 - Contradicts a requirement or design decision: no
 - Status: open for review
+
+## DEV-18: A model pass for a recipe follows the recipe
+- Ref: design D3 ("a pass is verified for the name the sender gave"); spec "Recipe edited on the peer"
+- Implemented: no change of the pass. It names `recipe:<id>`, so within its hour it covers whatever the recipe runs, judged and counted by the issuer's grant and quotas for those weights. `mesh.md` said "that one model", which was wrong for a recipe, and is corrected.
+- Why: pinning the weights would change the signed format, and an edit would refuse the rest of a running turn.
+- Contradicts a requirement or design decision: no
+- Status: accepted (user decision)
+
+## DEV-19: The client's node checks a third node's recipe for a hosted session
+- Ref: spec "A hosted session can run a recipe of a third node" (added)
+- Implemented: the session host checked the recipe with its own access to the model node, so a host without access there refused the selection. The client's node now checks it and says so in the optional field `recipe_checked` of `querymt::session::SetSessionModel`; a host on a build without the field checks as before. The field grants nothing: the model node authorizes every request. `model_node_reports_access` asks the catalog when a grant does not name a recipe, since a grant names weights. `TurnEnv::require_turn_authority` used the session's model instead of `TurnPrincipal::host_binding`, which refused every turn on a pass or on the peer's own node below a grant for that model; this predates the change and affected plain models too.
+- Kernel: `production_lines` 49738 to 49753, for the field and `ModelSelectionRequest::peer_recipe_checked`. `shortcut_applies` and `is_profile_model` of that request, only read together, are now `is_current_or_profile_model`.
+- Contradicts a requirement or design decision: no
+- Status: accepted (user decision for the field)

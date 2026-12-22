@@ -10,31 +10,28 @@ use querymt_remote::{PeerRecipe, ProviderCatalogEntry, ProviderCatalogSnapshot};
 /// `ModelEntry::source` of a peer's recipe row.
 const RECIPE_SOURCE: &str = "recipe";
 
-/// The catalog `peer_id` offers in `scope`, asked now, or `None` when it cannot be reached.
-async fn peer_catalog(
+/// How long the catalog of one peer may take to arrive.
+const PEER_CATALOG_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(10);
+
+/// What the catalog actor `catalog` of `peer_id` offers this node, asked now, or `None` when it
+/// does not answer.
+async fn ask_catalog(
     mesh: &MeshHandle,
-    scope: &querymt_remote::MeshScopeId,
+    catalog: &kameo::actor::RemoteActorRef<querymt_remote::ProviderCatalogActor>,
     peer_id: libp2p::PeerId,
 ) -> Option<ProviderCatalogSnapshot> {
+    use querymt_remote::GetProviderCatalog;
     use querymt_remote::request_timeout::ask;
-    use querymt_remote::{GetProviderCatalog, ProviderCatalogActor, scoped_provider_catalog};
 
-    let catalog_name = scoped_provider_catalog(scope, &peer_id);
-    let Ok(Some(catalog_ref)) = mesh
-        .lookup_actor::<ProviderCatalogActor>(catalog_name)
-        .await
-    else {
-        return None;
-    };
-    if catalog_ref.id().peer_id() != Some(&peer_id) {
+    if catalog.id().peer_id() != Some(&peer_id) {
         return None;
     }
     match ask::<_, _, ProviderCatalogSnapshot, String>(
         mesh,
-        &catalog_ref,
+        catalog,
         &GetProviderCatalog,
-        std::time::Duration::from_secs(10),
-        std::time::Duration::from_secs(10),
+        PEER_CATALOG_TIMEOUT,
+        PEER_CATALOG_TIMEOUT,
     )
     .await
     {
@@ -46,19 +43,33 @@ async fn peer_catalog(
     }
 }
 
-/// The catalog of the node `node` (a node id), asked afresh. `None`: not a node id, or the
-/// node does not answer.
+/// The catalog of `node`, asked afresh. `None`: the node does not answer. The scope of the best
+/// route is tried first and no lookup is repeated, so that a caller with a deadline of its own
+/// does not spend it on a scope the node is not in.
 pub(crate) async fn fresh_peer_catalog(
     mesh: &MeshHandle,
-    node: &str,
+    node: &querymt_remote::NodeId,
 ) -> Option<ProviderCatalogSnapshot> {
-    let peer_id = *querymt_remote::NodeId::parse(node).ok()?.as_peer_id();
-    for scope in mesh.active_scopes() {
-        if let Some(snapshot) = peer_catalog(mesh, &scope, peer_id).await {
-            return Some(snapshot);
+    use querymt_remote::{ProviderCatalogActor, scoped_provider_catalog};
+
+    let peer_id = *node.as_peer_id();
+    let asked = async {
+        for scope in crate::handle::remote_nodes::peer_scopes(mesh, &peer_id) {
+            let name = scoped_provider_catalog(&scope, &peer_id);
+            if let Ok(Some(catalog)) = mesh
+                .lookup_actor_no_retry::<ProviderCatalogActor>(name)
+                .await
+                && let Some(snapshot) = ask_catalog(mesh, &catalog, peer_id).await
+            {
+                return Some(snapshot);
+            }
         }
-    }
-    None
+        None
+    };
+    tokio::time::timeout(PEER_CATALOG_TIMEOUT, asked)
+        .await
+        .ok()
+        .flatten()
 }
 
 /// The most variants of one peer recipe that are listed, and the longest text of a recipe entry.
@@ -227,7 +238,14 @@ pub(crate) async fn enumerate_remote_models(mesh: &MeshHandle) -> Vec<ModelEntry
             if !seen_peers.insert(peer_id) {
                 continue;
             }
-            let Some(snapshot) = peer_catalog(mesh, &scope, peer_id).await else {
+            let name = querymt_remote::scoped_provider_catalog(&scope, &peer_id);
+            let Ok(Some(catalog)) = mesh
+                .lookup_actor::<querymt_remote::ProviderCatalogActor>(name)
+                .await
+            else {
+                continue;
+            };
+            let Some(snapshot) = ask_catalog(mesh, &catalog, peer_id).await else {
                 continue;
             };
             let node_id = peer_id.to_string();

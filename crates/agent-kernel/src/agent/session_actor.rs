@@ -64,7 +64,7 @@ fn parse_transport_model_id(model_id: &str, fallback_provider: &str) -> (String,
 
 enum ControlTransitionIntent {
     Mode(AgentMode),
-    Model(crate::agent::session_control::SessionModelSelection),
+    Model(SetSessionModel),
     ModelConfig {
         model_id: String,
         provider_node_id: Option<String>,
@@ -1200,7 +1200,11 @@ impl Message<SetProvider> for SessionActor {
             model_id: format!("{}/{}", msg.provider, msg.model),
             provider_node_id: None,
         };
-        self.transition_model(selection).await.map(|_| ())
+        let selected = self.transition_model(SetSessionModel {
+            selection,
+            recipe_checked: false,
+        });
+        selected.await.map(|_| ())
     }
 }
 
@@ -1398,8 +1402,8 @@ impl SessionActor {
             ControlTransitionIntent::Mode(mode) => {
                 self.commit_mode_transition(previous, *mode).await
             }
-            ControlTransitionIntent::Model(selection) => {
-                self.apply_model_selection(previous, selection).await
+            ControlTransitionIntent::Model(request) => {
+                self.apply_model_selection(previous, request).await
             }
             ControlTransitionIntent::ModelConfig {
                 model_id,
@@ -1452,9 +1456,9 @@ impl SessionActor {
 
     async fn transition_model(
         &mut self,
-        selection: crate::agent::session_control::SessionModelSelection,
+        request: SetSessionModel,
     ) -> Result<SessionControlTransition, AgentError> {
-        self.rebase_control_once(ControlTransitionIntent::Model(selection))
+        self.rebase_control_once(ControlTransitionIntent::Model(request))
             .await
     }
 
@@ -1475,7 +1479,10 @@ impl SessionActor {
     async fn apply_model_selection(
         &mut self,
         previous: SessionControlState,
-        selection: &crate::agent::session_control::SessionModelSelection,
+        SetSessionModel {
+            selection,
+            recipe_checked,
+        }: &SetSessionModel,
     ) -> Result<SessionControlTransition, AgentError> {
         use crate::extension::{ModelSelectionRequest, SelectionAnswer};
         let (provider, model) =
@@ -1490,11 +1497,12 @@ impl SessionActor {
         let port = self.config.turn_ports.load().model_selection().cloned();
         if let Some(port) = port {
             let request = ModelSelectionRequest {
-                is_profile_model: self.config.provider.is_profile_model(&provider, &model),
+                is_current_or_profile_model: shortcut_applies
+                    || self.config.provider.is_profile_model(&provider, &model),
                 is_local_node: self.is_local_node(selection.provider_node_id.as_deref()),
                 plugin_registry: self.config.provider.plugin_registry(),
                 provider_node_id: selection.provider_node_id.clone(),
-                shortcut_applies,
+                peer_recipe_checked: *recipe_checked,
                 provider: provider.clone(),
                 model: model.clone(),
             };
@@ -1677,7 +1685,7 @@ impl Message<SetSessionModel> for SessionActor {
         msg: SetSessionModel,
         _ctx: &mut Context<Self, Self::Reply>,
     ) -> Self::Reply {
-        self.transition_model(msg.selection).await
+        self.transition_model(msg).await
     }
 }
 
@@ -4890,6 +4898,7 @@ pub mod fixtures {
                         model_id: model_id.to_string(),
                         provider_node_id: provider_node_id.map(str::to_string),
                     },
+                    recipe_checked: false,
                 })
                 .await
                 .expect("select model")

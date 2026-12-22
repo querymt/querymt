@@ -577,9 +577,7 @@ fn register_session_controls(router: &InboundRouter, scope: SessionScope<'_>) {
                 Some(querymt_remote::peer_access::PeerGrant::Full)
             );
             if full || selects_remote_node(&origin, &message.selection) {
-                Ok(messages::SetSessionModel {
-                    selection: message.selection,
-                })
+                Ok(message.into_local())
             } else {
                 tracing::warn!(
                     peer = %origin.key().peer,
