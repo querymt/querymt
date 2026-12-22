@@ -7,7 +7,7 @@ use std::path::PathBuf;
 
 use crate::tools::{
     CapabilityRequirement, FileAccess, ReadFilter, Tool, ToolContext, ToolError,
-    path_or_cwd_filtered_read_access,
+    path_or_cwd_filtered_read_access, resolve_walk_root,
 };
 
 /// Fast file pattern matching tool
@@ -160,7 +160,7 @@ impl Tool for GlobTool {
 
         // Extract path (optional, defaults to cwd)
         let root = if let Some(path_str) = args.get("path").and_then(Value::as_str) {
-            context.resolve_path_arg("path", path_str)?
+            resolve_walk_root(context, path_str)?
         } else {
             context
                 .cwd()

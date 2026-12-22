@@ -480,7 +480,7 @@ matcher = "^shell$"
 
 [[delegates.hooks.pre_tool_use.hooks]]
 type = "command"
-command = "sh $QMT_PROFILE_DIR/hooks/check-shell.sh"
+command = "sh \"$QMT_PROFILE_DIR/hooks/check-shell.sh\""
 ```
 
 `repo_knowledge_query`, `repo_knowledge_get`, `repo_knowledge_list` and `repo_knowledge_stats` are valid in a delegate's `tools` when repository knowledge is enabled for the runtime (see [Repository Knowledge](repository_knowledge.md#delegates)). The optional `[delegates.repository_knowledge.delivery]` table overrides the automatic delivery of `[agent.repository_knowledge.delivery]` (`[quorum.repository_knowledge.delivery]` in a `[quorum]` configuration) for that delegate:
@@ -1087,6 +1087,9 @@ integer sent as a string (`"466, "`), a single string where an array of strings 
 expected, and a single edit or replacement sent without its `edits` / `replacements`
 array. Broken JSON, string-typed content (such as edit text that happens to contain
 JSON) and union-typed values are never modified.
+
+`search_text` and `glob` refuse a `path` that is the filesystem root (`/`), unless
+it is the working directory: such a search walks the whole disk.
 
 `search_text.exclude` accepts either one glob string or an array of globs. A
 `question` header longer than 12 characters is accepted and shortened to its first 12

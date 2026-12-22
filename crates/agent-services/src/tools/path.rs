@@ -7,7 +7,7 @@
 use std::borrow::Cow;
 use std::path::{Path, PathBuf};
 
-use super::context::{FileAccess, ToolError};
+use super::context::{FileAccess, ToolContext, ToolError};
 use super::read_scope::{ReadFilter, ReadScope};
 
 pub use querymt_agent_core::path::{
@@ -25,6 +25,30 @@ pub fn expand_tilde_arg<'a>(arg: &str, raw: &'a str) -> Result<Cow<'a, Path>, To
             "{arg}: `{raw}` starts with `~` but no home directory is known"
         ))
     })
+}
+
+/// Resolve the `path` argument of a tool that walks a directory tree.
+///
+/// A path that names the filesystem root is refused: such a walk covers the
+/// whole disk and is a mistake for "the project". It is accepted when the
+/// working directory is itself the root (a container, for example).
+///
+/// # Errors
+/// The path does not resolve, or it is the filesystem root.
+pub fn resolve_walk_root(context: &dyn ToolContext, raw: &str) -> Result<PathBuf, ToolError> {
+    let is_root = |path: &Path| path.has_root() && path.parent().is_none();
+    let path = context.resolve_path_arg("path", raw)?;
+    if is_root(&normalize_tool_path(&path, None))
+        && !context
+            .cwd()
+            .is_some_and(|cwd| is_root(&normalize_tool_path(cwd, None)))
+    {
+        return Err(ToolError::InvalidRequest(format!(
+            "path: `{raw}` is the filesystem root, and searching it walks the whole disk. \
+             Omit `path` to search the working directory, or name a narrower directory."
+        )));
+    }
+    Ok(path)
 }
 
 /// Whether the optional `root` argument (or, when absent, the `cwd`) resolves.
@@ -154,6 +178,29 @@ mod tests {
         let dir = tempfile::tempdir().expect("tempdir");
         let root = dunce::canonicalize(dir.path()).expect("canonical tempdir");
         (dir, root)
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn walk_root_refuses_only_the_filesystem_root() {
+        use crate::tools::AgentToolContext;
+
+        let (_guard, root) = canonical_tmp();
+        let context = AgentToolContext::basic("s".into(), Some(root.clone()));
+        for raw in ["/", "//", "/.", "/usr/.."] {
+            let error = resolve_walk_root(&context, raw).unwrap_err().to_string();
+            assert!(error.contains("working directory"), "{raw}: {error}");
+        }
+        let absolute = root.to_str().unwrap();
+        for raw in [absolute, "sub", "~", "/usr"] {
+            resolve_walk_root(&context, raw).unwrap_or_else(|error| panic!("{raw}: {error}"));
+        }
+
+        let at_root = AgentToolContext::basic("s".into(), Some(PathBuf::from("/")));
+        assert_eq!(
+            resolve_walk_root(&at_root, "/").unwrap(),
+            PathBuf::from("/")
+        );
     }
 
     #[test]

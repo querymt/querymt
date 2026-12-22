@@ -137,3 +137,13 @@
 - [x] 6.3 `openspec validate tune-coder-team-for-long-runs --strict`.
 
   - Done: `openspec validate tune-coder-team-for-long-runs --strict`: valid.
+
+## 7. Review follow-up
+
+- [x] 7.1 Stop input: take `last_assistant_message` from the reply itself (`Turn::last_reply_text`), not from the history, and share the continuation code of both stop paths (`continue_for_stop_hook`). Covers agent-hooks / Reply cut off while reasoning. Test `reasoning_only_cut_off_passes_no_older_reply_to_the_stop_stage`.
+- [x] 7.2 Remove the profile's hooks and `max_stop_hook_continuations` (supersedes 5.1 to 5.4 and their tests); the prompts carry the editing rules and the status line (D5). Tests `coder_team_declares_no_hooks`, `prompts_tell_coder_and_reviewer_how_to_edit`.
+- [x] 7.3 `search_text` and `glob` refuse the filesystem root. Covers search-tools. Test `walk_root_refuses_only_the_filesystem_root`.
+- [x] 7.4 Run the arbiter by `handoff_from` in the reviewed worktree (D1). Tests `arbiter_rules_in_the_reviewed_worktree`, `handoff_puts_a_shared_member_in_the_worktree`.
+- [x] 7.5 Docs and CHANGELOG: MCP handlers cannot read the stop input, quoted `$QMT_PROFILE_DIR`, upgrade procedure, mesh peers and hooks.
+- [x] 7.6 Tie check results to a tree id instead of `HEAD` (D9). Test `check_results_are_tied_to_the_code_they_ran_on`.
+- [x] 7.7 Drop wall time from the run state and the report (D8): the orchestrator has no clock.

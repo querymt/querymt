@@ -16,7 +16,7 @@ Two things the profile needs do not exist today:
   - `transcript_path` is always null (`crates/agent-hooks/src/engine.rs`).
   - So a stop hook cannot check what the orchestrator said.
 
-Hooks already provide everything else the guards need:
+Hooks already provide everything else a guard needs:
 - `pre_tool_use` can block with a reason, and fails closed.
 - `stop` can continue a turn up to `[agent.execution] max_stop_hook_continuations`.
 - The prompt cache lifetime is `[agent.execution.prompt_cache] ttl_secs`.
@@ -25,19 +25,18 @@ Hooks already provide everything else the guards need:
 
 **Goals**
 - Change the profile's roster, settings and prompts so that small decisions are taken inside the team and only escalations reach the user.
-- Make the guards enforceable by hooks rather than by prompt text alone.
-- Add only the two runtime pieces those hooks need.
+- Let a profile enforce rules on its delegates and on the final reply with hooks, by adding only the two runtime pieces that needs.
 
 **Non-Goals** (design level)
-- No new tool and no new middleware.
+- No new tool and no new middleware. The only tool change is that searches refuse the filesystem root.
 - No change to how `delegate` or `accept_delegation_result` behave.
-- Hook scripts are POSIX `sh`, with no `jq` or Python dependency. They must run wherever the profile runs.
+- No hooks in the `coder-team` profile (D5).
 
 ## Decisions
 
 ### D1. The arbiter is a read-only delegate, not a second reviewer pass
 
-The arbiter runs `isolation = "shared"` with read and search tools, plus `repo_knowledge_*` when repository knowledge is on. It uses the orchestrator's model (`claude-opus-5-5`, `reasoning_effort = "high"`). It reads:
+The arbiter is configured `isolation = "shared"`, but the orchestrator always runs it with `handoff_from` the reviewed worktree. A handoff overrides the configured default, so the arbiter sees the code and the open ledger entries it rules on; neither exists in the orchestrator's checkout before the merge. It has read and search tools, plus `repo_knowledge_*` when repository knowledge is on. It uses the orchestrator's model (`claude-opus-5-5`, `reasoning_effort = "high"`). It reads:
 
 - the change's `proposal.md`, `design.md`, specs and `tasks.md`;
 - the open ledger entries it is given;
@@ -49,12 +48,12 @@ It replies with one line per entry and writes nothing. The next delegate in the 
 sequenceDiagram
     participant O as orchestrator
     participant R as reviewer (worktree W)
-    participant A as arbiter (shared, read-only)
+    participant A as arbiter (worktree W, read-only)
     participant U as user
     participant C as coder (worktree W)
     O->>R: review D1 (handoff_from D1)
     R-->>O: VERDICT FAIL / NEEDS-DECISION DEV-7, DEV-9 / NEEDS-CODER ...
-    O->>A: rule on DEV-7, DEV-9 (entries verbatim, options)
+    O->>A: handoff_from D1: rule on DEV-7, DEV-9 (entries verbatim, options)
     A-->>O: RULING DEV-7: (b) / ESCALATE DEV-9: changes design D4
     O->>U: one question call: DEV-9 with options and recommendation
     U-->>O: DEV-9: (a)
@@ -65,7 +64,9 @@ sequenceDiagram
 
 Alternatives:
 - *The reviewer decides more.* The reviewer is the party whose findings created the question, and it has a large review context. A separate member with a clean context and a fixed authority is easier to bound and audit.
-- *A writable arbiter that edits the ledger.* A shared-checkout writer would edit the orchestrator's checkout, which the team never does. An isolated arbiter would need a worktree per ruling. Read-only plus "the next delegate records it" uses the worktree that already exists.
+- *A writable arbiter that edits the ledger.* A shared-checkout writer would edit the orchestrator's checkout, which the team never does. Read-only plus "the next delegate records it" keeps one writer at a time.
+- *An arbiter in the shared checkout.* It would check the reviewer's premises against the code from before the change, and could rule on the wrong version without noticing.
+- *Passing the worktree path in the task.* The delegation result does not name the path, and nothing would tie the ruling to the reviewed state. The handoff costs one more ownership transfer per batch.
 
 ### D2. Authority is fixed in the prompt; the reviewer no longer escalates
 
@@ -103,20 +104,18 @@ New values:
 
 The orchestrator's compaction now actually fires: before, it peaked at 463k against 800k. A comment in the TOML states the assumption, so a user who swaps in a smaller model knows to raise the values. Absolute budgets are a non-goal.
 
-### D5. Guards are inline POSIX `sh` hooks in the profile
+### D5. Rules live in the prompts and the tools, not in profile hooks
 
-Embedded profiles are inline TOML, so `$QMT_PROFILE_DIR` is not set and script files cannot be referenced. Each hook is a `sh -c '...'` command that reads stdin and decides with `case` and `grep -E`, like `crates/agent/examples/hooks/check-shell.sh`.
+The profile declares no hooks.
 
-- **Shell edit guard** (coder, reviewer; matcher `^shell$`). It blocks when the command matches any of:
-  - `(^|[;&|[:space:]])sed[[:space:]]+(-[a-zA-Z]*i|--in-place)`
-  - `perl[[:space:]]+-[a-zA-Z]*i`
-  - an inline `python`/`python3`/`ruby`/`node` program (`-c`, `-e`, or a heredoc `<<`) that also contains a file-write marker: `write_text(`, `.write(`, `open(` with `'w'`/`"w"`/`'a'`, `writeFileSync`, `File.write`.
+- **Editing habits** (coder, reviewer) and the **run status line** (orchestrator) are prompt rules.
+- **Searching from `/`** is refused by `search_text` and `glob` themselves (`resolve_walk_root` in `crates/agent-services/src/tools/path.rs`), for every profile. A path that resolves to the filesystem root is refused unless the working directory is the root. The home directory is allowed, because there can be valid reasons to search it.
 
-  It never blocks `sed -n`, `cargo`, `git` or plain reads. False negatives are accepted: the hook removes a habit, not every route.
-- **Search-root guard** (every member with `search_text` or `glob`; matcher `^(search_text|glob)$`). It blocks when the arguments' `path` is `/`, `~`, `$HOME` or the literal home directory. The home directory is matched by comparing against the hook's `$HOME`.
-- **Run-status guard** (orchestrator; `stop`). It continues when `last_assistant_message` contains no line starting with `STATUS:`. `max_stop_hook_continuations = 3` bounds it.
-
-The hooks emit `{"decision":"block","reason":...}` or `{}` with `printf`, so no JSON tool is needed. Hook input arrives as JSON. The patterns match on the raw stdin text, which contains the command string JSON-escaped. Escaped quotes do not affect the patterns above, and the tests feed real hook inputs.
+Alternative: inline `sh` hooks in the profile (`pre_tool_use` on `shell` and on the search tools, `stop` on the orchestrator). An earlier version of this change had them. Rejected because:
+- matching shell commands with patterns both misses edits and blocks harmless commands;
+- hook commands run through `cmd` on Windows, where a failing `pre_tool_use` hook blocks every call;
+- a root or a member with active hooks refuses delegations from mesh peers;
+- each member needs its own copy of the script.
 
 ### D6. Delegate hooks: config key and a hooks member installer
 
@@ -134,11 +133,11 @@ Alternative: delegates inherit `[agent.hooks]`. Rejected because the root's hook
 ### D7. `last_assistant_message` on the stop input
 
 - `StopRequest` gains `last_assistant_message: String`.
-- `run_stop_hook` (`crates/agent-kernel/src/agent/execution/mod.rs`) fills it from the turn's final assistant message, the one just stored: its text parts in order, joined with no separator, without reasoning parts.
+- `run_stop_hook` (`crates/agent-kernel/src/agent/execution/mod.rs`) fills it from `Turn::last_reply_text`, which `after_reply` sets from every model reply before anything can drop it: the text parts in order, joined with no separator, without reasoning parts. It is not read from the history: a cut-off reply that is only reasoning is never stored, and the newest stored message is then an older reply.
 - `StopCommandInput` (`crates/agent-hooks/src/schema.rs`) gains the field.
 - The generated fixture `stop.command.input.schema.json` is regenerated.
 
-The field is required (always present, possibly empty), so hook authors need no null check. Hooks that validate their input strictly against the old schema break; the proposal marks this **BREAKING** and it gets a CHANGELOG entry. MCP hook handlers see it through `$event.last_assistant_message`.
+The field is required (always present, possibly empty), so hook authors need no null check. Hooks that validate their input strictly against the old schema break; the proposal marks this **BREAKING** and it gets a CHANGELOG entry. Only command hooks can read it: MCP handlers do not support `stop`.
 
 Alternative: fill `transcript_path` with an exported transcript. Rejected because it writes a file per turn and makes the hook parse a transcript format.
 
@@ -148,20 +147,27 @@ The orchestrator cannot write files, and a state file in the change directory wo
 
 - the worktree delegation id (D1);
 - open rulings and escalations;
-- round counters: coder runs, reviewer runs, questions asked, start time of the current task.
+- round counters: coder runs, reviewer runs, questions asked.
+
+There is no wall time: the orchestrator has no tool that tells the time, so it would have to invent it.
+
+### D9. Check results are tied to a tree id
+
+The coder reports the tree id of its worktree with its check results, and the reviewer reuses them only when it computes the same id. The id is `git write-tree` of a scratch index that holds every file that is not ignored, except `openspec/changes`: ticking tasks and closing ledger entries must not invalidate a test run. The project's scripts, which the reviewer always reruns, cover those records. The scratch index starts from `git read-tree HEAD`, not from a copy of the worktree's index: a copy keeps cached file times but gets a newer time itself, so Git can miss an edit that keeps a file's size.
+
+Alternative: compare `HEAD`. Rejected because the coder does not commit, so `HEAD` stays the same whatever changes after the checks.
 
 ## Risks / Trade-offs
 
 - **[Risk] The arbiter over-decides and the plan drifts from what the user approved.** → Its escalation list is fixed. Rulings are recorded in the ledger with `Decided by: arbiter`. The orchestrator's per-task report line lists the rulings, so the user sees them without being asked.
-- **[Risk] The shell guard blocks a legitimate command** (for example `sed -i` on a generated file). → The reason names the edit tools, which can do the same. A false positive costs one retry.
-- **[Risk] The stop-hook continuation loops on a model that never writes `STATUS:`.** → It is capped at 3 continuations per turn, and the cap produces an error-level hook notice.
+- **[Risk] A model ignores the editing rule or leaves out the status line.** → Accepted: the review still sees every edit, and a missing status line costs the user a look at the reply. A user who wants enforcement adds hooks to a copy of the profile.
 - **[Risk] The percentages are wrong for a smaller model substituted by a user.** → A TOML comment, and absolute budgets as a later change.
 - **[Trade-off] One more delegation per decision batch.** The arbiter is short-lived: the entries and the plan files. Against the measured 2.3-minute median user answer, plus the 30 h of stops, it is cheaper whenever it resolves at least one entry.
 
 ## Migration Plan
 
 - Users of the embedded `coder-team` profile get the new behaviour on upgrade.
-- A run in progress continues with its existing sessions: prompts are fixed per session. New delegations use the new prompts. The orchestrator of a running session keeps its old prompt, so start a new orchestrator session for an in-flight change. Its first step reads `tasks.md` and `deviations.md` as before.
+- A run in progress continues with its existing sessions: prompts are fixed per session. New delegations use the new prompts. The orchestrator of a running session keeps its old prompt, so an in-flight change needs a new orchestrator session. A worktree that is not merged yet belongs to the session that delegated it, and another session can neither continue nor accept it. So finish, merge or recover that work from the original session before upgrading, then start the new one. Its first step reads `tasks.md` and `deviations.md` as before.
 - Existing ledgers with `Contradicts ...:` fields stay readable. The reviewer maps `yes` to `Decision: arbiter` when it next touches an entry.
 - Rollback is reverting the profile files. The runtime pieces are additive, apart from the new stop input field.
 

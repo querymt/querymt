@@ -73,11 +73,12 @@
 ### Changed
 
 - **BREAKING (profile behavior): the `coder-team` profile is tuned for long
-  unattended runs.** A new read-only `arbiter` delegate (shared checkout, the
-  orchestrator's model) rules on the decisions a review leaves open: it chooses
-  among the reviewer's options and may amend `tasks.md`, and it escalates
-  anything that changes a spec requirement, a `design.md` decision, a public
-  API, a wire shape, user-visible error text or a test's assertion or name.
+  unattended runs.** A new read-only `arbiter` delegate (the orchestrator's
+  model, run by `handoff_from` in the reviewed worktree) rules on the decisions
+  a review leaves open: it chooses among the reviewer's options and may amend
+  `tasks.md`, and it escalates anything that changes a spec requirement, a
+  `design.md` decision, a public API, a wire shape, user-visible error text or a
+  test's assertion or name.
   The reviewer's verdict vocabulary is now `VERDICT: PASS` or `VERDICT: FAIL`
   with `NEEDS-CODER:` and `NEEDS-DECISION:` lines; `NEEDS-USER:` is gone, and
   only the arbiter's `ESCALATE` entries reach the user, in one `question` call
@@ -88,19 +89,26 @@
   todos, reuses the worktree for rulings, and ends every run with a `STATUS:`
   line. Context thresholds drop to 25/30 (orchestrator), 15/25 (coder and
   reviewer) and 30/40 (arbiter), assuming 1M-token models; the orchestrator's
-  prompt cache lives for an hour. Hooks block in-place `shell` edits
-  (`sed -i`, `perl -i`, inline python/ruby/node writes) for the coder and the
-  reviewer, block `search_text` and `glob` from `/` and the home directory, and
-  continue an orchestrator turn that has no `STATUS:` line (up to 3 times). A
-  run in progress keeps the prompts of its sessions: start a new orchestrator
-  session for an in-flight change. Rollback: revert the profile files.
+  prompt cache lives for an hour. The prompts tell the coder and the reviewer to
+  edit with the edit tools instead of in-place `shell` edits. The reviewer reuses
+  the coder's check results only for the same code, compared by Git tree id. A run
+  in progress keeps the prompts of its sessions, and a worktree that is not merged
+  yet belongs to the orchestrator session that delegated it: another session can
+  neither continue nor accept it. Finish, merge or recover such work from the
+  original session before you upgrade, then start a new orchestrator session for
+  the rest of the change. Rollback: revert the profile files.
+- **BREAKING (tools): `search_text` and `glob` refuse the filesystem root.** A
+  call whose `path` resolves to `/` (or a drive root) fails with an error that
+  says to omit `path` or name a narrower directory, because it walks the whole
+  disk. This holds for every profile. Any other directory, the home directory
+  included, still works, and so does `/` when it is the working directory.
 - **BREAKING (hooks): the `stop` hook input carries `last_assistant_message`.**
   The `stop.command.input` gains the required string field
   `last_assistant_message`: the text of the reply that ended the turn (its text
   parts in order, without reasoning or tool calls), or `""` when the reply has
   no text. It is present for `stop_reason` `EndTurn` and `ModelTokenLimit`. A
   hook that validates its input strictly against the old schema must accept the
-  field; MCP hook handlers read it as `$event.last_assistant_message`. In Rust,
+  field. Only command hooks can read it: MCP handlers do not support `stop`. In Rust,
   `StopRequest` (`querymt-agent-kernel`) gains the field, so a struct literal
   must set it. The committed schema fixture is regenerated.
 - **BREAKING (provider behavior): media requests use speculative decoding.**

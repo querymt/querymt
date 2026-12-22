@@ -172,7 +172,7 @@ async fn run_stop_hook(
                 .unwrap_or_default(),
             permission_mode: env.permission_mode().to_string(),
             stop_reason: <&'static str>::from(kind).to_string(),
-            last_assistant_message: turn.history.last_reply_text(),
+            last_assistant_message: turn.last_reply_text.clone(),
         })
         .await
         .map_err(|error| TurnError::Hook(crate::extension::handler_cause(error)))?;
@@ -187,6 +187,33 @@ async fn run_stop_hook(
         );
     }
     Ok(stop_hook)
+}
+
+/// Run the Stop hooks for the end of this turn and, when one asks to go on and
+/// the per-turn cap of `kind` allows it, queue its continuation message.
+/// Returns whether the run goes round again.
+async fn continue_for_stop_hook(
+    config: &crate::agent::agent_config::KernelContext,
+    env: &TurnEnv,
+    turn: &mut Turn,
+    kind: turn::StopHookKind,
+) -> Result<bool, TurnError> {
+    let stop_hook = run_stop_hook(config, env, turn, kind).await?;
+    if !stop_hook.should_continue {
+        return Ok(false);
+    }
+    let max = config.execution_policy.max_stop_hook_continuations;
+    if turn.budgets.stop_hook_continuations(kind) >= max {
+        emit_stop_hook_cap_notice(config, env, kind, max);
+        return Ok(false);
+    }
+    turn.budgets.note_stop_hook_continuation(kind);
+    let message = format_stop_hook_continuation_message(
+        stop_hook.stop_reason.or(stop_hook.block_reason),
+        &stop_hook.additional_contexts,
+    );
+    turn.queue_notice(querymt_agent_core::model::NoticeSource::StopHook, message);
+    Ok(true)
 }
 
 fn render_run_objective(turn: &Turn) -> String {

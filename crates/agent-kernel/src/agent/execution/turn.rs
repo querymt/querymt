@@ -312,6 +312,12 @@ pub struct Turn {
     pub request_overrides: GenerationOptions,
     /// Options the most recent model request was sent with.
     pub last_applied: GenerationOptions,
+    /// The text of the run's most recent model reply, without reasoning or
+    /// tool calls; empty when it has none or there was no reply yet. Every
+    /// reply counts, also one that middleware discards to retry the request.
+    /// Kept apart from `history`: a cut-off reply that is only reasoning is
+    /// never stored, and the newest stored message is then an older one.
+    pub(crate) last_reply_text: String,
     /// The waits a steer parked: one set for each waiter, reconciled before
     /// each request and waited for again at run end.
     pub waits: Vec<OpenWait>,
@@ -372,6 +378,7 @@ impl Turn {
             pending_notices: Vec::new(),
             request_overrides: GenerationOptions::NONE,
             last_applied: GenerationOptions::NONE,
+            last_reply_text: String::new(),
             waits: Vec::new(),
             run_end_wait: false,
             delivery_budget: None,
@@ -468,29 +475,6 @@ impl History {
     /// The most recent stored tool baseline.
     pub(crate) fn tool_baseline(&self) -> Option<ToolBaselineRef<'_>> {
         querymt_agent_core::projection::tool_baseline(&self.messages)
-    }
-
-    /// The text of the most recent stored assistant message: its text parts
-    /// in order, joined without a separator, with no reasoning and no tool
-    /// calls. Empty when there is no such message or it has no text.
-    pub(crate) fn last_reply_text(&self) -> String {
-        let Some(message) = self
-            .messages
-            .iter()
-            .rev()
-            .find(|message| message.role == ChatRole::Assistant)
-        else {
-            return String::new();
-        };
-        message
-            .parts
-            .iter()
-            .filter_map(|part| match part {
-                MessagePart::Text { content } => Some(content.clone()),
-                MessagePart::Output { output } => output.text(),
-                _ => None,
-            })
-            .collect()
     }
 
     /// Content of the most recent stored mode reminder.

@@ -9,9 +9,11 @@
 #              the work against the objective, runs the project's checks, fixes
 #              what it finds in place and ends with a VERDICT. It never asks the
 #              user: open decisions go out as NEEDS-DECISION lines.
-#   arbiter    shared, read-only: rules on the decisions a review leaves open
-#              (RULING / ESCALATE per entry). It chooses among the reviewer's
-#              options and amends `tasks.md`; anything that changes a spec
+#   arbiter    read-only: rules on the decisions a review leaves open (RULING /
+#              ESCALATE per entry). It runs in the reviewed worktree
+#              (`handoff_from`), so it reads the code and the ledger entries it
+#              rules on; `shared` is only its default. It chooses among the
+#              reviewer's options and amends `tasks.md`; anything that changes a spec
 #              requirement, a design decision, a public API, a wire shape, error
 #              text or a test goes to the user.
 #   explorer   shared, read-only: answers questions about the codebase. It also
@@ -31,11 +33,9 @@
 # needs a PASS verdict with no open entry. Every run ends with a status line
 # (`STATUS: DONE`, `STATUS: WAITING-USER` or `STATUS: BLOCKED <reason>`).
 #
-# Guards (hooks, see the `hooks` tables below): `shell` commands that edit files
-# in place (`sed -i`, `perl -i`, inline python/ruby/node writes) are refused for
-# the coder and the reviewer; `search_text` and `glob` refuse `/` and the home
-# directory as their `path`; the orchestrator's turn continues, up to 3 times,
-# when its final reply has no `STATUS:` line.
+# The profile has no hooks: the rules about shell edits and the status line are in
+# the prompts. A profile with hooks refuses delegations from mesh peers, and shell
+# hooks would need a variant per platform.
 #
 # Notes:
 # - Commit the change directory (and any edits to files the work touches) before
@@ -146,45 +146,6 @@ backend = "git"
 [agent.execution.prompt_cache]
 ttl_secs = 3600
 
-# A reply without a `STATUS:` line sends the orchestrator round again, up to this
-# many times per turn (see the `stop` hook below).
-[agent.execution]
-max_stop_hook_continuations = 3
-
-# Guard: a search from / or the home directory walks the whole disk.
-[[agent.hooks.pre_tool_use]]
-matcher = "^(search_text|glob)$"
-
-[[agent.hooks.pre_tool_use.hooks]]
-type = "command"
-timeout_sec = 10
-command = '''
-input="$(cat)"
-home="${HOME:-/nonexistent}"
-pattern='"path"[[:space:]]*:[[:space:]]*"(/|~|[$]HOME|[$][{]HOME[}]|'"$home"')/?"'
-if printf '%s' "$input" | grep -Eq "$pattern"; then
-  printf '{"decision":"block","reason":"Search the checkout, not / or the home directory: pass a path inside the working directory."}'
-else
-  printf '{}'
-fi
-'''
-
-# Guard: every run ends with a status line the user (or a script) can read.
-[[agent.hooks.stop]]
-
-[[agent.hooks.stop.hooks]]
-type = "command"
-timeout_sec = 10
-command = '''
-input="$(cat)"
-line='"last_assistant_message"[[:space:]]*:[[:space:]]*"(([^"\]|\\.)*\\n)?[[:space:]*]*STATUS:[[:space:]]*(DONE|WAITING-USER|BLOCKED)'
-if printf '%s' "$input" | grep -Eq "$line"; then
-  printf '{}'
-else
-  printf '{"decision":"block","reason":"End the run with one line: STATUS: DONE, STATUS: WAITING-USER or STATUS: BLOCKED <reason>. If work remains, finish the round first."}'
-fi
-'''
-
 # Context thresholds are percentages of the window of the 1M-token models pinned
 # in this profile (25% is about 250k tokens); raise them for a smaller model.
 [[middleware]]
@@ -232,51 +193,6 @@ fallback_max_tokens = 128000
 [delegates.execution.snapshot]
 backend = "git"
 
-# Guard: no in-place edits through the shell. The edit tools do the same work
-# and are reviewable; the block reason names them. Hook input is matched as text,
-# so this removes a habit rather than every route.
-[[delegates.hooks.pre_tool_use]]
-matcher = "^shell$"
-
-[[delegates.hooks.pre_tool_use.hooks]]
-type = "command"
-timeout_sec = 10
-command = '''
-input="$(cat)"
-flat="$(printf '%s' "$input" | tr '\042,\133\135\173\175' '      ')"
-reason="In-place shell edits are blocked. Edit files with edit, multiedit or replace_symbol, and rewrite code structurally with ast-grep."
-block() {
-  printf '{"decision":"block","reason":"%s"}' "$reason"
-  exit 0
-}
-cmd='(^|[;&|/[:space:]])'
-if printf '%s' "$flat" | grep -Eq "${cmd}sed[[:space:]]([^;&|]*[[:space:]])?(-[a-zA-Z]*i|--in-place)([^a-zA-Z-]|\$)"; then block; fi
-if printf '%s' "$flat" | grep -Eq "${cmd}perl[[:space:]]([^;&|]*[[:space:]])?-[a-zA-Z]*i([^a-zA-Z-]|\$)"; then block; fi
-writes='write_text\(|\.write\(|writeFileSync|File\.write|open\([^)]*,[[:space:]'"'"'\]*[wax][bt+]?[[:space:]'"'"'\,)]'
-if printf '%s' "$flat" | grep -Eq "${cmd}(python3?|ruby|node)([[:space:]]|\$)" \
-  && printf '%s' "$flat" | grep -Eq '[[:space:]]-[ce]([[:space:]]|$)|<<' \
-  && printf '%s' "$flat" | grep -Eq "$writes"; then block; fi
-printf '{}'
-'''
-
-# Guard: a search from / or the home directory walks the whole disk.
-[[delegates.hooks.pre_tool_use]]
-matcher = "^(search_text|glob)$"
-
-[[delegates.hooks.pre_tool_use.hooks]]
-type = "command"
-timeout_sec = 10
-command = '''
-input="$(cat)"
-home="${HOME:-/nonexistent}"
-pattern='"path"[[:space:]]*:[[:space:]]*"(/|~|[$]HOME|[$][{]HOME[}]|'"$home"')/?"'
-if printf '%s' "$input" | grep -Eq "$pattern"; then
-  printf '{"decision":"block","reason":"Search the checkout, not / or the home directory: pass a path inside the working directory."}'
-else
-  printf '{}'
-fi
-'''
-
 [[delegates]]
 id = "reviewer"
 isolation = "isolated"
@@ -305,7 +221,6 @@ system = [
 ]
 parameters = { reasoning_effort = "high" }
 
-
 [[delegates.middleware]]
 type = "context"
 warn_at_percent = 15
@@ -314,51 +229,6 @@ fallback_max_tokens = 128000
 
 [delegates.execution.snapshot]
 backend = "git"
-
-# Guard: no in-place edits through the shell. The edit tools do the same work
-# and are reviewable; the block reason names them. Hook input is matched as text,
-# so this removes a habit rather than every route.
-[[delegates.hooks.pre_tool_use]]
-matcher = "^shell$"
-
-[[delegates.hooks.pre_tool_use.hooks]]
-type = "command"
-timeout_sec = 10
-command = '''
-input="$(cat)"
-flat="$(printf '%s' "$input" | tr '\042,\133\135\173\175' '      ')"
-reason="In-place shell edits are blocked. Edit files with edit, multiedit or replace_symbol, and rewrite code structurally with ast-grep."
-block() {
-  printf '{"decision":"block","reason":"%s"}' "$reason"
-  exit 0
-}
-cmd='(^|[;&|/[:space:]])'
-if printf '%s' "$flat" | grep -Eq "${cmd}sed[[:space:]]([^;&|]*[[:space:]])?(-[a-zA-Z]*i|--in-place)([^a-zA-Z-]|\$)"; then block; fi
-if printf '%s' "$flat" | grep -Eq "${cmd}perl[[:space:]]([^;&|]*[[:space:]])?-[a-zA-Z]*i([^a-zA-Z-]|\$)"; then block; fi
-writes='write_text\(|\.write\(|writeFileSync|File\.write|open\([^)]*,[[:space:]'"'"'\]*[wax][bt+]?[[:space:]'"'"'\,)]'
-if printf '%s' "$flat" | grep -Eq "${cmd}(python3?|ruby|node)([[:space:]]|\$)" \
-  && printf '%s' "$flat" | grep -Eq '[[:space:]]-[ce]([[:space:]]|$)|<<' \
-  && printf '%s' "$flat" | grep -Eq "$writes"; then block; fi
-printf '{}'
-'''
-
-# Guard: a search from / or the home directory walks the whole disk.
-[[delegates.hooks.pre_tool_use]]
-matcher = "^(search_text|glob)$"
-
-[[delegates.hooks.pre_tool_use.hooks]]
-type = "command"
-timeout_sec = 10
-command = '''
-input="$(cat)"
-home="${HOME:-/nonexistent}"
-pattern='"path"[[:space:]]*:[[:space:]]*"(/|~|[$]HOME|[$][{]HOME[}]|'"$home"')/?"'
-if printf '%s' "$input" | grep -Eq "$pattern"; then
-  printf '{"decision":"block","reason":"Search the checkout, not / or the home directory: pass a path inside the working directory."}'
-else
-  printf '{}'
-fi
-'''
 
 # The arbiter rules on the decisions a review leaves open (see
 # coder_team_arbiter.md). It reads the plan and the code and writes nothing: it
@@ -396,24 +266,6 @@ fallback_max_tokens = 128000
 
 [delegates.execution.snapshot]
 backend = "git"
-
-# Guard: a search from / or the home directory walks the whole disk.
-[[delegates.hooks.pre_tool_use]]
-matcher = "^(search_text|glob)$"
-
-[[delegates.hooks.pre_tool_use.hooks]]
-type = "command"
-timeout_sec = 10
-command = '''
-input="$(cat)"
-home="${HOME:-/nonexistent}"
-pattern='"path"[[:space:]]*:[[:space:]]*"(/|~|[$]HOME|[$][{]HOME[}]|'"$home"')/?"'
-if printf '%s' "$input" | grep -Eq "$pattern"; then
-  printf '{"decision":"block","reason":"Search the checkout, not / or the home directory: pass a path inside the working directory."}'
-else
-  printf '{}'
-fi
-'''
 
 [[delegates]]
 id = "explorer"
@@ -477,21 +329,3 @@ max_turns = 50
 
 [delegates.execution.snapshot]
 backend = "git"
-
-# Guard: a search from / or the home directory walks the whole disk.
-[[delegates.hooks.pre_tool_use]]
-matcher = "^(search_text|glob)$"
-
-[[delegates.hooks.pre_tool_use.hooks]]
-type = "command"
-timeout_sec = 10
-command = '''
-input="$(cat)"
-home="${HOME:-/nonexistent}"
-pattern='"path"[[:space:]]*:[[:space:]]*"(/|~|[$]HOME|[$][{]HOME[}]|'"$home"')/?"'
-if printf '%s' "$input" | grep -Eq "$pattern"; then
-  printf '{"decision":"block","reason":"Search the checkout, not / or the home directory: pass a path inside the working directory."}'
-else
-  printf '{}'
-fi
-'''

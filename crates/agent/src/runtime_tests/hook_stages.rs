@@ -960,7 +960,7 @@ pub(super) async fn delegate_rig(
             if delegate.isolated {
                 "isolated"
             } else {
-                "inherit"
+                "shared"
             }
         ));
     }
@@ -1215,6 +1215,52 @@ async fn handoff_delegate_runs_its_own_hooks() {
     assert!(
         delegate_followup(&rig, "REVIEW-TASK").contains("blocked by the delegate hook"),
         "the tool result carries the reviewer hook's reason"
+    );
+    rig.agent.shutdown().await;
+}
+
+/// A handoff to a member configured as `shared` (the `coder-team` arbiter) runs
+/// it in the worktree of the delegation it continues, not in the root's
+/// checkout.
+#[tokio::test]
+async fn handoff_puts_a_shared_member_in_the_worktree() {
+    let rig = delegate_rig(
+        |dir| {
+            let recorded =
+                |name| enabled(|config| config.pre_tool_use = recording(dir, name, BLOCK));
+            (
+                HooksConfig::default(),
+                vec![
+                    DelegateRig::new("coder", true, HooksConfig::default()),
+                    DelegateRig::new("reviewer", false, recorded("reviewer_pre")),
+                ],
+            )
+        },
+        delegating_with_handoff,
+    )
+    .await;
+    let mut events = rig.agent.subscribe();
+    let session = rig.agent.chat_session().await.unwrap();
+    session.chat("delegate it").await.unwrap();
+    event_of(&mut events, "DelegationCompleted").await;
+    event_of(&mut events, "DelegationCompleted").await;
+
+    let told = stdin_of(&rig.dir, "reviewer_pre").expect("the member ran its shell call");
+    let cwd = PathBuf::from(told["cwd"].as_str().unwrap())
+        .canonicalize()
+        .unwrap();
+    let store = rig
+        .dir
+        .parent()
+        .unwrap()
+        .join("store")
+        .canonicalize()
+        .unwrap();
+    assert!(
+        cwd.starts_with(&store),
+        "{} is not a worktree under {}",
+        cwd.display(),
+        store.display()
     );
     rig.agent.shutdown().await;
 }

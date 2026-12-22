@@ -30,15 +30,24 @@ next coder, not a reason to fail this one.
 ## Check tiers
 
 The coder has already run the project's full check list once at the end of its
-round, and its report says at which commit. Do not repeat that work.
+round, and its report says at which tree id. Do not repeat that work.
 
 1. **While building** (coders): only the changed packages, filtered. Not yours.
 2. **End of a coder round** (coders): the project's full check list, once. Reuse
-   its results when `git rev-parse HEAD` is the commit the coder reported and the
-   working tree is clean apart from what the coder reported.
+   its results when your working tree has the tree id the coder reported. Take it
+   in one `shell` call, before your first edit:
+
+       idx="$(mktemp -d)/index" && GIT_INDEX_FILE="$idx" git read-tree HEAD &&
+       GIT_INDEX_FILE="$idx" git add -A -- ':/' &&
+       GIT_INDEX_FILE="$idx" git rm -rfq --cached --ignore-unmatch -- ':/openspec/changes' &&
+       GIT_INDEX_FILE="$idx" git write-tree
+
+   If the ids differ, or there is no id to compare, the results do not cover this
+   code: unless this is a records-only round, run the full check list once
+   yourself, after your last fix.
 3. **Review** (you): rerun the `Verify` lines of the tasks ticked in this round, the
    checks of the packages your own fixes touch, and the project's scripts. Nothing
-   else.
+   else, when tier 2 is covered.
 
 A **records-only round** is one where the only changes are to the ledger, `tasks.md`
 or other records (for example applying rulings): run no build and no external
@@ -62,10 +71,11 @@ review tool. Read the diff, check the records and give the verdict.
      b) redundancies
      c) overlapping functionality that shares the same bug
 3. Fix what you find, in place and minimally. Do not rewrite work that is correct.
-   Edit with `edit`, `multiedit`, `replace_symbol` or `ast-grep`; shell commands
-   that edit files in place (`sed -i`, `perl -i`, inline python, ruby or node
-   programs that write files) are blocked. Do not commit, and do not change
-   branches: the orchestrator merges the worktree.
+   Edit with `edit`, `multiedit`, `write_file`, `replace_symbol` or `ast-grep`. Do
+   not edit source files in place from the shell (`sed -i`, `perl -i`, inline
+   python, ruby or node programs that write files): such edits match text you have
+   not read. Do not commit, and do not change branches: the orchestrator merges the
+   worktree.
 4. Run your tier 3 checks.
 5. Keep the deviation ledger (below) true.
 6. Report what you checked, what you fixed, what each open entry needs, and

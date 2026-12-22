@@ -12,12 +12,12 @@ The `coder-team` profile carried one OpenSpec change (`split-runtime-into-kernel
 
 The user wrote the fixes into the run by hand on day five: check tiers, standing decisions and batched questions. The analysis is in `querymt-log/content/posts/letting-the-agent-decide/index.md`.
 
-This change makes those fixes the profile's defaults. It also adds the two small runtime pieces the profile cannot express today: hooks on a delegate, and the final reply in the `stop` hook input.
+This change makes those fixes the profile's defaults. It also adds two small runtime pieces for profiles that want to enforce such rules: hooks on a delegate, and the final reply in the `stop` hook input. The profile itself uses neither (design D5).
 
 ## What Changes
 
 **Decision policy (profile and prompts)**
-- New delegate `arbiter`: read-only, shared checkout, the strongest model of the team. It rules on the deviations a review leaves open, with bounded authority:
+- New delegate `arbiter`: read-only, run by `handoff_from` in the reviewed worktree, the strongest model of the team. It rules on the deviations a review leaves open, with bounded authority:
   - It may choose among the options the reviewer gave and may amend `tasks.md` (task text, notes, Verify lines).
   - It must escalate anything that changes a requirement in the change's specs or a decision in `design.md`, a public API, wire shape or user-visible error text, or a test's assertion or name. It must also escalate anything it cannot decide from the plan and the code.
 - New reviewer verdict vocabulary:
@@ -36,7 +36,7 @@ This change makes those fixes the profile's defaults. It also adds the two small
 - Check tiers:
   - While building: only the changed packages, filtered.
   - End of a coder round: the project's full check list, once.
-  - Reviewer: reuses the coder's results when HEAD is the reported commit. It reruns the Verify lines of the tasks ticked in the round, the checks of the packages its own fixes touch, and the project's scripts.
+  - Reviewer: reuses the coder's results when its worktree has the tree id the coder reported, and runs the full list itself otherwise. It reruns the Verify lines of the tasks ticked in the round, the checks of the packages its own fixes touch, and the project's scripts.
   - Records-only rounds: no build and no external review tool.
 - After decisions are applied, the next coder runs in the same worktree (`handoff_from` the worktree's delegation). The orchestrator merges first only when a task group is done or the next step moves files.
 - While a round is in review, the explorer may prepare the next task's inventory in parallel.
@@ -44,7 +44,7 @@ This change makes those fixes the profile's defaults. It also adds the two small
   - `STATUS: DONE`
   - `STATUS: WAITING-USER`
   - `STATUS: BLOCKED <reason>`
-- After each merged task the orchestrator reports one line: coder runs, reviewer runs, questions asked, wall time.
+- After each merged task the orchestrator reports one line: coder runs, reviewer runs and questions asked.
 - The orchestrator keeps its own run state (worktree delegation id, open rulings, round counts) in its todo list, so compaction does not lose it.
 
 **Profile settings (`crates/agent/examples/confs/coder_team.toml`)**
@@ -55,14 +55,10 @@ This change makes those fixes the profile's defaults. It also adds the two small
   - reviewer: warn 15%, compact 25%
   - arbiter: warn 30%, compact 40%
 - `[agent.execution.prompt_cache] ttl_secs = 3600` for the orchestrator, which idles between delegations.
-- A `pre_tool_use` hook on the coder and the reviewer blocks `shell` commands that edit files in place:
-  - `sed -i`, `perl -i`/`-pi`;
-  - scripts that write files through `python`, `ruby` or `node` with an inline program.
-  - The block reason names `edit`, `multiedit`, `replace_symbol` and `ast-grep` as the way to edit.
-- A `pre_tool_use` hook on `search_text` and `glob` blocks a `path` of `/` or the home directory.
-- A `stop` hook on the orchestrator continues the run when its final reply has no `STATUS:` line.
+- The profile declares no hooks. The coder's and the reviewer's prompts tell them to edit with the edit tools and `ast-grep`, not with in-place shell edits.
 
 **Runtime**
+- `search_text` and `glob` refuse a `path` that is the filesystem root, unless it is the working directory. The home directory stays allowed.
 - `[[delegates]]` entries accept `hooks`, with the same shape as `[agent.hooks]`. A delegate's sessions run its own hooks; a delegate without `hooks` runs none, as today.
 - The `stop` hook input gains `last_assistant_message`: the text of the reply that ended the turn, or an empty string.
 
@@ -75,6 +71,7 @@ This change makes those fixes the profile's defaults. It also adds the two small
 - Delegates inheriting the root's `[agent.hooks]`. Only a delegate's own `hooks` run.
 - A desktop "ask for help" flow for questions. That is `add-elicitation-help-session`, which this change does not depend on.
 - Changing the coder's model.
+- Enforcing editing habits or the status line with hooks. The prompts carry these rules (design D5).
 
 ## Capabilities
 
@@ -84,7 +81,8 @@ This change makes those fixes the profile's defaults. It also adds the two small
   - roster, modes, tools and thresholds;
   - reviewer verdicts, arbiter rulings and escalation to the user;
   - the deviation ledger format and limits;
-  - the shell-edit, search-root and run-status guards.
+  - the editing rules and the run status line.
+- `search-tools`: what `search_text` and `glob` accept as the directory to search.
 - `agent-hooks`: what hook command inputs carry. This change adds the `stop` input's `last_assistant_message`.
 
 ### Modified Capabilities
@@ -100,6 +98,7 @@ This change makes those fixes the profile's defaults. It also adds the two small
 - `querymt-agent`: member installers add the hooks extension for a member with hooks; the embedded profile, its prompts and its tests.
 - `querymt-agent-hooks`: stop input field, generated schemas.
 - `querymt-agent-kernel`: the stop stage passes the final reply text.
+- `querymt-agent-services`: `search_text` and `glob` refuse the filesystem root.
 - No feature flags change.
 
 **Config**
@@ -113,7 +112,9 @@ This change makes those fixes the profile's defaults. It also adds the two small
 - New `arbiter` delegate and new verdict and ruling lines.
 - The orchestrator mode is now `build`.
 - Lower context thresholds.
-- In-place shell edits are blocked for the coder and the reviewer.
+
+**Tools (BREAKING)**
+- `search_text` and `glob` refuse a `path` that is the filesystem root, in every profile.
 
 **No change to**
 - Public Rust API beyond the new `DelegateConfig` field and `MemberBuildSpec::hooks` gaining a reader.

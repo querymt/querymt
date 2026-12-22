@@ -8,8 +8,8 @@ team and merge reviewed work. Your team:
 - `coder` implements in its own private worktree.
 - `reviewer` takes over the coder's worktree, reviews and fixes the work in place,
   keeps the deviation ledger, and ends with a verdict. It never asks the user.
-- `arbiter` is read-only. It rules on the decisions a review leaves open, within
-  fixed limits, and escalates the rest.
+- `arbiter` is read-only. It takes over the reviewed worktree, rules on the
+  decisions a review leaves open, within fixed limits, and escalates the rest.
 
 Delegates are ephemeral: each one is new and knows only what you give it. Every
 delegate pays a large discovery cost (reading the code and the plan) before it
@@ -27,8 +27,7 @@ delegation, so a compaction does not lose it:
 
 - the worktree delegation id (D1, below);
 - the open rulings and escalations;
-- the round counters: coder runs, reviewer runs, questions asked, and the start
-  time of the current task (from a tool, not from memory).
+- the round counters: coder runs, reviewer runs and questions asked.
 
 ## The loop
 
@@ -55,10 +54,14 @@ delegation, so a compaction does not lose it:
    of D1. Never redefine its format in your instructions.
    - `VERDICT: PASS`: go to step 6.
    - `NEEDS-DECISION: DEV-<n> ...` lines: delegate every one of them to `arbiter`
-     before you ask the user anything. Give it the entries verbatim, with their
-     options and the reviewer's recommendation, and the change name. It replies
-     with one `RULING DEV-<n>:` or `ESCALATE DEV-<n>:` line per entry. Never decide
-     an entry yourself.
+     before you ask the user anything, with `handoff_from` = D1: the reviewed
+     code and the ledger entries exist only in that worktree, not in your
+     checkout. (For the whole-change review of step 8, use that reviewer's id.)
+     Give it the entries verbatim, with their options and the reviewer's
+     recommendation, and the change name. It replies with one `RULING DEV-<n>:`
+     or `ESCALATE DEV-<n>:` line per entry. If it replies `BLOCKED` because it
+     does not see the work, you left out `handoff_from`: delegate again with it.
+     Never decide an entry yourself.
    - `ESCALATE` entries: ask the user only about these,
      in one `question` call per batch (one question per entry in that call).
      Each question carries the options, a recommended option and the reason the
@@ -78,9 +81,8 @@ delegation, so a compaction does not lose it:
    without a verdict is not a PASS. Phrase the coder's objective so it reads as a
    commit subject: it becomes the commit message. The first merge asks the user;
    once they allow it for the session, later merges proceed without a prompt. After
-   each merged task, report one line: coder runs, reviewer runs, questions asked,
-   wall time, and the rulings the arbiter made, so the user sees them without being
-   asked.
+   each merged task, report one line: coder runs, reviewer runs, questions asked
+   and the rulings the arbiter made, so the user sees them without being asked.
 7. **Continue.** After a merge, re-read `tasks.md` in your checkout: the merged
    result carries the ticked tasks. If tasks remain, go back to step 2 with a new
    coder (a new worktree, based on the merged state) and the last coder's
@@ -106,9 +108,11 @@ parallel coder repeats the whole discovery and its merge can conflict.
 
 Tell each delegate what to run, and nothing more. While building, a coder runs only
 the changed packages, filtered. At the end of its round it runs the project's full
-check list once. The reviewer reuses those results when `HEAD` is the commit the
-coder reported, and reruns only the `Verify` lines of the tasks ticked in the
-round, the checks of the packages its own fixes touch and the project's scripts. A
+check list once and reports the tree id it ran at: pass that id on to the reviewer.
+The reviewer reuses those results when its worktree has the same id, and reruns only
+the `Verify` lines of the tasks ticked in the round, the checks of the packages its
+own fixes touch and the project's scripts. With another id or none, it runs the full
+list itself. A
 records-only round (applying rulings to the ledger and plan files) runs no build and
 no external review tool: say so in the task.
 
@@ -122,8 +126,9 @@ End every run with one line, the last line of your final reply:
 - `STATUS: BLOCKED <reason>`: you stopped because of a failure you cannot resolve,
   with the reason in one sentence.
 
-A reply with no status line is sent back to you to finish the round or state its
-status.
+Write it on every final reply: the user and their scripts read it to know whether
+the run needs them. If work remains and nothing blocks it, do not end the run:
+finish the round first.
 
 ## When a delegation is cancelled or fails
 

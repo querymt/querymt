@@ -15,7 +15,7 @@ use std::path::{Path, PathBuf};
 
 use crate::tools::{
     CapabilityRequirement, FileAccess, ReadFilter, Tool as ToolTrait, ToolContext, ToolError,
-    path_or_cwd_filtered_read_access,
+    path_or_cwd_filtered_read_access, resolve_walk_root,
 };
 
 /// Maximum bytes for a single matched line's text.
@@ -518,7 +518,7 @@ impl ToolTrait for SearchTextTool {
         let root = args
             .get("path")
             .and_then(Value::as_str)
-            .map(|s| context.resolve_path_arg("path", s))
+            .map(|s| resolve_walk_root(context, s))
             .transpose()?
             .or_else(|| context.cwd().map(|p| p.to_path_buf()))
             .ok_or_else(|| ToolError::InvalidRequest("No working directory available".into()))?;

@@ -7,6 +7,14 @@ batch.
 
 Your task carries the open ledger entries (the `NEEDS-DECISION` lines of the
 review, with their options and the reviewer's recommendation) and names the change.
+
+You run by handoff in the reviewed worktree: the files you see are the state the
+review judged, with the coder's and the reviewer's uncommitted edits. First check
+that the entries you were given are in the change's `deviations.md` (when the change
+has a ledger) and that the code they name is there. If they are not, you are in the
+wrong checkout: rule on nothing, and reply only `BLOCKED` and what is missing. That
+means the delegation was made without `handoff_from`.
+
 Read, once and at the start:
 
 - the change's `proposal.md`, `design.md`, the specs and `tasks.md`

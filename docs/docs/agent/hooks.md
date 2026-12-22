@@ -120,11 +120,12 @@ matcher = "^shell$"
 
 [[delegates.hooks.pre_tool_use.hooks]]
 type = "command"
-command = "sh $QMT_PROFILE_DIR/hooks/check-shell.sh"
+command = "sh \"$QMT_PROFILE_DIR/hooks/check-shell.sh\""
 ```
 
 - Every session of the delegate runs these hooks, with the same inputs, outputs and failure behavior as the root's. This holds for shared and isolated delegations and for a delegation by `handoff_from`: the hooks of the delegate that was asked for run, not those of the delegate whose worktree it continues.
 - Hook commands run in the delegate session's working directory, so an isolated delegate's hooks run in its worktree checkout. `QMT_PROFILE_DIR` is the configuration file's folder.
+- Hooks can implement rules a mesh peer's grant does not know, so a delegation that comes from a mesh peer is refused when the root or the target delegate has active hooks.
 - A delegate does not inherit `[agent.hooks]`: the root's hooks are written for the root's tools. A delegate without `hooks` runs none.
 - An invalid entry (unknown event, invalid matcher regex, empty command) fails loading with an error naming the delegate.
 - `querymt/agents/add` refuses `hooks` with the error "`hooks` is only supported for configured delegates" and leaves the roster unchanged, because hooks run commands on the host. `.agents` profiles do not declare hooks either.
@@ -451,7 +452,7 @@ Expected hook output:
 
 ### stop reads the final reply
 
-The `stop` input carries `last_assistant_message`: the text of the reply that ended the turn. It is the reply's text parts in order, without reasoning or tool calls, and an empty string when the reply has no text. The field is always present, for both `stop_reason` values. This script continues the turn when the reply has no `STATUS:` line:
+The `stop` input carries `last_assistant_message`: the text of the reply that ended the turn. It is the reply's text parts in order, without reasoning or tool calls, and an empty string when the reply has no text (a reply cut off while it was still reasoning, for example); it is never the text of an earlier reply. The field is always present, for both `stop_reason` values. This script continues the turn when the reply has no `STATUS:` line:
 
 ```sh
 #!/bin/sh

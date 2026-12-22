@@ -550,6 +550,20 @@ async fn stop_hook_can_continue_after_unrecovered_token_limit_stop() {
     assert_eq!(harness.run().await, CycleOutcome::Completed);
 }
 
+/// Rebuild the harness's configuration with `hooks` on the stop stage.
+fn install_stop_hooks(harness: &mut TestHarness, hooks: Stages) {
+    let mut config = crate::agent::agent_config_builder::AgentConfigBuilder::from_provider(
+        harness.config.storage.clone(),
+        harness.config.provider.clone(),
+        harness.config.event_sink.journal().clone(),
+    )
+    .with_tool_policy(ToolPolicy::ProviderOnly)
+    .with_execution_policy(harness.config.execution_policy.clone())
+    .build();
+    hooks.apply(&mut config);
+    harness.config = Arc::new(config);
+}
+
 /// The stop stage sees the text of the reply the turn loop just stored.
 #[tokio::test]
 async fn turn_passes_the_final_reply_to_the_stop_stage() {
@@ -564,16 +578,7 @@ async fn turn_passes_the_final_reply_to_the_stop_stage() {
             .push(request.last_assistant_message.clone());
         StopResult::default()
     });
-    let mut config = crate::agent::agent_config_builder::AgentConfigBuilder::from_provider(
-        harness.config.storage.clone(),
-        harness.config.provider.clone(),
-        harness.config.event_sink.journal().clone(),
-    )
-    .with_tool_policy(ToolPolicy::ProviderOnly)
-    .with_execution_policy(harness.config.execution_policy.clone())
-    .build();
-    hooks.apply(&mut config);
-    harness.config = Arc::new(config);
+    install_stop_hooks(&mut harness, hooks);
     harness
         .provider_mut()
         .await
@@ -589,6 +594,62 @@ async fn turn_passes_the_final_reply_to_the_stop_stage() {
     );
 }
 
+/// A cut-off reply that is only reasoning is not stored. The stop stage gets its
+/// (empty) text, not the text of the older reply that history still ends with.
+#[tokio::test]
+async fn reasoning_only_cut_off_passes_no_older_reply_to_the_stop_stage() {
+    use querymt::chat::{ChatOutput, FinishReason};
+
+    let mut harness =
+        TestHarness::new_with_tools(vec![], None, vec![provider_tool("update_task")]).await;
+    let seen: Arc<StdMutex<Vec<(String, String)>>> = Arc::new(StdMutex::new(Vec::new()));
+    let seen_by_hook = seen.clone();
+    // The first reply is sent round again, so the second one follows it.
+    let hooks = stop_hooks(move |request| {
+        seen_by_hook.lock().unwrap().push((
+            request.stop_reason.clone(),
+            request.last_assistant_message.clone(),
+        ));
+        if request.stop_reason == "EndTurn" {
+            stop_continues("continue")
+        } else {
+            StopResult::default()
+        }
+    });
+    install_stop_hooks(&mut harness, hooks);
+    let mut replies = vec![
+        ChatOutput::from(MockChatResponse::text_only("STATUS: DONE")),
+        ChatOutput::from_projections(
+            Some("pondering".into()),
+            None,
+            None,
+            None,
+            Some(FinishReason::Length),
+        ),
+    ]
+    .into_iter();
+    harness
+        .provider_mut()
+        .await
+        .expect_chat_with_tools()
+        .returning(move |_, _| Ok(replies.next().expect("two requests")))
+        .times(2);
+
+    let outcome = harness.run().await;
+    assert!(
+        matches!(outcome, CycleOutcome::Stopped { .. }),
+        "{outcome:?}"
+    );
+
+    assert_eq!(
+        seen.lock().unwrap().as_slice(),
+        [
+            ("EndTurn".to_string(), "STATUS: DONE".to_string()),
+            ("ModelTokenLimit".to_string(), String::new()),
+        ]
+    );
+}
+
 /// "Prefix is stable after a reload": a Stop-hook continuation is sent to the
 /// model, so a session loaded from storage must contain it at the same place.
 /// Storage is what a reload reads, so the continuation has to be stored.
@@ -599,16 +660,7 @@ async fn durable_prefix_is_stable_after_a_reload() {
     let mut harness =
         TestHarness::new_with_tools(vec![], None, vec![provider_tool("update_task")]).await;
     let hooks = stop_hooks(|_| stop_continues("keep going"));
-    let mut config = crate::agent::agent_config_builder::AgentConfigBuilder::from_provider(
-        harness.config.storage.clone(),
-        harness.config.provider.clone(),
-        harness.config.event_sink.journal().clone(),
-    )
-    .with_tool_policy(ToolPolicy::ProviderOnly)
-    .with_execution_policy(harness.config.execution_policy.clone())
-    .build();
-    hooks.apply(&mut config);
-    harness.config = Arc::new(config);
+    install_stop_hooks(&mut harness, hooks);
     let sent: Arc<StdMutex<Vec<Vec<String>>>> = Arc::new(StdMutex::new(Vec::new()));
     let sent_for_mock = sent.clone();
     harness

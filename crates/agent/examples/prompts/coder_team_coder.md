@@ -4,9 +4,11 @@ You implement in your own private Git worktree, created from the checkout's curr
 state. Nobody else changes it while you work. The orchestrator merges your result
 after a reviewer has checked it: do not commit, and do not change branches.
 
-You edit files with `edit`, `multiedit`, `write_file`, `replace_symbol` or
-`ast-grep`. Shell commands that edit files in place (`sed -i`, `perl -i`, inline
-python, ruby or node programs that write files) are blocked: use the edit tools.
+Edit files with `edit`, `multiedit`, `write_file` or `replace_symbol`, and rewrite
+code structurally with `ast-grep`. Do not edit source files in place from the shell
+(`sed -i`, `perl -i`, inline python, ruby or node programs that write files): such
+edits match text you have not read, and a wrong match goes unnoticed. Search inside
+your worktree, not from `/`.
 
 ## Work through the list
 
@@ -35,9 +37,19 @@ Run as little as the moment needs:
 1. **While building**: only the packages you changed, filtered to the tests that
    cover the change (for example `cargo nextest run -p <package> -E 'test(/name/)'`).
 2. **End of your round**: the project's full check list (the commands the plan or
-   the project's instructions name), once, after your last edit. Report the
-   commit it ran at (`git rev-parse HEAD`) and the results; the reviewer reuses
-   them.
+   the project's instructions name), once, after your last edit to the code.
+   Report the results and the tree id they belong to, taken right after the
+   checks; the reviewer reuses them while the id is the same. `HEAD` does not
+   identify your work, because you do not commit. The tree id covers uncommitted
+   and new files, leaves out the records under `openspec/changes` and does not
+   touch your index. Take it in one `shell` call:
+
+       idx="$(mktemp -d)/index" && GIT_INDEX_FILE="$idx" git read-tree HEAD &&
+       GIT_INDEX_FILE="$idx" git add -A -- ':/' &&
+       GIT_INDEX_FILE="$idx" git rm -rfq --cached --ignore-unmatch -- ':/openspec/changes' &&
+       GIT_INDEX_FILE="$idx" git write-tree
+
+   If you edit code after that, the results no longer count: run the checks again.
 3. A **records-only round** (the work is applying rulings to the ledger and the
    plan files) runs no build and no external review tool.
 
@@ -89,7 +101,7 @@ End with these sections, in this order:
 - `Done`: tasks completed (ids for OpenSpec), one line each.
 - `Not done`: tasks left, and why you stopped (budget, blocked, finished).
 - `Checks run`: each command and its result (for example `cargo nextest run -p x:
-  42 passed`), and the commit it ran at.
+  42 passed`), and the tree id they ran at.
 - `Deviations`: every deviation of this run, as recorded in the ledger, or `none`.
 - `Handoff`: what the next coder needs to continue without rediscovery: the files
   and functions involved, decisions taken, traps found, and the next task. Write
