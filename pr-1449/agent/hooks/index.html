@@ -2325,11 +2325,12 @@
 <a id="__codelineno-2-9" name="__codelineno-2-9"></a>
 <a id="__codelineno-2-10" name="__codelineno-2-10"></a><span class="k">[[delegates.hooks.pre_tool_use.hooks]]</span>
 <a id="__codelineno-2-11" name="__codelineno-2-11"></a><span class="n">type</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s2">"command"</span>
-<a id="__codelineno-2-12" name="__codelineno-2-12"></a><span class="n">command</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s2">"sh $QMT_PROFILE_DIR/hooks/check-shell.sh"</span>
+<a id="__codelineno-2-12" name="__codelineno-2-12"></a><span class="n">command</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s2">"sh </span><span class="se">\"</span><span class="s2">$QMT_PROFILE_DIR/hooks/check-shell.sh</span><span class="se">\"</span><span class="s2">"</span>
 </code></pre></div></td></tr></table></div>
 <ul>
 <li>Every session of the delegate runs these hooks, with the same inputs, outputs and failure behavior as the root's. This holds for shared and isolated delegations and for a delegation by <code>handoff_from</code>: the hooks of the delegate that was asked for run, not those of the delegate whose worktree it continues.</li>
 <li>Hook commands run in the delegate session's working directory, so an isolated delegate's hooks run in its worktree checkout. <code>QMT_PROFILE_DIR</code> is the configuration file's folder.</li>
+<li>Hooks can implement rules a mesh peer's grant does not know, so a delegation that comes from a mesh peer is refused when the root or the target delegate has active hooks.</li>
 <li>A delegate does not inherit <code>[agent.hooks]</code>: the root's hooks are written for the root's tools. A delegate without <code>hooks</code> runs none.</li>
 <li>An invalid entry (unknown event, invalid matcher regex, empty command) fails loading with an error naming the delegate.</li>
 <li><code>querymt/agents/add</code> refuses <code>hooks</code> with the error "<code>hooks</code> is only supported for configured delegates" and leaves the roster unchanged, because hooks run commands on the host. <code>.agents</code> profiles do not declare hooks either.</li>
@@ -2778,7 +2779,7 @@ the raw versus effective argument rules.</p>
 <a id="__codelineno-17-8" name="__codelineno-17-8"></a><span class="p">}</span>
 </code></pre></div></td></tr></table></div>
 <h3 id="stop-reads-the-final-reply">stop reads the final reply</h3>
-<p>The <code>stop</code> input carries <code>last_assistant_message</code>: the text of the reply that ended the turn. It is the reply's text parts in order, without reasoning or tool calls, and an empty string when the reply has no text. The field is always present, for both <code>stop_reason</code> values. This script continues the turn when the reply has no <code>STATUS:</code> line:</p>
+<p>The <code>stop</code> input carries <code>last_assistant_message</code>: the text of the reply that ended the turn. It is the reply's text parts in order, without reasoning or tool calls, and an empty string when the reply has no text (a reply cut off while it was still reasoning, for example); it is never the text of an earlier reply. The field is always present, for both <code>stop_reason</code> values. This script continues the turn when the reply has no <code>STATUS:</code> line:</p>
 <div class="highlight"><table class="highlighttable"><tr><td class="linenos"><div class="linenodiv"><pre><span></span><span class="normal"><a href="#__codelineno-18-1"> 1</a></span>
 <span class="normal"><a href="#__codelineno-18-2"> 2</a></span>
 <span class="normal"><a href="#__codelineno-18-3"> 3</a></span>

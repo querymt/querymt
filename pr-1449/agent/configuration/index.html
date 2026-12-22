@@ -3365,7 +3365,7 @@ codes, and the Rust/Python APIs.</p>
 <a id="__codelineno-11-9" name="__codelineno-11-9"></a>
 <a id="__codelineno-11-10" name="__codelineno-11-10"></a><span class="k">[[delegates.hooks.pre_tool_use.hooks]]</span>
 <a id="__codelineno-11-11" name="__codelineno-11-11"></a><span class="n">type</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s2">"command"</span>
-<a id="__codelineno-11-12" name="__codelineno-11-12"></a><span class="n">command</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s2">"sh $QMT_PROFILE_DIR/hooks/check-shell.sh"</span>
+<a id="__codelineno-11-12" name="__codelineno-11-12"></a><span class="n">command</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s2">"sh </span><span class="se">\"</span><span class="s2">$QMT_PROFILE_DIR/hooks/check-shell.sh</span><span class="se">\"</span><span class="s2">"</span>
 </code></pre></div></td></tr></table></div>
 <p><code>repo_knowledge_query</code>, <code>repo_knowledge_get</code>, <code>repo_knowledge_list</code> and <code>repo_knowledge_stats</code> are valid in a delegate's <code>tools</code> when repository knowledge is enabled for the runtime (see <a href="../repository_knowledge/#delegates">Repository Knowledge</a>). The optional <code>[delegates.repository_knowledge.delivery]</code> table overrides the automatic delivery of <code>[agent.repository_knowledge.delivery]</code> (<code>[quorum.repository_knowledge.delivery]</code> in a <code>[quorum]</code> configuration) for that delegate:</p>
 <div class="highlight"><table class="highlighttable"><tr><td class="linenos"><div class="linenodiv"><pre><span></span><span class="normal"><a href="#__codelineno-12-1"> 1</a></span>
@@ -4182,6 +4182,8 @@ integer sent as a string (<code>"466, "</code>), a single string where an array 
 expected, and a single edit or replacement sent without its <code>edits</code> / <code>replacements</code>
 array. Broken JSON, string-typed content (such as edit text that happens to contain
 JSON) and union-typed values are never modified.</p>
+<p><code>search_text</code> and <code>glob</code> refuse a <code>path</code> that is the filesystem root (<code>/</code>), unless
+it is the working directory: such a search walks the whole disk.</p>
 <p><code>search_text.exclude</code> accepts either one glob string or an array of globs. A
 <code>question</code> header longer than 12 characters is accepted and shortened to its first 12
 Unicode scalar values before it is shown.</p>
