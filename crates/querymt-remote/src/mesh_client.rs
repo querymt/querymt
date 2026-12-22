@@ -686,11 +686,14 @@ impl ChatProvider for MeshChatProvider {
     }
 
     async fn chat(&self, call: &ChatCall<'_>) -> Result<ChatOutput, LLMError> {
-        self.inner.chat(call).await
+        // A host built before reasoning effort `none` cannot decode it.
+        let call = call.options(self.capabilities().options_for_peer(call.options));
+        self.inner.chat(&call).await
     }
 
     async fn chat_stream(&self, call: &ChatCall<'_>) -> Result<ChatStream, LLMError> {
-        self.inner.chat_stream(call).await
+        let call = call.options(self.capabilities().options_for_peer(call.options));
+        self.inner.chat_stream(&call).await
     }
 }
 

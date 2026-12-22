@@ -106,7 +106,9 @@ impl OpenAIProviderConfig for Alibaba {
     }
 
     fn reasoning_effort(&self) -> Option<querymt::chat::ReasoningEffort> {
+        // `none` is sent as `enable_thinking: false` (see `extra_body`).
         self.reasoning_effort
+            .filter(|effort| *effort != querymt::chat::ReasoningEffort::None)
     }
 
     fn json_schema(&self) -> Option<&StructuredOutputFormat> {
@@ -114,6 +116,11 @@ impl OpenAIProviderConfig for Alibaba {
     }
 
     fn extra_body(&self) -> Option<serde_json::Map<String, Value>> {
+        if self.reasoning_effort == Some(querymt::chat::ReasoningEffort::None) {
+            let mut map = Map::new();
+            map.insert("enable_thinking".into(), false.into());
+            return Some(map);
+        }
         if let Some(thinking_budget) = self.thinking_budget {
             let mut map = Map::new();
             map.insert("thinking_budget".into(), thinking_budget.into());
@@ -269,6 +276,32 @@ impl HTTPLLMProviderFactory for AlibabaFactory {
 /// Creates an Alibaba HTTP factory for direct static registration.
 pub fn create_http_factory() -> Arc<dyn HTTPLLMProviderFactory> {
     Arc::new(AlibabaFactory)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::Alibaba;
+    use querymt::chat::{ChatCall, ChatMessage, http::HTTPChatProvider};
+
+    #[test]
+    fn effort_none_sends_enable_thinking_false_and_no_effort() {
+        let provider: Alibaba = serde_json::from_value(serde_json::json!({
+            "api_key": "k",
+            "model": "qwen3-plus",
+            "reasoning_effort": "none",
+            "thinking_budget": 512
+        }))
+        .unwrap();
+        let messages = vec![ChatMessage::user().text("hi").build()];
+        let request = provider
+            .prepare_chat_request(&ChatCall::new(&messages), false)
+            .map(|p| p.request)
+            .unwrap();
+        let body: serde_json::Value = serde_json::from_slice(request.body()).unwrap();
+        assert_eq!(body["enable_thinking"], false);
+        assert!(body.get("thinking_budget").is_none());
+        assert!(body.get("reasoning_effort").is_none());
+    }
 }
 
 #[cfg(feature = "extism")]

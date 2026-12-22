@@ -286,7 +286,8 @@ macro_rules! impl_extism_http_plugin {
         pub fn capabilities(
             Json(cfg): Json<$Config>,
         ) -> FnResult<Json<querymt::chat::ChatCapabilities>> {
-            Ok(Json(HTTPChatProvider::capabilities(&cfg)))
+            // This shim decodes every effort level, whatever the provider says.
+            Ok(Json(HTTPChatProvider::capabilities(&cfg).with_reasoning_effort_none()))
         }
 
         #[plugin_fn]

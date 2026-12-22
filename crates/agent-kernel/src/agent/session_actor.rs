@@ -112,7 +112,8 @@ fn reported_window_announcement(
 
 /// Announce the window the run's provider reports, before the run's first
 /// model request. Every such run announces it: the size can differ between
-/// loads, and a repeat of the same size changes nothing downstream.
+/// loads, and a repeat of the same size changes nothing downstream. The effort
+/// levels it reports (a llama.cpp template's) are announced when they change.
 pub(crate) async fn announce_reported_window(
     config: &KernelContext,
     session_id: &str,
@@ -123,7 +124,8 @@ pub(crate) async fn announce_reported_window(
         return;
     };
     let node = session_handle.provider_node_id();
-    if profile.capabilities.context_window.is_none() {
+    let levels = profile.capabilities.reasoning_effort_levels;
+    if profile.capabilities.context_window.is_none() && levels.is_none() {
         return;
     }
     // The run is pinned to the binding it started with, but a model switch
@@ -163,10 +165,15 @@ pub(crate) async fn announce_reported_window(
     let model_id = state.as_ref().and_then(|state| {
         crate::extension::reported_model_id(ports.model_selection(), &state.effective_model)
     });
-    let Some(event) = reported_window_announcement(llm_config, node, profile, model_id) else {
-        return;
-    };
-    config.emit_event(session_id, event);
+    if let Some(event) = reported_window_announcement(llm_config, node, profile, model_id) {
+        config.emit_event(session_id, event);
+    }
+    let reported = querymt_agent_core::session_control::ReportedReasoningLevels::global();
+    if let (Some(levels), Some(state)) = (levels, state)
+        && reported.report(session_id, llm_config.id, levels)
+    {
+        config.emit_event(session_id, state.config_changed(Some(levels)));
+    }
 }
 
 fn summarize_intent_candidate(input: &str) -> Option<String> {
@@ -1361,13 +1368,10 @@ impl SessionActor {
         // additionally emit SessionModeChanged above so projections can order
         // `current_mode_update` before the full config replacement.
         if mode_changed || model_changed || effort_changed {
-            self.config.emit_event(
-                &self.session_id,
-                AgentEventKind::SessionConfigChanged {
-                    mode: current.active_mode,
-                    reasoning_effort: current.reasoning_effort.map(|effort| effort.to_string()),
-                },
-            );
+            let levels = querymt_agent_core::session_control::ReportedReasoningLevels::global()
+                .get(&self.session_id, current.effective_model.llm_config_id);
+            self.config
+                .emit_event(&self.session_id, current.config_changed(levels));
         }
 
         Ok(SessionControlTransition { previous, current })

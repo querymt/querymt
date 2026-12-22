@@ -349,12 +349,11 @@ impl Anthropic {
                 thinking = None;
             }
         }
-        let output_config = if thinking.is_some() {
-            output_config
-        } else {
-            None
-        };
-        let (temperature, top_p, top_k) = self.sampling_for(thinking.is_some());
+        let thinking_on = thinking
+            .as_ref()
+            .is_some_and(crate::thinking::ThinkingConfig::is_on);
+        let output_config = if thinking_on { output_config } else { None };
+        let (temperature, top_p, top_k) = self.sampling_for(thinking_on);
 
         // Use sanitized system prompt for OAuth requests
         let mut sanitized_system = self.sanitize_system_prompt();

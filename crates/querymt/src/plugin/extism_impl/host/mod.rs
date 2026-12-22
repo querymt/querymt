@@ -1209,7 +1209,10 @@ impl HTTPChatProvider for ExtismProvider {
             messages: call.messages.to_vec(),
             tools: call.tools.map(<[Tool]>::to_vec),
             item_aware_contract_version,
-            options: call.options.non_empty(),
+            options: self
+                .plugin_capabilities()
+                .options_for_peer(call.options)
+                .non_empty(),
         };
         self.call_short_blocking("prepare_chat_request", move |plug| {
             if !plug.function_exists("prepared_chat_contract_version") {

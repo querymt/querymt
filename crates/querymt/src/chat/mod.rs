@@ -233,9 +233,19 @@ pub enum CacheHint {
 /// - **Google**: mapped to `thinkingConfig.thinkingBudget` or `thinkingConfig.thinkingLevel`
 /// - **Ollama**: any effort level enables `think: true`
 /// - **Providers without support**: warned and ignored
+///
+/// [`ReasoningEffort::None`] turns reasoning off where the provider can (for
+/// example `reasoning_effort: "none"`, `think: false`, or a chat template's
+/// `enable_thinking = false`). A peer built before it existed cannot decode
+/// it; see [`ChatCapabilities::reasoning_effort_none`] and
+/// [`ReasoningEffort::split_legacy`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum ReasoningEffort {
+    /// No reasoning — thinking turned off where the provider allows it.
+    /// `off` is accepted as an alias, as llama.cpp's server does.
+    #[serde(alias = "off")]
+    None,
     /// Low reasoning effort — minimal thinking, fastest responses
     Low,
     /// Medium reasoning effort — balanced thinking
@@ -244,6 +254,125 @@ pub enum ReasoningEffort {
     High,
     /// Maximum reasoning effort — deepest thinking, highest budget
     Max,
+}
+
+impl ReasoningEffort {
+    /// Every level, lowest first.
+    pub const ALL: [Self; 5] = [Self::None, Self::Low, Self::Medium, Self::High, Self::Max];
+
+    /// The wire name of the level (`"none"`, `"low"`, ...).
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::None => "none",
+            Self::Low => "low",
+            Self::Medium => "medium",
+            Self::High => "high",
+            Self::Max => "max",
+        }
+    }
+
+    const fn bit(self) -> u8 {
+        1 << self as u8
+    }
+
+    /// Splits `effort` for a record a peer built before [`ReasoningEffort::None`]
+    /// existed may read: the effort that peer can decode (`None` in place of
+    /// the `none` level, which it reads as "no effort set") and whether the
+    /// level is `none`. [`ReasoningEffort::join_legacy`] reverses it.
+    #[must_use]
+    pub const fn split_legacy(effort: Option<Self>) -> (Option<Self>, bool) {
+        match effort {
+            Some(Self::None) => (None, true),
+            other => (other, false),
+        }
+    }
+
+    /// Reverses [`ReasoningEffort::split_legacy`]: the `none` flag wins over a
+    /// missing effort; a set effort is kept as it is.
+    #[must_use]
+    pub const fn join_legacy(effort: Option<Self>, none: bool) -> Option<Self> {
+        match (effort, none) {
+            (None, true) => Some(Self::None),
+            (effort, _) => effort,
+        }
+    }
+}
+
+/// A set of [`ReasoningEffort`] levels, such as the levels a model
+/// distinguishes (see [`ChatCapabilities::reasoning_effort_levels`]).
+///
+/// It is serialized as the list of level names, lowest first. Names this
+/// build does not know are skipped when reading, so a newer peer may report
+/// levels added later.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash)]
+pub struct ReasoningEffortLevels(u8);
+
+impl ReasoningEffortLevels {
+    /// The empty set.
+    pub const EMPTY: Self = Self(0);
+
+    /// Whether `effort` is in the set.
+    #[must_use]
+    pub const fn contains(self, effort: ReasoningEffort) -> bool {
+        self.0 & effort.bit() != 0
+    }
+
+    /// The set with `effort` added.
+    #[must_use]
+    pub const fn with(self, effort: ReasoningEffort) -> Self {
+        Self(self.0 | effort.bit())
+    }
+
+    /// Whether the set is empty.
+    #[must_use]
+    pub const fn is_empty(self) -> bool {
+        self.0 == 0
+    }
+
+    /// The levels in the set, lowest first.
+    pub fn iter(self) -> impl Iterator<Item = ReasoningEffort> {
+        ReasoningEffort::ALL
+            .into_iter()
+            .filter(move |effort| self.contains(*effort))
+    }
+}
+
+impl FromIterator<ReasoningEffort> for ReasoningEffortLevels {
+    fn from_iter<I: IntoIterator<Item = ReasoningEffort>>(iter: I) -> Self {
+        iter.into_iter().fold(Self::EMPTY, Self::with)
+    }
+}
+
+impl Serialize for ReasoningEffortLevels {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        serializer.collect_seq(self.iter().map(ReasoningEffort::as_str))
+    }
+}
+
+impl<'de> Deserialize<'de> for ReasoningEffortLevels {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let names = Vec::<String>::deserialize(deserializer)?;
+        Ok(names
+            .iter()
+            .filter_map(|name| name.parse::<ReasoningEffort>().ok())
+            .collect())
+    }
+}
+
+impl JsonSchema for ReasoningEffortLevels {
+    fn schema_name() -> std::borrow::Cow<'static, str> {
+        "ReasoningEffortLevels".into()
+    }
+
+    fn json_schema(generator: &mut SchemaGenerator) -> Schema {
+        let item = generator.subschema_for::<ReasoningEffort>();
+        json_schema!({
+            "type": "array",
+            "items": item,
+            "description": "Reasoning-effort level names, lowest first; unknown names are skipped."
+        })
+    }
 }
 
 /// Per-request overrides for generation settings.
@@ -991,6 +1120,20 @@ pub struct ChatCapabilities {
         deserialize_with = "window_or_none"
     )]
     pub context_window: Option<NonZeroU64>,
+    /// The reasoning-effort levels the configured model distinguishes, lowest
+    /// first (as llama.cpp's `reasoning_effort_levels`), so a client can hide
+    /// the levels it ignores. `None` when the provider does not know them;
+    /// every level is then offered.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reasoning_effort_levels: Option<ReasoningEffortLevels>,
+    /// The provider decodes [`ReasoningEffort::None`]. Plugin shims and mesh
+    /// hosts built with the level set this when they report capabilities; a
+    /// plugin or peer built before it existed reports nothing, and hosts send
+    /// it no effort in place of `none` (see
+    /// [`ChatCapabilities::options_for_peer`]) instead of a value it would
+    /// fail to decode.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub reasoning_effort_none: bool,
 }
 
 impl ChatCapabilities {
@@ -1002,7 +1145,39 @@ impl ChatCapabilities {
         options: GenerationOptionSupport::NONE,
         tool_updates: false,
         context_window: None,
+        reasoning_effort_levels: None,
+        reasoning_effort_none: false,
     };
+
+    /// Sets the reasoning-effort levels the configured model distinguishes.
+    #[must_use]
+    pub const fn with_reasoning_effort_levels(mut self, levels: ReasoningEffortLevels) -> Self {
+        self.reasoning_effort_levels = Some(levels);
+        self
+    }
+
+    /// Marks the capabilities as reported by a peer that decodes
+    /// [`ReasoningEffort::None`]. Plugin shims and mesh hosts call it on what
+    /// they report; a provider does not need to.
+    #[must_use]
+    pub const fn with_reasoning_effort_none(mut self) -> Self {
+        self.reasoning_effort_none = true;
+        self
+    }
+
+    /// `options` as they can be sent to the peer that reported these
+    /// capabilities: a peer that does not decode [`ReasoningEffort::None`]
+    /// gets no effort in place of it and keeps its configured effort.
+    #[must_use]
+    pub fn options_for_peer(&self, mut options: GenerationOptions) -> GenerationOptions {
+        if options.reasoning_effort == Some(ReasoningEffort::None) && !self.reasoning_effort_none {
+            log::warn!(
+                "The provider was built before reasoning effort `none` existed; sending it no reasoning effort, so it keeps its configured one. Rebuild or update the provider plugin to turn reasoning off"
+            );
+            options.reasoning_effort = None;
+        }
+        options
+    }
 
     /// Sets the context window of the configured model, in tokens.
     #[must_use]
@@ -1129,12 +1304,7 @@ pub fn chunk_is_terminal(chunk: &StreamChunk) -> bool {
 
 impl fmt::Display for ReasoningEffort {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            ReasoningEffort::Low => write!(f, "low"),
-            ReasoningEffort::Medium => write!(f, "medium"),
-            ReasoningEffort::High => write!(f, "high"),
-            ReasoningEffort::Max => write!(f, "max"),
-        }
+        f.write_str(self.as_str())
     }
 }
 
@@ -1143,12 +1313,13 @@ impl std::str::FromStr for ReasoningEffort {
 
     fn from_str(s: &str) -> Result<Self, Self::Err> {
         match s.to_lowercase().as_str() {
+            "none" | "off" => Ok(ReasoningEffort::None),
             "low" => Ok(ReasoningEffort::Low),
             "medium" => Ok(ReasoningEffort::Medium),
             "high" => Ok(ReasoningEffort::High),
             "max" => Ok(ReasoningEffort::Max),
             other => Err(format!(
-                "unknown reasoning effort '{}', expected one of: low, medium, high, max",
+                "unknown reasoning effort '{}', expected one of: none, low, medium, high, max",
                 other
             )),
         }
@@ -1797,6 +1968,127 @@ mod tests {
             serde_json::from_str(r#"{"max_tokens":64000,"reasoning_effort":"low"}"#).unwrap();
         assert_eq!(options.max_tokens, Some(64_000));
         assert_eq!(options.reasoning_effort, Some(ReasoningEffort::Low));
+    }
+
+    /// `ReasoningEffort` as a peer built before the `none` level decodes it.
+    #[derive(Debug, Deserialize)]
+    #[serde(rename_all = "snake_case")]
+    #[allow(dead_code)]
+    enum OldReasoningEffort {
+        Low,
+        Medium,
+        High,
+        Max,
+    }
+
+    /// `GenerationOptions` as such a peer decodes them.
+    #[derive(Debug, Deserialize)]
+    #[allow(dead_code)]
+    struct OldGenerationOptions {
+        #[serde(default)]
+        max_tokens: Option<u32>,
+        #[serde(default)]
+        reasoning_effort: Option<OldReasoningEffort>,
+    }
+
+    #[test]
+    fn reasoning_effort_none_round_trips_and_accepts_off() {
+        assert_eq!(
+            serde_json::to_string(&ReasoningEffort::None).unwrap(),
+            "\"none\""
+        );
+        for name in ["\"none\"", "\"off\""] {
+            let effort: ReasoningEffort = serde_json::from_str(name).unwrap();
+            assert_eq!(effort, ReasoningEffort::None);
+        }
+        assert_eq!("OFF".parse::<ReasoningEffort>(), Ok(ReasoningEffort::None));
+        assert_eq!(ReasoningEffort::None.to_string(), "none");
+        // Stored values of the existing levels still load.
+        for effort in ["low", "medium", "high", "max"] {
+            let parsed: ReasoningEffort =
+                serde_json::from_value(serde_json::json!(effort)).unwrap();
+            assert_eq!(parsed.as_str(), effort);
+        }
+    }
+
+    #[test]
+    fn legacy_split_hides_only_the_none_level() {
+        use ReasoningEffort as E;
+        assert_eq!(E::split_legacy(Some(E::None)), (None, true));
+        assert_eq!(E::split_legacy(Some(E::High)), (Some(E::High), false));
+        assert_eq!(E::split_legacy(None), (None, false));
+        for effort in [None, Some(E::None), Some(E::Low), Some(E::Max)] {
+            let (legacy, none) = E::split_legacy(effort);
+            assert_eq!(E::join_legacy(legacy, none), effort);
+        }
+    }
+
+    #[test]
+    fn reasoning_effort_levels_serialize_as_names_and_skip_unknown_ones() {
+        let levels: ReasoningEffortLevels = [ReasoningEffort::Max, ReasoningEffort::None]
+            .into_iter()
+            .collect();
+        assert_eq!(
+            serde_json::to_value(levels).unwrap(),
+            serde_json::json!(["none", "max"])
+        );
+        let read: ReasoningEffortLevels =
+            serde_json::from_value(serde_json::json!(["none", "minimal", "xhigh", "max"])).unwrap();
+        assert_eq!(read, levels);
+        assert!(read.contains(ReasoningEffort::None) && !read.contains(ReasoningEffort::Low));
+    }
+
+    #[test]
+    fn capabilities_of_an_old_peer_decode_without_the_new_fields() {
+        let caps: ChatCapabilities = serde_json::from_str(
+            r#"{"streaming":true,"options":{"max_tokens":true,"reasoning_effort":true}}"#,
+        )
+        .unwrap();
+        assert_eq!(caps.reasoning_effort_levels, None);
+        assert!(!caps.reasoning_effort_none);
+        // Unset, the new fields are not written: what an old peer reads is unchanged.
+        let json = serde_json::to_value(ChatCapabilities::NONE).unwrap();
+        assert!(json.get("reasoning_effort_levels").is_none());
+        assert!(json.get("reasoning_effort_none").is_none());
+        // Set, an old peer skips them.
+        #[derive(Deserialize)]
+        struct OldCapabilities {
+            streaming: bool,
+        }
+        let new = ChatCapabilities::NONE
+            .with_streaming(true)
+            .with_reasoning_effort_none()
+            .with_reasoning_effort_levels([ReasoningEffort::None].into_iter().collect());
+        let old: OldCapabilities =
+            serde_json::from_value(serde_json::to_value(new).unwrap()).unwrap();
+        assert!(old.streaming);
+    }
+
+    #[test]
+    fn options_for_an_old_peer_carry_no_none_effort() {
+        let none = GenerationOptions::NONE
+            .with_max_tokens(64)
+            .with_reasoning_effort(ReasoningEffort::None);
+        // Without the gate, an old peer fails to decode the request.
+        let raw = serde_json::to_value(none).unwrap();
+        assert!(serde_json::from_value::<OldGenerationOptions>(raw).is_err());
+
+        let old_peer = ChatCapabilities::NONE.with_options(GenerationOptionSupport::ALL);
+        let sent = old_peer.options_for_peer(none);
+        assert_eq!(
+            sent.reasoning_effort, None,
+            "the peer keeps its configured effort"
+        );
+        assert_eq!(sent.max_tokens, Some(64));
+        let old: OldGenerationOptions =
+            serde_json::from_value(serde_json::to_value(sent).unwrap()).unwrap();
+        assert!(old.reasoning_effort.is_none());
+
+        let new_peer = old_peer.with_reasoning_effort_none();
+        assert_eq!(new_peer.options_for_peer(none), none);
+        // Other levels reach an old peer unchanged.
+        let high = GenerationOptions::NONE.with_reasoning_effort(ReasoningEffort::High);
+        assert_eq!(old_peer.options_for_peer(high), high);
     }
 
     #[test]

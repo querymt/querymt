@@ -28,7 +28,7 @@ The `LLMBuilder` allows you to set various common and provider-specific paramete
 *   **`tool_choice(choice: ToolChoice)`**: Specifies how the LLM should use tools (e.g., auto, force specific tool).
 *   **`enable_parallel_tool_use(enable: bool)`**: Allows the model to call multiple tools in parallel, if supported.
 *   **`reasoning(enable: bool)`**: Enables the model to output its reasoning or "thinking" steps.
-*   **`reasoning_effort(effort: ReasoningEffort)`**: Specifies the desired level of reasoning effort (`Low`, `Medium`, `High`).
+*   **`reasoning_effort(effort: ReasoningEffort)`**: Specifies the desired level of reasoning effort (`None`, `Low`, `Medium`, `High`, `Max`; `None` turns reasoning off where the provider can).
 *   **`reasoning_budget_tokens(tokens: u32)`**: Allocates a token budget for the model's reasoning process.
 *   **`parameter(key: String, value: Value)`**: Allows setting arbitrary provider-specific parameters.
 

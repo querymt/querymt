@@ -125,7 +125,9 @@ impl OpenAIProviderConfig for Deepseek {
     }
 
     fn reasoning_effort(&self) -> Option<querymt::chat::ReasoningEffort> {
+        // `none` is sent as disabled thinking (see `extra_body`).
         self.reasoning_effort
+            .filter(|effort| *effort != querymt::chat::ReasoningEffort::None)
     }
 
     fn json_schema(&self) -> Option<&StructuredOutputFormat> {
@@ -136,9 +138,9 @@ impl OpenAIProviderConfig for Deepseek {
         // DeepSeek defaults thinking mode to enabled. We always explicitly set
         // the toggle so the user has full control:
         //   - reasoning_effort set  → {"thinking": {"type": "enabled"}}
-        //   - reasoning_effort None → {"thinking": {"type": "disabled"}}
+        //   - reasoning_effort None or `none` → {"thinking": {"type": "disabled"}}
         let mut map = self.extra_body.clone();
-        let thinking = if self.reasoning_effort.is_some() {
+        let thinking = if self.reasoning_effort().is_some() {
             serde_json::json!({"type": "enabled"})
         } else {
             serde_json::json!({"type": "disabled"})
@@ -317,6 +319,24 @@ mod tests {
                 .unwrap()
                 .contains("<run-objective>")
         );
+    }
+
+    #[test]
+    fn effort_none_disables_thinking_and_sends_no_effort() {
+        let provider: Deepseek = serde_json::from_value(serde_json::json!({
+            "api_key": "test-key",
+            "model": "deepseek-chat",
+            "reasoning_effort": "none"
+        }))
+        .unwrap();
+        let messages = vec![ChatMessage::user().text("hi").build()];
+        let request = provider
+            .prepare_chat_request(&ChatCall::new(&messages), false)
+            .map(|p| p.request)
+            .unwrap();
+        let body: Value = serde_json::from_slice(request.body()).unwrap();
+        assert_eq!(body["thinking"]["type"], "disabled");
+        assert!(body.get("reasoning_effort").is_none());
     }
 }
 

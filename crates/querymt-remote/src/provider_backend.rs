@@ -93,7 +93,9 @@ pub trait RemoteProviderBackend: Send + Sync {
         Ok(crate::ProviderContractInfo {
             item_aware_chat_version: Some(crate::ITEM_AWARE_CHAT_CONTRACT_VERSION),
             protocol_version: Some(crate::provider_protocol::MESH_PROTOCOL_VERSION),
-            capabilities: provider.capabilities(),
+            // This host decodes reasoning effort `none` and hands its provider
+            // only what that provider can decode.
+            capabilities: provider.capabilities().with_reasoning_effort_none(),
             generation: Default::default(),
             charged_peer: None,
         })

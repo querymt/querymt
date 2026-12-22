@@ -36,11 +36,16 @@ impl SessionConfigProjection {
             AgentEventKind::SessionConfigChanged {
                 mode,
                 reasoning_effort,
+                reasoning_effort_levels: levels,
             } => {
-                self.merge(session_config_options(
-                    *mode,
-                    reasoning_effort.as_deref().and_then(parse_reasoning_effort),
-                ));
+                let effort = reasoning_effort.as_deref().and_then(parse_reasoning_effort);
+                let mut options = session_config_options(*mode, effort);
+                querymt_agent_core::session_control::narrow_reasoning_effort_option(
+                    &mut options,
+                    effort,
+                    *levels,
+                );
+                self.merge(options);
             }
             AgentEventKind::SessionModeChanged { mode } => {
                 self.merge(session_config_options(*mode, None).into_iter().take(1));
@@ -115,6 +120,7 @@ mod tests {
         projection.observe(&AgentEventKind::SessionConfigChanged {
             mode: AgentMode::Build,
             reasoning_effort: Some("high".into()),
+            reasoning_effort_levels: None,
         });
         projection.observe(&provider_changed("claude-sonnet-4"));
         projection.observe(&AgentEventKind::SessionModeChanged {
@@ -125,6 +131,69 @@ mod tests {
         assert!(
             ids.contains(&"mode") && ids.contains(&"reasoning_effort") && ids.contains(&"model")
         );
+    }
+
+    fn effort_choices(projection: &SessionConfigProjection) -> Vec<String> {
+        let option = projection
+            .options
+            .iter()
+            .find(|option| option.id.0.as_ref() == "reasoning_effort")
+            .expect("effort option");
+        let value = serde_json::to_value(option).unwrap();
+        value["options"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|choice| choice["value"].as_str().unwrap().to_string())
+            .collect()
+    }
+
+    #[test]
+    fn reported_levels_narrow_the_effort_choices() {
+        let mut projection = SessionConfigProjection::default();
+        let changed = |effort: Option<&str>, levels: Option<&[&str]>| {
+            serde_json::from_value::<AgentEventKind>(serde_json::json!({
+                "type": "session_config_changed",
+                "data": {"mode": "build", "reasoning_effort": effort,
+                         "reasoning_effort_levels": levels}
+            }))
+            .unwrap()
+        };
+        projection.observe(&changed(None, None));
+        assert_eq!(
+            effort_choices(&projection),
+            ["auto", "none", "low", "medium", "high", "max"]
+        );
+        // Gemma 4 reads no effort: only `none` changes it. A name this build does not
+        // know is skipped; the current value stays selectable.
+        projection.observe(&changed(Some("high"), Some(&["none", "unknown-level"])));
+        assert_eq!(effort_choices(&projection), ["auto", "none", "high"]);
+        projection.observe(&changed(Some("none"), Some(&["none"])));
+        assert_eq!(effort_choices(&projection), ["auto", "none"]);
+        // Without levels (another model, or one that reports none) every level is offered.
+        projection.observe(&changed(Some("none"), None));
+        assert_eq!(
+            effort_choices(&projection),
+            ["auto", "none", "low", "medium", "high", "max"]
+        );
+    }
+
+    /// An event written before the field existed decodes with no levels.
+    #[test]
+    fn config_event_without_levels_decodes() {
+        let kind: AgentEventKind = serde_json::from_value(serde_json::json!({
+            "type": "session_config_changed",
+            "data": {"mode": "build", "reasoning_effort": "high"}
+        }))
+        .unwrap();
+        let AgentEventKind::SessionConfigChanged {
+            reasoning_effort_levels,
+            ..
+        } = kind
+        else {
+            panic!("session_config_changed");
+        };
+        assert_eq!(reasoning_effort_levels, None);
     }
 }
 

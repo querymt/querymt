@@ -1258,12 +1258,20 @@ fn missing_context_size_warning(
     ))
 }
 
-/// The chat capabilities of a model loaded with context size `n_ctx`: the
-/// window is reported only for a non-zero size.
-fn chat_capabilities(n_ctx: Option<u32>) -> ChatCapabilities {
+/// The chat capabilities of a model loaded with context size `n_ctx` whose chat
+/// template distinguishes the effort `levels`: the window is reported only for
+/// a non-zero size.
+fn chat_capabilities(
+    n_ctx: Option<u32>,
+    levels: Option<querymt::chat::ReasoningEffortLevels>,
+) -> ChatCapabilities {
     let caps = ChatCapabilities::NONE
         .with_streaming(true)
         .with_options(querymt::chat::GenerationOptionSupport::ALL);
+    let caps = match levels {
+        Some(levels) => caps.with_reasoning_effort_levels(levels),
+        None => caps,
+    };
     match n_ctx.and_then(|n| NonZeroU64::new(u64::from(n))) {
         Some(window) => caps.with_context_window(window),
         None => caps,
@@ -1543,6 +1551,8 @@ pub(crate) struct LlamaCppProvider {
     pub(crate) generation_gate: Option<GenerationGate>,
     /// Owns the kept context of the model, shared with every provider built on it.
     pub(crate) worker: Arc<ModelWorker>,
+    /// The reasoning-effort levels the chat template distinguishes, probed at load.
+    pub(crate) reasoning_levels: Option<querymt::chat::ReasoningEffortLevels>,
 }
 
 /// Release the kept context of a model another model replaces. An idle worker releases
@@ -1891,7 +1901,10 @@ impl LlamaCppProvider {
         if let Some(cached) = guard.as_ref()
             && cached.key == key
         {
+            // The chat template may be configured, so the levels are probed per provider.
+            let reasoning_levels = crate::template::reasoning_effort_levels(&cached.model, &cfg);
             return Ok(Self {
+                reasoning_levels,
                 model: Arc::clone(&cached.model),
                 cfg: with_fitted(cfg, cached.fitted_n_ctx, cached.fitted_moe),
                 multimodal: cached.multimodal.as_ref().map(Arc::clone),
@@ -1971,6 +1984,7 @@ impl LlamaCppProvider {
             worker: Arc::clone(&worker),
         });
 
+        let reasoning_levels = crate::template::reasoning_effort_levels(&model, &cfg);
         let provider = Self {
             model,
             cfg,
@@ -1979,6 +1993,7 @@ impl LlamaCppProvider {
             loras,
             generation_gate,
             worker,
+            reasoning_levels,
         };
         Self::log_memory_advisory(&provider, fit_applied, &placement);
         Ok(provider)
@@ -2043,7 +2058,7 @@ fn max_tokens_source(options: GenerationOptions) -> MaxTokensSource {
 #[async_trait]
 impl ChatProvider for LlamaCppProvider {
     fn capabilities(&self) -> ChatCapabilities {
-        chat_capabilities(self.cfg.n_ctx)
+        chat_capabilities(self.cfg.n_ctx, self.reasoning_levels)
     }
 
     async fn chat(&self, call: &ChatCall<'_>) -> Result<ChatOutput, LLMError> {
@@ -2827,7 +2842,7 @@ mod tests {
         let mut cfg = base_config();
         cfg.n_ctx = Some(32_768);
         assert_eq!(
-            chat_capabilities(cfg.n_ctx).context_window,
+            chat_capabilities(cfg.n_ctx, None).context_window,
             NonZeroU64::new(32_768)
         );
     }
@@ -2836,7 +2851,7 @@ mod tests {
     fn fitted_size_is_reported() {
         let cfg = with_fitted(base_config(), Some(24_576), None);
         assert_eq!(
-            chat_capabilities(cfg.n_ctx).context_window,
+            chat_capabilities(cfg.n_ctx, None).context_window,
             NonZeroU64::new(24_576)
         );
     }
@@ -2847,17 +2862,17 @@ mod tests {
         cfg.n_ctx = Some(8192);
         let cfg = with_fitted(cfg, Some(24_576), None);
         assert_eq!(
-            chat_capabilities(cfg.n_ctx).context_window,
+            chat_capabilities(cfg.n_ctx, None).context_window,
             NonZeroU64::new(8192)
         );
     }
 
     #[test]
     fn no_window_is_reported_without_a_size() {
-        assert_eq!(chat_capabilities(None).context_window, None);
-        assert_eq!(chat_capabilities(Some(0)).context_window, None);
+        assert_eq!(chat_capabilities(None, None).context_window, None);
+        assert_eq!(chat_capabilities(Some(0), None).context_window, None);
         // The other capabilities are unchanged.
-        assert!(chat_capabilities(None).streaming);
+        assert!(chat_capabilities(None, None).streaming);
     }
 
     #[test]

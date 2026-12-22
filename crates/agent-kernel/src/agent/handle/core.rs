@@ -426,6 +426,13 @@ impl AgentRuntime {
                 state.reasoning_effort,
             )
             .await?;
+        let levels = querymt_agent_core::session_control::ReportedReasoningLevels::global()
+            .get(session_id, state.effective_model.llm_config_id);
+        querymt_agent_core::session_control::narrow_reasoning_effort_option(
+            &mut options,
+            state.reasoning_effort,
+            levels,
+        );
         options.push(self.model_option_of(state));
         Ok(options)
     }

@@ -251,3 +251,27 @@ fn forced_tool_choice_rules() {
             .is_ok()
     );
 }
+
+#[test]
+fn effort_none_turns_thinking_off_for_every_class() {
+    // Default-on adaptive models are told to turn thinking off; sampling is kept.
+    let mut a = anthropic_for("claude-sonnet-5-5", Some(ReasoningEffort::None), 32_000);
+    assert_eq!(a.thinking_class(), ThinkingClass::DefaultOnAdaptive);
+    let b = body(&a);
+    assert_eq!(b["thinking"]["type"], "disabled");
+    assert!(b.get("output_config").is_none());
+    // Opt-in adaptive and budget models think only when asked.
+    a = anthropic_for("claude-opus-4-8", Some(ReasoningEffort::None), 32_000);
+    assert_eq!(a.thinking_class(), ThinkingClass::OptInAdaptive);
+    assert!(body(&a).get("thinking").is_none());
+    a = anthropic_for(
+        "claude-3-7-sonnet-20250219",
+        Some(ReasoningEffort::None),
+        32_000,
+    );
+    a.temperature = Some(0.3);
+    let b = body(&a);
+    assert!(b.get("thinking").is_none());
+    let temperature = b["temperature"].as_f64().expect("temperature kept");
+    assert!((temperature - 0.3).abs() < 1e-6);
+}

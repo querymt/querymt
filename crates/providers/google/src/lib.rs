@@ -821,6 +821,8 @@ impl Google {
 
     fn effort_to_budget(effort: ReasoningEffort) -> u32 {
         match effort {
+            // A budget of 0 turns thinking off where the model allows it.
+            ReasoningEffort::None => 0,
             ReasoningEffort::Low => 1_024,
             ReasoningEffort::Medium => 8_000,
             ReasoningEffort::High => 16_000,
@@ -830,7 +832,8 @@ impl Google {
 
     fn effort_to_level(effort: ReasoningEffort) -> String {
         match effort {
-            ReasoningEffort::Low => "low".to_string(),
+            // Only called for levels; `none` has no thinking level (see below).
+            ReasoningEffort::None | ReasoningEffort::Low => "low".to_string(),
             ReasoningEffort::Medium | ReasoningEffort::High | ReasoningEffort::Max => {
                 "high".to_string()
             }
@@ -849,10 +852,17 @@ impl Google {
         let effort = self.reasoning_effort?;
         if self.is_gemini_2_5() {
             Some(GoogleThinkingConfig {
-                include_thoughts: Some(true),
+                include_thoughts: Some(effort != ReasoningEffort::None),
                 thinking_budget: Some(Self::effort_to_budget(effort)),
                 thinking_level: None,
             })
+        } else if effort == ReasoningEffort::None {
+            // Thinking levels cannot turn thinking off: keep the model's default.
+            log::debug!(
+                "Gemini model {} has no thinking level that turns thinking off; ignoring reasoning effort `none`",
+                self.model
+            );
+            None
         } else {
             Some(GoogleThinkingConfig {
                 include_thoughts: Some(true),
@@ -1682,6 +1692,19 @@ mod tests {
             }
             other => panic!("expected ProviderResponseError, got {other}"),
         }
+    }
+
+    #[test]
+    fn effort_none_sets_a_zero_budget_or_no_thinking_level() {
+        let mut google = test_google();
+        google.reasoning_effort = Some(ReasoningEffort::None);
+        google.model = "gemini-2.5-flash".into();
+        let config = google.resolve_thinking_config().expect("budget config");
+        assert_eq!(config.thinking_budget, Some(0));
+        assert_eq!(config.include_thoughts, Some(false));
+        // Thinking levels cannot turn thinking off: the model default stays.
+        google.model = "gemini-3-flash".into();
+        assert!(google.resolve_thinking_config().is_none());
     }
 
     fn test_google() -> Google {

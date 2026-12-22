@@ -140,6 +140,14 @@ let output = provider.chat(&ChatCall::new(&messages).tools(&tools)).await?;
 *   Plugins and remote peers built against an older contract are rejected with an actionable "rebuild the plugin" / "upgrade both peers" error rather than silently ignoring options. A remote host answers the contract handshake with the capabilities of the provider it builds for the request.
 *   Today the Anthropic provider honours both fields. Other providers report no support until they are updated.
 
+### Reasoning effort `none`
+
+`ReasoningEffort::None` (`"none"`, alias `"off"`) turns reasoning off where the provider can: OpenAI and Codex send `"none"`, Anthropic omits thinking (or sends `thinking: {type: "disabled"}` to models that think by default), Gemini 2.5 gets a thinking budget of 0, Ollama `think: false`, DeepSeek disabled thinking, Alibaba `enable_thinking: false`, and llama_cpp renders the chat template with thinking off. xAI and Gemini 3 have no off switch and keep their default; providers that never read the effort ignore it.
+
+A plugin or mesh peer built before the level existed cannot decode it. Plugin shims and mesh hosts built with it set `ChatCapabilities::reasoning_effort_none`; for a peer without it, `ChatCapabilities::options_for_peer` sends no effort in place of `none` (the peer keeps its configured effort) and logs a warning, and a `reasoning_effort = "none"` in the configuration is dropped when the plugin's configuration schema lists the levels it accepts without `none`.
+
+`ChatCapabilities::reasoning_effort_levels` reports the levels the configured model distinguishes (the llama_cpp provider probes them from the chat template, as llama.cpp's `reasoning_effort_levels`); the agent's effort picker then offers only those.
+
 Source: `crates/querymt/src/chat/mod.rs`
 
 QueryMT's chat system is designed to be flexible, supporting simple Q&A, complex multi-turn dialogues, and sophisticated interactions involving external tools. The `Tool` and `ToolChoice` mechanisms provide fine-grained control over how LLMs can utilize functions.

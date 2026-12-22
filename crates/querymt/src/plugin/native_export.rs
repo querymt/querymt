@@ -770,7 +770,8 @@ pub mod __private {
                     let handle = shared.next_handle.fetch_add(1, Ordering::Relaxed);
                     let result = OpenResult {
                         provider: handle,
-                        capabilities: provider.capabilities(),
+                        // This shim decodes every effort level, whatever the provider says.
+                        capabilities: provider.capabilities().with_reasoning_effort_none(),
                         tools,
                         tool_servers,
                         output_provenance: provider.output_provenance(),

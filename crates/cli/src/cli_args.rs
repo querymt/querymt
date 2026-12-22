@@ -70,7 +70,8 @@ pub struct CliArgs {
     #[arg(long)]
     pub max_tokens: Option<u32>,
 
-    /// Reasoning effort level (low, medium, high, max)
+    /// Reasoning effort level (none, low, medium, high, max); `none` turns
+    /// reasoning off where the provider can
     #[arg(long)]
     pub reasoning_effort: Option<ReasoningEffort>,
 
@@ -314,6 +315,8 @@ mod tests {
     #[test]
     fn parses_reasoning_effort_levels() {
         for (value, expected) in [
+            ("none", ReasoningEffort::None),
+            ("off", ReasoningEffort::None),
             ("low", ReasoningEffort::Low),
             ("medium", ReasoningEffort::Medium),
             ("high", ReasoningEffort::High),
@@ -329,6 +332,6 @@ mod tests {
     fn rejects_provider_specific_reasoning_effort() {
         let error = CliArgs::try_parse_from(["qmt", "--reasoning-effort", "xhigh"])
             .expect_err("xhigh is provider-specific; portable max should be used");
-        assert!(error.to_string().contains("low, medium, high, max"));
+        assert!(error.to_string().contains("none, low, medium, high, max"));
     }
 }

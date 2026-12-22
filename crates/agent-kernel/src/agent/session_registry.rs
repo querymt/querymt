@@ -52,9 +52,6 @@ pub fn config_options_with_profiles(
     current_profile_id: Option<&str>,
     profiles: &[ProfileMetadata],
 ) -> Vec<SessionConfigOption> {
-    let effort_value = reasoning_effort
-        .map(|e| e.to_string())
-        .unwrap_or_else(|| "auto".to_string());
     let mut options = Vec::new();
 
     if !profiles.is_empty() {
@@ -94,23 +91,7 @@ pub fn config_options_with_profiles(
         )
         .description("Controls how the agent operates for this session")
         .category(SessionConfigOptionCategory::Mode),
-        SessionConfigOption::select(
-            "reasoning_effort",
-            "Reasoning Effort",
-            effort_value,
-            vec![
-                SessionConfigSelectOption::new("auto", "Auto")
-                    .description("Use model-specific defaults"),
-                SessionConfigSelectOption::new("low", "Low")
-                    .description("Minimal thinking, fastest responses"),
-                SessionConfigSelectOption::new("medium", "Medium").description("Balanced thinking"),
-                SessionConfigSelectOption::new("high", "High").description("Thorough thinking"),
-                SessionConfigSelectOption::new("max", "Max")
-                    .description("Deepest thinking, highest budget"),
-            ],
-        )
-        .description("Controls reasoning depth for this session")
-        .category(SessionConfigOptionCategory::ThoughtLevel),
+        querymt_agent_core::session_control::reasoning_effort_config_option(reasoning_effort, None),
     ]);
 
     options

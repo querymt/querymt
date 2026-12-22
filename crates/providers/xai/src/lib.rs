@@ -1102,7 +1102,8 @@ fn sanitize_xai_schema_object(map: &mut Map<String, Value>) {
 
 fn xai_effort_str(effort: ReasoningEffort) -> &'static str {
     match effort {
-        ReasoningEffort::Low => "low",
+        // Filtered out before this is called.
+        ReasoningEffort::None | ReasoningEffort::Low => "low",
         ReasoningEffort::Medium => "medium",
         ReasoningEffort::High => "high",
         ReasoningEffort::Max => "xhigh",
@@ -1155,6 +1156,9 @@ fn xai_responses_chat_request<C: qmt_openai::api::OpenAIProviderConfig>(
     let reasoning = cfg
         .reasoning_effort()
         .filter(|_| xai_model_supports_reasoning_effort(cfg.model()))
+        // xAI has no effort that turns reasoning off: `none` is not sent and
+        // the model default stays.
+        .filter(|effort| *effort != ReasoningEffort::None)
         .map(|effort| XaiResponsesReasoning {
             effort: xai_effort_str(effort),
         });

@@ -3414,10 +3414,12 @@ pub fn parse_openai_sse_chunk_with(
 
 /// Map unified `ReasoningEffort` to the OpenAI API string.
 ///
-/// OpenAI/Codex APIs use `"xhigh"` where the unified enum uses `Max`.
-/// `None` is handled by the caller (omit field = provider/model default).
+/// OpenAI/Codex APIs use `"xhigh"` where the unified enum uses `Max`, and
+/// `"none"` (GPT-5.1 and later) for no reasoning.
+/// An unset effort is handled by the caller (omit field = provider/model default).
 pub(crate) fn openai_effort_str(e: ReasoningEffort) -> &'static str {
     match e {
+        ReasoningEffort::None => "none",
         ReasoningEffort::Low => "low",
         ReasoningEffort::Medium => "medium",
         ReasoningEffort::High => "high",
@@ -5559,6 +5561,8 @@ data: {"choices":[{"index":0,"delta":{"reasoning_content":"continued"}}]}
         assert_eq!(openai_effort_str(ReasoningEffort::High), "high");
         // Max must map to "xhigh" — OpenAI API does not accept "max"
         assert_eq!(openai_effort_str(ReasoningEffort::Max), "xhigh");
+        // GPT-5.1 and later take "none" for no reasoning.
+        assert_eq!(openai_effort_str(ReasoningEffort::None), "none");
     }
 
     #[test]
