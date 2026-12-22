@@ -746,31 +746,34 @@ fn validate_stream_terminal(
     Ok(finish_reason)
 }
 
-/// Result text for a tool call that was not executed because the reply was incomplete.
+/// Result text for a tool call that was not executed because the reply did not
+/// finish normally.
 ///
-/// A length cut-off tells the model how to avoid it next time; any other
-/// incomplete cause keeps the generic wording.
-fn skipped_call_text(finish_reason: Option<FinishReason>, detail: &str) -> String {
+/// A length cut-off tells the model how to avoid it next time.
+fn skipped_call_text(finish_reason: Option<FinishReason>) -> &'static str {
     match finish_reason {
         Some(FinishReason::Length) => {
             "Error: tool call skipped because the response was truncated \
 by the output token limit; split the write into smaller calls."
-                .to_string()
         }
-        _ => format!("Error: tool call skipped because the response was incomplete. {detail}"),
+        Some(FinishReason::ContentFilter) => {
+            "Error: tool call skipped because the request was declined."
+        }
+        _ => "Error: tool call skipped because the response is incomplete.",
     }
 }
 
-/// Persist synthesized tool results, then stop the run on the output token limit.
+/// Persist synthesized tool results, then stop the run.
 ///
-/// A length cut-off must end in `Stopped` (so stop recovery can act on it), but
-/// the skipped results still have to be stored to keep the
+/// A length cut-off or a refusal must end in `Stopped` (so stop recovery can
+/// act on it), but the skipped results still have to be stored to keep the
 /// tool_use/tool_result history invariant.
-async fn store_results_then_stop_on_length(
+async fn store_results_then_stop(
     config: &KernelContext,
     results: &[ToolResult],
     env: &TurnEnv,
     turn: &mut Turn,
+    stop: (StopType, String),
 ) -> Result<Step, TurnError> {
     let next = super::tool_calls::store_all_tool_results(
         config,
@@ -781,9 +784,49 @@ async fn store_results_then_stop_on_length(
     )
     .await?;
     Ok(match next {
-        Stage::BeforeRequest => super::stopping(StopType::ModelTokenLimit, "Model hit token limit"),
+        Stage::BeforeRequest => super::stopping(stop.0, stop.1),
         waiting => Step::Continue(waiting),
     })
+}
+
+/// The stop a reply ends the run with when it did not finish normally; `None`
+/// when it did, or when the provider does not say how it finished.
+fn abnormal_stop(
+    finish_reason: Option<FinishReason>,
+    status: Option<ChatOutputStatus>,
+) -> Option<(StopType, String)> {
+    let (stop_type, reason) = match finish_reason {
+        // A cut-off whatever status the provider reported: Anthropic flushes
+        // interrupted tool blocks as completed (but invalid) calls.
+        Some(FinishReason::Length) => (StopType::ModelTokenLimit, "Model hit token limit"),
+        Some(FinishReason::ContentFilter) => (
+            StopType::ContentFilter,
+            "Response blocked by content filter",
+        ),
+        Some(FinishReason::Other) => (
+            StopType::Other,
+            "The provider ended the response before it was finished",
+        ),
+        _ if status == Some(ChatOutputStatus::Incomplete) => {
+            (StopType::Other, "Response incomplete")
+        }
+        _ => return None,
+    };
+    Some((stop_type, reason.to_string()))
+}
+
+/// Refuse a complete reply the provider says it failed to produce, as
+/// [`ChatStreamAccumulator::finish`](querymt::chat::ChatStreamAccumulator::finish)
+/// does for a streamed one: it is discarded and the request is sent again.
+fn reject_failed_reply(output: ChatOutput) -> Result<ChatOutput, LLMError> {
+    if output.finish_reason == Some(FinishReason::Error)
+        || output.status == Some(ChatOutputStatus::Failed)
+    {
+        return Err(stream_accumulation_error(
+            &ChatStreamAccumulatorError::FailedResponse(None),
+        ));
+    }
+    Ok(output)
 }
 
 /// Wrap an accumulator violation as a transient provider stream failure.
@@ -1225,6 +1268,7 @@ pub(super) async fn transition_call_llm(
                         },
                     )
                     .await
+                    .and_then(reject_failed_reply)
                 }
             },
         )
@@ -1808,10 +1852,13 @@ pub(super) async fn transition_call_llm(
                             config,
                             session_id,
                             {
+                                // A failed response reported its final usage.
+                                let ended =
+                                    matches!(error, ChatStreamAccumulatorError::FailedResponse(_));
                                 let error = stream_accumulation_error(&error);
                                 let rejected = merge_drained_usage(output, drained_usage.take());
                                 attempt
-                                    .settle_rejected_output(&rejected, true)
+                                    .settle_rejected_output(&rejected, !ended)
                                     .await
                                     .map_err(|e| accounting_failure(&e))?;
                                 error
@@ -1902,6 +1949,7 @@ pub(super) async fn transition_call_llm(
                             },
                         )
                         .await
+                        .and_then(reject_failed_reply)
                     }
                 },
             )
@@ -2177,7 +2225,10 @@ pub(super) async fn transition_after_llm(
 
     let output_status = structured_output.as_ref().and_then(|output| output.status);
 
-    if output_status == Some(ChatOutputStatus::Failed) {
+    // Both are rejected before they become a reply; never act on one.
+    if output_status == Some(ChatOutputStatus::Failed)
+        || response.finish_reason == Some(FinishReason::Error)
+    {
         return Err(anyhow::anyhow!(
             "Provider reported a failed response (provider={}, model={})",
             env.provider_name(),
@@ -2190,37 +2241,27 @@ pub(super) async fn transition_after_llm(
     // JSON-object arguments dispatch to the executor; invalid or duplicate
     // identities produce synthesized results that keep the
     // tool_use/tool_result history invariant without executing.
-    let (mut executable_calls, mut gated_results) =
+    let (executable_calls, mut gated_results) =
         gate_function_calls_for_execution(&response.tool_calls);
 
-    // A length finish reason is a cut-off whatever status the provider
-    // reported: Anthropic flushes interrupted tool blocks as completed (but
-    // invalid) calls, so such a reply arrives as `Completed` + `Length`.
-    let is_length_cutoff = response.is_length_cutoff();
-    if output_status == Some(ChatOutputStatus::Incomplete) || is_length_cutoff {
-        // An incomplete or cut-off terminal never authorizes execution, even
+    if let Some(stop) = abnormal_stop(response.finish_reason, output_status) {
+        // A reply that did not finish normally never authorizes execution, even
         // when some items completed. Every call gets exactly one error result:
         // invalid calls keep their `INVALID_JSON` result, the rest are skipped.
-        let detail = response
-            .output
-            .as_ref()
-            .map(|_| "response is incomplete".to_string())
-            .unwrap_or_default();
-        let skipped_text = skipped_call_text(response.finish_reason, &detail);
-        if is_length_cutoff {
+        let skipped_text = skipped_call_text(response.finish_reason);
+        if response.is_length_cutoff() {
             // Invalid calls also get the split-the-write guidance.
             for result in &mut gated_results {
                 result.content.push(querymt::chat::ToolResultPart::Text {
-                    text: skipped_text.clone(),
+                    text: skipped_text.to_string(),
                 });
             }
         }
-        let to_skip: Vec<MiddlewareToolCall> = std::mem::take(&mut executable_calls);
-        gated_results.extend(to_skip.into_iter().map(|call| {
+        gated_results.extend(executable_calls.into_iter().map(|call| {
             ToolResult::new(
                 call.id,
                 vec![querymt::chat::ToolResultPart::Text {
-                    text: skipped_text.clone(),
+                    text: skipped_text.to_string(),
                 }],
                 true,
                 Some(call.function.name),
@@ -2229,76 +2270,28 @@ pub(super) async fn transition_after_llm(
         }));
 
         if gated_results.is_empty() {
-            let (message, stop_type) = match response.finish_reason {
-                Some(FinishReason::Length) => (
-                    "Model hit token limit".to_string(),
-                    StopType::ModelTokenLimit,
-                ),
-                Some(FinishReason::ContentFilter) => (
-                    "Response blocked by content filter".into(),
-                    StopType::ContentFilter,
-                ),
-                _ => (format!("Response incomplete. {detail}"), StopType::Other),
-            };
-            return Ok(super::stopping(stop_type, message));
+            return Ok(super::stopping(stop.0, stop.1));
         }
-
-        if response.finish_reason == Some(FinishReason::Length) {
-            return store_results_then_stop_on_length(config, &gated_results, env, turn).await;
+        if stop.0 != StopType::Other {
+            return store_results_then_stop(config, &gated_results, env, turn, stop).await;
         }
-
-        // Store the synthesized results (no execution) by routing through the
-        // tool-result storage step with no remaining calls.
+        // The model sees that its calls did not run and can go on. Route the
+        // synthesized results through the storage step with no remaining calls.
         return Ok(Step::Continue(Stage::ToolCalls {
             calls: Vec::new(),
             results: gated_results,
         }));
     }
 
-    let has_dispatchable_calls = !executable_calls.is_empty() || !gated_results.is_empty();
-
-    match response.finish_reason {
-        Some(FinishReason::ToolCalls) => {
-            if has_dispatchable_calls {
-                Ok(Step::Continue(Stage::ToolCalls {
-                    calls: executable_calls,
-                    results: gated_results,
-                }))
-            } else {
-                Ok(Step::Continue(Stage::Ending))
-            }
-        }
-
-        Some(FinishReason::Stop) => Ok(Step::Continue(Stage::Ending)),
-
-        Some(FinishReason::Length) => {
-            // Cut-offs with tool calls were answered and stopped above.
-            debug_assert!(!has_dispatchable_calls);
-            Ok(super::stopping(
-                StopType::ModelTokenLimit,
-                "Model hit token limit",
-            ))
-        }
-
-        Some(FinishReason::ContentFilter) => Ok(super::stopping(
-            StopType::ContentFilter,
-            "Response blocked by content filter",
-        )),
-
-        Some(FinishReason::Error)
-        | Some(FinishReason::Unknown)
-        | Some(FinishReason::Other)
-        | None => {
-            if has_dispatchable_calls {
-                Ok(Step::Continue(Stage::ToolCalls {
-                    calls: executable_calls,
-                    results: gated_results,
-                }))
-            } else {
-                Ok(Step::Continue(Stage::Ending))
-            }
-        }
+    // The calls decide, not the finish reason: some providers report a plain
+    // `stop`, a value of their own or nothing for a reply that calls tools.
+    if executable_calls.is_empty() && gated_results.is_empty() {
+        return Ok(Step::Continue(Stage::Ending));
     }
+    Ok(Step::Continue(Stage::ToolCalls {
+        calls: executable_calls,
+        results: gated_results,
+    }))
 }
 
 /// Transition from ProcessingToolCalls to BeforeLlmCall or WaitingForEvent.
@@ -3999,6 +3992,116 @@ mod tests {
             assert!(results["call_ok"].contains("split the write"));
             assert!(results["call_cut"].contains("INVALID_JSON"));
             assert!(results["call_cut"].contains("split the write"));
+        }
+
+        /// A streamed reply with one valid call and the given finish reason.
+        fn reply_with_call(finish_reason: FinishReason) -> Vec<StreamChunk> {
+            vec![
+                StreamChunk::ToolUseStart {
+                    index: 0,
+                    id: "call_ok".into(),
+                    name: "write_file".into(),
+                },
+                flushed_call(0, "call_ok", r#"{"path":"a.rs","content":"x"}"#, false),
+                StreamChunk::Done { finish_reason },
+            ]
+        }
+
+        /// Gemini and some OpenAI-compatible servers end a reply that calls
+        /// tools with a plain `stop`, a value of their own or none.
+        #[tokio::test]
+        async fn valid_calls_run_when_the_reply_finished_normally() {
+            for finish_reason in [
+                FinishReason::ToolCalls,
+                FinishReason::Stop,
+                FinishReason::Unknown,
+            ] {
+                let (state, ..) = run_streamed_reply(reply_with_call(finish_reason)).await;
+                let Step::Continue(Stage::ToolCalls { calls, results }) = state else {
+                    panic!("{finish_reason:?}: expected tool calls, got {state:?}");
+                };
+                assert_eq!(calls.len(), 1, "{finish_reason:?}");
+                assert!(results.is_empty(), "{finish_reason:?}");
+            }
+        }
+
+        #[tokio::test]
+        async fn a_refused_replys_call_is_answered_and_never_runs() {
+            let (state, _, factory, held) =
+                run_streamed_reply(reply_with_call(FinishReason::ContentFilter)).await;
+            let Step::Continue(Stage::Stopping(Stop { stop_type, .. })) = state else {
+                panic!("expected a stop, got {state:?}");
+            };
+            assert_eq!(stop_type, StopType::ContentFilter);
+            assert!(factory.provider.attempts.lock().unwrap().is_empty());
+            let results: Vec<_> = held.iter().filter(|m| m.has_tool_result()).collect();
+            assert_eq!(results.len(), 1, "the call has its result");
+            assert!(format!("{results:?}").contains("request was declined"));
+        }
+
+        #[tokio::test]
+        async fn a_reply_the_provider_broke_off_runs_no_call() {
+            let (state, ..) = run_streamed_reply(reply_with_call(FinishReason::Other)).await;
+            let Step::Continue(Stage::ToolCalls { calls, results }) = state else {
+                panic!("expected results to store, got {state:?}");
+            };
+            assert!(calls.is_empty(), "{calls:?}");
+            assert_eq!(results.len(), 1);
+            assert!(results[0].is_error);
+        }
+
+        #[tokio::test]
+        async fn finish_reasons_without_calls_complete_or_stop() {
+            for (finish_reason, stop) in [
+                (FinishReason::Stop, None),
+                (FinishReason::ToolCalls, None),
+                (FinishReason::Unknown, None),
+                (FinishReason::Length, Some(StopType::ModelTokenLimit)),
+                (FinishReason::ContentFilter, Some(StopType::ContentFilter)),
+                (FinishReason::Other, Some(StopType::Other)),
+            ] {
+                assert_eq!(
+                    abnormal_stop(Some(finish_reason), Some(ChatOutputStatus::Completed))
+                        .map(|(stop_type, _)| stop_type),
+                    stop,
+                    "{finish_reason:?}"
+                );
+            }
+            assert_eq!(abnormal_stop(None, None), None);
+        }
+
+        /// The provider says that the reply is broken (a strict tool's schema
+        /// was not kept, a malformed call). The request is sent again, and the
+        /// broken reply's call is neither run nor stored.
+        #[tokio::test]
+        async fn an_error_reply_is_discarded_and_requested_again() {
+            let attempt = |chunks: Vec<StreamChunk>| {
+                Ok(chunks.into_iter().map(|chunk| (0, Ok(chunk))).collect())
+            };
+            let step = run_streamed_attempts(vec![
+                attempt(reply_with_call(FinishReason::Error)),
+                attempt(vec![
+                    StreamChunk::Text("done".into()),
+                    StreamChunk::Done {
+                        finish_reason: FinishReason::Stop,
+                    },
+                ]),
+            ])
+            .await
+            .expect("the second reply is good");
+            let Step::Continue(Stage::AfterReply(reply)) = step else {
+                panic!("expected a reply, got {step:?}");
+            };
+            assert_eq!(reply.content, "done");
+            assert!(reply.tool_calls.is_empty());
+
+            let failed = run_streamed_attempts(
+                (0..3)
+                    .map(|_| attempt(reply_with_call(FinishReason::Error)))
+                    .collect(),
+            )
+            .await;
+            assert!(failed.is_err(), "the retry budget ends: {failed:?}");
         }
 
         // ── Anthropic structured streams ────────────────────────────────────
@@ -5776,8 +5879,8 @@ mod tests {
 
         #[tokio::test]
         async fn non_length_incomplete_tool_call_keeps_the_generic_skip_text() {
-            let text = skipped_call_text(Some(FinishReason::ContentFilter), "detail");
-            assert!(text.contains("response was incomplete"));
+            let text = skipped_call_text(None);
+            assert!(text.contains("response is incomplete"));
             assert!(!text.contains("split the write"));
         }
 

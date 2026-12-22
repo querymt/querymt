@@ -650,6 +650,44 @@ async fn reasoning_only_cut_off_passes_no_older_reply_to_the_stop_stage() {
     );
 }
 
+/// Without streaming too, a reply the provider says it failed to produce is
+/// discarded and requested again: its call does not run and is not stored.
+#[tokio::test(start_paused = true)]
+async fn non_streamed_error_reply_is_discarded_and_requested_again() {
+    use querymt::chat::{ChatOutput, FinishReason};
+
+    let mut harness =
+        TestHarness::new_with_tools(vec![], None, vec![provider_tool("update_task")]).await;
+    let call = querymt::ToolCall {
+        id: "call_bad".into(),
+        call_type: "function".into(),
+        function: querymt::FunctionCall {
+            name: "update_task".into(),
+            arguments: "{}".into(),
+        },
+    };
+    let mut replies = vec![
+        ChatOutput::from_projections(
+            None,
+            None,
+            Some(vec![call]),
+            None,
+            Some(FinishReason::Error),
+        ),
+        ChatOutput::from(MockChatResponse::text_only("done")),
+    ]
+    .into_iter();
+    harness
+        .provider_mut()
+        .await
+        .expect_chat_with_tools()
+        .returning(move |_, _| Ok(replies.next().expect("two requests")))
+        .times(2);
+
+    let outcome = harness.run().await;
+    assert!(matches!(outcome, CycleOutcome::Completed), "{outcome:?}");
+}
+
 /// "Prefix is stable after a reload": a Stop-hook continuation is sent to the
 /// model, so a session loaded from storage must contain it at the same place.
 /// Storage is what a reload reads, so the continuation has to be stored.
