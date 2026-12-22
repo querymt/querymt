@@ -30,7 +30,15 @@ use std::sync::{Arc, Mutex};
 /// table) so the same `config_id` can resolve to different providers depending
 /// on which mesh node owns the session. `allow_mesh_fallback` is included so
 /// toggling policy does not reuse a provider built under different routing rules.
-type ProviderCacheEntry = (i64, Option<String>, bool, Arc<dyn LLMProvider>);
+struct ProviderCacheEntry {
+    config_id: i64,
+    provider_node_id: Option<String>,
+    allow_mesh_fallback: bool,
+    /// The provider and model `provider` was built for.
+    provider_name: String,
+    model: String,
+    provider: Arc<dyn LLMProvider>,
+}
 
 /// Lock-free single-entry provider cache.  Reads (every turn) use `ArcSwap::load`,
 /// writes (model switch, mesh fallback toggle) use `ArcSwap::store`.
@@ -493,27 +501,20 @@ impl SessionProvider {
         // Check cache first - lock-free fast path for same config + provider_node_id + fallback policy
         {
             let cache = self.cached_provider.load();
-            if let Some(ref entry) = **cache {
-                let (
-                    ref cached_config_id,
-                    ref cached_provider_node_id,
-                    cached_allow_mesh_fallback,
-                    ref cached_provider,
-                ) = *entry;
-                if *cached_config_id == config.id
-                    && cached_provider_node_id.as_deref() == provider_node_id.as_deref()
-                    && cached_allow_mesh_fallback == allow_mesh_fallback
-                {
-                    log::trace!(
-                        "Provider cache hit for config_id={} ({}:{}) provider_node_id={:?} allow_mesh_fallback={}",
-                        config.id,
-                        config.provider,
-                        config.model,
-                        provider_node_id,
-                        allow_mesh_fallback,
-                    );
-                    return Ok(Arc::clone(cached_provider));
-                }
+            if let Some(ref entry) = **cache
+                && entry.config_id == config.id
+                && entry.provider_node_id.as_deref() == provider_node_id.as_deref()
+                && entry.allow_mesh_fallback == allow_mesh_fallback
+            {
+                log::trace!(
+                    "Provider cache hit for config_id={} ({}:{}) provider_node_id={:?} allow_mesh_fallback={}",
+                    config.id,
+                    config.provider,
+                    config.model,
+                    provider_node_id,
+                    allow_mesh_fallback,
+                );
+                return Ok(Arc::clone(&entry.provider));
             }
         }
 
@@ -534,16 +535,34 @@ impl SessionProvider {
 
         let provider = self.build_provider(req).await?;
 
-        // Update cache - this will drop the old provider if config changed.
-        // For GPU models (llama_cpp), this frees VRAM before loading the new model.
-        self.cached_provider.store(Arc::new(Some((
-            config.id,
-            provider_node_id,
-            allow_mesh_fallback,
-            Arc::clone(&provider),
-        ))));
+        // Update cache - this will drop the old provider if config changed. Another
+        // model of the same provider was already dropped before this one was opened.
+        self.cached_provider
+            .store(Arc::new(Some(ProviderCacheEntry {
+                config_id: config.id,
+                provider_node_id,
+                allow_mesh_fallback,
+                provider_name: config.provider,
+                model: config.model,
+                provider: Arc::clone(&provider),
+            })));
 
         Ok(provider)
+    }
+
+    /// Drop the cached provider when it runs another model of `provider_name`, before
+    /// `model` is opened. A local model (`llama_cpp`) stays in device memory while any
+    /// provider holds it, and the new one is fitted into what is free.
+    fn release_other_model(&self, provider_name: &str, model: &str) {
+        let holds_another = self
+            .cached_provider
+            .load()
+            .as_ref()
+            .as_ref()
+            .is_some_and(|entry| entry.provider_name == provider_name && entry.model != model);
+        if holds_another {
+            self.cached_provider.store(Arc::new(None));
+        }
     }
 
     /// Clear the global provider cache.
@@ -682,6 +701,7 @@ impl SessionProvider {
             }
         };
 
+        self.release_other_model(provider_name, model);
         let factory = binding.factory.clone();
         let resolved_cfg = resolve_provider_config(
             &binding,
@@ -2512,6 +2532,45 @@ mod tests {
         );
         // The second provider was probed itself, not answered from the cache.
         assert_eq!(silent.builds(), 1);
+    }
+
+    /// A local model stays loaded while a provider holds it, so the cached provider lets go
+    /// of its model before another one of the same provider is opened.
+    #[tokio::test]
+    async fn cached_provider_is_dropped_before_another_model_is_opened() {
+        use crate::session::sqlite_storage::SqliteStorage;
+
+        let registry = Arc::new(PluginRegistry::empty());
+        registry.register_static(SlowFactory::new(0, false));
+        let storage = Arc::new(
+            SqliteStorage::connect(":memory:".into())
+                .await
+                .expect("connect test storage"),
+        );
+        let initial = LLMParams::new().provider("slow").model("first");
+        let provider = SessionProvider::new(registry, storage, initial);
+        let session = provider
+            .create_session(None, None, &Default::default())
+            .await
+            .expect("session");
+        let cached = Arc::downgrade(
+            &provider
+                .build_provider_for_session(&session.session().public_id)
+                .await
+                .expect("provider"),
+        );
+
+        provider
+            .build_local_provider_snapshot(ProviderRequest::new("slow", "first"))
+            .await
+            .expect("same model");
+        assert!(cached.upgrade().is_some(), "the same model stays cached");
+
+        provider
+            .build_local_provider_snapshot(ProviderRequest::new("slow", "second"))
+            .await
+            .expect("another model");
+        assert!(cached.upgrade().is_none());
     }
 
     #[tokio::test]

@@ -35,14 +35,25 @@ impl ProviderBuildRequest {
 /// The model a request runs, after the host resolved the name the sender gave.
 #[derive(Debug, Clone, PartialEq)]
 pub struct ResolvedModel {
-    /// The model to authorize, meter and build.
+    /// The model to authorize and meter, and to build unless `params` names
+    /// another `model`.
     pub model: String,
     /// The options to run it with: what the name stands for, with the request's
-    /// own over them.
+    /// own over them. A host that checked the files of a recipe names them here
+    /// by path (`model` too), so that the build fetches nothing.
     pub params: Option<Value>,
     /// Whether the name was a recipe of the host. Its options are complete, so
     /// no host defaults come under them.
     pub recipe: bool,
+}
+
+/// Why the host could not resolve a name.
+#[derive(Debug)]
+pub struct ModelNotResolved<E> {
+    /// The model the name stands for on the host, when it stands for one. Only a
+    /// sender whose grant covers it may be told `error`.
+    pub model: Option<String>,
+    pub error: E,
 }
 
 #[async_trait]
@@ -58,7 +69,7 @@ pub trait RemoteProviderBackend: Send + Sync {
         _provider_name: &str,
         model: &str,
         params: Option<&Value>,
-    ) -> Result<ResolvedModel, Self::Error> {
+    ) -> Result<ResolvedModel, ModelNotResolved<Self::Error>> {
         Ok(ResolvedModel {
             model: model.to_owned(),
             params: params.cloned(),

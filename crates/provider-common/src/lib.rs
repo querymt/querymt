@@ -15,8 +15,8 @@ mod hf_gguf;
 pub use audio::audio_file_mime;
 
 pub use hf_files::{
-    cached_hf_file, cached_hf_file_at, cached_hf_file_in, download_files_with, download_hf_files,
-    hf_cache_root,
+    CachedHfFiles, cached_hf_file, cached_hf_file_at, cached_hf_file_in, cached_hf_files_together,
+    download_files_with, download_hf_files, hf_cache_root,
 };
 
 pub use hf_gguf::{
@@ -655,9 +655,7 @@ pub fn parse_gguf_metadata(filename: &str) -> GgufMetadata {
 /// subfolders. `filename` is the repository-relative path. A split model is listed once, as its
 /// first part.
 pub fn list_cached_hf_gguf_models() -> Result<Vec<CachedGgufModel>, ModelRefError> {
-    let home = dirs::home_dir()
-        .ok_or_else(|| ModelRefError::Invalid("failed to resolve home directory".to_string()))?;
-    list_cached_gguf_models_in(&home.join(".cache").join("huggingface").join("hub"))
+    list_cached_gguf_models_in(&hf_cache_root())
 }
 
 /// [`list_cached_hf_gguf_models`] for the cache directory `root`.

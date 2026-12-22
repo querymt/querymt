@@ -118,6 +118,8 @@ pub struct RecipeOffer {
     pub summary: RecipeSummary,
     /// The variants, selectable as `recipe:<id>@<variant>`.
     pub variants: Vec<RecipeOfferVariant>,
+    /// The first option of the recipe the provider does not accept.
+    pub unsupported_option: Option<String>,
     /// The model the recipe runs: what a peer's grant is judged against.
     pub resolves_to: String,
     /// The context window the recipe sets, when it sets one.
@@ -136,6 +138,8 @@ pub struct RecipeOfferVariant {
     /// As [`RecipeSummary::support`], for the variant's own options.
     pub support: String,
     pub support_reason: Option<String>,
+    /// As [`RecipeOffer::unsupported_option`], for the variant's own options.
+    pub unsupported_option: Option<String>,
 }
 
 /// The pinned provider build of a recipe entry under a host-added provider.

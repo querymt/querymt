@@ -1366,6 +1366,8 @@ extension/ids.rs: enum PortId
 extension/ids.rs: fn impl ExtensionId::new
 extension/ids.rs: struct ExtensionId
 extension/installed.rs: struct InstalledExtensions
+extension/local_models.rs: field struct ResolvedPeerRecipe::model
+extension/local_models.rs: field struct ResolvedPeerRecipe::params
 extension/local_models.rs: fn trait LocalModels::ensure_local_refresh
 extension/local_models.rs: fn trait LocalModels::invalidate_remote
 extension/local_models.rs: fn trait LocalModels::local_recipe_offers_blocking
@@ -1373,6 +1375,7 @@ extension/local_models.rs: fn trait LocalModels::local_snapshot_entries_blocking
 extension/local_models.rs: fn trait LocalModels::provider_accounts
 extension/local_models.rs: fn trait LocalModels::resolve_peer_recipe
 extension/local_models.rs: fn trait LocalModels::subscribe_updates
+extension/local_models.rs: struct ResolvedPeerRecipe
 extension/local_models.rs: trait LocalModels
 extension/member_installer.rs: fn impl MemberBuilder::after_build
 extension/member_installer.rs: fn impl MemberBuilder::config_mut
@@ -1400,7 +1403,7 @@ extension/mod.rs: use env::{ExtensionEnv, ExtensionFactory}
 extension/mod.rs: use error::{ExtensionError, InstallError}
 extension/mod.rs: use ids::{ExtensionId, PortId}
 extension/mod.rs: use installed::InstalledExtensions
-extension/mod.rs: use local_models::LocalModels
+extension/mod.rs: use local_models::{LocalModels, ResolvedPeerRecipe}
 extension/mod.rs: use member_installer::{MemberBuilder, MemberInstaller}
 extension/mod.rs: use member_runtimes::MemberRuntimes
 extension/mod.rs: use model_selection::{

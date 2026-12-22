@@ -809,23 +809,30 @@ pub mod fixtures {
             &self,
             provider: &str,
             model: &str,
-        ) -> Result<Option<LLMParams>, querymt_agent_kernel::error::AgentError> {
-            match model.strip_prefix("recipe:") {
-                None => Ok(None),
-                Some("r") => Ok(Some(
-                    LLMParams::new()
+        ) -> Option<querymt_agent_kernel::extension::ResolvedPeerRecipe> {
+            let (runs, params) = match model.strip_prefix("recipe:")? {
+                "r" => (
+                    Some("hf:o/r:m.gguf".to_string()),
+                    Ok(LLMParams::new()
                         .provider(provider)
                         .model("hf:o/r:m.gguf")
                         .temperature(0.5)
-                        .parameter("n_ctx", 65536),
-                )),
-                Some(id) => Err(
-                    querymt_agent_kernel::error::AgentError::ModelSelectionRejected {
-                        message: format!("no recipe with the id `{id}`"),
-                        data: serde_json::json!({"error": "recipe_unknown", "recipe": id}),
-                    },
+                        .parameter("n_ctx", 65536)),
                 ),
-            }
+                id => (
+                    None,
+                    Err(
+                        querymt_agent_kernel::error::AgentError::ModelSelectionRejected {
+                            message: format!("no recipe with the id `{id}`"),
+                            data: serde_json::json!({"error": "recipe_unknown", "recipe": id}),
+                        },
+                    ),
+                ),
+            };
+            Some(querymt_agent_kernel::extension::ResolvedPeerRecipe {
+                model: runs,
+                params,
+            })
         }
     }
 

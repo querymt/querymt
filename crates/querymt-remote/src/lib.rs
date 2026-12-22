@@ -94,7 +94,9 @@ pub use mesh_state::{
 };
 pub use names::{NODE_MANAGER, event_relay, node_manager_for_peer, provider_host, session};
 pub use node_id::NodeId;
-pub use provider_backend::{ProviderBuildRequest, RemoteProviderBackend, ResolvedModel};
+pub use provider_backend::{
+    ModelNotResolved, ProviderBuildRequest, RemoteProviderBackend, ResolvedModel,
+};
 pub use provider_backend_helpers::{
     ClosureProviderBackend, ModelAllowlistBackend, RegistryProviderBackend, StaticCatalogBackend,
     StaticProviderBackend,
@@ -105,7 +107,7 @@ pub use provider_catalog::{
 };
 pub use provider_catalog::{
     PeerRecipe, PeerRecipeVariant, ProviderCatalogBackend, ProviderCatalogEntry,
-    ProviderCatalogNodeInfo, ProviderCatalogSnapshot,
+    ProviderCatalogNodeInfo, ProviderCatalogSnapshot, RECIPE_MODEL_PREFIX, parse_recipe_model,
 };
 pub use provider_client::RemoteProviderClientConfig;
 pub use provider_client_runtime::{

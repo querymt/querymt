@@ -537,11 +537,7 @@ pub(crate) fn check_recipe_entry(
     provider: &str,
     model: &str,
 ) -> Result<(), querymt_agent_kernel::error::AgentError> {
-    let selector = model.strip_prefix("recipe:").unwrap_or(model);
-    let (id, variant) = match selector.split_once('@') {
-        Some((id, variant)) => (id, Some(variant)),
-        None => (selector, None),
-    };
+    let (id, variant) = querymt_remote::parse_recipe_model(model).unwrap_or((model, None));
     let label = snapshot.node.node_label.as_deref();
     let name = label.unwrap_or(node);
     let reject = |code: &str, message: String, data: serde_json::Value| {
@@ -571,15 +567,25 @@ pub(crate) fn check_recipe_entry(
         ));
     }
     // A variant is judged by its own options, which may differ in what the provider supports.
-    let (support, reason) = found.map_or((&recipe.support, &recipe.support_reason), |v| {
-        (&v.support, &v.support_reason)
-    });
+    let (support, reason, option) = found.map_or(
+        (
+            &recipe.support,
+            &recipe.support_reason,
+            &recipe.unsupported_option,
+        ),
+        |v| (&v.support, &v.support_reason, &v.unsupported_option),
+    );
     if support == "unsupported" {
-        let option = reason.clone().unwrap_or_default();
+        let reason = reason.as_deref().unwrap_or_default();
+        let mut data = serde_json::json!({"recipe": id});
+        // A peer that predates the field names the option in its reason only.
+        if let Some(option) = option {
+            data["option"] = option.as_str().into();
+        }
         return Err(reject(
             "recipe_not_supported",
-            format!("the provider on {name} does not support recipe `{id}`: {option}"),
-            serde_json::json!({"recipe": id, "option": option}),
+            format!("the provider on {name} does not support recipe `{id}`: {reason}"),
+            data,
         ));
     }
     if !recipe.ready {
@@ -600,6 +606,8 @@ mod peer_recipe_tests {
         ProviderCatalogSnapshot,
     };
 
+    const REASON: &str = "this provider has no option `dspark_window`";
+
     fn snapshot(ready: bool, support: &str) -> ProviderCatalogSnapshot {
         ProviderCatalogSnapshot {
             node: ProviderCatalogNodeInfo {
@@ -617,12 +625,15 @@ mod peer_recipe_tests {
                     title: "R".into(),
                     ready,
                     support: support.into(),
-                    support_reason: (support == "unsupported").then(|| "dspark_window".into()),
+                    support_reason: (support == "unsupported").then(|| REASON.into()),
+                    unsupported_option: (support == "unsupported").then(|| "dspark_window".into()),
                     variants: vec![PeerRecipeVariant {
                         id: "fast".into(),
                         name: "Fast".into(),
                         support: support.into(),
-                        support_reason: (support == "unsupported").then(|| "dspark_window".into()),
+                        support_reason: (support == "unsupported").then(|| REASON.into()),
+                        unsupported_option: (support == "unsupported")
+                            .then(|| "dspark_window".into()),
                     }],
                     ..Default::default()
                 }),
@@ -698,7 +709,7 @@ mod peer_recipe_tests {
         let mut only_base = snapshot(true, "supported");
         let variant = &mut only_base.providers[0].recipe.as_mut().unwrap().variants[0];
         variant.support = "unsupported".into();
-        variant.support_reason = Some("speculative".into());
+        variant.unsupported_option = Some("speculative".into());
         assert!(check_recipe_entry(&only_base, "n", "llama_cpp", "recipe:r").is_ok());
         let d = data(check_recipe_entry(
             &only_base,

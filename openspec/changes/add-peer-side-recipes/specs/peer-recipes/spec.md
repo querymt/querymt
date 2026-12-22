@@ -83,6 +83,15 @@ A request for a recipe SHALL be decided by the sender's grant for the model the 
 - **WHEN** the peer requests a chat with the recipe
 - **THEN** the request is refused with an access error and nothing is loaded
 
+#### Scenario: Recipe retargeted to a model outside the grant
+- **GIVEN** a grant that covers the model a recipe ran before it was edited, and not the one it runs now, whose files are missing
+- **WHEN** the peer requests a chat with the recipe
+- **THEN** the request is refused with an access error that does not say why the recipe does not resolve
+
+#### Scenario: Model no longer shared while a request runs
+- **WHEN** a model leaves the node's catalog while a peer's request for it runs
+- **THEN** the request completes, and a new request for the model is refused
+
 ### Requirement: A peer's recipe that cannot be used fails with a reason
 Selecting a peer's recipe for a session, and a chat request for one, SHALL fail with the error a local selection would give: `recipe_unknown`, `recipe_variant_unknown` (listing the variants), `recipe_not_downloaded`, `recipe_not_supported` (naming the option) or `provider_not_trusted`. The error SHALL name the node. The session's model SHALL stay unchanged and no download SHALL start.
 
@@ -102,6 +111,16 @@ A request from another node SHALL NOT download files, save, replace, trust or re
 - **WHEN** a client selects a peer's recipe whose files are missing
 - **THEN** no download starts on the peer
 
+#### Scenario: File removed after the recipe was checked
+- **GIVEN** a peer's request for a ready recipe that the node has resolved
+- **WHEN** a file of the recipe is gone before the provider opens it
+- **THEN** the request fails with `error = "recipe_not_downloaded"`, and nothing is downloaded
+
+#### Scenario: Recipe without a projector
+- **GIVEN** a ready recipe that names no projector and does not set `text_only`
+- **WHEN** a peer requests a chat with it
+- **THEN** it runs with a projector cached beside the model, or as text only, and nothing is asked from the repository
+
 #### Scenario: Recipe management from another node
 - **WHEN** a peer asks the node to add, remove, download or trust a recipe
 - **THEN** the node has no such request for peers and changes nothing
@@ -113,6 +132,11 @@ A client's model list SHALL show a peer's recipe entries under the peer's name, 
 - **GIVEN** a peer `workstation` with a ready recipe `qwen4-q4`
 - **WHEN** the user opens the model picker
 - **THEN** a row for `qwen4-q4` names `workstation`, says it is ready, and can be picked
+
+#### Scenario: Variant of a peer's recipe
+- **GIVEN** a peer's ready recipe with variant `fast`
+- **WHEN** the user picks `fast` on the recipe's row, or in the list of its variants
+- **THEN** the session's model becomes `recipe:<id>@fast` on that node
 
 #### Scenario: Peer's recipe that is not ready
 - **GIVEN** a peer's recipe whose files are missing there

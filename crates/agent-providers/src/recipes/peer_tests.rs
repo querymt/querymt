@@ -8,7 +8,24 @@ use serde_json::json;
 use super::select_tests::{Fx, ready};
 use super::test_support::*;
 use super::*;
-use crate::ext_recipes::resolve_peer_recipe;
+
+/// What a peer's request for `model` runs with, or why it is refused.
+async fn resolve_peer_recipe(
+    config: &querymt_agent_kernel::agent::agent_config::KernelContext,
+    provider: &str,
+    model: &str,
+) -> Result<Option<LLMParams>, AgentError> {
+    crate::ext_recipes::resolve_peer_recipe(config, provider, model)
+        .map(|resolved| resolved.params)
+        .transpose()
+}
+
+/// The path of `file` in the cache of `f`, as [`cache_file`] puts it there.
+fn cached(f: &Fixture, file: &str) -> String {
+    let repo = format!("models--{}", REPO.replace('/', "--"));
+    let path = f.cache.path().join(repo).join("snapshots/abc").join(file);
+    path.to_str().unwrap().to_string()
+}
 
 async fn offers(l: &Listing) -> Vec<RecipeOffer> {
     crate::model_registry::enumerate_local_catalog(&l.config)
@@ -132,10 +149,63 @@ async fn a_recipe_resolves_to_its_model_and_options() {
         .await
         .unwrap()
         .expect("a recipe");
-    assert_eq!(resolved.model, Some(weights()));
+    assert_eq!(resolved.model, Some(cached(&f.fixture, "m.gguf")));
     let custom = resolved.custom.expect("the recipe's options");
     assert_eq!(custom["n_ctx"], json!(131072));
     assert_eq!(custom["kv_cache_type_k"], json!("q8_0"));
+}
+
+/// Every file is named by its path, so the build has nothing to fetch, and the grant is still
+/// judged by the model's reference.
+#[tokio::test]
+async fn a_peers_recipe_names_its_files_by_path() {
+    let f = Fx::new().await;
+    let hf = |file: &str| format!("hf:{REPO}:{file}");
+    let extra = format!(
+        "mmproj = \"{}\"\ndraft = \"{}\"\n[config]\nspeculative = {{ type = \"mtp\" }}\n",
+        hf("mmproj-F16.gguf"),
+        hf("d.gguf")
+    );
+    save(&f.fixture, "r", "m.gguf", &extra);
+    for file in ["m.gguf", "mmproj-F16.gguf", "d.gguf"] {
+        cache_file(&f.fixture, file);
+    }
+    let resolved =
+        crate::ext_recipes::resolve_peer_recipe(&f.config, "llama_cpp", "recipe:r").unwrap();
+    assert_eq!(resolved.model, Some(weights()));
+    let params = resolved.params.unwrap();
+    assert_eq!(params.model, Some(cached(&f.fixture, "m.gguf")));
+    let custom = params.custom.unwrap();
+    assert_eq!(
+        custom["mmproj_path"],
+        json!(cached(&f.fixture, "mmproj-F16.gguf"))
+    );
+    assert_eq!(
+        custom["speculative"]["model"],
+        json!(cached(&f.fixture, "d.gguf"))
+    );
+}
+
+/// A recipe that names no projector uses the one that is cached beside the model, and else runs
+/// as text only instead of looking for one.
+#[tokio::test]
+async fn a_peers_recipe_without_a_projector_looks_for_none_on_the_hub() {
+    let f = Fx::new().await;
+    ready(&f, "r", "");
+    let options = || async {
+        let resolved = resolve_peer_recipe(&f.config, "llama_cpp", "recipe:r").await;
+        resolved.unwrap().unwrap().custom.unwrap()
+    };
+    let text = options().await;
+    assert_eq!(text["text_only"], json!(true));
+    assert!(!text.contains_key("mmproj_path"));
+    cache_file(&f.fixture, "mmproj-F16.gguf");
+    let vision = options().await;
+    assert_eq!(
+        vision["mmproj_path"],
+        json!(cached(&f.fixture, "mmproj-F16.gguf"))
+    );
+    assert!(!vision.contains_key("text_only"));
 }
 
 #[tokio::test]
@@ -155,7 +225,7 @@ async fn a_peer_gets_the_options_of_the_variant_it_names() {
         .await
         .unwrap()
         .unwrap();
-    assert_eq!(variant.model, Some(weights()));
+    assert_eq!(variant.model, Some(cached(&f.fixture, "m.gguf")));
     assert_eq!(variant.custom.unwrap()["enable_thinking"], json!(false));
 }
 
@@ -326,6 +396,11 @@ async fn an_offer_judges_each_variant_by_its_own_options() {
     let offer = offers.iter().find(|o| o.summary.id == "r").unwrap();
     assert_eq!(offer.summary.support, "supported");
     assert_eq!(offer.variants[0].support, "unsupported");
+    assert_eq!(offer.unsupported_option, None);
+    assert_eq!(
+        offer.variants[0].unsupported_option.as_deref(),
+        Some("dspark_window")
+    );
     assert_eq!(
         offer.variants[0].support_reason.as_deref(),
         Some("this provider has no option `dspark_window`")

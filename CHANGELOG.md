@@ -33,7 +33,8 @@
   the serving node resolves `recipe:<id>[@<variant>]` itself, under the
   peer's grant and quota for the model the recipe resolves to. Nothing is
   downloaded, trusted or changed on a peer: a recipe that is not ready there
-  reads "Not downloaded on <node>". Old and new nodes interoperate (the catalog
+  reads "Not downloaded on <node>". In QueryMT Desktop a recipe, your own or a
+  peer's, is one row with its variants as buttons. Old and new nodes interoperate (the catalog
   key is optional). See `docs/docs/core/recipes.md` and
   `docs/docs/agent/mesh.md`.
 - **llama.cpp provider: `moe_cache_fit`.** `moe_cache_fit = true` (llama.cpp
@@ -715,6 +716,34 @@
 
 ### Fixed
 
+- **Mesh: a refresh of the model list no longer ends a peer's request.** Adding
+  a recipe or finishing a download emptied the node's catalog until every
+  provider was listed again, and requests of peers were refused meanwhile, also
+  ones whose answer was finished and counted against the quota. The last list is
+  kept until the new one is there, and the catalog decides only whether a request
+  starts: a model that is no longer shared does not stop a running request,
+  revoking the grant does.
+- **Mesh: a peer's request for a recipe downloads nothing.** The serving node
+  opens the recipe's cached files by path. Before, a recipe without `revision`
+  could fetch a newer file, and one without `mmproj` or `text_only` a projector.
+  Such a recipe now uses a cached projector or runs as text only for a peer.
+- **Mesh: why a recipe cannot be used is told by the model it runs now**, not by
+  the catalog, which could describe the recipe before an edit. A peer whose
+  grant does not cover the model gets `mesh_access_denied`.
+- **Recipes: `HF_HUB_CACHE`, `HF_HOME` and `XDG_CACHE_HOME` are followed** when
+  looking for cached models and recipe files, as when downloading them. Before,
+  a downloaded recipe could stay "not downloaded".
+- **Recipes: `option` of `recipe_not_supported` is the option's name** for a
+  peer's recipe too. A peer that predates this sends none, and `option` is then
+  left out.
+- **llama.cpp: a model loaded after another one is fitted to the memory the
+  other one frees.** A running node (a mesh peer serving your requests, or a
+  desktop agent) kept the previous model loaded while it fitted the next one, so
+  switching models could leave the new one with the smallest context
+  (`n_ctx = 4096`) until the process was restarted. The previous model is now
+  released first. If a request still holds it, the new model is fitted beside it
+  and fitted again on a later use, once the memory is free. A new model that
+  fails to load no longer leaves the previous one loaded.
 - **Mesh: the first request to a model that is not loaded on the remote node no
   longer fails.** The node that serves a model loads it while it answers the
   contract handshake and the start of a stream, which can take far longer than

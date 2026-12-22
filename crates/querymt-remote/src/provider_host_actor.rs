@@ -352,7 +352,7 @@ impl Message<GuardedStreamStart> for ProviderHostActor {
                     // Ends before anything is reserved or accepted, so the
                     // caller can send the same request again.
                     let provider =
-                        within_load_slice(&peer, policy.prepare(&peer, request, &call, id)).await?;
+                        within_load_slice(&peer, policy.prepare(&peer, access.clone(), request, &call, id)).await?;
                     let reservation = provider.reserve(&call).await.map_err(policy_error)?;
                     Ok::<_, RemoteProviderHostError>((provider, reservation))
                 } => result?,

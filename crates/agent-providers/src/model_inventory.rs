@@ -497,9 +497,9 @@ impl ModelInventory {
         handle
     }
 
-    /// Invalidate local cache and trigger refresh
+    /// Mark local data stale and refresh without hiding the last-known-good catalog: peers are
+    /// served from it, and an empty one would refuse them every model until the refresh ends.
     pub async fn invalidate_local(&self) {
-        self.store_local(LocalCatalog::default());
         {
             let mut state = self.inner.refresh_state.lock().await;
             state.local_updated_at = None;
@@ -1476,6 +1476,28 @@ mod tests {
         let (_, models, meta) = inventory.refresh_snapshot(true).await;
         assert_eq!(models.len(), 1);
         assert!(meta.provider_errors.is_empty());
+    }
+
+    /// Peers are served from the local snapshot, so it stays until the refresh replaces it.
+    #[tokio::test]
+    async fn invalidating_the_local_models_keeps_the_last_ones_until_the_refresh_ends() {
+        let (config, fixture, _dir) = catalog_fixture::CatalogFixture::config().await;
+        let inventory = ModelInventory::new(config);
+        inventory.refresh_snapshot(true).await;
+        let ids = || -> Vec<String> {
+            let models = inventory.local_snapshot_entries_blocking();
+            models.into_iter().map(|entry| entry.id).collect()
+        };
+        let before = ids();
+        assert_eq!(before.len(), 1);
+        let (captured, release) = fixture.pause_next_listing();
+        fixture.set_models(&["new-model"]);
+        inventory.invalidate_local().await;
+        captured.await.unwrap();
+        assert_eq!(ids(), before);
+        release.send(()).unwrap();
+        inventory.refresh_snapshot(true).await;
+        assert_eq!(ids(), ["fixture/new-model"]);
     }
 
     #[tokio::test]

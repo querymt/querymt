@@ -8,10 +8,10 @@ use crate::{
     DownloadProgress, DownloadStatus, HfFileRef, ModelRefError, ProgressCallback, download_hf_file,
 };
 
-/// The Hugging Face cache directory (`~/.cache/huggingface/hub`), the one
-/// [`crate::list_cached_hf_gguf_models`] reads.
-pub fn hf_cache_root() -> Option<PathBuf> {
-    dirs::home_dir().map(|home| home.join(".cache").join("huggingface").join("hub"))
+/// The Hugging Face cache directory, the one files are downloaded to: `HF_HUB_CACHE`, else
+/// `hub` in `HF_HOME`, else `~/.cache/huggingface/hub` (or under `XDG_CACHE_HOME`).
+pub fn hf_cache_root() -> PathBuf {
+    hf_hub::resolve_cache_dir()
 }
 
 /// The cached file `file` of repository `repo` in the cache directory `root`, in any snapshot.
@@ -32,7 +32,7 @@ pub fn cached_hf_file_in(root: &Path, repo: &str, file: &str) -> Option<PathBuf>
 
 /// [`cached_hf_file_in`] for the default cache directory.
 pub fn cached_hf_file(repo: &str, file: &str) -> Option<PathBuf> {
-    cached_hf_file_in(&hf_cache_root()?, repo, file)
+    cached_hf_file_in(&hf_cache_root(), repo, file)
 }
 
 /// The cached file `file` of repository `repo` in the cache directory `root` at `revision`: in the
@@ -87,6 +87,50 @@ pub(crate) fn cached_commit(root: &Path, repo: &str, revision: &str) -> Option<S
     Some(commit.to_string())
 }
 
+/// Files of one repository that are cached together in one snapshot.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CachedHfFiles {
+    /// The path of each file that was asked for, in that order.
+    pub files: Vec<PathBuf>,
+    /// The projector the same snapshot holds, picked as
+    /// [`crate::discover_mmproj_in_hf_repo`] picks one.
+    pub mmproj: Option<PathBuf>,
+}
+
+/// `files` of repository `repo` in the cache directory `root`, all from one snapshot: that of
+/// `revision`, or without one that of `main` (what a download would give), else any that has
+/// them all. `None` when no such snapshot does. Nothing asks the Hub.
+pub fn cached_hf_files_together(
+    root: &Path,
+    repo: &str,
+    files: &[String],
+    revision: Option<&str>,
+) -> Option<CachedHfFiles> {
+    let mut snapshots: Vec<PathBuf> = snapshot_dir(root, repo, revision.unwrap_or("main"))
+        .into_iter()
+        .collect();
+    if revision.is_none() {
+        let mut others: Vec<PathBuf> = std::fs::read_dir(repo_dir(root, repo).join("snapshots"))
+            .into_iter()
+            .flatten()
+            .flatten()
+            .map(|snapshot| snapshot.path())
+            .collect();
+        others.sort();
+        snapshots.extend(others.into_iter().rev());
+    }
+    snapshots.into_iter().find_map(|dir| {
+        let paths: Vec<PathBuf> = files.iter().map(|file| dir.join(file)).collect();
+        paths
+            .iter()
+            .all(|path| path.is_file())
+            .then(|| CachedHfFiles {
+                files: paths,
+                mmproj: crate::pick_mmproj(files_in(&dir)).map(|file| dir.join(file)),
+            })
+    })
+}
+
 /// Repository-relative paths of the files in the cached snapshot of `revision` (`main` when
 /// `None`). Empty when that snapshot is not cached.
 pub(crate) fn cached_snapshot_files(
@@ -94,6 +138,13 @@ pub(crate) fn cached_snapshot_files(
     repo: &str,
     revision: Option<&str>,
 ) -> Vec<String> {
+    snapshot_dir(root, repo, revision.unwrap_or("main"))
+        .map(|dir| files_in(&dir))
+        .unwrap_or_default()
+}
+
+/// Paths of the files under the snapshot directory `dir`, relative to it, sorted.
+fn files_in(dir: &Path) -> Vec<String> {
     fn walk(dir: &Path, prefix: &str, out: &mut Vec<String>) {
         for entry in std::fs::read_dir(dir).into_iter().flatten().flatten() {
             let name = entry.file_name().to_string_lossy().into_owned();
@@ -107,9 +158,7 @@ pub(crate) fn cached_snapshot_files(
         }
     }
     let mut files = Vec::new();
-    if let Some(dir) = snapshot_dir(root, repo, revision.unwrap_or("main")) {
-        walk(&dir, "", &mut files);
-    }
+    walk(dir, "", &mut files);
     files.sort();
     files
 }
@@ -534,5 +583,58 @@ mod tests {
         assert_eq!(files(Some(pinned)), ["m.gguf"]);
         assert_eq!(files(None), ["m.gguf", "mmproj-BF16.gguf"]);
         assert!(files(Some("v2")).is_empty());
+    }
+
+    #[test]
+    fn files_cached_together_come_from_one_snapshot() {
+        let main = "29b3d2c34632b7d5f2df1a915c00cba1657d00b2";
+        let other = "f0dd5a0f81302c37277e463196ef0f0fe71d331e";
+        let root = tempfile::tempdir().unwrap();
+        let repo = root.path().join("models--o--r");
+        let cache = |commit: &str, file: &str| {
+            let dir = repo.join("snapshots").join(commit);
+            std::fs::create_dir_all(&dir).unwrap();
+            std::fs::write(dir.join(file), b"x").unwrap();
+        };
+        std::fs::create_dir_all(repo.join("refs")).unwrap();
+        std::fs::write(repo.join("refs/main"), main).unwrap();
+        let files = ["a.gguf".to_string(), "b.gguf".to_string()];
+        let found = |revision| cached_hf_files_together(root.path(), "o/r", &files, revision);
+
+        cache(main, "a.gguf");
+        cache(other, "b.gguf");
+        assert_eq!(found(None), None, "one part in each snapshot is no model");
+        cache(other, "a.gguf");
+        let any = found(None).expect("another snapshot has both");
+        assert!(
+            any.files
+                .iter()
+                .all(|path| path.starts_with(repo.join("snapshots").join(other)))
+        );
+        assert_eq!(any.mmproj, None);
+        assert_eq!(
+            found(Some(main)),
+            None,
+            "a revision reads only its own snapshot"
+        );
+        cache(main, "b.gguf");
+        cache(main, "mmproj-F16.gguf");
+        let main_dir = repo.join("snapshots").join(main);
+        let preferred = found(None).unwrap();
+        assert_eq!(
+            preferred.files[0],
+            main_dir.join("a.gguf"),
+            "main comes first"
+        );
+        assert_eq!(preferred.mmproj, Some(main_dir.join("mmproj-F16.gguf")));
+    }
+
+    /// Files are looked for where they are downloaded to, also when the environment moves it.
+    #[test]
+    fn the_cache_root_is_the_download_directory() {
+        let dir = tempfile::tempdir().unwrap();
+        // SAFETY: nextest runs each test in its own process.
+        unsafe { std::env::set_var("HF_HUB_CACHE", dir.path()) };
+        assert_eq!(hf_cache_root(), dir.path());
     }
 }

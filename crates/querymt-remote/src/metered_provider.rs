@@ -15,7 +15,6 @@ use querymt::embedding::EmbeddingProvider;
 use querymt::error::{LLMError, ProviderErrorKind, ProviderFailure};
 use uuid::Uuid;
 
-use crate::ProviderCatalogBackend;
 use crate::peer_access::quota::{
     AttemptUsage, DispatchedAttempt, QuotaAttempt, QuotaError, QuotaEstimate, QuotaStore,
     ReservedAttempt, StreamMeter,
@@ -31,20 +30,21 @@ pub(crate) struct MeteredAccess {
     peer: PeerGrantKey,
     provider: String,
     model: String,
-    // Direct calls require an advertised binding. Hosted turns instead require session access.
-    catalog: Option<Arc<dyn ProviderCatalogBackend>>,
-    /// The sender named a recipe. Only then does a recipe entry admit the model:
-    /// resolving checked its files, which a request for the bare weights does not.
-    recipe: bool,
+    /// A hosted turn, which also requires session access.
+    hosted: bool,
 }
 
 impl MeteredAccess {
+    /// Admit a direct request: the grant covers the model and the node's catalog
+    /// advertises it. The catalog is asked only here. What a request that was
+    /// admitted still depends on is the grant, so a model that is no longer
+    /// shared, or a catalog being rebuilt, does not end a running one.
     #[cfg(feature = "kameo-mesh")]
     pub(crate) fn direct(
         store: Arc<dyn QuotaStore>,
         peer: &crate::mesh_ingress::PeerRequest,
         request: &crate::ProviderBuildRequest,
-        catalog: Arc<dyn ProviderCatalogBackend>,
+        catalog: &dyn crate::ProviderCatalogBackend,
     ) -> Result<Self, LLMError> {
         let grant = peer.grant().ok_or_else(denied)?;
         let access = Self {
@@ -52,10 +52,28 @@ impl MeteredAccess {
             peer: peer.key().clone(),
             provider: request.provider_name.clone(),
             model: request.model.clone(),
-            catalog: Some(catalog),
-            recipe: request.recipe,
+            hosted: false,
         };
         access.check_grant(grant)?;
+        let advertised = catalog.snapshot().providers.iter().any(|entry| {
+            entry.provider == access.provider
+                && match &entry.recipe {
+                    // A recipe entry advertises the model it resolves to, for a
+                    // request that named the recipe (resolving checked its files,
+                    // which a request for the bare weights does not), and only
+                    // while its files are on this node. Its id is not a model.
+                    Some(recipe) => {
+                        request.recipe && recipe.ready && recipe.resolves_to == access.model
+                    }
+                    None => {
+                        entry.model.as_deref() == Some(access.model.as_str())
+                            || (entry.model.is_none() && *grant == PeerGrant::Full)
+                    }
+                }
+        });
+        if !advertised {
+            return Err(not_shared());
+        }
         Ok(access)
     }
 
@@ -67,7 +85,7 @@ impl MeteredAccess {
 
     pub(crate) async fn check(&self) -> Result<(), LLMError> {
         let state = self.store.grant(&self.peer).await.map_err(|error| {
-            if self.catalog.is_none() {
+            if self.hosted {
                 return denied();
             }
             tracing::warn!(%error, "mesh provider policy read failed");
@@ -82,33 +100,9 @@ impl MeteredAccess {
 
     fn check_grant(&self, grant: &PeerGrant) -> Result<(), LLMError> {
         let allowed = grant.allows_model(&self.provider, &self.model);
-        match &self.catalog {
-            Some(catalog)
-                if !allowed
-                    || !catalog.snapshot().providers.iter().any(|entry| {
-                        entry.provider == self.provider
-                            && match &entry.recipe {
-                                // A recipe entry advertises the model it resolves to, for a
-                                // request that named the recipe, and only while its files are
-                                // on this node: weights that are not here would be downloaded
-                                // by the build. Its id is not a model.
-                                Some(recipe) => {
-                                    self.recipe && recipe.ready && recipe.resolves_to == self.model
-                                }
-                                None => {
-                                    entry.model.as_deref() == Some(self.model.as_str())
-                                        || (entry.model.is_none() && *grant == PeerGrant::Full)
-                                }
-                            }
-                    }) =>
-            {
-                Err(failure(
-                    ProviderErrorKind::Authentication,
-                    "mesh_access_denied",
-                    "provider or model is not shared",
-                ))
-            }
-            None if !allowed || !grant.allows_sessions() => Err(denied()),
+        match self.hosted {
+            true if !allowed || !grant.allows_sessions() => Err(denied()),
+            false if !allowed => Err(not_shared()),
             _ => Ok(()),
         }
     }
@@ -157,8 +151,7 @@ impl MeteredProvider {
                 peer,
                 provider,
                 model,
-                catalog: None,
-                recipe: false,
+                hosted: true,
             },
             estimate: Arc::new(estimate),
             #[cfg(feature = "kameo-mesh")]
@@ -302,6 +295,14 @@ impl MeteredProvider {
 
 fn denied() -> LLMError {
     QuotaError::Denied.into_provider_error()
+}
+
+fn not_shared() -> LLMError {
+    failure(
+        ProviderErrorKind::Authentication,
+        "mesh_access_denied",
+        "provider or model is not shared",
+    )
 }
 
 fn failure(kind: ProviderErrorKind, code: &str, message: &str) -> LLMError {

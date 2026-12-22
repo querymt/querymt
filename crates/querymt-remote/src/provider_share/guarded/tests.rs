@@ -314,13 +314,13 @@ impl RemoteProviderBackend for Backend {
     }
 
     /// `recipe:r` runs `hf:o/r:m.gguf` with the recipe's options, under the
-    /// request's own; `recipe:gone` does not resolve.
+    /// request's own; `recipe:gone` and `recipe:moved` do not resolve.
     async fn resolve_model(
         &self,
         _: &str,
         model: &str,
         params: Option<&Value>,
-    ) -> Result<crate::ResolvedModel, Self::Error> {
+    ) -> Result<crate::ResolvedModel, crate::ModelNotResolved<Self::Error>> {
         self.resolved.lock().push(model.to_owned());
         match model {
             "recipe:r" => {
@@ -334,11 +334,23 @@ impl RemoteProviderBackend for Backend {
                     recipe: true,
                 })
             }
-            "recipe:gone" => Err(failure(
-                ProviderErrorKind::InvalidRequest,
-                "recipe_unknown",
-                "no recipe with the id `gone`",
-            )),
+            "recipe:gone" => Err(crate::ModelNotResolved {
+                model: None,
+                error: failure(
+                    ProviderErrorKind::InvalidRequest,
+                    "recipe_unknown",
+                    "no recipe with the id `gone`",
+                ),
+            }),
+            // A recipe that now runs `hf:o/new:m.gguf`, whose files are missing.
+            "recipe:moved" => Err(crate::ModelNotResolved {
+                model: Some("hf:o/new:m.gguf".into()),
+                error: failure(
+                    ProviderErrorKind::InvalidRequest,
+                    "recipe_not_downloaded",
+                    "the files of recipe `moved` are not downloaded",
+                ),
+            }),
             _ => Ok(crate::ResolvedModel {
                 model: model.to_owned(),
                 params: params.cloned(),
@@ -2859,7 +2871,6 @@ async fn a_recipe_chat_is_refused_when_the_grant_lists_only_its_id_or_not_its_pr
         .await
         .unwrap_err();
         assert_eq!(code(refused), "mesh_access_denied");
-        assert!(backend.resolved.lock().is_empty(), "nothing was looked up");
         assert!(backend.builds.lock().is_empty(), "nothing was built");
         assert!(store.attempts.lock().is_empty());
     }
@@ -2894,6 +2905,94 @@ async fn a_recipe_that_does_not_resolve_tells_only_a_sender_that_reaches_the_pro
     // For a sender outside the provider nothing is resolved, so nothing is looked up or loaded.
     assert!(outsider_backend.resolved.lock().is_empty());
     assert!(outsider_backend.builds.lock().is_empty());
+}
+
+/// The grant is judged by what the recipe runs now, not by a catalog that describes an earlier
+/// model or, while it is rebuilt, nothing.
+#[tokio::test]
+async fn why_a_recipe_does_not_resolve_is_told_by_the_model_it_runs_now() {
+    let stale = vec![recipe_entry("fixture", "moved", WEIGHTS)];
+    for (catalog, grant, expected) in [
+        (stale.clone(), WEIGHTS, "mesh_access_denied"),
+        (vec![], WEIGHTS, "mesh_access_denied"),
+        (stale, "hf:o/new:m.gguf", "recipe_not_downloaded"),
+    ] {
+        let (router, _host, peer, _catalog, provider, _backend, _store, _actor) =
+            recipe_host_with(custom("fixture", &[grant]), catalog).await;
+        let error = ask::<ProviderHostActor, _, ProviderChatResponse, RemoteProviderHostError>(
+            &router,
+            peer,
+            provider,
+            &recipe_chat("recipe:moved", None),
+        )
+        .await
+        .unwrap_err();
+        assert_eq!(code(error), expected, "grant for {grant}");
+    }
+}
+
+/// A catalog that lists its models once and is empty from then on.
+struct EmptiedCatalog(Mutex<Option<ProviderCatalogSnapshot>>);
+
+impl ProviderCatalogBackend for EmptiedCatalog {
+    fn snapshot(&self) -> ProviderCatalogSnapshot {
+        self.0.lock().take().unwrap_or(ProviderCatalogSnapshot {
+            node: crate::ProviderCatalogNodeInfo {
+                node_id: String::new(),
+                node_label: None,
+                capabilities: vec![],
+            },
+            providers: vec![],
+        })
+    }
+}
+
+/// The catalog admits a request; a model that is no longer listed does not end it.
+#[tokio::test]
+async fn a_running_request_survives_its_model_leaving_the_catalog() {
+    let (host, peer) = (PeerId::random(), PeerId::random());
+    let store = Arc::new(Store::default());
+    store
+        .replace_grant(&key(host, peer), Uuid::nil(), custom("fixture", &[WEIGHTS]))
+        .await
+        .unwrap();
+    let mut listed = EmptiedCatalog(Mutex::new(None)).snapshot();
+    listed.providers = vec![recipe_entry("fixture", "r", WEIGHTS)];
+    let router = Arc::new(InboundRouter::new(host, store.clone()));
+    let backend = Arc::new(Backend::default());
+    let actor = ProviderHostActor::spawn(ProviderHostActor::new(backend.clone()));
+    let provider = ActorId::new_with_peer_id(2, host);
+    Arc::new(GuardedProvider {
+        backend,
+        catalog: Arc::new(EmptiedCatalog(Mutex::new(Some(listed)))),
+        store: store.clone(),
+    })
+    .install(
+        &router,
+        ActorId::new_with_peer_id(1, host),
+        provider,
+        &actor,
+    );
+    let chat = || recipe_chat("recipe:r", None);
+    ask::<ProviderHostActor, _, ProviderChatResponse, RemoteProviderHostError>(
+        &router,
+        peer,
+        provider,
+        &chat(),
+    )
+    .await
+    .expect("the reply is delivered");
+    assert_eq!(store.settled.lock().len(), 1);
+    // A new request is not admitted.
+    let refused = ask::<ProviderHostActor, _, ProviderChatResponse, RemoteProviderHostError>(
+        &router,
+        peer,
+        provider,
+        &chat(),
+    )
+    .await
+    .unwrap_err();
+    assert_eq!(code(refused), "mesh_access_denied");
 }
 
 #[tokio::test]

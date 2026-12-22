@@ -259,6 +259,10 @@ async fn a_session_runs_a_recipe_of_another_node() {
             "--ignored",
         ])
         .env("HOME", dir.path())
+        .env_remove("HF_HUB_CACHE")
+        .env_remove("HUGGINGFACE_HUB_CACHE")
+        .env_remove("HF_HOME")
+        .env_remove("XDG_CACHE_HOME")
         .env("QMT_CONFIG_DIR", dir.path().join("host-config"))
         .env("QMT_TEST_RECIPE_HOST_DIR", dir.path())
         .env("QMT_TEST_RECIPE_LISTEN", &listen)
@@ -396,7 +400,10 @@ async fn a_session_runs_a_recipe_of_another_node() {
     assert!(!built.is_empty());
     for config in built.lines() {
         let config: Value = serde_json::from_str(config).unwrap();
-        assert_eq!(config["model"], WEIGHTS, "{config}");
+        // The cached file itself, so that nothing is fetched for the peer.
+        let model = std::path::Path::new(config["model"].as_str().unwrap());
+        assert!(model.starts_with(dir.path()), "{config}");
+        assert!(model.ends_with("snapshots/abc/m.gguf"), "{config}");
         assert_eq!(config["n_ctx"], 65_536, "{config}");
         for leaked in ["shards", "mmproj_path", "mmproj_use_gpu"] {
             assert!(

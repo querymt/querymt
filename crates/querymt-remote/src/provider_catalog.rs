@@ -46,6 +46,10 @@ pub struct PeerRecipe {
     pub support: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub support_reason: Option<String>,
+    /// The first option of the recipe the provider does not accept. A node that
+    /// predates it says so in `support_reason` only.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub unsupported_option: Option<String>,
     /// The model the recipe runs. A grant is judged by it, not by the recipe id.
     pub resolves_to: String,
     /// The context window the recipe sets, when it sets one.
@@ -61,6 +65,22 @@ pub struct PeerRecipeVariant {
     pub support: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub support_reason: Option<String>,
+    /// As [`PeerRecipe::unsupported_option`], for the variant's own options.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub unsupported_option: Option<String>,
+}
+
+/// The model name of a recipe in a catalog or a request starts with this.
+pub const RECIPE_MODEL_PREFIX: &str = "recipe:";
+
+/// The id and variant of the recipe `model` (`recipe:<id>[@<variant>]`) names;
+/// `None` when it is not a recipe.
+pub fn parse_recipe_model(model: &str) -> Option<(&str, Option<&str>)> {
+    let selector = model.strip_prefix(RECIPE_MODEL_PREFIX)?;
+    Some(match selector.split_once('@') {
+        Some((id, variant)) => (id, Some(variant)),
+        None => (selector, None),
+    })
 }
 
 impl ProviderCatalogEntry {
@@ -215,12 +235,14 @@ mod tests {
                     name: "Fast".into(),
                     support: "supported".into(),
                     support_reason: None,
+                    unsupported_option: None,
                 }],
                 ready: true,
                 fit: "no".into(),
                 fit_reason: Some("needs 48 GB".into()),
                 support: "supported".into(),
                 support_reason: None,
+                unsupported_option: None,
                 resolves_to: "hf:o/r:m.gguf".into(),
                 context_tokens: Some(65536),
             }),

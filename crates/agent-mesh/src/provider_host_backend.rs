@@ -6,13 +6,13 @@ use querymt::chat::ChatCall;
 use querymt_agent_kernel::agent::agent_config::KernelContext;
 use querymt_agent_kernel::error::AgentError;
 use querymt_agent_kernel::extension::LocalModels;
-use querymt_agent_kernel::session::provider::ProviderRequest;
+use querymt_agent_kernel::session::provider::{ProviderRequest, ProviderSnapshot};
 #[cfg(any(test, feature = "test-support"))]
 use querymt_remote::ProviderHostActor;
 use querymt_remote::peer_access::quota::{QuotaEstimate, QuotaStore};
 use querymt_remote::{
-    ProviderBuildRequest, RemoteProviderBackend, RemoteProviderHostError, ResolvedModel,
-    params_for_remote_provider,
+    ModelNotResolved, ProviderBuildRequest, RemoteProviderBackend, RemoteProviderHostError,
+    ResolvedModel, params_for_remote_provider,
 };
 use std::sync::Arc;
 
@@ -65,42 +65,48 @@ impl RemoteProviderBackend for AgentConfigProviderBackend {
     type Error = RemoteProviderHostError;
 
     /// A `recipe:<id>[@<variant>]` model is the node's own recipe, with its model and options
-    /// as a local selection gives them; the request's own options go over them. Any other model
-    /// is returned as it is. Nothing is downloaded, fetched or loaded here.
+    /// as a local selection gives them; the request's own options go over them. Its files are
+    /// named by path in the options, `model` included, so building it fetches nothing. Any other
+    /// model is returned as it is. Nothing is downloaded, fetched or loaded here.
     async fn resolve_model(
         &self,
         provider_name: &str,
         model: &str,
         params: Option<&serde_json::Value>,
-    ) -> Result<ResolvedModel, Self::Error> {
-        let unchanged = || ResolvedModel {
-            model: model.to_owned(),
-            params: params.cloned(),
-            recipe: false,
+    ) -> Result<ResolvedModel, ModelNotResolved<Self::Error>> {
+        let recipe = match &self.models {
+            Some(models) => models.resolve_peer_recipe(provider_name, model).await,
+            None => None,
         };
-        let Some(models) = &self.models else {
-            return Ok(unchanged());
+        let Some(recipe) = recipe else {
+            return Ok(ResolvedModel {
+                model: model.to_owned(),
+                params: params.cloned(),
+                recipe: false,
+            });
         };
-        let Some(recipe) = models
-            .resolve_peer_recipe(provider_name, model)
-            .await
-            .map_err(recipe_host_error)?
-        else {
-            return Ok(unchanged());
+        let own = match recipe.params {
+            Ok(own) => own,
+            Err(error) => {
+                return Err(ModelNotResolved {
+                    model: recipe.model,
+                    error: recipe_host_error(error),
+                });
+            }
         };
-        let mut options = params_for_remote_provider(&recipe)
+        let mut options = params_for_remote_provider(&own)
             .unwrap_or_else(|| serde_json::Value::Object(Default::default()));
-        if let (Some(base), Some(overlay)) = (options.as_object_mut(), params) {
-            for (key, value) in overlay.as_object().into_iter().flatten() {
-                base.insert(key.clone(), value.clone());
+        if let Some(options) = options.as_object_mut() {
+            for (key, value) in params.and_then(|p| p.as_object()).into_iter().flatten() {
+                options.insert(key.clone(), value.clone());
+            }
+            if let Some(file) = own.model {
+                options.insert("model".into(), file.into());
             }
         }
         Ok(ResolvedModel {
             model: recipe.model.unwrap_or_default(),
-            params: options
-                .as_object()
-                .is_some_and(|o| !o.is_empty())
-                .then_some(options),
+            params: Some(options),
             recipe: true,
         })
     }
@@ -120,15 +126,7 @@ impl RemoteProviderBackend for AgentConfigProviderBackend {
         request: ProviderBuildRequest,
         call: &ChatCall<'_>,
     ) -> Result<(Arc<dyn LLMProvider>, QuotaEstimate), Self::Error> {
-        let snapshot = self
-            .config
-            .provider
-            .build_local_provider_snapshot(
-                ProviderRequest::new(&request.provider_name, &request.model)
-                    .with_params(request.params.as_ref()),
-            )
-            .await
-            .map_err(|error| host_error("prepare_chat", None, error))?;
+        let snapshot = self.build(&request, "prepare_chat", None).await?;
         let estimate = snapshot
             .quota_inputs(self.config.fallback_context_tokens())
             .estimate(&request.provider_name, &request.model, call);
@@ -139,21 +137,32 @@ impl RemoteProviderBackend for AgentConfigProviderBackend {
         &self,
         request: ProviderBuildRequest,
     ) -> Result<querymt_remote::ProviderContractInfo, Self::Error> {
-        self.config
-            .provider
-            .build_local_provider_snapshot(
-                ProviderRequest::new(&request.provider_name, &request.model)
-                    .with_params(request.params.as_ref()),
-            )
+        self.build(&request, "contract_info", None)
             .await
             .map(|snapshot| snapshot.contract_info())
-            .map_err(|error| host_error("contract_info", None, error))
     }
 
     async fn build_provider(
         &self,
         request: ProviderBuildRequest,
     ) -> Result<Arc<dyn LLMProvider>, Self::Error> {
+        let context = format!(
+            "ProviderHostActor: failed to build provider '{}' model '{}'",
+            request.provider_name, request.model
+        );
+        self.build(&request, "build_provider", Some(context))
+            .await
+            .map(|built| built.provider)
+    }
+}
+
+impl AgentConfigProviderBackend {
+    async fn build(
+        &self,
+        request: &ProviderBuildRequest,
+        operation: &str,
+        context: Option<String>,
+    ) -> Result<ProviderSnapshot, RemoteProviderHostError> {
         self.config
             .provider
             .build_local_provider_snapshot(
@@ -161,17 +170,30 @@ impl RemoteProviderBackend for AgentConfigProviderBackend {
                     .with_params(request.params.as_ref()),
             )
             .await
-            .map(|built| built.provider)
-            .map_err(|e| {
-                host_error(
-                    "build_provider",
-                    Some(format!(
-                        "ProviderHostActor: failed to build provider '{}' model '{}'",
-                        request.provider_name, request.model
-                    )),
-                    e,
-                )
+            .map_err(|error| {
+                if request.recipe && request.params.as_ref().is_some_and(names_missing_file) {
+                    log::warn!("a file of a recipe went away before a peer's request: {error}");
+                    return RemoteProviderHostError::recipe(
+                        "recipe_not_downloaded",
+                        "the files of the recipe are no longer on the node",
+                        &serde_json::json!({"error": "recipe_not_downloaded"}),
+                    );
+                }
+                host_error(operation, context, error)
             })
+    }
+}
+
+/// Whether a text in `options` is the absolute path of something that does not exist.
+fn names_missing_file(options: &serde_json::Value) -> bool {
+    match options {
+        serde_json::Value::String(text) => {
+            let path = std::path::Path::new(text);
+            path.is_absolute() && !path.exists()
+        }
+        serde_json::Value::Array(items) => items.iter().any(names_missing_file),
+        serde_json::Value::Object(map) => map.values().any(names_missing_file),
+        _ => false,
     }
 }
 
@@ -223,6 +245,7 @@ mod tests {
     use futures_util::StreamExt;
     use querymt::chat::{ChatOutput, ChatProvider, ChatStream, FinishReason, StreamChunk};
     use querymt::error::LLMError;
+    use querymt_agent_kernel::extension::ResolvedPeerRecipe;
     use querymt_remote::{
         NodeId,
         peer_access::{
@@ -260,17 +283,18 @@ mod tests {
             &self,
             provider: &str,
             model: &str,
-        ) -> Result<Option<querymt::LLMParams>, AgentError> {
-            let Some(id) = model.strip_prefix("recipe:") else {
-                return Ok(None);
-            };
+        ) -> Option<ResolvedPeerRecipe> {
+            let id = model.strip_prefix("recipe:")?;
             if id == "r" {
                 let params = querymt::LLMParams::new()
                     .provider(provider)
-                    .model("hf:o/r:m.gguf")
+                    .model("/cache/o/r/m.gguf")
                     .temperature(0.5)
                     .parameter("n_ctx", 65536);
-                return Ok(Some(params));
+                return Some(ResolvedPeerRecipe {
+                    model: Some("hf:o/r:m.gguf".into()),
+                    params: Ok(params),
+                });
             }
             let data = match id {
                 "recipe_unknown" => serde_json::json!({"error": id, "recipe": "gone"}),
@@ -285,9 +309,12 @@ mod tests {
                 }
                 _ => serde_json::json!({"error": id, "artifact": "oci://x"}),
             };
-            Err(AgentError::ModelSelectionRejected {
-                message: format!("refused: {id}"),
-                data,
+            Some(ResolvedPeerRecipe {
+                model: (id != "recipe_unknown").then(|| "hf:o/r:m.gguf".into()),
+                params: Err(AgentError::ModelSelectionRejected {
+                    message: format!("refused: {id}"),
+                    data,
+                }),
             })
         }
     }
@@ -316,7 +343,28 @@ mod tests {
         assert_eq!(params["n_ctx"], 65536, "the recipe's option");
         assert_eq!(params["temperature"], 0.25, "the request's own wins");
         assert_eq!(params["max_tokens"], 64);
-        assert!(params.get("model").is_none() && params.get("provider").is_none());
+        assert_eq!(params["model"], "/cache/o/r/m.gguf", "the file to open");
+        assert!(params.get("provider").is_none());
+    }
+
+    /// A file that went away after the recipe was checked is reported as such, without the
+    /// node's paths.
+    #[tokio::test]
+    async fn a_recipe_file_that_went_away_is_reported_without_its_path() {
+        let (backend, _dir) = recipe_backend().await;
+        let resolved = backend
+            .resolve_model("llama_cpp", "recipe:r", None)
+            .await
+            .unwrap();
+        let mut request =
+            ProviderBuildRequest::new("llama_cpp", resolved.model).with_params(resolved.params);
+        request.recipe = resolved.recipe;
+        let error = backend.contract_info(request).await.unwrap_err();
+        let failure =
+            querymt_remote::peer_recipe_failure(&LLMError::from_payload(error.to_payload()))
+                .expect("a recipe failure");
+        assert_eq!(failure.code, "recipe_not_downloaded");
+        assert!(!failure.message.contains("/cache"), "{}", failure.message);
     }
 
     /// The options of the node's profile are for the profile's own model: another model, another
@@ -418,6 +466,9 @@ mod tests {
                 .resolve_model("llama_cpp", &format!("recipe:{code}"), None)
                 .await
                 .unwrap_err();
+            let known = (code != "recipe_unknown").then_some("hf:o/r:m.gguf");
+            assert_eq!(error.model.as_deref(), known, "what the grant is judged by");
+            let error = error.error;
             // Across the wire, as the requesting node reads it.
             let wire = rmp_serde::to_vec_named(&error).unwrap();
             let error: RemoteProviderHostError = rmp_serde::from_slice(&wire).unwrap();

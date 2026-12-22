@@ -119,9 +119,13 @@ reference metadata; it does not attach to a session or read its history.
 provider node and mesh-fallback policy. Each `SessionHandle` has its own per-handle cache: it
 builds its provider once through `snapshot()` and `build_provider_snapshot`, without reading the
 shared cache, and shares the result across its clones. A model switch therefore takes effect on
-the next turn, not in the middle of one. Neither cache prevents a second model instance;
-sharing a loaded model is up to the provider plugin (the llama.cpp factory keeps its own
-single-slot model cache). Opening a provider (`LLMProviderFactory::from_config`, which can load
+the next turn, not in the middle of one. The shared cache entry remembers the provider name and
+model it was built for (`ProviderCacheEntry`). Before a local build opens a model,
+`release_other_model` drops that entry when it holds another model of the same provider, so a
+local model (`llama_cpp`), which stays in device memory while any provider holds it, is freed and
+the new one is fitted into what is free; the same model stays cached. A per-handle cache is not
+touched, so it can still hold a second model instance; sharing a loaded model is up to the
+provider plugin (the llama.cpp factory keeps its own single-slot model cache). Opening a provider (`LLMProviderFactory::from_config`, which can load
 a model and download files for a native plugin, taking minutes) is synchronous, so
 `open_provider` runs it on a blocking thread (`spawn_blocking_in_span`) instead of an async
 worker. The run building the provider can then see its cancellation before the open returns.

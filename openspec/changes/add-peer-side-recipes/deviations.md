@@ -126,3 +126,18 @@
 - Implemented: the ports of this change (`LocalModels::local_recipe_offers_blocking`, `LocalModels::resolve_peer_recipe`, `ProviderRoute::check_peer_recipe`) and the mapping of a peer's recipe failure to `AgentError::ModelSelectionRejected` in `session_actor.rs` are in the kernel, because the mesh and the providers packages cannot depend on each other (DEV-2, DEV-11). `SourcedModel`, `PeerRecipeResolution` and `LocalModels::peer_recipe_model` were removed to keep the raise small (83 lines).
 - Contradicts a requirement or design decision: no
 - Status: open for review
+
+## DEV-16: The grant is judged by the live recipe, the catalog only at admission
+- Ref: design D3; replaces the catalog-based check of DEV-14
+- Implemented: `RemoteProviderBackend::resolve_model` fails with `ModelNotResolved { model, error }`, and `GuardedProvider::build_request` answers `mesh_access_denied` when the grant does not cover `model`. The catalog could describe the recipe before an edit, or be empty during a refresh. A recipe that does not exist has no model, and `recipe_unknown` is told to a sender whose grant reaches the provider, as before. `MeteredAccess::direct` asks the catalog once; the later checks read the grant only, and `invalidate_local` keeps the last catalog until the refresh ends.
+- Why: a refresh refused running requests, also after their quota was settled. The user decided that un-sharing a model does not stop a running request.
+- Contradicts a requirement or design decision: no
+- Status: open for review
+
+## DEV-17: A peer's build opens cached files by path
+- Ref: spec "Nothing is downloaded or changed on a peer"
+- Implemented: `RecipeService::resolve_for_peer` replaces every file reference in the options by its path in the cache (the parts of a split model from one snapshot), and the host passes the model's path as the `model` option while grant, quota and provider reuse keep the `hf:` name. Without a projector in the recipe, the one cached in the same snapshot is used, else `text_only` is set, which also keeps the load apart from one of the node's own user.
+- Why: an unpinned file or an unnamed projector made the provider ask Hugging Face and possibly download.
+- Trade-off: a model without a cached projector is loaded again when the node's user and a peer alternate on it.
+- Contradicts a requirement or design decision: no
+- Status: open for review

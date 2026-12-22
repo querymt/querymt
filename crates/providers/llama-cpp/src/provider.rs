@@ -42,8 +42,9 @@ use querymt_provider_common::{
 use std::borrow::Cow;
 use std::num::NonZeroU64;
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
+use std::sync::{Arc, Weak};
 use std::thread;
+use std::time::Duration;
 
 /// How the target's weights are read and where its tensors are placed, beyond device
 /// placement. Part of a loaded model's identity: a change reloads the model.
@@ -250,7 +251,6 @@ impl TargetParams {
 impl ModelCacheKey {
     /// Whether a fit to free device memory is configured for the target and runs at load time:
     /// the layer fit or the MoE cache fit. Generation uses [`Self::gates_generations`].
-    #[cfg(test)]
     fn is_fitted(&self) -> bool {
         matches!(self.offload, Offload::Fit(_)) || self.moe_cache_fit.is_some()
     }
@@ -421,7 +421,35 @@ pub(crate) struct CachedModel {
     pub generation_gate: Option<GenerationGate>,
     /// Owns the kept context of this model; see [`ModelWorker`].
     pub worker: Arc<ModelWorker>,
+    /// Replaced models that still held memory while this one was fitted beside them; empty
+    /// for a model that was loaded with the memory to itself.
+    squeezed_by: Vec<Weak<LlamaModel>>,
 }
+
+impl CachedModel {
+    /// Whether to load this model again: it was fitted beside replaced models, their memory is
+    /// free now, and no provider uses this one, so a new fit gets all of it.
+    fn refit_due(&self) -> bool {
+        !self.squeezed_by.is_empty()
+            && self.squeezed_by.iter().all(|model| model.strong_count() == 0)
+            // Every provider built on the model holds its worker.
+            && Arc::strong_count(&self.worker) == 1
+    }
+
+    /// Give the model up: its kept context is freed here, the model itself with the last
+    /// provider built on it. Returns a handle that shows whether that happened.
+    fn release(self) -> Weak<LlamaModel> {
+        if let Some(worker) = self.worker.peek() {
+            release_replaced_context(worker);
+        }
+        Arc::downgrade(&self.model)
+    }
+}
+
+/// How long a load waits, in steps, for a replaced model to be let go of: a request that has
+/// just finished drops its provider a moment after its last output.
+const REPLACED_MODEL_WAIT: Duration = Duration::from_secs(2);
+const REPLACED_MODEL_STEP: Duration = Duration::from_millis(20);
 
 /// Whether MTP speculative decoding should use tensors bundled in the target GGUF.
 ///
@@ -1887,38 +1915,59 @@ impl LlamaCppProvider {
             resolve_placement(&cfg)?,
         );
 
-        let guard = cache.lock().unwrap_or_else(|e| e.into_inner());
-        if let Some(cached) = guard.as_ref()
-            && cached.key == key
-        {
-            return Ok(Self {
-                model: Arc::clone(&cached.model),
-                cfg: with_fitted(cfg, cached.fitted_n_ctx, cached.fitted_moe),
-                multimodal: cached.multimodal.as_ref().map(Arc::clone),
-                mtp_model: cached.mtp_model.as_ref().map(Arc::clone),
-                loras: Arc::clone(&cached.loras),
-                generation_gate: cached.generation_gate.clone(),
-                worker: Arc::clone(&cached.worker),
-            });
+        // Another model replaces the cached one. It leaves the cache before the new one is
+        // fitted, so that the fit sees the memory it held as free; if loading then fails, it
+        // is loaded again on its next use.
+        let mut replaced: Vec<Weak<LlamaModel>> = Vec::new();
+        let mut patience = REPLACED_MODEL_WAIT;
+        loop {
+            let mut guard = cache.lock().unwrap_or_else(|e| e.into_inner());
+            if let Some(cached) = guard.as_ref()
+                && cached.key == key
+                && !cached.refit_due()
+            {
+                return Ok(Self {
+                    model: Arc::clone(&cached.model),
+                    cfg: with_fitted(cfg, cached.fitted_n_ctx, cached.fitted_moe),
+                    multimodal: cached.multimodal.as_ref().map(Arc::clone),
+                    mtp_model: cached.mtp_model.as_ref().map(Arc::clone),
+                    loras: Arc::clone(&cached.loras),
+                    generation_gate: cached.generation_gate.clone(),
+                    worker: Arc::clone(&cached.worker),
+                });
+            }
+            // Checked before the cached model is given up: a request for a model path that
+            // does not exist leaves the cached one as it is.
+            for path in std::iter::once(&key.model_path).chain(key.mtp_model_path.as_ref()) {
+                if !path.exists() {
+                    return Err(LLMError::InvalidRequest(format!(
+                        "Model path does not exist: {}",
+                        path.display()
+                    )));
+                }
+            }
+            let old = guard.take();
+            drop(guard);
+            replaced.extend(old.map(CachedModel::release));
+            replaced.retain(|model| model.strong_count() > 0);
+            if replaced.is_empty() || patience.is_zero() {
+                break;
+            }
+            // Without the backend: a request queued on a replaced model can run and end.
+            drop(backend);
+            thread::sleep(REPLACED_MODEL_STEP);
+            patience = patience.saturating_sub(REPLACED_MODEL_STEP);
+            backend = llama_backend()?;
         }
-        let replaced_worker = guard.as_ref().map(|cached| Arc::clone(&cached.worker));
-        drop(guard);
-
-        // Checked before the cached model's context is released: a request for a model
-        // path that does not exist leaves the cached one as it is.
-        let model_path = key.model_path.as_path();
-        if !model_path.exists() {
-            return Err(LLMError::InvalidRequest(format!(
-                "Model path does not exist: {}",
-                model_path.display()
-            )));
+        if !replaced.is_empty() {
+            log::warn!(
+                "The replaced model is still in use: the new one is loaded beside it, in the \
+                 memory that is left"
+            );
         }
-        // Another model replaces the cached one: free its kept context now, so it does not
-        // hold device memory while the new model is fitted and loaded. If loading then
-        // fails, the cached model stays but its context is gone and is rebuilt on its next
-        // request. A request still running on it keeps its context until it ends.
-        if let Some(worker) = replaced_worker.and_then(|w| w.peek()) {
-            release_replaced_context(worker);
+        // Only a fit makes choices that a later load, with the memory free, would change.
+        if !key.is_fitted() {
+            replaced.clear();
         }
         let LoadedModels {
             model,
@@ -1969,6 +2018,7 @@ impl LlamaCppProvider {
             fitted_moe,
             generation_gate: generation_gate.clone(),
             worker: Arc::clone(&worker),
+            squeezed_by: replaced,
         });
 
         let provider = Self {

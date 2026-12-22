@@ -171,7 +171,9 @@ pub(crate) fn entries_of_snapshot(
             ));
             continue;
         };
-        let id = model.strip_prefix("recipe:").unwrap_or(&model).to_string();
+        let id = querymt_remote::parse_recipe_model(&model)
+            .map_or(model.as_str(), |(id, _)| id)
+            .to_string();
         let summary = |variant: Option<&querymt_remote::PeerRecipeVariant>| RecipeSummary {
             id: id.clone(),
             title: recipe.title.clone(),
@@ -288,6 +290,7 @@ mod tests {
                 name: "Fast".into(),
                 support: "unsupported".into(),
                 support_reason: Some("dspark_window".into()),
+                unsupported_option: Some("dspark_window".into()),
             }],
             ready: false,
             fit: "no".into(),

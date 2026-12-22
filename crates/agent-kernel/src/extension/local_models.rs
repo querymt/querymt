@@ -4,6 +4,16 @@ use querymt::LLMParams;
 use querymt_agent_protocol_types::models::{ModelEntry, ProviderAccountStatus, RecipeOffer};
 use tokio::sync::broadcast;
 
+/// What a recipe named by a peer comes to on this node.
+pub struct ResolvedPeerRecipe {
+    /// The model the recipe runs, as grants and quotas name it; `None` when there is no such
+    /// recipe. A peer whose grant does not cover it is not told why `params` failed.
+    pub model: Option<String>,
+    /// The recipe's options, with its files (`model` too) named by their paths on this node, or
+    /// the error a local selection gives.
+    pub params: Result<LLMParams, AgentError>,
+}
+
 /// What the readers of the model inventory outside the models extension ask
 /// of it: the mesh, which serves this node's models to its peers. Provided by
 /// the models extension and reached through `AgentRuntime::local_models`. The other
@@ -37,24 +47,17 @@ pub trait LocalModels: Send + Sync {
         Vec::new()
     }
 
-    /// Resolves the model name of a request from a peer on `provider`: `Ok(None)` when it is
-    /// not a recipe (`recipe:<id>[@<variant>]`), which the caller runs by its name. A recipe is
+    /// Resolves the model name of a request from a peer on `provider`: `None` when it is not a
+    /// recipe (`recipe:<id>[@<variant>]`), which the caller runs by its name. A recipe is
     /// looked up on this node and checked as a local selection checks it (known, variant known,
-    /// files ready, provider runs and supports it, pin trusted); the failure is the error a
-    /// local selection gives. The answer is the recipe's options, with `model` set to the model
-    /// it runs. Nothing is downloaded, fetched, saved or loaded: a provider that is not loaded
-    /// on this node is refused.
-    ///
-    /// # Errors
-    ///
-    /// [`AgentError::ModelSelectionRejected`] (or `UnknownProvider`) when the recipe cannot be
-    /// used.
+    /// files ready, provider runs and supports it, pin trusted). Nothing is downloaded, fetched,
+    /// saved or loaded: a provider that is not loaded on this node is refused.
     async fn resolve_peer_recipe(
         &self,
         _provider: &str,
         _model: &str,
-    ) -> Result<Option<LLMParams>, AgentError> {
-        Ok(None)
+    ) -> Option<ResolvedPeerRecipe> {
+        None
     }
 
     /// The account status of `provider` (or of every configured provider),

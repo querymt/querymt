@@ -21,7 +21,7 @@ use querymt_agent_kernel::agent::AgentRuntime;
 use querymt_agent_kernel::error::AgentError;
 use querymt_agent_kernel::extension::{
     AgentRuntimeBuilder, CallCx, Extension, ExtensionId, InstallError, Method, ModelBinding,
-    ModelSelection, ModelSelectionRequest, SelectionAnswer, SelectionRejection,
+    ModelSelection, ModelSelectionRequest, ResolvedPeerRecipe, SelectionAnswer, SelectionRejection,
 };
 
 #[derive(serde::Deserialize)]
@@ -172,35 +172,37 @@ pub(crate) fn recipe_service_of(
     RecipeState::of(provider).service()
 }
 
-/// The options recipe `model` (`recipe:<id>[@<variant>]`) runs with on `provider` for a request
-/// from a mesh peer, with the model it runs, or `None` when `model` is not a recipe.
+/// What recipe `model` (`recipe:<id>[@<variant>]`) comes to on `provider` for a request from a
+/// mesh peer, or `None` when `model` is not a recipe.
 ///
 /// It is the check a local selection makes (the recipe is known, its variant is known, its
 /// files are ready, the provider runs and supports it, a pinned build is trusted), with these
-/// differences: it only reads, so nothing is downloaded, saved or trusted, and a provider that
-/// is not loaded here is refused rather than fetched or loaded.
-pub(crate) async fn resolve_peer_recipe(
+/// differences: it only reads, so nothing is downloaded, saved or trusted, a provider that is
+/// not loaded here is refused rather than fetched or loaded, and the options name the files by
+/// their paths in the cache.
+pub(crate) fn resolve_peer_recipe(
     config: &querymt_agent_kernel::agent::agent_config::KernelContext,
     provider: &str,
     model: &str,
-) -> Result<Option<querymt::LLMParams>, AgentError> {
-    let Some((id, variant)) = querymt_recipes::document::parse_model_selector(model) else {
-        return Ok(None);
-    };
-    let reject = |error: SelectError| error.into_agent_error();
+) -> Option<ResolvedPeerRecipe> {
+    let (id, variant) = querymt_recipes::document::parse_model_selector(model)?;
     let Some(recipes) = recipe_service_of(&config.provider) else {
-        return Err(reject(SelectError::Unknown(id.to_string())));
+        return Some(ResolvedPeerRecipe {
+            model: None,
+            params: Err(SelectError::Unknown(id.to_string()).into_agent_error()),
+        });
     };
-    let registry = config.provider.plugin_registry();
-    let resolved = recipes
-        .provider_for_peer(&registry, provider, id)
-        .and_then(|fact| recipes.resolve(&fact, id, variant))
-        .map_err(reject)?;
-    let params = resolved.params(provider);
-    if params.model.as_deref().is_none_or(str::is_empty) {
-        return Err(reject(SelectError::Unknown(id.to_string())));
-    }
-    Ok(Some(params))
+    let snapshot = recipes.snapshot();
+    let runs = snapshot.set.find(id).ok();
+    let params = recipes
+        .provider_for_peer(&config.provider.plugin_registry(), provider, id)
+        .and_then(|fact| recipes.resolve_for_peer(&snapshot, &fact, id, variant))
+        .map(|resolved| resolved.params(provider))
+        .map_err(SelectError::into_agent_error);
+    Some(ResolvedPeerRecipe {
+        model: runs.map(|found| found.recipe.model.model.canonical()),
+        params,
+    })
 }
 
 /// The recipes extension. Owns the running recipe download, if any (one per

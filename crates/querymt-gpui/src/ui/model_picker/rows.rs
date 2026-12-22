@@ -1,3 +1,6 @@
+use std::collections::HashSet;
+
+use super::recipes::{RecipeGroup, recipe_groups, row_entry, shown_recipe_entries};
 use super::*;
 
 /// A group heading among the list's rows.
@@ -32,6 +35,8 @@ pub(super) struct RowShape<'a> {
     pub(super) cursor: Option<&'a str>,
     /// The usage meter at the row's end, when the row carries one.
     pub(super) usage: Option<AnyElement>,
+    /// The entries of the recipe a recipe row stands for: as written, then its variants.
+    pub(super) entries: &'a [(String, crate::store::recipes::RecipeInfo)],
 }
 
 impl ModelPicker {
@@ -52,6 +57,18 @@ impl ModelPicker {
         let mut sections: Vec<Section> = Vec::new();
         let mut taken = std::collections::HashSet::new();
         let recipes_on = store.supports_recipes(&agent);
+        // A recipe and its variants are one row (their buttons are on it), so the list
+        // holds one of their entries.
+        let groups = recipe_groups(store.models(&agent));
+        let selected = self.selected_key(&agent, cx);
+        let entry_of = |group: &RecipeGroup| {
+            groups
+                .get(group)
+                .and_then(|entries| row_entry(entries, selected.as_deref()))
+        };
+        let same_recipe = |a: &Model, b: &Model| {
+            RecipeGroup::of(a).is_some_and(|group| RecipeGroup::of(b) == Some(group))
+        };
         // A previewed recipe that is already saved is shown as its row.
         if let Some(id) = self.saved_preview_id() {
             let models: Vec<Model> = store
@@ -97,7 +114,11 @@ impl ModelPicker {
                 if models.len() == RECENT_ROWS {
                     break;
                 }
-                if covered(&m) || models.iter().any(|x| x.key() == m.key()) {
+                if covered(&m)
+                    || models
+                        .iter()
+                        .any(|x| x.key() == m.key() || same_recipe(x, &m))
+                {
                     continue;
                 }
                 models.push(named(&m));
@@ -116,18 +137,26 @@ impl ModelPicker {
             let mut missing: Vec<Model> = Vec::new();
             // Rows whose provider's build does not support the recipe come last.
             let mut unsupported: Vec<Model> = Vec::new();
+            // A recipe already listed as recent has its row there.
+            let mut listed_recipes: HashSet<RecipeGroup> = store
+                .models(&agent)
+                .iter()
+                .filter(|m| taken.contains(&m.key()))
+                .filter_map(RecipeGroup::of)
+                .collect();
             for m in store.models(&agent) {
-                // One row per recipe: its variants are picked in its details. A peer's recipe has
-                // no details, so its variants are rows of their own once it can be used.
-                let Some(info) = m
-                    .recipe()
-                    .filter(|r| r.variant.is_none() || (r.is_peer() && r.state == "ready"))
-                else {
+                let Some(group) = RecipeGroup::of(m) else {
                     continue;
                 };
-                if taken.contains(&m.key()) {
+                if !listed_recipes.insert(group) {
                     continue;
                 }
+                let Some(m) = entry_of(&group) else {
+                    continue;
+                };
+                let Some(info) = m.recipe() else {
+                    continue;
+                };
                 let shown = match store.recipe_row_state(&agent, &info) {
                     crate::store::recipes::RowState::Ready => true,
                     // A peer's recipe is shown whatever its fit: the fit is the peer's, and the
@@ -206,7 +235,26 @@ impl ModelPicker {
         if !query.is_empty() {
             // One list, best first: `rank_tiered` orders by match quality, ties
             // in catalog order.
-            let models: Vec<Model> = ranked.iter().map(|&(ix, _)| models[ix].clone()).collect();
+            // A recipe is listed once, where its best match is. A match of the recipe as
+            // written does not say which variant is meant, so the row stands for the chosen
+            // one.
+            let mut listed_recipes: HashSet<RecipeGroup> = HashSet::new();
+            let models: Vec<Model> = ranked
+                .iter()
+                .filter_map(|&(ix, _)| {
+                    let m = &models[ix];
+                    let Some(group) = RecipeGroup::of(m) else {
+                        return Some(m.clone());
+                    };
+                    if !listed_recipes.insert(group) {
+                        return None;
+                    }
+                    match m.recipe() {
+                        Some(info) if info.variant.is_none() => entry_of(&group).map(named),
+                        _ => Some(m.clone()),
+                    }
+                })
+                .collect();
             sections.push(Section {
                 label: String::new(),
                 kind: Kind::Flat,
@@ -316,6 +364,8 @@ impl ModelPicker {
         // Selection keys: the same model on two machines is two rows.
         let selected = self.selected_key(&agent, cx);
         let total = pickable.len();
+        let recipe_entries =
+            shown_recipe_entries(store.models(&agent), groups.iter().flat_map(|g| &g.shown));
 
         // Recent and the flat search list have no provider heading of their
         // own. Where a provider's heading is missing, its shared budget goes
@@ -413,6 +463,7 @@ impl ModelPicker {
                         selected: selected.as_deref(),
                         cursor: cursor.as_deref(),
                         usage,
+                        entries: recipe_entries.get(&m.key()).map_or(&[], Vec::as_slice),
                     },
                     &p,
                     cx,
@@ -481,6 +532,7 @@ impl ModelPicker {
             selected,
             cursor,
             usage,
+            entries: _,
         } = shape;
         let is_selected = selected == Some(id.as_str());
         let is_cursor = cursor == Some(id.as_str());

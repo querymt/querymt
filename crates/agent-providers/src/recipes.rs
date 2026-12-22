@@ -280,7 +280,7 @@ impl RecipeService {
     /// and HTTPS. `None` when the folders cannot be located.
     pub fn from_environment() -> Option<Self> {
         let dir = Store::default_dir()?;
-        let cache_root = querymt_provider_common::hf_cache_root()?;
+        let cache_root = querymt_provider_common::hf_cache_root();
         Some(Self::new(
             dir,
             cache_root,
@@ -595,9 +595,18 @@ impl RecipeService {
                                 name: v.name.clone(),
                                 support: support.as_str().to_string(),
                                 support_reason: support.reason().map(str::to_string),
+                                unsupported_option: support.option().map(str::to_string),
                             }
                         })
                         .collect(),
+                    unsupported_option: support(
+                        recipe,
+                        None,
+                        target.fact.schema.as_ref(),
+                        &target.fact.name,
+                    )
+                    .option()
+                    .map(str::to_string),
                     resolves_to: resolves_to.to_string(),
                     context_tokens: options
                         .get("n_ctx")
@@ -637,7 +646,99 @@ impl RecipeService {
         id: &str,
         variant: Option<&str>,
     ) -> Result<ResolvedRecipe, SelectError> {
-        let snapshot = self.snapshot();
+        self.resolve_in(&self.snapshot(), fact, id, variant)
+    }
+
+    /// [`Self::resolve`] for a request from another node, in the recipes of `snapshot`: every
+    /// file is named by its path in the cache, so that the provider fetches nothing, also when
+    /// a file goes away before it is opened.
+    pub(crate) fn resolve_for_peer(
+        &self,
+        snapshot: &RecipeSnapshot,
+        fact: &ProviderFact,
+        id: &str,
+        variant: Option<&str>,
+    ) -> Result<ResolvedRecipe, SelectError> {
+        let mut resolved = self.resolve_in(snapshot, fact, id, variant)?;
+        let recipe = snapshot
+            .set
+            .find(id)
+            .map_err(|_| SelectError::Unknown(id.to_string()))?
+            .recipe;
+        self.name_cached_files(recipe, fact, &mut resolved.options)
+            .ok_or_else(|| SelectError::NotDownloaded {
+                id: id.to_string(),
+                missing_bytes: self.missing_bytes_on(recipe, Some(fact)),
+            })?;
+        Ok(resolved)
+    }
+
+    /// Replaces the file references in `options` by paths in the cache. `None` when a file is
+    /// not there. A recipe that names no projector gets the cached one the provider would
+    /// find; without one it runs as text only, which keeps this load apart from one of the
+    /// node's own user that may still fetch the projector.
+    fn name_cached_files(
+        &self,
+        recipe: &Recipe,
+        fact: &ProviderFact,
+        options: &mut Map<String, Value>,
+    ) -> Option<()> {
+        let revision = Self::revision_on(recipe, Some(fact));
+        let cached = |repo: &str, files: &[String]| {
+            querymt_provider_common::cached_hf_files_together(
+                &self.cache_root,
+                repo,
+                files,
+                revision,
+            )
+        };
+        let path = |path: &Path| path.to_str().map(|path| Value::String(path.to_string()));
+        let file = |file: &querymt_recipes::document::HfFile| {
+            path(&cached(&file.repo, std::slice::from_ref(&file.path))?.files[0])
+        };
+        let model = &recipe.model;
+        let parts = if model.shards.is_empty() {
+            querymt_provider_common::split_parts(&model.model.path)
+        } else {
+            vec![model.model.path.clone()]
+        };
+        let weights = cached(&model.model.repo, &parts)?;
+        options.insert("model".into(), path(weights.files.first()?)?);
+        if !model.shards.is_empty() {
+            let shards = model.shards.iter().map(file).collect::<Option<_>>()?;
+            options.insert("shards".into(), Value::Array(shards));
+        }
+        if let Some(draft) = &model.draft
+            && let Some(Value::Object(speculative)) = options.get_mut("speculative")
+        {
+            speculative.insert("model".into(), file(draft)?);
+        }
+        if let Some(mmproj) = &model.mmproj {
+            options.insert("mmproj_path".into(), file(mmproj)?);
+        } else if options.get("text_only") != Some(&Value::Bool(true)) {
+            if let Some(mmproj) = &weights.mmproj {
+                options.insert("mmproj_path".into(), path(mmproj)?);
+            } else {
+                let previous = options.insert("text_only".into(), Value::Bool(true));
+                // A build without the option looks for no projector beside a local file.
+                if querymt_recipes::provider::rejects(fact.schema.as_ref(), options, "text_only") {
+                    match previous {
+                        Some(value) => options.insert("text_only".into(), value),
+                        None => options.remove("text_only"),
+                    };
+                }
+            }
+        }
+        Some(())
+    }
+
+    fn resolve_in(
+        &self,
+        snapshot: &RecipeSnapshot,
+        fact: &ProviderFact,
+        id: &str,
+        variant: Option<&str>,
+    ) -> Result<ResolvedRecipe, SelectError> {
         let found = snapshot
             .set
             .find(id)

@@ -37,6 +37,7 @@ use crate::store::{AgentsStore, Model};
 use crate::theme::{Palette, palette};
 
 mod card;
+mod details;
 mod recipes;
 mod rows;
 mod search;

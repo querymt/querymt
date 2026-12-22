@@ -85,9 +85,8 @@ impl querymt_agent_kernel::extension::LocalModels for LocalModelsPort {
         &self,
         provider: &str,
         model: &str,
-    ) -> Result<Option<querymt::LLMParams>, querymt_agent_kernel::error::AgentError> {
+    ) -> Option<querymt_agent_kernel::extension::ResolvedPeerRecipe> {
         crate::ext_recipes::resolve_peer_recipe(self.inventory.kernel_config(), provider, model)
-            .await
     }
 
     async fn ensure_local_refresh(&self) {

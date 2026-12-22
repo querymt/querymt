@@ -3,15 +3,12 @@ use querymt_agent_kernel::extension::LocalModels;
 use querymt_agent_protocol_types::models::{ModelEntry, RecipeOffer};
 use querymt_remote::{
     PeerRecipe, PeerRecipeVariant, ProviderCatalogBackend, ProviderCatalogEntry,
-    ProviderCatalogNodeInfo, ProviderCatalogSnapshot,
+    ProviderCatalogNodeInfo, ProviderCatalogSnapshot, RECIPE_MODEL_PREFIX,
 };
 use std::sync::Arc;
 
 /// `ModelEntry::source` of a model recipe row in the local model list.
 const RECIPE_SOURCE: &str = "recipe";
-
-/// The model name of a recipe in the catalog: `recipe:<id>`.
-const RECIPE_MODEL_PREFIX: &str = "recipe:";
 
 /// The entries of the local model list this node may offer to a peer as models.
 ///
@@ -38,6 +35,7 @@ fn recipe_entry(offer: RecipeOffer) -> ProviderCatalogEntry {
         provider,
         summary,
         variants,
+        unsupported_option,
         resolves_to,
         context_tokens,
         family,
@@ -60,6 +58,7 @@ fn recipe_entry(offer: RecipeOffer) -> ProviderCatalogEntry {
                     name: variant.name,
                     support: variant.support,
                     support_reason: variant.support_reason,
+                    unsupported_option: variant.unsupported_option,
                 })
                 .collect(),
             ready: summary.state == "ready",
@@ -67,6 +66,7 @@ fn recipe_entry(offer: RecipeOffer) -> ProviderCatalogEntry {
             fit_reason: summary.fit_reason,
             support: summary.support,
             support_reason: summary.support_reason,
+            unsupported_option,
             resolves_to,
             context_tokens,
         }),
@@ -228,7 +228,9 @@ mod tests {
                 name: "Fast".to_string(),
                 support: "unsupported".to_string(),
                 support_reason: Some("dspark_window".to_string()),
+                unsupported_option: Some("dspark_window".to_string()),
             }],
+            unsupported_option: None,
             resolves_to: resolves_to.to_string(),
             context_tokens: Some(65536),
             family: Some("Qwen".to_string()),

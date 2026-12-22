@@ -84,8 +84,7 @@ impl Env {
     pub fn from_environment() -> anyhow::Result<Env> {
         let dir = Store::default_dir()
             .ok_or_else(|| anyhow::anyhow!("cannot find the QueryMT configuration directory"))?;
-        let cache_root = querymt_provider_common::hf_cache_root()
-            .ok_or_else(|| anyhow::anyhow!("cannot find the Hugging Face cache directory"))?;
+        let cache_root = querymt_provider_common::hf_cache_root();
         Ok(Env {
             store: Store::new(dir.clone()),
             catalogs: CatalogManager::new(dir),

@@ -383,9 +383,9 @@ A mesh peer's recipes are listed next to yours. A model entry with `source = "re
 
 What a client does with one:
 
-- **Pick a variant** from its own row: QueryMT Desktop lists the variants of a peer's `ready` recipe under it, since a peer's recipe has no details to pick them in.
+- **Pick a variant** of a `ready` recipe: QueryMT Desktop shows the variants as buttons on the recipe's row, as for your own recipes. Cmd/Ctrl+I lists them by name.
 - **Pick it** when it is `ready` on the peer: the session's model becomes `<provider>/recipe:<id>[@<variant>]` on that node. The agent asks the peer for a fresh catalog first and refuses with `recipe_unknown`, `recipe_variant_unknown`, `recipe_not_supported` or `recipe_not_downloaded`, each naming the node (`node`, `node_label`). The peer decides again on every request, so a recipe edited or removed there takes effect at the next prompt (a removed one fails with `recipe_unknown` naming the node: the prompt's error has the peer's code and detail and `node`, the peer's ID).
-- **Nothing else.** A peer's recipe has no download, cancel, trust, details, link or TOML: the files, the pinned provider builds and the recipe itself stay under the control of the node that holds them, and no request from another node can add, remove, download, trust or cancel anything there. A recipe that is not ready on the peer reads "Not downloaded on <node>" and cannot be picked; download it on that node.
+- **Nothing else.** A peer's recipe has no download, cancel, trust, options, link or TOML: the files, the pinned provider builds and the recipe itself stay under the control of the node that holds them, and no request from another node can add, remove, download, trust or cancel anything there. A recipe that is not ready on the peer reads "Not downloaded on <node>" and cannot be picked; download it on that node.
 
 The state and the fit are the peer's own, read from its machine: weights cached only on the peer read `ready`, and a recipe that needs more GPU memory than the peer has reads "does not fit" with the peer's reason. The session's context window is the one the peer's provider reports for the recipe's options (the recipe's `n_ctx`).
 
