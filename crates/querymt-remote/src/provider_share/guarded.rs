@@ -213,17 +213,10 @@ impl GuardedProvider {
     pub(crate) fn access(
         &self,
         peer: &PeerRequest,
-        provider: &str,
-        model: &str,
+        request: &ProviderBuildRequest,
     ) -> Result<MeteredAccess, RemoteProviderHostError> {
-        MeteredAccess::direct(
-            self.store.clone(),
-            peer,
-            provider.to_owned(),
-            model.to_owned(),
-            self.catalog.clone(),
-        )
-        .map_err(policy_error)
+        MeteredAccess::direct(self.store.clone(), peer, request, self.catalog.clone())
+            .map_err(policy_error)
     }
 
     /// The request to authorize, meter and build, from what the sender named.
@@ -253,22 +246,33 @@ impl GuardedProvider {
                     "invalid provider inference options",
                 )
             })?;
-        // A sender whose grant does not reach the provider at all is refused
-        // before the name is resolved: resolving may load the provider, and why
-        // a name does not resolve is not told to it.
-        if !peer
-            .grant()
-            .is_some_and(|grant| grant.allows_provider(provider))
-        {
+        // Why a name does not resolve is told only to a sender whose grant
+        // reaches the provider and, for a recipe this node offers, the model the
+        // recipe runs. A variant runs the model of its recipe.
+        let recipe = model.split_once('@').map_or(model, |(recipe, _)| recipe);
+        let reaches = peer.grant().is_some_and(|grant| {
+            grant.allows_provider(provider)
+                && self.catalog.snapshot().providers.iter().all(|entry| {
+                    entry.recipe.is_none()
+                        || entry.provider != provider
+                        || entry.model.as_deref() != Some(recipe)
+                        || catalog_entry_allowed(grant, entry)
+                })
+        });
+        if !reaches {
             return Err(quota_error(QuotaError::Denied));
         }
         let resolved = self
             .backend
             .resolve_model(provider, model, overlay.as_ref())
             .await?;
-        let defaults = self.backend.host_default_params(provider, &resolved.model);
+        let defaults = (!resolved.recipe)
+            .then(|| self.backend.host_default_params(provider, &resolved.model))
+            .flatten();
         let params = merge_remote_provider_params(resolved.params.as_ref(), defaults.as_ref());
-        Ok(ProviderBuildRequest::new(provider, resolved.model).with_params(params))
+        let mut request = ProviderBuildRequest::new(provider, resolved.model).with_params(params);
+        request.recipe = resolved.recipe;
+        Ok(request)
     }
 
     async fn contract(
@@ -282,7 +286,7 @@ impl GuardedProvider {
         let request = self
             .build_request(peer, &msg.provider, &msg.model, msg.params)
             .await?;
-        let access = self.access(peer, &request.provider_name, &request.model)?;
+        let access = self.access(peer, &request)?;
         access.check().await.map_err(policy_error)?;
         let mut contract = within_load_slice(peer, self.backend.contract_info(request)).await?;
         access.check().await.map_err(policy_error)?;
@@ -320,7 +324,7 @@ impl GuardedProvider {
         call: &ChatCall<'_>,
         request_id: Uuid,
     ) -> Result<MeteredProvider, RemoteProviderHostError> {
-        let access = self.access(peer, &request.provider_name, &request.model)?;
+        let access = self.access(peer, &request)?;
         access.check().await.map_err(policy_error)?;
         let (provider, estimate) = tokio::select! {
             biased;

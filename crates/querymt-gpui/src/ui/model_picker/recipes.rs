@@ -1299,7 +1299,8 @@ impl ModelPicker {
             .map(|at| at + 1)
     }
 
-    /// `(variant id, variant name)` of the recipe `id`, from the model list.
+    /// `(variant id, variant name)` of this node's recipe `id`, from the model list. Details are
+    /// of this node's recipes only, so a peer's recipe with the same id is left out.
     fn variants_of(&self, id: &str, cx: &App) -> Vec<(String, String)> {
         let Some(agent) = self.agent(cx) else {
             return Vec::new();
@@ -1312,7 +1313,7 @@ impl ModelPicker {
             .models(&agent)
             .iter()
             .filter_map(Model::recipe)
-            .filter(|r| r.id == id)
+            .filter(|r| r.id == id && !r.is_peer())
             .filter_map(|r| r.variant)
         {
             if !variants.iter().any(|(known, _)| *known == variant.0) {
@@ -1390,7 +1391,9 @@ impl ModelPicker {
             .map(|m| m.provider.clone());
         let of_row = |m: &Model| {
             let info = m.recipe()?;
-            (info.id == details.id && info.variant.as_ref().map(|v| v.0.clone()) == wanted)
+            (info.id == details.id
+                && !info.is_peer()
+                && info.variant.as_ref().map(|v| v.0.clone()) == wanted)
                 .then(|| (m.key(), info))
         };
         store

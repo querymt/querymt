@@ -35,11 +35,14 @@ Not ticked: the full run of two real nodes is open. What was run (the tree of th
   `recipe:r` (the unknown `recipe` key is ignored). Result: ok.
 - **New node reads an old node's catalog.** The baseline encoded a snapshot of its own shape; the
   new build decoded it: every entry has `recipe: None`, so there is no recipe row. Result: ok.
-- **A request for `recipe:r` from an old node** is the request an old node already sends (this
-  change adds no field to the chat request, D1); its resolution on the new node is tested in
+- **Selecting `recipe:r` on an old node** is refused there: the old agent takes every `recipe:` id
+  for a recipe of its own and rejects one on another node. The old node only keeps reading the
+  catalog; selecting a peer's recipe needs an upgraded requesting agent. The chat request itself
+  has no new field (D1), and its resolution on the new node is tested in
   `provider_routing_tests.rs` (`a_peers_recipe_runs_with_its_options_under_the_resolved_models_quota`).
 
 The two cross-build tests were temporary files (not committed). To close 5.2 a human has to run
 the baseline `qmtcode` and this build as two mesh nodes (one with a ready recipe), open the model
-list on the old one and chat with the `recipe:` row, then list the old node's models on the new
-one.
+list on the old one, check that the `recipe:` row is listed as a plain model and that selecting it
+is refused with the session's model unchanged, chat with an ordinary model of the new node, then
+list the old node's models on the new one.

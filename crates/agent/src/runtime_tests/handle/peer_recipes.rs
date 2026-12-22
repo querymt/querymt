@@ -1,0 +1,415 @@
+//! A recipe of one node run by a session of another, over a real mesh (add-peer-side-recipes
+//! 3.4). Kameo allows one mesh per process, so the node that holds the recipe is a child process.
+
+use super::*;
+use crate::acp::protocol::{ContentBlock, TextContent};
+use querymt::chat::{ChatCall, ChatOutput, ChatProvider, FinishReason};
+use querymt::error::LLMError;
+use querymt_remote::peer_access::{
+    ModelSelection, PeerGrant, PeerGrantKey, ProviderGrant,
+    quota::{QuotaEdit, QuotaLimit, QuotaScope, QuotaWindow},
+};
+use serde_json::{Value, json};
+use std::path::PathBuf;
+use std::time::Duration;
+
+const WEIGHTS: &str = "hf:o/r:m.gguf";
+const RECIPE: &str = r#"
+format = 1
+id = "r"
+title = "R"
+[provider]
+factory = "llama_cpp"
+[model]
+ref = "hf:o/r:m.gguf"
+[config]
+n_ctx = 65536
+[[variant]]
+id = "flash"
+name = "Flash"
+[variant.config]
+flash_attention = "enabled"
+"#;
+
+/// A `llama_cpp` that writes each configuration it is opened with to `log`, one per line.
+struct Recorder {
+    log: PathBuf,
+    context_window: Option<std::num::NonZeroU64>,
+}
+
+impl querymt::plugin::LLMProviderFactory for Recorder {
+    fn name(&self) -> &str {
+        "llama_cpp"
+    }
+
+    fn config_schema(&self) -> String {
+        json!({
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+                "model": {}, "n_ctx": {}, "system": {},
+                "shards": {}, "mmproj_path": {}, "mmproj_use_gpu": {},
+            },
+        })
+        .to_string()
+    }
+
+    fn from_config(&self, config: &str) -> Result<Box<dyn querymt::LLMProvider>, LLMError> {
+        use std::io::Write;
+        let config: Value = serde_json::from_str(config)?;
+        let mut log = std::fs::OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(&self.log)
+            .unwrap();
+        writeln!(log, "{config}").unwrap();
+        Ok(Box::new(Self {
+            log: self.log.clone(),
+            context_window: config["n_ctx"].as_u64().and_then(std::num::NonZeroU64::new),
+        }))
+    }
+
+    fn list_models<'a>(
+        &'a self,
+        _: &str,
+    ) -> querymt::plugin::Fut<'a, Result<Vec<String>, LLMError>> {
+        Box::pin(async { Ok(Vec::new()) })
+    }
+}
+
+#[async_trait]
+impl ChatProvider for Recorder {
+    fn capabilities(&self) -> querymt::chat::ChatCapabilities {
+        let mut caps = querymt::chat::ChatCapabilities::default();
+        caps.context_window = self.context_window;
+        caps
+    }
+
+    async fn chat(&self, _: &ChatCall<'_>) -> Result<ChatOutput, LLMError> {
+        Ok(ChatOutput::from_projections(
+            None,
+            Some("recorded".into()),
+            None,
+            Some(querymt::Usage {
+                input_tokens: 12,
+                output_tokens: 7,
+                ..Default::default()
+            }),
+            Some(FinishReason::Stop),
+        ))
+    }
+}
+
+#[async_trait]
+impl querymt::completion::CompletionProvider for Recorder {
+    async fn complete(
+        &self,
+        _: &querymt::completion::CompletionRequest,
+    ) -> Result<querymt::completion::CompletionResponse, LLMError> {
+        Err(LLMError::NotImplemented("chat only".into()))
+    }
+}
+
+#[async_trait]
+impl querymt::embedding::EmbeddingProvider for Recorder {
+    async fn embed(&self, _: Vec<String>) -> Result<Vec<Vec<f32>>, LLMError> {
+        Err(LLMError::NotImplemented("chat only".into()))
+    }
+}
+
+impl querymt::LLMProvider for Recorder {}
+
+/// Node B: holds the ready recipe `r`, and runs a profile whose options belong to another model.
+#[tokio::test]
+#[ignore = "subprocess of a_session_runs_a_recipe_of_another_node"]
+async fn peer_recipe_host_helper() {
+    use tokio::io::AsyncReadExt;
+
+    let dir = PathBuf::from(std::env::var_os("QMT_TEST_RECIPE_HOST_DIR").expect("directory"));
+    let recipes = dir.join("host-config/recipes");
+    std::fs::create_dir_all(&recipes).unwrap();
+    std::fs::write(recipes.join("r.toml"), RECIPE).unwrap();
+    let weights = dir.join(".cache/huggingface/hub/models--o--r/snapshots/abc");
+    std::fs::create_dir_all(&weights).unwrap();
+    std::fs::write(weights.join("m.gguf"), b"gguf").unwrap();
+
+    let shared = SharedLlmProvider {
+        inner: Arc::new(Mutex::new(MockLlmProvider::new())),
+        tools: vec![].into_boxed_slice(),
+    };
+    let (plugins, _plugins_dir) =
+        mock_plugin_registry(Arc::new(TestProviderFactory::new(shared))).unwrap();
+    plugins.register_static(Arc::new(Recorder {
+        log: dir.join("built"),
+        context_window: None,
+    }));
+    let plugins = Arc::new(plugins);
+    let storage = Arc::new(
+        crate::session::sqlite_storage::SqliteStorage::connect(":memory:".into())
+            .await
+            .unwrap()
+            .with_run_lease_root(dir.join("host-leases")),
+    );
+    let profile = LLMParams::new()
+        .provider("llama_cpp")
+        .model("hf:o/other:other.gguf")
+        .parameter("shards", json!(["hf:o/other:engram.gguf_file"]))
+        .parameter("mmproj_path", "hf:o/other:mmproj.gguf")
+        .parameter("mmproj_use_gpu", false);
+    let config = AgentConfigBuilder::new(plugins.clone(), storage.clone(), profile).build();
+    let (handle, _schedules) = handle_with_roster(Arc::new(config), plugins, storage);
+
+    let runtime = crate::mesh_access::bootstrap_mesh_runtime(&schedule_mesh_config(
+        dir.join("host.key"),
+        std::env::var("QMT_TEST_RECIPE_LISTEN").expect("listen address"),
+    ))
+    .await
+    .unwrap();
+    let mesh = runtime.as_mesh_handle();
+    handle.set_mesh(mesh.clone());
+    let store = mesh.quota_store();
+    let key = PeerGrantKey {
+        host: querymt_remote::NodeId::from_peer_id(*mesh.peer_id()),
+        peer: querymt_remote::NodeId::from_peer_id(schedule_mesh_peer_id(&dir.join("client.key"))),
+    };
+    let grant = PeerGrant::Custom {
+        sessions: false,
+        filesystem: false,
+        shell: false,
+        providers: vec![ProviderGrant {
+            provider_id: "llama_cpp".into(),
+            models: ModelSelection::Selected {
+                model_ids: vec![WEIGHTS.into()],
+            },
+        }],
+    };
+    let revision = store.grant(&key).await.unwrap().revision;
+    let revision = store
+        .replace_grant(&key, revision, grant)
+        .await
+        .unwrap()
+        .revision;
+    let scope = QuotaScope {
+        provider_id: "llama_cpp".into(),
+        model_id: Some(WEIGHTS.into()),
+    };
+    let limit = QuotaLimit::Finite {
+        tokens: 1_000_000,
+        window: QuotaWindow::Manual,
+    };
+    let now = time::OffsetDateTime::now_utc().unix_timestamp();
+    store
+        .edit_quota(&key, revision, &scope, QuotaEdit::Reconfigure(limit), now)
+        .await
+        .unwrap();
+    let actors =
+        crate::agent::remote::remote_setup::spawn_and_register_local_mesh_actors_with_name(
+            &handle,
+            mesh,
+            Some("workstation".into()),
+        )
+        .await;
+
+    std::fs::write(dir.join("ready"), "").unwrap();
+    // The parent holds stdin open for as long as it needs this node.
+    assert_eq!(tokio::io::stdin().read(&mut [0]).await.unwrap(), 0);
+    let used = async {
+        loop {
+            let statuses = store.access_snapshot(&key, now).await.unwrap().1;
+            if let Some(status) = statuses.iter().find(|status| status.scope == scope)
+                && status.known_tokens + status.estimated_tokens > 0
+            {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    };
+    tokio::time::timeout(Duration::from_secs(5), used)
+        .await
+        .expect("the turn is counted against the quota of the resolved model");
+    actors.node_manager.stop_gracefully().await.unwrap();
+    runtime.shutdown().await;
+}
+
+/// Node A lists node B's recipe from B's live catalog, is refused a variant B cannot run with
+/// its model unchanged, selects the recipe and prompts: B runs the recipe's model with the
+/// recipe's options and none of B's profile, and A's session reports the recipe's window.
+#[tokio::test]
+async fn a_session_runs_a_recipe_of_another_node() {
+    let dir = tempfile::tempdir().unwrap();
+    // SAFETY: nextest runs each test in its own process, and nothing else runs yet.
+    unsafe {
+        std::env::set_var("QMT_CONFIG_DIR", dir.path().join("client-config"));
+    }
+    let port = std::net::TcpListener::bind("127.0.0.1:0")
+        .unwrap()
+        .local_addr()
+        .unwrap()
+        .port();
+    let listen = format!("/ip4/127.0.0.1/tcp/{port}");
+    let mut config =
+        schedule_mesh_config(dir.path().join("client.key"), "/ip4/127.0.0.1/tcp/0".into());
+    schedule_mesh_peer_id(config.identity_file.as_deref().unwrap());
+    let host_peer = schedule_mesh_peer_id(&dir.path().join("host.key"));
+    let node = host_peer.to_string();
+    let mut host = tokio::process::Command::new(std::env::current_exe().unwrap())
+        .args([
+            "--exact",
+            "runtime_tests::handle::peer_recipes::peer_recipe_host_helper",
+            "--ignored",
+        ])
+        .env("HOME", dir.path())
+        .env("QMT_CONFIG_DIR", dir.path().join("host-config"))
+        .env("QMT_TEST_RECIPE_HOST_DIR", dir.path())
+        .env("QMT_TEST_RECIPE_LISTEN", &listen)
+        .stdin(std::process::Stdio::piped())
+        .kill_on_drop(true)
+        .spawn()
+        .unwrap();
+    tokio::time::timeout(Duration::from_secs(20), async {
+        while !dir.path().join("ready").exists() {
+            assert!(host.try_wait().unwrap().is_none(), "the host exited early");
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    })
+    .await
+    .expect("the host is ready");
+
+    config.peers.push(format!("{listen}/p2p/{node}"));
+    let runtime = crate::mesh_access::bootstrap_mesh_runtime(&config)
+        .await
+        .unwrap();
+    let mesh = runtime.as_mesh_handle();
+    let catalog = querymt_remote::scoped_provider_catalog(
+        &querymt_remote::MeshScopeId::lan_default(),
+        &host_peer,
+    );
+    tokio::time::timeout(Duration::from_secs(20), async {
+        while !mesh.is_peer_alive(&host_peer)
+            || !matches!(
+                mesh.lookup_actor::<querymt_remote::ProviderCatalogActor>(&catalog)
+                    .await,
+                Ok(Some(_))
+            )
+        {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    })
+    .await
+    .expect("the host's catalog is found");
+    let client = RealStorageHandleFixture::new().await;
+    client.handle.set_mesh(mesh.clone());
+    // The model list reads the mesh once the runtime's extensions have started.
+    client.handle.start_extensions().await.unwrap();
+
+    // The peer's records arrive after the connection, so the first refresh may miss them.
+    let rows = tokio::time::timeout(Duration::from_secs(40), async {
+        loop {
+            let reply = ext_method_json(
+                &client.handle,
+                "querymt/refreshModels",
+                json!({"wait_for_completion": true}),
+            )
+            .await;
+            let mut rows = reply["models"].as_array().unwrap().clone();
+            rows.retain(|row| row["node_id"] == node.as_str());
+            if !rows.is_empty() {
+                break rows;
+            }
+            tokio::time::sleep(Duration::from_millis(200)).await;
+        }
+    })
+    .await
+    .expect("the host's recipe is listed");
+    let row = |id: &str| {
+        rows.iter()
+            .find(|row| row["id"] == id)
+            .unwrap_or_else(|| panic!("no {id} in {rows:?}"))
+    };
+    assert_eq!(row("llama_cpp/recipe:r")["recipe"]["state"], "ready");
+    assert_eq!(row("llama_cpp/recipe:r")["recipe"]["support"], "supported");
+    assert_eq!(
+        row("llama_cpp/recipe:r@flash")["recipe"]["support"],
+        "unsupported"
+    );
+
+    let session = client
+        .handle
+        .new_session(NewSessionRequest::new(dir.path().to_path_buf()))
+        .await
+        .unwrap()
+        .session_id
+        .to_string();
+    let endpoint = client.handle.registry.lock().await.get(&session).cloned();
+    let endpoint = endpoint.expect("the session is live");
+    let select = |model: &str| crate::agent::session_control::SessionModelSelection {
+        model_id: format!("llama_cpp/{model}"),
+        provider_node_id: Some(node.clone()),
+    };
+    let refused = endpoint
+        .set_session_model(select("recipe:r@flash"))
+        .await
+        .unwrap_err();
+    assert!(
+        matches!(
+            &refused,
+            crate::error::AgentError::ModelSelectionRejected { data, .. }
+                if data["error"] == "recipe_not_supported" && data["node"] == node.as_str()
+        ),
+        "{refused:?}"
+    );
+    let bound = endpoint
+        .set_session_model(select("recipe:r"))
+        .await
+        .expect("the recipe is selected");
+    assert_eq!(
+        bound.previous.effective_model.provider, "mock",
+        "the refused selection left the model unchanged"
+    );
+    assert_eq!(
+        bound.current.effective_model.provider_node_id.as_deref(),
+        Some(node.as_str())
+    );
+
+    let prompt = PromptRequest::new(
+        session.clone(),
+        vec![ContentBlock::Text(TextContent::new("hello"))],
+    );
+    let mut events = client.handle.subscribe_events();
+    tokio::time::timeout(Duration::from_secs(30), client.handle.prompt(prompt))
+        .await
+        .expect("the turn ends")
+        .expect("the turn succeeds");
+    let mut window = None;
+    while let Ok(event) = events.try_recv() {
+        if let AgentEventKind::ProviderChanged { context_limit, .. } = event.kind() {
+            window = *context_limit;
+        }
+    }
+    assert_eq!(
+        window,
+        Some(65_536),
+        "the session reports the recipe's window"
+    );
+
+    let built = std::fs::read_to_string(dir.path().join("built")).unwrap();
+    assert!(!built.is_empty());
+    for config in built.lines() {
+        let config: Value = serde_json::from_str(config).unwrap();
+        assert_eq!(config["model"], WEIGHTS, "{config}");
+        assert_eq!(config["n_ctx"], 65_536, "{config}");
+        for leaked in ["shards", "mmproj_path", "mmproj_use_gpu"] {
+            assert!(
+                config.get(leaked).is_none(),
+                "{leaked} of the profile: {config}"
+            );
+        }
+    }
+
+    drop(host.stdin.take());
+    let status = tokio::time::timeout(Duration::from_secs(10), host.wait())
+        .await
+        .expect("the host stops")
+        .unwrap();
+    assert!(status.success(), "the host failed: {status}");
+}

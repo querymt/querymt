@@ -12,6 +12,8 @@ pub struct ProviderBuildRequest {
     pub provider_name: String,
     pub model: String,
     pub params: Option<Value>,
+    /// Whether the sender named a recipe, whose files the host has checked.
+    pub recipe: bool,
 }
 
 impl ProviderBuildRequest {
@@ -20,6 +22,7 @@ impl ProviderBuildRequest {
             provider_name: provider_name.into(),
             model: model.into(),
             params: None,
+            recipe: false,
         }
     }
 
@@ -35,8 +38,11 @@ pub struct ResolvedModel {
     /// The model to authorize, meter and build.
     pub model: String,
     /// The options to run it with: what the name stands for, with the request's
-    /// own over them. Host defaults come under these.
+    /// own over them.
     pub params: Option<Value>,
+    /// Whether the name was a recipe of the host. Its options are complete, so
+    /// no host defaults come under them.
+    pub recipe: bool,
 }
 
 #[async_trait]
@@ -45,8 +51,8 @@ pub trait RemoteProviderBackend: Send + Sync {
 
     /// Resolve the model name of a request, before the sender's grant and quota
     /// are consulted, so that both see the model that runs. `params` are the
-    /// request's own options, already limited to what a peer may set. The
-    /// default runs the model by its name.
+    /// request's own options, already limited to what a peer may set. It loads and
+    /// downloads nothing. The default runs the model by its name.
     async fn resolve_model(
         &self,
         _provider_name: &str,
@@ -56,6 +62,7 @@ pub trait RemoteProviderBackend: Send + Sync {
         Ok(ResolvedModel {
             model: model.to_owned(),
             params: params.cloned(),
+            recipe: false,
         })
     }
 

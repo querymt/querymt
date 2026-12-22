@@ -15,7 +15,8 @@ use std::time::Duration;
 use crate::ext_recipes::recipe_service_of;
 use querymt_agent_kernel::agent::agent_config::KernelContext;
 pub use querymt_agent_protocol_types::models::{
-    ModelEntry, RecipeDownloadState, RecipeOffer, RecipePin, RecipeSummary, RecipeVariantRef,
+    ModelEntry, RecipeDownloadState, RecipeOffer, RecipeOfferVariant, RecipePin, RecipeSummary,
+    RecipeVariantRef,
 };
 
 /// TTL for local provider model listings (relatively stable).

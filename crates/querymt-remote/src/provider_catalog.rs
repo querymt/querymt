@@ -57,6 +57,10 @@ pub struct PeerRecipe {
 pub struct PeerRecipeVariant {
     pub id: String,
     pub name: String,
+    /// As [`PeerRecipe::support`], for the variant's own options.
+    pub support: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub support_reason: Option<String>,
 }
 
 impl ProviderCatalogEntry {
@@ -209,6 +213,8 @@ mod tests {
                 variants: vec![PeerRecipeVariant {
                     id: "fast".into(),
                     name: "Fast".into(),
+                    support: "supported".into(),
+                    support_reason: None,
                 }],
                 ready: true,
                 fit: "no".into(),

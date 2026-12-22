@@ -12,7 +12,7 @@
 ## DEV-2: Seam between the mesh and the recipe service
 - Ref: design D3, D4; tasks 2.2, 2.3, 2.4
 - Planned: `AgentConfigProviderBackend` and `AgentProviderCatalogBackend` read `RecipeService` and the inventory directly.
-- Implemented: `querymt-agent-mesh` only dev-depends on `querymt-agent-providers`, so the existing kernel port `LocalModels` (already handed to the mesh through `AgentRuntime::local_models`) gained two defaulted methods: `local_recipe_offers_blocking() -> Vec<RecipeOffer>` and `resolve_peer_recipe(provider, model) -> Result<Option<PeerRecipeResolution>, AgentError>`. `RecipeOffer` is plain data in `querymt-agent-protocol-types`; `PeerRecipeResolution` lives next to the port. The inventory caches the offers in `LocalCatalog.recipe_offers`, built by the same refresh as the local models (D4). `ProviderRoute` gained a defaulted `check_peer_recipe` (D5, selection on the requesting node). Options considered: a new port trait (more surface), a new crate edge (heavier). `provider_backend_from_config` is unchanged (no recipes); production uses the new `provider_backend_with_models`.
+- Implemented: `querymt-agent-mesh` only dev-depends on `querymt-agent-providers`, so the existing kernel port `LocalModels` (already handed to the mesh through `AgentRuntime::local_models`) gained two defaulted methods: `local_recipe_offers_blocking() -> Vec<RecipeOffer>` and `resolve_peer_recipe(provider, model) -> Result<Option<LLMParams>, AgentError>` (the recipe's options with the model it runs). `RecipeOffer` is plain data in `querymt-agent-protocol-types`. The inventory caches the offers in `LocalCatalog.recipe_offers`, built by the same refresh as the local models (D4). `ProviderRoute` gained a defaulted `check_peer_recipe` (D5, selection on the requesting node). Options considered: a new port trait (more surface), a new crate edge (heavier). `provider_backend_from_config` is unchanged (no recipes); production uses the new `provider_backend_with_models`.
 - Why: follows the split change's port pattern, no new crate edge.
 - Contradicts a requirement or design decision: no
 - Status: accepted
@@ -43,7 +43,7 @@
 - Why: otherwise a ready recipe whose weights are not a listed model would be offered but refused.
 - Contradicts a requirement or design decision: no
 - Status: accepted
-- Ruling: Reviewer correction applied: as submitted, any recipe entry, ready or not, admitted its `resolves_to` as a directly requestable model, and its `recipe:` id matched as a model too. A peer could then chat with the weights of a recipe whose files are missing, and the llama_cpp build would download them (it fetches `hf:` models on build), which widened access and broke "Nothing is downloaded on a peer". `MeteredAccess::check_grant` (`crates/querymt-remote/src/metered_provider.rs`) now admits a recipe entry's model only while the recipe is ready and never its id. Tests: `the_weights_of_a_recipe_that_is_not_ready_are_not_shared_by_name` and `a_recipe_id_is_not_a_model_a_full_grant_reaches_by_name`. The grant is still judged against the resolved model, so a Custom model list cannot be bypassed. Recorded under D3 in design.md.
+- Ruling: Reviewer correction applied: as submitted, any recipe entry, ready or not, admitted its `resolves_to` as a directly requestable model, and its `recipe:` id matched as a model too. A peer could then chat with the weights of a recipe whose files are missing, and the llama_cpp build would download them (it fetches `hf:` models on build), which widened access and broke "Nothing is downloaded on a peer". `MeteredAccess::check_grant` (`crates/querymt-remote/src/metered_provider.rs`) now admits a recipe entry's model only while the recipe is ready and never its id. Tests: `the_weights_of_a_recipe_that_is_not_ready_are_not_shared_by_name` and `a_recipe_id_is_not_a_model_a_full_grant_reaches_by_name`. The grant is still judged against the resolved model, so a Custom model list cannot be bypassed. Recorded under D3 in design.md. Later narrowed: a recipe entry admits its model only when the request named the recipe, since a request for the bare weights skips the live file check and a stale offer could start a download (`the_weights_of_a_recipe_are_not_shared_by_name`).
 
 ## DEV-6: Information-leak guard when a recipe does not resolve
 - Ref: design D3
@@ -86,7 +86,7 @@
 - Implemented: `entries_of_snapshot` (the mapping) is unit-tested with new-shape and older-peer (no recipe) catalogs; the fetching half of `enumerate_remote_models` is unchanged code moved into `peer_catalog`.
 - Contradicts a requirement or design decision: no
 - Status: accepted
-- Ruling: The live fetch half (`peer_catalog`) is the existing code, moved without change, and the two-node test of task 3.4 covers it end to end. Task 3.1's Verify line in tasks.md is updated.
+- Ruling: Corrected. The loopback test of 3.4 did not cover the live fetch, and the model list (`querymt/models`) is not served by `enumerate_remote_models` but by `MeshModelSource`, which mapped the entries itself and dropped `recipe`: a peer's recipes were listed as plain catalog models without state, support or variants. `MeshModelSource` now uses `entries_of_snapshot`, `ModelSource` lists `ModelEntry` itself (the kernel's copy of it, `SourcedModel`, is gone), and `a_session_runs_a_recipe_of_another_node` covers the fetch between two processes.
 
 ## DEV-11: Prompt-time recipe failure and window verified in two halves; node named by id
 - Ref: tasks 3.3, 3.4; design D5, D6
@@ -97,6 +97,7 @@
 - Status: accepted
 - Options: (a) accept; (b) add a label lookup port to the kernel and put `node_label` in the prompt-time data; (c) a session-level test with two processes.
 - Ruling: (a). The spec asks that the error "SHALL name the node": `node` (the peer ID, the key every mesh API and the model list's `node_id` use) and the message `(on node <id>)` do; the scenario "Recipe removed on the peer" requires `recipe_unknown` naming B, which holds. D6's "adds the node's name" is met by the id; a label lookup port in the kernel for display only is not worth its surface, since a client already has the label on the model list entry of that `node_id`. The two halves join on code the reviewer read: `resolve_model` in `execution/stage.rs` converts the session's provider build error with the same `LLMError::from` the mesh test uses, wraps it in `TurnError::Provider`, and the recipe failure is `InvalidRequest` (not retried); `provider_failure_from_execution_error` then maps it with the session's `provider_node_id`. The window check on `ProviderSnapshot::remote` is the provider the session takes its window from. Recorded under D6 in design.md and in the Verify lines of tasks 3.3 and 3.4; `docs/docs/core/recipes.md` now says the prompt's error carries `node`.
+- Update: option (c) is done for selection, the prompt and the reported window (`a_session_runs_a_recipe_of_another_node`). The prompt-time failure of a removed recipe is still tested in two halves.
 
 ## DEV-12: Test fixture grant swapped to Custom for the quota check
 - Ref: task 3.4
@@ -112,3 +113,16 @@
 - Contradicts a requirement or design decision: no
 - Status: accepted
 - Ruling: `zensical` is the project's docs toolchain (`docs/requirements.txt`, installed by `publish-docs.yml`) and reads `mkdocs.yml`; the task's `mkdocs build` was a stale tool name. Reviewer reran the build after its docs edit: "No issues found". Task 5.1's Verify line now names `zensical build -f docs/mkdocs.yml`.
+
+## DEV-14: A peer's request loads no provider; the grant is judged by the catalog entry
+- Ref: spec "Nothing is downloaded or changed on a peer"; design D3; DEV-4, DEV-6
+- Planned: a peer's request may load a configured provider (`registry.get`), after the grant was judged by a model looked up for that purpose.
+- Implemented: `RecipeService::provider_for_peer` uses loaded providers only, configured or pinned; a configured one that is not loaded fails with `provider_unavailable` and `provider`. `registry.get` could pull an `oci://` artifact for a peer. Recipes are offered only on loaded providers, so no offered recipe is lost. `GuardedProvider::build_request` judges the grant by the node's own catalog entry of the recipe (`resolves_to`) before it resolves the name, so the kernel port and the backend trait need no method for it. A recipe that is not in the catalog (removed, or not offered) has no entry to judge: a sender whose grant reaches the provider is told why it does not resolve, as the scenario "Recipe removed on the peer" requires.
+- Contradicts a requirement or design decision: no
+- Status: open for review
+
+## DEV-15: Kernel line budget raised by 42
+- Ref: `scripts/agent-kernel-allowance.json` (`production_lines` 49780 to 49822)
+- Implemented: the ports of this change (`LocalModels::local_recipe_offers_blocking`, `LocalModels::resolve_peer_recipe`, `ProviderRoute::check_peer_recipe`) and the mapping of a peer's recipe failure to `AgentError::ModelSelectionRejected` in `session_actor.rs` are in the kernel, because the mesh and the providers packages cannot depend on each other (DEV-2, DEV-11). `SourcedModel`, `PeerRecipeResolution` and `LocalModels::peer_recipe_model` were removed to keep the raise small (83 lines).
+- Contradicts a requirement or design decision: no
+- Status: open for review

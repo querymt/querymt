@@ -172,18 +172,18 @@ pub(crate) fn recipe_service_of(
     RecipeState::of(provider).service()
 }
 
-/// What recipe `model` (`recipe:<id>[@<variant>]`) comes to on `provider` for a request from a
-/// mesh peer, or `None` when `model` is not a recipe.
+/// The options recipe `model` (`recipe:<id>[@<variant>]`) runs with on `provider` for a request
+/// from a mesh peer, with the model it runs, or `None` when `model` is not a recipe.
 ///
 /// It is the check a local selection makes (the recipe is known, its variant is known, its
 /// files are ready, the provider runs and supports it, a pinned build is trusted), with these
-/// differences: it only reads, so nothing is downloaded, saved or trusted, and a pinned build
-/// that is not loaded here is refused rather than fetched or loaded.
+/// differences: it only reads, so nothing is downloaded, saved or trusted, and a provider that
+/// is not loaded here is refused rather than fetched or loaded.
 pub(crate) async fn resolve_peer_recipe(
     config: &querymt_agent_kernel::agent::agent_config::KernelContext,
     provider: &str,
     model: &str,
-) -> Result<Option<querymt_agent_kernel::extension::PeerRecipeResolution>, AgentError> {
+) -> Result<Option<querymt::LLMParams>, AgentError> {
     let Some((id, variant)) = querymt_recipes::document::parse_model_selector(model) else {
         return Ok(None);
     };
@@ -192,19 +192,15 @@ pub(crate) async fn resolve_peer_recipe(
         return Err(reject(SelectError::Unknown(id.to_string())));
     };
     let registry = config.provider.plugin_registry();
-    let resolved = async {
-        let fact = recipes.provider_for_peer(&registry, provider, id).await?;
-        recipes.resolve(&fact, id, variant)
-    }
-    .await
-    .map_err(reject)?;
+    let resolved = recipes
+        .provider_for_peer(&registry, provider, id)
+        .and_then(|fact| recipes.resolve(&fact, id, variant))
+        .map_err(reject)?;
     let params = resolved.params(provider);
-    let Some(weights) = params.model.clone().filter(|model| !model.is_empty()) else {
+    if params.model.as_deref().is_none_or(str::is_empty) {
         return Err(reject(SelectError::Unknown(id.to_string())));
-    };
-    Ok(Some(
-        querymt_agent_kernel::extension::PeerRecipeResolution::new(weights, params),
-    ))
+    }
+    Ok(Some(params))
 }
 
 /// The recipes extension. Owns the running recipe download, if any (one per

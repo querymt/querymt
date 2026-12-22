@@ -521,60 +521,71 @@ impl RecipeService {
     }
 
     /// The provider named in a recipe model id for a request from another node. Like
-    /// [`Self::provider_for_selection`], except that nothing pinned is ever fetched or loaded
-    /// on a peer's behalf: a trusted host-added provider that is not loaded here is refused.
-    pub async fn provider_for_peer(
+    /// [`Self::provider_for_selection`], except that nothing is ever fetched or loaded on a
+    /// peer's behalf: a provider that is not loaded here is refused.
+    pub fn provider_for_peer(
         &self,
         registry: &PluginRegistry,
         provider: &str,
         recipe_id: &str,
     ) -> Result<ProviderFact, SelectError> {
-        let Some(added) = registry.added_provider(provider) else {
-            return self
-                .configured_provider(registry, provider, recipe_id)
-                .await;
+        let added = registry.added_provider(provider);
+        let not_loaded = match &added {
+            Some(added) => {
+                let pins = self.pins();
+                let entry = pins
+                    .entries()
+                    .iter()
+                    .find(|entry| entry.provider_name() == provider)
+                    .ok_or_else(|| SelectError::NotTrusted {
+                        artifact: added.path.clone(),
+                    })?;
+                SelectError::PinUnavailable {
+                    artifact: entry.artifact.clone(),
+                    message: "the build is not loaded on this node".to_string(),
+                }
+            }
+            None => {
+                self.refuse_unregistered_pin(provider, recipe_id)?;
+                if registry.list_provider_names().contains(&provider) {
+                    SelectError::ProviderNotLoaded(provider.to_string())
+                } else {
+                    SelectError::UnknownProvider(provider.to_string())
+                }
+            }
         };
-        let entry = self
-            .pins()
-            .entries()
-            .iter()
-            .find(|entry| entry.provider_name() == provider)
-            .cloned()
-            .ok_or(SelectError::NotTrusted {
-                artifact: added.path,
-            })?;
-        match registry
+        registry
             .list_bindings()
             .into_iter()
             .find(|(name, _)| name == provider)
-        {
-            Some((_, factory)) => Ok(ProviderFact::from_factory(provider, factory.as_ref(), true)),
-            None => Err(SelectError::PinUnavailable {
-                artifact: entry.artifact,
-                message: "the build is not loaded on this node".to_string(),
-            }),
-        }
+            .map(|(_, factory)| {
+                ProviderFact::from_factory(provider, factory.as_ref(), added.is_some())
+            })
+            .ok_or(not_loaded)
     }
 
-    /// A configured provider, loaded when needed. The name a pin would be added under, with
-    /// nothing registered, is not trusted.
+    /// The name a pin would be added under, with nothing registered, is not trusted.
+    fn refuse_unregistered_pin(&self, provider: &str, recipe_id: &str) -> Result<(), SelectError> {
+        let snapshot = self.snapshot();
+        if let Ok(found) = snapshot.set.find(recipe_id)
+            && let Some(pin) = &found.recipe.provider.pin
+            && provider::host_added_name(&found.recipe.provider.factory, pin) == provider
+        {
+            return Err(SelectError::NotTrusted {
+                artifact: pin.artifact.clone(),
+            });
+        }
+        Ok(())
+    }
+
+    /// A configured provider, loaded when needed.
     async fn configured_provider(
         &self,
         registry: &PluginRegistry,
         provider: &str,
         recipe_id: &str,
     ) -> Result<ProviderFact, SelectError> {
-        {
-            let snapshot = self.snapshot();
-            if let Ok(found) = snapshot.set.find(recipe_id)
-                && let Some(pin) = &found.recipe.provider.pin
-                && provider::host_added_name(&found.recipe.provider.factory, pin) == provider
-            {
-                return Err(SelectError::NotTrusted {
-                    artifact: pin.artifact.clone(),
-                });
-            }
-        }
+        self.refuse_unregistered_pin(provider, recipe_id)?;
         match registry.get(provider).await {
             Some(factory) => Ok(ProviderFact::from_factory(
                 provider,

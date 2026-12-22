@@ -117,7 +117,12 @@ impl ModelPicker {
             // Rows whose provider's build does not support the recipe come last.
             let mut unsupported: Vec<Model> = Vec::new();
             for m in store.models(&agent) {
-                let Some(info) = m.recipe().filter(|r| r.variant.is_none()) else {
+                // One row per recipe: its variants are picked in its details. A peer's recipe has
+                // no details, so its variants are rows of their own once it can be used.
+                let Some(info) = m
+                    .recipe()
+                    .filter(|r| r.variant.is_none() || (r.is_peer() && r.state == "ready"))
+                else {
                     continue;
                 };
                 if taken.contains(&m.key()) {

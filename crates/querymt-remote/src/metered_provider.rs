@@ -33,6 +33,9 @@ pub(crate) struct MeteredAccess {
     model: String,
     // Direct calls require an advertised binding. Hosted turns instead require session access.
     catalog: Option<Arc<dyn ProviderCatalogBackend>>,
+    /// The sender named a recipe. Only then does a recipe entry admit the model:
+    /// resolving checked its files, which a request for the bare weights does not.
+    recipe: bool,
 }
 
 impl MeteredAccess {
@@ -40,17 +43,17 @@ impl MeteredAccess {
     pub(crate) fn direct(
         store: Arc<dyn QuotaStore>,
         peer: &crate::mesh_ingress::PeerRequest,
-        provider: String,
-        model: String,
+        request: &crate::ProviderBuildRequest,
         catalog: Arc<dyn ProviderCatalogBackend>,
     ) -> Result<Self, LLMError> {
         let grant = peer.grant().ok_or_else(denied)?;
         let access = Self {
             store,
             peer: peer.key().clone(),
-            provider,
-            model,
+            provider: request.provider_name.clone(),
+            model: request.model.clone(),
             catalog: Some(catalog),
+            recipe: request.recipe,
         };
         access.check_grant(grant)?;
         Ok(access)
@@ -85,10 +88,13 @@ impl MeteredAccess {
                     || !catalog.snapshot().providers.iter().any(|entry| {
                         entry.provider == self.provider
                             && match &entry.recipe {
-                                // A recipe entry advertises the model it resolves to, and only
-                                // while its files are on this node: weights that are not here
-                                // would be downloaded by the build. Its id is not a model.
-                                Some(recipe) => recipe.ready && recipe.resolves_to == self.model,
+                                // A recipe entry advertises the model it resolves to, for a
+                                // request that named the recipe, and only while its files are
+                                // on this node: weights that are not here would be downloaded
+                                // by the build. Its id is not a model.
+                                Some(recipe) => {
+                                    self.recipe && recipe.ready && recipe.resolves_to == self.model
+                                }
                                 None => {
                                     entry.model.as_deref() == Some(self.model.as_str())
                                         || (entry.model.is_none() && *grant == PeerGrant::Full)
@@ -152,6 +158,7 @@ impl MeteredProvider {
                 provider,
                 model,
                 catalog: None,
+                recipe: false,
             },
             estimate: Arc::new(estimate),
             #[cfg(feature = "kameo-mesh")]

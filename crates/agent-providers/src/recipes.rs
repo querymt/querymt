@@ -19,7 +19,8 @@ use querymt_recipes::store::{Found, Source, Store};
 use serde_json::{Map, Value, json};
 
 use crate::model_registry::{
-    ModelEntry, RecipeDownloadState, RecipeOffer, RecipeSummary, RecipeVariantRef,
+    ModelEntry, RecipeDownloadState, RecipeOffer, RecipeOfferVariant, RecipeSummary,
+    RecipeVariantRef,
 };
 use querymt_agent_kernel::error::AgentError;
 
@@ -161,6 +162,8 @@ pub enum SelectError {
         artifact: String,
         message: String,
     },
+    /// A configured provider that is not loaded here, asked for by a peer.
+    ProviderNotLoaded(String),
 }
 
 impl SelectError {
@@ -218,6 +221,10 @@ impl SelectError {
             SelectError::PinUnavailable { artifact, message } => (
                 format!("the pinned provider build `{artifact}` cannot be used: {message}"),
                 json!({"error": "provider_unavailable", "artifact": artifact}),
+            ),
+            SelectError::ProviderNotLoaded(name) => (
+                format!("provider `{name}` is not loaded on this node"),
+                json!({"error": "provider_unavailable", "provider": name}),
             ),
         };
         AgentError::ModelSelectionRejected { message, data }
@@ -576,9 +583,19 @@ impl RecipeService {
                     variants: recipe
                         .variants
                         .iter()
-                        .map(|v| RecipeVariantRef {
-                            id: v.id.clone(),
-                            name: v.name.clone(),
+                        .map(|v| {
+                            let support = support(
+                                recipe,
+                                Some(&v.id),
+                                target.fact.schema.as_ref(),
+                                &target.fact.name,
+                            );
+                            RecipeOfferVariant {
+                                id: v.id.clone(),
+                                name: v.name.clone(),
+                                support: support.as_str().to_string(),
+                                support_reason: support.reason().map(str::to_string),
+                            }
                         })
                         .collect(),
                     resolves_to: resolves_to.to_string(),
@@ -1869,13 +1886,13 @@ pub(crate) mod select_tests {
 
     /// A route to a peer that answers the check of a recipe as told, and records what it was
     /// asked.
-    struct PeerRoute {
+    struct StubPeerRoute {
         answer: Result<(), AgentError>,
         asked: Mutex<Vec<(String, String, String)>>,
     }
 
     #[async_trait::async_trait]
-    impl querymt_agent_kernel::extension::ProviderRoute for PeerRoute {
+    impl querymt_agent_kernel::extension::ProviderRoute for StubPeerRoute {
         fn is_local_node(&self, node: Option<&str>) -> bool {
             node == Some("local")
         }
@@ -1927,8 +1944,8 @@ pub(crate) mod select_tests {
         }
     }
 
-    fn peer_route(f: &Fx, answer: Result<(), AgentError>) -> Arc<PeerRoute> {
-        let route = Arc::new(PeerRoute {
+    fn peer_route(f: &Fx, answer: Result<(), AgentError>) -> Arc<StubPeerRoute> {
+        let route = Arc::new(StubPeerRoute {
             answer,
             asked: Mutex::default(),
         });

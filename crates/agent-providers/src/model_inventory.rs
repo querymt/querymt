@@ -11,7 +11,7 @@ use tokio::sync::{Mutex, broadcast, watch};
 use crate::model_registry::{LocalCatalog, ModelEntry, enumerate_local_catalog};
 use querymt_agent_kernel::agent::agent_config::KernelContext;
 pub use querymt_agent_kernel::extension::RemoteModelAvailability;
-use querymt_agent_kernel::extension::{ModelSource, RefreshBudget, SourcedModel};
+use querymt_agent_kernel::extension::{ModelSource, RefreshBudget};
 
 /// Metadata about the current snapshot
 #[derive(Debug, Clone)]
@@ -211,24 +211,6 @@ struct RemoteSnapshotUpdate {
     incomplete: bool,
     /// Each source with the epoch its pass started under.
     epochs: Vec<(Arc<dyn ModelSource>, u64)>,
-}
-
-/// The list entry of a model a source offers.
-fn entry_of(model: SourcedModel) -> ModelEntry {
-    ModelEntry {
-        id: model.id,
-        label: model.label,
-        source: model.source,
-        provider: model.provider,
-        model: model.model,
-        node_id: model.node_id,
-        node_label: model.node_label,
-        family: model.family,
-        quant: model.quant,
-        recipe: None,
-        default_recipe: None,
-        takes_recipes: false,
-    }
 }
 
 /// Main inventory service for non-blocking model listing.
@@ -805,10 +787,7 @@ impl ModelInventory {
             update.node_count += refresh.node_count;
             update.incomplete |= !refresh.complete;
             update.snapshot.availability.extend(refresh.availability);
-            update
-                .snapshot
-                .models
-                .extend(refresh.models.into_iter().map(entry_of));
+            update.snapshot.models.extend(refresh.models);
         }
         tracing::Span::current().record("timeout_count", update.timeout_count);
         tracing::Span::current().record("node_count", update.node_count);

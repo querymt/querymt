@@ -6,8 +6,9 @@
 use async_trait::async_trait;
 use futures_util::stream::StreamExt;
 use querymt_agent_kernel::extension::{
-    ModelSource, RefreshBudget, RemoteModelAvailability, SourceRefresh, SourcedModel,
+    ModelSource, RefreshBudget, RemoteModelAvailability, SourceRefresh,
 };
+use querymt_agent_protocol_types::models::ModelEntry;
 use querymt_remote::MeshRuntimeHandle;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -26,7 +27,7 @@ pub(crate) struct MeshModelSource {
 /// node.
 #[derive(Default)]
 struct RemoteModelSnapshot {
-    models: Vec<SourcedModel>,
+    models: Vec<ModelEntry>,
     availability: std::collections::BTreeMap<String, RemoteModelAvailability>,
 }
 
@@ -131,7 +132,7 @@ impl MeshModelSource {
         peer_id: libp2p::PeerId,
         scopes: &[querymt_remote::MeshScopeId],
         node_timeout: Duration,
-    ) -> Result<Vec<SourcedModel>, RemoteCatalogFailure> {
+    ) -> Result<Vec<ModelEntry>, RemoteCatalogFailure> {
         use querymt_remote::mesh_ingress::{SharingCallError, SharingRejection};
         use querymt_remote::request_timeout::{SharingAskError, ask};
         use querymt_remote::{GetProviderCatalog, ProviderCatalogActor, scoped_provider_catalog};
@@ -186,32 +187,9 @@ impl MeshModelSource {
                     continue;
                 }
             };
-            let label = snapshot.node.node_label;
-            return Ok(snapshot
-                .providers
-                .into_iter()
-                .map(|entry| {
-                    let model = entry.model.unwrap_or_else(|| "*".to_string());
-                    let provider = entry.provider;
-                    SourcedModel {
-                        id: format!("{provider}/{model}"),
-                        label: entry.label.unwrap_or_else(|| {
-                            if model == "*" {
-                                format!("{provider} (all models)")
-                            } else {
-                                model.clone()
-                            }
-                        }),
-                        source: "catalog".into(),
-                        provider,
-                        model,
-                        node_id: Some(node_id.clone()),
-                        node_label: label.clone(),
-                        family: entry.family,
-                        quant: entry.quant,
-                    }
-                })
-                .collect());
+            return Ok(crate::model_enumerator::entries_of_snapshot(
+                snapshot, &node_id,
+            ));
         }
         // Missing registration is not an authoritative empty catalog.
         Err(failure)
@@ -275,7 +253,7 @@ impl ModelSource for MeshModelSource {
 
 #[derive(Clone, Default)]
 struct RemoteRefreshResult {
-    catalogs: std::collections::HashMap<libp2p::PeerId, Vec<SourcedModel>>,
+    catalogs: std::collections::HashMap<libp2p::PeerId, Vec<ModelEntry>>,
     unavailable: std::collections::HashSet<libp2p::PeerId>,
     timeout_count: usize,
     node_count: usize,
@@ -296,7 +274,7 @@ struct RemoteCatalogCache {
 
 struct CachedRemoteCatalog {
     updated_at: Instant,
-    models: Vec<SourcedModel>,
+    models: Vec<ModelEntry>,
     availability: RemoteModelAvailability,
 }
 
@@ -387,7 +365,7 @@ async fn collect_remote_catalogs<S, T, Q, F>(
 where
     S: futures_util::Stream<Item = Result<(libp2p::PeerId, T), RemoteCatalogFailure>>,
     Q: Fn(libp2p::PeerId, T) -> F,
-    F: std::future::Future<Output = Result<Vec<SourcedModel>, RemoteCatalogFailure>>,
+    F: std::future::Future<Output = Result<Vec<ModelEntry>, RemoteCatalogFailure>>,
 {
     futures_util::pin_mut!(discoveries);
     let mut queries = futures_util::stream::FuturesUnordered::new();
@@ -457,17 +435,11 @@ mod tests {
         Arc::new(builder.build())
     }
 
-    fn remote_model(name: &str) -> SourcedModel {
-        SourcedModel {
+    fn remote_model(name: &str) -> ModelEntry {
+        ModelEntry {
             id: name.into(),
-            label: name.into(),
-            source: "catalog".into(),
-            provider: "test".into(),
-            model: name.into(),
             node_id: Some("peer".into()),
-            node_label: None,
-            family: None,
-            quant: None,
+            ..ModelEntry::catalog("test", name)
         }
     }
 
@@ -567,7 +539,7 @@ mod tests {
         let b = test_peer();
         let scopes = vec![querymt_remote::MeshScopeId::lan_default()];
         let now = Instant::now();
-        let model = |peer: libp2p::PeerId| SourcedModel {
+        let model = |peer: libp2p::PeerId| ModelEntry {
             node_id: Some(peer.to_string()),
             ..remote_model("same-model")
         };

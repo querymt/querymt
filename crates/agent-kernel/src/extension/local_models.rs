@@ -4,28 +4,6 @@ use querymt::LLMParams;
 use querymt_agent_protocol_types::models::{ModelEntry, ProviderAccountStatus, RecipeOffer};
 use tokio::sync::broadcast;
 
-/// What a recipe of this node comes to when a peer asks to run it: the model it runs and the
-/// options it runs with, as a local selection of the recipe would give them.
-#[derive(Debug, Clone)]
-#[non_exhaustive]
-pub struct PeerRecipeResolution {
-    /// The model the recipe runs.
-    pub model: String,
-    /// The recipe's options. `params.model` is `model`.
-    pub params: LLMParams,
-}
-
-impl PeerRecipeResolution {
-    /// A resolution to `model` with the options `params`.
-    #[must_use]
-    pub fn new(model: impl Into<String>, params: LLMParams) -> Self {
-        Self {
-            model: model.into(),
-            params,
-        }
-    }
-}
-
 /// What the readers of the model inventory outside the models extension ask
 /// of it: the mesh, which serves this node's models to its peers. Provided by
 /// the models extension and reached through `AgentRuntime::local_models`. The other
@@ -63,7 +41,9 @@ pub trait LocalModels: Send + Sync {
     /// not a recipe (`recipe:<id>[@<variant>]`), which the caller runs by its name. A recipe is
     /// looked up on this node and checked as a local selection checks it (known, variant known,
     /// files ready, provider runs and supports it, pin trusted); the failure is the error a
-    /// local selection gives. Nothing is downloaded, fetched, loaded or saved.
+    /// local selection gives. The answer is the recipe's options, with `model` set to the model
+    /// it runs. Nothing is downloaded, fetched, saved or loaded: a provider that is not loaded
+    /// on this node is refused.
     ///
     /// # Errors
     ///
@@ -73,7 +53,7 @@ pub trait LocalModels: Send + Sync {
         &self,
         _provider: &str,
         _model: &str,
-    ) -> Result<Option<PeerRecipeResolution>, AgentError> {
+    ) -> Result<Option<LLMParams>, AgentError> {
         Ok(None)
     }
 

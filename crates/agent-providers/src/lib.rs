@@ -219,8 +219,8 @@ mod tests {
     use super::*;
     use querymt_agent_kernel::extension::{
         AgentRuntimeBuilder, Extension, ExtensionId, ModelSource, RefreshBudget, SourceRefresh,
-        SourcedModel,
     };
+    use querymt_agent_protocol_types::models::ModelEntry;
 
     /// A model source that lists one model.
     struct OneModel;
@@ -237,7 +237,7 @@ mod tests {
         async fn refresh(&self, _: RefreshBudget) -> Option<SourceRefresh> {
             Some(SourceRefresh::of(
                 0,
-                vec![SourcedModel::local("example", "model-1")],
+                vec![ModelEntry::catalog("example", "model-1")],
             ))
         }
     }

@@ -379,10 +379,11 @@ Selecting a recipe model id (`session/set_config_option` with `configId = "model
 
 ### Recipes on peers
 
-A mesh peer's recipes are listed next to yours. A model entry with `source = "recipe"` and a `node_id` is a recipe that node offers: it has `origin = "peer"`, and the node's own `title`, `status`, `fit` (with `fit_reason`), `state` (`ready` or `missing`, never `downloading`), `support` and `variant`. It has no `model_file`, `model_repo`, `size_bytes` or `caveat_count`, since the peer sends a summary and never the recipe document. The same recipe id on this node and on a peer is two entries, told apart by `node_id`.
+A mesh peer's recipes are listed next to yours. A model entry with `source = "recipe"` and a `node_id` is a recipe that node offers: it has `origin = "peer"`, and the node's own `title`, `status`, `fit` (with `fit_reason`), `state` (`ready` or `missing`, never `downloading`), `support` and `variant`. The peer sends a summary and never the recipe document, so `model_repo` and `size_bytes` are left out, `model_file` is an empty string and `caveat_count` is `0`; the last two are placeholders and say nothing about the recipe. `support` is the variant's own on a variant entry. The same recipe id on this node and on a peer is two entries, told apart by `node_id`.
 
 What a client does with one:
 
+- **Pick a variant** from its own row: QueryMT Desktop lists the variants of a peer's `ready` recipe under it, since a peer's recipe has no details to pick them in.
 - **Pick it** when it is `ready` on the peer: the session's model becomes `<provider>/recipe:<id>[@<variant>]` on that node. The agent asks the peer for a fresh catalog first and refuses with `recipe_unknown`, `recipe_variant_unknown`, `recipe_not_supported` or `recipe_not_downloaded`, each naming the node (`node`, `node_label`). The peer decides again on every request, so a recipe edited or removed there takes effect at the next prompt (a removed one fails with `recipe_unknown` naming the node: the prompt's error has the peer's code and detail and `node`, the peer's ID).
 - **Nothing else.** A peer's recipe has no download, cancel, trust, details, link or TOML: the files, the pinned provider builds and the recipe itself stay under the control of the node that holds them, and no request from another node can add, remove, download, trust or cancel anything there. A recipe that is not ready on the peer reads "Not downloaded on <node>" and cannot be picked; download it on that node.
 

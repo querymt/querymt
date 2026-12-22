@@ -58,6 +58,8 @@ fn recipe_entry(offer: RecipeOffer) -> ProviderCatalogEntry {
                 .map(|variant| PeerRecipeVariant {
                     id: variant.id,
                     name: variant.name,
+                    support: variant.support,
+                    support_reason: variant.support_reason,
                 })
                 .collect(),
             ready: summary.state == "ready",
@@ -221,9 +223,11 @@ mod tests {
                 support: "supported".to_string(),
                 ..Default::default()
             },
-            variants: vec![querymt_agent_protocol_types::models::RecipeVariantRef {
+            variants: vec![querymt_agent_protocol_types::models::RecipeOfferVariant {
                 id: "fast".to_string(),
                 name: "Fast".to_string(),
+                support: "unsupported".to_string(),
+                support_reason: Some("dspark_window".to_string()),
             }],
             resolves_to: resolves_to.to_string(),
             context_tokens: Some(65536),

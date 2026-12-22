@@ -79,6 +79,12 @@
   `recipe_not_supported` or `recipe_not_downloaded`, with `node` (and
   `node_label`) in the data. A client that matched `recipe_local_only` to
   explain that recipes only work on this node must handle these codes instead.
+- **BREAKING (mesh): profile options apply to the profile's own model only.** A
+  node that serves a model to a peer used to put its profile's options (for
+  example `max_tokens`, `n_ctx`, `system`, `base_url`) under every request, for
+  any shared model. They now apply only when the peer asks for the profile's own
+  provider and model, as for local sessions. To keep an option for other shared
+  models, set it in the provider's own configuration.
 - **BREAKING (provider behavior): MTP fit.** The llama.cpp provider's layer fit
   now measures a bundled-MTP draft linked to its target context, as generation
   creates it, and counts compute buffers the two can share once. A fitted

@@ -43,9 +43,26 @@ pub struct ModelEntry {
     pub takes_recipes: bool,
 }
 
+impl ModelEntry {
+    /// A model of this node, as a catalog lists it.
+    #[must_use]
+    pub fn catalog(provider: impl Into<String>, model: impl Into<String>) -> Self {
+        let provider = provider.into();
+        let model = model.into();
+        Self {
+            id: format!("{provider}/{model}"),
+            label: model.clone(),
+            source: "catalog".to_string(),
+            provider,
+            model,
+            ..Self::default()
+        }
+    }
+}
+
 /// A recipe as a model list entry carries it.
 #[typeshare]
-#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct RecipeSummary {
     pub id: String,
     pub title: String,
@@ -100,7 +117,7 @@ pub struct RecipeOffer {
     /// The recipe itself, not one of its variants.
     pub summary: RecipeSummary,
     /// The variants, selectable as `recipe:<id>@<variant>`.
-    pub variants: Vec<RecipeVariantRef>,
+    pub variants: Vec<RecipeOfferVariant>,
     /// The model the recipe runs: what a peer's grant is judged against.
     pub resolves_to: String,
     /// The context window the recipe sets, when it sets one.
@@ -111,9 +128,19 @@ pub struct RecipeOffer {
     pub quant: Option<String>,
 }
 
+/// A variant of a [`RecipeOffer`]. Its options differ from the recipe's, so its support does too.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct RecipeOfferVariant {
+    pub id: String,
+    pub name: String,
+    /// As [`RecipeSummary::support`], for the variant's own options.
+    pub support: String,
+    pub support_reason: Option<String>,
+}
+
 /// The pinned provider build of a recipe entry under a host-added provider.
 #[typeshare]
-#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct RecipePin {
     pub artifact: String,
     /// The signer the recipe names, if any.
@@ -124,7 +151,7 @@ pub struct RecipePin {
 
 /// The variant a recipe entry stands for.
 #[typeshare]
-#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct RecipeVariantRef {
     pub id: String,
     pub name: String,
@@ -132,7 +159,7 @@ pub struct RecipeVariantRef {
 
 /// How far a recipe's download is.
 #[typeshare]
-#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct RecipeDownloadState {
     #[typeshare(serialized_as = "number")]
     pub bytes_done: u64,

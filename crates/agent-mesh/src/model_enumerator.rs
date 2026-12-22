@@ -3,7 +3,7 @@
 use crate::MeshHandle;
 use querymt_agent_kernel::extension::RemoteModelEnumerator;
 use querymt_agent_protocol_types::models::{ModelEntry, RecipeSummary, RecipeVariantRef};
-use querymt_remote::ProviderCatalogSnapshot;
+use querymt_remote::{PeerRecipe, ProviderCatalogEntry, ProviderCatalogSnapshot};
 
 // ── Remote enumerator ─────────────────────────────────────────────────────────
 
@@ -61,6 +61,59 @@ pub(crate) async fn fresh_peer_catalog(
     None
 }
 
+/// The most variants of one peer recipe that are listed, and the longest text of a recipe entry.
+/// Every variant row repeats the recipe's fields, so without a limit a peer's message grows with
+/// their product.
+const MAX_PEER_RECIPE_VARIANTS: usize = 64;
+const MAX_PEER_RECIPE_TEXT_CHARS: usize = 256;
+
+/// Whether `text` is longer than a recipe entry's text may be.
+fn too_long(text: &str) -> bool {
+    text.chars().nth(MAX_PEER_RECIPE_TEXT_CHARS).is_some()
+}
+
+fn shorten(text: &mut String) {
+    if let Some((end, _)) = text.char_indices().nth(MAX_PEER_RECIPE_TEXT_CHARS) {
+        text.truncate(end);
+    }
+}
+
+/// Bounds what the rows of `entry`, a recipe, repeat. Text is shortened; a name that selects
+/// something cannot be, so a variant with one that is too long is left out.
+fn bound_recipe(entry: &mut ProviderCatalogEntry, recipe: &mut PeerRecipe, node_id: &str) {
+    for text in [
+        &mut recipe.title,
+        &mut recipe.status,
+        &mut recipe.provider_type,
+        &mut recipe.fit,
+        &mut recipe.support,
+    ] {
+        shorten(text);
+    }
+    for text in [
+        &mut recipe.fit_reason,
+        &mut recipe.support_reason,
+        &mut entry.family,
+        &mut entry.quant,
+    ] {
+        text.iter_mut().for_each(shorten);
+    }
+    let listed = recipe.variants.len();
+    recipe.variants.retain(|variant| !too_long(&variant.id));
+    recipe.variants.truncate(MAX_PEER_RECIPE_VARIANTS);
+    if recipe.variants.len() < listed {
+        log::warn!(
+            "node '{node_id}' lists {listed} variants of a recipe; showing {}",
+            recipe.variants.len()
+        );
+    }
+    for variant in &mut recipe.variants {
+        shorten(&mut variant.name);
+        shorten(&mut variant.support);
+        variant.support_reason.iter_mut().for_each(shorten);
+    }
+}
+
 /// The model list rows of a peer's catalog, under the peer's id and name. A recipe entry
 /// is a recipe row, with one row more for each variant it lists, as a local recipe is listed;
 /// its state, fit and support are what the peer sent. A peer that sends no recipe entries
@@ -69,9 +122,18 @@ pub(crate) fn entries_of_snapshot(
     snapshot: ProviderCatalogSnapshot,
     node_id: &str,
 ) -> Vec<ModelEntry> {
-    let node_label = snapshot.node.node_label.clone();
+    let mut node_label = snapshot.node.node_label;
+    node_label.iter_mut().for_each(shorten);
     let mut rows = Vec::new();
-    for m in snapshot.providers {
+    for mut m in snapshot.providers {
+        let mut recipe = m.recipe.take();
+        if let Some(recipe) = &mut recipe {
+            if too_long(&m.provider) || m.model.as_deref().is_some_and(too_long) {
+                log::warn!("node '{node_id}' lists a recipe whose name is too long; left out");
+                continue;
+            }
+            bound_recipe(&mut m, recipe, node_id);
+        }
         let model = m.model.unwrap_or_else(|| "*".to_string());
         let provider = m.provider;
         let row =
@@ -94,7 +156,7 @@ pub(crate) fn entries_of_snapshot(
                 default_recipe: None,
                 takes_recipes: false,
             };
-        let Some(recipe) = m.recipe else {
+        let Some(recipe) = recipe else {
             rows.push(row(
                 format!("{provider}/{model}"),
                 model.clone(),
@@ -121,8 +183,10 @@ pub(crate) fn entries_of_snapshot(
             size_bytes: None,
             caveat_count: 0,
             provider_type: recipe.provider_type.clone(),
-            support: recipe.support.clone(),
-            support_reason: recipe.support_reason.clone(),
+            support: variant.map_or(&recipe.support, |v| &v.support).clone(),
+            support_reason: variant
+                .map_or(&recipe.support_reason, |v| &v.support_reason)
+                .clone(),
             pin: None,
             model_file: String::new(),
             model_repo: String::new(),
@@ -188,9 +252,7 @@ impl RemoteModelEnumerator for crate::peer_routing::MeshMembers {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use querymt_remote::{
-        PeerRecipe, PeerRecipeVariant, ProviderCatalogEntry, ProviderCatalogNodeInfo,
-    };
+    use querymt_remote::{PeerRecipeVariant, ProviderCatalogNodeInfo};
 
     fn plain(model: &str) -> ProviderCatalogEntry {
         ProviderCatalogEntry {
@@ -224,6 +286,8 @@ mod tests {
             variants: vec![PeerRecipeVariant {
                 id: "fast".into(),
                 name: "Fast".into(),
+                support: "unsupported".into(),
+                support_reason: Some("dspark_window".into()),
             }],
             ready: false,
             fit: "no".into(),
@@ -266,7 +330,33 @@ mod tests {
             "fast"
         );
         assert_eq!(rows[2].label, "Qwen 4 (Fast)");
+        assert_eq!(recipe.support, "supported");
+        let variant = rows[2].recipe.as_ref().unwrap();
+        assert_eq!(variant.support, "unsupported");
+        assert_eq!(variant.support_reason.as_deref(), Some("dspark_window"));
         assert!(rows[0].recipe.is_none() && rows[0].source == "catalog");
+    }
+
+    #[test]
+    fn a_peers_recipe_text_and_variants_are_bounded() {
+        let mut entry = plain("recipe:big");
+        entry.recipe = Some(PeerRecipe {
+            title: "\u{e9}".repeat(MAX_PEER_RECIPE_TEXT_CHARS + 10),
+            fit_reason: Some("x".repeat(MAX_PEER_RECIPE_TEXT_CHARS + 10)),
+            variants: (0..MAX_PEER_RECIPE_VARIANTS + 10)
+                .map(|i| PeerRecipeVariant {
+                    id: format!("v{i}"),
+                    ..Default::default()
+                })
+                .collect(),
+            ..Default::default()
+        });
+        let rows = entries_of_snapshot(snapshot(vec![entry]), "peer-b");
+        assert_eq!(rows.len(), 1 + MAX_PEER_RECIPE_VARIANTS);
+        let recipe = rows[0].recipe.as_ref().unwrap();
+        for text in [&recipe.title, recipe.fit_reason.as_ref().unwrap()] {
+            assert_eq!(text.chars().count(), MAX_PEER_RECIPE_TEXT_CHARS);
+        }
     }
 
     #[test]

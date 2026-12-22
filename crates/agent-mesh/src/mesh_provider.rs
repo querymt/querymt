@@ -559,8 +559,9 @@ pub(crate) fn check_recipe_entry(
             serde_json::json!({"recipe": id}),
         ));
     };
+    let found = variant.and_then(|variant| recipe.variants.iter().find(|v| v.id == variant));
     if let Some(variant) = variant
-        && !recipe.variants.iter().any(|v| v.id == variant)
+        && found.is_none()
     {
         let variants: Vec<_> = recipe.variants.iter().map(|v| v.id.clone()).collect();
         return Err(reject(
@@ -569,8 +570,12 @@ pub(crate) fn check_recipe_entry(
             serde_json::json!({"recipe": id, "variants": variants}),
         ));
     }
-    if recipe.support == "unsupported" {
-        let option = recipe.support_reason.clone().unwrap_or_default();
+    // A variant is judged by its own options, which may differ in what the provider supports.
+    let (support, reason) = found.map_or((&recipe.support, &recipe.support_reason), |v| {
+        (&v.support, &v.support_reason)
+    });
+    if support == "unsupported" {
+        let option = reason.clone().unwrap_or_default();
         return Err(reject(
             "recipe_not_supported",
             format!("the provider on {name} does not support recipe `{id}`: {option}"),
@@ -616,6 +621,8 @@ mod peer_recipe_tests {
                     variants: vec![PeerRecipeVariant {
                         id: "fast".into(),
                         name: "Fast".into(),
+                        support: support.into(),
+                        support_reason: (support == "unsupported").then(|| "dspark_window".into()),
                     }],
                     ..Default::default()
                 }),
@@ -684,5 +691,26 @@ mod peer_recipe_tests {
         ));
         assert_eq!(d["error"], "recipe_not_supported");
         assert_eq!(d["option"], "dspark_window");
+    }
+
+    #[test]
+    fn a_variant_is_judged_by_its_own_support() {
+        let mut only_base = snapshot(true, "supported");
+        let variant = &mut only_base.providers[0].recipe.as_mut().unwrap().variants[0];
+        variant.support = "unsupported".into();
+        variant.support_reason = Some("speculative".into());
+        assert!(check_recipe_entry(&only_base, "n", "llama_cpp", "recipe:r").is_ok());
+        let d = data(check_recipe_entry(
+            &only_base,
+            "n",
+            "llama_cpp",
+            "recipe:r@fast",
+        ));
+        assert_eq!(d["error"], "recipe_not_supported");
+        assert_eq!(d["option"], "speculative");
+
+        let mut only_variant = snapshot(true, "unsupported");
+        only_variant.providers[0].recipe.as_mut().unwrap().variants[0].support = "supported".into();
+        assert!(check_recipe_entry(&only_variant, "n", "llama_cpp", "recipe:r@fast").is_ok());
     }
 }

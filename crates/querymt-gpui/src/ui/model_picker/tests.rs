@@ -3597,6 +3597,79 @@ mod peer_recipes {
         );
     }
 
+    /// A peer's recipe has no details to pick a variant in, so the Recipes group lists its
+    /// variants under it, when it is ready there. Ours keep one row.
+    #[gpui_kit::test]
+    fn the_variants_of_a_ready_peer_recipe_are_rows(cx: &mut TestAppContext) {
+        let variant = |id: &str, title: &str, state: &str| {
+            let mut entry = peer_entry(id, title, state, "yes");
+            entry["id"] = json!(format!("llama_cpp/recipe:{id}@fast"));
+            entry["model"] = json!(format!("recipe:{id}@fast"));
+            entry["recipe"]["variant"] = json!({"id": "fast", "name": "Fast"});
+            entry
+        };
+        let rig = rig(
+            cx,
+            0,
+            Page::Start,
+            with_peer(
+                vec![
+                    recipe_entry("qwen4", "Qwen4", "ready", "yes", json!({})),
+                    variant_entry("qwen4", "Qwen4", "fast", "Fast", "ready"),
+                ],
+                vec![
+                    peer_entry("qwen4", "Qwen4", "ready", "yes"),
+                    variant("qwen4", "Qwen4", "ready"),
+                    peer_entry("big", "Big", "missing", "yes"),
+                    variant("big", "Big", "missing"),
+                ],
+            ),
+        );
+        let on_peer = |id: &str| crate::store::types::model::model_key(id, Some(PEER));
+        let fast = on_peer("llama_cpp/recipe:qwen4@fast");
+        let mut recipes = listed_keys(cx, &rig);
+        recipes.retain(|key| key.contains("recipe:"));
+        assert_eq!(
+            recipes,
+            [
+                QWEN.to_string(),
+                peer_key(),
+                fast.clone(),
+                on_peer("llama_cpp/recipe:big"),
+            ]
+        );
+        highlight(cx, &rig, &fast);
+        keys(cx, &rig, "enter");
+        assert_eq!(launch_choice(cx, &rig), Some(fast));
+    }
+
+    /// The details of our recipe have only our rows: a variant that only the peer's recipe of
+    /// the same id has is not one of them.
+    #[gpui_kit::test]
+    fn the_details_of_our_recipe_leave_out_the_peers_variants(cx: &mut TestAppContext) {
+        let mut variant = peer_entry("qwen4", "Qwen4 (Fast)", "ready", "yes");
+        variant["id"] = json!("llama_cpp/recipe:qwen4@fast");
+        variant["model"] = json!("recipe:qwen4@fast");
+        variant["recipe"]["variant"] = json!({"id": "fast", "name": "Fast"});
+        let rig = rig(
+            cx,
+            0,
+            Page::Start,
+            with_peer(
+                vec![recipe_entry("qwen4", "Qwen4", "ready", "yes", json!({}))],
+                vec![peer_entry("qwen4", "Qwen4", "ready", "yes"), variant],
+            ),
+        );
+        highlight(cx, &rig, QWEN);
+        secondary_key(cx, &rig, "i");
+        picker(cx, &rig).update(cx, |p, cx| {
+            assert!(p.details_shown());
+            p.move_details_row(true, cx);
+            p.pick_details_row(cx);
+        });
+        assert_eq!(launch_choice(cx, &rig).as_deref(), Some(QWEN));
+    }
+
     #[gpui_kit::test]
     fn a_peer_recipe_that_is_not_ready_says_where_and_does_nothing(cx: &mut TestAppContext) {
         let rig = rig(

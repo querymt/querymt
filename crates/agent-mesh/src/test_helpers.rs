@@ -809,21 +809,15 @@ pub mod fixtures {
             &self,
             provider: &str,
             model: &str,
-        ) -> Result<
-            Option<querymt_agent_kernel::extension::PeerRecipeResolution>,
-            querymt_agent_kernel::error::AgentError,
-        > {
+        ) -> Result<Option<LLMParams>, querymt_agent_kernel::error::AgentError> {
             match model.strip_prefix("recipe:") {
                 None => Ok(None),
                 Some("r") => Ok(Some(
-                    querymt_agent_kernel::extension::PeerRecipeResolution::new(
-                        "hf:o/r:m.gguf",
-                        LLMParams::new()
-                            .provider(provider)
-                            .model("hf:o/r:m.gguf")
-                            .temperature(0.5)
-                            .parameter("n_ctx", 65536),
-                    ),
+                    LLMParams::new()
+                        .provider(provider)
+                        .model("hf:o/r:m.gguf")
+                        .temperature(0.5)
+                        .parameter("n_ctx", 65536),
                 )),
                 Some(id) => Err(
                     querymt_agent_kernel::error::AgentError::ModelSelectionRejected {

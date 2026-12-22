@@ -331,6 +331,7 @@ impl RemoteProviderBackend for Backend {
                 Ok(crate::ResolvedModel {
                     model: "hf:o/r:m.gguf".into(),
                     params: Some(options),
+                    recipe: true,
                 })
             }
             "recipe:gone" => Err(failure(
@@ -341,6 +342,7 @@ impl RemoteProviderBackend for Backend {
             _ => Ok(crate::ResolvedModel {
                 model: model.to_owned(),
                 params: params.cloned(),
+                recipe: false,
             }),
         }
     }
@@ -2827,12 +2829,10 @@ async fn a_recipe_chat_is_judged_and_counted_by_the_model_it_resolves_to() {
     );
     let builds = backend.builds.lock();
     assert_eq!(builds[0].model, WEIGHTS);
-    // The recipe's options, with the request's own over them, over the host defaults.
+    // The recipe's options with the request's own over them, and no host defaults.
     assert_eq!(
         builds[0].params,
         Some(serde_json::json!({
-            "base_url": "https://example.test/provider",
-            "max_tokens": 20,
             "n_ctx": 65536,
             "temperature": 0.5,
         }))
@@ -2841,10 +2841,12 @@ async fn a_recipe_chat_is_judged_and_counted_by_the_model_it_resolves_to() {
 
 #[tokio::test]
 async fn a_recipe_chat_is_refused_when_the_grant_lists_only_its_id_or_not_its_provider() {
-    for grant in [
-        custom("fixture", &["recipe:r"]),
-        custom("fixture", &["hf:o/q:m.gguf"]),
-        custom("other", &[WEIGHTS]),
+    for (grant, model) in [
+        (custom("fixture", &["recipe:r"]), "recipe:r"),
+        (custom("fixture", &["hf:o/q:m.gguf"]), "recipe:r"),
+        // Nor is it told which variants the recipe has.
+        (custom("fixture", &["hf:o/q:m.gguf"]), "recipe:r@nope"),
+        (custom("other", &[WEIGHTS]), "recipe:r"),
     ] {
         let (router, _host, peer, _catalog, provider, backend, store, _actor) =
             recipe_host(grant).await;
@@ -2852,12 +2854,13 @@ async fn a_recipe_chat_is_refused_when_the_grant_lists_only_its_id_or_not_its_pr
             &router,
             peer,
             provider,
-            &recipe_chat("recipe:r", None),
+            &recipe_chat(model, None),
         )
         .await
         .unwrap_err();
         assert_eq!(code(refused), "mesh_access_denied");
-        assert!(backend.builds.lock().is_empty(), "nothing was loaded");
+        assert!(backend.resolved.lock().is_empty(), "nothing was looked up");
+        assert!(backend.builds.lock().is_empty(), "nothing was built");
         assert!(store.attempts.lock().is_empty());
     }
 }
@@ -2912,7 +2915,7 @@ async fn a_recipe_contract_request_resolves_before_it_is_checked() {
     .await
     .unwrap();
     assert_eq!(backend.builds.lock()[0].model, WEIGHTS);
-    // The weights' own name still works, and a name that is nobody's is refused.
+    // A name that is nobody's is refused.
     let refused = ask::<ProviderHostActor, _, ProviderContractInfo, RemoteProviderHostError>(
         &router,
         peer,
@@ -2975,14 +2978,22 @@ async fn a_model_pass_is_verified_for_the_name_the_sender_gave() {
 }
 
 #[tokio::test]
-async fn the_weights_of_a_recipe_that_is_not_ready_are_not_shared_by_name() {
+async fn the_weights_of_a_recipe_are_not_shared_by_name() {
     // A recipe whose files are missing still lists the model it resolves to; that does not
     // make the weights a shared model, since building them would download them.
-    let mut missing = recipe_entry("fixture", "r", WEIGHTS);
+    // Nor does a ready one: its offer may be stale, and only a request for the recipe has
+    // its files checked.
+    let ready = recipe_entry("fixture", "r", WEIGHTS);
+    let mut missing = ready.clone();
     missing.recipe.as_mut().unwrap().ready = false;
-    for grant in [PeerGrant::Full, custom("fixture", &[WEIGHTS])] {
+    for (grant, entry) in [
+        (PeerGrant::Full, &missing),
+        (custom("fixture", &[WEIGHTS]), &missing),
+        (PeerGrant::Full, &ready),
+        (custom("fixture", &[WEIGHTS]), &ready),
+    ] {
         let (router, _host, peer, _catalog, provider, backend, store, _actor) =
-            recipe_host_with(grant, vec![missing.clone()]).await;
+            recipe_host_with(grant, vec![entry.clone()]).await;
         let refused = ask::<ProviderHostActor, _, ProviderChatResponse, RemoteProviderHostError>(
             &router,
             peer,
@@ -2995,14 +3006,14 @@ async fn the_weights_of_a_recipe_that_is_not_ready_are_not_shared_by_name() {
         assert!(backend.builds.lock().is_empty(), "nothing was built");
         assert!(store.reserved.lock().is_empty());
     }
-    // Ready, the same weights are shared under a grant that covers them.
+    // Ready, the recipe itself runs them under a grant that covers them.
     let (router, _host, peer, _catalog, provider, backend, _store, _actor) =
         recipe_host(custom("fixture", &[WEIGHTS])).await;
     ask::<ProviderHostActor, _, ProviderChatResponse, RemoteProviderHostError>(
         &router,
         peer,
         provider,
-        &recipe_chat(WEIGHTS, None),
+        &recipe_chat("recipe:r", None),
     )
     .await
     .unwrap();

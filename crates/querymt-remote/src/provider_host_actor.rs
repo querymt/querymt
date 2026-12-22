@@ -341,7 +341,7 @@ impl Message<GuardedStreamStart> for ProviderHostActor {
             let request = policy
                 .build_request(&peer, &msg.provider, &msg.model, msg.params.take())
                 .await?;
-            let access = policy.access(&peer, &request.provider_name, &request.model)?;
+            let access = policy.access(&peer, &request)?;
             let owner = Owner::peer(&peer);
             let (provider, mut reservation) = tokio::select! {
                 biased;

@@ -1,6 +1,7 @@
 //! Recipes offered to mesh peers and resolved for them (`add-peer-side-recipes`): what a node
 //! says of its recipes, and what a request from a peer for `recipe:<id>` comes to.
 
+use querymt::plugin::host::PluginRegistry;
 use querymt_recipes::provider::Trust;
 use serde_json::json;
 
@@ -131,8 +132,8 @@ async fn a_recipe_resolves_to_its_model_and_options() {
         .await
         .unwrap()
         .expect("a recipe");
-    assert_eq!(resolved.model, weights());
-    let custom = resolved.params.custom.expect("the recipe's options");
+    assert_eq!(resolved.model, Some(weights()));
+    let custom = resolved.custom.expect("the recipe's options");
     assert_eq!(custom["n_ctx"], json!(131072));
     assert_eq!(custom["kv_cache_type_k"], json!("q8_0"));
 }
@@ -149,16 +150,13 @@ async fn a_peer_gets_the_options_of_the_variant_it_names() {
         .await
         .unwrap()
         .unwrap();
-    assert!(!base.params.custom.unwrap().contains_key("enable_thinking"));
+    assert!(!base.custom.unwrap().contains_key("enable_thinking"));
     let variant = resolve_peer_recipe(&f.config, "llama_cpp", "recipe:r@instruct")
         .await
         .unwrap()
         .unwrap();
-    assert_eq!(variant.model, weights());
-    assert_eq!(
-        variant.params.custom.unwrap()["enable_thinking"],
-        json!(false)
-    );
+    assert_eq!(variant.model, Some(weights()));
+    assert_eq!(variant.custom.unwrap()["enable_thinking"], json!(false));
 }
 
 #[tokio::test]
@@ -169,13 +167,13 @@ async fn a_recipe_replaced_on_the_node_is_resolved_as_it_is_now() {
         .await
         .unwrap()
         .unwrap();
-    assert_eq!(first.params.custom.unwrap()["n_ctx"], json!(4096));
+    assert_eq!(first.custom.unwrap()["n_ctx"], json!(4096));
     save(&f.fixture, "r", "m.gguf", "[config]\nn_ctx = 8192\n");
     let second = resolve_peer_recipe(&f.config, "llama_cpp", "recipe:r")
         .await
         .unwrap()
         .unwrap();
-    assert_eq!(second.params.custom.unwrap()["n_ctx"], json!(8192));
+    assert_eq!(second.custom.unwrap()["n_ctx"], json!(8192));
 }
 
 #[tokio::test]
@@ -284,5 +282,52 @@ async fn a_trusted_pin_that_is_not_loaded_is_not_loaded_for_a_peer() {
         loader.loads(),
         0,
         "the build was neither fetched nor loaded"
+    );
+}
+
+/// A configured provider that this node has not loaded (its artifact may still have to be
+/// pulled) is refused, not loaded.
+#[tokio::test]
+async fn a_configured_provider_that_is_not_loaded_is_not_loaded_for_a_peer() {
+    let f = Fx::new().await;
+    ready(&f, "r", "");
+    let cache = tempfile::tempdir().unwrap();
+    let config = serde_json::from_value(json!({
+        "providers": [{"name": "llama_cpp", "path": "/nowhere/llama_cpp.wasm"}],
+    }))
+    .unwrap();
+    let registry =
+        PluginRegistry::from_config_with_cache_path(config, cache.path().to_path_buf()).unwrap();
+    let refused = |provider: &str| {
+        f.fixture
+            .service
+            .provider_for_peer(&registry, provider, "r")
+            .unwrap_err()
+    };
+    let data = rejection(refused("llama_cpp").into_agent_error());
+    assert_eq!(data["error"], "provider_unavailable");
+    assert_eq!(data["provider"], "llama_cpp");
+    assert!(matches!(refused("nope"), SelectError::UnknownProvider(_)));
+}
+
+/// A variant's offer carries the support of the variant's own options.
+#[tokio::test]
+async fn an_offer_judges_each_variant_by_its_own_options() {
+    let l = listing(&[("fubar", BUILD, CLOSED_SCHEMA)]).await;
+    save_typed(
+        &l.f,
+        "r",
+        BUILD,
+        None,
+        "[[variant]]\nid = \"spark\"\nname = \"Spark\"\n[variant.config]\ndspark_window = 4\n",
+    );
+    cache_file(&l.f, "m.gguf");
+    let offers = offers(&l).await;
+    let offer = offers.iter().find(|o| o.summary.id == "r").unwrap();
+    assert_eq!(offer.summary.support, "supported");
+    assert_eq!(offer.variants[0].support, "unsupported");
+    assert_eq!(
+        offer.variants[0].support_reason.as_deref(),
+        Some("this provider has no option `dspark_window`")
     );
 }

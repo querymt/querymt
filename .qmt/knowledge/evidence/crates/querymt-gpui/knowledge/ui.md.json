@@ -195,7 +195,7 @@
     },
     "row:crates/querymt-gpui/src/ui/model_picker/rows.rs": {
       "dependencies": {
-        "crates/querymt-gpui/src/ui/model_picker/rows.rs": "sha256-v1:48ac62c0eb341bf7d14a1e5e97ccee021ffb36078d8f454ed001bda6b5702b30"
+        "crates/querymt-gpui/src/ui/model_picker/rows.rs": "sha256-v1:d1298a2d12b5b8017ed8519f05977e306fc14d1b6b186abe14a3a437e5bde006"
       },
       "text": "sha256-v1:537baba2a888c59b038975da8140221bc4a745826591ee320d5ad21b59e43b61"
     },

@@ -17,53 +17,6 @@ pub enum RemoteModelAvailability {
     Unknown,
 }
 
-/// A model that a session can be offered by a source other than this node's
-/// own providers.
-///
-/// The fields are the ones of a model list entry; the model package maps the
-/// entry to its list type.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct SourcedModel {
-    /// The identifier the source gives the model.
-    pub id: String,
-    /// Human-readable display label.
-    pub label: String,
-    /// What kind of entry it is (a mesh catalog gives `"catalog"`).
-    pub source: String,
-    /// The provider the model runs under.
-    pub provider: String,
-    /// The model name within the provider.
-    pub model: String,
-    /// The node the model runs on, when it is not this one.
-    pub node_id: Option<String>,
-    /// A label for the node, for display.
-    pub node_label: Option<String>,
-    /// Model family or repository, for grouping.
-    pub family: Option<String>,
-    /// Quantization level.
-    pub quant: Option<String>,
-}
-
-impl SourcedModel {
-    /// A model of this node.
-    #[must_use]
-    pub fn local(provider: impl Into<String>, model: impl Into<String>) -> Self {
-        let provider = provider.into();
-        let model = model.into();
-        Self {
-            id: format!("{provider}/{model}"),
-            label: model.clone(),
-            source: "catalog".to_string(),
-            provider,
-            model,
-            node_id: None,
-            node_label: None,
-            family: None,
-            quant: None,
-        }
-    }
-}
-
 /// What one refresh pass of a source may spend (design D6). The model package
 /// owns these settings; the source applies them to its own queries.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -83,7 +36,7 @@ pub struct SourceRefresh {
     /// The models the source offers after this pass, from every node it
     /// knows: a node that did not answer in time keeps its last good models
     /// for a bounded grace period.
-    pub models: Vec<SourcedModel>,
+    pub models: Vec<ModelEntry>,
     /// The reachability of each node (by node id), as of this pass.
     pub availability: BTreeMap<String, RemoteModelAvailability>,
     /// Queries, discovery included, that timed out in this pass.
@@ -114,7 +67,7 @@ impl SourceRefresh {
 
     /// A pass that found `models` and heard everyone, started under `epoch`.
     #[must_use]
-    pub fn of(epoch: u64, models: Vec<SourcedModel>) -> Self {
+    pub fn of(epoch: u64, models: Vec<ModelEntry>) -> Self {
         Self {
             models,
             ..Self::empty(epoch)

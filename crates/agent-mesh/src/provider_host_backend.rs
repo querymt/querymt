@@ -76,6 +76,7 @@ impl RemoteProviderBackend for AgentConfigProviderBackend {
         let unchanged = || ResolvedModel {
             model: model.to_owned(),
             params: params.cloned(),
+            recipe: false,
         };
         let Some(models) = &self.models else {
             return Ok(unchanged());
@@ -87,7 +88,7 @@ impl RemoteProviderBackend for AgentConfigProviderBackend {
         else {
             return Ok(unchanged());
         };
-        let mut options = params_for_remote_provider(&recipe.params)
+        let mut options = params_for_remote_provider(&recipe)
             .unwrap_or_else(|| serde_json::Value::Object(Default::default()));
         if let (Some(base), Some(overlay)) = (options.as_object_mut(), params) {
             for (key, value) in overlay.as_object().into_iter().flatten() {
@@ -95,16 +96,23 @@ impl RemoteProviderBackend for AgentConfigProviderBackend {
             }
         }
         Ok(ResolvedModel {
-            model: recipe.model,
+            model: recipe.model.unwrap_or_default(),
             params: options
                 .as_object()
                 .is_some_and(|o| !o.is_empty())
                 .then_some(options),
+            recipe: true,
         })
     }
 
-    fn host_default_params(&self, _provider_name: &str, _model: &str) -> Option<serde_json::Value> {
-        params_for_remote_provider(self.config.provider.initial_params())
+    /// The profile's options, for the profile's own provider and model only: another model
+    /// would run with files and settings that are not its own.
+    fn host_default_params(&self, provider_name: &str, model: &str) -> Option<serde_json::Value> {
+        let provider = &self.config.provider;
+        provider
+            .is_profile_model(provider_name, model)
+            .then(|| params_for_remote_provider(provider.initial_params()))
+            .flatten()
     }
 
     async fn prepare_chat(
@@ -252,8 +260,7 @@ mod tests {
             &self,
             provider: &str,
             model: &str,
-        ) -> Result<Option<querymt_agent_kernel::extension::PeerRecipeResolution>, AgentError>
-        {
+        ) -> Result<Option<querymt::LLMParams>, AgentError> {
             let Some(id) = model.strip_prefix("recipe:") else {
                 return Ok(None);
             };
@@ -263,12 +270,7 @@ mod tests {
                     .model("hf:o/r:m.gguf")
                     .temperature(0.5)
                     .parameter("n_ctx", 65536);
-                return Ok(Some(
-                    querymt_agent_kernel::extension::PeerRecipeResolution::new(
-                        "hf:o/r:m.gguf",
-                        params,
-                    ),
-                ));
+                return Ok(Some(params));
             }
             let data = match id {
                 "recipe_unknown" => serde_json::json!({"error": id, "recipe": "gone"}),
@@ -315,6 +317,51 @@ mod tests {
         assert_eq!(params["temperature"], 0.25, "the request's own wins");
         assert_eq!(params["max_tokens"], 64);
         assert!(params.get("model").is_none() && params.get("provider").is_none());
+    }
+
+    /// The options of the node's profile are for the profile's own model: another model, another
+    /// provider and a recipe (also of the profile's own weights) run without them.
+    #[tokio::test]
+    async fn profile_options_reach_only_the_profiles_own_model() {
+        let (fixture, _dir) = crate::test_helpers::fixtures::test_agent_config().await;
+        let profile = querymt::LLMParams::new()
+            .provider("llama_cpp")
+            .model("hf:o/r:m.gguf")
+            .parameter("shards", serde_json::json!(["hf:o/r:engram.gguf_file"]))
+            .parameter("mmproj_path", "hf:o/r:mmproj.gguf")
+            .parameter("mmproj_use_gpu", false);
+        let config = querymt_agent_kernel::agent::agent_config_builder::AgentConfigBuilder::new(
+            fixture.provider.plugin_registry(),
+            Arc::new(
+                querymt_agent_kernel::session::sqlite_storage::SqliteStorage::connect(
+                    ":memory:".into(),
+                )
+                .await
+                .unwrap(),
+            ),
+            profile,
+        )
+        .build();
+        let backend = AgentConfigProviderBackend {
+            config: Arc::new(config),
+            models: Some(Arc::new(StubRecipes)),
+        };
+        let own = backend
+            .host_default_params("llama_cpp", "hf:o/r:m.gguf")
+            .expect("the profile's own model keeps its options");
+        assert_eq!(own["shards"][0], "hf:o/r:engram.gguf_file");
+        assert_eq!(own["mmproj_use_gpu"], false);
+        assert_eq!(
+            backend.host_default_params("llama_cpp", "hf:o/q:m.gguf"),
+            None
+        );
+        assert_eq!(backend.host_default_params("openai", "hf:o/r:m.gguf"), None);
+        let resolved = backend
+            .resolve_model("llama_cpp", "recipe:r", None)
+            .await
+            .unwrap();
+        assert_eq!(resolved.model, "hf:o/r:m.gguf");
+        assert!(resolved.recipe, "no host defaults come under a recipe");
     }
 
     #[tokio::test]
@@ -661,6 +708,7 @@ mod tests {
                 provider_name: "fixture".into(),
                 model: model.into(),
                 params: Some(params.clone()),
+                recipe: false,
             };
             let (_, direct) = backend.prepare_chat(request.clone(), &call).await.unwrap();
             let prompt = 11; // 5 user text tokens, 4 message framing, 2 configured system.
