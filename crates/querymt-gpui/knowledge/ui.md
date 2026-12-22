@@ -781,10 +781,12 @@ The bar and its state live on `SessionPane` (`items.find: Option<FindBar>`, in `
   - States of `RecipeUi`: `preview` (`Reading` / `Failed` / `Ready`; a pasted `https://` or
     `qmt://recipe/` text, read after 300 ms, one request at a time, an older answer dropped; a
     saved unchanged recipe is shown as its row; Enter adds then acts on the row; `preview_seq` is
-    bumped when the preview changes and when the picker opens or closes, and an add whose
-    answer comes after that, or when the picker chooses for another target
-    (`same_target` on `pick_target`), saves and reloads the list but does not pick or clear
-    the search) and `details`
+     bumped when the preview changes and when the picker opens or closes, and an add whose
+     answer comes after that, or when the picker chooses for another target
+     (`same_target` on `pick_target`), saves and reloads the list but does not pick or clear
+     the search; a successful late add leaves a still-shown preview's Add usable again
+     (`adding` cleared), and a failed late add after a target change is shown as the
+     preview's failure instead of being dropped) and `details`
     (`Loading` / `Failed` / `Ready` / `Peer`; `Peer` lists a peer recipe's variants by name from
     the model list, asking the agent for nothing; Cmd/Ctrl+I or the row's button; main window only,
     `details_allowed` is set by the card frame; the recipe and its variants are rows for Up/Down
@@ -1078,7 +1080,7 @@ Settings > Appearance (font pickers, size inputs, presets).
 | `../src/ui/segment_bar.rs` | The segmented progress bar (one capsule cut into sections, rounded at its two ends) shared by the quick panel's session bars and the stepped question card. |
 | `../src/store/request_help.rs` | `request_text`: an elicitation as plain text (title, detail, fields with what they take, options; a detail or description repeating already-shown text is left out), what its card's Copy puts on the clipboard. |
 | `../src/ui/model_picker.rs` | Shared model picker: "Recent", provider groups, flat search by match quality, the highlight (kept on its model, revealed when it returns), reasoning effort. |
-| `../src/ui/model_picker/rows.rs` | The picker's sections and rows: `sections`, `rows`, `model_row` (a listbox option named by the model's label, found by `role:listboxoption label:"..."`; a recipe row in `recipes.rs` the same by its title), the sticky heading, `pinned_list`. |
+| `../src/ui/model_picker/rows.rs` | The picker's sections and rows: `sections`, `rows`, `model_row` (a listbox option named by the model's label, found by `role:listboxoption label:"..."`; a recipe row in `recipes.rs` the same by its title), the sticky heading, `pinned_list`. A Recent recipe row stands for the group's `row_entry`, as in the Recipes group, not for the variant picked when it became recent. |
 | `../src/ui/model_picker/details.rs` | A recipe's details in place of the list: the recipe and its variants as rows (`VariantRow`, the highlight kept by variant id), the document's facts and "Remove"; a peer's recipe lists its variants only. |
 | `../src/ui/model_picker/search.rs` | The picker's search line (its input is labelled `Search models`) and the listing errors under it. |
 | `../src/ui/model_picker/card.rs` | The picker's card, with the reasoning-effort footer. |

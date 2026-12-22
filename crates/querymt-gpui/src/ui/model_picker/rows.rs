@@ -121,7 +121,10 @@ impl ModelPicker {
                 {
                     continue;
                 }
-                models.push(named(&m));
+                // A recipe's row stands for the same entry here as in its own group, not for
+                // the variant picked back then.
+                let row = RecipeGroup::of(&m).and_then(|group| entry_of(&group));
+                models.push(named(row.unwrap_or(&m)));
             }
             if !models.is_empty() {
                 taken.extend(models.iter().map(Model::key));

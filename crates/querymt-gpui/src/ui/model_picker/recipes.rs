@@ -1106,13 +1106,24 @@ impl ModelPicker {
         cx.notify();
     }
 
+    /// Whether the "Add" of the preview shown is out.
+    fn set_preview_adding(&mut self, adding: bool) {
+        if let Some(Preview {
+            state: PreviewState::Ready(data),
+            ..
+        }) = self.recipe_ui.preview.as_mut()
+        {
+            data.adding = adding;
+        }
+    }
+
     /// Enter on a valid preview: save the recipe, then act as Enter on its row.
     pub(super) fn enter_preview(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(preview) = self.recipe_ui.preview.as_mut() else {
+        let Some(preview) = self.recipe_ui.preview.as_ref() else {
             return;
         };
         let reference = preview.query.clone();
-        let PreviewState::Ready(data) = &mut preview.state else {
+        let PreviewState::Ready(data) = &preview.state else {
             return;
         };
         if data.adding || !data.enterable() {
@@ -1122,7 +1133,6 @@ impl ModelPicker {
         // saved, and the highlight goes to its first row.
         let single = data.single().cloned();
         let first = data.targets[0].model_id.clone();
-        data.adding = true;
         let (digest, replace) = (data.digest.clone(), data.conflict);
         let acting = single.map(|target| (target.model_id.clone(), data.info(Some(&target))));
         let Some(agent) = self.agent(cx) else { return };
@@ -1132,6 +1142,7 @@ impl ModelPicker {
             json!({ "reference": reference, "digest": digest, "replace": replace }),
         );
         let Some(request) = request else { return };
+        self.set_preview_adding(true);
         let seq = self.recipe_ui.preview_seq;
         let target = self.pick_target(cx);
         cx.notify();
@@ -1139,13 +1150,20 @@ impl ModelPicker {
             let result = request.await;
             let _ = this.update_in(cx, |this, window, cx| match result {
                 // The user left this preview, or the picker now chooses for something else: the
-                // recipe is saved, but it is not picked and the search stays as it is.
+                // recipe is saved, but it is not picked and the search stays as it is. A failure
+                // is shown while its preview is.
                 result
                     if this.recipe_ui.preview_seq != seq
-                        || !same_target(target.as_ref(), this.pick_target(cx).as_ref()) =>
+                        || (result.is_ok()
+                            && !same_target(target.as_ref(), this.pick_target(cx).as_ref())) =>
                 {
                     if result.is_ok() {
                         this.store.update(cx, |s, cx| s.reload_models(&agent, cx));
+                    }
+                    // The preview is still shown: Enter works on it again.
+                    if this.recipe_ui.preview_seq == seq {
+                        this.set_preview_adding(false);
+                        cx.notify();
                     }
                 }
                 Ok(_) => {
@@ -1162,13 +1180,6 @@ impl ModelPicker {
                     cx.notify();
                 }
                 Err(e) => {
-                    if let Some(Preview {
-                        state: PreviewState::Ready(data),
-                        ..
-                    }) = this.recipe_ui.preview.as_mut()
-                    {
-                        data.adding = false;
-                    }
                     if let Some(preview) = this.recipe_ui.preview.as_mut() {
                         preview.state = PreviewState::Failed(match e.code.as_deref() {
                             Some("recipe_changed") => {

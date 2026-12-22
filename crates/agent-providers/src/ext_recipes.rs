@@ -186,21 +186,28 @@ pub(crate) fn resolve_peer_recipe(
     model: &str,
 ) -> Option<ResolvedPeerRecipe> {
     let (id, variant) = querymt_recipes::document::parse_model_selector(model)?;
-    let Some(recipes) = recipe_service_of(&config.provider) else {
-        return Some(ResolvedPeerRecipe {
+    let unknown = || {
+        Some(ResolvedPeerRecipe {
             model: None,
             params: Err(SelectError::Unknown(id.to_string()).into_agent_error()),
-        });
+        })
+    };
+    let Some(recipes) = recipe_service_of(&config.provider) else {
+        return unknown();
     };
     let snapshot = recipes.snapshot();
-    let runs = snapshot.set.find(id).ok();
+    // Before the provider is looked up: without a model to check the peer's grant against, the
+    // peer must not learn the state of the provider or its pinned build.
+    let Ok(found) = snapshot.set.find(id) else {
+        return unknown();
+    };
     let params = recipes
         .provider_for_peer(&config.provider.plugin_registry(), provider, id)
         .and_then(|fact| recipes.resolve_for_peer(&snapshot, &fact, id, variant))
         .map(|resolved| resolved.params(provider))
         .map_err(SelectError::into_agent_error);
     Some(ResolvedPeerRecipe {
-        model: runs.map(|found| found.recipe.model.model.canonical()),
+        model: Some(found.recipe.model.model.canonical()),
         params,
     })
 }

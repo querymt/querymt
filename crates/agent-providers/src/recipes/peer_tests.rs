@@ -367,6 +367,13 @@ async fn a_trusted_pin_that_is_not_loaded_is_not_loaded_for_a_peer() {
             .unwrap_err(),
     );
     assert_eq!(data["error"], "provider_unavailable");
+    // A recipe this node does not have says nothing of the build.
+    let data = rejection(
+        resolve_peer_recipe(&l.config, PINNED_PROVIDER, "recipe:nope")
+            .await
+            .unwrap_err(),
+    );
+    assert_eq!(data, json!({"error": "recipe_unknown", "recipe": "nope"}));
     assert_eq!(
         loader.loads(),
         0,

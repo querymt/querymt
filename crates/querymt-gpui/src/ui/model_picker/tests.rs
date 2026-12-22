@@ -1785,6 +1785,24 @@ mod recipes {
         assert_eq!(of_recipe(cx), [VARIANT]);
     }
 
+    /// A variant picked before, but not chosen now, is a Recent row of the recipe as written.
+    #[gpui_kit::test]
+    fn a_recent_variant_does_not_stand_for_the_recipe(cx: &mut TestAppContext) {
+        let rig = rig(cx, 0, Page::Start, |store| {
+            with_recipes(with_variant())(store);
+            store
+                .prefs_mut()
+                .recent_models
+                .insert("test-agent".into(), vec![VARIANT.into()]);
+        });
+        let recent = picker(cx, &rig).read_with(cx, |p, cx| {
+            let mut rows = p.pickable(cx);
+            rows.retain(|r| r.recent && r.key.contains("recipe:"));
+            rows.into_iter().map(|r| r.key).collect::<Vec<_>>()
+        });
+        assert_eq!(recent, [PLAIN]);
+    }
+
     /// A button of a variant the provider does not support does nothing, and does not pick
     /// the row.
     #[gpui_kit::test]
@@ -2995,10 +3013,43 @@ mod recipe_preview {
             picker(cx, &rig).update(cx, leave);
             // Answered before a frame aims the picker at the page's target again.
             reply(cx, &rig, &add, json!({"id": "qwen4"}));
-            assert!(sent(&rig, "querymt/models").is_some(), "the list is read");
-            assert!(sent(&rig, "recipes/download").is_none(), "nothing starts");
+            let requests = all_sent(&rig);
+            let asked = |method: &str| requests.iter().any(|r| r.contains(method));
+            assert!(asked("querymt/models"), "the list is read");
+            assert!(!asked("recipes/download"), "nothing starts");
             assert!(launch_choice(cx, &rig).is_none(), "nothing is picked");
+            if is_open(cx, &rig) {
+                assert!(!ready_preview(cx, &rig).adding, "Enter works again");
+            }
         }
+    }
+
+    /// An "Add" that fails after the picker went on to choose for something else says so in the
+    /// preview, which is still shown.
+    #[gpui_kit::test]
+    fn late_add_failure_is_shown(cx: &mut TestAppContext) {
+        let rig = rig(cx, 0, Page::Start, with_recipes(vec![]));
+        read(cx, &rig, URL, Ok(answer("qwen4", "missing", json!({}))));
+        keys(cx, &rig, "enter");
+        let add = sent(&rig, "recipes/add").expect("the recipe is sent");
+        picker(cx, &rig).update(cx, |p, _| {
+            p.set_target(Some(super::super::Target::Launch {
+                agent: "test-agent".into(),
+                local: true,
+                mode: Some("another".into()),
+                delegate: None,
+            }));
+        });
+        reply_error(
+            cx,
+            &rig,
+            &add,
+            json!({"error": "recipe_changed", "message": "changed"}),
+        );
+        assert!(matches!(
+            preview_state(cx, &rig),
+            Some(super::super::recipes::PreviewState::Failed(_))
+        ));
     }
 
     /// The highlight the user moves with the mouse before the new row is listed stays
