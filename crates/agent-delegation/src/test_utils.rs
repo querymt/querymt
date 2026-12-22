@@ -96,6 +96,9 @@ pub enum DelegateBehavior {
     /// Delegate's execution is stopped by middleware (e.g. context threshold).
     /// This simulates a premature stop that should be treated as a delegation failure.
     StoppedByMiddleware,
+    /// The provider breaks the delegate's reply off. Its ACP stop reason is an
+    /// ordinary `end_turn`.
+    BrokenOff,
     /// The delegate's session-start handler fails, so a new delegate session
     /// is created (and owns its workspace) but its finalization fails after
     /// the actor started.
@@ -911,6 +914,14 @@ pub async fn build_delegate_handle_in(
                 mock.expect_chat()
                     .times(0..)
                     .returning(|_| Ok(MockChatResponse::text_only("Task complete").into()));
+            }
+            DelegateBehavior::BrokenOff => {
+                mock.expect_chat().times(0..).returning(|_| {
+                    let mut reply: querymt::chat::ChatOutput =
+                        MockChatResponse::text_only("Half a rep").into();
+                    reply.finish_reason = Some(querymt::chat::FinishReason::Other);
+                    Ok(reply)
+                });
             }
             DelegateBehavior::StoppedByMiddleware => {
                 // The LLM will never be called because the middleware stops execution

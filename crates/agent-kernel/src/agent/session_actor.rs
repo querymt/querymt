@@ -851,20 +851,20 @@ impl SessionActor {
                     } => {
                         // The scheduler correlates cycles by these terminal
                         // events, which carry the run's own id.
-                        match &run {
-                            Ok(_) => config.emit_event(
+                        match scheduled_failure(&run) {
+                            None => config.emit_event(
                                 &session_id,
                                 AgentEventKind::ScheduledExecutionCompleted {
                                     schedule_public_id,
                                     turn_id: run_id.to_string(),
                                 },
                             ),
-                            Err(error) => config.emit_event(
+                            Some(error) => config.emit_event(
                                 &session_id,
                                 AgentEventKind::ScheduledExecutionFailed {
                                     schedule_public_id,
                                     turn_id: Some(run_id.to_string()),
-                                    error: error.to_string(),
+                                    error,
                                 },
                             ),
                         }
@@ -3212,6 +3212,24 @@ fn settle_outcome(cancelled: bool, result: &mut Result<PromptRun, AgentError>) -
         }
         Err(_) if cancelled => RunOutcome::Cancelled,
         Err(_) => RunOutcome::Failed,
+    }
+}
+
+/// Why a scheduled run counts as failed for its schedule (failure limit and
+/// backoff). Besides an error that is a run the provider declined or broke
+/// off: it did not do its work. A run that used up a limit of its own is a
+/// normal end of a cycle.
+fn scheduled_failure(result: &Result<PromptRun, AgentError>) -> Option<String> {
+    use querymt_agent_core::events::StopType;
+    match result {
+        Err(error) => Some(error.to_string()),
+        Ok(run) => match &run.outcome {
+            RunOutcome::Stopped {
+                stop_type: StopType::ContentFilter | StopType::Other,
+                reason,
+            } => Some(reason.clone()),
+            _ => None,
+        },
     }
 }
 
@@ -7086,6 +7104,33 @@ mod tests {
         let failed = || Err(AgentError::Internal("x".into()));
         assert_eq!(settle_outcome(false, &mut failed()), RunOutcome::Failed);
         assert_eq!(settle_outcome(true, &mut failed()), RunOutcome::Cancelled);
+    }
+
+    #[test]
+    fn declined_scheduled_run_counts_as_failed_and_a_limit_does_not() {
+        use querymt_agent_core::events::StopType;
+        let ended = |outcome| scheduled_failure(&Ok(PromptRun::new(outcome)));
+        let stopped = |stop_type| {
+            ended(RunOutcome::Stopped {
+                stop_type,
+                reason: "why".into(),
+            })
+        };
+        for stop_type in [StopType::ContentFilter, StopType::Other] {
+            assert_eq!(stopped(stop_type).as_deref(), Some("why"), "{stop_type:?}");
+        }
+        for stop_type in [
+            StopType::StepLimit,
+            StopType::TurnLimit,
+            StopType::PriceLimit,
+            StopType::ModelTokenLimit,
+            StopType::ContextThreshold,
+        ] {
+            assert_eq!(stopped(stop_type), None, "{stop_type:?}");
+        }
+        assert_eq!(ended(RunOutcome::Completed), None);
+        assert_eq!(ended(RunOutcome::Cancelled), None);
+        assert!(scheduled_failure(&Err(AgentError::Internal("x".into()))).is_some());
     }
 
     #[tokio::test]

@@ -2075,7 +2075,6 @@ pub(super) async fn transition_call_llm(
     skip(config, response, env, turn),
     fields(session_id = %env.session_id, has_tool_calls = response.has_tool_calls())
 )]
-#[expect(clippy::too_many_lines, reason = "baseline debt; split, do not copy")]
 pub(super) async fn transition_after_llm(
     config: &KernelContext,
     response: &LlmResponse,

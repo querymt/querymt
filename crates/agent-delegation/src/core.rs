@@ -1,9 +1,9 @@
 use crate::roster::{AgentRoster, MemberAgent};
 use log::{debug, error, warn};
 use querymt::chat::{ChatRole, ReasoningEffort};
-use querymt_agent_core::events::{AgentEventKind, EventEnvelope};
+use querymt_agent_core::events::{AgentEventKind, EventEnvelope, RunOutcome};
 use querymt_agent_core::model::{AgentMessage, MessagePart};
-use querymt_agent_kernel::acp::protocol::{ContentBlock, PromptRequest, StopReason, TextContent};
+use querymt_agent_kernel::acp::protocol::{ContentBlock, PromptRequest, TextContent};
 use querymt_agent_kernel::agent::session_actor::TurnAuthority;
 use querymt_agent_kernel::extension::hook_stages::HookNotice;
 use querymt_agent_kernel::session::domain::{
@@ -2590,15 +2590,23 @@ async fn execute_delegation_inner_unboxed(
         }
     };
 
+    // A delegate whose run did not complete (a limit, a refusal, a reply cut
+    // short) is not a success: its output is likely incomplete.
+    let premature_end =
+        prompt_result.as_ref().ok().and_then(
+            |response| match querymt_agent_core::meta::run_outcome(response) {
+                Some((RunOutcome::Completed, _)) => None,
+                Some((outcome, _)) => Some(outcome.to_string()),
+                None => Some("its node did not report how the run ended".to_string()),
+            },
+        );
+
     match prompt_result {
-        Ok(ref response) if response.stop_reason != StopReason::EndTurn => {
-            // Delegate stopped prematurely (e.g. context threshold, max turns, refusal).
-            // This is NOT a successful completion — the delegate was cut short and its
-            // output is likely truncated/incomplete.
-            let error_message = format!("Delegate stopped prematurely: {:?}", response.stop_reason);
+        Ok(_) if let Some(reason) = premature_end => {
+            let error_message = format!("Delegate stopped prematurely: {reason}");
             warn!(
-                "Delegation {} for agent '{}' stopped with {:?} instead of EndTurn",
-                delegation_id, delegation.target_agent_id, response.stop_reason,
+                "Delegation {} for agent '{}' did not complete: {}",
+                delegation_id, delegation.target_agent_id, reason,
             );
             RunEnd::Failed(Failure::reported(error_message, effective_cwd))
         }
