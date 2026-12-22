@@ -22,12 +22,15 @@ Three questions have one type each: why the model stopped (`FinishReason`), how 
 
 `Unknown` completes because OpenAI-compatible servers send values of their own. `Error` uses the existing retry limits, and the discarded reply is still billed. The stream accumulator turns it into a failed response, so summaries and compaction get the same rule.
 
+`ChatOutput::finished_normally`, `is_final_answer` and `is_failed` state these rules for callers outside the turn loop: compaction, delegation summaries, prompt chains and the CLI.
+
 ### D3. A declined turn is dropped when the history is read
 
 `filter_to_effective_history` leaves out a turn whose last reply has the finish reason `ContentFilter`: from its prompt up to the next prompt or compaction. It is the one function that decides what a request contains, so a run, a reload, `/compact` and a handoff agree.
 
 - Nothing is stored for it, so sessions that were refused before this change recover on their next prompt.
 - A compaction the turn continued from is kept.
+- A delegation's result is stored as user text inside the turn that waited for it. Text starts a turn only in a session that has no structured prompt yet, as older sessions store their prompts. In a session that holds text prompts only, the two cannot be told apart.
 - The turn's snapshot record becomes a `declined_turn` notice naming at most 20 changed files.
 
 Alternatives: *Deleting the messages.* Rejected: undo and the transcript need them. *Keeping the turn and sending `refusal` only.* Rejected: ACP promises that the prompt is left out, and the next request would be declined again.

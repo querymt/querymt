@@ -224,6 +224,27 @@ impl RunOutcome {
         }
     }
 
+    /// The outcome recorded in the fields of a `run_completed` event: the
+    /// inverse of [`into_run_completed`](Self::into_run_completed). `None` when
+    /// `outcome` is a value this build does not know.
+    pub fn from_run_completed(
+        outcome: &str,
+        stop_type: Option<StopType>,
+        reason: Option<&str>,
+    ) -> Option<Self> {
+        Some(match outcome {
+            "completed" => RunOutcome::Completed,
+            "failed" => RunOutcome::Failed,
+            "cancelled" => RunOutcome::Cancelled,
+            "stopped" => RunOutcome::Stopped {
+                stop_type: stop_type.unwrap_or(StopType::Other),
+                reason: reason.unwrap_or_default().to_string(),
+            },
+            "interrupted" => RunOutcome::Interrupted,
+            _ => return None,
+        })
+    }
+
     /// The event that closes run `run_id` with this outcome.
     pub fn into_run_completed(self, run_id: String) -> AgentEventKind {
         let outcome = self.as_str().to_string();
@@ -2886,6 +2907,35 @@ mod tests {
     fn stop_type_model_token_limit_converts_to_max_tokens() {
         let stop_reason: StopReason = StopType::ModelTokenLimit.into();
         assert_eq!(stop_reason, StopReason::MaxTokens);
+    }
+
+    #[test]
+    fn run_outcome_is_read_back_from_its_event() {
+        for outcome in [
+            RunOutcome::Completed,
+            RunOutcome::Failed,
+            RunOutcome::Cancelled,
+            RunOutcome::Interrupted,
+            RunOutcome::Stopped {
+                stop_type: StopType::PriceLimit,
+                reason: "over budget".into(),
+            },
+        ] {
+            let AgentEventKind::RunCompleted {
+                outcome: recorded,
+                stop_type,
+                reason,
+                ..
+            } = outcome.clone().into_run_completed("r".into())
+            else {
+                panic!("expected run_completed");
+            };
+            assert_eq!(
+                RunOutcome::from_run_completed(&recorded, stop_type, reason.as_deref()),
+                Some(outcome)
+            );
+        }
+        assert_eq!(RunOutcome::from_run_completed("new", None, None), None);
     }
 
     #[test]

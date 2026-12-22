@@ -8,7 +8,8 @@ use querymt::{
     LLMProvider,
     chat::{
         ChatCall, ChatMessage, ChatMessagePartDelta, ChatOutput, ChatStreamAccumulator,
-        ChatStreamFinish, StreamChunk, StructuredStreamEvent, ToolResultPart, chunk_is_terminal,
+        ChatStreamAccumulatorError, ChatStreamFinish, StreamChunk, StructuredStreamEvent,
+        ToolResultPart, chunk_is_terminal,
     },
     error::LLMError,
 };
@@ -127,7 +128,8 @@ impl CliStreamState {
         let displayed_thinking = self.displayed_thinking;
         match self.accumulator.finish() {
             ChatStreamFinish::Completed(output) => {
-                Ok((output, displayed_text, displayed_thinking, true))
+                let execute_tools = output.finished_normally();
+                Ok((output, displayed_text, displayed_thinking, execute_tools))
             }
             ChatStreamFinish::Incomplete { output, detail } => {
                 log::warn!("Provider returned an incomplete response: {:?}", detail);
@@ -138,6 +140,18 @@ impl CliStreamState {
             }
         }
     }
+}
+
+/// A reply that was not streamed, and whether its tool calls may run: as
+/// [`CliStreamState::finish`] decides for a streamed one.
+fn complete_response(output: ChatOutput) -> Result<(ChatOutput, bool), LLMError> {
+    if output.is_failed() {
+        return Err(LLMError::ProviderError(
+            ChatStreamAccumulatorError::FailedResponse(None).to_string(),
+        ));
+    }
+    let execute_tools = output.finished_normally();
+    Ok((output, execute_tools))
 }
 
 /// The usage log line. `input_tokens` counts only the prompt tokens a
@@ -249,7 +263,7 @@ pub async fn handle_any_response(
                 if let Some(usage) = resp.usage.clone() {
                     log::info!("{}", format_usage_line(&usage));
                 }
-                (resp, true)
+                complete_response(resp)?
             }
         };
         let text = output.text();
@@ -738,6 +752,50 @@ mod tests {
         let (output, _, _, execute_tools) = state.finish().unwrap();
         assert_eq!(output.text().as_deref(), Some("partial"));
         assert!(!execute_tools);
+    }
+
+    #[test]
+    fn calls_run_only_when_the_reply_finished_normally() {
+        let call = querymt::ToolCall {
+            id: "call_1".into(),
+            call_type: "function".into(),
+            function: querymt::FunctionCall {
+                name: "distance".into(),
+                arguments: "{}".into(),
+            },
+        };
+        let reply = |reason| {
+            let calls = Some(vec![call.clone()]);
+            complete_response(ChatOutput::from_projections(
+                None, None, calls, None, reason,
+            ))
+        };
+        let streamed = |finish_reason| {
+            let mut state = CliStreamState::default();
+            state
+                .push(&StreamChunk::ToolUseComplete {
+                    index: 0,
+                    tool_call: call.clone(),
+                    extensions: Default::default(),
+                })
+                .unwrap();
+            state.push(&StreamChunk::Done { finish_reason }).unwrap();
+            state.finish()
+        };
+        for (reason, runs) in [
+            (FinishReason::ToolCalls, true),
+            (FinishReason::Stop, true),
+            (FinishReason::Unknown, true),
+            (FinishReason::Length, false),
+            (FinishReason::ContentFilter, false),
+            (FinishReason::Other, false),
+        ] {
+            assert_eq!(reply(Some(reason)).unwrap().1, runs, "{reason:?}");
+            assert_eq!(streamed(reason).unwrap().3, runs, "streamed {reason:?}");
+        }
+        assert!(reply(None).unwrap().1, "not every provider gives a reason");
+        assert!(reply(Some(FinishReason::Error)).is_err());
+        assert!(streamed(FinishReason::Error).is_err());
     }
 
     #[test]

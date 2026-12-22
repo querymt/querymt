@@ -824,9 +824,7 @@ fn abnormal_stop(response: &LlmResponse) -> Option<(StopType, String)> {
 /// [`ChatStreamAccumulator::finish`](querymt::chat::ChatStreamAccumulator::finish)
 /// does for a streamed one: it is discarded and the request is sent again.
 fn reject_failed_reply(output: ChatOutput) -> Result<ChatOutput, LLMError> {
-    if output.finish_reason == Some(FinishReason::Error)
-        || output.status == Some(ChatOutputStatus::Failed)
-    {
+    if output.is_failed() {
         return Err(stream_accumulation_error(
             &ChatStreamAccumulatorError::FailedResponse(None),
         ));

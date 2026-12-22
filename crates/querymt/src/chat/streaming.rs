@@ -397,6 +397,8 @@ impl ChatStreamAccumulator {
                 Some(ChatOutputStatus::Completed | ChatOutputStatus::Incomplete)
             )
         {
+            let mut output = output;
+            output.status = Some(ChatOutputStatus::Failed);
             return ChatStreamFinish::Failed {
                 output,
                 error: ChatStreamAccumulatorError::FailedResponse(terminal_detail),

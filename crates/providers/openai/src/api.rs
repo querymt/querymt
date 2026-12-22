@@ -723,9 +723,19 @@ impl From<OpenAIChatResponse> for ChatOutput {
             ChatOutput::from_projections(thinking, text, tool_calls, usage, finish_reason);
         if let Some(refusal) = refusal {
             output.items.push(ChatOutputItem::refusal(refusal));
-            output.finish_reason = Some(FinishReason::ContentFilter);
+            output.finish_reason = output.finish_reason.map(refused_finish_reason);
         }
         output
+    }
+}
+
+/// The finish reason of a Chat Completions reply that holds refusal text. The
+/// API ends such a reply with an ordinary `stop`. A provider that failed while
+/// it was producing the refusal still failed.
+fn refused_finish_reason(reported: FinishReason) -> FinishReason {
+    match reported {
+        FinishReason::Error => FinishReason::Error,
+        _ => FinishReason::ContentFilter,
     }
 }
 
@@ -3459,11 +3469,10 @@ pub fn parse_openai_sse_chunk_with(
                     }
                 }
 
-                let finish_reason = if *refused {
-                    FinishReason::ContentFilter
-                } else {
-                    chat_finish_reason(finish_reason)
-                };
+                let mut finish_reason = chat_finish_reason(finish_reason);
+                if *refused {
+                    finish_reason = refused_finish_reason(finish_reason);
+                }
 
                 results.push(StreamChunk::Done { finish_reason });
                 done_emitted = true;
@@ -5329,6 +5338,13 @@ mod tests {
         let output = non_streamed_chat(message(Some("I can't help.")), "stop");
         assert_eq!(output.finish_reason, refused);
         assert_eq!(output.refusal().as_deref(), Some("I can't help."));
+
+        // The provider failed part way through the refusal.
+        let failed = Some(querymt::chat::FinishReason::Error);
+        let output = streamed_chat(&[serde_json::json!({"refusal": "I can"})], "network_error");
+        assert_eq!(output.finish_reason, failed);
+        let output = non_streamed_chat(message(Some("I can")), "network_error");
+        assert_eq!(output.finish_reason, failed);
 
         // An accepted reply names the field too.
         for refusal in [None, Some("")] {

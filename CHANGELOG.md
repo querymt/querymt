@@ -89,6 +89,13 @@
   reply the provider broke off is a failed delegation, with the reason. A
   scheduled run that was declined or broken off counts as failed for its
   schedule's failure limit and backoff; one that reached a limit does not.
+- **Replies that did not finish are not acted on outside the agent loop either.**
+  A reply the provider broke off is no longer accepted as a compaction or
+  delegation summary. The CLI and prompt chains run no tool calls of a reply that
+  was cut off, declined, broken off or failed. `ChatOutput` has
+  `finished_normally`, `is_final_answer` and `is_failed` for this.
+- **BREAKING (`querymt-agent-protocol-types`): `stop_reason_for_outcome` is
+  removed.** Use `RunOutcome::from_run_completed` and `StopReason::from`.
 - **BREAKING (`qmt-openai`): `parse_openai_sse_chunk` takes an
   `OpenAIChatStreamState`** instead of the map of tool states, which is its field
   `tool_calls`.

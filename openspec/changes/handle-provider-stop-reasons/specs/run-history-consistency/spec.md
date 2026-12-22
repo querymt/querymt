@@ -9,6 +9,10 @@ A turn whose last model reply was declined SHALL NOT be part of any later model 
 - **WHEN** a session has an answered prompt, then a prompt that used tools and was declined, and the user sends a third prompt
 - **THEN** the next request holds the first prompt with its reply and the third prompt, and nothing of the declined turn
 
+#### Scenario: Refusal after a delegation
+- **WHEN** a prompt's turn delegates, receives the delegate's result and is then declined, and the user sends another prompt
+- **THEN** the next request holds neither the declined prompt, nor the `delegate` call, nor the delegate's result
+
 #### Scenario: Session refused before this change
 - **WHEN** a stored session ends with several declined turns and the user sends a prompt
 - **THEN** the request holds none of the declined turns

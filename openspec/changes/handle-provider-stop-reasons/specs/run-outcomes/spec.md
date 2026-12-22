@@ -46,6 +46,13 @@ Valid tool calls SHALL run when a reply finishes as stop, tool calls, unknown or
 - **WHEN** a reply without calls finishes as other
 - **THEN** the run stops with stop type `other`
 
+### Requirement: Summaries come from a finished reply
+A compaction summary or a delegation summary SHALL be taken only from a reply that finished as stop, unknown or without a reason, and that holds no tool call.
+
+#### Scenario: Compaction reply broken off
+- **WHEN** the reply to a compaction request finishes as other
+- **THEN** its text is not used as the summary
+
 ### Requirement: chat() returns what its own run ended with
 The Rust `chat()` calls SHALL return the final text of the run their prompt started, for local and remote sessions. When the run did not complete they SHALL return an error that identifies the outcome and gives its reason.
 

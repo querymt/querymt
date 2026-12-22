@@ -3,7 +3,7 @@
 use super::hook_stages::{Rig, Script};
 use crate::config::HooksConfig;
 use crate::events::{RunOutcome, StopType};
-use crate::test_utils::MockChatResponse;
+use crate::test_utils::{MockChatResponse, mock_querymt_tool_call};
 use querymt::chat::{ChatOutput, ChatOutputItem, FinishReason};
 use std::sync::Arc;
 
@@ -110,7 +110,60 @@ async fn chat_returns_the_answer_of_a_built_in_command() {
     rig.agent.shutdown().await;
 }
 
-/// Each of two overlapping prompts gets the reply to itself.
+/// The delegate's result is stored in the middle of the declined turn. The
+/// whole turn is left out of the next request, not only what follows the result.
+#[tokio::test]
+async fn a_turn_declined_after_a_delegation_is_left_out() {
+    let script = |_, messages: &[querymt::chat::ChatMessage]| {
+        let request = format!("{messages:?}");
+        // The delegate's request holds only its own task.
+        Ok(if !request.contains("prompt-one") {
+            say("child finished")
+        } else if request.contains("prompt-three") {
+            say("answer three")
+        } else if request.contains("Delegation completed") {
+            let mut declined = say("");
+            declined.finish_reason = Some(FinishReason::ContentFilter);
+            declined
+        } else if request.contains("prompt-two") {
+            let call = mock_querymt_tool_call(
+                "call-1",
+                "delegate",
+                r#"{"target_agent_id":"coder","objective":"CHILD-TASK"}"#,
+            );
+            MockChatResponse::with_tools("delegating", vec![call]).into()
+        } else {
+            say("answer one")
+        })
+    };
+    let rig = Rig::with_delegates(
+        |_| HooksConfig::default(),
+        None,
+        &["coder"],
+        |_| -> Arc<Script<ChatOutput>> { Arc::new(script) },
+    )
+    .await;
+    let session = rig.agent.chat_session().await.unwrap();
+
+    assert_eq!(session.chat("prompt-one").await.unwrap(), "answer one");
+    let error = session.chat("prompt-two").await.unwrap_err();
+    assert_eq!(stop_type(&error), Some(StopType::ContentFilter));
+    let requests = rig.requests();
+    let declined = requests.last().unwrap();
+    assert!(declined.contains("child finished"), "{declined}");
+
+    assert_eq!(session.chat("prompt-three").await.unwrap(), "answer three");
+    let requests = rig.requests();
+    let last = requests.last().unwrap();
+    assert!(last.contains("prompt-one"), "{last}");
+    for dropped in ["prompt-two", "CHILD-TASK", "child finished"] {
+        assert!(!last.contains(dropped), "{dropped}: {last}");
+    }
+    rig.agent.shutdown().await;
+}
+
+/// Each of two overlapping prompts gets the reply to itself: the second one
+/// waits for the first.
 #[tokio::test]
 async fn overlapping_chats_get_their_own_replies() {
     let rig = rig(Arc::new(|_, messages: &[querymt::chat::ChatMessage]| {
@@ -127,13 +180,8 @@ async fn overlapping_chats_get_their_own_replies() {
     for _ in 0..5 {
         let (alpha, bravo) =
             tokio::join!(session.chat("prompt-alpha"), session.chat("prompt-bravo"));
-        for (reply, own) in [(alpha, "reply to alpha"), (bravo, "reply to bravo")] {
-            match reply {
-                Ok(text) => assert_eq!(text, own),
-                // A prompt may be refused while another runs, never mixed up.
-                Err(error) => assert!(!error.to_string().contains("reply to"), "{error}"),
-            }
-        }
+        assert_eq!(alpha.unwrap(), "reply to alpha");
+        assert_eq!(bravo.unwrap(), "reply to bravo");
     }
     rig.agent.shutdown().await;
 }

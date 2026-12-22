@@ -28,11 +28,16 @@ pub fn filter_to_effective_history(messages: Vec<AgentMessage>) -> Vec<AgentMess
             .any(|p| matches!(p, MessagePart::CompactionRequest { .. }))
     });
 
+    // Read before the cut: the prompt of a run that compacted is behind it.
+    let after_prompt = messages[..last_compaction_idx.unwrap_or(0)]
+        .iter()
+        .any(is_prompt);
+
     let filtered: Vec<AgentMessage> = match last_compaction_idx {
         Some(idx) => messages.into_iter().skip(idx).collect(),
         None => messages, // No compaction found, return all messages
     };
-    let filtered = drop_declined_turns(filtered);
+    let filtered = drop_declined_turns(filtered, after_prompt);
 
     // Filter out messages that only contain snapshot metadata parts
     // These are for undo/redo tracking and should not be sent to the LLM
@@ -66,13 +71,17 @@ pub fn filter_to_effective_history(messages: Vec<AgentMessage>) -> Vec<AgentMess
 ///
 /// Files a declined turn changed stay changed, so a notice naming them takes
 /// the place of the turn's snapshot record.
-fn drop_declined_turns(messages: Vec<AgentMessage>) -> Vec<AgentMessage> {
+///
+/// `after_prompt` says whether a [`MessagePart::Prompt`] was stored before
+/// `messages`, see [`opens_turn`].
+fn drop_declined_turns(messages: Vec<AgentMessage>, mut after_prompt: bool) -> Vec<AgentMessage> {
     let mut kept = Vec::with_capacity(messages.len());
     let mut turn = Vec::new();
     for message in messages {
-        if opens_turn(&message) {
+        if opens_turn(&message, after_prompt) {
             keep_unless_declined(&mut kept, std::mem::take(&mut turn));
         }
+        after_prompt |= is_prompt(&message);
         turn.push(message);
     }
     keep_unless_declined(&mut kept, turn);
@@ -80,17 +89,27 @@ fn drop_declined_turns(messages: Vec<AgentMessage>) -> Vec<AgentMessage> {
 }
 
 /// Whether `message` starts what a refusal takes back: a prompt, or the
-/// compaction a run continues from. Older sessions store prompts as text.
-fn opens_turn(message: &AgentMessage) -> bool {
+/// compaction a run continues from.
+///
+/// Older sessions store prompts as text. Once a session has a
+/// [`MessagePart::Prompt`], text from the user role is what a run was waiting
+/// for, such as a delegation's result, and belongs to the turn it is in.
+fn opens_turn(message: &AgentMessage, after_prompt: bool) -> bool {
+    is_prompt(message)
+        || message.role == ChatRole::User
+            && message.parts.iter().any(|part| match part {
+                MessagePart::CompactionRequest { .. } => true,
+                MessagePart::Text { .. } => !after_prompt,
+                _ => false,
+            })
+}
+
+fn is_prompt(message: &AgentMessage) -> bool {
     message.role == ChatRole::User
-        && message.parts.iter().any(|part| {
-            matches!(
-                part,
-                MessagePart::Prompt { .. }
-                    | MessagePart::Text { .. }
-                    | MessagePart::CompactionRequest { .. }
-            )
-        })
+        && message
+            .parts
+            .iter()
+            .any(|part| matches!(part, MessagePart::Prompt { .. }))
 }
 
 fn keep_unless_declined(kept: &mut Vec<AgentMessage>, turn: Vec<AgentMessage>) {
@@ -332,6 +351,60 @@ mod tests {
         // A run that went on after a refusal and got an answer is kept.
         let recovered = vec![prompt("p"), reply("a", ContentFilter), reply("b", Stop)];
         assert_eq!(effective_ids(recovered), ["p", "a", "b"]);
+    }
+
+    /// The result of a delegation is stored as user text in the middle of the
+    /// turn that waited for it. It is not a prompt.
+    #[test]
+    fn declined_turn_includes_the_results_it_waited_for() {
+        use FinishReason::{ContentFilter, Stop, ToolCalls};
+        let result = |id| MessageFixture::user_message(id, "s1", "Delegation completed");
+        assert_eq!(
+            effective_ids(vec![
+                prompt("p1"),
+                reply("a1", ToolCalls),
+                make_user_tool_result("r1", "s1", "call"),
+                result("w1"),
+                reply("a2", Stop),
+                prompt("p2"),
+                reply("a3", ToolCalls),
+                make_user_tool_result("r2", "s1", "call"),
+                result("w2"),
+                reply("a4", ContentFilter),
+                prompt("p3"),
+            ]),
+            ["p1", "a1", "r1", "w1", "a2", "p3"]
+        );
+        // The run compacted while the delegation ran: its prompt is cut off.
+        assert_eq!(
+            effective_ids(vec![
+                prompt("p1"),
+                make_compaction_request_message("c1", "s1"),
+                make_compaction_message("c2", "s1", "Summary"),
+                reply("a1", ToolCalls),
+                make_user_tool_result("r1", "s1", "call"),
+                result("w1"),
+                reply("a2", ContentFilter),
+                prompt("p2"),
+            ]),
+            ["c1", "c2", "p2"]
+        );
+    }
+
+    /// Sessions from before structured prompts, also when continued since.
+    #[test]
+    fn declined_turn_of_a_text_prompt_is_left_out() {
+        let text = |id| MessageFixture::user_message(id, "s1", "question");
+        assert_eq!(
+            effective_ids(vec![
+                text("p1"),
+                reply("a1", FinishReason::Stop),
+                text("p2"),
+                reply("a2", FinishReason::ContentFilter),
+                prompt("p3"),
+            ]),
+            ["p1", "a1", "p3"]
+        );
     }
 
     #[test]
