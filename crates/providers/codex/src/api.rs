@@ -3,7 +3,7 @@ use base64::{
 };
 use heck::ToSnakeCase;
 use http::{
-    Method, Request, Response,
+    HeaderValue, Method, Request, Response,
     header::{AUTHORIZATION, CONTENT_TYPE},
 };
 use log::debug;
@@ -996,15 +996,38 @@ pub fn codex_chat_request<C: CodexProviderConfig>(
     let api_key = cfg.api_key();
     let account_id = chatgpt_account_id(&api_key)?;
 
-    Ok(Request::builder()
+    let mut builder = Request::builder()
         .method(Method::POST)
         .uri(url.to_string())
         .header(AUTHORIZATION, format!("Bearer {}", api_key))
         .header("ChatGPT-Account-ID", account_id)
         .header("OpenAI-Beta", "responses=experimental")
         .header("originator", "codex_cli_rs")
-        .header(CONTENT_TYPE, "application/json")
-        .body(json_body)?)
+        .header(CONTENT_TYPE, "application/json");
+    // ChatGPT derives Responses cache affinity from the `session-id` header,
+    // not from `prompt_cache_key` alone (as the official Codex CLI does).
+    if let Some(key) = cache_affinity_key(cfg) {
+        builder = builder.header("session-id", &key).header("thread-id", &key);
+    }
+    Ok(builder.body(json_body)?)
+}
+
+/// The request's effective `prompt_cache_key`, when it has one.
+///
+/// This includes the session-less default `"standalone"`, which a mesh
+/// provider host uses for every remote conversation: one shared affinity there
+/// reads the cache as well as per-session keys (measured on gpt-6-luna), while
+/// no header at all leaves most calls cold.
+fn cache_affinity_key<C: CodexProviderConfig>(cfg: &C) -> Option<HeaderValue> {
+    let extra = cfg.extra_body()?;
+    let key = extra
+        .get("prompt_cache_key")
+        .or_else(|| extra.get("promptCacheKey"))?
+        .as_str()?;
+    if key.is_empty() {
+        return None;
+    }
+    HeaderValue::from_str(key).ok()
 }
 
 fn to_codex_tools(tools: &[Tool]) -> Vec<CodexTool<'_>> {
@@ -2156,6 +2179,43 @@ mod tests {
             assert_eq!(body["store"], false);
             assert_eq!(raw.matches("\"store\":").count(), 1);
         }
+    }
+
+    #[test]
+    fn codex_chat_request_sends_cache_affinity_headers_for_the_cache_key() {
+        let header = |req: &http::Request<Vec<u8>>, name: &str| {
+            req.headers()
+                .get(name)
+                .and_then(|v| v.to_str().ok())
+                .map(str::to_owned)
+        };
+        let token = test_oauth_token("test-account-id");
+        // A session's key, and the session-less default of a mesh provider host.
+        for (extra, key) in [
+            (
+                serde_json::json!({"prompt_cache_key": "session-1"}),
+                "session-1",
+            ),
+            (
+                serde_json::json!({"promptCacheKey": "session-1"}),
+                "session-1",
+            ),
+            (
+                serde_json::json!({"prompt_cache_key": "standalone"}),
+                "standalone",
+            ),
+        ] {
+            let mut cfg = test_codex(&token);
+            cfg.extra_body = extra.as_object().cloned();
+            let req = codex_chat_request(&cfg, &basic_user_messages(), None).unwrap();
+            assert_eq!(header(&req, "session-id").as_deref(), Some(key));
+            assert_eq!(header(&req, "thread-id").as_deref(), Some(key));
+        }
+
+        // No key: no affinity header.
+        let req = codex_chat_request(&test_codex(&token), &basic_user_messages(), None).unwrap();
+        assert_eq!(header(&req, "session-id"), None);
+        assert_eq!(header(&req, "thread-id"), None);
     }
 
     #[test]
