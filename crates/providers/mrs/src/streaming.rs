@@ -20,12 +20,17 @@ fn usage_from_mistral(usage: &mistralrs::Usage) -> Usage {
     }
 }
 
-fn map_finish_reason(reason: &str) -> FinishReason {
+/// Map a mistral.rs finish reason (its `StopReason`), streamed or not.
+pub(crate) fn map_finish_reason(reason: &str) -> FinishReason {
     match reason {
         "tool_calls" => FinishReason::ToolCalls,
-        "stop" => FinishReason::Stop,
+        "stop" | "generated_image" | "generated_speech" => FinishReason::Stop,
         "length" => FinishReason::Length,
-        _ => FinishReason::Other,
+        "canceled" => FinishReason::Other,
+        _ => {
+            log::warn!("unknown finish reason {reason:?}");
+            FinishReason::Unknown
+        }
     }
 }
 

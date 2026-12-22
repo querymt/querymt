@@ -4,7 +4,7 @@ use http::{
 };
 use kimi_auth::kimi_cli_oauth_config;
 use qmt_openai::api::{
-    OpenAIProviderConfig, OpenAIToolUseState, classify_openai_http_error, openai_chat_request,
+    OpenAIChatStreamState, OpenAIProviderConfig, classify_openai_http_error, openai_chat_request,
     openai_parse_chat, parse_openai_sse_chunk, url_schema,
 };
 use querymt::{
@@ -23,7 +23,6 @@ use querymt::{
 use schemars::{JsonSchema, schema_for};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
-use std::collections::HashMap;
 use std::sync::Arc;
 use url::Url;
 
@@ -187,7 +186,7 @@ impl HTTPChatProvider for KimiCode {
 
 #[derive(Default)]
 struct KimiCodeStreamParser {
-    tool_states: HashMap<usize, OpenAIToolUseState>,
+    chat_state: OpenAIChatStreamState,
 }
 
 impl ChatStreamParser for KimiCodeStreamParser {
@@ -198,7 +197,7 @@ impl ChatStreamParser for KimiCodeStreamParser {
             String::from_utf8_lossy(chunk)
         );
         let normalized = KimiCode::normalize_sse_data_prefix(chunk);
-        let mut chunks = parse_openai_sse_chunk(&normalized, &mut self.tool_states)?;
+        let mut chunks = parse_openai_sse_chunk(&normalized, &mut self.chat_state)?;
 
         // Kimi may omit tool call IDs and internally address those calls as
         // `<function-name>:<index>`. Persist that ID so the subsequent tool
@@ -207,7 +206,7 @@ impl ChatStreamParser for KimiCodeStreamParser {
             match chunk {
                 StreamChunk::ToolUseStart { index, id, name } if id.is_empty() => {
                     *id = format!("{name}:{index}");
-                    if let Some(state) = self.tool_states.get_mut(index) {
+                    if let Some(state) = self.chat_state.tool_calls.get_mut(index) {
                         state.id.clone_from(id);
                     }
                 }

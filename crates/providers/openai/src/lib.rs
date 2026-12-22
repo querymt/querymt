@@ -19,7 +19,6 @@ use querymt::{
 use schemars::{JsonSchema, schema_for};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
-use std::collections::HashMap;
 use std::sync::Arc;
 use url::Url;
 
@@ -323,12 +322,12 @@ impl OpenAI {
 
 #[derive(Default)]
 struct OpenAIStreamParser {
-    tool_states: HashMap<usize, api::OpenAIToolUseState>,
+    chat_state: api::OpenAIChatStreamState,
 }
 
 impl ChatStreamParser for OpenAIStreamParser {
     fn parse_chunk(&mut self, chunk: &[u8]) -> Result<Vec<StreamChunk>, LLMError> {
-        api::parse_openai_sse_chunk(chunk, &mut self.tool_states)
+        api::parse_openai_sse_chunk(chunk, &mut self.chat_state)
     }
 }
 
@@ -1413,7 +1412,7 @@ mod tests {
 
         assert_eq!(
             response.finish_reason,
-            Some(querymt::chat::FinishReason::Stop)
+            Some(querymt::chat::FinishReason::ContentFilter)
         );
     }
 

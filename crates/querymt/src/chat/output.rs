@@ -280,6 +280,18 @@ impl ChatOutput {
         (!text.is_empty()).then_some(text)
     }
 
+    /// The provider's explanation of a declined request: the output's refusal
+    /// parts. `None` when there is none, which does not mean the request was
+    /// accepted: [`FinishReason::ContentFilter`] says that it was declined.
+    pub fn refusal(&self) -> Option<String> {
+        let text: String = self
+            .items
+            .iter()
+            .flat_map(ChatOutputItem::refusals)
+            .collect();
+        (!text.is_empty()).then_some(text)
+    }
+
     /// Concatenate visible reasoning while leaving encrypted continuation separate.
     pub fn thinking(&self) -> Option<String> {
         let parts: Vec<&str> = self
@@ -665,6 +677,35 @@ pub enum ChatOutputItem {
 }
 
 impl ChatOutputItem {
+    /// An assistant message holding a provider's explanation of a refusal.
+    pub fn refusal(explanation: impl Into<String>) -> Self {
+        Self::Message(ChatMessageItem {
+            id: None,
+            role: ChatRole::Assistant,
+            phase: None,
+            status: None,
+            parts: vec![ChatMessagePart::Refusal {
+                refusal: explanation.into(),
+                extensions: Extensions::new(),
+            }],
+            extensions: Extensions::new(),
+        })
+    }
+
+    /// The texts of this item's non-empty refusal parts.
+    pub fn refusals(&self) -> impl Iterator<Item = &str> {
+        let parts = match self {
+            Self::Message(message) => message.parts.as_slice(),
+            _ => &[],
+        };
+        parts.iter().filter_map(|part| match part {
+            ChatMessagePart::Refusal { refusal, .. } if !refusal.is_empty() => {
+                Some(refusal.as_str())
+            }
+            _ => None,
+        })
+    }
+
     /// Whether this item retains native provider semantics (identity, opaque
     /// state, or continuation) that a plain portable projection would lose.
     ///

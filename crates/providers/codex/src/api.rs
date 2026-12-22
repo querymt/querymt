@@ -316,6 +316,8 @@ struct CodexOutputContent {
     #[serde(default, alias = "reasoning", alias = "reasoning_content")]
     text: Option<String>,
     #[serde(default)]
+    refusal: Option<String>,
+    #[serde(default)]
     #[allow(dead_code)]
     tool_calls: Vec<ToolCall>,
 }
@@ -558,7 +560,19 @@ impl From<CodexChatResponse> for ChatOutput {
 
         let usage = response.usage.clone().map(|u| u.into_usage());
 
-        ChatOutput::from_projections(thinking, text, None, usage, None)
+        let refusal: String = response
+            .output
+            .iter()
+            .flat_map(|output| output.content.iter().flatten())
+            .filter_map(|content| content.refusal.as_deref())
+            .collect();
+
+        let mut output = ChatOutput::from_projections(thinking, text, None, usage, None);
+        if !refusal.is_empty() {
+            output.items.push(ChatOutputItem::refusal(refusal));
+            output.finish_reason = Some(FinishReason::ContentFilter);
+        }
+        output
     }
 }
 

@@ -155,6 +155,7 @@ impl From<AnthropicCompleteResponse> for ChatOutput {
         // A length cutoff leaves the response incomplete; a trailing tool call
         // may carry truncated arguments, so it must never be executed.
         let length = finish_reason == FinishReason::Length;
+        items.extend(refusal_item(finish_reason, response.stop_details));
         if length && let Some(ChatOutputItem::FunctionCall(call)) = items.last_mut() {
             call.extensions
                 .insert(INVALID_INPUT_EXTENSION.to_string(), Value::Bool(true));
@@ -172,6 +173,18 @@ impl From<AnthropicCompleteResponse> for ChatOutput {
             ..ChatOutput::default()
         }
     }
+}
+
+/// The item carrying the provider's explanation of a refusal, when it gave one.
+pub(crate) fn refusal_item(
+    finish_reason: FinishReason,
+    details: Option<AnthropicStopDetails>,
+) -> Option<ChatOutputItem> {
+    if finish_reason != FinishReason::ContentFilter {
+        return None;
+    }
+    let explanation = details?.explanation.filter(|text| !text.is_empty())?;
+    Some(ChatOutputItem::refusal(explanation))
 }
 
 /// Build the reasoning item that carries a `redacted_thinking` payload.
@@ -214,7 +227,13 @@ impl Anthropic {
             "max_tokens" | "model_context_window_exceeded" => FinishReason::Length,
             "refusal" => FinishReason::ContentFilter,
             "pause_turn" => FinishReason::Other,
-            _ => FinishReason::Unknown,
+            // The reply broke a strict tool's schema. It is to be discarded,
+            // with the tool calls it holds.
+            "schema_enforcement_failed" => FinishReason::Error,
+            _ => {
+                log::warn!(target: "qmt_anthropic", "unknown stop_reason {stop_reason:?}");
+                FinishReason::Unknown
+            }
         };
         log::debug!(target: "qmt_anthropic", "stop_reason={stop_reason:?} -> {finish_reason:?}");
         if stop_reason == "refusal"

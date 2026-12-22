@@ -348,7 +348,7 @@ struct XaiStreamParser {
     responses_completed: bool,
     responses_state: qmt_openai::api::OpenAIResponsesStreamState,
     responses_initialized: bool,
-    openai_tool_state: HashMap<usize, qmt_openai::api::OpenAIToolUseState>,
+    chat_state: qmt_openai::api::OpenAIChatStreamState,
 }
 
 impl XaiStreamParser {
@@ -359,7 +359,7 @@ impl XaiStreamParser {
             responses_completed: false,
             responses_state: qmt_openai::api::OpenAIResponsesStreamState::default(),
             responses_initialized: false,
-            openai_tool_state: HashMap::new(),
+            chat_state: qmt_openai::api::OpenAIChatStreamState::default(),
         }
     }
 
@@ -399,7 +399,7 @@ impl ChatStreamParser for XaiStreamParser {
             }
             Ok(chunks)
         } else {
-            parse_openai_sse_chunk(chunk, &mut self.openai_tool_state)
+            parse_openai_sse_chunk(chunk, &mut self.chat_state)
         }
     }
 

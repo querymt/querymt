@@ -1,6 +1,6 @@
 use http::{Method, Request, Response, header::CONTENT_TYPE};
 use qmt_openai::api::{
-    OpenAIErrorClassification, OpenAIProviderConfig, OpenAIToolUseState,
+    OpenAIChatStreamState, OpenAIErrorClassification, OpenAIProviderConfig,
     classify_openai_http_error_with, openai_chat_request, openai_embed_request,
     openai_parse_chat_with, openai_parse_embed, parse_openai_sse_chunk_with, url_schema,
 };
@@ -19,7 +19,6 @@ use querymt::{
 use schemars::{JsonSchema, schema_for};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
-use std::collections::HashMap;
 use std::sync::Arc;
 use url::Url;
 
@@ -276,16 +275,12 @@ impl HTTPChatProvider for OpenRouter {
 
 #[derive(Default)]
 struct OpenRouterStreamParser {
-    tool_states: HashMap<usize, OpenAIToolUseState>,
+    chat_state: OpenAIChatStreamState,
 }
 
 impl ChatStreamParser for OpenRouterStreamParser {
     fn parse_chunk(&mut self, chunk: &[u8]) -> Result<Vec<StreamChunk>, LLMError> {
-        parse_openai_sse_chunk_with(
-            chunk,
-            &mut self.tool_states,
-            Some(classify_openrouter_error),
-        )
+        parse_openai_sse_chunk_with(chunk, &mut self.chat_state, Some(classify_openrouter_error))
     }
 }
 

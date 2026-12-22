@@ -70,13 +70,8 @@ impl From<MistralChatResponse> for ChatOutput {
     fn from(response: MistralChatResponse) -> Self {
         let finish_reason = response
             .finish_reason
-            .clone()
-            .map(|reason| match reason.as_str() {
-                "stop" => querymt::chat::FinishReason::Stop,
-                "tool_calls" => querymt::chat::FinishReason::ToolCalls,
-                "length" => querymt::chat::FinishReason::Length,
-                _other => querymt::chat::FinishReason::Other,
-            });
+            .as_deref()
+            .map(crate::streaming::map_finish_reason);
 
         ChatOutput::from_projections(
             None,
