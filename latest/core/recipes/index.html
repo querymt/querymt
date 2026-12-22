@@ -981,6 +981,17 @@
 </li>
         
           <li class="md-nav__item">
+  <a href="#recipes-on-peers" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Recipes on peers
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
   <a href="#methods" class="md-nav__link">
     <span class="md-ellipsis">
       <span class="md-typeset">
@@ -2833,7 +2844,7 @@
 <tr>
 <td><code>origin</code></td>
 <td>string</td>
-<td><code>saved</code> or <code>catalog:&lt;name&gt;</code>.</td>
+<td><code>saved</code>, <code>catalog:&lt;name&gt;</code> or <code>peer</code> (a recipe another node holds, see <a href="#recipes-on-peers">Recipes on peers</a>).</td>
 </tr>
 <tr>
 <td><code>fit</code></td>
@@ -2893,7 +2904,17 @@
 </tbody>
 </table>
 <p>A cached GGUF file (<code>source = "cached"</code>) that a recipe whose files are all cached covers, under the file's provider, has <code>default_recipe</code>, the model id of that recipe. Picking the file's id selects that recipe. A cached file has <code>takes_recipes = true</code> when recipes are defined for the base of its provider's type (<code>llama_cpp</code>, also for <code>llama_cpp+&lt;build&gt;</code>); under <code>mistralrs</code> the key is absent, and so is <code>default_recipe</code>. A patched build is listed with cached files as its base is.</p>
-<p>Selecting a recipe model id (<code>session/set_config_option</code> with <code>configId = "model"</code>, or <code>session/set_model</code>) fails with an invalid-params error whose data has <code>error</code> and <code>message</code> when the recipe is unknown (<code>recipe_unknown</code>), the variant is unknown (<code>recipe_variant_unknown</code>, with <code>variants</code>), the files are not downloaded (<code>recipe_not_downloaded</code>, with <code>recipe</code> and <code>missing_bytes</code> when known) or a peer node is named (<code>recipe_local_only</code>). It fails the same way when the provider named in the id cannot run the recipe: the provider's type is not the recipe's (<code>recipe_provider_mismatch</code>, with <code>recipe_type</code> and <code>provider_type</code>), the provider's build does not support an option of the recipe (<code>recipe_not_supported</code>, with <code>recipe</code> and <code>option</code>), the provider is a host-added one whose artifact is not trusted (<code>provider_not_trusted</code>, with <code>artifact</code>), or its pinned artifact cannot be fetched or loaded, or reports another type (<code>provider_unavailable</code>, with <code>artifact</code>). Nothing is downloaded or fetched by selecting, and an untrusted artifact is never loaded. A provider that does not exist fails as an unknown provider.</p>
+<p>Selecting a recipe model id (<code>session/set_config_option</code> with <code>configId = "model"</code>, or <code>session/set_model</code>) fails with an invalid-params error whose data has <code>error</code> and <code>message</code> when the recipe is unknown (<code>recipe_unknown</code>), the variant is unknown (<code>recipe_variant_unknown</code>, with <code>variants</code>), the files are not downloaded (<code>recipe_not_downloaded</code>, with <code>recipe</code> and <code>missing_bytes</code> when known). A recipe on a peer node (see <a href="#recipes-on-peers">Recipes on peers</a>) fails with the same codes, and its data also has <code>node</code> (the peer's ID) and, when the peer has one, <code>node_label</code>. It fails the same way when the provider named in the id cannot run the recipe: the provider's type is not the recipe's (<code>recipe_provider_mismatch</code>, with <code>recipe_type</code> and <code>provider_type</code>), the provider's build does not support an option of the recipe (<code>recipe_not_supported</code>, with <code>recipe</code> and <code>option</code>), the provider is a host-added one whose artifact is not trusted (<code>provider_not_trusted</code>, with <code>artifact</code>), or its pinned artifact cannot be fetched or loaded, or reports another type (<code>provider_unavailable</code>, with <code>artifact</code>). Nothing is downloaded or fetched by selecting, and an untrusted artifact is never loaded. A provider that does not exist fails as an unknown provider.</p>
+<h3 id="recipes-on-peers">Recipes on peers</h3>
+<p>A mesh peer's recipes are listed next to yours. A model entry with <code>source = "recipe"</code> and a <code>node_id</code> is a recipe that node offers: it has <code>origin = "peer"</code>, and the node's own <code>title</code>, <code>status</code>, <code>fit</code> (with <code>fit_reason</code>), <code>state</code> (<code>ready</code> or <code>missing</code>, never <code>downloading</code>), <code>support</code> and <code>variant</code>. The peer sends a summary and never the recipe document, so <code>model_repo</code> and <code>size_bytes</code> are left out, <code>model_file</code> is an empty string and <code>caveat_count</code> is <code>0</code>; the last two are placeholders and say nothing about the recipe. <code>support</code> is the variant's own on a variant entry. The same recipe id on this node and on a peer is two entries, told apart by <code>node_id</code>.</p>
+<p>What a client does with one:</p>
+<ul>
+<li><strong>Pick a variant</strong> of a <code>ready</code> recipe: QueryMT Desktop shows the variants as buttons on the recipe's row, as for your own recipes. Cmd/Ctrl+I lists them by name.</li>
+<li><strong>Pick it</strong> when it is <code>ready</code> on the peer: the session's model becomes <code>&lt;provider&gt;/recipe:&lt;id&gt;[@&lt;variant&gt;]</code> on that node. The agent asks the peer for a fresh catalog first and refuses with <code>recipe_unknown</code>, <code>recipe_variant_unknown</code>, <code>recipe_not_supported</code> or <code>recipe_not_downloaded</code>, each naming the node (<code>node</code>, <code>node_label</code>). The peer decides again on every request, so a recipe edited or removed there takes effect at the next prompt (a removed one fails with <code>recipe_unknown</code> naming the node: the prompt's error has the peer's code and detail and <code>node</code>, the peer's ID).</li>
+<li><strong>Nothing else.</strong> A peer's recipe has no download, cancel, trust, options, link or TOML: the files, the pinned provider builds and the recipe itself stay under the control of the node that holds them, and no request from another node can add, remove, download, trust or cancel anything there. A recipe that is not ready on the peer reads "Not downloaded on <node>" and cannot be picked; download it on that node.</li>
+</ul>
+<p>The state and the fit are the peer's own, read from its machine: weights cached only on the peer read <code>ready</code>, and a recipe that needs more GPU memory than the peer has reads "does not fit" with the peer's reason. The session's context window is the one the peer's provider reports for the recipe's options (the recipe's <code>n_ctx</code>).</p>
+<p>How the sharing node decides, and the grants that apply, are in <a href="../../agent/mesh/#recipes-in-the-model-catalog">Recipes in the model catalog</a>.</p>
 <h3 id="methods">Methods</h3>
 <p>Every error below is an invalid-params error whose <code>data</code> has <code>error</code> (a stable code), <code>message</code> and the details named here.</p>
 <table>
