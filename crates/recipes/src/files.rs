@@ -2,7 +2,9 @@
 
 use std::path::Path;
 
-use querymt_provider_common::{HfFileRef, cached_hf_file_at, split_parts};
+use querymt_provider_common::{
+    HfFileRef, cached_hf_file_at, cached_hf_files_together, split_parts,
+};
 
 use crate::document::{HfFile, Recipe};
 
@@ -22,21 +24,28 @@ impl State {
     }
 }
 
-/// Every file the recipe needs: all parts of a split model file (only the first part when the
-/// recipe has shards), the projector, the shards and the draft model.
+/// The parts of the recipe's model file: all of a split one, only the first when the recipe has
+/// shards.
+pub fn model_parts(recipe: &Recipe) -> Vec<String> {
+    let model = &recipe.model;
+    if model.shards.is_empty() {
+        split_parts(&model.model.path)
+    } else {
+        vec![model.model.path.clone()]
+    }
+}
+
+/// Every file the recipe needs: the parts of the model file ([`model_parts`]), the projector,
+/// the shards and the draft model.
 pub fn needed_files(recipe: &Recipe) -> Vec<HfFile> {
     let model = &recipe.model;
-    let mut files: Vec<HfFile> = if model.shards.is_empty() {
-        split_parts(&model.model.path)
-            .into_iter()
-            .map(|path| HfFile {
-                repo: model.model.repo.clone(),
-                path,
-            })
-            .collect()
-    } else {
-        vec![model.model.clone()]
-    };
+    let mut files: Vec<HfFile> = model_parts(recipe)
+        .into_iter()
+        .map(|path| HfFile {
+            repo: model.model.repo.clone(),
+            path,
+        })
+        .collect();
     files.extend(model.mmproj.clone());
     files.extend(model.shards.iter().cloned());
     files.extend(model.draft.clone());
@@ -51,12 +60,43 @@ pub fn missing_files(recipe: &Recipe, cache_root: &Path) -> Vec<HfFile> {
 
 /// [`missing_files`] at `revision` instead of the recipe's: the revision a provider fetches the
 /// files at ([`crate::provider::fetch_revision`]). `None` looks in any snapshot, as for a recipe
-/// without a revision.
+/// without a revision. The parts of a split model are opened from one snapshot: without a
+/// revision, all of them are missing while no snapshot has them all, so that one download
+/// brings them together (a part that did not change is not transferred again).
 pub fn missing_files_at(recipe: &Recipe, cache_root: &Path, revision: Option<&str>) -> Vec<HfFile> {
+    let parts = model_parts(recipe);
+    let scattered = revision.is_none()
+        && parts.len() > 1
+        && cached_hf_files_together(cache_root, &recipe.model.model.repo, &parts, None).is_none();
     needed_files(recipe)
         .into_iter()
-        .filter(|file| cached_hf_file_at(cache_root, &file.repo, &file.path, revision).is_none())
+        .enumerate()
+        .filter(|(at, file)| {
+            (scattered && *at < parts.len())
+                || cached_hf_file_at(cache_root, &file.repo, &file.path, revision).is_none()
+        })
+        .map(|(_, file)| file)
         .collect()
+}
+
+/// Bytes of the recipe's files a download at `revision` finds in the cache. Without a revision
+/// it fetches at `main`, so of a split model that no snapshot has whole only the parts there
+/// count.
+pub fn cached_bytes_at(recipe: &Recipe, cache_root: &Path, revision: Option<&str>) -> u64 {
+    let missing = missing_files_at(recipe, cache_root, revision);
+    needed_files(recipe)
+        .iter()
+        .filter_map(|file| {
+            let at = if missing.contains(file) {
+                revision.or(Some("main"))
+            } else {
+                revision
+            };
+            cached_hf_file_at(cache_root, &file.repo, &file.path, at)
+        })
+        .filter_map(|path| std::fs::metadata(path).ok())
+        .map(|file| file.len())
+        .sum()
 }
 
 /// `ready` when every file is cached, `missing` otherwise.
@@ -181,6 +221,34 @@ mod tests {
         );
         cache_file(root.path(), REPO, "extra.bin");
         assert_eq!(state(&with_shards, root.path()), State::Ready);
+    }
+
+    /// Parts of an unpinned split model in different snapshots are no model to open: all of them
+    /// are fetched again, and only those at `main` count as there already.
+    #[test]
+    fn split_parts_count_only_together() {
+        let main = "29b3d2c34632b7d5f2df1a915c00cba1657d00b2";
+        let root = tempfile::tempdir().unwrap();
+        let repo = root
+            .path()
+            .join(format!("models--{}", REPO.replace('/', "--")));
+        let r = recipe("", "m-00001-of-00002.gguf");
+        std::fs::create_dir_all(repo.join("refs")).unwrap();
+        std::fs::write(repo.join("refs/main"), main).unwrap();
+        std::fs::create_dir_all(repo.join("snapshots").join(main)).unwrap();
+        let at_main = |part: &str| {
+            std::fs::write(repo.join("snapshots").join(main).join(part), b"gguf").unwrap();
+        };
+        at_main("m-00001-of-00002.gguf");
+        cache_file(root.path(), REPO, "m-00002-of-00002.gguf");
+        assert_eq!(state(&r, root.path()), State::Missing);
+        assert_eq!(download_refs(&r, root.path()).len(), 2);
+        assert_eq!(cached_bytes_at(&r, root.path(), None), 4);
+
+        at_main("m-00002-of-00002.gguf");
+        assert_eq!(state(&r, root.path()), State::Ready);
+        assert!(download_refs(&r, root.path()).is_empty());
+        assert_eq!(cached_bytes_at(&r, root.path(), None), 8);
     }
 
     #[test]

@@ -159,6 +159,38 @@ The MoE cache options SHALL apply to every context the provider creates for gene
 - **WHEN** two providers use the same `model` with different engram files in `shards`
 - **THEN** each provider uses its own loaded copy of the model
 
+### Requirement: A replaced model leaves memory before the next one is fitted
+When a provider is built for a different loaded model than the one kept, the provider SHALL give the kept model up before it fits and loads the new one, so that the fit sees its memory as free. While a request still holds a replaced model, this one or an earlier one, the load SHALL wait for a bounded time and then proceed beside it. A model that was fitted beside replaced ones SHALL be loaded and fitted again when it is next asked for, once the replaced models are gone and nothing uses the fitted one. A replaced model that a provider still uses SHALL be shared when it is asked for again, and is then the one kept. A request for a model file that does not exist SHALL leave the kept model as it is; a load that fails later leaves no model kept.
+
+#### Scenario: Swap gets the context of a fresh load
+- **GIVEN** a fitted model B that gets context size N when it is loaded alone
+- **WHEN** model A is loaded, its providers are dropped, and B is then selected
+- **THEN** B is fitted with context size N
+
+#### Scenario: Fitted again once the memory is free
+- **GIVEN** B was fitted while a provider still held A
+- **WHEN** A's providers and B's are gone and B is selected again
+- **THEN** B is loaded again and gets context size N
+
+#### Scenario: A model in use is not loaded twice
+- **GIVEN** B was fitted beside A, A is gone, and a provider of B is in use
+- **WHEN** another provider is built for B
+- **THEN** it shares the loaded B
+
+#### Scenario: Second swap beside a held model
+- **GIVEN** a provider holds A, B replaced A, and a fitted model C replaced B
+- **WHEN** A's and C's providers are gone and C is selected again
+- **THEN** C is loaded again and gets the context size of a fresh load
+
+#### Scenario: Replaced model still in use is asked for again
+- **GIVEN** B replaced A while a provider of A is in use
+- **WHEN** another provider is built for A
+- **THEN** it shares the loaded A
+
+#### Scenario: Missing model file
+- **WHEN** a provider is asked for a model path that does not exist
+- **THEN** building it fails and the kept model stays loaded
+
 ### Requirement: llama.cpp speculative type spelling
 `speculative.type` SHALL accept llama.cpp's `--spec-type` spellings with the same meaning as the provider's own names: `draft-mtp` for `mtp`, `draft-dflash` for `dflash` and `draft-dflash2` for `dflash2`. The draft depth (llama.cpp `--spec-draft-n-max`) SHALL remain `speculative.n_max`.
 

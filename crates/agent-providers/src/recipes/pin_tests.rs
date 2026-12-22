@@ -141,11 +141,7 @@ async fn session_on_a_pinned_build_loaded_later() {
     assert_eq!(bound.provider, PINNED_PROVIDER);
     assert_eq!(bound.model_id, model_id);
     // The prompt runs on the pinned artifact with the options the session was given.
-    let _ = f
-        .config
-        .provider
-        .build_provider_for_session(&f.session_id)
-        .await;
+    let _ = f.session_provider().await;
     let received = loader.captured.lock().unwrap().last().cloned().unwrap();
     assert_eq!(received["n_ctx"], json!(65536));
     assert!(received["model"].as_str().unwrap().starts_with("hf:"));
@@ -171,14 +167,7 @@ async fn trust_withdrawn_while_a_session_uses_the_pin() {
     f.fixture.service.register_pins(&registry);
     assert!(registry.added_provider(PINNED_PROVIDER).is_none());
     // The loaded session's next prompt fails naming the artifact; no other provider runs it.
-    f.config.provider.clear_provider_cache().await;
-    let error = f
-        .config
-        .provider
-        .build_provider_for_session(&f.session_id)
-        .await
-        .err()
-        .expect("the prompt fails");
+    let error = f.session_provider().await.err().expect("the prompt fails");
     assert!(error.to_string().contains(ARTIFACT), "{error}");
 }
 
@@ -230,7 +219,6 @@ async fn session_whose_pin_lost_its_trust() -> Fx {
     let registry = f.config.provider.plugin_registry();
     f.fixture.service.register_pins(&registry);
     assert!(registry.added_provider(PINNED_PROVIDER).is_none());
-    f.config.provider.clear_provider_cache().await;
     f
 }
 
@@ -247,13 +235,7 @@ async fn session_on_a_pin_without_trust_fails_with_the_explanation() {
     use querymt_agent_kernel::session::provider::ProviderRequest;
 
     let f = session_whose_pin_lost_its_trust().await;
-    let error = f
-        .config
-        .provider
-        .build_provider_for_session(&f.session_id)
-        .await
-        .err()
-        .expect("the prompt fails");
+    let error = f.session_provider().await.err().expect("the prompt fails");
     assert!(
         matches!(&error, SessionError::ProviderError(LLMError::InvalidRequest(message))
             if *message == withdrawn_text()),
@@ -285,9 +267,6 @@ impl querymt_agent_kernel::extension::ProviderRoute for AnsweringRoute {
         node == Some("local")
     }
     fn has_mesh(&self) -> bool {
-        true
-    }
-    fn fallback_enabled(&self) -> bool {
         true
     }
     async fn build_on_node(

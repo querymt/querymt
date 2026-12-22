@@ -750,9 +750,15 @@ The bar and its state live on `SessionPane` (`items.find: Option<FindBar>`, in `
     highlight (arrow keys or mouse), a new search or closing drops it. `connect` and `disconnect` reset `RecipeState`: the new connection's model
     list says what still downloads. `take_recipe_notices` is drained by `QmtApp`'s store
     observer, which shows a notification only when the picker is closed.
-  - Picker: `Kind::Recipes` is the "Recipes" group (recipes, not variants; ready first, then
-    not-downloaded ones whose fit is not `no`; all fits and variants while searching, matched by
-    title, id, variant name, `model_file` and `model_repo`). A cached file whose
+  - Picker: `Kind::Recipes` is the "Recipes" group (ready first, then not-downloaded ones whose
+    fit is not `no`; all fits while searching, matched by title, id, variant name, `model_file`
+    and `model_repo`). A recipe and its variants are one row per provider and node, also in
+    Recent and in search (`RecipeGroup`): the row stands for one entry (`row_entry`: the chosen
+    one, else the first entry its provider supports, the recipe as written before its variants,
+    else the first; in search the best match, except that a match of the recipe as written
+    shows the row's usual entry), so highlight and Enter work on an ordinary model key. `variant_buttons` draws a
+    segment per entry, marked for a variant row or the chosen model; more than four variants
+    end in "N more…", which opens the details (the quick panel's sheet shows them all). A cached file whose
     `default_recipe` is listed has no row, in the Recent group either (unless it is the current
     model); one without gets the "Untuned" mark, only when its entry has `takes_recipes`
     (a file under another engine has none).
@@ -763,7 +769,9 @@ The bar and its state live on `SessionPane` (`items.find: Option<FindBar>`, in `
     sent and the action line reads the reason. A row with an untrusted `pin` has a "Pinned
     provider" badge.
     Enter or a click on a recipe row (`activate_recipe`): pick when ready, start the download
-    when missing or failed, nothing while downloading or while another recipe downloads. On a
+    when missing or failed, nothing while downloading or while another recipe downloads. A
+    peer's recipe is picked when `pickable_entry` allows it (ready, supported) and does nothing
+    otherwise: nothing is downloaded, trusted or cancelled on another node. On a
     row with an untrusted pin Enter first calls `querymt/recipes/trustProvider` (`ask_trust`);
     when the agent trusts it, `act_on_recipe` follows with the row as trusted.
     Cmd/Ctrl+Backspace is captured as the search field's `DeleteToBeginningOfLine` /
@@ -772,10 +780,23 @@ The bar and its state live on `SessionPane` (`items.find: Option<FindBar>`, in `
     available", "<recipe> is downloading".
   - States of `RecipeUi`: `preview` (`Reading` / `Failed` / `Ready`; a pasted `https://` or
     `qmt://recipe/` text, read after 300 ms, one request at a time, an older answer dropped; a
-    saved unchanged recipe is shown as its row; Enter adds then acts on the row) and `details`
-    (`Loading` / `Failed` / `Ready`; Cmd/Ctrl+I or the row's button; main window only,
+    saved unchanged recipe is shown as its row; Enter adds then acts on the row; `preview_seq` is
+     bumped when the preview changes and when the picker opens or closes, and an add whose
+     answer comes after that, or when the picker chooses for another target
+     (`same_target` on `pick_target`), saves and reloads the list but does not pick or clear
+     the search; a successful late add leaves a still-shown preview's Add usable again
+     (`adding` cleared), and a failed late add after a target change is shown as the
+     preview's failure instead of being dropped) and `details`
+    (`Loading` / `Failed` / `Ready` / `Peer`; `Peer` lists a peer recipe's variants by name from
+    the model list, asking the agent for nothing; Cmd/Ctrl+I or the row's button; main window only,
     `details_allowed` is set by the card frame; the recipe and its variants are rows for Up/Down
-    and Enter; "Copy link", "Copy as TOML", "Remove" with an in-place confirmation for saved
+    and Enter; the highlighted row is the variant's id (`Details::variant`, `None`: the recipe as
+    written), not a position, so a list that changes under the details cannot move it, and
+    Up/Down from a variant that is gone go back to the recipe itself (`details_variants` takes
+    the rows from the document once read, else from the model list); `Details::seq` counts the
+    openings of the details (`RecipeUi::details_seq`), and an answer to a request of another
+    opening, `Remove` included, does not change them (`details_opened_as`), though a removal
+    still reloads the list; "Copy link", "Copy as TOML", "Remove" with an in-place confirmation for saved
     recipes; the details also show the provider type, the row's provider and, for a pin, the
     artifact, its digest, the signer and whether it is trusted: `provider_lines`),
     and `trust` (`TrustPrompt`, the `TrustPin` state: the agent answered
@@ -794,7 +815,7 @@ The bar and its state live on `SessionPane` (`items.find: Option<FindBar>`, in `
     choosing; with a `problem` and no targets Enter does nothing.
     `close()` leaves the question, then the details first (Escape), then closes the picker.
 
-- **Model picker** (`src/ui/model_picker.rs`; its rows and sections are in `model_picker/rows.rs`, the search line and listing errors in `search.rs`, the card and the reasoning footer in `card.rs`): one `ModelPicker` entity for the main
+- **Model picker** (`src/ui/model_picker.rs`; its rows and sections are in `model_picker/rows.rs`, recipe rows, previews and pinned builds in `recipes.rs`, recipe details in `details.rs`, the search line and listing errors in `search.rs`, the card and the reasoning footer in `card.rs`): one `ModelPicker` entity for the main
   window and the quick panel. Every pick emits `ModelPickerEvent::Picked { key }`. For
   `Target::Session` the picker has already set the session's model; for
   `Target::Launch { agent, local, mode }` the event is all that happens and the caller decides
@@ -1059,7 +1080,8 @@ Settings > Appearance (font pickers, size inputs, presets).
 | `../src/ui/segment_bar.rs` | The segmented progress bar (one capsule cut into sections, rounded at its two ends) shared by the quick panel's session bars and the stepped question card. |
 | `../src/store/request_help.rs` | `request_text`: an elicitation as plain text (title, detail, fields with what they take, options; a detail or description repeating already-shown text is left out), what its card's Copy puts on the clipboard. |
 | `../src/ui/model_picker.rs` | Shared model picker: "Recent", provider groups, flat search by match quality, the highlight (kept on its model, revealed when it returns), reasoning effort. |
-| `../src/ui/model_picker/rows.rs` | The picker's sections and rows: `sections`, `rows`, `model_row` (a listbox option named by the model's label, found by `role:listboxoption label:"..."`; a recipe row in `recipes.rs` the same by its title), the sticky heading, `pinned_list`. |
+| `../src/ui/model_picker/rows.rs` | The picker's sections and rows: `sections`, `rows`, `model_row` (a listbox option named by the model's label, found by `role:listboxoption label:"..."`; a recipe row in `recipes.rs` the same by its title), the sticky heading, `pinned_list`. A Recent recipe row stands for the group's `row_entry`, as in the Recipes group, not for the variant picked when it became recent. |
+| `../src/ui/model_picker/details.rs` | A recipe's details in place of the list: the recipe and its variants as rows (`VariantRow`, the highlight kept by variant id), the document's facts and "Remove"; a peer's recipe lists its variants only. |
 | `../src/ui/model_picker/search.rs` | The picker's search line (its input is labelled `Search models`) and the listing errors under it. |
 | `../src/ui/model_picker/card.rs` | The picker's card, with the reasoning-effort footer. |
 | `../src/ui/mesh_sharing.rs` | The Sharing page's shared row helpers and constants; its parts are the modules below. |

@@ -688,10 +688,6 @@ impl KernelContext {
             rate_limit_config: self.execution_policy.rate_limit.clone(),
         }
     }
-
-    pub async fn invalidate_provider_cache(&self) {
-        self.provider.clear_provider_cache().await;
-    }
 }
 
 #[cfg(test)]

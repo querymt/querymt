@@ -456,7 +456,10 @@ impl SessionEndpoint for LocalSession {
         selection: SessionModelSelection,
     ) -> Result<SessionControlTransition, AgentError> {
         self.actor()
-            .ask(messages::SetSessionModel { selection })
+            .ask(messages::SetSessionModel {
+                selection,
+                recipe_checked: false,
+            })
             .await
             .map_err(map_local_agent_send_error)
     }

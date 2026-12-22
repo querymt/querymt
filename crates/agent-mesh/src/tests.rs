@@ -3717,7 +3717,74 @@ mod node_manager_tests {
         }
     }
 
+    /// Task 2.6: what a peer can ask of this node does not include the management of
+    /// recipes. Every message reachable from another node, on the provider host, the provider
+    /// catalog, the node manager and a session, is listed, and none of them adds, removes,
+    /// downloads, trusts or cancels a recipe.
+    #[tokio::test]
+    async fn no_mesh_route_manages_recipes() {
+        let (config, dir) = test_agent_config().await;
+        let runtime = bootstrap_guarded_runtime(&dir).await;
+        let mesh = runtime.as_mesh_handle().clone();
+        let router = mesh.inbound_router();
+        let (manager, _, _manager_dir) = spawn_test_node_manager_no_mesh().await;
+        RemoteNodeManager::register_guarded_discovery(router, mesh.quota_store().clone(), &manager);
+        let (session, id) = spawn_test_actor_with_id(config.clone(), "no-recipe-routes").await;
+        crate::test_helpers::fixtures::serve_session(&mesh, &session, &config, &id);
+        let share = querymt_remote::ProviderShare::new(
+            crate::provider_host_backend::provider_backend_from_config(config.clone()),
+            Arc::new(querymt_remote::StaticCatalogBackend::provider_models(
+                "node",
+                None,
+                "p",
+                ["m".to_string()],
+            )),
+        );
+        share.register_on_mesh(&runtime).await;
+
+        let mut routed = Vec::new();
+        for actor in [
+            manager.id(),
+            crate::test_helpers::fixtures::gateway_id(&session),
+            share.provider_host().id(),
+            share.provider_catalog().id(),
+        ] {
+            routed.extend(
+                router
+                    .registered_messages(actor)
+                    .into_iter()
+                    .map(|(m, _)| m),
+            );
+        }
+        assert!(routed.len() > 20, "the routes were listed: {routed:?}");
+        let management = ["recipe", "download", "trust", "cancelDownload"];
+        let offending: Vec<_> = routed
+            .iter()
+            .filter(|message| {
+                let lowered = message.to_lowercase();
+                management
+                    .iter()
+                    .any(|word| lowered.contains(&word.to_lowercase()))
+            })
+            .collect();
+        assert!(offending.is_empty(), "{offending:?}");
+        // The provider host serves chat and its contract, not the recipes' management.
+        let host: Vec<_> = router
+            .registered_messages(share.provider_host().id())
+            .into_iter()
+            .map(|(m, _)| m)
+            .collect();
+        assert!(host.iter().any(|m| m.contains("MeteredChat")), "{host:?}");
+    }
+
     async fn bootstrap_guarded_lan(dir: &TempDir) -> querymt_remote::MeshHandle {
+        bootstrap_guarded_runtime(dir)
+            .await
+            .as_mesh_handle()
+            .clone()
+    }
+
+    async fn bootstrap_guarded_runtime(dir: &TempDir) -> querymt_remote::MeshRuntimeHandle {
         use querymt_remote::{LanDiscovery, LanMeshConfig, MeshRuntimeConfig};
 
         let store = Arc::new(querymt_remote::MeshAccessStore::new(
@@ -3748,8 +3815,6 @@ mod node_manager_tests {
         crate::mesh::bootstrap_mesh_runtime(&config, store)
             .await
             .unwrap()
-            .as_mesh_handle()
-            .clone()
     }
 
     fn successful_ask<R: serde::de::DeserializeOwned>(
@@ -4642,7 +4707,8 @@ mod node_manager_tests {
         let own = fixture.issuer.public().to_peer_id();
 
         let third = binding(Some(fixture.node.clone()));
-        let node = third_node(&host, &own, &third).expect("a third node's model needs a pass");
+        let node = third_node(&host, &own, third.provider_node_id.as_deref())
+            .expect("a third node's model needs a pass");
         let pass = sign_owner_pass(&fixture.issuer, &host, &node, &third, &fixture.sid)
             .expect("the owner signs a pass");
         fixture
@@ -4657,7 +4723,7 @@ mod node_manager_tests {
             Some("local".to_string()),
             None,
         ] {
-            assert!(third_node(&host, &own, &binding(node)).is_none());
+            assert!(third_node(&host, &own, node.as_deref()).is_none());
         }
         fixture.mesh.shutdown().await;
     }
@@ -4768,6 +4834,7 @@ mod node_manager_tests {
                         model_id: "mock/peer-model".into(),
                         provider_node_id: node,
                     },
+                    recipe_checked: false,
                 },
             )
         };

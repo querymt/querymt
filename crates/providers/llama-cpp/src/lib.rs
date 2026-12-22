@@ -10,6 +10,7 @@ mod live_tests;
 mod lora;
 mod memory;
 mod messages;
+mod model_cache;
 mod multimodal;
 mod pair;
 mod placement;
@@ -40,7 +41,7 @@ pub fn create_provider(
     Ok(Box::new(LlamaCppProvider::new(cfg)?))
 }
 
-use provider::CachedModel;
+use provider::SharedModelCache;
 use querymt::LLMProvider;
 use querymt::error::LLMError;
 use querymt::plugin::{Fut, LLMProviderFactory};
@@ -52,19 +53,18 @@ use schemars::schema_for;
 /// crates directly instead of loading them as runtime plugins.
 pub fn create_factory() -> std::sync::Arc<dyn LLMProviderFactory> {
     std::sync::Arc::new(LlamaCppFactory {
-        model_cache: std::sync::Mutex::new(None),
+        model_cache: SharedModelCache::default(),
     })
 }
 
 struct LlamaCppFactory {
-    /// Single-slot model cache. Stores the most recently loaded model
-    /// (`Arc<LlamaModel>` + `Arc<MultimodalContext>`) keyed on hardware
-    /// params (model path, n_gpu_layers, device placement).
+    /// Keeps one loaded model (`Arc<LlamaModel>` + `Arc<MultimodalContext>`) keyed on
+    /// hardware params (model path, n_gpu_layers, device placement).
     ///
     /// Capacity = 1 matches the common case: one model on the peer,
     /// multiple delegates sharing it with different system prompts.
     /// If a request arrives for a different model, the old one is evicted.
-    model_cache: std::sync::Mutex<Option<CachedModel>>,
+    model_cache: SharedModelCache,
 }
 
 impl LLMProviderFactory for LlamaCppFactory {
@@ -103,5 +103,5 @@ impl LLMProviderFactory for LlamaCppFactory {
 // Native plugin exports (`querymt_native_plugin_abi`, `querymt_native_plugin`).
 #[cfg(feature = "native")]
 querymt::export_native_plugin!(LlamaCppFactory {
-    model_cache: std::sync::Mutex::new(None),
+    model_cache: SharedModelCache::default(),
 });

@@ -132,9 +132,7 @@ impl TurnEnv {
         match &self.turn_authority {
             TurnAuthority::Local => Ok(()),
             TurnAuthority::External(principal) => {
-                let binding = self
-                    .llm_config()
-                    .map(|config| (config.provider.as_str(), config.model.as_str()));
+                let binding = principal.host_binding(&self.session_handle);
                 principal.check(binding).await
             }
         }
@@ -220,6 +218,11 @@ impl TurnEnv {
     /// The turn-pinned LLM config (provider name, model, params).
     pub(crate) fn llm_config(&self) -> Option<&LLMConfig> {
         self.session_handle.llm_config()
+    }
+
+    /// The mesh node serving the session's pinned model (`None` for this node).
+    pub(crate) fn provider_node_id(&self) -> Option<&str> {
+        self.session_handle.provider_node_id()
     }
 
     /// The turn-pinned execution config snapshot.

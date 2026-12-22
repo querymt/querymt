@@ -19,9 +19,9 @@ use crate::peer_access::{PeerGrant, PeerGrantState};
 use crate::provider_host_actor::validate_item_aware_request;
 use crate::{
     GetProviderCatalog, GetProviderContractInfo, ProviderBuildRequest, ProviderCatalogActor,
-    ProviderCatalogBackend, ProviderCatalogSnapshot, ProviderChatRequest, ProviderChatResponse,
-    ProviderContractInfo, ProviderHostActor, RemoteProviderBackend, RemoteProviderHostError,
-    merge_remote_provider_params,
+    ProviderCatalogBackend, ProviderCatalogEntry, ProviderCatalogSnapshot, ProviderChatRequest,
+    ProviderChatResponse, ProviderContractInfo, ProviderHostActor, RemoteProviderBackend,
+    RemoteProviderHostError, merge_remote_provider_params,
 };
 
 pub(super) mod streams;
@@ -204,7 +204,7 @@ impl GuardedProvider {
         let mut snapshot = self.catalog.snapshot();
         snapshot
             .providers
-            .retain(|entry| catalog_entry_allowed(&grant, &entry.provider, entry.model.as_deref()));
+            .retain(|entry| catalog_entry_allowed(&grant, entry));
         // Discovery of provider sharing is not evidence of session or shell access.
         snapshot.node.capabilities.clear();
         Ok(snapshot)
@@ -213,21 +213,22 @@ impl GuardedProvider {
     pub(crate) fn access(
         &self,
         peer: &PeerRequest,
-        provider: &str,
-        model: &str,
+        request: &ProviderBuildRequest,
     ) -> Result<MeteredAccess, RemoteProviderHostError> {
-        MeteredAccess::direct(
-            self.store.clone(),
-            peer,
-            provider.to_owned(),
-            model.to_owned(),
-            self.catalog.clone(),
-        )
-        .map_err(policy_error)
+        MeteredAccess::direct(self.store.clone(), peer, request, self.catalog.as_ref())
+            .map_err(policy_error)
     }
 
-    pub(crate) fn build_request(
+    /// The request to authorize, meter and build, from what the sender named.
+    ///
+    /// The backend resolves the model name first, so that the grant and the
+    /// quota that follow judge the model that runs, never the name the sender
+    /// gave. What the sender may set is limited to [`InferenceParams`] before
+    /// the backend sees it; the backend's own options and the host defaults
+    /// come under it.
+    pub(crate) async fn build_request(
         &self,
+        peer: &PeerRequest,
         provider: &str,
         model: &str,
         params: Option<Value>,
@@ -245,9 +246,29 @@ impl GuardedProvider {
                     "invalid provider inference options",
                 )
             })?;
-        let defaults = self.backend.host_default_params(provider, model);
-        let params = merge_remote_provider_params(overlay.as_ref(), defaults.as_ref());
-        Ok(ProviderBuildRequest::new(provider, model).with_params(params))
+        let denied = || quota_error(QuotaError::Denied);
+        let grant = peer
+            .grant()
+            .filter(|grant| grant.allows_provider(provider))
+            .ok_or_else(denied)?;
+        // Why a name does not resolve is told only to a sender whose grant
+        // covers the model the name stands for now, as the backend read it. The
+        // catalog may still describe an earlier one.
+        let resolved = self
+            .backend
+            .resolve_model(provider, model, overlay.as_ref())
+            .await
+            .map_err(|refused| match &refused.model {
+                Some(model) if !grant.allows_model(provider, model) => denied(),
+                _ => refused.error,
+            })?;
+        let defaults = (!resolved.recipe)
+            .then(|| self.backend.host_default_params(provider, &resolved.model))
+            .flatten();
+        let params = merge_remote_provider_params(resolved.params.as_ref(), defaults.as_ref());
+        let mut request = ProviderBuildRequest::new(provider, resolved.model).with_params(params);
+        request.recipe = resolved.recipe;
+        Ok(request)
     }
 
     async fn contract(
@@ -258,9 +279,11 @@ impl GuardedProvider {
         let peer = &self
             .authorize(peer, msg.pass.as_ref(), &msg.provider, &msg.model)
             .await?;
-        let access = self.access(peer, &msg.provider, &msg.model)?;
+        let request = self
+            .build_request(peer, &msg.provider, &msg.model, msg.params)
+            .await?;
+        let access = self.access(peer, &request)?;
         access.check().await.map_err(policy_error)?;
-        let request = self.build_request(&msg.provider, &msg.model, msg.params)?;
         let mut contract = within_load_slice(peer, self.backend.contract_info(request)).await?;
         access.check().await.map_err(policy_error)?;
         // Tell the caller whom this node charges, so that a host holding a pass
@@ -276,11 +299,14 @@ impl GuardedProvider {
         request_id: Uuid,
     ) -> Result<ProviderChatResponse, RemoteProviderHostError> {
         validate_item_aware_request(&msg.messages, msg.item_aware_contract_version)?;
-        let request = self.build_request(&msg.provider, &msg.model, msg.params)?;
+        let request = self
+            .build_request(peer, &msg.provider, &msg.model, msg.params)
+            .await?;
         let call = ChatCall::new(&msg.messages)
             .maybe_tools(msg.tools.as_deref())
             .options(msg.options.unwrap_or_default());
-        self.prepare(peer, request, &call, request_id)
+        let access = self.access(peer, &request)?;
+        self.prepare(peer, access, request, &call, request_id)
             .await?
             .chat(&call)
             .await
@@ -288,14 +314,15 @@ impl GuardedProvider {
             .map_err(|error| RemoteProviderHostError::provider_chat("chat", &error))
     }
 
+    /// Build the provider of `request`, which `access` admitted.
     pub(crate) async fn prepare(
         &self,
         peer: &PeerRequest,
+        access: MeteredAccess,
         request: ProviderBuildRequest,
         call: &ChatCall<'_>,
         request_id: Uuid,
     ) -> Result<MeteredProvider, RemoteProviderHostError> {
-        let access = self.access(peer, &request.provider_name, &request.model)?;
         access.check().await.map_err(policy_error)?;
         let (provider, estimate) = tokio::select! {
             biased;
@@ -364,9 +391,10 @@ async fn while_host_alive<R>(
     }
 }
 
-fn catalog_entry_allowed(grant: &PeerGrant, provider: &str, model: Option<&str>) -> bool {
-    match model {
-        Some(model) => grant.allows_model(provider, model),
+/// A recipe entry is judged by the model it resolves to, not by its id.
+fn catalog_entry_allowed(grant: &PeerGrant, entry: &ProviderCatalogEntry) -> bool {
+    match entry.grant_model() {
+        Some(model) => grant.allows_model(&entry.provider, model),
         None => *grant == PeerGrant::Full,
     }
 }
@@ -376,7 +404,7 @@ fn catalog_reply_allowed(reply: &[u8], grant: &PeerGrant) -> bool {
         snapshot
             .providers
             .iter()
-            .all(|entry| catalog_entry_allowed(grant, &entry.provider, entry.model.as_deref()))
+            .all(|entry| catalog_entry_allowed(grant, entry))
     })
 }
 

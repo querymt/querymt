@@ -30,9 +30,10 @@
 //! use querymt_agent_kernel::acp::protocol::Error;
 //! use querymt_agent_kernel::extension::{
 //!     AgentRuntimeBuilder, CallCx, Extension, ExtensionId, Handles, InstallError, Method,
-//!     ModelSource, Phase, RefreshBudget, SourceRefresh, SourcedModel, StageCx,
+//!     ModelSource, Phase, RefreshBudget, SourceRefresh, StageCx,
 //! };
 //! use querymt_agent_kernel::{AgentRuntime, KernelContext};
+//! use querymt_agent_protocol_types::models::ModelEntry;
 //! use std::sync::Arc;
 //!
 //! // A method: its name, parameters and reply are written once.
@@ -73,7 +74,7 @@
 //!     fn withdrawals(&self) -> u64 { 0 }
 //!     fn force_refresh(&self) {}
 //!     async fn refresh(&self, _: RefreshBudget) -> Option<SourceRefresh> {
-//!         Some(SourceRefresh::of(0, vec![SourcedModel::local("example", "model-1")]))
+//!         Some(SourceRefresh::of(0, vec![ModelEntry::catalog("example", "model-1")]))
 //!     }
 //! }
 //!
@@ -223,7 +224,7 @@ pub use ids::{ExtensionId, PortId};
 pub use installed::InstalledExtensions;
 #[cfg(not(any(test, feature = "test-support")))]
 pub(crate) use installed::InstalledExtensions;
-pub use local_models::LocalModels;
+pub use local_models::{LocalModels, ResolvedPeerRecipe};
 pub use member_installer::{MemberBuilder, MemberInstaller};
 pub use member_runtimes::MemberRuntimes;
 pub(crate) use model_selection::reported_model_id;
@@ -232,7 +233,6 @@ pub use model_selection::{
 };
 pub use model_source::{
     ModelSource, RefreshBudget, RemoteModelAvailability, RemoteModelEnumerator, SourceRefresh,
-    SourcedModel,
 };
 pub use ports::{Ports, PortsMut};
 pub use profile_host::ProfileHost;

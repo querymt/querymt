@@ -132,8 +132,10 @@ pub(crate) async fn spawn_local_mesh_actors_with_name(
         mesh,
     );
 
-    let provider_backend =
-        crate::provider_host_backend::provider_backend_from_config(handle.config.clone());
+    let provider_backend = crate::provider_host_backend::provider_backend_with_models(
+        handle.config.clone(),
+        handle.local_models(),
+    );
     let catalog = crate::provider_catalog_backend::AgentProviderCatalogBackend::new(
         handle.config.clone(),
         handle.local_models(),

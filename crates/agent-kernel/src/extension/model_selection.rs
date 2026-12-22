@@ -14,12 +14,12 @@ pub struct ModelSelectionRequest {
     pub model: String,
     /// The node that runs the model, when the id names one.
     pub provider_node_id: Option<String>,
-    /// Whether the current-binding shortcut applies to this selection.
-    pub shortcut_applies: bool,
+    /// Whether the pair is the session's current binding or the agent's own configured model.
+    pub is_current_or_profile_model: bool,
     /// Whether the node is this one.
     pub is_local_node: bool,
-    /// Whether the pair is the agent's own configured model.
-    pub is_profile_model: bool,
+    /// Whether the asking node found that the recipe the id names on another node can run.
+    pub peer_recipe_checked: bool,
     /// The providers that can be loaded.
     pub plugin_registry: Arc<PluginRegistry>,
 }
@@ -136,9 +136,9 @@ mod test_access {
                 provider: provider.into(),
                 model: model.into(),
                 provider_node_id,
-                shortcut_applies: false,
+                is_current_or_profile_model: false,
                 is_local_node,
-                is_profile_model: false,
+                peer_recipe_checked: false,
                 plugin_registry,
             }
         }

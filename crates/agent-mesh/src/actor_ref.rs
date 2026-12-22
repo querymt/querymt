@@ -202,14 +202,14 @@ impl RemoteSession {
 
 // ── Constructors ─────────────────────────────────────────────────────────
 
-/// The node of a session model that is neither the session host nor this node.
+/// The node `node` of a session model, when it is neither the session host nor this node.
 /// Only such a model needs a model pass: the host reaches the others directly.
 pub(crate) fn third_node(
     host: &libp2p::PeerId,
     own: &libp2p::PeerId,
-    binding: &querymt_agent_core::session_control::SessionModelBinding,
+    node: Option<&str>,
 ) -> Option<querymt_remote::NodeId> {
-    let node = querymt_remote::NodeId::parse(binding.provider_node_id.as_deref()?).ok()?;
+    let node = querymt_remote::NodeId::parse(node?).ok()?;
     (node.as_peer_id() != host && node.as_peer_id() != own).then_some(node)
 }
 
@@ -341,7 +341,7 @@ impl RemoteSession {
         let actor_id = self.actor_ref.id();
         let host = actor_id.peer_id()?;
         let binding = self.get_session_control().await.ok()?.effective_model;
-        let node = third_node(host, mesh.peer_id(), &binding)?;
+        let node = third_node(host, mesh.peer_id(), binding.provider_node_id.as_deref())?;
         // Attach a pass only when the model node reports access to the model,
         // decided before sending and never after a denial.
         if !crate::handle::ext_mesh::model_node_reports_access(
@@ -355,6 +355,40 @@ impl RemoteSession {
             return None;
         }
         sign_owner_pass(mesh.keypair(), host, &node, &binding, session_id)
+    }
+
+    /// Whether this node found that the recipe `selection` names on a third node
+    /// can run. The turns run under this node's access there, by its model pass,
+    /// so the session host, which may have none, need not see the recipe.
+    ///
+    /// `false` for every other selection, and for a recipe this node does not
+    /// see: the host then checks it with its own access, as a turn without a
+    /// pass would use.
+    ///
+    /// # Errors
+    ///
+    /// The model node's refusal, when the recipe itself cannot run.
+    async fn recipe_checked(&self, selection: &SessionModelSelection) -> Result<bool, AgentError> {
+        let actor_id = self.actor_ref.id();
+        let (Some(mesh), Some(host)) = (self.mesh.as_deref(), actor_id.peer_id()) else {
+            return Ok(false);
+        };
+        let Some(node) = third_node(host, mesh.peer_id(), selection.provider_node_id.as_deref())
+        else {
+            return Ok(false);
+        };
+        let Some((provider, model)) = selection.model_id.split_once('/') else {
+            return Ok(false);
+        };
+        if querymt_remote::parse_recipe_model(model).is_none() {
+            return Ok(false);
+        }
+        let node = node.to_string();
+        match crate::mesh_provider::check_peer_recipe(Some(mesh), &node, provider, model).await {
+            Ok(()) => Ok(true),
+            Err(error) if crate::mesh_provider::recipe_not_seen(&error) => Ok(false),
+            Err(error) => Err(error),
+        }
     }
 
     /// Subscribe a relay of this node to the live events of this session, with
@@ -609,8 +643,15 @@ impl SessionEndpoint for RemoteSession {
         &self,
         selection: SessionModelSelection,
     ) -> Result<SessionControlTransition, AgentError> {
-        self.ask(messages::SetSessionModel { selection }, Self::SLOW_CONTROL)
-            .await
+        let recipe_checked = self.recipe_checked(&selection).await?;
+        self.ask(
+            messages::SetSessionModel {
+                selection,
+                recipe_checked,
+            },
+            Self::SLOW_CONTROL,
+        )
+        .await
     }
 
     /// The handler runs on the owner, where the filesystem lives.

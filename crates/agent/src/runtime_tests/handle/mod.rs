@@ -758,6 +758,8 @@ mod ext_auth;
 mod ext_session_history;
 mod member_delivery;
 mod mesh;
+#[cfg(feature = "remote")]
+mod peer_recipes;
 mod remote;
 mod remote_ext;
 mod roster_ext;

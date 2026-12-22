@@ -46,6 +46,7 @@ impl StaticCatalogBackend {
                         label: None,
                         family: None,
                         quant: None,
+                        recipe: None,
                     })
                     .collect(),
             },
@@ -83,6 +84,7 @@ impl StaticCatalogBackend {
                         label: None,
                         family: None,
                         quant: None,
+                        recipe: None,
                     })
                     .collect(),
             },

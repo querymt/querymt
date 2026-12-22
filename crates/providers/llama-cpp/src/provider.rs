@@ -11,6 +11,7 @@ use crate::generation::{
 };
 use crate::lora::{LoraSet, Models, locate_lora_adapters};
 use crate::memory::MemoryEstimate;
+use crate::model_cache::{Loaded, ModelCache};
 use crate::multimodal::{MediaInputs, MultimodalContext};
 use crate::placement::{ResolvedPlacement, available_devices};
 use crate::response::LlamaCppChatResponse;
@@ -42,8 +43,9 @@ use querymt_provider_common::{
 use std::borrow::Cow;
 use std::num::NonZeroU64;
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
+use std::sync::{Arc, Weak};
 use std::thread;
+use std::time::Duration;
 
 /// How the target's weights are read and where its tensors are placed, beyond device
 /// placement. Part of a loaded model's identity: a change reloads the model.
@@ -250,7 +252,6 @@ impl TargetParams {
 impl ModelCacheKey {
     /// Whether a fit to free device memory is configured for the target and runs at load time:
     /// the layer fit or the MoE cache fit. Generation uses [`Self::gates_generations`].
-    #[cfg(test)]
     fn is_fitted(&self) -> bool {
         matches!(self.offload, Offload::Fit(_)) || self.moe_cache_fit.is_some()
     }
@@ -408,7 +409,6 @@ fn said_nothing(parsed: &ParsedFormat) -> bool {
 
 /// A cached model + multimodal context, shared across provider instances.
 pub(crate) struct CachedModel {
-    pub key: ModelCacheKey,
     pub model: Arc<LlamaModel>,
     pub multimodal: Option<Arc<MultimodalContext>>,
     pub mtp_model: Option<Arc<LlamaModel>>,
@@ -422,6 +422,78 @@ pub(crate) struct CachedModel {
     /// Owns the kept context of this model; see [`ModelWorker`].
     pub worker: Arc<ModelWorker>,
 }
+
+/// The models of a factory: the one asked for last, and replaced ones still in use.
+pub(crate) type SharedModelCache = std::sync::Mutex<ModelCache<CachedModel>>;
+
+/// A [`CachedModel`] that was replaced. Every provider built on the model holds all parts, so
+/// they can be shared again while there is one. What is left of a request whose provider is
+/// gone may hold the model alone: that is memory in use, but not a model to share.
+pub(crate) struct ReplacedModel {
+    model: Weak<LlamaModel>,
+    multimodal: Option<Weak<MultimodalContext>>,
+    mtp_model: Option<Weak<LlamaModel>>,
+    loras: Weak<LoraSet>,
+    fitted_n_ctx: Option<u32>,
+    fitted_moe: Option<FittedMoeCache>,
+    generation_gate: Option<GenerationGate>,
+    worker: Weak<ModelWorker>,
+}
+
+impl Loaded for CachedModel {
+    type Key = ModelCacheKey;
+    type Replaced = ReplacedModel;
+
+    fn in_use(&self) -> bool {
+        // Every provider built on the model holds its worker.
+        Arc::strong_count(&self.worker) > 1
+    }
+
+    /// Frees the kept context here, the model itself with the last provider built on it.
+    fn replace(self) -> ReplacedModel {
+        self.worker.replace(|slot, _| {
+            slot.release();
+        });
+        ReplacedModel {
+            model: Arc::downgrade(&self.model),
+            multimodal: self.multimodal.as_ref().map(Arc::downgrade),
+            mtp_model: self.mtp_model.as_ref().map(Arc::downgrade),
+            loras: Arc::downgrade(&self.loras),
+            fitted_n_ctx: self.fitted_n_ctx,
+            fitted_moe: self.fitted_moe,
+            generation_gate: self.generation_gate,
+            worker: Arc::downgrade(&self.worker),
+        }
+    }
+
+    fn in_memory(replaced: &ReplacedModel) -> bool {
+        replaced.model.strong_count() > 0
+    }
+
+    fn revive(replaced: &ReplacedModel) -> Option<Self> {
+        /// `None` when the model has the part and it is gone.
+        fn part<T>(part: Option<&Weak<T>>) -> Option<Option<Arc<T>>> {
+            part.map_or(Some(None), |part| part.upgrade().map(Some))
+        }
+        let revived = Self {
+            model: replaced.model.upgrade()?,
+            multimodal: part(replaced.multimodal.as_ref())?,
+            mtp_model: part(replaced.mtp_model.as_ref())?,
+            loras: replaced.loras.upgrade()?,
+            fitted_n_ctx: replaced.fitted_n_ctx,
+            fitted_moe: replaced.fitted_moe,
+            generation_gate: replaced.generation_gate.clone(),
+            worker: replaced.worker.upgrade()?,
+        };
+        revived.worker.revive();
+        Some(revived)
+    }
+}
+
+/// How long a load waits, in steps, for replaced models to be let go of: a request that has
+/// just finished drops its provider a moment after its last output.
+const REPLACED_MODEL_WAIT: Duration = Duration::from_secs(2);
+const REPLACED_MODEL_STEP: Duration = Duration::from_millis(20);
 
 /// Whether MTP speculative decoding should use tensors bundled in the target GGUF.
 ///
@@ -1545,26 +1617,6 @@ pub(crate) struct LlamaCppProvider {
     pub(crate) worker: Arc<ModelWorker>,
 }
 
-/// Release the kept context of a model another model replaces. An idle worker releases
-/// it at once; a busy one releases it as soon as its current job ends, without waiting
-/// for another request on the old model.
-fn release_replaced_context(worker: Arc<crate::worker::Worker<ModelEnv>>) {
-    match worker.try_run(|slot, _| slot.release()) {
-        Ok(_) | Err(TryRunError::Gone) => {}
-        Err(TryRunError::Busy(release)) => {
-            // Queued behind the running job; the thread holds the worker until then.
-            let spawned = thread::Builder::new()
-                .name("llama-cpp-release-replaced".into())
-                .spawn(move || {
-                    let _ = worker.run(release);
-                });
-            if let Err(err) = spawned {
-                log::warn!("could not defer the release of the replaced kept context: {err}");
-            }
-        }
-    }
-}
-
 /// The job as the worker runs it: with the kept slot and without media (a request with
 /// media does not use the worker).
 fn on_worker<T, F>(
@@ -1850,7 +1902,7 @@ impl LlamaCppProvider {
 
     /// Build a provider that shares its model with no other provider.
     pub(crate) fn new(cfg: LlamaCppConfig) -> Result<Self, LLMError> {
-        Self::new_with_cache(cfg, &std::sync::Mutex::new(None))
+        Self::new_with_cache(cfg, &SharedModelCache::default())
     }
 
     /// Build a provider, reusing a cached model if the cache key matches.
@@ -1861,7 +1913,7 @@ impl LlamaCppProvider {
     /// but carries its own per-request config (system, temperature, etc.).
     pub(crate) fn new_with_cache(
         cfg: LlamaCppConfig,
-        cache: &std::sync::Mutex<Option<CachedModel>>,
+        cache: &SharedModelCache,
     ) -> Result<Self, LLMError> {
         // Validate adapters before anything is resolved, downloaded or loaded.
         let lora_paths = Self::resolve_lora_paths(&cfg)?;
@@ -1887,39 +1939,52 @@ impl LlamaCppProvider {
             resolve_placement(&cfg)?,
         );
 
-        let guard = cache.lock().unwrap_or_else(|e| e.into_inner());
-        if let Some(cached) = guard.as_ref()
-            && cached.key == key
-        {
-            return Ok(Self {
-                model: Arc::clone(&cached.model),
-                cfg: with_fitted(cfg, cached.fitted_n_ctx, cached.fitted_moe),
-                multimodal: cached.multimodal.as_ref().map(Arc::clone),
-                mtp_model: cached.mtp_model.as_ref().map(Arc::clone),
-                loras: Arc::clone(&cached.loras),
-                generation_gate: cached.generation_gate.clone(),
-                worker: Arc::clone(&cached.worker),
-            });
+        // Another model replaces the kept one. That one is given up before the new one is
+        // fitted, so that the fit sees the memory it held as free; if loading then fails, it
+        // is loaded again on its next use.
+        let mut patience = REPLACED_MODEL_WAIT;
+        let crowded = loop {
+            let mut guard = cache.lock().unwrap_or_else(|e| e.into_inner());
+            if let Some(cached) = guard.get(&key) {
+                return Ok(Self {
+                    model: Arc::clone(&cached.model),
+                    cfg: with_fitted(cfg, cached.fitted_n_ctx, cached.fitted_moe),
+                    multimodal: cached.multimodal.as_ref().map(Arc::clone),
+                    mtp_model: cached.mtp_model.as_ref().map(Arc::clone),
+                    loras: Arc::clone(&cached.loras),
+                    generation_gate: cached.generation_gate.clone(),
+                    worker: Arc::clone(&cached.worker),
+                });
+            }
+            // Checked before the kept model is given up: a request for a model path that
+            // does not exist leaves it as it is.
+            for path in std::iter::once(&key.model_path).chain(key.mtp_model_path.as_ref()) {
+                if !path.exists() {
+                    return Err(LLMError::InvalidRequest(format!(
+                        "Model path does not exist: {}",
+                        path.display()
+                    )));
+                }
+            }
+            let crowded = guard.make_room();
+            drop(guard);
+            if !crowded || patience.is_zero() {
+                break crowded;
+            }
+            // Without the backend: a request queued on a replaced model can run and end.
+            drop(backend);
+            thread::sleep(REPLACED_MODEL_STEP);
+            patience = patience.saturating_sub(REPLACED_MODEL_STEP);
+            backend = llama_backend()?;
+        };
+        if crowded {
+            log::warn!(
+                "A replaced model is still in use: the new one is loaded beside it, in the \
+                 memory that is left"
+            );
         }
-        let replaced_worker = guard.as_ref().map(|cached| Arc::clone(&cached.worker));
-        drop(guard);
-
-        // Checked before the cached model's context is released: a request for a model
-        // path that does not exist leaves the cached one as it is.
-        let model_path = key.model_path.as_path();
-        if !model_path.exists() {
-            return Err(LLMError::InvalidRequest(format!(
-                "Model path does not exist: {}",
-                model_path.display()
-            )));
-        }
-        // Another model replaces the cached one: free its kept context now, so it does not
-        // hold device memory while the new model is fitted and loaded. If loading then
-        // fails, the cached model stays but its context is gone and is rebuilt on its next
-        // request. A request still running on it keeps its context until it ends.
-        if let Some(worker) = replaced_worker.and_then(|w| w.peek()) {
-            release_replaced_context(worker);
-        }
+        // Only a fit makes choices that a later load, with the memory free, would change.
+        let squeezed = crowded && key.is_fitted();
         let LoadedModels {
             model,
             mtp_model,
@@ -1958,9 +2023,7 @@ impl LlamaCppProvider {
                 }
             }))
         };
-        let mut guard = cache.lock().unwrap_or_else(|e| e.into_inner());
-        *guard = Some(CachedModel {
-            key,
+        let cached = CachedModel {
             model: Arc::clone(&model),
             multimodal: multimodal.as_ref().map(Arc::clone),
             mtp_model: mtp_model.as_ref().map(Arc::clone),
@@ -1969,7 +2032,11 @@ impl LlamaCppProvider {
             fitted_moe,
             generation_gate: generation_gate.clone(),
             worker: Arc::clone(&worker),
-        });
+        };
+        cache
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .keep(key, cached, squeezed);
 
         let provider = Self {
             model,
@@ -3712,7 +3779,7 @@ mod tests {
 
         // The provider entry points stop there too, before `model` is resolved: its
         // Hugging Face tag would otherwise be requested over the network.
-        let cache = std::sync::Mutex::new(None);
+        let cache = super::SharedModelCache::default();
         let Some(LLMError::InvalidRequest(message)) =
             super::LlamaCppProvider::new_with_cache(cfg, &cache).err()
         else {
@@ -3842,7 +3909,7 @@ mod tests {
     // -- semantic checks run before any download
 
     fn cache_err(cfg: LlamaCppConfig) -> querymt::error::LLMError {
-        let cache = std::sync::Mutex::new(None);
+        let cache = super::SharedModelCache::default();
         super::LlamaCppProvider::new_with_cache(cfg, &cache)
             .err()
             .expect("the configuration is rejected")
@@ -4263,7 +4330,7 @@ mod moe_cache_fit_tests {
             ..LlamaCppConfig::default()
         };
         // Rejected when the provider is built, before the (missing) model is fetched.
-        let cache = std::sync::Mutex::new(None);
+        let cache = super::SharedModelCache::default();
         let message = LlamaCppProvider::new_with_cache(cfg.clone(), &cache)
             .err()
             .expect("rejected")

@@ -18,9 +18,14 @@ use querymt_recipes::resolve::RecipeSet;
 use querymt_recipes::store::{Found, Source, Store};
 use serde_json::{Map, Value, json};
 
-use crate::model_registry::{ModelEntry, RecipeDownloadState, RecipeSummary, RecipeVariantRef};
+use crate::model_registry::{
+    ModelEntry, RecipeDownloadState, RecipeOffer, RecipeOfferVariant, RecipeSummary,
+    RecipeVariantRef,
+};
 use querymt_agent_kernel::error::AgentError;
 
+#[cfg(test)]
+mod peer_tests;
 #[cfg(test)]
 mod pin_tests;
 mod pins;
@@ -133,7 +138,6 @@ pub enum SelectError {
         id: String,
         missing_bytes: Option<u64>,
     },
-    LocalOnly,
     /// No provider of that name.
     UnknownProvider(String),
     /// The provider named in the id does not run the recipe's type.
@@ -158,6 +162,8 @@ pub enum SelectError {
         artifact: String,
         message: String,
     },
+    /// A configured provider that is not loaded here, asked for by a peer.
+    ProviderNotLoaded(String),
 }
 
 impl SelectError {
@@ -185,10 +191,6 @@ impl SelectError {
                     data,
                 )
             }
-            SelectError::LocalOnly => (
-                "recipes can only be used on this node".to_string(),
-                json!({"error": "recipe_local_only"}),
-            ),
             SelectError::UnknownProvider(name) => {
                 return AgentError::UnknownProvider { name };
             }
@@ -219,6 +221,10 @@ impl SelectError {
             SelectError::PinUnavailable { artifact, message } => (
                 format!("the pinned provider build `{artifact}` cannot be used: {message}"),
                 json!({"error": "provider_unavailable", "artifact": artifact}),
+            ),
+            SelectError::ProviderNotLoaded(name) => (
+                format!("provider `{name}` is not loaded on this node"),
+                json!({"error": "provider_unavailable", "provider": name}),
             ),
         };
         AgentError::ModelSelectionRejected { message, data }
@@ -274,7 +280,7 @@ impl RecipeService {
     /// and HTTPS. `None` when the folders cannot be located.
     pub fn from_environment() -> Option<Self> {
         let dir = Store::default_dir()?;
-        let cache_root = querymt_provider_common::hf_cache_root()?;
+        let cache_root = querymt_provider_common::hf_cache_root();
         Some(Self::new(
             dir,
             cache_root,
@@ -438,19 +444,7 @@ impl RecipeService {
     pub fn missing_bytes_on(&self, recipe: &Recipe, fact: Option<&ProviderFact>) -> Option<u64> {
         let total = recipe.model.size_bytes?;
         let revision = Self::revision_on(recipe, fact);
-        let cached: u64 = files::needed_files(recipe)
-            .iter()
-            .filter_map(|file| {
-                querymt_provider_common::cached_hf_file_at(
-                    &self.cache_root,
-                    &file.repo,
-                    &file.path,
-                    revision,
-                )
-            })
-            .filter_map(|path| std::fs::metadata(path).ok())
-            .map(|m| m.len())
-            .sum();
+        let cached = files::cached_bytes_at(recipe, &self.cache_root, revision);
         Some(total.saturating_sub(cached))
     }
 
@@ -546,6 +540,74 @@ impl RecipeService {
         out
     }
 
+    /// The recipes this node offers its mesh peers: one per recipe and provider that runs it,
+    /// with the variants listed on it. State, fit and support are this node's own.
+    ///
+    /// A recipe on a host-added provider is offered only while the node trusts its pinned
+    /// artifact and has the build loaded: a request from a peer never fetches or loads one.
+    pub fn offers(&self, providers: &ProviderMap) -> Vec<RecipeOffer> {
+        let snapshot = self.snapshot();
+        let mut out = Vec::new();
+        for found in snapshot.set.entries() {
+            let recipe = found.recipe;
+            let metadata = querymt_provider_common::parse_gguf_metadata(&recipe.model.model.path);
+            for target in self.targets_of(recipe, providers) {
+                if target.fact.host_added
+                    && (!target.fact.loaded || !target.pin.as_ref().is_some_and(|pin| pin.trusted))
+                {
+                    continue;
+                }
+                let Ok(options) =
+                    provider_options(recipe, None, target.fact.schema.as_ref(), &target.fact.name)
+                else {
+                    continue;
+                };
+                let Some(resolves_to) = options.get("model").and_then(Value::as_str) else {
+                    continue;
+                };
+                out.push(RecipeOffer {
+                    provider: target.fact.name.clone(),
+                    summary: self.summary(&found, None, &target),
+                    variants: recipe
+                        .variants
+                        .iter()
+                        .map(|v| {
+                            let support = support(
+                                recipe,
+                                Some(&v.id),
+                                target.fact.schema.as_ref(),
+                                &target.fact.name,
+                            );
+                            RecipeOfferVariant {
+                                id: v.id.clone(),
+                                name: v.name.clone(),
+                                support: support.as_str().to_string(),
+                                support_reason: support.reason().map(str::to_string),
+                                unsupported_option: support.option().map(str::to_string),
+                            }
+                        })
+                        .collect(),
+                    unsupported_option: support(
+                        recipe,
+                        None,
+                        target.fact.schema.as_ref(),
+                        &target.fact.name,
+                    )
+                    .option()
+                    .map(str::to_string),
+                    resolves_to: resolves_to.to_string(),
+                    context_tokens: options
+                        .get("n_ctx")
+                        .and_then(Value::as_u64)
+                        .and_then(|tokens| u32::try_from(tokens).ok()),
+                    family: Some(metadata.family.clone()),
+                    quant: Some(metadata.quant.clone()),
+                });
+            }
+        }
+        out
+    }
+
     /// The model id of the default recipe of the cached file `path` of `repo` under `fact`,
     /// among the covering recipes whose files are all cached. A host-added provider lists no
     /// cached file, so it has none.
@@ -572,7 +634,94 @@ impl RecipeService {
         id: &str,
         variant: Option<&str>,
     ) -> Result<ResolvedRecipe, SelectError> {
-        let snapshot = self.snapshot();
+        self.resolve_in(&self.snapshot(), fact, id, variant)
+    }
+
+    /// [`Self::resolve`] for a request from another node, in the recipes of `snapshot`: every
+    /// file is named by its path in the cache, so that the provider fetches nothing, also when
+    /// a file goes away before it is opened.
+    pub(crate) fn resolve_for_peer(
+        &self,
+        snapshot: &RecipeSnapshot,
+        fact: &ProviderFact,
+        id: &str,
+        variant: Option<&str>,
+    ) -> Result<ResolvedRecipe, SelectError> {
+        let mut resolved = self.resolve_in(snapshot, fact, id, variant)?;
+        let recipe = snapshot
+            .set
+            .find(id)
+            .map_err(|_| SelectError::Unknown(id.to_string()))?
+            .recipe;
+        self.name_cached_files(recipe, fact, &mut resolved.options)
+            .ok_or_else(|| SelectError::NotDownloaded {
+                id: id.to_string(),
+                missing_bytes: self.missing_bytes_on(recipe, Some(fact)),
+            })?;
+        Ok(resolved)
+    }
+
+    /// Replaces the file references in `options` by paths in the cache. `None` when a file is
+    /// not there. A recipe that names no projector gets the cached one the provider would
+    /// find; without one it runs as text only, which keeps this load apart from one of the
+    /// node's own user that may still fetch the projector.
+    fn name_cached_files(
+        &self,
+        recipe: &Recipe,
+        fact: &ProviderFact,
+        options: &mut Map<String, Value>,
+    ) -> Option<()> {
+        let revision = Self::revision_on(recipe, Some(fact));
+        let cached = |repo: &str, files: &[String]| {
+            querymt_provider_common::cached_hf_files_together(
+                &self.cache_root,
+                repo,
+                files,
+                revision,
+            )
+        };
+        let path = |path: &Path| path.to_str().map(|path| Value::String(path.to_string()));
+        let file = |file: &querymt_recipes::document::HfFile| {
+            path(&cached(&file.repo, std::slice::from_ref(&file.path))?.files[0])
+        };
+        let model = &recipe.model;
+        let weights = cached(&model.model.repo, &files::model_parts(recipe))?;
+        options.insert("model".into(), path(weights.files.first()?)?);
+        if !model.shards.is_empty() {
+            let shards = model.shards.iter().map(file).collect::<Option<_>>()?;
+            options.insert("shards".into(), Value::Array(shards));
+        }
+        if let Some(draft) = &model.draft
+            && let Some(Value::Object(speculative)) = options.get_mut("speculative")
+        {
+            speculative.insert("model".into(), file(draft)?);
+        }
+        if let Some(mmproj) = &model.mmproj {
+            options.insert("mmproj_path".into(), file(mmproj)?);
+        } else if options.get("text_only") != Some(&Value::Bool(true)) {
+            if let Some(mmproj) = &weights.mmproj {
+                options.insert("mmproj_path".into(), path(mmproj)?);
+            } else {
+                let previous = options.insert("text_only".into(), Value::Bool(true));
+                // A build without the option looks for no projector beside a local file.
+                if querymt_recipes::provider::rejects(fact.schema.as_ref(), options, "text_only") {
+                    match previous {
+                        Some(value) => options.insert("text_only".into(), value),
+                        None => options.remove("text_only"),
+                    };
+                }
+            }
+        }
+        Some(())
+    }
+
+    fn resolve_in(
+        &self,
+        snapshot: &RecipeSnapshot,
+        fact: &ProviderFact,
+        id: &str,
+        variant: Option<&str>,
+    ) -> Result<ResolvedRecipe, SelectError> {
         let found = snapshot
             .set
             .find(id)
@@ -1372,6 +1521,7 @@ pub(crate) mod select_tests {
                         model_id: model_id.to_string(),
                         provider_node_id: node.map(str::to_string),
                     },
+                    recipe_checked: false,
                 })
                 .await
                 .map(|_| ())
@@ -1405,13 +1555,22 @@ pub(crate) mod select_tests {
             params.model(row.model)
         }
 
+        /// The provider the session's next prompt would run on.
+        pub(crate) async fn session_provider(
+            &self,
+        ) -> querymt_agent_kernel::session::error::SessionResult<Arc<dyn querymt::LLMProvider>>
+        {
+            let provider = &self.config.provider;
+            provider
+                .with_session(&self.session_id)
+                .await?
+                .provider()
+                .await
+        }
+
         /// What the factory receives when the session's provider is built.
         pub(crate) async fn received(&self) -> Value {
-            let _ = self
-                .config
-                .provider
-                .build_provider_for_session(&self.session_id)
-                .await;
+            let _ = self.session_provider().await;
             self.captured
                 .lock()
                 .unwrap()
@@ -1819,16 +1978,134 @@ pub(crate) mod select_tests {
         assert_eq!(data["variants"], json!(["instruct"]));
     }
 
+    /// A route to a peer that answers the check of a recipe as told, and records what it was
+    /// asked.
+    struct StubPeerRoute {
+        answer: Result<(), AgentError>,
+        asked: Mutex<Vec<(String, String, String)>>,
+    }
+
+    #[async_trait::async_trait]
+    impl querymt_agent_kernel::extension::ProviderRoute for StubPeerRoute {
+        fn is_local_node(&self, node: Option<&str>) -> bool {
+            node == Some("local")
+        }
+        fn has_mesh(&self) -> bool {
+            true
+        }
+        async fn build_on_node(
+            &self,
+            _: &querymt_agent_kernel::session::provider::ProviderRequest<'_>,
+        ) -> Option<
+            querymt_agent_kernel::session::error::SessionResult<
+                querymt_agent_kernel::session::provider::ProviderSnapshot,
+            >,
+        > {
+            None
+        }
+        async fn fallback(
+            &self,
+            _: &querymt_agent_kernel::session::provider::ProviderRequest<'_>,
+            _: &LLMError,
+        ) -> Option<
+            querymt_agent_kernel::session::error::SessionResult<
+                querymt_agent_kernel::session::provider::ProviderSnapshot,
+            >,
+        > {
+            None
+        }
+        async fn stored_principal(
+            &self,
+            _: &str,
+            _: &str,
+        ) -> Result<Arc<dyn querymt_agent_kernel::extension::TurnPrincipal>, AgentError> {
+            Err(AgentError::Internal("not used".into()))
+        }
+        async fn check_peer_recipe(
+            &self,
+            node: &str,
+            provider: &str,
+            model: &str,
+        ) -> Result<(), AgentError> {
+            self.asked
+                .lock()
+                .unwrap()
+                .push((node.into(), provider.into(), model.into()));
+            self.answer.clone()
+        }
+    }
+
+    fn peer_route(f: &Fx, answer: Result<(), AgentError>) -> Arc<StubPeerRoute> {
+        let route = Arc::new(StubPeerRoute {
+            answer,
+            asked: Mutex::default(),
+        });
+        f.config.provider.set_provider_route(route.clone());
+        route
+    }
+
     #[tokio::test]
-    async fn recipe_on_another_node() {
+    async fn recipe_on_another_node_that_offers_it() {
         let f = Fx::new().await;
-        ready(&f, "r", "");
+        // The recipe is not on this node: the peer decides.
+        let route = peer_route(&f, Ok(()));
+        f.select("llama_cpp/recipe:r@fast", Some("some-peer"))
+            .await
+            .unwrap();
+        let binding = f.bound().await.effective_model;
+        assert_eq!(binding.provider, "llama_cpp");
+        assert_eq!(binding.model, "recipe:r@fast");
+        assert_eq!(binding.provider_node_id.as_deref(), Some("some-peer"));
+        assert_eq!(
+            *route.asked.lock().unwrap(),
+            [(
+                "some-peer".into(),
+                "llama_cpp".into(),
+                "recipe:r@fast".into()
+            )]
+        );
+        // The session reports the recipe as its model, as a local one does.
+        assert_eq!(f.reported(&binding), Some("llama_cpp/recipe:r@fast"));
+    }
+
+    #[tokio::test]
+    async fn recipe_on_another_node_that_is_not_ready_there() {
+        let f = Fx::new().await;
+        let before = f.bound().await.effective_model;
+        peer_route(
+            &f,
+            Err(AgentError::ModelSelectionRejected {
+                message: "not downloaded on workstation".into(),
+                data: json!({"error": "recipe_not_downloaded", "recipe": "r", "node": "some-peer"}),
+            }),
+        );
         let data = rejection(
             f.select("llama_cpp/recipe:r", Some("some-peer"))
                 .await
                 .unwrap_err(),
         );
-        assert_eq!(data["error"], "recipe_local_only");
+        assert_eq!(data["error"], "recipe_not_downloaded");
+        assert_eq!(data["node"], "some-peer");
+        assert_eq!(
+            f.bound().await.effective_model,
+            before,
+            "the model is unchanged"
+        );
+        assert!(f.fixture.service.active_download().is_none());
+    }
+
+    #[tokio::test]
+    async fn recipe_on_another_node_without_a_route_to_peers() {
+        // A node that is not in a mesh has no route: the node is not reachable, not "local only".
+        let f = Fx::new().await;
+        let error = f
+            .select("llama_cpp/recipe:r", Some("some-peer"))
+            .await
+            .unwrap_err();
+        assert!(
+            matches!(error, AgentError::UnknownProvider { .. }),
+            "{error:?}"
+        );
     }
 
     #[tokio::test]

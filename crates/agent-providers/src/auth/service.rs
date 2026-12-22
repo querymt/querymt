@@ -1034,8 +1034,8 @@ impl OAuthService {
         let value = parsed.to_string();
         match store.run(move |store| store.set(key, value)).await {
             Ok(()) => {
-                // Preferred method changes credential resolution order, so both
-                // the instantiated-provider cache and model inventory must refresh.
+                // Preferred method changes credential resolution order, so the
+                // model inventory must refresh.
                 self.invalidate_auth_caches().await;
                 AuthMutationResult {
                     provider: provider_name.clone(),
@@ -1051,11 +1051,10 @@ impl OAuthService {
         }
     }
 
-    /// Drop cached providers, the model inventory (which starts a rebuild
-    /// that is announced to every client) and provider accounts after a
-    /// credential change.
+    /// Drop the model inventory (which starts a rebuild that is announced to
+    /// every client) and provider accounts after a credential change. Providers
+    /// are built per turn, so the next one reads the new credentials.
     async fn invalidate_auth_caches(&self) {
-        self.config.invalidate_provider_cache().await;
         self.model_inventory.invalidate_all().await;
         self.account_cache.clear();
     }

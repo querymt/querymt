@@ -77,7 +77,6 @@ agent/agent_config.rs: fn impl KernelContext::fallback_context_tokens
 agent/agent_config.rs: fn impl KernelContext::get_llm_config
 agent/agent_config.rs: fn impl KernelContext::get_session
 agent/agent_config.rs: fn impl KernelContext::get_session_limits
-agent/agent_config.rs: fn impl KernelContext::invalidate_provider_cache
 agent/agent_config.rs: fn impl KernelContext::is_tool_allowed
 agent/agent_config.rs: fn impl KernelContext::knowledge_store
 agent/agent_config.rs: fn impl KernelContext::pending_elicitations
@@ -601,6 +600,7 @@ agent/messages.rs: field struct SetPlanningContext::summary
 agent/messages.rs: field struct SetProvider::model
 agent/messages.rs: field struct SetProvider::provider
 agent/messages.rs: field struct SetReasoningEffort::effort
+agent/messages.rs: field struct SetSessionModel::recipe_checked
 agent/messages.rs: field struct SetSessionModel::selection
 agent/messages.rs: field struct SetToolPolicy::policy
 agent/messages.rs: field struct SubmitSessionInput::authority
@@ -1366,11 +1366,16 @@ extension/ids.rs: enum PortId
 extension/ids.rs: fn impl ExtensionId::new
 extension/ids.rs: struct ExtensionId
 extension/installed.rs: struct InstalledExtensions
+extension/local_models.rs: field struct ResolvedPeerRecipe::model
+extension/local_models.rs: field struct ResolvedPeerRecipe::params
 extension/local_models.rs: fn trait LocalModels::ensure_local_refresh
 extension/local_models.rs: fn trait LocalModels::invalidate_remote
+extension/local_models.rs: fn trait LocalModels::local_recipe_offers_blocking
 extension/local_models.rs: fn trait LocalModels::local_snapshot_entries_blocking
 extension/local_models.rs: fn trait LocalModels::provider_accounts
+extension/local_models.rs: fn trait LocalModels::resolve_peer_recipe
 extension/local_models.rs: fn trait LocalModels::subscribe_updates
+extension/local_models.rs: struct ResolvedPeerRecipe
 extension/local_models.rs: trait LocalModels
 extension/member_installer.rs: fn impl MemberBuilder::after_build
 extension/member_installer.rs: fn impl MemberBuilder::config_mut
@@ -1398,7 +1403,7 @@ extension/mod.rs: use env::{ExtensionEnv, ExtensionFactory}
 extension/mod.rs: use error::{ExtensionError, InstallError}
 extension/mod.rs: use ids::{ExtensionId, PortId}
 extension/mod.rs: use installed::InstalledExtensions
-extension/mod.rs: use local_models::LocalModels
+extension/mod.rs: use local_models::{LocalModels, ResolvedPeerRecipe}
 extension/mod.rs: use member_installer::{MemberBuilder, MemberInstaller}
 extension/mod.rs: use member_runtimes::MemberRuntimes
 extension/mod.rs: use model_selection::{
@@ -1428,13 +1433,13 @@ extension/mod.rs: use turn_principal::{
 extension/model_selection.rs: enum SelectionAnswer
 extension/model_selection.rs: field struct ModelBinding::model_id
 extension/model_selection.rs: field struct ModelBinding::params
+extension/model_selection.rs: field struct ModelSelectionRequest::is_current_or_profile_model
 extension/model_selection.rs: field struct ModelSelectionRequest::is_local_node
-extension/model_selection.rs: field struct ModelSelectionRequest::is_profile_model
 extension/model_selection.rs: field struct ModelSelectionRequest::model
+extension/model_selection.rs: field struct ModelSelectionRequest::peer_recipe_checked
 extension/model_selection.rs: field struct ModelSelectionRequest::plugin_registry
 extension/model_selection.rs: field struct ModelSelectionRequest::provider
 extension/model_selection.rs: field struct ModelSelectionRequest::provider_node_id
-extension/model_selection.rs: field struct ModelSelectionRequest::shortcut_applies
 extension/model_selection.rs: fn impl ModelBinding::new
 extension/model_selection.rs: fn impl SelectionRejection::new
 extension/model_selection.rs: fn trait ModelSelection::owns
@@ -1454,20 +1459,10 @@ extension/model_source.rs: field struct SourceRefresh::epoch
 extension/model_source.rs: field struct SourceRefresh::models
 extension/model_source.rs: field struct SourceRefresh::node_count
 extension/model_source.rs: field struct SourceRefresh::timeout_count
-extension/model_source.rs: field struct SourcedModel::family
-extension/model_source.rs: field struct SourcedModel::id
-extension/model_source.rs: field struct SourcedModel::label
-extension/model_source.rs: field struct SourcedModel::model
-extension/model_source.rs: field struct SourcedModel::node_id
-extension/model_source.rs: field struct SourcedModel::node_label
-extension/model_source.rs: field struct SourcedModel::provider
-extension/model_source.rs: field struct SourcedModel::quant
-extension/model_source.rs: field struct SourcedModel::source
 extension/model_source.rs: fn impl SourceRefresh::counted
 extension/model_source.rs: fn impl SourceRefresh::empty
 extension/model_source.rs: fn impl SourceRefresh::of
 extension/model_source.rs: fn impl SourceRefresh::with_availability
-extension/model_source.rs: fn impl SourcedModel::local
 extension/model_source.rs: fn trait ModelSource::epoch
 extension/model_source.rs: fn trait ModelSource::force_refresh
 extension/model_source.rs: fn trait ModelSource::refresh
@@ -1475,7 +1470,6 @@ extension/model_source.rs: fn trait ModelSource::withdrawals
 extension/model_source.rs: fn trait RemoteModelEnumerator::enumerate
 extension/model_source.rs: struct RefreshBudget
 extension/model_source.rs: struct SourceRefresh
-extension/model_source.rs: struct SourcedModel
 extension/model_source.rs: trait ModelSource
 extension/model_source.rs: trait RemoteModelEnumerator
 extension/ports.rs: fn impl Ports::builtin_command
@@ -1566,8 +1560,8 @@ extension/prompt_expansion.rs: struct Expansion
 extension/prompt_expansion.rs: struct SteerRejection
 extension/prompt_expansion.rs: trait PromptExpansion
 extension/provider_route.rs: fn trait ProviderRoute::build_on_node
+extension/provider_route.rs: fn trait ProviderRoute::check_peer_recipe
 extension/provider_route.rs: fn trait ProviderRoute::fallback
-extension/provider_route.rs: fn trait ProviderRoute::fallback_enabled
 extension/provider_route.rs: fn trait ProviderRoute::has_mesh
 extension/provider_route.rs: fn trait ProviderRoute::is_local_node
 extension/provider_route.rs: fn trait ProviderRoute::release_session_streams
@@ -2170,10 +2164,8 @@ session/provider.rs: fn impl SessionHandle::session_provider
 session/provider.rs: fn impl SessionHandle::with_principal
 session/provider.rs: fn impl SessionProvider::build_local_provider_snapshot
 session/provider.rs: fn impl SessionProvider::build_provider
-session/provider.rs: fn impl SessionProvider::build_provider_for_session
 session/provider.rs: fn impl SessionProvider::cache_ttl_secs
 session/provider.rs: fn impl SessionProvider::catalog_listing_config
-session/provider.rs: fn impl SessionProvider::clear_provider_cache
 session/provider.rs: fn impl SessionProvider::create_peer_session
 session/provider.rs: fn impl SessionProvider::create_session
 session/provider.rs: fn impl SessionProvider::create_session_with_isolation_intent

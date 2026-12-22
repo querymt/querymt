@@ -22,6 +22,7 @@ test-support = ["querymt-agent-kernel/test-support", "querymt-remote/test-suppor
 querymt-agent-kernel = { path = "../agent-kernel" }
 querymt = { path = "../querymt", default-features = false, features = ["runtime"] }
 querymt-remote = { path = "../querymt-remote", features = ["kameo-mesh", "qr"] }
+querymt-provider-common = { path = "../provider-common" }
 querymt-agent-core = { path = "../agent-core" }
 querymt-agent-config = { path = "../agent-config" }
 querymt-agent-index = { path = "../agent-index" }

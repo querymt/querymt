@@ -199,6 +199,17 @@ impl PeerGrant {
             || self.allows_filesystem() && matches!(self, Self::Custom { shell: true, .. })
     }
 
+    /// Whether the grant reaches the provider at all, for some model.
+    pub fn allows_provider(&self, provider: &str) -> bool {
+        match self {
+            Self::Full => true,
+            Self::Custom { providers, .. } => {
+                providers.iter().any(|grant| grant.provider_id == provider)
+            }
+            Self::None => false,
+        }
+    }
+
     /// Check a resolved host provider/model pair. This does not check available quota.
     pub fn allows_model(&self, provider: &str, model: &str) -> bool {
         match self {

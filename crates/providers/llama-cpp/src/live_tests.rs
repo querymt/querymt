@@ -380,6 +380,90 @@ fn fitted_context_with_mtp_is_not_smaller_than_before() {
     );
 }
 
+/// llama-cpp-model-loading / A replaced model leaves memory before the next one is fitted:
+/// after a swap the fit gets the context it gets alone, a load beside a held model is fitted
+/// again once that memory is free, and a failed load leaves nothing cached.
+///
+/// QMT_LLAMA_SWAP_MODEL is the larger model that is replaced, QMT_LLAMA_REUSE_MODEL the one
+/// that replaces it.
+#[cfg(feature = "common")]
+#[test]
+#[ignore = "needs QMT_RUN_LIVE_LLAMA_REUSE=1, QMT_LLAMA_REUSE_MODEL and QMT_LLAMA_SWAP_MODEL"]
+fn live_swap_fits_the_new_model_to_the_freed_memory() {
+    if !gate() {
+        return;
+    }
+    use crate::provider::SharedModelCache;
+    use llama_cpp_2::LlamaBackendDeviceType::{Gpu, IntegratedGpu};
+    use std::sync::Arc;
+
+    let small = model("QMT_LLAMA_REUSE_MODEL");
+    let large = model("QMT_LLAMA_SWAP_MODEL");
+    let free_mib = {
+        let _backend = crate::backend::llama_backend().expect("backend");
+        llama_cpp_2::list_llama_ggml_backend_devices()
+            .iter()
+            .find(|d| matches!(d.device_type, Gpu | IntegratedGpu))
+            .map(|d| (d.memory_free >> 20) as u64)
+    };
+    let Some(free_mib) = free_mib else {
+        eprintln!("skipped: no GPU device, the fit has nothing to measure");
+        return;
+    };
+    // Room for the small model's weights and about 1.5 GiB more: its context then depends
+    // on what else is in memory.
+    let small_mib = std::fs::metadata(&small).expect("model file").len() >> 20;
+    let fitted = LlamaCppConfig {
+        n_ctx: None,
+        fit_min_ctx: Some(1024),
+        fit_margin_mib: u32::try_from(free_mib.saturating_sub(small_mib + 1536)).ok(),
+        ..config(small, false, false)
+    };
+    let replaced = config(large, false, false);
+    let load = |cfg: &LlamaCppConfig, cache: &SharedModelCache| {
+        LlamaCppProvider::new_with_cache(cfg.clone(), cache).expect("provider")
+    };
+
+    let alone = load(&fitted, &SharedModelCache::default()).cfg.n_ctx;
+
+    // Swapped with no request holding the replaced model.
+    let cache = SharedModelCache::default();
+    drop(load(&replaced, &cache));
+    let swapped = load(&fitted, &cache).cfg.n_ctx;
+    eprintln!("fitted n_ctx: alone {alone:?}, after a swap {swapped:?}");
+    assert_eq!(swapped, alone);
+    drop(cache);
+
+    // Swapped while the replaced model is held.
+    let cache = SharedModelCache::default();
+    let held = load(&replaced, &cache);
+    let beside = load(&fitted, &cache);
+    eprintln!("beside a held model {:?}", beside.cfg.n_ctx);
+    assert!(beside.cfg.n_ctx < alone);
+    drop(held);
+    let while_used = load(&fitted, &cache);
+    assert!(
+        Arc::ptr_eq(&beside.model, &while_used.model),
+        "a model in use is not loaded a second time"
+    );
+    drop((beside, while_used));
+    assert_eq!(load(&fitted, &cache).cfg.n_ctx, alone, "fitted again");
+
+    // A load that fails has already given the replaced model up.
+    let broken = std::env::temp_dir().join(format!("qmt-swap-broken-{}.gguf", std::process::id()));
+    std::fs::write(&broken, b"not a model").expect("write");
+    let result = LlamaCppProvider::new_with_cache(
+        LlamaCppConfig {
+            model: broken.to_string_lossy().into_owned(),
+            ..replaced.clone()
+        },
+        &cache,
+    );
+    let _ = std::fs::remove_file(&broken);
+    assert!(result.is_err());
+    assert!(!cache.lock().expect("cache").keeps_a_model());
+}
+
 /// One reply on `provider`: text or reasoning, since some models spend a short budget on
 /// reasoning.
 fn generate_once(provider: &LlamaCppProvider) {

@@ -159,7 +159,7 @@
     },
     "row:crates/querymt-gpui/src/store/recipes.rs": {
       "dependencies": {
-        "crates/querymt-gpui/src/store/recipes.rs": "sha256-v1:68b2b3186818ce60588ebdff9f6555ec4b03e1e282c6829703ea02117e20037a"
+        "crates/querymt-gpui/src/store/recipes.rs": "sha256-v1:02880cd8d7ef0804b7b02f98317d76dc6d3fdf40be8fe52afc92271e6b737966"
       },
       "text": "sha256-v1:a8036daa3b1d434c3d0bd3a2ad73e8ec6ac24e1b5ed7b94a2c12fdae11361db1"
     },

@@ -360,7 +360,7 @@ An entry of `querymt/models` with `source = "recipe"` has `id` = `<provider>/rec
 |---|---|---|
 | `id`, `title` | string | The recipe's id and title. |
 | `status` | string | `production`, `caveats` or `experimental`. |
-| `origin` | string | `saved` or `catalog:<name>`. |
+| `origin` | string | `saved`, `catalog:<name>` or `peer` (a recipe another node holds, see [Recipes on peers](#recipes-on-peers)). |
 | `fit` | string | `yes`, `no` or `unknown`; `fit_reason` says why when `no`. A recipe that does not fit is still listed. |
 | `state` | string | `ready` (all files cached), `missing` or `downloading`. |
 | `size_bytes` | number | The recipe's `model.size_bytes`, when it states it. |
@@ -375,7 +375,21 @@ An entry of `querymt/models` with `source = "recipe"` has `id` = `<provider>/rec
 
 A cached GGUF file (`source = "cached"`) that a recipe whose files are all cached covers, under the file's provider, has `default_recipe`, the model id of that recipe. Picking the file's id selects that recipe. A cached file has `takes_recipes = true` when recipes are defined for the base of its provider's type (`llama_cpp`, also for `llama_cpp+<build>`); under `mistralrs` the key is absent, and so is `default_recipe`. A patched build is listed with cached files as its base is.
 
-Selecting a recipe model id (`session/set_config_option` with `configId = "model"`, or `session/set_model`) fails with an invalid-params error whose data has `error` and `message` when the recipe is unknown (`recipe_unknown`), the variant is unknown (`recipe_variant_unknown`, with `variants`), the files are not downloaded (`recipe_not_downloaded`, with `recipe` and `missing_bytes` when known) or a peer node is named (`recipe_local_only`). It fails the same way when the provider named in the id cannot run the recipe: the provider's type is not the recipe's (`recipe_provider_mismatch`, with `recipe_type` and `provider_type`), the provider's build does not support an option of the recipe (`recipe_not_supported`, with `recipe` and `option`), the provider is a host-added one whose artifact is not trusted (`provider_not_trusted`, with `artifact`), or its pinned artifact cannot be fetched or loaded, or reports another type (`provider_unavailable`, with `artifact`). Nothing is downloaded or fetched by selecting, and an untrusted artifact is never loaded. A provider that does not exist fails as an unknown provider.
+Selecting a recipe model id (`session/set_config_option` with `configId = "model"`, or `session/set_model`) fails with an invalid-params error whose data has `error` and `message` when the recipe is unknown (`recipe_unknown`), the variant is unknown (`recipe_variant_unknown`, with `variants`), the files are not downloaded (`recipe_not_downloaded`, with `recipe` and `missing_bytes` when known). A recipe on a peer node (see [Recipes on peers](#recipes-on-peers)) fails with the same codes, and its data also has `node` (the peer's ID) and, when the peer has one, `node_label`. It fails the same way when the provider named in the id cannot run the recipe: the provider's type is not the recipe's (`recipe_provider_mismatch`, with `recipe_type` and `provider_type`), the provider's build does not support an option of the recipe (`recipe_not_supported`, with `recipe` and `option`), the provider is a host-added one whose artifact is not trusted (`provider_not_trusted`, with `artifact`), or its pinned artifact cannot be fetched or loaded, or reports another type (`provider_unavailable`, with `artifact`). Nothing is downloaded or fetched by selecting, and an untrusted artifact is never loaded. A provider that does not exist fails as an unknown provider.
+
+### Recipes on peers
+
+A mesh peer's recipes are listed next to yours. A model entry with `source = "recipe"` and a `node_id` is a recipe that node offers: it has `origin = "peer"`, and the node's own `title`, `status`, `fit` (with `fit_reason`), `state` (`ready` or `missing`, never `downloading`), `support` and `variant`. The peer sends a summary and never the recipe document, so `model_repo` and `size_bytes` are left out, `model_file` is an empty string and `caveat_count` is `0`; the last two are placeholders and say nothing about the recipe. `support` is the variant's own on a variant entry. The same recipe id on this node and on a peer is two entries, told apart by `node_id`.
+
+What a client does with one:
+
+- **Pick a variant** of a `ready` recipe: QueryMT Desktop shows the variants as buttons on the recipe's row, as for your own recipes. Cmd/Ctrl+I lists them by name.
+- **Pick it** when it is `ready` on the peer: the session's model becomes `<provider>/recipe:<id>[@<variant>]` on that node. The agent asks the peer for a fresh catalog first and refuses with `recipe_unknown`, `recipe_variant_unknown`, `recipe_not_supported` or `recipe_not_downloaded`, each naming the node (`node`, `node_label`). The peer decides again on every request, so a recipe edited or removed there takes effect at the next prompt (a removed one fails with `recipe_unknown` naming the node: the prompt's error has the peer's code and detail and `node`, the peer's ID).
+- **Nothing else.** A peer's recipe has no download, cancel, trust, options, link or TOML: the files, the pinned provider builds and the recipe itself stay under the control of the node that holds them, and no request from another node can add, remove, download, trust or cancel anything there. A recipe that is not ready on the peer reads "Not downloaded on <node>" and cannot be picked; download it on that node.
+
+The state and the fit are the peer's own, read from its machine: weights cached only on the peer read `ready`, and a recipe that needs more GPU memory than the peer has reads "does not fit" with the peer's reason. The session's context window is the one the peer's provider reports for the recipe's options (the recipe's `n_ctx`).
+
+How the sharing node decides, and the grants that apply, are in [Recipes in the model catalog](../agent/mesh.md#recipes-in-the-model-catalog).
 
 ### Methods
 

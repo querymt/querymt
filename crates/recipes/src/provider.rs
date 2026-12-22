@@ -115,6 +115,14 @@ impl Support {
         matches!(self, Support::Unsupported { .. })
     }
 
+    /// The first option the provider does not accept, for an unsupported recipe.
+    pub fn option(&self) -> Option<&str> {
+        match self {
+            Support::Unsupported { option, .. } => Some(option),
+            _ => None,
+        }
+    }
+
     /// The reason, for an unsupported recipe.
     pub fn reason(&self) -> Option<&str> {
         match self {
@@ -216,7 +224,7 @@ fn provider_options_warning(
     warned: &AtomicBool,
 ) -> Result<serde_json::Map<String, Value>, RecipeError> {
     let mut options = recipe.effective_options(variant)?;
-    if options.contains_key(REVISION) && rejects_revision(schema, &options) {
+    if options.contains_key(REVISION) && rejects(schema, &options, REVISION) {
         options.remove(REVISION);
         warn_unpinned(recipe, provider, warned);
     }
@@ -245,7 +253,7 @@ fn fetch_revision_warning<'r>(
     let Ok(options) = recipe.effective_options(None) else {
         return Some(revision);
     };
-    if rejects_revision(schema, &options) {
+    if rejects(schema, &options, REVISION) {
         warn_unpinned(recipe, provider, warned);
         return None;
     }
@@ -254,18 +262,23 @@ fn fetch_revision_warning<'r>(
 
 const REVISION: &str = "revision";
 
-/// Whether the provider schema `schema` refuses the option `revision` of `options`: an unknown
-/// option, or a value it does not accept. `false` without a schema or with one that cannot be
-/// compiled.
-fn rejects_revision(schema: Option<&Value>, options: &serde_json::Map<String, Value>) -> bool {
+/// Whether the provider schema `schema` refuses `option` of `options`: an unknown option, or a
+/// value it does not accept. `false` without a schema or with one that cannot be compiled.
+pub fn rejects(
+    schema: Option<&Value>,
+    options: &serde_json::Map<String, Value>,
+    option: &str,
+) -> bool {
     let Some(schema) = schema else {
         return false;
     };
     let options = Value::Object(options.clone());
     failures(schema, &options).is_some_and(|failures| {
-        failures
-            .iter()
-            .any(|(option, _)| option == REVISION || option.starts_with("revision."))
+        failures.iter().any(|(refused, _)| {
+            refused
+                .strip_prefix(option)
+                .is_some_and(|rest| rest.is_empty() || rest.starts_with('.'))
+        })
     })
 }
 

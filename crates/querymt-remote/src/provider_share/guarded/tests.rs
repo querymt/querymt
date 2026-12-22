@@ -49,6 +49,8 @@ use tokio::time::timeout;
 struct Store {
     grants: Mutex<HashMap<PeerGrantKey, PeerGrantState>>,
     attempts: Mutex<HashMap<(PeerGrantKey, Uuid), ReservationId>>,
+    /// `(provider, model)` of every reservation the store was asked for.
+    reserved: Mutex<Vec<(String, String)>>,
     settled: Mutex<Vec<(ReservationId, AttemptUsage)>>,
     fail_settlement: AtomicBool,
     settlement_failed: Notify,
@@ -68,6 +70,7 @@ impl Default for Store {
         Self {
             grants: Default::default(),
             attempts: Default::default(),
+            reserved: Default::default(),
             settled: Default::default(),
             fail_settlement: Default::default(),
             settlement_failed: Default::default(),
@@ -156,6 +159,9 @@ impl QuotaStore for Store {
     }
     async fn reserve(&self, attempt: QuotaAttempt) -> Result<ReservationId, QuotaError> {
         self.reserve_calls.fetch_add(1, Ordering::Relaxed);
+        self.reserved
+            .lock()
+            .push((attempt.provider_id.clone(), attempt.model_id.clone()));
         if !self.grants.lock()[&attempt.peer]
             .grant
             .allows_model(&attempt.provider_id, &attempt.model_id)
@@ -163,7 +169,7 @@ impl QuotaStore for Store {
             return Err(QuotaError::Denied);
         }
         assert_eq!(attempt.provider_id, "fixture");
-        assert_eq!(attempt.model_id, "allowed");
+        assert!(["allowed", WEIGHTS, "hf:o/q:m.gguf"].contains(&attempt.model_id.as_str()));
         assert_eq!(attempt.estimate.reserved_tokens, 25);
         use std::collections::hash_map::Entry;
         let id = match self
@@ -291,6 +297,10 @@ struct BlockPreparation {
 #[derive(Default)]
 struct Backend {
     builds: Mutex<Vec<ProviderBuildRequest>>,
+    /// The model names `resolve_model` was asked about.
+    resolved: Mutex<Vec<String>>,
+    /// What `recipe:r` runs once its recipe was edited.
+    retargeted: Mutex<Option<String>>,
     block_preparation: Mutex<Option<BlockPreparation>>,
     calls: Arc<AtomicUsize>,
     finish_stream: Arc<tokio::sync::Notify>,
@@ -303,6 +313,53 @@ impl RemoteProviderBackend for Backend {
 
     fn host_default_params(&self, _: &str, _: &str) -> Option<Value> {
         Some(serde_json::json!({"base_url": "https://example.test/provider", "max_tokens": 20}))
+    }
+
+    /// `recipe:r` runs `hf:o/r:m.gguf` with the recipe's options, under the
+    /// request's own; `recipe:gone` and `recipe:moved` do not resolve.
+    async fn resolve_model(
+        &self,
+        _: &str,
+        model: &str,
+        params: Option<&Value>,
+    ) -> Result<crate::ResolvedModel, crate::ModelNotResolved<Self::Error>> {
+        self.resolved.lock().push(model.to_owned());
+        match model {
+            "recipe:r" => {
+                let mut options = serde_json::json!({"n_ctx": 65536, "temperature": 0.6});
+                for (key, value) in params.and_then(Value::as_object).into_iter().flatten() {
+                    options[key] = value.clone();
+                }
+                let edited = self.retargeted.lock().clone();
+                Ok(crate::ResolvedModel {
+                    model: edited.unwrap_or_else(|| WEIGHTS.into()),
+                    params: Some(options),
+                    recipe: true,
+                })
+            }
+            "recipe:gone" => Err(crate::ModelNotResolved {
+                model: None,
+                error: failure(
+                    ProviderErrorKind::InvalidRequest,
+                    "recipe_unknown",
+                    "no recipe with the id `gone`",
+                ),
+            }),
+            // A recipe that now runs `hf:o/new:m.gguf`, whose files are missing.
+            "recipe:moved" => Err(crate::ModelNotResolved {
+                model: Some("hf:o/new:m.gguf".into()),
+                error: failure(
+                    ProviderErrorKind::InvalidRequest,
+                    "recipe_not_downloaded",
+                    "the files of recipe `moved` are not downloaded",
+                ),
+            }),
+            _ => Ok(crate::ResolvedModel {
+                model: model.to_owned(),
+                params: params.cloned(),
+                recipe: false,
+            }),
+        }
     }
 
     async fn prepare_chat(
@@ -966,12 +1023,19 @@ impl StreamFixture {
         streams::install(
             Arc::new(GuardedProvider {
                 backend: backend.clone(),
-                catalog: Arc::new(StaticCatalogBackend::provider_model(
-                    host.to_string(),
-                    None,
-                    "fixture",
-                    "allowed",
-                )),
+                catalog: Arc::new({
+                    let mut snapshot = StaticCatalogBackend::provider_model(
+                        host.to_string(),
+                        None,
+                        "fixture",
+                        "allowed",
+                    )
+                    .snapshot();
+                    snapshot
+                        .providers
+                        .push(recipe_entry("fixture", "r", WEIGHTS));
+                    StaticCatalogBackend::new(snapshot)
+                }),
                 store: store.clone(),
             }),
             &mesh,
@@ -2571,4 +2635,594 @@ async fn model_outside_a_custom_grant() {
     .unwrap_err();
     assert_eq!(code(refused), "mesh_access_denied");
     assert_eq!(backend.calls.load(Ordering::SeqCst), 0);
+}
+
+// Recipes: a name the host resolves before the grant and the quota are asked.
+
+const WEIGHTS: &str = "hf:o/r:m.gguf";
+
+fn custom(provider: &str, models: &[&str]) -> PeerGrant {
+    PeerGrant::Custom {
+        sessions: false,
+        filesystem: false,
+        shell: false,
+        providers: vec![ProviderGrant {
+            provider_id: provider.into(),
+            models: ModelSelection::Selected {
+                model_ids: models.iter().map(|model| (*model).to_owned()).collect(),
+            },
+        }],
+    }
+}
+
+fn recipe_entry(provider: &str, id: &str, resolves_to: &str) -> crate::ProviderCatalogEntry {
+    crate::ProviderCatalogEntry {
+        provider: provider.into(),
+        model: Some(format!("recipe:{id}")),
+        label: None,
+        family: None,
+        quant: None,
+        recipe: Some(crate::PeerRecipe {
+            title: id.into(),
+            status: "production".into(),
+            provider_type: provider.into(),
+            ready: true,
+            fit: "yes".into(),
+            support: "supported".into(),
+            resolves_to: resolves_to.into(),
+            ..Default::default()
+        }),
+    }
+}
+
+/// A recipe host: `fixture/recipe:r` runs [`WEIGHTS`], `fixture/recipe:q` runs
+/// other weights, and `other/recipe:r` runs [`WEIGHTS`] on a provider.
+async fn recipe_host(
+    grant: PeerGrant,
+) -> (
+    Arc<InboundRouter>,
+    PeerId,
+    PeerId,
+    ActorId,
+    ActorId,
+    Arc<Backend>,
+    Arc<Store>,
+    ActorRef<ProviderHostActor>,
+) {
+    recipe_host_with(
+        grant,
+        vec![
+            recipe_entry("fixture", "r", WEIGHTS),
+            recipe_entry("fixture", "q", "hf:o/q:m.gguf"),
+            recipe_entry("other", "r", WEIGHTS),
+        ],
+    )
+    .await
+}
+
+/// A recipe host whose catalog lists `providers`.
+async fn recipe_host_with(
+    grant: PeerGrant,
+    providers: Vec<crate::ProviderCatalogEntry>,
+) -> (
+    Arc<InboundRouter>,
+    PeerId,
+    PeerId,
+    ActorId,
+    ActorId,
+    Arc<Backend>,
+    Arc<Store>,
+    ActorRef<ProviderHostActor>,
+) {
+    let host = PeerId::random();
+    let peer = PeerId::random();
+    let store = Arc::new(Store::default());
+    store
+        .replace_grant(&key(host, peer), Uuid::nil(), grant)
+        .await
+        .unwrap();
+    let backend = Arc::new(Backend::default());
+    let catalog = Arc::new(StaticCatalogBackend::new(ProviderCatalogSnapshot {
+        node: crate::ProviderCatalogNodeInfo {
+            node_id: host.to_string(),
+            node_label: None,
+            capabilities: vec![],
+        },
+        providers,
+    }));
+    let router = Arc::new(InboundRouter::new(host, store.clone()));
+    let host_actor = ProviderHostActor::spawn(ProviderHostActor::new(backend.clone()));
+    let (catalog_id, provider_id) = (
+        ActorId::new_with_peer_id(1, host),
+        ActorId::new_with_peer_id(2, host),
+    );
+    Arc::new(GuardedProvider {
+        backend: backend.clone(),
+        catalog,
+        store: store.clone(),
+    })
+    .install(&router, catalog_id, provider_id, &host_actor);
+    (
+        router,
+        host,
+        peer,
+        catalog_id,
+        provider_id,
+        backend,
+        store,
+        host_actor,
+    )
+}
+
+async fn offered_recipes(grant: PeerGrant) -> Vec<String> {
+    let (router, _host, peer, catalog, _provider, _backend, _store, _actor) =
+        recipe_host(grant).await;
+    let snapshot = ask::<ProviderCatalogActor, _, ProviderCatalogSnapshot, String>(
+        &router,
+        peer,
+        catalog,
+        &GetProviderCatalog,
+    )
+    .await
+    .unwrap();
+    snapshot
+        .providers
+        .iter()
+        .map(|entry| format!("{}/{}", entry.provider, entry.model.as_deref().unwrap()))
+        .collect()
+}
+
+#[tokio::test]
+async fn recipe_entries_are_offered_by_the_model_they_resolve_to() {
+    // Full access sees every recipe.
+    assert_eq!(
+        offered_recipes(PeerGrant::Full).await,
+        ["fixture/recipe:r", "fixture/recipe:q", "other/recipe:r"]
+    );
+    // A Custom grant that lists the weights covers the recipe that runs them, on that provider.
+    assert_eq!(
+        offered_recipes(custom("fixture", &[WEIGHTS])).await,
+        ["fixture/recipe:r"]
+    );
+    // Listing only the recipe's id grants nothing.
+    assert!(
+        offered_recipes(custom("fixture", &["recipe:r", "recipe:q"]))
+            .await
+            .is_empty()
+    );
+    // A grant that does not list the provider sees none of its recipes.
+    assert!(
+        offered_recipes(custom("elsewhere", &[WEIGHTS]))
+            .await
+            .is_empty()
+    );
+}
+
+#[test]
+fn a_catalog_reply_with_a_recipe_the_grant_does_not_cover_is_not_sent() {
+    let reply = |entries: Vec<crate::ProviderCatalogEntry>| {
+        rmp_serde::to_vec_named(&ProviderCatalogSnapshot {
+            node: crate::ProviderCatalogNodeInfo {
+                node_id: "n".into(),
+                node_label: None,
+                capabilities: vec![],
+            },
+            providers: entries,
+        })
+        .unwrap()
+    };
+    let one = reply(vec![recipe_entry("fixture", "r", WEIGHTS)]);
+    assert!(catalog_reply_allowed(&one, &custom("fixture", &[WEIGHTS])));
+    assert!(!catalog_reply_allowed(
+        &one,
+        &custom("fixture", &["recipe:r"])
+    ));
+    assert!(!catalog_reply_allowed(&one, &custom("other", &[WEIGHTS])));
+    assert!(catalog_reply_allowed(&one, &PeerGrant::Full));
+}
+
+fn recipe_chat(model: &str, params: Option<Value>) -> MeteredChat {
+    let mut chat = fixture_chat(model);
+    chat.request.params = params;
+    chat
+}
+
+#[tokio::test]
+async fn a_recipe_chat_is_judged_and_counted_by_the_model_it_resolves_to() {
+    let (router, _host, peer, _catalog, provider, backend, store, _actor) =
+        recipe_host(custom("fixture", &[WEIGHTS])).await;
+    let chat = recipe_chat("recipe:r", Some(serde_json::json!({"temperature": 0.5})));
+    ask::<ProviderHostActor, _, ProviderChatResponse, RemoteProviderHostError>(
+        &router, peer, provider, &chat,
+    )
+    .await
+    .unwrap();
+    // The quota and the build both saw the resolved model, never the recipe id.
+    assert_eq!(
+        *store.reserved.lock(),
+        [("fixture".to_owned(), WEIGHTS.to_owned())]
+    );
+    let builds = backend.builds.lock();
+    assert_eq!(builds[0].model, WEIGHTS);
+    // The recipe's options with the request's own over them, and no host defaults.
+    assert_eq!(
+        builds[0].params,
+        Some(serde_json::json!({
+            "n_ctx": 65536,
+            "temperature": 0.5,
+        }))
+    );
+}
+
+#[tokio::test]
+async fn a_recipe_chat_is_refused_when_the_grant_lists_only_its_id_or_not_its_provider() {
+    for (grant, model) in [
+        (custom("fixture", &["recipe:r"]), "recipe:r"),
+        (custom("fixture", &["hf:o/q:m.gguf"]), "recipe:r"),
+        // Nor is it told which variants the recipe has.
+        (custom("fixture", &["hf:o/q:m.gguf"]), "recipe:r@nope"),
+        (custom("other", &[WEIGHTS]), "recipe:r"),
+    ] {
+        let (router, _host, peer, _catalog, provider, backend, store, _actor) =
+            recipe_host(grant).await;
+        let refused = ask::<ProviderHostActor, _, ProviderChatResponse, RemoteProviderHostError>(
+            &router,
+            peer,
+            provider,
+            &recipe_chat(model, None),
+        )
+        .await
+        .unwrap_err();
+        assert_eq!(code(refused), "mesh_access_denied");
+        assert!(backend.builds.lock().is_empty(), "nothing was built");
+        assert!(store.attempts.lock().is_empty());
+    }
+}
+
+#[tokio::test]
+async fn a_recipe_that_does_not_resolve_tells_only_a_sender_that_reaches_the_provider() {
+    let (router, _host, peer, _catalog, provider, backend, _store, _actor) =
+        recipe_host(custom("fixture", &[WEIGHTS])).await;
+    let error = ask::<ProviderHostActor, _, ProviderChatResponse, RemoteProviderHostError>(
+        &router,
+        peer,
+        provider,
+        &recipe_chat("recipe:gone", None),
+    )
+    .await
+    .unwrap_err();
+    assert_eq!(code(error), "recipe_unknown");
+
+    let (router, _host, peer, _catalog, provider, outsider_backend, _store, _actor) =
+        recipe_host(custom("elsewhere", &[WEIGHTS])).await;
+    let error = ask::<ProviderHostActor, _, ProviderChatResponse, RemoteProviderHostError>(
+        &router,
+        peer,
+        provider,
+        &recipe_chat("recipe:gone", None),
+    )
+    .await
+    .unwrap_err();
+    assert_eq!(code(error), "mesh_access_denied");
+    assert!(backend.builds.lock().is_empty());
+    // For a sender outside the provider nothing is resolved, so nothing is looked up or loaded.
+    assert!(outsider_backend.resolved.lock().is_empty());
+    assert!(outsider_backend.builds.lock().is_empty());
+}
+
+/// The grant is judged by what the recipe runs now, not by a catalog that describes an earlier
+/// model or, while it is rebuilt, nothing.
+#[tokio::test]
+async fn why_a_recipe_does_not_resolve_is_told_by_the_model_it_runs_now() {
+    let stale = vec![recipe_entry("fixture", "moved", WEIGHTS)];
+    for (catalog, grant, expected) in [
+        (stale.clone(), WEIGHTS, "mesh_access_denied"),
+        (vec![], WEIGHTS, "mesh_access_denied"),
+        (stale, "hf:o/new:m.gguf", "recipe_not_downloaded"),
+    ] {
+        let (router, _host, peer, _catalog, provider, _backend, _store, _actor) =
+            recipe_host_with(custom("fixture", &[grant]), catalog).await;
+        let error = ask::<ProviderHostActor, _, ProviderChatResponse, RemoteProviderHostError>(
+            &router,
+            peer,
+            provider,
+            &recipe_chat("recipe:moved", None),
+        )
+        .await
+        .unwrap_err();
+        assert_eq!(code(error), expected, "grant for {grant}");
+    }
+}
+
+/// A catalog that lists its models once and is empty from then on.
+struct EmptiedCatalog(Mutex<Option<ProviderCatalogSnapshot>>);
+
+impl ProviderCatalogBackend for EmptiedCatalog {
+    fn snapshot(&self) -> ProviderCatalogSnapshot {
+        self.0.lock().take().unwrap_or(ProviderCatalogSnapshot {
+            node: crate::ProviderCatalogNodeInfo {
+                node_id: String::new(),
+                node_label: None,
+                capabilities: vec![],
+            },
+            providers: vec![],
+        })
+    }
+}
+
+/// The catalog admits a request; a model that is no longer listed does not end it.
+#[tokio::test]
+async fn a_running_request_survives_its_model_leaving_the_catalog() {
+    let (host, peer) = (PeerId::random(), PeerId::random());
+    let store = Arc::new(Store::default());
+    store
+        .replace_grant(&key(host, peer), Uuid::nil(), custom("fixture", &[WEIGHTS]))
+        .await
+        .unwrap();
+    let mut listed = EmptiedCatalog(Mutex::new(None)).snapshot();
+    listed.providers = vec![recipe_entry("fixture", "r", WEIGHTS)];
+    let router = Arc::new(InboundRouter::new(host, store.clone()));
+    let backend = Arc::new(Backend::default());
+    let actor = ProviderHostActor::spawn(ProviderHostActor::new(backend.clone()));
+    let provider = ActorId::new_with_peer_id(2, host);
+    Arc::new(GuardedProvider {
+        backend,
+        catalog: Arc::new(EmptiedCatalog(Mutex::new(Some(listed)))),
+        store: store.clone(),
+    })
+    .install(
+        &router,
+        ActorId::new_with_peer_id(1, host),
+        provider,
+        &actor,
+    );
+    let chat = || recipe_chat("recipe:r", None);
+    ask::<ProviderHostActor, _, ProviderChatResponse, RemoteProviderHostError>(
+        &router,
+        peer,
+        provider,
+        &chat(),
+    )
+    .await
+    .expect("the reply is delivered");
+    assert_eq!(store.settled.lock().len(), 1);
+    // A new request is not admitted.
+    let refused = ask::<ProviderHostActor, _, ProviderChatResponse, RemoteProviderHostError>(
+        &router,
+        peer,
+        provider,
+        &chat(),
+    )
+    .await
+    .unwrap_err();
+    assert_eq!(code(refused), "mesh_access_denied");
+}
+
+#[tokio::test]
+async fn a_recipe_contract_request_resolves_before_it_is_checked() {
+    let (router, _host, peer, _catalog, provider, backend, _store, _actor) =
+        recipe_host(custom("fixture", &[WEIGHTS])).await;
+    let contract = |model: &str| GetProviderContractInfo {
+        provider: "fixture".into(),
+        model: model.into(),
+        params: None,
+        pass: None,
+    };
+    ask::<ProviderHostActor, _, ProviderContractInfo, RemoteProviderHostError>(
+        &router,
+        peer,
+        provider,
+        &contract("recipe:r"),
+    )
+    .await
+    .unwrap();
+    assert_eq!(backend.builds.lock()[0].model, WEIGHTS);
+    // A name that is nobody's is refused.
+    let refused = ask::<ProviderHostActor, _, ProviderContractInfo, RemoteProviderHostError>(
+        &router,
+        peer,
+        provider,
+        &contract("recipe:q"),
+    )
+    .await
+    .unwrap_err();
+    assert_eq!(code(refused), "mesh_access_denied");
+}
+
+#[tokio::test]
+async fn a_model_pass_is_verified_for_the_name_the_sender_gave() {
+    let (router, host, peer, _catalog, provider, backend, store, _actor) =
+        recipe_host(PeerGrant::None).await;
+    let issuer = libp2p::identity::Keypair::generate_ed25519();
+    store
+        .replace_grant(
+            &key(host, issuer.public().to_peer_id()),
+            Uuid::nil(),
+            custom("fixture", &[WEIGHTS]),
+        )
+        .await
+        .unwrap();
+    let pass = |model: &str| {
+        ModelPass::issue_now(
+            &issuer,
+            crate::model_pass::ModelPassClaim {
+                audience: &peer.to_string(),
+                model_node: &host.to_string(),
+                provider: "fixture",
+                model,
+                session_id: "fixture-session",
+            },
+        )
+        .unwrap()
+    };
+    // A pass for the weights does not admit the recipe that runs them.
+    let mut chat = recipe_chat("recipe:r", None);
+    chat.request.pass = Some(pass(WEIGHTS));
+    assert!(matches!(
+        router
+            .handle_v1(peer, ask_request::<ProviderHostActor, _>(provider, &chat))
+            .await,
+        Err(SharingRejection::Denied)
+    ));
+    assert!(backend.builds.lock().is_empty());
+    // A pass that names the recipe is charged to the issuer for the weights.
+    chat.request.pass = Some(pass("recipe:r"));
+    ask::<ProviderHostActor, _, ProviderChatResponse, RemoteProviderHostError>(
+        &router, peer, provider, &chat,
+    )
+    .await
+    .unwrap();
+    assert_eq!(
+        *store.reserved.lock(),
+        [("fixture".to_owned(), WEIGHTS.to_owned())]
+    );
+    assert_eq!(backend.builds.lock()[0].model, WEIGHTS);
+}
+
+#[tokio::test]
+async fn the_weights_of_a_recipe_are_not_shared_by_name() {
+    // A recipe whose files are missing still lists the model it resolves to; that does not
+    // make the weights a shared model, since building them would download them.
+    // Nor does a ready one: its offer may be stale, and only a request for the recipe has
+    // its files checked.
+    let ready = recipe_entry("fixture", "r", WEIGHTS);
+    let mut missing = ready.clone();
+    missing.recipe.as_mut().unwrap().ready = false;
+    for (grant, entry) in [
+        (PeerGrant::Full, &missing),
+        (custom("fixture", &[WEIGHTS]), &missing),
+        (PeerGrant::Full, &ready),
+        (custom("fixture", &[WEIGHTS]), &ready),
+    ] {
+        let (router, _host, peer, _catalog, provider, backend, store, _actor) =
+            recipe_host_with(grant, vec![entry.clone()]).await;
+        let refused = ask::<ProviderHostActor, _, ProviderChatResponse, RemoteProviderHostError>(
+            &router,
+            peer,
+            provider,
+            &recipe_chat(WEIGHTS, None),
+        )
+        .await
+        .unwrap_err();
+        assert_eq!(code(refused), "mesh_access_denied");
+        assert!(backend.builds.lock().is_empty(), "nothing was built");
+        assert!(store.reserved.lock().is_empty());
+    }
+    // Ready, the recipe itself runs them under a grant that covers them.
+    let (router, _host, peer, _catalog, provider, backend, _store, _actor) =
+        recipe_host(custom("fixture", &[WEIGHTS])).await;
+    ask::<ProviderHostActor, _, ProviderChatResponse, RemoteProviderHostError>(
+        &router,
+        peer,
+        provider,
+        &recipe_chat("recipe:r", None),
+    )
+    .await
+    .unwrap();
+    assert_eq!(backend.builds.lock()[0].model, WEIGHTS);
+}
+
+#[tokio::test]
+async fn a_recipe_id_is_not_a_model_a_full_grant_reaches_by_name() {
+    // A backend that does not resolve `recipe:q` would run it by name; the catalog's recipe
+    // entry does not make that id a shared model.
+    let (router, _host, peer, _catalog, provider, backend, _store, _actor) =
+        recipe_host(PeerGrant::Full).await;
+    let refused = ask::<ProviderHostActor, _, ProviderChatResponse, RemoteProviderHostError>(
+        &router,
+        peer,
+        provider,
+        &recipe_chat("recipe:q", None),
+    )
+    .await
+    .unwrap_err();
+    assert_eq!(code(refused), "mesh_access_denied");
+    assert!(backend.builds.lock().is_empty());
+}
+
+#[tokio::test]
+async fn a_recipe_stream_is_judged_and_counted_by_the_model_it_resolves_to() {
+    let fixture = StreamFixture::new(StreamEnding::Done).await;
+    let mut request = fixture.request();
+    request.model = "recipe:r".into();
+    fixture.call::<_, ()>(&request).await.unwrap();
+    assert_eq!(
+        *fixture.store.reserved.lock(),
+        [("fixture".to_owned(), WEIGHTS.to_owned())]
+    );
+    assert_eq!(fixture.backend.builds.lock()[0].model, WEIGHTS);
+
+    // Narrowed to the recipe's id alone, the sender is refused before anything is built.
+    let binding = key(fixture.host, fixture.peer);
+    let revision = fixture.store.grant(&binding).await.unwrap().revision;
+    fixture
+        .store
+        .replace_grant(&binding, revision, custom("fixture", &["recipe:r"]))
+        .await
+        .unwrap();
+    let mut again = fixture.request();
+    again.model = "recipe:r".into();
+    assert_eq!(
+        code(fixture.call::<_, ()>(&again).await.unwrap_err()),
+        "mesh_access_denied"
+    );
+    assert_eq!(fixture.backend.builds.lock().len(), 1);
+}
+
+/// A pass names the recipe, so it covers what the recipe runs when the request arrives, within
+/// the issuer's grant and quotas.
+#[tokio::test]
+async fn a_pass_for_a_recipe_follows_an_edit_of_the_recipe_within_the_issuers_grant() {
+    const EDITED: &str = "hf:o/q:m.gguf";
+    let (router, host, peer, _catalog, provider, backend, store, _actor) =
+        recipe_host(PeerGrant::None).await;
+    let issuer = libp2p::identity::Keypair::generate_ed25519();
+    let issuer_key = key(host, issuer.public().to_peer_id());
+    let granted = store
+        .replace_grant(&issuer_key, Uuid::nil(), custom("fixture", &[WEIGHTS]))
+        .await
+        .unwrap();
+    let pass = ModelPass::issue_now(
+        &issuer,
+        crate::model_pass::ModelPassClaim {
+            audience: &peer.to_string(),
+            model_node: &host.to_string(),
+            provider: "fixture",
+            model: "recipe:r",
+            session_id: "fixture-session",
+        },
+    )
+    .unwrap();
+    let send = || async {
+        let mut chat = recipe_chat("recipe:r", None);
+        chat.request.pass = Some(pass.clone());
+        ask::<ProviderHostActor, _, ProviderChatResponse, RemoteProviderHostError>(
+            &router, peer, provider, &chat,
+        )
+        .await
+    };
+    send().await.expect("the recipe the pass was signed for");
+
+    *backend.retargeted.lock() = Some(EDITED.into());
+    assert_eq!(
+        code(send().await.unwrap_err()),
+        "mesh_access_denied",
+        "the issuer's grant does not cover the new weights"
+    );
+    assert_eq!(backend.builds.lock().len(), 1);
+
+    store
+        .replace_grant(
+            &issuer_key,
+            granted.revision,
+            custom("fixture", &[WEIGHTS, EDITED]),
+        )
+        .await
+        .unwrap();
+    send().await.expect("the same pass, within the new grant");
+    assert_eq!(
+        *store.reserved.lock(),
+        [WEIGHTS, EDITED].map(|model| ("fixture".to_owned(), model.to_owned())),
+        "each request is counted against the weights it ran"
+    );
 }

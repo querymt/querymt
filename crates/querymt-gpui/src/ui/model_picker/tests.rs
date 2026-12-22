@@ -1444,9 +1444,10 @@ fn facts(cx: &mut TestAppContext, rig: &Rig, model_id: &str) -> super::recipes::
             .iter()
             .find(|m| m.id == model_id)
             .expect("a recipe row");
-        (store.recipe_provider_count("test-agent", &info.id) > 1).then(|| model.provider.clone())
+        (store.recipe_provider_count("test-agent", &info.id, model.node_id.as_deref()) > 1)
+            .then(|| model.provider.clone())
     });
-    super::recipes::row_facts(&info, &state, provider.as_deref())
+    super::recipes::row_facts(&info, &state, provider.as_deref(), None)
 }
 
 /// The model new sessions are given (what a pick in the Start page's picker sets).
@@ -1496,6 +1497,17 @@ fn has_element(cx: &mut TestAppContext, rig: &Rig, id: &'static str) -> bool {
     VisualTestContext::from_window(rig.handle, cx)
         .debug_bounds(id)
         .is_some()
+}
+
+/// Click the button of the entry `entry` on the Recipes group's row of the entry `row`.
+fn click_variant(cx: &mut TestAppContext, rig: &Rig, row: &str, entry: &str) {
+    let id = crate::ui::kit::keyed("recipe-variant-button", format!("Recipes:{row}:{entry}"));
+    cx.update_window(rig.handle, |_, window, cx| {
+        window.render_frame(cx);
+        window.click(id, cx);
+    })
+    .unwrap();
+    cx.run_until_parked();
 }
 
 const QWEN: &str = "llama_cpp/recipe:qwen4";
@@ -1735,19 +1747,89 @@ mod recipes {
         assert!(listed(cx, &rig).iter().any(|id| id == VARIANT));
     }
 
-    /// The Recipes group has one row per recipe, not per variant.
+    const PLAIN: &str = "llama_cpp/recipe:qwen38";
+
+    /// A ready recipe with the variant "No thinking".
+    fn with_variant() -> Vec<serde_json::Value> {
+        vec![
+            recipe_entry("qwen38", "Qwen3.8", "ready", "yes", json!({})),
+            variant_entry("qwen38", "Qwen3.8", "no-thinking", "No thinking", "ready"),
+        ]
+    }
+
+    /// The Recipes group has one row per recipe, and its buttons pick a variant.
     #[gpui_kit::test]
-    fn recipes_group_has_no_variant_rows(cx: &mut TestAppContext) {
-        let rig = rig(
-            cx,
-            0,
-            Page::Start,
-            with_recipes(vec![
-                recipe_entry("qwen38", "Qwen3.8", "ready", "yes", json!({})),
-                variant_entry("qwen38", "Qwen3.8", "no-thinking", "No thinking", "ready"),
-            ]),
-        );
-        assert!(!listed(cx, &rig).iter().any(|id| id == VARIANT));
+    fn a_variant_is_picked_on_the_recipes_row(cx: &mut TestAppContext) {
+        let rig = rig(cx, 0, Page::Start, with_recipes(with_variant()));
+        let ids = listed(cx, &rig);
+        assert!(ids.iter().any(|id| id == PLAIN));
+        assert!(!ids.iter().any(|id| id == VARIANT));
+        click_variant(cx, &rig, PLAIN, VARIANT);
+        assert_eq!(launch_choice(cx, &rig).as_deref(), Some(VARIANT));
+    }
+
+    /// The row of a recipe whose variant is chosen stands for that variant, with and
+    /// without a search that does not name one.
+    #[gpui_kit::test]
+    fn the_row_stands_for_the_chosen_variant(cx: &mut TestAppContext) {
+        let rig = rig_with(cx, 0, Page::Session, with_recipes(with_variant()), |view| {
+            view.model = Some(VARIANT.into())
+        });
+        let of_recipe = |cx: &mut TestAppContext| {
+            let mut ids = listed(cx, &rig);
+            ids.retain(|id| id.contains("recipe:qwen38"));
+            ids
+        };
+        assert_eq!(of_recipe(cx), [VARIANT]);
+        search(cx, &rig, "qwen3.8");
+        assert_eq!(of_recipe(cx), [VARIANT]);
+    }
+
+    /// A variant picked before, but not chosen now, is a Recent row of the recipe as written.
+    #[gpui_kit::test]
+    fn a_recent_variant_does_not_stand_for_the_recipe(cx: &mut TestAppContext) {
+        let rig = rig(cx, 0, Page::Start, |store| {
+            with_recipes(with_variant())(store);
+            store
+                .prefs_mut()
+                .recent_models
+                .insert("test-agent".into(), vec![VARIANT.into()]);
+        });
+        let recent = picker(cx, &rig).read_with(cx, |p, cx| {
+            let mut rows = p.pickable(cx);
+            rows.retain(|r| r.recent && r.key.contains("recipe:"));
+            rows.into_iter().map(|r| r.key).collect::<Vec<_>>()
+        });
+        assert_eq!(recent, [PLAIN]);
+    }
+
+    /// A button of a variant the provider does not support does nothing, and does not pick
+    /// the row.
+    #[gpui_kit::test]
+    fn an_unsupported_variant_is_not_picked(cx: &mut TestAppContext) {
+        let mut entries = with_variant();
+        entries[1]["recipe"]["support"] = json!("unsupported");
+        let rig = rig(cx, 0, Page::Start, with_recipes(entries));
+        click_variant(cx, &rig, PLAIN, VARIANT);
+        assert_eq!(launch_choice(cx, &rig), None);
+    }
+
+    /// Variants beyond the fourth are behind "N more", which opens the details.
+    #[gpui_kit::test]
+    fn many_variants_are_behind_more(cx: &mut TestAppContext) {
+        let mut entries = with_variant();
+        for n in 2..=6 {
+            let id = format!("v{n}");
+            entries.push(variant_entry("qwen38", "Qwen3.8", &id, &id, "ready"));
+        }
+        let rig = rig(cx, 0, Page::Start, with_recipes(entries));
+        let more = crate::ui::kit::keyed("recipe-variants-more", format!("Recipes:{PLAIN}"));
+        cx.update_window(rig.handle, |_, window, cx| {
+            window.render_frame(cx);
+            window.click(more, cx);
+        })
+        .unwrap();
+        assert!(picker(cx, &rig).read_with(cx, |p, _| p.details_shown()));
     }
 
     #[gpui_kit::test]
@@ -2903,6 +2985,73 @@ mod recipe_preview {
         assert!(is_open(cx, &rig));
     }
 
+    /// The answer to an "Add" the user walked away from saves the recipe but does not act on
+    /// it, whether the picker was closed or now chooses for something else.
+    #[gpui_kit::test]
+    fn late_add_answer_does_not_act(cx: &mut TestAppContext) {
+        let left: [fn(
+            &mut super::super::ModelPicker,
+            &mut gpui_kit::Context<super::super::ModelPicker>,
+        ); 2] = [
+            |p, cx| {
+                assert!(p.close(cx));
+            },
+            |p, _| {
+                p.set_target(Some(super::super::Target::Launch {
+                    agent: "test-agent".into(),
+                    local: true,
+                    mode: Some("another".into()),
+                    delegate: None,
+                }));
+            },
+        ];
+        for leave in left {
+            let rig = rig(cx, 0, Page::Start, with_recipes(vec![]));
+            read(cx, &rig, URL, Ok(answer("qwen4", "missing", json!({}))));
+            keys(cx, &rig, "enter");
+            let add = sent(&rig, "recipes/add").expect("the recipe is saved");
+            picker(cx, &rig).update(cx, leave);
+            // Answered before a frame aims the picker at the page's target again.
+            reply(cx, &rig, &add, json!({"id": "qwen4"}));
+            let requests = all_sent(&rig);
+            let asked = |method: &str| requests.iter().any(|r| r.contains(method));
+            assert!(asked("querymt/models"), "the list is read");
+            assert!(!asked("recipes/download"), "nothing starts");
+            assert!(launch_choice(cx, &rig).is_none(), "nothing is picked");
+            if is_open(cx, &rig) {
+                assert!(!ready_preview(cx, &rig).adding, "Enter works again");
+            }
+        }
+    }
+
+    /// An "Add" that fails after the picker went on to choose for something else says so in the
+    /// preview, which is still shown.
+    #[gpui_kit::test]
+    fn late_add_failure_is_shown(cx: &mut TestAppContext) {
+        let rig = rig(cx, 0, Page::Start, with_recipes(vec![]));
+        read(cx, &rig, URL, Ok(answer("qwen4", "missing", json!({}))));
+        keys(cx, &rig, "enter");
+        let add = sent(&rig, "recipes/add").expect("the recipe is sent");
+        picker(cx, &rig).update(cx, |p, _| {
+            p.set_target(Some(super::super::Target::Launch {
+                agent: "test-agent".into(),
+                local: true,
+                mode: Some("another".into()),
+                delegate: None,
+            }));
+        });
+        reply_error(
+            cx,
+            &rig,
+            &add,
+            json!({"error": "recipe_changed", "message": "changed"}),
+        );
+        assert!(matches!(
+            preview_state(cx, &rig),
+            Some(super::super::recipes::PreviewState::Failed(_))
+        ));
+    }
+
     /// The highlight the user moves with the mouse before the new row is listed stays
     /// where the user put it.
     #[gpui_kit::test]
@@ -3190,8 +3339,8 @@ mod recipe_details {
     fn lines(cx: &mut TestAppContext, rig: &Rig) -> Vec<(&'static str, String)> {
         picker(cx, rig).read_with(cx, |p, _| {
             match &p.recipe_ui.details.as_ref().unwrap().state {
-                super::super::recipes::DetailsState::Ready(v) => {
-                    super::super::recipes::details_lines(v)
+                super::super::details::DetailsState::Ready(v) => {
+                    super::super::details::details_lines(v)
                 }
                 other => panic!("details not read: {other:?}"),
             }
@@ -3266,11 +3415,11 @@ mod recipe_details {
         );
         let lines = picker(cx, &rig).read_with(cx, |p, cx| {
             let details = p.recipe_ui.details.as_ref().unwrap();
-            let super::super::recipes::DetailsState::Ready(v) = &details.state else {
+            let super::super::details::DetailsState::Ready(v) = &details.state else {
                 panic!("details not read");
             };
             let (model, info) = p.recipe_of_key(&details.key, cx).unwrap();
-            super::super::recipes::provider_lines(v, Some(&model.provider), info.pin.as_ref())
+            super::super::details::provider_lines(v, Some(&model.provider), info.pin.as_ref())
         });
         assert!(
             lines.contains(&("Provider type", "llama_cpp+club3090".to_string())),
@@ -3308,11 +3457,119 @@ mod recipe_details {
             ),
         );
         keys(cx, &rig, "down");
-        let row = picker(cx, &rig).read_with(cx, |p, _| p.recipe_ui.details.as_ref().unwrap().row);
-        assert_eq!(row, 1, "on the variant");
+        let variant = picker(cx, &rig).read_with(cx, |p, _| {
+            p.recipe_ui.details.as_ref().unwrap().variant.clone()
+        });
+        assert_eq!(variant.as_deref(), Some("no-thinking"), "on the variant");
         keys(cx, &rig, "enter");
         assert_eq!(launch_choice(cx, &rig).as_deref(), Some(VARIANT));
         assert!(!is_open(cx, &rig));
+    }
+
+    fn two_variants(order: [&str; 2]) -> serde_json::Value {
+        let variants = order.map(|id| json!({"id": id, "name": id, "sets": {}}));
+        get(
+            "saved",
+            json!({"id": "qwen38", "title": "Qwen3.8", "model": {}, "variants": variants}),
+        )
+    }
+
+    /// The row shown is the one picked, also when the model list has the variants in another
+    /// order than the document.
+    #[gpui_kit::test]
+    fn the_variant_picked_is_the_one_shown(cx: &mut TestAppContext) {
+        let rig = rig(
+            cx,
+            0,
+            Page::Start,
+            with_recipes(vec![
+                recipe_entry("qwen38", "Qwen3.8", "ready", "yes", json!({})),
+                variant_entry("qwen38", "Qwen3.8", "fast", "fast", "ready"),
+                variant_entry("qwen38", "Qwen3.8", "no-thinking", "no-thinking", "ready"),
+            ]),
+        );
+        let document = two_variants(["no-thinking", "fast"]);
+        open(cx, &rig, "llama_cpp/recipe:qwen38", document);
+        keys(cx, &rig, "down enter");
+        assert_eq!(launch_choice(cx, &rig).as_deref(), Some(VARIANT));
+    }
+
+    /// Enter on a variant the model list no longer has picks nothing, not the recipe itself.
+    #[gpui_kit::test]
+    fn a_variant_that_is_gone_is_not_picked(cx: &mut TestAppContext) {
+        let rig = rig(
+            cx,
+            0,
+            Page::Start,
+            with_recipes(vec![
+                recipe_entry("qwen38", "Qwen3.8", "ready", "yes", json!({})),
+                variant_entry("qwen38", "Qwen3.8", "no-thinking", "No thinking", "ready"),
+            ]),
+        );
+        let document = two_variants(["no-thinking", "fast"]);
+        open(cx, &rig, "llama_cpp/recipe:qwen38", document);
+        keys(cx, &rig, "down");
+        rig.app.update(cx, |app, cx| {
+            app.store.update(cx, |s, _| {
+                s.runtime_mut_for_test("test-agent")
+                    .models_state
+                    .models
+                    .retain(|m| m.key() != VARIANT);
+            })
+        });
+        keys(cx, &rig, "enter");
+        assert_eq!(launch_choice(cx, &rig), None);
+        assert!(is_open(cx, &rig));
+    }
+
+    /// An answer for details that were left does not change those opened since, also of the
+    /// same recipe; a removal still reads the models again.
+    #[gpui_kit::test]
+    fn late_answers_leave_newer_details_alone(cx: &mut TestAppContext) {
+        let document = || {
+            get(
+                "saved",
+                json!({"id": "qwen4", "title": "Qwen4", "model": {}, "variants": []}),
+            )
+        };
+        let rig = rig(cx, 0, Page::Start, one_recipe());
+        let state = |cx: &mut TestAppContext| {
+            picker(cx, &rig).read_with(cx, |p, _| {
+                p.recipe_ui.details.as_ref().map(|d| d.state.clone())
+            })
+        };
+        let reopen = |cx: &mut TestAppContext| {
+            picker(cx, &rig).update(cx, |p, cx| {
+                p.leave_details(cx);
+                p.open_details(cx);
+            });
+            cx.run_until_parked();
+            sent(&rig, "recipes/get").expect("the recipe is read")
+        };
+        let loading = Some(super::super::details::DetailsState::Loading);
+        highlight(cx, &rig, QWEN);
+        secondary_key(cx, &rig, "i");
+        let first = sent(&rig, "recipes/get").expect("the recipe is read");
+        let second = reopen(cx);
+        reply(cx, &rig, &first, document());
+        assert_eq!(state(cx), loading, "the answer is for the first opening");
+        reply(cx, &rig, &second, document());
+        assert_ne!(state(cx), loading);
+
+        for ok in [false, true] {
+            picker(cx, &rig).update(cx, |p, cx| p.confirm_remove(cx));
+            cx.run_until_parked();
+            let remove = sent(&rig, "recipes/remove").expect("the recipe is removed");
+            let read = reopen(cx);
+            if ok {
+                reply(cx, &rig, &remove, json!({"removed": true}));
+                assert!(sent(&rig, "querymt/models").is_some(), "the list is read");
+            } else {
+                reply_error(cx, &rig, &remove, json!({"error": "x", "message": "no"}));
+            }
+            assert_eq!(state(cx), loading, "removed: {ok}");
+            reply(cx, &rig, &read, document());
+        }
     }
 
     #[gpui_kit::test]
@@ -3325,11 +3582,14 @@ mod recipe_details {
                     "sets": {"temperature": 0.7, "enable_thinking": false}}]}),
         );
         open(cx, &rig, QWEN, value.clone());
-        let rows = super::super::recipes::variant_changes(&value);
-        assert_eq!(rows[0].0, "The recipe as written");
-        assert_eq!(rows[1].0, "No thinking");
-        assert!(rows[1].1.contains("temperature = 0.7"), "{rows:?}");
-        assert!(rows[1].1.contains("enable_thinking = false"), "{rows:?}");
+        let rows = super::super::details::variant_changes(&value);
+        assert_eq!(rows[0].name, "The recipe as written");
+        assert_eq!(rows[1].name, "No thinking");
+        assert!(rows[1].changes.contains("temperature = 0.7"), "{rows:?}");
+        assert!(
+            rows[1].changes.contains("enable_thinking = false"),
+            "{rows:?}"
+        );
         // The picker shows the same rows from the agent's answer.
         assert!(picker(cx, &rig).read_with(cx, |p, _| p.details_shown()));
     }
@@ -3456,5 +3716,371 @@ mod recipe_details {
             lines.contains(&("Origin", "Catalog querymt".to_string())),
             "{lines:?}"
         );
+    }
+}
+
+// ---- a peer's recipes (add-peer-side-recipes, group 4) ---------------------------------
+
+mod peer_recipes {
+    use super::*;
+
+    const PEER: &str = "12D3KooWWorkstation";
+
+    /// The entry a peer's catalog gives for its recipe `id`: the peer's own state and fit, no
+    /// file, repository or size (`origin = "peer"`).
+    fn peer_entry(id: &str, title: &str, state: &str, fit: &str) -> serde_json::Value {
+        json!({
+            "id": format!("llama_cpp/recipe:{id}"), "label": title, "provider": "llama_cpp",
+            "model": format!("recipe:{id}"), "source": "recipe", "origin": "peer",
+            "node_id": PEER, "node_label": "workstation",
+            "recipe": {
+                "id": id, "title": title, "status": "production", "origin": "peer",
+                "fit": fit, "fit_reason": (fit == "no").then_some("needs 48 GB, the node has 16"),
+                "state": state, "caveat_count": 0, "model_file": "", "model_repo": "",
+                "provider_type": "llama_cpp", "support": "supported",
+            },
+        })
+    }
+
+    /// The agent lists `local` as its own models and `peer` as a node's.
+    fn with_peer(
+        local: Vec<serde_json::Value>,
+        peer: Vec<serde_json::Value>,
+    ) -> impl FnOnce(&mut AgentsStore) {
+        move |store| {
+            with_recipes(local)(store);
+            let rt = store.runtime_mut_for_test("test-agent");
+            rt.models_state
+                .models
+                .extend(peer.into_iter().map(|raw| StoreModel {
+                    id: raw["id"].as_str().unwrap().to_string(),
+                    label: raw["label"].as_str().unwrap().to_string(),
+                    provider: raw["provider"].as_str().unwrap().to_string(),
+                    model: raw["model"].as_str().unwrap().to_string(),
+                    node_id: raw["node_id"].as_str().map(str::to_string),
+                    node: None,
+                    context: None,
+                    modalities: Vec::new(),
+                    raw,
+                }));
+        }
+    }
+
+    fn peer_key() -> String {
+        crate::store::types::model::model_key(QWEN, Some(PEER))
+    }
+
+    fn listed_keys(cx: &mut TestAppContext, rig: &Rig) -> Vec<String> {
+        picker(cx, rig).read_with(cx, |picker, cx| {
+            picker
+                .groups(cx)
+                .into_iter()
+                .flat_map(|g| g.shown.into_iter().map(|m| m.key()))
+                .collect()
+        })
+    }
+
+    /// What the row of the peer's recipe says, and its action line.
+    fn peer_row(cx: &mut TestAppContext, rig: &Rig) -> (super::super::recipes::RowFacts, String) {
+        let key = peer_key();
+        rig.app.read_with(cx, |app, cx| {
+            let store = app.store.read(cx);
+            let model =
+                crate::store::types::model::find_model_exact(store.models("test-agent"), &key)
+                    .expect("the peer's row");
+            let info = model.recipe().expect("a recipe row");
+            let state = store.recipe_row_state("test-agent", &info);
+            let node = store.model_node_name("test-agent", model);
+            let facts = super::super::recipes::row_facts(&info, &state, None, node.as_deref());
+            let action = app
+                .model_picker
+                .read(cx)
+                .recipe_action(&info, node.as_deref(), cx);
+            (facts, action)
+        })
+    }
+
+    #[gpui_kit::test]
+    fn a_ready_peer_recipe_names_the_node_and_can_be_picked(cx: &mut TestAppContext) {
+        let rig = rig(
+            cx,
+            0,
+            Page::Start,
+            with_peer(vec![], vec![peer_entry("qwen4", "Qwen4", "ready", "yes")]),
+        );
+        let (facts, action) = peer_row(cx, &rig);
+        assert_eq!(facts.node.as_deref(), Some("workstation"));
+        assert_eq!(facts.state, None, "a ready recipe has no state to say");
+        assert_eq!(facts.title, "Qwen4");
+        assert_eq!(action, "Use");
+        highlight(cx, &rig, &peer_key());
+        keys(cx, &rig, "enter");
+        assert_eq!(launch_choice(cx, &rig), Some(peer_key()));
+        assert!(!is_open(cx, &rig));
+    }
+
+    #[gpui_kit::test]
+    fn the_same_id_here_and_on_a_peer_is_two_rows_and_each_picks_its_own(cx: &mut TestAppContext) {
+        let setup = || {
+            with_peer(
+                vec![recipe_entry("qwen4", "Qwen4", "ready", "yes", json!({}))],
+                vec![peer_entry("qwen4", "Qwen4", "ready", "yes")],
+            )
+        };
+        let rig = rig(cx, 0, Page::Start, setup());
+        let keys_listed = listed_keys(cx, &rig);
+        assert!(keys_listed.contains(&QWEN.to_string()), "{keys_listed:?}");
+        assert!(keys_listed.contains(&peer_key()), "{keys_listed:?}");
+        // The peer's row does not call the local one another provider of the recipe.
+        let count = rig.app.read_with(cx, |app, cx| {
+            app.store
+                .read(cx)
+                .recipe_provider_count("test-agent", "qwen4", None)
+        });
+        assert_eq!(count, 1);
+        highlight(cx, &rig, &peer_key());
+        keys(cx, &rig, "enter");
+        assert_eq!(
+            launch_choice(cx, &rig),
+            Some(peer_key()),
+            "the peer's, not ours"
+        );
+
+        let rig = self::rig(cx, 0, Page::Start, setup());
+        highlight(cx, &rig, QWEN);
+        keys(cx, &rig, "enter");
+        assert_eq!(
+            launch_choice(cx, &rig).as_deref(),
+            Some(QWEN),
+            "ours, not the peer's"
+        );
+    }
+
+    fn on_peer(id: &str) -> String {
+        crate::store::types::model::model_key(id, Some(PEER))
+    }
+
+    /// The peer's entry of the variant `fast` of its recipe `id`.
+    fn peer_variant(id: &str, title: &str, state: &str) -> serde_json::Value {
+        let mut entry = peer_entry(id, title, state, "yes");
+        entry["id"] = json!(format!("llama_cpp/recipe:{id}@fast"));
+        entry["model"] = json!(format!("recipe:{id}@fast"));
+        entry["recipe"]["variant"] = json!({"id": "fast", "name": "Fast"});
+        entry
+    }
+
+    /// A peer's recipe and its variants are one row, as ours are: its buttons pick a variant,
+    /// and do nothing when it is not ready there.
+    #[gpui_kit::test]
+    fn a_variant_of_a_peer_recipe_is_picked_on_its_row(cx: &mut TestAppContext) {
+        let rig = rig(
+            cx,
+            0,
+            Page::Start,
+            with_peer(
+                vec![
+                    recipe_entry("qwen4", "Qwen4", "ready", "yes", json!({})),
+                    variant_entry("qwen4", "Qwen4", "fast", "Fast", "ready"),
+                ],
+                vec![
+                    peer_entry("qwen4", "Qwen4", "ready", "yes"),
+                    peer_variant("qwen4", "Qwen4", "ready"),
+                    peer_entry("big", "Big", "missing", "yes"),
+                    peer_variant("big", "Big", "missing"),
+                ],
+            ),
+        );
+        let big = on_peer("llama_cpp/recipe:big");
+        let mut recipes = listed_keys(cx, &rig);
+        recipes.retain(|key| key.contains("recipe:"));
+        assert_eq!(recipes, [QWEN.to_string(), peer_key(), big.clone()]);
+        // Neither the button nor its row is picked.
+        click_variant(cx, &rig, &big, &on_peer("llama_cpp/recipe:big@fast"));
+        assert_eq!(launch_choice(cx, &rig), None);
+        let fast = on_peer("llama_cpp/recipe:qwen4@fast");
+        click_variant(cx, &rig, &peer_key(), &fast);
+        assert_eq!(launch_choice(cx, &rig), Some(fast));
+    }
+
+    /// Cmd/Ctrl+I on a peer's recipe lists its variants, without asking the agent for a
+    /// document that stays on the peer.
+    #[gpui_kit::test]
+    fn the_details_of_a_peer_recipe_pick_a_variant(cx: &mut TestAppContext) {
+        let rig = rig(
+            cx,
+            0,
+            Page::Start,
+            with_peer(
+                Vec::new(),
+                vec![
+                    peer_entry("qwen4", "Qwen4", "ready", "yes"),
+                    peer_variant("qwen4", "Qwen4", "ready"),
+                ],
+            ),
+        );
+        highlight(cx, &rig, &peer_key());
+        secondary_key(cx, &rig, "i");
+        assert!(picker(cx, &rig).read_with(cx, |p, _| p.details_shown()));
+        assert!(sent(&rig, "recipes/get").is_none());
+        keys(cx, &rig, "down enter");
+        assert_eq!(
+            launch_choice(cx, &rig),
+            Some(on_peer("llama_cpp/recipe:qwen4@fast"))
+        );
+    }
+
+    /// The details of our recipe have only our rows: a variant that only the peer's recipe of
+    /// the same id has is not one of them.
+    #[gpui_kit::test]
+    fn the_details_of_our_recipe_leave_out_the_peers_variants(cx: &mut TestAppContext) {
+        let mut variant = peer_entry("qwen4", "Qwen4 (Fast)", "ready", "yes");
+        variant["id"] = json!("llama_cpp/recipe:qwen4@fast");
+        variant["model"] = json!("recipe:qwen4@fast");
+        variant["recipe"]["variant"] = json!({"id": "fast", "name": "Fast"});
+        let rig = rig(
+            cx,
+            0,
+            Page::Start,
+            with_peer(
+                vec![recipe_entry("qwen4", "Qwen4", "ready", "yes", json!({}))],
+                vec![peer_entry("qwen4", "Qwen4", "ready", "yes"), variant],
+            ),
+        );
+        highlight(cx, &rig, QWEN);
+        secondary_key(cx, &rig, "i");
+        picker(cx, &rig).update(cx, |p, cx| {
+            assert!(p.details_shown());
+            p.move_details_row(true, cx);
+            p.pick_details_row(cx);
+        });
+        assert_eq!(launch_choice(cx, &rig).as_deref(), Some(QWEN));
+    }
+
+    #[gpui_kit::test]
+    fn a_peer_recipe_that_is_not_ready_says_where_and_does_nothing(cx: &mut TestAppContext) {
+        let rig = rig(
+            cx,
+            0,
+            Page::Start,
+            with_peer(
+                // The same id is downloading here: it says nothing about the peer's.
+                vec![recipe_entry(
+                    "qwen4",
+                    "Qwen4",
+                    "downloading",
+                    "yes",
+                    json!({}),
+                )],
+                vec![peer_entry("qwen4", "Qwen4", "missing", "yes")],
+            ),
+        );
+        let (facts, action) = peer_row(cx, &rig);
+        assert_eq!(
+            facts.state.as_deref(),
+            Some("Not downloaded on workstation")
+        );
+        assert_eq!(action, "Not downloaded on workstation");
+        assert_eq!(facts.progress, None, "no download of ours is shown on it");
+        let _ = all_sent(&rig);
+        // Enter, a click's path (`pick`) and the cancel and details keys change nothing.
+        highlight(cx, &rig, &peer_key());
+        picker(cx, &rig).update(cx, |p, _| p.recipe_ui.details_allowed.set(true));
+        keys(cx, &rig, "enter");
+        picker(cx, &rig).update(cx, |p, cx| p.pick(peer_key(), cx));
+        secondary_key(cx, &rig, "backspace");
+        secondary_key(cx, &rig, "i");
+        assert_eq!(launch_choice(cx, &rig), None, "not selectable");
+        assert!(is_open(cx, &rig), "the picker stays open");
+        assert!(
+            !picker(cx, &rig).read_with(cx, |p, _| p.details_shown()),
+            "no details"
+        );
+        let requests = all_sent(&rig);
+        assert!(
+            requests.iter().all(|r| {
+                ![
+                    "recipes/download",
+                    "recipes/cancelDownload",
+                    "trustProvider",
+                    "recipes/get",
+                ]
+                .iter()
+                .any(|m| r.contains(m))
+            }),
+            "nothing is asked of the agent: {requests:?}"
+        );
+    }
+
+    #[gpui_kit::test]
+    fn a_peer_recipe_that_does_not_fit_says_so_with_the_peers_reason(cx: &mut TestAppContext) {
+        let rig = rig(
+            cx,
+            0,
+            Page::Start,
+            with_peer(vec![], vec![peer_entry("qwen4", "Qwen4", "missing", "no")]),
+        );
+        assert!(
+            listed_keys(cx, &rig).contains(&peer_key()),
+            "shown, with the reason"
+        );
+        let (facts, _) = peer_row(cx, &rig);
+        assert_eq!(
+            facts.fit_reason.as_deref(),
+            Some("Does not fit: needs 48 GB, the node has 16")
+        );
+        assert_eq!(
+            facts.state.as_deref(),
+            Some("Not downloaded on workstation")
+        );
+    }
+
+    #[gpui_kit::test]
+    fn an_unsupported_peer_recipe_is_not_picked(cx: &mut TestAppContext) {
+        let mut entry = peer_entry("qwen4", "Qwen4", "ready", "yes");
+        entry["recipe"]["support"] = json!("unsupported");
+        entry["recipe"]["support_reason"] = json!("the provider does not accept `dspark_window`");
+        let rig = rig(cx, 0, Page::Start, with_peer(vec![], vec![entry]));
+        highlight(cx, &rig, &peer_key());
+        keys(cx, &rig, "enter");
+        assert_eq!(launch_choice(cx, &rig), None);
+    }
+
+    /// 4.3: the rows in the light and the dark theme at the window's minimum size (900 x 560).
+    #[gpui_kit::test]
+    fn peer_rows_render_in_both_themes_at_the_minimum_window_size(cx: &mut TestAppContext) {
+        let rig = rig(
+            cx,
+            0,
+            Page::Start,
+            with_peer(
+                vec![],
+                vec![
+                    peer_entry("qwen4", "Qwen4", "ready", "yes"),
+                    peer_entry("gemma4", "Gemma4", "missing", "no"),
+                ],
+            ),
+        );
+        for dark in [true, false] {
+            cx.update(|cx| {
+                crate::theme::apply(crate::theme::Appearance::builtin(dark), cx);
+            });
+            cx.update_window(rig.handle, |_, window, cx| {
+                window.resize(gpui::size(gpui::px(900.), gpui::px(560.)));
+                window.render_frame(cx);
+            })
+            .unwrap();
+            assert!(is_open(cx, &rig));
+            // Both peer recipes are drawn with the node's name, the blocked one too.
+            let mut vcx = gpui::VisualTestContext::from_window(rig.handle, cx);
+            for model in ["qwen4", "gemma4"] {
+                let key = peer_key().replace("qwen4", model);
+                let selector: &'static str =
+                    Box::leak(format!("recipe-node:{key}:on workstation").into_boxed_str());
+                let drawn = vcx
+                    .debug_bounds(selector)
+                    .is_some_and(|b| b.size.width > gpui::px(0.));
+                assert!(drawn, "{key} is drawn with its node (dark: {dark})");
+            }
+        }
     }
 }

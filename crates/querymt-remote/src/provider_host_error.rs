@@ -1,4 +1,4 @@
-use querymt::error::{LLMError, LLMErrorPayload};
+use querymt::error::{LLMError, LLMErrorPayload, ProviderErrorKind, ProviderFailure};
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
@@ -38,6 +38,25 @@ impl RemoteProviderHostError {
         }
     }
 
+    /// A recipe of the serving node that cannot be used: `code` is the failure's name
+    /// (`recipe_unknown`, `recipe_variant_unknown`, `recipe_not_downloaded`,
+    /// `recipe_not_supported`, `provider_not_trusted`, ...), `detail` what the failure says of
+    /// it (the variants, the option, the missing bytes).
+    ///
+    /// It travels as an ordinary provider failure, whose `code` names it and whose
+    /// `error_type` carries `detail` as JSON, so that a node that does not know recipes reads
+    /// it as any other refusal of the request.
+    pub fn recipe(
+        code: impl Into<String>,
+        message: impl Into<String>,
+        detail: &serde_json::Value,
+    ) -> Self {
+        let failure = ProviderFailure::new(ProviderErrorKind::InvalidRequest, message)
+            .with_code(Some(code.into()))
+            .with_error_type(Some(detail.to_string()));
+        Self::provider_chat("resolve_model", &LLMError::from(failure))
+    }
+
     /// Recover the structured payload without any parsing step, so the original
     /// provider error can never be discarded or replaced by a serde complaint.
     pub fn to_payload(&self) -> LLMErrorPayload {
@@ -48,10 +67,69 @@ impl RemoteProviderHostError {
     }
 }
 
+/// A recipe failure of the serving node, read back from an error of a chat request.
+#[derive(Debug, Clone, PartialEq)]
+pub struct PeerRecipeFailure {
+    pub code: String,
+    pub message: String,
+    /// What the failure says of the recipe; a JSON object.
+    pub detail: serde_json::Value,
+}
+
+/// The recipe failure `error` carries, when it is one [`RemoteProviderHostError::recipe`]
+/// made. A failure with another code, or without detail, is not one.
+pub fn peer_recipe_failure(error: &LLMError) -> Option<PeerRecipeFailure> {
+    const CODES: [&str; 6] = [
+        "recipe_unknown",
+        "recipe_variant_unknown",
+        "recipe_not_downloaded",
+        "recipe_not_supported",
+        "recipe_provider_mismatch",
+        "provider_not_trusted",
+    ];
+    let LLMError::ProviderResponseError(failure) = error else {
+        return None;
+    };
+    let code = failure
+        .code()
+        .filter(|code| CODES.contains(code) || *code == "provider_unavailable")?;
+    let detail = failure
+        .error_type()
+        .and_then(|detail| serde_json::from_str::<serde_json::Value>(detail).ok())
+        .filter(serde_json::Value::is_object)?;
+    Some(PeerRecipeFailure {
+        code: code.to_owned(),
+        message: failure.message().to_owned(),
+        detail,
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
-    use querymt::error::{ProviderErrorKind, ProviderFailure};
+
+    #[test]
+    fn a_recipe_failure_keeps_its_code_message_and_detail_across_the_wire() {
+        let detail = serde_json::json!({"recipe": "r", "variants": ["fast"]});
+        let sent =
+            RemoteProviderHostError::recipe("recipe_variant_unknown", "no variant `x`", &detail);
+        let encoded = rmp_serde::to_vec_named(&sent).unwrap();
+        let received: RemoteProviderHostError = rmp_serde::from_slice(&encoded).unwrap();
+        let error = LLMError::from_payload(received.to_payload());
+        let failure = peer_recipe_failure(&error).expect("a recipe failure");
+        assert_eq!(failure.code, "recipe_variant_unknown");
+        assert_eq!(failure.message, "no variant `x`");
+        assert_eq!(failure.detail, detail);
+    }
+
+    #[test]
+    fn other_provider_failures_are_not_recipe_failures() {
+        let other = LLMError::from(
+            ProviderFailure::new(ProviderErrorKind::InvalidRequest, "nope")
+                .with_code(Some("mesh_access_denied".into())),
+        );
+        assert_eq!(peer_recipe_failure(&other), None);
+    }
 
     #[test]
     fn provider_chat_preserves_original_payload_verbatim() {

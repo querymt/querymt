@@ -3080,7 +3080,8 @@ mod peer_delegate_models {
             &self,
             _: querymt_agent_kernel::extension::RefreshBudget,
         ) -> Option<querymt_agent_kernel::extension::SourceRefresh> {
-            let mut model = querymt_agent_kernel::extension::SourcedModel::local("peer", "big");
+            let mut model =
+                querymt_agent_protocol_types::models::ModelEntry::catalog("peer", "big");
             model.node_id = Some("peer-node".to_string());
             Some(querymt_agent_kernel::extension::SourceRefresh::of(
                 0,

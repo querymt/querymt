@@ -27,10 +27,6 @@ pub trait ProviderRoute: Send + Sync + 'static {
     /// Whether the node takes part in a mesh now.
     fn has_mesh(&self) -> bool;
 
-    /// Whether a provider missing locally may be looked up on the mesh. The
-    /// kernel keys its provider cache on the answer.
-    fn fallback_enabled(&self) -> bool;
-
     /// Builds the provider of `request` on the node it names
     /// (`request.provider_node_id`), which is not this one. `None`: the port
     /// does not route (the kernel then builds locally).
@@ -47,6 +43,33 @@ pub trait ProviderRoute: Send + Sync + 'static {
         request: &ProviderRequest<'_>,
         local_error: &LLMError,
     ) -> Option<SessionResult<ProviderSnapshot>>;
+
+    /// Checks, before a session is set to it, that the recipe `model` (`recipe:<id>[@<variant>]`)
+    /// is one `node` offers for `provider` and can run now. The peer decides: its catalog is
+    /// asked afresh for this selection, and what it says of the recipe is what counts. Nothing is
+    /// downloaded or changed on the peer.
+    ///
+    /// # Errors
+    ///
+    /// The error a local selection of the recipe gives (`recipe_unknown`,
+    /// `recipe_variant_unknown`, `recipe_not_downloaded`, `recipe_not_supported`), naming the
+    /// node. The default, for a port that does not reach the peers' recipes, refuses with
+    /// `recipe_unknown`.
+    async fn check_peer_recipe(
+        &self,
+        node: &str,
+        _provider: &str,
+        model: &str,
+    ) -> Result<(), AgentError> {
+        Err(AgentError::ModelSelectionRejected {
+            message: format!("node `{node}` offers no recipe `{model}`"),
+            data: serde_json::json!({
+                "error": "recipe_unknown",
+                "recipe": model.strip_prefix("recipe:").unwrap_or(model),
+                "node": node,
+            }),
+        })
+    }
 
     /// The principal of the peer that a schedule or a delegation stored as
     /// its origin (`host` is this node's identity at the time, `peer` the

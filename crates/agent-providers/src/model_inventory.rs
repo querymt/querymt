@@ -11,7 +11,7 @@ use tokio::sync::{Mutex, broadcast, watch};
 use crate::model_registry::{LocalCatalog, ModelEntry, enumerate_local_catalog};
 use querymt_agent_kernel::agent::agent_config::KernelContext;
 pub use querymt_agent_kernel::extension::RemoteModelAvailability;
-use querymt_agent_kernel::extension::{ModelSource, RefreshBudget, SourcedModel};
+use querymt_agent_kernel::extension::{ModelSource, RefreshBudget};
 
 /// Metadata about the current snapshot
 #[derive(Debug, Clone)]
@@ -213,24 +213,6 @@ struct RemoteSnapshotUpdate {
     epochs: Vec<(Arc<dyn ModelSource>, u64)>,
 }
 
-/// The list entry of a model a source offers.
-fn entry_of(model: SourcedModel) -> ModelEntry {
-    ModelEntry {
-        id: model.id,
-        label: model.label,
-        source: model.source,
-        provider: model.provider,
-        model: model.model,
-        node_id: model.node_id,
-        node_label: model.node_label,
-        family: model.family,
-        quant: model.quant,
-        recipe: None,
-        default_recipe: None,
-        takes_recipes: false,
-    }
-}
-
 /// Main inventory service for non-blocking model listing.
 ///
 /// Uses shared interior state via `Arc<ModelInventoryInner>` so that all clones
@@ -318,6 +300,18 @@ impl ModelInventory {
 
     pub fn local_snapshot_entries_blocking(&self) -> Vec<ModelEntry> {
         self.inner.local_snapshot.load().models.clone()
+    }
+
+    /// The recipes this node offers its peers, of the last local refresh. Refreshed with the
+    /// local models: on a recipe added or removed and when a download ends or is cancelled,
+    /// through `invalidate_local`.
+    pub fn local_recipe_offers_blocking(&self) -> Vec<crate::model_registry::RecipeOffer> {
+        self.inner.local_snapshot.load().recipe_offers.clone()
+    }
+
+    /// The agent configuration this inventory lists the models of.
+    pub(crate) fn kernel_config(&self) -> &Arc<KernelContext> {
+        &self.inner.config
     }
 
     /// Get current model snapshot immediately (never blocks).
@@ -503,9 +497,9 @@ impl ModelInventory {
         handle
     }
 
-    /// Invalidate local cache and trigger refresh
+    /// Mark local data stale and refresh without hiding the last-known-good catalog: peers are
+    /// served from it, and an empty one would refuse them every model until the refresh ends.
     pub async fn invalidate_local(&self) {
-        self.store_local(LocalCatalog::default());
         {
             let mut state = self.inner.refresh_state.lock().await;
             state.local_updated_at = None;
@@ -793,10 +787,7 @@ impl ModelInventory {
             update.node_count += refresh.node_count;
             update.incomplete |= !refresh.complete;
             update.snapshot.availability.extend(refresh.availability);
-            update
-                .snapshot
-                .models
-                .extend(refresh.models.into_iter().map(entry_of));
+            update.snapshot.models.extend(refresh.models);
         }
         tracing::Span::current().record("timeout_count", update.timeout_count);
         tracing::Span::current().record("node_count", update.node_count);
@@ -1485,6 +1476,28 @@ mod tests {
         let (_, models, meta) = inventory.refresh_snapshot(true).await;
         assert_eq!(models.len(), 1);
         assert!(meta.provider_errors.is_empty());
+    }
+
+    /// Peers are served from the local snapshot, so it stays until the refresh replaces it.
+    #[tokio::test]
+    async fn invalidating_the_local_models_keeps_the_last_ones_until_the_refresh_ends() {
+        let (config, fixture, _dir) = catalog_fixture::CatalogFixture::config().await;
+        let inventory = ModelInventory::new(config);
+        inventory.refresh_snapshot(true).await;
+        let ids = || -> Vec<String> {
+            let models = inventory.local_snapshot_entries_blocking();
+            models.into_iter().map(|entry| entry.id).collect()
+        };
+        let before = ids();
+        assert_eq!(before.len(), 1);
+        let (captured, release) = fixture.pause_next_listing();
+        fixture.set_models(&["new-model"]);
+        inventory.invalidate_local().await;
+        captured.await.unwrap();
+        assert_eq!(ids(), before);
+        release.send(()).unwrap();
+        inventory.refresh_snapshot(true).await;
+        assert_eq!(ids(), ["fixture/new-model"]);
     }
 
     #[tokio::test]

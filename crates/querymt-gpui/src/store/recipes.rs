@@ -107,6 +107,13 @@ impl RecipeInfo {
         })
     }
 
+    /// A recipe another mesh node holds (`origin = "peer"`): the node's own state and fit, as it
+    /// sent them. The row is read-only here: nothing is downloaded, trusted or changed on that
+    /// node, and no file, repository or size is known.
+    pub fn is_peer(&self) -> bool {
+        self.origin == "peer"
+    }
+
     /// The provider's build does not support the recipe: the row has no action.
     pub fn unsupported(&self) -> bool {
         self.support == "unsupported"
@@ -329,10 +336,19 @@ impl AgentsStore {
 
     /// How many providers list the recipe `id`: its rows show the provider's name when more
     /// than one does.
-    pub(crate) fn recipe_provider_count(&self, agent: &str, id: &str) -> usize {
+    ///
+    /// Only the rows of one node are counted (`node_id`: `None` for the agent's own): the same
+    /// id on a peer is another recipe, not another provider of this one.
+    pub(crate) fn recipe_provider_count(
+        &self,
+        agent: &str,
+        id: &str,
+        node_id: Option<&str>,
+    ) -> usize {
         let mut providers: Vec<&str> = self
             .models(agent)
             .iter()
+            .filter(|m| m.node_id.as_deref() == node_id)
             .filter(|m| m.recipe().is_some_and(|r| r.id == id))
             .map(|m| m.provider.as_str())
             .collect();
@@ -358,6 +374,14 @@ impl AgentsStore {
 
     /// The state a recipe row shows.
     pub(crate) fn recipe_row_state(&self, agent: &str, info: &RecipeInfo) -> RowState {
+        // A peer's recipe is what the peer said: a download of this app, of a recipe with the
+        // same id on this node, says nothing about it.
+        if info.is_peer() {
+            return match info.state.as_str() {
+                "ready" => RowState::Ready,
+                _ => RowState::Missing,
+            };
+        }
         let own = self
             .runtime(agent)
             .and_then(|rt| rt.models_state.recipes.downloads.get(&info.id));

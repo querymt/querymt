@@ -3,7 +3,7 @@
 ## ADDED Requirements
 
 ### Requirement: Recipes group
-Without a search, the model picker SHALL list a "Recipes" group after "Recent" and before the provider groups, when the agent lists recipes. It SHALL hold one row per recipe and provider (not per variant): every recipe whose files are on disk, then recipes that are not downloaded and whose fit is not `no`, each part ordered by title. The group SHALL be cut and continued by a "more" line like a provider group. Without recipes there SHALL be no group.
+Without a search, the model picker SHALL list a "Recipes" group after "Recent" and before the provider groups, when the agent lists recipes. It SHALL hold one row per recipe and provider (not per variant; see "Variant buttons"): every recipe whose files are on disk, then recipes that are not downloaded, each part ordered by title. A recipe of this node that is not downloaded and whose fit is `no` SHALL be left out; a peer's recipe SHALL be listed whatever its fit. The group SHALL be cut and continued by a "more" line like a provider group. Without recipes there SHALL be no group.
 
 #### Scenario: Ready and downloadable recipes
 - **GIVEN** the agent lists a ready recipe "Qwen4 35B · 24 GB" and a not-downloaded recipe "Gemma 4 31B · 24 GB" that fits
@@ -26,7 +26,7 @@ Without a search, the model picker SHALL list a "Recipes" group after "Recent" a
 - **THEN** there is no "Recipes" group and the list is as before
 
 ### Requirement: Recipe rows
-A recipe row SHALL show the recipe's title, its model file name, and its state in words: nothing extra when ready, the download size when not downloaded ("14.4 GB", or "Not downloaded" when the size is unknown), and a progress bar with the percentage while downloading. It SHALL show a badge for status `experimental` ("Experimental") and `caveats` ("Caveats"), and the fit reason when the fit is `no`. A variant's row SHALL show the title followed by the variant's name.
+A recipe row SHALL show the recipe's title, its model file name, and its state in words: nothing extra when ready, the download size when not downloaded ("14.4 GB", or "Not downloaded" when the size is unknown), and a progress bar with the percentage while downloading. It SHALL show a badge for status `experimental` ("Experimental") and `caveats` ("Caveats"), and the fit reason when the fit is `no`. A row that stands for a variant SHALL mark that variant's button; its accessible name SHALL be the title followed by the variant's name.
 
 #### Scenario: Row of a recipe that is not downloaded
 - **GIVEN** an experimental recipe of 15,408,000,000 bytes that is not downloaded
@@ -40,7 +40,25 @@ A recipe row SHALL show the recipe's title, its model file name, and its state i
 #### Scenario: Row of a variant
 - **GIVEN** a session whose model is variant "No thinking" of "Qwen3.8 27B · 24 GB"
 - **WHEN** the user opens the model picker
-- **THEN** the current model's row reads "Qwen3.8 27B · 24 GB · No thinking"
+- **THEN** the current model's row reads "Qwen3.8 27B · 24 GB" with its "No thinking" button marked
+
+### Requirement: Variant buttons
+The row of a recipe with variants SHALL show a button for the recipe as written ("Default") and one for each variant. Activating a button SHALL do for that variant what activating a row does: pick it when the files are on disk, and start the download otherwise. For a peer's recipe that is not ready, activating a button SHALL do nothing. A variant the provider does not support SHALL have a disabled button, and activating it SHALL do nothing. A recipe SHALL be listed once per provider and node, also in "Recent" and in search. The row, and Enter on it, SHALL stand for the chosen variant when there is one, else for the recipe as written, else (when the provider does not support that) for the first variant it does. With more than four variants, a row in a picker with details SHALL show "N more…" for the rest, which opens the details.
+
+#### Scenario: Pick a variant on its row
+- **GIVEN** a ready recipe with variant "No thinking"
+- **WHEN** the user clicks "No thinking" on the recipe's row
+- **THEN** that variant becomes the chosen model
+
+#### Scenario: Unsupported variant
+- **GIVEN** a variant the provider does not support
+- **WHEN** the user clicks its button
+- **THEN** nothing is picked
+
+#### Scenario: Many variants
+- **GIVEN** a recipe with six variants in the main window's picker
+- **WHEN** the user chooses "2 more…"
+- **THEN** the details list the recipe and its six variants
 
 ### Requirement: Recipe rows name their provider
 When a recipe is listed under more than one provider, each of its rows SHALL show the provider's name, and picking a row SHALL choose the recipe on that provider. A recipe listed under one provider SHALL show no provider name.
@@ -97,7 +115,7 @@ A recipe row on a host-added provider whose artifact is not trusted SHALL show a
 - **THEN** the agent is asked to trust the artifact with confirmation, and the recipe's download starts
 
 ### Requirement: Enter on a recipe row
-Enter on a highlighted recipe row, like a click on it, SHALL do what the row's state allows: pick the recipe when it is ready, start its download when it is not downloaded, and nothing while it downloads. Starting a download SHALL keep the picker open with the highlight on the row. The picker SHALL name that action for the highlighted recipe row: "Use", "Download 14.4 GB" or "Downloading 43%".
+Enter on a highlighted recipe row, like a click on it, SHALL do what the row's state allows: pick the recipe when it is ready, start its download when it is not downloaded, and nothing while it downloads. On a peer's recipe that is not ready it SHALL do nothing. Starting a download SHALL keep the picker open with the highlight on the row. The picker SHALL name that action for the highlighted recipe row: "Use", "Download 14.4 GB" or "Downloading 43%".
 
 #### Scenario: Pick a ready recipe
 - **GIVEN** the highlight is on a ready recipe
@@ -174,7 +192,7 @@ When a download started from the picker completes or fails while the picker is c
 - **THEN** a notification names the recipe and the cause
 
 ### Requirement: Recipes in search
-The model search SHALL match a recipe by its title, id, model file name and repository, and SHALL list matching variants as rows of their own. While searching, recipes whose fit is `no` SHALL be listed too, with the fit reason.
+The model search SHALL match a recipe by its title, id, model file name and repository, and SHALL list each matching recipe once, standing for the matching variant when the search names one. While searching, recipes whose fit is `no` SHALL be listed too, with the fit reason.
 
 #### Scenario: Search by model file
 - **WHEN** the user searches `UD-IQ4_XS`
@@ -182,7 +200,7 @@ The model search SHALL match a recipe by its title, id, model file name and repo
 
 #### Scenario: Variant found by search
 - **WHEN** the user searches `qwen3.8 no thinking`
-- **THEN** the "No thinking" variant of the Qwen3.8 recipe is listed and can be picked
+- **THEN** the Qwen3.8 recipe is listed with "No thinking" marked, and Enter picks that variant
 
 #### Scenario: Recipe that does not fit found by search
 - **GIVEN** a not-downloaded recipe that needs two 24 GB GPUs on a machine with one

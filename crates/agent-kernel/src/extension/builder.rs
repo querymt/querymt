@@ -253,9 +253,10 @@ mod tests {
     use crate::extension::{ExtensionError, InstallError as Err_};
     use crate::extension::{
         ForkPlan, ForkSource, LoadedSession, ModelSource, NewSession, Placement, SessionPlacement,
-        SourceRefresh, SourcedModel,
+        SourceRefresh,
     };
     use async_trait::async_trait;
+    use querymt_agent_protocol_types::models::ModelEntry;
 
     /// A placement that keeps every session where it was asked for.
     struct Anywhere;
@@ -314,7 +315,7 @@ mod tests {
         async fn refresh(&self, _: crate::extension::RefreshBudget) -> Option<SourceRefresh> {
             Some(SourceRefresh::of(
                 0,
-                vec![SourcedModel::local(self.0, "model")],
+                vec![ModelEntry::catalog(self.0, "model")],
             ))
         }
     }
