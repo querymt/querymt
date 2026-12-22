@@ -184,17 +184,21 @@ impl AgentConfigProviderBackend {
     }
 }
 
-/// Whether a text in `options` is the absolute path of something that does not exist.
+/// Whether a file of the recipe that `options` came from is gone. These are the options that
+/// name a recipe's files, as paths in the cache; other texts, such as the system prompt, can
+/// look like a path too.
 fn names_missing_file(options: &serde_json::Value) -> bool {
-    match options {
-        serde_json::Value::String(text) => {
-            let path = std::path::Path::new(text);
-            path.is_absolute() && !path.exists()
-        }
-        serde_json::Value::Array(items) => items.iter().any(names_missing_file),
-        serde_json::Value::Object(map) => map.values().any(names_missing_file),
-        _ => false,
-    }
+    let shards = options.get("shards").and_then(|shards| shards.as_array());
+    [
+        options.get("model"),
+        options.get("mmproj_path"),
+        options.pointer("/speculative/model"),
+    ]
+    .into_iter()
+    .flatten()
+    .chain(shards.into_iter().flatten())
+    .filter_map(|file| file.as_str().map(std::path::Path::new))
+    .any(|file| file.is_absolute() && !file.exists())
 }
 
 #[cfg(any(test, feature = "test-support"))]
@@ -219,7 +223,7 @@ pub(crate) fn provider_backend_with_models(
     })
 }
 
-/// Wraps a single pinned host binding, never the shared provider cache.
+/// Wraps a single pinned host binding.
 pub(crate) fn hosted_provider(
     inner: Arc<dyn LLMProvider>,
     peer: &super::peer_turn::PeerTurn,
@@ -365,6 +369,47 @@ mod tests {
                 .expect("a recipe failure");
         assert_eq!(failure.code, "recipe_not_downloaded");
         assert!(!failure.message.contains("/cache"), "{}", failure.message);
+    }
+
+    /// Only the files of a recipe count: another text that looks like a path, such as a system
+    /// prompt, does not hide why the build failed.
+    #[tokio::test]
+    async fn only_a_missing_file_of_the_recipe_is_reported_as_not_downloaded() {
+        let (backend, dir) = recipe_backend().await;
+        let present = dir.path().join("m.gguf");
+        std::fs::write(&present, b"").unwrap();
+        for (options, missing) in [
+            (serde_json::json!({"system": "/no_think"}), false),
+            (serde_json::json!({"system": ["/no_think"]}), false),
+            (serde_json::json!({"model": "/cache/m.gguf"}), true),
+            (serde_json::json!({"mmproj_path": "/cache/p.gguf"}), true),
+            (
+                serde_json::json!({"shards": [&present, "/cache/s.gguf"]}),
+                true,
+            ),
+            (
+                serde_json::json!({"speculative": {"type": "dflash", "model": "/cache/d.gguf"}}),
+                true,
+            ),
+        ] {
+            let mut params = serde_json::json!({"model": &present});
+            params
+                .as_object_mut()
+                .unwrap()
+                .extend(options.as_object().unwrap().clone());
+            // No provider is registered, so every build fails.
+            let mut request =
+                ProviderBuildRequest::new("llama_cpp", "hf:o/r:m.gguf").with_params(Some(params));
+            request.recipe = true;
+            let error = backend.contract_info(request).await.unwrap_err();
+            let failure =
+                querymt_remote::peer_recipe_failure(&LLMError::from_payload(error.to_payload()));
+            assert_eq!(
+                failure.map(|failure| failure.code),
+                missing.then(|| "recipe_not_downloaded".into()),
+                "{options}"
+            );
+        }
     }
 
     /// The options of the node's profile are for the profile's own model: another model, another

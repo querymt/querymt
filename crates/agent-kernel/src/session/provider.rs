@@ -24,26 +24,6 @@ use std::hash::{DefaultHasher, Hash, Hasher};
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{Arc, Mutex};
 
-/// Cached provider entry: `(config_id, provider_node_id, allow_mesh_fallback, provider)`.
-///
-/// `provider_node_id` is stored separately from `llm_configs` (in the `sessions`
-/// table) so the same `config_id` can resolve to different providers depending
-/// on which mesh node owns the session. `allow_mesh_fallback` is included so
-/// toggling policy does not reuse a provider built under different routing rules.
-struct ProviderCacheEntry {
-    config_id: i64,
-    provider_node_id: Option<String>,
-    allow_mesh_fallback: bool,
-    /// The provider and model `provider` was built for.
-    provider_name: String,
-    model: String,
-    provider: Arc<dyn LLMProvider>,
-}
-
-/// Lock-free single-entry provider cache.  Reads (every turn) use `ArcSwap::load`,
-/// writes (model switch, mesh fallback toggle) use `ArcSwap::store`.
-type ProviderCache = Arc<ArcSwap<Option<ProviderCacheEntry>>>;
-
 /// Prompt-cache declarations read from built providers, keyed by a hash of the
 /// provider configuration (the hash is never persisted, so it does not expose
 /// the API key). Lets a rebuild of a known configuration skip the probe.
@@ -53,19 +33,11 @@ type DeclarationCache = Arc<Mutex<HashMap<u64, PromptCacheCapabilities>>>;
 ///
 /// # Provider Caching
 ///
-/// Provider construction is cached at two levels:
-///
-/// 1. **Shared cache** (`cached_provider`): A single-entry cache used by
-///    `build_provider_for_session`, keyed on `LLMConfig.id`, the provider node
-///    and the mesh-fallback policy.
-///
-/// 2. **Per-handle cache** (`SessionHandle::cached_llm_provider`): Each
-///    `SessionHandle` builds its provider once through `snapshot()` /
-///    `build_provider_snapshot`, without reading the shared cache, and shares
-///    it across its clones for the lifetime of the turn.
-///
-/// Neither cache prevents a second model instance; sharing a loaded model is
-/// up to the provider plugin (the llama.cpp factory keeps a single-slot cache).
+/// Each `SessionHandle` builds its provider once through `snapshot()` /
+/// `build_provider_snapshot` and shares it across its clones for the lifetime
+/// of the turn (`SessionHandle::cached_llm_provider`). Nothing is cached across
+/// handles: sharing a loaded model, and freeing the one it replaces, is up to
+/// the provider plugin (the llama.cpp factory keeps one model).
 ///
 /// Model switches via the dashboard write a new `llm_config_id` to the DB but
 /// take effect only when the **next** `SessionHandle` is constructed (i.e. the
@@ -75,9 +47,6 @@ pub struct SessionProvider {
     provider_resolver: Arc<dyn ProviderResolver>,
     history_store: Arc<dyn SessionStore>,
     initial_config: LLMParams,
-    /// Lock-free single-entry provider cache keyed on `LLMConfig.id`.
-    /// Uses a single-entry cache to ensure safe VRAM management for GPU models.
-    cached_provider: ProviderCache,
     /// Prompt-cache declarations per provider configuration.
     declarations: DeclarationCache,
     /// `[agent.execution.prompt_cache] ttl_secs`: the lifetime default system
@@ -165,7 +134,6 @@ impl SessionProvider {
             provider_resolver,
             history_store: store,
             initial_config,
-            cached_provider: Arc::new(ArcSwap::from_pointee(None)),
             declarations: Arc::default(),
             cache_ttl_secs: Arc::default(),
             selection: Arc::new(ArcSwap::from_pointee(None)),
@@ -469,109 +437,6 @@ impl SessionProvider {
         base.provider(provider).model(model)
     }
 
-    pub async fn build_provider_for_session(
-        &self,
-        session_id: &str,
-    ) -> SessionResult<Arc<dyn LLMProvider>> {
-        let config = self
-            .history_store
-            .get_session_llm_config(session_id)
-            .await?
-            .ok_or_else(|| {
-                SessionError::InvalidOperation("Session has no LLM config".to_string())
-            })?;
-
-        // `parse_llm_config_row` always returns `provider_node_id: None` because
-        // provider_node_id lives in the `sessions` table, not `llm_configs`.
-        // Read it separately so mesh routing (Case 1) is actually triggered
-        // for remote sessions.
-        // Only a provider route gives a session a node to run on.
-        let route = self.provider_route();
-        let provider_node_id: Option<String> = if route.is_some() {
-            self.history_store
-                .get_session_provider_node_id(session_id)
-                .await
-                .unwrap_or(None)
-        } else {
-            None
-        };
-
-        let allow_mesh_fallback = route.as_ref().is_some_and(|route| route.fallback_enabled());
-
-        // Check cache first - lock-free fast path for same config + provider_node_id + fallback policy
-        {
-            let cache = self.cached_provider.load();
-            if let Some(ref entry) = **cache
-                && entry.config_id == config.id
-                && entry.provider_node_id.as_deref() == provider_node_id.as_deref()
-                && entry.allow_mesh_fallback == allow_mesh_fallback
-            {
-                log::trace!(
-                    "Provider cache hit for config_id={} ({}:{}) provider_node_id={:?} allow_mesh_fallback={}",
-                    config.id,
-                    config.provider,
-                    config.model,
-                    provider_node_id,
-                    allow_mesh_fallback,
-                );
-                return Ok(Arc::clone(&entry.provider));
-            }
-        }
-
-        // Cache miss or config/provider_node_id changed - build new provider
-        log::debug!(
-            "Provider cache miss for config_id={} ({}:{}) provider_node_id={:?} allow_mesh_fallback={}, building new provider",
-            config.id,
-            config.provider,
-            config.model,
-            provider_node_id,
-            allow_mesh_fallback,
-        );
-
-        let req = ProviderRequest::new(&config.provider, &config.model)
-            .with_params(config.params.as_ref())
-            .with_session_id(session_id);
-        let req = req.with_provider_node_id(provider_node_id.as_deref());
-
-        let provider = self.build_provider(req).await?;
-
-        // Update cache - this will drop the old provider if config changed. Another
-        // model of the same provider was already dropped before this one was opened.
-        self.cached_provider
-            .store(Arc::new(Some(ProviderCacheEntry {
-                config_id: config.id,
-                provider_node_id,
-                allow_mesh_fallback,
-                provider_name: config.provider,
-                model: config.model,
-                provider: Arc::clone(&provider),
-            })));
-
-        Ok(provider)
-    }
-
-    /// Drop the cached provider when it runs another model of `provider_name`, before
-    /// `model` is opened. A local model (`llama_cpp`) stays in device memory while any
-    /// provider holds it, and the new one is fitted into what is free.
-    fn release_other_model(&self, provider_name: &str, model: &str) {
-        let holds_another = self
-            .cached_provider
-            .load()
-            .as_ref()
-            .as_ref()
-            .is_some_and(|entry| entry.provider_name == provider_name && entry.model != model);
-        if holds_another {
-            self.cached_provider.store(Arc::new(None));
-        }
-    }
-
-    /// Clear the global provider cache.
-    ///
-    /// This forces the next provider resolution to rebuild from current config/credentials.
-    pub async fn clear_provider_cache(&self) {
-        self.cached_provider.store(Arc::new(None));
-    }
-
     /// Get pricing information for a session's model
     ///
     /// Returns `None` if:
@@ -701,7 +566,6 @@ impl SessionProvider {
             }
         };
 
-        self.release_other_model(provider_name, model);
         let factory = binding.factory.clone();
         let resolved_cfg = resolve_provider_config(
             &binding,
@@ -908,6 +772,25 @@ fn keep_orphan(key: OpenKey, result: OpenResult) {
     });
 }
 
+/// The model an open's configuration names.
+fn model_of(config: &str) -> Option<String> {
+    let config: serde_json::Value = serde_json::from_str(config).ok()?;
+    Some(config.get("model")?.as_str()?.to_owned())
+}
+
+/// Takes the kept providers of the factory of `key` that run another model than
+/// `key` names. Each holds its model in memory, which the open of `key` needs.
+/// A kept error holds nothing and stays for its caller.
+fn take_orphans_of_other_models(key: &OpenKey) -> Vec<Orphan> {
+    let model = model_of(&key.1);
+    locked(orphans())
+        .extract_if(|(factory, config), orphan| {
+            *factory == key.0 && orphan.result.is_ok() && model_of(config) != model
+        })
+        .map(|(_, orphan)| orphan)
+        .collect()
+}
+
 /// Where the result of one open goes: to its caller, or to the next caller of
 /// the same open when its own has gone. Both ends settle under one lock, so the
 /// result has exactly one owner whichever of them comes first.
@@ -959,7 +842,9 @@ impl Drop for Opening {
 /// configuration, which waits (cancellably) for the gate, takes it instead of
 /// opening again. A caller that asks again after giving up on a slow load, as a
 /// mesh peer does, therefore gets that load, also from a plugin that keeps no
-/// model of its own. A result is claimed once.
+/// model of its own. A result is claimed once. An open of another model of the
+/// factory frees the providers kept so: a local model is fitted into the memory
+/// that is free when it is opened.
 async fn open_provider(factory: &Arc<dyn LLMProviderFactory>, config: String) -> OpenResult {
     let gate = open_gate(factory).lock_owned().await;
     let key: OpenKey = (Arc::as_ptr(factory).cast::<()>() as usize, config);
@@ -967,6 +852,7 @@ async fn open_provider(factory: &Arc<dyn LLMProviderFactory>, config: String) ->
     if let Some(orphan) = claimed {
         return orphan.result;
     }
+    let other_models = take_orphans_of_other_models(&key);
     let state = Arc::new(Mutex::new(Handoff::Running { abandoned: false }));
     let opening = Opening {
         key: key.clone(),
@@ -978,6 +864,8 @@ async fn open_provider(factory: &Arc<dyn LLMProviderFactory>, config: String) ->
         // Released after the result is placed, so whoever takes the gate next
         // finds an orphaned result.
         let _gate = gate;
+        // Here and not on the async executor: freeing a model takes a while.
+        drop(other_models);
         let result = factory.from_config(&key.1);
         let mut state = locked(&state);
         match &*state {
@@ -1089,7 +977,6 @@ impl Clone for SessionProvider {
             provider_resolver: self.provider_resolver.clone(),
             history_store: Arc::clone(&self.history_store),
             initial_config: self.initial_config.clone(),
-            cached_provider: Arc::clone(&self.cached_provider),
             declarations: Arc::clone(&self.declarations),
             cache_ttl_secs: Arc::clone(&self.cache_ttl_secs),
             selection: Arc::clone(&self.selection),
@@ -2534,45 +2421,6 @@ mod tests {
         assert_eq!(silent.builds(), 1);
     }
 
-    /// A local model stays loaded while a provider holds it, so the cached provider lets go
-    /// of its model before another one of the same provider is opened.
-    #[tokio::test]
-    async fn cached_provider_is_dropped_before_another_model_is_opened() {
-        use crate::session::sqlite_storage::SqliteStorage;
-
-        let registry = Arc::new(PluginRegistry::empty());
-        registry.register_static(SlowFactory::new(0, false));
-        let storage = Arc::new(
-            SqliteStorage::connect(":memory:".into())
-                .await
-                .expect("connect test storage"),
-        );
-        let initial = LLMParams::new().provider("slow").model("first");
-        let provider = SessionProvider::new(registry, storage, initial);
-        let session = provider
-            .create_session(None, None, &Default::default())
-            .await
-            .expect("session");
-        let cached = Arc::downgrade(
-            &provider
-                .build_provider_for_session(&session.session().public_id)
-                .await
-                .expect("provider"),
-        );
-
-        provider
-            .build_local_provider_snapshot(ProviderRequest::new("slow", "first"))
-            .await
-            .expect("same model");
-        assert!(cached.upgrade().is_some(), "the same model stays cached");
-
-        provider
-            .build_local_provider_snapshot(ProviderRequest::new("slow", "second"))
-            .await
-            .expect("another model");
-        assert!(cached.upgrade().is_none());
-    }
-
     #[tokio::test]
     async fn build_provider_preserves_typed_factory_error() {
         use crate::session::sqlite_storage::SqliteStorage;
@@ -2614,9 +2462,6 @@ mod tests {
             node == Some("local")
         }
         fn has_mesh(&self) -> bool {
-            true
-        }
-        fn fallback_enabled(&self) -> bool {
             true
         }
         async fn build_on_node(
@@ -3057,6 +2902,27 @@ mod tests {
             2,
             "the first configuration's result was kept"
         );
+    }
+
+    /// A kept provider holds its model in memory, so it is freed before another model of the
+    /// factory is opened, and kept when the same model is opened with other options.
+    #[tokio::test]
+    async fn orphaned_open_is_freed_before_another_model_is_opened() {
+        let slow = SlowFactory::new(300, false);
+        let factory: Arc<dyn LLMProviderFactory> = slow.clone();
+        let first = r#"{"model":"a"}"#;
+        open_and_give_up(&factory, first).await;
+        let same_model = r#"{"model":"a","temperature":0.5}"#;
+        assert!(open_provider(&factory, same_model.into()).await.is_ok());
+        let key: OpenKey = (Arc::as_ptr(&factory).cast::<()>() as usize, first.into());
+        assert!(locked(orphans()).contains_key(&key), "the same model");
+
+        assert!(
+            open_provider(&factory, r#"{"model":"b"}"#.into())
+                .await
+                .is_ok()
+        );
+        assert!(!locked(orphans()).contains_key(&key), "another model");
     }
 
     /// What nobody claims is dropped after the time limit, freeing the model.

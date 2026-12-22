@@ -1832,7 +1832,11 @@ mod tests {
 
         // Remote providers negotiate their contract while being built, so an
         // unknown peer fails here rather than on the first chat call.
-        match provider.build_provider_for_session(&session_id).await {
+        let session_handle = provider
+            .with_session(&session_id)
+            .await
+            .expect("load session");
+        match session_handle.provider().await {
             Err(error) => error.to_string(),
             Ok(_) => panic!("expected mesh negotiation to fail for an unknown peer"),
         }

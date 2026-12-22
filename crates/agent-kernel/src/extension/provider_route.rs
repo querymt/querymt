@@ -27,10 +27,6 @@ pub trait ProviderRoute: Send + Sync + 'static {
     /// Whether the node takes part in a mesh now.
     fn has_mesh(&self) -> bool;
 
-    /// Whether a provider missing locally may be looked up on the mesh. The
-    /// kernel keys its provider cache on the answer.
-    fn fallback_enabled(&self) -> bool;
-
     /// Builds the provider of `request` on the node it names
     /// (`request.provider_node_id`), which is not this one. `None`: the port
     /// does not route (the kernel then builds locally).

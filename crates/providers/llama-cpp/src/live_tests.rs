@@ -393,8 +393,9 @@ fn live_swap_fits_the_new_model_to_the_freed_memory() {
     if !gate() {
         return;
     }
+    use crate::provider::SharedModelCache;
     use llama_cpp_2::LlamaBackendDeviceType::{Gpu, IntegratedGpu};
-    use std::sync::{Arc, Mutex};
+    use std::sync::Arc;
 
     let small = model("QMT_LLAMA_REUSE_MODEL");
     let large = model("QMT_LLAMA_SWAP_MODEL");
@@ -419,14 +420,14 @@ fn live_swap_fits_the_new_model_to_the_freed_memory() {
         ..config(small, false, false)
     };
     let replaced = config(large, false, false);
-    let load = |cfg: &LlamaCppConfig, cache: &Mutex<Option<crate::provider::CachedModel>>| {
+    let load = |cfg: &LlamaCppConfig, cache: &SharedModelCache| {
         LlamaCppProvider::new_with_cache(cfg.clone(), cache).expect("provider")
     };
 
-    let alone = load(&fitted, &Mutex::new(None)).cfg.n_ctx;
+    let alone = load(&fitted, &SharedModelCache::default()).cfg.n_ctx;
 
     // Swapped with no request holding the replaced model.
-    let cache = Mutex::new(None);
+    let cache = SharedModelCache::default();
     drop(load(&replaced, &cache));
     let swapped = load(&fitted, &cache).cfg.n_ctx;
     eprintln!("fitted n_ctx: alone {alone:?}, after a swap {swapped:?}");
@@ -434,7 +435,7 @@ fn live_swap_fits_the_new_model_to_the_freed_memory() {
     drop(cache);
 
     // Swapped while the replaced model is held.
-    let cache = Mutex::new(None);
+    let cache = SharedModelCache::default();
     let held = load(&replaced, &cache);
     let beside = load(&fitted, &cache);
     eprintln!("beside a held model {:?}", beside.cfg.n_ctx);
@@ -460,7 +461,7 @@ fn live_swap_fits_the_new_model_to_the_freed_memory() {
     );
     let _ = std::fs::remove_file(&broken);
     assert!(result.is_err());
-    assert!(cache.lock().expect("cache").is_none());
+    assert!(!cache.lock().expect("cache").keeps_a_model());
 }
 
 /// One reply on `provider`: text or reasoning, since some models spend a short budget on

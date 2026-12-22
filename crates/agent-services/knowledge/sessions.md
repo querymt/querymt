@@ -115,17 +115,12 @@ reference metadata; it does not attach to a session or read its history.
 ## Providers
 
 `SessionProvider` (`crates/agent-kernel/src/session/provider.rs`) builds the model provider.
-`build_provider_for_session` keeps a shared single-entry cache keyed by LLM config ID,
-provider node and mesh-fallback policy. Each `SessionHandle` has its own per-handle cache: it
-builds its provider once through `snapshot()` and `build_provider_snapshot`, without reading the
-shared cache, and shares the result across its clones. A model switch therefore takes effect on
-the next turn, not in the middle of one. The shared cache entry remembers the provider name and
-model it was built for (`ProviderCacheEntry`). Before a local build opens a model,
-`release_other_model` drops that entry when it holds another model of the same provider, so a
-local model (`llama_cpp`), which stays in device memory while any provider holds it, is freed and
-the new one is fitted into what is free; the same model stays cached. A per-handle cache is not
-touched, so it can still hold a second model instance; sharing a loaded model is up to the
-provider plugin (the llama.cpp factory keeps its own single-slot model cache). Opening a provider (`LLMProviderFactory::from_config`, which can load
+Each `SessionHandle` builds its provider once, on first use, through `snapshot()` and
+`build_provider_snapshot`, and shares the result across its clones. Nothing is cached across
+handles, so a model switch or a credential change takes effect on the next turn, not in the
+middle of one. Sharing a loaded model, and freeing the one it replaces, is up to the provider
+plugin: the llama.cpp factory keeps the model asked for last (`ModelCache`) and remembers
+replaced ones while a request still holds them. Opening a provider (`LLMProviderFactory::from_config`, which can load
 a model and download files for a native plugin, taking minutes) is synchronous, so
 `open_provider` runs it on a blocking thread (`spawn_blocking_in_span`) instead of an async
 worker. The run building the provider can then see its cancellation before the open returns.
@@ -141,7 +136,9 @@ again after giving up on a slow load (a mesh peer, for instance) therefore gets 
 also from a plugin that keeps no model of its own. The result has one owner, settled under one
 lock between the caller's end (`Opening`) and the open (`Handoff`); a result is claimed once,
 an unclaimed one is freed after the time limit (immediately when there is no tokio runtime to
-time it), and a result delivered to its caller is not kept. The cache-hint probe
+time it), and a result delivered to its caller is not kept. An open of another model of the
+same factory first frees the providers kept so (`take_orphans_of_other_models`), because each
+holds its model in memory; kept errors stay. The cache-hint probe
 (`with_default_cache_hints`) opens through the same path. The native-HTTP fallback that
 attaches the key resolver still calls `from_config` directly.
 
@@ -151,7 +148,7 @@ The kernel's provider has no mesh code of its own. Routing to another node goes 
 shared state (`crates/agent-mesh/src/mesh_provider.rs`). Without a route every build is local.
 With one, `is_local_node` decides whether `provider_node_id` names this node, `build_on_node`
 builds on the named peer, `fallback` looks for a provider missing locally on the mesh (only when
-`fallback_enabled`), and `has_mesh` sets the template's mesh flag. The mesh quota estimate for a
+mesh fallback is on), and `has_mesh` sets the template's mesh flag. The mesh quota estimate for a
 request (`quota_inputs` on `ProviderSnapshot`, in `crates/agent-mesh/src/mesh_provider.rs`,
 and `QuotaEstimate::for_chat` in `querymt-remote`) caps its reservation at the window the built provider
 reports in its capabilities, else the catalog's limit (the profile fallback applies only when the

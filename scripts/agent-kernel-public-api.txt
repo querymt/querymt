@@ -77,7 +77,6 @@ agent/agent_config.rs: fn impl KernelContext::fallback_context_tokens
 agent/agent_config.rs: fn impl KernelContext::get_llm_config
 agent/agent_config.rs: fn impl KernelContext::get_session
 agent/agent_config.rs: fn impl KernelContext::get_session_limits
-agent/agent_config.rs: fn impl KernelContext::invalidate_provider_cache
 agent/agent_config.rs: fn impl KernelContext::is_tool_allowed
 agent/agent_config.rs: fn impl KernelContext::knowledge_store
 agent/agent_config.rs: fn impl KernelContext::pending_elicitations
@@ -1562,7 +1561,6 @@ extension/prompt_expansion.rs: trait PromptExpansion
 extension/provider_route.rs: fn trait ProviderRoute::build_on_node
 extension/provider_route.rs: fn trait ProviderRoute::check_peer_recipe
 extension/provider_route.rs: fn trait ProviderRoute::fallback
-extension/provider_route.rs: fn trait ProviderRoute::fallback_enabled
 extension/provider_route.rs: fn trait ProviderRoute::has_mesh
 extension/provider_route.rs: fn trait ProviderRoute::is_local_node
 extension/provider_route.rs: fn trait ProviderRoute::release_session_streams
@@ -2165,10 +2163,8 @@ session/provider.rs: fn impl SessionHandle::session_provider
 session/provider.rs: fn impl SessionHandle::with_principal
 session/provider.rs: fn impl SessionProvider::build_local_provider_snapshot
 session/provider.rs: fn impl SessionProvider::build_provider
-session/provider.rs: fn impl SessionProvider::build_provider_for_session
 session/provider.rs: fn impl SessionProvider::cache_ttl_secs
 session/provider.rs: fn impl SessionProvider::catalog_listing_config
-session/provider.rs: fn impl SessionProvider::clear_provider_cache
 session/provider.rs: fn impl SessionProvider::create_peer_session
 session/provider.rs: fn impl SessionProvider::create_session
 session/provider.rs: fn impl SessionProvider::create_session_with_isolation_intent

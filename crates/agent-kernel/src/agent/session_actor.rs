@@ -7928,7 +7928,10 @@ mod tests {
 
         f.config
             .provider
-            .build_provider_for_session(&f.session_id)
+            .with_session(&f.session_id)
+            .await
+            .expect("load session")
+            .provider()
             .await
             .expect("build provider");
 

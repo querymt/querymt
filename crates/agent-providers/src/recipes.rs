@@ -1571,13 +1571,22 @@ pub(crate) mod select_tests {
             params.model(row.model)
         }
 
+        /// The provider the session's next prompt would run on.
+        pub(crate) async fn session_provider(
+            &self,
+        ) -> querymt_agent_kernel::session::error::SessionResult<Arc<dyn querymt::LLMProvider>>
+        {
+            let provider = &self.config.provider;
+            provider
+                .with_session(&self.session_id)
+                .await?
+                .provider()
+                .await
+        }
+
         /// What the factory receives when the session's provider is built.
         pub(crate) async fn received(&self) -> Value {
-            let _ = self
-                .config
-                .provider
-                .build_provider_for_session(&self.session_id)
-                .await;
+            let _ = self.session_provider().await;
             self.captured
                 .lock()
                 .unwrap()
@@ -1999,9 +2008,6 @@ pub(crate) mod select_tests {
         }
         fn has_mesh(&self) -> bool {
             true
-        }
-        fn fallback_enabled(&self) -> bool {
-            false
         }
         async fn build_on_node(
             &self,

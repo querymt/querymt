@@ -742,7 +742,10 @@
   switching models could leave the new one with the smallest context
   (`n_ctx = 4096`) until the process was restarted. The previous model is now
   released first. If a request still holds it, the new model is fitted beside it
-  and fitted again on a later use, once the memory is free. A new model that
+  and fitted again on a later use, once the memory is free, also when several
+  models were loaded in between. A model that is still in use is shared when it
+  is asked for again, not loaded a second time. A load whose request was given
+  up no longer holds its model while another one is loaded. A new model that
   fails to load no longer leaves the previous one loaded.
 - **Mesh: the first request to a model that is not loaded on the remote node no
   longer fails.** The node that serves a model loads it while it answers the

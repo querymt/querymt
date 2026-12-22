@@ -5563,7 +5563,6 @@ mod tests {
             *factory.provider.support.lock().unwrap() =
                 querymt::chat::GenerationOptionSupport::NONE;
             factory.binding.lock().unwrap()["max_tokens"] = serde_json::json!(999);
-            fixture.config.provider.clear_provider_cache().await;
             let (after, _turn) = fixture.turn().await;
             let new = after.model.profile;
 

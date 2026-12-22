@@ -638,7 +638,7 @@ mod tests {
 mod live_tests {
     use super::*;
     use crate::config::LlamaCppConfig;
-    use crate::provider::{CachedModel, LlamaCppProvider};
+    use crate::provider::{LlamaCppProvider, SharedModelCache};
     use crate::test_vocab::{LORA_ADAPTER, LORA_BASE_MODEL, VocabError, ensure_full_model};
     use futures::StreamExt;
     use querymt::chat::{ChatCall, ChatMessage, ChatProvider, StreamChunk};
@@ -834,7 +834,7 @@ mod live_tests {
     #[ignore = "live: set QMT_RUN_LIVE_LLAMA_LORA=1 and use --run-ignored"]
     fn changed_scale_reuses_the_loaded_model_lora_live() {
         let Some(fx) = fixture() else { return };
-        let cache = std::sync::Mutex::new(None::<CachedModel>);
+        let cache = SharedModelCache::default();
         let full = LlamaCppProvider::new_with_cache(config(&fx, Some(1.0)), &cache).unwrap();
         let half = LlamaCppProvider::new_with_cache(config(&fx, Some(0.5)), &cache).unwrap();
         assert!(Arc::ptr_eq(&full.loras, &half.loras));
@@ -846,10 +846,15 @@ mod live_tests {
     #[ignore = "live: set QMT_RUN_LIVE_LLAMA_LORA=1 and use --run-ignored"]
     fn changed_adapter_list_reloads_the_model_lora_live() {
         let Some(fx) = fixture() else { return };
-        let cache = std::sync::Mutex::new(None::<CachedModel>);
+        let cache = SharedModelCache::default();
         let with = LlamaCppProvider::new_with_cache(config(&fx, Some(1.0)), &cache).unwrap();
         let without = LlamaCppProvider::new_with_cache(config(&fx, None), &cache).unwrap();
         assert!(!Arc::ptr_eq(&with.model, &without.model));
         assert_eq!(without.loras.len(), 0);
+
+        // The replaced model is still in use, so it is shared, not loaded a second time.
+        let again = LlamaCppProvider::new_with_cache(config(&fx, Some(1.0)), &cache).unwrap();
+        assert!(Arc::ptr_eq(&with.model, &again.model));
+        assert_eq!(complete(&with), complete(&again));
     }
 }

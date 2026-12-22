@@ -149,10 +149,6 @@ impl ProviderRoute for MeshRoute {
         self.state.mesh.borrow().is_some()
     }
 
-    fn fallback_enabled(&self) -> bool {
-        self.state.allow_fallback.load(Ordering::Relaxed)
-    }
-
     async fn build_on_node(
         &self,
         req: &ProviderRequest<'_>,
@@ -224,7 +220,7 @@ impl ProviderRoute for MeshRoute {
         req: &ProviderRequest<'_>,
         _local_error: &LLMError,
     ) -> Option<SessionResult<ProviderSnapshot>> {
-        if !self.fallback_enabled() {
+        if !self.state.allow_fallback.load(Ordering::Relaxed) {
             return None;
         }
         let mesh = self.state.mesh.borrow().clone()?;
