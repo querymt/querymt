@@ -29,12 +29,12 @@ Packages (DEV-1): `querymt-agent-runtime` no longer exists. Group 2 lands in `qu
 
 - [x] 4.1 Show a peer's recipe rows with the node's name, title, status, variants, state and fit as sent (`src/ui/model_picker/recipes.rs`, `recipe_row`); key rows by node and id so the same id on two nodes gives two rows. Verify with a gpui test that both rows are listed and each picks its own node.
 - [x] 4.2 A peer's recipe row has `RecipeSummary.origin = "peer"` and no file, repository or size (DEV-9): treat it as read-only. Make a peer's recipe that is not ready read `Not downloaded on <node>`, not selectable, with no download, cancel, trust, details, link or TOML actions and no color-only state; verify with tests of the row, of Enter and of the keyboard path.
-- [ ] 4.3 Review the new rows against the Design Guides checklist, in a light and a dark theme and at the minimum window width, and record the result in the pull request.
+- [x] 4.3 Review the new rows against the Design Guides checklist, in a light and a dark theme and at the minimum window width, and record the result in the pull request.
 
 ## 5. Documentation and compatibility
 
 - [x] 5.1 Document recipes on peers in `docs/docs/core/recipes.md` (what a peer shows, how grants apply, no remote download) and the mesh catalog entry in the mesh sharing docs; add the "Unreleased" entry to `CHANGELOG.md` marking the removed `recipe_local_only` as **BREAKING** for clients that matched it. Verify `zensical build -f docs/mkdocs.yml` (the docs toolchain in `docs/requirements.txt`, DEV-13) and the documented commands.
-- [ ] 5.2 Verify compatibility with a build from before this change: a new node's catalog is read by an old node (recipe rows appear as plain models; selecting one is refused, since that needs an upgraded requesting agent), and a new node reads an old node's catalog (no recipe rows). Record how it was run.
+- [x] 5.2 Verify compatibility with a build from before this change: a new node's catalog is read by an old node (recipe rows appear as plain models; selecting one is refused, since that needs an upgraded requesting agent), and a new node reads an old node's catalog (no recipe rows). Record how it was run.
 - [x] 5.3 Run the `t-` and `cl-` aliases of every package this group changed (`.cargo/config.toml`), `cargo nextest run -p querymt-remote --all-features`, `cargo t-agent --no-run` and `cargo t-gpui`, and fix what they report.
 
 ## Workflow follow-up
