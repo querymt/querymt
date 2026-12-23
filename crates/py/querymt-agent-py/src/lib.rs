@@ -732,6 +732,15 @@ impl PyWorktrees {
         worktree_future!(py, self.inner, |w| w.recover(&workspace_id))
     }
 
+    /// Collect the worktrees of the repository of the agent's working
+    /// directory: archive and remove the integrated ones, reconcile missing
+    /// checkouts and expire old refs. With `dry_run=True` nothing is changed.
+    /// Unintegrated work is never removed.
+    #[pyo3(signature = (dry_run = false))]
+    fn gc<'py>(&self, py: Python<'py>, dry_run: bool) -> PyResult<Bound<'py, PyAny>> {
+        worktree_future!(py, self.inner, |w| w.gc(dry_run))
+    }
+
     /// Merge a workspace into its source checkout as one squashed commit.
     /// Provide exactly one of `workspace_id` or `session_id` (the owner).
     ///

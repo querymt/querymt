@@ -361,6 +361,39 @@ async fn isolated_new_session_binds_the_worktree_cwd_and_persists_the_associatio
     assert!(prepared.runtime.mutation_gate.get().is_some());
 }
 
+/// DEV-18: the placement of a new session carries the allocation lease, so a
+/// collection cannot take the unowned checkout before the actor holds its own.
+#[tokio::test]
+async fn place_new_holds_the_allocation_lease() {
+    use querymt_agent_kernel::extension::{NewSession, SessionPlacement as _};
+    use querymt_agent_services::worktree::gate::CheckoutActivityLease;
+
+    let fx = worktree_fixture(true).await;
+    let placement = crate::placement::WorktreePlacement::new(fx.service.clone(), &fx.config);
+    let meta = isolation_meta();
+    let placed = placement
+        .place_new(NewSession::new(Some(fx.repo.path()), Some(&meta)))
+        .await
+        .expect("placement succeeds")
+        .expect("isolation places a workspace");
+    let checkout = fx
+        .service
+        .registry()
+        .list_workspaces()
+        .await
+        .expect("registry readable")
+        .pop()
+        .expect("one workspace allocated")
+        .checkout_path;
+
+    assert!(
+        CheckoutActivityLease::acquire(fx.storage_root.path(), &checkout, true).is_err(),
+        "the returned placement must hold the checkout"
+    );
+    drop(placed);
+    assert!(CheckoutActivityLease::acquire(fx.storage_root.path(), &checkout, true).is_ok());
+}
+
 #[tokio::test]
 async fn isolated_new_session_can_include_current_working_tree_changes() {
     let fx = worktree_fixture(true).await;

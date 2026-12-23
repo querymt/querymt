@@ -115,12 +115,9 @@ The surfaces wire it as the other operations do:
 
 The transition to `removed` sets `updated_at`, and nothing updates a removed record afterwards, so `updated_at` is the removal time. No new column is needed.
 
-For a removed workspace older than `retain_refs_days`, whose every `workspace_results` row has a reachable integration ref or `contains_result` true, `gc` deletes the refs in one ref transaction:
+For a removed workspace older than `retain_refs_days`, whose every `workspace_results` row has a reachable integration ref or `contains_result` true, **and whose branch tip is held** (DEV-12, user decision), `gc` deletes, in one ref transaction and by exact name with the id each was checked at, the `result_ref` of every `workspace_results` row, `refs/qmt/integrations/<id>/<result_commit>` of every row, `refs/qmt/baselines/<id>` and branch `qmt/workspace/<id>`; no prefix is deleted, so a ref under `refs/qmt/results/<id>/` with no row (a crash between `create_ref_if_absent` and `record_result`) stays and is not reported; while any checkout has `qmt/workspace/<id>` checked out every ref and the branch stay and the workspace is not listed; when the source HEAD moved between the checks and the deletion nothing is deleted and the workspace is `kept` with `check_failed` (DEV-14, user decision).
 
-- `refs/qmt/results/<id>/*`
-- `refs/qmt/baselines/<id>`
-- `refs/qmt/integrations/<id>/*`
-- branch `qmt/workspace/<id>`
+The branch tip is held when it is reachable from a retained result ref of the workspace or from the source branch head, or when `contains_result(source, baseline, tip)` is true. Otherwise (the branch has commits no result captured and the source branch lacks them, which includes a workspace with no results and commits on its branch) `gc` keeps every ref and the branch. A missing branch counts as held. The tip that was checked is passed as the expected id of the branch in the `exact` list of `delete_refs`, so a branch that moved after the check fails the transaction and deletes nothing; that case keeps the workspace's refs and is reported, not treated as a failure of the collection.
 
 The records stay; they are history, and the session that owned the workspace still names it.
 

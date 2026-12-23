@@ -74,15 +74,23 @@ For a workspace in `ready`, `archived`, `failed` or `missing` whose checkout dir
 - **THEN** `/worktree gc` lists it as `kept` with `recovery_needed` and names `/worktree recover`
 
 ### Requirement: Retained references of integrated workspaces expire
-`gc` SHALL delete the retained result, baseline and integration refs and the managed branch of a `removed` workspace when every retained result of it is integrated and the workspace was removed more than `retain_refs_days` days ago. It SHALL keep them when any result is not integrated. `retain_refs_days = 0` SHALL delete them at the first collection after removal.
+`gc` SHALL delete the retained result, baseline and integration refs and the managed branch of a workspace removed more than `retain_refs_days` days ago when every retained result is integrated, no checkout has the branch checked out, and its tip is held: reachable from a retained result or the source branch, or merging it onto the source branch changes nothing. Otherwise it SHALL keep all of them. `retain_refs_days = 0` makes them old enough at the first collection after removal.
 
 #### Scenario: Old integrated refs are pruned
-- **WHEN** a workspace was removed 40 days ago, all its results are integrated, and `retain_refs_days` is 30
-- **THEN** `/worktree gc` deletes its `refs/qmt/results/<id>/*`, `refs/qmt/baselines/<id>`, `refs/qmt/integrations/<id>/*` and `qmt/workspace/<id>` and reports `refs_pruned`
+- **WHEN** a workspace was removed 40 days ago, all its results are integrated, its branch holds no other commit and is not checked out, and `retain_refs_days` is 30
+- **THEN** `/worktree gc` deletes the result and integration refs of its recorded results, `refs/qmt/baselines/<id>` and `qmt/workspace/<id>` and reports `refs_pruned`
 
 #### Scenario: Refs of unintegrated results are kept
 - **WHEN** a workspace was removed 40 days ago and one of its results is not integrated
 - **THEN** its refs and branch are kept
+
+#### Scenario: Branch commits beyond the results keep the refs
+- **WHEN** a workspace was removed 40 days ago, all its results (or none) are integrated, and its branch holds a commit that no retained result and the source branch contain
+- **THEN** all its refs and its branch are kept
+
+#### Scenario: Checked-out branch keeps the refs
+- **WHEN** a workspace was removed 40 days ago, all its results are integrated, and a checkout still has `qmt/workspace/<id>` checked out
+- **THEN** all its refs and its branch are kept and the workspace is not listed
 
 ### Requirement: Collection settings
 `[agent.workspace.gc]` SHALL accept `after_integration` (boolean, default `false`) and `retain_refs_days` (integer 0 to 3650, default 30). An unknown key, a value of the wrong type, or `retain_refs_days` outside its range SHALL fail the load with an error naming the key. The same table SHALL be accepted under `[quorum.workspace]`.

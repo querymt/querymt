@@ -594,6 +594,24 @@ name = "session_id"
 help = "id of the session that owns the workspace (give this or --workspace-id)"
 
 [[command]]
+name = "worktree gc"
+method = "_querymt/worktree/gc"
+about = "Collect the integrated worktrees of a repository"
+params = { "session_id" = "{session_id}", "dry_run" = "{dry_run}" }
+[command.requires]
+method = "_querymt/capabilities"
+pointer = "/methods"
+contains = "querymt/worktree/gc"
+[[command.arg]]
+name = "session_id"
+required = true
+help = "id of a session working in the repository to collect"
+[[command.arg]]
+name = "dry_run"
+type = "boolean"
+help = "only report what would be removed; change nothing"
+
+[[command]]
 name = "mesh status"
 method = "_querymt/mesh/status"
 about = "Show mesh status"

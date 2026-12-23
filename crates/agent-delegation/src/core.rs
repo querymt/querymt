@@ -1912,6 +1912,13 @@ async fn execute_delegation_inner_unboxed(
     // mutation gate is held only around batch baseline capture, never while
     // waiting on the delegate.
     let mut pending_handoff: Option<querymt_agent_services::worktree::PendingHandoff> = None;
+    // The shared activity lease taken when the worktree was allocated (DEV-18):
+    // while it is held, a collection leaves the unowned checkout alone. A local
+    // of this run, so it ends with the run on every path; the creating task
+    // takes it over and drops it once the delegate's own hold is in place.
+    let mut allocation_lease: Option<
+        querymt_agent_services::worktree::gate::CheckoutActivityLease,
+    > = None;
     let child_workspace = match (
         delegation.isolation == querymt_agent_services::worktree::DelegationIsolation::Isolated,
         ctx.workspace_service.as_ref(),
@@ -2001,7 +2008,7 @@ async fn execute_delegation_inner_unboxed(
                 .clone()
                 .unwrap_or_else(|| delegation.public_id.clone());
             match service
-                .allocate_for_delegation_checked(
+                .allocate_for_delegation_checked_leased(
                     &parent_session_id,
                     parent_record.as_ref(),
                     &parent_cwd,
@@ -2031,8 +2038,9 @@ async fn execute_delegation_inner_unboxed(
                 .instrument(allocate_span.clone())
                 .await
             {
-                Ok(binding) => {
+                Ok((binding, lease)) => {
                     allocate_span.record("workspace_id", binding.record.id.as_str());
+                    allocation_lease = Some(lease);
                     Some(binding)
                 }
                 Err(err) => {
@@ -2133,6 +2141,7 @@ async fn execute_delegation_inner_unboxed(
                     parent_session_id: parent_session_id.clone(),
                     handoff: Some((pending, seed)),
                     route: DelegateRoute::of(ctx, &delegation),
+                    allocation_lease: None,
                 })
                 .await
             }
@@ -2147,6 +2156,7 @@ async fn execute_delegation_inner_unboxed(
                     parent_session_id: parent_session_id.clone(),
                     handoff: None,
                     route: DelegateRoute::of(ctx, &delegation),
+                    allocation_lease: allocation_lease.take(),
                 })
                 .await
             }
@@ -3115,6 +3125,10 @@ struct WorkspaceSession {
     /// session that outlives a cut-off run still restores under its
     /// profile, delegate role and provider locks.
     route: Option<DelegateRoute>,
+    /// The shared lease taken at allocation (DEV-18); `None` for a handoff.
+    /// Dropped by the creating task as soon as the delegate's own hold is
+    /// taken, or when creation fails. Never stored anywhere else.
+    allocation_lease: Option<querymt_agent_services::worktree::gate::CheckoutActivityLease>,
 }
 
 /// What [`persist_delegate_runtime_binding`] needs, owned.
@@ -3172,6 +3186,7 @@ async fn spawn_workspace_session(
                 parent_session_id,
                 handoff,
                 route,
+                allocation_lease,
             } = session;
             let parent_for_route = route.as_ref().map(|_| parent_session_id.clone());
             let previous = handoff
@@ -3215,6 +3230,8 @@ async fn spawn_workspace_session(
                         Some(&binding),
                         &session_id,
                     );
+                    // The delegate's own hold protects the checkout now.
+                    drop(allocation_lease);
                     // Persisted here, not by the run: a run cut off while
                     // this task worked would leave a session that restores
                     // under another profile and role.
@@ -3273,6 +3290,10 @@ async fn spawn_workspace_session(
                             )
                             .await;
                     }
+                    // After the worktree was marked failed (a collection then
+                    // sees a failed record, not an unowned ready one), and
+                    // before `_creating` is released.
+                    drop(allocation_lease);
                     Err(error)
                 }
             }

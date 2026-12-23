@@ -412,18 +412,13 @@ pub(crate) struct IntegrationPlan {
 /// The checks every integration shares: the workspace has a baseline, the
 /// target checkout belongs to the same repository and is not the
 /// workspace's own checkout. Resolves the integration record ref.
-pub(crate) fn plan_integration(
+/// The root of the checkout containing `target_cwd`, when it may receive
+/// `record`'s results: a checkout of the same repository that is not the
+/// workspace's own.
+pub(crate) fn integration_target(
     record: &WorkspaceRecord,
-    result_commit: &str,
     target_cwd: &Path,
-    message: String,
-) -> Result<IntegrationPlan, Stop> {
-    let Some(baseline) = record.baseline.clone() else {
-        return Err(refuse(
-            "no_baseline",
-            "the workspace has no recorded baseline",
-        ));
-    };
+) -> Result<PathBuf, Stop> {
     let target = resolve_repository(target_cwd)?;
     if target.identity.common_dir != record.repository.common_dir {
         return Err(refuse(
@@ -439,8 +434,24 @@ pub(crate) fn plan_integration(
             "the requesting session runs in the delegate's own workspace",
         ));
     }
+    Ok(target.checkout.root)
+}
+
+pub(crate) fn plan_integration(
+    record: &WorkspaceRecord,
+    result_commit: &str,
+    target_cwd: &Path,
+    message: String,
+) -> Result<IntegrationPlan, Stop> {
+    let Some(baseline) = record.baseline.clone() else {
+        return Err(refuse(
+            "no_baseline",
+            "the workspace has no recorded baseline",
+        ));
+    };
+    let target_root = integration_target(record, target_cwd)?;
     Ok(IntegrationPlan {
-        target_root: target.checkout.root,
+        target_root,
         common_dir: record.repository.common_dir.clone(),
         baseline,
         integration_ref: format!("{INTEGRATION_REF_PREFIX}/{}/{result_commit}", record.id),
@@ -646,7 +657,7 @@ impl WorkspaceService {
 
     /// The first of the source session's effective cwd and the recorded
     /// source cwd that is a checkout of the worktree's repository.
-    async fn merge_target_cwd(
+    pub(crate) async fn merge_target_cwd(
         &self,
         record: &WorkspaceRecord,
         source_session_cwd: Option<PathBuf>,
@@ -862,30 +873,29 @@ impl WorkspaceService {
         // 2. Replay guard: a recorded integration ref names the original
         // commit. (Checked after recovery, which may have just completed
         // this very result.)
-        if let Some(commit) = ops
-            .resolve_commit(&plan.common_dir, &plan.integration_ref)
+        // Only a record whose commit is on the target branch proves the
+        // result is integrated there; anything else (a branch reset, or a
+        // record left by some other inconsistency) must not silently block
+        // this result forever.
+        match self
+            .integration_record(&plan.common_dir, &plan.integration_ref, &plan.target_root)
             .await?
         {
-            // Only a record whose commit is on the target branch proves the
-            // result is integrated there; anything else (a branch reset, or
-            // a record left by some other inconsistency) must not silently
-            // block this result forever.
-            let reachable = match ops.head_commit(&plan.target_root).await? {
-                Some(head) => ops.is_ancestor(&plan.common_dir, &commit, &head).await?,
-                None => false,
-            };
-            if reachable {
+            IntegrationRecord::Absent => {}
+            IntegrationRecord::Reachable(commit) => {
                 return Ok(IntegrationOutcome::AlreadyIntegrated { commit });
             }
-            return Ok(IntegrationOutcome::Refused(Refusal::new(
-                "integration_record_unreachable",
-                format!(
-                    "{} records commit {commit} for this result, but that commit is not on the \
+            IntegrationRecord::Unreachable(commit) => {
+                return Ok(IntegrationOutcome::Refused(Refusal::new(
+                    "integration_record_unreachable",
+                    format!(
+                        "{} records commit {commit} for this result, but that commit is not on the \
                      checkout's current branch (was the branch reset?). Nothing was changed; \
                      delete that ref to accept the result again",
-                    plan.integration_ref
-                ),
-            )));
+                        plan.integration_ref
+                    ),
+                )));
+            }
         }
 
         // 3. Preflight, delta, merge, local-work protection (holds the lock).
@@ -984,6 +994,30 @@ impl WorkspaceService {
         }
     }
 
+    /// What the create-only integration record `integration_ref` says about
+    /// the checkout at `target_root`: absent, naming a commit on its current
+    /// branch, or naming one that is not.
+    pub(crate) async fn integration_record(
+        &self,
+        common_dir: &Path,
+        integration_ref: &str,
+        target_root: &Path,
+    ) -> WorktreeResult<IntegrationRecord> {
+        let ops = self.ops();
+        let Some(commit) = ops.resolve_commit(common_dir, integration_ref).await? else {
+            return Ok(IntegrationRecord::Absent);
+        };
+        let reachable = match ops.head_commit(target_root).await? {
+            Some(head) => ops.is_ancestor(common_dir, &commit, &head).await?,
+            None => false,
+        };
+        Ok(if reachable {
+            IntegrationRecord::Reachable(commit)
+        } else {
+            IntegrationRecord::Unreachable(commit)
+        })
+    }
+
     /// Recover after a failed phase and return the error to report.
     async fn after_failure(&self, root: &Path, err: WorktreeError) -> WorktreeError {
         match self.ops().recover_integration(root).await {
@@ -992,6 +1026,17 @@ impl WorkspaceService {
             Err(recovery_err) => recovery_failed(&err, &recovery_err),
         }
     }
+}
+
+/// What an integration record says about a checkout, see
+/// [`WorkspaceService::integration_record`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum IntegrationRecord {
+    Absent,
+    /// Names this commit, which is on the checkout's current branch.
+    Reachable(String),
+    /// Names this commit, which is not on the checkout's current branch.
+    Unreachable(String),
 }
 
 /// Roll back after a refusal that left applied files in place (still under

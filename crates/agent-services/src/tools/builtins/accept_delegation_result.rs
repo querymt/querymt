@@ -173,7 +173,7 @@ impl ToolTrait for AcceptDelegationResultTool {
                         "history": {
                             "type": "string",
                             "enum": ["squash", "commits"],
-                            "description": "\"squash\" (default) makes one commit. \"commits\" keeps each commit the delegate made, in order, with its message and author, followed by one commit for any uncommitted remainder."
+                            "description": "\"squash\" (default): one commit. \"commits\": the delegate's commits in order, with message and author, then one for any uncommitted remainder."
                         }
                     },
                     "required": ["delegation_id", "result_commit"]
@@ -292,6 +292,13 @@ impl ToolTrait for AcceptDelegationResultTool {
             .extensions()
             .get::<Arc<OwnerHostSlot>>()
             .and_then(|slot| slot.host());
+        let integrated = matches!(
+            outcome,
+            IntegrationOutcome::Integrated(_)
+                | IntegrationOutcome::AlreadyIntegrated { .. }
+                | IntegrationOutcome::NoChanges
+        );
+        let collecting_owner = owner.clone();
         let retired = match (commit, owner) {
             (None, _) => RetireOutcome::Kept,
             (Some(commit), Some(host)) => {
@@ -305,6 +312,45 @@ impl ToolTrait for AcceptDelegationResultTool {
         let text = match retired {
             RetireOutcome::Kept | RetireOutcome::AlreadyRetired => text,
             retired => format!("{text}\n{retired}"),
+        };
+        // The result is on the branch (or was already): collect the other
+        // integrated worktrees of the repository when asked to. The line is
+        // informative only and never changes the integration outcome.
+        let text = match (integrated, service.gc_settings().after_integration) {
+            (true, true) => {
+                let line = match collecting_owner {
+                    Some(host) => {
+                        let ops = WorktreeOps::new(service.clone());
+                        // The workspace just accepted is not collected here
+                        // (DEV-17): `after_accept` alone decides about it.
+                        let accepted = service
+                            .registry()
+                            .get_workspace_by_delegation(delegation_id)
+                            .await;
+                        match (accepted, crate::worktree::resolve_repository(cwd)) {
+                            (Err(err), _) => Some(format!("Collection failed: {err}.")),
+                            (_, Err(err)) => Some(format!("Collection failed: {err}.")),
+                            (Ok(accepted), Ok(repository)) => {
+                                ops.collect_after_integration(
+                                    &*host,
+                                    &repository.identity.common_dir,
+                                    accepted.as_ref().map(|r| r.id.as_str()),
+                                )
+                                .await
+                            }
+                        }
+                    }
+                    None => Some(
+                        "Collection skipped: this runtime cannot stop worktree sessions."
+                            .to_owned(),
+                    ),
+                };
+                match line {
+                    Some(line) => format!("{text}\n{line}"),
+                    None => text,
+                }
+            }
+            _ => text,
         };
         Ok(vec![ToolResultPart::text(text)])
     }

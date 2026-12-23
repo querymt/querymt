@@ -55,6 +55,10 @@ pub const WORKTREE_SUBCOMMANDS: &[Subcommand] = &[
         name: "recover",
         description: "Finish an interrupted create or remove",
     },
+    Subcommand {
+        name: "gc",
+        description: "Remove integrated worktrees and expire old refs; --dry-run only reports",
+    },
 ];
 
 /// A natively handled slash command.
@@ -211,7 +215,7 @@ impl Builtin {
             )
             .input(AvailableCommandInput::Unstructured(
                 UnstructuredCommandInput::new(
-                    "create [ref] [name] | create --include-local-changes [name] | list | status [id] | result [id] | publish [id] | handoff [name] [--summary] | merge [id] [--commit <rev>] [--keep-commits] [--archive|--remove] | archive [id] | remove [id] [--archive] | recover <id>",
+                    "create [ref] [name] | create --include-local-changes [name] | list | status [id] | result [id] | publish [id] | handoff [name] [--summary] | merge [id] [--commit <rev>] [--keep-commits] [--archive|--remove] | archive [id] | remove [id] [--archive] | recover <id> | gc [--dry-run]",
                 ),
             )),
         }
@@ -459,7 +463,7 @@ mod tests {
             names,
             [
                 "create", "handoff", "list", "status", "result", "publish", "merge", "archive",
-                "remove", "recover"
+                "remove", "recover", "gc"
             ]
         );
         for sub in advertised {

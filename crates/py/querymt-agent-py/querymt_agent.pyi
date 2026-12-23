@@ -110,6 +110,15 @@ class Worktrees:
         archive: bool = False,
     ) -> dict[str, Any]: ...
     async def recover(self, workspace_id: str) -> dict[str, Any]: ...
+    async def gc(self, dry_run: bool = False) -> dict[str, Any]:
+        """Collect the worktrees of the agent's repository: archive and remove
+        the integrated ones, reconcile missing checkouts and expire old refs.
+        Returns ``{"repository", "dry_run", "entries", "note"}``; each entry has
+        ``workspace_id``, ``branch``, ``lifecycle_before``, ``lifecycle_after``,
+        ``action`` (``removed``, ``reconciled``, ``refs_pruned`` or ``kept``)
+        and, for ``kept``, a ``reason`` code. With ``dry_run=True`` nothing is
+        changed. Unintegrated work is never removed."""
+        ...
     async def merge(
         self,
         workspace_id: str | None = None,

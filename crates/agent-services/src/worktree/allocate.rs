@@ -23,7 +23,7 @@ use crate::worktree::domain::{
     WorkspaceLifecycle, WorkspaceOwnership, WorkspaceRecord, baseline_ref_for,
 };
 use crate::worktree::error::{WorktreeError, WorktreeResult};
-use crate::worktree::gate::CheckoutMutationGate;
+use crate::worktree::gate::{CheckoutActivityLease, CheckoutMutationGate};
 use crate::worktree::identity::{ResolvedRepository, ensure_relative_cwd_exists};
 use crate::worktree::repo_ops::{RepositoryOps, validate_ref_name};
 use std::path::{Path, PathBuf};
@@ -179,13 +179,29 @@ impl WorkspaceAllocator {
         &self,
         request: AllocationRequest<'_>,
     ) -> WorktreeResult<WorkspaceRecord> {
+        self.allocate_leased(request)
+            .await
+            .map(|(record, _)| record)
+    }
+
+    /// [`Self::allocate_with`] that also returns the shared activity lease
+    /// taken on the new checkout before the record became `ready` (DEV-18).
+    ///
+    /// While it is held, a collection sees the unowned workspace as
+    /// `owner_active` and leaves it alone. The caller keeps it until the
+    /// owner's session has its own lease, and then drops it. It is never
+    /// stored in a long-lived value.
+    pub async fn allocate_leased(
+        &self,
+        request: AllocationRequest<'_>,
+    ) -> WorktreeResult<(WorkspaceRecord, CheckoutActivityLease)> {
         Box::pin(self.allocate_with_unboxed(request)).await
     }
 
     async fn allocate_with_unboxed(
         &self,
         request: AllocationRequest<'_>,
-    ) -> WorktreeResult<WorkspaceRecord> {
+    ) -> WorktreeResult<(WorkspaceRecord, CheckoutActivityLease)> {
         let AllocationRequest {
             source,
             relative_cwd,
@@ -276,6 +292,18 @@ impl WorkspaceAllocator {
         .await
         {
             Ok(()) => {
+                // Held from here, before the record is `ready`, so that no
+                // collection can take the exclusive lease of a checkout that
+                // has no owner yet (DEV-18).
+                let lease =
+                    match CheckoutActivityLease::acquire(&self.storage_root, &checkout_path, false)
+                    {
+                        Ok(lease) => lease,
+                        Err(err) => {
+                            self.mark_failed(&id, &err).await;
+                            return Err(err);
+                        }
+                    };
                 let moved = self
                     .registry
                     .transition_lifecycle(
@@ -291,11 +319,12 @@ impl WorkspaceAllocator {
                 }
                 // The registry record is the single source of truth (it
                 // carries the transition's updated_at).
-                self.registry.get_workspace(&id).await?.ok_or_else(|| {
+                let record = self.registry.get_workspace(&id).await?.ok_or_else(|| {
                     WorktreeError::InvalidOperation(format!(
                         "workspace {id} disappeared after provisioning"
                     ))
-                })
+                })?;
+                Ok((record, lease))
             }
             Err(err) => {
                 self.mark_failed(&id, &err).await;

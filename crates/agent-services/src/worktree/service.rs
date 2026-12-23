@@ -20,7 +20,7 @@ use crate::worktree::domain::{
     WorkspaceLifecycle, WorkspaceRecord,
 };
 use crate::worktree::error::{WorktreeError, WorktreeResult};
-use crate::worktree::gate::CheckoutMutationGate;
+use crate::worktree::gate::{CheckoutActivityLease, CheckoutMutationGate};
 use crate::worktree::identity::resolve_repository;
 use crate::worktree::lifecycle::WorkspaceManager;
 use crate::worktree::repo_ops::{BASELINE_COMMIT_MESSAGE, RepositoryOps};
@@ -351,6 +351,21 @@ impl WorkspaceService {
         source_cwd: &Path,
         options: &SessionCreationOptions,
     ) -> WorktreeResult<Option<WorkspaceBinding>> {
+        Ok(self
+            .allocate_for_new_session_leased(source_cwd, options)
+            .await?
+            .map(|(binding, _lease)| binding))
+    }
+
+    /// [`Self::allocate_for_new_session`] that also returns the shared
+    /// activity lease held on the new checkout since before it was `ready`
+    /// (DEV-18). The caller drops it once the owner is bound and its session
+    /// holds its own lease; it must not be stored in a long-lived value.
+    pub async fn allocate_for_new_session_leased(
+        &self,
+        source_cwd: &Path,
+        options: &SessionCreationOptions,
+    ) -> WorktreeResult<Option<(WorkspaceBinding, CheckoutActivityLease)>> {
         options
             .validate()
             .map_err(WorktreeError::InvalidOperation)?;
@@ -373,9 +388,9 @@ impl WorkspaceService {
         let group_cwd = self
             .resolve_source_cwd(&resolved.checkout.root, source_cwd)
             .await?;
-        let record = self
+        let (record, lease) = self
             .allocator
-            .allocate_with(AllocationRequest {
+            .allocate_leased(AllocationRequest {
                 source: &resolved,
                 relative_cwd: &relative,
                 base_ref: options.base_ref.as_deref(),
@@ -389,7 +404,10 @@ impl WorkspaceService {
                 source_cwd: Some(group_cwd),
             })
             .await?;
-        Ok(Some(WorkspaceBinding::new(record, &self.storage_root)?))
+        Ok(Some((
+            WorkspaceBinding::new(record, &self.storage_root)?,
+            lease,
+        )))
     }
 
     /// The binding of an existing workspace record: its execution cwd and the
@@ -506,8 +524,9 @@ impl WorkspaceService {
         }
 
         let options = options.with_source_session(intent.source_session_id.clone());
-        let binding = self
-            .allocate_for_fork(&intent.source_cwd, &options, None)
+        // The allocation lease is held until the owner is bound (DEV-18).
+        let (binding, _allocation_lease) = self
+            .allocate_for_fork_leased(&intent.source_cwd, &options, None)
             .await?;
         if let Err(err) = self.bind_owner(&binding.record.id, fork_session_id).await {
             let _ = self
@@ -580,6 +599,21 @@ impl WorkspaceService {
         options: &SessionCreationOptions,
         source_gate: Option<&CheckoutMutationGate>,
     ) -> WorktreeResult<WorkspaceBinding> {
+        Ok(self
+            .allocate_for_fork_leased(source_cwd, options, source_gate)
+            .await?
+            .0)
+    }
+
+    /// [`Self::allocate_for_fork`] that also returns the shared activity
+    /// lease held on the new checkout since before it was `ready` (DEV-18).
+    /// The caller holds it until `bind_owner` has returned.
+    pub async fn allocate_for_fork_leased(
+        &self,
+        source_cwd: &Path,
+        options: &SessionCreationOptions,
+        source_gate: Option<&CheckoutMutationGate>,
+    ) -> WorktreeResult<(WorkspaceBinding, CheckoutActivityLease)> {
         options
             .validate()
             .map_err(WorktreeError::InvalidOperation)?;
@@ -614,9 +648,9 @@ impl WorkspaceService {
         let group_cwd = self
             .resolve_source_cwd(&resolved.checkout.root, source_cwd)
             .await?;
-        let record = self
+        let (record, lease) = self
             .allocator
-            .allocate_with(AllocationRequest {
+            .allocate_leased(AllocationRequest {
                 source: &resolved,
                 relative_cwd: &relative,
                 base_ref: options.base_ref.as_deref(),
@@ -632,7 +666,7 @@ impl WorkspaceService {
                 source_cwd: Some(group_cwd),
             })
             .await?;
-        WorkspaceBinding::new(record, &self.storage_root)
+        Ok((WorkspaceBinding::new(record, &self.storage_root)?, lease))
     }
 
     /// Resolve the persisted workspace binding for load/resume.
@@ -806,6 +840,41 @@ impl WorkspaceService {
     where
         F: std::future::Future<Output = WorktreeResult<()>> + Send,
     {
+        Ok(self
+            .allocate_for_delegation_checked_leased(
+                parent_session_id,
+                parent_record,
+                parent_cwd,
+                parent_gate,
+                delegation_id,
+                delegation_batch_id,
+                check,
+            )
+            .await?
+            .0)
+    }
+
+    /// [`Self::allocate_for_delegation_checked`] that also returns the shared
+    /// activity lease held on the new checkout since before it was `ready`
+    /// (DEV-18). The run holds it until the delegation's own session lease
+    /// (`hold_delegate_checkout`) is in place, and drops it right after.
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "baseline debt; use a parameter struct"
+    )]
+    pub async fn allocate_for_delegation_checked_leased<F>(
+        &self,
+        parent_session_id: &str,
+        parent_record: Option<&WorkspaceRecord>,
+        parent_cwd: &Path,
+        parent_gate: Option<&CheckoutMutationGate>,
+        delegation_id: &str,
+        delegation_batch_id: Option<String>,
+        check: impl Fn() -> F + Send + Sync,
+    ) -> WorktreeResult<(WorkspaceBinding, CheckoutActivityLease)>
+    where
+        F: std::future::Future<Output = WorktreeResult<()>> + Send,
+    {
         check().await?;
         // Placement: isolated delegation executes on the local filesystem
         // host in this version; anything else fails before any dispatch.
@@ -882,9 +951,9 @@ impl WorkspaceService {
                 }
             };
             check().await?;
-            let record = self
+            let (record, lease) = self
                 .allocator
-                .allocate_with(AllocationRequest {
+                .allocate_leased(AllocationRequest {
                     source: &resolved,
                     relative_cwd: &relative,
                     source_cwd: Some(group_cwd),
@@ -900,7 +969,7 @@ impl WorkspaceService {
                     mutation_gate: None,
                 })
                 .await?;
-            WorkspaceBinding::new(record, &self.storage_root)
+            Ok((WorkspaceBinding::new(record, &self.storage_root)?, lease))
         })
         .await
     }
@@ -2177,6 +2246,209 @@ mod tests {
         assert!(matches!(again, RetireOutcome::AlreadyRetired), "{again}");
         assert_eq!(host.quiesced.lock().unwrap().len(), 1);
         assert_eq!(host.announced.lock().unwrap().len(), 1);
+    }
+
+    /// Two delegates of one parent, allocated before either is merged. The
+    /// first one's commit is merged into the parent's checkout by hand; the
+    /// second one's result is returned for acceptance. Returns the service,
+    /// the parent, the first delegate's record and the second's result.
+    async fn one_delegate_merged_by_hand(
+        svc: &WorkspaceService,
+        parent: &WorkspaceRecord,
+    ) -> (WorkspaceRecord, String) {
+        let early_result =
+            delegate_result(svc, parent, "delegation-early", &[("early.txt", "early")]).await;
+        let late_result = delegate_result(
+            svc,
+            parent,
+            "delegation-accept",
+            &[("out.txt", "delegate work")],
+        )
+        .await;
+        let _ = early_result;
+        let early = svc
+            .registry()
+            .get_workspace_by_delegation("delegation-early")
+            .await
+            .unwrap()
+            .unwrap();
+        let identity = ["-c", "user.name=t", "-c", "user.email=t@example.com"];
+        for args in [
+            vec!["add", "early.txt"],
+            vec!["commit", "-q", "-m", "early"],
+        ] {
+            let out = std::process::Command::new("git")
+                .args(identity)
+                .args(&args)
+                .current_dir(&early.checkout_path)
+                .output()
+                .unwrap();
+            assert!(
+                out.status.success(),
+                "{}",
+                String::from_utf8_lossy(&out.stderr)
+            );
+        }
+        svc.publish_result(&early, &early.checkout_path, None, None)
+            .await
+            .unwrap();
+        let out = std::process::Command::new("git")
+            .args(identity)
+            .args(["merge", "-q", "--no-edit", early.branch.as_str()])
+            .current_dir(&parent.checkout_path)
+            .output()
+            .unwrap();
+        assert!(
+            out.status.success(),
+            "{}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        (early, late_result)
+    }
+
+    /// With `after_integration`, an acceptance is followed by a collection
+    /// that removes the sibling worktree merged by hand earlier. The
+    /// accepted worktree is retired first by `after_accept = "remove"`, as
+    /// the tool does, so the collection's count is the sibling alone.
+    #[tokio::test]
+    async fn acceptance_collects_a_worktree_merged_by_hand_earlier() {
+        use crate::worktree::{IntegrationOutcome, RetireOutcome, WorktreeOps};
+        use querymt_agent_core::config::workspace::{AfterAccept, WorkspaceGcSettings};
+
+        let (_repo, _storage, _faults, svc, parent) = acceptance_world().await;
+        let svc = Arc::new(svc.with_after_accept(AfterAccept::Remove).with_gc_settings(
+            WorkspaceGcSettings {
+                after_integration: true,
+                retain_refs_days: 30,
+            },
+        ));
+        let (early, late) = one_delegate_merged_by_hand(&svc, &parent).await;
+        let accepted = svc
+            .registry()
+            .get_workspace_by_delegation("delegation-accept")
+            .await
+            .unwrap()
+            .unwrap();
+        let outcome = svc
+            .accept_delegation_result(&accept_request(&parent, &late))
+            .await
+            .unwrap();
+        let IntegrationOutcome::Integrated(done) = outcome else {
+            panic!("expected an integration, got {outcome:?}");
+        };
+
+        let host = RetireHost::default();
+        let ops = WorktreeOps::new(svc.clone());
+        let retired = ops
+            .retire_accepted(&host, "delegation-accept", &done.commit, Some("sess-owner"))
+            .await;
+        assert!(
+            !matches!(retired, RetireOutcome::Refused { .. }),
+            "{retired:?}"
+        );
+        assert!(!accepted.checkout_path.exists());
+
+        let line = ops
+            .collect_after_integration(
+                &host,
+                &parent.repository.common_dir,
+                Some(accepted.id.as_str()),
+            )
+            .await
+            .expect("collection runs when after_integration is on");
+        assert!(line.starts_with("Collection: 1 removed,"), "{line}");
+        assert!(!early.checkout_path.exists(), "{line}");
+        assert_eq!(
+            svc.registry()
+                .get_workspace(&early.id)
+                .await
+                .unwrap()
+                .unwrap()
+                .lifecycle,
+            WorkspaceLifecycle::Removed,
+            "{line}"
+        );
+    }
+
+    /// DEV-17: with the default `after_accept = "keep"`, the collection after
+    /// an acceptance removes the sibling merged by hand but leaves the
+    /// accepted worktree, which a later `gc` collects.
+    #[tokio::test]
+    async fn collection_after_acceptance_keeps_the_accepted_worktree() {
+        use crate::worktree::{IntegrationOutcome, WorktreeOps};
+        use querymt_agent_core::config::workspace::WorkspaceGcSettings;
+
+        let (_repo, _storage, _faults, svc, parent) = acceptance_world().await;
+        let svc = Arc::new(svc.with_gc_settings(WorkspaceGcSettings {
+            after_integration: true,
+            retain_refs_days: 30,
+        }));
+        let (early, late) = one_delegate_merged_by_hand(&svc, &parent).await;
+        let accepted = svc
+            .registry()
+            .get_workspace_by_delegation("delegation-accept")
+            .await
+            .unwrap()
+            .unwrap();
+        let outcome = svc
+            .accept_delegation_result(&accept_request(&parent, &late))
+            .await
+            .unwrap();
+        assert!(matches!(outcome, IntegrationOutcome::Integrated(_)));
+
+        let host = RetireHost::default();
+        let ops = WorktreeOps::new(svc.clone());
+        let line = ops
+            .collect_after_integration(
+                &host,
+                &parent.repository.common_dir,
+                Some(accepted.id.as_str()),
+            )
+            .await
+            .expect("collection runs when after_integration is on");
+        assert!(line.starts_with("Collection: 1 removed,"), "{line}");
+        assert!(!early.checkout_path.exists(), "{line}");
+        let kept = svc
+            .registry()
+            .get_workspace(&accepted.id)
+            .await
+            .unwrap()
+            .unwrap();
+        assert!(kept.checkout_path.exists(), "{line}");
+        assert_eq!(kept.lifecycle, WorkspaceLifecycle::Ready, "{line}");
+
+        let later = ops
+            .gc(&host, &parent.repository.common_dir, false)
+            .await
+            .unwrap();
+        assert_eq!(
+            later.count(crate::worktree::WorktreeGcAction::Removed),
+            1,
+            "{later:?}"
+        );
+        assert!(!accepted.checkout_path.exists());
+    }
+
+    /// Without `after_integration` nothing is collected and no line is made.
+    #[tokio::test]
+    async fn collection_is_off_by_default() {
+        use crate::worktree::{IntegrationOutcome, WorktreeOps};
+
+        let (_repo, _storage, _faults, svc, parent) = acceptance_world().await;
+        let svc = Arc::new(svc);
+        let (early, late) = one_delegate_merged_by_hand(&svc, &parent).await;
+        let outcome = svc
+            .accept_delegation_result(&accept_request(&parent, &late))
+            .await
+            .unwrap();
+        assert!(matches!(outcome, IntegrationOutcome::Integrated(_)));
+
+        let host = RetireHost::default();
+        let line = WorktreeOps::new(svc.clone())
+            .collect_after_integration(&host, &parent.repository.common_dir, None)
+            .await;
+        assert!(line.is_none(), "{line:?}");
+        assert!(early.checkout_path.exists());
     }
 
     /// A service over fault-injecting operations, a managed parent owned by

@@ -127,7 +127,7 @@ pub(crate) struct RemovalPlan {
     /// result contains: the branch is then retained.
     commits_preserved: bool,
     /// Refs that stay after the removal.
-    retained_refs: Vec<String>,
+    pub(crate) retained_refs: Vec<String>,
 }
 
 /// Outcome of a successful [`WorkspaceManager::remove`].

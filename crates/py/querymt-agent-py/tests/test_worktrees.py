@@ -333,6 +333,37 @@ def test_merge_keep_commits_lands_the_worktree_commits_one_by_one(repo, tmp_path
     run(scenario())
 
 
+def test_gc_removes_integrated_worktrees_and_keeps_unmerged_work(repo, tmp_path):
+    async def scenario():
+        agent = await make_agent(
+            repo, tmp_path, worktrees={"storage_root": str(tmp_path / "wt")}
+        )
+        untouched = await agent.worktrees.create(name="untouched")
+        busy = await agent.worktrees.create(name="busy")
+        busy_cwd = Path(busy["session_cwd"])
+        (busy_cwd / "work.txt").write_text("unmerged\n")
+        git(busy_cwd, "add", "work.txt")
+        git(busy_cwd, "commit", "-q", "-m", "unmerged work")
+
+        dry = await agent.worktrees.gc(dry_run=True)
+        assert dry["dry_run"] is True
+        assert dry["note"]
+        actions = {e["workspace_id"]: e for e in dry["entries"]}
+        assert actions[untouched["workspace_id"]]["action"] == "removed"
+        assert Path(untouched["session_cwd"]).is_dir()
+
+        done = await agent.worktrees.gc()
+        assert done["dry_run"] is False
+        actions = {e["workspace_id"]: e for e in done["entries"]}
+        assert actions[untouched["workspace_id"]]["action"] == "removed"
+        assert not Path(untouched["session_cwd"]).exists()
+        kept = actions[busy["workspace_id"]]
+        assert kept["action"] == "kept" and kept["reason"] == "not_integrated"
+        assert busy_cwd.is_dir()
+
+    run(scenario())
+
+
 def test_merge_refusals_carry_code_and_paths(repo, tmp_path):
     async def scenario():
         agent = await make_agent(

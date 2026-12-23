@@ -293,9 +293,10 @@ impl WorktreePlacement {
         plan: ForkWorkspacePlan,
         fork_session_id: &str,
     ) -> Result<WorkspaceBinding, Error> {
-        let binding = self
+        // The allocation lease is held until the owner is bound (DEV-18).
+        let (binding, _allocation_lease) = self
             .service
-            .allocate_for_fork(&plan.source_cwd, &plan.options, plan.source_gate.as_deref())
+            .allocate_for_fork_leased(&plan.source_cwd, &plan.options, plan.source_gate.as_deref())
             .await
             .map_err(|e| worktree_error_to_acp(&e))?;
         // The message fork point was recorded by the session store and
@@ -347,16 +348,20 @@ impl SessionPlacement for WorktreePlacement {
             );
             // Allocation provisions the checkout and records the ready
             // binding durably; the owner association follows (`bind_new`).
-            if let Some(binding) = self
+            if let Some((binding, lease)) = self
                 .service
-                .allocate_for_new_session(source_cwd, &options)
+                .allocate_for_new_session_leased(source_cwd, &options)
                 .await
                 .map_err(|e| worktree_error_to_acp(&e))?
             {
-                return Ok(Some(Placement::of_workspace(
-                    PlacedWorkspace::fresh(binding),
-                    session.requested_cwd,
-                )));
+                let mut placement =
+                    Placement::of_workspace(PlacedWorkspace::fresh(binding), session.requested_cwd);
+                // The allocation lease keeps a collection away from the
+                // unowned checkout until the session's actor holds its own
+                // lease (the kernel drops the placement after creating the
+                // session, DEV-18).
+                placement.lease = Some(Arc::new(lease));
+                return Ok(Some(placement));
             }
         }
 

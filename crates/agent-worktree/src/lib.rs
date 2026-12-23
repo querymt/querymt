@@ -55,7 +55,7 @@ use querymt_agent_kernel::extension::{
 use querymt_agent_services::worktree::{
     FollowUp, HandoffHost, HandoffOptions, IsolatedSessionSpawner, Issuer, MergeOptions, OwnerHost,
     OwnerHostSlot, WorkspaceService, WorkspaceTarget, WorktreeCreateRequest, WorktreeError,
-    WorktreeOpError, WorktreeOps, WorktreeRecoverResponse,
+    WorktreeGcReport, WorktreeOpError, WorktreeOps, WorktreeRecoverResponse,
 };
 use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
@@ -76,10 +76,11 @@ async fn op_host<'a>(
 const NATIVE_USAGE: &str = "usage: /worktree create [ref] [name] | create --include-local-changes [name], \
      handoff [name] [--summary], list, status [id], result [id], publish [id], \
      merge [id] [--commit <rev>] [--keep-commits] [--archive|--remove], archive [id], \
-     remove [id] [--archive], recover <id>; no force removal";
+     remove [id] [--archive], recover <id>, gc [--dry-run]; no force removal";
 const REMOVE_USAGE: &str = "usage: /worktree remove [id] [--archive]";
 const MERGE_USAGE: &str =
     "usage: /worktree merge [id] [--commit <rev>] [--keep-commits] [--archive|--remove]";
+const GC_USAGE: &str = "usage: /worktree gc [--dry-run]";
 const HANDOFF_USAGE: &str = "usage: /worktree handoff [name] [--summary]";
 const CREATE_USAGE: &str =
     "usage: /worktree create [ref] [name] OR /worktree create --include-local-changes [name]";
@@ -179,6 +180,16 @@ impl WorktreeMergeRequest {
     }
 }
 
+/// Collection of the repository of a session's checkout.
+#[derive(Debug, Deserialize)]
+struct WorktreeGcRequest {
+    #[serde(alias = "sessionId")]
+    session_id: String,
+    /// Report what would happen and change nothing.
+    #[serde(default, alias = "dryRun")]
+    dry_run: bool,
+}
+
 /// Explicit publication target: a workspace id, or (defaulting to the
 /// caller's own binding) a session id.
 #[derive(Debug, Deserialize)]
@@ -239,6 +250,9 @@ enum NativeCommand {
     },
     Recover(String),
     Archive(Option<String>),
+    Gc {
+        dry_run: bool,
+    },
 }
 
 impl NativeCommand {
@@ -264,7 +278,8 @@ impl NativeCommand {
             | Self::Remove { .. }
             | Self::Recover(_)
             | Self::Handoff(_)
-            | Self::Merge { .. } => Some(self.subcommand()),
+            | Self::Merge { .. }
+            | Self::Gc { .. } => Some(self.subcommand()),
             Self::Create { .. } | Self::List | Self::Status(_) | Self::Result(_) => None,
         }
     }
@@ -286,6 +301,7 @@ impl NativeCommand {
             Self::Remove { .. } => "remove",
             Self::Recover(_) => "recover",
             Self::Archive(_) => "archive",
+            Self::Gc { .. } => "gc",
         }
     }
 
@@ -397,6 +413,11 @@ impl NativeCommand {
                     archive: flags == 1,
                 })
             }
+            "gc" => match args {
+                [] => Ok(Self::Gc { dry_run: false }),
+                [flag] if flag == "--dry-run" => Ok(Self::Gc { dry_run: true }),
+                _ => Err(WorktreeOpError::InvalidOptions(GC_USAGE.into())),
+            },
             "recover" => single_id().map(Self::Recover),
             "archive" => match args {
                 [] => Ok(Self::Archive(None)),
@@ -1003,6 +1024,9 @@ impl WorktreeExtension {
                     .map(|announcement| announcement.seq);
                 to_value(&outcome.result?)
             }
+            NativeCommand::Gc { dry_run } => {
+                to_value(&Self::collect(runtime, &ops, session_id, dry_run).await?)
+            }
             NativeCommand::Recover(id) => {
                 let target = WorkspaceTarget::Workspace(id);
                 to_value(&ops_for(&target).await?.recover(target.id()).await?)
@@ -1144,6 +1168,65 @@ impl WorktreeExtension {
                         },
                     )
                     .await
+            }
+            .await,
+        )
+    }
+
+    /// Operations over every workspace service this runtime can see (its
+    /// own and those of the loaded profile runtimes), for a collection that
+    /// routes each workspace to the service whose storage root holds its
+    /// checkout (DEV-16).
+    #[doc(hidden)]
+    pub async fn collection_ops(runtime: &AgentRuntime) -> Vec<WorktreeOps> {
+        Self::workspace_services(runtime)
+            .await
+            .into_iter()
+            .map(WorktreeOps::new)
+            .collect()
+    }
+
+    /// Collect the worktrees of the repository `session_id` works in.
+    async fn collect(
+        runtime: &AgentRuntime,
+        ops: &WorktreeOps,
+        session_id: &str,
+        dry_run: bool,
+    ) -> Result<WorktreeGcReport, WorktreeOpError> {
+        // An unknown or remote-hosted session has no local checkout: its
+        // persisted cwd is a path on another node and names no repository
+        // here.
+        if !OwnerHost::is_local(runtime, session_id).await? {
+            return Err(WorktreeOpError::rejected(
+                "not_local",
+                "worktree administration requires local filesystem execution",
+            ));
+        }
+        let cwd = OwnerHost::session_cwd(runtime, session_id)
+            .await?
+            .ok_or_else(|| {
+                WorktreeOpError::InvalidOptions(format!(
+                    "session {session_id} has no working directory to find the repository from"
+                ))
+            })?;
+        let others = Self::collection_ops(runtime).await;
+        ops.gc_for_cwd(runtime, &cwd, dry_run, &others).await
+    }
+
+    /// `querymt/worktree/gc`: archive and remove the integrated worktrees of
+    /// the repository of a session, reconcile missing checkouts and expire
+    /// old refs. `{session_id, dry_run?}`; the reply lists every workspace
+    /// with its action and, when kept, a reason code.
+    pub(crate) async fn handle_ext_worktree_gc(
+        runtime: &AgentRuntime,
+        req: ExtRequest,
+    ) -> Result<ExtResponse, Error> {
+        let parsed: WorktreeGcRequest = parse_workspace_op_request(&req)?;
+        render(
+            async {
+                let target = WorkspaceTarget::Session(parsed.session_id.clone());
+                let ops = Self::worktree_ops(runtime, Some(&target)).await?;
+                Self::collect(runtime, &ops, &parsed.session_id, parsed.dry_run).await
             }
             .await,
         )
@@ -1477,6 +1560,14 @@ served!(
     |h, req| WorktreeExtension::handle_ext_worktree_archive(h, req)
 );
 
+served!(
+    WorktreeExtension,
+    WorktreeGc,
+    "querymt/worktree/gc",
+    serve_worktree_gc,
+    |h, req| WorktreeExtension::handle_ext_worktree_gc(h, req)
+);
+
 #[async_trait::async_trait]
 impl Extension for WorktreeExtension {
     fn id(&self) -> ExtensionId {
@@ -1525,7 +1616,7 @@ impl Extension for WorktreeExtension {
         if let Some(installer) = &self.member_installer {
             b.ports().member_installer(installer.clone());
         }
-        // The ten worktree methods are listed while the runtime manages
+        // The eleven worktree methods are listed while the runtime manages
         // worktrees (it has a workspace service).
         b.method::<WorktreeCreate, _, _>(&self, serve_worktree_create)
             .when(with_workspace_service);
@@ -1546,6 +1637,8 @@ impl Extension for WorktreeExtension {
         b.method::<WorktreeRecover, _, _>(&self, serve_worktree_recover)
             .when(with_workspace_service);
         b.method::<WorktreeArchive, _, _>(&self, serve_worktree_archive)
+            .when(with_workspace_service);
+        b.method::<WorktreeGc, _, _>(&self, serve_worktree_gc)
             .when(with_workspace_service);
         Ok(())
     }
@@ -1729,6 +1822,27 @@ mod native_command_tests {
             let err = parse(line).unwrap_err();
             assert_eq!(err.code(), "invalid_options", "{line}");
         }
+    }
+
+    #[test]
+    fn parses_gc_commands() {
+        assert_eq!(parse("gc").unwrap(), NativeCommand::Gc { dry_run: false });
+        assert_eq!(
+            parse("gc --dry-run").unwrap(),
+            NativeCommand::Gc { dry_run: true }
+        );
+        for invalid in ["gc --dry-run --dry-run", "gc ws-1", "gc --force", "gc -n"] {
+            let err = parse(invalid).unwrap_err();
+            assert!(
+                matches!(&err, WorktreeOpError::InvalidOptions(m) if m == GC_USAGE),
+                "{invalid}: {err:?}"
+            );
+        }
+        // Cleanup of other workspaces: allowed from an archived session, and
+        // its reply survives a reload.
+        let gc = parse("gc").unwrap();
+        assert!(!gc.is_mutating());
+        assert_eq!(gc.durable_reply(), Some("gc"));
     }
 
     #[test]
