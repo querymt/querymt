@@ -90,6 +90,9 @@ pub struct MergeReply {
     pub warnings: Vec<String>,
     /// What happened to the workspace after the merge, when asked for.
     pub follow_up: Option<FollowUp>,
+    /// The summary line of the collection that ran after the merge
+    /// (`after_integration`), when it was on.
+    pub collection: Option<String>,
 }
 
 /// The archive and removal that follow a merge, apart from its outcome.
@@ -317,6 +320,7 @@ fn merge(v: &Value) -> Option<MergeReply> {
         changed_paths: changed_paths(v),
         warnings,
         follow_up,
+        collection: string(v, "collection"),
     })
 }
 
@@ -553,6 +557,24 @@ mod tests {
             Some("0123456")
         );
         assert_eq!(m.follow_up, None);
+        assert_eq!(m.collection, None);
+    }
+
+    #[test]
+    fn merge_reply_carries_the_collection_line() {
+        let line = "Collection: 1 removed, 0 reconciled, 0 refs pruned, 0 kept.";
+        let WorktreeReply::Merge(m) = decode(
+            "merge",
+            json!({
+                "workspace_id": "w", "workspace_branch": "qmt/a", "outcome": "merged",
+                "commit": "0123456789abcdef", "changed_paths": [],
+                "result": entry_json(json!([])), "published": false,
+                "collection": line,
+            }),
+        ) else {
+            panic!("not a merge");
+        };
+        assert_eq!(m.collection.as_deref(), Some(line));
     }
 
     // An entry without a result commit still names its baseline.
@@ -624,6 +646,51 @@ mod tests {
         );
         assert_eq!(find("Workspace id"), Some(SummaryValue::Code("w".into())));
         assert_eq!(find("Retained refs"), None);
+    }
+
+    // The reply of `/worktree gc` has no card of its own: the generic JSON
+    // view shows it, so every entry, its reason and detail, and the note must
+    // survive decoding. Shaped as `WorktreeGcReport` serializes (optional
+    // fields only when present).
+    #[test]
+    fn gc_reply_lists_workspaces() {
+        let report = json!({
+            "repository": "/r/.git",
+            "dry_run": true,
+            "entries": [
+                {
+                    "workspace_id": "ws-a", "branch": "qmt/workspace/ws-a",
+                    "lifecycle_before": "ready", "lifecycle_after": "removed",
+                    "action": "removed",
+                    "retained_refs": ["refs/qmt/baselines/ws-a", "qmt/workspace/ws-a"],
+                },
+                {
+                    "workspace_id": "ws-b", "branch": "qmt/workspace/ws-b",
+                    "lifecycle_before": "ready", "lifecycle_after": "ready",
+                    "action": "kept", "reason": "not_integrated",
+                    "detail": "the latest result abc is not on the source branch",
+                },
+                {
+                    "workspace_id": "ws-c", "branch": "qmt/workspace/ws-c",
+                    "lifecycle_before": "removed", "lifecycle_after": "removed",
+                    "action": "refs_pruned",
+                    "pruned_refs": ["refs/qmt/results/ws-c/abc"],
+                },
+            ],
+            "note": "dry run: nothing was changed.",
+        });
+        for arguments in ["gc", "gc --dry-run"] {
+            let WorktreeReply::Json(shown) = decode(arguments, report.clone()) else {
+                panic!("a gc reply is shown as JSON");
+            };
+            assert_eq!(shown, report);
+            let entries = shown["entries"].as_array().expect("entries");
+            assert_eq!(entries.len(), 3);
+            assert_eq!(entries[1]["reason"], "not_integrated");
+            assert!(entries[1]["detail"].is_string());
+            assert_eq!(entries[2]["action"], "refs_pruned");
+            assert!(shown["note"].is_string());
+        }
     }
 
     #[test]

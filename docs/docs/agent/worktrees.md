@@ -33,7 +33,13 @@ no worktree, and is unchanged whether or not the service is enabled.
     # after_accept = "keep"      # "keep" (default) | "archive" | "remove":
     #                             # what happens to a delegate's worktree once
     #                             # accept_delegation_result integrated it
+    # [agent.workspace.gc]
+    # after_integration = false  # default false: collect after every integration
+    # retain_refs_days = 30      # default 30, 0..=3650: keep refs of removed worktrees this long
     ```
+
+    The `gc` settings are described under
+    [Cleaning up worktrees](#cleaning-up-worktrees).
 
 === "Rust"
 
@@ -289,10 +295,11 @@ to run Git commands:
 /worktree status <workspace-id>
 /worktree result <workspace-id>
 /worktree publish [workspace-id]
-/worktree merge [workspace-id] [--commit <rev>] [--archive|--remove]
+/worktree merge [workspace-id] [--commit <rev>] [--keep-commits] [--archive|--remove]
 /worktree archive [workspace-id]
 /worktree remove [workspace-id] [--archive]
 /worktree recover <workspace-id>
+/worktree gc [--dry-run]
 ```
 
 `create` returns a **new session ID**, workspace ID, checkout path, branch,
@@ -310,7 +317,7 @@ update on the issuing session before the prompt response, on stdio and
 WebSocket alike, so every client attached to the session sees it. The replies
 to `list`, `status`, `result` and `create`, and usage errors, are ephemeral
 events, never journaled or replayed. The replies to the mutating commands
-`publish`, `merge`, `archive`, `remove`, `recover` and `handoff`, successful or refused,
+`publish`, `merge`, `archive`, `remove`, `recover`, `gc` and `handoff`, successful or refused,
 are **durable**: they are recorded as a `worktree_command_completed` event,
 sent with the stable `message_id` `worktree-cmd-<id>` and
 `_meta.querymt.worktreeCommand = {command, code?, archived?}` (`code` is the
@@ -339,6 +346,7 @@ The same service backs additive ACP extension methods:
 | `querymt/worktree/archive` | `{"workspace_id":"<id>"}` or `{"session_id":"<owner>"}` |
 | `querymt/worktree/remove` | `{"workspace_id":"<id>"}` or `{"session_id":"<owner>"}`, optional `"archive":true` |
 | `querymt/worktree/recover` | `{"workspace_id":"<id>"}` or `{"session_id":"<id>"}` (pending isolated forks) |
+| `querymt/worktree/gc` | `{"session_id":"<id>"}` (the repository of its working directory), optional `"dry_run":true`; see [Cleaning up worktrees](#cleaning-up-worktrees) |
 
 Commit-based creation also accepts `base_ref` (or `baseRef`). Result responses
 carry the immutable baseline/result OIDs and retained result refs, the
@@ -405,6 +413,7 @@ cannot drift between surfaces. Existing ACP JSON shapes are unchanged.
     await wt.merge(workspace_id=wid)              # or merge(session_id=owner, commit=rev, archive=True)
     await wt.archive(workspace_id=wid)            # or archive(session_id=owner)
     await wt.remove(workspace_id=wid)             # or remove(session_id=owner, archive=True)
+    report = await wt.gc(dry_run=True)            # collect leftovers; see "Cleaning up worktrees"
     ```
 
     Failures raise `querymt_agent.WorktreeError` (a `RuntimeError`) carrying a
@@ -1435,6 +1444,166 @@ merge outcome.
 
     `git apply` refuses a path whose source content differs from the baseline, so
     for the file with your uncommitted edit, merge that file by hand.
+
+## Cleaning up worktrees
+
+Worktrees pile up when their work reaches the source branch by a path that does
+not retire them: a merge done by hand, a fast-forward, an acceptance with
+`after_accept = "keep"`, a checkout deleted from the file manager. `gc`
+collects them in one pass over a repository:
+
+```text
+/worktree gc --dry-run      # list what would happen, change nothing
+/worktree gc                # do it
+```
+
+The same operation is `querymt/worktree/gc` (`{"session_id":"<id>"}`, optional
+`"dry_run":true`; the repository is the one of the session's working
+directory), and `agent.worktrees().gc(dry_run)` in Rust and `await
+agent.worktrees.gc(dry_run=False)` in Python (the repository of the agent's
+configured working directory). The reply is a `WorktreeGcReport`
+(typeshare type): the repository, `dry_run`, a list of entries and an optional
+`note`. Each entry names the workspace and its branch, the lifecycle before and
+after, an `action` (`removed`, `reconciled`, `refs_pruned` or `kept`), and
+`retained_refs` or `pruned_refs`. A `kept` entry carries a `reason` and often a
+`detail`. A native `/worktree gc` reply is durable (it survives a reload), and
+the command is accepted from an archived session.
+
+`gc` never decides on its own that work may be thrown away. It decides whether a
+workspace is *finished*, then calls the same archive and removal steps as
+`/worktree remove --archive`, under the same [removal rules](#removing-after-publishing)
+and with the same activity lease. Whatever the removal refuses stays, with the
+refusal as the reason. Collection holds no repository-wide lock: two collections
+that run at once each skip what the other holds (`owner_active`).
+
+```mermaid
+flowchart TD
+    A[record not removed] --> P{provisioning or removing?}
+    P -- yes --> K1[kept: recovery_needed]
+    P -- no --> M{checkout directory exists?}
+    M -- no --> X[prune registration, mark removed: reconciled]
+    M -- yes --> O{owner idle?}
+    O -- no --> K2[kept: owner_active]
+    O -- yes --> I{integrated, or no changes beyond baseline?}
+    I -- no --> K3[kept: not_integrated]
+    I -- yes --> R[archive + remove]
+    R -- refused --> K4[kept: refusal code]
+    R -- ok --> D[removed]
+```
+
+- **Integrated** means the latest retained result is on the source branch: its
+  integration record (`refs/qmt/integrations/...`) is reachable from the branch,
+  or merging the result into the branch would change nothing. The second test
+  covers a merge or fast-forward you did by hand or with another tool. A result
+  merged by hand whose changes were reverted on the branch afterwards is not
+  integrated; one merged by QueryMT stays integrated after a revert, because its
+  integration record is still reachable from the branch. The
+  source checkout is found as for [merge](#merging-a-worktree): the checkout of
+  the session the worktree was created from, otherwise its recorded source
+  directory.
+- **No changes beyond baseline** covers a workspace without a result whose
+  checkout and branch still equal the baseline. An isolated session or fork that
+  was never loaded or used counts as idle and untouched, so `gc` can remove it.
+- **Owner idle** means the owning session is hosted on this node and has no
+  running turn or queued input. An archived workspace, or one with no owner,
+  needs no idle owner; a session or delegate that is starting in a workspace
+  holds its activity lease, so the removal keeps it (`owner_active`).
+- **Edits after the integrated result** (a later commit or uncommitted work)
+  fail the removal rules and the workspace is kept
+  (`unpreserved_content` or `unpreserved_commits`). An owned workspace was
+  archived before the removal was asked, so it stays `archived`; the next
+  collection retries the removal once the cause is gone.
+- **Missing checkout.** When the directory was deleted by hand, `gc` prunes the
+  Git registration and marks the record `removed` (`reconciled`). The branch and
+  the retained refs stay, and the entry lists them in `retained_refs`.
+  Interrupted provisioning or removal is not touched: `/worktree recover <id>`
+  completes it.
+
+Each workspace is collected through the profile whose storage root holds its
+checkout, because only that root has the activity lease that protects a delegate
+working in it. `/worktree gc` and `querymt/worktree/gc` route across the loaded
+profiles that way. A workspace under a storage root that no loaded profile has
+cannot have its lease checked; it is kept as `check_failed`, unchanged. Only
+the steps that need no lease still apply to it: `recovery_needed`, a missing
+checkout (`reconciled`) and the expiry of refs of a `removed` workspace.
+
+### Dry run
+
+`--dry-run` takes the same path and stops before every change. The reply's
+`note` says that "owner idle" was read without taking the activity lease, so a
+real run can differ when an owner starts working in between. Run it first when a
+repository holds many worktrees.
+
+### Reason codes
+
+A `kept` entry's `reason` is one of these. Most are the codes of the same name
+in the [error codes](#error-codes) table, which carries the full explanation of
+the removal refusals.
+
+| Reason | Meaning |
+| --- | --- |
+| `recovery_needed` | Interrupted provisioning or removal; run `/worktree recover <id>` |
+| `owner_not_local` | The owner session is not hosted on this node, or no longer exists |
+| `owner_active` | The owner has a running turn or queued input, or a delegate or another process holds the checkout |
+| `not_owner` | Ownership changed while the workspace was being collected |
+| `not_integrated` | The latest retained result is not on the source branch, or there is no result and the workspace holds changes beyond its baseline |
+| `workspace_not_archived` | An owned workspace is not archived |
+| `unpreserved_content` | The checkout holds content no retained result preserves |
+| `unpreserved_commits` | The branch holds commits no retained result preserves |
+| `check_failed` | A check could not be completed (no source checkout found, an unreadable ref or object, a storage root with no usable service, a ref that moved); `detail` has the error and nothing was changed |
+| `refused` | Any other refusal of the archive or removal, where `detail` starts with its code; or a missing checkout that could not be reconciled (its Git registration could not be pruned, or the record changed meanwhile), where `detail` says which |
+
+A refusal code outside the set above shows as `refused`, with the code in
+`detail` (`<code>: <message>`).
+
+### Expiry of retained refs
+
+Removal keeps the branch `qmt/workspace/<id>` and the refs under `refs/qmt/`
+(`baselines`, `results`, `integrations`) so a result can still be presented. A
+later `gc` expires them for a `removed` workspace, once it was removed at least
+`retain_refs_days` ago (default 30; `0` expires them at the next collection).
+A removed workspace is listed only when its refs expire (`refs_pruned`) or a
+check fails (`kept` with `check_failed`). It is not listed when it has nothing
+left to expire, when it was removed less than `retain_refs_days` ago, or when
+its refs must stay. The refs stay while:
+
+- any result of the workspace is not integrated;
+- the branch holds commits that no result captured and the source branch does
+  not contain (a workspace with no result and commits on its branch included);
+- a checkout still has the branch checked out.
+
+Only refs that were checked are deleted, by exact name and in one transaction
+that fails if any of them moved since; a moved branch or source `HEAD` keeps the
+refs and the entry is `check_failed`, not a failure of the collection. An
+orphan ref under `refs/qmt/results/<id>/` that no result row names stays and is
+not reported. The workspace record stays: it is history, and the session that
+owned it still names it.
+
+### Collection after an integration
+
+With `[agent.workspace.gc] after_integration = true`, a successful integration
+(`accept_delegation_result` or `/worktree merge`, including an `already_merged`
+or `no_changes` outcome) runs a real collection of the repository afterwards.
+The tool result gains one line, and the merge reply an optional `collection`
+string:
+
+```text
+Collection: 2 removed, 0 reconciled, 1 refs pruned, 1 kept: 01a2b3 (owner_active).
+```
+
+- It skips the worktree of the current integration: that one is neither listed
+  nor counted, and only `after_accept` or the merge follow-up decide what happens
+  to it. A later `/worktree gc` collects it.
+- Every *earlier* integrated worktree whose owner is idle is collected,
+  including ones kept with `after_accept = "keep"`. A worktree you mean to
+  continue with [`handoff_from`](#delegating-to-a-successor-handoff_from) must be
+  continued before another result is accepted or merged.
+- A workspace under another storage root than the profile's is counted as `kept`
+  (`check_failed`) on the line and left for `/worktree gc`, which routes across
+  profiles.
+- A failed collection is reported on that line (`Collection failed: ...`) and
+  never changes the integration outcome. With the setting off (the default) the
+  line is absent.
 
 ## Reviewing and integrating results
 

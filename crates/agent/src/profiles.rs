@@ -2382,6 +2382,8 @@ features = ["cuda12.9"]
             config.agent.workspace.after_accept,
             querymt_agent_core::config::workspace::AfterAccept::Remove
         );
+        // Leftover worktrees are collected after each integration.
+        assert!(config.agent.workspace.gc.after_integration);
         assert!(config.dotagents.enabled);
 
         // The planning-summary LLM call is configured but off: it delays every

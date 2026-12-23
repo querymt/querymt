@@ -413,11 +413,19 @@ for a worktree.
 enabled = true             # default false
 storage_root = "~/.qmt/worktrees"   # default; relative paths resolve against this file
 baseline = "commit"        # "commit" (default) | "current_working_tree"
+
+[agent.workspace.gc]
+after_integration = false  # default false: collect after every integration
+retain_refs_days = 30      # default 30, 0..=3650: keep refs of removed worktrees this long
 ```
 
 `baseline` is a default for explicitly requested top-level isolation that does
 not choose its own baseline. Invalid settings (unusable `storage_root`, a
-backend without a workspace repository) fail when the agent is built. See
+backend without a workspace repository) fail when the agent is built.
+`[agent.workspace.gc]` defaults to `after_integration = false` and
+`retain_refs_days = 30`; a `retain_refs_days` outside 0 to 3650 fails the load,
+and `[quorum.workspace.gc]` takes the same keys; see
+[Cleaning up worktrees](worktrees.md#cleaning-up-worktrees). See
 [Git Worktree Workspaces](worktrees.md) for requesting isolation, the error
 codes, and the Rust/Python APIs.
 

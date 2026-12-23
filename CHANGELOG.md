@@ -24,6 +24,24 @@
   merge). The `qmacp` manifest's `worktree merge` gains `keep_commits`. Squash
   behaviour is unchanged. Rollback: the older schema has no `history`, so
   remove it from prompts and tool calls before downgrading.
+- **Worktree collection: `/worktree gc`.** One command cleans up the worktrees
+  of a repository that were integrated by hand, left behind by
+  `after_accept = "keep"`, or whose checkout was deleted. It removes integrated
+  or untouched worktrees with an idle owner under the usual removal rules,
+  marks a worktree whose directory is gone as removed (`reconciled`), expires
+  the retained refs and branch of long-removed worktrees, and lists everything
+  else as `kept` with a reason code. `--dry-run` changes nothing. The same
+  operation is `querymt/worktree/gc` (`session_id`, `dry_run`), the simple API
+  `worktrees().gc(dry_run)` and Python `worktrees.gc(dry_run=False)`; the
+  `qmacp` manifest gains `worktree gc`. New settings: `[agent.workspace.gc]`
+  (and `[quorum.workspace.gc]`) `after_integration` (default `false`: collect
+  after every acceptance or merge, skipping the worktree just integrated) and
+  `retain_refs_days` (default 30, 0 to 3650; a value outside fails the load).
+  The `querymt/worktree/merge` reply gains the optional string `collection`
+  (the summary line, only with `after_integration`), and the acceptance result
+  gains the same line. New typeshare types, for querymt-desktop to regenerate:
+  `WorktreeGcReport`, `WorktreeGcEntry`, `WorktreeGcAction` and
+  `WorktreeGcReason`. See `docs/docs/agent/worktrees.md`.
 - **BREAKING (Rust API): delegates run their own hooks.** A `[[delegates]]`
   entry accepts `hooks`, with the keys and validation of `[agent.hooks]`; an
   invalid entry fails loading with an error naming the delegate. Every session
@@ -143,7 +161,12 @@
   yet belongs to the orchestrator session that delegated it: another session can
   neither continue nor accept it. Finish, merge or recover such work from the
   original session before you upgrade, then start a new orchestrator session for
-  the rest of the change. Rollback: revert the profile files.
+  the rest of the change. The profile also sets
+  `[agent.workspace.gc] after_integration = true`: each acceptance or merge
+  removes the earlier integrated worktrees whose owner is idle, so the
+  orchestrator continues a merged worktree with `handoff_from` before accepting
+  another result, and passes `history = "commits"` when the coder's commits must stay
+  separate. Rollback: revert the profile files.
 - **The `coder-team` reviewer no longer depends on CodeRabbit.** It always reads
   the whole diff itself, and runs CodeRabbit on top only when the `coderabbit`
   CLI is installed and logged in; a skipped or failed run does not fail the

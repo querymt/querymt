@@ -2116,6 +2116,13 @@ fn merge_card(key: &str, m: &MergeReply, rc: &RenderCtx) -> AnyElement {
                 .and_then(|f| follow_up_note(key, f, rc)),
         )
         .children(warnings(key, &m.warnings, rc))
+        .children(m.collection.as_ref().map(|line| {
+            div()
+                .debug_selector(|| "worktree-collection".into())
+                .text_xs()
+                .text_color(p.dim)
+                .child(selectable::text(line.clone()))
+        }))
         .child(entry_card(&m.result, rc))
         .children(changed_paths(&m.changed_paths, rc).filter(|_| m.result.changed_paths.is_empty()))
         .into_any_element()
