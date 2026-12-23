@@ -72,7 +72,7 @@ A kept entry shows its detail under the ID, dim and wrapped, passed through `tid
 
 ### D6: A module of its own
 
-The card goes to `src/ui/session_view/tool_cards/worktree_gc.rs`, a child module of `tool_cards.rs`, so it uses that file's private helpers (`mono_text`, `note`, `outcome_icon`) without making them wider. `tool_cards.rs` gains the `mod` line and one arm in `reply_card`. `more_files` takes the noun as a parameter, so that the acceptance card and this card share it. No code moves out of `tool_cards.rs`, because that would trip the lower limit of its budget entry.
+The card goes to `src/ui/session_view/tool_cards/worktree_gc.rs`, a child module of `tool_cards.rs`, so it uses that file's private helpers (`mono_text`, the neutral variant of `note`, `more_files`) without making them wider. `tool_cards.rs` gains the `mod` line and one arm in `reply_card`. `more_files` takes the noun as a parameter, so that the acceptance card and this card share it. No code moves out of `tool_cards.rs`, because that would trip the lower limit of its budget entry.
 
 ## Risks / Trade-offs
 

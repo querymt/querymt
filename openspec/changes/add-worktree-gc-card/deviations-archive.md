@@ -59,3 +59,12 @@ RULING DEV-4: (a) The premise holds: `more_files` (`tool_cards.rs:2345`) and `no
 AMEND tasks.md DEV-4: Note (DEV-4): "N more worktrees" and the note toggle cannot be reached by keyboard, because the shared helpers `more_files` and `note_line` in `tool_cards.rs` are clickable `div`s for every card that uses them. Accepted as shared behaviour; making them kit buttons with a keyboard test, for all cards, belongs to a follow-up change. Section headings work by keyboard (`section_heading_by_keyboard`).
 Decided by: arbiter
 Applied: note under 2.4; no code change.
+
+## DEV-5: D6 named a helper the card does not use
+- Ref: design.md D6
+- Planned: the card uses the private helpers `mono_text`, `note` and `outcome_icon` of `tool_cards.rs`.
+- Implemented: it uses `mono_text`, the neutral variant of `note` (DEV-2) and `more_files`; no `outcome_icon`.
+- Why: the headline has no outcome icon, and D5 asks for an icon only on the attention reasons. The list in D6 was corrected; the decision (a child module, helpers not made wider) is unchanged.
+- Decision: reviewer
+- Status: accepted
+- Decided by: reviewer

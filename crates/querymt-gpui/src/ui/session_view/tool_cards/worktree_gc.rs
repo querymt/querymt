@@ -167,8 +167,8 @@ fn row(gc: &GcReply, section: &GcSection, e: &GcEntry, rc: &RenderCtx) -> AnyEle
     let p = &rc.p;
     let id = e.workspace_id.clone();
     let kept = matches!(section.kind, GcKind::Kept(_));
-    let refs_kept =
-        matches!(section.kind, GcKind::Removed | GcKind::Reconciled) && !e.retained_refs.is_empty();
+    // Also when none were kept: the agent leaves an empty list out.
+    let refs_kept = matches!(section.kind, GcKind::Removed | GcKind::Reconciled);
     let facts = [
         Some(e.lifecycle_before.clone()).filter(|l| !l.is_empty()),
         refs_kept.then(|| {
@@ -214,7 +214,7 @@ fn row(gc: &GcReply, section: &GcSection, e: &GcEntry, rc: &RenderCtx) -> AnyEle
         .children(
             e.pruned_refs
                 .iter()
-                .map(|r| mono_text(r.clone(), rc).text_xs().text_color(p.dim)),
+                .map(|r| mono_text(r.clone(), rc).text_color(p.dim)),
         )
         .into_any_element()
 }
