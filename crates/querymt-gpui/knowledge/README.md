@@ -103,6 +103,11 @@ Which change a citation means, by topic:
   `src/ui/session_pane.rs`, `src/ui/session_view.rs` and `src/ui/session_view/` (D6, D15), `src/ui/model_picker.rs`,
   `src/ui/mod.rs`, `src/theme/mod.rs`, `src/ui/workspace_select.rs`, `src/ui/slash.rs`
   (D17) and everything in `src/quick/`.
+- **`add-worktree-gc-card`** (`openspec/changes/add-worktree-gc-card/design.md`): the
+  `/worktree gc` report decoded into sections D1/D2, the full workspace id D3, collapsible
+  sections and their row limit D4, quiet colours D5, the card module D6. Cited from
+  `src/session/worktree_reply.rs` (D1 to D3, D5) and
+  `src/ui/session_view/tool_cards/worktree_gc.rs` (D4 to D6).
 - **Desktop themes** (archived, `openspec/changes/archive/2026-11-27-desktop-themes/design.md`;
   accepted spec `openspec/specs/desktop-themes/spec.md`): vendored kit themes and the
   catalogue D1, kit theme to `Palette` D4, kit theme to `HighlightTheme` D5, accent presets

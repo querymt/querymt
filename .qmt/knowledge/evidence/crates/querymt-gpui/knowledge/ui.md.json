@@ -285,7 +285,7 @@
     },
     "row:crates/querymt-gpui/src/ui/session_view/tool_cards.rs": {
       "dependencies": {
-        "crates/querymt-gpui/src/ui/session_view/tool_cards.rs": "sha256-v1:38318db5bddfa051a2493f2e6024be77633a151dd2edaf525986d5efd633d412"
+        "crates/querymt-gpui/src/ui/session_view/tool_cards.rs": "sha256-v1:d3f59200c6d406e27c2221b84b43d5130d3b444aef7597352cd320f0563e3ebb"
       },
       "text": "sha256-v1:4276fc33a9eb593a76228fad9d5a3e70c5aed585e60fd38e2d52b9626aa6d4b5"
     },
@@ -405,7 +405,7 @@
         "crates/querymt-gpui/src/ui/session_pane.rs": "sha256-v1:aad1a0d411b95a345c78817f1a59fbab0da5826b6e23738560c0b40b4301185a",
         "crates/querymt-gpui/src/ui/text_settings.rs": "sha256-v1:1253729c0c9b461b7c468e251855dd75f4ce109a3201509aaf579aecaf19d986"
       },
-      "text": "sha256-v1:e11f8014f2779fb8a1fc05342175ebd81e73ef40a7f25b283fe72022106a29e0"
+      "text": "sha256-v1:284b38260df32e632b9651929136745a72692af3a5b1df741985f18bb0632c2e"
     },
     "section:[\"UI shell, pages and the session pane\",\"Find in session\"]": {
       "dependencies": {
@@ -535,7 +535,7 @@
         "crates/querymt-gpui/src/ui/session_pane.rs": "sha256-v1:aad1a0d411b95a345c78817f1a59fbab0da5826b6e23738560c0b40b4301185a",
         "crates/querymt-gpui/src/ui/text_settings.rs": "sha256-v1:1253729c0c9b461b7c468e251855dd75f4ce109a3201509aaf579aecaf19d986"
       },
-      "text": "sha256-v1:998112f2dca3fe31c01397f5a085187ac47e918a948d614d03f9225f1992ec48"
+      "text": "sha256-v1:856c614fdd8315853125b1b13a5280e427505a6cca0b0d7e58dc37b464f68902"
     },
     "section:[\"UI shell, pages and the session pane\",\"Typography\"]": {
       "dependencies": {

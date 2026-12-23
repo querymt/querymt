@@ -18,6 +18,8 @@ pub enum WorktreeReply {
     Result(ResultReply),
     Publish(ResultReply),
     Merge(Box<MergeReply>),
+    /// `gc`: the report of a collection, in sections.
+    Gc(Box<GcReply>),
     /// `create`, `handoff`, `archive`, `remove` and `recover`: the
     /// top-level fields.
     Summary(Vec<SummaryRow>),
@@ -118,6 +120,180 @@ pub enum SummaryValue {
     List(Vec<String>),
 }
 
+/// The report of `/worktree gc`, grouped once into the sections its card
+/// shows (design D1). Empty sections are not made.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct GcReply {
+    pub dry_run: bool,
+    /// The number of entries, over all sections.
+    pub total: usize,
+    pub note: Option<String>,
+    pub sections: Vec<GcSection>,
+}
+
+/// The outcome a section groups.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum GcKind {
+    Removed,
+    /// The checkout was gone.
+    Reconciled,
+    /// Retained refs and branch expired.
+    RefsPruned,
+    /// Kept, with the reason as the agent names it (`None`: it gave none).
+    Kept(Option<String>),
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct GcSection {
+    pub kind: GcKind,
+    pub entries: Vec<GcEntry>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct GcEntry {
+    /// The full workspace id (design D3).
+    pub workspace_id: String,
+    pub lifecycle_before: String,
+    pub lifecycle_after: String,
+    pub detail: Option<String>,
+    pub retained_refs: Vec<String>,
+    pub pruned_refs: Vec<String>,
+}
+
+/// Reasons that need the user's attention (design D1).
+const GC_ATTENTION: [&str; 3] = ["recovery_needed", "check_failed", "refused"];
+
+impl GcSection {
+    /// A kept section whose reason needs the user's attention.
+    pub fn attention(&self) -> bool {
+        matches!(&self.kind, GcKind::Kept(Some(r)) if GC_ATTENTION.contains(&r.as_str()))
+    }
+
+    /// The section's title: `Removed`, `Checkout missing`, `Refs expired`,
+    /// `Kept: <reason in words>` or `Kept`. The same for a dry run.
+    pub fn title(&self) -> String {
+        match &self.kind {
+            GcKind::Removed => "Removed".into(),
+            GcKind::Reconciled => "Checkout missing".into(),
+            GcKind::RefsPruned => "Refs expired".into(),
+            GcKind::Kept(Some(reason)) => format!("Kept: {}", reason.replace('_', " ")),
+            GcKind::Kept(None) => "Kept".into(),
+        }
+    }
+
+    /// A stable name for the section, the tail of its key in `expanded`.
+    pub fn slug(&self) -> String {
+        match &self.kind {
+            GcKind::Removed => "removed".into(),
+            GcKind::Reconciled => "reconciled".into(),
+            GcKind::RefsPruned => "pruned".into(),
+            GcKind::Kept(Some(reason)) => format!("kept-{reason}"),
+            GcKind::Kept(None) => "kept".into(),
+        }
+    }
+}
+
+impl GcEntry {
+    /// "now archived" ("would be archived" for a dry run) for an entry whose
+    /// worktree went from another lifecycle to `archived` (design D5).
+    pub fn archived_text(&self, dry_run: bool) -> Option<&'static str> {
+        (self.lifecycle_after == "archived" && self.lifecycle_before != "archived").then_some(
+            if dry_run {
+                "would be archived"
+            } else {
+                "now archived"
+            },
+        )
+    }
+
+    /// The detail without the repeated workspace id (design D5). A refusal
+    /// the agent has no reason for reads `<code>: <message>`; its code stays.
+    pub fn detail_text(&self) -> Option<String> {
+        let detail = self.detail.as_deref()?;
+        let is_code = |s: &str| s.chars().all(|c| c.is_ascii_lowercase() || c == '_');
+        Some(match detail.split_once(": ") {
+            Some((code, message)) if is_code(code) => {
+                format!("{code}: {}", tidy_workspace_error(message))
+            }
+            _ => tidy_workspace_error(detail),
+        })
+    }
+}
+
+impl GcReply {
+    fn count(&self, pick: impl Fn(&GcKind) -> bool) -> usize {
+        self.sections
+            .iter()
+            .filter(|s| pick(&s.kind))
+            .map(|s| s.entries.len())
+            .sum()
+    }
+
+    /// The counts per outcome on one line, outcomes with none left out:
+    /// `Removed 2 · reconciled 1 · expired refs of 1 · kept 3`, for a dry
+    /// run `Would remove 1 · keep 1`. `Nothing to collect` without entries.
+    pub fn headline(&self) -> String {
+        let counts = [
+            (
+                self.count(|k| *k == GcKind::Removed),
+                if self.dry_run {
+                    "would remove"
+                } else {
+                    "removed"
+                },
+                if self.dry_run { "remove" } else { "removed" },
+            ),
+            (
+                self.count(|k| *k == GcKind::Reconciled),
+                if self.dry_run {
+                    "would reconcile"
+                } else {
+                    "reconciled"
+                },
+                if self.dry_run {
+                    "reconcile"
+                } else {
+                    "reconciled"
+                },
+            ),
+            (
+                self.count(|k| *k == GcKind::RefsPruned),
+                if self.dry_run {
+                    "would expire refs of"
+                } else {
+                    "expired refs of"
+                },
+                if self.dry_run {
+                    "expire refs of"
+                } else {
+                    "expired refs of"
+                },
+            ),
+            (
+                self.count(|k| matches!(k, GcKind::Kept(_))),
+                if self.dry_run { "would keep" } else { "kept" },
+                if self.dry_run { "keep" } else { "kept" },
+            ),
+        ];
+        let parts: Vec<String> = counts
+            .iter()
+            .filter(|(n, ..)| *n > 0)
+            .enumerate()
+            .map(|(ix, (n, first, rest))| format!("{} {n}", if ix == 0 { first } else { rest }))
+            .collect();
+        let Some(head) = parts.first() else {
+            return "Nothing to collect".into();
+        };
+        let mut chars = head.chars();
+        let first = chars.next().map(|c| c.to_uppercase().to_string());
+        let head = first.unwrap_or_default() + chars.as_str();
+        std::iter::once(head)
+            .chain(parts.into_iter().skip(1))
+            .collect::<Vec<_>>()
+            .join(" · ")
+    }
+}
+
 /// The first seven characters of a commit id.
 pub fn short_sha(sha: &str) -> String {
     sha.chars().take(7).collect()
@@ -126,11 +302,13 @@ pub fn short_sha(sha: &str) -> String {
 /// A workspace error as a sentence about "the worktree": the agent nests
 /// the failed step and repeats the workspace id ("workspace <id> was
 /// archived but not removed: workspace <id> has …"), which the card already
-/// says.
+/// says. An id has a digit or a hyphen; "workspace storage error: …" names
+/// none and stays as it is.
 pub fn tidy_workspace_error(err: &str) -> String {
     let mut text = err.trim();
     while let Some(rest) = text.strip_prefix("workspace ")
-        && let Some((_, tail)) = rest.split_once(' ')
+        && let Some((id, tail)) = rest.split_once(' ')
+        && id.contains(|c: char| c == '-' || c.is_ascii_digit())
     {
         match tail.strip_prefix("was archived but not removed: ") {
             Some(inner) => text = inner,
@@ -166,6 +344,7 @@ impl WorktreeReply {
             "result" => result(&value).map(WorktreeReply::Result),
             "publish" => publish(&value).map(WorktreeReply::Publish),
             "merge" => merge(&value).map(|m| WorktreeReply::Merge(Box::new(m))),
+            "gc" => gc(&value).map(|g| WorktreeReply::Gc(Box::new(g))),
             "create" | "handoff" | "archive" | "remove" | "recover" => summary(&value),
             _ => None,
         };
@@ -324,6 +503,64 @@ fn merge(v: &Value) -> Option<MergeReply> {
     })
 }
 
+/// Groups the entries of a collection report (design D1, D2). `None` when
+/// there is no list of entries, or an entry has no `workspace_id` or an
+/// action the app does not know: the reply stays JSON.
+fn gc(v: &Value) -> Option<GcReply> {
+    let raw = v.get("entries")?.as_array()?;
+    let mut removed = Vec::new();
+    let mut reconciled = Vec::new();
+    let mut pruned = Vec::new();
+    let mut kept: Vec<(Option<String>, Vec<GcEntry>)> = Vec::new();
+    for e in raw {
+        let entry = GcEntry {
+            workspace_id: string(e, "workspace_id")?,
+            lifecycle_before: string(e, "lifecycle_before").unwrap_or_default(),
+            lifecycle_after: string(e, "lifecycle_after").unwrap_or_default(),
+            detail: string(e, "detail").filter(|d| !d.is_empty()),
+            retained_refs: strings(e, "retained_refs"),
+            pruned_refs: strings(e, "pruned_refs"),
+        };
+        match e.get("action")?.as_str()? {
+            "removed" => removed.push(entry),
+            "reconciled" => reconciled.push(entry),
+            "refs_pruned" => pruned.push(entry),
+            "kept" => {
+                let reason = string(e, "reason").filter(|r| !r.is_empty());
+                match kept.iter_mut().find(|(r, _)| *r == reason) {
+                    Some((_, entries)) => entries.push(entry),
+                    None => kept.push((reason, vec![entry])),
+                }
+            }
+            _ => return None,
+        }
+    }
+    let (urgent, other): (Vec<_>, Vec<_>) = kept
+        .into_iter()
+        .partition(|(r, _)| r.as_deref().is_some_and(|r| GC_ATTENTION.contains(&r)));
+    let sections = [
+        (GcKind::Removed, removed),
+        (GcKind::Reconciled, reconciled),
+        (GcKind::RefsPruned, pruned),
+    ]
+    .into_iter()
+    .chain(
+        urgent
+            .into_iter()
+            .chain(other)
+            .map(|(reason, entries)| (GcKind::Kept(reason), entries)),
+    )
+    .filter(|(_, entries)| !entries.is_empty())
+    .map(|(kind, entries)| GcSection { kind, entries })
+    .collect();
+    Some(GcReply {
+        dry_run: v.get("dry_run").and_then(Value::as_bool).unwrap_or(false),
+        total: raw.len(),
+        note: string(v, "note").filter(|n| !n.is_empty()),
+        sections,
+    })
+}
+
 /// Whether a field's value is an identifier or path, which the code face suits.
 fn is_code(key: &str) -> bool {
     key == "branch"
@@ -385,6 +622,11 @@ mod tests {
             "the worktree has unpreserved working state: untracked 1 (notes.txt)"
         );
         assert_eq!(tidy_workspace_error(" no owner host "), "no owner host");
+        // No id after "workspace".
+        assert_eq!(
+            tidy_workspace_error("workspace storage error: database is locked"),
+            "workspace storage error: database is locked"
+        );
     }
 
     fn summary_json(branch: &str, lifecycle: &str) -> Value {
@@ -648,49 +890,257 @@ mod tests {
         assert_eq!(find("Retained refs"), None);
     }
 
-    // The reply of `/worktree gc` has no card of its own: the generic JSON
-    // view shows it, so every entry, its reason and detail, and the note must
-    // survive decoding. Shaped as `WorktreeGcReport` serializes (optional
-    // fields only when present).
-    #[test]
-    fn gc_reply_lists_workspaces() {
-        let report = json!({
-            "repository": "/r/.git",
-            "dry_run": true,
-            "entries": [
-                {
-                    "workspace_id": "ws-a", "branch": "qmt/workspace/ws-a",
-                    "lifecycle_before": "ready", "lifecycle_after": "removed",
-                    "action": "removed",
-                    "retained_refs": ["refs/qmt/baselines/ws-a", "qmt/workspace/ws-a"],
-                },
-                {
-                    "workspace_id": "ws-b", "branch": "qmt/workspace/ws-b",
-                    "lifecycle_before": "ready", "lifecycle_after": "ready",
-                    "action": "kept", "reason": "not_integrated",
-                    "detail": "the latest result abc is not on the source branch",
-                },
-                {
-                    "workspace_id": "ws-c", "branch": "qmt/workspace/ws-c",
-                    "lifecycle_before": "removed", "lifecycle_after": "removed",
-                    "action": "refs_pruned",
-                    "pruned_refs": ["refs/qmt/results/ws-c/abc"],
-                },
-            ],
-            "note": "dry run: nothing was changed.",
+    fn gc_entry(id: &str, action: &str, reason: Option<&str>) -> Value {
+        let mut e = json!({
+            "workspace_id": id, "branch": format!("qmt/workspace/{id}"),
+            "lifecycle_before": "ready", "lifecycle_after": "ready", "action": action,
         });
-        for arguments in ["gc", "gc --dry-run"] {
-            let WorktreeReply::Json(shown) = decode(arguments, report.clone()) else {
-                panic!("a gc reply is shown as JSON");
-            };
-            assert_eq!(shown, report);
-            let entries = shown["entries"].as_array().expect("entries");
-            assert_eq!(entries.len(), 3);
-            assert_eq!(entries[1]["reason"], "not_integrated");
-            assert!(entries[1]["detail"].is_string());
-            assert_eq!(entries[2]["action"], "refs_pruned");
-            assert!(shown["note"].is_string());
+        if let Some(reason) = reason {
+            e["reason"] = json!(reason);
         }
+        e
+    }
+
+    fn gc_report(dry_run: bool, entries: Vec<Value>) -> Value {
+        json!({ "repository": "/r/.git", "dry_run": dry_run, "entries": entries })
+    }
+
+    fn gc(arguments: &str, value: Value) -> GcReply {
+        let WorktreeReply::Gc(reply) = decode(arguments, value) else {
+            panic!("not a gc report");
+        };
+        *reply
+    }
+
+    fn ids(section: &GcSection) -> Vec<&str> {
+        section
+            .entries
+            .iter()
+            .map(|e| e.workspace_id.as_str())
+            .collect()
+    }
+
+    // desktop-worktree-replies / Collected worktrees by outcome
+    #[test]
+    fn collected_worktrees_by_outcome() {
+        let mut removed = gc_entry("ws-a", "removed", None);
+        removed["retained_refs"] = json!(["refs/qmt/baselines/ws-a", "qmt/workspace/ws-a"]);
+        let mut pruned = gc_entry("ws-d", "refs_pruned", None);
+        pruned["pruned_refs"] = json!(["refs/qmt/results/ws-d/abc"]);
+        // Out of order: the sections are not.
+        let report = gc_report(
+            false,
+            vec![
+                pruned,
+                gc_entry("ws-c", "reconciled", None),
+                removed,
+                gc_entry("ws-b", "removed", None),
+            ],
+        );
+        for arguments in ["gc", "gc --dry-run"] {
+            let reply = gc(arguments, report.clone());
+            assert_eq!(reply.total, 4);
+            assert!(!reply.dry_run);
+            assert_eq!(
+                reply
+                    .sections
+                    .iter()
+                    .map(|s| (s.title(), s.entries.len()))
+                    .collect::<Vec<_>>(),
+                [
+                    ("Removed".to_string(), 2),
+                    ("Checkout missing".to_string(), 1),
+                    ("Refs expired".to_string(), 1)
+                ]
+            );
+            assert_eq!(ids(&reply.sections[0]), ["ws-a", "ws-b"]);
+            assert_eq!(reply.sections[0].entries[0].retained_refs.len(), 2);
+            assert_eq!(
+                reply.sections[2].entries[0].pruned_refs,
+                ["refs/qmt/results/ws-d/abc"]
+            );
+        }
+    }
+
+    // desktop-worktree-replies / Collected worktrees by outcome
+    #[test]
+    fn collection_headline() {
+        let report = gc_report(
+            false,
+            vec![
+                gc_entry("a", "removed", None),
+                gc_entry("b", "removed", None),
+                gc_entry("c", "reconciled", None),
+                gc_entry("d", "refs_pruned", None),
+            ],
+        );
+        assert_eq!(
+            gc("gc", report).headline(),
+            "Removed 2 \u{b7} reconciled 1 \u{b7} expired refs of 1"
+        );
+        let report = gc_report(
+            false,
+            vec![
+                gc_entry("a", "refs_pruned", None),
+                gc_entry("b", "kept", Some("not_integrated")),
+            ],
+        );
+        assert_eq!(
+            gc("gc", report).headline(),
+            "Expired refs of 1 \u{b7} kept 1"
+        );
+        assert_eq!(
+            gc("gc", gc_report(false, Vec::new())).headline(),
+            "Nothing to collect"
+        );
+    }
+
+    // desktop-worktree-replies / Dry run report
+    #[test]
+    fn dry_run_report() {
+        let mut archived = gc_entry("ws-b", "kept", Some("workspace_not_archived"));
+        archived["lifecycle_after"] = json!("archived");
+        let mut report = gc_report(true, vec![gc_entry("ws-a", "removed", None), archived]);
+        report["note"] = json!("dry run: nothing was changed.");
+        let reply = gc("gc --dry-run", report.clone());
+        assert!(reply.dry_run);
+        assert_eq!(reply.headline(), "Would remove 1 \u{b7} keep 1");
+        assert_eq!(reply.note.as_deref(), Some("dry run: nothing was changed."));
+        let kept = &reply.sections[1].entries[0];
+        assert_eq!(kept.archived_text(true), Some("would be archived"));
+        // Worded as what happens for a collection.
+        assert_eq!(kept.archived_text(false), Some("now archived"));
+        assert_eq!(
+            gc("gc", gc_report(true, vec![gc_entry("a", "kept", None)])).headline(),
+            "Would keep 1"
+        );
+        assert_eq!(
+            gc(
+                "gc --dry-run",
+                gc_report(
+                    true,
+                    vec![
+                        gc_entry("a", "reconciled", None),
+                        gc_entry("b", "refs_pruned", None)
+                    ]
+                )
+            )
+            .headline(),
+            "Would reconcile 1 \u{b7} expire refs of 1"
+        );
+    }
+
+    // desktop-worktree-replies / Kept but archived
+    #[test]
+    fn kept_but_archived() {
+        let mut entry = gc_entry("ws-a", "kept", Some("refused"));
+        entry["lifecycle_after"] = json!("archived");
+        entry["detail"] = json!("workspace ws-a has unpreserved working state");
+        let reply = gc("gc", gc_report(false, vec![entry]));
+        let kept = &reply.sections[0].entries[0];
+        assert_eq!(kept.archived_text(reply.dry_run), Some("now archived"));
+        assert_eq!(
+            kept.detail.as_deref(),
+            Some("workspace ws-a has unpreserved working state")
+        );
+        assert_eq!(
+            kept.detail_text().as_deref(),
+            Some("the worktree has unpreserved working state")
+        );
+        // A refusal without a reason of its own starts with its code.
+        let mut entry = gc_entry("ws-a", "kept", Some("refused"));
+        entry["detail"] = json!(
+            "removal_refused: workspace ws-a was archived but not removed: git command timed out"
+        );
+        let reply = gc("gc", gc_report(false, vec![entry]));
+        assert_eq!(
+            reply.sections[0].entries[0].detail_text().as_deref(),
+            Some("removal_refused: git command timed out")
+        );
+        // Already archived before: nothing changed.
+        let mut entry = gc_entry("ws-b", "kept", Some("not_integrated"));
+        entry["lifecycle_before"] = json!("archived");
+        entry["lifecycle_after"] = json!("archived");
+        let reply = gc("gc", gc_report(false, vec![entry]));
+        assert_eq!(reply.sections[0].entries[0].archived_text(false), None);
+    }
+
+    // desktop-worktree-replies / Kept worktrees by reason
+    #[test]
+    fn kept_worktrees_by_reason() {
+        let mut check = gc_entry("ws-c", "kept", Some("check_failed"));
+        check["detail"] = json!("could not read the branch");
+        let report = gc_report(
+            false,
+            vec![
+                gc_entry("ws-a", "kept", Some("not_integrated")),
+                gc_entry("ws-b", "kept", Some("not_integrated")),
+                check,
+                gc_entry("ws-d", "kept", Some("owner_active")),
+                gc_entry("ws-e", "removed", None),
+            ],
+        );
+        let reply = gc("gc", report);
+        assert_eq!(
+            reply
+                .sections
+                .iter()
+                .map(|s| (s.title(), s.entries.len(), s.attention()))
+                .collect::<Vec<_>>(),
+            [
+                ("Removed".to_string(), 1, false),
+                ("Kept: check failed".to_string(), 1, true),
+                ("Kept: not integrated".to_string(), 2, false),
+                ("Kept: owner active".to_string(), 1, false),
+            ]
+        );
+        assert_eq!(
+            reply.sections[1].entries[0].detail.as_deref(),
+            Some("could not read the branch")
+        );
+    }
+
+    // desktop-worktree-replies / Unknown reason for keeping
+    #[test]
+    fn unknown_reason_for_keeping() {
+        let report = gc_report(
+            false,
+            vec![
+                gc_entry("ws-a", "kept", Some("on_hold")),
+                gc_entry("ws-b", "kept", None),
+            ],
+        );
+        let reply = gc("gc", report);
+        assert_eq!(
+            reply.sections.iter().map(|s| s.title()).collect::<Vec<_>>(),
+            ["Kept: on hold", "Kept"]
+        );
+        assert!(!reply.sections[0].attention() && !reply.sections[1].attention());
+    }
+
+    // desktop-worktree-replies / Unknown collection action
+    #[test]
+    fn unknown_collection_action() {
+        let report = gc_report(
+            false,
+            vec![
+                gc_entry("ws-a", "removed", None),
+                gc_entry("ws-b", "quarantined", None),
+            ],
+        );
+        assert_eq!(decode("gc", report.clone()), WorktreeReply::Json(report));
+        // No list of entries.
+        let report = json!({ "repository": "/r/.git", "dry_run": false });
+        assert_eq!(decode("gc", report.clone()), WorktreeReply::Json(report));
+        // An entry without a workspace id, or without an action.
+        let mut nameless = gc_entry("x", "removed", None);
+        nameless.as_object_mut().unwrap().remove("workspace_id");
+        let report = gc_report(false, vec![nameless]);
+        assert_eq!(decode("gc", report.clone()), WorktreeReply::Json(report));
+        let mut actionless = gc_entry("x", "removed", None);
+        actionless.as_object_mut().unwrap().remove("action");
+        let report = gc_report(false, vec![actionless]);
+        assert_eq!(decode("gc", report.clone()), WorktreeReply::Json(report));
     }
 
     #[test]

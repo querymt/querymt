@@ -945,7 +945,7 @@ fn key_hint_shows_for_an_optional_input_command(cx: &mut TestAppContext) {
     assert!(!key_hint_shown(cx, &rig), "not for a command without input");
 }
 
-const WORKTREE_SUBS: [(&str, &str); 10] = [
+const WORKTREE_SUBS: [(&str, &str); 11] = [
     ("create", "Start an isolated session in a new worktree"),
     (
         "handoff",
@@ -962,9 +962,13 @@ const WORKTREE_SUBS: [(&str, &str); 10] = [
     ("archive", "Archive a worktree session"),
     ("remove", "Remove a worktree; refuses to drop unsaved work"),
     ("recover", "Finish an interrupted create or remove"),
+    (
+        "gc",
+        "Remove integrated worktrees and expire old refs; --dry-run only reports",
+    ),
 ];
 
-/// `compact`, and `worktree` advertising its ten subcommands.
+/// `compact`, and `worktree` advertising its eleven subcommands.
 fn worktree_commands() -> Value {
     let subcommands: Vec<Value> = WORKTREE_SUBS
         .iter()
@@ -1155,7 +1159,7 @@ fn subcommand_during_a_turn(cx: &mut TestAppContext) {
         .into_iter()
         .filter(|e| e.label.starts_with("worktree "))
         .collect();
-    assert_eq!(rows.len(), 10);
+    assert_eq!(rows.len(), WORKTREE_SUBS.len());
     for row in &rows {
         assert!(row.dim, "{}", row.label);
         assert_eq!(

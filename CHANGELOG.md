@@ -4,6 +4,13 @@
 
 ### Added
 
+- **`/worktree gc` shows a report card in QueryMT Desktop.** The reply is a headline
+  with the number of worktrees per outcome (and a `dry run` mark), one collapsible
+  section per outcome (removed, checkout missing, refs expired) and one per reason
+  for the worktrees that were kept, each with the full workspace ID, the detail the
+  agent gave and whether the worktree was archived on the way, and the note of the
+  reply. Reports of more than 8 entries start collapsed. A reply the card cannot
+  count (no entries, or an unknown action) stays JSON.
 - **BREAKING (tool schema): keep a delegate's commits on acceptance and merge.**
   `accept_delegation_result` gains the optional `history` property (`"squash"`,
   the default, or `"commits"`), so the tool's input schema has three properties

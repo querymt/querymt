@@ -24,6 +24,8 @@ use crate::session::worktree_reply::{
 use crate::ui::code::{HighlightedLines, language_for_path, runs_within};
 use crate::ui::selectable;
 
+mod worktree_gc;
+
 // ---------------------------------------------------------------- terminal
 
 /// The theme's colour for a terminal colour (design D4): the 16 base colours
@@ -1844,6 +1846,24 @@ fn warnings(key: &str, warnings: &[String], rc: &RenderCtx) -> Vec<AnyElement> {
 /// line until clicked open (`toggle` in `expanded`; it must name the row, so
 /// the row's signature sees it).
 fn note(toggle: String, head: Option<&str>, detail: String, rc: &RenderCtx) -> AnyElement {
+    let mark = (IconName::TriangleAlert, rc.p.warn);
+    note_line(toggle, mark, head, detail, rc)
+}
+
+/// A [`note`] that asks for nothing, such as the caveat of a report: the
+/// same line with a dim info icon.
+fn neutral_note(toggle: String, detail: String, rc: &RenderCtx) -> AnyElement {
+    let mark = (IconName::Info, rc.p.dim);
+    note_line(toggle, mark, None, detail, rc)
+}
+
+fn note_line(
+    toggle: String,
+    (icon, tone): (IconName, Hsla),
+    head: Option<&str>,
+    detail: String,
+    rc: &RenderCtx,
+) -> AnyElement {
     let p = &rc.p;
     let open = rc.expanded.contains(&toggle);
     let head = head.map(|h| format!("{h} ")).unwrap_or_default();
@@ -1878,11 +1898,12 @@ fn note(toggle: String, head: Option<&str>, detail: String, rc: &RenderCtx) -> A
                 .items_start()
                 .gap_1p5()
                 .cursor_pointer()
-                .child(div().flex_none().pt(px(2.)).child(kit::icon(
-                    IconName::TriangleAlert,
-                    12.,
-                    p.warn,
-                )))
+                .child(
+                    div()
+                        .flex_none()
+                        .pt(px(2.))
+                        .child(kit::icon(icon, 12., tone)),
+                )
                 .child(
                     div()
                         .flex_1()
@@ -2314,14 +2335,20 @@ pub(super) fn accept_card(call: &ToolCall, view: &AcceptView, rc: &RenderCtx) ->
                             .children(blocked_shown.iter().map(|path| file_row(path, rc))),
                     )
                 })
-                .children(more_files(key, total, ACCEPT_FILES, rc)),
+                .children(more_files(key, total, ACCEPT_FILES, "file", rc)),
         )
         .child(accept_footer(call, view, rc))
 }
 
 /// "… N more files" after a list cut at `max`; "Show fewer files" once it
-/// is all shown.
-fn more_files(key: &str, total: usize, max: usize, rc: &RenderCtx) -> Option<AnyElement> {
+/// is all shown. `noun` is the singular ("file", "worktree").
+fn more_files(
+    key: &str,
+    total: usize,
+    max: usize,
+    noun: &str,
+    rc: &RenderCtx,
+) -> Option<AnyElement> {
     if total <= max {
         return None;
     }
@@ -2338,11 +2365,11 @@ fn more_files(key: &str, total: usize, max: usize, rc: &RenderCtx) -> Option<Any
             .text_color(rc.p.dim)
             .hover(|s| s.underline())
             .child(if open {
-                "Show fewer files".to_string()
+                format!("Show fewer {noun}s")
             } else {
                 format!(
-                    "… {hidden} more {}",
-                    if hidden == 1 { "file" } else { "files" }
+                    "… {hidden} more {noun}{}",
+                    if hidden == 1 { "" } else { "s" }
                 )
             })
             .on_click(move |_, _, cx| toggle_expanded(&weak, more.clone(), cx))
@@ -2641,6 +2668,7 @@ pub(super) fn reply_card(
         WorktreeReply::Result(r) | WorktreeReply::Publish(r) => frame(results_card(key, r, rc)),
         WorktreeReply::Merge(m) => frame(merge_card(key, m, rc)),
         WorktreeReply::Summary(rows) => frame(summary_card(rows, rc)),
+        WorktreeReply::Gc(gc) => frame(worktree_gc::gc_card(key, gc, rc)),
         WorktreeReply::Json(_) => {
             let (body, more) =
                 highlighted(key, output, Some("json"), rc.density.output_lines(), rc);
