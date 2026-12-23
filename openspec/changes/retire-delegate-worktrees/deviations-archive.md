@@ -179,3 +179,49 @@
 - Decision: reviewer
 - Status: resolved
 - Decided by: reviewer (2026-12-23T06:40:06Z). Task 3.1's DEV-19 text updated.
+
+## DEV-32: `closing_is_idempotent` runs in one process and one storage
+- Ref: task 4.3 `closing_is_idempotent` (note: prefer two storages on one database file)
+- Planned: two loads, preferably through two storages on the same database file.
+- Implemented: two concurrent loads and two later loads through the one harness (one storage, one runtime). The compare-and-swap of the status is what makes a second closer change nothing, and it is exercised by the concurrent pair; no second `KernelContext` is built.
+- Why: a second storage needs a second full runtime (config, extension, journal) for the same file; the harness builds one.
+- Decision: reviewer
+- Status: accepted
+- Decided by: reviewer (2026-12-23T07:31:11Z). Task 4.3 asks for "two loads", which the test does. The swap is one SQL `UPDATE ... WHERE status = ?`, atomic across connections, and the closer emits only when it wins, so a second storage adds no path the test misses.
+
+## DEV-34: The kernel line budget and public API list did not include the reconcile stage
+- Ref: design D7; task 4.1; `scripts/check-agent-kernel.py`, `scripts/agent-kernel-allowance.json`, `scripts/agent-kernel-public-api.txt`
+- Planned: D7 adds a session-scoped stage to the kernel.
+- Implemented: the stage (`SessionReconcile`, `SessionReconcileOutcome`) and `raise_session_reconcile` add 39 production lines and three public items. `check-agent-kernel.py` failed: 49724 lines over the budget 49685, and the items missing from the committed list. Reviewer regenerated the list (`--write-api`) and raised `production_lines` to 49724, with a line in the allowance comment, as the allowance requires.
+- Why: found in review (the coder's check list did not run the script). The raise is the measured size of the planned stage; no requirement, wire shape or test changes.
+- Decision: reviewer
+- Status: accepted
+- Decided by: reviewer (2026-12-23T07:31:11Z).
+
+## DEV-31: Window between the delegate tool's record and the listener's acceptance
+- Ref: task 4.2; `core.rs` `handle_envelope`, `close_exited_delegations`; `delegate.rs:355-380`
+- Planned: a delegation this process executes is never closed, from request to end.
+- Implemented: `accept` covers claim to `active.insert`. Open: `record_delegation` until the listener handles the event; a parent load then closes it and the claim drops it. Not milliseconds (reviewer): one listener task per orchestrator handles requests serially, each with a binding read and a claim write (3 attempts, 5 s busy timeout), so under contention a batch waits seconds or more.
+- Options: (a) accept and document; (b) in-flight registry held by the tool before the record (new builder, `ServiceParams` field); (c) skip `requested` delegations while the parent's run lease is held (the tool records inside the parent's turn). Misses a turn ending before the claim; a dead `requested` waits for an idle load. Recommended: (c).
+- Decision: user
+- Status: resolved
+- Decided by: user, option (c). `close_exited_delegations` leaves a `requested` delegation open while its parent session's run lease is held (one `acquire` of the parent's lease, dropped at once; busy or an error skips every `requested` delegation of that call). A run that ends before the claim leaves the old window. Spec scenario "Requested delegation of a live parent run is left alone", design D7 and task 4.2 updated; test `requested_delegation_of_a_live_parent_run_is_left_alone`.
+
+## DEV-33: The child's run lease is free during most of a live delegation in another process
+- Ref: spec "counts as run when ... its child session's run lease is held"; D7; task 4.2; `session_actor.rs:1119`
+- Planned: the child's lease tells a live run in another process from a dead one; DEV-5 names only the window before `announce_child`.
+- Implemented: the child holds its lease only during its turn; setup, verification, result capture and integration run with it free, and a remote child's lease is on another node. Another process's load then fails a live delegation and the owner's result is discarded. The docs' "ends when the child session exists" is wrong.
+- Why: found in review (CodeRabbit, confirmed in code).
+- Options: (a) accept; widen the DEV-5 note and docs to "outside the child's turn"; (b) the executing process holds a per-delegation lease file from `accept` to the terminal write, checked instead of the child's (also closes DEV-5's window). Recommended: (b).
+- Decision: user
+- Status: resolved
+- Decided by: user, option (b), additive. The executing process holds a delegation lease (`<run-lease-root>/delegations/<public_id>.lock`) from `accept` to the final status write; `close_exited_delegations` checks it in addition to the child's lease (the child check stays, for the spec, an existing test and older running versions). Closes DEV-5's window after `accept`; only the time before the request is accepted stays open (DEV-31, c). Spec requirement split in two (500-character limit), scenario "Delegation lease held by another process", design D7, tasks 4.2-4.4 and the docs updated; tests `delegation_lease_held_by_another_process_is_left_alone` and `executing_process_holds_the_delegation_lease`.
+
+## DEV-35: The delegation lease is taken after the profile binding check, not before `claim_request`
+- Ref: DEV-33 ruling ("after `accept` and before `claim_request`"); task 4.2; `core.rs` `claim_request`, `take_delegation_lease`
+- Planned: the listener takes the lease after `accept`, before `claim_request`; `Ok(None)` returns without claiming.
+- Implemented: taken inside `claim_request`, after the profile binding check and before the claim write. Profile orchestrators share one fanout and lease root (`delegation_loop_tests.rs:739-742`): a non-owner holding the lease during a slow binding read made the owner give up after 250 ms, then rejected the request, leaving it `requested` unclaimed.
+- Why: found in review (CodeRabbit, confirmed in code). The lease still covers the claim write to the final status write. The open time before acceptance (DEV-31) now also covers the binding read (one storage read). The docs say so. No requirement, design text, API, wire shape, error text or test changes.
+- Decision: reviewer
+- Status: accepted
+- Decided by: reviewer (2026-12-23T08:06:09Z). Task 4.2's DEV-33 note updated.

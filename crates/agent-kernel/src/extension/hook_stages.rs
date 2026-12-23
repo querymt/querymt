@@ -92,6 +92,26 @@ impl Stage for SessionPrepared {
 
 impl StageOutcome for SessionPreparedOutcome {}
 
+/// A local session is about to be loaded: raised after run reconciliation at
+/// the two load-snapshot paths (before the audit view is read) and at actor
+/// materialization (before the actor spawns), with the session id, whatever
+/// the reconciliation returned. Extensions close what a dead process left
+/// open for the session. A handler must not load, resume or lock the session,
+/// and its failure never fails the load.
+pub struct SessionReconcile {
+    pub session_id: String,
+}
+
+#[derive(Default)]
+pub struct SessionReconcileOutcome;
+
+impl Stage for SessionReconcile {
+    type Outcome = SessionReconcileOutcome;
+    const NAME: &'static str = "session_reconcile";
+}
+
+impl StageOutcome for SessionReconcileOutcome {}
+
 /// A prompt was submitted. Not raised on a restricted turn.
 #[derive(Debug, Clone)]
 pub struct UserPromptSubmitRequest {

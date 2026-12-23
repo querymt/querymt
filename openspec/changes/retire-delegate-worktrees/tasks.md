@@ -123,26 +123,34 @@
 
 ## 4. Closing delegations left running
 
-- [ ] 4.1 Add a session-scoped extension stage (design D7; no existing stage fits), raised with the session id after `reconcile_orphaned_run` at `crates/agent-kernel/src/session/load_snapshot.rs` (both the full and the windowed path, before the audit view is read) and at `crates/agent-kernel/src/agent/session_materializer.rs` `materialize_session_actor` (before the actor spawns). It is raised regardless of that call's result. It is not raised at cancel (`session_actor.rs`) or at stop of an unloaded session (`session_control.rs`) (DEV-4). Verify: `cargo check -p querymt-agent-kernel --all-targets`.
-- [ ] 4.2 Handle the stage in the delegation extension (`crates/agent-delegation`):
-  - for each `requested` or `running` delegation of the session, check in-process execution and the child's run lease;
+- [x] 4.1 Add a session-scoped extension stage (design D7; no existing stage fits), raised with the session id after `reconcile_orphaned_run` at `crates/agent-kernel/src/session/load_snapshot.rs` (both the full and the windowed path, before the audit view is read) and at `crates/agent-kernel/src/agent/session_materializer.rs` `materialize_session_actor` (before the actor spawns). It is raised regardless of that call's result. It is not raised at cancel (`session_actor.rs`) or at stop of an unloaded session (`session_control.rs`) (DEV-4). Verify: `cargo check -p querymt-agent-kernel --all-targets`.
+- [x] 4.2 Handle the stage in the delegation extension (`crates/agent-delegation`):
+  - for each `requested` or `running` delegation of the session, check in-process execution, the delegation's lease, the child's run lease and, for a `requested` one, the parent's run lease;
   - for one that nobody runs, apply a compare-and-swap status update to `failed` (`crates/agent-sqlite/src/session/repo_delegation.rs`);
   - emit `delegation_failed` with the exited-process reason and the existing worktree disclosure;
   - skip remote-hosted parents.
 
-  DEV-5 (arbiter, a): the child session id comes from the parent journal's `SessionForked` projection (`delegation_updates_from_events`, `child_session_id`), read only when a `requested` or `running` delegation exists. A delegation with no recorded child is closed unless this process executes it. Known window: a live process between the delegation's status write and `announce_child` (`crates/agent-delegation/src/core.rs:2408`) has no linked child and no held child lease yet, so its delegation is closed; this is recorded in this note and in the 4.4 paragraph.
+  DEV-5 (arbiter, a): the child session id comes from the parent journal's `SessionForked` projection (`delegation_updates_from_events`, `child_session_id`), read only when a `requested` or `running` delegation exists. A delegation with no recorded child is closed unless this process executes it. Known window: a live process between the delegation's status write and `announce_child` (`crates/agent-delegation/src/core.rs:2408`) has no linked child and no held child lease yet, so its delegation is closed; this is recorded in this note and in the 4.4 paragraph. The window after `accept` is closed by the delegation lease below.
+
+  DEV-31 (user, c): a `requested` delegation is left open while its parent's run lease is held; a run that ends before the claim leaves the old window.
+
+  DEV-33 (user, b): the executing process holds the delegation lease from `accept` to the final status write, checked in addition to the child's lease; this also closes DEV-5's window after `accept`. The listener takes it after the profile binding check, before the claim write (DEV-35), and shutdown releases it only after its own status write.
 
   Verify: `cargo check -p querymt-agent-delegation --all-targets`.
-- [ ] 4.3 Add tests in `crates/agent-delegation`:
+- [x] 4.3 Add tests in `crates/agent-delegation`:
   - `running_delegation_of_an_exited_process`
   - `retained_worktree_is_named_on_closure`
   - `delegation_running_in_another_process_is_left_alone` (lease held by a child process, as in the run-lease tests)
   - `closing_is_idempotent` (two loads)
   - `remote_parent_is_not_reconciled`
+  - `stale_delegation_owning_its_worktree_is_named_on_closure` (added in review: the worktree recorded under the closed delegation itself, no `handoff_from`)
+  - `requested_delegation_of_a_live_parent_run_is_left_alone` (DEV-31: a helper process holds the parent's lease; D stays `requested` with no event, and after the helper exits the next load closes it once)
+  - `delegation_lease_held_by_another_process_is_left_alone` (DEV-33)
+  - `executing_process_holds_the_delegation_lease` (DEV-33)
 
-  Covers agent-delegation / Running delegation of an exited process, Retained worktree is named on closure, Delegation running in another process is left alone, Closing is idempotent, Remote parent is not reconciled. Verify: `cargo t-delegation -E 'test(/running_delegation_of_an_exited_process|retained_worktree_is_named_on_closure|delegation_running_in_another_process_is_left_alone|closing_is_idempotent|remote_parent_is_not_reconciled/)'`.
-- [ ] 4.4 Docs: `docs/docs/agent/delegation.md` gains a short "Delegations of an exited process" paragraph, plus a CHANGELOG Unreleased entry. The paragraph states the known window of DEV-5 (a live process between the status write and `announce_child` has no linked child and no held lease, so its delegation is closed). Verify: `rg -n 'exited' docs/docs/agent/delegation.md`.
-- [ ] 4.5 Checks for group 4, in order:
+  Covers agent-delegation / Running delegation of an exited process, Retained worktree is named on closure, Delegation running in another process is left alone, Delegation lease held by another process, Requested delegation of a live parent run is left alone, Closing is idempotent, Remote parent is not reconciled. Verify: `cargo t-delegation -E 'test(/exited_delegation_tests/)'`.
+- [x] 4.4 Docs: `docs/docs/agent/delegation.md` gains a short "Delegations of an exited process" paragraph, plus a CHANGELOG Unreleased entry. The paragraph states what stays open: only the time before the request is accepted (DEV-31, c); from `accept` on, the delegation lease covers the run (DEV-33). Verify: `rg -n 'exited' docs/docs/agent/delegation.md`.
+- [x] 4.5 Checks for group 4, in order:
   - `cargo check -p querymt-agent-kernel -p querymt-agent-delegation`
   - `cargo t-kernel`, `cargo t-delegation`
   - `cargo fmt -p querymt-agent-kernel -p querymt-agent-delegation -- --check`

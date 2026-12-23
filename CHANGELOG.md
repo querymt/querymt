@@ -845,6 +845,14 @@
 
 ### Fixed
 
+- **Delegations left running by an exited process are closed.** When a local
+  parent session is loaded, a `requested` or `running` delegation that no live
+  process runs (this process does not execute it, no live process holds its
+  delegation lease or its child session's run lease, and, while it is
+  `requested`, its parent session's run lease is free) ends `failed` with one
+  `delegation_failed` event. The reason
+  says the process exited and names a retained worktree and its `handoff_from`
+  id. Remote-hosted parents are left to their host.
 - **Replies a provider reports as broken are not used.** A reply that ends with
   Anthropic's `schema_enforcement_failed`, Gemini's `MALFORMED_FUNCTION_CALL` or
   an upstream error (`error`, `network_error`, `insufficient_system_resource`,

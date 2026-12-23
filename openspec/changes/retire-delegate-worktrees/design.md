@@ -127,12 +127,14 @@ In `AcceptDelegationResultTool::call`, after `retire_accepted`, and in `Worktree
 
 ### D7. Stale delegations are closed by the delegation extension at the run-reconcile points
 
-The kernel cannot name the delegation package. So the kernel gets a reconcile stage, a session-scoped extension hook raised next to `reconcile_orphaned_run` at the two load-snapshot paths and actor materialization, with the session id. The delegation extension handles it: for each delegation of that session with status `Requested` or `Running` it checks two things:
+The kernel cannot name the delegation package. So the kernel gets a reconcile stage, a session-scoped extension hook raised next to `reconcile_orphaned_run` at the two load-snapshot paths and actor materialization, with the session id. The delegation extension handles it: for each delegation of that session with status `Requested` or `Running` it checks four things:
 
 - whether this process executes it (the delegation registry in `core.rs`);
-- whether the child session's run lease is held (the lease check `run_reconcile.rs` uses).
+- whether the delegation's own lease is held, `<run-lease-root>/delegations/<public_id>.lock`. The process that executes a delegation takes it when the listener accepts the request and holds it until the final status is written (DEV-33);
+- whether the child session's run lease is held (the lease check `run_reconcile.rs` uses);
+- for a `Requested` delegation, whether the parent session's run lease is held (the delegate tool records inside the parent's run, which waits on the delegation; DEV-31).
 
-If neither holds, it moves the status `Running|Requested -> Failed` with a compare-and-swap on status (`repo_delegation.rs`), so a second process changes nothing. It then emits `delegation_failed` with the reason built by the existing worktree-disclosure code (`core.rs`, the text that names a retained worktree and its `handoff_from` id), prefixed with "the process running this delegation exited".
+If none holds, it moves the status `Running|Requested -> Failed` with a compare-and-swap on status (`repo_delegation.rs`), so a second process changes nothing. It then emits `delegation_failed` with the reason built by the existing worktree-disclosure code (`core.rs`, the text that names a retained worktree and its `handoff_from` id), prefixed with "the process running this delegation exited".
 
 Remote-hosted parents are skipped, as run reconciliation skips them. If the kernel already has a session-load extension stage, it is used instead of adding one. Task 4.1 checks this first.
 

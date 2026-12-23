@@ -585,6 +585,31 @@ See the [Hooks Guide](hooks.md) for JSON payloads, schemas, and output examples.
 | `Failed` | Delegate encountered an error |
 | `Cancelled` | Delegation was cancelled |
 
+### Delegations of an exited process
+
+A delegation that is `requested` or `running` while the process that ran it has
+exited would otherwise stay open forever. When a local parent session is loaded
+(a load snapshot, or the session's actor starting), each such delegation that no
+live process runs ends `failed`, with one `delegation_failed` event that says
+the process running the delegation exited. If the delegate ran in an isolated
+worktree that is still retained, the reason also names the worktree and the
+`handoff_from` id that continues it. A delegation counts as run when the loading
+process executes it; when a live process holds its delegation lease (the process
+that executes it takes the lease when it accepts the request and keeps it until
+the final status is written, so setup, result capture and a remote child are
+covered); when its child session's run lease is held; or, while it is
+`requested`, when its parent session's run lease is held. A delegation in a
+remote-hosted parent is left to its host. Two processes that load the session
+after the exit close the delegation once.
+
+Known window: only the time before the request is accepted, that is before the
+listener has checked that the request belongs to its profile and has taken the
+lease. A `requested` delegation whose parent's run has already ended, but whose
+request the listener has not accepted yet, can be closed by a load of the parent
+in another process.
+If the lease file cannot be taken at all (an I/O error, logged as a warning),
+the delegation runs without it and only the other checks protect it.
+
 ## Verification
 
 ### Verification Types
