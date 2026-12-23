@@ -295,6 +295,44 @@ def test_merge_lands_the_worktree_as_one_commit_in_the_source(repo, tmp_path):
     run(scenario())
 
 
+def log_subjects(repo: Path) -> list[str]:
+    return subprocess.run(
+        ["git", "log", "--format=%s"],
+        cwd=repo,
+        check=True,
+        capture_output=True,
+        text=True,
+    ).stdout.splitlines()
+
+
+def test_merge_keep_commits_lands_the_worktree_commits_one_by_one(repo, tmp_path):
+    async def scenario():
+        agent = await make_agent(
+            repo, tmp_path, worktrees={"storage_root": str(tmp_path / "wt")}
+        )
+        created = await agent.worktrees.create(name="history")
+        cwd = Path(created["session_cwd"])
+        (cwd / "one.txt").write_text("1\n")
+        git(cwd, "add", "one.txt")
+        git(cwd, "commit", "-q", "-m", "add one")
+        (cwd / "two.txt").write_text("2\n")
+        git(cwd, "add", "two.txt")
+        git(cwd, "commit", "-q", "-m", "add two")
+        (cwd / "loose.txt").write_text("uncommitted\n")
+
+        merged = await agent.worktrees.merge(
+            workspace_id=created["workspace_id"], keep_commits=True
+        )
+        assert merged["outcome"] == "merged"
+        subjects = log_subjects(repo)
+        assert subjects[1:4] == ["add two", "add one", "initial"]
+        assert subjects[0].startswith("Merge worktree")
+        for name, content in [("one.txt", "1\n"), ("two.txt", "2\n"), ("loose.txt", "uncommitted\n")]:
+            assert (repo / name).read_text() == content
+
+    run(scenario())
+
+
 def test_merge_refusals_carry_code_and_paths(repo, tmp_path):
     async def scenario():
         agent = await make_agent(

@@ -514,7 +514,7 @@ help = "id of the session that owns the workspace (give this or --workspace-id)"
 name = "worktree merge"
 method = "_querymt/worktree/merge"
 about = "Merge a worktree"
-params = { "workspace_id" = "{workspace_id}", "session_id" = "{session_id}", "commit" = "{commit}", "archive" = "{archive}", "remove" = "{remove}" }
+params = { "workspace_id" = "{workspace_id}", "session_id" = "{session_id}", "commit" = "{commit}", "keep_commits" = "{keep_commits}", "archive" = "{archive}", "remove" = "{remove}" }
 [command.requires]
 method = "_querymt/capabilities"
 pointer = "/methods"
@@ -528,6 +528,10 @@ help = "id of the session that owns the workspace (give this or --workspace-id)"
 [[command.arg]]
 name = "commit"
 help = "the version to merge"
+[[command.arg]]
+name = "keep_commits"
+type = "boolean"
+help = "keep the worktree's own commits instead of squashing them into one"
 [[command.arg]]
 name = "archive"
 type = "boolean"

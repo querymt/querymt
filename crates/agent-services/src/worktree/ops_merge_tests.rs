@@ -207,6 +207,7 @@ impl World {
                 MergeOptions {
                     commit: commit.map(str::to_owned),
                     follow_up,
+                    keep_commits: false,
                 },
             )
             .await
@@ -214,6 +215,23 @@ impl World {
 
     async fn merge(&self) -> Result<WorktreeMergeResponse, WorktreeOpError> {
         self.merge_with(None, None).await
+    }
+
+    async fn merge_keeping_commits(
+        &self,
+        commit: Option<&str>,
+    ) -> Result<WorktreeMergeResponse, WorktreeOpError> {
+        self.ops
+            .merge(
+                &self.host,
+                &self.target(),
+                MergeOptions {
+                    commit: commit.map(str::to_owned),
+                    follow_up: None,
+                    keep_commits: true,
+                },
+            )
+            .await
     }
 
     async fn results(&self) -> Vec<ResultProvenance> {
@@ -764,6 +782,7 @@ async fn announcement_on_the_issuers_own_stream_carries_the_record() {
             MergeOptions {
                 commit: None,
                 follow_up: Some(FollowUp::Archive),
+                keep_commits: false,
             },
             Some(Issuer {
                 session_id: "sess-wt",
@@ -881,4 +900,84 @@ async fn pending_handoff_commit_transfers_ownership() {
         after.ownership.owner_session_id.as_deref(),
         Some("sess-src")
     );
+}
+
+// ── Keep commits ────────────────────────────────────────────────────────────
+
+/// A worktree created from a dirty source starts on a private baseline
+/// commit. Merging with keep-commits lands the two commits made after it, in
+/// order, and not the baseline commit; the reply lists them.
+#[tokio::test]
+async fn merge_keeps_commits_and_skips_the_baseline_commit() {
+    let w = world(true).await;
+    let baseline = git(w.wt(), &["rev-parse", "HEAD"]).await;
+    let first = w.commit_wt("a.txt", "a").await;
+    let second = w.commit_wt("b.txt", "b").await;
+    let source_before = w.src_head().await;
+
+    let done = w.merge_keeping_commits(None).await.unwrap();
+
+    assert_eq!(done.outcome, "merged");
+    assert_eq!(done.commit.as_deref(), Some(w.src_head().await.as_str()));
+    assert_eq!(done.commits.len(), 2);
+    let subjects = git(
+        w.src(),
+        &[
+            "log",
+            "--reverse",
+            "--format=%s",
+            &format!("{source_before}..HEAD"),
+        ],
+    )
+    .await;
+    assert_eq!(subjects.lines().collect::<Vec<_>>(), ["a.txt", "b.txt"]);
+    let landed = git(
+        w.src(),
+        &[
+            "log",
+            "--reverse",
+            "--format=%H",
+            &format!("{source_before}..HEAD"),
+        ],
+    )
+    .await;
+    assert_eq!(landed.lines().collect::<Vec<_>>(), done.commits);
+    assert!(!done.commits.contains(&baseline));
+    assert_eq!(
+        git(w.src(), &["rev-parse", &format!("{}~1", done.commits[1])]).await,
+        done.commits[0]
+    );
+    assert_ne!(first, second);
+    // The uncommitted source edit the baseline carried is not committed.
+    assert_eq!(
+        git(w.src(), &["show", "HEAD:file.txt"]).await,
+        "one",
+        "the baseline commit's content is not landed"
+    );
+    assert_eq!(paths(&done), ["a.txt", "b.txt"]);
+}
+
+/// `--commit <rev>` with keep-commits ends the kept range at that commit.
+#[tokio::test]
+async fn merge_keep_commits_with_a_commit_stops_at_it() {
+    let w = world(true).await;
+    let first = w.commit_wt("a.txt", "a").await;
+    w.commit_wt("b.txt", "b").await;
+    let source_before = w.src_head().await;
+
+    let done = w.merge_keeping_commits(Some(&first)).await.unwrap();
+
+    assert_eq!(done.commits.len(), 1);
+    let subjects = git(
+        w.src(),
+        &[
+            "log",
+            "--reverse",
+            "--format=%s",
+            &format!("{source_before}..HEAD"),
+        ],
+    )
+    .await;
+    assert_eq!(subjects.lines().collect::<Vec<_>>(), ["a.txt"]);
+    assert!(!w.src().join("b.txt").exists());
 }

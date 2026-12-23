@@ -117,8 +117,16 @@ class Worktrees:
         commit: str | None = None,
         archive: bool = False,
         remove: bool = False,
+        keep_commits: bool = False,
     ) -> dict[str, Any]:
-        """Merge a workspace into its source checkout as one squashed commit.
+        """Merge a workspace into its source checkout as one squashed commit,
+        or with ``keep_commits=True`` as the worktree's own commits in order
+        (original author and message, QueryMT trailers added) plus one commit
+        for uncommitted work. When the source branch is still at the baseline,
+        nothing is left uncommitted and the hooks change nothing, the branch is
+        fast-forwarded onto those commits unchanged (no trailers are added).
+        A non-linear history raises :class:`WorktreeError` with code
+        ``history_not_linear``.
 
         Takes exactly one of ``workspace_id`` or ``session_id`` (the owner).
         By default the working state is snapshotted (the owner must be idle)

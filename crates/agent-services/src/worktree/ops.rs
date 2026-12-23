@@ -494,6 +494,9 @@ pub struct MergeOptions {
     /// worktree branch after its baseline.
     pub commit: Option<String>,
     pub follow_up: Option<FollowUp>,
+    /// Keep the worktree's commits on the source branch instead of one
+    /// squashed commit (`history = "commits"`).
+    pub keep_commits: bool,
 }
 
 /// A refusal of the follow-up step, reported next to a successful merge.
@@ -578,6 +581,10 @@ pub struct WorktreeMergeResponse {
     /// already contained the result. Absent for `no_changes`.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub commit: Option<String>,
+    /// With keep-commits, every commit this merge put on the source branch,
+    /// oldest first (the last is `commit`). Empty otherwise.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub commits: Vec<String>,
     /// The source branch that received the commit, when it was created now.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub branch: Option<String>,
@@ -1535,7 +1542,11 @@ impl WorktreeOps {
     ) -> Result<MergeOutcome, WorktreeOpError> {
         use crate::worktree::IntegrationOutcome;
 
-        let MergeOptions { commit, follow_up } = options;
+        let MergeOptions {
+            commit,
+            follow_up,
+            keep_commits,
+        } = options;
         let record = self.resolve(target).await?;
         Self::ensure_mergeable(&record, commit.is_some())?;
 
@@ -1609,21 +1620,32 @@ impl WorktreeOps {
                 record: &record,
                 result_commit: &result_commit,
                 source_session_cwd: source_cwd,
+                history: if keep_commits {
+                    crate::worktree::History::Commits
+                } else {
+                    crate::worktree::History::Squash
+                },
             })
             .await?;
+        let mut kept = Vec::new();
         let (outcome, merged_commit, branch, changed_paths) = match integrated {
-            IntegrationOutcome::Integrated(done) => (
-                "merged",
-                Some(done.commit),
-                Some(done.branch),
-                done.changed_paths
-                    .into_iter()
-                    .map(|changed| WorktreeChangedPath {
-                        path: changed.path,
-                        kind: changed.kind.to_string(),
-                    })
-                    .collect(),
-            ),
+            IntegrationOutcome::Integrated(done) => {
+                if keep_commits {
+                    kept = done.commits;
+                }
+                (
+                    "merged",
+                    Some(done.commit),
+                    Some(done.branch),
+                    done.changed_paths
+                        .into_iter()
+                        .map(|changed| WorktreeChangedPath {
+                            path: changed.path,
+                            kind: changed.kind.to_string(),
+                        })
+                        .collect(),
+                )
+            }
             IntegrationOutcome::AlreadyIntegrated { commit } => (
                 "already_merged",
                 Some(commit),
@@ -1670,6 +1692,7 @@ impl WorktreeOps {
                 workspace_branch: record.branch.as_str().to_string(),
                 outcome: outcome.to_owned(),
                 commit: merged_commit,
+                commits: kept,
                 branch,
                 changed_paths,
                 result: entry,

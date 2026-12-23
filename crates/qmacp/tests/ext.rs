@@ -995,6 +995,26 @@ async fn embedded_flags_and_switches_map_to_the_struct_fields() {
 }
 
 #[tokio::test]
+async fn embedded_worktree_gc_and_keep_commits_map_to_the_wire() {
+    let (code, params) = embedded_params(
+        "querymt/worktree/merge",
+        &[
+            "worktree",
+            "merge",
+            "--workspace-id",
+            "w1",
+            "--keep-commits",
+        ],
+    )
+    .await;
+    assert_eq!(code, Some(0));
+    assert_eq!(
+        params,
+        Some(json!({"workspace_id": "w1", "keep_commits": true}))
+    );
+}
+
+#[tokio::test]
 async fn embedded_command_follows_the_struct_wire_casing() {
     // `SessionHistoryRequest` is `rename_all = "camelCase"` with a nested load window.
     let (code, params) = embedded_params(

@@ -1146,6 +1146,46 @@ runtime code, not a prompt:
   fails the acceptance: a worktree whose owner is still running, or with
   content no result preserves, stays, and the tool result says why.
 
+### Keeping the delegate's commits (`history`)
+
+`accept_delegation_result` takes an optional `history`: `"squash"` (the default,
+the behaviour described above) or `"commits"`. With `history = "commits"` each
+commit the delegate made after its baseline is replayed onto the checkout's
+current branch, oldest first (a commit that changes nothing there is skipped), with its own message and **author** (name, email and
+date). The committer is the repository's configured identity. A final commit
+holds whatever the delegate left uncommitted (the objective's message, as a squash
+would use); it is omitted when the worktree was clean. Every kept commit message
+gets the four `QueryMT-*` trailers. A result that has no recorded captured head,
+or no commits after the baseline, makes just that single commit.
+
+Use it when the delegate's commits must stay separate, for example a rename-only
+commit followed by an edit, instead of merging them by hand. Any other `history`
+value is rejected as invalid input before anything runs.
+
+- **Linear history only.** The commits are walked along first parents from the
+  captured head to the baseline. A merge commit in that range, or a range that
+  does not reach the baseline, is refused with `history_not_linear`; accept with
+  the default squash instead.
+- **Each commit is a three-way merge** of its own change onto the previous
+  step, starting from the checkout's current `HEAD`. The first conflicting
+  commit is reported as a conflict with its paths, and nothing is written.
+- **One transaction.** The branch moves to the last commit and the integration
+  record is created in the same compare-and-swap reference transaction, and the
+  intent file lists the commits, so an interrupted acceptance is recovered as
+  one unit. Accepting the same result again returns the last commit.
+- **Fast-forward.** If the checkout is still on the delegate's baseline commit,
+  the delegate left nothing uncommitted, every one of its commits still changes
+  the branch and the hooks changed nothing, the branch is moved onto the
+  delegate's own commits and no new commit object is written. Those commits carry **no
+  `QueryMT-*` trailers**. The reply says the branch was moved forward and that
+  no commit was created. If a hook edits the tree or a message, the chain is
+  written with trailers instead.
+- **Hooks.** `pre-commit` runs **once**, on the final contents the branch will
+  hold, not per commit. `prepare-commit-msg` and `commit-msg` run **once per
+  commit**, in order, each seeing that commit's message; a rejection of any one
+  (`commit_rejected`) rolls back the whole acceptance. A hook that checks every
+  commit separately (for example, that each commit builds) cannot do that here.
+
 A delegate that ran by [handoff](#delegating-to-a-successor-handoff_from) in
 an earlier delegate's worktree publishes its own result on that worktree.
 Accept it with the **worktree's original delegation id** (the one that created
@@ -1236,6 +1276,7 @@ edits in place).
 | `branch_moved`, `head_changed` | The branch moved (or `HEAD` left it) while the acceptance ran, or an earlier interrupted acceptance cannot be resolved because of it |
 | `touched_paths_edited` | An interrupted acceptance would be rolled back, but files it wrote were changed since |
 | `commit_rejected` | A hook exited non-zero, timed out or could not start; the message names the hook and its output |
+| `history_not_linear` | `history = "commits"` (or `--keep-commits`) found a merge commit in the delegate's range, or a range that does not reach the baseline; use the default squash |
 | `hook_changed_paths_outside_delta`, `empty_commit_message`, `hook_requires_sh` | The hook phase did not produce a committable result |
 
 A conflict is reported separately and lists the overlapping paths.
@@ -1294,6 +1335,7 @@ commit hooks, a compare-and-swap branch update and crash recovery.
 /worktree merge                       # snapshot this session's worktree and merge it
 /worktree merge <workspace-id>        # from the source session or any other
 /worktree merge --commit 3f9a2c1      # merge a chosen version, no snapshot
+/worktree merge --keep-commits        # keep the branch's commits instead of squashing
 /worktree merge --archive             # then archive the worktree
 /worktree merge --remove              # then archive and remove it
 ```
@@ -1331,6 +1373,20 @@ one parent. Its message is `Merge worktree <name>` with `QueryMT-Workspace`,
 `QueryMT-Result` and `QueryMT-Baseline` trailers. Because only the
 baseline-relative delta is applied, uncommitted files the worktree inherited from
 a dirty source are not committed, unlike `git merge <managed-branch>`.
+
+**`--keep-commits`.** Instead of squashing, the commits the worktree branch made
+after its baseline are replayed onto the source branch with their own messages and
+authors, followed by one commit for the uncommitted remainder (`Merge worktree
+<name>`) when there is one. It is the same chain as `history = "commits"` in
+[accepting a delegate result](#keeping-the-delegates-commits-history): linear
+history only (`history_not_linear` otherwise), `pre-commit` once and
+`prepare-commit-msg` / `commit-msg` per commit, one reference transaction, and a
+fast-forward without trailers when the source is still on the baseline commit
+and the conditions listed there hold.
+The baseline commit itself is never replayed. The reply lists the kept commits
+(`commits`, oldest first, the last is `commit`) for an integrated merge; squash,
+`already_merged` and `no_changes` replies are unchanged. `--keep-commits` combines
+with `--archive` and `--remove`.
 
 **Target.** The source checkout is the effective checkout of the session the
 worktree was created from, otherwise the worktree's recorded source cwd. If that

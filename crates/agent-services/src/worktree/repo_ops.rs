@@ -275,6 +275,36 @@ pub trait RepositoryOps: Send + Sync {
         request: crate::worktree::integrate::PrepareRequest,
     ) -> WorktreeResult<crate::worktree::integrate::PrepareOutcome>;
 
+    /// Whether the checkout's `HEAD` already holds the change
+    /// `baseline -> result`: the three-way merge of `result` onto `HEAD`
+    /// (base `baseline`, no rename detection) is clean and yields `HEAD`'s own
+    /// tree. Read-only: no index lock, no local-work protection, no object
+    /// written, and configured merge drivers are not run. An unborn `HEAD`,
+    /// an unknown object or a conflict is `false`. See
+    /// [`crate::worktree::prepare`].
+    async fn contains_result(
+        &self,
+        checkout: &Path,
+        baseline: &str,
+        result: &str,
+    ) -> WorktreeResult<bool>;
+
+    /// Delete, in one reference transaction, every ref whose name starts with
+    /// one of `prefixes` and every ref named in `exact` that exists. A prefix
+    /// must be `refs/` plus at least two more components and end in `/`, so
+    /// `refs/qmt/results/w1/` never reaches `refs/qmt/results/w10/`. An
+    /// `exact` entry is `(full name, expected object id)`: with an id, a ref
+    /// that points elsewhere fails the call. Every deletion is a
+    /// compare-and-swap against the value read here, so a ref that moves
+    /// before the commit fails the transaction. Returns the names deleted,
+    /// sorted. Nothing is deleted when the call fails.
+    async fn delete_refs(
+        &self,
+        common_dir: &Path,
+        prefixes: &[String],
+        exact: &[(String, Option<String>)],
+    ) -> WorktreeResult<Vec<String>>;
+
     /// Step 5 of explicit result acceptance: persist the integration intent
     /// in the checkout's per-worktree Git directory, then write exactly the
     /// touched entries to the working tree through gix's checkout (filters,
@@ -532,6 +562,22 @@ fn full_branch_name(branch: &ManagedBranch) -> gix::refs::FullName {
 fn full_name(name: &str) -> WorktreeResult<gix::refs::FullName> {
     gix::refs::FullName::try_from(name)
         .map_err(|_| WorktreeError::InvalidOperation(format!("invalid ref name: {name}")))
+}
+
+/// A [`RepositoryOps::delete_refs`] prefix: `refs/` plus at least two more
+/// non-empty components, ending in `/`, with no `.` or `..` component.
+fn is_scoped_ref_prefix(prefix: &str) -> bool {
+    let Some(inner) = prefix
+        .strip_prefix("refs/")
+        .and_then(|rest| rest.strip_suffix('/'))
+    else {
+        return false;
+    };
+    let parts: Vec<&str> = inner.split('/').collect();
+    parts.len() >= 2
+        && parts
+            .iter()
+            .all(|part| !part.is_empty() && *part != "." && *part != "..")
 }
 
 pub(crate) fn parse_oid(expr: &str) -> WorktreeResult<gix::hash::ObjectId> {
@@ -1289,6 +1335,92 @@ impl RepositoryOps for GixRepoOps {
         tokio::task::spawn_blocking(move || crate::worktree::prepare::prepare_blocking(&request))
             .await
             .map_err(native_err)?
+    }
+
+    async fn contains_result(
+        &self,
+        checkout: &Path,
+        baseline: &str,
+        result: &str,
+    ) -> WorktreeResult<bool> {
+        let (checkout, baseline, result) = (
+            checkout.to_path_buf(),
+            baseline.to_string(),
+            result.to_string(),
+        );
+        tokio::task::spawn_blocking(move || {
+            crate::worktree::prepare::contains_result_blocking(&checkout, &baseline, &result)
+        })
+        .await
+        .map_err(native_err)?
+    }
+
+    async fn delete_refs(
+        &self,
+        common_dir: &Path,
+        prefixes: &[String],
+        exact: &[(String, Option<String>)],
+    ) -> WorktreeResult<Vec<String>> {
+        let common_dir = common_dir.to_path_buf();
+        let (prefixes, exact) = (prefixes.to_vec(), exact.to_vec());
+        tokio::task::spawn_blocking(move || {
+            if let Some(bad) = prefixes.iter().find(|prefix| !is_scoped_ref_prefix(prefix)) {
+                return Err(WorktreeError::InvalidOperation(format!(
+                    "ref prefix `{bad}` must be `refs/` plus at least two components and end in `/`"
+                )));
+            }
+            let repo = open_repo(&common_dir)?;
+            // Name -> the value read now; the deletion must still find it.
+            let mut found = std::collections::BTreeMap::new();
+            for prefix in &prefixes {
+                let platform = repo.references().map_err(native_err)?;
+                for reference in platform.prefixed(prefix.as_str()).map_err(native_err)? {
+                    let reference = reference.map_err(native_err)?;
+                    found.insert(
+                        reference.name().as_bstr().to_string(),
+                        reference.target().into_owned(),
+                    );
+                }
+            }
+            for (name, expected) in &exact {
+                let Some(reference) = repo
+                    .try_find_reference(name.as_str())
+                    .map_err(native_err)?
+                    .filter(|reference| reference.name().as_bstr() == name.as_str())
+                else {
+                    continue;
+                };
+                let target = reference.target().into_owned();
+                if let Some(expected) = expected {
+                    let expected = Target::Object(parse_oid(expected)?);
+                    if target != expected {
+                        return Err(WorktreeError::InvalidOperation(format!(
+                            "ref `{name}` moved since it was inspected; nothing was deleted"
+                        )));
+                    }
+                }
+                found.insert(name.clone(), target);
+            }
+            let edits = found
+                .iter()
+                .map(|(name, target)| {
+                    Ok(RefEdit {
+                        change: Change::Delete {
+                            expected: PreviousValue::MustExistAndMatch(target.clone()),
+                            log: RefLog::AndReference,
+                        },
+                        name: full_name(name)?,
+                        deref: false,
+                    })
+                })
+                .collect::<WorktreeResult<Vec<_>>>()?;
+            if !edits.is_empty() {
+                repo.edit_references(edits).map_err(native_err)?;
+            }
+            Ok(found.into_keys().collect())
+        })
+        .await
+        .map_err(native_err)?
     }
 
     async fn apply_integration(
@@ -2306,6 +2438,8 @@ pub enum FailurePoint {
     /// ... after the reference transaction, before the real index update.
     FinalizeIndexUpdate,
     RecoverIntegration,
+    ContainsResult,
+    DeleteRefs,
 }
 
 impl FaultInjectingRepoOps {
@@ -2615,6 +2749,32 @@ impl RepositoryOps for FaultInjectingRepoOps {
         self.inner().prepare_integration(request).await
     }
 
+    async fn contains_result(
+        &self,
+        checkout: &Path,
+        baseline: &str,
+        result: &str,
+    ) -> WorktreeResult<bool> {
+        if let Some(err) = self.take_failure(FailurePoint::ContainsResult) {
+            return Err(err);
+        }
+        self.inner()
+            .contains_result(checkout, baseline, result)
+            .await
+    }
+
+    async fn delete_refs(
+        &self,
+        common_dir: &Path,
+        prefixes: &[String],
+        exact: &[(String, Option<String>)],
+    ) -> WorktreeResult<Vec<String>> {
+        if let Some(err) = self.take_failure(FailurePoint::DeleteRefs) {
+            return Err(err);
+        }
+        self.inner().delete_refs(common_dir, prefixes, exact).await
+    }
+
     async fn apply_integration(
         &self,
         prepared: crate::worktree::integrate::PreparedIntegration,
@@ -2679,6 +2839,232 @@ impl RepositoryOps for FaultInjectingRepoOps {
 mod tests {
     use super::*;
     use crate::worktree::test_support::{commit_files, in_child, init_repo, run_in_child};
+
+    /// A repository on its first branch with the baseline `a.txt = 1`, and a
+    /// result commit (baseline plus `b.txt = 2`) that is not yet on the branch.
+    /// Returns the repository, the branch ref name, the baseline and the result.
+    fn contains_fixture() -> (tempfile::TempDir, String, String, String) {
+        use crate::worktree::test_support::git;
+        let repo = init_repo();
+        let baseline = commit_files(repo.path(), "baseline", &[("a.txt", "1\n")]).to_string();
+        let result =
+            commit_files(repo.path(), "result", &[("a.txt", "1\n"), ("b.txt", "2\n")]).to_string();
+        let branch = git(repo.path(), &["symbolic-ref", "HEAD"]);
+        git(repo.path(), &["update-ref", &branch, &baseline]);
+        (repo, branch, baseline, result)
+    }
+
+    #[tokio::test]
+    async fn contains_result_true_after_hand_fast_forward() {
+        use crate::worktree::test_support::git;
+        let (repo, branch, baseline, result) = contains_fixture();
+        let ops = GixRepoOps::new();
+        assert!(
+            !ops.contains_result(repo.path(), &baseline, &result)
+                .await
+                .unwrap(),
+            "not yet on the branch"
+        );
+
+        git(repo.path(), &["update-ref", &branch, &result]);
+        assert!(
+            ops.contains_result(repo.path(), &baseline, &result)
+                .await
+                .unwrap()
+        );
+
+        // Later unrelated commits on top keep it integrated.
+        commit_files(
+            repo.path(),
+            "later",
+            &[("a.txt", "1\n"), ("b.txt", "2\n"), ("c.txt", "3\n")],
+        );
+        assert!(
+            ops.contains_result(repo.path(), &baseline, &result)
+                .await
+                .unwrap()
+        );
+        // A result with no change over its baseline is trivially contained.
+        assert!(
+            ops.contains_result(repo.path(), &baseline, &baseline)
+                .await
+                .unwrap()
+        );
+    }
+
+    #[tokio::test]
+    async fn contains_result_false_for_unmerged_result() {
+        let (repo, branch, baseline, result) = contains_fixture();
+        let ops = GixRepoOps::new();
+        // The branch moved on without the result's change.
+        commit_files(
+            repo.path(),
+            "sibling",
+            &[("a.txt", "1\n"), ("z.txt", "9\n")],
+        );
+        assert!(
+            !ops.contains_result(repo.path(), &baseline, &result)
+                .await
+                .unwrap()
+        );
+        // A conflicting edit and an unknown object are `false`, not errors.
+        let head = commit_files(repo.path(), "edit", &[("a.txt", "mine\n")]).to_string();
+        let other = commit_files(repo.path(), "theirs", &[("a.txt", "theirs\n")]).to_string();
+        crate::worktree::test_support::git(repo.path(), &["update-ref", &branch, &head]);
+        assert!(
+            !ops.contains_result(repo.path(), &baseline, &other)
+                .await
+                .unwrap()
+        );
+        assert!(
+            !ops.contains_result(repo.path(), &baseline, &"0".repeat(40))
+                .await
+                .unwrap()
+        );
+        // Nothing was written to the checkout's index or refs.
+        assert!(!repo.path().join(".git/index.lock").exists());
+    }
+
+    #[tokio::test]
+    async fn contains_result_false_after_revert() {
+        use crate::worktree::test_support::git;
+        let (repo, branch, baseline, result) = contains_fixture();
+        let ops = GixRepoOps::new();
+        git(repo.path(), &["update-ref", &branch, &result]);
+        assert!(
+            ops.contains_result(repo.path(), &baseline, &result)
+                .await
+                .unwrap()
+        );
+        // The change was reverted on the branch: the content is gone.
+        commit_files(repo.path(), "revert", &[("a.txt", "1\n")]);
+        assert!(
+            !ops.contains_result(repo.path(), &baseline, &result)
+                .await
+                .unwrap()
+        );
+    }
+
+    /// A configured merge driver that keeps `HEAD`'s side (`merge=ours` with
+    /// `driver = true`) must not make a missing change look contained.
+    #[tokio::test]
+    async fn contains_result_ignores_custom_merge_drivers() {
+        use crate::worktree::test_support::git;
+        let (repo, branch, baseline, _) = contains_fixture();
+        git(repo.path(), &["config", "merge.ours.driver", "true"]);
+        std::fs::create_dir_all(repo.path().join(".git/info")).unwrap();
+        std::fs::write(
+            repo.path().join(".git/info/attributes"),
+            "a.txt merge=ours\n",
+        )
+        .unwrap();
+        let result = commit_files(repo.path(), "theirs", &[("a.txt", "3\n")]).to_string();
+        git(repo.path(), &["update-ref", &branch, &baseline]);
+        commit_files(repo.path(), "mine", &[("a.txt", "2\n")]);
+        let ops = GixRepoOps::new();
+        assert!(
+            !ops.contains_result(repo.path(), &baseline, &result)
+                .await
+                .unwrap(),
+            "HEAD does not hold the result's `a.txt = 3`"
+        );
+    }
+
+    /// Several refs go in one transaction: prefixes and exact names, and only
+    /// the ones that exist.
+    #[tokio::test]
+    async fn delete_refs_removes_prefixes_and_names_together() {
+        use crate::worktree::test_support::git;
+        let (repo, _branch, baseline, result) = contains_fixture();
+        let ops = GixRepoOps::new();
+        let common = repo.path().join(".git");
+        for name in [
+            "refs/qmt/results/w1/a",
+            "refs/qmt/results/w1/b",
+            "refs/qmt/results/w10/a",
+            "refs/qmt/baselines/w1",
+        ] {
+            git(repo.path(), &["update-ref", name, &result]);
+        }
+        git(
+            repo.path(),
+            &["update-ref", "refs/heads/qmt/workspace/w1", &baseline],
+        );
+        // Packed refs are deleted as well as loose ones.
+        git(repo.path(), &["pack-refs", "--all"]);
+        let qmt_refs = || {
+            git(
+                repo.path(),
+                &[
+                    "for-each-ref",
+                    "--format=%(refname)",
+                    "refs/qmt",
+                    "refs/heads/qmt",
+                ],
+            )
+        };
+        let before = qmt_refs();
+
+        // Unscoped prefixes are refused before anything is read.
+        for bad in [
+            "",
+            "refs/",
+            "refs/qmt/",
+            "refs/qmt/results/w1",
+            "refs/qmt//w1/",
+        ] {
+            assert!(
+                ops.delete_refs(&common, &[bad.to_string()], &[])
+                    .await
+                    .is_err(),
+                "{bad:?}"
+            );
+        }
+        // A branch that moved since it was inspected fails the whole call.
+        let moved = ops
+            .delete_refs(
+                &common,
+                &["refs/qmt/results/w1/".to_string()],
+                &[(
+                    "refs/heads/qmt/workspace/w1".to_string(),
+                    Some(result.clone()),
+                )],
+            )
+            .await
+            .unwrap_err();
+        assert!(moved.to_string().contains("moved"), "{moved}");
+        assert_eq!(qmt_refs(), before, "nothing was deleted");
+
+        let deleted = ops
+            .delete_refs(
+                &common,
+                &["refs/qmt/results/w1/".to_string()],
+                &[
+                    ("refs/qmt/baselines/w1".to_string(), None),
+                    (
+                        "refs/heads/qmt/workspace/w1".to_string(),
+                        Some(baseline.clone()),
+                    ),
+                    ("refs/heads/qmt/workspace/absent".to_string(), None),
+                ],
+            )
+            .await
+            .unwrap();
+        assert_eq!(
+            deleted,
+            [
+                "refs/heads/qmt/workspace/w1",
+                "refs/qmt/baselines/w1",
+                "refs/qmt/results/w1/a",
+                "refs/qmt/results/w1/b",
+            ]
+        );
+        let left = git(
+            repo.path(),
+            &["for-each-ref", "--format=%(refname)", "refs/qmt"],
+        );
+        assert_eq!(left, "refs/qmt/results/w10/a");
+    }
 
     /// Repository without any repository-local identity or hook settings.
     fn bare_config_repo() -> tempfile::TempDir {

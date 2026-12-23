@@ -74,9 +74,9 @@ pub use identity::{
 };
 pub use integrate::{
     AcceptRequest, AppliedIntegration, ApplyOutcome, FinalizeFault, FinalizeOutcome,
-    FinalizeRequest, FinalizeStage, INTEGRATION_REF_PREFIX, IntegratedCommit, IntegrationOutcome,
-    MergeRequest, PrepareOutcome, PrepareRequest, PreparedIntegration, RecoveryOutcome, Refusal,
-    sanitize_subject,
+    FinalizeRequest, FinalizeStage, History, INTEGRATION_REF_PREFIX, IntegratedCommit,
+    IntegrationOutcome, MergeRequest, PlannedCommit, PrepareOutcome, PrepareRequest,
+    PreparedIntegration, RecoveryOutcome, Refusal, sanitize_subject,
 };
 pub use lifecycle::{RemovalReport, WorkspaceManager, WorkspaceStatus};
 pub use lock::{admin_lock_path, with_admin_lock};

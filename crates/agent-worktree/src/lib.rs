@@ -75,10 +75,11 @@ async fn op_host<'a>(
 
 const NATIVE_USAGE: &str = "usage: /worktree create [ref] [name] | create --include-local-changes [name], \
      handoff [name] [--summary], list, status [id], result [id], publish [id], \
-     merge [id] [--commit <rev>] [--archive|--remove], archive [id], \
+     merge [id] [--commit <rev>] [--keep-commits] [--archive|--remove], archive [id], \
      remove [id] [--archive], recover <id>; no force removal";
 const REMOVE_USAGE: &str = "usage: /worktree remove [id] [--archive]";
-const MERGE_USAGE: &str = "usage: /worktree merge [id] [--commit <rev>] [--archive|--remove]";
+const MERGE_USAGE: &str =
+    "usage: /worktree merge [id] [--commit <rev>] [--keep-commits] [--archive|--remove]";
 const HANDOFF_USAGE: &str = "usage: /worktree handoff [name] [--summary]";
 const CREATE_USAGE: &str =
     "usage: /worktree create [ref] [name] OR /worktree create --include-local-changes [name]";
@@ -158,6 +159,9 @@ struct WorktreeMergeRequest {
     archive: bool,
     #[serde(default)]
     remove: bool,
+    /// Keep the worktree's commits instead of one squashed commit.
+    #[serde(default, alias = "keepCommits")]
+    keep_commits: bool,
 }
 
 impl WorktreeMergeRequest {
@@ -227,6 +231,7 @@ enum NativeCommand {
         id: Option<String>,
         commit: Option<String>,
         follow_up: Option<FollowUp>,
+        keep_commits: bool,
     },
     Remove {
         id: Option<String>,
@@ -344,12 +349,13 @@ impl NativeCommand {
             "publish" => optional_id().map(Self::Publish),
             "merge" => {
                 let (mut id, mut commit) = (None, None);
-                let (mut archive, mut remove) = (false, false);
+                let (mut archive, mut remove, mut keep_commits) = (false, false, false);
                 let mut words = args.iter();
                 while let Some(word) = words.next() {
                     match word.as_str() {
                         "--archive" if !archive => archive = true,
                         "--remove" if !remove => remove = true,
+                        "--keep-commits" if !keep_commits => keep_commits = true,
                         "--commit" if commit.is_none() => match words.next() {
                             Some(rev) if !rev.starts_with('-') => commit = Some(rev.clone()),
                             _ => return Err(WorktreeOpError::InvalidOptions(MERGE_USAGE.into())),
@@ -366,11 +372,13 @@ impl NativeCommand {
                     commit: None,
                     archive,
                     remove,
+                    keep_commits,
                 };
                 Ok(Self::Merge {
                     id,
                     commit,
                     follow_up: request.follow_up()?,
+                    keep_commits,
                 })
             }
             "remove" => {
@@ -959,6 +967,7 @@ impl WorktreeExtension {
                 id,
                 commit,
                 follow_up,
+                keep_commits,
             } => {
                 let target = native_target(id, session_id);
                 let outcome = ops_for(&target)
@@ -966,7 +975,11 @@ impl WorktreeExtension {
                     .merge_announced(
                         runtime,
                         &target,
-                        MergeOptions { commit, follow_up },
+                        MergeOptions {
+                            commit,
+                            follow_up,
+                            keep_commits,
+                        },
                         Some(issuer),
                     )
                     .await?;
@@ -1127,6 +1140,7 @@ impl WorktreeExtension {
                         MergeOptions {
                             commit: parsed.commit,
                             follow_up,
+                            keep_commits: parsed.keep_commits,
                         },
                     )
                     .await
@@ -1665,6 +1679,7 @@ mod native_command_tests {
             id: id.map(str::to_owned),
             commit: commit.map(str::to_owned),
             follow_up,
+            keep_commits: false,
         };
         assert_eq!(parse("merge").unwrap(), merge(None, None, None));
         assert_eq!(
@@ -1682,6 +1697,28 @@ mod native_command_tests {
         assert_eq!(
             parse("merge --remove ws-1").unwrap(),
             merge(Some("ws-1"), None, Some(FollowUp::Remove))
+        );
+    }
+
+    #[test]
+    fn parses_keep_commits_in_any_position() {
+        let kept = |id: Option<&str>, commit: Option<&str>, follow_up| NativeCommand::Merge {
+            id: id.map(str::to_owned),
+            commit: commit.map(str::to_owned),
+            follow_up,
+            keep_commits: true,
+        };
+        assert_eq!(
+            parse("merge --keep-commits").unwrap(),
+            kept(None, None, None)
+        );
+        assert_eq!(
+            parse("merge ws-1 --keep-commits --commit abc --archive").unwrap(),
+            kept(Some("ws-1"), Some("abc"), Some(FollowUp::Archive))
+        );
+        assert_eq!(
+            parse("merge --remove --keep-commits ws-1").unwrap(),
+            kept(Some("ws-1"), None, Some(FollowUp::Remove))
         );
     }
 
@@ -1703,6 +1740,7 @@ mod native_command_tests {
             "merge --commit a --commit b",
             "merge --archive --archive",
             "merge --remove --remove",
+            "merge --keep-commits --keep-commits",
             "merge --force",
             "merge -x",
         ] {

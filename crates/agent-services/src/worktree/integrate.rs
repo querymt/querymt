@@ -33,10 +33,59 @@ use crate::worktree::protect::IndexLock;
 use crate::worktree::service::WorkspaceService;
 use std::path::{Path, PathBuf};
 
+/// How a result reaches the target branch.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum History {
+    /// One commit holding the whole result.
+    #[default]
+    Squash,
+    /// Each commit the delegate made after its baseline is replayed in order,
+    /// followed by one commit for the uncommitted remainder.
+    Commits,
+}
+
+impl History {
+    /// Parse the wire value (`"squash"` or `"commits"`).
+    pub fn parse(value: &str) -> Option<Self> {
+        match value {
+            "squash" => Some(Self::Squash),
+            "commits" => Some(Self::Commits),
+            _ => None,
+        }
+    }
+
+    /// Wire value of this choice.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Squash => "squash",
+            Self::Commits => "commits",
+        }
+    }
+}
+
+/// One commit the integration will create, planned during preparation.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PlannedCommit {
+    /// Tree of the commit as merged onto the target. The last planned
+    /// commit's tree is the integration's merged tree.
+    pub tree: String,
+    /// Full message, trailers included.
+    pub message: String,
+    /// Author of a kept delegate commit; `None` uses the configured author.
+    pub author: Option<gix::actor::Signature>,
+}
+
 /// A successfully created integration commit.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct IntegratedCommit {
+    /// The last commit created: the branch tip and the integration record.
     pub commit: String,
+    /// Every commit the integration put on the branch, in order (the last is
+    /// `commit`). One entry for a squashed result.
+    pub commits: Vec<String>,
+    /// The branch was moved onto the delegate's own commits: none was
+    /// created.
+    pub fast_forward: bool,
     /// `HEAD` the commit was created on top of.
     pub parent: String,
     /// Short name of the branch that was advanced.
@@ -101,6 +150,17 @@ pub struct PrepareRequest {
     /// between this commit and the baseline carry uncommitted parent edits
     /// and are refused (`baseline_local_edits`). `None` skips that check.
     pub source_head: Option<String>,
+    /// Squash or keep the delegate's commits.
+    pub history: History,
+    /// The worktree's HEAD when the result was captured; the end of the
+    /// delegate's commit range for [`History::Commits`]. `None` means no
+    /// commits are known after the baseline.
+    pub captured_head: Option<String>,
+    /// Message of the commit holding the result (or its uncommitted
+    /// remainder), trailers included.
+    pub message: String,
+    /// The `QueryMT-*` trailer block appended to every kept commit message.
+    pub trailers: String,
 }
 
 /// A result that passed preflight and local-work protection and merges
@@ -125,6 +185,12 @@ pub struct PreparedIntegration {
     /// Paths that actually change on this checkout, `HEAD -> merged tree`.
     /// A subset of `delta`: paths a sibling already integrated drop out.
     pub touched: Vec<ChangedPath>,
+    /// The commits to create, in order; one for a squashed result. The last
+    /// one's tree is `merged_tree`.
+    pub commits: Box<[PlannedCommit]>,
+    /// Set when the branch can move to this commit (the delegate's captured
+    /// head) without writing new objects.
+    pub fast_forward_to: Option<Box<str>>,
     /// Exclusive hold on the checkout's index for the whole transaction.
     pub lock: IndexLock,
 }
@@ -297,6 +363,9 @@ pub struct AcceptRequest<'a> {
     /// The requesting session's effective cwd; its checkout is the target.
     pub target_cwd: &'a Path,
     pub objective: &'a str,
+    /// Squash the result into one commit (default) or keep the delegate's
+    /// commits.
+    pub history: History,
     /// Durable status of the run that produced the result: the delegation
     /// recorded as the result's publisher ([`WorkspaceService::result_publisher`];
     /// after a delegation by handoff it is not `delegation_id`), else the
@@ -321,6 +390,8 @@ pub struct MergeRequest<'a> {
     /// it still exists; used when that session is not itself bound to a
     /// workspace. A bound session resolves to its own checkout.
     pub source_session_cwd: Option<PathBuf>,
+    /// Squash the result into one commit, or keep the worktree's commits.
+    pub history: History,
 }
 
 /// Everything the serialized transaction needs, resolved from durable state.
@@ -333,6 +404,9 @@ pub(crate) struct IntegrationPlan {
     pub(crate) result_commit: String,
     pub(crate) integration_ref: String,
     pub(crate) message: String,
+    pub(crate) trailers: String,
+    pub(crate) history: History,
+    pub(crate) captured_head: Option<String>,
 }
 
 /// The checks every integration shares: the workspace has a baseline, the
@@ -371,8 +445,26 @@ pub(crate) fn plan_integration(
         baseline,
         integration_ref: format!("{INTEGRATION_REF_PREFIX}/{}/{result_commit}", record.id),
         message,
+        trailers: String::new(),
+        history: History::Squash,
+        captured_head: None,
         result_commit: result_commit.to_string(),
     })
+}
+
+impl IntegrationPlan {
+    /// Choose the history and give the plan what keeping commits needs.
+    fn with_history(
+        mut self,
+        history: History,
+        trailers: String,
+        captured_head: Option<String>,
+    ) -> Self {
+        self.history = history;
+        self.trailers = trailers;
+        self.captured_head = captured_head;
+        self
+    }
 }
 
 /// Report a [`Stop`] as the transaction outcome: refusals are outcomes,
@@ -453,18 +545,20 @@ impl WorkspaceService {
             .as_ref()
             .map(|b| b.baseline_commit.clone())
             .unwrap_or_default();
-        let message = format!(
-            "{}\n\nQueryMT-Delegation: {}\nQueryMT-Workspace: {}\nQueryMT-Result: \
+        let trailers = format!(
+            "QueryMT-Delegation: {}\nQueryMT-Workspace: {}\nQueryMT-Result: \
              {result_commit}\nQueryMT-Baseline: {}\n",
-            sanitize_subject(request.objective),
-            request.delegation_id,
-            record.id,
-            baseline_commit
+            request.delegation_id, record.id, baseline_commit
         );
+        let message = format!("{}\n\n{trailers}", sanitize_subject(request.objective));
         let plan = match plan_integration(&record, &result_commit, request.target_cwd, message) {
             Ok(plan) => plan,
             Err(stop) => return stop_outcome(stop),
         };
+        let captured_head = self
+            .kept_range_end(&record, &result_commit, request.history)
+            .await?;
+        let plan = plan.with_history(request.history, trailers, captured_head);
         self.integrate(&plan, request.mutation_gate).await
     }
 
@@ -497,18 +591,57 @@ impl WorkspaceService {
                  directory resolves to a checkout of the same repository",
             );
         };
+        let trailers = format!(
+            "QueryMT-Workspace: {}\nQueryMT-Result: {}\nQueryMT-Baseline: {}\n",
+            record.id, request.result_commit, baseline.baseline_commit
+        );
         let message = format!(
-            "{}\n\nQueryMT-Workspace: {}\nQueryMT-Result: {}\nQueryMT-Baseline: {}\n",
-            sanitize_subject(&format!("Merge worktree {}", record.branch.as_str())),
-            record.id,
-            request.result_commit,
-            baseline.baseline_commit
+            "{}\n\n{trailers}",
+            sanitize_subject(&format!("Merge worktree {}", record.branch.as_str()))
         );
         let plan = match plan_integration(record, request.result_commit, &target_cwd, message) {
             Ok(plan) => plan,
             Err(stop) => return stop_outcome(stop),
         };
+        let captured_head = self
+            .kept_range_end(record, request.result_commit, request.history)
+            .await?;
+        let plan = plan.with_history(request.history, trailers, captured_head);
         self.integrate(&plan, None).await
+    }
+
+    /// End of the delegate's commit range for [`History::Commits`]: the
+    /// worktree HEAD recorded when `result_commit` was captured, or the
+    /// result itself when it is that HEAD or one of its ancestors (a branch
+    /// commit selected with `--commit`, recorded with the branch tip as its
+    /// captured head). `None` for squash, and for rows written before the
+    /// captured head was recorded. Squash reads nothing here, so it is
+    /// unchanged.
+    async fn kept_range_end(
+        &self,
+        record: &WorkspaceRecord,
+        result_commit: &str,
+        history: History,
+    ) -> WorktreeResult<Option<String>> {
+        if history == History::Squash {
+            return Ok(None);
+        }
+        let results = self.registry().list_results(&record.id).await?;
+        let Some(captured) = results
+            .iter()
+            .filter(|r| r.result_commit.as_deref() == Some(result_commit))
+            .find_map(|r| r.captured_head.clone())
+        else {
+            return Ok(None);
+        };
+        if self
+            .ops()
+            .is_ancestor(&record.repository.common_dir, result_commit, &captured)
+            .await?
+        {
+            return Ok(Some(result_commit.to_string()));
+        }
+        Ok(Some(captured))
     }
 
     /// The first of the source session's effective cwd and the recorded
@@ -762,6 +895,10 @@ impl WorkspaceService {
                 baseline_commit: plan.baseline.baseline_commit.clone(),
                 result_commit: plan.result_commit.clone(),
                 source_head: Some(plan.baseline.source_head.clone()),
+                history: plan.history,
+                captured_head: plan.captured_head.clone(),
+                message: plan.message.clone(),
+                trailers: plan.trailers.clone(),
             })
             .await?
         {
@@ -783,7 +920,7 @@ impl WorkspaceService {
         // 5. Hooks (no bypass). A rejection leaves the applied files in
         // place; they are rolled back here, after the lock is released.
         let hooks = ops
-            .run_integration_hooks(HookRequest::for_applied(&applied, plan.message.clone()))
+            .run_integration_hooks(HookRequest::planned(&applied))
             .await;
         let hooked = match hooks {
             Ok(HookOutcome::Passed(hooked)) => hooked,

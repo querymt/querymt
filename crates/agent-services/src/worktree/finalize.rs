@@ -34,7 +34,7 @@ use crate::worktree::domain::ChangedPath;
 use crate::worktree::error::{WorktreeError, WorktreeResult};
 use crate::worktree::integrate::{
     AppliedIntegration, FinalizeFault, FinalizeOutcome, FinalizeRequest, FinalizeStage,
-    IntegratedCommit, PreparedIntegration, Refusal,
+    IntegratedCommit, PlannedCommit, PreparedIntegration, Refusal,
 };
 use crate::worktree::repo_ops::{
     FlatTree, diff_flattened, flatten_tree, native_err, open_acceptance_checkout, parse_oid,
@@ -67,6 +67,8 @@ pub(crate) fn finalize_blocking(request: FinalizeRequest) -> WorktreeResult<Fina
         merged_tree,
         delta: _,
         touched,
+        commits: planned,
+        fast_forward_to,
         lock,
     } = prepared;
 
@@ -90,7 +92,11 @@ pub(crate) fn finalize_blocking(request: FinalizeRequest) -> WorktreeResult<Fina
     // not and may carry the user's own edits.
     let staged = match stage(
         &txn,
-        &hooked.message,
+        &Chain {
+            messages: &hooked.messages,
+            planned: &planned,
+            fast_forward_to: fast_forward_to.as_deref(),
+        },
         parse_oid(&merged_tree)?,
         head_id,
         &touched,
@@ -193,6 +199,8 @@ pub(crate) fn finalize_blocking(request: FinalizeRequest) -> WorktreeResult<Fina
     let head_flat = flatten(&repo, txn.head_tree)?;
     Ok(FinalizeOutcome::Integrated(IntegratedCommit {
         commit: staged.commit.to_string(),
+        commits: staged.commits.iter().map(ToString::to_string).collect(),
+        fast_forward: staged.fast_forward,
         parent: head,
         branch,
         changed_paths: diff_flattened(&head_flat, &staged.flat),
@@ -243,7 +251,12 @@ impl Transaction<'_> {
 
 /// The commit that was written and everything the later steps need.
 struct Staged {
+    /// The last commit: the branch tip and the integration record.
     commit: ObjectId,
+    /// Every commit of the chain in order; the last is `commit`.
+    commits: Vec<ObjectId>,
+    /// The commits are the delegate's own; none was written.
+    fast_forward: bool,
     subject: String,
     /// `path -> (mode, id)` of the committed tree.
     flat: FlatTree,
@@ -254,11 +267,23 @@ struct Staged {
     restaged: BTreeSet<String>,
 }
 
-/// Steps 7 and 8, plus recording the commit in the intent. Writes only
+/// What the commits of this integration are: the planned trees and authors
+/// and the final message of each after the hooks.
+struct Chain<'a> {
+    messages: &'a [Vec<u8>],
+    planned: &'a [PlannedCommit],
+    /// Move the branch to this commit instead of writing new ones, when the
+    /// hooks left both the tree and every cleaned message as planned. A hook
+    /// that changed either gets a written chain (with trailers) instead, so
+    /// its edit is never dropped.
+    fast_forward_to: Option<&'a str>,
+}
+
+/// Steps 7 and 8, plus recording the commits in the intent. Writes only
 /// objects; the outer `Result` is a failure, the inner one a refusal.
 fn stage(
     txn: &Transaction<'_>,
-    raw_message: &[u8],
+    chain: &Chain<'_>,
     merged_tree: ObjectId,
     head: ObjectId,
     restageable: &[ChangedPath],
@@ -306,37 +331,36 @@ fn stage(
         .with_paths(outside)));
     }
 
-    let message = clean_message(raw_message);
-    if message.is_empty() {
+    let messages: Vec<Vec<u8>> = chain
+        .messages
+        .iter()
+        .map(|raw| clean_message(raw))
+        .collect();
+    if messages.is_empty() || messages.iter().any(Vec::is_empty) {
         return Ok(Err(Refusal::new(
             "empty_commit_message",
             "the commit message is empty after cleanup",
         )));
     }
-    let subject = String::from_utf8_lossy(message.lines().next().unwrap_or_default()).into_owned();
+    let last_message = &messages[messages.len() - 1];
+    let subject =
+        String::from_utf8_lossy(last_message.lines().next().unwrap_or_default()).into_owned();
 
     let kept: HashSet<BString> = flat.keys().cloned().collect();
     let tree = write_tree_from_index(repo, &private, &kept)?;
-    let identity = |role: &str, found: Option<Result<gix::actor::SignatureRef<'_>, _>>| {
-        let signature = found
-            .ok_or_else(|| {
-                WorktreeError::InvalidOperation(format!("no {role} identity is configured"))
-            })?
-            .map_err(native_err)?;
-        signature.to_owned().map_err(native_err)
+    let unchanged_by_hooks = tree == merged_tree
+        && messages.len() == chain.planned.len()
+        && messages
+            .iter()
+            .zip(chain.planned)
+            .all(|(hooked, planned)| *hooked == clean_message(planned.message.as_bytes()));
+    let (commits, fast_forward) = match chain.fast_forward_to {
+        Some(captured) if unchanged_by_hooks => {
+            (kept_chain(repo, captured, chain.planned.len())?, true)
+        }
+        _ => (write_chain(repo, chain, &messages, tree, head)?, false),
     };
-    let commit = repo
-        .write_object(&gix::objs::Commit {
-            tree,
-            parents: vec![head].into(),
-            author: identity("author", repo.author())?,
-            committer: identity("committer", repo.committer())?,
-            encoding: None,
-            message: message.into(),
-            extra_headers: Default::default(),
-        })
-        .map_err(native_err)?
-        .detach();
+    let commit = commits[commits.len() - 1];
 
     let restaged: BTreeSet<String> = hook_changes.into_iter().map(|change| change.path).collect();
     let index_paths: BTreeSet<String> = txn
@@ -349,17 +373,98 @@ fn stage(
         WorktreeError::InvalidOperation("the integration intent disappeared".into())
     })?;
     intent.commit = Some(commit.to_string());
+    intent.commits = commits.iter().map(ToString::to_string).collect();
+    intent.fast_forward = fast_forward;
     intent.integration_ref = Some(integration_ref.to_string());
     intent.index_paths = index_paths.iter().cloned().collect();
     write_intent(txn.git_dir, &intent)?;
 
     Ok(Ok(Staged {
         commit,
+        commits,
+        fast_forward,
         subject,
         flat,
         index_paths,
         restaged,
     }))
+}
+
+/// The delegate commits a fast-forward puts on the branch, oldest first: the
+/// `count` commits ending at `captured` along first parents. Preparation
+/// planned exactly one commit per delegate commit for a fast-forward, so
+/// `count` of them lead from the branch head to `captured`.
+fn kept_chain(
+    repo: &gix::Repository,
+    captured: &str,
+    count: usize,
+) -> WorktreeResult<Vec<ObjectId>> {
+    let mut ids = Vec::with_capacity(count);
+    let mut id = parse_oid(captured)?;
+    for _ in 0..count {
+        ids.push(id);
+        let commit = repo.find_commit(id).map_err(native_err)?;
+        match commit.parent_ids().next() {
+            Some(parent) => id = parent.detach(),
+            None => break,
+        }
+    }
+    ids.reverse();
+    Ok(ids)
+}
+
+/// Write the commit objects as a chain on `head`: kept delegate commits keep
+/// their author, the committer is the configured identity. The last commit
+/// holds `final_tree`, which is what the hooks left staged.
+fn write_chain(
+    repo: &gix::Repository,
+    chain: &Chain<'_>,
+    messages: &[Vec<u8>],
+    final_tree: ObjectId,
+    head: ObjectId,
+) -> WorktreeResult<Vec<ObjectId>> {
+    let identity = |role: &str, found: Option<Result<gix::actor::SignatureRef<'_>, _>>| {
+        let signature = found
+            .ok_or_else(|| {
+                WorktreeError::InvalidOperation(format!("no {role} identity is configured"))
+            })?
+            .map_err(native_err)?;
+        signature.to_owned().map_err(native_err)
+    };
+    if chain.planned.len() != messages.len() {
+        return Err(WorktreeError::InvalidOperation(format!(
+            "{} commits are planned but the hooks returned {} messages",
+            chain.planned.len(),
+            messages.len()
+        )));
+    }
+    let mut written = Vec::with_capacity(messages.len());
+    let mut parent = head;
+    for (index, (planned, message)) in chain.planned.iter().zip(messages).enumerate() {
+        let tree = if index + 1 == messages.len() {
+            final_tree
+        } else {
+            parse_oid(&planned.tree)?
+        };
+        let author = match &planned.author {
+            Some(author) => author.clone(),
+            None => identity("author", repo.author())?,
+        };
+        parent = repo
+            .write_object(&gix::objs::Commit {
+                tree,
+                parents: vec![parent].into(),
+                author,
+                committer: identity("committer", repo.committer())?,
+                encoding: None,
+                message: message.clone().into(),
+                extra_headers: Default::default(),
+            })
+            .map_err(native_err)?
+            .detach();
+        written.push(parent);
+    }
+    Ok(written)
 }
 
 /// `git commit -m` message cleanup: trailing whitespace is stripped from
@@ -1010,7 +1115,7 @@ mod tests {
         // `HookedIntegration` is plain data: a caller may rebuild it.
         let (dir, base, mut request) = ready("original\n").await;
         let rebuilt = HookedIntegration {
-            message: b"rebuilt\n".to_vec(),
+            messages: vec![b"rebuilt\n".to_vec()],
             ..request.hooked.clone()
         };
         request.hooked = rebuilt;

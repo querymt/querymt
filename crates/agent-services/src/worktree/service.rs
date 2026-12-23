@@ -25,7 +25,7 @@ use crate::worktree::identity::resolve_repository;
 use crate::worktree::lifecycle::WorkspaceManager;
 use crate::worktree::repo_ops::{BASELINE_COMMIT_MESSAGE, RepositoryOps};
 use crate::worktree::session_options::SessionCreationOptions;
-use querymt_agent_core::config::workspace::AfterAccept;
+use querymt_agent_core::config::workspace::{AfterAccept, WorkspaceGcSettings};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
@@ -160,6 +160,7 @@ pub struct WorkspaceService {
     storage_root: PathBuf,
     default_baseline: BaselineMode,
     after_accept: AfterAccept,
+    gc: WorkspaceGcSettings,
 }
 
 impl WorkspaceService {
@@ -177,7 +178,20 @@ impl WorkspaceService {
             storage_root,
             default_baseline: BaselineMode::Commit,
             after_accept: AfterAccept::Keep,
+            gc: WorkspaceGcSettings::default(),
         }
+    }
+
+    /// Set the garbage collection settings (`[agent.workspace.gc]`).
+    #[must_use]
+    pub fn with_gc_settings(mut self, gc: WorkspaceGcSettings) -> Self {
+        self.gc = gc;
+        self
+    }
+
+    /// Garbage collection settings.
+    pub fn gc_settings(&self) -> WorkspaceGcSettings {
+        self.gc
     }
 
     /// Set what happens to a delegate's worktree after its result is
@@ -261,7 +275,8 @@ impl WorkspaceService {
         Ok(Some(Arc::new(
             Self::new(Arc::new(crate::worktree::GixRepoOps::new()), registry, root)
                 .with_default_baseline(settings.baseline)
-                .with_after_accept(settings.after_accept),
+                .with_after_accept(settings.after_accept)
+                .with_gc_settings(settings.gc),
         )))
     }
 
@@ -1833,6 +1848,7 @@ mod tests {
             target_cwd: &parent_record.checkout_path,
             objective: "Add out.txt",
             mutation_gate: None,
+            history: crate::worktree::History::Squash,
             delegation_status: crate::session::domain::DelegationStatus::Complete,
         };
         let crate::worktree::IntegrationOutcome::Integrated(done) =
@@ -1946,6 +1962,7 @@ mod tests {
             target_cwd: &parent.checkout_path,
             objective: "Add out.txt\nsecond line",
             mutation_gate: None,
+            history: crate::worktree::History::Squash,
             delegation_status: crate::session::domain::DelegationStatus::Complete,
         };
 
@@ -2268,6 +2285,7 @@ mod tests {
             target_cwd: &parent.checkout_path,
             objective: "Add out.txt",
             mutation_gate: None,
+            history: crate::worktree::History::Squash,
             delegation_status: crate::session::domain::DelegationStatus::Complete,
         }
     }
@@ -2808,6 +2826,598 @@ mod tests {
         assert_eq!(commit, done.commit);
     }
 
+    // ── Kept delegate commits (`history = commits`) ──────────────────────────
+
+    /// A delegate of `parent` that makes one git commit per entry of
+    /// `commits` (message, files), authored by "Dele Gate", then leaves
+    /// `uncommitted` in its working tree. Returns the published result and
+    /// the delegate's commit ids, oldest first.
+    async fn delegate_commits(
+        svc: &WorkspaceService,
+        parent: &WorkspaceRecord,
+        delegation_id: &str,
+        commits: &[(&str, &[(&str, &str)])],
+        uncommitted: &[(&str, &str)],
+    ) -> (String, Vec<String>) {
+        use crate::worktree::test_support::git;
+
+        let child = svc
+            .allocate_for_delegation(
+                "sess-owner",
+                Some(parent),
+                &parent.checkout_path,
+                None,
+                delegation_id,
+                None,
+            )
+            .await
+            .unwrap();
+        let write = |files: &[(&str, &str)]| {
+            for (path, content) in files {
+                let target = child.effective_cwd.join(path);
+                if let Some(dir) = target.parent() {
+                    fs::create_dir_all(dir).unwrap();
+                }
+                fs::write(target, content).unwrap();
+            }
+        };
+        let mut ids = Vec::new();
+        for (message, files) in commits {
+            write(files);
+            git(&child.effective_cwd, &["add", "-A"]);
+            git(
+                &child.effective_cwd,
+                &[
+                    "commit",
+                    "-q",
+                    "--no-verify",
+                    "--author",
+                    "Dele Gate <dele@example.com>",
+                    "-m",
+                    message,
+                ],
+            );
+            ids.push(git(&child.effective_cwd, &["rev-parse", "HEAD"]));
+        }
+        write(uncommitted);
+        let result = svc
+            .publish_result(
+                &child.record,
+                &child.effective_cwd,
+                Some(&child.mutation_gate),
+                None,
+            )
+            .await
+            .unwrap()
+            .result_commit
+            .unwrap();
+        (result, ids)
+    }
+
+    fn accept_commits<'a>(
+        parent: &'a WorkspaceRecord,
+        delegation_id: &'a str,
+        result: &'a str,
+    ) -> AcceptRequest<'a> {
+        AcceptRequest {
+            history: crate::worktree::History::Commits,
+            ..accept_for(parent, delegation_id, result)
+        }
+    }
+
+    /// Accept a sibling that adds `sib.txt`, so the branch moves away from
+    /// the baseline of delegates allocated before this call. Returns the new
+    /// head.
+    async fn move_the_branch(svc: &WorkspaceService, parent: &WorkspaceRecord) -> String {
+        use crate::worktree::IntegrationOutcome;
+        let sibling = delegate_result(svc, parent, "d-sibling", &[("sib.txt", "s")]).await;
+        let IntegrationOutcome::Integrated(done) = svc
+            .accept_delegation_result(&accept_for(parent, "d-sibling", &sibling))
+            .await
+            .unwrap()
+        else {
+            panic!("the sibling integrates");
+        };
+        done.commit
+    }
+
+    /// `git log` of `range` in the parent checkout, oldest first.
+    fn log_of(parent: &WorkspaceRecord, format: &str, range: &str) -> Vec<String> {
+        let out = crate::worktree::test_support::git(
+            &parent.checkout_path,
+            &["log", "--reverse", &format!("--format={format}%x1e"), range],
+        );
+        out.split('\u{1e}')
+            .map(str::trim)
+            .filter(|entry| !entry.is_empty())
+            .map(str::to_string)
+            .collect()
+    }
+
+    #[cfg(unix)]
+    fn install_hook(common_dir: &Path, name: &str, script: &str) {
+        use std::os::unix::fs::PermissionsExt;
+        let hooks = common_dir.join("hooks");
+        fs::create_dir_all(&hooks).unwrap();
+        let hook = hooks.join(name);
+        fs::write(&hook, script).unwrap();
+        fs::set_permissions(&hook, fs::Permissions::from_mode(0o755)).unwrap();
+    }
+
+    const TWO_COMMITS: [(&str, &[(&str, &str)]); 2] =
+        [("one", &[("a.txt", "1")]), ("two", &[("b.txt", "2")])];
+
+    /// Delegate commits land on a moved branch in order, each with its own
+    /// message, author and the trailers, followed by the remainder commit
+    /// for the uncommitted work.
+    #[tokio::test]
+    async fn commits_are_kept_in_order() {
+        use crate::worktree::IntegrationOutcome;
+
+        let (_repo, _storage, _faults, svc, parent) = acceptance_world().await;
+        let (result, _ids) =
+            delegate_commits(&svc, &parent, "d-keep", &TWO_COMMITS, &[("c.txt", "3")]).await;
+        let sibling = move_the_branch(&svc, &parent).await;
+
+        let IntegrationOutcome::Integrated(done) = svc
+            .accept_delegation_result(&accept_commits(&parent, "d-keep", &result))
+            .await
+            .unwrap()
+        else {
+            panic!("kept commits integrate on a moved branch");
+        };
+
+        assert!(!done.fast_forward);
+        assert_eq!(done.commits.len(), 3);
+        assert_eq!(done.parent, sibling);
+        assert_eq!(head_of(&parent), done.commit);
+        let range = format!("{sibling}..HEAD");
+        assert_eq!(log_of(&parent, "%s", &range), ["one", "two", "Add out.txt"]);
+        assert_eq!(
+            log_of(&parent, "%an", &range),
+            ["Dele Gate", "Dele Gate", "test"]
+        );
+        assert_eq!(log_of(&parent, "%cn", &range), ["test", "test", "test"]);
+        for message in log_of(&parent, "%B", &range) {
+            assert!(message.contains("QueryMT-Delegation: d-keep"), "{message}");
+            assert!(message.contains("QueryMT-Result: "), "{message}");
+        }
+        // Each commit carries only its own delta.
+        assert_eq!(
+            log_of(&parent, "%H", &range),
+            done.commits,
+            "the reply lists the chain oldest first"
+        );
+        for (file, content) in [("a.txt", "1"), ("b.txt", "2"), ("c.txt", "3")] {
+            assert_eq!(committed(&parent, &done.commit, file), content.as_bytes());
+        }
+        assert!(
+            crate::worktree::test_support::git(
+                &parent.checkout_path,
+                &["show", "--name-only", "--format=", &done.commits[0]]
+            )
+            .lines()
+            .eq(["a.txt"])
+        );
+    }
+
+    /// Without `history`, the same delegate squashes into one commit.
+    #[tokio::test]
+    async fn squash_stays_the_default() {
+        use crate::worktree::IntegrationOutcome;
+
+        let (_repo, _storage, _faults, svc, parent) = acceptance_world().await;
+        let (result, _ids) =
+            delegate_commits(&svc, &parent, "d-keep", &TWO_COMMITS, &[("c.txt", "3")]).await;
+        let sibling = move_the_branch(&svc, &parent).await;
+
+        let IntegrationOutcome::Integrated(done) = svc
+            .accept_delegation_result(&accept_for(&parent, "d-keep", &result))
+            .await
+            .unwrap()
+        else {
+            panic!("a squash integrates");
+        };
+
+        assert_eq!(done.commits, std::slice::from_ref(&done.commit));
+        assert!(!done.fast_forward);
+        let range = format!("{sibling}..HEAD");
+        assert_eq!(log_of(&parent, "%s", &range), ["Add out.txt"]);
+        for file in ["a.txt", "b.txt", "c.txt"] {
+            assert!(committed(&parent, &done.commit, file).len() == 1);
+        }
+    }
+
+    /// A result with no delegate commits keeps nothing: one remainder commit.
+    #[tokio::test]
+    async fn result_with_no_delegate_commits() {
+        use crate::worktree::IntegrationOutcome;
+
+        let (_repo, _storage, _faults, svc, parent) = acceptance_world().await;
+        let (result, ids) = delegate_commits(&svc, &parent, "d-keep", &[], &[("c.txt", "3")]).await;
+        assert!(ids.is_empty());
+        let head = head_of(&parent);
+
+        let IntegrationOutcome::Integrated(done) = svc
+            .accept_delegation_result(&accept_commits(&parent, "d-keep", &result))
+            .await
+            .unwrap()
+        else {
+            panic!("uncommitted work integrates as one commit");
+        };
+
+        assert_eq!(done.commits.len(), 1);
+        assert!(!done.fast_forward);
+        assert_eq!(done.parent, head);
+        assert_eq!(
+            log_of(&parent, "%s", &format!("{head}..HEAD")),
+            ["Add out.txt"]
+        );
+    }
+
+    /// On an unmoved commit baseline with no remainder, the branch moves to
+    /// the delegate's own commits and no object is written.
+    #[tokio::test]
+    async fn fast_forward_onto_an_unmoved_commit_baseline() {
+        use crate::worktree::IntegrationOutcome;
+
+        let (_repo, _storage, _faults, svc, parent) = acceptance_world().await;
+        let (result, ids) = delegate_commits(&svc, &parent, "d-keep", &TWO_COMMITS, &[]).await;
+        let head = head_of(&parent);
+
+        let IntegrationOutcome::Integrated(done) = svc
+            .accept_delegation_result(&accept_commits(&parent, "d-keep", &result))
+            .await
+            .unwrap()
+        else {
+            panic!("a fast-forward integrates");
+        };
+
+        assert!(done.fast_forward);
+        assert_eq!(done.commits, ids, "the delegate's own commits are kept");
+        assert_eq!(head_of(&parent), ids[1]);
+        assert_eq!(done.parent, head);
+        assert_eq!(
+            fs::read_to_string(parent.checkout_path.join("b.txt")).unwrap(),
+            "2"
+        );
+    }
+
+    /// A conflict in the second replayed commit refuses the whole chain.
+    #[tokio::test]
+    async fn conflict_in_a_replayed_commit_refuses_everything() {
+        use crate::worktree::IntegrationOutcome;
+
+        let (_repo, _storage, _faults, svc, parent) = acceptance_world().await;
+        let (result, _ids) = delegate_commits(
+            &svc,
+            &parent,
+            "d-keep",
+            &[
+                ("first", &[("a.txt", "1")]),
+                ("second", &[("file.txt", "delegate")]),
+            ],
+            &[],
+        )
+        .await;
+        let sibling = delegate_result(&svc, &parent, "d-sibling", &[("file.txt", "sibling")]).await;
+        let IntegrationOutcome::Integrated(moved) = svc
+            .accept_delegation_result(&accept_for(&parent, "d-sibling", &sibling))
+            .await
+            .unwrap()
+        else {
+            panic!("the sibling integrates");
+        };
+
+        let IntegrationOutcome::Conflicted { paths } = svc
+            .accept_delegation_result(&accept_commits(&parent, "d-keep", &result))
+            .await
+            .unwrap()
+        else {
+            panic!("the second commit conflicts");
+        };
+
+        assert_eq!(paths, ["file.txt"]);
+        assert_checkout_unchanged(&parent, &moved.commit);
+        assert!(!parent.checkout_path.join("a.txt").exists());
+        assert_eq!(
+            fs::read_to_string(parent.checkout_path.join("file.txt")).unwrap(),
+            "sibling"
+        );
+    }
+
+    /// A merge commit on the delegate's first-parent range is refused.
+    #[tokio::test]
+    async fn merge_commit_in_the_range() {
+        use crate::worktree::IntegrationOutcome;
+        use crate::worktree::test_support::git;
+
+        let (_repo, _storage, _faults, svc, parent) = acceptance_world().await;
+        let child = svc
+            .allocate_for_delegation(
+                "sess-owner",
+                Some(&parent),
+                &parent.checkout_path,
+                None,
+                "d-merge",
+                None,
+            )
+            .await
+            .unwrap();
+        let cwd = &child.effective_cwd;
+        let branch = git(cwd, &["rev-parse", "--abbrev-ref", "HEAD"]);
+        git(cwd, &["checkout", "-q", "-b", "side"]);
+        fs::write(cwd.join("side.txt"), "s").unwrap();
+        git(cwd, &["add", "-A"]);
+        git(cwd, &["commit", "-q", "--no-verify", "-m", "side"]);
+        git(cwd, &["checkout", "-q", &branch]);
+        fs::write(cwd.join("main.txt"), "m").unwrap();
+        git(cwd, &["add", "-A"]);
+        git(cwd, &["commit", "-q", "--no-verify", "-m", "main"]);
+        git(
+            cwd,
+            &[
+                "merge",
+                "-q",
+                "--no-ff",
+                "--no-verify",
+                "-m",
+                "merge",
+                "side",
+            ],
+        );
+        let result = svc
+            .publish_result(&child.record, cwd, Some(&child.mutation_gate), None)
+            .await
+            .unwrap()
+            .result_commit
+            .unwrap();
+        let head = head_of(&parent);
+
+        let IntegrationOutcome::Refused(refusal) = svc
+            .accept_delegation_result(&accept_commits(&parent, "d-merge", &result))
+            .await
+            .unwrap()
+        else {
+            panic!("a merge commit in the range must refuse");
+        };
+
+        assert_eq!(refusal.code, "history_not_linear");
+        assert_checkout_unchanged(&parent, &head);
+
+        // The same result still squashes.
+        assert!(matches!(
+            svc.accept_delegation_result(&accept_for(&parent, "d-merge", &result))
+                .await
+                .unwrap(),
+            IntegrationOutcome::Integrated(_)
+        ));
+    }
+
+    /// `commit-msg` runs once per planned commit, in order, on that commit's
+    /// message; `pre-commit` runs once.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn commit_msg_hook_sees_every_message() {
+        use crate::worktree::IntegrationOutcome;
+
+        let (_repo, _storage, _faults, svc, parent) = acceptance_world().await;
+        let (result, _ids) =
+            delegate_commits(&svc, &parent, "d-keep", &TWO_COMMITS, &[("c.txt", "3")]).await;
+        move_the_branch(&svc, &parent).await;
+        let log_dir = TempDir::new().unwrap();
+        let seen = log_dir.path().join("seen");
+        let pre = log_dir.path().join("pre");
+        install_hook(
+            &parent.repository.common_dir,
+            "commit-msg",
+            &format!("#!/bin/sh\nhead -n 1 \"$1\" >> '{}'\n", seen.display()),
+        );
+        install_hook(
+            &parent.repository.common_dir,
+            "pre-commit",
+            &format!("#!/bin/sh\necho run >> '{}'\n", pre.display()),
+        );
+
+        let IntegrationOutcome::Integrated(done) = svc
+            .accept_delegation_result(&accept_commits(&parent, "d-keep", &result))
+            .await
+            .unwrap()
+        else {
+            panic!("kept commits integrate");
+        };
+
+        assert_eq!(done.commits.len(), 3);
+        assert_eq!(
+            fs::read_to_string(&seen)
+                .unwrap()
+                .lines()
+                .collect::<Vec<_>>(),
+            ["one", "two", "Add out.txt"]
+        );
+        assert_eq!(fs::read_to_string(&pre).unwrap().lines().count(), 1);
+    }
+
+    /// A `commit-msg` rejection of the second kept commit refuses the whole
+    /// chain and leaves the checkout as it was.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn hook_rejects_one_kept_commit() {
+        use crate::worktree::IntegrationOutcome;
+
+        let (_repo, _storage, _faults, svc, parent) = acceptance_world().await;
+        let (result, _ids) =
+            delegate_commits(&svc, &parent, "d-keep", &TWO_COMMITS, &[("c.txt", "3")]).await;
+        let head = move_the_branch(&svc, &parent).await;
+        install_hook(
+            &parent.repository.common_dir,
+            "commit-msg",
+            "#!/bin/sh\nif head -n 1 \"$1\" | grep -q '^two'; then echo 'no two' >&2; exit 1; fi\n",
+        );
+
+        let IntegrationOutcome::Refused(refusal) = svc
+            .accept_delegation_result(&accept_commits(&parent, "d-keep", &result))
+            .await
+            .unwrap()
+        else {
+            panic!("a rejecting hook must refuse");
+        };
+
+        assert_eq!(refusal.code, "commit_rejected");
+        assert!(refusal.message.contains("no two"), "{}", refusal.message);
+        assert_checkout_unchanged(&parent, &head);
+        for file in ["a.txt", "b.txt", "c.txt"] {
+            assert!(!parent.checkout_path.join(file).exists(), "{file}");
+        }
+    }
+
+    /// Accepting again reports the first integration, whatever `history`
+    /// the repeat asks for, and writes nothing.
+    #[tokio::test]
+    async fn repeated_acceptance_with_kept_commits() {
+        use crate::worktree::IntegrationOutcome;
+
+        let (_repo, _storage, _faults, svc, parent) = acceptance_world().await;
+        let (result, _ids) =
+            delegate_commits(&svc, &parent, "d-keep", &TWO_COMMITS, &[("c.txt", "3")]).await;
+        move_the_branch(&svc, &parent).await;
+        let IntegrationOutcome::Integrated(done) = svc
+            .accept_delegation_result(&accept_commits(&parent, "d-keep", &result))
+            .await
+            .unwrap()
+        else {
+            panic!("kept commits integrate");
+        };
+
+        for request in [
+            accept_commits(&parent, "d-keep", &result),
+            accept_for(&parent, "d-keep", &result),
+        ] {
+            let IntegrationOutcome::AlreadyIntegrated { commit } =
+                svc.accept_delegation_result(&request).await.unwrap()
+            else {
+                panic!("a repeat must report the original commit");
+            };
+            assert_eq!(commit, done.commit);
+            assert_eq!(head_of(&parent), done.commit);
+        }
+    }
+
+    /// A crash at each finalization stage is recovered before the call
+    /// returns: rolled back (and a retry writes the chain) before the branch
+    /// moved, completed after it, with every commit of the chain intact.
+    #[tokio::test]
+    async fn interrupted_kept_commit_integration_recovers() {
+        use crate::worktree::{FailurePoint, IntegrationOutcome};
+
+        for point in [
+            FailurePoint::FinalizeCommit,
+            FailurePoint::FinalizeRefTransaction,
+        ] {
+            let (_repo, _storage, faults, svc, parent) = acceptance_world().await;
+            let (result, _ids) =
+                delegate_commits(&svc, &parent, "d-keep", &TWO_COMMITS, &[("c.txt", "3")]).await;
+            let head = move_the_branch(&svc, &parent).await;
+            faults.fail_next(point, 1, "boom");
+
+            let err = svc
+                .accept_delegation_result(&accept_commits(&parent, "d-keep", &result))
+                .await
+                .unwrap_err();
+
+            assert!(err.to_string().contains("boom"), "{point:?}: {err}");
+            assert_checkout_unchanged(&parent, &head);
+            let index = gix::open(&parent.checkout_path)
+                .unwrap()
+                .open_index()
+                .unwrap();
+            for file in ["a.txt", "b.txt", "c.txt"] {
+                assert!(!parent.checkout_path.join(file).exists(), "{file}");
+                assert!(
+                    index.entry_by_path(file.into()).is_none(),
+                    "{point:?}: {file} left in the index"
+                );
+            }
+            let IntegrationOutcome::Integrated(done) = svc
+                .accept_delegation_result(&accept_commits(&parent, "d-keep", &result))
+                .await
+                .unwrap()
+            else {
+                panic!("{point:?}: the retry integrates");
+            };
+            assert_eq!(done.commits.len(), 3, "{point:?}");
+        }
+
+        // Died after the branch moved: the chain stands and the index
+        // update is completed.
+        let (_repo, _storage, faults, svc, parent) = acceptance_world().await;
+        let (result, _ids) =
+            delegate_commits(&svc, &parent, "d-keep", &TWO_COMMITS, &[("c.txt", "3")]).await;
+        let head = move_the_branch(&svc, &parent).await;
+        faults.fail_next(FailurePoint::FinalizeIndexUpdate, 1, "boom");
+        let IntegrationOutcome::Integrated(done) = svc
+            .accept_delegation_result(&accept_commits(&parent, "d-keep", &result))
+            .await
+            .unwrap()
+        else {
+            panic!("recovery must complete the interrupted acceptance");
+        };
+        assert_eq!(done.commits.len(), 3);
+        assert_eq!(head_of(&parent), done.commit);
+        assert_eq!(
+            log_of(&parent, "%H", &format!("{head}..HEAD")),
+            done.commits
+        );
+        let index = gix::open(&parent.checkout_path)
+            .unwrap()
+            .open_index()
+            .unwrap();
+        for (file, content) in [("a.txt", "1"), ("b.txt", "2"), ("c.txt", "3")] {
+            assert!(index.entry_by_path(file.into()).is_some(), "{file}");
+            assert_eq!(
+                fs::read_to_string(parent.checkout_path.join(file)).unwrap(),
+                content,
+                "{file}"
+            );
+        }
+    }
+
+    /// A message hook that edits a message on an unmoved commit baseline
+    /// makes the chain be written: the edit is kept, no fast-forward.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn fast_forward_keeps_a_message_hook_edit() {
+        use crate::worktree::IntegrationOutcome;
+
+        let (_repo, _storage, _faults, svc, parent) = acceptance_world().await;
+        let (result, ids) = delegate_commits(&svc, &parent, "d-keep", &TWO_COMMITS, &[]).await;
+        let head = head_of(&parent);
+        install_hook(
+            &parent.repository.common_dir,
+            "commit-msg",
+            "#!/bin/sh\nprintf '\\nEdited-By: hook\\n' >> \"$1\"\n",
+        );
+
+        let IntegrationOutcome::Integrated(done) = svc
+            .accept_delegation_result(&accept_commits(&parent, "d-keep", &result))
+            .await
+            .unwrap()
+        else {
+            panic!("the chain integrates");
+        };
+
+        assert!(!done.fast_forward);
+        assert_eq!(done.commits.len(), 2);
+        assert!(done.commits.iter().all(|commit| !ids.contains(commit)));
+        let range = format!("{head}..HEAD");
+        assert_eq!(log_of(&parent, "%s", &range), ["one", "two"]);
+        assert_eq!(log_of(&parent, "%an", &range), ["Dele Gate", "Dele Gate"]);
+        for message in log_of(&parent, "%B", &range) {
+            assert!(message.contains("Edited-By: hook"), "{message}");
+            assert!(message.contains("QueryMT-Delegation: d-keep"), "{message}");
+        }
+    }
+
     // ── Worktree merge into the source checkout ──────────────────────────────
 
     async fn git_in(path: &Path, args: &[&str]) -> String {
@@ -2902,6 +3512,7 @@ mod tests {
             record,
             result_commit: result,
             source_session_cwd: None,
+            history: crate::worktree::History::Squash,
         })
         .await
         .unwrap()

@@ -16,7 +16,7 @@ See proposal.md, Why. The code this builds on:
   - Native command parsing is `crates/agent-worktree/src/lib.rs` `NativeCommand`; the ACP method list is in the same file (`querymt/worktree/*`); the descriptors are in `crates/agent-core/src/slash/builtin.rs`.
   - The tool is `crates/agent-services/src/tools/builtins/accept_delegation_result.rs`.
   - Settings are `crates/agent-core/src/config/workspace.rs` `WorkspaceSettings`.
-- **Run reconciliation.** `crates/agent-kernel/src/session/run_reconcile.rs` `reconcile_orphaned_run` closes orphaned runs of a session. It is called from `crates/agent-kernel/src/session/load_snapshot.rs` and before the actor accepts input. Delegations live in `crates/agent-delegation/src/core.rs`. Their status is stored through `crates/agent-sqlite/src/session/repo_delegation.rs`.
+- **Run reconciliation.** `crates/agent-kernel/src/session/run_reconcile.rs` `reconcile_orphaned_run` closes orphaned runs of a session. It is called from the two load-snapshot paths (`crates/agent-kernel/src/session/load_snapshot.rs`) and actor materialization (`crates/agent-kernel/src/agent/session_materializer.rs`). Delegations live in `crates/agent-delegation/src/core.rs`. Their status is stored through `crates/agent-sqlite/src/session/repo_delegation.rs`.
 
 ## Goals / Non-Goals
 
@@ -130,7 +130,7 @@ In `AcceptDelegationResultTool::call`, after `retire_accepted`, and in `Worktree
 
 ### D7. Stale delegations are closed by the delegation extension at the run-reconcile points
 
-The kernel cannot name the delegation package. So the kernel gets a reconcile stage, a session-scoped extension hook raised next to `reconcile_orphaned_run` at its two call sites, with the session id. The delegation extension handles it: for each delegation of that session with status `Requested` or `Running` it checks two things:
+The kernel cannot name the delegation package. So the kernel gets a reconcile stage, a session-scoped extension hook raised next to `reconcile_orphaned_run` at the two load-snapshot paths and actor materialization, with the session id. The delegation extension handles it: for each delegation of that session with status `Requested` or `Running` it checks two things:
 
 - whether this process executes it (the delegation registry in `core.rs`);
 - whether the child session's run lease is held (the lease check `run_reconcile.rs` uses).

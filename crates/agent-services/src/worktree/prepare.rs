@@ -17,12 +17,13 @@
 use crate::worktree::domain::ChangeKind;
 use crate::worktree::error::WorktreeResult;
 use crate::worktree::integrate::{
-    PrepareOutcome, PrepareRequest, PreparedIntegration, Refusal, Stop, refuse,
+    History, PlannedCommit, PrepareOutcome, PrepareRequest, PreparedIntegration, Refusal, Stop,
+    refuse,
 };
 use crate::worktree::protect::{IndexLock, inherited_baseline_edits, protect_local_work};
 use crate::worktree::repo_ops::{
-    AttributeSource, FlatTree, diff_flattened, find_external_filter, flatten_tree, native_err,
-    open_acceptance_checkout, parse_oid, repo_is_sparse,
+    AttributeSource, FlatTree, diff_flattened, find_external_filter, flatten_tree, head_tree_id,
+    native_err, open_acceptance_checkout, parse_oid, repo_is_sparse,
 };
 use gix::bstr::{BStr, BString, ByteSlice};
 use gix::hash::ObjectId;
@@ -35,6 +36,58 @@ pub(crate) fn prepare_blocking(request: &PrepareRequest) -> WorktreeResult<Prepa
         Err(Stop::Refused(refusal)) => Ok(PrepareOutcome::Refused(refusal)),
         Err(Stop::Failed(err)) => Err(err),
     }
+}
+
+/// Whether the checkout's HEAD already holds the change `baseline -> result`
+/// (design D2): the three-way merge of the result onto HEAD changes nothing.
+/// Read-only: no index lock, no local-work protection and no filter or
+/// gitlink checks; the merged tree stays in memory, and configured merge
+/// drivers (`merge.<name>.driver`) are not run, so a driver that keeps
+/// HEAD's side cannot make a missing change look contained. An unborn HEAD,
+/// a missing object or a conflict is `false`; other read failures are errors.
+pub(crate) fn contains_result_blocking(
+    checkout: &std::path::Path,
+    baseline: &str,
+    result: &str,
+) -> WorktreeResult<bool> {
+    match contains_result(checkout, baseline, result) {
+        Ok(contained) => Ok(contained),
+        Err(Stop::Refused(_)) => Ok(false),
+        Err(Stop::Failed(err)) => Err(err),
+    }
+}
+
+fn contains_result(checkout: &std::path::Path, baseline: &str, result: &str) -> Result<bool, Stop> {
+    let mut repo = open_acceptance_checkout(checkout)?.with_object_memory();
+    without_merge_drivers(&mut repo)?;
+    let Some(head_tree) = head_tree_id(&repo)? else {
+        return Ok(false);
+    };
+    let base_tree = commit_tree(&repo, "baseline", baseline)?;
+    let result_tree = commit_tree(&repo, "result", result)?;
+    let (merged, conflicted) = merge_step(&repo, base_tree, head_tree, result_tree)?;
+    Ok(conflicted.is_empty() && merged == head_tree)
+}
+
+/// Drop every `[merge "<name>"]` section from this handle's in-memory
+/// configuration, so attribute-selected drivers fall back to the builtin text
+/// merge (the configuration on disk is not touched).
+fn without_merge_drivers(repo: &mut gix::Repository) -> Result<(), Stop> {
+    let mut config = repo.config_snapshot_mut();
+    let names: Vec<BString> = config
+        .sections_by_name("merge")
+        .into_iter()
+        .flatten()
+        .filter_map(|section| section.header().subsection_name().map(ToOwned::to_owned))
+        .collect();
+    for name in &names {
+        while config
+            .remove_section("merge", Some(name.as_bstr()))
+            .is_some()
+        {}
+    }
+    config.commit().map_err(native_err)?;
+    Ok(())
 }
 
 /// The checkout's current branch tip, resolved by [`preflight`].
@@ -83,25 +136,26 @@ fn prepare(request: &PrepareRequest) -> Result<PrepareOutcome, Stop> {
 
     // Merge: layering on a moved branch works because HEAD already holds any
     // earlier accepted sibling; overlapping edits stay unresolved.
-    let options = repo
-        .tree_merge_options()
-        .map_err(native_err)?
-        .with_rewrites(None);
-    let labels = gix::merge::blob::builtin_driver::text::Labels {
-        ancestor: Some(BStr::new("baseline")),
-        current: Some(BStr::new("HEAD")),
-        other: Some(BStr::new("result")),
+    let (merged_tree, mut conflicted, commits, fast_forward_to) = match request.history {
+        History::Squash => {
+            let (tree, conflicted) = merge_step(&repo, base_tree, target.head_tree, result_tree)?;
+            let planned = vec![PlannedCommit {
+                tree: tree.to_string(),
+                message: request.message.clone(),
+                author: None,
+            }];
+            (tree, conflicted, planned, None)
+        }
+        History::Commits => {
+            let chain = plan_chain(&repo, request, &target, base_tree, result_tree)?;
+            if !chain.conflicted.is_empty() {
+                return Ok(PrepareOutcome::Conflicted {
+                    paths: chain.conflicted,
+                });
+            }
+            (chain.tree, chain.conflicted, chain.commits, chain.ff)
+        }
     };
-    let mut merge = repo
-        .merge_trees(base_tree, target.head_tree, result_tree, labels, options)
-        .map_err(native_err)?;
-    let mut conflicted: Vec<String> = merge
-        .conflicts
-        .iter()
-        .filter(|conflict| conflict.is_unresolved(gix::merge::tree::TreatAsUnresolved::git()))
-        .map(|conflict| conflict.ours.location().to_str_lossy().into_owned())
-        .collect();
-    let merged_tree = merge.tree.write().map_err(native_err)?.detach();
 
     let head_flat = flatten(&repo, target.head_tree)?;
     let merged_flat = flatten(&repo, merged_tree)?;
@@ -183,8 +237,192 @@ fn prepare(request: &PrepareRequest) -> Result<PrepareOutcome, Stop> {
         merged_tree: merged_tree.to_string(),
         delta,
         touched,
+        commits: commits.into_boxed_slice(),
+        fast_forward_to: fast_forward_to.map(String::into_boxed_str),
         lock,
     }))
+}
+
+/// One three-way tree merge with no rename detection: the written merged
+/// tree and the unresolved conflict paths (unsorted; callers sort and
+/// deduplicate them).
+fn merge_step(
+    repo: &gix::Repository,
+    base: ObjectId,
+    ours: ObjectId,
+    theirs: ObjectId,
+) -> Result<(ObjectId, Vec<String>), Stop> {
+    let options = repo
+        .tree_merge_options()
+        .map_err(native_err)?
+        .with_rewrites(None);
+    let labels = gix::merge::blob::builtin_driver::text::Labels {
+        ancestor: Some(BStr::new("baseline")),
+        current: Some(BStr::new("HEAD")),
+        other: Some(BStr::new("result")),
+    };
+    let mut merge = repo
+        .merge_trees(base, ours, theirs, labels, options)
+        .map_err(native_err)?;
+    let conflicted: Vec<String> = merge
+        .conflicts
+        .iter()
+        .filter(|conflict| conflict.is_unresolved(gix::merge::tree::TreatAsUnresolved::git()))
+        .map(|conflict| conflict.ours.location().to_str_lossy().into_owned())
+        .collect();
+    let tree = merge.tree.write().map_err(native_err)?.detach();
+    Ok((tree, conflicted))
+}
+
+/// The chain of commits a keep-commits integration creates.
+struct Chain {
+    /// Final tree: the last planned commit's.
+    tree: ObjectId,
+    commits: Vec<PlannedCommit>,
+    /// Paths of the first conflicting step; empty when the chain is clean.
+    conflicted: Vec<String>,
+    /// The captured head, when the branch can move to it unchanged.
+    ff: Option<String>,
+}
+
+/// A delegate commit between the baseline and the captured head.
+struct DelegateCommit {
+    tree: ObjectId,
+    parent_tree: ObjectId,
+    message: String,
+    author: gix::actor::Signature,
+}
+
+fn not_linear(message: impl Into<String>) -> Stop {
+    refuse("history_not_linear", message)
+}
+
+/// The delegate's commits after `baseline`, oldest first, walked along first
+/// parents from `captured_head`. A merge commit, or a chain that does not
+/// reach the baseline, is `history_not_linear`.
+fn delegate_commits(
+    repo: &gix::Repository,
+    baseline: ObjectId,
+    captured_head: ObjectId,
+) -> Result<Vec<DelegateCommit>, Stop> {
+    let mut found = Vec::new();
+    let mut id = captured_head;
+    while id != baseline {
+        let commit = repo.find_commit(id).map_err(native_err)?;
+        let parents: Vec<ObjectId> = commit.parent_ids().map(|p| p.detach()).collect();
+        let [parent] = parents.as_slice() else {
+            let what = if parents.is_empty() {
+                "reaches a root commit before the baseline"
+            } else {
+                "includes a merge commit"
+            };
+            return Err(not_linear(format!(
+                "the delegate's history between its baseline and commit {captured_head} {what}, so \
+                 its commits cannot be kept in order; accept it with history = \"squash\""
+            )));
+        };
+        let parent_tree = commit_tree(repo, "delegate parent", &parent.to_string())?;
+        let author = commit
+            .author()
+            .map_err(native_err)?
+            .to_owned()
+            .map_err(native_err)?;
+        found.push(DelegateCommit {
+            tree: commit.tree_id().map_err(native_err)?.detach(),
+            parent_tree,
+            message: commit.message_raw_sloppy().to_str_lossy().into_owned(),
+            author,
+        });
+        id = *parent;
+    }
+    found.reverse();
+    Ok(found)
+}
+
+/// Plan the chain of design D1: replay each delegate commit on the target's
+/// tree, then the uncommitted remainder, stopping at the first conflict.
+fn plan_chain(
+    repo: &gix::Repository,
+    request: &PrepareRequest,
+    target: &Target,
+    base_tree: ObjectId,
+    result_tree: ObjectId,
+) -> Result<Chain, Stop> {
+    let baseline = parse_oid(&request.baseline_commit)?;
+    let (delegate, captured_tree) = match &request.captured_head {
+        Some(captured) if parse_oid(captured)? != baseline => {
+            let captured_id = parse_oid(captured)?;
+            let tree = commit_tree(repo, "captured head", captured)?;
+            (delegate_commits(repo, baseline, captured_id)?, tree)
+        }
+        _ => (Vec::new(), base_tree),
+    };
+
+    let mut prev = target.head_tree;
+    let mut commits = Vec::new();
+    for commit in &delegate {
+        let (tree, conflicted) = merge_step(repo, commit.parent_tree, prev, commit.tree)?;
+        if !conflicted.is_empty() {
+            return Ok(Chain {
+                tree: prev,
+                commits,
+                conflicted: sorted_unique(conflicted),
+                ff: None,
+            });
+        }
+        if tree == prev {
+            continue;
+        }
+        prev = tree;
+        commits.push(PlannedCommit {
+            tree: tree.to_string(),
+            message: format!("{}\n\n{}", commit.message.trim_end(), request.trailers),
+            author: Some(commit.author.clone()),
+        });
+    }
+    if result_tree != captured_tree {
+        let (tree, conflicted) = merge_step(repo, captured_tree, prev, result_tree)?;
+        if !conflicted.is_empty() {
+            return Ok(Chain {
+                tree: prev,
+                commits,
+                conflicted: sorted_unique(conflicted),
+                ff: None,
+            });
+        }
+        if tree != prev {
+            prev = tree;
+            commits.push(PlannedCommit {
+                tree: tree.to_string(),
+                message: request.message.clone(),
+                author: None,
+            });
+        }
+    }
+    // Moving the branch to the captured head writes nothing: the branch sits
+    // on the baseline and the delegate's commits hold the whole result.
+    let ff = match (&request.captured_head, delegate.last()) {
+        (Some(captured), Some(_))
+            if target.head == baseline
+                && result_tree == captured_tree
+                && commits.len() == delegate.len() =>
+        {
+            Some(captured.clone())
+        }
+        _ => None,
+    };
+    Ok(Chain {
+        tree: prev,
+        commits,
+        conflicted: Vec::new(),
+        ff,
+    })
+}
+
+fn sorted_unique(mut paths: Vec<String>) -> Vec<String> {
+    paths.sort();
+    paths.dedup();
+    paths
 }
 
 /// Refuse states in which an acceptance commit cannot or must not be made.
@@ -376,6 +614,10 @@ mod tests {
             baseline_commit: base.to_string(),
             result_commit: result.to_string(),
             source_head: None,
+            history: History::Squash,
+            captured_head: None,
+            message: "result\n".to_string(),
+            trailers: String::new(),
         }
     }
 
@@ -455,6 +697,46 @@ mod tests {
         let result_b = g.write_blob(b"2\n").unwrap().detach();
         assert_eq!(blob_in(repo.path(), &ready.merged_tree, "a.txt"), sibling_a);
         assert_eq!(blob_in(repo.path(), &ready.merged_tree, "b.txt"), result_b);
+    }
+
+    /// Kept commits are planned one by one with trailers and the original
+    /// author, then the remainder; an unmoved HEAD with no remainder is a
+    /// fast-forward to the captured head.
+    #[test]
+    fn kept_commits_are_planned_in_order_and_fast_forward() {
+        let (repo, base) = base_repo();
+        let step1 = with_file(BASE, "b.txt", "2\n");
+        let c1 = detached_commit(repo.path(), base, &step1);
+        let step2 = with_file(&step1, "a.txt", "2\n");
+        let c2 = detached_commit(repo.path(), c1, &step2);
+        let remainder = detached_commit(repo.path(), c2, &with_file(&step2, "c.txt", "z\n"));
+        let mut req = request(repo.path(), base, remainder);
+        req.history = History::Commits;
+        req.captured_head = Some(c2.to_string());
+        req.trailers = "QueryMT-Result: r\n".into();
+
+        let chain = ready(prepare_blocking(&req).unwrap());
+        assert_eq!(chain.commits.len(), 3);
+        assert!(
+            chain.commits[0]
+                .message
+                .ends_with("\n\nQueryMT-Result: r\n")
+        );
+        assert!(chain.commits[0].author.is_some() && chain.commits[2].author.is_none());
+        assert_eq!(chain.commits[2].message, "result\n");
+        assert_eq!(chain.fast_forward_to, None);
+        drop(chain);
+
+        // No remainder: the branch can move to the captured head as it is.
+        let mut req = request(repo.path(), base, c2);
+        req.history = History::Commits;
+        req.captured_head = Some(c2.to_string());
+        let chain = ready(prepare_blocking(&req).unwrap());
+        assert_eq!(chain.commits.len(), 2);
+        assert_eq!(
+            chain.fast_forward_to.as_deref(),
+            Some(c2.to_string().as_str())
+        );
     }
 
     #[test]

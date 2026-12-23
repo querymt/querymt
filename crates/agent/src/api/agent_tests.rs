@@ -3202,6 +3202,105 @@ mod workspace_api {
         );
     }
 
+    /// The same keep-commits merge through the facade, native
+    /// `/worktree merge --keep-commits` and `querymt/worktree/merge` with
+    /// `keepCommits: true`: the same outcome, commit list and changed paths.
+    #[tokio::test]
+    async fn equivalent_keep_commits_merge_across_surfaces() {
+        use crate::worktree::MergeOptions;
+
+        let f = fixture(Some(WorkspaceSettings::enabled())).await;
+        git(f.repo.path(), &["reset", "-q"]);
+        let worktrees = f.agent.worktrees().unwrap();
+        let handle = f.agent.handle();
+
+        // A worktree holding one commit of its own and nothing uncommitted.
+        let committing = async |file: &str| {
+            let (session, workspace) = worktree_writing(&f, file).await;
+            let status = git(f.repo.path(), &["worktree", "list", "--porcelain"]);
+            let cwd = status
+                .lines()
+                .filter_map(|line| line.strip_prefix("worktree "))
+                .find(|path| std::path::Path::new(path).join(file).exists())
+                .expect("the worktree checkout")
+                .to_owned();
+            git(std::path::Path::new(&cwd), &["add", file]);
+            git(
+                std::path::Path::new(&cwd),
+                &["commit", "-q", "-m", &format!("add {file}")],
+            );
+            (session, workspace)
+        };
+        let (native_session, native_ws) = committing("native.txt").await;
+        let (_, facade_ws) = committing("facade.txt").await;
+        let (_, ext_ws) = committing("ext.txt").await;
+        let head = git(f.repo.path(), &["rev-parse", "HEAD"]);
+
+        let facade_done = serde_json::to_value(
+            worktrees
+                .merge(
+                    WorkspaceTarget::Workspace(facade_ws),
+                    MergeOptions {
+                        keep_commits: true,
+                        ..MergeOptions::default()
+                    },
+                )
+                .await
+                .unwrap(),
+        )
+        .unwrap();
+        let native_done = handle
+            .prompt(crate::acp::protocol::PromptRequest::new(
+                native_session.clone(),
+                vec![crate::acp::protocol::ContentBlock::Text(
+                    crate::acp::protocol::TextContent::new(format!(
+                        "/worktree merge {native_ws} --keep-commits"
+                    )),
+                )],
+            ))
+            .await
+            .unwrap()
+            .meta
+            .unwrap()["querymt.worktree"]
+            .clone();
+        let params = serde_json::json!({ "workspace_id": ext_ws, "keepCommits": true });
+        let ext_done: serde_json::Value = serde_json::from_str(
+            handle
+                .ext_method(crate::acp::protocol::ExtRequest::new(
+                    "querymt/worktree/merge",
+                    Arc::from(
+                        serde_json::value::RawValue::from_string(params.to_string()).unwrap(),
+                    ),
+                ))
+                .await
+                .unwrap()
+                .0
+                .get(),
+        )
+        .unwrap();
+
+        for done in [&facade_done, &native_done, &ext_done] {
+            assert_eq!(done["outcome"], "merged", "{done}");
+            assert_eq!(done["commits"].as_array().map(Vec::len), Some(1), "{done}");
+            assert_eq!(done["commits"][0], done["commit"], "{done}");
+            assert_eq!(done["changed_paths"].as_array().map(Vec::len), Some(1));
+            assert_eq!(
+                done["changed_paths"][0]["kind"],
+                facade_done["changed_paths"][0]["kind"]
+            );
+        }
+        let subjects = git(
+            f.repo.path(),
+            &["log", "--format=%s", &format!("{head}..HEAD")],
+        );
+        let mut subjects: Vec<_> = subjects.lines().collect();
+        subjects.sort();
+        assert_eq!(
+            subjects,
+            ["add ext.txt", "add facade.txt", "add native.txt"]
+        );
+    }
+
     /// A loaded isolated session reports its durable binding; a loaded local
     /// session still reports none.
     #[tokio::test]

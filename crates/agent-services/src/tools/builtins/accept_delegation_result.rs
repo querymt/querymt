@@ -42,12 +42,36 @@ fn describe(outcome: &IntegrationOutcome) -> (String, bool) {
                 .map(|p| format!("  {} ({})", p.path, p.kind))
                 .collect::<Vec<_>>()
                 .join("\n");
+            let created = if done.fast_forward {
+                format!(
+                    "branch `{}` was moved forward (parent {}) onto the delegate's {} own \
+                     commit(s), none was created: {}; the last is {}",
+                    done.branch,
+                    done.parent,
+                    done.commits.len(),
+                    done.commits.join(", "),
+                    done.commit
+                )
+            } else if done.commits.len() > 1 {
+                format!(
+                    "{} commits were created on branch `{}` (parent {}): {}; the last is {}",
+                    done.commits.len(),
+                    done.branch,
+                    done.parent,
+                    done.commits.join(", "),
+                    done.commit
+                )
+            } else {
+                format!(
+                    "commit {} was created on branch `{}` (parent {})",
+                    done.commit, done.branch, done.parent
+                )
+            };
             (
                 format!(
-                    "Integrated: commit {} was created on branch `{}` (parent {}). The \
-                     repository's pre-commit, prepare-commit-msg and commit-msg hooks ran \
-                     natively and could not be bypassed.\nChanged paths:\n{paths}",
-                    done.commit, done.branch, done.parent
+                    "Integrated: {created}. The repository's pre-commit, prepare-commit-msg \
+                     and commit-msg hooks ran natively and could not be bypassed.\nChanged \
+                     paths:\n{paths}"
                 ),
                 false,
             )
@@ -96,6 +120,22 @@ fn describe(outcome: &IntegrationOutcome) -> (String, bool) {
     }
 }
 
+/// The optional `history` argument; anything but "squash" or "commits" is an
+/// invalid argument and nothing is changed.
+fn parse_history(args: &Value) -> Result<crate::worktree::History, ToolError> {
+    match args.get("history") {
+        None | Some(Value::Null) => Ok(crate::worktree::History::Squash),
+        Some(value) => value
+            .as_str()
+            .and_then(crate::worktree::History::parse)
+            .ok_or_else(|| {
+                ToolError::InvalidRequest(
+                    "invalid history: expected \"squash\" or \"commits\"".into(),
+                )
+            }),
+    }
+}
+
 #[async_trait]
 impl ToolTrait for AcceptDelegationResultTool {
     fn name(&self) -> &str {
@@ -129,6 +169,11 @@ impl ToolTrait for AcceptDelegationResultTool {
                         "result_commit": {
                             "type": "string",
                             "description": "The result commit you reviewed, as reported in the delegation summary (full id or at least 7 hex digits). Pins acceptance to exactly what was reviewed."
+                        },
+                        "history": {
+                            "type": "string",
+                            "enum": ["squash", "commits"],
+                            "description": "\"squash\" (default) makes one commit. \"commits\" keeps each commit the delegate made, in order, with its message and author, followed by one commit for any uncommitted remainder."
                         }
                     },
                     "required": ["delegation_id", "result_commit"]
@@ -169,6 +214,7 @@ impl ToolTrait for AcceptDelegationResultTool {
         let result_commit = args["result_commit"]
             .as_str()
             .ok_or_else(|| ToolError::InvalidRequest("Missing result_commit".into()))?;
+        let history = parse_history(&args)?;
         let cwd = context.cwd().ok_or_else(|| {
             ToolError::InvalidRequest("no working directory is set for this session".into())
         })?;
@@ -222,6 +268,7 @@ impl ToolTrait for AcceptDelegationResultTool {
                 requesting_session_id: context.session_id(),
                 target_cwd: cwd,
                 objective: &delegation.objective,
+                history,
                 delegation_status: run_status,
                 mutation_gate: gate.as_deref(),
             })
@@ -339,7 +386,45 @@ mod tests {
             params["required"],
             json!(["delegation_id", "result_commit"])
         );
-        assert_eq!(params["properties"].as_object().unwrap().len(), 2);
+        assert_eq!(params["properties"].as_object().unwrap().len(), 3);
+    }
+
+    #[test]
+    fn invalid_history_value() {
+        use crate::worktree::History;
+        assert_eq!(parse_history(&json!({})).unwrap(), History::Squash);
+        assert_eq!(
+            parse_history(&json!({"history": "commits"})).unwrap(),
+            History::Commits
+        );
+        let err = parse_history(&json!({"history": "rebase"})).unwrap_err();
+        let text = err.to_string();
+        assert!(text.contains("history") && text.contains("squash") && text.contains("commits"));
+    }
+
+    #[test]
+    fn a_fast_forward_is_not_described_as_creating_commits() {
+        let done = |fast_forward, commits: Vec<String>| {
+            IntegrationOutcome::Integrated(crate::worktree::IntegratedCommit {
+                commit: commits.last().unwrap().clone(),
+                commits,
+                fast_forward,
+                parent: "p0".into(),
+                branch: "main".into(),
+                changed_paths: Vec::new(),
+            })
+        };
+        let (kept, _) = describe(&done(true, vec!["c1".into(), "c2".into()]));
+        assert!(
+            kept.contains("none was created") && kept.contains("c1, c2"),
+            "{kept}"
+        );
+        assert!(!kept.contains("were created"), "{kept}");
+        let (single, _) = describe(&done(false, vec!["c1".into()]));
+        assert!(
+            single.contains("commit c1 was created on branch `main`"),
+            "{single}"
+        );
     }
 
     #[test]

@@ -4,6 +4,26 @@
 
 ### Added
 
+- **BREAKING (tool schema): keep a delegate's commits on acceptance and merge.**
+  `accept_delegation_result` gains the optional `history` property (`"squash"`,
+  the default, or `"commits"`), so the tool's input schema has three properties
+  (two still required); clients and tests that pin the schema must be updated.
+  With `"commits"`, each commit the delegate made after its baseline lands on
+  the checkout's branch in order with its own message and author, then one
+  commit for the uncommitted remainder, in one compare-and-swap reference
+  transaction. A merge commit in the range is refused with
+  `history_not_linear`. `pre-commit` runs once, `prepare-commit-msg` and
+  `commit-msg` once per commit. A commit that changes nothing on the branch is
+  skipped. On an unmoved commit baseline, with nothing left uncommitted, no
+  commit skipped and the hooks changing nothing, the branch is fast-forwarded
+  onto the delegate's commits (no trailers; the reply says no commit was
+  created). `/worktree merge --keep-commits`, `querymt/worktree/merge`
+  `keepCommits`, the simple API and Python `merge(keep_commits=...)` do the same
+  for a worktree; the merge reply gains the optional `commits` field (oldest
+  first, the last equals `commit`; sent only for an integrated keep-commits
+  merge). The `qmacp` manifest's `worktree merge` gains `keep_commits`. Squash
+  behaviour is unchanged. Rollback: the older schema has no `history`, so
+  remove it from prompts and tool calls before downgrading.
 - **BREAKING (Rust API): delegates run their own hooks.** A `[[delegates]]`
   entry accepts `hooks`, with the keys and validation of `[agent.hooks]`; an
   invalid entry fails loading with an error naming the delegate. Every session
