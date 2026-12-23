@@ -175,8 +175,8 @@ Evidence: 15 of 16 escalations were at `high` or `max`, and the largest retried 
 
 ### D14. Journal content
 
-- **Progress records.** The two `record_progress` call sites (`crates/agent-kernel/src/agent/execution/tool_calls.rs` for tool calls, `transitions.rs:1648` for model responses) are removed. They write a `progress_entries` row and a `progress_recorded` event each. Load snapshots already send an empty `progress_entries` list, so no client receives them through a load. The `ProgressKind` values and the event kind stay, because other callers and existing journals use them.
-- **Snapshot events.** `snapshot_start` and `snapshot_end` are classified as ephemeral in `classify_durability` (`crates/agent-core/src/events.rs:1382`). Undo reads `TurnSnapshotStart`/`TurnSnapshotPatch` message parts, not these events; the remaining readers are an example and a benchmark.
+- **Progress records.** The two `record_progress` call sites (`execute_prepared_inner` in `crates/agent-kernel/src/agent/execution/tool_calls.rs` for tool calls, `transition_after_llm` in `transitions.rs` for model responses) are removed. They write a `progress_entries` row and a `progress_recorded` event each. Load snapshots already send an empty `progress_entries` list, so no client receives them through a load. The `ProgressKind` values and the event kind stay, because other callers and existing journals use them.
+- **Snapshot events.** `snapshot_start` and `snapshot_end` are classified as ephemeral in `classify_durability` (`crates/agent-protocol-types/src/events.rs`). Undo reads `TurnSnapshotStart`/`TurnSnapshotPatch` message parts, not these events; the remaining readers are an example and a benchmark.
 - **`provider_changed` on load.** The materializer emits it on every load (`crates/agent-kernel/src/agent/session_materializer.rs`). It will emit only when the selection differs from the session's most recent one. The task picks the cheapest source for "most recent" (the whole-session state a load already computes is the first candidate).
 
 No code is added to read old journals: the event kinds remain defined, so existing sessions deserialize as before.
