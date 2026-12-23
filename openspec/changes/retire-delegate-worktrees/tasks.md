@@ -163,12 +163,14 @@
   - tell the orchestrator that, with `after_integration` on, every earlier integrated worktree whose owner is idle is removed at the next acceptance or merge, so a worktree it means to continue with `handoff_from` must be continued before another result is accepted.
 
   Extend `coder_team_profile_loads` (`crates/agent/src/profiles.rs`) to assert `after_integration`. Verify: `cargo t-agent -E 'test(/profiles::/)'`.
-- [ ] 5.2 Downstream:
+- [x] 5.2 Downstream:
   - `cargo tree -i querymt-agent-services --workspace --depth 1`, then the `t-` alias of each listed agent package;
   - `cargo t-agent`, `cargo cl-agent`;
   - `cargo t-gpui --no-run`;
   - the Python tests of `querymt-agent-py` (`PYO3_PYTHON` with Python 3.10 or newer, with the package's documented test command).
+
+  Note (run on the merged state of `bf3ee63c`, `28821841`, `db8f6634`, `20d9ce5e`, clean tree id `31f437ced6cd9dbf68a34a19af2c206bc80e5cfc`; no code changed, nothing failed). Packages listed by `cargo tree -i querymt-agent-services --workspace --depth 1` (normal, build and dev edges): `querymt-agent`, `-acp`, `-config`, `-delegation`, `-dotagents`, `-hooks`, `-kernel`, `-mesh`, `-middleware`, `-providers`, `-skills`, `-worktree`; each has a `t-` alias. Results: `t-acp` 342 passed; `t-config` 274; `t-delegation` 305; `t-dotagents` 238; `t-hooks` 56; `t-kernel` 1405; `t-mesh` 516; `t-middleware` 167; `t-providers` 169; `t-skills` 245; `t-worktree` 41; `t-services` 1242; `t-agent` 841 (all passed, no failures); `cl-agent` clean; `cargo t-gpui --no-run` builds (test binary only; 1904 passed earlier on `db8f6634`, not re-run); Python (`PYO3_PYTHON=/tmp/pyenv/bin/python`, Python 3.13, `maturin develop` in `querymt-py` then `querymt-agent-py`, `QMT_HOME=<tmp> python -m pytest crates/py/querymt-agent-py/tests` as in the README): 22 passed. Also on the merged state: `cargo fmt --all -- --check`, `cl-services`, `cl-delegation`, `cl-kernel` clean; `scripts/check-agent-kernel.py` passed (production lines 49724, budget 49724); `scripts/ci-changes.py check` passed. The Unreleased section of `CHANGELOG.md` holds the entries of both branches once each (keep commits, collection, coder-team profile line, closed delegations). `scripts/arch-boundary.py` was not run (it needs an index built in CI).
 - [ ] 5.3 Manual check on this repository, recorded in the task note:
   - `/worktree gc --dry-run` lists the leftover `coder-team` worktrees with expected actions; `/worktree gc` removes the integrated ones; `git worktree list` and the `refs/qmt` count drop accordingly.
   - Loading session `01a25d67-ce92-709a-b79f-787b374513c5` closes delegation `01a2812e-d5df-75f3-a42b-709a255d87ec` as `failed`.
-- [ ] 5.4 `openspec validate retire-delegate-worktrees --strict`.
+- [x] 5.4 `openspec validate retire-delegate-worktrees --strict`: `Change 'retire-delegate-worktrees' is valid`.
