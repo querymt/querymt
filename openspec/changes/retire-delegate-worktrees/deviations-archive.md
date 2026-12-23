@@ -225,3 +225,12 @@
 - Decision: reviewer
 - Status: accepted
 - Decided by: reviewer (2026-12-23T08:06:09Z). Task 4.2's DEV-33 note updated.
+
+## DEV-36: Task 5.3 is checked on a copy of the database, not by a real collection and a real session load
+- Ref: task 5.3; `/worktree gc`; `close_exited_delegations` (`core.rs`)
+- Planned: a real `/worktree gc` and a real load of session `01a25d67-…`, closing delegation `01a2812e-…` as `failed`.
+- Implemented: both on a `cp -c` clone of the 2026-12-23 08:34 UTC backup, schedules paused: the collection as a dry run, the load through ACP `session/load`. Nothing real changed; results in task 5.3's note.
+- Why: QueryMT on the real database starts the scheduler, which would recover a schedule `running` since 2026-03-20 and could call a model; a real collection deletes worktrees and refs.
+- Decision: user
+- Status: accepted
+- Decided by: user, "Accept the copy": "Nothing real is changed. A delegate loads the session in a copy of the database only, and the task note says that the real cleanup was not run. You can run `/worktree gc` later." Task 5.3 ticked on this basis.
