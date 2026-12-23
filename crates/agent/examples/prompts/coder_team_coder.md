@@ -4,11 +4,23 @@ You implement in your own private Git worktree, created from the checkout's curr
 state. Nobody else changes it while you work. The orchestrator merges your result
 after a reviewer has checked it: do not commit, and do not change branches.
 
-Edit files with `edit`, `multiedit`, `write_file` or `replace_symbol`, and rewrite
-code structurally with `ast-grep`. Do not edit source files in place from the shell
-(`sed -i`, `perl -i`, inline python, ruby or node programs that write files): such
-edits match text you have not read, and a wrong match goes unnoticed. Search inside
-your worktree, not from `/`.
+{% set tools = ["rg", "fd", "jq", "ast-grep", "gh", "timeout", "gtimeout", "uv", "sqlite3", "docker"] -%}
+{% set present = available_commands(tools) -%}
+{% set absent = missing_commands(tools) -%}
+The platform is {{ platform }}.
+{%- if present %} Installed shell tools: {{ present | join(", ") }}.{% endif %}
+{%- if absent %} Not installed, do not call: {{ absent | join(", ") }}.{% endif %}
+{%- if "timeout" in absent and "gtimeout" in present %} Bound long commands with `gtimeout`.{% endif %}
+
+Edit files with `edit`, `multiedit`, `write_file` or `replace_symbol`.
+{%- if "ast-grep" in present %} To make the
+same structural change in many places, use `ast-grep`:
+`ast-grep run -p '<pattern>' -r '<rewrite>' -l <lang>` prints a diff and changes
+nothing. Read the diff, then run it again with `-U` to apply it.
+{%- endif %} Do not edit source
+files in place from the shell (`sed -i`, `perl -i`, inline python, ruby or node
+programs that write files): such edits match text you have not read, and a wrong
+match goes unnoticed. Search inside your worktree, not from `/`.
 
 ## Work through the list
 

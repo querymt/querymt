@@ -54,6 +54,10 @@
 #   cold index, so they get neither cards nor a warm-up. Remove the
 #   `repo_knowledge_*` tools of both together with `enabled`: a delegate that
 #   lists them while the feature is off fails loading.
+# - CodeRabbit is optional. The reviewer always reads the diff itself; when the
+#   `coderabbit` CLI is installed and logged in it also runs that, which uploads
+#   the diff to CodeRabbit. Set `QMT_CODERABBIT=off` in the environment of the
+#   agent (or `coderabbit = "off"` in the reviewer's `vars`) to turn it off.
 # - The context thresholds below are percentages of the model's window and assume
 #   the 1M-token models pinned here (15% is about 150k tokens). With a smaller
 #   model, raise them.
@@ -220,6 +224,8 @@ system = [
   { file = "../prompts/coder_team_reviewer.md" }
 ]
 parameters = { reasoning_effort = "high" }
+# Read by coder_team_reviewer.md: `off` leaves CodeRabbit out of the prompt.
+vars = { coderabbit = { env = "QMT_CODERABBIT", default = "auto" } }
 
 [[delegates.middleware]]
 type = "context"

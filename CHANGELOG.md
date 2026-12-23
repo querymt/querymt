@@ -124,6 +124,14 @@
   neither continue nor accept it. Finish, merge or recover such work from the
   original session before you upgrade, then start a new orchestrator session for
   the rest of the change. Rollback: revert the profile files.
+- **The `coder-team` reviewer no longer depends on CodeRabbit.** It always reads
+  the whole diff itself, and runs CodeRabbit on top only when the `coderabbit`
+  CLI is installed and logged in; a skipped or failed run does not fail the
+  review. `QMT_CODERABBIT=off` turns it off. The coder's and the reviewer's
+  prompts now list the installed shell tools and name `ast-grep` only when it is
+  installed. A copy of the profile that points at the shipped
+  `coder_team_reviewer.md` must declare the variable for its reviewer:
+  `vars = { coderabbit = { env = "QMT_CODERABBIT", default = "auto" } }`.
 - **BREAKING (tools): `search_text` and `glob` refuse the filesystem root.** A
   call whose `path` resolves to `/` (or a drive root) fails with an error that
   says to omit `path` or name a narrower directory, because it walks the whole

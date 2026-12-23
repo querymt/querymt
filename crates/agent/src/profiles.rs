@@ -2768,16 +2768,130 @@ features = ["cuda12.9"]
         }
     }
 
+    /// A delegate's prompt as a session gets it, on a machine where the shell
+    /// tools in `commands` are installed (`Some(true)`), missing
+    /// (`Some(false)`) or could not be probed (`None`). Tools that are not
+    /// listed count as missing.
+    fn rendered_prompt(
+        config: &crate::config::SingleAgentConfig,
+        id: &str,
+        coderabbit: &str,
+        commands: &[(&str, Option<bool>)],
+    ) -> String {
+        const PROBED: [&str; 11] = [
+            "rg",
+            "fd",
+            "jq",
+            "ast-grep",
+            "gh",
+            "timeout",
+            "gtimeout",
+            "uv",
+            "sqlite3",
+            "docker",
+            "coderabbit",
+        ];
+        let context = crate::template::SessionTemplateContext::builder()
+            .vars([("coderabbit".to_string(), coderabbit.to_string())].into())
+            .build()
+            .with_command_availability(PROBED.map(|name| (name, Some(false))))
+            .with_command_availability(commands.iter().copied());
+        let prompt = team_delegate(config, id)
+            .system
+            .iter()
+            .filter_map(|part| part.resolved())
+            .map(|part| context.render(part.text()).expect("the prompt renders"))
+            .collect::<Vec<_>>()
+            .join("\n");
+        assert!(
+            !prompt.contains("{%") && !prompt.contains("{{"),
+            "{id}: no template syntax reaches the model: {prompt}"
+        );
+        prompt
+    }
+
     #[tokio::test]
     async fn prompts_tell_coder_and_reviewer_how_to_edit() {
         let config = coder_team_config().await;
         for id in ["coder", "reviewer"] {
-            let prompt = prompt_text(&team_delegate(&config, id).system);
-            for named in ["`edit`", "`multiedit`", "`replace_symbol`", "`ast-grep`"] {
-                assert!(prompt.contains(named), "{id} names {named}");
+            for ast_grep in [Some(true), Some(false), None] {
+                let prompt = rendered_prompt(&config, id, "auto", &[("ast-grep", ast_grep)]);
+                for named in ["`edit`", "`multiedit`", "`replace_symbol`"] {
+                    assert!(prompt.contains(named), "{id} names {named}");
+                }
+                assert!(prompt.contains("`sed -i`"), "{id} names the habit to avoid");
+                assert!(!prompt.contains("are blocked"), "{id}: nothing blocks them");
+                assert_eq!(
+                    prompt.contains("use `ast-grep`"),
+                    ast_grep == Some(true),
+                    "{id} is told to use ast-grep only when it is installed: {ast_grep:?}"
+                );
             }
-            assert!(prompt.contains("`sed -i`"), "{id} names the habit to avoid");
-            assert!(!prompt.contains("are blocked"), "{id}: nothing blocks them");
+        }
+    }
+
+    #[tokio::test]
+    async fn coder_and_reviewer_know_the_installed_shell_tools() {
+        let config = coder_team_config().await;
+        for id in ["coder", "reviewer"] {
+            let prompt = rendered_prompt(
+                &config,
+                id,
+                "auto",
+                &[
+                    ("rg", Some(true)),
+                    ("jq", Some(true)),
+                    ("gtimeout", Some(true)),
+                    ("fd", None),
+                ],
+            );
+            assert!(
+                prompt.contains(
+                    " Installed shell tools: rg, jq, gtimeout. Not installed, do not call: \
+                     ast-grep, gh, timeout, uv, sqlite3, docker. Bound long commands with \
+                     `gtimeout`.\n\n"
+                ),
+                "{id}: {prompt}"
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn reviewer_uses_coderabbit_only_when_installed_and_not_turned_off() {
+        let config = coder_team_config().await;
+        assert_eq!(
+            team_delegate(&config, "reviewer").vars.get("coderabbit"),
+            Some(&crate::config::VarSource::Env {
+                env: "QMT_CODERABBIT".into(),
+                default: Some("auto".into()),
+            }),
+            "on by default, with an environment variable to turn it off"
+        );
+
+        for (setting, installed, named) in [
+            ("auto", Some(true), true),
+            ("auto", Some(false), false),
+            ("auto", None, false),
+            ("off", Some(true), false),
+            ("OFF", Some(true), false),
+        ] {
+            let prompt =
+                rendered_prompt(&config, "reviewer", setting, &[("coderabbit", installed)]);
+            assert!(
+                prompt.contains("1. Read the whole diff yourself"),
+                "the review never depends on CodeRabbit"
+            );
+            assert_eq!(
+                prompt.to_lowercase().contains("coderabbit"),
+                named,
+                "{setting}, installed: {installed:?}"
+            );
+            if named {
+                let login = prompt.find("coderabbit auth status").expect("login check");
+                let review = prompt.find("coderabbit review").expect("review command");
+                assert!(login < review, "the login is checked before a review");
+                assert!(prompt.contains("never pass `--use-credits`"));
+            }
         }
     }
 

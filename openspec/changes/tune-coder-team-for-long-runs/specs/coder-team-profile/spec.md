@@ -83,7 +83,7 @@ The coder's prompt SHALL define a deviation entry with the fields `Ref`, `Planne
 - **AND** the reviewer's resolved system prompt names `deviations-archive.md`
 
 ### Requirement: Editing rules are in the prompts
-The `coder-team` profile SHALL declare no hooks, for the orchestrator or for a delegate. The coder's and the reviewer's prompts SHALL tell them to edit with `edit`, `multiedit`, `write_file`, `replace_symbol` or `ast-grep` and not to edit source files in place from the shell.
+The `coder-team` profile SHALL declare no hooks, for the orchestrator or for a delegate. The coder's and the reviewer's prompts SHALL tell them to edit with `edit`, `multiedit`, `write_file` or `replace_symbol`, or with `ast-grep` when it is installed, and not to edit source files in place from the shell.
 
 #### Scenario: Profile declares no hooks
 - **WHEN** the embedded `coder-team` profile is loaded
@@ -91,7 +91,22 @@ The `coder-team` profile SHALL declare no hooks, for the orchestrator or for a d
 
 #### Scenario: Prompts say how to edit
 - **WHEN** the embedded `coder-team` profile is loaded
-- **THEN** the coder's and the reviewer's resolved system prompts name `edit`, `multiedit`, `replace_symbol` and `ast-grep`, and name `sed -i` as an edit to avoid
+- **THEN** the coder's and the reviewer's resolved system prompts name `edit`, `multiedit` and `replace_symbol`, and name `sed -i` as an edit to avoid
+
+#### Scenario: ast-grep is offered only when installed
+- **WHEN** a coder or reviewer session starts on a machine without `ast-grep`
+- **THEN** its rendered system prompt does not tell it to edit with `ast-grep`
+
+### Requirement: The review does not depend on CodeRabbit
+The reviewer's prompt SHALL have it read the whole diff itself. It SHALL name CodeRabbit only when the `coderabbit` command is installed and the reviewer's `coderabbit` variable (`QMT_CODERABBIT`, default `auto`) does not turn it off. It SHALL then have the reviewer run CodeRabbit only when it is logged in, never log in, install it or spend credits, and never fail or block a review because CodeRabbit was skipped or failed.
+
+#### Scenario: CodeRabbit is not installed or turned off
+- **WHEN** a reviewer session starts without the `coderabbit` command, or with `QMT_CODERABBIT=off`
+- **THEN** its rendered system prompt does not mention CodeRabbit and still has it read the whole diff
+
+#### Scenario: CodeRabbit is installed
+- **WHEN** a reviewer session starts with the `coderabbit` command installed and `QMT_CODERABBIT` unset
+- **THEN** its rendered system prompt has it check the login before it runs `coderabbit review`
 
 ### Requirement: The orchestrator ends every run with a status line
 The orchestrator's prompt SHALL require its final reply of a run to contain one line `STATUS: DONE`, `STATUS: WAITING-USER` or `STATUS: BLOCKED <reason>`.
