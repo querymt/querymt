@@ -13,7 +13,7 @@ use querymt::error::LLMError;
 use serde_json::json;
 use tempfile::TempDir;
 
-use crate::acp::protocol::{ContentBlock, ImageContent, StopReason};
+use crate::acp::protocol::{ContentBlock, ImageContent};
 use crate::agent::core::ToolPolicy;
 use crate::agent::execution::CycleOutcome;
 use crate::extension::hook_stages::{
@@ -397,13 +397,7 @@ async fn recovery_guard_publishes_the_stop_after_the_limit() {
     let outcome = harness.run().await;
 
     assert!(
-        matches!(
-            &outcome,
-            CycleOutcome::Stopped {
-                stop_reason: StopReason::MaxTokens,
-                ..
-            }
-        ),
+        matches!(&outcome, CycleOutcome::Stopped { .. }),
         "{outcome:?}"
     );
     assert_eq!(
@@ -550,16 +544,8 @@ async fn stop_hook_can_continue_after_unrecovered_token_limit_stop() {
     assert_eq!(harness.run().await, CycleOutcome::Completed);
 }
 
-/// "Prefix is stable after a reload": a Stop-hook continuation is sent to the
-/// model, so a session loaded from storage must contain it at the same place.
-/// Storage is what a reload reads, so the continuation has to be stored.
-#[tokio::test]
-async fn durable_prefix_is_stable_after_a_reload() {
-    use querymt_agent_core::model::{MessagePart, NoticeSource};
-
-    let mut harness =
-        TestHarness::new_with_tools(vec![], None, vec![provider_tool("update_task")]).await;
-    let hooks = stop_hooks(|_| stop_continues("keep going"));
+/// Rebuild the harness's configuration with `hooks` on the stop stage.
+fn install_stop_hooks(harness: &mut TestHarness, hooks: Stages) {
     let mut config = crate::agent::agent_config_builder::AgentConfigBuilder::from_provider(
         harness.config.storage.clone(),
         harness.config.provider.clone(),
@@ -570,6 +556,143 @@ async fn durable_prefix_is_stable_after_a_reload() {
     .build();
     hooks.apply(&mut config);
     harness.config = Arc::new(config);
+}
+
+/// The stop stage sees the text of the reply the turn loop just stored.
+#[tokio::test]
+async fn turn_passes_the_final_reply_to_the_stop_stage() {
+    let mut harness =
+        TestHarness::new_with_tools(vec![], None, vec![provider_tool("update_task")]).await;
+    let seen: Arc<StdMutex<Vec<String>>> = Arc::new(StdMutex::new(Vec::new()));
+    let seen_by_hook = seen.clone();
+    let hooks = stop_hooks(move |request| {
+        seen_by_hook
+            .lock()
+            .unwrap()
+            .push(request.last_assistant_message.clone());
+        StopResult::default()
+    });
+    install_stop_hooks(&mut harness, hooks);
+    harness
+        .provider_mut()
+        .await
+        .expect_chat_with_tools()
+        .returning(|_, _| Ok(MockChatResponse::text_only("Merged 3.1. STATUS: DONE").into()))
+        .times(1);
+
+    assert_eq!(harness.run().await, CycleOutcome::Completed);
+
+    assert_eq!(
+        seen.lock().unwrap().as_slice(),
+        ["Merged 3.1. STATUS: DONE"]
+    );
+}
+
+/// A cut-off reply that is only reasoning is not stored. The stop stage gets its
+/// (empty) text, not the text of the older reply that history still ends with.
+#[tokio::test]
+async fn reasoning_only_cut_off_passes_no_older_reply_to_the_stop_stage() {
+    use querymt::chat::{ChatOutput, FinishReason};
+
+    let mut harness =
+        TestHarness::new_with_tools(vec![], None, vec![provider_tool("update_task")]).await;
+    let seen: Arc<StdMutex<Vec<(String, String)>>> = Arc::new(StdMutex::new(Vec::new()));
+    let seen_by_hook = seen.clone();
+    // The first reply is sent round again, so the second one follows it.
+    let hooks = stop_hooks(move |request| {
+        seen_by_hook.lock().unwrap().push((
+            request.stop_reason.clone(),
+            request.last_assistant_message.clone(),
+        ));
+        if request.stop_reason == "EndTurn" {
+            stop_continues("continue")
+        } else {
+            StopResult::default()
+        }
+    });
+    install_stop_hooks(&mut harness, hooks);
+    let mut replies = vec![
+        ChatOutput::from(MockChatResponse::text_only("STATUS: DONE")),
+        ChatOutput::from_projections(
+            Some("pondering".into()),
+            None,
+            None,
+            None,
+            Some(FinishReason::Length),
+        ),
+    ]
+    .into_iter();
+    harness
+        .provider_mut()
+        .await
+        .expect_chat_with_tools()
+        .returning(move |_, _| Ok(replies.next().expect("two requests")))
+        .times(2);
+
+    let outcome = harness.run().await;
+    assert!(
+        matches!(outcome, CycleOutcome::Stopped { .. }),
+        "{outcome:?}"
+    );
+
+    assert_eq!(
+        seen.lock().unwrap().as_slice(),
+        [
+            ("EndTurn".to_string(), "STATUS: DONE".to_string()),
+            ("ModelTokenLimit".to_string(), String::new()),
+        ]
+    );
+}
+
+/// Without streaming too, a reply the provider says it failed to produce is
+/// discarded and requested again: its call does not run and is not stored.
+#[tokio::test(start_paused = true)]
+async fn non_streamed_error_reply_is_discarded_and_requested_again() {
+    use querymt::chat::{ChatOutput, FinishReason};
+
+    let mut harness =
+        TestHarness::new_with_tools(vec![], None, vec![provider_tool("update_task")]).await;
+    let call = querymt::ToolCall {
+        id: "call_bad".into(),
+        call_type: "function".into(),
+        function: querymt::FunctionCall {
+            name: "update_task".into(),
+            arguments: "{}".into(),
+        },
+    };
+    let mut replies = vec![
+        ChatOutput::from_projections(
+            None,
+            None,
+            Some(vec![call]),
+            None,
+            Some(FinishReason::Error),
+        ),
+        ChatOutput::from(MockChatResponse::text_only("done")),
+    ]
+    .into_iter();
+    harness
+        .provider_mut()
+        .await
+        .expect_chat_with_tools()
+        .returning(move |_, _| Ok(replies.next().expect("two requests")))
+        .times(2);
+
+    let outcome = harness.run().await;
+    assert!(matches!(outcome, CycleOutcome::Completed), "{outcome:?}");
+}
+
+/// "Prefix is stable after a reload": a Stop-hook continuation is sent to the
+/// model, so a session loaded from storage must contain it at the same place.
+/// Storage is what a reload reads, so the continuation has to be stored.
+#[tokio::test]
+async fn durable_prefix_is_stable_after_a_reload() {
+    use querymt_agent_core::model::{MessagePart, NoticeSource};
+
+    let mut harness =
+        TestHarness::new_with_tools(vec![], None, vec![provider_tool("update_task")]).await;
+    let hooks = stop_hooks(|_| stop_continues("keep going"));
+    install_stop_hooks(&mut harness, hooks);
     let sent: Arc<StdMutex<Vec<Vec<String>>>> = Arc::new(StdMutex::new(Vec::new()));
     let sent_for_mock = sent.clone();
     harness
@@ -1586,13 +1709,7 @@ async fn test_middleware_stops_execution() {
     let outcome = harness.run().await;
 
     assert!(
-        matches!(
-            &outcome,
-            CycleOutcome::Stopped {
-                stop_reason: StopReason::EndTurn,
-                ..
-            }
-        ),
+        matches!(&outcome, CycleOutcome::Stopped { .. }),
         "{outcome:?}"
     );
 }

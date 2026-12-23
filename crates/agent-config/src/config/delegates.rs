@@ -126,6 +126,13 @@ pub struct DelegateConfig {
     #[serde(default)]
     pub permissions: PermissionsConfig,
 
+    /// Hooks of this delegate, same shape and validation as `[agent.hooks]`.
+    /// Every session of the delegate runs them, in the session's working
+    /// directory. A delegate does not run the root's `[agent.hooks]`, and a
+    /// delegate without `hooks` runs none.
+    #[serde(default)]
+    pub hooks: HooksConfig,
+
     /// Optional mesh peer name (references a `[[mesh.peers]]` entry).
     ///
     /// When set, LLM calls for this delegate are routed to the remote peer via
@@ -187,6 +194,7 @@ impl std::fmt::Debug for DelegateConfig {
             .field("execution", &self.execution)
             .field("skills", &self.skills)
             .field("permissions", &self.permissions)
+            .field("hooks", &self.hooks)
             .field("peer", &self.peer)
             .field("isolation", &self.isolation)
             .field("repository_knowledge", &self.repository_knowledge)

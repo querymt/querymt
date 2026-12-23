@@ -860,6 +860,7 @@ impl Hooks {
             model: request.model,
             permission_mode: request.permission_mode,
             stop_reason: request.stop_reason,
+            last_assistant_message: request.last_assistant_message,
         };
 
         let mut result = StopResult::default();

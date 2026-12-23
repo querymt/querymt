@@ -8,12 +8,10 @@
 
 use super::turn::{self, Turn, TurnEnv};
 use super::{
-    CycleOutcome, DrainedSteering, SteeringBoundary, apply_pending_steering, drain_steering,
-    emit_stop_hook_cap_notice, format_stop_hook_continuation_message,
-    has_effective_task_completion_tool, maintenance, prepare_model_request, queue_progress_review,
-    run_stop_hook, transitions, wait, warn_incomplete_budget,
+    CycleOutcome, DrainedSteering, SteeringBoundary, apply_pending_steering,
+    continue_for_stop_hook, drain_steering, has_effective_task_completion_tool, maintenance,
+    prepare_model_request, queue_progress_review, transitions, wait, warn_incomplete_budget,
 };
-use crate::acp::protocol::StopReason;
 use crate::agent::agent_config::KernelContext;
 use crate::agent::execution::TurnError;
 use crate::agent::turn_control::RunPhase;
@@ -389,6 +387,8 @@ impl Run<'_> {
         env: &TurnEnv,
         turn: &mut Turn,
     ) -> Result<Step, TurnError> {
+        // Recorded before anything can stop the run or drop the reply.
+        turn.last_reply_text.clone_from(&reply.content);
         let reviewed = {
             let mut cx = turn.hook_cx(env);
             self.stack
@@ -523,30 +523,8 @@ impl Run<'_> {
         }
         debug!("Run reached its end");
 
-        let stop_hook = run_stop_hook(config, env, turn::StopHookKind::EndTurn).await?;
-        if stop_hook.should_continue {
-            let max_stop_hook_continuations = config.execution_policy.max_stop_hook_continuations;
-            if turn
-                .budgets
-                .stop_hook_continuations(turn::StopHookKind::EndTurn)
-                >= max_stop_hook_continuations
-            {
-                emit_stop_hook_cap_notice(
-                    config,
-                    env,
-                    turn::StopHookKind::EndTurn,
-                    max_stop_hook_continuations,
-                );
-            } else {
-                turn.budgets
-                    .note_stop_hook_continuation(turn::StopHookKind::EndTurn);
-                let message = format_stop_hook_continuation_message(
-                    stop_hook.stop_reason.or(stop_hook.block_reason),
-                    &stop_hook.additional_contexts,
-                );
-                turn.queue_notice(querymt_agent_core::model::NoticeSource::StopHook, message);
-                return again();
-            }
+        if continue_for_stop_hook(config, env, turn, turn::StopHookKind::EndTurn).await? {
+            return again();
         }
 
         if config.execution_policy.task_completion_guard
@@ -673,32 +651,11 @@ impl Run<'_> {
 
         // A token-limit stop that middleware could not recover still
         // gives Stop hooks a say, so unattended loops can carry on.
-        if stop_type == StopType::ModelTokenLimit {
-            let stop_hook = run_stop_hook(config, env, turn::StopHookKind::ModelTokenLimit).await?;
-            if stop_hook.should_continue {
-                let max = config.execution_policy.max_stop_hook_continuations;
-                if turn
-                    .budgets
-                    .stop_hook_continuations(turn::StopHookKind::ModelTokenLimit)
-                    >= max
-                {
-                    emit_stop_hook_cap_notice(
-                        config,
-                        env,
-                        turn::StopHookKind::ModelTokenLimit,
-                        max,
-                    );
-                } else {
-                    turn.budgets
-                        .note_stop_hook_continuation(turn::StopHookKind::ModelTokenLimit);
-                    let message = format_stop_hook_continuation_message(
-                        stop_hook.stop_reason.or(stop_hook.block_reason),
-                        &stop_hook.additional_contexts,
-                    );
-                    turn.queue_notice(querymt_agent_core::model::NoticeSource::StopHook, message);
-                    return again();
-                }
-            }
+        if stop_type == StopType::ModelTokenLimit
+            && continue_for_stop_hook(config, env, turn, turn::StopHookKind::ModelTokenLimit)
+                .await?
+        {
+            return again();
         }
 
         let metrics = ExecutionMetrics {
@@ -716,7 +673,6 @@ impl Run<'_> {
         );
 
         Ok(ControlFlow::Break(CycleOutcome::Stopped {
-            stop_reason: StopReason::from(stop_type),
             stop_type,
             reason: message.to_string(),
         }))

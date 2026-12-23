@@ -6,10 +6,10 @@ use super::callbacks::EventCallbacksState;
 use super::mesh::{AgentMesh, Mesh, MeshSpec};
 use super::profiles::{AgentProfiles, ProfileRuntimeHandle};
 use super::sessions::{AgentSessions, ListSessionsOptions, SessionListPage};
-use super::utils::{default_registry, latest_assistant_message, to_absolute_path};
+use super::utils::{default_registry, to_absolute_path};
 use super::worktrees::{AgentWorktrees, SessionOptions};
 use crate::acp::AcpTransport;
-use crate::acp::protocol::{ContentBlock, NewSessionRequest, PromptRequest, TextContent};
+use crate::acp::protocol::NewSessionRequest;
 use crate::acp::stdio::serve_stdio;
 use crate::acp::websocket::serve_websocket;
 use crate::agent::AgentRuntime as AgentHandle;
@@ -23,7 +23,6 @@ use crate::config::{
 use crate::event_fanout::EventFanout;
 use crate::middleware::Middleware;
 use crate::runner::{ChatRunner, ChatSession};
-use crate::send_agent::SendAgent;
 #[cfg(feature = "api")]
 use crate::server::AgentServer;
 use crate::session::backend::{StorageBackend, resolve_agent_db_path};
@@ -1238,6 +1237,9 @@ impl AgentBuilder {
         if let Some(hooks) = hooks {
             extensions.insert(0, crate::hooks::extension::factory(hooks));
         }
+        // A delegate's own `hooks` are installed on the member, not inherited
+        // from the root's.
+        extensions.push(crate::hooks::extension::member_factory());
         // The ACP extension stays directly after the in-place `plugins`
         // extension, ahead of everything the root lists (deviations.md
         // DEV-185): it goes in `leading`, which `build_root` lists ahead of
@@ -1491,9 +1493,11 @@ impl Agent {
         self.storage.clone()
     }
 
+    /// Send `prompt` to the default session and return the text of its reply.
+    /// See [`AgentSession::chat`].
     pub async fn chat(&self, prompt: &str) -> Result<String> {
         let session_id = self.ensure_default_session().await?;
-        self.chat_with_session(&session_id, prompt).await
+        super::utils::chat(&self.inner, &session_id, prompt).await
     }
 
     pub async fn chat_session(&self) -> Result<AgentSession> {
@@ -2067,26 +2071,6 @@ impl Agent {
             .await
             .map_err(|e| anyhow!(e.to_string()))?;
         Ok(response.session_id.to_string())
-    }
-
-    async fn chat_with_session(&self, session_id: &str, prompt: &str) -> Result<String> {
-        let request = PromptRequest::new(
-            session_id.to_string(),
-            vec![ContentBlock::Text(TextContent::new(prompt))],
-        );
-        self.inner
-            .prompt(request)
-            .await
-            .map_err(|e| anyhow!(e.to_string()))?;
-        let history = self
-            .inner
-            .config
-            .provider
-            .history_store()
-            .get_history(session_id)
-            .await
-            .map_err(|e| anyhow!(e.to_string()))?;
-        latest_assistant_message(&history).ok_or_else(|| anyhow!("No assistant response found"))
     }
 
     /// Create from a serializable config + custom infrastructure.

@@ -38,8 +38,8 @@ mod placement;
 mod worktree_binding_tests;
 
 use querymt_agent_config::config::{MemberBuildSpec, RuntimeScope};
-use querymt_agent_core::events::AgentEventKind;
-use querymt_agent_core::meta::with_event_tip;
+use querymt_agent_core::events::{AgentEventKind, RunOutcome};
+use querymt_agent_core::meta::{with_event_tip, with_run_outcome};
 use querymt_agent_core::protocol::{
     Error, ExtRequest, ExtResponse, NewSessionRequest, PromptRequest, PromptResponse, StopReason,
 };
@@ -803,6 +803,8 @@ impl WorktreeExtension {
             }
         };
 
+        let answer = text.clone();
+
         // Output is a session update on the issuing session's ordered stream,
         // so the transport's event-tip hold delivers it before the response on
         // every connection attached to the session. An announcement already
@@ -858,6 +860,7 @@ impl WorktreeExtension {
         let mut meta = serde_json::Map::new();
         meta.insert("querymt.worktree".into(), payload);
         let response = PromptResponse::new(StopReason::EndTurn).meta(meta);
+        let response = with_run_outcome(response, &RunOutcome::Completed, answer);
         Ok(with_event_tip(response, tip))
     }
 

@@ -4,6 +4,18 @@
 
 ### Added
 
+- **BREAKING (Rust API): delegates run their own hooks.** A `[[delegates]]`
+  entry accepts `hooks`, with the keys and validation of `[agent.hooks]`; an
+  invalid entry fails loading with an error naming the delegate. Every session
+  of the delegate (shared, isolated or by `handoff_from`) runs them in its
+  working directory. A delegate does not inherit `[agent.hooks]`, and one
+  without `hooks` runs none, so existing configurations load and behave as
+  before. `querymt/agents/add` refuses `hooks` with "`hooks` is only supported
+  for configured delegates" (`RosterError::HooksUnsupported`), because hooks run
+  commands on the host. `DelegateConfig` gains the field `hooks`, so a struct
+  literal must set it; `RosterError` gains the variant `HooksUnsupported`;
+  `MemberBuildSpec::hooks` is now read, and `querymt_agent_hooks::extension::
+  member_factory` installs it.
 - **llama.cpp provider: DFlash speculative decoding.** `speculative.type`
   accepts `dflash` and `dflash2` (and llama.cpp's `draft-dflash` and
   `draft-dflash2`) beside `mtp`. Both need `speculative.model`. `dflash` takes
@@ -60,6 +72,72 @@
 
 ### Changed
 
+- **BREAKING (ACP): a refusal ends a prompt with `refusal`.** It was `end_turn`.
+  The declined turn, from its prompt on, is left out of later requests, because
+  providers keep declining a conversation that holds one; sessions refused before
+  this change recover on their next prompt. The transcript and undo keep the
+  turn, and a note tells the model which files it changed. Refusals of OpenAI and
+  Codex and blocked Gemini prompts are recognised too.
+- **BREAKING (Rust and Python API): `chat()` returns what its own run ended
+  with.** `Agent::chat` and `AgentSession::chat` return the text of the run's
+  final reply, for remote sessions too, and the answer of a built-in command such
+  as `/compact`. A run that did not complete (cancelled, declined, cut off, or
+  stopped by a step, cost or token limit) is an error that downcasts to
+  `events::RunOutcome`. `RunOutcome::Stopped` carries the stop type and reason,
+  and `agent::utils::latest_assistant_message` is removed.
+- **BREAKING: delegations and schedules see why a run ended.** A delegate whose
+  reply the provider broke off is a failed delegation, with the reason. A
+  scheduled run that was declined or broken off counts as failed for its
+  schedule's failure limit and backoff; one that reached a limit does not.
+- **Replies that did not finish are not acted on outside the agent loop either.**
+  A reply the provider broke off is no longer accepted as a compaction or
+  delegation summary. The CLI and prompt chains run no tool calls of a reply that
+  was cut off, declined, broken off or failed. `ChatOutput` has
+  `finished_normally`, `is_final_answer` and `is_failed` for this.
+- **BREAKING (`querymt-agent-protocol-types`): `stop_reason_for_outcome` is
+  removed.** Use `RunOutcome::from_run_completed` and `StopReason::from`.
+- **BREAKING (`qmt-openai`): `parse_openai_sse_chunk` takes an
+  `OpenAIChatStreamState`** instead of the map of tool states, which is its field
+  `tool_calls`.
+- **BREAKING (profile behavior): the `coder-team` profile is tuned for long
+  unattended runs.** A new read-only `arbiter` delegate (the orchestrator's
+  model, run by `handoff_from` in the reviewed worktree) rules on the decisions
+  a review leaves open: it chooses among the reviewer's options and may amend
+  `tasks.md`, and it escalates anything that changes a spec requirement, a
+  `design.md` decision, a public API, a wire shape, user-visible error text or a
+  test's assertion or name.
+  The reviewer's verdict vocabulary is now `VERDICT: PASS` or `VERDICT: FAIL`
+  with `NEEDS-CODER:` and `NEEDS-DECISION:` lines; `NEEDS-USER:` is gone, and
+  only the arbiter's `ESCALATE` entries reach the user, in one `question` call
+  per batch. Ledger entries carry `Decision: reviewer | arbiter | user` instead
+  of `Contradicts ...: yes | no`, are about 150 words at most, and closed ones
+  move to `deviations-archive.md`. The orchestrator now starts in `build` mode
+  (read-only tool list, no `agent_mode` reminder), keeps its run state in its
+  todos, reuses the worktree for rulings, and ends every run with a `STATUS:`
+  line. Context thresholds drop to 25/30 (orchestrator), 15/25 (coder and
+  reviewer) and 30/40 (arbiter), assuming 1M-token models; the orchestrator's
+  prompt cache lives for an hour. The prompts tell the coder and the reviewer to
+  edit with the edit tools instead of in-place `shell` edits. The reviewer reuses
+  the coder's check results only for the same code, compared by Git tree id. A run
+  in progress keeps the prompts of its sessions, and a worktree that is not merged
+  yet belongs to the orchestrator session that delegated it: another session can
+  neither continue nor accept it. Finish, merge or recover such work from the
+  original session before you upgrade, then start a new orchestrator session for
+  the rest of the change. Rollback: revert the profile files.
+- **BREAKING (tools): `search_text` and `glob` refuse the filesystem root.** A
+  call whose `path` resolves to `/` (or a drive root) fails with an error that
+  says to omit `path` or name a narrower directory, because it walks the whole
+  disk. This holds for every profile. Any other directory, the home directory
+  included, still works, and so does `/` when it is the working directory.
+- **BREAKING (hooks): the `stop` hook input carries `last_assistant_message`.**
+  The `stop.command.input` gains the required string field
+  `last_assistant_message`: the text of the reply that ended the turn (its text
+  parts in order, without reasoning or tool calls), or `""` when the reply has
+  no text. It is present for `stop_reason` `EndTurn` and `ModelTokenLimit`. A
+  hook that validates its input strictly against the old schema must accept the
+  field. Only command hooks can read it: MCP handlers do not support `stop`. In Rust,
+  `StopRequest` (`querymt-agent-kernel`) gains the field, so a struct literal
+  must set it. The committed schema fixture is regenerated.
 - **BREAKING (provider behavior): media requests use speculative decoding.**
   A llama.cpp request with images or audio used to skip `speculative` with a
   warning ("MTP is disabled for multimodal requests"); it now runs the
@@ -716,6 +794,16 @@
 
 ### Fixed
 
+- **Replies a provider reports as broken are not used.** A reply that ends with
+  Anthropic's `schema_enforcement_failed`, Gemini's `MALFORMED_FUNCTION_CALL` or
+  an upstream error (`error`, `network_error`, `insufficient_system_resource`,
+  `aborted`) is discarded and requested again within the retry limits. Its tool
+  calls could run before, or the run counted as completed.
+- **`chat()` no longer returns an empty string** for replies stored as structured
+  output, which is how every model reply is stored.
+- **Gemini tool calls run when streamed.** A stream whose finish reason comes in a
+  chunk without the call ended the run, and parallel calls in separate chunks
+  shared an id.
 - **Mesh: a refresh of the model list no longer ends a peer's request.** Adding
   a recipe or finishing a download emptied the node's catalog until every
   provider was listed again, and requests of peers were refused meanwhile, also

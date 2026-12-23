@@ -79,23 +79,9 @@ impl SessionStateUpdate {
     }
 }
 
-/// Map a run's recorded outcome to the ACP stop reason reported with `idle`.
-pub fn stop_reason_for_outcome(
-    outcome: &str,
-    stop_type: Option<crate::events::StopType>,
-) -> StopReason {
-    match outcome {
-        "cancelled" => StopReason::Cancelled,
-        "stopped" => stop_type.map_or(StopReason::EndTurn, StopReason::from),
-        // completed, failed and interrupted runs end the turn.
-        _ => StopReason::EndTurn,
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::events::StopType;
 
     #[test]
     fn wire_shape_is_camel_case_with_snake_case_state() {
@@ -116,22 +102,5 @@ mod tests {
             serde_json::to_value(&timed).unwrap(),
             serde_json::json!({"sessionId": "s1", "state": "running", "runId": "r1", "atMs": 10000})
         );
-    }
-
-    #[test]
-    fn outcomes_map_to_stop_reasons() {
-        assert_eq!(
-            stop_reason_for_outcome("completed", None),
-            StopReason::EndTurn
-        );
-        assert_eq!(
-            stop_reason_for_outcome("cancelled", None),
-            StopReason::Cancelled
-        );
-        assert_eq!(
-            stop_reason_for_outcome("stopped", Some(StopType::PriceLimit)),
-            StopReason::MaxTokens
-        );
-        assert_eq!(stop_reason_for_outcome("failed", None), StopReason::EndTurn);
     }
 }

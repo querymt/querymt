@@ -13,8 +13,8 @@ use crate::session::summary_fit::{ShrinkLevel, SummaryFit, shrink as shrink_hist
 use anyhow::Result;
 use futures_util::{FutureExt, StreamExt};
 use querymt::chat::{
-    ChatCall, ChatOutput, ChatOutputStatus, ChatRole, ChatStreamAccumulator,
-    ChatStreamAccumulatorError, ChatStreamFinish, FinishReason, GenerationOptions,
+    ChatCall, ChatOutput, ChatRole, ChatStreamAccumulator, ChatStreamAccumulatorError,
+    ChatStreamFinish, FinishReason, GenerationOptions,
 };
 use querymt::error::LLMError;
 // Kept for the `querymt_agent::session::compaction` path.
@@ -938,20 +938,7 @@ impl SessionCompaction {
 
     /// Partial output and tool calls cannot replace a conversation with a usable summary.
     fn summary_from_output(output: &ChatOutput) -> std::result::Result<String, LLMError> {
-        if output
-            .status
-            .is_some_and(|status| status != ChatOutputStatus::Completed)
-            || matches!(
-                output.finish_reason,
-                Some(
-                    FinishReason::Length
-                        | FinishReason::ContentFilter
-                        | FinishReason::Error
-                        | FinishReason::ToolCalls
-                )
-            )
-            || output.tool_calls().is_some_and(|calls| !calls.is_empty())
-        {
+        if !output.is_final_answer() {
             return Err(LLMError::GenericError(format!(
                 "Compaction response did not complete successfully (status={:?}, finish_reason={:?})",
                 output.status, output.finish_reason
@@ -1146,8 +1133,8 @@ mod tests {
     use super::*;
     use crate::test_utils::mocks::MockCompactionProvider;
     use querymt::chat::{
-        ChatMessageItem, ChatMessagePart, ChatMessagePartDelta, ChatOutputItem, StreamChunk,
-        StructuredStreamEvent,
+        ChatMessageItem, ChatMessagePart, ChatMessagePartDelta, ChatOutputItem, ChatOutputStatus,
+        StreamChunk, StructuredStreamEvent,
     };
     use querymt::error::LLMError;
     use std::collections::VecDeque;
@@ -2412,6 +2399,7 @@ mod tests {
             FinishReason::Length,
             FinishReason::ContentFilter,
             FinishReason::Error,
+            FinishReason::Other,
             FinishReason::ToolCalls,
         ] {
             let output = ChatOutput::from_projections(

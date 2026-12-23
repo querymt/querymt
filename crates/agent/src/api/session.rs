@@ -1,12 +1,10 @@
 //! Agent session implementation
 
 use super::callbacks::EventCallbacksState;
-use crate::acp::protocol::{ContentBlock, PromptRequest, TextContent};
+use crate::acp::protocol::{ContentBlock, TextContent};
 use crate::agent::AgentRuntime as AgentHandle;
 use crate::agent::handle::session_operation::SessionOperation;
-use crate::agent::utils::latest_assistant_message;
 use crate::chat_session::ChatSession;
-use crate::send_agent::SendAgent;
 use anyhow::{Result, anyhow};
 use async_trait::async_trait;
 use querymt::LLMParams;
@@ -100,24 +98,16 @@ impl AgentSession {
         self
     }
 
+    /// Send `prompt` and return the text of the model's final reply, or of the
+    /// answer to a built-in command such as `/compact`.
+    ///
+    /// # Errors
+    ///
+    /// The prompt failed, or its run did not complete: it was cancelled, hit a
+    /// limit, was declined, or its reply was cut off. The error then downcasts
+    /// to the [`RunOutcome`](crate::events::RunOutcome) that says why.
     pub async fn chat(&self, prompt: &str) -> Result<String> {
-        let request = PromptRequest::new(
-            self.session_id.clone(),
-            vec![ContentBlock::Text(TextContent::new(prompt))],
-        );
-        self.agent
-            .prompt(request)
-            .await
-            .map_err(|e| anyhow!(e.to_string()))?;
-        let history = self
-            .agent
-            .config
-            .provider
-            .history_store()
-            .get_history(&self.session_id)
-            .await
-            .map_err(|e| anyhow!(e.to_string()))?;
-        latest_assistant_message(&history).ok_or_else(|| anyhow!("No assistant response found"))
+        super::utils::chat(&self.agent, &self.session_id, prompt).await
     }
 
     pub async fn runtime_state(&self) -> Result<crate::agent::messages::SessionRuntimeStatus> {

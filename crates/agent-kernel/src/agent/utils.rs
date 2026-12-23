@@ -2,8 +2,6 @@
 
 use crate::acp::protocol::{ContentBlock, EmbeddedResourceResource, ToolCallLocation};
 use log::warn;
-use querymt::chat::ChatRole;
-use querymt_agent_core::model::{AgentMessage, MessagePart};
 // Kept for the `querymt_agent::agent::utils` path.
 pub use querymt_agent_core::prompt_text::{
     format_prompt_user_text_only, render_prompt_for_display, truncate_to_bytes,
@@ -148,10 +146,9 @@ pub mod genai {
     use opentelemetry::{Array, Value, trace::Status};
     use querymt::chat::{ChatMessage, ChatOutput, ChatOutputStatus, ChatRole, FinishReason};
     use querymt::error::LLMError;
+    use querymt_agent_core::model::{AgentMessage, MessagePart};
     use tracing::Span;
     use tracing_opentelemetry::OpenTelemetrySpanExt;
-
-    use querymt_agent_core::model::{AgentMessage, MessagePart};
 
     pub(crate) fn agent_id(span: &Span, id: Option<&str>) {
         if let Some(id) = id.filter(|id| !id.trim().is_empty()) {
@@ -831,25 +828,6 @@ pub fn u32_from_usize(value: usize, field_name: &str, session_id: Option<&str>) 
             u32::MAX
         }
     }
-}
-
-#[doc(hidden)]
-pub fn latest_assistant_message(messages: &[AgentMessage]) -> Option<String> {
-    messages
-        .iter()
-        .rev()
-        .find(|msg| msg.role == ChatRole::Assistant)
-        .map(|msg| {
-            msg.parts
-                .iter()
-                .filter_map(|part| match part {
-                    MessagePart::Text { content } => Some(content.clone()),
-                    MessagePart::Prompt { blocks } => Some(render_prompt_for_display(blocks)),
-                    _ => None,
-                })
-                .collect::<Vec<_>>()
-                .join("")
-        })
 }
 
 #[cfg(test)]

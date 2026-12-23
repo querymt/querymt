@@ -151,6 +151,7 @@ async fn lifecycle_order_of_the_default_composition() {
             "member skills",
             "schedules",
             "member middleware",
+            "member hooks",
             "members",
         ],
         "recorded start order; the stop order is the reverse"

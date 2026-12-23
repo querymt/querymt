@@ -5,7 +5,7 @@
 //! RPC message handling.
 
 use crate::snapshot_view::LoadSnapshotView;
-use querymt_agent_core::events::{AgentEvent, AgentEventKind, EventEnvelope};
+use querymt_agent_core::events::{AgentEvent, AgentEventKind, EventEnvelope, RunOutcome};
 use querymt_agent_core::replay::{
     CompactionIds, delegation_stage_update, is_todo_write_tool, pending_delegation_stage,
     stored_summary_updates, subagent_update_from_snapshot, todo_plan_of,
@@ -18,14 +18,13 @@ use querymt_agent_kernel::acp::protocol::{
     ElicitationFormMode, ElicitationSchema, ElicitationSessionScope, Error, MaybeUndefined,
     MessageId, Notice, NoticeSeverity, Plan, PlanEntry, PlanId, PlanRemoved,
     RequestPermissionOutcome, SessionId, SessionInfoUpdate, SessionModeId, SessionUpdate,
-    TextContent, ToolCallContent, ToolCallId, ToolCallStatus, ToolCallUpdate, ToolCallUpdateFields,
-    UsageUpdate,
+    StopReason, TextContent, ToolCallContent, ToolCallId, ToolCallStatus, ToolCallUpdate,
+    ToolCallUpdateFields, UsageUpdate,
 };
 use querymt_agent_kernel::agent::AgentRuntime as AgentHandle;
 use querymt_agent_kernel::send_agent::SendAgent;
 use querymt_agent_kernel::session::config_projection::SessionConfigProjection;
 use querymt_agent_kernel::session::domain::ForkOrigin;
-use querymt_agent_protocol_types::session::state_update::stop_reason_for_outcome;
 pub use querymt_agent_protocol_types::session::state_update::{
     SESSION_STATE_UPDATE_METHOD, SessionStateUpdate,
 };
@@ -1257,7 +1256,7 @@ fn stop_notice_title(stop_type: querymt_agent_core::events::StopType) -> &'stati
         StopType::TurnLimit => "Turn limit reached",
         StopType::PriceLimit => "Cost limit reached",
         StopType::ContextThreshold => "Context limit reached",
-        StopType::ContentFilter => "Response blocked by content filter",
+        StopType::ContentFilter => "Request declined",
         StopType::DelegationBlocked => "Delegation blocked",
         StopType::Other => "Run stopped",
     }
@@ -2434,11 +2433,11 @@ impl AcpLiveEventTranslator {
                     return None;
                 }
                 self.runs.remove(session_id);
-                Some(SessionStateUpdate::idle(
-                    session_id,
-                    run_id,
-                    stop_reason_for_outcome(outcome, *stop_type),
-                ))
+                // An outcome of a newer build still ends the turn.
+                let stop_reason = RunOutcome::from_run_completed(outcome, *stop_type, None)
+                    .as_ref()
+                    .map_or(StopReason::EndTurn, StopReason::from);
+                Some(SessionStateUpdate::idle(session_id, run_id, stop_reason))
             }
             AgentEventKind::PermissionRequested { permission_id, .. } => {
                 self.begin_wait(session_id, permission_id)

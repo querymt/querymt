@@ -640,6 +640,68 @@ fn summary_and_stop_hooks(summary: &str, marker: &std::path::Path) -> Stages {
     })
 }
 
+/// run-history-consistency / A declined turn is left out of later requests.
+///
+/// The second run writes a file and is then declined. The next request holds
+/// the first run and the new prompt, and only names the file. The stored
+/// transcript keeps the declined turn.
+#[tokio::test]
+async fn declined_turn_is_left_out_of_the_next_request() {
+    let provider = ScriptedProvider::new(false, |index| match index {
+        1 => write_call(1, 10),
+        2 => ChatOutput {
+            finish_reason: Some(FinishReason::ContentFilter),
+            ..done_saying("partial answer", 10)
+        },
+        _ => done(10),
+    });
+    let run = Run::new(provider, Setup::default()).await;
+
+    run.prompt("first question").await;
+    run.prompt("forbidden question").await;
+    run.prompt("third question").await;
+
+    let seen = run.provider.seen();
+    assert!(text_of(&seen[2].messages).contains("forbidden question"));
+    let next = text_of(&seen[3].messages);
+    for kept in ["first question", "third question", "step-1.txt"] {
+        assert!(next.contains(kept), "{kept}: {next}");
+    }
+    for dropped in ["forbidden question", "partial answer", "write-1"] {
+        assert!(!next.contains(dropped), "{dropped}: {next}");
+    }
+    run.assert_matches_a_reload(4);
+
+    let stored = serde_json::to_string(&run.stored().await).unwrap();
+    assert!(stored.contains("forbidden question"));
+    assert!(stored.contains("partial answer"));
+    assert!(!stored.contains("declined_turn"), "the note is not stored");
+}
+
+/// A declined turn is only left out of requests: undo still finds its prompt
+/// and takes back the files it changed.
+#[tokio::test]
+async fn declined_turn_can_be_undone() {
+    let provider = ScriptedProvider::new(false, |index| match index {
+        0 => write_call(1, 10),
+        _ => ChatOutput {
+            finish_reason: Some(FinishReason::ContentFilter),
+            ..done_saying("", 10)
+        },
+    });
+    let run = Run::new(provider, Setup::default()).await;
+    run.prompt("forbidden question").await;
+
+    let file = run.fixture.worktree.path().join("step-1.txt");
+    assert!(file.exists());
+    let prompt = run.stored().await[0].id.clone();
+    run.fixture
+        .undo(&run.session, &prompt)
+        .await
+        .expect("the declined prompt is an undo target");
+    assert!(!file.exists());
+}
+
 /// run-history-consistency / Stop-hook continuation survives a compaction
 /// that the last reply's usage causes.
 ///

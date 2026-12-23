@@ -312,6 +312,12 @@ pub struct Turn {
     pub request_overrides: GenerationOptions,
     /// Options the most recent model request was sent with.
     pub last_applied: GenerationOptions,
+    /// The text of the run's most recent model reply, without reasoning or
+    /// tool calls; empty when it has none or there was no reply yet. Every
+    /// reply counts, also one that middleware discards to retry the request.
+    /// Kept apart from `history`: a cut-off reply that is only reasoning is
+    /// never stored, and the newest stored message is then an older one.
+    pub(crate) last_reply_text: String,
     /// The waits a steer parked: one set for each waiter, reconciled before
     /// each request and waited for again at run end.
     pub waits: Vec<OpenWait>,
@@ -372,6 +378,7 @@ impl Turn {
             pending_notices: Vec::new(),
             request_overrides: GenerationOptions::NONE,
             last_applied: GenerationOptions::NONE,
+            last_reply_text: String::new(),
             waits: Vec::new(),
             run_end_wait: false,
             delivery_budget: None,

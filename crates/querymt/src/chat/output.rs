@@ -280,6 +280,18 @@ impl ChatOutput {
         (!text.is_empty()).then_some(text)
     }
 
+    /// The provider's explanation of a declined request: the output's refusal
+    /// parts. `None` when there is none, which does not mean the request was
+    /// accepted: [`FinishReason::ContentFilter`] says that it was declined.
+    pub fn refusal(&self) -> Option<String> {
+        let text: String = self
+            .items
+            .iter()
+            .flat_map(ChatOutputItem::refusals)
+            .collect();
+        (!text.is_empty()).then_some(text)
+    }
+
     /// Concatenate visible reasoning while leaving encrypted continuation separate.
     pub fn thinking(&self) -> Option<String> {
         let parts: Vec<&str> = self
@@ -348,6 +360,37 @@ impl ChatOutput {
         self.status == Some(ChatOutputStatus::Completed)
     }
 
+    /// Whether the provider says it failed to produce this reply. Nothing in
+    /// such a reply is to be used, whatever status came with it.
+    pub fn is_failed(&self) -> bool {
+        self.status == Some(ChatOutputStatus::Failed)
+            || self.finish_reason == Some(FinishReason::Error)
+    }
+
+    /// Whether the model came to the end of this reply: it was not cut off,
+    /// declined, broken off or failed. Also true when the provider does not
+    /// say how the reply ended.
+    pub fn finished_normally(&self) -> bool {
+        matches!(self.status, None | Some(ChatOutputStatus::Completed))
+            && !matches!(
+                self.finish_reason,
+                Some(
+                    FinishReason::Length
+                        | FinishReason::ContentFilter
+                        | FinishReason::Error
+                        | FinishReason::Other
+                )
+            )
+    }
+
+    /// Whether this reply is a whole answer: it finished normally and asks for
+    /// no tool call.
+    pub fn is_final_answer(&self) -> bool {
+        self.finished_normally()
+            && self.finish_reason != Some(FinishReason::ToolCalls)
+            && self.function_calls().next().is_none()
+    }
+
     /// Whether this output retains semantics a legacy boundary cannot preserve.
     pub fn requires_item_aware_fidelity(&self) -> bool {
         self.items.iter().any(ChatOutputItem::is_native)
@@ -370,9 +413,12 @@ impl ChatOutput {
         (!calls.is_empty()).then_some(calls)
     }
 
-    /// Return executable calls only after successful response-level validation.
+    /// Return executable calls only after successful response-level validation:
+    /// the response completed and [finished normally](Self::finished_normally).
     pub fn executable_tool_calls(&self) -> Option<Vec<ToolCall>> {
-        self.is_successful().then(|| self.tool_calls()).flatten()
+        (self.is_successful() && self.finished_normally())
+            .then(|| self.tool_calls())
+            .flatten()
     }
 
     /// Consume this output and remove origin-scoped continuation while retaining
@@ -665,6 +711,35 @@ pub enum ChatOutputItem {
 }
 
 impl ChatOutputItem {
+    /// An assistant message holding a provider's explanation of a refusal.
+    pub fn refusal(explanation: impl Into<String>) -> Self {
+        Self::Message(ChatMessageItem {
+            id: None,
+            role: ChatRole::Assistant,
+            phase: None,
+            status: None,
+            parts: vec![ChatMessagePart::Refusal {
+                refusal: explanation.into(),
+                extensions: Extensions::new(),
+            }],
+            extensions: Extensions::new(),
+        })
+    }
+
+    /// The texts of this item's non-empty refusal parts.
+    pub fn refusals(&self) -> impl Iterator<Item = &str> {
+        let parts = match self {
+            Self::Message(message) => message.parts.as_slice(),
+            _ => &[],
+        };
+        parts.iter().filter_map(|part| match part {
+            ChatMessagePart::Refusal { refusal, .. } if !refusal.is_empty() => {
+                Some(refusal.as_str())
+            }
+            _ => None,
+        })
+    }
+
     /// Whether this item retains native provider semantics (identity, opaque
     /// state, or continuation) that a plain portable projection would lose.
     ///
@@ -1790,6 +1865,47 @@ mod tests {
 
         output.status = Some(ChatOutputStatus::Completed);
         assert_eq!(output.executable_tool_calls().unwrap().len(), 1);
+    }
+
+    #[test]
+    fn finish_reason_decides_what_a_completed_reply_is_good_for() {
+        use FinishReason::{ContentFilter, Error, Length, Other, Stop, ToolCalls, Unknown};
+        let call = ToolCall {
+            id: "call_1".into(),
+            call_type: "function".into(),
+            function: FunctionCall {
+                name: "lookup".into(),
+                arguments: "{}".into(),
+            },
+        };
+        // (reason, its calls may run, its text is a whole answer)
+        for (reason, runs, answers) in [
+            (Stop, true, true),
+            (Unknown, true, true),
+            (ToolCalls, true, false),
+            (Length, false, false),
+            (ContentFilter, false, false),
+            (Other, false, false),
+            (Error, false, false),
+        ] {
+            let text = Some("text".to_string());
+            let answer = ChatOutput::from_projections(None, text.clone(), None, None, Some(reason));
+            assert_eq!(answer.is_final_answer(), answers, "{reason:?}");
+            assert_eq!(answer.is_failed(), reason == Error, "{reason:?}");
+
+            let calls = Some(vec![call.clone()]);
+            let calling = ChatOutput::from_projections(None, text, calls, None, Some(reason));
+            assert_eq!(
+                calling.executable_tool_calls().is_some(),
+                runs,
+                "{reason:?}"
+            );
+            assert!(!calling.is_final_answer(), "{reason:?}");
+        }
+        // Some providers say nothing about how a reply ended.
+        let silent = ChatOutput::from_projections(None, Some("text".into()), None, None, None);
+        assert_eq!(silent.status, None);
+        assert!(silent.finished_normally() && silent.is_final_answer());
     }
 
     #[test]

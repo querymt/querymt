@@ -187,7 +187,7 @@ cargo run --example qmtcode --profile default
 **Available embedded profiles:**
 - `default` - Default single coder configuration
 - `coder_delegate` - Coder with delegation support
-- `coder-team` - (qmtcode only) Orchestrator with an isolated `coder`, a `reviewer` that takes over the coder's worktree by handoff, and a read-only `explorer`; the first merge asks you, and "Allow for this session" lets later merges proceed (see [Examples](examples.md#coder_teamtoml-orchestrator-coder-and-reviewer-in-one-worktree))
+- `coder-team` - (qmtcode only) Orchestrator with an isolated `coder`, a `reviewer` that takes over the coder's worktree by handoff, a read-only `arbiter` that rules on the decisions a review leaves open (only what it escalates reaches you, in one batch), and a read-only `explorer`; its prompt ends every run with a `STATUS:` line; the first merge asks you, and "Allow for this session" lets later merges proceed (see [Examples](examples.md#coder_teamtoml-orchestrator-coder-and-reviewer-in-one-worktree))
 
 ### Catalog Resolution Order
 

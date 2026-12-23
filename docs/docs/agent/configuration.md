@@ -464,7 +464,24 @@ tools = ["edit", "write_file", "shell", "read_tool"]
 
 An unknown key in any of these tables, an invalid value, a duplicate delegate `id`, a delegate with `peer` while `[mesh]` is not enabled, a delegate with `isolation = "isolated"` while `[agent.workspace] enabled` is false, and a delegate whose `tools` list selects a `repo_knowledge_*` tool while `[agent.repository_knowledge] enabled` is not `true` all fail loading with an error naming the key or delegate. The `[quorum]` shape fails the same way for `[quorum.repository_knowledge] enabled`.
 
-A delegate takes `id`, `provider`, `model`, `api_key`, `description`, `capabilities`, `tools`, `mode`, `system`, `parameters`, `mcp`, `middleware`, `execution`, `skills`, `permissions`, `peer`, `isolation`, `vars` and `repository_knowledge`. `system` file references resolve against the configuration file's directory.
+A delegate takes `id`, `provider`, `model`, `api_key`, `description`, `capabilities`, `tools`, `mode`, `system`, `parameters`, `mcp`, `middleware`, `execution`, `skills`, `permissions`, `hooks`, `peer`, `isolation`, `vars` and `repository_knowledge`. `system` file references resolve against the configuration file's directory.
+
+`hooks` has the same keys and validation as `[agent.hooks]` (see [Hooks](hooks.md#delegate-hooks)); an invalid entry fails loading with an error naming the delegate. Every session of the delegate runs them, in the session's working directory, so an isolated delegate's hooks run in its worktree. A delegate does not run the root's `[agent.hooks]`, and a delegate without `hooks` runs none. `querymt/agents/add` refuses `hooks`:
+
+```toml
+[[delegates]]
+id = "coder"
+provider = "anthropic"
+model = "claude-sonnet-4-5"
+tools = ["shell", "edit"]
+
+[[delegates.hooks.pre_tool_use]]
+matcher = "^shell$"
+
+[[delegates.hooks.pre_tool_use.hooks]]
+type = "command"
+command = "sh \"$QMT_PROFILE_DIR/hooks/check-shell.sh\""
+```
 
 `repo_knowledge_query`, `repo_knowledge_get`, `repo_knowledge_list` and `repo_knowledge_stats` are valid in a delegate's `tools` when repository knowledge is enabled for the runtime (see [Repository Knowledge](repository_knowledge.md#delegates)). The optional `[delegates.repository_knowledge.delivery]` table overrides the automatic delivery of `[agent.repository_knowledge.delivery]` (`[quorum.repository_knowledge.delivery]` in a `[quorum]` configuration) for that delegate:
 
@@ -898,7 +915,7 @@ See the `examples/confs/` directory for complete examples:
 - `coder_agent.toml` - Coder agent with full features
 - `multi_agent.toml` - Agent with delegates
 - `coder_delegate.toml`, `learning_pair.toml` - Agent with delegates, a delegation summary and workspace notes
-- `coder_team.toml` - Orchestrator with an isolated coder, a reviewer that takes over the coder's worktree (`handoff_from`) and a read-only explorer
+- `coder_team.toml` - Orchestrator with an isolated coder, a reviewer that takes over the coder's worktree (`handoff_from`), a read-only arbiter and a read-only explorer
 
 ## Profiles Configuration
 
@@ -1070,6 +1087,9 @@ integer sent as a string (`"466, "`), a single string where an array of strings 
 expected, and a single edit or replacement sent without its `edits` / `replacements`
 array. Broken JSON, string-typed content (such as edit text that happens to contain
 JSON) and union-typed values are never modified.
+
+`search_text` and `glob` refuse a `path` that is the filesystem root (`/`), unless
+it is the working directory: such a search walks the whole disk.
 
 `search_text.exclude` accepts either one glob string or an array of globs. A
 `question` header longer than 12 characters is accepted and shortened to its first 12

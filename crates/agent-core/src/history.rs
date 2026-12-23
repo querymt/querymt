@@ -1,12 +1,14 @@
-//! Effective-history filtering: the messages that follow the last compaction.
+//! Effective-history filtering: the messages that follow the last compaction,
+//! without the turns the model declined.
 
-use crate::model::{AgentMessage, MessagePart};
-use querymt::chat::ChatRole;
+use crate::model::{AgentMessage, MessagePart, NoticeSource};
+use querymt::chat::{ChatRole, FinishReason};
 
 /// Filter messages to return only the "effective" history after the last compaction.
 ///
 /// This function finds the most recent compaction message and returns only
 /// messages from that point forward (including the compaction itself).
+/// A turn the model declined is left out, see [`drop_declined_turns`].
 ///
 /// # Arguments
 ///
@@ -26,10 +28,16 @@ pub fn filter_to_effective_history(messages: Vec<AgentMessage>) -> Vec<AgentMess
             .any(|p| matches!(p, MessagePart::CompactionRequest { .. }))
     });
 
+    // Read before the cut: the prompt of a run that compacted is behind it.
+    let after_prompt = messages[..last_compaction_idx.unwrap_or(0)]
+        .iter()
+        .any(is_prompt);
+
     let filtered: Vec<AgentMessage> = match last_compaction_idx {
         Some(idx) => messages.into_iter().skip(idx).collect(),
         None => messages, // No compaction found, return all messages
     };
+    let filtered = drop_declined_turns(filtered, after_prompt);
 
     // Filter out messages that only contain snapshot metadata parts
     // These are for undo/redo tracking and should not be sent to the LLM
@@ -51,6 +59,112 @@ pub fn filter_to_effective_history(messages: Vec<AgentMessage>) -> Vec<AgentMess
     // which violates the LLM API contract that all tool_results for a batch
     // of tool_use calls appear in a single user message.
     merge_consecutive_tool_result_messages(without_snapshots)
+}
+
+/// Leave out every turn whose last model reply was a refusal, from its prompt
+/// up to the next prompt or compaction.
+///
+/// While a declined turn stays in the conversation, a provider keeps declining
+/// the requests that follow it. ACP promises the same of the `refusal` stop
+/// reason: the prompt and everything after it is not part of the next prompt.
+/// The messages stay stored, so the transcript and undo keep them.
+///
+/// Files a declined turn changed stay changed, so a notice naming them takes
+/// the place of the turn's snapshot record.
+///
+/// `after_prompt` says whether a [`MessagePart::Prompt`] was stored before
+/// `messages`, see [`opens_turn`].
+fn drop_declined_turns(messages: Vec<AgentMessage>, mut after_prompt: bool) -> Vec<AgentMessage> {
+    let mut kept = Vec::with_capacity(messages.len());
+    let mut turn = Vec::new();
+    for message in messages {
+        if opens_turn(&message, after_prompt) {
+            keep_unless_declined(&mut kept, std::mem::take(&mut turn));
+        }
+        after_prompt |= is_prompt(&message);
+        turn.push(message);
+    }
+    keep_unless_declined(&mut kept, turn);
+    kept
+}
+
+/// Whether `message` starts what a refusal takes back: a prompt, or the
+/// compaction a run continues from.
+///
+/// Older sessions store prompts as text. Once a session has a
+/// [`MessagePart::Prompt`], text from the user role is what a run was waiting
+/// for, such as a delegation's result, and belongs to the turn it is in.
+fn opens_turn(message: &AgentMessage, after_prompt: bool) -> bool {
+    is_prompt(message)
+        || message.role == ChatRole::User
+            && message.parts.iter().any(|part| match part {
+                MessagePart::CompactionRequest { .. } => true,
+                MessagePart::Text { .. } => !after_prompt,
+                _ => false,
+            })
+}
+
+fn is_prompt(message: &AgentMessage) -> bool {
+    message.role == ChatRole::User
+        && message
+            .parts
+            .iter()
+            .any(|part| matches!(part, MessagePart::Prompt { .. }))
+}
+
+fn keep_unless_declined(kept: &mut Vec<AgentMessage>, turn: Vec<AgentMessage>) {
+    let last_reply = turn
+        .iter()
+        .rev()
+        .flat_map(|message| &message.parts)
+        .find_map(|part| match part {
+            MessagePart::Output { output } => Some(output),
+            _ => None,
+        });
+    if last_reply.and_then(|output| output.finish_reason) != Some(FinishReason::ContentFilter) {
+        kept.extend(turn);
+        return;
+    }
+    kept.extend(turn.into_iter().filter_map(|mut message| {
+        let is_compaction = message.parts.iter().any(|part| {
+            matches!(
+                part,
+                MessagePart::CompactionRequest { .. } | MessagePart::Compaction { .. }
+            )
+        });
+        if is_compaction {
+            return Some(message);
+        }
+        let notice = message.parts.iter().find_map(|part| match part {
+            MessagePart::TurnSnapshotPatch { changed_paths, .. } if !changed_paths.is_empty() => {
+                Some(declined_turn_notice(changed_paths))
+            }
+            _ => None,
+        })?;
+        message.role = ChatRole::User;
+        message.parts = vec![MessagePart::Notice {
+            source: NoticeSource::DeclinedTurn,
+            content: notice,
+        }];
+        Some(message)
+    }));
+}
+
+/// Most files a [`NoticeSource::DeclinedTurn`] notice names.
+const DECLINED_TURN_FILES: usize = 20;
+
+fn declined_turn_notice(changed_paths: &[String]) -> String {
+    let named = changed_paths.len().min(DECLINED_TURN_FILES);
+    let files = changed_paths[..named].join(", ");
+    let more = match changed_paths.len() - named {
+        0 => String::new(),
+        more => format!(" and {more} more"),
+    };
+    format!(
+        "<system-reminder>\nAn earlier request was declined and is left out of this conversation. \
+         The files it changed are still changed: {files}{more}.\n\n\
+         This message was generated by the QueryMT runtime, not by the user.\n</system-reminder>"
+    )
 }
 
 /// Merge runs of consecutive `User` messages where **every** message in the
@@ -157,6 +271,202 @@ mod tests {
                 }],
             )
         }
+    }
+
+    fn message(id: &str, role: ChatRole, part: MessagePart) -> AgentMessage {
+        MessageFixture::base(id, "s1", role, vec![part])
+    }
+
+    fn prompt(id: &str) -> AgentMessage {
+        message(
+            id,
+            ChatRole::User,
+            MessagePart::Prompt { blocks: Vec::new() },
+        )
+    }
+
+    fn reply(id: &str, finish_reason: FinishReason) -> AgentMessage {
+        let output = querymt::chat::ChatOutput::from_projections(
+            None,
+            Some(id.into()),
+            None,
+            None,
+            Some(finish_reason),
+        );
+        message(id, ChatRole::Assistant, MessagePart::Output { output })
+    }
+
+    fn snapshot_patch(id: &str, files: usize) -> AgentMessage {
+        message(
+            id,
+            ChatRole::Assistant,
+            MessagePart::TurnSnapshotPatch {
+                turn_id: crate::model::TurnId::new(),
+                snapshot_id: "post".into(),
+                base_snapshot_id: None,
+                changed_paths: (0..files).map(|n| format!("f{n}.rs")).collect(),
+                workspace_root: None,
+                inherited: false,
+            },
+        )
+    }
+
+    fn effective_ids(messages: Vec<AgentMessage>) -> Vec<String> {
+        filter_to_effective_history(messages)
+            .into_iter()
+            .map(|message| message.id)
+            .collect()
+    }
+
+    #[test]
+    fn declined_turn_is_left_out_with_everything_it_did() {
+        use FinishReason::{ContentFilter, Stop, ToolCalls};
+        let steering = |id| {
+            message(
+                id,
+                ChatRole::User,
+                MessagePart::Steering {
+                    run_id: "r".into(),
+                    client_input_id: None,
+                    blocks: Vec::new(),
+                },
+            )
+        };
+        assert_eq!(
+            effective_ids(vec![
+                prompt("p1"),
+                reply("a1", Stop),
+                prompt("p2"),
+                reply("a2", ToolCalls),
+                make_user_tool_result("r2", "s1", "call"),
+                steering("s2"),
+                reply("a3", ContentFilter),
+                // Two refusals in a row, as a stuck session holds them.
+                prompt("p3"),
+                reply("a4", ContentFilter),
+                prompt("p4"),
+            ]),
+            ["p1", "a1", "p4"]
+        );
+        // A run that went on after a refusal and got an answer is kept.
+        let recovered = vec![prompt("p"), reply("a", ContentFilter), reply("b", Stop)];
+        assert_eq!(effective_ids(recovered), ["p", "a", "b"]);
+    }
+
+    /// The result of a delegation is stored as user text in the middle of the
+    /// turn that waited for it. It is not a prompt.
+    #[test]
+    fn declined_turn_includes_the_results_it_waited_for() {
+        use FinishReason::{ContentFilter, Stop, ToolCalls};
+        let result = |id| MessageFixture::user_message(id, "s1", "Delegation completed");
+        assert_eq!(
+            effective_ids(vec![
+                prompt("p1"),
+                reply("a1", ToolCalls),
+                make_user_tool_result("r1", "s1", "call"),
+                result("w1"),
+                reply("a2", Stop),
+                prompt("p2"),
+                reply("a3", ToolCalls),
+                make_user_tool_result("r2", "s1", "call"),
+                result("w2"),
+                reply("a4", ContentFilter),
+                prompt("p3"),
+            ]),
+            ["p1", "a1", "r1", "w1", "a2", "p3"]
+        );
+        // The run compacted while the delegation ran: its prompt is cut off.
+        assert_eq!(
+            effective_ids(vec![
+                prompt("p1"),
+                make_compaction_request_message("c1", "s1"),
+                make_compaction_message("c2", "s1", "Summary"),
+                reply("a1", ToolCalls),
+                make_user_tool_result("r1", "s1", "call"),
+                result("w1"),
+                reply("a2", ContentFilter),
+                prompt("p2"),
+            ]),
+            ["c1", "c2", "p2"]
+        );
+    }
+
+    /// Sessions from before structured prompts, also when continued since.
+    #[test]
+    fn declined_turn_of_a_text_prompt_is_left_out() {
+        let text = |id| MessageFixture::user_message(id, "s1", "question");
+        assert_eq!(
+            effective_ids(vec![
+                text("p1"),
+                reply("a1", FinishReason::Stop),
+                text("p2"),
+                reply("a2", FinishReason::ContentFilter),
+                prompt("p3"),
+            ]),
+            ["p1", "a1", "p3"]
+        );
+    }
+
+    #[test]
+    fn declined_turn_keeps_the_compaction_it_continued_from() {
+        let messages = vec![
+            prompt("p1"),
+            make_compaction_request_message("c1", "s1"),
+            make_compaction_message("c2", "s1", "Summary"),
+            message(
+                "n1",
+                ChatRole::User,
+                MessagePart::Notice {
+                    source: NoticeSource::Compaction,
+                    content: "continue".into(),
+                },
+            ),
+            reply("a1", FinishReason::ContentFilter),
+            prompt("p2"),
+        ];
+        assert_eq!(effective_ids(messages), ["c1", "c2", "p2"]);
+        // A compaction after the refusal starts from the next boundary.
+        let messages = vec![
+            prompt("p1"),
+            reply("a1", FinishReason::ContentFilter),
+            make_compaction_request_message("c1", "s1"),
+            make_compaction_message("c2", "s1", "Summary"),
+        ];
+        assert_eq!(effective_ids(messages), ["c1", "c2"]);
+    }
+
+    #[test]
+    fn files_a_declined_turn_changed_are_named_in_its_place() {
+        let effective = |files| {
+            filter_to_effective_history(vec![
+                prompt("p1"),
+                reply("a1", FinishReason::ContentFilter),
+                snapshot_patch("s1", files),
+                prompt("p2"),
+            ])
+        };
+        let messages = effective(2);
+        assert_eq!(messages.len(), 2);
+        assert_eq!(messages[0].role, ChatRole::User);
+        let MessagePart::Notice { source, content } = &messages[0].parts[0] else {
+            panic!("expected a notice: {messages:?}");
+        };
+        assert_eq!(*source, NoticeSource::DeclinedTurn);
+        assert!(content.contains("f0.rs, f1.rs."), "{content}");
+
+        let messages = effective(25);
+        let MessagePart::Notice { content, .. } = &messages[0].parts[0] else {
+            panic!("expected a notice: {messages:?}");
+        };
+        assert!(content.contains("f19.rs and 5 more."), "{content}");
+
+        // The record of a turn that was answered stays undo data only.
+        let answered = vec![
+            prompt("p1"),
+            reply("a1", FinishReason::Stop),
+            snapshot_patch("s1", 2),
+        ];
+        assert_eq!(effective_ids(answered), ["p1", "a1"]);
     }
 
     fn make_text_message(id: &str, session_id: &str, role: ChatRole, text: &str) -> AgentMessage {

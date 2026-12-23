@@ -3353,6 +3353,12 @@ async fn prompt_response_waits_for_updates_and_is_released_on_connection_close()
         "the internal event tip never reaches the client: {message}"
     );
     assert!(
+        message["result"]["_meta"]["querymt"]
+            .get("runOutcome")
+            .is_none(),
+        "nor does the run outcome: {message}"
+    );
+    assert!(
         message["result"]["_meta"]["querymt"]["messageId"].is_string(),
         "the response names the inserted message: {message}"
     );

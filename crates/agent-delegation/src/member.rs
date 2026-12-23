@@ -46,6 +46,9 @@ impl MemberSpec {
     ///   declares template variables, so a client can neither make the
     ///   runtime read a file, an environment variable or a command's output
     ///   on its behalf nor declare a var of its own.
+    /// - `hooks`: they run commands on the host, so only a configuration the
+    ///   user chose may declare them. Hooks that are off or empty are no
+    ///   hooks and are accepted.
     ///
     /// `${VAR}` in `api_key` is not expanded for such input, so a client
     /// cannot send an environment secret to an endpoint it chose.
@@ -59,6 +62,11 @@ impl MemberSpec {
             && !delegate.vars.is_empty()
         {
             return Err(RosterError::VarsNotAccepted { id: id.clone() });
+        }
+        if let Self::Local(delegate) = self
+            && delegate.hooks.is_active()
+        {
+            return Err(RosterError::HooksUnsupported);
         }
         Ok(())
     }

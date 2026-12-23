@@ -491,6 +491,105 @@ system = ["You are a test agent"]
 }
 
 #[tokio::test]
+async fn delegate_hooks_load() {
+    let inline = r#"
+[agent]
+provider = "test"
+model = "test-model"
+tools = []
+
+[[delegates]]
+id = "coder"
+provider = "test"
+model = "test-model"
+
+[[delegates.hooks.pre_tool_use]]
+matcher = "^shell$"
+
+[[delegates.hooks.pre_tool_use.hooks]]
+type = "command"
+command = "printf '{}'"
+"#;
+
+    let cfg = load_config(ConfigSource::Toml(inline.to_string()))
+        .await
+        .expect("a delegate with a valid hook should load");
+
+    let Config::Single(single) = cfg else {
+        panic!("expected single-agent config");
+    };
+    let groups = &single.delegates[0].hooks.pre_tool_use;
+    assert_eq!(groups.len(), 1);
+    assert_eq!(groups[0].matcher.as_deref(), Some("^shell$"));
+    assert_eq!(groups[0].hooks.len(), 1);
+    assert!(
+        single.agent.hooks.pre_tool_use.is_empty(),
+        "a delegate's hooks are not the root's"
+    );
+}
+
+#[tokio::test]
+async fn invalid_delegate_hook_is_rejected() {
+    let inline = r#"
+[agent]
+provider = "test"
+model = "test-model"
+tools = []
+
+[[delegates]]
+id = "coder"
+provider = "test"
+model = "test-model"
+
+[[delegates.hooks.pre_tool_use]]
+matcher = "("
+
+[[delegates.hooks.pre_tool_use.hooks]]
+type = "command"
+command = "true"
+"#;
+
+    let err = load_config(ConfigSource::Toml(inline.to_string()))
+        .await
+        .expect_err("an invalid matcher regex must fail the load");
+    let msg = err.to_string();
+    assert!(msg.contains("coder"), "error names the delegate: {msg}");
+    assert!(msg.contains('('), "error names the matcher: {msg}");
+    assert!(msg.contains("matcher"), "error names the matcher: {msg}");
+}
+
+#[tokio::test]
+async fn delegate_hooks_default_to_none() {
+    let inline = r#"
+[agent]
+provider = "test"
+model = "test-model"
+tools = []
+
+[[delegates]]
+id = "explorer"
+provider = "test"
+model = "test-model"
+"#;
+
+    let cfg = load_config(ConfigSource::Toml(inline.to_string()))
+        .await
+        .expect("a delegate without hooks should load");
+
+    let Config::Single(single) = cfg else {
+        panic!("expected single-agent config");
+    };
+    assert!(!single.delegates[0].hooks.is_active());
+    let spec = crate::config::MemberBuildSpec::from_delegate_config(
+        single.delegates[0].clone(),
+        &[],
+        &std::collections::HashSet::new(),
+    )
+    .expect("lowered");
+    assert!(!spec.hooks.is_active());
+}
+
+#[tokio::test]
 async fn test_load_config_accepts_parallel_edit_guard_middleware() {
     // Mirrors the example in docs/docs/agent/configuration.md and middleware.md.
     let inline = r#"

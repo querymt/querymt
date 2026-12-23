@@ -544,8 +544,8 @@ agent/messages.rs: const GetRuntimeStatus
 agent/messages.rs: const MAX_EVENT_STREAM_CHUNK_BYTES
 agent/messages.rs: const MAX_EVENT_STREAM_CHUNK_EVENTS
 agent/messages.rs: enum DiscardQueuedInputResult
-agent/messages.rs: field PromptFinished::disposition
 agent/messages.rs: field PromptFinished::generation
+agent/messages.rs: field PromptFinished::outcome
 agent/messages.rs: field PromptFinished::run_id
 agent/messages.rs: field RunPhaseChanged::generation
 agent/messages.rs: field RunPhaseChanged::phase
@@ -871,7 +871,6 @@ agent/undo.rs: struct RedoResult
 agent/undo.rs: struct UndoResult
 agent/utils.rs: fn approximate_token_count
 agent/utils.rs: fn extract_locations
-agent/utils.rs: fn latest_assistant_message
 agent/utils.rs: fn mod genai::chunk_commits_output
 agent/utils.rs: fn mod genai::error
 agent/utils.rs: fn mod genai::finish_reason
@@ -1315,6 +1314,7 @@ extension/hook_stages.rs: field struct SessionStartResult::additional_contexts
 extension/hook_stages.rs: field struct SessionStartResult::notices
 extension/hook_stages.rs: field struct SessionStartResult::stop_reason
 extension/hook_stages.rs: field struct StopRequest::cwd
+extension/hook_stages.rs: field struct StopRequest::last_assistant_message
 extension/hook_stages.rs: field struct StopRequest::model
 extension/hook_stages.rs: field struct StopRequest::permission_mode
 extension/hook_stages.rs: field struct StopRequest::session_id

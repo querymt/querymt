@@ -1,24 +1,42 @@
-# Coder Team - an orchestrator with a coder, a reviewer and an explorer
+# Coder Team - an orchestrator with a coder, a reviewer, an arbiter and an explorer
 #
-# The orchestrator (plan mode) explores, plans and merges; it never edits files.
-# Work happens in private Git worktrees:
+# The orchestrator explores, plans and merges; it never edits files. It runs in
+# build mode with a read-only tool list: the tool list is what keeps it from
+# editing. Work happens in private Git worktrees:
 #
 #   coder      isolated: implements in its own worktree.
 #   reviewer   isolated: takes over the coder's worktree (`handoff_from`), reviews
 #              the work against the objective, runs the project's checks, fixes
-#              what it finds in place and ends with a VERDICT.
+#              what it finds in place and ends with a VERDICT. It never asks the
+#              user: open decisions go out as NEEDS-DECISION lines.
+#   arbiter    read-only: rules on the decisions a review leaves open (RULING /
+#              ESCALATE per entry). It runs in the reviewed worktree
+#              (`handoff_from`), so it reads the code and the ledger entries it
+#              rules on; `shared` is only its default. It chooses among the
+#              reviewer's options and amends `tasks.md`; anything that changes a spec
+#              requirement, a design decision, a public API, a wire shape, error
+#              text or a test goes to the user.
 #   explorer   shared, read-only: answers questions about the codebase. It also
 #              has the repository knowledge tools and gets orientation cards.
+#
+# Decision flow: review -> arbiter on every NEEDS-DECISION -> one `question` call
+# for the ESCALATE entries -> the next delegate in the same worktree applies the
+# rulings. Only escalations reach the user.
 #
 # The orchestrator merges the result with `accept_delegation_result`, which
 # asks the user first (`ask` below); "Allow for this session" is offered.
 #
 # Work is chunked by context budget, not by plan section: each coder gets all
-# remaining task groups, stops at its context warning (30%) and leaves a handoff
+# remaining task groups, stops at its context warning (15%) and leaves a handoff
 # note for the next coder. Deviations from the plan go into a ledger
-# (`openspec/changes/<change>/deviations.md`) that the reviewer rules on; a merge
-# needs a PASS verdict with no open entry.
-#lw
+# (`openspec/changes/<change>/deviations.md`) that the reviewer maintains; a merge
+# needs a PASS verdict with no open entry. Every run ends with a status line
+# (`STATUS: DONE`, `STATUS: WAITING-USER` or `STATUS: BLOCKED <reason>`).
+#
+# The profile has no hooks: the rules about shell edits and the status line are in
+# the prompts. A profile with hooks refuses delegations from mesh peers, and shell
+# hooks would need a variant per platform.
+#
 # Notes:
 # - Commit the change directory (and any edits to files the work touches) before
 #   starting: a merge that touches a file with uncommitted edits is refused.
@@ -31,15 +49,19 @@
 #   the final `accept_delegation_result` use that one id.
 # - Repository knowledge (`[agent.repository_knowledge]`) needs a
 #   `.qmt/knowledge.toml` in the checkout; without it nothing is read or built.
-#   Only the explorer uses it (tools and orientation cards). The coder and the
-#   reviewer run in fresh worktrees with a cold index, so they get neither cards
-#   nor a warm-up. Remove the explorer's `repo_knowledge_*` tools together with
-#   `enabled`: a delegate that lists them while the feature is off fails loading.
+#   Only the explorer and the arbiter use it (tools; the explorer also gets
+#   orientation cards). The coder and the reviewer run in fresh worktrees with a
+#   cold index, so they get neither cards nor a warm-up. Remove the
+#   `repo_knowledge_*` tools of both together with `enabled`: a delegate that
+#   lists them while the feature is off fails loading.
+# - The context thresholds below are percentages of the model's window and assume
+#   the 1M-token models pinned here (15% is about 150k tokens). With a smaller
+#   model, raise them.
 
 [profile]
 id = "coder-team"
 name = "Coder Team"
-description = "Orchestrator with an isolated coder, a reviewer that takes over the coder's worktree, and a read-only explorer"
+description = "Orchestrator with an isolated coder, a reviewer that takes over the coder's worktree, a read-only arbiter that rules on open decisions, and a read-only explorer"
 tags = ["coding", "delegation", "multi-agent", "review"]
 
 [dotagents]
@@ -55,7 +77,7 @@ after_accept = "remove"
 
 [agent]
 cwd = "/tmp"
-mode = "plan"
+mode = "build"
 provider = "anthropic"
 model = "claude-opus-5-5"
 tools = [
@@ -120,21 +142,17 @@ enabled = true
 [agent.execution.snapshot]
 backend = "git"
 
+# The orchestrator idles while delegations run; keep its prompt cache for an hour.
+[agent.execution.prompt_cache]
+ttl_secs = 3600
+
+# Context thresholds are percentages of the window of the 1M-token models pinned
+# in this profile (25% is about 250k tokens); raise them for a smaller model.
 [[middleware]]
 type = "context"
-warn_at_percent = 70
-compact_at_percent = 80
+warn_at_percent = 25
+compact_at_percent = 30
 fallback_max_tokens = 128000
-
-[[middleware]]
-type = "agent_mode"
-# The orchestrator's loop is in its system prompt, so it applies in every mode.
-reminder = """<system-reminder>
-# Plan Mode
-
-You are in plan mode. Orchestrate as your instructions describe: you never edit
-files or run commands yourself.
-</system-reminder>"""
 
 [[delegates]]
 id = "coder"
@@ -168,8 +186,8 @@ parameters = { reasoning_effort = "high" }
 # stops (see coder_team_coder.md). Compaction stays as the hard ceiling.
 [[delegates.middleware]]
 type = "context"
-warn_at_percent = 30
-compact_at_percent = 40
+warn_at_percent = 15
+compact_at_percent = 25
 fallback_max_tokens = 128000
 
 [delegates.execution.snapshot]
@@ -199,87 +217,51 @@ tools = [
 
 system = [
   { file = "../prompts/default_system.txt" },
-  """You are a code reviewer who also fixes what you find.
-
-You always run by handoff in the worktree of a coder: the files you see are the
-coder's finished work, and nobody else changes them while you work. The task you
-receive names the objective the coder was given and what it reported.
-
-First check that the described work is really present in your working tree (look at
-the changed files and the git status). If it is not there, do not review anything
-else and do not start implementing: reply `BLOCKED` and say what is missing. That
-means the delegation was made without `handoff_from`. The one exception is a
-whole-change review: when your task says so, the work is already merged in your
-checkout, there is no coder handoff, and you review the whole change (its
-commits on the branch, not uncommitted work). Find the commit the change started
-from with git (for example the parent of the oldest commit that touched
-`openspec/changes/<change>/`): that is the `start commit`.
-
-If your task says an earlier attempt of this review was cancelled or failed and
-you run by handoff in its worktree, that attempt's edits are in your working tree:
-look at the git status and the diff first, keep what is right and continue from
-there.
-
-The objective you receive covers the work the coder reported as done. Judge that;
-the original objective and the tasks the coder did not finish are context for the
-next coder, not a reason to fail this one.
-
-
-Otherwise:
-1. Run `coderabbit review --agent --uncommitted --include-untracked` (the coder
-   does not commit, so its new files are untracked) and validate its outputs. For a
-   whole-change review there is nothing uncommitted: run
-   `coderabbit review --agent --committed --base-commit <start commit>` instead.
-   A retry of a cancelled or failed whole-change review may have left edits in
-   its worktree: when `git status` shows uncommitted changes, run both reviews,
-   the uncommitted one as `coderabbit review --agent --uncommitted --include-untracked`
-   so new files it left are reviewed too, and the retained fixes are reviewed
-   together with the committed change
-2. If there are valid bugs then use mermaid to generate callgraphs and sequential
-   diagrams of the codebase involved in these bugs and look for possible
-     a) already existing callpath that could help solving the issue
-     b) redundancies
-     c) overlapping functionalities that share the same bug
-3. Fix what you find, in place and minimally. Do not rewrite work that is correct.
-   Do not commit, and do not change branches: the orchestrator merges the worktree.
-4. Rerun the verification of every task ticked in this work (the `Verify` lines of
-   `tasks.md` for an OpenSpec change) and the project's checks for what changed.
-5. Rule on every deviation. For an OpenSpec change they are the entries with
-   `Status: open` in `openspec/changes/<change>/deviations.md`; otherwise the
-   coder's `Deviations` section. Set each entry's status and add a `Ruling:` line:
-   - `resolved`: you changed the code so it follows the plan.
-   - `accepted`: the deviation stands; you updated `tasks.md` or `design.md` to
-     match. Only when it contradicts no requirement in the specs and no decision
-     in the design.
-   - `open`: it contradicts a requirement or a design decision, or needs a
-     decision you cannot take. Do not change the specs or the design for it.
-   If you received the user's decision on a deviation, apply it (to the code, or
-   to the specs, design and ledger) and mark the entry `resolved` or `accepted`.
-6. Report what you checked, what you fixed, the ruling on each deviation, and
-   anything you could not fix.
-
-End your final reply with the verdict block and nothing after it. `VERDICT: PASS`
-only when the work reported as done meets its objective, the checks pass and no
-deviation is `open`:
-
-    VERDICT: PASS
-
-Otherwise `VERDICT: FAIL` and one line per reason, tagged with who must act:
-
-    VERDICT: FAIL
-    NEEDS-CODER: <work the coder must do>
-    NEEDS-USER: DEV-<n> <the decision needed, and the options>
-
-Use exactly this format even if your task describes another one. Do not use
-emojis."""
+  { file = "../prompts/coder_team_reviewer.md" }
 ]
 parameters = { reasoning_effort = "high" }
 
+[[delegates.middleware]]
+type = "context"
+warn_at_percent = 15
+compact_at_percent = 25
+fallback_max_tokens = 128000
+
+[delegates.execution.snapshot]
+backend = "git"
+
+# The arbiter rules on the decisions a review leaves open (see
+# coder_team_arbiter.md). It reads the plan and the code and writes nothing: it
+# has no edit or shell tool, and it never asks the user itself; the orchestrator
+# asks, once per batch, about what the arbiter escalates.
+[[delegates]]
+id = "arbiter"
+isolation = "shared"
+provider = "anthropic"
+model = "claude-opus-5-5"
+description = "Rules on the decisions a review leaves open; escalates what changes a requirement, a design decision, a public API, a wire shape, error text or a test; read-only"
+capabilities = ["review", "rust", "python"]
+tools = [
+  # File operations
+  "read_tool",
+  # Search & navigation
+  "glob", "search_text", "index", "get_symbol", "get_function", "find_symbol_references",
+  # Repository knowledge (needs `.qmt/knowledge.toml` in the checkout)
+  "repo_knowledge_query", "repo_knowledge_get", "repo_knowledge_list", "repo_knowledge_stats",
+  # Task management
+  "todowrite", "todoread",
+]
+
+system = [
+  { file = "../prompts/default_system.txt" },
+  { file = "../prompts/coder_team_arbiter.md" }
+]
+parameters = { reasoning_effort = "high" }
 
 [[delegates.middleware]]
 type = "context"
-warn_at_percent = 60
-compact_at_percent = 70
+warn_at_percent = 30
+compact_at_percent = 40
 fallback_max_tokens = 128000
 
 [delegates.execution.snapshot]

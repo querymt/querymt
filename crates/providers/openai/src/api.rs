@@ -624,6 +624,9 @@ struct OpenAIChatMsg {
     #[serde(default, alias = "reasoning", alias = "reasoning_content")]
     thinking: Option<String>,
     tool_calls: Option<Vec<ToolCall>>,
+    /// Why the model declined the request, instead of an answer.
+    #[serde(default)]
+    refusal: Option<String>,
 }
 
 #[derive(Deserialize, Debug)]
@@ -708,15 +711,55 @@ impl From<OpenAIChatResponse> for ChatOutput {
         let finish_reason = response
             .choices
             .first()
-            .map(|c| match c.finish_reason.as_str() {
-                "stop" => FinishReason::Stop,
-                "length" => FinishReason::Length,
-                "content_filter" => FinishReason::ContentFilter,
-                "tool_calls" | "function_call" => FinishReason::ToolCalls,
-                _ => FinishReason::Unknown,
-            });
+            .map(|c| chat_finish_reason(&c.finish_reason));
+        let refusal = response
+            .choices
+            .into_iter()
+            .next()
+            .and_then(|c| c.message.refusal)
+            .filter(|refusal| !refusal.is_empty());
 
-        ChatOutput::from_projections(thinking, text, tool_calls, usage, finish_reason)
+        let mut output =
+            ChatOutput::from_projections(thinking, text, tool_calls, usage, finish_reason);
+        if let Some(refusal) = refusal {
+            output.items.push(ChatOutputItem::refusal(refusal));
+            output.finish_reason = output.finish_reason.map(refused_finish_reason);
+        }
+        output
+    }
+}
+
+/// The finish reason of a Chat Completions reply that holds refusal text. The
+/// API ends such a reply with an ordinary `stop`. A provider that failed while
+/// it was producing the refusal still failed.
+fn refused_finish_reason(reported: FinishReason) -> FinishReason {
+    match reported {
+        FinishReason::Error => FinishReason::Error,
+        _ => FinishReason::ContentFilter,
+    }
+}
+
+/// Map the `finish_reason` of a Chat Completions choice, streamed or not.
+///
+/// Covers OpenAI and the values the compatible providers built on this codec
+/// document on top of it.
+fn chat_finish_reason(raw: &str) -> FinishReason {
+    match raw {
+        "stop" => FinishReason::Stop,
+        "tool_calls" | "function_call" => FinishReason::ToolCalls,
+        // Mistral: `model_length`; Z.ai: `model_context_window_exceeded`.
+        "length" | "model_length" | "model_context_window_exceeded" => FinishReason::Length,
+        // Z.ai: `sensitive`.
+        "content_filter" | "sensitive" => FinishReason::ContentFilter,
+        // The provider failed while generating. Mistral and OpenRouter:
+        // `error`; Z.ai: `network_error`; DeepSeek: the last two.
+        "error" | "network_error" | "insufficient_system_resource" | "aborted" => {
+            FinishReason::Error
+        }
+        _ => {
+            log::warn!("unknown finish_reason {raw:?}");
+            FinishReason::Unknown
+        }
     }
 }
 
@@ -2335,7 +2378,10 @@ fn normalize_responses_response_with(
         let has_local_calls = items
             .iter()
             .any(|item| matches!(item, ChatOutputItem::FunctionCall(_)));
-        Some(if has_local_calls {
+        let refused = items.iter().any(|item| item.refusals().next().is_some());
+        Some(if refused {
+            FinishReason::ContentFilter
+        } else if has_local_calls {
             FinishReason::ToolCalls
         } else {
             FinishReason::Stop
@@ -3020,6 +3066,9 @@ pub struct OpenAIStreamDelta {
     pub thinking: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub tool_calls: Option<Vec<OpenAIStreamToolCall>>,
+    /// Why the model declines the request, instead of an answer.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub refusal: Option<String>,
 }
 
 /// Tool call in a streaming response (fields are optional for incremental updates)
@@ -3051,6 +3100,16 @@ pub struct OpenAIToolUseState {
     pub name: String,
     pub arguments_buffer: String,
     pub started: bool,
+}
+
+/// What a Chat Completions stream parser remembers between chunks.
+#[derive(Default, Debug)]
+pub struct OpenAIChatStreamState {
+    /// Tool calls being assembled, by index.
+    pub tool_calls: HashMap<usize, OpenAIToolUseState>,
+    /// The model sent refusal text. The finish reason of such a reply is an
+    /// ordinary `stop`.
+    refused: bool,
 }
 
 /// Normalize a vendor error `code`/`type` token for table lookup.
@@ -3226,16 +3285,20 @@ pub fn classify_openai_http_error_with(
 
 pub fn parse_openai_sse_chunk(
     chunk: &[u8],
-    tool_states: &mut HashMap<usize, OpenAIToolUseState>,
+    state: &mut OpenAIChatStreamState,
 ) -> Result<Vec<StreamChunk>, LLMError> {
-    parse_openai_sse_chunk_with(chunk, tool_states, None)
+    parse_openai_sse_chunk_with(chunk, state, None)
 }
 
 pub fn parse_openai_sse_chunk_with(
     chunk: &[u8],
-    tool_states: &mut HashMap<usize, OpenAIToolUseState>,
+    state: &mut OpenAIChatStreamState,
     provider_classifier: Option<OpenAIErrorClassifier>,
 ) -> Result<Vec<StreamChunk>, LLMError> {
+    let OpenAIChatStreamState {
+        tool_calls: tool_states,
+        refused,
+    } = state;
     // Skip empty chunks
     if chunk.is_empty() {
         return Ok(Vec::new());
@@ -3284,7 +3347,11 @@ pub fn parse_openai_sse_chunk_with(
                 }
             }
             results.push(StreamChunk::Done {
-                finish_reason: FinishReason::Stop,
+                finish_reason: if *refused {
+                    FinishReason::ContentFilter
+                } else {
+                    FinishReason::Stop
+                },
             });
             done_emitted = true;
             continue;
@@ -3337,6 +3404,14 @@ pub fn parse_openai_sse_chunk_with(
                 && !content.is_empty()
             {
                 results.push(StreamChunk::Text(content.clone()));
+            }
+
+            // A refusal is shown as the reply it replaces.
+            if let Some(refusal) = &choice.delta.refusal
+                && !refusal.is_empty()
+            {
+                *refused = true;
+                results.push(StreamChunk::Text(refusal.clone()));
             }
 
             // Handle tool calls
@@ -3394,14 +3469,10 @@ pub fn parse_openai_sse_chunk_with(
                     }
                 }
 
-                // Map finish_reason to FinishReason
-                let finish_reason = match finish_reason.as_str() {
-                    "tool_calls" => FinishReason::ToolCalls,
-                    "stop" => FinishReason::Stop,
-                    "length" => FinishReason::Length,
-                    "content_filter" => FinishReason::ContentFilter,
-                    _ => FinishReason::Unknown,
-                };
+                let mut finish_reason = chat_finish_reason(finish_reason);
+                if *refused {
+                    finish_reason = refused_finish_reason(finish_reason);
+                }
 
                 results.push(StreamChunk::Done { finish_reason });
                 done_emitted = true;
@@ -3466,6 +3537,8 @@ pub struct OpenAIResponsesStreamState {
     response_id: Option<String>,
     model: Option<String>,
     saw_function_call: bool,
+    /// The response holds refusal text; it still ends as `completed`.
+    saw_refusal: bool,
     terminal_seen: bool,
     item_ids: HashMap<usize, String>,
     /// Provider provenance recorded on emitted metadata events. Defaults to
@@ -3662,6 +3735,7 @@ fn parse_openai_responses_sse_chunk_inner(
                     if matches!(normalized, ChatOutputItem::FunctionCall(_)) {
                         state.saw_function_call = true;
                     }
+                    state.saw_refusal |= normalized.refusals().next().is_some();
                     results.push(StreamChunk::Structured(
                         StructuredStreamEvent::ItemStarted {
                             output_index,
@@ -3710,6 +3784,7 @@ fn parse_openai_responses_sse_chunk_inner(
                     if matches!(normalized, ChatOutputItem::FunctionCall(_)) {
                         state.saw_function_call = true;
                     }
+                    state.saw_refusal |= normalized.refusals().next().is_some();
                     results.push(StreamChunk::Structured(
                         StructuredStreamEvent::ItemCompleted {
                             output_index,
@@ -3736,6 +3811,7 @@ fn parse_openai_responses_sse_chunk_inner(
                 let (Some(delta), Some(output_index)) = (&event.delta, event.output_index) else {
                     continue;
                 };
+                state.saw_refusal |= !delta.is_empty();
                 results.push(StreamChunk::Structured(
                     StructuredStreamEvent::MessagePartDelta {
                         output_index,
@@ -3816,6 +3892,7 @@ fn parse_openai_responses_sse_chunk_inner(
                             if matches!(normalized, ChatOutputItem::FunctionCall(_)) {
                                 state.saw_function_call = true;
                             }
+                            state.saw_refusal |= normalized.refusals().next().is_some();
                             results.push(StreamChunk::Structured(
                                 StructuredStreamEvent::ItemCompleted {
                                     output_index,
@@ -3825,7 +3902,9 @@ fn parse_openai_responses_sse_chunk_inner(
                         }
                     }
                 }
-                let finish_reason = if state.saw_function_call {
+                let finish_reason = if state.saw_refusal {
+                    FinishReason::ContentFilter
+                } else if state.saw_function_call {
                     FinishReason::ToolCalls
                 } else {
                     FinishReason::Stop
@@ -3885,10 +3964,9 @@ mod tests {
         chat::{ChatOutput, StreamChunk},
         error::{LLMError, ProviderErrorKind},
     };
-    use std::collections::HashMap;
 
     use super::{
-        MultipartForm, OpenAIChatResponse, OpenAIToolUseState, classify_openai_http_error,
+        MultipartForm, OpenAIChatResponse, OpenAIChatStreamState, classify_openai_http_error,
         convert_chat_message_to_openai, convert_structured_output_to_responses, openai_parse_chat,
         openai_parse_list_models, parse_openai_sse_chunk,
     };
@@ -5191,16 +5269,145 @@ mod tests {
         assert_eq!(response.thinking().as_deref(), Some("step two"));
     }
 
+    /// The canonical output of a Chat Completions reply, streamed in chunks
+    /// that each hold one of `deltas` before the one with the finish reason.
+    fn streamed_chat(deltas: &[serde_json::Value], finish_reason: &str) -> ChatOutput {
+        let mut state = OpenAIChatStreamState::default();
+        let mut accumulator = querymt::chat::ChatStreamAccumulator::new();
+        let mut choices: Vec<_> = deltas
+            .iter()
+            .map(|delta| serde_json::json!({"index": 0, "delta": delta}))
+            .collect();
+        choices.push(serde_json::json!({"index": 0, "delta": {}, "finish_reason": finish_reason}));
+        for choice in choices {
+            let frame = format!("data: {}\n\n", serde_json::json!({"choices": [choice]}));
+            for chunk in parse_openai_sse_chunk(frame.as_bytes(), &mut state).unwrap() {
+                accumulator.push(&chunk).unwrap();
+            }
+        }
+        accumulator.finish().into_output()
+    }
+
+    fn non_streamed_chat(message: serde_json::Value, finish_reason: &str) -> ChatOutput {
+        let body = serde_json::json!({
+            "choices": [{"message": message, "finish_reason": finish_reason}]
+        });
+        ChatOutput::from(serde_json::from_value::<OpenAIChatResponse>(body).unwrap())
+    }
+
+    #[test]
+    fn chat_finish_reasons_map_identically_on_both_paths() {
+        use querymt::chat::FinishReason::{ContentFilter, Error, Length, Stop, Unknown};
+        for (raw, expected) in [
+            ("stop", Stop),
+            ("length", Length),
+            ("model_length", Length),
+            ("model_context_window_exceeded", Length),
+            ("content_filter", ContentFilter),
+            ("sensitive", ContentFilter),
+            ("error", Error),
+            ("network_error", Error),
+            ("insufficient_system_resource", Error),
+            ("aborted", Error),
+            ("something_new", Unknown),
+        ] {
+            let text = serde_json::json!({"role": "assistant", "content": "x"});
+            let output = streamed_chat(std::slice::from_ref(&text), raw);
+            assert_eq!(output.finish_reason, Some(expected), "streamed {raw}");
+            let output = non_streamed_chat(text, raw);
+            assert_eq!(output.finish_reason, Some(expected), "not streamed {raw}");
+        }
+    }
+
+    /// The API ends a refusal with an ordinary `stop`.
+    #[test]
+    fn chat_refusal_is_a_content_filter_stop_on_both_paths() {
+        let refused = Some(querymt::chat::FinishReason::ContentFilter);
+        let output = streamed_chat(
+            &[
+                serde_json::json!({"role": "assistant", "content": null, "refusal": "I can't "}),
+                serde_json::json!({"refusal": "help."}),
+            ],
+            "stop",
+        );
+        assert_eq!(output.finish_reason, refused);
+        assert_eq!(output.text().as_deref(), Some("I can't help."));
+
+        let message =
+            |refusal| serde_json::json!({"role": "assistant", "content": null, "refusal": refusal});
+        let output = non_streamed_chat(message(Some("I can't help.")), "stop");
+        assert_eq!(output.finish_reason, refused);
+        assert_eq!(output.refusal().as_deref(), Some("I can't help."));
+
+        // The provider failed part way through the refusal.
+        let failed = Some(querymt::chat::FinishReason::Error);
+        let output = streamed_chat(&[serde_json::json!({"refusal": "I can"})], "network_error");
+        assert_eq!(output.finish_reason, failed);
+        let output = non_streamed_chat(message(Some("I can")), "network_error");
+        assert_eq!(output.finish_reason, failed);
+
+        // An accepted reply names the field too.
+        for refusal in [None, Some("")] {
+            let output = non_streamed_chat(message(refusal), "stop");
+            assert_eq!(
+                output.finish_reason,
+                Some(querymt::chat::FinishReason::Stop)
+            );
+        }
+        let output = streamed_chat(
+            &[serde_json::json!({"content": "hi", "refusal": null})],
+            "stop",
+        );
+        assert_eq!(
+            output.finish_reason,
+            Some(querymt::chat::FinishReason::Stop)
+        );
+    }
+
+    /// A completed Responses reply can hold a refusal instead of an answer.
+    #[test]
+    fn responses_refusal_is_a_content_filter_stop_on_both_paths() {
+        let refused = Some(querymt::chat::FinishReason::ContentFilter);
+        let response = serde_json::json!({
+            "id": "resp_1", "status": "completed", "model": "m",
+            "output": [{
+                "type": "message", "id": "msg_1", "role": "assistant", "status": "completed",
+                "content": [{"type": "refusal", "refusal": "I can't help."}]
+            }]
+        });
+        let output =
+            super::normalize_responses_envelope(response.clone(), Default::default()).unwrap();
+        assert_eq!(output.finish_reason, refused);
+        assert_eq!(output.refusal().as_deref(), Some("I can't help."));
+
+        let mut state = super::OpenAIResponsesStreamState::default();
+        let mut accumulator = querymt::chat::ChatStreamAccumulator::new();
+        for event in [
+            serde_json::json!({"type": "response.created", "response": {"id": "resp_1"}}),
+            serde_json::json!({"type": "response.completed", "response": response}),
+        ] {
+            let frame = format!("data: {event}\n\n");
+            for chunk in
+                super::parse_openai_responses_sse_chunk(frame.as_bytes(), &mut state).unwrap()
+            {
+                accumulator.push(&chunk).unwrap();
+            }
+        }
+        let output = accumulator.finish_success().unwrap();
+        assert_eq!(output.finish_reason, refused);
+        assert_eq!(output.refusal().as_deref(), Some("I can't help."));
+    }
+
     #[test]
     fn parse_sse_chunk_emits_thinking_and_text_deltas() {
-        let mut tool_states: HashMap<usize, OpenAIToolUseState> = HashMap::new();
+        let mut state = OpenAIChatStreamState::default();
         let chunk = br#"data: {"choices":[{"index":0,"delta":{"reasoning":"thought ","content":"answer "}}]}
 
 data: {"choices":[{"index":0,"delta":{"reasoning_content":"continued"}}]}
 
 "#;
 
-        let events = parse_openai_sse_chunk(chunk, &mut tool_states).unwrap();
+        let events = parse_openai_sse_chunk(chunk, &mut state).unwrap();
         assert_eq!(events.len(), 3);
         match &events[0] {
             StreamChunk::Thinking(text) => assert_eq!(text, "thought "),
@@ -5324,12 +5531,12 @@ data: {"choices":[{"index":0,"delta":{"reasoning_content":"continued"}}]}
 
     #[test]
     fn parse_sse_unknown_error_without_server_evidence_is_permanent() {
-        let mut tool_states = HashMap::new();
+        let mut state = OpenAIChatStreamState::default();
         let chunk = br#"data: {"error":{"message":"vendor failure","code":"vendor_specific"}}
 
 "#;
 
-        let error = parse_openai_sse_chunk(chunk, &mut tool_states).unwrap_err();
+        let error = parse_openai_sse_chunk(chunk, &mut state).unwrap_err();
         assert!(matches!(
             error,
             LLMError::ProviderResponseError(ref failure)
@@ -5341,12 +5548,12 @@ data: {"choices":[{"index":0,"delta":{"reasoning_content":"continued"}}]}
     #[test]
     fn parse_sse_numeric_vendor_code_is_not_assumed_to_be_http_status() {
         for code in [serde_json::json!(504), serde_json::json!("504")] {
-            let mut tool_states = HashMap::new();
+            let mut state = OpenAIChatStreamState::default();
             let chunk = format!(
                 "data: {{\"error\":{{\"message\":\"vendor failure\",\"code\":{code}}}}}\n\n"
             );
 
-            let error = parse_openai_sse_chunk(chunk.as_bytes(), &mut tool_states)
+            let error = parse_openai_sse_chunk(chunk.as_bytes(), &mut state)
                 .expect_err("error envelope should return an error");
             assert!(matches!(
                 error,
@@ -5360,12 +5567,12 @@ data: {"choices":[{"index":0,"delta":{"reasoning_content":"continued"}}]}
 
     #[test]
     fn parse_sse_numeric_client_error_remains_permanent() {
-        let mut tool_states = HashMap::new();
+        let mut state = OpenAIChatStreamState::default();
         let chunk = br#"data: {"error":{"message":"vendor failure","code":499}}
 
 "#;
 
-        let error = parse_openai_sse_chunk(chunk, &mut tool_states).unwrap_err();
+        let error = parse_openai_sse_chunk(chunk, &mut state).unwrap_err();
         assert!(matches!(
             error,
             LLMError::ProviderResponseError(ref failure)
@@ -5376,11 +5583,11 @@ data: {"choices":[{"index":0,"delta":{"reasoning_content":"continued"}}]}
 
     #[test]
     fn parse_sse_chunk_returns_classified_error() {
-        let mut tool_states = HashMap::new();
+        let mut state = OpenAIChatStreamState::default();
         let chunk = br#"data: {"error":{"message":"busy","code":"server_error"}}
 
 "#;
-        let error = parse_openai_sse_chunk(chunk, &mut tool_states).unwrap_err();
+        let error = parse_openai_sse_chunk(chunk, &mut state).unwrap_err();
         assert!(matches!(
             error,
             LLMError::ProviderResponseError(ref failure)
@@ -5390,12 +5597,12 @@ data: {"choices":[{"index":0,"delta":{"reasoning_content":"continued"}}]}
 
     #[test]
     fn parse_sse_chunk_maps_server_error_as_retryable_catch_all() {
-        let mut tool_states = HashMap::new();
+        let mut state = OpenAIChatStreamState::default();
         let chunk = br#"data: {"request_id":"req_123","retry_after":"3s","error":{"message":"backend unavailable","code":"server_error","type":"server_error"}}
 
 "#;
 
-        let error = parse_openai_sse_chunk(chunk, &mut tool_states)
+        let error = parse_openai_sse_chunk(chunk, &mut state)
             .expect_err("error envelope should return an error");
         match &error {
             LLMError::ProviderResponseError(failure) => {
@@ -5414,12 +5621,12 @@ data: {"choices":[{"index":0,"delta":{"reasoning_content":"continued"}}]}
 
     #[test]
     fn parse_sse_chunk_maps_invalid_request_as_permanent() {
-        let mut tool_states = HashMap::new();
+        let mut state = OpenAIChatStreamState::default();
         let chunk = br#"data: {"error":{"message":"unsupported field","code":"invalid_request","type":"invalid_request_error"}}
 
 "#;
 
-        let error = parse_openai_sse_chunk(chunk, &mut tool_states)
+        let error = parse_openai_sse_chunk(chunk, &mut state)
             .expect_err("error envelope should return an error");
         assert!(matches!(
             error,
@@ -5432,12 +5639,12 @@ data: {"choices":[{"index":0,"delta":{"reasoning_content":"continued"}}]}
 
     #[test]
     fn parse_sse_chunk_maps_rate_limit_error() {
-        let mut tool_states = HashMap::new();
+        let mut state = OpenAIChatStreamState::default();
         let chunk = br#"data: {"error":{"message":"Rate limit reached for requests. Please try again in 2s.","type":"rate_limit_error","code":"rate_limit_exceeded"}}
 
 "#;
 
-        let error = parse_openai_sse_chunk(chunk, &mut tool_states)
+        let error = parse_openai_sse_chunk(chunk, &mut state)
             .expect_err("rate limit envelope should return an error");
         match &error {
             LLMError::ProviderResponseError(failure) => {
@@ -5452,12 +5659,12 @@ data: {"choices":[{"index":0,"delta":{"reasoning_content":"continued"}}]}
 
     #[test]
     fn parse_sse_chunk_maps_insufficient_quota() {
-        let mut tool_states = HashMap::new();
+        let mut state = OpenAIChatStreamState::default();
         let chunk = br#"data: {"error":{"message":"You exceeded your current quota","type":"insufficient_quota","code":"insufficient_quota"}}
 
 "#;
 
-        let error = parse_openai_sse_chunk(chunk, &mut tool_states)
+        let error = parse_openai_sse_chunk(chunk, &mut state)
             .expect_err("quota envelope should return an error");
         match &error {
             LLMError::ProviderResponseError(failure) => {
@@ -5496,11 +5703,11 @@ data: {"choices":[{"index":0,"delta":{"reasoning_content":"continued"}}]}
 
     #[test]
     fn parse_sse_chunk_maps_overloaded_type_to_server_overloaded() {
-        let mut tool_states = HashMap::new();
+        let mut state = OpenAIChatStreamState::default();
         let chunk = br#"data: {"error":{"message":"busy","type":"overloaded_error"}}
 
 "#;
-        let error = parse_openai_sse_chunk(chunk, &mut tool_states).unwrap_err();
+        let error = parse_openai_sse_chunk(chunk, &mut state).unwrap_err();
         assert!(matches!(
             error,
             LLMError::ProviderResponseError(ref failure)
@@ -5511,11 +5718,11 @@ data: {"choices":[{"index":0,"delta":{"reasoning_content":"continued"}}]}
 
     #[test]
     fn parse_sse_chunk_falls_back_from_unknown_code_to_known_type() {
-        let mut tool_states = HashMap::new();
+        let mut state = OpenAIChatStreamState::default();
         let chunk = br#"data: {"error":{"message":"slow down","code":"vendor_specific","type":"rate_limit_error"}}
 
 "#;
-        let error = parse_openai_sse_chunk(chunk, &mut tool_states).unwrap_err();
+        let error = parse_openai_sse_chunk(chunk, &mut state).unwrap_err();
         assert!(matches!(
             error,
             LLMError::ProviderResponseError(ref failure)
@@ -5526,11 +5733,11 @@ data: {"choices":[{"index":0,"delta":{"reasoning_content":"continued"}}]}
 
     #[test]
     fn parse_sse_chunk_maps_type_only_permanent_error() {
-        let mut tool_states = HashMap::new();
+        let mut state = OpenAIChatStreamState::default();
         let chunk = br#"data: {"error":{"message":"too long","type":"context_length_error"}}
 
 "#;
-        let error = parse_openai_sse_chunk(chunk, &mut tool_states).unwrap_err();
+        let error = parse_openai_sse_chunk(chunk, &mut state).unwrap_err();
         assert!(matches!(
             error,
             LLMError::ProviderResponseError(ref failure)
@@ -5541,12 +5748,12 @@ data: {"choices":[{"index":0,"delta":{"reasoning_content":"continued"}}]}
 
     #[test]
     fn parse_sse_chunk_preserves_response_format_error_for_invalid_normal_shape() {
-        let mut tool_states = HashMap::new();
+        let mut state = OpenAIChatStreamState::default();
         let chunk = br#"data: {"choices":"not-an-array"}
 
 "#;
 
-        let error = parse_openai_sse_chunk(chunk, &mut tool_states)
+        let error = parse_openai_sse_chunk(chunk, &mut state)
             .expect_err("invalid normal chunk should return an error");
         assert!(matches!(error, LLMError::ResponseFormatError { .. }));
     }
@@ -5627,12 +5834,12 @@ data: {"choices":[{"index":0,"delta":{"reasoning_content":"continued"}}]}
 
     #[test]
     fn parse_deepseek_final_stream_chunk_uses_explicit_cache_misses() {
-        let mut tool_states = HashMap::new();
+        let mut state = OpenAIChatStreamState::default();
         let chunk = br#"data: {"choices":[{"index":0,"delta":{},"finish_reason":"stop"}],"usage":{"prompt_tokens":10000,"completion_tokens":100,"prompt_cache_hit_tokens":9000,"prompt_cache_miss_tokens":123}}
 
 data: [DONE]
 "#;
-        let events = parse_openai_sse_chunk(chunk, &mut tool_states).unwrap();
+        let events = parse_openai_sse_chunk(chunk, &mut state).unwrap();
         let Some(StreamChunk::Usage(usage)) = events.first() else {
             panic!("expected usage before stream completion, got {events:?}");
         };
@@ -5703,12 +5910,12 @@ data: [DONE]
 
     #[test]
     fn chat_stream_final_usage_carries_cache_writes() {
-        let mut tool_states = HashMap::new();
+        let mut state = OpenAIChatStreamState::default();
         let chunk = br#"data: {"choices":[{"index":0,"delta":{},"finish_reason":"stop"}],"usage":{"prompt_tokens":1000,"completion_tokens":100,"prompt_tokens_details":{"cached_tokens":600,"cache_write_tokens":300}}}
 
 data: [DONE]
 "#;
-        let events = parse_openai_sse_chunk(chunk, &mut tool_states).unwrap();
+        let events = parse_openai_sse_chunk(chunk, &mut state).unwrap();
         let Some(StreamChunk::Usage(usage)) = events.first() else {
             panic!("expected usage before completion, got {events:?}");
         };

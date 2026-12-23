@@ -9,6 +9,9 @@ use serde_json::Value;
 pub(crate) struct AnthropicStopDetails {
     #[serde(default)]
     pub(crate) category: Option<String>,
+    /// Why the request was declined, for the user.
+    #[serde(default)]
+    pub(crate) explanation: Option<String>,
 }
 
 /// Response from Anthropic's messages API endpoint.

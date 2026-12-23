@@ -367,6 +367,7 @@ fn stop_reasons_map_identically_on_both_paths() {
         ("model_context_window_exceeded", FinishReason::Length),
         ("refusal", FinishReason::ContentFilter),
         ("pause_turn", FinishReason::Other),
+        ("schema_enforcement_failed", FinishReason::Error),
         ("something_new", FinishReason::Unknown),
     ];
     for (raw, expected) in cases {
@@ -385,4 +386,37 @@ fn stop_reasons_map_identically_on_both_paths() {
         let (out, _) = stream_output(&[delta.as_str()]);
         assert_eq!(out.finish_reason, Some(expected), "streaming {raw}");
     }
+}
+
+#[test]
+fn refusal_explanation_is_a_refusal_part_on_both_paths() {
+    let details = r#"{"category":"cyber","explanation":"Declined: cyber harm."}"#;
+    let output = parse_response(serde_json::json!({
+        "content": [{"type": "text", "text": "Sure, "}],
+        "stop_reason": "refusal",
+        "stop_details": serde_json::from_str::<serde_json::Value>(details).unwrap()
+    }));
+    assert_eq!(output.refusal().as_deref(), Some("Declined: cyber harm."));
+    assert_eq!(output.text().as_deref(), Some("Sure, "));
+
+    let delta = format!(
+        r#"{{"type":"message_delta","delta":{{"stop_reason":"refusal","stop_details":{details}}},"usage":{{"output_tokens":1}}}}"#
+    );
+    let (output, _) = stream_output(&[
+        r#"{"type":"content_block_start","index":0,"content_block":{"type":"text","text":""}}"#,
+        r#"{"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":"Sure, "}}"#,
+        r#"{"type":"content_block_stop","index":0}"#,
+        delta.as_str(),
+    ]);
+    assert_eq!(output.refusal().as_deref(), Some("Declined: cyber harm."));
+    assert_eq!(output.text().as_deref(), Some("Sure, "));
+
+    // Null fields, as the API documents them.
+    let output = parse_response(serde_json::json!({
+        "content": [],
+        "stop_reason": "refusal",
+        "stop_details": {"category": null, "explanation": null}
+    }));
+    assert_eq!(output.refusal(), None);
+    assert!(output.items.is_empty());
 }

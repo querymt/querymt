@@ -20,7 +20,9 @@ use querymt_agent_core::slash::builtin::BuiltinInvocation;
 /// a second handler for the same built-in is an install error.
 #[async_trait]
 pub trait BuiltinCommandHandler: Send + Sync {
-    /// Answers the prompt `request`, which parsed as `invocation`.
+    /// Answers the prompt `request`, which parsed as `invocation`. The reply
+    /// carries the answer's text for an in-process caller
+    /// ([`with_run_outcome`](querymt_agent_core::meta::with_run_outcome)).
     ///
     /// # Errors
     ///

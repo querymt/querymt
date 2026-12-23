@@ -21,7 +21,7 @@ Hooks execute arbitrary local commands.
 - Hooks run whenever an agent config declares any; set `enabled = false` under `[agent.hooks]` to switch them off.
 - Use hooks only in trusted agent configs or profiles.
 - Hook commands receive prompt and tool metadata on stdin.
-- For now, QueryMT supports config/profile-level hooks only.
+- For now, QueryMT supports config/profile-level hooks only (`[agent.hooks]` and `[[delegates]]` `hooks`).
 - Automatic `~/.qmt/hooks` or project `.qmt/hooks` discovery is not implemented yet.
 
 ## Configuration
@@ -103,6 +103,32 @@ MCP hook handlers are bound to both `server` and `tool`, bypass the model-visibl
 ### Asking the user
 
 A `pre_tool_use` hook may print `permission_decision: "ask"` with a `permission_decision_reason`. QueryMT then shows the user a permission prompt with the reason as its title and "Allow once" / "Reject" options, whatever the approval lists say, and runs the tool only after "Allow once". An earlier "Allow for this session" does not satisfy it. Reject, cancel, timeout (`[agent.permissions] timeout_sec`) or a transport failure all mean the tool does not run. `permission_decision: "allow"` skips the prompt even for tools listed in `[agent.permissions]`. See [Tool approval](configuration.md#tool-approval).
+
+### Delegate hooks
+
+A `[[delegates]]` entry accepts `hooks`, a table with the same keys and validation as `[agent.hooks]`:
+
+```toml
+[[delegates]]
+id = "coder"
+provider = "anthropic"
+model = "claude-sonnet-4-5"
+tools = ["shell", "edit"]
+
+[[delegates.hooks.pre_tool_use]]
+matcher = "^shell$"
+
+[[delegates.hooks.pre_tool_use.hooks]]
+type = "command"
+command = "sh \"$QMT_PROFILE_DIR/hooks/check-shell.sh\""
+```
+
+- Every session of the delegate runs these hooks, with the same inputs, outputs and failure behavior as the root's. This holds for shared and isolated delegations and for a delegation by `handoff_from`: the hooks of the delegate that was asked for run, not those of the delegate whose worktree it continues.
+- Hook commands run in the delegate session's working directory, so an isolated delegate's hooks run in its worktree checkout. `QMT_PROFILE_DIR` is the configuration file's folder.
+- Hooks can implement rules a mesh peer's grant does not know, so a delegation that comes from a mesh peer is refused when the root or the target delegate has active hooks.
+- A delegate does not inherit `[agent.hooks]`: the root's hooks are written for the root's tools. A delegate without `hooks` runs none.
+- An invalid entry (unknown event, invalid matcher regex, empty command) fails loading with an error naming the delegate.
+- `querymt/agents/add` refuses `hooks` with the error "`hooks` is only supported for configured delegates" and leaves the roster unchanged, because hooks run commands on the host. `.agents` profiles do not declare hooks either.
 
 ## Hook Command Protocol
 
@@ -424,6 +450,32 @@ Expected hook output:
 }
 ```
 
+### stop reads the final reply
+
+The `stop` input carries `last_assistant_message`: the text of the reply that ended the turn. It is the reply's text parts in order, without reasoning or tool calls, and an empty string when the reply has no text (a reply cut off while it was still reasoning, for example); it is never the text of an earlier reply. The field is always present, for both `stop_reason` values. This script continues the turn when the reply has no `STATUS:` line:
+
+```sh
+#!/bin/sh
+input="$(cat)"
+
+case "$input" in
+  *'"last_assistant_message":"'*STATUS:*)
+    printf '{}'
+    ;;
+  *)
+    printf '{"continue":false,"reason":"End the run with a STATUS: line."}'
+    ;;
+esac
+```
+
+Fed `{"stop_reason":"EndTurn","last_assistant_message":"Merged 3.1. STATUS: DONE"}` it prints `{}`. Fed `{"stop_reason":"EndTurn","last_assistant_message":"Merged 3.1."}` it prints:
+
+```json
+{"continue":false,"reason":"End the run with a STATUS: line."}
+```
+
+The script matches the raw input, where the reply text is JSON-escaped. A hook that validates its input strictly against the `stop.command.input` schema must accept the field.
+
 ## Stop Hook Behavior
 
 `stop` runs when a turn would normally complete (`stop_reason: "EndTurn"`). It also runs when a reply was cut off by the output-token limit and middleware recovery could not continue it (`stop_reason: "ModelTokenLimit"`), so hooks can keep unattended runs going after a cut-off. Each case has its own continuation counter against the same cap, so token-limit cut-offs do not use up the continuations available for normal end-of-turn stops. Hooks can read `stop_reason` from their input to tell the two apart.
@@ -488,7 +540,7 @@ This lets dashboards, session timelines, and event subscribers surface hook prob
 
 ## Current Limitations
 
-- Hooks are configured through agent configs and profiles only.
+- Hooks are configured through agent configs and profiles only: `[agent.hooks]` for the root and `hooks` on a `[[delegates]]` entry for a delegate. Delegates do not inherit the root's hooks, and members added at runtime or from `.agents` profiles cannot declare hooks.
 - Automatic global or project hook discovery is not implemented yet.
 - `additional_context` is injected only for selected events today: `stop`, `post_compaction`, `delegation_start`, `post_delegation`, and `delegation_failure`.
 - Hook input JSON is produced from typed Rust structs and not runtime-validated against JSON Schema; the generated schemas serve as the documented/tested contract.

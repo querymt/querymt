@@ -322,11 +322,57 @@ struct GoogleThinkingConfig {
 
 /// Response from the chat completion API
 #[derive(Deserialize, Debug)]
+#[serde(rename_all = "camelCase")]
 struct GoogleChatResponse {
-    /// Generated completion candidates
+    /// Generated completion candidates; none when the prompt was blocked
+    #[serde(default)]
     candidates: Vec<GoogleCandidate>,
+    /// Why the prompt was blocked, when it was
+    prompt_feedback: Option<GooglePromptFeedback>,
     #[serde(rename = "usageMetadata")]
     usage: Option<GoogleUsageMetadata>,
+}
+
+/// Feedback on the prompt itself
+#[derive(Deserialize, Debug)]
+#[serde(rename_all = "camelCase")]
+struct GooglePromptFeedback {
+    block_reason: Option<String>,
+}
+
+/// Map a candidate's `finishReason`, streamed or not.
+///
+/// Gemini reports `STOP` for a reply that calls functions, so `has_calls` turns
+/// a normal stop into [`FinishReason::ToolCalls`]. Any other reason keeps its
+/// meaning: the calls of a reply that was cut off or blocked must not run.
+fn google_finish_reason(raw: &str, has_calls: bool) -> FinishReason {
+    match raw {
+        "STOP" if has_calls => FinishReason::ToolCalls,
+        "STOP" => FinishReason::Stop,
+        "MAX_TOKENS" => FinishReason::Length,
+        "SAFETY"
+        | "RECITATION"
+        | "BLOCKLIST"
+        | "PROHIBITED_CONTENT"
+        | "SPII"
+        | "IMAGE_SAFETY"
+        | "IMAGE_PROHIBITED_CONTENT"
+        | "IMAGE_RECITATION" => FinishReason::ContentFilter,
+        "MALFORMED_FUNCTION_CALL" | "MALFORMED_RESPONSE" | "UNEXPECTED_TOOL_CALL" => {
+            FinishReason::Error
+        }
+        "OTHER"
+        | "IMAGE_OTHER"
+        | "LANGUAGE"
+        | "NO_IMAGE"
+        | "TOO_MANY_TOOL_CALLS"
+        | "MISSING_THOUGHT_SIGNATURE" => FinishReason::Other,
+        "FINISH_REASON_UNSPECIFIED" => FinishReason::Unknown,
+        _ => {
+            log::warn!("unknown finishReason {raw:?}");
+            FinishReason::Unknown
+        }
+    }
 }
 
 /// Gemini `usageMetadata`, before normalization.
@@ -393,16 +439,18 @@ impl std::fmt::Display for GoogleChatResponse {
 #[derive(Deserialize, Debug)]
 #[serde(rename_all = "camelCase")]
 struct GoogleCandidate {
-    /// Content of the candidate response
+    /// Content of the candidate response; absent when it was blocked
+    #[serde(default)]
     content: GoogleResponseContent,
     /// Finish reason (only present in final streaming chunk or complete response)
     finish_reason: Option<String>,
-    /// Index of this candidate
+    /// Index of this candidate; absent when it is the only one
+    #[serde(default)]
     index: usize,
 }
 
 /// Response content block
-#[derive(Deserialize, Debug, Serialize)]
+#[derive(Default, Deserialize, Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 struct GoogleResponseContent {
     /// Parts making up the content
@@ -551,32 +599,18 @@ impl GoogleChatResponse {
         items
     }
 
-    fn finish_reason_projection(&self) -> Option<FinishReason> {
-        if !self.function_call_items().is_empty() {
-            return Some(FinishReason::ToolCalls);
-        }
-
-        match self
-            .candidates
-            .first()
-            .map(|c| c.finish_reason.clone())
-            .unwrap()
-            .as_deref()
-        {
-            Some("STOP") => Some(FinishReason::Stop),
-            Some("MAX_TOKENS") => Some(FinishReason::Length),
-            Some(
-                "SAFETY"
-                | "IMAGE_SAFETY"
-                | "IMAGE_PROHIBITED_CONTENT"
-                | "BLOCKLIST"
-                | "SPII"
-                | "PROHIBITED_CONTENT",
-            ) => Some(FinishReason::ContentFilter),
-            Some("OTHER" | "IMAGE_OTHER") => Some(FinishReason::Other),
-            Some("MALFORMED_FUNCTION_CALL") => Some(FinishReason::Error),
-            Some("FINISH_REASON_UNSPECIFIED") => Some(FinishReason::Unknown),
-            _ => None,
+    /// The reason generation stopped; `None` while a stream goes on.
+    fn finish_reason_projection(&self, has_calls: bool) -> Option<FinishReason> {
+        match self.candidates.first() {
+            Some(candidate) => candidate
+                .finish_reason
+                .as_deref()
+                .map(|raw| google_finish_reason(raw, has_calls)),
+            None => {
+                let reason = self.prompt_feedback.as_ref()?.block_reason.as_deref()?;
+                log::info!("prompt blocked: {reason}");
+                Some(FinishReason::ContentFilter)
+            }
         }
     }
 }
@@ -586,13 +620,16 @@ impl From<GoogleChatResponse> for ChatOutput {
         let text = response.text_projection();
         let thinking = response.thinking_projection();
         let usage = response.usage.clone().map(Usage::from);
-        let finish_reason = response.finish_reason_projection();
+        let calls = response.function_call_items();
+        let finish_reason = response
+            .finish_reason_projection(!calls.is_empty())
+            .or_else(|| (!calls.is_empty()).then_some(FinishReason::ToolCalls));
 
         // Function calls are appended canonically so their provider-only
         // thought signatures stay in scoped extensions; `from_projections`
         // cannot carry them.
         let mut output = ChatOutput::from_projections(thinking, text, None, usage, finish_reason);
-        output.items.extend(response.function_call_items());
+        output.items.extend(calls);
         output
     }
 }
@@ -1190,6 +1227,8 @@ impl HTTPLLMProvider for Google {
 #[derive(Default)]
 struct GoogleStreamParser {
     buffer: String,
+    /// Function calls produced so far.
+    calls: usize,
 }
 
 impl ChatStreamParser for GoogleStreamParser {
@@ -1199,7 +1238,8 @@ impl ChatStreamParser for GoogleStreamParser {
 
         self.buffer.push_str(text);
 
-        let (extracted_chunks, bytes_consumed) = extract_complete_json_objects(&self.buffer)?;
+        let (extracted_chunks, bytes_consumed) =
+            extract_complete_json_objects(&self.buffer, &mut self.calls)?;
 
         if bytes_consumed > 0 {
             self.buffer.drain(..bytes_consumed);
@@ -1220,6 +1260,7 @@ impl ChatStreamParser for GoogleStreamParser {
 /// Returns (extracted StreamChunks, number of bytes consumed from buffer)
 fn extract_complete_json_objects(
     buffer: &str,
+    calls: &mut usize,
 ) -> Result<(Vec<querymt::chat::StreamChunk>, usize), LLMError> {
     let mut bytes_consumed = 0;
 
@@ -1241,16 +1282,17 @@ fn extract_complete_json_objects(
             working_text.as_ptr() as usize - (buffer.as_ptr() as usize + bytes_consumed);
 
         // Now try to parse JSON objects from the working text
-        return try_parse_json_objects(buffer, bytes_consumed, working_text);
+        return try_parse_json_objects(buffer, bytes_consumed, working_text, calls);
     }
 
-    try_parse_json_objects(buffer, bytes_consumed, working_text)
+    try_parse_json_objects(buffer, bytes_consumed, working_text, calls)
 }
 
 fn try_parse_json_objects(
     original_buffer: &str,
     initial_offset: usize,
     text: &str,
+    calls: &mut usize,
 ) -> Result<(Vec<querymt::chat::StreamChunk>, usize), LLMError> {
     use serde_json::Deserializer;
 
@@ -1273,7 +1315,7 @@ fn try_parse_json_objects(
 
                 match serde_json::from_value::<GoogleChatResponse>(value.clone()) {
                     Ok(response) => {
-                        let chunks = extract_google_stream_chunks(response);
+                        let chunks = extract_google_stream_chunks(response, calls);
                         result_chunks.extend(chunks);
                     }
                     Err(error) => {
@@ -1442,13 +1484,50 @@ fn classify_google_http_error(response: &Response<Vec<u8>>) -> LLMError {
     classify_status_only(status, response.headers(), response.body())
 }
 
+/// Append the chunks of one complete function call, the stream's `calls`th.
+fn push_function_call(
+    chunks: &mut Vec<querymt::chat::StreamChunk>,
+    calls: &mut usize,
+    function_call: &GoogleFunctionCall,
+    extensions: Extensions,
+) {
+    let index = *calls;
+    *calls += 1;
+    let name = function_call.name.clone();
+    let id = format!("call_{name}_{index}");
+    chunks.push(querymt::chat::StreamChunk::ToolUseStart {
+        index,
+        id: id.clone(),
+        name: name.clone(),
+    });
+    chunks.push(querymt::chat::StreamChunk::ToolUseComplete {
+        index,
+        tool_call: querymt::ToolCall {
+            id,
+            call_type: "function".to_string(),
+            function: querymt::FunctionCall {
+                name,
+                arguments: serde_json::to_string(&function_call.args).unwrap_or_default(),
+            },
+        },
+        extensions,
+    });
+}
+
 /// Extract StreamChunks from a GoogleChatResponse
-fn extract_google_stream_chunks(response: GoogleChatResponse) -> Vec<querymt::chat::StreamChunk> {
+///
+/// `calls` counts the function calls the stream has produced so far. Their ids
+/// and indexes come from it, because calls arrive in separate chunks and the
+/// finish reason may follow in one without any.
+fn extract_google_stream_chunks(
+    response: GoogleChatResponse,
+    calls: &mut usize,
+) -> Vec<querymt::chat::StreamChunk> {
     let mut chunks = Vec::new();
 
     if let Some(candidate) = response.candidates.first() {
         // Extract text from parts
-        for (index, part) in candidate.content.parts.iter().enumerate() {
+        for part in &candidate.content.parts {
             if let Some(text) = &part.text
                 && !text.is_empty()
             {
@@ -1459,7 +1538,6 @@ fn extract_google_stream_chunks(response: GoogleChatResponse) -> Vec<querymt::ch
                 }
             }
 
-            // Extract tool calls
             if let Some(function_call) = &part.function_call {
                 let mut extensions = Extensions::new();
                 if let Some(signature) = &part.thought_signature {
@@ -1468,110 +1546,30 @@ fn extract_google_stream_chunks(response: GoogleChatResponse) -> Vec<querymt::ch
                         Value::String(signature.clone()),
                     );
                 }
-                let id = format!("call_{}_{}", function_call.name, index);
-
-                chunks.push(querymt::chat::StreamChunk::ToolUseStart {
-                    index,
-                    id: id.clone(),
-                    name: function_call.name.clone(),
-                });
-
-                chunks.push(querymt::chat::StreamChunk::ToolUseComplete {
-                    index,
-                    tool_call: querymt::ToolCall {
-                        id,
-                        call_type: "function".to_string(),
-                        function: querymt::FunctionCall {
-                            name: function_call.name.clone(),
-                            arguments: serde_json::to_string(&function_call.args)
-                                .unwrap_or_default(),
-                        },
-                    },
-                    extensions,
-                });
+                push_function_call(&mut chunks, calls, function_call, extensions);
             }
         }
 
-        // Handle content-level function calls (older format)
-        if let Some(fc) = &candidate.content.function_call {
-            let id = format!("call_{}", fc.name);
-
-            chunks.push(querymt::chat::StreamChunk::ToolUseStart {
-                index: 0,
-                id: id.clone(),
-                name: fc.name.clone(),
-            });
-            chunks.push(querymt::chat::StreamChunk::ToolUseComplete {
-                index: 0,
-                tool_call: querymt::ToolCall {
-                    id,
-                    call_type: "function".to_string(),
-                    function: querymt::FunctionCall {
-                        name: fc.name.clone(),
-                        arguments: serde_json::to_string(&fc.args).unwrap_or_default(),
-                    },
-                },
-                extensions: Default::default(),
-            });
+        // Content-level function calls (older format)
+        let content = &candidate.content;
+        for function_call in content
+            .function_call
+            .iter()
+            .chain(content.function_calls.iter().flatten())
+        {
+            push_function_call(&mut chunks, calls, function_call, Extensions::new());
         }
+    }
 
-        if let Some(fcs) = &candidate.content.function_calls {
-            for (index, fc) in fcs.iter().enumerate() {
-                let id = format!("call_{}", fc.name);
-
-                chunks.push(querymt::chat::StreamChunk::ToolUseStart {
-                    index,
-                    id: id.clone(),
-                    name: fc.name.clone(),
-                });
-                chunks.push(querymt::chat::StreamChunk::ToolUseComplete {
-                    index,
-                    tool_call: querymt::ToolCall {
-                        id,
-                        call_type: "function".to_string(),
-                        function: querymt::FunctionCall {
-                            name: fc.name.clone(),
-                            arguments: serde_json::to_string(&fc.args).unwrap_or_default(),
-                        },
-                    },
-                    extensions: Default::default(),
-                });
-            }
-        }
-
-        // Emit usage BEFORE Done so consumers that break on Done still
-        // capture Usage.  Google includes usage only in the final response
-        // alongside finish_reason.
-        if let Some(usage) = response.usage {
-            chunks.push(querymt::chat::StreamChunk::Usage(usage.into()));
-        }
-
-        // Check for finish reason (only in final chunk)
-        if let Some(finish_reason) = &candidate.finish_reason {
-            let has_tool_calls = candidate
-                .content
-                .function_calls
-                .as_ref()
-                .is_some_and(|fcs| !fcs.is_empty());
-            let finish_reason = if has_tool_calls {
-                FinishReason::ToolCalls
-            } else {
-                match finish_reason.as_str() {
-                    "STOP" => FinishReason::Stop,
-                    "MAX_TOKENS" => FinishReason::Length,
-                    "SAFETY"
-                    | "IMAGE_SAFETY"
-                    | "IMAGE_PROHIBITED_CONTENT"
-                    | "BLOCKLIST"
-                    | "SPII"
-                    | "PROHIBITED_CONTENT" => FinishReason::ContentFilter,
-                    "OTHER" | "IMAGE_OTHER" => FinishReason::Other,
-                    "MALFORMED_FUNCTION_CALL" => FinishReason::Error,
-                    _ => FinishReason::Unknown,
-                }
-            };
-            chunks.push(querymt::chat::StreamChunk::Done { finish_reason });
-        }
+    // Emit usage BEFORE Done so consumers that break on Done still
+    // capture Usage.  Google includes usage only in the final response
+    // alongside finish_reason.
+    let finish_reason = response.finish_reason_projection(*calls > 0);
+    if let Some(usage) = response.usage {
+        chunks.push(querymt::chat::StreamChunk::Usage(usage.into()));
+    }
+    if let Some(finish_reason) = finish_reason {
+        chunks.push(querymt::chat::StreamChunk::Done { finish_reason });
     }
 
     chunks
@@ -1985,6 +1983,122 @@ mod tests {
         }
     }
 
+    /// The canonical output of `objects` as one response body each way: the
+    /// last object alone, and all of them streamed as a JSON array.
+    fn streamed(objects: &[Value]) -> querymt::chat::ChatStreamFinish {
+        let google = test_google();
+        let mut parser = google.chat_stream_parser(Value::Null).unwrap();
+        let mut accumulator = querymt::chat::ChatStreamAccumulator::new();
+        for (index, object) in objects.iter().enumerate() {
+            let separator = if index == 0 { "[" } else { ",\n" };
+            for chunk in parser
+                .parse_chunk(format!("{separator}{object}").as_bytes())
+                .unwrap()
+            {
+                accumulator.push(&chunk).unwrap();
+            }
+        }
+        accumulator.finish()
+    }
+
+    fn non_streamed(object: &Value) -> ChatOutput {
+        let response = Response::builder()
+            .status(200)
+            .body(object.to_string().into_bytes())
+            .unwrap();
+        test_google().parse_chat(response, Value::Null).unwrap()
+    }
+
+    #[test]
+    fn finish_reasons_map_identically_on_both_paths() {
+        use FinishReason::{ContentFilter, Error, Length, Other, Stop, Unknown};
+        for (raw, expected) in [
+            ("STOP", Stop),
+            ("MAX_TOKENS", Length),
+            ("SAFETY", ContentFilter),
+            ("RECITATION", ContentFilter),
+            ("BLOCKLIST", ContentFilter),
+            ("PROHIBITED_CONTENT", ContentFilter),
+            ("SPII", ContentFilter),
+            ("IMAGE_SAFETY", ContentFilter),
+            ("IMAGE_PROHIBITED_CONTENT", ContentFilter),
+            ("IMAGE_RECITATION", ContentFilter),
+            ("MALFORMED_FUNCTION_CALL", Error),
+            ("MALFORMED_RESPONSE", Error),
+            ("UNEXPECTED_TOOL_CALL", Error),
+            ("OTHER", Other),
+            ("IMAGE_OTHER", Other),
+            ("LANGUAGE", Other),
+            ("NO_IMAGE", Other),
+            ("TOO_MANY_TOOL_CALLS", Other),
+            ("MISSING_THOUGHT_SIGNATURE", Other),
+            ("FINISH_REASON_UNSPECIFIED", Unknown),
+            ("SOMETHING_NEW", Unknown),
+        ] {
+            // A blocked candidate has neither content nor an index.
+            let object = serde_json::json!({"candidates": [{"finishReason": raw}]});
+            assert_eq!(non_streamed(&object).finish_reason, Some(expected), "{raw}");
+            let finish = streamed(&[object]);
+            assert_eq!(
+                finish.is_completed(),
+                expected != Error,
+                "{raw}: {finish:?}"
+            );
+            assert_eq!(finish.output().finish_reason, Some(expected), "{raw}");
+        }
+    }
+
+    #[test]
+    fn blocked_prompt_is_a_refusal_on_both_paths() {
+        let object = serde_json::json!({
+            "promptFeedback": {"blockReason": "PROHIBITED_CONTENT"},
+            "usageMetadata": {"promptTokenCount": 5, "totalTokenCount": 5}
+        });
+        let expected = Some(FinishReason::ContentFilter);
+        let output = non_streamed(&object);
+        assert_eq!(output.finish_reason, expected);
+        assert!(output.items.is_empty());
+        let finish = streamed(&[object]);
+        assert!(finish.is_completed(), "{finish:?}");
+        assert_eq!(finish.output().finish_reason, expected);
+        assert_eq!(finish.output().usage.as_ref().unwrap().input_tokens, 5);
+    }
+
+    /// Gemini streams each call in a chunk of its own and ends with `STOP`,
+    /// often in a chunk without a call.
+    #[test]
+    fn streamed_function_calls_are_pending_tool_calls() {
+        let call = |q: &str| {
+            serde_json::json!({"candidates": [{"content": {"parts": [
+                {"functionCall": {"name": "lookup", "args": {"q": q}}}
+            ]}}]})
+        };
+        let stop = |reason: &str| {
+            serde_json::json!({"candidates": [{
+                "content": {"parts": [{"text": ""}]}, "finishReason": reason
+            }]})
+        };
+        let finish = streamed(&[call("a"), call("b"), stop("STOP")]);
+        assert!(finish.is_completed(), "{finish:?}");
+        let output = finish.output();
+        assert_eq!(output.finish_reason, Some(FinishReason::ToolCalls));
+        let calls: Vec<_> = output
+            .function_calls()
+            .map(|call| (call.call_id.as_str(), call.arguments.as_str()))
+            .collect();
+        assert_eq!(
+            calls,
+            [
+                ("call_lookup_0", r#"{"q":"a"}"#),
+                ("call_lookup_1", r#"{"q":"b"}"#)
+            ]
+        );
+
+        // Any other reason is not turned into permission to run the calls.
+        let finish = streamed(&[call("a"), stop("MALFORMED_FUNCTION_CALL")]);
+        assert_eq!(finish.output().finish_reason, Some(FinishReason::Error));
+    }
+
     fn function_call_response(thought_signature: Option<&str>) -> GoogleChatResponse {
         GoogleChatResponse {
             candidates: vec![GoogleCandidate {
@@ -2004,6 +2118,7 @@ mod tests {
                 finish_reason: Some("STOP".into()),
                 index: 0,
             }],
+            prompt_feedback: None,
             usage: None,
         }
     }

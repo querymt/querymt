@@ -12,6 +12,9 @@ use crate::Usage;
 /// while tool calls are still being streamed.
 pub const LENGTH_CUTOFF_DETAIL: &str = "output token limit";
 
+/// Terminal detail of a reply that a refusal cut off inside an item.
+const REFUSAL_DETAIL: &str = "the provider declined the request";
+
 /// Item-aware stream events. Providers emit metadata before semantic events to declare
 /// structured mode. Compatibility projections are produced only at explicit boundaries.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -385,20 +388,44 @@ impl ChatStreamAccumulator {
         let terminal_detail = self.terminal_detail;
         let output = self.output;
 
+        // The provider ended the response but says it failed to produce it (a
+        // malformed call, a broken tool schema, an upstream error). Nothing in
+        // it is to be used.
+        if output.finish_reason == Some(FinishReason::Error)
+            && matches!(
+                status,
+                Some(ChatOutputStatus::Completed | ChatOutputStatus::Incomplete)
+            )
+        {
+            let mut output = output;
+            output.status = Some(ChatOutputStatus::Failed);
+            return ChatStreamFinish::Failed {
+                output,
+                error: ChatStreamAccumulatorError::FailedResponse(terminal_detail),
+            };
+        }
+
         match status {
             Some(ChatOutputStatus::Completed) => {
+                // Items left open by an output limit or a refusal were cut off
+                // on purpose. That is not a transient stream failure: report
+                // the response as incomplete so it is never retried as-is.
+                let cut_off = match output.finish_reason {
+                    Some(FinishReason::Length) => Some(LENGTH_CUTOFF_DETAIL),
+                    Some(FinishReason::ContentFilter) => Some(REFUSAL_DETAIL),
+                    _ => None,
+                };
+                if let Some(detail) = cut_off
+                    && !(incomplete_legacy_calls.is_empty() && unfinished.is_empty())
+                {
+                    let mut output = output;
+                    output.status = Some(ChatOutputStatus::Incomplete);
+                    return ChatStreamFinish::Incomplete {
+                        output,
+                        detail: Some(detail.to_string()),
+                    };
+                }
                 if !incomplete_legacy_calls.is_empty() {
-                    // A length stop inside a tool call is an output-limit
-                    // cut-off, not a transient stream failure: report it as
-                    // incomplete so it is never retried as-is.
-                    if output.finish_reason == Some(FinishReason::Length) {
-                        let mut output = output;
-                        output.status = Some(ChatOutputStatus::Incomplete);
-                        return ChatStreamFinish::Incomplete {
-                            output,
-                            detail: Some(LENGTH_CUTOFF_DETAIL.to_string()),
-                        };
-                    }
                     return ChatStreamFinish::Failed {
                         error: ChatStreamAccumulatorError::IncompleteToolCalls(
                             incomplete_legacy_calls,
@@ -1275,6 +1302,78 @@ mod tests {
                 assert_eq!(output.status, Some(ChatOutputStatus::Incomplete));
             }
             other => panic!("expected incomplete outcome, got {other:?}"),
+        }
+    }
+
+    /// The provider ended the reply and says that it is broken.
+    #[test]
+    fn error_finish_reason_is_a_failed_response() {
+        let mut accumulator = ChatStreamAccumulator::new();
+        accumulator
+            .push(&legacy_tool_complete(0, "call_0"))
+            .unwrap();
+        accumulator
+            .push(&StreamChunk::Done {
+                finish_reason: FinishReason::Error,
+            })
+            .unwrap();
+        match accumulator.finish() {
+            ChatStreamFinish::Failed { error, .. } => {
+                assert_eq!(error, ChatStreamAccumulatorError::FailedResponse(None));
+            }
+            other => panic!("expected failed outcome, got {other:?}"),
+        }
+    }
+
+    /// A refusal can cut a reply off inside an item. Retrying it as a broken
+    /// stream would only be refused again.
+    #[test]
+    fn refusal_with_an_open_item_is_incomplete() {
+        let mut legacy = ChatStreamAccumulator::new();
+        legacy
+            .push(&StreamChunk::ToolUseStart {
+                index: 0,
+                id: "call_0".into(),
+                name: "write_file".into(),
+            })
+            .unwrap();
+        legacy
+            .push(&StreamChunk::Done {
+                finish_reason: FinishReason::ContentFilter,
+            })
+            .unwrap();
+
+        let mut structured = ChatStreamAccumulator::new();
+        for event in [
+            StructuredStreamEvent::ResponseMetadata {
+                response_id: None,
+                status: Some(ChatOutputStatus::InProgress),
+                usage: None,
+                finish_reason: None,
+                provenance: None,
+            },
+            StructuredStreamEvent::ItemStarted {
+                output_index: 0,
+                item: ChatOutputItem::refusal(""),
+            },
+            StructuredStreamEvent::ResponseTerminal {
+                status: ChatOutputStatus::Completed,
+                usage: None,
+                finish_reason: Some(FinishReason::ContentFilter),
+                detail: None,
+            },
+        ] {
+            structured.push(&StreamChunk::Structured(event)).unwrap();
+        }
+
+        for accumulator in [legacy, structured] {
+            match accumulator.finish() {
+                ChatStreamFinish::Incomplete { output, .. } => {
+                    assert_eq!(output.finish_reason, Some(FinishReason::ContentFilter));
+                    assert_eq!(output.status, Some(ChatOutputStatus::Incomplete));
+                }
+                other => panic!("expected incomplete outcome, got {other:?}"),
+            }
         }
     }
 

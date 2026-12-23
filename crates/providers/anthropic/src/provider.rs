@@ -83,6 +83,7 @@ impl HTTPChatProvider for Anthropic {
             oauth: self.is_oauth(),
             tool_names: self.tool_names_from_context(context)?,
             blocks: BTreeMap::new(),
+            next_index: 0,
             usage: None,
             final_usage: false,
             metadata_sent: false,

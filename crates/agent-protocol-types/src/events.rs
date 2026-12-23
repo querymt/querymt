@@ -185,41 +185,102 @@ impl From<StopType> for StopReason {
             StopType::PriceLimit | StopType::ContextThreshold | StopType::ModelTokenLimit => {
                 StopReason::MaxTokens
             }
-            StopType::ContentFilter | StopType::Other => StopReason::EndTurn,
+            StopType::ContentFilter => StopReason::Refusal,
+            StopType::Other => StopReason::EndTurn,
         }
     }
 }
 
-/// Outcome recorded in `AgentEventKind::RunCompleted`.
+/// How a run ended: the one value that `AgentEventKind::RunCompleted`, the ACP
+/// stop reason and the reply to an in-process caller are derived from.
 ///
-/// The wire field stays a `String`; this enum is the single source of the
-/// values written by run owners and by orphaned-run reconciliation.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+/// It is an error for a caller that needs a finished run; its message is the
+/// reason of the stop.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "outcome", rename_all = "snake_case")]
 pub enum RunOutcome {
+    /// The model finished, or a built-in command answered.
     Completed,
     Failed,
     Cancelled,
-    /// The run ended on a middleware stop (e.g. the model's output limit).
-    Stopped,
+    /// The run ended early: on a limit, a refusal or a reply cut short.
+    Stopped {
+        stop_type: StopType,
+        reason: String,
+    },
     /// The owning process died before closing the run.
     Interrupted,
 }
 
 impl RunOutcome {
-    pub const fn as_str(self) -> &'static str {
+    /// The `outcome` value of `run_completed`.
+    pub const fn as_str(&self) -> &'static str {
         match self {
             RunOutcome::Completed => "completed",
             RunOutcome::Failed => "failed",
             RunOutcome::Cancelled => "cancelled",
-            RunOutcome::Stopped => "stopped",
+            RunOutcome::Stopped { .. } => "stopped",
             RunOutcome::Interrupted => "interrupted",
+        }
+    }
+
+    /// The outcome recorded in the fields of a `run_completed` event: the
+    /// inverse of [`into_run_completed`](Self::into_run_completed). `None` when
+    /// `outcome` is a value this build does not know.
+    pub fn from_run_completed(
+        outcome: &str,
+        stop_type: Option<StopType>,
+        reason: Option<&str>,
+    ) -> Option<Self> {
+        Some(match outcome {
+            "completed" => RunOutcome::Completed,
+            "failed" => RunOutcome::Failed,
+            "cancelled" => RunOutcome::Cancelled,
+            "stopped" => RunOutcome::Stopped {
+                stop_type: stop_type.unwrap_or(StopType::Other),
+                reason: reason.unwrap_or_default().to_string(),
+            },
+            "interrupted" => RunOutcome::Interrupted,
+            _ => return None,
+        })
+    }
+
+    /// The event that closes run `run_id` with this outcome.
+    pub fn into_run_completed(self, run_id: String) -> AgentEventKind {
+        let outcome = self.as_str().to_string();
+        let (stop_type, reason) = match self {
+            RunOutcome::Stopped { stop_type, reason } => (Some(stop_type), Some(reason)),
+            _ => (None, None),
+        };
+        AgentEventKind::RunCompleted {
+            run_id,
+            outcome,
+            stop_type,
+            reason,
         }
     }
 }
 
-impl From<RunOutcome> for String {
-    fn from(outcome: RunOutcome) -> Self {
-        outcome.as_str().to_string()
+impl std::fmt::Display for RunOutcome {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            RunOutcome::Stopped { reason, .. } => f.write_str(reason),
+            other => write!(f, "The run ended as {}", other.as_str()),
+        }
+    }
+}
+
+impl std::error::Error for RunOutcome {}
+
+impl From<&RunOutcome> for StopReason {
+    fn from(outcome: &RunOutcome) -> Self {
+        match outcome {
+            RunOutcome::Cancelled => StopReason::Cancelled,
+            RunOutcome::Stopped { stop_type, .. } => StopReason::from(*stop_type),
+            RunOutcome::Completed | RunOutcome::Failed | RunOutcome::Interrupted => {
+                StopReason::EndTurn
+            }
+        }
     }
 }
 
@@ -2849,9 +2910,38 @@ mod tests {
     }
 
     #[test]
-    fn stop_type_content_filter_converts_to_end_turn() {
+    fn run_outcome_is_read_back_from_its_event() {
+        for outcome in [
+            RunOutcome::Completed,
+            RunOutcome::Failed,
+            RunOutcome::Cancelled,
+            RunOutcome::Interrupted,
+            RunOutcome::Stopped {
+                stop_type: StopType::PriceLimit,
+                reason: "over budget".into(),
+            },
+        ] {
+            let AgentEventKind::RunCompleted {
+                outcome: recorded,
+                stop_type,
+                reason,
+                ..
+            } = outcome.clone().into_run_completed("r".into())
+            else {
+                panic!("expected run_completed");
+            };
+            assert_eq!(
+                RunOutcome::from_run_completed(&recorded, stop_type, reason.as_deref()),
+                Some(outcome)
+            );
+        }
+        assert_eq!(RunOutcome::from_run_completed("new", None, None), None);
+    }
+
+    #[test]
+    fn stop_type_content_filter_converts_to_refusal() {
         let stop_reason: StopReason = StopType::ContentFilter.into();
-        assert_eq!(stop_reason, StopReason::EndTurn);
+        assert_eq!(stop_reason, StopReason::Refusal);
     }
 
     #[test]
@@ -3420,12 +3510,7 @@ mod tests {
             Durability::Durable
         );
         assert_eq!(
-            classify_durability(&AgentEventKind::RunCompleted {
-                run_id: "r".into(),
-                outcome: RunOutcome::Interrupted.into(),
-                stop_type: None,
-                reason: None,
-            }),
+            classify_durability(&RunOutcome::Interrupted.into_run_completed("r".into())),
             Durability::Durable
         );
     }

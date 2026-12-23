@@ -97,7 +97,7 @@ The main agent runtime: one root agent plus the members it can delegate to. The 
 
 | Method | Description |
 |--------|-------------|
-| `chat(&self, message: &str) -> Result<String>` | Send a message and get response |
+| `chat(&self, message: &str) -> Result<String>` | Send a message to the default session; see [`AgentSession::chat`](#agentsession) |
 | `new_session(&self) -> Result<AgentSession>` | Create a new session |
 | `list_sessions(&self) -> Result<Vec<SessionInfo>>` | List active sessions |
 | `mesh(&self) -> Option<AgentMesh>` | Access mesh APIs when the agent was built with mesh support |
@@ -135,13 +135,31 @@ pub struct AgentSession {
 
 | Method | Description |
 |--------|-------------|
-| `chat(&self, message: &str) -> Result<String>` | Send message in this session |
+| `chat(&self, message: &str) -> Result<String>` | Send a message and get the text of the final reply, or the answer of a built-in command such as `/compact` |
 | `cancel(&self) -> Result<()>` | Cancel current operation |
 | `set_mode(&self, mode: AgentMode) -> Result<()>` | Change agent mode |
 | `set_allowed_tools(&self, tools: &[String]) -> Result<()>` | Set allowed tools |
 | `set_denied_tools(&self, tools: &[String]) -> Result<()>` | Set denied tools |
 | `get_history(&self) -> Result<Vec<AgentMessage>>` | Get conversation history |
 | `fork(&self, instructions: &str) -> Result<AgentSession>` | Fork to new session |
+
+`chat` returns an error when the run did not complete: it was cancelled, reached a limit, was declined, or its reply was cut off. The error says why and downcasts to `RunOutcome`:
+
+```rust
+use querymt_agent::events::{RunOutcome, StopType};
+
+match session.chat("Summarize the release notes").await {
+    Ok(text) => println!("{text}"),
+    Err(error) => match error.downcast_ref::<RunOutcome>() {
+        Some(RunOutcome::Stopped { stop_type: StopType::ContentFilter, reason }) => {
+            println!("declined: {reason}");
+        }
+        _ => return Err(error),
+    },
+}
+```
+
+A declined request is left out of the next one, so the session stays usable. The transcript keeps it, and the files it changed stay changed until you undo the turn.
 
 ### Changing subagents while running
 

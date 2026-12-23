@@ -2542,7 +2542,19 @@ async fn test_delegation_failure_message_format() {
 /// with truncated output.
 #[tokio::test]
 async fn test_delegation_premature_stop_is_failure() {
-    let mut harness = TestHarness::new(vec![], DelegateBehavior::StoppedByMiddleware).await;
+    premature_end_is_a_failure(DelegateBehavior::StoppedByMiddleware, "stopped prematurely").await;
+}
+
+/// ACP has no stop reason for a reply the provider broke off, so the delegate's
+/// response says `end_turn`. The run outcome still tells the parent.
+#[tokio::test]
+async fn delegate_whose_reply_was_broken_off_is_a_failure() {
+    let reason = "The provider ended the response before it was finished";
+    premature_end_is_a_failure(DelegateBehavior::BrokenOff, reason).await;
+}
+
+async fn premature_end_is_a_failure(behavior: DelegateBehavior, reason: &'static str) {
+    let mut harness = TestHarness::new(vec![], behavior).await;
     let delegate_call = mock_querymt_tool_call(
         "call-1",
         "delegate",
@@ -2569,7 +2581,7 @@ async fn test_delegation_premature_stop_is_failure() {
         .expect_chat()
         .times(1)
         .in_sequence(&mut seq)
-        .returning(|messages| {
+        .returning(move |messages| {
             let last_msg = messages.last().unwrap();
             // Must be a failure, not a "Delegation completed" success
             assert!(
@@ -2578,8 +2590,8 @@ async fn test_delegation_premature_stop_is_failure() {
                 last_msg.text()
             );
             assert!(
-                last_msg.text().contains("stopped prematurely"),
-                "Expected 'stopped prematurely' in message, got: {}",
+                last_msg.text().contains(reason),
+                "Expected '{reason}' in message, got: {}",
                 last_msg.text()
             );
             Ok(MockChatResponse::text_only(
@@ -2613,7 +2625,7 @@ async fn test_delegation_premature_stop_is_failure() {
 
 /// When a delegate hits the context threshold and auto-compaction **succeeds**,
 /// the delegate should resume execution and complete normally. The delegation
-/// orchestrator should see `StopReason::EndTurn` and mark it as a success.
+/// orchestrator should see `RunOutcome::Completed` and mark it as a success.
 ///
 /// This is the happy-path counterpart to `test_delegation_compaction_failure_is_delegation_failure`.
 #[tokio::test]
@@ -2838,7 +2850,7 @@ async fn request_after_a_provider_that_refuses_prefill_over_the_window() {
 /// This directly tests the bug path identified in the analysis:
 ///   ContextMiddleware -> ContextThreshold -> run_ai_compaction fails ->
 ///   CycleOutcome::Stopped(MaxTokens) -> PromptResponse(MaxTokens) ->
-///   execute_delegation sees stop_reason != EndTurn -> fail_delegation
+///   execute_delegation sees an outcome other than `Completed` -> fail_delegation
 #[tokio::test]
 async fn test_delegation_compaction_failure_is_delegation_failure() {
     let mut harness =

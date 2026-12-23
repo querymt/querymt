@@ -33,6 +33,8 @@ pub(crate) struct AnthropicStreamParser {
     pub(crate) tool_names: HashMap<String, String>,
     /// In-flight content blocks keyed by block index (also the output index).
     pub(crate) blocks: BTreeMap<usize, AnthropicBlockState>,
+    /// The first output index no content block has used.
+    pub(crate) next_index: usize,
 }
 
 impl AnthropicStreamParser {
@@ -86,6 +88,10 @@ impl ChatStreamParser for AnthropicStreamParser {
                         message: format!("Failed to parse Anthropic stream data: {}", e),
                         raw_response: data.to_string(),
                     })?;
+
+                if let Some(index) = stream_resp.index {
+                    self.next_index = self.next_index.max(index + 1);
+                }
 
                 match stream_resp.response_type.as_str() {
                     "error" => {
@@ -187,6 +193,14 @@ impl ChatStreamParser for AnthropicStreamParser {
                                         ));
                                     }
                                 }
+                            }
+                            if let Some(item) =
+                                crate::response::refusal_item(finish_reason, delta.stop_details)
+                            {
+                                chunks.push(structured(StructuredStreamEvent::ItemCompleted {
+                                    output_index: self.next_index,
+                                    item,
+                                }));
                             }
                             chunks.push(structured(StructuredStreamEvent::ResponseTerminal {
                                 status: if length {

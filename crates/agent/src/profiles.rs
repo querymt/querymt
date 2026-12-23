@@ -2353,7 +2353,8 @@ features = ["cuda12.9"]
             Config::Multi(_) => panic!("expected a single agent config with delegates"),
         };
 
-        // The roster: a coder and a reviewer that run isolated, a shared explorer.
+        // The roster: a coder and a reviewer that run isolated, a shared
+        // arbiter and a shared explorer.
         let isolation: Vec<(&str, DelegationIsolation)> = config
             .delegates
             .iter()
@@ -2364,6 +2365,7 @@ features = ["cuda12.9"]
             [
                 ("coder", DelegationIsolation::Isolated),
                 ("reviewer", DelegationIsolation::Isolated),
+                ("arbiter", DelegationIsolation::Shared),
                 ("explorer", DelegationIsolation::Shared),
             ]
         );
@@ -2451,6 +2453,11 @@ features = ["cuda12.9"]
                 "repo_knowledge_stats",
             ]
         );
+        assert_eq!(
+            repository_tools("arbiter"),
+            repository_tools("explorer"),
+            "the arbiter reads the repository knowledge too"
+        );
         for id in ["coder", "reviewer"] {
             assert!(repository_tools(id).is_empty(), "{id}");
         }
@@ -2476,6 +2483,372 @@ features = ["cuda12.9"]
 
         crate::api::Agent::builder_from_config(*config)
             .expect("embedded coder-team tools should validate");
+    }
+
+    // ── coder-team: roster, modes, settings, prompts and guards ──────────
+
+    const EDITING_AND_SHELL_TOOLS: [&str; 6] = [
+        "edit",
+        "multiedit",
+        "write_file",
+        "replace_symbol",
+        "delete_file",
+        "shell",
+    ];
+
+    /// The embedded `coder-team` profile as the catalog loads it.
+    async fn coder_team_config() -> crate::config::SingleAgentConfig {
+        let catalog = standard_embedded_profile_catalog_builder()
+            .expect("standard catalog should build")
+            .embedded_profile_toml(
+                embedded_coder_team_profile_toml().expect("coder-team config inlines"),
+            )
+            .expect("coder-team is a valid embedded profile")
+            .build();
+        let document = catalog
+            .load_profile("coder-team")
+            .await
+            .expect("coder-team profile should load");
+        match document.config {
+            Config::Single(config) => *config,
+            Config::Multi(_) => panic!("expected a single agent config with delegates"),
+        }
+    }
+
+    fn team_delegate<'a>(
+        config: &'a crate::config::SingleAgentConfig,
+        id: &str,
+    ) -> &'a crate::config::DelegateConfig {
+        config
+            .delegates
+            .iter()
+            .find(|delegate| delegate.id == id)
+            .unwrap_or_else(|| panic!("{id} is a delegate"))
+    }
+
+    fn tool_names(tools: &[crate::config::ToolSpec]) -> Vec<String> {
+        tools
+            .iter()
+            .filter_map(|tool| tool.as_builtin())
+            .map(str::to_string)
+            .collect()
+    }
+
+    /// The resolved text of a member's system prompt.
+    fn prompt_text(parts: &[crate::config::SystemPart]) -> String {
+        parts
+            .iter()
+            .filter_map(|part| part.resolved())
+            .map(|text| text.text().to_string())
+            .collect::<Vec<_>>()
+            .join("\n")
+    }
+
+    /// `(warn_at_percent, compact_at_percent)` of a member's `context` middleware.
+    fn context_thresholds(entries: &[crate::config::MiddlewareEntry]) -> (u64, u64) {
+        let entry = entries
+            .iter()
+            .find(|entry| entry.middleware_type == "context")
+            .expect("the member has a context middleware");
+        let percent = |key: &str| {
+            entry.config[key]
+                .as_u64()
+                .unwrap_or_else(|| panic!("{key} is a percentage"))
+        };
+        (percent("warn_at_percent"), percent("compact_at_percent"))
+    }
+
+    #[tokio::test]
+    async fn coder_team_roster_and_isolation() {
+        use crate::worktree::DelegationIsolation;
+
+        let config = coder_team_config().await;
+        let roster: Vec<(&str, DelegationIsolation)> = config
+            .delegates
+            .iter()
+            .map(|delegate| (delegate.id.as_str(), delegate.isolation))
+            .collect();
+        assert_eq!(
+            roster,
+            [
+                ("coder", DelegationIsolation::Isolated),
+                ("reviewer", DelegationIsolation::Isolated),
+                ("arbiter", DelegationIsolation::Shared),
+                ("explorer", DelegationIsolation::Shared),
+            ]
+        );
+    }
+
+    #[tokio::test]
+    async fn arbiter_has_no_editing_or_shell_tool() {
+        let config = coder_team_config().await;
+        for id in ["arbiter", "explorer"] {
+            let tools = tool_names(&team_delegate(&config, id).tools);
+            assert!(!tools.is_empty(), "{id} has tools");
+            for forbidden in EDITING_AND_SHELL_TOOLS {
+                assert!(
+                    !tools.iter().any(|tool| tool == forbidden),
+                    "{id} must not have {forbidden}: {tools:?}"
+                );
+            }
+        }
+        crate::api::Agent::builder_from_config(config)
+            .expect("the profile builds into a runtime without a tool validation error");
+    }
+
+    #[tokio::test]
+    async fn orchestrator_mode_and_tools() {
+        let config = coder_team_config().await;
+        assert_eq!(
+            config.agent.mode,
+            querymt_agent_core::agent_mode::AgentMode::Build
+        );
+        let tools = tool_names(&config.agent.tools);
+        for needed in [
+            "delegate",
+            "accept_delegation_result",
+            "question",
+            "todowrite",
+            "todoread",
+        ] {
+            assert!(
+                tools.iter().any(|tool| tool == needed),
+                "{needed}: {tools:?}"
+            );
+        }
+        for forbidden in EDITING_AND_SHELL_TOOLS {
+            assert!(
+                !tools.iter().any(|tool| tool == forbidden),
+                "the orchestrator must not have {forbidden}: {tools:?}"
+            );
+        }
+        assert!(
+            !config
+                .middleware
+                .iter()
+                .any(|entry| entry.middleware_type == "agent_mode"),
+            "the orchestrator's prompt carries its role in every mode"
+        );
+    }
+
+    #[tokio::test]
+    async fn thresholds_per_member() {
+        let config = coder_team_config().await;
+        assert_eq!(context_thresholds(&config.middleware), (25, 30));
+        for (id, expected) in [
+            ("coder", (15, 25)),
+            ("reviewer", (15, 25)),
+            ("arbiter", (30, 40)),
+        ] {
+            assert_eq!(
+                context_thresholds(&team_delegate(&config, id).middleware),
+                expected,
+                "{id}"
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn orchestrator_cache_lifetime() {
+        let config = coder_team_config().await;
+        assert_eq!(config.agent.execution.prompt_cache.ttl_secs, 3600);
+    }
+
+    #[tokio::test]
+    async fn arbiter_prompt_states_its_authority_and_escalation() {
+        let config = coder_team_config().await;
+        let prompt = prompt_text(&team_delegate(&config, "arbiter").system);
+        for line in ["RULING DEV-", "ESCALATE DEV-"] {
+            assert!(prompt.contains(line), "the reply line {line}");
+        }
+        for escalated in [
+            "requirement in the change's specs",
+            "decision in `design.md`",
+            "public API",
+            "wire shape",
+            "user-visible error text",
+            "test's assertion",
+            "test's name",
+        ] {
+            assert!(prompt.contains(escalated), "it escalates {escalated}");
+        }
+        assert!(prompt.contains("tasks.md"), "it may amend tasks.md");
+    }
+
+    #[tokio::test]
+    async fn reviewer_prompt_names_the_verdict_lines() {
+        let config = coder_team_config().await;
+        let prompt = prompt_text(&team_delegate(&config, "reviewer").system);
+        for line in [
+            "VERDICT: PASS",
+            "VERDICT: FAIL",
+            "NEEDS-CODER:",
+            "NEEDS-DECISION:",
+        ] {
+            assert!(prompt.contains(line), "{line}");
+        }
+        assert!(!prompt.contains("NEEDS-USER:"));
+    }
+
+    #[tokio::test]
+    async fn ledger_format_in_the_prompts() {
+        let config = coder_team_config().await;
+        let coder = prompt_text(&team_delegate(&config, "coder").system);
+        assert!(coder.contains("- Decision: reviewer | arbiter | user"));
+        assert!(coder.contains("about 150 words"));
+        assert!(coder.contains("from tool output"));
+        assert!(!coder.contains("Contradicts a requirement"));
+        let reviewer = prompt_text(&team_delegate(&config, "reviewer").system);
+        assert!(reviewer.contains("deviations-archive.md"));
+        assert!(reviewer.contains("from tool output"));
+    }
+
+    #[tokio::test]
+    async fn orchestrator_prompt_routes_decisions_through_the_arbiter() {
+        let config = coder_team_config().await;
+        let prompt = prompt_text(&config.agent.system);
+        assert!(
+            prompt.contains("delegate every one of them to `arbiter`"),
+            "NEEDS-DECISION entries go to the arbiter"
+        );
+        assert!(prompt.contains("`NEEDS-DECISION: DEV-<n> ...`"));
+        assert!(
+            prompt
+                .contains("ask the user only about these,\n     in one `question` call per batch"),
+            "only escalations reach the user, in one question call per batch"
+        );
+        assert!(prompt.contains("`ESCALATE` entries"));
+        assert!(prompt.contains("a recommended option"));
+        for status in ["STATUS: DONE", "STATUS: WAITING-USER", "STATUS: BLOCKED"] {
+            assert!(prompt.contains(status), "{status}");
+        }
+        assert!(prompt.contains("todo list"), "run state lives in the todos");
+    }
+
+    #[tokio::test]
+    async fn prompts_state_worktree_reuse_and_check_tiers() {
+        let config = coder_team_config().await;
+        let orchestrator = prompt_text(&config.agent.system);
+        assert!(
+            orchestrator.contains("Decisions go to the next delegate in the same worktree"),
+            "decisions reuse the worktree"
+        );
+        assert!(orchestrator.contains("`handoff_from` = D1 (the worktree's delegation"));
+        assert!(orchestrator.contains("Merge first only when a task group is done"));
+        let coder = prompt_text(&team_delegate(&config, "coder").system);
+        for tier in [
+            "**While building**",
+            "**End of your round**",
+            "records-only round",
+        ] {
+            assert!(coder.contains(tier), "the coder's prompt names {tier}");
+        }
+        let reviewer = prompt_text(&team_delegate(&config, "reviewer").system);
+        for tier in [
+            "Check tiers",
+            "**While building**",
+            "**Review**",
+            "records-only round",
+        ] {
+            assert!(
+                reviewer.contains(tier),
+                "the reviewer's prompt names {tier}"
+            );
+        }
+    }
+
+    /// A profile with hooks refuses delegations from mesh peers, and command
+    /// hooks run through a different shell on Windows.
+    #[tokio::test]
+    async fn coder_team_declares_no_hooks() {
+        let config = coder_team_config().await;
+        assert!(!config.agent.hooks.is_active(), "orchestrator");
+        for delegate in &config.delegates {
+            assert!(!delegate.hooks.is_active(), "{}", delegate.id);
+        }
+    }
+
+    #[tokio::test]
+    async fn prompts_tell_coder_and_reviewer_how_to_edit() {
+        let config = coder_team_config().await;
+        for id in ["coder", "reviewer"] {
+            let prompt = prompt_text(&team_delegate(&config, id).system);
+            for named in ["`edit`", "`multiedit`", "`replace_symbol`", "`ast-grep`"] {
+                assert!(prompt.contains(named), "{id} names {named}");
+            }
+            assert!(prompt.contains("`sed -i`"), "{id} names the habit to avoid");
+            assert!(!prompt.contains("are blocked"), "{id}: nothing blocks them");
+        }
+    }
+
+    /// The coder and the reviewer compare check results by the id this command
+    /// prints, so it must follow the code and ignore the change's records.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn check_results_are_tied_to_the_code_they_ran_on() {
+        let config = coder_team_config().await;
+        let command_of = |id| {
+            prompt_text(&team_delegate(&config, id).system)
+                .lines()
+                .skip_while(|line| !line.trim_start().starts_with("idx="))
+                .take_while(|line| !line.trim().is_empty())
+                .collect::<Vec<_>>()
+                .join("\n")
+        };
+        let command = command_of("coder");
+        assert!(command.contains("git write-tree"), "{command}");
+        assert_eq!(command, command_of("reviewer"));
+
+        let repo = tempfile::tempdir().unwrap();
+        let sh = |script: &str| {
+            let output = std::process::Command::new("sh")
+                .args(["-c", script])
+                .current_dir(repo.path())
+                .output()
+                .unwrap();
+            assert!(output.status.success(), "{script}: {output:?}");
+            String::from_utf8(output.stdout).unwrap().trim().to_string()
+        };
+        sh("git init -q && git config core.trustctime false \
+            && mkdir -p openspec/changes/c && echo a > a && touch -t 202001010000 a \
+            && echo t > openspec/changes/c/tasks.md && git add -A \
+            && git -c user.name=t -c user.email=t@t -c commit.gpgsign=false commit -qm x");
+        let committed = sh(&command);
+        assert_eq!(committed.len(), 40, "{committed}");
+
+        // Same size and time: only the content tells this edit apart.
+        sh("echo b > a && touch -t 202001010000 a");
+        let edited = sh(&command);
+        assert_ne!(edited, committed, "an uncommitted edit");
+        sh("echo n > new");
+        let added = sh(&command);
+        assert_ne!(added, edited, "an untracked file");
+
+        let status = sh("git status --porcelain");
+        sh("echo x >> openspec/changes/c/tasks.md && echo d > openspec/changes/c/deviations.md");
+        assert_eq!(sh(&command), added, "records do not count");
+        sh("git checkout -q -- openspec && rm openspec/changes/c/deviations.md");
+        assert_eq!(
+            sh("git status --porcelain"),
+            status,
+            "the index is untouched"
+        );
+    }
+
+    #[tokio::test]
+    async fn arbiter_rules_in_the_reviewed_worktree() {
+        let config = coder_team_config().await;
+        let orchestrator = prompt_text(&config.agent.system);
+        assert!(
+            orchestrator.contains("before you ask the user anything, with `handoff_from` = D1"),
+            "the orchestrator hands the reviewed worktree to the arbiter"
+        );
+        let arbiter = prompt_text(&team_delegate(&config, "arbiter").system);
+        assert!(arbiter.contains("You run by handoff in the reviewed worktree"));
+        assert!(
+            arbiter.contains("reply only `BLOCKED`"),
+            "it does not rule on another checkout"
+        );
     }
 
     #[test]

@@ -3,7 +3,7 @@ use http::{
     header::{AUTHORIZATION, CONTENT_TYPE},
 };
 use qmt_openai::api::{
-    OpenAIProviderConfig, OpenAIToolUseState, classify_openai_http_error, openai_chat_request,
+    OpenAIChatStreamState, OpenAIProviderConfig, classify_openai_http_error, openai_chat_request,
     openai_embed_request, openai_list_models_request, openai_parse_chat, openai_parse_embed,
     openai_parse_list_models, parse_openai_sse_chunk, url_schema,
 };
@@ -23,7 +23,6 @@ use querymt::{
 use schemars::{JsonSchema, schema_for};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
-use std::collections::HashMap;
 use std::sync::Arc;
 use url::Url;
 
@@ -200,12 +199,12 @@ impl HTTPChatProvider for Groq {
 
 #[derive(Default)]
 struct GroqStreamParser {
-    tool_states: HashMap<usize, OpenAIToolUseState>,
+    chat_state: OpenAIChatStreamState,
 }
 
 impl ChatStreamParser for GroqStreamParser {
     fn parse_chunk(&mut self, chunk: &[u8]) -> Result<Vec<StreamChunk>, LLMError> {
-        parse_openai_sse_chunk(chunk, &mut self.tool_states)
+        parse_openai_sse_chunk(chunk, &mut self.chat_state)
     }
 }
 

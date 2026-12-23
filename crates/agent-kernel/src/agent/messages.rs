@@ -104,22 +104,10 @@ pub const Cancel: Cancel = Cancel {
 /// completions from older queued tasks.
 ///
 /// NOT serializable — only sent by spawned task within the same actor.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) enum RunCompletionDisposition {
-    Completed,
-    Failed,
-    Cancelled,
-    /// The run ended on a middleware stop (e.g. the model's output limit).
-    Stopped {
-        stop_type: querymt_agent_core::events::StopType,
-        reason: String,
-    },
-}
-
 pub(crate) struct PromptFinished {
     pub generation: u64,
     pub run_id: querymt_agent_core::model::TurnId,
-    pub disposition: RunCompletionDisposition,
+    pub outcome: querymt_agent_core::events::RunOutcome,
 }
 
 pub(crate) struct RunPhaseChanged {

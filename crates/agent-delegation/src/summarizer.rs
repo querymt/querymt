@@ -8,8 +8,7 @@
 use futures_util::{FutureExt, StreamExt};
 use querymt::LLMProvider;
 use querymt::chat::{
-    ChatCall, ChatMessage, ChatOutput, ChatOutputStatus, ChatRole, ChatStreamAccumulator,
-    FinishReason, StreamChunk,
+    ChatCall, ChatMessage, ChatOutput, ChatRole, ChatStreamAccumulator, StreamChunk,
 };
 use querymt_agent_config::config::DelegationSummaryConfig;
 use querymt_agent_core::model::{AgentMessage, MessagePart};
@@ -458,21 +457,7 @@ impl DelegationSummarizer {
         output: &ChatOutput,
         stream_completed: bool,
     ) -> Result<(), querymt::error::LLMError> {
-        if !stream_completed
-            || output
-                .status
-                .is_some_and(|status| status != ChatOutputStatus::Completed)
-            || matches!(
-                output.finish_reason,
-                Some(
-                    FinishReason::Length
-                        | FinishReason::ContentFilter
-                        | FinishReason::Error
-                        | FinishReason::ToolCalls
-                )
-            )
-            || output.tool_calls().is_some_and(|calls| !calls.is_empty())
-        {
+        if !stream_completed || !output.is_final_answer() {
             return Err(querymt::error::LLMError::GenericError(format!(
                 "Delegation summary response did not complete successfully (status={:?}, finish_reason={:?})",
                 output.status, output.finish_reason
@@ -687,7 +672,7 @@ planning conversation."#
 mod tests {
     use super::*;
     use async_trait::async_trait;
-    use querymt::chat::{ChatOutput, FinishReason};
+    use querymt::chat::{ChatOutput, ChatOutputStatus, FinishReason};
     use querymt::completion::{CompletionRequest, CompletionResponse};
     use querymt::error::LLMError;
     use std::pin::Pin;
@@ -1105,7 +1090,7 @@ mod tests {
     #[tokio::test]
     async fn genai_summary_rejects_unsuccessful_non_streaming_outputs_without_losing_metadata() {
         use ChatOutputStatus::{Completed, Failed, InProgress, Incomplete};
-        use FinishReason::{ContentFilter, Error, Length, Stop, ToolCalls};
+        use FinishReason::{ContentFilter, Error, Length, Other, Stop, ToolCalls};
         for (status, finish, reason, tool_call) in [
             (Incomplete, Stop, "stop", false),
             (Failed, Stop, "stop", false),
@@ -1114,6 +1099,7 @@ mod tests {
             (Completed, ContentFilter, "content_filter", false),
             (Completed, ToolCalls, "tool_calls", false),
             (Completed, Error, "error", false),
+            (Completed, Other, "other", false),
             (Completed, Stop, "stop", true),
         ] {
             let mut output = partial_summary_output(Some(status), finish);
@@ -1231,7 +1217,7 @@ mod tests {
     #[tokio::test]
     async fn genai_summary_streams_merge_ready_usage_and_ignore_projections_without_waiting() {
         use opentelemetry::{Value, trace::Status};
-        use querymt::chat::{ChatOutputStatus, StructuredStreamEvent};
+        use querymt::chat::StructuredStreamEvent;
         use querymt_agent_services::tools::trace_support::genai_trace::{
             assert_private, attr, capture,
         };

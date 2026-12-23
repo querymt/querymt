@@ -103,8 +103,10 @@ pub struct MemberBuildSpec {
     pub skills: Option<SkillsConfig>,
     pub mode: AgentMode,
     pub permissions: Permissions,
-    /// Read by no production code: a member has no hooks of its own (design
-    /// Open Questions, "Do members run hooks?").
+    /// The member's own hooks. Only a configured delegate declares them; the
+    /// composition root installs them on the member, which runs them and not
+    /// the root's `[agent.hooks]`. Empty for a member added at runtime or from
+    /// a `.agents` profile.
     pub hooks: HooksConfig,
     /// MCP servers resolved for this agent, attached to its runtime through the
     /// existing stdio and streamable-http transports.
@@ -257,6 +259,7 @@ impl MemberBuildSpec {
         spec.execution = delegate.execution;
         spec.skills = Some(delegate.skills);
         spec.permissions = delegate.permissions.to_permissions();
+        spec.hooks = delegate.hooks;
         spec.isolation = delegate.isolation;
         spec.template_vars = TemplateVars::new(delegate.vars, None)
             .map_err(|error| anyhow::anyhow!("delegate '{}': {error}", spec.id))?;
