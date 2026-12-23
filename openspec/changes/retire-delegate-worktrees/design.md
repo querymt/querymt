@@ -55,6 +55,8 @@ For `Commits`, `prepare_integration`:
   - Updates the branch to the last commit and creates the integration ref pointing at it, in one ref transaction.
   - The intent file records the commit list, so `recover_integration` completes or rolls back as for one commit.
 
+**Limit: a later integration of the same workspace.** Step 1 always starts at the workspace baseline, so a later keep-commits integration of a workspace that was already integrated replays commits the target already holds. Their trees then conflict with the target's current content and the integration is refused with `Conflicted`, changing nothing. Such an integration should use squash, which merges the one overall delta and replays no earlier commit; like any squash from that baseline, it still conflicts where the continued work changes lines the earlier integration already changed. (Starting the range after an earlier integrated result was considered and not adopted: DEV-39, user decision.)
+
 **Fast-forward.** When HEAD equals the baseline commit, every replayed merge is a clean fast-forward of its tree, and `R.tree == captured_head.tree`. In that case finalize moves the branch to `captured_head` and writes no new objects. This happens with `commit`-mode baselines; a current-working-tree baseline commit is never on the source branch.
 
 ```mermaid
@@ -98,7 +100,7 @@ flowchart TD
 ```
 
 - Records already `removed` go through the ref-expiry step (D5).
-- **Dry run** takes the same path but stops before every mutation. "Owner idle" is read without taking the lease, so a dry run can differ from a later real run when an owner starts working in between. The reply says so.
+- **Dry run** takes the same path but stops before every mutation. "Owner idle" is read from the live sessions of the collecting process (`OwnerHost::ensure_idle`) without taking the lease, so a dry run can differ from a later real run when an owner starts working in between, or when a session in another process holds the checkout's activity lease: the dry run lists it as `removed`, the real run keeps it as `owner_active` (DEV-37). The reply says so.
 - **Mark removed for a missing checkout.** It uses the registry's lifecycle transition from the observed lifecycle to `Removed`, after `prune_worktrees`, and writes a `last_error` diagnostic naming gc. The branch and refs stay; the reply lists them as retained, like a removal does.
 - **Concurrency.** Each workspace's archive and removal take the existing activity lease, as `/worktree remove --archive` does. `gc` holds no repository-wide lock, so two concurrent collections each skip the workspaces the other holds (`owner_active`).
 

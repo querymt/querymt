@@ -376,7 +376,7 @@ fn plan_chain(
         prev = tree;
         commits.push(PlannedCommit {
             tree: tree.to_string(),
-            message: format!("{}\n\n{}", commit.message.trim_end(), request.trailers),
+            message: with_trailers(&commit.message, &request.trailers),
             author: Some(commit.author.clone()),
         });
     }
@@ -417,6 +417,23 @@ fn plan_chain(
         conflicted: Vec::new(),
         ff,
     })
+}
+
+/// `message` with `trailers` appended. When the message already ends with a
+/// trailer block (a last paragraph, after the subject, of `Token: value`
+/// lines such as `Signed-off-by:`), the trailers join that block, so Git
+/// still reads the original ones; otherwise a blank line separates them.
+fn with_trailers(message: &str, trailers: &str) -> String {
+    let body = message.trim_end();
+    let ends_in_trailers = body.rsplit_once("\n\n").is_some_and(|(_, last)| {
+        last.lines().all(|line| {
+            line.split_once(": ").is_some_and(|(token, _)| {
+                !token.is_empty() && token.chars().all(|c| c.is_ascii_alphanumeric() || c == '-')
+            })
+        })
+    });
+    let separator = if ends_in_trailers { "\n" } else { "\n\n" };
+    format!("{body}{separator}{trailers}")
 }
 
 fn sorted_unique(mut paths: Vec<String>) -> Vec<String> {
@@ -736,6 +753,25 @@ mod tests {
         assert_eq!(
             chain.fast_forward_to.as_deref(),
             Some(c2.to_string().as_str())
+        );
+    }
+
+    /// Trailers a kept commit already has stay in the last paragraph, where
+    /// Git reads them; a subject alone (even `fix: text`) gets a blank line.
+    #[test]
+    fn kept_commit_trailers_join_an_existing_trailer_block() {
+        let ours = "QueryMT-Result: r\n";
+        assert_eq!(
+            with_trailers("fix\n\nbody\n\nSigned-off-by: A <a@x>\n", ours),
+            "fix\n\nbody\n\nSigned-off-by: A <a@x>\nQueryMT-Result: r\n"
+        );
+        assert_eq!(
+            with_trailers("fix: text\n", ours),
+            "fix: text\n\nQueryMT-Result: r\n"
+        );
+        assert_eq!(
+            with_trailers("fix\n\nsee the notes below\n", ours),
+            "fix\n\nsee the notes below\n\nQueryMT-Result: r\n"
         );
     }
 

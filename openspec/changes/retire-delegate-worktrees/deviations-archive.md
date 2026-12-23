@@ -234,3 +234,48 @@
 - Decision: user
 - Status: accepted
 - Decided by: user, "Accept the copy": "Nothing real is changed. A delegate loads the session in a copy of the database only, and the task note says that the real cleanup was not run. You can run `/worktree gc` later." Task 5.3 ticked on this basis.
+
+## DEV-37: A dry run cannot see a session of another process
+- Ref: design D3 (Dry run); `gc.rs` `gc_active`, `DRY_RUN_NOTE`; `docs/docs/agent/worktrees.md` (Owner idle, Dry run); task 5.3 dry run
+- Planned: D3, the reply's note and the docs said a dry run differs from a real run only "when an owner starts working in between".
+- Implemented: "owner idle" comes from `OwnerHost::ensure_idle`, the live actors of the collecting process. A session open in another process counts as idle; only the checkout activity lease, which a dry run does not take, protects it. So a dry run can list as `removed` what a real run keeps as `owner_active` with nothing in between (seen in the 5.3 dry run). Reviewer corrected the D3 sentence, the note text and the two docs passages; behaviour unchanged.
+- Why: found in the whole-change review. The explanation was incomplete; the decision (dry run reads without the lease) stands. No requirement, API, wire shape, error text or test changes.
+- Decision: reviewer
+- Status: accepted
+- Decided by: reviewer (2026-12-23T09:01:29Z, on `e85afa242`).
+
+## DEV-38: Kept-commit trailers and two scenarios aligned with the decided rules
+- Ref: design D1 (Finalize: trailers); `prepare.rs` `plan_chain`; git-worktree-workspaces "Branch commits beyond the results keep the refs"; agent-delegation "Running delegation of an exited process"
+- Planned: append the `QueryMT-*` trailers to every kept message; the scenarios as written.
+- Implemented (reviewer): `with_trailers` joins an existing last-paragraph trailer block (`Signed-off-by:` and the like) instead of always adding a blank line, so Git still reads the original trailers; test `kept_commit_trailers_join_an_existing_trailer_block`; docs line added. The retention scenario now names the no-change merge test of its requirement (DEV-12), and the exited-process scenario the free delegation lease (DEV-33), so neither contradicts its requirement.
+- Why: whole-change review (CodeRabbit, confirmed). No requirement, API, wire shape, error text or existing test changes.
+- Decision: reviewer
+- Status: accepted
+- Decided by: reviewer (2026-12-23T09:10:19Z, on `e85afa242`).
+
+## DEV-39: A second keep-commits integration of a workspace replays commits already integrated
+- Ref: design D1 step 1; `prepare.rs` `plan_chain`/`delegate_commits`; `integrate.rs` (`baseline_commit` of every plan is the workspace baseline)
+- Planned: D1 lists the commits from the baseline to `captured_head`; no scenario covers a second integration of the same workspace.
+- Implemented: every keep-commits merge or acceptance replays from the baseline. Reproduced (temporary test, removed): worktree commits `a.txt` v1 then v2, `/worktree merge --keep-commits` lands both; a third commit on `b.txt` and a second keep-commits merge refuse with a conflict in `a.txt` (c1 replayed onto v2). Squash is not affected. Nothing is changed by the refusal.
+- Options: (a) start the range after the `captured_head` of the latest earlier integrated result; (b) skip delegate commits that are ancestors of the target HEAD; (c) accept and document "use squash for a later integration". Arbiter's text for (c): change no code; document in `worktrees.md` and D1 that a later keep-commits integration of the same workspace replays from the baseline and usually conflicts, so it should use squash.
+- Decision: user
+- Status: accepted
+- Decided by: user, option (c): "No code change. The docs say to use squash for a second integration of the same worktree. Continuing a worktree after an acceptance and keeping its commits would keep failing." Documented in `worktrees.md` (the `history` section and `--keep-commits`, including that the refusal changes nothing), in design D1 ("Limit: a later integration of the same workspace") and in a note on task 1.5. No test changes.
+
+## DEV-40: Routing sends a checkout to an ancestor storage root when its creating root is unavailable
+- Ref: DEV-16 ruling ("longest prefix"), DEV-20; `gc.rs` `route_record` (`longest_prefix`); `gate.rs` `CheckoutActivityLease::acquire` (lock under `<storage_root>/activity`)
+- Planned: collect each record through the service whose root holds its checkout's lease.
+- Implemented: a checkout `<A>/profile/<slug>/<id>` created by root `<A>/profile` was routed to root `<A>` when only `<A>` was available. The exclusive lease was then taken under `<A>`, which does not see a lease held under `<A>/profile`, so an idle-looking checkout in use there could be removed. Needs nested storage roots.
+- Options: (a) route only to the creating root (the checkout's grandparent, stored or canonical); otherwise the record is `check_failed` as with no matching root; (b) keep the ancestor fallback and document the risk.
+- Decision: arbiter
+- Status: resolved
+- Decided by: arbiter, option (a): "RULING DEV-40: (a) The premise holds: `longest_prefix` accepts any root at or above the checkout's grandparent, so root `<A>` takes `<A>/profile/<slug>/<id>`, and the lease file is `<storage>/activity/<slug>.lock`, so a lease held under `<A>/profile` is invisible. Since every checkout is at `<root>/<slug>/<id>` (`checkout_path_for`), only the root two levels above the checkout can hold its lease, and keeping a checkout we cannot check matches the user's DEV-12 and DEV-14 choices." Done: `longest_prefix` and its two `.or_else` calls deleted from `route_record`; doc comments of `route_record` and `gc_routed` updated; `check_failed` detail text unchanged; a profile whose `storage_root` moved leaves its old checkouts kept until a profile on the old root collects them. Test `outer_storage_root_alone_leaves_the_nested_roots_checkouts`; the five existing routing tests unchanged. `worktrees.md` routing paragraph and the notes of tasks 3.1 and 3.6 updated (2026-12-23T09:19:29Z).
+
+## DEV-41: The orchestrator prompt and CHANGELOG did not carry the DEV-39 limit
+- Ref: task 5.1; `coder_team_orchestrator.md` step 6; `CHANGELOG.md` Unreleased; DEV-39
+- Planned: task 5.1: pass `history = "commits"` when commits must stay separate; DEV-39: a later keep-commits integration should use squash.
+- Implemented (reviewer): step 6 kept commits with no exception, though the prompt continues merged worktrees. Step 6 and both CHANGELOG entries now say squash for a worktree already accepted or merged once. D1 and `worktrees.md` no longer say squash "is not affected": merging from the same baseline (`prepare.rs`), it still conflicts where continued work re-edits integrated lines. `collection_ops` doc (`lib.rs`) says "created its checkout" (DEV-40). Note on task 5.1.
+- Why: found in the final review; text only, no requirement, API, wire, error text or test change.
+- Decision: reviewer
+- Status: accepted
+- Decided by: reviewer (2026-12-23T09:23:11Z, on `e85afa242`).

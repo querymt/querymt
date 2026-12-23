@@ -189,9 +189,10 @@ enum Verdict {
     NotIntegrated(String),
 }
 
-const DRY_RUN_NOTE: &str = "dry run: nothing was changed. \"Owner idle\" was read without taking \
-                            the activity lease, so a later collection can differ when an owner \
-                            starts working in between";
+const DRY_RUN_NOTE: &str = "dry run: nothing was changed. \"Owner idle\" was read from the \
+                            sessions of this process, without taking the activity lease, so a \
+                            later collection keeps as owner_active a workspace that a session \
+                            in another process holds, or whose owner starts working in between";
 
 fn entry(
     record: &WorkspaceRecord,
@@ -329,9 +330,9 @@ impl WorktreeOps {
 
     /// [`Self::gc`] that can reach the workspace services of other storage
     /// roots (DEV-16). Each record is collected through the one, among
-    /// `self` and `others`, whose storage root holds its checkout (the
-    /// longest prefix; `self` wins ties), because only that root has the
-    /// activity lease that protects a delegate working in the checkout.
+    /// `self` and `others`, whose storage root is the root that created the
+    /// checkout (its grandparent; `self` wins ties), because only that root
+    /// has the activity lease that protects a delegate working in the checkout.
     ///
     /// Records that need no lease (`provisioning`/`removing`, a missing
     /// checkout, `removed`) go through the matching service, or `self` when
@@ -938,16 +939,15 @@ impl WorktreeOps {
     }
 }
 
-/// The candidate whose storage root created `checkout` (it is the
-/// checkout's grandparent); failing that, the one whose root is the longest
-/// prefix of that grandparent (the first one wins ties). Each rule compares the
-/// paths as stored first and then in canonical form (a symlinked root,
-/// `/tmp` against `/private/tmp`), so a form difference does not hide every
-/// record.
+/// The candidate whose storage root is the root that created `checkout` (its
+/// grandparent; the first candidate wins ties), or `None`. There is no
+/// fallback to an ancestor root: only the creating root holds the checkout's
+/// activity lease (`<root>/activity/<slug>.lock`), so another root would
+/// check the wrong lease (DEV-40). The paths are compared as stored first and
+/// then in canonical form (a symlinked root, `/tmp` against `/private/tmp`),
+/// so a form difference does not hide every record.
 fn route_record<'a>(candidates: &[&'a WorktreeOps], checkout: &Path) -> Option<&'a WorktreeOps> {
-    // A checkout is created at `<root>/<repo slug>/<id>` (`checkout_path_for`):
-    // a root in that position is the one that created it and holds its
-    // lease, even when another root nested under it is a longer prefix.
+    // A checkout is created at `<root>/<repo slug>/<id>` (`checkout_path_for`).
     fn creator<'a>(
         candidates: &[&'a WorktreeOps],
         checkout: &Path,
@@ -960,32 +960,8 @@ fn route_record<'a>(candidates: &[&'a WorktreeOps], checkout: &Path) -> Option<&
             .copied()
             .find(|candidate| form(candidate.service().storage_root()) == created_under)
     }
-    // Only roots at or above the checkout's grandparent: a root nested
-    // deeper (`<A>/<repo slug>`) cannot have created it, and choosing it
-    // when the creator is unavailable would check the wrong lease.
-    fn longest_prefix<'a>(
-        candidates: &[&'a WorktreeOps],
-        checkout: &Path,
-        form: impl Fn(&Path) -> PathBuf,
-    ) -> Option<&'a WorktreeOps> {
-        let checkout = form(checkout);
-        let created_under = checkout.parent().and_then(Path::parent)?;
-        let mut found: Option<(usize, &'a WorktreeOps)> = None;
-        for candidate in candidates {
-            let root = form(candidate.service().storage_root());
-            if created_under.starts_with(&root) {
-                let depth = root.components().count();
-                if found.is_none_or(|(best, _)| depth > best) {
-                    found = Some((depth, candidate));
-                }
-            }
-        }
-        found.map(|(_, ops)| ops)
-    }
     creator(candidates, checkout, Path::to_path_buf)
         .or_else(|| creator(candidates, checkout, canonical_lossy))
-        .or_else(|| longest_prefix(candidates, checkout, Path::to_path_buf))
-        .or_else(|| longest_prefix(candidates, checkout, canonical_lossy))
 }
 
 /// `path` with its deepest existing ancestor canonicalized.

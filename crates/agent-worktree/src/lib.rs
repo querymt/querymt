@@ -1175,8 +1175,8 @@ impl WorktreeExtension {
 
     /// Operations over every workspace service this runtime can see (its
     /// own and those of the loaded profile runtimes), for a collection that
-    /// routes each workspace to the service whose storage root holds its
-    /// checkout (DEV-16).
+    /// routes each workspace to the service whose storage root created its
+    /// checkout (DEV-16, DEV-40).
     #[doc(hidden)]
     pub async fn collection_ops(runtime: &AgentRuntime) -> Vec<WorktreeOps> {
         Self::workspace_services(runtime)

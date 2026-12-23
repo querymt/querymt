@@ -1010,6 +1010,64 @@ async fn nested_storage_root_alone_leaves_the_outer_roots_checkouts() {
     assert!(w.record.checkout_path.is_dir());
 }
 
+/// DEV-40: a checkout created by a root nested under the collecting root
+/// (`<A>/profile`) is not routed to the outer root A: A cannot see the lease
+/// held under the nested root. It is left alone as `check_failed`; with the
+/// nested service available it is routed there.
+#[tokio::test]
+async fn outer_storage_root_alone_leaves_the_nested_roots_checkouts() {
+    let w = world().await;
+    let nested_root = w.ops.service().storage_root().join("profile");
+    let nested = WorktreeOps::new(Arc::new(
+        WorkspaceService::new(
+            w.faults.clone(),
+            w.ops.service().registry().clone(),
+            &nested_root,
+        )
+        .with_gc_settings(w.ops.service().gc_settings()),
+    ));
+    let foreign = integrated_under(&w, &nested).await;
+    assert!(foreign.checkout_path.starts_with(&nested_root));
+    let common_dir = &w.record.repository.common_dir;
+    let updated_before = w.record_of(&foreign).await.updated_at;
+
+    // A delegate works in the checkout: a shared lease under the nested root.
+    let _lease = crate::worktree::gate::CheckoutActivityLease::acquire(
+        &nested_root,
+        &foreign.checkout_path,
+        false,
+    )
+    .unwrap();
+    let report = w.ops.gc(&w.host, common_dir, false).await.unwrap();
+    let kept = World::entry(&report, &foreign);
+    assert_eq!(kept.action, WorktreeGcAction::Kept, "{kept:?}");
+    assert_eq!(kept.reason, Some(WorktreeGcReason::CheckFailed), "{kept:?}");
+    assert!(
+        kept.detail
+            .as_deref()
+            .unwrap_or("")
+            .contains("is not under the storage root of any workspace service"),
+        "{kept:?}"
+    );
+    assert_eq!(
+        w.record_of(&foreign).await.lifecycle,
+        WorkspaceLifecycle::Ready
+    );
+    assert!(foreign.checkout_path.is_dir());
+    assert_eq!(w.record_of(&foreign).await.updated_at, updated_before);
+
+    let others = [nested];
+    let report = w
+        .ops
+        .gc_routed(&w.host, common_dir, false, &others)
+        .await
+        .unwrap();
+    let held = World::entry(&report, &foreign);
+    assert_eq!(held.action, WorktreeGcAction::Kept, "{held:?}");
+    assert_eq!(held.reason, Some(WorktreeGcReason::OwnerActive), "{held:?}");
+    assert!(foreign.checkout_path.is_dir());
+}
+
 #[tokio::test]
 async fn missing_checkout_under_another_root_is_reconciled() {
     let w = world().await;

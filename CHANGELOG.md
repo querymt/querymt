@@ -22,7 +22,9 @@
   for a worktree; the merge reply gains the optional `commits` field (oldest
   first, the last equals `commit`; sent only for an integrated keep-commits
   merge). The `qmacp` manifest's `worktree merge` gains `keep_commits`. Squash
-  behaviour is unchanged. Rollback: the older schema has no `history`, so
+  behaviour is unchanged. Keeping commits again for a worktree that was
+  already integrated replays them from its baseline and usually conflicts (the
+  refusal changes nothing); use squash for that later integration. Rollback: the older schema has no `history`, so
   remove it from prompts and tool calls before downgrading.
 - **Worktree collection: `/worktree gc`.** One command cleans up the worktrees
   of a repository that were integrated by hand, left behind by
@@ -166,7 +168,8 @@
   removes the earlier integrated worktrees whose owner is idle, so the
   orchestrator continues a merged worktree with `handoff_from` before accepting
   another result, and passes `history = "commits"` when the coder's commits must stay
-  separate. Rollback: revert the profile files.
+  separate (squash for a worktree it already accepted once). Rollback: revert
+  the profile files.
 - **The `coder-team` reviewer no longer depends on CodeRabbit.** It always reads
   the whole diff itself, and runs CodeRabbit on top only when the `coderabbit`
   CLI is installed and logged in; a skipped or failed run does not fail the

@@ -6,7 +6,7 @@
 Before a local parent session's actor accepts input, and before its load snapshot is served, each of its delegations that is `requested` or `running` and that no live process runs SHALL end with status `failed` and exactly one `delegation_failed` event. Which delegations a live process runs is set by the next requirement. The failure reason SHALL say that the process running the delegation exited.
 
 #### Scenario: Running delegation of an exited process
-- **WHEN** a parent session is loaded whose delegation D is recorded `running`, its child session's run lease is free, and this process does not execute D
+- **WHEN** a parent session is loaded whose delegation D is recorded `running`, no live process holds D's delegation lease, its child session's run lease is free, and this process does not execute D
 - **THEN** D ends `failed` with one `delegation_failed` event whose reason says the process running the delegation exited
 
 #### Scenario: Retained worktree is named on closure

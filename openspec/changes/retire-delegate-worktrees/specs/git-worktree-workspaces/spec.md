@@ -85,7 +85,7 @@ For a workspace in `ready`, `archived`, `failed` or `missing` whose checkout dir
 - **THEN** its refs and branch are kept
 
 #### Scenario: Branch commits beyond the results keep the refs
-- **WHEN** a workspace was removed 40 days ago, all its results (or none) are integrated, and its branch holds a commit that no retained result and the source branch contain
+- **WHEN** a workspace was removed 40 days ago, all its results (or none) are integrated, and its branch holds a commit that no retained result and the source branch contain and whose changes merging onto the source branch would add
 - **THEN** all its refs and its branch are kept
 
 #### Scenario: Checked-out branch keeps the refs

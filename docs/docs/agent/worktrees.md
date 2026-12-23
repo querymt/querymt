@@ -1164,12 +1164,23 @@ current branch, oldest first (a commit that changes nothing there is skipped), w
 date). The committer is the repository's configured identity. A final commit
 holds whatever the delegate left uncommitted (the objective's message, as a squash
 would use); it is omitted when the worktree was clean. Every kept commit message
-gets the four `QueryMT-*` trailers. A result that has no recorded captured head,
+gets the four `QueryMT-*` trailers, appended to its own trailer block (such as
+`Signed-off-by:`) when it ends with one. A result that has no recorded captured head,
 or no commits after the baseline, makes just that single commit.
 
 Use it when the delegate's commits must stay separate, for example a rename-only
 commit followed by an edit, instead of merging them by hand. Any other `history`
 value is rejected as invalid input before anything runs.
+
+**Integrating the same worktree again.** Every integration that keeps commits
+replays them from the worktree's baseline, not from what an earlier integration
+already landed. If you continue a worktree after an acceptance (or merge) and
+keep its commits again, the first commits are replayed onto a branch that
+already holds them and their changes usually conflict, so the integration is
+refused with a conflict. Use `history = "squash"` (the default) for a later
+integration of the same worktree: it replays no earlier commit, though it still
+conflicts where the continued work changes lines the earlier integration already
+changed. The refusal changes nothing.
 
 - **Linear history only.** The commits are walked along first parents from the
   captured head to the baseline. A merge commit in that range, or a range that
@@ -1392,7 +1403,10 @@ history only (`history_not_linear` otherwise), `pre-commit` once and
 `prepare-commit-msg` / `commit-msg` per commit, one reference transaction, and a
 fast-forward without trailers when the source is still on the baseline commit
 and the conditions listed there hold.
-The baseline commit itself is never replayed. The reply lists the kept commits
+The baseline commit itself is never replayed. A later `--keep-commits` merge of
+a worktree that was already integrated replays from the baseline again and
+usually conflicts; use the default squash for it (the refusal changes nothing).
+The reply lists the kept commits
 (`commits`, oldest first, the last is `commit`) for an integrated merge; squash,
 `already_merged` and `no_changes` replies are unchanged. `--keep-commits` combines
 with `--archive` and `--remove`.
@@ -1505,9 +1519,12 @@ flowchart TD
   checkout and branch still equal the baseline. An isolated session or fork that
   was never loaded or used counts as idle and untouched, so `gc` can remove it.
 - **Owner idle** means the owning session is hosted on this node and has no
-  running turn or queued input. An archived workspace, or one with no owner,
-  needs no idle owner; a session or delegate that is starting in a workspace
-  holds its activity lease, so the removal keeps it (`owner_active`).
+  running turn or queued input in the process that runs `gc`. A session open in
+  another process counts as idle here; its checkout's activity lease protects
+  it instead, and the removal keeps it (`owner_active`). An archived workspace,
+  or one with no owner, needs no idle owner; a session or delegate that is
+  starting in a workspace holds its activity lease, so the removal keeps it
+  (`owner_active`).
 - **Edits after the integrated result** (a later commit or uncommitted work)
   fail the removal rules and the workspace is kept
   (`unpreserved_content` or `unpreserved_commits`). An owned workspace was
@@ -1519,20 +1536,25 @@ flowchart TD
   Interrupted provisioning or removal is not touched: `/worktree recover <id>`
   completes it.
 
-Each workspace is collected through the profile whose storage root holds its
-checkout, because only that root has the activity lease that protects a delegate
-working in it. `/worktree gc` and `querymt/worktree/gc` route across the loaded
-profiles that way. A workspace under a storage root that no loaded profile has
-cannot have its lease checked; it is kept as `check_failed`, unchanged. Only
+Each workspace is collected through the profile whose storage root created its
+checkout (the directory two levels above it, `<storage root>/<repository>/<id>`),
+because only that root has the activity lease that protects a delegate working
+in it. `/worktree gc` and `querymt/worktree/gc` route across the loaded
+profiles that way. A workspace whose creating root no loaded profile has, such
+as one nested under another profile's root or one left behind when a profile's
+`storage_root` moved, cannot have its lease checked; it is kept as
+`check_failed`, unchanged, until a profile on that root collects it. Only
 the steps that need no lease still apply to it: `recovery_needed`, a missing
 checkout (`reconciled`) and the expiry of refs of a `removed` workspace.
 
 ### Dry run
 
-`--dry-run` takes the same path and stops before every change. The reply's
-`note` says that "owner idle" was read without taking the activity lease, so a
-real run can differ when an owner starts working in between. Run it first when a
-repository holds many worktrees.
+`--dry-run` takes the same path and stops before every change. It does not take
+the activity lease, so it cannot see a session that holds a checkout from
+another process: it can list such a workspace as `removed` while a real run
+keeps it as `owner_active`. A real run can also differ when an owner starts
+working in between. The reply's `note` says so. Run it first when a repository
+holds many worktrees.
 
 ### Reason codes
 

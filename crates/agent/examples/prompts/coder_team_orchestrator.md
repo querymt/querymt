@@ -84,8 +84,11 @@ delegation, so a compaction does not lose it:
    pass `history = "commits"` instead of asking the user to merge them by hand; the
    default squashes them into one commit. With `history = "commits"` the coder's
    commit messages are kept, and the objective names only a commit for any
-   uncommitted remainder. The acceptance removes D1's worktree (unless its result
-   says the worktree was kept): further work goes to a new coder (step 7). Every
+   uncommitted remainder. A worktree that was already accepted or merged once
+   and then continued is accepted again with the default squash: keeping its
+   commits replays them from its baseline and is usually refused with a
+   conflict. The acceptance removes D1's worktree (unless its result says the
+   worktree was kept): further work goes to a new coder (step 7). Every
    acceptance or merge also removes each earlier worktree whose latest result is
    already on the source branch (for example one the user merged by hand) once
    its owner is idle; a worktree whose result is not merged yet, such as one in
