@@ -1268,9 +1268,7 @@ fn notice_card(selector: &'static str, p: &Palette) -> Div {
         .px_3()
         .py_2()
         .rounded(px(10.))
-        .bg(p.warn.opacity(0.07))
-        .border_1()
-        .border_color(p.warn.opacity(0.22))
+        .bg(p.warn.opacity(0.1))
         .child(
             // As high as a line of the text, so it stays beside the first.
             h_flex()
