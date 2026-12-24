@@ -15,13 +15,13 @@
     },
     "row:crates/querymt-gpui/src/store/automations.rs": {
       "dependencies": {
-        "crates/querymt-gpui/src/store/automations.rs": "sha256-v1:8cac4930a6af7c544bf70b2ff29fe2da3ea649625d78fd75c8469a6de21c7760"
+        "crates/querymt-gpui/src/store/automations.rs": "sha256-v1:2bb09558c3fac743125a665d5d45838da636babefea86b6a9d1fb775bc426b1a"
       },
-      "text": "sha256-v1:31a01176e94e47a705f3284240388c356e6fd2627e5e5c2c6e022f3e36baf308"
+      "text": "sha256-v1:013cf740587f07a45a7287bae7784a3c82575c98fa9fd7088b42a0baf60ac581"
     },
     "row:crates/querymt-gpui/src/store/catalog.rs": {
       "dependencies": {
-        "crates/querymt-gpui/src/store/catalog.rs": "sha256-v1:afeae46c3109c2c78647a2c9c918b337d32cd7fcb2bed6f415cf4b387a1c3ed6"
+        "crates/querymt-gpui/src/store/catalog.rs": "sha256-v1:cb26babe9b25d6449bd6a8e59884815147e932e6d74d64208bd427bcbbe353b4"
       },
       "text": "sha256-v1:8719d336768713a5caf0845c181621693424ebacfabb00cdb2f87f4dc0bea867"
     },
@@ -69,7 +69,7 @@
     },
     "row:crates/querymt-gpui/src/store/launch.rs": {
       "dependencies": {
-        "crates/querymt-gpui/src/store/launch.rs": "sha256-v1:eb0f96ff38d8293b82e8f30efc4cc205fef5e3b9cd74591af2226a4b187b985c"
+        "crates/querymt-gpui/src/store/launch.rs": "sha256-v1:51cc204c7ba0854c90a5a65d48ea21ffc6724d406efa9cdd885887afb68e78dc"
       },
       "text": "sha256-v1:035a87242ba47eb35b89d1b4f9fb876a9d6b94deadf0e736efaebf10ee0728a2"
     },
@@ -105,7 +105,7 @@
     },
     "row:crates/querymt-gpui/src/store/mesh_join.rs": {
       "dependencies": {
-        "crates/querymt-gpui/src/store/mesh_join.rs": "sha256-v1:61f35af17f4f7143dc47582e65413625fd19ac22140e62269423cacfa924ec07"
+        "crates/querymt-gpui/src/store/mesh_join.rs": "sha256-v1:e8619980ba18d1bb8da8afe8f2a2c41825c00132373ad8c5ff7b823b762cb430"
       },
       "text": "sha256-v1:4142bb104f0ccf47f3441f9137b2714f299be4314d8255260c87d5848edde195"
     },
@@ -177,7 +177,7 @@
     },
     "row:crates/querymt-gpui/src/store/runtime.rs": {
       "dependencies": {
-        "crates/querymt-gpui/src/store/runtime.rs": "sha256-v1:7959b78123b66329e11f1acbb3e27bd942e6e0b38af8afef18bc503aeeb56c5b"
+        "crates/querymt-gpui/src/store/runtime.rs": "sha256-v1:c8e2e970f522311d6f8a1898522e35b1bcd7bddf0e658ba4196d65d38cb65e2b"
       },
       "text": "sha256-v1:393d7528839653d31bcadf7a476a867a85b9d98615f229eea64c5a93f3c728eb"
     },
@@ -225,7 +225,7 @@
     },
     "row:crates/querymt-gpui/src/store/types/session.rs": {
       "dependencies": {
-        "crates/querymt-gpui/src/store/types/session.rs": "sha256-v1:3e0c1ccfefe0eccf4df6390d76f8cf034af525c11ab5f95f3b71ed7ed2e183e9"
+        "crates/querymt-gpui/src/store/types/session.rs": "sha256-v1:ab084757ef5bd2163167ba3c35bf015d0e41589246f21da008aac07813a420f8"
       },
       "text": "sha256-v1:d375ce3efec5eb5f2e2b3e7cc2fe60ede3ddad6beb1374340bf99811c1eb413e"
     },
@@ -279,7 +279,7 @@
         "crates/querymt-gpui/src/store/connection.rs#AgentsStore::on_incoming": "symbol-v1:3f4cb3ad2bff0c81",
         "crates/querymt-gpui/src/transport.rs": "sha256-v1:0f532904c06529f79390c8a18b30d1c807209104d23561668b62be3e40f53105"
       },
-      "text": "sha256-v1:91944d759988f6ed8b763f441f534dff3ef88d9f9169e15be1b9e1a2e5e6276e"
+      "text": "sha256-v1:64e0c79ab3f866d39cac14863addf43895e2db5bb23ced102ca61d0eec754218"
     },
     "section:[\"Agent connections, RPC routing and the store\",\"Generations\"]": {
       "dependencies": {
@@ -309,7 +309,7 @@
         "crates/querymt-gpui/src/store/connection.rs#AgentsStore::on_incoming": "symbol-v1:3f4cb3ad2bff0c81",
         "crates/querymt-gpui/src/transport.rs": "sha256-v1:0f532904c06529f79390c8a18b30d1c807209104d23561668b62be3e40f53105"
       },
-      "text": "sha256-v1:58ae9f381371765bad7267c4450b71d9eeb91e4c9f59d8676104d36780a1d298"
+      "text": "sha256-v1:0f196df97cedb6692e0a669af416af1d2795a20c8204a709ed157e14cdb8669b"
     },
     "section:[\"Agent connections, RPC routing and the store\",\"Persistence\"]": {
       "dependencies": {
