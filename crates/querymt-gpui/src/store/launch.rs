@@ -11,7 +11,7 @@ use serde_json::{Value, json};
 
 use std::fmt;
 
-use super::mesh_access::AccessError;
+use super::mesh_access::{AccessError, sessions_not_shared};
 use super::{AgentsStore, Attachment, DEFAULT_PROFILE, Profile};
 use crate::rpc::RpcError;
 
@@ -92,9 +92,8 @@ impl fmt::Display for LaunchError {
             Self::PeerProfileGone => f.write_str(MISSING_PEER_PROFILE),
             Self::SessionsNotShared(peer) => write!(
                 f,
-                "{peer} does not share sessions with you. Its owner can allow them on the Mesh \
-                 page there: Access \"Custom\" with Tools \"Sessions\". Or choose another target \
-                 in Options."
+                "{} Or choose another target in Options.",
+                sessions_not_shared(peer)
             ),
         }
     }

@@ -547,6 +547,15 @@ impl AccessError {
     }
 }
 
+/// Why nothing about sessions works on the machine named `peer`, and what
+/// helps.
+pub fn sessions_not_shared(peer: &str) -> String {
+    format!(
+        "{peer} does not share sessions with you. Its owner can allow them on the Mesh page \
+         there: Access \"Custom\" with Tools \"Sessions\"."
+    )
+}
+
 /// One exhausted scope of a `mesh_quota_exhausted` denial.
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
 pub struct LimitingQuota {
@@ -1494,6 +1503,7 @@ impl AgentsStore {
                 };
                 let sharing = rt.mesh_state.sharing.entry(peer.clone()).or_default();
                 sharing.loading = false;
+                let denied = sharing.denies_sessions();
                 let outdated = sharing.writes != writes;
                 match result
                     .map_err(|e| AccessError::from_rpc(&e).message())
@@ -1512,6 +1522,10 @@ impl AgentsStore {
                     Err(err) => sharing.error = Some(err),
                 }
                 let again = std::mem::take(&mut sharing.reread);
+                // Its automations come and go with its sessions.
+                let schedules_changed = (rt.schedules.loaded || rt.schedules.loading)
+                    && (sharing.denies_sessions() != denied
+                        || rt.schedules.refused.contains(&peer));
                 // The launch target may share its sessions now: its profiles
                 // were refused before.
                 let retry_profiles = !sharing.denies_sessions()
@@ -1519,6 +1533,9 @@ impl AgentsStore {
                     && s.peer_profiles(&id, &peer).is_some_and(|p| p.denied);
                 if retry_profiles {
                     s.load_peer_profiles(&id, &peer, cx);
+                }
+                if schedules_changed {
+                    s.refresh_schedules(&id, cx);
                 }
                 cx.notify();
                 if again {
