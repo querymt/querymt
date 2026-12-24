@@ -128,8 +128,8 @@ selection, and `Held` also has the `held` flag (the test-only `McpPhase` reports
 - `pump_mcp` runs on a selection change, on `OpenSessionEvent::Idle` and `TurnFinished`
   (see [sessions.md](sessions.md)), after a load, and on reconnect (`continue_mcp_agent`
   from `rebind_sessions`). Nothing here sends `replayFrom`.
-- `finish_send` records the response's skipped servers, keeps an agent error for the chip
-  row (`refused`), and moves to `Reconciling`; `reconcile_mcp` reads the tool inventory and
+- `finish_send` records the response's skipped servers, keeps an agent error (`McpError`) for the
+  servers button and dialog (`refused`), and moves to `Reconciling`; `reconcile_mcp` reads the tool inventory and
   reads again when a newer read started meanwhile (`Inventories::seq`), and
   `finish_reconcile` applies the newest answer: the attached list becomes what the agent
   reports (servers the app could not build stay attached), then it saves and re-syncs the
@@ -147,7 +147,7 @@ selection, and `Held` also has the `held` flag (the test-only `McpPhase` reports
   `pump_mcp` when its newest read ends), so the held-removal check runs against the answer. A
   failed read (`Failed`, not "Method not found") sends nothing either: the inventory is read
   once more (`Flow::rechecked`), and a second failure shows "Could not check which servers
-  other clients attached" in the composer. A new selection or a chip's retry (both go through
+  other clients attached" on the servers button. A new selection or a chip's retry (both go through
   `set_session_mcp`) clears `rechecked`, so the inventory is read once more for it. An agent
   whose tools cannot be read, or that does not know the method (`ToolsState::Failed` with
   `unsupported`), has no inventory to wait for: the change goes out.
@@ -223,11 +223,14 @@ cannot help, and is what lets the inventory gate let a change through.
   in the composer's toolbar (start page and session; in a compact pane, the one-line row) with
   the MCP mark (`kit::mcp_icon`), the count and `overall` (a warning dot on a problem, a
   spinner while connecting or waiting for the turn), the states in its tooltip; it opens the
-  servers dialog, hidden while nothing is attached. `notice_row` is the line above the toolbar
-  for the last change's error (`mcp_error`: the agent refused it, or the inventory could not
-  be checked) and a held change ("Replace" / "Keep theirs", `answer_held`).
+  servers dialog, hidden while nothing is attached and nothing failed. The last change's error
+  (`mcp_error`: the agent refused it, or the inventory could not be checked) is a problem of
+  the button, named in its tooltip, never a line in the composer. `notice_row` is the line
+  above the toolbar for a held change only ("Replace" / "Keep theirs", `answer_held`).
 - **Servers dialog and form** (`src/ui/mcp_servers.rs`): "MCP servers…" opens
-  `McpServerPicker` (title "MCP servers"): a search, a hint line (or the reason nothing can
+  `McpServerPicker` (title "MCP servers"): the last change's error at the top (`error_view`:
+  the reason from the error's `data`, `McpError::refused`; the raw error behind "Details";
+  Dismiss, or a later change, clears it and the button), a search, a hint line (or the reason nothing can
   be changed), and every saved server and connector as a `kit::card_row`: MCP mark, name,
   summary and, on the right, an accent ✓ before the ⋮ when attached (or selected for the
   next session on the start page; muted for "from profile"; the empty slot keeps the checks

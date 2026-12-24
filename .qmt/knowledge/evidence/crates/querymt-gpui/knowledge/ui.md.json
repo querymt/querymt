@@ -99,13 +99,13 @@
     },
     "row:crates/querymt-gpui/src/ui/mcp_composer.rs": {
       "dependencies": {
-        "crates/querymt-gpui/src/ui/mcp_composer.rs": "sha256-v1:4d8ca9a6f9e56070a1e8d878967e3cdc76a94380414bdbe6b49bc690a5569e15"
+        "crates/querymt-gpui/src/ui/mcp_composer.rs": "sha256-v1:d12dd8d32a15bf3d9d0327fd7a9f64f0839ce2fe9b6e110263c77872efa19c53"
       },
-      "text": "sha256-v1:ebb2134ba19ec8f7a78a94fd17c37ae664a4bfcda62d16adbe1d344459adc5f8"
+      "text": "sha256-v1:aee05508b479df3c5401b6ee46b8dfb3fe1f7ba7e4f1c61967f7dc6c8c88741d"
     },
     "row:crates/querymt-gpui/src/ui/mcp_servers.rs": {
       "dependencies": {
-        "crates/querymt-gpui/src/ui/mcp_servers.rs": "sha256-v1:fc862ae15067019a43ad9a490a15bd6f0eb5a65c079c340682656a1e9d516372"
+        "crates/querymt-gpui/src/ui/mcp_servers.rs": "sha256-v1:b14b68f23117c97d13c13e6424322c61746cd551ecbdb5ea0b6fd66c77d0ee9e"
       },
       "text": "sha256-v1:d3d898589089088f0d0943f2f7f8e468f02718acb8c98870c09646bb5bad2e7b"
     },
@@ -366,7 +366,7 @@
         "crates/querymt-gpui/src/ui/session_pane.rs": "sha256-v1:aad1a0d411b95a345c78817f1a59fbab0da5826b6e23738560c0b40b4301185a",
         "crates/querymt-gpui/src/ui/text_settings.rs": "sha256-v1:7b246735711b44622d76a09d201b59b76ce66a4a8bc8619f97b1f541315d3e9c"
       },
-      "text": "sha256-v1:cc7f759eec37e455c53c344a5dc4666aeceda20f92463fe1ab352fc29656ffb5"
+      "text": "sha256-v1:421bf1e5aab6fca9cc932fb382ca998b2bc078d7cca9bbba0ff78a6f3266bdf8"
     },
     "section:[\"UI shell, pages and the session pane\",\"Composer send button and delivery keys\"]": {
       "dependencies": {
@@ -405,7 +405,7 @@
         "crates/querymt-gpui/src/ui/session_pane.rs": "sha256-v1:aad1a0d411b95a345c78817f1a59fbab0da5826b6e23738560c0b40b4301185a",
         "crates/querymt-gpui/src/ui/text_settings.rs": "sha256-v1:7b246735711b44622d76a09d201b59b76ce66a4a8bc8619f97b1f541315d3e9c"
       },
-      "text": "sha256-v1:0d1857a3927e21a51b8bfa52737e29c28a739821f8dcb617ea861216bd33e54f"
+      "text": "sha256-v1:114b21e468645981b622097a3c3aaba1f70564acc606c71821c4476c6054995e"
     },
     "section:[\"UI shell, pages and the session pane\",\"Find in session\"]": {
       "dependencies": {
