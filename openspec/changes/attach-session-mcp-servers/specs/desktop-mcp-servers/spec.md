@@ -164,7 +164,7 @@ After every answer to a `session/resume` that carries a server change, success o
 
 #### Scenario: Rejected change
 - **WHEN** the agent rejects the resume that attaches `docs` and reports no `docs` for the session
-- **THEN** `docs` is shown as not attached and the composer shows the agent's error
+- **THEN** `docs` is shown as not attached, the composer's servers button shows a problem and the "MCP servers" dialog shows the agent's error
 
 #### Scenario: Answer lost but change applied
 - **WHEN** the connection drops before the answer to a resume attaching `docs` arrives, and after reconnecting the agent reports `docs` connected for the session
