@@ -25,7 +25,7 @@
       
       
       <link rel="icon" href="../../assets/images/favicon.png">
-      <meta name="generator" content="zensical-0.1.7">
+      <meta name="generator" content="zensical-0.1.8">
     
     
       
@@ -36,7 +36,7 @@
       
         
       
-      <link rel="stylesheet" href="../../assets/stylesheets/modern/main.eb881c21.min.css">
+      <link rel="stylesheet" href="../../assets/stylesheets/modern/main.537d608f.min.css">
       
         
           
@@ -3731,11 +3731,12 @@ changed. The refusal changes nothing.</p>
   one unit. Accepting the same result again returns the last commit.</li>
 <li><strong>Fast-forward.</strong> If the checkout is still on the delegate's baseline commit,
   the delegate left nothing uncommitted, every one of its commits still changes
-  the branch and the hooks changed nothing, the branch is moved onto the
-  delegate's own commits and no new commit object is written. Those commits carry <strong>no
+  the branch, no message hook ran and <code>pre-commit</code> changed nothing, the branch is
+  moved onto the delegate's own commits and no new commit object is written. Those commits carry <strong>no
   <code>QueryMT-*</code> trailers</strong>. The reply says the branch was moved forward and that
-  no commit was created. If a hook edits the tree or a message, the chain is
-  written with trailers instead.</li>
+  no commit was created. If a hook edits the tree, or a <code>prepare-commit-msg</code> or
+  <code>commit-msg</code> hook runs at all, the chain is written with trailers instead: those
+  hooks were given the messages with trailers, so those are the ones that land.</li>
 <li><strong>Hooks.</strong> <code>pre-commit</code> runs <strong>once</strong>, on the final contents the branch will
   hold, not per commit. <code>prepare-commit-msg</code> and <code>commit-msg</code> run <strong>once per
   commit</strong>, in order, each seeing that commit's message; a rejection of any one
@@ -4420,7 +4421,7 @@ yourself.</p>
       <script id="__config" type="application/json">{"annotate":null,"base":"../..","features":["navigation.tabs","navigation.sections","navigation.tracking","toc.integrate","navigation.top","search.suggest","search.highlight","content.tabs.link","content.code.annotation","content.code.copy"],"redirect":null,"search":"../../assets/javascripts/workers/search.719e0d91.min.js","tags":null,"translations":{"clipboard.copied":"Copied to clipboard","clipboard.copy":"Copy to clipboard","clipboard.error":"Could not copy to clipboard","search.result.more.one":"1 more on this page","search.result.more.other":"# more on this page","search.result.none":"No matching documents","search.result.one":"1 matching document","search.result.other":"# matching documents","search.result.placeholder":"Type to start searching","search.result.term.missing":"Missing","select.version":"Select version"},"version":{"default":"stable","provider":"mike"}}</script>
     
     
-      <script src="../../assets/javascripts/bundle.40ef154a.min.js"></script>
+      <script src="../../assets/javascripts/bundle.3509a7a6.min.js"></script>
       
       
     

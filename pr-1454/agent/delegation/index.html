@@ -25,7 +25,7 @@
       
       
       <link rel="icon" href="../../assets/images/favicon.png">
-      <meta name="generator" content="zensical-0.1.7">
+      <meta name="generator" content="zensical-0.1.8">
     
     
       
@@ -36,7 +36,7 @@
       
         
       
-      <link rel="stylesheet" href="../../assets/stylesheets/modern/main.eb881c21.min.css">
+      <link rel="stylesheet" href="../../assets/stylesheets/modern/main.537d608f.min.css">
       
         
           
@@ -3276,25 +3276,31 @@ worktree that is still retained, the reason also names the worktree and the
 process executes it; when a live process holds its delegation lease (the process
 that executes it takes the lease when it accepts the request and keeps it until
 the final status is written, so setup, result capture and a remote child are
-covered); when its child session's run lease is held; or, while it is
-<code>requested</code>, when its parent session's run lease is held. A delegation in a
+covered); or when the run lease of its child session or of its parent session is
+held. A delegation of a dead process therefore stays open while a run of its
+parent is live, and is closed by the next load after that. A delegation in a
 remote-hosted parent is left to its host. Two processes that load the session
 after the exit close the delegation once. Its child session is marked resolved,
 as for every other ending.</p>
-<p>The event is recorded before the status, so a load that is itself interrupted is
-finished by the next one. A load also records the missing terminal event of a
-delegation that ended without one (its process exited, or the journal could not
-be written, right after the status was).</p>
-<p><strong>Upgrading.</strong> Versions before the delegation lease take none, so a load by this
-version can close a delegation that an older process is still running. Stop older
-QueryMT processes that use the same session database before starting this one.</p>
+<p>The final status of a delegation and its terminal event are one database
+transaction, for every way a delegation can end, so neither is ever recorded
+without the other. The child session is resolved right after it, once. If the
+process is killed in that instant the child stays open; resolve it by hand. A
+load never resolves the child of a delegation that already ended, so a child you
+reopened stays open.</p>
+<p><strong>Upgrading.</strong> Earlier versions wrote the status and the event separately. The
+upgrade of the session database records the missing event of each delegation
+that ended without one. Versions before the delegation lease take none; a load
+by this version leaves their delegations alone only while the parent's or the
+child's run is live. Stop older QueryMT processes that use the same session
+database before starting this one.</p>
 <p>Known window: only the time before the request is accepted, that is before the
 listener has checked that the request belongs to its profile and has taken the
 lease. A <code>requested</code> delegation whose parent's run has already ended, but whose
 request the listener has not accepted yet, can be closed by a load of the parent
 in another process.
 If the lease file cannot be taken at all (an I/O error, logged as a warning),
-the delegation runs without it and only the other checks protect it.</p>
+the delegation runs without it and only the two run leases protect it.</p>
 <h2 id="verification">Verification</h2>
 <h3 id="verification-types">Verification Types</h3>
 <div class="highlight"><table class="highlighttable"><tr><td class="linenos"><div class="linenodiv"><pre><span></span><span class="normal"><a href="#__codelineno-23-1"> 1</a></span>
@@ -3993,7 +3999,7 @@ Planner: Integrates both results</p>
       <script id="__config" type="application/json">{"annotate":null,"base":"../..","features":["navigation.tabs","navigation.sections","navigation.tracking","toc.integrate","navigation.top","search.suggest","search.highlight","content.tabs.link","content.code.annotation","content.code.copy"],"redirect":null,"search":"../../assets/javascripts/workers/search.719e0d91.min.js","tags":null,"translations":{"clipboard.copied":"Copied to clipboard","clipboard.copy":"Copy to clipboard","clipboard.error":"Could not copy to clipboard","search.result.more.one":"1 more on this page","search.result.more.other":"# more on this page","search.result.none":"No matching documents","search.result.one":"1 matching document","search.result.other":"# matching documents","search.result.placeholder":"Type to start searching","search.result.term.missing":"Missing","select.version":"Select version"},"version":{"default":"stable","provider":"mike"}}</script>
     
     
-      <script src="../../assets/javascripts/bundle.40ef154a.min.js"></script>
+      <script src="../../assets/javascripts/bundle.3509a7a6.min.js"></script>
       
       
     
