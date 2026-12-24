@@ -676,6 +676,10 @@ impl QmtApp {
         if (prompt.is_empty() && self.start.attachments.is_empty()) || self.start.launch.busy {
             return;
         }
+        // The composer says why.
+        if self.store.read(cx).launch_target_denied(&agent).is_some() {
+            return;
+        }
         if cwd.is_empty() {
             self.start.launch.error =
                 Some("Choose a workspace: an absolute path on the agent's machine.".into());

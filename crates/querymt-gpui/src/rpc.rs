@@ -34,7 +34,7 @@ pub struct RpcError {
 }
 
 impl RpcError {
-    fn local(message: &str) -> Self {
+    pub(crate) fn local(message: &str) -> Self {
         Self {
             message: message.to_string(),
             raw: None,
