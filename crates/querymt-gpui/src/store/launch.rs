@@ -295,6 +295,15 @@ pub fn session_cwd(created: &Value) -> Option<String> {
         .map(str::to_owned)
 }
 
+/// Where a loaded session runs, when the agent says so: its worktree, or the
+/// folder on the machine that owns it.
+pub(crate) fn loaded_cwd(response: &Value) -> Option<String> {
+    session_cwd(response).or_else(|| {
+        let cwd = response.pointer("/_meta/cwd")?.as_str()?;
+        (!cwd.is_empty()).then(|| cwd.to_owned())
+    })
+}
+
 impl AgentsStore {
     /// Worktrees are offered: a local target on an agent that supports them.
     pub fn can_use_worktree(&self, agent_id: &str) -> bool {

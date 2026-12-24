@@ -198,6 +198,8 @@ impl AgentsStore {
                 let link = self.link_for(key.agent.as_str());
                 existing.update(cx, |o, cx| {
                     o.rebind(link, cx);
+                    // The folder it was opened with may be what failed.
+                    o.view.cwd = cwd;
                     o.reload(cx);
                 });
             }
@@ -295,6 +297,7 @@ impl AgentsStore {
                     mcp_notice::record(rt, session_id, servers.clone(), false);
                 }
                 self.refresh_delegates(&key, cx);
+                self.look_up_folder(&key, cx);
                 if skipped_mcp.is_some() {
                     // The load answered: servers attached here go to the agent,
                     // else the inventory is read (design D10).

@@ -234,6 +234,8 @@ pub(crate) struct LoadedTitle {
 pub(crate) struct OpenSession {
     pub(crate) key: SessionKey,
     pub(crate) view: SessionView,
+    /// The worktree the session runs in, as its last load said.
+    pub(crate) worktree: Option<crate::store::types::session::Worktree>,
     link: Link,
     /// What `session/load` builds its `mcpServers` from; the store keeps it
     /// current (an open session never reads the store).
@@ -334,6 +336,7 @@ impl OpenSession {
             reconnect: ReconnectState::Idle,
             last_auto_reconnect: None,
             last_warning: None,
+            worktree: None,
         }
     }
 
@@ -597,6 +600,7 @@ impl OpenSession {
                                         .map(str::to_owned),
                                 });
                             skipped = Some(mcp_notice::from_response(&v));
+                            o.worktree = crate::store::types::session::Worktree::of_load(&v);
                             // The core takes the whole response (its snapshot, run
                             // state, history window and options). A large one is
                             // decoded off the UI thread: the view keeps loading and
@@ -621,7 +625,16 @@ impl OpenSession {
                         }
                         Err(err) => {
                             o.view.loading = false;
-                            o.view.error = Some(format!("Could not load the session: {err}"));
+                            let code = err.raw().and_then(|raw| raw.pointer("/data/code"));
+                            o.view.error = Some(if code.is_some_and(|c| c == "conflicting_cwd") {
+                                format!(
+                                    "This session does not belong to the folder {}. Refresh the \
+                                     session list and open it from there.",
+                                    o.view.cwd
+                                )
+                            } else {
+                                format!("Could not load the session: {err}")
+                            });
                             o.view.error_details = Some(load_error_report(
                                 &agent_line,
                                 &request_params,
