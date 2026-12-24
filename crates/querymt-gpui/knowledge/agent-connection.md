@@ -303,7 +303,9 @@ MeshNotRunning, TimedOut, Other(message)}`.
 - On success the flow re-reads the mesh through `on_mesh_membership_changed`, the debounced
   re-read the agent's `querymt/mesh/joined` starts too (`mesh_live.rs`), so the Machines list
   fills without a manual refresh. A joined mesh is named by the scope's `name` (the invite's
-  mesh name, saved by the agent), else the shortened mesh id.
+  mesh name, saved by the agent), else by the machine that invited (`mesh_name`; the scope's
+  id is `<its peer id>:<mesh name>`). "unknown", which the agent sends for a machine that could
+  not read its own name, is no name (`util::known_name`, also in `peer_name`).
 - **Leave**: `joined_meshes(agent)` lists the `iroh` scopes of `MeshStatus::scopes`
   (`querymt/mesh/status` `scopes: [{ kind, id, role? }]`) whose `role` is `member`; a
   mesh this agent hosts (`host`, `both`: creating an invite makes one) cannot be left and
@@ -362,7 +364,7 @@ through `RpcClient::handle`) and `cx.executor().advance_clock` as the controllab
 | `../src/store/delegates.rs` | Delegate model routing of a session's profile. |
 | `../src/store/fork.rs` | `session/fork` from a reply or the last turn. |
 | `../src/store/worktree.rs` | Worktree session creation and handoff. |
-| `../src/store/automations.rs` | ACP schedule catalog and mutations. |
+| `../src/store/automations.rs` | ACP schedule catalog and mutations. A peer's automations need its session permission: one that clearly shares no sessions (`denies_sessions`) is not asked and its old ones go; a `mesh_access_denied` answer is no error (`refused`), and a new sharing answer asks again. Other failures name the machine (`list_failure`). |
 | `../src/store/sidebar.rs` | Stable, user-ordered open/pinned session lists and attention markers. |
 | `../src/store/plans.rs` | Plans (todo lists) of listed sessions without opening them. |
 | `../src/store/pins.rs` | Live pin changes from other clients (debounced per connection generation). |
