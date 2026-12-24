@@ -15,7 +15,7 @@ use std::time::Duration;
 use gpui_kit::*;
 use serde_json::{Value, json};
 
-use super::AgentsStore;
+use super::{AgentRuntime, AgentsStore};
 
 /// What an invite link starts with; a bare token is accepted too.
 pub const LINK_PREFIX: &str = "qmt://mesh/join/";
@@ -212,16 +212,26 @@ impl InvitePreview {
     }
 }
 
+/// What a joined mesh is called: its name, else the machine that invited.
+fn mesh_name(name: Option<&str>, inviter: &str, rt: Option<&AgentRuntime>) -> String {
+    name.and_then(crate::util::known_name).map_or_else(
+        || {
+            rt.map_or_else(
+                || crate::util::short_peer(inviter),
+                |rt| rt.peer_name(inviter),
+            )
+        },
+        str::to_owned,
+    )
+}
+
 impl JoinFlow {
     /// The inviter as the dialog names it: the mesh name (an invite carries
-    /// its inviter's host name unless it was named otherwise), else the ID.
-    pub fn inviter_name(&self) -> String {
+    /// its inviter's host name unless it was named otherwise), else its name
+    /// as `rt`, the joining agent, knows it.
+    pub fn inviter_name(&self, rt: Option<&AgentRuntime>) -> String {
         match &self.preview {
-            Preview::Ready(p) => p
-                .mesh_name
-                .clone()
-                .filter(|n| !n.is_empty())
-                .unwrap_or_else(|| crate::util::short_peer(&p.inviter)),
+            Preview::Ready(p) => mesh_name(p.mesh_name.as_deref(), &p.inviter, rt),
             _ => "the inviter".to_owned(),
         }
     }
@@ -746,12 +756,12 @@ impl AgentsStore {
             // an agent that sends no role lists every iroh scope.
             .filter(|s| s.kind == "iroh" && s.role.as_deref().is_none_or(|r| r == "member"))
             .map(|s| {
-                let name = s
-                    .name
-                    .clone()
-                    .filter(|n| !n.is_empty())
-                    .unwrap_or_else(|| crate::util::short_peer(&s.id));
-                (s.id.clone(), name)
+                // The ID is `<inviter's peer ID>:<mesh name>`.
+                let inviter = s.id.split(':').next().unwrap_or(&s.id);
+                (
+                    s.id.clone(),
+                    mesh_name(s.name.as_deref(), inviter, Some(rt)),
+                )
             })
             .collect()
     }
@@ -1605,6 +1615,53 @@ mod tests {
                 .collect();
             assert_eq!(labels, ["odin", "thor"]);
         });
+    }
+
+    /// A mesh whose name is no name (its host could not read its own) is
+    /// called by the machine that invited, on the Mesh page and in the
+    /// dialog; that machine by its short ID while it has no name either.
+    #[gpui_kit::test]
+    fn a_mesh_without_a_name_is_called_by_its_inviter(cx: &mut TestAppContext) {
+        const PEER: &str = "12D3KooWExamplePeerIdForTests000000000000000000002";
+        let r = rig(cx, "qmtcode --acp --mesh", &[INSPECT], true);
+        open(cx, &r, Some(link('A')));
+        cx.run_until_parked();
+        for (label, mesh_name, expected) in [
+            ("studio", "unknown", "studio"),
+            ("studio", "", "studio"),
+            ("unknown", "unknown", "12D3KooWExam\u{2026}00000002"),
+            ("unknown", "home", "home"),
+        ] {
+            r.store.update(cx, |s, _| {
+                let mesh = &mut s.runtime_mut_for_test(AGENT).mesh_state;
+                mesh.mesh_nodes = vec![crate::store::MeshNode {
+                    id: PEER.into(),
+                    label: label.into(),
+                    active_sessions: 0,
+                    capabilities: Vec::new(),
+                    transport: String::new(),
+                }];
+                mesh.mesh = Some(crate::store::MeshStatus {
+                    enabled: true,
+                    scopes: vec![crate::store::MeshScope {
+                        kind: "iroh".into(),
+                        id: format!("{PEER}:{mesh_name}"),
+                        name: Some(mesh_name.into()),
+                        role: Some("member".into()),
+                    }],
+                    ..Default::default()
+                });
+                let flow = s.join.as_mut().expect("a join flow");
+                flow.preview = Preview::Ready(super::InvitePreview::parse(&json!({
+                    "mesh_name": mesh_name, "inviter_peer_id": PEER
+                })));
+            });
+            r.store.read_with(cx, |s, _| {
+                assert_eq!(s.joined_meshes(AGENT)[0].1, expected);
+                let flow = s.join_flow().unwrap();
+                assert_eq!(flow.inviter_name(s.runtime(AGENT)), expected);
+            });
+        }
     }
 
     /// The first pending request, which must be `method`.

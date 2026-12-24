@@ -268,7 +268,7 @@ impl AgentsStore {
 
     /// The name of the machine that runs a session of `owner`: the peer's name,
     /// else the one the agent sent with the session, else the short peer ID.
-    /// For a host without a name the agent sends "unknown" or the peer ID.
+    /// For a host without a name the agent also sends the peer ID.
     pub fn machine_name(&self, agent_id: &str, owner: &RemoteOwner) -> String {
         let short = crate::util::short_peer(&owner.node_id);
         let peer = self
@@ -278,7 +278,7 @@ impl AgentsStore {
             .into_iter()
             .flatten()
             .find(|name| {
-                !matches!(name.trim(), "" | "unknown") && *name != owner.node_id && *name != short
+                crate::util::known_name(name).is_some() && *name != owner.node_id && *name != short
             })
             .unwrap_or(short)
     }

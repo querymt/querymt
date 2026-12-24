@@ -69,7 +69,7 @@ impl RemoteOwner {
     pub fn name(&self) -> String {
         self.label
             .clone()
-            .filter(|l| !l.trim().is_empty())
+            .filter(|l| crate::util::known_name(l).is_some())
             .unwrap_or_else(|| crate::util::short_peer(&self.node_id))
     }
 }
