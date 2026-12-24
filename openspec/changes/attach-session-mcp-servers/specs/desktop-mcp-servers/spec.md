@@ -227,11 +227,11 @@ WHEN the agent reports client-supplied servers that are not among the session's 
 - **THEN** the app asks for confirmation naming `search`, and after the user confirms it sends `session/resume` with `mcpServers` containing only `docs`
 
 ### Requirement: Removing another client's servers waits for the user
-The app SHALL NOT send a change that would remove servers another client attached, judged against the servers the agent reports right before the request, until the user confirms removing them. This SHALL hold for a change the user just made, one that waited for a turn to end, and the resend after a `session/load`. A confirmation SHALL cover only the servers it named. The composer SHALL show a held change with those servers and a choice to replace or keep them.
+The app SHALL NOT send a change that would remove servers another client attached, judged against the servers the agent reports right before the request, until the user confirms removing them. This SHALL hold for a change the user just made, one that waited for a turn to end, and the resend after a `session/load`. A confirmation SHALL cover only the servers it named. While a change is held, the composer's servers button SHALL show a problem, and the "MCP servers" dialog SHALL show the change with those servers and a choice to replace or keep them. Closing the dialog SHALL NOT answer it.
 
 #### Scenario: Another client attaches while a change waits
 - **WHEN** the user checks `docs` during a turn, and before the turn ends the agent reports `search` attached by another client
-- **THEN** when the turn ends no `session/resume` is sent and the composer asks about `search`; after the user chooses to replace it, the app sends `session/resume` with `mcpServers` containing only `docs`
+- **THEN** when the turn ends no `session/resume` is sent, the servers button shows a problem and the "MCP servers" dialog asks about `search`; after the user chooses to replace it, the app sends `session/resume` with `mcpServers` containing only `docs`
 
 #### Scenario: Reopened session with a shared server
 - **WHEN** `docs` is attached to a session in this app, the agent reports `search` attached by another client, and the user opens the session

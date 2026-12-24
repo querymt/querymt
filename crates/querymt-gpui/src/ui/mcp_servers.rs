@@ -611,7 +611,7 @@ pub(crate) fn request_selection(
 }
 
 /// The confirmation's title and body: it names the servers the change removes.
-pub(super) fn replace_prompt(names: &[String]) -> (String, String) {
+fn replace_prompt(names: &[String]) -> (String, String) {
     let quoted = names
         .iter()
         .map(|n| format!("“{n}”"))
@@ -665,7 +665,10 @@ pub(super) fn open_add_form(
 // "MCP servers": the saved servers and connectors, checked when attached
 
 /// The words on a session's attached server that waits for the turn to end.
-const PENDING_IN_SESSION: &str = "applies after the turn";
+pub(super) const PENDING_IN_SESSION: &str = "applies after the turn";
+
+/// The same, of a change that would remove another client's servers.
+pub(super) const PENDING_HELD: &str = "waits for your answer";
 
 /// One server in the dialog: saved or a connector.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -878,6 +881,60 @@ impl McpServerPicker {
         }
     }
 
+    /// The servers of another client the session's waiting change would
+    /// remove.
+    fn held<'a>(&self, cx: &'a App) -> Option<&'a [String]> {
+        match &self.target {
+            McpTarget::Session(key) => self.store.read(cx).mcp_held(key),
+            McpTarget::Launch(_) => None,
+        }
+    }
+
+    /// The question about the held change, until the user answers it.
+    fn held_view(&self, p: &Palette, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let (title, body) = replace_prompt(self.held(cx)?);
+        let answer = |id: &'static str, label: &'static str, replace: bool| {
+            kit::button(id)
+                .small()
+                .label(label)
+                .debug_selector(move || id.into())
+                .on_click(cx.listener(move |this, _, window, cx| {
+                    if let McpTarget::Session(key) = &this.target {
+                        this.store.update(cx, |s, cx| {
+                            if replace {
+                                s.confirm_held_mcp(key, cx);
+                            } else {
+                                s.drop_held_mcp(key, cx);
+                            }
+                        });
+                    }
+                    // The pressed button is gone with the question.
+                    this.query.focus_handle(cx).focus(window, cx);
+                }))
+        };
+        let question = v_flex()
+            .flex_1()
+            .min_w_0()
+            .gap_1()
+            .text_sm()
+            .child(div().font_semibold().child(title))
+            .child(body)
+            .child("Nothing has changed yet: the change waits for your answer.")
+            .child(
+                h_flex()
+                    .flex_wrap()
+                    .gap_2()
+                    .pt_1()
+                    .child(answer("mcp-held-replace", "Replace", true))
+                    .child(answer("mcp-held-keep", "Keep theirs", false)),
+            );
+        Some(
+            notice_card("mcp-held", p)
+                .child(question)
+                .into_any_element(),
+        )
+    }
+
     /// Why the last change of the session's servers failed, until it is
     /// dismissed or a change works.
     fn error_view(&self, p: &Palette, cx: &mut Context<Self>) -> Option<AnyElement> {
@@ -926,22 +983,7 @@ impl McpServerPicker {
                 .child(raw)
         };
         Some(
-            h_flex()
-                .debug_selector(|| "mcp-error".into())
-                .items_start()
-                .gap_2()
-                .px_3()
-                .py_2()
-                .rounded(px(10.))
-                .bg(p.warn.opacity(0.07))
-                .border_1()
-                .border_color(p.warn.opacity(0.22))
-                .child(
-                    // As high as a line of the text, so it stays beside the first.
-                    h_flex()
-                        .h(kit::rpx(22.))
-                        .child(kit::icon(IconName::CircleAlert, 14., p.warn)),
-                )
+            notice_card("mcp-error", p)
                 .child(
                     v_flex()
                         .flex_1()
@@ -1039,7 +1081,12 @@ impl McpServerPicker {
 
     /// What an attached row says about its server: the chip's state in a
     /// session, "for the next session" on the start page.
-    fn state_of(&self, row: &PickerRow, chips: &[McpChip]) -> Option<(String, bool)> {
+    fn state_of(
+        &self,
+        row: &PickerRow,
+        chips: &[McpChip],
+        pending: &str,
+    ) -> Option<(String, bool)> {
         if row.from_profile {
             return Some(("from profile".into(), false));
         }
@@ -1048,12 +1095,8 @@ impl McpServerPicker {
         }
         match &self.target {
             McpTarget::Launch(_) => Some(("for the next session".into(), false)),
-            McpTarget::Session(_) => Self::chip_of(row, chips).map(|chip| {
-                (
-                    state_label(&chip.state, PENDING_IN_SESSION),
-                    is_problem(&chip.state),
-                )
-            }),
+            McpTarget::Session(_) => Self::chip_of(row, chips)
+                .map(|chip| (state_label(&chip.state, pending), is_problem(&chip.state))),
         }
     }
 
@@ -1216,6 +1259,26 @@ fn server_menu(menu: PopupMenu, store: &Entity<AgentsStore>, id: &str, name: &st
     )
 }
 
+/// The frame of what the dialog says above its search, with the warning icon.
+fn notice_card(selector: &'static str, p: &Palette) -> Div {
+    h_flex()
+        .debug_selector(|| selector.into())
+        .items_start()
+        .gap_2()
+        .px_3()
+        .py_2()
+        .rounded(px(10.))
+        .bg(p.warn.opacity(0.07))
+        .border_1()
+        .border_color(p.warn.opacity(0.22))
+        .child(
+            // As high as a line of the text, so it stays beside the first.
+            h_flex()
+                .h(kit::rpx(22.))
+                .child(kit::icon(IconName::CircleAlert, 14., p.warn)),
+        )
+}
+
 /// How one row of the dialog is drawn.
 struct RowLook {
     highlighted: bool,
@@ -1233,6 +1296,11 @@ impl Render for McpServerPicker {
         let p = *palette(cx);
         let rows = self.rows(cx);
         let reason = self.disabled_reason(cx);
+        let pending = if self.held(cx).is_some() {
+            PENDING_HELD
+        } else {
+            PENDING_IN_SESSION
+        };
         let searching = !McpServerForm::text(&self.query, cx).trim().is_empty();
         let highlighted = (self.keyed || searching)
             .then(|| self.highlighted(&rows))
@@ -1275,7 +1343,7 @@ impl Render for McpServerPicker {
                     let look = RowLook {
                         highlighted: highlighted == Some(ix),
                         enabled: reason.is_none(),
-                        state: self.state_of(&row, &chips),
+                        state: self.state_of(&row, &chips, pending),
                         retry,
                         p,
                     };
@@ -1312,6 +1380,7 @@ impl Render for McpServerPicker {
                     cx.stop_propagation();
                 }
             }))
+            .children(self.held_view(&p, cx))
             .children(self.error_view(&p, cx))
             .child(Input::new(&self.query).prefix(kit::icon(IconName::Search, 14., p.dim)))
             .child(

@@ -467,10 +467,8 @@ impl SessionPane {
         });
         let options = (!compact).then(|| self.options_control(mode.as_ref(), &pending, p, cx));
 
-        // The session's MCP servers: a toolbar button, and a line only
-        // while a change needs an answer.
+        // The session's MCP servers.
         let mcp_button = mcp_composer::servers_button(self, "s-mcp", p, cx);
-        let mcp_notice = mcp_composer::notice_row(self, p, cx).map(|s| s.pt_1p5());
         let attachments = preview::attachment_strip(self, p, cx).map(|s| s.pt_1p5());
 
         // Right side: stop / send, like the desktop composer.
@@ -622,25 +620,21 @@ impl SessionPane {
                             .children(mcp_button)
                             .child(actions),
                     )
-                    .children(mcp_notice)
                     .children(attachments)
                 } else {
-                    el.child(input)
-                        .children(attachments)
-                        .children(mcp_notice)
-                        .child(
-                            h_flex()
-                                .gap_2()
-                                .pt_2()
-                                .border_t_1()
-                                .border_color(p.border.opacity(0.6))
-                                .child(plus)
-                                .children(model_button)
-                                .children(options)
-                                .children(mcp_button)
-                                .child(div().flex_1())
-                                .child(actions),
-                        )
+                    el.child(input).children(attachments).child(
+                        h_flex()
+                            .gap_2()
+                            .pt_2()
+                            .border_t_1()
+                            .border_color(p.border.opacity(0.6))
+                            .child(plus)
+                            .children(model_button)
+                            .children(options)
+                            .children(mcp_button)
+                            .child(div().flex_1())
+                            .child(actions),
+                    )
                 }
             })
     }
