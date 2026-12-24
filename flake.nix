@@ -79,7 +79,7 @@
             "izwi-asr-toolkit-0.1.0-beta-12" = "sha256-8O5EuxWuX8ydtTW09any1ufKTaQ//wND3Tmh+usA5Es=";
             "kimi-auth-0.1.0" = "sha256-3qDWu5dpBzc94iHYw2EMY8mfi5Oqna0tGncmVJVntfc=";
             "libp2p-iroh-0.1.3" = "sha256-CBhdFcdJOdoY5plDJnlgf0OHUd6Waun+fFPjcONcMJw=";
-            "llama-cpp-2-0.1.162" = "sha256-F9CCQ7IrwWcnXcI+p8rNVaiJcUsaEyNzhRUp5ShG0Cw=";
+            "llama-cpp-2-0.1.162" = "sha256-l5GpEtUAyyttg3N71wohEvTmOclN7S8RDho/sl271KQ=";
             "mistralrs-0.9.5" = "sha256-3NZGfKyznzb80diu3Va2GwvQKQeQxypJ5JoGyzeA9ak=";
             "similarity-core-0.5.1" = "sha256-xRNa5qpX7DzgKhf0og4QcDFFflHnXKUpg1Ddv5w4v0k=";
             "tree-sitter-kotlin-0.4.0" = "sha256-2tTfYl++2YheRTF5LP8vNKM2WSoW++q1GS+zBjX4tIw=";

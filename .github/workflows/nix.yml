@@ -23,7 +23,7 @@ jobs:
   flake-check:
     name: Check Nix flake
     runs-on: ubuntu-latest
-    timeout-minutes: 120
+    timeout-minutes: 15
     needs: [format]
     steps:
       - name: Checkout code
@@ -41,6 +41,7 @@ jobs:
   smoke:
     name: Nix smoke (${{ matrix.app }})
     runs-on: ubuntu-latest
+    timeout-minutes: 45
     needs: [format]
     strategy:
       fail-fast: false
