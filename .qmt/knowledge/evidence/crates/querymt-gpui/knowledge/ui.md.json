@@ -105,7 +105,7 @@
     },
     "row:crates/querymt-gpui/src/ui/mcp_servers.rs": {
       "dependencies": {
-        "crates/querymt-gpui/src/ui/mcp_servers.rs": "sha256-v1:a27f7358fc7d31ac8c2fb4d92442492b1751c8fd96c583d617090c84c5c9781d"
+        "crates/querymt-gpui/src/ui/mcp_servers.rs": "sha256-v1:dfa03b910472e1a728621e182d6eba81b2b6be4e288bb1b38d0297de54053d66"
       },
       "text": "sha256-v1:d3d898589089088f0d0943f2f7f8e468f02718acb8c98870c09646bb5bad2e7b"
     },
