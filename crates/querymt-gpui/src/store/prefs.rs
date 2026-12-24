@@ -98,6 +98,18 @@ impl DiffLayout {
     }
 }
 
+/// Widths the user dragged; saved as keys of [`Prefs`] itself.
+#[derive(Clone, Default, Serialize, Deserialize)]
+pub struct PaneWidths {
+    /// The expanded sidebar; `None`: the default.
+    #[serde(default)]
+    pub sidebar_width: Option<f32>,
+    /// The turn diff panel; `None` keeps the default (44% of the page, at
+    /// most the chat width).
+    #[serde(default)]
+    pub turn_diff_width: Option<f32>,
+}
+
 #[derive(Clone, Default, Serialize, Deserialize)]
 pub struct Prefs {
     pub dark: Option<bool>,
@@ -121,10 +133,8 @@ pub struct Prefs {
     pub dismissed_seeds: Vec<String>,
     #[serde(default)]
     pub sidebar_collapsed: bool,
-    /// Width of the turn diff panel the user dragged it to; `None` keeps the
-    /// default (44% of the page, at most the chat width).
-    #[serde(default)]
-    pub turn_diff_width: Option<f32>,
+    #[serde(flatten)]
+    pub widths: PaneWidths,
     /// Layout of every diff (turn changes panel and edit cards); `None`:
     /// unified.
     #[serde(default)]

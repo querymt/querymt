@@ -133,3 +133,15 @@ fn prefs_without_image_mode_default_to_native_images() {
     .unwrap();
     assert!(json.contains(r#""image_send_mode":"resource""#));
 }
+
+/// Both widths are keys of the preferences themselves, as the turn diff's
+/// was before the sidebar had one.
+#[test]
+fn pane_widths_are_saved_beside_the_other_preferences() {
+    let saved = serde_json::json!({ "turn_diff_width": 480.0, "sidebar_width": 400.0 });
+    let prefs: Prefs = serde_json::from_value(saved).unwrap();
+    assert_eq!(prefs.widths.turn_diff_width, Some(480.));
+    let saved = serde_json::to_value(&prefs).unwrap();
+    assert_eq!(saved["turn_diff_width"], 480.0);
+    assert_eq!(saved["sidebar_width"], 400.0);
+}

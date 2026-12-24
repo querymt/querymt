@@ -1235,6 +1235,7 @@ impl QmtApp {
                     (vec![m, "P"], "Switch session"),
                     (vec![m, "Shift", "P"], "Toggle command palette"),
                     (vec![m, "B"], "Toggle sidebar"),
+                    (vec![m, "Shift", "B"], "Widen sidebar, then reset its width"),
                     (vec![m, "1-9"], "Open sidebar session 1-9"),
                     (vec![m, "0"], "Open sidebar session 10"),
                     (vec!["Esc"], "Close dialog or popover"),

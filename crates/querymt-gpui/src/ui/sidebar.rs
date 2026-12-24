@@ -12,7 +12,8 @@ use gpui_kit::component::{StyledExt as _, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
-use super::{Page, QmtApp, kit};
+use super::turn_diff::{MIN_W, ResizeDrag, SEPARATOR_W, separator};
+use super::{MIN_WINDOW_W, Page, QmtApp, SIDEBAR_W, kit};
 use crate::store::SessionSummary;
 use crate::store::sidebar::{SideList, tab_key};
 use crate::theme::{Palette, palette};
@@ -42,8 +43,14 @@ pub(super) struct DropTarget {
     after: bool,
 }
 
-/// Width of a sidebar row: the sidebar less its 9px + 8px gutters.
-const ROW_W: f32 = super::SIDEBAR_W - 17.;
+/// What a sidebar row is narrower than the sidebar: its 9px + 8px gutters.
+const GUTTERS: f32 = 17.;
+/// Room the sidebar leaves the chat, at the default interface size.
+const MIN_CHAT_W: f32 = 400.;
+/// How much one press of the shortcut widens the sidebar, and the width after
+/// which it goes back to the default.
+const WIDTH_STEP: f32 = 100.;
+const WIDEST_STEP: f32 = SIDEBAR_W + 4. * WIDTH_STEP;
 
 /// What a dragged row looks like: a copy of the row, so it reads as the
 /// row itself moving (browser tabs), not as a tooltip.
@@ -80,6 +87,19 @@ pub(super) struct SideUi {
     rail: VirtualSide,
     pub(super) drop_target: Option<DropTarget>,
     pub(super) menu: Option<SideMenu>,
+    /// Width of the expanded sidebar in this frame (`sync_sidebar_width`).
+    pub(super) width: f32,
+    /// The separator is held.
+    pub(super) resize: Option<Resize>,
+}
+
+/// A drag of the sidebar's separator: where it was pressed, the width then,
+/// and the width it was dragged to; that is saved on release.
+#[derive(Clone, Copy)]
+pub(super) struct Resize {
+    x: Pixels,
+    start: f32,
+    live: Option<f32>,
 }
 
 impl Default for SideUi {
@@ -91,6 +111,8 @@ impl Default for SideUi {
             rail: VirtualSide::default(),
             drop_target: None,
             menu: None,
+            width: SIDEBAR_W,
+            resize: None,
         }
     }
 }
@@ -232,6 +254,7 @@ pub(super) struct DraggedTab {
     seed: String,
     title: SharedString,
     look: TabLook,
+    width: f32,
     p: Palette,
 }
 
@@ -262,7 +285,7 @@ impl Render for DraggedTab {
                 .child(kit::identicon(&self.seed, 30.))
                 .into_any_element(),
             TabLook::Pinned => shell
-                .w(px(ROW_W))
+                .w(px(self.width))
                 .h(px(28.))
                 .px_2()
                 .flex()
@@ -278,7 +301,7 @@ impl Render for DraggedTab {
                 machine,
                 time,
             } => shell
-                .w(px(ROW_W))
+                .w(px(self.width))
                 .px_2()
                 .py_1p5()
                 .flex()
@@ -337,6 +360,104 @@ fn take_keeping(
 }
 
 impl QmtApp {
+    /// The widest sidebar that leaves the page its room: what the smallest
+    /// window has beside the default sidebar, and enough for the chat (its
+    /// composer grows with the text) beside an open turn diff.
+    fn max_sidebar_width(&self, window: &Window, cx: &App) -> f32 {
+        let chat = f32::from(kit::rpx(MIN_CHAT_W).to_pixels(window.rem_size()));
+        let diff = self.page == Page::Session && self.pane.read(cx).turn_diff_range(cx).is_some();
+        let beside = if diff { SEPARATOR_W + MIN_W } else { 0. };
+        let page = (chat + beside).max(MIN_WINDOW_W - SIDEBAR_W - 1.);
+        (f32::from(window.viewport_size().width) - 1. - page).max(SIDEBAR_W)
+    }
+
+    /// Set the expanded sidebar's width for this frame: dragged, remembered
+    /// or the default, as far as the window has room. What is remembered stays,
+    /// so a window that grows again gets it back.
+    pub(super) fn sync_sidebar_width(&mut self, window: &Window, cx: &App) {
+        self.side.width = (self.side.resize.and_then(|r| r.live))
+            .or(self.store.read(cx).prefs().widths.sidebar_width)
+            .unwrap_or(SIDEBAR_W)
+            .clamp(SIDEBAR_W, self.max_sidebar_width(window, cx));
+    }
+
+    fn save_sidebar_width(&mut self, width: Option<f32>, cx: &mut Context<Self>) {
+        self.store.update(cx, |s, cx| {
+            s.update_prefs(|p| p.widths.sidebar_width = width.map(f32::round), cx)
+        });
+    }
+
+    /// Widen the sidebar by a step; after the last step that fits, go back to
+    /// the default width.
+    pub(super) fn cycle_sidebar_width(&mut self, window: &Window, cx: &mut Context<Self>) {
+        let next = self.side.width + WIDTH_STEP;
+        let fits = next <= self.max_sidebar_width(window, cx).min(WIDEST_STEP);
+        let collapsed = self.store.read(cx).prefs().sidebar_collapsed;
+        if !collapsed && (fits || self.side.width > SIDEBAR_W) {
+            self.save_sidebar_width(fits.then_some(next), cx);
+        }
+    }
+
+    fn finish_sidebar_resize(&mut self, cx: &mut Context<Self>) {
+        if let Some(Resize { start, live, .. }) = self.side.resize.take()
+            && live.is_some_and(|live| live != start)
+        {
+            self.save_sidebar_width(live, cx);
+        }
+        cx.notify();
+    }
+
+    /// The hairline right of the expanded sidebar: dragging it resizes the
+    /// sidebar, a double click brings the default width back.
+    pub(super) fn sidebar_separator(
+        &self,
+        p: &Palette,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement {
+        let line = separator("sidebar-separator", self.side.resize.is_some(), p)
+            .absolute()
+            .top_0()
+            .left(px((1. - SEPARATOR_W) / 2.))
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(|this, ev: &MouseDownEvent, _, cx| {
+                    if ev.click_count == 2 {
+                        this.save_sidebar_width(None, cx);
+                        return;
+                    }
+                    this.side.resize = Some(Resize {
+                        x: ev.position.x,
+                        start: this.side.width,
+                        live: None,
+                    });
+                    cx.notify();
+                }),
+            )
+            .on_drag_move(
+                cx.listener(|this, ev: &DragMoveEvent<ResizeDrag>, window, cx| {
+                    let max = this.max_sidebar_width(window, cx);
+                    if let Some(resize) = &mut this.side.resize {
+                        let wanted = resize.start + f32::from(ev.event.position.x - resize.x);
+                        resize.live = Some(wanted.clamp(SIDEBAR_W, max));
+                        cx.notify();
+                    }
+                }),
+            )
+            .on_mouse_up(
+                MouseButton::Left,
+                cx.listener(|this, _, _, cx| this.finish_sidebar_resize(cx)),
+            )
+            .on_mouse_up_out(
+                MouseButton::Left,
+                cx.listener(|this, _, _, cx| {
+                    if this.side.resize.is_some() {
+                        this.finish_sidebar_resize(cx);
+                    }
+                }),
+            );
+        div().relative().flex_none().w(px(1.)).h_full().child(line)
+    }
+
     /// `agent/session` of the session open in the transcript.
     fn current_tab(&self, cx: &App) -> Option<String> {
         (self.page == Page::Session)
@@ -875,6 +996,7 @@ impl QmtApp {
             seed: s.id.clone(),
             title: s.display_title().into(),
             look,
+            width: self.side.width - GUTTERS,
             p: *p,
         };
         let k_move = key.clone();
@@ -1392,10 +1514,11 @@ mod tests {
 mod ui_tests {
     use crate::store::{ConnState, SessionSummary};
     use crate::ui::QmtApp;
+    use crate::ui::{MIN_WINDOW_W, RAIL_W, SIDEBAR_W};
     use gpui_kit::test::TestWindowExt as _;
     use gpui_kit::{
-        AnyWindowHandle, AppContext as _, Modifiers, MouseButton, ScrollDelta, ScrollEvent,
-        TestAppContext, VisualTestContext, point, px,
+        AnyWindowHandle, AppContext as _, Modifiers, MouseButton, MouseDownEvent, ScrollDelta,
+        ScrollEvent, TestAppContext, VisualTestContext, point, px, size,
     };
     use serde_json::{Value, json};
 
@@ -1657,6 +1780,112 @@ mod ui_tests {
             );
         });
         app.read_with(cx, |app, _| assert!(app.side.drop_target.is_none()));
+    }
+
+    fn shown_width(app: &gpui_kit::Entity<QmtApp>, cx: &mut TestAppContext) -> f32 {
+        app.read_with(cx, |app, cx| f32::from(app.sidebar_width(cx)) - 1.)
+    }
+
+    fn saved_width(app: &gpui_kit::Entity<QmtApp>, cx: &mut TestAppContext) -> Option<f32> {
+        app.read_with(cx, |app, cx| {
+            app.store.read(cx).prefs().widths.sidebar_width
+        })
+    }
+
+    /// The separator drags the sidebar between its default width and the room
+    /// the page needs; the width is remembered, and a double click resets it.
+    #[gpui_kit::test]
+    fn the_separator_resizes_the_sidebar(cx: &mut TestAppContext) {
+        let (handle, app, _rpc, _requests) = app(2, cx);
+        let window_w = cx
+            .update_window(handle, |_, window, _| {
+                f32::from(window.viewport_size().width)
+            })
+            .unwrap();
+        let widest = window_w - (MIN_WINDOW_W - SIDEBAR_W);
+        assert!(widest > SIDEBAR_W + 100.);
+        let drag = |by: f32, cx: &mut TestAppContext| {
+            let mut vcx = VisualTestContext::from_window(handle, cx);
+            let line = vcx
+                .debug_bounds("sidebar-separator")
+                .expect("the separator");
+            // Its outer edge, over the page.
+            let from = point(line.right() - px(1.), line.center().y);
+            let to = |x: f32| point(from.x + px(x), from.y);
+            vcx.simulate_mouse_down(from, MouseButton::Left, Modifiers::none());
+            for part in [0.3, 0.6, 1.] {
+                let at = to(by * part);
+                vcx.simulate_mouse_move(at, Some(MouseButton::Left), Modifiers::none());
+            }
+            vcx.simulate_mouse_up(to(by), MouseButton::Left, Modifiers::none());
+            render(handle, cx);
+        };
+        let row = |cx: &mut TestAppContext| {
+            let mut vcx = VisualTestContext::from_window(handle, cx);
+            vcx.debug_bounds("tab-test-agent/s1").unwrap().size.width
+        };
+        let narrow = row(cx);
+
+        drag(100., cx);
+        assert_eq!(saved_width(&app, cx), Some(SIDEBAR_W + 100.));
+        assert_eq!(shown_width(&app, cx), SIDEBAR_W + 100.);
+        assert_eq!(row(cx), narrow + px(100.));
+        drag(5_000., cx);
+        assert_eq!(shown_width(&app, cx), widest);
+        drag(-5_000., cx);
+        assert_eq!(shown_width(&app, cx), SIDEBAR_W);
+
+        drag(100., cx);
+        // The rail keeps its width, and the sidebar comes back as it was.
+        for (collapsed, width) in [(true, RAIL_W - 1.), (false, SIDEBAR_W + 100.)] {
+            cx.update_window(handle, |_, _, cx| {
+                app.update(cx, |app, cx| app.toggle_sidebar(cx))
+            })
+            .unwrap();
+            render(handle, cx);
+            assert_eq!(shown_width(&app, cx), width, "collapsed: {collapsed}");
+        }
+
+        let mut vcx = VisualTestContext::from_window(handle, cx);
+        let at = vcx.debug_bounds("sidebar-separator").unwrap().center();
+        for click_count in [1, 2] {
+            vcx.simulate_event(MouseDownEvent {
+                position: at,
+                button: MouseButton::Left,
+                click_count,
+                ..Default::default()
+            });
+            vcx.simulate_mouse_up(at, MouseButton::Left, Modifiers::none());
+        }
+        render(handle, cx);
+        assert_eq!(saved_width(&app, cx), None);
+        assert_eq!(shown_width(&app, cx), SIDEBAR_W);
+    }
+
+    /// The shortcut widens in steps that fit and then goes back to the
+    /// default. A window too small for the width does not forget it.
+    #[gpui_kit::test]
+    fn the_shortcut_cycles_the_sidebar_width(cx: &mut TestAppContext) {
+        let (handle, app, _rpc, _requests) = app(1, cx);
+        cx.update(crate::ui::bind_keys);
+        let mut widths = Vec::new();
+        let vcx = &mut VisualTestContext::from_window(handle, cx);
+        vcx.simulate_resize(size(px(1320.), px(860.)));
+        for _ in 0..5 {
+            vcx.simulate_keystrokes("ctrl-shift-b");
+            render(handle, vcx);
+            widths.push(shown_width(&app, vcx));
+        }
+        assert_eq!(widths, [352., 452., 552., 652., SIDEBAR_W]);
+
+        vcx.simulate_keystrokes("ctrl-shift-b");
+        vcx.simulate_resize(size(px(900.), px(560.)));
+        render(handle, vcx);
+        assert_eq!(shown_width(&app, vcx), SIDEBAR_W);
+        vcx.simulate_keystrokes("ctrl-shift-b");
+        vcx.simulate_resize(size(px(1320.), px(860.)));
+        render(handle, vcx);
+        assert_eq!(shown_width(&app, vcx), 352.);
     }
 
     /// Right-click the row of session `id`.

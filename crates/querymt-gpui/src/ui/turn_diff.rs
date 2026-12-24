@@ -21,14 +21,14 @@ use crate::store::DiffLayout;
 use crate::theme::Palette;
 
 /// Narrowest panel, and the room always left for the chat.
-const MIN_W: f32 = 320.;
+pub(super) const MIN_W: f32 = 320.;
 const MIN_CHAT_W: f32 = 380.;
 /// Share of the page the panel takes until the user drags it.
 const DEFAULT_SHARE: f32 = 0.44;
 /// Height of the panel's top bar (file count, fold all, close).
 const HEADER_H: f32 = 36.;
 /// Hit area of the separator around its hairline.
-const SEPARATOR_W: f32 = 9.;
+pub(super) const SEPARATOR_W: f32 = 9.;
 
 #[derive(Default)]
 pub(super) struct TurnDiff {
@@ -50,13 +50,42 @@ pub(super) struct TurnDiffView {
     pub(super) diff: DiffView,
 }
 
-/// Drag payload of the separator.
-struct ResizeTurnDiff;
+/// Drag payload of a [`separator`].
+pub(super) struct ResizeDrag;
 
-impl Render for ResizeTurnDiff {
+impl Render for ResizeDrag {
     fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
         Empty
     }
+}
+
+/// A hairline, inset at both ends, with a wider hit area that is dragged to
+/// resize what is beside it.
+pub(super) fn separator(id: &'static str, dragging: bool, p: &Palette) -> Stateful<Div> {
+    let (line, active) = (p.border, p.accent);
+    div()
+        .id(id)
+        .group(id)
+        .debug_selector(move || id.into())
+        .flex_none()
+        .w(px(SEPARATOR_W))
+        .h_full()
+        .flex()
+        .justify_center()
+        .py_3()
+        .cursor_col_resize()
+        .occlude()
+        .child(
+            div()
+                .w(px(1.))
+                .h_full()
+                .bg(if dragging { active } else { line })
+                .group_hover(id, move |s| s.bg(active)),
+        )
+        .on_drag(ResizeDrag, |_, _, _, cx| {
+            cx.stop_propagation();
+            cx.new(|_| ResizeDrag)
+        })
 }
 
 fn session_key(agent_id: &str, session_id: &str) -> String {
@@ -116,7 +145,7 @@ impl SessionPane {
         self.items
             .turn_diff
             .live_width
-            .or(self.store.read(cx).prefs().turn_diff_width)
+            .or(self.store.read(cx).prefs().widths.turn_diff_width)
             .unwrap_or(default)
             .clamp(MIN_W, max)
     }
@@ -125,7 +154,7 @@ impl SessionPane {
         self.items.turn_diff.drag = None;
         if let Some(width) = self.items.turn_diff.live_width.take() {
             self.store.update(cx, |s, cx| {
-                s.update_prefs(|p| p.turn_diff_width = Some(width.round()), cx)
+                s.update_prefs(|p| p.widths.turn_diff_width = Some(width.round()), cx)
             });
         }
         cx.notify();
@@ -195,8 +224,7 @@ impl SessionPane {
             .into_any_element()
     }
 
-    /// The hairline between chat and panel, inset like the sidebar's; its
-    /// wider hit area drags the panel's width.
+    /// The line between chat and panel; it drags the panel's width.
     fn turn_diff_separator(
         &self,
         width: f32,
@@ -204,25 +232,7 @@ impl SessionPane {
         p: &Palette,
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
-        let (line, active) = (p.border, p.accent);
-        div()
-            .id("turn-diff-separator")
-            .group("turn-diff-separator")
-            .flex_none()
-            .w(px(SEPARATOR_W))
-            .h_full()
-            .flex()
-            .justify_center()
-            .py_3()
-            .cursor_col_resize()
-            .occlude()
-            .child(
-                div()
-                    .w(px(1.))
-                    .h_full()
-                    .bg(if dragging { active } else { line })
-                    .group_hover("turn-diff-separator", move |s| s.bg(active)),
-            )
+        separator("turn-diff-separator", dragging, p)
             .on_mouse_down(
                 MouseButton::Left,
                 cx.listener(move |this, ev: &MouseDownEvent, _, cx| {
@@ -230,12 +240,8 @@ impl SessionPane {
                     cx.notify();
                 }),
             )
-            .on_drag(ResizeTurnDiff, |_, _, _, cx| {
-                cx.stop_propagation();
-                cx.new(|_| ResizeTurnDiff)
-            })
             .on_drag_move(
-                cx.listener(|this, ev: &DragMoveEvent<ResizeTurnDiff>, window, cx| {
+                cx.listener(|this, ev: &DragMoveEvent<ResizeDrag>, window, cx| {
                     let Some((x, start)) = this.items.turn_diff.drag else {
                         return;
                     };
@@ -634,7 +640,7 @@ mod tests {
         vcx.simulate_mouse_up(at(x - 80.), MouseButton::Left, Modifiers::none());
         vcx.run_until_parked();
         cx.update(|cx| {
-            let saved = h.app.read(cx).store.read(cx).prefs().turn_diff_width;
+            let saved = h.app.read(cx).store.read(cx).prefs().widths.turn_diff_width;
             assert_eq!(saved, Some((start + 80.).round()));
         });
     }
@@ -658,7 +664,7 @@ mod tests {
                 let live = app.pane.read(cx).turn_diff_width(window, cx);
                 app.pane.update(cx, |p, cx| p.finish_turn_diff_resize(cx));
                 assert_eq!(
-                    app.store.read(cx).prefs().turn_diff_width,
+                    app.store.read(cx).prefs().widths.turn_diff_width,
                     Some(live.round())
                 );
                 assert!(
@@ -668,11 +674,45 @@ mod tests {
                 // …and is kept for the next panel; it never squeezes the chat.
                 assert_eq!(app.pane.read(cx).turn_diff_width(window, cx), live.round());
                 app.store.update(cx, |s, cx| {
-                    s.update_prefs(|p| p.turn_diff_width = Some(99_999.), cx)
+                    s.update_prefs(|p| p.widths.turn_diff_width = Some(99_999.), cx)
                 });
                 assert!(app.pane.read(cx).turn_diff_width(window, cx) < page);
             });
             window.render_frame(cx);
+        })
+        .unwrap();
+    }
+
+    /// The widest sidebar makes room for the panel while it is open, also at
+    /// a large interface size, and takes it back afterwards.
+    #[gpui_kit::test]
+    fn an_open_panel_narrows_a_wide_sidebar(cx: &mut gpui_kit::TestAppContext) {
+        use gpui_kit::test::TestWindowExt as _;
+        let h = harness(cx);
+        cx.update_window(h.handle, |_, window, cx| {
+            let mut widths = |open: bool, cx: &mut gpui_kit::App| {
+                h.app.update(cx, |app, cx| {
+                    app.go(Page::Session, cx);
+                    if app.pane.read(cx).turn_diff_range(cx).is_some() != open {
+                        app.pane.update(cx, |p, cx| p.toggle_turn_diff(2, cx));
+                    }
+                });
+                window.render_frame(cx);
+                let sidebar = f32::from(h.app.read(cx).sidebar_width(cx));
+                let window_w = f32::from(window.viewport_size().width);
+                let panel = h.app.read(cx).pane.read(cx).turn_diff_width(window, cx);
+                (sidebar, window_w - sidebar - panel - super::SEPARATOR_W)
+            };
+            h.app.update(cx, |app, cx| {
+                app.store.update(cx, |s, cx| {
+                    s.update_prefs(|p| p.widths.sidebar_width = Some(5_000.), cx)
+                })
+            });
+            let (wide, _) = widths(false, cx);
+            let (narrow, chat) = widths(true, cx);
+            assert!(narrow < wide, "{narrow} {wide}");
+            assert!(chat >= 399., "the chat has {chat}");
+            assert_eq!(widths(false, cx).0, wide);
         })
         .unwrap();
     }

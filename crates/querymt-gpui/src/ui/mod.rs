@@ -77,8 +77,11 @@ pub(crate) use sessions::matches_query;
 #[cfg(not(target_family = "wasm"))]
 pub(crate) use smooth_scroll::SmoothScroll;
 
-/// Width of the expanded sidebar column, without its 1px hairline.
+/// Default and smallest width of the expanded sidebar column, without its
+/// 1px hairline.
 const SIDEBAR_W: f32 = 252.;
+/// Width of the smallest window.
+const MIN_WINDOW_W: f32 = 900.;
 /// Width of the collapsed sidebar rail.
 const RAIL_W: f32 = 56.;
 
@@ -617,6 +620,7 @@ impl QmtApp {
     }
 
     fn toggle_sidebar(&mut self, cx: &mut Context<Self>) {
+        self.side.resize = None;
         self.store.update(cx, |s, cx| {
             s.update_prefs(|p| p.sidebar_collapsed = !p.sidebar_collapsed, cx)
         });
@@ -968,7 +972,7 @@ impl QmtApp {
         if self.store.read(cx).prefs().sidebar_collapsed {
             px(RAIL_W)
         } else {
-            px(SIDEBAR_W + 1.)
+            px(self.side.width + 1.)
         }
     }
 
@@ -1038,7 +1042,7 @@ impl QmtApp {
             .items_stretch()
             .child(
                 v_flex()
-                    .w(px(SIDEBAR_W))
+                    .w(px(self.side.width))
                     .h_full()
                     .pl(px(9.))
                     .pr_2()
@@ -1130,7 +1134,7 @@ impl QmtApp {
                             .child(self.collapse_button(false, cx)),
                     ),
             )
-            .child(div().flex_none().w(px(1.)).my_3().bg(p.border))
+            .child(self.sidebar_separator(&p, cx))
             .into_any_element()
     }
 }
@@ -1149,7 +1153,7 @@ pub fn open_main_window(
         let bounds = Bounds::centered(None, size(px(1320.), px(860.)), cx);
         WindowOptions {
             window_bounds: Some(WindowBounds::Windowed(bounds)),
-            window_min_size: Some(size(px(900.), px(560.))),
+            window_min_size: Some(size(px(MIN_WINDOW_W), px(560.))),
             // Keep our custom header; the upstream Linux frame needs a
             // transparent surface around it for its rounded corners and shadow.
             titlebar: Some(TitlebarOptions {
@@ -1241,6 +1245,7 @@ impl Render for QmtApp {
         if self.side.drop_target.is_some() && !cx.has_active_drag() {
             self.side.drop_target = None;
         }
+        self.sync_sidebar_width(window, cx);
         let body = match self.page {
             Page::Start => self.render_start(cx).into_any_element(),
             Page::Sessions => self.render_sessions(cx).into_any_element(),
@@ -1303,6 +1308,7 @@ impl Render for QmtApp {
 
         let root = v_flex()
             .track_focus(&self.app_focus)
+            .when(self.side.resize.is_some(), |el| el.cursor_col_resize())
             .relative()
             .size_full()
             .rounded_tl(radii.top_left)
