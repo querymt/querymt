@@ -221,6 +221,7 @@ impl AgentsStore {
                         "clientInfo": { "name": "QueryMT GPUI", "version": crate::util::APP_VERSION },
                         // `session.compaction`: the agent sends ID-addressed
                         // `compaction_update` / `compaction_summary_chunk` only when advertised.
+                        // `session.notices`: a `notice` says why a run stopped on a limit.
                         // `_meta.querymt.sessionLoadSnapshot.epoch` (as the desktop app): the
                         // transcript is built from the `session/load` snapshot, so the agent
                         // skips the historical `session/update` replay.
@@ -232,7 +233,7 @@ impl AgentsStore {
                             "terminal": false,
                             "plan": {},
                             "subagents": {},
-                            "session": { "compaction": {} },
+                            "session": { "compaction": {}, "notices": {} },
                             "elicitation": { "form": {} },
                             "_meta": { "querymt": { "sessionLoadSnapshot": { "epoch": 1 } } },
                         },
@@ -538,6 +539,7 @@ impl AgentsStore {
                 if method == "session/update" {
                     match &target {
                         Some(session) => session.update(cx, |o, cx| {
+                            o.keep_warning(&params);
                             o.view.queue_session_update(&params);
                             o.schedule_flush(cx);
                         }),
@@ -555,6 +557,7 @@ impl AgentsStore {
                 {
                     session.update(cx, |o, cx| {
                         o.view.queue_state_update(&params);
+                        o.note_unprompted_stop(&params);
                         o.schedule_flush(cx);
                     });
                 }

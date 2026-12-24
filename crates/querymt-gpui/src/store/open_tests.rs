@@ -333,6 +333,72 @@ fn nested_update_does_not_double_lease(cx: &mut TestAppContext) {
     assert_eq!(reloads, 2);
 }
 
+/// A run that ends on a limit says so once: in the agent's words when it
+/// sent them, else from the stop reason. Other warnings are not shown.
+#[gpui_kit::test]
+fn a_run_stopped_by_a_limit_says_why_once(cx: &mut TestAppContext) {
+    use crate::session::ItemKind;
+    let agent = Agent::new(cx);
+    let a = agent.open(cx, "a");
+    agent.finish_loads(cx);
+    let warn = |cx: &mut TestAppContext, reason: &str| {
+        let update = json!({ "sessionUpdate": "notice", "severity": "warning",
+            "title": "Warning", "description": reason });
+        let params = json!({ "sessionId": "a", "update": update });
+        agent.notify(cx, "session/update", params);
+    };
+    let state = |cx: &mut TestAppContext, state: &str, stop: &str| {
+        let params = json!({ "sessionId": "a", "state": state, "runId": "r", "stopReason": stop });
+        agent.notify(cx, "querymt/session/stateUpdate", params);
+    };
+    let prompt = |cx: &mut TestAppContext, reason: Option<&str>, stop: &str| {
+        cx.update(|cx| {
+            agent.store.update(cx, |s, cx| {
+                s.send_prompt(&a, "hello".into(), Vec::new(), Delivery::Prompt, cx);
+            })
+        });
+        let sent = agent.sent(cx);
+        let request = sent.iter().find(|r| r["method"] == "session/prompt");
+        let request = request.expect("the prompt").clone();
+        state(cx, "running", "");
+        if let Some(reason) = reason {
+            warn(cx, reason);
+        }
+        agent.reply(cx, &request, json!({ "stopReason": stop }));
+        state(cx, "idle", stop);
+    };
+    let notices = |cx: &mut TestAppContext| -> Vec<String> {
+        a.read_with(cx, |o, _| {
+            o.view
+                .items
+                .iter()
+                .filter_map(|item| match &item.kind {
+                    ItemKind::Notice { text, .. } => Some(text.to_string()),
+                    _ => None,
+                })
+                .collect()
+        })
+    };
+
+    prompt(cx, Some("1 skill problem"), "end_turn");
+    assert_eq!(notices(cx), [""; 0]);
+
+    prompt(cx, Some("Max steps (2) reached"), "max_turn_requests");
+    let mut expected = vec!["Stopped: Max steps (2) reached"];
+    assert_eq!(notices(cx), expected);
+
+    prompt(cx, None, "max_turn_requests");
+    expected.push("Stopped: the agent ended this run early, for example at a step or turn limit.");
+    assert_eq!(notices(cx), expected);
+
+    // A run without a prompt from here: a queued message.
+    state(cx, "running", "");
+    warn(cx, "Turn limit (5) reached");
+    state(cx, "idle", "max_turn_requests");
+    expected.push("Stopped: Turn limit (5) reached");
+    assert_eq!(notices(cx), expected);
+}
+
 fn launch_request(agent: &str, cwd: &str, prompt: &str) -> super::launch::LaunchRequest {
     super::launch::LaunchRequest {
         agent_id: agent.into(),
