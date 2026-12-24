@@ -160,7 +160,7 @@ selection, and `Held` also has the `held` flag (the test-only `McpPhase` reports
   confirmed first (`request_selection` in `src/ui/mcp_servers.rs`, "Replace servers from
   another client?"; its OK approves only the servers it named). A change that would remove
   servers nobody approved (another client attached them while it waited, or after a load)
-  is held: `hold_if_unapproved` sets `held`, the composer shows it, and `confirm_held_mcp` /
+  is held: `hold_if_unapproved` sets `held`, the servers button and dialog show it, and `confirm_held_mcp` /
   `drop_held_mcp` send or drop it (`mcp_held` reads it).
 - Availability (`mcp_availability`, `launch_mcp_availability`): `Hidden` on wasm or without
   `session_mcp_replace`; `Disabled(reason)` for a session on another node, a read-only
@@ -223,12 +223,14 @@ cannot help, and is what lets the inventory gate let a change through.
   in the composer's toolbar (start page and session; in a compact pane, the one-line row) with
   the MCP mark (`kit::mcp_icon`), the count and `overall` (a warning dot on a problem, a
   spinner while connecting or waiting for the turn), the states in its tooltip; it opens the
-  servers dialog, hidden while nothing is attached and nothing failed. The last change's error
+  servers dialog, hidden while nothing is attached, failed or held. The last change's error
   (`mcp_error`: the agent refused it, or the inventory could not be checked) is a problem of
-  the button, named in its tooltip, never a line in the composer. `notice_row` is the line
-  above the toolbar for a held change only ("Replace" / "Keep theirs", `answer_held`).
+  the button, named in its tooltip, and so is a held change ("A change is waiting for your
+  answer"); neither is a line in the composer.
 - **Servers dialog and form** (`src/ui/mcp_servers.rs`): "MCP servers…" opens
-  `McpServerPicker` (title "MCP servers"): the last change's error at the top (`error_view`:
+  `McpServerPicker` (title "MCP servers"): at the top the question about a held change
+  (`held_view`: the other client's servers, "Replace" / "Keep theirs"; closing the dialog is
+  no answer), below it the last change's error (`error_view`:
   the reason from the error's `data`, `McpError::refused`; the raw error behind "Details";
   Dismiss, or a later change, clears it and the button), a search, a hint line (or the reason nothing can
   be changed), and every saved server and connector as a `kit::card_row`: MCP mark, name,
@@ -289,7 +291,7 @@ servers only.
   `_querymt/session/tools`, so a request without the `_` fails them.
 - List, validation (`unread_secrets_are_not_replaced_with_blanks`) and `build_servers`:
   tests in `src/store/mcp_servers.rs`; skipped-server parsing in `mcp_notice.rs`.
-- UI: tests in `src/ui/mcp_composer.rs` (menu, servers button, notice), `src/ui/mcp_servers.rs` (picker,
+- UI: tests in `src/ui/mcp_composer.rs` (menu, servers button, the dialog's error and question), `src/ui/mcp_servers.rs` (picker,
   form, confirmation), `src/ui/session_tools.rs` (tools dialog), `src/ui/connectors.rs` (settings
   list) and `src/ui/keys/tests.rs` (`palette_offers_show_tools`). Agents in these tests report
   `features.session_mcp_replace` and list `querymt/session/tools` explicitly.
@@ -304,7 +306,7 @@ servers only.
 | `../src/store/mcp_session.rs` | Attach state machine per open session, held changes, chips, availability, follow-up after load and reconnect. |
 | `../src/store/mcp_tools.rs` | `querymt/session/tools` inventory cache and the `toolsChanged` hint. |
 | `../src/store/mcp_notice.rs` | Servers a session had to skip, with the agent's `kind`. |
-| `../src/ui/mcp_composer.rs` | `McpHost`, the `+` menu's "MCP servers…" item and the composer's servers button (findable by id, for film scenes and tests) and notice line with the held-change answer. |
+| `../src/ui/mcp_composer.rs` | `McpHost`, the `+` menu's "MCP servers…" item and the composer's servers button (findable by id, for film scenes and tests). |
 | `../src/ui/mcp_servers.rs` | "MCP servers" dialog (attach / detach, ⋮ edit and delete; a row is a listbox option named by the server, so a scene or test finds it as `role:listboxoption label:<name>`), add/edit form dialog, replace confirmation, saved-server rows. |
 | `../src/ui/session_tools.rs` | The session's tools dialog and where it is offered. |
 | `../src/ui/connectors.rs` | Settings → Connectors: saved servers and OAuth connectors in one list. |

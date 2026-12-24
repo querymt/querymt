@@ -99,13 +99,13 @@
     },
     "row:crates/querymt-gpui/src/ui/mcp_composer.rs": {
       "dependencies": {
-        "crates/querymt-gpui/src/ui/mcp_composer.rs": "sha256-v1:d12dd8d32a15bf3d9d0327fd7a9f64f0839ce2fe9b6e110263c77872efa19c53"
+        "crates/querymt-gpui/src/ui/mcp_composer.rs": "sha256-v1:a5197db5a5271dcdf234c24af1327046499f4550a306d06122ce5efebd4775e1"
       },
-      "text": "sha256-v1:aee05508b479df3c5401b6ee46b8dfb3fe1f7ba7e4f1c61967f7dc6c8c88741d"
+      "text": "sha256-v1:d5510d0bbffcbdb3ac7e6f9b76f166a7b34bb11a8b04bafad4c37626572d6877"
     },
     "row:crates/querymt-gpui/src/ui/mcp_servers.rs": {
       "dependencies": {
-        "crates/querymt-gpui/src/ui/mcp_servers.rs": "sha256-v1:b14b68f23117c97d13c13e6424322c61746cd551ecbdb5ea0b6fd66c77d0ee9e"
+        "crates/querymt-gpui/src/ui/mcp_servers.rs": "sha256-v1:a27f7358fc7d31ac8c2fb4d92442492b1751c8fd96c583d617090c84c5c9781d"
       },
       "text": "sha256-v1:d3d898589089088f0d0943f2f7f8e468f02718acb8c98870c09646bb5bad2e7b"
     },
@@ -261,7 +261,7 @@
     },
     "row:crates/querymt-gpui/src/ui/session_view/composer.rs": {
       "dependencies": {
-        "crates/querymt-gpui/src/ui/session_view/composer.rs": "sha256-v1:54c56ee1ac42953540d94f24a5d997a1f5578f67afd671fbfee3b8d45318ee9b"
+        "crates/querymt-gpui/src/ui/session_view/composer.rs": "sha256-v1:d3d58162c57892d7a5bb143940c9955a9b55e9b69b6a73e8f654a041cc4444c4"
       },
       "text": "sha256-v1:b0e5a28dfc3fabf1c8578af1d3d5b67bef1bebe204765e6f7d7b45dd013d7332"
     },
@@ -366,7 +366,7 @@
         "crates/querymt-gpui/src/ui/session_pane.rs": "sha256-v1:aad1a0d411b95a345c78817f1a59fbab0da5826b6e23738560c0b40b4301185a",
         "crates/querymt-gpui/src/ui/text_settings.rs": "sha256-v1:7b246735711b44622d76a09d201b59b76ce66a4a8bc8619f97b1f541315d3e9c"
       },
-      "text": "sha256-v1:421bf1e5aab6fca9cc932fb382ca998b2bc078d7cca9bbba0ff78a6f3266bdf8"
+      "text": "sha256-v1:8b77478aa00fc9b1891a908902a78a94b346cf1623278d26d7487d01fd6c9ce8"
     },
     "section:[\"UI shell, pages and the session pane\",\"Composer send button and delivery keys\"]": {
       "dependencies": {
@@ -405,7 +405,7 @@
         "crates/querymt-gpui/src/ui/session_pane.rs": "sha256-v1:aad1a0d411b95a345c78817f1a59fbab0da5826b6e23738560c0b40b4301185a",
         "crates/querymt-gpui/src/ui/text_settings.rs": "sha256-v1:7b246735711b44622d76a09d201b59b76ce66a4a8bc8619f97b1f541315d3e9c"
       },
-      "text": "sha256-v1:114b21e468645981b622097a3c3aaba1f70564acc606c71821c4476c6054995e"
+      "text": "sha256-v1:6ef771c7452f187058fe75d69b4ef04ad1170ba445440652877fd0380985bb56"
     },
     "section:[\"UI shell, pages and the session pane\",\"Find in session\"]": {
       "dependencies": {
