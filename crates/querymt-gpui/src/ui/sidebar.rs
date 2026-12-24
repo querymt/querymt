@@ -245,6 +245,17 @@ fn place(workspace: SharedString, machine: Option<SharedString>) -> Div {
         )
 }
 
+/// Tells a fork or a worktree session from the session it was made from.
+fn child_mark(s: &SessionSummary, p: &Palette) -> Option<AnyElement> {
+    let (icon, label) = super::sessions::child_mark(s)?;
+    let selector = format!("child-mark-{}", s.id);
+    let icon = div()
+        .debug_selector(move || selector)
+        .child(kit::icon(icon, 12., p.dim));
+    let id = kit::keyed("child-mark", s.id.clone());
+    Some(super::sessions::with_tip(id, icon, label))
+}
+
 /// A row being dragged, and its picture under the pointer.
 #[derive(Clone)]
 pub(super) struct DraggedTab {
@@ -785,6 +796,7 @@ impl QmtApp {
                     p.bg.blend(hover_bg)
                 },
             ))
+            .children(child_mark(s, &p))
             .when(rows.waiting.contains(&key), |el| {
                 el.child(waiting_dot(&s.id, &p))
             })
@@ -868,6 +880,7 @@ impl QmtApp {
                     .text_xs()
                     .text_color(p.dim)
                     .child(kit::identicon(&s.id, 14.))
+                    .children(child_mark(s, &p))
                     .child(place(workspace.clone(), machine.clone()))
                     .child(
                         div()
@@ -902,8 +915,10 @@ impl QmtApp {
         let current = rows.current.as_deref() == Some(key.as_str());
         let is_waiting = rows.waiting.contains(&key);
         let title = format!(
-            "{}\n{}{}",
+            "{}\n{}{}{}",
             s.display_title(),
+            super::sessions::child_mark(s)
+                .map_or(String::new(), |(_, label)| format!("{label} · ")),
             workspace_name(&s.cwd),
             if is_waiting { "\nWaiting for you" } else { "" }
         );
@@ -1142,7 +1157,7 @@ impl QmtApp {
             let rt = self.store.read(cx).runtime(&s.agent_id);
             let local = s.remote.is_none();
             (
-                rt.is_some_and(|r| r.can_pin()) && s.root && local,
+                rt.is_some_and(|r| r.can_pin()) && s.users_own() && local,
                 rt.is_some_and(|r| r.can_set_lifecycle())
                     && s.lifecycle_known
                     && s.remote.as_ref().is_none_or(|r| r.connected),
@@ -1620,6 +1635,79 @@ mod ui_tests {
                 }
             }
         }
+    }
+
+    /// Forks and worktree sessions have rows like any other session, with a
+    /// mark that makes no row higher; delegates have none.
+    #[gpui_kit::test]
+    fn forks_have_marked_rows(cx: &mut TestAppContext) {
+        let (handle, app, _rpc, requests) = app(2, cx);
+        let store = app.read_with(cx, |app, _| app.store.clone());
+        let child = |id: &str, origin: &str| SessionSummary {
+            root: false,
+            parent: Some("s1".into()),
+            fork_origin: Some(origin.into()),
+            ..session(id, "2026-01-01T00:00:00Z")
+        };
+        store.update(cx, |s, cx| {
+            s.prefs_mut().show_pinned_sidebar = true;
+            let sessions = &mut s.runtime_mut_for_test("test-agent").catalog.sessions;
+            sessions[1].pinned = true;
+            sessions.extend([
+                child("fork", "user"),
+                child("wt", "worktree"),
+                child("delegate", "delegation"),
+                SessionSummary {
+                    pinned: true,
+                    ..child("pin", "user")
+                },
+            ]);
+            // A question of a fork marks the fork, not the session it is from.
+            s.request_for_test(
+                "test-agent",
+                9,
+                "session/request_permission",
+                json!({ "sessionId": "fork",
+                    "toolCall": { "toolCallId": "t1", "title": "Run ls", "kind": "execute" },
+                    "options": [{ "optionId": "o", "name": "Allow", "kind": "allow_once" }] }),
+                cx,
+            );
+        });
+        for size in [16., 28.] {
+            cx.update_window(handle, |_, window, cx| {
+                app.update(cx, |app, cx| {
+                    app.store
+                        .update(cx, |s, _| s.prefs_mut().ui_font_size = Some(size));
+                    app.apply_theme(window, cx);
+                    cx.notify();
+                });
+                window.render_frame(cx);
+            })
+            .unwrap();
+            let mut vcx = VisualTestContext::from_window(handle, cx);
+            let mut row = |id: &'static str| vcx.debug_bounds(id).map(|b| b.size.height);
+            let (open, pinned) = (row("tab-test-agent/s1"), row("tab-test-agent/s2"));
+            assert!(open.is_some() && pinned.is_some());
+            assert_eq!(row("tab-test-agent/fork"), open, "{size}");
+            assert_eq!(row("tab-test-agent/wt"), open, "{size}");
+            assert_eq!(row("tab-test-agent/pin"), pinned, "{size}");
+            assert!(row("tab-test-agent/delegate").is_none());
+            for id in ["child-mark-fork", "child-mark-wt", "child-mark-pin"] {
+                assert!(row(id).is_some(), "{id}");
+            }
+            assert!(row("child-mark-s1").is_none());
+            assert!(row("wait-fork").is_some() && row("wait-s1").is_none());
+        }
+
+        // Unpin and close work as for any other session.
+        menu_on(handle, "pin", cx);
+        click(handle, "side-pin", cx);
+        let request = take_title_request(&requests, "_querymt/session/setPinned");
+        assert_eq!(request["params"]["pinned"], false);
+        assert!(shown_ids(&app, cx).contains(&"pin".into()), "open now");
+        menu_on(handle, "fork", cx);
+        click(handle, "side-resolve", cx);
+        assert!(!shown_ids(&app, cx).contains(&"fork".into()));
     }
 
     fn shown_ids(app: &gpui_kit::Entity<QmtApp>, cx: &mut TestAppContext) -> Vec<String> {

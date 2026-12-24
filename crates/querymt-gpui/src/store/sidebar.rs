@@ -169,8 +169,8 @@ impl AgentsStore {
         self.all_sessions()
             .into_iter()
             .filter(|s| match list {
-                SideList::Pinned => show_pinned && s.root && s.pinned && !s.archived,
-                SideList::Open => s.root && s.open && !(show_pinned && s.pinned),
+                SideList::Pinned => show_pinned && s.users_own() && s.pinned && !s.archived,
+                SideList::Open => s.users_own() && s.open && !(show_pinned && s.pinned),
             })
             .collect()
     }
@@ -194,7 +194,7 @@ impl AgentsStore {
         }
         for s in self.all_sessions() {
             (s.agent_id.as_str(), s.id.as_str()).hash(&mut h);
-            (s.root, s.open, s.pinned, s.archived).hash(&mut h);
+            (s.users_own(), s.open, s.pinned, s.archived).hash(&mut h);
         }
         h.finish()
     }
@@ -309,7 +309,7 @@ impl AgentsStore {
         self.move_sidebar_session(list, key, &target, !top, cx);
     }
 
-    /// Root sessions (`agent/session`) with a permission or question waiting.
+    /// The user's sessions (`agent/session`) with a permission or question waiting.
     /// A delegate's request marks the session it belongs to, when known.
     pub fn sessions_waiting(&self) -> HashSet<String> {
         self.requests
@@ -317,11 +317,11 @@ impl AgentsStore {
             .filter(|r| r.is_pending())
             .filter_map(|r| {
                 let mut id = r.session_id.clone()?;
-                // Walk up to the root through known parents.
+                // Walk up from delegates through known parents.
                 for _ in 0..16 {
                     match self
                         .session_summary(&r.agent_id, &id)
-                        .and_then(|s| s.parent.clone().filter(|_| !s.root))
+                        .and_then(|s| s.parent.clone().filter(|_| !s.users_own()))
                     {
                         Some(parent) => id = parent,
                         None => break,
@@ -456,5 +456,109 @@ mod tests {
         assert!(!move_key(&mut order, &shown, "4", "2", false));
         assert!(!move_key(&mut order, &shown, "2", "4", true));
         assert!(!move_key(&mut order, &shown, "4", "4", true));
+    }
+
+    /// Open and pinned forks are listed after a start without expanding their
+    /// parents, by a fixed number of requests, and keep the place the user
+    /// gave them. Later changes by another client show up too.
+    #[gpui_kit::test]
+    fn forks_are_listed_after_a_start(cx: &mut gpui_kit::TestAppContext) {
+        use super::SideList;
+        use gpui_kit::AppContext as _;
+        use serde_json::{Value, json};
+        const ID: &str = "test-agent";
+
+        let entry = |id: &str, origin: Option<&str>, pinned: bool, resolved: bool| {
+            json!({ "sessionId": id, "cwd": "/w", "title": id,
+                "updatedAt": format!("2026-01-01T00:00:0{}Z", id.len()),
+                "_meta": { "forkOrigin": origin, "parentSessionId": origin.map(|_| "r1"),
+                    "querymt": { "pin": { "pinned": pinned },
+                        "lifecycle": { "resolved": resolved, "archived": false } } } })
+        };
+        let mut store = crate::store::automations::schedule_ui_fixture();
+        let (rpc, requests) = store.rpc_for_test(ID);
+        store.runtime_mut_for_test(ID).catalog.sessions.clear();
+        store.prefs_mut().show_pinned_sidebar = true;
+        store.prefs_mut().sidebar_open_order = ["r1", "fork", "r2", "wt"]
+            .map(|id| format!("{ID}/{id}"))
+            .into();
+        let store = cx.new(|_| store);
+        // Answer everything asked, a frame after each; the lists asked for.
+        let serve = |cx: &mut gpui_kit::TestAppContext, forks: Value| {
+            let mut lists = Vec::new();
+            cx.run_until_parked();
+            while let Ok(request) = requests.try_recv() {
+                let request: Value = serde_json::from_str(&request).unwrap();
+                let meta = &request["params"]["_meta"];
+                let result = match request["method"].as_str().unwrap() {
+                    "_querymt/capabilities" => {
+                        json!({ "methods": ["querymt/session/setPinned"] })
+                    }
+                    "session/list" => {
+                        lists.push(meta.clone());
+                        let filters = &meta["querymt"]["sessionFilters"];
+                        if filters["pinned"] == true {
+                            json!({ "sessions": [entry("pinned", Some("user"), true, true)] })
+                        } else if meta["session_scope"] == "root" {
+                            json!({ "sessions": [entry("r1", None, false, false),
+                                                 entry("r2", None, false, false)] })
+                        } else {
+                            json!({ "sessions": forks })
+                        }
+                    }
+                    _ => json!({}),
+                };
+                rpc.handle(&json!({ "id": request["id"], "result": result }).to_string());
+                cx.run_until_parked();
+                store.update(cx, |s, _| s.sync_sidebar_order());
+            }
+            lists.len()
+        };
+        let shown = |cx: &mut gpui_kit::TestAppContext, list| {
+            store.read_with(cx, |s, _| {
+                let sessions = s.sidebar_sessions(list).into_iter();
+                sessions.map(|s| s.id.clone()).collect::<Vec<_>>()
+            })
+        };
+
+        store.update(cx, |s, cx| {
+            let generation = s.runtime(ID).unwrap().connection.generation;
+            let rpc = rpc.clone();
+            cx.spawn(async move |this, cx| {
+                crate::store::connection::load_details(this, ID.into(), generation, rpc, cx).await;
+            })
+            .detach();
+        });
+        let lists = serve(
+            cx,
+            json!([
+                entry("fork", Some("user"), false, false),
+                entry("wt", Some("worktree"), false, false),
+                entry("delegate", Some("delegation"), false, false),
+            ]),
+        );
+        assert_eq!(shown(cx, SideList::Open), ["r1", "fork", "r2", "wt"]);
+        assert_eq!(shown(cx, SideList::Pinned), ["pinned"]);
+        assert_eq!(lists, 3, "the root sessions, the open forks, the pins");
+
+        // Another client closed one fork and made another.
+        store.update(cx, |s, cx| {
+            s.notify_for_test(
+                ID,
+                "_querymt/session/runtimeChanged",
+                json!({ "session_id": "new" }),
+                cx,
+            );
+        });
+        cx.executor()
+            .advance_clock(std::time::Duration::from_millis(1201));
+        serve(
+            cx,
+            json!([
+                entry("fork", Some("user"), false, true),
+                entry("new", Some("user"), false, false),
+            ]),
+        );
+        assert_eq!(shown(cx, SideList::Open), ["new", "r1", "r2", "wt"]);
     }
 }

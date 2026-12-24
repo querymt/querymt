@@ -91,6 +91,12 @@ impl SessionSummary {
         ACTIVE_PHASES.contains(&self.phase.as_str())
     }
 
+    /// A session of the user's own: a root one, or one the user made from
+    /// another (a fork, a session in a new worktree). Delegates are not.
+    pub fn users_own(&self) -> bool {
+        self.root || matches!(self.fork_origin.as_deref(), Some("user" | "worktree"))
+    }
+
     /// The agent could not report whether the session is running.
     pub fn status_unknown(&self) -> bool {
         matches!(self.phase.as_str(), "" | "unknown")
