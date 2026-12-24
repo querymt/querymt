@@ -580,6 +580,7 @@ impl QmtApp {
             let name = i
                 .mesh_name
                 .as_deref()
+                .and_then(crate::util::known_name)
                 .map_or(SharedString::from("Mesh invite"), |n| n.to_owned().into());
             let detail = format!(
                 "{} · {}{}",
@@ -667,11 +668,8 @@ impl QmtApp {
             window,
             cx,
         );
-        let nodes = self
-            .store
-            .read(cx)
-            .runtime(agent)
-            .map_or(&[][..], |rt| &rt.mesh_state.mesh_nodes);
+        let rt = self.store.read(cx).runtime(agent);
+        let nodes = rt.map_or(&[][..], |rt| &rt.mesh_state.mesh_nodes);
         if nodes.is_empty() {
             return no_machines(p);
         }
@@ -679,11 +677,7 @@ impl QmtApp {
         kit::card(p)
             .children(nodes.iter().enumerate().map(|(ix, n)| {
                 let id = n.id.clone();
-                let name = if n.label.is_empty() {
-                    short_peer(&n.id)
-                } else {
-                    n.label.clone()
-                };
+                let name = rt.map_or_else(|| short_peer(&n.id), |rt| rt.peer_name(&n.id));
                 kit::card_row(ix == 0, p)
                     .id(kit::keyed("node", n.id.clone()))
                     .track_focus(&self.mesh.sharing.row_focus(&n.id, cx))

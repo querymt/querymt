@@ -196,6 +196,12 @@ fn parse_zone_tab(tab: &str) -> Vec<String> {
         .collect()
 }
 
+/// `name` when it names a machine or a mesh: for a machine that could not
+/// read its own name the agent sends "unknown".
+pub fn known_name(name: &str) -> Option<&str> {
+    Some(name).filter(|name| !matches!(name.trim(), "" | "unknown"))
+}
+
 /// A mesh peer id shortened for display: `12D3KooWAbCd…WxYz1234`.
 pub fn short_peer(id: &str) -> String {
     let chars: Vec<char> = id.chars().collect();
