@@ -357,7 +357,7 @@ through `RpcClient::handle`) and `cx.executor().advance_clock` as the controllab
 | `../src/store/auth.rs` | Provider API keys, auth method, logout and OAuth. |
 | `../src/store/wire.rs` | Wire helpers: `config_options`, `update_options`, `apply_option_value`, `find_option`, `percent_encode`, `load_error_report`, `json_size`, `prompt_content`, `strs`, `str_at`. |
 | `../src/store/test_support.rs` | Test helpers shared by several modules' tests (`next_request`). Each split module keeps its tests in a child file, `store/<module>/tests.rs` (`requests`, `connection`, `models`, `references`, `hub`, `prefs`, `launch`, `wire`, `invites`, `runtime`, `types/provider`, `types/session`). |
-| `../src/store/launch.rs` | Where a new session runs: local or mesh peer, checkout or new worktree, peer profiles. |
+| `../src/store/launch.rs` | Where a new session runs: local or mesh peer, checkout or new worktree, peer profiles. A peer that clearly shares no sessions (`Incoming::denies_sessions`; an unknown answer is not a no) is a `denied` target, listed last. A chosen one stays chosen: `launch_target_denied` (its sharing, or `mesh_access_denied` to the profile request) says why and blocks the start, until a new sharing answer allows it. |
 | `../src/store/early_commands.rs` | Slash commands advertised before a launched session's view exists. |
 | `../src/store/delegates.rs` | Delegate model routing of a session's profile. |
 | `../src/store/fork.rs` | `session/fork` from a reply or the last turn. |
