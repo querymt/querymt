@@ -2018,6 +2018,39 @@ mod ui_tests {
         assert_eq!(req["params"], json!({"sessionId":"s1", "title":null}));
     }
 
+    /// A title made of a prompt is shown, and offered for editing, as one line
+    /// of text; one that may be typed reaches the editor as it is.
+    #[gpui_kit::test]
+    fn the_editor_keeps_what_was_typed(cx: &mut TestAppContext) {
+        for (title, shown, offered) in [
+            (
+                "see this\n```\non main",
+                "see this on main",
+                "see this on main",
+            ),
+            ("**Plan**  for `x`", "Plan  for x", "**Plan**  for `x`"),
+        ] {
+            let (handle, app, rpc, requests) = app(2, cx);
+            title_support(&app, cx);
+            open_title_test_session(handle, &app, cx);
+            let load = take_title_request(&requests, "session/load");
+            let result = json!({ "_meta": { "title": title } });
+            rpc.handle(&json!({ "id": load["id"], "result": result }).to_string());
+            cx.run_until_parked();
+            render(handle, cx);
+            app.read_with(cx, |app, cx| {
+                assert_eq!(app.main_view(cx).unwrap().title, shown);
+                let row = &app.sidebar_shown(cx).pinned[0];
+                assert_eq!(row.display_title(), shown);
+            });
+            menu_on(handle, "s1", cx);
+            click(handle, "edit-title", cx);
+            click(handle, "title-submit", cx);
+            let req = take_title_request(&requests, "_querymt/session/setTitle");
+            assert_eq!(req["params"]["title"], offered);
+        }
+    }
+
     #[gpui_kit::test]
     fn cancel_and_failed_saves_preserve_the_displayed_title(cx: &mut TestAppContext) {
         let (handle, app, rpc, requests) = app(2, cx);

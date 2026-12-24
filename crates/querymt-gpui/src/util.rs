@@ -327,9 +327,148 @@ pub fn split_front_matter(text: &str) -> Option<(FrontMatter, &str)> {
     None
 }
 
+/// A session title as one line of text. Agents name a session after its first
+/// prompt, so a title can hold several lines, code fences and other Markdown.
+/// They do not say whether the user typed it: only sure markers go, and what
+/// may be ordinary text (`__init__`, `2*3*4`, `<T>`, `C:\_x`) stays.
+pub fn title_line(title: &str) -> String {
+    let options = markdown::ParseOptions {
+        constructs: markdown::Constructs {
+            autolink: false,
+            character_escape: false,
+            character_reference: false,
+            code_indented: false,
+            definition: false,
+            html_flow: false,
+            html_text: false,
+            gfm_strikethrough: true,
+            // The parser panics on some lists ("1. ```", then "*"), so list
+            // markers go by hand.
+            list_item: false,
+            ..Default::default()
+        },
+        gfm_strikethrough_single_tilde: false,
+        ..Default::default()
+    };
+    // One number may start a sentence: "2024. What a year".
+    let numbered = title.lines().filter_map(numbered_item).count() > 1;
+    let source = title
+        .lines()
+        .map(|line| fence_on_own_line(list_item(line, numbered)))
+        .collect::<String>();
+    let mut text = String::new();
+    match markdown::to_mdast(&source, &options) {
+        Ok(root) => push_title(&root, &source, &mut text),
+        Err(_) => text = source,
+    }
+    // Fences that are left had text on their line, or lost their other half.
+    let text = text.replace("```", "\n");
+    text.split(['\n', '\r'])
+        .map(str::trim)
+        .filter(|line| !line.is_empty())
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+fn numbered_item(line: &str) -> Option<&str> {
+    let line = line.trim_start();
+    let rest = line.trim_start_matches(|c: char| c.is_ascii_digit());
+    let item = rest.strip_prefix(". ").or(rest.strip_prefix(") "));
+    item.filter(|_| rest.len() < line.len())
+}
+
+/// `line` without its list marker and task box.
+fn list_item(line: &str, numbered: bool) -> &str {
+    let strip = |text: &str, markers: [&str; 3]| {
+        let marker = markers.into_iter().find(|m| text.starts_with(m));
+        marker.map(|m| text.len() - text[m.len()..].trim_start().len())
+    };
+    let text = line.trim_start();
+    if let Some(at) = strip(text, ["- ", "* ", "+ "]) {
+        let item = &text[at..];
+        return &item[strip(item, ["[ ] ", "[x] ", "[X] "]).unwrap_or(0)..];
+    }
+    numbered_item(line).filter(|_| numbered).unwrap_or(line)
+}
+
+/// `line`, with a fence that follows text on a line of its own: a prompt often
+/// has "see this ```" where Markdown wants a new line.
+fn fence_on_own_line(line: &str) -> String {
+    if let Some(at) = line.find("```") {
+        let (before, fence) = line.split_at(at);
+        let language = fence.trim_start_matches('`').trim();
+        if before.contains(char::is_alphabetic) && !language.contains(['`', ' ']) {
+            return format!("{before}\n{fence}\n");
+        }
+    }
+    format!("{line}\n")
+}
+
+/// Append the text of `node` without its Markdown markers, blocks on lines of
+/// their own.
+fn push_title(node: &markdown::mdast::Node, source: &str, out: &mut String) {
+    use markdown::mdast::Node;
+    let children = |out: &mut String| {
+        for child in node.children().into_iter().flatten() {
+            push_title(child, source, out);
+        }
+    };
+    let span = node
+        .position()
+        .map_or(0..0, |p| p.start.offset..p.end.offset);
+    let before = source[..span.start].chars().next_back();
+    let after = source[span.end..].chars().next();
+    let word = |c: Option<char>| {
+        c.is_some_and(|c| c.is_ascii_alphanumeric() || matches!(c, '/' | '\\' | '_'))
+    };
+    match node {
+        Node::Text(text) => out.push_str(&text.value),
+        Node::InlineCode(code) => out.push_str(&code.value),
+        Node::Image(image) => out.push_str(&image.alt),
+        Node::Break(_) => out.push('\n'),
+        Node::Code(code) => {
+            // More than a language word on the fence's line is text.
+            if let (Some(first), Some(rest)) = (&code.lang, &code.meta) {
+                out.push_str(&format!("{first} {rest}\n"));
+            }
+            out.push_str(&code.value);
+            out.push('\n');
+        }
+        Node::Link(_) if word(before) => out.push_str(&source[span]),
+        Node::Emphasis(_) | Node::Strong(_) | Node::Delete(_) => {
+            let marker = if matches!(node, Node::Emphasis(_)) {
+                1
+            } else {
+                2
+            };
+            let inner = &source[span.start + marker..span.end - marker];
+            let name =
+                source[span.clone()].starts_with('_') && !inner.contains(char::is_whitespace);
+            let path = inner.starts_with('/') || inner.ends_with('/');
+            let keep = name || path || word(before) || word(after);
+            let marker = if keep {
+                &source[span.start..span.start + marker]
+            } else {
+                ""
+            };
+            out.push_str(marker);
+            children(out);
+            out.push_str(marker);
+        }
+        Node::Paragraph(_) | Node::Heading(_) => {
+            children(out);
+            out.push('\n');
+        }
+        _ => children(out),
+    }
+}
+
 #[cfg(test)]
 mod tests {
-    use super::{format_rfc3339, parse_rfc3339_ms, parse_zone_tab, split_front_matter, time_zones};
+    use super::{
+        format_rfc3339, parse_rfc3339_ms, parse_zone_tab, split_front_matter, time_zones,
+        title_line,
+    };
 
     #[test]
     fn zone_tab_lists_the_zone_column() {
@@ -372,5 +511,73 @@ mod tests {
         let secs = (parse_rfc3339_ms(s).unwrap() / 1000.) as i64;
         assert_eq!(format_rfc3339(secs), s);
         assert_eq!(format_rfc3339(951_782_400), "2000-02-29T00:00:00Z");
+    }
+
+    #[test]
+    fn a_title_is_one_line_without_markdown() {
+        let fence = "```";
+        for (title, line) in [
+            (
+                "see this\n```\non main [$] is 📦 v0.6.0 via 🦀 v1...",
+                "see this on main [$] is 📦 v0.6.0 via 🦀 v1...",
+            ),
+            (
+                "```rust\nfn main() {\n    run();\n}\n```",
+                "fn main() { run(); }",
+            ),
+            (
+                "see this ```text\non main\n``` please",
+                "see this on main please",
+            ),
+            ("fix\n~~~\na\n~~~\n\nand b", "fix a and b"),
+            // Cut off by the agent, also inside the language word.
+            ("see this\n```...", "see this"),
+            ("see this\n```ru...", "see this"),
+            ("see this ``` on ma...", "see this on ma..."),
+            (
+                "# Plan\n\n- [ ] read **all** notes\n- write `a_b`",
+                "Plan read all notes write a_b",
+            ),
+            ("1. read\n2. write", "read write"),
+            ("1. ```\n* a", "1. a"),
+            ("> quoted\n> twice\n\nwhy?", "quoted twice why?"),
+            (
+                "*Why* does [the page](https://x.y/z) ~~not~~ load?",
+                "Why does the page not load?",
+            ),
+            ("__very important__: ***read***", "very important: read"),
+            (
+                "Überschrift\r\n===\r\nписьмо 👩‍👩‍👧 **да**",
+                "Überschrift письмо 👩‍👩‍👧 да",
+            ),
+        ] {
+            assert_eq!(title_line(title), line, "{title:?}");
+        }
+        for nothing in ["", " \n ", fence, "```rust", "```\n```", "---"] {
+            assert_eq!(title_line(nothing), "", "{nothing:?}");
+        }
+    }
+
+    #[test]
+    fn a_title_keeps_ordinary_text() {
+        for title in [
+            "rename snake_case and __init__ in __init__.py",
+            "why is 2 * 3 * 4 not 2*3*4 or 2**3**4",
+            "a > b, a < b && c",
+            "#123 and C# and F#",
+            "Vec<T>, <T> and <std::string>",
+            r"open C:\_new\*a*\x and \*this\*",
+            "delete **/node_modules/** and src/**/*.rs, src/*/a*/b",
+            "f(*args, **kwargs) and _private_",
+            "~/notes and ~/work",
+            "call table[0](x), [x] and [1]",
+            "R&amp;D  with two spaces",
+            "2024. What a year",
+            "a | b\t| c",
+            "one ` alone",
+        ] {
+            assert_eq!(title_line(title), title);
+        }
+        assert_eq!(title_line("two\nlines  here"), "two lines  here");
     }
 }
