@@ -225,7 +225,7 @@
     },
     "row:crates/querymt-gpui/src/store/types/session.rs": {
       "dependencies": {
-        "crates/querymt-gpui/src/store/types/session.rs": "sha256-v1:0acf7c62aa345dd03e73b19b5923dd0de9deff53f6b29e3c842295de1eb38a9f"
+        "crates/querymt-gpui/src/store/types/session.rs": "sha256-v1:b5304467441fd3e48d140b169a71301214ecdb0943f69cd5258f526183e2909a"
       },
       "text": "sha256-v1:efd631837702f2a6296095950576f8dc50d78a7e263aef95f6322ed686054d93"
     },

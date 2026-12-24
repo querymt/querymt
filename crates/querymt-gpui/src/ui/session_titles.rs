@@ -74,7 +74,12 @@ impl TitleMenuRow {
         if !state.offers_title_edit(&self.key, cx) || state.title_pending(&self.key) {
             return;
         }
-        let initial = state.effective_title(&self.key, cx);
+        let mut initial = state.effective_title(&self.key, cx);
+        // Nobody typed a title with line breaks (`submit` refuses them), and
+        // the input would join its lines without a space.
+        if initial.contains(['\n', '\r']) {
+            initial = crate::util::title_line(&initial);
+        }
         let dialog = cx
             .new(|cx| TitleDialog::new(self.store.clone(), self.key.clone(), initial, window, cx));
         let focus_input = std::cell::Cell::new(true);

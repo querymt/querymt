@@ -165,11 +165,13 @@ impl SessionSummary {
         }
     }
 
+    /// The title as shown: one line of text ([`crate::util::title_line`]).
     pub fn display_title(&self) -> String {
-        if self.title.trim().is_empty() {
+        let title = crate::util::title_line(&self.title);
+        if title.is_empty() {
             "Untitled session".into()
         } else {
-            self.title.clone()
+            title
         }
     }
 

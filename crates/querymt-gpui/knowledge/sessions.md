@@ -86,6 +86,10 @@ GPUI panics on re-entrant entity updates, so:
   strips a load's title if a newer patch was queued during the request. `Loaded` carries
   the accepted title and its optional activity time for the store to patch existing catalog
   rows; it omits that metadata if a title patch arrived during background hydration.
+  A title is often a first prompt, cut by the agent, and nothing says whether it was typed:
+  `util::title_line` makes it one line without Markdown where it is shown
+  (`SessionSummary::display_title`, `SessionView::title`) and leaves ambiguous markers.
+  `SessionSummary::title` and both `effective_title`s keep what the agent sent.
 - The projection maps each turn to a contiguous slice of `items: Vec<Item>` and rebuilds
   only the turns the change report names, so unchanged rows keep their `key`, `rev` and
   `Arc<ToolCall>` (the row cache in `src/ui/session_view/transcript.rs` compares `ToolCall::uid`, which
