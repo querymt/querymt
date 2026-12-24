@@ -1839,6 +1839,56 @@ mod tests {
         assert!(vcx.debug_bounds("account-meter-quiet").is_none());
     }
 
+    /// A percentage stays on one line at a large interface size, in the
+    /// provider's row and in its opened card.
+    #[gpui_kit::test]
+    fn usage_percentages_stay_on_one_line(cx: &mut gpui_kit::TestAppContext) {
+        use crate::store::{ProviderAuth, accounts::AccountEntry};
+        use querymt::plugin::{ProviderAccount, UsageLimit};
+        let mut store = crate::store::automations::schedule_ui_fixture();
+        store.prefs_mut().ui_font_size = Some(28.);
+        let rt = store.runtime_mut_for_test("test-agent");
+        for (id, used) in [("a", 5.), ("b", 29.), ("c", 100.)] {
+            rt.auth_state.providers.push(ProviderAuth {
+                provider: id.into(),
+                display_name: id.into(),
+                ..Default::default()
+            });
+            let mut account = ProviderAccount::new();
+            account.push_limit(UsageLimit::new(id, used));
+            let entry = AccountEntry::Ok(account);
+            rt.auth_state.accounts.by_provider.insert(id.into(), entry);
+        }
+        let store = cx.update(|cx| {
+            gpui_kit::init(cx);
+            crate::theme::apply(crate::theme::Appearance::builtin(true), cx);
+            cx.new(|_| store)
+        });
+        let (handle, app) = crate::ui::test_window::open(cx, None, |window, cx| {
+            cx.new(|cx| QmtApp::new(store, window, cx))
+        });
+        for open in [false, true] {
+            cx.update_window(handle, |_, window, cx| {
+                app.update(cx, |app, cx| {
+                    app.apply_theme(window, cx);
+                    app.page = Page::Settings;
+                    app.settings.tab = SettingsTab::Providers;
+                    if open {
+                        let all = ["a", "b", "c"].map(String::from);
+                        app.settings.provider_open.extend(all);
+                    }
+                    cx.notify();
+                });
+                window.render_frame(cx);
+            })
+            .unwrap();
+            let mut vcx = gpui_kit::VisualTestContext::from_window(handle, cx);
+            let [five, more, full] = ["account-meter-a", "account-meter-b", "account-meter-c"]
+                .map(|id| vcx.debug_bounds(id).expect("on screen").size.height);
+            assert_eq!((more, full), (five, five), "open: {open}");
+        }
+    }
+
     #[gpui_kit::test]
     fn developer_mode_is_a_general_setting(cx: &mut gpui_kit::TestAppContext) {
         cx.update(|cx| {
