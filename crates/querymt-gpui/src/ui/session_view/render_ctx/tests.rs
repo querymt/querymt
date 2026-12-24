@@ -479,6 +479,46 @@ fn waiting_messages_offer_copy(cx: &mut gpui_kit::TestAppContext) {
     pointer_over_button(&mut vcx, q);
 }
 
+/// Waiting messages that do not fit the list keep the height of their text:
+/// the list scrolls instead of squeezing them into each other.
+#[gpui_kit::test]
+fn waiting_messages_keep_their_height(cx: &mut gpui_kit::TestAppContext) {
+    use crate::session::PendingInput;
+    let mut view = big_session(1);
+    for id in ["0", "1", "2", "3", "4", "5", "6", "7", "8", "9"] {
+        view.add_pending_input(PendingInput {
+            input_id: id.into(),
+            delivery: "queue".into(),
+            state: "queued".into(),
+            text: "one\ntwo\nthree".into(),
+            attachments: 0,
+            discard_pending: false,
+        });
+    }
+    cx.update(|cx| {
+        gpui_kit::init(cx);
+        crate::theme::apply(crate::theme::Appearance::builtin(true), cx);
+    });
+    let store = crate::store::automations::schedule_ui_fixture();
+    let (handle, pane) = open_pane_with_density_for_test(cx, store, view, Density::Comfortable);
+    cx.update(|cx| pane.update(cx, |pane, _| pane.chrome.waiting_open = true));
+    let line = cx
+        .update_window(handle, |_, window, cx| {
+            window.refresh();
+            window.render_frame(cx);
+            crate::ui::kit::rpx(20.).to_pixels(window.rem_size())
+        })
+        .unwrap();
+    let mut vcx = gpui_kit::VisualTestContext::from_window(handle, cx);
+    let first = vcx.debug_bounds("waiting-copy-0").unwrap();
+    let second = vcx.debug_bounds("waiting-copy-1").unwrap();
+    let step = second.top() - first.top();
+    assert!(
+        step >= line * 3.,
+        "three lines need {line} each, got {step}"
+    );
+}
+
 /// An agent that withdraws steering (`features.steering_discard`) gets a
 /// Remove on the steer the run accepted, still none on one being sent.
 #[gpui_kit::test]
