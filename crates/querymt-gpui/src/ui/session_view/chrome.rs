@@ -807,13 +807,13 @@ impl SessionPane {
     /// baseline, state and hand-off.
     fn worktree_details(
         &self,
-        summary: Option<&crate::ui::SessionSummary>,
+        worktree: Option<crate::store::types::session::Worktree>,
         mono_font: &SharedString,
         p: &Palette,
         cx: &mut Context<Self>,
     ) -> Option<Div> {
         let mono = |el: Div| el.font_family(mono_font.clone());
-        summary.and_then(|s| s.worktree.clone()).map(|w| {
+        worktree.map(|w| {
             let text = |s: String, color: Hsla| {
                 mono(div())
                     .min_w_0()
@@ -889,7 +889,11 @@ impl SessionPane {
             let machine = self.machine_details(view, summary.is_some(), p, cx);
 
             // ---- worktree (desktop details list: branch, checkout, baseline, state)
-            let worktree = self.worktree_details(summary, &mono_font, p, cx);
+            // A delegate is not listed: its load says where it runs.
+            let worktree = summary
+                .and_then(|s| s.worktree.clone())
+                .or_else(|| self.session.as_ref()?.read(cx).worktree.clone());
+            let worktree = self.worktree_details(worktree, &mono_font, p, cx);
 
             // ---- context
             let context = usage.map(|(used, size)| {

@@ -290,6 +290,79 @@ fn reconnect_rebinds_every_open_session(cx: &mut TestAppContext) {
     drop(rpc);
 }
 
+/// A session opened without a folder (a delegate, a link from the Inbox)
+/// whose load does not name one either: the agent is asked for it.
+#[gpui_kit::test]
+fn an_unknown_folder_is_looked_up(cx: &mut TestAppContext) {
+    let agent = Agent::new(cx);
+    cx.update(|cx| {
+        agent.store.update(cx, |s, _| {
+            let rt = s.runtime_mut_for_test("test-agent");
+            rt.connection.capabilities = Some(json!({ "methods": ["querymt/session/lookup"] }));
+        })
+    });
+    let open = |cx: &mut TestAppContext, id: &str, cwd: &str| {
+        let target = SessionRef {
+            cwd: cwd.into(),
+            ..target(id)
+        };
+        cx.update(|cx| agent.store.update(cx, |s, cx| s.open(target, cx)))
+    };
+    let lookups = |cx: &mut TestAppContext| -> Vec<Value> {
+        let sent = agent.sent(cx).into_iter();
+        sent.filter(|r| r["method"] == "_querymt/session/lookup")
+            .collect()
+    };
+    let _known = open(cx, "a", "/w");
+    agent.finish_loads(cx);
+    assert!(lookups(cx).is_empty(), "its folder is known");
+
+    let session = open(cx, "b", "");
+    agent.finish_loads(cx);
+    let asked = lookups(cx);
+    assert_eq!(asked.len(), 1);
+    assert_eq!(asked[0]["params"]["sessionIds"], json!(["b"]));
+    let found = json!({ "sessionId": "b", "status": "found", "title": null,
+        "cwd": "/shared", "location": "local" });
+    agent.reply(cx, &asked[0], json!({ "sessions": [found] }));
+    session.read_with(cx, |o, _| assert_eq!(o.view.cwd, "/shared"));
+}
+
+/// A session that belongs to another folder says so in words, and opening it
+/// again with the right one does not repeat the wrong one.
+#[gpui_kit::test]
+fn a_session_of_another_folder_says_so(cx: &mut TestAppContext) {
+    let agent = Agent::new(cx);
+    let session = agent.open(cx, "a");
+    let load = agent.sent(cx).remove(0);
+    let error = json!({ "code": -32602, "message": "Invalid params", "data": {
+        "code": "conflicting_cwd",
+        "message": "session a is bound to workspace ws at /wt/a; refusing conflicting cwd /w" } });
+    agent
+        .rpc
+        .handle(&json!({ "id": load["id"], "error": error }).to_string());
+    cx.run_until_parked();
+    session.read_with(cx, |o, _| {
+        let error = o.view.error.as_deref().expect("an error");
+        assert!(
+            error.contains("does not belong to the folder /w"),
+            "{error}"
+        );
+        assert!(!error.contains("conflicting_cwd"), "{error}");
+        let details = o.view.error_details.as_deref().expect("the raw error");
+        assert!(details.contains("conflicting_cwd"));
+    });
+
+    let right = SessionRef {
+        cwd: "/wt/a".into(),
+        ..target("a")
+    };
+    let again = cx.update(|cx| agent.store.update(cx, |s, cx| s.open(right, cx)));
+    assert_eq!(again, session);
+    let load = agent.sent(cx).remove(0);
+    assert_eq!(load["params"]["cwd"], "/wt/a");
+}
+
 #[gpui_kit::test]
 fn nested_update_does_not_double_lease(cx: &mut TestAppContext) {
     let agent = Agent::new(cx);
