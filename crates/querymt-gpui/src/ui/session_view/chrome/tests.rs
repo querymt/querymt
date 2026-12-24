@@ -356,3 +356,60 @@ fn automatic_attempt_while_the_owner_is_still_offline(cx: &mut TestAppContext) {
     assert_eq!(rig.notice(cx), before, "the notice text is unchanged");
     assert!(rig.method(cx, "session/load").is_empty());
 }
+
+/// The header and the details panel name the machine of a session on another
+/// one, also when the list does not hold it; a click copies its peer ID.
+#[gpui_kit::test]
+fn the_details_name_the_machine(cx: &mut TestAppContext) {
+    let attachment = json!({
+        "state": "attached", "nodeId": "12D3KooWabc", "nodeLabel": "build-laptop",
+    });
+    for (attachment, remote) in [(attachment, true), (Value::Null, false)] {
+        let rig = rig(cx, attachment);
+        rig.pane
+            .update(cx, |pane, _| pane.chrome.details_open = true);
+        let machine = cx.update(|cx| {
+            let pane = rig.pane.read(cx);
+            pane.remote_machine(pane.view(cx).unwrap(), cx)
+        });
+        let expected = remote.then(|| ("build-laptop".to_owned(), "12D3KooWabc".to_owned()));
+        assert_eq!(machine, expected);
+        // The pane alone draws no title bar: draw its chrome in a window.
+        let pane = rig.pane.clone();
+        let (handle, _) = crate::ui::test_window::open(cx, None, |_, cx| cx.new(|_| Chrome(pane)));
+        cx.update_window(handle, |_, window, cx| window.render_frame(cx))
+            .unwrap();
+        let mut vcx = gpui_kit::VisualTestContext::from_window(handle, cx);
+        assert!(vcx.debug_bounds("details-machine").is_some());
+        assert_eq!(vcx.debug_bounds("title-machine").is_some(), remote);
+        let peer = vcx.debug_bounds("details-peer");
+        assert_eq!(peer.is_some(), remote);
+        if let Some(peer) = peer {
+            vcx.simulate_click(peer.center(), gpui_kit::Modifiers::none());
+            let copied = cx.read_from_clipboard().and_then(|c| c.text());
+            assert_eq!(copied.as_deref(), Some("12D3KooWabc"));
+        }
+    }
+}
+
+/// The title bar's part of a pane.
+struct Chrome(Entity<SessionPane>);
+
+impl gpui_kit::Render for Chrome {
+    fn render(
+        &mut self,
+        _: &mut gpui_kit::Window,
+        cx: &mut gpui_kit::Context<Self>,
+    ) -> impl gpui_kit::IntoElement {
+        use gpui_kit::{ParentElement as _, Styled as _};
+        let p = *crate::theme::palette(cx);
+        let chrome = self.0.update(cx, |pane, cx| pane.session_chrome(&p, cx));
+        let (title, actions) = chrome.expect("a session");
+        gpui_kit::div()
+            .flex()
+            .w_full()
+            .justify_between()
+            .child(title)
+            .children(actions)
+    }
+}

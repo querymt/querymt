@@ -11,6 +11,8 @@ use querymt_agent_session_core::input::SessionInput;
 use querymt_agent_session_core::view::ChangeReport;
 use serde_json::{Value, json};
 
+use crate::util::title_line;
+
 use super::patch::TurnPatch;
 use super::projection::Projection;
 use super::{
@@ -105,7 +107,7 @@ impl SessionView {
             agent_id: agent_id.into(),
             session_id: session_id.into(),
             cwd: cwd.into(),
-            title: title.into(),
+            title: title_line(title),
             proj: Projection::new(session_id),
             ..Default::default()
         }
@@ -201,11 +203,12 @@ impl SessionView {
         report
     }
 
-    /// Copy the core's header into the fields the UI reads.
+    /// The title as the agent sent it; the field `title` is what is shown.
     pub(crate) fn effective_title(&self) -> Option<Option<&str>> {
         self.proj.core.effective_title()
     }
 
+    /// Copy the core's header into the fields the UI reads.
     fn refresh_header(&mut self) {
         let f = self.proj.header_fields();
         self.phase = f.phase;
@@ -222,7 +225,7 @@ impl SessionView {
         self.active_work_ms = f.active_ms;
         self.active_started_at = f.active_since_ms;
         if let Some(title) = self.proj.core.effective_title() {
-            self.title = title.unwrap_or_default().to_owned();
+            self.title = title_line(title.unwrap_or_default());
         }
         if f.mode.is_some() {
             self.mode = f.mode;

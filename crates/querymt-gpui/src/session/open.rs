@@ -257,6 +257,9 @@ pub(crate) struct OpenSession {
     reconnect: ReconnectState,
     /// When the last automatic reconnect started.
     last_auto_reconnect: Option<Instant>,
+    /// The agent's last `notice` warning in this run: the reason, if the run
+    /// then ends on a limit.
+    last_warning: Option<String>,
 }
 
 /// The least time between two automatic reconnects of one session.
@@ -330,6 +333,7 @@ impl OpenSession {
             model_inflight: None,
             reconnect: ReconnectState::Idle,
             last_auto_reconnect: None,
+            last_warning: None,
         }
     }
 
@@ -444,6 +448,34 @@ impl OpenSession {
         self.title_patch_seq += 1;
         self.view.queue_session_update(params);
         self.schedule_flush(cx);
+    }
+
+    /// Keep the text of a `notice` warning. It is shown only when the run
+    /// ends on a limit: the agent also warns about other things.
+    pub(crate) fn keep_warning(&mut self, params: &Value) {
+        let update = &params["update"];
+        if update["sessionUpdate"] == "notice" && update["severity"] == "warning" {
+            let text = update["description"].as_str().or(update["title"].as_str());
+            self.last_warning = text.map(str::to_owned);
+        }
+    }
+
+    /// Say why a run ended on a limit when no prompt of this app waits for
+    /// its answer (a queued message, another client's prompt); for a prompt
+    /// [`Self::finish_prompt`] says it.
+    pub(crate) fn note_unprompted_stop(&mut self, state: &Value) {
+        if self.view.prompting || state["state"] != "idle" {
+            return;
+        }
+        if let Some(reason) = self.last_warning.take()
+            && matches!(
+                state["stopReason"].as_str(),
+                Some("max_tokens" | "max_turn_requests")
+            )
+        {
+            self.view.flush();
+            self.view.push_notice(format!("Stopped: {reason}"), true);
+        }
     }
 
     /// Apply the queued inputs once, a frame from now: a burst of chunks is
@@ -1278,6 +1310,7 @@ impl OpenSession {
                 super::failure::PromptFailure::of(&e.to_string(), e.raw(), Vec::new()).summary()
             }
         });
+        let stopped = self.last_warning.take().map(|r| format!("Stopped: {r}"));
         let view = &mut self.view;
         view.prompting = false;
         if result.is_ok() {
@@ -1304,9 +1337,18 @@ impl OpenSession {
             Err(_) => {}
             Ok(v) => match v.get("stopReason").and_then(Value::as_str) {
                 Some("cancelled") => view.push_notice("Stopped.", false),
-                Some("max_tokens") => {
-                    view.push_notice("Stopped: the model hit its token limit.", true)
-                }
+                Some("max_tokens") => view.push_notice(
+                    stopped.unwrap_or("Stopped: the model hit its token limit.".into()),
+                    true,
+                ),
+                // A step limit, a turn limit or a blocked delegation.
+                Some("max_turn_requests") => view.push_notice(
+                    stopped.unwrap_or(
+                        "Stopped: the agent ended this run early, for example at a step or turn limit."
+                            .into(),
+                    ),
+                    true,
+                ),
                 Some("refusal") => view.push_notice(
                     "The model declined this request. It is left out of the next one.",
                     true,

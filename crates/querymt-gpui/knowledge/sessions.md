@@ -86,6 +86,10 @@ GPUI panics on re-entrant entity updates, so:
   strips a load's title if a newer patch was queued during the request. `Loaded` carries
   the accepted title and its optional activity time for the store to patch existing catalog
   rows; it omits that metadata if a title patch arrived during background hydration.
+  A title is often a first prompt, cut by the agent, and nothing says whether it was typed:
+  `util::title_line` makes it one line without Markdown where it is shown
+  (`SessionSummary::display_title`, `SessionView::title`) and leaves ambiguous markers.
+  `SessionSummary::title` and both `effective_title`s keep what the agent sent.
 - The projection maps each turn to a contiguous slice of `items: Vec<Item>` and rebuilds
   only the turns the change report names, so unchanged rows keep their `key`, `rev` and
   `Arc<ToolCall>` (the row cache in `src/ui/session_view/transcript.rs` compares `ToolCall::uid`, which
@@ -167,6 +171,13 @@ GPUI panics on re-entrant entity updates, so:
   before failing); without a connection it keeps the card and adds "The agent is not
   connected.". `dismiss_failure` hides the card, re-projecting only its turn. Failures are
   client-only: after a reload the prompt shows its plain note.
+- **A run that ends on a limit** (`max_tokens`, `max_turn_requests`) says why, once: the agent's
+  last `notice` warning of the run ("Stopped: Max steps (2) reached"), else a fixed text for
+  the stop reason. `max_turn_requests` is a step limit, a turn limit or a blocked delegation, so
+  its fixed text names none. `keep_warning` holds the warning; `finish_prompt` shows it, or
+  `note_unprompted_stop` when the run ends (`stateUpdate` `idle`) without a prompt of this app
+  (a queued message). Other notices (hooks, skill problems) are not shown. The agent does not
+  replay notices, so the line is gone after a reload.
 - Steer/queue inputs get a local id and are re-keyed to the agent's id from the submit
   response; `session/inputState` updates that arrive earlier are buffered.
 - A steer first reads `_querymt/session/runtimeState` for the active run id; it is sent as

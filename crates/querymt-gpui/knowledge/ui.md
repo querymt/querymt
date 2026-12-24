@@ -72,7 +72,8 @@ matching versions). The design and coding rules for GPUI Kit apps are in the
 - The sidebar, Sessions list and open-session header menus share one **Edit title** entry
   (`src/ui/session_titles.rs`) for local sessions whose connected agent advertises
   `querymt/session/setTitle`. The same centred editor opens without sliding, prefills the
-  effective title (empty if none), saves on Enter and offers **Reset to default**. Escape,
+  effective title as the agent sent it (as shown when it has line breaks, which no typed
+  title can; empty if none), saves on Enter and offers **Reset to default**. Escape,
   Cancel, the close button and the backdrop dismiss it even while saving. The request keeps
   running without the editor; errors appear inline only if it is still open. Drafts never
   replace the displayed title.
@@ -1067,7 +1068,7 @@ Settings > Appearance (font pickers, size inputs, presets).
 | `../src/ui/session_view/items.rs` | Item rendering: user messages, agent messages, commands, compaction, failures, attachments, front matter, the turn's diff pill (wrapped in the test-only id `turn-diff-pill` so a film scene can click it). |
 | `../src/ui/session_view/tools.rs` | Tool rows and cards (`render_tool`, `tool_card_frame`, `dock_fill`), with the skill and delegation cards in `tools/skill.rs` and `tools/delegation.rs`. |
 | `../src/ui/session_view/work.rs` | Work groups and reasoning: `WorkPlan`, `render_work`, `render_block`, `work_header`. |
-| `../src/ui/session_view/chrome.rs` | The title-bar chrome (`session_chrome`: title group, details panel, actions menu, plan; the delegates button and the model button are findable by id, `open-delegates` and `s-model`), the MCP and reconnect notices, run labels. |
+| `../src/ui/session_view/chrome.rs` | The title-bar chrome (`session_chrome`: title group with the machine of a remote session, details panel with its peer ID (`remote_machine`), actions menu, plan; the delegates button and the model button are findable by id, `open-delegates` and `s-model`), the MCP and reconnect notices, run labels. |
 | `../src/ui/session_view/composer.rs` | The composer and its options panel, sending, the split send button and its delivery keys, the usage ring; the Options button's wrapper has the test-only id `composer-options-wrap`. |
 | `../src/ui/session_view/body.rs` | `render_session`: the page, its dock (activity bar, waiting messages with Copy for queued and accepted text, Remove for queued ones and, when the agent withdraws steering, for accepted steering, the pending quotes, scroll-to-latest) and the floating bottom area. |
 | `../src/ui/session_view/quotes.rs` | Quoting into the pane (`SessionPane::quote`), the dock's quote count and the pending-quotes list with each quote's comment input. |
@@ -1077,9 +1078,9 @@ Settings > Appearance (font pickers, size inputs, presets).
 | `../src/ui/session_view/tool_cards/worktree_gc.rs` | The `/worktree gc` report card (`gc_card`): headline, collapsible sections (`section_open`), rows, the note. A child module of `tool_cards.rs`. |
 | `../src/ui/diff_view.rs` | `DiffView`: the kit diff viewer over a `TurnPatch` (files, headers, highlighter and size limits, layout, theme), the edit card's fitted and wrapped height, `PinRem`; `SessionPane::sync_diff_cards`. |
 | `../src/ui/selectable.rs` | Selectable card text: `block` (one selection participant per card) and the `text`/`styled` runs inside it. |
-| `../src/ui/turn_diff.rs` | The turn changes panel: frame, resize separator, header (counts, layout toggle, fold all, close), `TurnDiffView`; its viewer is at the code size (`CODE_PX`) under `PinRem`. |
+| `../src/ui/turn_diff.rs` | The turn changes panel: frame, resize separator (`separator`, shared with the sidebar), header (counts, layout toggle, fold all, close), `TurnDiffView`; its viewer is at the code size (`CODE_PX`) under `PinRem`. |
 | `../src/session/patch.rs` | `TurnPatch`: patch text per changed file (`diffy`), anchors, unanchored marker, composition of successive edits. |
-| `../src/ui/sidebar.rs` | Session tabs in the sidebar: order, drag, context menu (including **Edit title** for supported local sessions), attention dots; an open-session row is findable by `open-session|<session id>` in test builds (the film harness). |
+| `../src/ui/sidebar.rs` | Session tabs in the sidebar: order, drag, context menu (including **Edit title** for supported local sessions), attention dots, the machine of a remote session next to its workspace (`place`); its width (`sync_sidebar_width` once per frame, `max_sidebar_width` keeps room for the chat and an open turn diff, the saved width stays), changed with the separator (double click: default) or Cmd/Ctrl+Shift+B; an open-session row is findable by `open-session|<session id>` in test builds (the film harness). |
 | `../src/ui/sessions/state.rs` | `SessionsUi`: the Sessions page state (search, filters, groups, list, delete confirmation); `sessions/regions.rs` is `render_sessions` by region. |
 | `../src/ui/settings/state.rs` | `SettingsUi`: the Settings page state; `settings/providers.rs` is the Providers section by card and region. |
 | `../src/ui/agents/state.rs` | `AgentsUi` and `AgentDialog`; `agents/row.rs` is one agent row, `agents/details.rs` the details sheet, and `agents.rs` the page and the modal overlays. |

@@ -7,7 +7,7 @@
 //!
 //! Shortcuts (Cmd on macOS, Ctrl elsewhere): N new session, P session
 //! switcher (the palette's session scope), Shift+P command palette (its
-//! command scope), B sidebar, Z / Shift+Z undo / redo, M model picker, T
+//! command scope), B sidebar, Shift+B its width, Z / Shift+Z undo / redo, M model picker, T
 //! reasoning, 1 to 0 sidebar sessions, F find in the open session. O belongs
 //! to the quick panel, which also answers P with its session list.
 //!
@@ -61,6 +61,7 @@ gpui_kit::actions!(
         BackspaceBack,
         BackspaceForward,
         RefreshPage,
+        CycleSidebarWidth,
     ]
 );
 
@@ -99,6 +100,7 @@ pub fn bind_keys(cx: &mut App) {
     let mut bindings = vec![
         KeyBinding::new("ctrl-b", ToggleSidebar, None),
         KeyBinding::new("cmd-b", ToggleSidebar, None),
+        KeyBinding::new(k("cmd-shift-b", "ctrl-shift-b"), CycleSidebarWidth, None),
         KeyBinding::new(k("cmd-n", "ctrl-n"), NewSession, None),
         KeyBinding::new(k("cmd-p", "ctrl-p"), ToggleSessionSwitcher, None),
         KeyBinding::new(k("cmd-shift-p", "ctrl-shift-p"), ToggleCommandPalette, None),
@@ -219,6 +221,11 @@ impl QmtApp {
         root.on_action(cx.listener(|this, _: &ToggleSidebar, _, cx| {
             if this.page != Page::Setup {
                 this.toggle_sidebar(cx)
+            }
+        }))
+        .on_action(cx.listener(|this, _: &CycleSidebarWidth, window, cx| {
+            if this.page != Page::Setup {
+                this.cycle_sidebar_width(window, cx)
             }
         }))
         .on_action(cx.listener(|this, _: &NewSession, window, cx| {
