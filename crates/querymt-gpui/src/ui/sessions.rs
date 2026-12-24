@@ -266,6 +266,7 @@ fn hash_summary(s: &SessionSummary, h: &mut impl Hasher) {
         s.archived,
         s.lifecycle_known,
         s.pinned,
+        s.not_attached,
     )
         .hash(h);
     (s.messages, s.has_errors, s.fork_count, s.has_children).hash(h);
@@ -1190,7 +1191,7 @@ impl QmtApp {
                 kit::spinner(kit::keyed("row-spin", row_key.clone()), 13., p.success)
                     .into_any_element(),
             )
-        } else if s.status_unknown() {
+        } else if s.status_unknown() && !s.not_attached {
             Some(with_tip(
                 kit::keyed("row-unknown", row_key.clone()),
                 kit::icon(IconName::CircleQuestionMark, 13., p.dim),
@@ -1226,6 +1227,50 @@ impl QmtApp {
             })
             .children(self.session_badges(s, rc, in_pinned, &row_key, action_error));
 
+        let title = div()
+            .min_w_0()
+            .truncate()
+            .text_sm()
+            .font_semibold()
+            .child(s.display_title());
+        let title = if s.status_unknown() && s.not_attached {
+            let selector = format!("not-attached-{}", s.id);
+            let tip = "Not attached: this session is on another machine, open it to attach.";
+            // Without room beside the title the words wrap below it, where
+            // they are cut off: their box has no height, so the row keeps its.
+            let words = div().h_0().child(with_tip(
+                kit::keyed("row-not-attached-text", row_key.clone()),
+                h_flex()
+                    .h(kit::rpx(22.))
+                    .text_xs()
+                    .text_color(p.dim)
+                    .debug_selector(move || selector)
+                    .child("Not attached"),
+                tip,
+            ));
+            h_flex()
+                .gap_1p5()
+                .child(
+                    h_flex()
+                        .flex_1()
+                        .min_w_0()
+                        .flex_wrap()
+                        .items_start()
+                        .overflow_hidden()
+                        .gap_x_3()
+                        .child(title.flex_1().flex_basis(kit::rpx(240.)))
+                        .child(words),
+                )
+                .child(with_tip(
+                    kit::keyed("row-not-attached", row_key.clone()),
+                    kit::icon(IconName::Plug, 13., p.dim),
+                    tip,
+                ))
+                .into_any_element()
+        } else {
+            title.into_any_element()
+        };
+
         let main = h_flex()
             .id(kit::keyed("session-open", row_key.clone()))
             .flex_1()
@@ -1242,22 +1287,17 @@ impl QmtApp {
                     .flex_1()
                     .min_w_0()
                     .gap_0p5()
-                    .child(
-                        div()
-                            .min_w_0()
-                            .truncate()
-                            .text_sm()
-                            .font_semibold()
-                            .child(s.display_title()),
-                    )
+                    .child(title)
                     .child(meta),
             )
             .children(status)
             .child(time);
 
         let hover = p.card;
+        let selector = format!("session-row-{}", s.id);
         h_flex()
             .id(kit::keyed("session-row", row_key.clone()))
+            .debug_selector(move || selector)
             .gap_1()
             .pl(px(depth as f32 * CHILD_INDENT + 2.))
             .pr_1()
@@ -1624,6 +1664,63 @@ mod tests {
             open: !resolved && !archived,
             lifecycle_known: lifecycle.is_some(),
             ..Default::default()
+        }
+    }
+
+    /// "Not attached" stands beside the title where there is room, and never
+    /// makes the row higher.
+    #[gpui_kit::test]
+    fn not_attached_keeps_the_row_height(cx: &mut gpui_kit::TestAppContext) {
+        use gpui_kit::test::TestWindowExt as _;
+        use gpui_kit::{AppContext as _, px};
+
+        let mut store = crate::store::automations::schedule_ui_fixture();
+        let rt = store.runtime_mut_for_test("test-agent");
+        rt.catalog.sessions_loaded = true;
+        rt.catalog.sessions = [("on", "idle", false), ("off", "unknown", true)]
+            .map(|(id, phase, not_attached)| SessionSummary {
+                agent_id: "test-agent".into(),
+                id: id.into(),
+                cwd: "/w".into(),
+                title: "Compare the parser documentation with the code".into(),
+                phase: phase.into(),
+                not_attached,
+                ..session(Some((false, false)))
+            })
+            .to_vec();
+        let store = cx.update(|cx| {
+            gpui_kit::init(cx);
+            crate::theme::apply(crate::theme::Appearance::builtin(true), cx);
+            cx.new(|_| store)
+        });
+        for (rem, width, words) in [
+            (16., 1280., true),
+            (28., 1280., true),
+            (16., 560., false),
+            (28., 800., false),
+        ] {
+            store.update(cx, |s, _| s.prefs_mut().ui_font_size = Some(rem));
+            let size = gpui_kit::size(px(width), px(800.));
+            let (handle, app) = crate::ui::test_window::open(cx, Some(size), |window, cx| {
+                cx.new(|cx| super::QmtApp::new(store.clone(), window, cx))
+            });
+            cx.update_window(handle, |_, window, cx| {
+                app.update(cx, |app, cx| {
+                    app.apply_theme(window, cx);
+                    app.page = crate::ui::Page::Sessions;
+                    cx.notify();
+                });
+                window.render_frame(cx);
+            })
+            .unwrap();
+            let mut vcx = gpui_kit::VisualTestContext::from_window(handle, cx);
+            let on = vcx.debug_bounds("session-row-on").expect("a row");
+            let off = vcx.debug_bounds("session-row-off").expect("a row");
+            assert_eq!(on.size.height, off.size.height, "{rem} px, {width} wide");
+            let text = vcx.debug_bounds("not-attached-off").expect("the words");
+            // Cut off means: on a line of their own, below the title's.
+            let beside = text.top() - off.top() < off.size.height / 3.;
+            assert_eq!(beside, words, "{rem} px, {width} wide: {text:?} in {off:?}");
         }
     }
 
