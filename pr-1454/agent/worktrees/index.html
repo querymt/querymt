@@ -2829,7 +2829,7 @@ cannot drift between surfaces. Existing ACP JSON shapes are unchanged.</p>
 <a id="__codelineno-6-15" name="__codelineno-6-15"></a><span class="kd">let</span><span class="w"> </span><span class="n">merged</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="n">worktrees</span>
 <a id="__codelineno-6-16" name="__codelineno-6-16"></a><span class="w">    </span><span class="p">.</span><span class="n">merge</span><span class="p">(</span>
 <a id="__codelineno-6-17" name="__codelineno-6-17"></a><span class="w">        </span><span class="n">WorkspaceTarget</span><span class="p">::</span><span class="n">Session</span><span class="p">(</span><span class="n">owner</span><span class="p">),</span>
-<a id="__codelineno-6-18" name="__codelineno-6-18"></a><span class="w">        </span><span class="n">MergeOptions</span><span class="w"> </span><span class="p">{</span><span class="w"> </span><span class="n">commit</span><span class="p">:</span><span class="w"> </span><span class="nb">None</span><span class="p">,</span><span class="w"> </span><span class="n">follow_up</span><span class="p">:</span><span class="w"> </span><span class="nb">Some</span><span class="p">(</span><span class="n">FollowUp</span><span class="p">::</span><span class="n">Archive</span><span class="p">)</span><span class="w"> </span><span class="p">},</span>
+<a id="__codelineno-6-18" name="__codelineno-6-18"></a><span class="w">        </span><span class="n">MergeOptions</span><span class="w"> </span><span class="p">{</span><span class="w"> </span><span class="n">follow_up</span><span class="p">:</span><span class="w"> </span><span class="nb">Some</span><span class="p">(</span><span class="n">FollowUp</span><span class="p">::</span><span class="n">Archive</span><span class="p">),</span><span class="w"> </span><span class="o">..</span><span class="nb">Default</span><span class="p">::</span><span class="n">default</span><span class="p">()</span><span class="w"> </span><span class="p">},</span>
 <a id="__codelineno-6-19" name="__codelineno-6-19"></a><span class="w">    </span><span class="p">)</span>
 <a id="__codelineno-6-20" name="__codelineno-6-20"></a><span class="w">    </span><span class="p">.</span><span class="k">await</span><span class="o">?</span><span class="p">;</span>
 </code></pre></div></td></tr></table></div>
@@ -3682,7 +3682,8 @@ runtime code, not a prompt:</p>
 <li>A refusal or conflict is final for that result. Delegate the underlying change
   again from the current state rather than patching by hand.</li>
 <li>After a successful acceptance (or one that finds the result already
-  integrated), <code>[agent.workspace] after_accept</code> retires the worktree: <code>keep</code>
+  integrated, or the branch already holding all of it), <code>[agent.workspace]
+  after_accept</code> retires the worktree: <code>keep</code>
   (default) leaves it, <code>archive</code> archives it, <code>remove</code> archives it and removes
   the checkout. It is the same step as <code>/worktree merge --archive</code> /
   <code>--remove</code>: the idle delegate session that owns the worktree is unloaded
@@ -3701,7 +3702,8 @@ date). The committer is the repository's configured identity. A final commit
 holds whatever the delegate left uncommitted (the objective's message, as a squash
 would use); it is omitted when the worktree was clean. Every kept commit message
 gets the four <code>QueryMT-*</code> trailers, appended to its own trailer block (such as
-<code>Signed-off-by:</code>) when it ends with one. A result that has no recorded captured head,
+<code>Signed-off-by:</code>) when it ends with one. A message that is not UTF-8 keeps its
+bytes and its commit's <code>encoding</code> header. A result that has no recorded captured head,
 or no commits after the baseline, makes just that single commit.</p>
 <p>Use it when the delegate's commits must stay separate, for example a rename-only
 commit followed by an edit, instead of merging them by hand. Any other <code>history</code>
@@ -4149,7 +4151,7 @@ the removal refusals.</p>
 </tr>
 <tr>
 <td><code>refused</code></td>
-<td>Any other refusal of the archive or removal, where <code>detail</code> starts with its code; or a missing checkout that could not be reconciled (its Git registration could not be pruned, or the record changed meanwhile), where <code>detail</code> says which</td>
+<td>Any other refusal of the archive or removal, where <code>detail</code> starts with its code; or a missing checkout that could not be reconciled (its Git registration is locked with <code>git worktree lock</code> or could not be pruned, or the record changed meanwhile), where <code>detail</code> says which</td>
 </tr>
 </tbody>
 </table>
