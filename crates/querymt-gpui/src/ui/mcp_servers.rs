@@ -35,7 +35,7 @@ use super::mcp_composer::{McpTarget, is_problem, state_label};
 use crate::session::open::SessionKey;
 use crate::store::AgentsStore;
 use crate::store::mcp_servers::{FormErrors, McpChoice, McpForm, McpKind, SavedMcpServer};
-use crate::store::mcp_session::{McpAvailability, McpChip};
+use crate::store::mcp_session::{McpAvailability, McpChip, McpError};
 use crate::theme::{Palette, palette};
 
 /// One row of a list in the form: a name (or the only text, for arguments)
@@ -784,6 +784,8 @@ pub(crate) struct McpServerPicker {
     keyed: bool,
     /// The list's scroll, kept on the highlighted row.
     scroll: ScrollHandle,
+    /// The raw text of the last change's error is open.
+    error_details: bool,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -808,6 +810,7 @@ impl McpServerPicker {
             cursor: 0,
             keyed: false,
             scroll: ScrollHandle::new(),
+            error_details: false,
             _subscriptions,
         }
     }
@@ -873,6 +876,93 @@ impl McpServerPicker {
             let selection = store.read(cx).mcp_selection(&key);
             request_selection(store, key, selection, true, window, cx);
         }
+    }
+
+    /// Why the last change of the session's servers failed, until it is
+    /// dismissed or a change works.
+    fn error_view(&self, p: &Palette, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let McpTarget::Session(key) = &self.target else {
+            return None;
+        };
+        let McpError { text, details } = self.store.read(cx).mcp_error(key)?.clone();
+        let open = self.error_details;
+        let toggle = |raw: String| {
+            h_flex()
+                .gap_1()
+                .child(
+                    h_flex()
+                        .id("mcp-error-details")
+                        .debug_selector(|| "mcp-error-details".into())
+                        .gap_1()
+                        .cursor_pointer()
+                        .text_xs()
+                        .text_color(p.muted)
+                        .hover(|s| s.text_color(p.text))
+                        .child(kit::icon(
+                            if open {
+                                IconName::ChevronDown
+                            } else {
+                                IconName::ChevronRight
+                            },
+                            12.,
+                            p.muted,
+                        ))
+                        .child("Details")
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            this.error_details = !this.error_details;
+                            cx.notify();
+                        })),
+                )
+                .child(kit::copy_button("mcp-error-copy", raw, "Copy details"))
+        };
+        let raw_view = |raw: String| {
+            div()
+                .id("mcp-error-raw")
+                .max_h(rems(10.))
+                .overflow_y_scroll()
+                .font_family(kit::mono_family(cx))
+                .text_size(kit::mono_px(cx, 12.))
+                .text_color(p.muted)
+                .child(raw)
+        };
+        Some(
+            h_flex()
+                .debug_selector(|| "mcp-error".into())
+                .items_start()
+                .gap_2()
+                .px_3()
+                .py_2()
+                .rounded(px(10.))
+                .bg(p.warn.opacity(0.1))
+                .child(
+                    // As high as a line of the text, so it stays beside the first.
+                    h_flex()
+                        .h(kit::rpx(22.))
+                        .child(kit::icon(IconName::CircleAlert, 14., p.warn)),
+                )
+                .child(
+                    v_flex()
+                        .flex_1()
+                        .min_w_0()
+                        .gap_1()
+                        .text_sm()
+                        .child(text)
+                        .children(details.clone().map(toggle))
+                        .children(details.filter(|_| open).map(raw_view)),
+                )
+                .child(
+                    kit::icon_button("mcp-error-dismiss", IconName::X, "Dismiss")
+                        .debug_selector(|| "mcp-error-dismiss".into())
+                        .xsmall()
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            this.error_details = false;
+                            if let McpTarget::Session(key) = &this.target {
+                                this.store.update(cx, |s, cx| s.dismiss_mcp_error(key, cx));
+                            }
+                        })),
+                )
+                .into_any_element(),
+        )
     }
 
     /// Why nothing can be changed now (a disconnected agent, …), if so.
@@ -1220,6 +1310,7 @@ impl Render for McpServerPicker {
                     cx.stop_propagation();
                 }
             }))
+            .children(self.error_view(&p, cx))
             .child(Input::new(&self.query).prefix(kit::icon(IconName::Search, 14., p.dim)))
             .child(
                 div()

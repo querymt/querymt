@@ -20,11 +20,12 @@
 //! a problem and a spinner while one connects, each server's state in words
 //! in its tooltip (pending, connecting, connected with its tool count,
 //! unavailable with the agent's reason, disconnected, secrets unavailable,
-//! deleted, attached by another client). It opens the "MCP servers" dialog,
-//! which lists the same states and holds Retry, Edit and detach. Only what
-//! needs an answer stays in the composer, as one line above the toolbar
-//! ([`notice_row`]): the agent's error for the last change, or a change held
-//! because it removes another client's servers.
+//! deleted, attached by another client). The error of the last change is a
+//! problem too, also while no server is attached. It opens the "MCP servers"
+//! dialog, which lists the same states, says why the change failed and holds
+//! Retry, Edit and detach. Only what needs an answer stays in the composer,
+//! as one line above the toolbar ([`notice_row`]): a change held because it
+//! removes another client's servers.
 //!
 //! Both surfaces that have a composer implement [`McpHost`]: the start page
 //! (its selection is the next session's) and a session pane (the open
@@ -34,7 +35,7 @@
 //! agent.
 
 use gpui_kit::assets::IconName;
-use gpui_kit::component::{Sizable as _, h_flex};
+use gpui_kit::component::h_flex;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
@@ -194,7 +195,7 @@ pub(super) fn open_servers<T: McpHost>(host: &mut T, window: &mut Window, cx: &m
 /// What the composer shows of the attached servers.
 struct ChipRow {
     chips: Vec<McpChip>,
-    /// The agent's error for the last change.
+    /// Why the last change failed.
     error: Option<String>,
     /// The waiting change would remove these servers of another client and
     /// waits for the user to agree.
@@ -218,7 +219,7 @@ fn chip_row_of<T: McpHost>(host: &T, cx: &App) -> Option<ChipRow> {
             }
             ChipRow {
                 chips: store.mcp_chips(&key),
-                error: store.mcp_error(&key).map(str::to_owned),
+                error: store.mcp_error(&key).map(|e| e.text.clone()),
                 held: store.mcp_held(&key).map(<[String]>::to_vec),
                 pending: "applies after the turn",
                 session: true,
@@ -321,8 +322,9 @@ pub(super) fn overall(chips: &[McpChip], session: bool) -> Overall {
 /// The composer's MCP servers button, in its toolbar: the MCP mark and how
 /// many servers are attached (or selected for the next session), with a
 /// warning dot when one has a problem and a spinner while one connects; the
-/// tooltip names each with its state. A click opens the "MCP servers"
-/// dialog. `None` while nothing is attached: the `+` menu adds the first.
+/// tooltip names each with its state. A last change that failed is a problem
+/// too, named first. A click opens the "MCP servers" dialog. `None` while
+/// nothing is attached and nothing failed: the `+` menu adds the first.
 pub(super) fn servers_button<T: McpHost>(
     host: &T,
     id: &'static str,
@@ -330,15 +332,23 @@ pub(super) fn servers_button<T: McpHost>(
     cx: &mut Context<T>,
 ) -> Option<AnyElement> {
     let row = chip_row_of(host, cx)?;
-    if row.chips.is_empty() {
+    if row.chips.is_empty() && row.error.is_none() {
         return None;
     }
     let count = row.chips.len();
-    let state = overall(&row.chips, row.session);
-    let tip = row
+    let state = if row.error.is_some() {
+        Overall::Problem
+    } else {
+        overall(&row.chips, row.session)
+    };
+    let states = row
         .chips
         .iter()
-        .map(|c| format!("{}: {}", c.name, state_label(&c.state, row.pending)))
+        .map(|c| format!("{}: {}", c.name, state_label(&c.state, row.pending)));
+    let tip = row
+        .error
+        .into_iter()
+        .chain(states)
         .collect::<Vec<_>>()
         .join("\n");
     let tip = format!("MCP servers ({count})\n{tip}",);
@@ -369,70 +379,42 @@ pub(super) fn servers_button<T: McpHost>(
     )
 }
 
-/// The line above the composer's toolbar while the last change needs the
-/// user: the agent's error for it, or a change held because it removes
-/// servers of another client ("Replace" / "Keep theirs"). `None` otherwise.
+/// The line above the composer's toolbar while the last change is held
+/// because it removes servers of another client ("Replace" / "Keep theirs").
+/// `None` otherwise.
 pub(super) fn notice_row<T: McpHost>(
     host: &T,
     p: &Palette,
     cx: &mut Context<T>,
 ) -> Option<gpui_kit::Div> {
-    let row = chip_row_of(host, cx)?;
-    let ChipRow { error, held, .. } = row;
-    if error.is_none() && held.is_none() {
-        return None;
-    }
-    Some(
-        gpui_kit::component::v_flex()
-            .gap_1()
-            .px_1()
-            .children(error.map(|error| {
-                h_flex()
-                    .id("mcp-error")
-                    .debug_selector(|| "mcp-error".into())
-                    .gap_1p5()
-                    .items_center()
-                    .text_xs()
-                    .text_color(p.warn)
-                    .child(kit::icon(IconName::CircleAlert, 13., p.warn))
-                    .child(div().min_w_0().truncate().child(error))
-                    .child(
-                        kit::icon_button("mcp-error-dismiss", IconName::X, "Dismiss")
-                            .xsmall()
-                            .on_click(cx.listener(|this: &mut T, _, _, cx| {
-                                dismiss_error(this, cx);
-                            })),
-                    )
-            }))
-            .children(held.map(|names| {
-                let (_, body) = replace_prompt(&names);
-                h_flex()
-                    .id("mcp-held")
-                    .debug_selector(|| "mcp-held".into())
-                    .gap_1p5()
-                    .items_center()
-                    .text_xs()
-                    .text_color(p.warn)
-                    .child(kit::icon(IconName::CircleAlert, 13., p.warn))
-                    .child(div().min_w_0().truncate().child(body))
-                    .child(
-                        flat_btn("mcp-held-replace", true, true, p)
-                            .debug_selector(|| "mcp-held-replace".into())
-                            .child("Replace")
-                            .on_click(cx.listener(|this: &mut T, _, _, cx| {
-                                answer_held(this, true, cx);
-                            })),
-                    )
-                    .child(
-                        flat_btn("mcp-held-keep", true, true, p)
-                            .debug_selector(|| "mcp-held-keep".into())
-                            .child("Keep theirs")
-                            .on_click(cx.listener(|this: &mut T, _, _, cx| {
-                                answer_held(this, false, cx);
-                            })),
-                    )
-            })),
-    )
+    let names = chip_row_of(host, cx)?.held?;
+    let (_, body) = replace_prompt(&names);
+    let notice = h_flex()
+        .id("mcp-held")
+        .debug_selector(|| "mcp-held".into())
+        .gap_1p5()
+        .items_center()
+        .text_xs()
+        .text_color(p.warn)
+        .child(kit::icon(IconName::CircleAlert, 13., p.warn))
+        .child(div().min_w_0().truncate().child(body))
+        .child(
+            flat_btn("mcp-held-replace", true, true, p)
+                .debug_selector(|| "mcp-held-replace".into())
+                .child("Replace")
+                .on_click(cx.listener(|this: &mut T, _, _, cx| {
+                    answer_held(this, true, cx);
+                })),
+        )
+        .child(
+            flat_btn("mcp-held-keep", true, true, p)
+                .debug_selector(|| "mcp-held-keep".into())
+                .child("Keep theirs")
+                .on_click(cx.listener(|this: &mut T, _, _, cx| {
+                    answer_held(this, false, cx);
+                })),
+        );
+    Some(div().px_1().child(notice))
 }
 
 /// The user's answer to a change held because it removes servers of
@@ -446,13 +428,6 @@ fn answer_held<T: McpHost>(host: &mut T, replace: bool, cx: &mut Context<T>) {
                 s.drop_held_mcp(&key, cx);
             }
         });
-    }
-}
-
-fn dismiss_error<T: McpHost>(host: &mut T, cx: &mut Context<T>) {
-    if let Some(McpTarget::Session(key)) = host.mcp_target(cx) {
-        host.mcp_store()
-            .update(cx, |s, cx| s.dismiss_mcp_error(&key, cx));
     }
 }
 
@@ -1013,6 +988,79 @@ pub(crate) mod tests {
                 std::slice::from_ref(&rig.docs)
             )
         });
+    }
+
+    /// The agent refuses to attach the session's first server: no row in the
+    /// composer, but the servers button, though nothing is attached. Its
+    /// dialog says why until it is dismissed, or until a change works.
+    #[gpui_kit::test]
+    fn refused_change_is_on_the_button_and_in_the_dialog(cx: &mut gpui_kit::TestAppContext) {
+        let rig = rig(cx, Setup::works());
+        let toggle = |cx: &mut gpui_kit::TestAppContext| {
+            cx.update(|cx| {
+                rig.store
+                    .update(cx, |s, cx| s.toggle_session_mcp(&rig.key, &rig.docs, cx))
+            });
+            cx.run_until_parked();
+        };
+        // Answer the resume with `answer`, then report `rows`.
+        let settle = |cx: &mut gpui_kit::TestAppContext, answer: Value, rows: Value| {
+            let sent = rig.sent();
+            let resume = sent.iter().find(|r| r["method"] == "session/resume");
+            let mut answer = answer;
+            answer["id"] = resume.expect("a resume")["id"].clone();
+            rig.rpc.handle(&answer.to_string());
+            cx.run_until_parked();
+            let sent = rig.sent();
+            let read = sent
+                .iter()
+                .find(|r| r["method"] == "_querymt/session/tools");
+            let inventory =
+                json!({ "sessionId": "s", "tools": [], "leftOut": [], "servers": rows });
+            rig.rpc.handle(
+                &json!({ "id": read.expect("a read")["id"], "result": inventory }).to_string(),
+            );
+            cx.run_until_parked();
+        };
+        let shown = |cx: &mut gpui_kit::TestAppContext, id: &'static str| {
+            rig.show(cx);
+            let mut vcx = gpui_kit::VisualTestContext::from_window(rig.handle, cx);
+            vcx.debug_bounds(id)
+        };
+        let refusal = json!({ "error": { "code": -32600, "message": "Invalid request",
+            "data": { "message": "MCP servers can only change while the session is idle" } } });
+        cx.update(|cx| {
+            rig.store
+                .update(cx, |s, cx| s.attach_for_test(&rig.key, vec![], cx))
+        });
+        rig.report(cx, json!([]));
+        assert!(shown(cx, "mcp-servers-button").is_none());
+
+        toggle(cx);
+        settle(cx, refusal.clone(), json!([]));
+        assert!(rig.chips(cx).is_empty());
+        assert!(shown(cx, "mcp-error").is_none(), "no row in the composer");
+        open_from_the_button(&rig, cx);
+        assert!(shown(cx, "mcp-error").is_some(), "the dialog says why");
+        let dismiss = shown(cx, "mcp-error-dismiss").expect("Dismiss");
+        let mut vcx = gpui_kit::VisualTestContext::from_window(rig.handle, cx);
+        vcx.simulate_click(dismiss.center(), gpui_kit::Modifiers::none());
+        vcx.run_until_parked();
+        assert!(shown(cx, "mcp-error").is_none());
+        assert!(shown(cx, "mcp-servers-button").is_none());
+
+        let _ = rig.sent();
+        toggle(cx);
+        settle(cx, refusal, json!([]));
+        assert!(shown(cx, "mcp-error").is_some());
+        toggle(cx);
+        settle(
+            cx,
+            json!({ "result": {} }),
+            json!([{ "name": "docs", "origin": "client", "status": "connected", "toolCount": 4 }]),
+        );
+        assert!(shown(cx, "mcp-error").is_none(), "a change that works");
+        assert!(shown(cx, "mcp-servers-button").is_some());
     }
 
     /// A server another client attached and a deleted saved server have no
