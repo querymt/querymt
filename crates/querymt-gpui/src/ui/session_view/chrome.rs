@@ -57,6 +57,22 @@ pub(crate) struct RunLabels {
     pub effort_pending: bool,
 }
 
+/// One line of the details panel: what it is, and its value on the right.
+fn details_row(
+    id: &'static str,
+    label: &'static str,
+    value: AnyElement,
+    p: &Palette,
+) -> Stateful<Div> {
+    h_flex()
+        .id(id)
+        .gap_3()
+        .py_0p5()
+        .text_xs()
+        .child(div().flex_none().text_color(p.muted).child(label))
+        .child(h_flex().flex_1().min_w_0().justify_end().child(value))
+}
+
 impl SessionPane {
     /// Above the composer: the owner of a remote session did not answer on
     /// open, so the transcript is the last saved copy. The composer stays
@@ -577,6 +593,29 @@ impl SessionPane {
                     this.flash_copied(COPIED_TITLE_PATH.into(), cx);
                 }))
         };
+        // The machine of a session on another one. Dim like the workspace; a
+        // long name gives up its room before the title does, but its start
+        // stays readable.
+        let machine = self.remote_machine(view, cx).map(|(name, _)| {
+            let tip = format!("Runs on {name}");
+            let short = name.chars().count() <= 8;
+            div()
+                .id("title-machine")
+                .debug_selector(|| "title-machine".into())
+                .map(|el| match short {
+                    true => el.flex_none(),
+                    false => el
+                        .flex_shrink(1000.)
+                        .min_w(kit::rpx(72.))
+                        .max_w(kit::rpx(180.)),
+                })
+                .text_sm()
+                .text_color(p.dim)
+                .truncate()
+                .child(format!("· {name}"))
+                .tooltip(move |window, cx| kit::wrap_tip(tip.clone()).build(window, cx))
+        });
+        let placed = machine.is_some() || !view.cwd.is_empty();
         // Session ID: a small dim icon after the title; hover shows the ID, click
         // copies it and swaps the icon for an accent check.
         let id_button = {
@@ -619,8 +658,10 @@ impl SessionPane {
                         kit::dot(status_color).into_any_element()
                     }),
             )
-            .when(!view.cwd.is_empty(), |el| {
-                el.child(workspace).child(
+            .when(!view.cwd.is_empty(), |el| el.child(workspace))
+            .children(machine)
+            .when(placed, |el| {
+                el.child(
                     div()
                         .flex_none()
                         .text_sm()
@@ -641,6 +682,127 @@ impl SessionPane {
             .into_any_element()
     }
 
+    /// The other machine the session runs on, as its name and peer ID; `None`
+    /// for a session on the agent's own machine.
+    fn remote_machine(&self, view: &SessionView, cx: &App) -> Option<(String, String)> {
+        let store = self.store.read(cx);
+        let owner = store
+            .session_summary(&view.agent_id, &view.session_id)
+            .and_then(|s| s.remote.clone())
+            // Not in the list: the load said who owns it.
+            .or_else(|| {
+                view.remote_link
+                    .clone()
+                    .map(|link| crate::store::RemoteOwner {
+                        node_id: link.node_id,
+                        label: link.node_label,
+                        connected: link.detached.is_none(),
+                    })
+            })?;
+        Some((store.machine_name(&view.agent_id, &owner), owner.node_id))
+    }
+
+    /// The machine rows of the details panel: the name, and for another
+    /// machine its peer ID (click to copy).
+    fn machine_details(
+        &self,
+        view: &SessionView,
+        listed: bool,
+        p: &Palette,
+        cx: &mut Context<Self>,
+    ) -> Div {
+        let (name, peer) = match self.remote_machine(view, cx) {
+            Some((name, peer)) => (name, Some(peer)),
+            None if !listed && (view.loading || view.error.is_some()) => ("Unknown".into(), None),
+            None => {
+                let store = self.store.read(cx);
+                let host = store
+                    .runtime(&view.agent_id)
+                    .and_then(|rt| rt.mesh_state.mesh.as_ref()?.hostname.clone())
+                    .filter(|host| !matches!(host.trim(), "" | "unknown"));
+                let fallback = if crate::ui::workspace_select::local_fs(store, Some(&view.agent_id))
+                {
+                    "This machine"
+                } else {
+                    "The agent's machine"
+                };
+                (host.unwrap_or_else(|| fallback.into()), None)
+            }
+        };
+        let tip = name.clone();
+        let name = div()
+            .id("details-machine")
+            .debug_selector(|| "details-machine".into())
+            .min_w_0()
+            .truncate()
+            .text_color(p.text)
+            .child(name)
+            .tooltip(move |window, cx| kit::wrap_tip(tip.clone()).build(window, cx))
+            .into_any_element();
+        let peer = peer.map(|peer| {
+            let (id, copied) = ("details-peer", COPIED_DETAILS_PEER);
+            self.details_copy(id, copied, "peer ID", peer, p, cx)
+        });
+        v_flex()
+            .gap_0p5()
+            .child(details_row("machine", "Machine", name, p))
+            .children(peer.map(|peer| details_row("machine-peer", "Peer ID", peer, p)))
+    }
+
+    /// A value of the details panel that a click copies; `copied` is its key
+    /// for the copied check.
+    fn details_copy(
+        &self,
+        id: &'static str,
+        copied: &'static str,
+        what: &'static str,
+        value: String,
+        p: &Palette,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let done = self.items.copied.as_deref() == Some(copied);
+        let (hover, tip) = (p.card_hover, value.clone());
+        h_flex()
+            .id(id)
+            .debug_selector(move || id.into())
+            .min_w_0()
+            .gap_1()
+            .px_1()
+            .rounded(px(4.))
+            .cursor_pointer()
+            .hover(move |s| s.bg(hover))
+            .child(
+                div()
+                    .font_family(kit::mono_family(cx))
+                    .min_w_0()
+                    .truncate()
+                    .text_color(p.text)
+                    .child(value.clone()),
+            )
+            .child(kit::icon(
+                if done {
+                    IconName::Check
+                } else {
+                    IconName::Copy
+                },
+                12.,
+                if done { p.success } else { p.dim },
+            ))
+            .tooltip(move |window, cx| {
+                let tip = if done {
+                    "Copied".to_string()
+                } else {
+                    format!("Copy {what}\n{tip}")
+                };
+                kit::wrap_tip(tip).build(window, cx)
+            })
+            .on_click(cx.listener(move |this, _, _, cx| {
+                cx.write_to_clipboard(ClipboardItem::new_string(value.clone()));
+                this.flash_copied(copied.into(), cx);
+            }))
+            .into_any_element()
+    }
+
     /// The worktree rows of the details panel: branch, checkout (click to copy),
     /// baseline, state and hand-off.
     fn worktree_details(
@@ -652,15 +814,6 @@ impl SessionPane {
     ) -> Option<Div> {
         let mono = |el: Div| el.font_family(mono_font.clone());
         summary.and_then(|s| s.worktree.clone()).map(|w| {
-            let row = |id: &'static str, label: &'static str, value: AnyElement| {
-                h_flex()
-                    .id(id)
-                    .gap_3()
-                    .py_0p5()
-                    .text_xs()
-                    .child(div().flex_none().text_color(p.muted).child(label))
-                    .child(h_flex().flex_1().min_w_0().justify_end().child(value))
-            };
             let text = |s: String, color: Hsla| {
                 mono(div())
                     .min_w_0()
@@ -675,66 +828,40 @@ impl SessionPane {
                 .clone()
                 .filter(|c| !c.is_empty())
                 .map(|path| {
-                    let done = self.items.copied.as_deref() == Some(COPIED_DETAILS_CHECKOUT);
-                    let (hover, tip) = (p.card_hover, path.clone());
-                    h_flex()
-                        .id("details-checkout")
-                        .debug_selector(|| "details-checkout".into())
-                        .min_w_0()
-                        .gap_1()
-                        .px_1()
-                        .rounded(px(4.))
-                        .cursor_pointer()
-                        .hover(move |s| s.bg(hover))
-                        .child(text(path.clone(), p.text))
-                        .child(kit::icon(
-                            if done {
-                                IconName::Check
-                            } else {
-                                IconName::Copy
-                            },
-                            12.,
-                            if done { p.success } else { p.dim },
-                        ))
-                        .tooltip(move |window, cx| {
-                            let tip = if done {
-                                "Copied".to_string()
-                            } else {
-                                format!("Copy checkout path\n{tip}")
-                            };
-                            kit::wrap_tip(tip).build(window, cx)
-                        })
-                        .on_click(cx.listener(move |this, _, _, cx| {
-                            cx.write_to_clipboard(ClipboardItem::new_string(path.clone()));
-                            this.flash_copied(COPIED_DETAILS_CHECKOUT.into(), cx);
-                        }))
-                        .into_any_element()
+                    let (id, copied) = ("details-checkout", COPIED_DETAILS_CHECKOUT);
+                    self.details_copy(id, copied, "checkout path", path, p, cx)
                 });
             v_flex()
                 .gap_0p5()
-                .child(row(
+                .child(details_row(
                     "wt-branch",
                     "Worktree branch",
                     text(w.branch.clone().unwrap_or_else(|| "Unknown".into()), p.text),
+                    p,
                 ))
-                .children(checkout.map(|c| row("wt-checkout", "Checkout", c)))
-                .children(
-                    w.baseline_mode
-                        .clone()
-                        .map(|b| row("wt-baseline", "Baseline", text(b.replace('_', " "), p.text))),
-                )
+                .children(checkout.map(|c| details_row("wt-checkout", "Checkout", c, p)))
+                .children(w.baseline_mode.clone().map(|b| {
+                    details_row(
+                        "wt-baseline",
+                        "Baseline",
+                        text(b.replace('_', " "), p.text),
+                        p,
+                    )
+                }))
                 .children(w.lifecycle.clone().map(|l| {
-                    row(
+                    details_row(
                         "wt-state",
                         "Worktree state",
                         text(l, if usable { p.text } else { p.warn }),
+                        p,
                     )
                 }))
                 .when(w.handed_off_to.is_some(), |el| {
-                    el.child(row(
+                    el.child(details_row(
                         "wt-handed-off",
                         "Handed off",
                         text("Yes".into(), p.text),
+                        p,
                     ))
                 })
         })
@@ -758,6 +885,8 @@ impl SessionPane {
                 move |el: Div| el.font_family(font.clone())
             };
             let section_rule = || kit::divider(p).bg(p.border.opacity(0.6));
+
+            let machine = self.machine_details(view, summary.is_some(), p, cx);
 
             // ---- worktree (desktop details list: branch, checkout, baseline, state)
             let worktree = self.worktree_details(summary, &mono_font, p, cx);
@@ -931,7 +1060,8 @@ impl SessionPane {
                         .child(div().text_size(kit::rpx(11.)).font_semibold().text_color(p.dim).child("SESSION"))
                         .child(h_flex().gap_1p5().text_xs().font_medium().text_color(p.text).child(kit::dot(status_color)).child(status_label)),
                 )
-                .when_some(worktree, |el, w| el.child(w).child(section_rule()))
+                .child(machine.children(worktree))
+                .when(context.is_some() || breakdown_view.is_some(), |el| el.child(section_rule()))
                 .children(context)
                 .children(breakdown_view)
                 .when(!cost_rows.is_empty(), |el| el.child(section_rule()).children(cost_rows))

@@ -266,6 +266,23 @@ impl AgentsStore {
             .find(|s| s.id == session_id)
     }
 
+    /// The name of the machine that runs a session of `owner`: the peer's name,
+    /// else the one the agent sent with the session, else the short peer ID.
+    /// For a host without a name the agent sends "unknown" or the peer ID.
+    pub fn machine_name(&self, agent_id: &str, owner: &RemoteOwner) -> String {
+        let short = crate::util::short_peer(&owner.node_id);
+        let peer = self
+            .runtime(agent_id)
+            .map(|rt| rt.peer_name(&owner.node_id));
+        [peer, owner.label.clone()]
+            .into_iter()
+            .flatten()
+            .find(|name| {
+                !matches!(name.trim(), "" | "unknown") && *name != owner.node_id && *name != short
+            })
+            .unwrap_or(short)
+    }
+
     /// Debounced `session/list` refresh after runtime notifications.
     pub(super) fn schedule_sessions_refresh(
         &mut self,
