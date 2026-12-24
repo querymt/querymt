@@ -3722,21 +3722,33 @@ mod tests {
         }
     }
 
-    /// A message hook that edits a message on an unmoved commit baseline
-    /// makes the chain be written: the edit is kept, no fast-forward.
+    /// A message hook on an unmoved commit baseline makes the chain be
+    /// written, also when it only checks: what lands is what it was given.
     #[cfg(unix)]
     #[tokio::test]
-    async fn fast_forward_keeps_a_message_hook_edit() {
+    async fn a_message_hook_prevents_the_fast_forward() {
+        for (hook, landed) in [
+            (
+                "#!/bin/sh\nprintf '\\nEdited-By: hook\\n' >> \"$1\"\n",
+                "Edited-By: hook",
+            ),
+            (
+                "#!/bin/sh\ngrep -q '^QueryMT-Delegation: ' \"$1\"\n",
+                "QueryMT-Delegation: d-keep",
+            ),
+        ] {
+            message_hook_writes_the_chain(hook, landed).await;
+        }
+    }
+
+    #[cfg(unix)]
+    async fn message_hook_writes_the_chain(hook: &str, landed: &str) {
         use crate::worktree::IntegrationOutcome;
 
         let (_repo, _storage, _faults, svc, parent) = acceptance_world().await;
         let (result, ids) = delegate_commits(&svc, &parent, "d-keep", &TWO_COMMITS, &[]).await;
         let head = head_of(&parent);
-        install_hook(
-            &parent.repository.common_dir,
-            "commit-msg",
-            "#!/bin/sh\nprintf '\\nEdited-By: hook\\n' >> \"$1\"\n",
-        );
+        install_hook(&parent.repository.common_dir, "commit-msg", hook);
 
         let IntegrationOutcome::Integrated(done) = svc
             .accept_delegation_result(&accept_commits(&parent, "d-keep", &result))
@@ -3753,7 +3765,7 @@ mod tests {
         assert_eq!(log_of(&parent, "%s", &range), ["one", "two"]);
         assert_eq!(log_of(&parent, "%an", &range), ["Dele Gate", "Dele Gate"]);
         for message in log_of(&parent, "%B", &range) {
-            assert!(message.contains("Edited-By: hook"), "{message}");
+            assert!(message.contains(landed), "{message}");
             assert!(message.contains("QueryMT-Delegation: d-keep"), "{message}");
         }
     }

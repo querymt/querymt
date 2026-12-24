@@ -754,8 +754,9 @@ impl PyWorktrees {
     /// branch one by one (original author and message, QueryMT trailers added),
     /// followed by one commit for uncommitted work, instead of one squashed
     /// commit. When the source branch is still at the baseline, nothing is
-    /// left uncommitted and the hooks change nothing, the branch is
-    /// fast-forwarded onto those commits unchanged (no trailers are added).
+    /// left uncommitted, no message hook runs and `pre-commit` changes
+    /// nothing, the branch is fast-forwarded onto those commits unchanged (no
+    /// trailers are added).
     /// A non-linear history is refused with `history_not_linear`.
     /// Refusals raise `WorktreeError` with a stable `.code` and `.paths`.
     #[pyo3(signature = (workspace_id=None, session_id=None, commit=None, archive=false, remove=false, keep_commits=false))]

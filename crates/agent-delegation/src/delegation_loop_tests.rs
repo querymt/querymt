@@ -669,6 +669,7 @@ async fn delegate_setup_failure_removes_inherited_bridge_route() {
         .into_iter()
         .next()
         .expect("child session");
+    harness.orchestrator.wait_until_idle().await;
     assert!(harness.session_lifecycle(&child_session_id).await.resolved);
     let target = delegate_of(&harness.delegator, "agent");
     assert!(
@@ -1781,6 +1782,7 @@ async fn test_delegation_failure_recovery() {
         .into_iter()
         .next()
         .expect("failed delegation child");
+    harness.orchestrator.wait_until_idle().await;
     let child_lifecycle = harness.session_lifecycle(&child_session_id).await;
     assert!(child_lifecycle.resolved);
     assert!(!child_lifecycle.archived);
@@ -1886,6 +1888,7 @@ async fn test_delegation_completion_message_format_and_replay_safety() {
         .into_iter()
         .next()
         .expect("completed delegation child");
+    harness.orchestrator.wait_until_idle().await;
     let child_lifecycle = harness.session_lifecycle(&child_session_id).await;
     assert!(child_lifecycle.resolved);
     assert!(!child_lifecycle.archived);
@@ -1959,7 +1962,7 @@ async fn test_delegation_completion_message_format_and_replay_safety() {
             handoff_from: None,
         },
     );
-    // The delegation status is persisted before the child session is resolved,
+    // The delegation's end is persisted before the child session is resolved,
     // so wait for both to avoid observing the gap between the two updates.
     let retry_child_id = tokio::time::timeout(std::time::Duration::from_secs(5), async {
         loop {

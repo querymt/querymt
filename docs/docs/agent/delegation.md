@@ -597,20 +597,26 @@ worktree that is still retained, the reason also names the worktree and the
 process executes it; when a live process holds its delegation lease (the process
 that executes it takes the lease when it accepts the request and keeps it until
 the final status is written, so setup, result capture and a remote child are
-covered); when its child session's run lease is held; or, while it is
-`requested`, when its parent session's run lease is held. A delegation in a
+covered); or when the run lease of its child session or of its parent session is
+held. A delegation of a dead process therefore stays open while a run of its
+parent is live, and is closed by the next load after that. A delegation in a
 remote-hosted parent is left to its host. Two processes that load the session
 after the exit close the delegation once. Its child session is marked resolved,
 as for every other ending.
 
-The event is recorded before the status, so a load that is itself interrupted is
-finished by the next one. A load also records the missing terminal event of a
-delegation that ended without one (its process exited, or the journal could not
-be written, right after the status was).
+The final status of a delegation and its terminal event are one database
+transaction, for every way a delegation can end, so neither is ever recorded
+without the other. The child session is resolved right after it, once. If the
+process is killed in that instant the child stays open; resolve it by hand. A
+load never resolves the child of a delegation that already ended, so a child you
+reopened stays open.
 
-**Upgrading.** Versions before the delegation lease take none, so a load by this
-version can close a delegation that an older process is still running. Stop older
-QueryMT processes that use the same session database before starting this one.
+**Upgrading.** Earlier versions wrote the status and the event separately. The
+upgrade of the session database records the missing event of each delegation
+that ended without one. Versions before the delegation lease take none; a load
+by this version leaves their delegations alone only while the parent's or the
+child's run is live. Stop older QueryMT processes that use the same session
+database before starting this one.
 
 Known window: only the time before the request is accepted, that is before the
 listener has checked that the request belongs to its profile and has taken the
@@ -618,7 +624,7 @@ lease. A `requested` delegation whose parent's run has already ended, but whose
 request the listener has not accepted yet, can be closed by a load of the parent
 in another process.
 If the lease file cannot be taken at all (an I/O error, logged as a warning),
-the delegation runs without it and only the other checks protect it.
+the delegation runs without it and only the two run leases protect it.
 
 ## Verification
 

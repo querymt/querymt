@@ -431,12 +431,12 @@ A baseline capture span SHALL record its attempt count, files read, bytes read a
 - **THEN** exactly one commit with the objective as subject is created
 
 #### Scenario: Fast-forward onto an unmoved commit baseline
-- **WHEN** the workspace's baseline is the commit the parent's branch still points to, the delegate's commits hold the whole result, none of them is skipped, no hook edits a message or the final tree, and the parent accepts with `history = "commits"`
+- **WHEN** the workspace's baseline is the commit the parent's branch still points to, the delegate's commits hold the whole result, none of them is skipped, no `prepare-commit-msg` or `commit-msg` hook runs, no hook edits the final tree, and the parent accepts with `history = "commits"`
 - **THEN** the branch moves to the delegate's last commit, no new commit object is created, and the commits keep their messages without added trailers
 
-#### Scenario: Hook edit prevents the fast-forward
-- **WHEN** the same acceptance runs with a hook that edits a message or the final tree
-- **THEN** a new chain of commits is written with that edit and the QueryMT trailers
+#### Scenario: Hook prevents the fast-forward
+- **WHEN** the same acceptance runs with a `prepare-commit-msg` or `commit-msg` hook, whether or not it edits the message, or with a hook that edits the final tree
+- **THEN** a new chain of commits is written with the messages those hooks accepted, the QueryMT trailers included, and any edit they made
 
 #### Scenario: Conflict in a replayed commit refuses everything
 - **WHEN** the second of three delegate commits conflicts with the parent's branch

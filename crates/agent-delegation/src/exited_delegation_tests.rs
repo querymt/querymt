@@ -246,9 +246,8 @@ async fn terminals(h: &TestHarness, delegation_id: &str) -> Vec<AgentEventKind> 
         .collect()
 }
 
-/// The event is recorded before the status: a process that exits between the
-/// two leaves an open delegation with its event, which the next load ends
-/// without recording another.
+/// An earlier version could leave an open delegation with its event: the next
+/// load ends it without recording another.
 #[tokio::test]
 async fn closure_interrupted_after_its_event_is_finished() {
     let h = TestHarness::new_on_disk(DelegateBehavior::AlwaysOk, false).await;
@@ -272,62 +271,10 @@ async fn closure_interrupted_after_its_event_is_finished() {
     );
 }
 
-/// A delegation that ended without its event reaching the journal gets the
-/// event of the status it has, once.
-#[tokio::test]
-async fn ended_delegation_without_its_event_is_reported_on_load() {
-    for ended in [
-        DelegationStatus::Complete,
-        DelegationStatus::Failed,
-        DelegationStatus::Cancelled,
-    ] {
-        let h = TestHarness::new_on_disk(DelegateBehavior::AlwaysOk, false).await;
-        let (delegation, _child) =
-            left_by_exited_process(&h, DelegationIsolation::Shared, None, true).await;
-        assert!(
-            h.storage
-                .transition_delegation_status(
-                    &delegation.public_id,
-                    DelegationStatus::Running,
-                    ended,
-                )
-                .await
-                .expect("status")
-        );
-
-        load(&h).await;
-        load(&h).await;
-        let events = terminals(&h, &delegation.public_id).await;
-        assert_eq!(events.len(), 1, "{ended:?}: {events:?}");
-        assert!(
-            matches!(
-                (&events[0], ended),
-                (
-                    AgentEventKind::DelegationCompleted { .. },
-                    DelegationStatus::Complete
-                ) | (
-                    AgentEventKind::DelegationFailed { .. },
-                    DelegationStatus::Failed
-                ) | (
-                    AgentEventKind::DelegationCancelled { .. },
-                    DelegationStatus::Cancelled
-                )
-            ),
-            "{ended:?}: {events:?}"
-        );
-        assert_eq!(status(&h, &delegation.public_id).await, ended);
-    }
-}
-
-/// Like every other ending, the closure marks the child session resolved.
-#[tokio::test]
-async fn closure_resolves_the_child_session() {
-    let h = TestHarness::new_on_disk(DelegateBehavior::AlwaysOk, true).await;
-    let (d, worktree) = coder_done(&h).await;
-    let child = worktree.ownership.owner_session_id.expect("owner");
+async fn reopen(h: &TestHarness, child: &str) {
     h.storage
         .patch_session_lifecycle(
-            &child,
+            child,
             &querymt_agent_kernel::session::lifecycle::SessionLifecyclePatch {
                 resolved: Some(false),
                 archived: None,
@@ -335,6 +282,17 @@ async fn closure_resolves_the_child_session() {
         )
         .await
         .expect("reopen the child");
+}
+
+/// Like every other ending, the closure marks the child session resolved,
+/// once: a later load leaves a child the user reopened alone.
+#[tokio::test]
+async fn closure_resolves_the_child_session_once() {
+    let h = TestHarness::new_on_disk(DelegateBehavior::AlwaysOk, true).await;
+    let (d, worktree) = coder_done(&h).await;
+    h.orchestrator.wait_until_idle().await;
+    let child = worktree.ownership.owner_session_id.expect("owner");
+    reopen(&h, &child).await;
     // An exited process left it running: no terminal event either.
     let (open, _) = left_by_exited_process(&h, DelegationIsolation::Shared, None, false).await;
     journal(
@@ -357,6 +315,11 @@ async fn closure_resolves_the_child_session() {
     load(&h).await;
     assert_eq!(status(&h, &open.public_id).await, DelegationStatus::Failed);
     assert!(h.session_lifecycle(&child).await.resolved);
+
+    reopen(&h, &child).await;
+    load(&h).await;
+    assert!(!h.session_lifecycle(&child).await.resolved);
+    assert_eq!(terminals(&h, &open.public_id).await.len(), 1);
 }
 
 /// A delegation that outlasts shutdown's grace is reported by shutdown.
@@ -564,63 +527,40 @@ async fn delegation_lease_held_by_another_process_is_left_alone() {
     exit_and_expect_closure(&h, helper, &delegation.public_id).await;
 }
 
-/// DEV-31: a `requested` delegation is on its way to the listener while its
-/// parent's run lives.
+/// DEV-31, DEV-42: while its parent's run lives, a `requested` delegation is
+/// on its way to the listener, and a `running` one may belong to a process
+/// that holds no delegation lease (an older version, or a lease it could not
+/// take).
 #[tokio::test]
-async fn requested_delegation_of_a_live_parent_run_is_left_alone() {
-    let h = TestHarness::new_on_disk(DelegateBehavior::AlwaysOk, false).await;
-    let parent = h.parent_session_id().to_owned();
-    let delegation = h
-        .turn
-        .state
-        .record_delegation(
-            "agent".into(),
-            "do the work".into(),
-            None,
-            None,
-            None,
-            DelegationIsolation::Shared,
-            h.env.turn_authority().stored_origin(),
-        )
-        .await
-        .expect("record delegation");
-    journal(
-        &h,
-        &parent,
-        AgentEventKind::DelegationRequested {
-            delegation: delegation.clone(),
-            tool_call_id: None,
-            batch_id: None,
-            cycle_id: None,
-            handoff_from: None,
-        },
-    )
-    .await;
-    let lease_root = h.storage.run_lease_root().expect("lease root");
-    let marker = h.db_dir.as_ref().unwrap().path().join("lease-held");
-    let helper = spawn_helper(&parent, &lease_root, &marker);
-    wait_for_marker(&marker);
+async fn delegation_of_a_live_parent_run_is_left_alone() {
+    for open in [DelegationStatus::Requested, DelegationStatus::Running] {
+        let h = TestHarness::new_on_disk(DelegateBehavior::AlwaysOk, false).await;
+        let parent = h.parent_session_id().to_owned();
+        let (delegation, _child) =
+            left_by_exited_process(&h, DelegationIsolation::Shared, None, false).await;
+        if open == DelegationStatus::Requested {
+            assert!(
+                h.storage
+                    .transition_delegation_status(
+                        &delegation.public_id,
+                        DelegationStatus::Running,
+                        open,
+                    )
+                    .await
+                    .expect("status")
+            );
+        }
+        let lease_root = h.storage.run_lease_root().expect("lease root");
+        let marker = h.db_dir.as_ref().unwrap().path().join("lease-held");
+        let helper = spawn_helper(&parent, &lease_root, &marker);
+        wait_for_marker(&marker);
 
-    let events = load(&h).await;
-    assert!(failures(&events, &delegation.public_id).is_empty());
-    assert_eq!(
-        status(&h, &delegation.public_id).await,
-        DelegationStatus::Requested
-    );
-    let journal = h
-        .storage
-        .event_journal()
-        .load_session_stream(&parent, None, None)
-        .await
-        .expect("journal");
-    assert!(
-        journal
-            .iter()
-            .all(|event| !matches!(&event.kind, AgentEventKind::DelegationFailed { .. })),
-        "no event is recorded"
-    );
+        load(&h).await;
+        assert!(terminals(&h, &delegation.public_id).await.is_empty());
+        assert_eq!(status(&h, &delegation.public_id).await, open);
 
-    exit_and_expect_closure(&h, helper, &delegation.public_id).await;
+        exit_and_expect_closure(&h, helper, &delegation.public_id).await;
+    }
 }
 
 /// DEV-33: from `accept` to the final status write the executing process

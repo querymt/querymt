@@ -88,6 +88,7 @@ async fn no_unattributed_startup_time() {
             .await
             .1
             .completed();
+        h.orchestrator.wait_until_idle().await;
     })
     .await;
 
@@ -213,6 +214,7 @@ async fn queued_delegation_shows_its_wait() {
             wait_terminal(&mut second_events, &second.public_id).await,
             Terminal::Completed(_)
         ));
+        orchestrator.wait_until_idle().await;
         (first.public_id, second.public_id, released_at)
     })
     .await;
@@ -256,6 +258,7 @@ async fn shared_delegation_has_no_allocation_spans() {
             .await
             .1
             .completed();
+        h.orchestrator.wait_until_idle().await;
     })
     .await;
     // The delegation ran, and recorded its generic startup phases only.
@@ -319,6 +322,7 @@ async fn summarize_span_records_rejected_outcome() {
             .await
             .1
             .completed();
+        h.orchestrator.wait_until_idle().await;
     })
     .await;
 

@@ -95,7 +95,12 @@ pub(crate) fn finalize_blocking(request: FinalizeRequest) -> WorktreeResult<Fina
         &Chain {
             messages: &hooked.messages,
             planned: &planned,
-            fast_forward_to: fast_forward_to.as_deref(),
+            // The message hooks were given the planned messages, trailers
+            // included. The delegate's own commits carry none, so once such
+            // a hook ran only a written chain holds what it accepted.
+            fast_forward_to: fast_forward_to
+                .as_deref()
+                .filter(|_| !hooked.message_hook_ran()),
         },
         parse_oid(&merged_tree)?,
         head_id,
@@ -273,9 +278,8 @@ struct Chain<'a> {
     messages: &'a [Vec<u8>],
     planned: &'a [PlannedCommit],
     /// Move the branch to this commit instead of writing new ones, when the
-    /// hooks left both the tree and every cleaned message as planned. A hook
-    /// that changed either gets a written chain (with trailers) instead, so
-    /// its edit is never dropped.
+    /// hooks left the tree as planned. Unset when a message hook ran: a
+    /// written chain (with trailers) then holds the messages it accepted.
     fast_forward_to: Option<&'a str>,
 }
 
@@ -348,14 +352,8 @@ fn stage(
 
     let kept: HashSet<BString> = flat.keys().cloned().collect();
     let tree = write_tree_from_index(repo, &private, &kept)?;
-    let unchanged_by_hooks = tree == merged_tree
-        && messages.len() == chain.planned.len()
-        && messages
-            .iter()
-            .zip(chain.planned)
-            .all(|(hooked, planned)| *hooked == clean_message(&planned.message));
     let (commits, fast_forward) = match chain.fast_forward_to {
-        Some(captured) if unchanged_by_hooks => {
+        Some(captured) if tree == merged_tree => {
             (kept_chain(repo, captured, chain.planned.len())?, true)
         }
         _ => (write_chain(repo, chain, &messages, tree, head)?, false),

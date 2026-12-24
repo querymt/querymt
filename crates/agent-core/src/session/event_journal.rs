@@ -4,7 +4,8 @@
 
 use super::projection::*;
 use crate::events::{DurableEvent, EventOrigin};
-use crate::session::error::SessionResult;
+use crate::session::domain::DelegationStatus;
+use crate::session::error::{SessionError, SessionResult};
 use async_trait::async_trait;
 
 /// Durable event journal — persistence and replay of a session's events.
@@ -32,6 +33,24 @@ pub trait EventJournal: Send + Sync {
             results.push(self.append_durable(event).await);
         }
         results
+    }
+
+    /// End a delegation: in one transaction, move its record from one of the
+    /// `from` statuses to the status `event` stands for
+    /// (`AgentEventKind::delegation_end`) and append `event`. `None`, with
+    /// nothing written, when the record is in no `from` status or does not
+    /// exist: something else ended the delegation.
+    ///
+    /// Only a journal that shares its database with the delegation records
+    /// can do this; the default refuses.
+    async fn append_delegation_end(
+        &self,
+        _event: &NewDurableEvent,
+        _from: &[DelegationStatus],
+    ) -> SessionResult<Option<DurableEvent>> {
+        Err(SessionError::InvalidOperation(
+            "this event journal does not hold the delegation records".into(),
+        ))
     }
 
     /// Highest producer `session_seq` persisted for a session (0 when none).
@@ -64,13 +83,11 @@ pub trait EventJournal: Send + Sync {
         let events = self.load_session_stream(session_id, None, None).await?;
         Ok(events
             .into_iter()
-            .filter(|event| match &event.kind {
-                crate::events::AgentEventKind::DelegationCompleted { delegation_id, .. }
-                | crate::events::AgentEventKind::DelegationFailed { delegation_id, .. }
-                | crate::events::AgentEventKind::DelegationCancelled { delegation_id, .. } => {
-                    delegation_ids.contains(delegation_id)
-                }
-                _ => false,
+            .filter(|event| {
+                event
+                    .kind
+                    .delegation_end()
+                    .is_some_and(|(id, _)| delegation_ids.iter().any(|wanted| wanted == id))
             })
             .collect())
     }

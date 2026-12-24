@@ -280,3 +280,32 @@
 - Decision: reviewer
 - Status: accepted
 - Decided by: reviewer (2026-12-23T09:23:11Z, on `e85afa242`).
+
+## DEV-42: A delegation's end was several writes, and each path inferred the rest
+- Ref: design D7; DEV-31, DEV-32; agent-delegation "An ended delegation has its terminal event", "Delegations run by a live process are left open"; `core.rs` `end_delegation`, `close_exited_delegations`
+- Planned: the status is a compare-and-swap and the winner emits the event; `requested` delegations are left open while the parent's run lease is held.
+- Implemented: status and terminal event are one journal transaction (`EventJournal::append_delegation_end`) on every path; the failure hook and the worktree cleanup run before it, the child is resolved after it. The per-load repair of missing events is replaced by migration `0048_missing_delegation_ends`, although D7 planned no schema change (it adds rows, no column). The parent's run lease now protects `running` delegations too, which amends DEV-31. The closer no longer writes the event first, so DEV-32's reasoning ("emits only when it wins") holds again.
+- Why: review findings. Shutdown could abort a task between the status and the event and lose the summary; a load could close the delegation of a live worker that holds no delegation lease.
+- Cost: a delegation of a dead process stays open until a load while its parent is idle. An older worker whose parent run has ended is still not protected; the docs say to stop older processes first.
+- Decision: user
+- Status: resolved
+- Decided by: user, 2026-12-24: "extend the parent-lease rule to running rows", "atomic end now".
+
+## DEV-43: A child left open by a crash stays open
+- Ref: agent-delegation "Child session is resolved", "Reopened child stays open"; `core.rs` `close_exited_delegations`
+- Planned: a closed delegation's child is marked resolved.
+- Implemented: only by the call that closed the delegation. A process killed between the end and the child leaves the child open; no later load retries it.
+- Options: (a) leave it open; (b) resolve again on a later load, which can undo a user's reopen because nothing records whether the child was resolved before.
+- Decision: user
+- Status: resolved
+- Decided by: user, 2026-12-24, option (a): "leave a child open after a hard crash".
+
+## DEV-44: Message hooks and the fast-forward (revises DEV-1)
+- Ref: DEV-1; design D1 (Hooks, Fast-forward); isolated-delegation "Fast-forward onto an unmoved commit baseline"; `finalize.rs` `finalize_blocking`
+- Planned (DEV-1): fast-forward when the hooks return the tree and the messages unchanged.
+- Implemented: no fast-forward when a `prepare-commit-msg` or `commit-msg` hook ran, also when it changed nothing. Test `a_message_hook_prevents_the_fast_forward` (was `fast_forward_keeps_a_message_hook_edit`).
+- Why: the hooks are given the messages with the QueryMT trailers, but the delegate's own commits carry none, so a fast-forward landed messages no hook had seen.
+- Cost: a repository with a message hook always gets rewritten commits.
+- Decision: user
+- Status: resolved
+- Decided by: user, 2026-12-24, "option 2".

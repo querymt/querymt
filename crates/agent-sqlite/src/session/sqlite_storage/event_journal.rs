@@ -4,6 +4,7 @@ use rusqlite::{OptionalExtension, params};
 use uuid::Uuid;
 
 use querymt_agent_core::events::{AgentEventKind, DurableEvent, EventOrigin};
+use querymt_agent_core::session::domain::DelegationStatus;
 use querymt_agent_core::session::error::{SessionError, SessionResult};
 use querymt_agent_core::session::projection::{
     EventJournal, HistoryPageDirection, NewDurableEvent, RunLifecycle, last_unfinished_run_in,
@@ -15,6 +16,7 @@ use querymt_agent_core::replay::todo_plan_of;
 use super::content_store;
 use super::todo_plan::{project_todo_plan, recompute_todo_plan};
 use super::{SqliteStorage, blocking};
+use crate::session::repo_delegation::transition_status as end_delegation;
 
 /// Columns read for a [`DurableEvent`], in the order [`read_raw`]
 /// expects. `j` is the `journal_sessions` row, `e` the `event_journal` row.
@@ -114,6 +116,49 @@ impl EventJournal for SqliteStorage {
                     .collect()
             }
         }
+    }
+
+    async fn append_delegation_end(
+        &self,
+        event: &NewDurableEvent,
+        from: &[DelegationStatus],
+    ) -> SessionResult<Option<DurableEvent>> {
+        let Some((delegation_id, end)) = event.kind.delegation_end() else {
+            return Err(SessionError::InvalidOperation(format!(
+                "a {} event does not end a delegation",
+                event.kind.tag()
+            )));
+        };
+        let delegation_id = delegation_id.to_owned();
+        let event = event.clone();
+        let from = from.to_vec();
+        blocking::with_conn(&self.conn, move |conn| {
+            let tx = conn
+                .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
+                .map_err(session_db_error)?;
+            let mut ended = false;
+            for status in from {
+                ended =
+                    end_delegation(&tx, &delegation_id, status, end).map_err(session_db_error)?;
+                if ended {
+                    break;
+                }
+            }
+            if !ended {
+                return Ok(None);
+            }
+            let inserted = insert_journal_event(
+                &tx,
+                &event,
+                event.source_node_id.as_deref(),
+                event.source_seq,
+            )
+            .map_err(session_db_error)?
+            .ok_or_else(duplicate_source_rejected)?;
+            tx.commit().map_err(session_db_error)?;
+            Ok(Some(inserted))
+        })
+        .await
     }
 
     async fn max_session_seq(&self, session_id: &str) -> SessionResult<i64> {

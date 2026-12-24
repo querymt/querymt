@@ -1570,6 +1570,7 @@ async fn a_handoff_cut_off_during_session_creation_leaves_a_usable_worktree() {
         reason.contains(&format!("`handoff_from` = {}", d1.public_id)),
         "{reason}"
     );
+    h.orchestrator.wait_until_idle().await;
     // The creating task finished what the cut-off run could not: the
     // successor is the delegation's child, so the terminal step resolved it,
     // and the transfer is on the previous owner's stream.
@@ -1682,6 +1683,7 @@ async fn a_fresh_delegation_cut_off_during_session_creation_is_cleaned_up() {
         // resolved child.
         WorkspaceLifecycle::Ready => {
             let child = owner(after);
+            h.orchestrator.wait_until_idle().await;
             assert!(
                 h.config
                     .provider

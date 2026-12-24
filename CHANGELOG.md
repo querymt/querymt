@@ -22,7 +22,8 @@
   `history_not_linear`. `pre-commit` runs once, `prepare-commit-msg` and
   `commit-msg` once per commit. A commit that changes nothing on the branch is
   skipped. On an unmoved commit baseline, with nothing left uncommitted, no
-  commit skipped and the hooks changing nothing, the branch is fast-forwarded
+  commit skipped, no message hook run and `pre-commit` changing nothing, the
+  branch is fast-forwarded
   onto the delegate's commits (no trailers; the reply says no commit was
   created). `/worktree merge --keep-commits`, `querymt/worktree/merge`
   `keepCommits`, the simple API and Python `merge(keep_commits=...)` do the same
@@ -857,12 +858,17 @@
 
 - **Delegations left running by an exited process are closed.** When a local
   parent session is loaded, a `requested` or `running` delegation that no live
-  process runs (this process does not execute it, no live process holds its
-  delegation lease or its child session's run lease, and, while it is
-  `requested`, its parent session's run lease is free) ends `failed` with one
-  `delegation_failed` event. The reason
+  process runs (this process does not execute it, and no live process holds its
+  delegation lease or the run lease of its child or parent session) ends `failed`
+  with one `delegation_failed` event. The reason
   says the process exited and names a retained worktree and its `handoff_from`
   id. Remote-hosted parents are left to their host.
+- **A delegation's status and its terminal event are recorded together.** They
+  were two writes, so a shutdown or crash between them could lose a finished
+  delegate's summary and leave the delegation shown as running. The session
+  database upgrade (`0048_missing_delegation_ends`) records the missing event of
+  delegations that ended that way. `delegation_failure` hooks now run just before
+  the failure is recorded, while the delegation is still `running`.
 - **Replies a provider reports as broken are not used.** A reply that ends with
   Anthropic's `schema_enforcement_failed`, Gemini's `MALFORMED_FUNCTION_CALL` or
   an upstream error (`error`, `network_error`, `insufficient_system_resource`,

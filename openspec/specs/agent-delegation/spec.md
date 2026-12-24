@@ -308,27 +308,39 @@ Before a local parent session's actor accepts input, and before its load snapsho
 - **WHEN** the parent session is hosted on a remote node
 - **THEN** its delegations are not closed by the loading process
 
-#### Scenario: Interrupted closure is finished
-- **WHEN** the closing process exits after it recorded the `delegation_failed` event and before it recorded the status
+#### Scenario: Event of an earlier version without its status
+- **WHEN** a delegation is `running`, its journal already holds its `delegation_failed` event, and no live process runs it
 - **THEN** the next load ends the delegation `failed` and records no second event
 
 #### Scenario: Child session is resolved
 - **WHEN** a delegation with a child session on this node is closed
 - **THEN** the child session is marked resolved
 
+#### Scenario: Reopened child stays open
+- **WHEN** the user reopens the child session of a closed delegation and the parent session is loaded again
+- **THEN** the child session stays open
+
 ### Requirement: An ended delegation has its terminal event
-A delegation of a local parent session that ended SHALL have a terminal event that matches its status, also when its process exits during shutdown. When the event is missing from the parent's journal and no live process holds the delegation's lease, the next load of the parent SHALL record it once, before the snapshot is served.
+The final status of a delegation of a local parent session and the terminal event that matches it SHALL be recorded in one transaction: neither SHALL exist without the other, also when the process exits or shuts down meanwhile. Only the path that ends the delegation SHALL report it. Delegations that earlier versions ended without an event SHALL get it once, when the session database is upgraded.
 
 #### Scenario: Shutdown cuts off a delegation
 - **WHEN** the agent shuts down and a delegation does not stop within the shutdown grace
 - **THEN** its status is `cancelled` and one `delegation_cancelled` event is recorded
 
-#### Scenario: Event lost after the status
-- **WHEN** a delegation is `cancelled`, its journal holds no terminal event, and its parent session is loaded twice
+#### Scenario: Shutdown while a finished delegation is being settled
+- **WHEN** a delegation completed and the agent shuts down before its child session is resolved
+- **THEN** its status is `complete`, its `delegation_completed` event holds the delegate's summary, and the child session is resolved
+
+#### Scenario: Event that cannot be written
+- **WHEN** the terminal event of a `running` delegation cannot be written
+- **THEN** the delegation stays `running`
+
+#### Scenario: Ended by an earlier version without an event
+- **WHEN** a session database is upgraded that holds a `cancelled` delegation whose journal requested it and has no terminal event
 - **THEN** the journal holds exactly one `delegation_cancelled` event for it
 
 ### Requirement: Delegations run by a live process are left open
-A `requested` or `running` delegation that a live process runs SHALL keep its status, and no event SHALL be recorded for it when its parent session is loaded. A delegation counts as run when this process executes it; when a live process holds its delegation lease (held by the process that executes it from accepting the request until its final status is recorded); when its child session's run lease is held; or, while it is `requested`, when its parent session's run lease is held.
+A `requested` or `running` delegation that a live process runs SHALL keep its status, and no event SHALL be recorded for it when its parent session is loaded. A delegation counts as run when this process executes it; when a live process holds its delegation lease (held by the process that executes it from accepting the request until its final status is recorded); or when the run lease of its child session or of its parent session is held.
 
 #### Scenario: Delegation running in another process is left alone
 - **WHEN** the child session of a `running` delegation holds its run lease in another live process
@@ -341,3 +353,7 @@ A `requested` or `running` delegation that a live process runs SHALL keep its st
 #### Scenario: Requested delegation of a live parent run is left alone
 - **WHEN** a parent session is loaded while a live process holds its run lease and its delegation D is `requested`
 - **THEN** D stays `requested` and no event is recorded
+
+#### Scenario: Running delegation without a lease of its own
+- **WHEN** a parent session is loaded while a live process holds its run lease, and its `running` delegation D has a free delegation lease and no recorded child session
+- **THEN** D stays `running` and no event is recorded

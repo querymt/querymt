@@ -338,6 +338,23 @@ impl EventSink {
             .await
     }
 
+    /// End a delegation of `session_id` with its terminal event: the status of
+    /// its record and the event are written in one transaction, so neither
+    /// exists without the other, and then the event is published. Returns
+    /// whether this call ended it; `false` when the record is in none of the
+    /// `from` statuses (something else ended the delegation).
+    pub async fn end_delegation(
+        &self,
+        session_id: &str,
+        kind: AgentEventKind,
+        from: &[crate::session::domain::DelegationStatus],
+    ) -> SessionResult<bool> {
+        self.session_stream(session_id)
+            .end_delegation(kind, from)
+            .await
+            .map(|event| event.is_some())
+    }
+
     /// Emit a durable event with explicit origin metadata.
     ///
     /// Locally produced events go through the session's ordered stream.

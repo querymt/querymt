@@ -1197,11 +1197,12 @@ changed. The refusal changes nothing.
   one unit. Accepting the same result again returns the last commit.
 - **Fast-forward.** If the checkout is still on the delegate's baseline commit,
   the delegate left nothing uncommitted, every one of its commits still changes
-  the branch and the hooks changed nothing, the branch is moved onto the
-  delegate's own commits and no new commit object is written. Those commits carry **no
+  the branch, no message hook ran and `pre-commit` changed nothing, the branch is
+  moved onto the delegate's own commits and no new commit object is written. Those commits carry **no
   `QueryMT-*` trailers**. The reply says the branch was moved forward and that
-  no commit was created. If a hook edits the tree or a message, the chain is
-  written with trailers instead.
+  no commit was created. If a hook edits the tree, or a `prepare-commit-msg` or
+  `commit-msg` hook runs at all, the chain is written with trailers instead: those
+  hooks were given the messages with trailers, so those are the ones that land.
 - **Hooks.** `pre-commit` runs **once**, on the final contents the branch will
   hold, not per commit. `prepare-commit-msg` and `commit-msg` run **once per
   commit**, in order, each seeing that commit's message; a rejection of any one

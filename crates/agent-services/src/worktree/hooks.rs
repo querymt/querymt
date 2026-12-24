@@ -138,6 +138,14 @@ pub struct HookedIntegration {
     pub hooks_run: Vec<&'static str>,
 }
 
+impl HookedIntegration {
+    /// Whether a hook was given the commit messages (`prepare-commit-msg` or
+    /// `commit-msg`), whether or not it changed them.
+    pub(crate) fn message_hook_ran(&self) -> bool {
+        self.hooks_run.iter().any(|hook| *hook != PRE_COMMIT)
+    }
+}
+
 #[derive(Debug)]
 pub enum HookOutcome {
     Passed(HookedIntegration),
