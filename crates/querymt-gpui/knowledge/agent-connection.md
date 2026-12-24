@@ -97,7 +97,8 @@ generation, so any connect or disconnect in between makes it moot.
   closes. Dropping a request future removes its pending entry. Incoming lookup responses
   carrying a turn excerpt are excluded from wire recording and debug printing.
 - **`initialize` capabilities** matter for what the agent sends: `plan`, `subagents`,
-  `session.compaction`, `elicitation.form` and `_meta.querymt.sessionLoadSnapshot.epoch`
+  `session.compaction`, `session.notices` (why a run stopped on a limit, see
+  [sessions.md](sessions.md)), `elicitation.form` and `_meta.querymt.sessionLoadSnapshot.epoch`
   (the transcript is built from the `session/load` snapshot, so the agent skips replaying
   history as `session/update`s). The session reducer is tested against exactly these shapes.
 - **What the agent offers back** is read from its capabilities: `features.*` through

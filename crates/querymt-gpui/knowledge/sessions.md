@@ -167,6 +167,13 @@ GPUI panics on re-entrant entity updates, so:
   before failing); without a connection it keeps the card and adds "The agent is not
   connected.". `dismiss_failure` hides the card, re-projecting only its turn. Failures are
   client-only: after a reload the prompt shows its plain note.
+- **A run that ends on a limit** (`max_tokens`, `max_turn_requests`) says why, once: the agent's
+  last `notice` warning of the run ("Stopped: Max steps (2) reached"), else a fixed text for
+  the stop reason. `max_turn_requests` is a step limit, a turn limit or a blocked delegation, so
+  its fixed text names none. `keep_warning` holds the warning; `finish_prompt` shows it, or
+  `note_unprompted_stop` when the run ends (`stateUpdate` `idle`) without a prompt of this app
+  (a queued message). Other notices (hooks, skill problems) are not shown. The agent does not
+  replay notices, so the line is gone after a reload.
 - Steer/queue inputs get a local id and are re-keyed to the agent's id from the submit
   response; `session/inputState` updates that arrive earlier are buffered.
 - A steer first reads `_querymt/session/runtimeState` for the active run id; it is sent as
