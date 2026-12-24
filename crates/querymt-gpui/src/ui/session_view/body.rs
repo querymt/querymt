@@ -507,6 +507,7 @@ impl SessionPane {
                         )
                 });
                 h_flex()
+                    .flex_none()
                     .min_h(px(32.))
                     .items_start()
                     .gap_2()
