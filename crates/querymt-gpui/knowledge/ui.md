@@ -72,7 +72,8 @@ matching versions). The design and coding rules for GPUI Kit apps are in the
 - The sidebar, Sessions list and open-session header menus share one **Edit title** entry
   (`src/ui/session_titles.rs`) for local sessions whose connected agent advertises
   `querymt/session/setTitle`. The same centred editor opens without sliding, prefills the
-  effective title (empty if none), saves on Enter and offers **Reset to default**. Escape,
+  effective title as the agent sent it (as shown when it has line breaks, which no typed
+  title can; empty if none), saves on Enter and offers **Reset to default**. Escape,
   Cancel, the close button and the backdrop dismiss it even while saving. The request keeps
   running without the editor; errors appear inline only if it is still open. Drafts never
   replace the displayed title.
