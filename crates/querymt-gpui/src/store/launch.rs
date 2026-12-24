@@ -11,7 +11,9 @@ use serde_json::{Value, json};
 
 use std::fmt;
 
+use super::mesh_access::AccessError;
 use super::{AgentsStore, Attachment, DEFAULT_PROFILE, Profile};
+use crate::rpc::RpcError;
 
 /// Profile id meaning "the owner's active profile" on a mesh peer.
 pub const OWNER_DEFAULT_PROFILE: &str = "querymt:owner-default";
@@ -66,6 +68,20 @@ pub enum LaunchError {
     Create(String),
     /// The profile chosen on the peer is gone from it.
     PeerProfileGone,
+    /// The peer (its name) does not let this machine use sessions on it.
+    SessionsNotShared(String),
+}
+
+impl LaunchError {
+    /// A refused request of a launch, on the peer named `peer` if any.
+    fn refused(err: &RpcError, peer: Option<&str>) -> Self {
+        match peer {
+            Some(peer) if AccessError::from_rpc(err) == AccessError::Denied => {
+                Self::SessionsNotShared(peer.to_owned())
+            }
+            _ => Self::Create(err.to_string()),
+        }
+    }
 }
 
 impl fmt::Display for LaunchError {
@@ -74,6 +90,12 @@ impl fmt::Display for LaunchError {
             Self::NotConnected => f.write_str("The selected agent is not connected."),
             Self::Create(reason) => f.write_str(reason),
             Self::PeerProfileGone => f.write_str(MISSING_PEER_PROFILE),
+            Self::SessionsNotShared(peer) => write!(
+                f,
+                "{peer} does not share sessions with you. Its owner can allow them on the Mesh \
+                 page there: Access \"Custom\" with Tools \"Sessions\". Or choose another target \
+                 in Options."
+            ),
         }
     }
 }
@@ -175,6 +197,8 @@ pub struct PeerProfiles {
     pub loading: bool,
     pub profiles: Vec<Profile>,
     pub error: Option<String>,
+    /// The peer refused the last request: it does not share its sessions.
+    pub denied: bool,
 }
 
 /// A launch target: this machine (`None`) or a mesh peer.
@@ -185,6 +209,9 @@ pub struct TargetChoice {
     pub detail: String,
     /// A peer chosen earlier that the mesh no longer lists.
     pub unavailable: bool,
+    /// A peer that does not share its sessions with this machine: no session
+    /// can start there.
+    pub denied: bool,
 }
 
 /// What a mesh host is doing, for the Target select. The agent reports
@@ -240,15 +267,17 @@ pub fn remote_session_params(node: &str, cwd: &str, profile: Option<&str>) -> Va
 pub fn request_peer_profiles(
     rpc: &crate::rpc::RpcClient,
     node: &str,
-) -> impl std::future::Future<Output = Result<Vec<Profile>, String>> + 'static {
+) -> impl std::future::Future<Output = Result<Vec<Profile>, RpcError>> + 'static {
     let node = node.to_owned();
-    let request = rpc.request("_querymt/profiles", json!({ "node_id": node }));
+    let request = rpc.request_detailed("_querymt/profiles", json!({ "node_id": node }));
     async move {
         request.await.and_then(|v| {
             if v.get("node_id").and_then(Value::as_str) == Some(node.as_str()) {
                 Ok(super::parse_profiles(&v))
             } else {
-                Err("The agent did not confirm the peer's profiles. Update both agents.".into())
+                Err(RpcError::local(
+                    "The agent did not confirm the peer's profiles. Update both agents.",
+                ))
             }
         })
     }
@@ -325,25 +354,35 @@ impl AgentsStore {
     }
 
     /// This machine, then the agent's mesh peers; a chosen peer that left
-    /// the mesh stays listed as unavailable.
+    /// the mesh stays listed as unavailable. Peers that do not share their
+    /// sessions come last.
     pub fn launch_targets(&self, agent_id: &str) -> Vec<TargetChoice> {
         let mut out = vec![TargetChoice {
             node_id: None,
             label: "Local".into(),
             detail: "On the agent's own machine.".into(),
             unavailable: false,
+            denied: false,
         }];
         let Some(rt) = self.runtime(agent_id) else {
             return out;
         };
         let can_create = rt.supports_method("querymt/remote/createSession");
         if can_create {
-            out.extend(rt.mesh_state.mesh_nodes.iter().map(|node| TargetChoice {
-                node_id: Some(node.id.clone()),
-                label: rt.peer_name(&node.id),
-                detail: peer_detail(&node.transport, node.active_sessions),
-                unavailable: false,
+            out.extend(rt.mesh_state.mesh_nodes.iter().map(|node| {
+                TargetChoice {
+                    node_id: Some(node.id.clone()),
+                    label: rt.peer_name(&node.id),
+                    detail: peer_detail(&node.transport, node.active_sessions),
+                    unavailable: false,
+                    denied: rt
+                        .mesh_state
+                        .sharing
+                        .get(&node.id)
+                        .is_some_and(|s| s.denies_sessions()),
+                }
             }));
+            out.sort_by_key(|t| t.denied);
         }
         if let Some(target) = &self.launch.target
             && !out.iter().any(|t| t.node_id.as_ref() == Some(target))
@@ -360,9 +399,23 @@ impl AgentsStore {
                 label,
                 detail: "Not reachable on the mesh right now.".into(),
                 unavailable: true,
+                denied: false,
             });
+            out.sort_by_key(|t| t.denied);
         }
         out
+    }
+
+    /// Why no session can start on the chosen peer: it does not share its
+    /// sessions, by its sharing or by its last answer.
+    pub fn launch_target_denied(&self, agent_id: &str) -> Option<LaunchError> {
+        let node = self.launch.target.as_ref()?;
+        let target = self
+            .launch_targets(agent_id)
+            .into_iter()
+            .find(|t| t.node_id.as_ref() == Some(node))?;
+        let refused = || self.peer_profiles(agent_id, node).is_some_and(|p| p.denied);
+        (target.denied || refused()).then_some(LaunchError::SessionsNotShared(target.label))
     }
 
     /// Run the next session on `node` (`None`: this machine). A peer has its
@@ -424,13 +477,16 @@ impl AgentsStore {
         &mut self,
         agent_id: &str,
         node: &str,
-        result: &Result<Vec<Profile>, String>,
+        result: &Result<Vec<Profile>, RpcError>,
     ) {
         let Some(rt) = self.runtime.get_mut(agent_id) else {
             return;
         };
         let entry = rt.peer_profiles.entry(node.to_owned()).or_default();
         entry.loading = false;
+        entry.denied = result
+            .as_ref()
+            .is_err_and(|err| AccessError::from_rpc(err) == AccessError::Denied);
         match result {
             Ok(profiles) => {
                 entry.profiles = profiles.clone();
@@ -438,7 +494,7 @@ impl AgentsStore {
             }
             Err(error) => {
                 entry.profiles.clear();
-                entry.error = Some(error.clone());
+                entry.error = Some(error.to_string());
             }
         }
     }
@@ -537,6 +593,31 @@ pub(crate) fn peer_fixture() -> AgentsStore {
         },
     );
     store
+}
+
+/// `node` of the test agent's mesh told what it shares: `incoming` of a
+/// `getPeerAccess` answer.
+#[cfg(test)]
+pub(crate) fn share_for_test(store: &mut AgentsStore, node: &str, incoming: Value) {
+    let rt = store.runtime_mut_for_test("test-agent");
+    if !rt.mesh_state.mesh_nodes.iter().any(|n| n.id == node) {
+        rt.mesh_state.mesh_nodes.insert(
+            0,
+            super::MeshNode {
+                id: node.into(),
+                label: node.trim_end_matches("-id").into(),
+                active_sessions: 0,
+                capabilities: Vec::new(),
+                transport: String::new(),
+            },
+        );
+    }
+    let sharing = rt.mesh_state.sharing.entry(node.into()).or_default();
+    sharing.access = serde_json::from_value(json!({
+        "version": 1, "peer_id": node, "incoming": incoming,
+        "outgoing": { "revision": "1", "grant": { "mode": "none" }, "quotas": [] },
+    }))
+    .expect("an access answer");
 }
 
 /// A connected agent with a model catalog: Anthropic (two), OpenAI (three),
@@ -749,6 +830,7 @@ impl AgentsStore {
                 .map(|t| t.label),
             connected: true,
         });
+        let peer = remote.as_ref().map(RemoteOwner::name);
         // A chosen peer profile may have been removed on the peer since it
         // was listed: check right before creating (desktop `launchSession`).
         let remote_launch = target.is_some();
@@ -772,7 +854,9 @@ impl AgentsStore {
                         s.store_peer_profiles(&agent_id, &node, &listed);
                         cx.notify();
                     });
-                    if !listed.map_err(LaunchError::Create)?.iter().any(|p| p.id == profile) {
+                    let listed =
+                        listed.map_err(|e| LaunchError::refused(&e, peer.as_deref()))?;
+                    if !listed.iter().any(|p| p.id == profile) {
                         return Err(LaunchError::PeerProfileGone);
                     }
                 }
@@ -791,9 +875,9 @@ impl AgentsStore {
                     (None, params) => params.unwrap_or(Value::Null),
                 };
                 let created = rpc
-                    .request(method, params)
+                    .request_detailed(method, params)
                     .await
-                    .map_err(LaunchError::Create)?;
+                    .map_err(|e| LaunchError::refused(&e, peer.as_deref()))?;
                 let session_id = created
                     .get("sessionId")
                     .or_else(|| created.get("session_id"))

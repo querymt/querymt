@@ -197,6 +197,81 @@ fn launch_checks_the_peer_profile_still_exists(cx: &mut gpui_kit::TestAppContext
     assert_eq!(create["params"]["profile_id"], "coder");
 }
 
+/// Only a clear no makes a peer unusable; it is then listed last.
+#[gpui_kit::test]
+fn only_a_clear_no_denies_a_target(cx: &mut gpui_kit::TestAppContext) {
+    use gpui_kit::AppContext as _;
+    let granted = |sessions: bool| {
+        json!({ "status": "granted", "quotas": [], "effective": { "mode": "custom",
+            "sessions": sessions, "filesystem": false, "shell": false, "providers": [] } })
+    };
+    let store = cx.new(|_| super::peer_fixture());
+    store.update(cx, |s, _| {
+        for (incoming, denied) in [
+            (json!({ "status": "denied" }), true),
+            (granted(false), true),
+            (granted(true), false),
+            (json!({ "status": "unavailable" }), false),
+            (json!({ "status": "incompatible" }), false),
+            (Value::Null, false),
+        ] {
+            super::share_for_test(s, "freya-id", incoming.clone());
+            let targets = s.launch_targets("test-agent");
+            let ids: Vec<_> = targets.iter().map(|t| t.node_id.as_deref()).collect();
+            let order = if denied {
+                [None, Some("thor-id"), Some("freya-id")]
+            } else {
+                [None, Some("freya-id"), Some("thor-id")]
+            };
+            assert_eq!(ids, order, "{incoming}");
+            let freya = targets.iter().find(|t| t.label == "freya").unwrap();
+            assert_eq!(freya.denied, denied, "{incoming}");
+        }
+    });
+}
+
+/// The peer's refusal comes after it was chosen (its sharing is unknown):
+/// the choice stays, and both the options and a launch say it in words.
+#[gpui_kit::test]
+fn a_refusal_after_choosing_is_said_in_words(cx: &mut gpui_kit::TestAppContext) {
+    use gpui_kit::AppContext as _;
+    let store = cx.new(|_| super::peer_fixture());
+    let (rpc, requests) = cx.update(|cx| store.update(cx, |s, _| s.rpc_for_test("test-agent")));
+    let refuse = |cx: &mut gpui_kit::TestAppContext| {
+        let request: Value = serde_json::from_str(&requests.try_recv().unwrap()).unwrap();
+        let error = json!({ "code": -32000, "message": "mesh access denied",
+            "data": { "code": "mesh_access_denied" } });
+        rpc.handle(&json!({ "id": request["id"], "error": error }).to_string());
+        cx.run_until_parked();
+        request["method"].as_str().unwrap().to_owned()
+    };
+    let words = super::LaunchError::SessionsNotShared("thor".into());
+    assert!(!words.to_string().contains("denied"));
+
+    let task = cx.update(|cx| {
+        store.update(cx, |s, cx| {
+            s.launch.target = Some("thor-id".into());
+            let placement = s.placement();
+            s.launch(request("test-agent", "/w", "hi", placement), cx)
+        })
+    });
+    cx.run_until_parked();
+    assert_eq!(refuse(cx), "_querymt/remote/createSession");
+    let launched = futures::FutureExt::now_or_never(task).expect("the launch ended");
+    assert_eq!(launched.err(), Some(words.clone()));
+
+    store.update(cx, |s, cx| {
+        assert_eq!(s.launch_target_denied("test-agent"), None);
+        s.set_launch_target("test-agent", Some("thor-id".into()), cx);
+    });
+    cx.run_until_parked();
+    assert_eq!(refuse(cx), "_querymt/profiles");
+    store.read_with(cx, |s, _| {
+        assert_eq!(s.launch_target_denied("test-agent"), Some(words));
+        assert_eq!(s.launch.target.as_deref(), Some("thor-id"));
+    });
+}
+
 /// A first prompt (by launch) and a later one (by send) both go through
 /// `start_prompt`: each carries its `client_prompt_id` and each turn ends
 /// in `finish_prompt`, which clears `prompting`.
