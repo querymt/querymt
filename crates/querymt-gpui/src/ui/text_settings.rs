@@ -180,11 +180,7 @@ impl TextUi {
         let search = cx.new(|cx| InputState::new(window, cx).placeholder("Search fonts"));
         let size_input = |field: FontField, window: &mut Window, cx: &mut Context<QmtApp>| {
             let value = format_size(field.size_of(&now));
-            cx.new(|cx| {
-                let mut state = InputState::new(window, cx).default_value(value);
-                state.set_text_align(TextAlign::Center, cx);
-                state
-            })
+            cx.new(|cx| InputState::new(window, cx).default_value(value))
         };
         let ui_size = size_input(FontField::Ui, window, cx);
         let mono_size = size_input(FontField::Code, window, cx);
@@ -604,13 +600,14 @@ impl QmtApp {
             ))
             .child(
                 kit::field_shell(self.text.size_focus == Some(field), p)
-                    .w(px(64.))
                     .h(px(32.))
                     .child(
                         Input::new(self.text.size_input(field))
                             .appearance(false)
                             .aria_label(title)
-                            .flex_1(),
+                            .px_0()
+                            .text_center()
+                            .w(kit::rpx(42.)),
                     ),
             )
             .child(step("font-size-inc", IconName::Plus, SIZE_STEP, size < hi))
@@ -964,6 +961,35 @@ mod tests {
         assert_eq!(prefs(cx, &store).mono_font_size, None);
         assert_eq!(kit_type(cx).mono_size, 13.);
         assert_eq!(cx.update(|cx| crate::ui::kit::mono_scale(cx)), 1.);
+    }
+
+    #[gpui_kit::test]
+    fn a_size_field_shows_every_digit_at_any_interface_size(cx: &mut TestAppContext) {
+        let (handle, app, _) = page(cx, |_| {});
+        for size in [10., 10.5, 16., 16.5, 28.5, 31.5, 32.] {
+            for field in FontField::ALL {
+                cx.update_window(handle, |_, window, cx| {
+                    app.update(cx, |app, cx| {
+                        app.set_font_size(field, Some(size), true, window, cx)
+                    })
+                })
+                .unwrap();
+            }
+            render(cx, handle);
+            for field in FontField::ALL {
+                let (text, room) = cx.update(|cx| {
+                    let input = app.read(cx).text.size_input(field).read(cx);
+                    let len = input.value().len();
+                    let text = input.range_to_bounds(&(0..len)).expect("laid out");
+                    (text, input.input_bounds())
+                });
+                let (before, after) = (text.left() - room.left(), room.right() - text.right());
+                assert!(
+                    before >= px(0.) && after >= px(0.) && (before - after).abs() <= px(1.),
+                    "{field:?} at {size}: {before} before the text, {after} after it"
+                );
+            }
+        }
     }
 
     #[gpui_kit::test]
