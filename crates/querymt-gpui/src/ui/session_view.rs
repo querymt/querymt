@@ -145,6 +145,7 @@ const COPIED_MENU_PATH: &str = "@menu-path";
 const COPIED_MENU_ID: &str = "@menu-id";
 const COPIED_MENU_CHECKOUT: &str = "@menu-checkout";
 const COPIED_DETAILS_CHECKOUT: &str = "@details-checkout";
+const COPIED_DETAILS_PEER: &str = "@details-peer";
 /// Copied flash key and expanded-state key of the load-error report.
 const COPIED_ERROR_DETAILS: &str = "@load-error-details";
 const ERROR_DETAILS_KEY: &str = "@load-error-details-open";

@@ -28,6 +28,29 @@ fn mesh_models_name_their_node_like_the_mesh_page() {
         Some("peer-b"),
         "the catalog's label wins"
     );
+    // A session's machine: the peer's name before the listed one; the agent
+    // sends "unknown" or the peer ID for a host without a name.
+    let store = super::super::automations::schedule_ui_fixture();
+    let machine = |label: &str| {
+        let node_id = "12D3KooWExamplePeerIdForTests000000000000000000002".to_owned();
+        let label = Some(label.to_owned());
+        store.machine_name(
+            "test-agent",
+            &crate::store::RemoteOwner {
+                node_id,
+                label,
+                connected: true,
+            },
+        )
+    };
+    assert_eq!(machine("build-laptop"), "build-laptop");
+    for no_name in [
+        "",
+        "unknown",
+        "12D3KooWExamplePeerIdForTests000000000000000000002",
+    ] {
+        assert_eq!(machine(no_name), "12D3KooWExam\u{2026}00000002");
+    }
     // A peer that went offline keeps the name it had; a blank label is
     // not remembered as one.
     rt.mesh_state.mesh_nodes.push(MeshNode {

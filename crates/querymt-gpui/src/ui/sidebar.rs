@@ -56,6 +56,7 @@ pub(super) enum TabLook {
     /// An open-session row: title, then icon, workspace and time.
     Open {
         workspace: SharedString,
+        machine: Option<SharedString>,
         time: SharedString,
     },
 }
@@ -192,6 +193,36 @@ pub(super) fn section(text: &'static str, p: &Palette) -> Div {
         .child(text.to_uppercase())
 }
 
+/// Where a session runs: its workspace and, on another machine, that
+/// machine's name. The workspace leaves the name a part of the line.
+fn place(workspace: SharedString, machine: Option<SharedString>) -> Div {
+    let Some(machine) = machine else {
+        return div().flex_1().min_w_0().truncate().child(workspace);
+    };
+    let tip = format!("Runs on {machine}");
+    h_flex()
+        .flex_1()
+        .min_w_0()
+        .gap_1()
+        .child(
+            div()
+                .flex_none()
+                .max_w(relative(0.6))
+                .truncate()
+                .child(workspace),
+        )
+        .child(
+            div()
+                .id("session-machine")
+                .debug_selector(|| "session-machine".into())
+                .flex_1()
+                .min_w_0()
+                .truncate()
+                .child(format!("· {machine}"))
+                .tooltip(move |window, cx| kit::wrap_tip(tip.clone()).build(window, cx)),
+        )
+}
+
 /// A row being dragged, and its picture under the pointer.
 #[derive(Clone)]
 pub(super) struct DraggedTab {
@@ -242,7 +273,11 @@ impl Render for DraggedTab {
                 .child(kit::identicon(&self.seed, 14.))
                 .child(title)
                 .into_any_element(),
-            TabLook::Open { workspace, time } => shell
+            TabLook::Open {
+                workspace,
+                machine,
+                time,
+            } => shell
                 .w(px(ROW_W))
                 .px_2()
                 .py_1p5()
@@ -258,7 +293,7 @@ impl Render for DraggedTab {
                         .text_xs()
                         .text_color(p.dim)
                         .child(kit::identicon(&self.seed, 14.))
-                        .child(div().flex_1().min_w_0().truncate().child(workspace.clone()))
+                        .child(place(workspace.clone(), machine.clone()))
                         .child(div().flex_none().child(time.clone())),
                 )
                 .into_any_element(),
@@ -661,6 +696,11 @@ impl QmtApp {
         let key = tab_key(s);
         let current = rows.current.as_deref() == Some(key.as_str());
         let group = SharedString::from(format!("open-session-title-{}", s.id));
+        let workspace = SharedString::from(workspace_name(&s.cwd));
+        let machine = s.remote.as_ref().map(|owner| {
+            let name = self.store.read(cx).machine_name(&s.agent_id, owner);
+            SharedString::from(name)
+        });
         // Same quiet fill as the rail's current tile.
         let background = if current { p.bg.blend(p.card) } else { p.bg };
         let row = v_flex()
@@ -707,14 +747,13 @@ impl QmtApp {
                     .text_xs()
                     .text_color(p.dim)
                     .child(kit::identicon(&s.id, 14.))
+                    .child(place(workspace.clone(), machine.clone()))
                     .child(
                         div()
-                            .flex_1()
-                            .min_w_0()
-                            .truncate()
-                            .child(workspace_name(&s.cwd)),
-                    )
-                    .child(div().flex_none().child(short_time(&s.updated_at))),
+                            .flex_none()
+                            .debug_selector(|| "session-time".into())
+                            .child(short_time(&s.updated_at)),
+                    ),
             );
         let s2 = s.clone();
         self.tab_row(
@@ -724,7 +763,8 @@ impl QmtApp {
             rows.open.len(),
             s,
             TabLook::Open {
-                workspace: workspace_name(&s.cwd).into(),
+                workspace,
+                machine,
                 time: short_time(&s.updated_at).into(),
             },
             ROW_GAP,
@@ -1415,6 +1455,48 @@ mod ui_tests {
     fn render(handle: AnyWindowHandle, cx: &mut TestAppContext) {
         cx.update_window(handle, |_, window, cx| window.render_frame(cx))
             .unwrap();
+    }
+
+    /// A session on another machine names it next to the workspace; however
+    /// long the name, it takes no room from the time. One here has no label.
+    #[gpui_kit::test]
+    fn a_row_names_the_other_machine(cx: &mut TestAppContext) {
+        let (handle, app, _rpc, _requests) = app(1, cx);
+        let names = ["", "build-laptop", &"build-laptop-".repeat(12)];
+        for size in [None, Some(28.)] {
+            let mut time = None;
+            for name in names {
+                cx.update_window(handle, |_, window, cx| {
+                    app.update(cx, |app, cx| {
+                        app.store.update(cx, |store, _| {
+                            store.prefs_mut().ui_font_size = size;
+                            store.prefs_mut().show_remote_sessions = true;
+                            store.prefs_mut().remote_session_peers = vec!["peer".into()];
+                            let rt = store.runtime_mut_for_test("test-agent");
+                            rt.catalog.sessions[0].remote =
+                                (!name.is_empty()).then(|| crate::store::RemoteOwner {
+                                    node_id: "peer".into(),
+                                    label: Some(name.into()),
+                                    connected: true,
+                                });
+                        });
+                        app.apply_theme(window, cx);
+                        cx.notify();
+                    });
+                    window.render_frame(cx);
+                })
+                .unwrap();
+                let mut vcx = gpui_kit::VisualTestContext::from_window(handle, cx);
+                let machine = vcx.debug_bounds("session-machine");
+                let at = vcx.debug_bounds("session-time").expect("the time");
+                assert_eq!(*time.get_or_insert(at), at, "{size:?} {name}");
+                assert_eq!(machine.is_some(), !name.is_empty());
+                if let Some(machine) = machine {
+                    assert!(machine.size.width > px(20.), "{size:?} {name}: {machine:?}");
+                    assert!(machine.right() <= at.left(), "{size:?} {name}: {machine:?}");
+                }
+            }
+        }
     }
 
     fn shown_ids(app: &gpui_kit::Entity<QmtApp>, cx: &mut TestAppContext) -> Vec<String> {

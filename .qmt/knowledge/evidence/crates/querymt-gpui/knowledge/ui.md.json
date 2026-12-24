@@ -243,7 +243,7 @@
     },
     "row:crates/querymt-gpui/src/ui/session_view.rs": {
       "dependencies": {
-        "crates/querymt-gpui/src/ui/session_view.rs": "sha256-v1:de615adb412d99aba41c1a9374bd3a3f5720a2a15f143c38e83f69a4e7231c72"
+        "crates/querymt-gpui/src/ui/session_view.rs": "sha256-v1:4e12672cafb1659efbbb4e2ea7631a839ba8f58b9262c28480770110f0a8f193"
       },
       "text": "sha256-v1:a8b3d07410af1d5af703ee20e49a4ac31b1893466e12da3837c6f099c17148a6"
     },
@@ -255,9 +255,9 @@
     },
     "row:crates/querymt-gpui/src/ui/session_view/chrome.rs": {
       "dependencies": {
-        "crates/querymt-gpui/src/ui/session_view/chrome.rs": "sha256-v1:76268711ff80195da506bb9c667bbf7830a9029eb1ad25b8e6acbee8b7b9d5e5"
+        "crates/querymt-gpui/src/ui/session_view/chrome.rs": "sha256-v1:c8de3d5d9492103fe17354b7faac95aca0e9310a82c466bdc6c56f18b7c76d1f"
       },
-      "text": "sha256-v1:08eda511abf1a7e5f189b83eac87aa09e9d97346a36d7d0ead79b21b06ef44d3"
+      "text": "sha256-v1:c47e337fc93ce482685550b271a83f56140d6b24f65397b0ccdcb5feaa04c21a"
     },
     "row:crates/querymt-gpui/src/ui/session_view/composer.rs": {
       "dependencies": {
@@ -321,9 +321,9 @@
     },
     "row:crates/querymt-gpui/src/ui/sidebar.rs": {
       "dependencies": {
-        "crates/querymt-gpui/src/ui/sidebar.rs": "sha256-v1:27e1f28f5931026ed19b039cebcf0183c263d3ffa8461352f6e8aa92f9f9b507"
+        "crates/querymt-gpui/src/ui/sidebar.rs": "sha256-v1:1e74290c10bb710a97f383c3a7f68a7185a175db89e5d8510635c8fef1b6fe65"
       },
-      "text": "sha256-v1:d89bc0cc072c68b7161954754c42baa608af2a44940779074ba17ec357a56e48"
+      "text": "sha256-v1:e60d37212848de1c5b011cf0451ac23c8ac3b1d590eb3e0d87c6378234ffa808"
     },
     "row:crates/querymt-gpui/src/ui/start.rs": {
       "dependencies": {
@@ -405,7 +405,7 @@
         "crates/querymt-gpui/src/ui/session_pane.rs": "sha256-v1:aad1a0d411b95a345c78817f1a59fbab0da5826b6e23738560c0b40b4301185a",
         "crates/querymt-gpui/src/ui/text_settings.rs": "sha256-v1:7b246735711b44622d76a09d201b59b76ce66a4a8bc8619f97b1f541315d3e9c"
       },
-      "text": "sha256-v1:e11f8014f2779fb8a1fc05342175ebd81e73ef40a7f25b283fe72022106a29e0"
+      "text": "sha256-v1:dab090dbbc44f857bee7fb9e83312f767317581cdfcb70d4ee2b9aa184687bb8"
     },
     "section:[\"UI shell, pages and the session pane\",\"Find in session\"]": {
       "dependencies": {
