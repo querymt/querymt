@@ -600,7 +600,17 @@ the final status is written, so setup, result capture and a remote child are
 covered); when its child session's run lease is held; or, while it is
 `requested`, when its parent session's run lease is held. A delegation in a
 remote-hosted parent is left to its host. Two processes that load the session
-after the exit close the delegation once.
+after the exit close the delegation once. Its child session is marked resolved,
+as for every other ending.
+
+The event is recorded before the status, so a load that is itself interrupted is
+finished by the next one. A load also records the missing terminal event of a
+delegation that ended without one (its process exited, or the journal could not
+be written, right after the status was).
+
+**Upgrading.** Versions before the delegation lease take none, so a load by this
+version can close a delegation that an older process is still running. Stop older
+QueryMT processes that use the same session database before starting this one.
 
 Known window: only the time before the request is accepted, that is before the
 listener has checked that the request belongs to its profile and has taken the

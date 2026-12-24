@@ -582,7 +582,8 @@ impl WorkspaceManager {
     /// this before they change anything.
     ///
     /// 1. Registration safety: a directory that is not a linked worktree, or
-    ///    is not registered at the managed branch, is not ours to delete.
+    ///    is not registered at the managed branch, is not ours to delete, and
+    ///    a locked registration is Git's to keep.
     /// 2. Content safety: any uncommitted, untracked or ignored file blocks
     ///    removal, unless the full working state is exactly the tree of a
     ///    retained published result.
@@ -605,6 +606,17 @@ impl WorkspaceManager {
                     record.branch
                 )));
             }
+        }
+        // Git keeps a locked registration whatever is asked of it, so the
+        // removal could not be finished.
+        if self
+            .git
+            .registration_locked(common_dir, &record.checkout_path)
+            .await?
+        {
+            return Err(crate::worktree::repo_ops::registration_locked_error(
+                &record.checkout_path,
+            ));
         }
 
         // 2. Content safety.
@@ -1954,6 +1966,14 @@ mod tests {
 
         async fn prune_worktrees(&self, common_dir: &Path, checkout: &Path) -> WorktreeResult<()> {
             self.inner.prune_worktrees(common_dir, checkout).await
+        }
+
+        async fn registration_locked(
+            &self,
+            common_dir: &Path,
+            checkout: &Path,
+        ) -> WorktreeResult<bool> {
+            self.inner.registration_locked(common_dir, checkout).await
         }
 
         async fn checkout_status(

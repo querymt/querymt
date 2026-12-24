@@ -308,6 +308,25 @@ Before a local parent session's actor accepts input, and before its load snapsho
 - **WHEN** the parent session is hosted on a remote node
 - **THEN** its delegations are not closed by the loading process
 
+#### Scenario: Interrupted closure is finished
+- **WHEN** the closing process exits after it recorded the `delegation_failed` event and before it recorded the status
+- **THEN** the next load ends the delegation `failed` and records no second event
+
+#### Scenario: Child session is resolved
+- **WHEN** a delegation with a child session on this node is closed
+- **THEN** the child session is marked resolved
+
+### Requirement: An ended delegation has its terminal event
+A delegation of a local parent session that ended SHALL have a terminal event that matches its status, also when its process exits during shutdown. When the event is missing from the parent's journal and no live process holds the delegation's lease, the next load of the parent SHALL record it once, before the snapshot is served.
+
+#### Scenario: Shutdown cuts off a delegation
+- **WHEN** the agent shuts down and a delegation does not stop within the shutdown grace
+- **THEN** its status is `cancelled` and one `delegation_cancelled` event is recorded
+
+#### Scenario: Event lost after the status
+- **WHEN** a delegation is `cancelled`, its journal holds no terminal event, and its parent session is loaded twice
+- **THEN** the journal holds exactly one `delegation_cancelled` event for it
+
 ### Requirement: Delegations run by a live process are left open
 A `requested` or `running` delegation that a live process runs SHALL keep its status, and no event SHALL be recorded for it when its parent session is loaded. A delegation counts as run when this process executes it; when a live process holds its delegation lease (held by the process that executes it from accepting the request until its final status is recorded); when its child session's run lease is held; or, while it is `requested`, when its parent session's run lease is held.
 

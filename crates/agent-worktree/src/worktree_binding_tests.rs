@@ -2059,6 +2059,108 @@ async fn crash_after_owner_binding_is_recovered_without_duplicate_owners() {
     assert_eq!(reloaded.cwd.as_deref(), Some(bound_cwd.as_path()));
 }
 
+/// A pending fork of a local source, as left by an attempt that ended before
+/// publication: the store row and its intent. Returns the fork's id.
+async fn pending_fork(fx: &WorktreeFixture) -> (String, rt::session::store::PendingForkIsolation) {
+    let source = fx
+        .materializer
+        .prepare_new_session(NewSessionRequest::new(fx.repo.path().to_path_buf()))
+        .await
+        .unwrap();
+    let source_id = source.session_id.clone();
+    let source_cwd = source.cwd.clone().unwrap();
+    drop(source);
+    seed_history(fx.storage.as_ref(), &source_id, &["msg-1"]).await;
+    let intent = rt::session::store::PendingForkIsolation {
+        source_session_id: source_id.clone(),
+        source_cwd,
+        options: querymt_agent_services::worktree::SessionCreationOptions::isolated_worktree(
+            querymt_agent_services::worktree::BaselineMode::CurrentWorkingTree,
+        )
+        .to_workspace_options(),
+        handoff_workspace_id: None,
+    };
+    let fork_id = fx
+        .storage
+        .fork_session_with_isolation_intent(
+            &source_id,
+            "msg-1",
+            rt::session::domain::ForkOrigin::User,
+            Some(intent.clone()),
+        )
+        .await
+        .unwrap();
+    (fork_id, intent)
+}
+
+/// The placement of a committed fork holds the checkout until the kernel has
+/// published the fork, on the first attempt and on a recovery that reuses the
+/// bound workspace.
+#[tokio::test]
+async fn commit_fork_holds_the_checkout_until_publication() {
+    use querymt_agent_kernel::extension::{ForkPlan, SessionPlacement as _};
+    use querymt_agent_services::worktree::gate::CheckoutActivityLease;
+
+    let fx = worktree_fixture(true).await;
+    let (fork_id, intent) = pending_fork(&fx).await;
+    let placement = crate::placement::WorktreePlacement::new(fx.service.clone(), &fx.config);
+    for attempt in ["allocated", "reused"] {
+        let placed = placement
+            .commit_fork(ForkPlan::new(intent.clone(), intent.clone()), &fork_id)
+            .await
+            .expect("the fork is placed");
+        let checkout = fx
+            .service
+            .registry()
+            .get_workspace_by_session(&fork_id)
+            .await
+            .unwrap()
+            .expect("the fork owns a workspace")
+            .checkout_path;
+        let exclusive = || CheckoutActivityLease::acquire(fx.storage_root.path(), &checkout, true);
+        assert!(exclusive().is_err(), "{attempt}: the placement holds it");
+        drop(placed);
+        assert!(exclusive().is_ok(), "{attempt}: released with it");
+    }
+}
+
+/// A collection that removed the untouched workspace of an interrupted fork
+/// does not strand the fork: recovery gives it a fresh one.
+#[tokio::test]
+async fn pending_fork_whose_workspace_was_removed_is_recovered() {
+    use querymt_agent_services::worktree::WorkspaceLifecycle;
+
+    let fx = worktree_fixture(true).await;
+    let (fork_id, intent) = pending_fork(&fx).await;
+    let (binding, lease) = fx
+        .service
+        .recover_fork_isolation(&fork_id, &intent)
+        .await
+        .unwrap();
+    drop(lease);
+    let first = binding.record;
+    let manager = fx.service.manager();
+    let archived = manager.archive(&first).await.unwrap();
+    manager.remove(&archived).await.unwrap();
+
+    fx.materializer
+        .recover_pending_fork(&fork_id)
+        .await
+        .expect("the fork recovers with a fresh workspace");
+
+    let registry = fx.service.registry();
+    let owned = registry
+        .get_workspace_by_session(&fork_id)
+        .await
+        .unwrap()
+        .expect("the fork owns a workspace");
+    assert_ne!(owned.id, first.id);
+    assert_eq!(owned.lifecycle, WorkspaceLifecycle::Ready);
+    let old = registry.get_workspace(&first.id).await.unwrap().unwrap();
+    assert_eq!(old.lifecycle, WorkspaceLifecycle::Removed);
+    assert_eq!(old.ownership.owner_session_id, None);
+}
+
 /// Full retry path after a compensated failure: the failed attempt's
 /// workspace stays retained and unowned, recovery allocates a fresh
 /// workspace for the same fork session (single owner), and the source

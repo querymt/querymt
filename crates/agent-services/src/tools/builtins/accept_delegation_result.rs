@@ -82,7 +82,7 @@ fn describe(outcome: &IntegrationOutcome) -> (String, bool) {
         ),
         IntegrationOutcome::NoChanges => (
             "Nothing to integrate: the current branch already contains this result's whole \
-             delta, or the delegate made no changes. Nothing was changed."
+             delta, or the delegate made no changes. No commit was created."
                 .to_string(),
             true,
         ),
@@ -281,33 +281,29 @@ impl ToolTrait for AcceptDelegationResultTool {
         } else {
             text
         };
-        // Once the result is on the branch, the worktree has no more work:
-        // retire it as `[agent.workspace] after_accept` configures.
-        let commit = match &outcome {
-            IntegrationOutcome::Integrated(done) => Some(done.commit.as_str()),
-            IntegrationOutcome::AlreadyIntegrated { commit } => Some(commit.as_str()),
-            _ => None,
+        // Once the branch holds the result, whether this acceptance put it
+        // there or not, the worktree has no more work: retire it as
+        // `[agent.workspace] after_accept` configures.
+        let (integrated, commit) = match &outcome {
+            IntegrationOutcome::Integrated(done) => (true, Some(done.commit.as_str())),
+            IntegrationOutcome::AlreadyIntegrated { commit } => (true, Some(commit.as_str())),
+            IntegrationOutcome::NoChanges => (true, None),
+            _ => (false, None),
         };
         let owner = context
             .extensions()
             .get::<Arc<OwnerHostSlot>>()
             .and_then(|slot| slot.host());
-        let integrated = matches!(
-            outcome,
-            IntegrationOutcome::Integrated(_)
-                | IntegrationOutcome::AlreadyIntegrated { .. }
-                | IntegrationOutcome::NoChanges
-        );
         let collecting_owner = owner.clone();
-        let retired = match (commit, owner) {
-            (None, _) => RetireOutcome::Kept,
-            (Some(commit), Some(host)) => {
+        let retired = match (integrated, owner) {
+            (false, _) => RetireOutcome::Kept,
+            (true, Some(host)) => {
                 WorktreeOps::new(service.clone())
                     .retire_accepted(&*host, delegation_id, commit, Some(context.session_id()))
                     .await
             }
             // The session layer is needed to stop the worktree's session.
-            (Some(_), None) => without_owner(service.after_accept(), delegation_id),
+            (true, None) => without_owner(service.after_accept(), delegation_id),
         };
         let text = match retired {
             RetireOutcome::Kept | RetireOutcome::AlreadyRetired => text,

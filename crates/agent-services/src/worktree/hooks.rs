@@ -34,6 +34,7 @@ use crate::process::ProcessTree;
 use crate::worktree::error::{WorktreeError, WorktreeResult};
 use crate::worktree::integrate::{AppliedIntegration, Refusal, Stop};
 use crate::worktree::repo_ops::{hooks_dir, native_err, open_acceptance_checkout, parse_oid};
+use gix::bstr::BString;
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
@@ -62,14 +63,14 @@ pub struct HookRequest {
     pub merged_tree: String,
     /// Initial message of every commit to create, in order, as handed to
     /// `prepare-commit-msg`. `pre-commit` runs once; the message hooks run
-    /// once per entry.
-    pub messages: Vec<String>,
+    /// once per entry. Bytes: a kept commit's message need not be UTF-8.
+    pub messages: Vec<BString>,
 }
 
 impl HookRequest {
     /// A request for one commit with `message`.
     pub fn for_applied(applied: &AppliedIntegration, message: impl Into<String>) -> Self {
-        Self::with_messages(applied, vec![message.into()])
+        Self::with_messages(applied, vec![BString::from(message.into())])
     }
 
     /// A request for the commits `applied` planned, one message each.
@@ -83,7 +84,7 @@ impl HookRequest {
         Self::with_messages(applied, messages)
     }
 
-    fn with_messages(applied: &AppliedIntegration, messages: Vec<String>) -> Self {
+    fn with_messages(applied: &AppliedIntegration, messages: Vec<BString>) -> Self {
         Self {
             checkout: applied.prepared.checkout.clone(),
             operation_id: applied.operation_id.clone(),
@@ -168,7 +169,7 @@ struct HookPlan {
     checkout: PathBuf,
     hooks: Vec<PlannedHook>,
     /// Initial message of each commit; empty for the `post-commit` plan.
-    messages: Vec<String>,
+    messages: Vec<BString>,
     private_index: PathBuf,
     /// Whether hooks see `private_index` as `GIT_INDEX_FILE`; `post-commit`
     /// runs against the real index and gets none.
@@ -388,7 +389,7 @@ async fn run_planned(
         }
     }
     for initial in &plan.messages {
-        tokio::fs::write(&plan.message_file, initial.as_bytes()).await?;
+        tokio::fs::write(&plan.message_file, initial.as_slice()).await?;
         for hook in plan.hooks.iter().filter(|hook| hook.name != PRE_COMMIT) {
             let args: Vec<OsString> = match hook.name {
                 PREPARE_COMMIT_MSG => vec![plan.message_file.clone().into(), "message".into()],

@@ -31,6 +31,7 @@ use crate::worktree::hooks::{HookOutcome, HookRequest, HookedIntegration};
 use crate::worktree::identity::resolve_repository;
 use crate::worktree::protect::IndexLock;
 use crate::worktree::service::WorkspaceService;
+use gix::bstr::BString;
 use std::path::{Path, PathBuf};
 
 /// How a result reaches the target branch.
@@ -69,8 +70,12 @@ pub struct PlannedCommit {
     /// Tree of the commit as merged onto the target. The last planned
     /// commit's tree is the integration's merged tree.
     pub tree: String,
-    /// Full message, trailers included.
-    pub message: String,
+    /// Full message, trailers included. A kept delegate commit's own bytes,
+    /// which are in `encoding` and need not be UTF-8.
+    pub message: BString,
+    /// The `encoding` header of a kept delegate commit: how its message and
+    /// author name are to be read.
+    pub encoding: Option<BString>,
     /// Author of a kept delegate commit; `None` uses the configured author.
     pub author: Option<gix::actor::Signature>,
 }

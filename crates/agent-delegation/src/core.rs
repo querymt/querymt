@@ -613,6 +613,7 @@ impl DelegationOrchestrator {
         let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(1);
         for (delegation_id, entry) in active {
             let ActiveDelegation {
+                parent_session_id,
                 mut handle,
                 progress,
                 activity,
@@ -623,7 +624,7 @@ impl DelegationOrchestrator {
                 .await
                 .is_err();
             handle.abort();
-            if self
+            match self
                 .store
                 .transition_delegation_status(
                     &delegation_id,
@@ -631,15 +632,30 @@ impl DelegationOrchestrator {
                     DelegationStatus::Cancelled,
                 )
                 .await
-                .is_err()
             {
-                warn!(
+                // Shutdown claimed the status, so the task reports nothing.
+                Ok(true) => {
+                    let note = self.stale_workspace_note(&delegation_id, None).await;
+                    report_terminal(
+                        &self.event_sink,
+                        &parent_session_id,
+                        AgentEventKind::DelegationCancelled {
+                            delegation_id: delegation_id.clone(),
+                            reason: Some(format!(
+                                "The agent shut down while this delegation was running.{note}"
+                            )),
+                        },
+                    )
+                    .await;
+                }
+                Ok(false) => {}
+                Err(_) => warn!(
                     "Failed to persist cancellation for delegation {} during shutdown",
                     delegation_id
-                );
+                ),
             }
             // The aborted task let go of its share; this one goes after the
-            // status write (DEV-33).
+            // status write and its event (DEV-33).
             drop(lease);
             let store = self.store.clone();
             // Owner finalization must not extend shutdown's execution grace
@@ -707,12 +723,15 @@ impl DelegationOrchestrator {
             .await
         {
             Ok(true) => {
-                self.event_sink.session_stream(parent_session_id).emit(
+                report_terminal(
+                    &self.event_sink,
+                    parent_session_id,
                     AgentEventKind::DelegationFailed {
                         delegation_id: delegation.public_id.clone(),
                         error: error_message.to_string(),
                     },
-                );
+                )
+                .await;
             }
             Ok(false) => {}
             Err(_) => warn!("Failed to persist delegation claim failure"),
@@ -1167,6 +1186,9 @@ impl DelegationOrchestrator {
     /// session id is the one the parent's journal links to the delegation; a
     /// delegation with no recorded child has no child lease to hold.
     ///
+    /// An ended delegation whose terminal event never reached the journal
+    /// gets it here, so its parent does not show it as unfinished forever.
+    ///
     /// Best-effort, like run reconciliation: nothing here fails a session
     /// load, and a delegation that cannot be judged is left alone.
     pub(crate) async fn close_exited_delegations(
@@ -1186,24 +1208,18 @@ impl DelegationOrchestrator {
         if self.shutting_down.load(Ordering::Acquire) {
             return;
         }
-        // One query on a load without open delegations: the bookmark and the
-        // journal are read only when there is something to judge.
-        let open = match self.store.list_delegations(parent_session_id).await {
-            Ok(delegations) => delegations
-                .into_iter()
-                .filter(|d| {
-                    matches!(
-                        d.status,
-                        DelegationStatus::Requested | DelegationStatus::Running
-                    )
-                })
-                .collect::<Vec<_>>(),
-            Err(error) => {
-                warn!("closing delegations skipped for {parent_session_id}: {error}");
-                return;
-            }
-        };
-        if open.is_empty() {
+        // Two queries at most on a load with nothing to close: the bookmark
+        // and the journal are read only when there is something to judge.
+        let (open, ended): (Vec<_>, Vec<_>) =
+            match self.store.list_delegations(parent_session_id).await {
+                Ok(delegations) => delegations.into_iter().partition(|d| is_open(d.status)),
+                Err(error) => {
+                    warn!("closing delegations skipped for {parent_session_id}: {error}");
+                    return;
+                }
+            };
+        let unreported = self.without_terminal_event(parent_session_id, ended).await;
+        if open.is_empty() && unreported.is_empty() {
             return;
         }
         // A remote-hosted parent is closed by its host.
@@ -1254,12 +1270,14 @@ impl DelegationOrchestrator {
                 stale.retain(|d| d.status != DelegationStatus::Requested);
             }
         }
+        for delegation in unreported {
+            if !self.executes(&delegation.public_id).await {
+                stale.push(delegation);
+            }
+        }
         if stale.is_empty() {
             return;
         }
-        let Some(delegator) = self.root.upgrade() else {
-            return;
-        };
         let events = match self
             .event_sink
             .journal()
@@ -1289,12 +1307,20 @@ impl DelegationOrchestrator {
             .into_iter()
             .map(querymt_agent_core::events::AgentEvent::from)
             .collect::<Vec<_>>();
+        // An ended delegation the journal never requested is not missing its
+        // end there.
+        stale.retain(|d| {
+            is_open(d.status)
+                || events.iter().any(|event| {
+                    matches!(&event.kind, AgentEventKind::DelegationRequested { delegation, .. }
+                        if delegation.public_id == d.public_id)
+                })
+        });
         let children = querymt_agent_services::control::delegation_notifications::delegation_updates_from_events(&events)
             .into_iter()
             .filter_map(|update| Some((update.delegation_id, update.child_session_id?)))
             .collect::<HashMap<_, _>>();
 
-        let mut closed = false;
         for delegation in stale {
             // Held until the status change is done, so a run that starts
             // meanwhile finds the lease busy rather than a closed delegation.
@@ -1339,53 +1365,181 @@ impl DelegationOrchestrator {
             if self.executes(&delegation.public_id).await {
                 continue;
             }
-            // Only from the status judged: a `requested` delegation the
-            // listener claims meanwhile is `running` and runs, so it must
-            // not be failed under it (`fail_delegation` would also try
-            // `running`). Losing the swap means another path ended it or
-            // this process runs it: nothing is reported.
+            if !self
+                .record_exited(parent_session_id, &delegation, &note)
+                .await
+            {
+                continue;
+            }
+            if let Some(child) = children.get(&delegation.public_id) {
+                self.resolve_exited_child(&delegation, child).await;
+            }
+        }
+    }
+
+    /// Those of the ended `delegations` whose terminal event the parent's
+    /// journal does not hold.
+    async fn without_terminal_event(
+        &self,
+        parent_session_id: &str,
+        mut delegations: Vec<Delegation>,
+    ) -> Vec<Delegation> {
+        let ids = delegations
+            .iter()
+            .map(|d| d.public_id.clone())
+            .collect::<Vec<_>>();
+        match self
+            .event_sink
+            .journal()
+            .load_delegation_terminals(parent_session_id, &ids)
+            .await
+        {
+            Ok(events) => {
+                let reported = events
+                    .iter()
+                    .filter_map(|event| terminal_of(&event.kind).map(|(id, _)| id))
+                    .collect::<std::collections::HashSet<_>>();
+                delegations.retain(|d| !reported.contains(d.public_id.as_str()));
+                delegations
+            }
+            Err(error) => {
+                warn!("ended delegations of {parent_session_id} not checked: {error}");
+                Vec::new()
+            }
+        }
+    }
+
+    /// Records the end of a delegation nobody runs, under its lease: the
+    /// terminal event first, then the status. A step that fails leaves the
+    /// delegation to the next load, which finds an event already recorded and
+    /// does not record a second one. Returns whether the end is recorded.
+    async fn record_exited(
+        &self,
+        parent_session_id: &str,
+        judged: &Delegation,
+        note: &str,
+    ) -> bool {
+        let id = &judged.public_id;
+        let status = match self.store.get_delegation(id).await {
+            Ok(Some(current)) => current.status,
+            Ok(None) => return false,
+            Err(error) => {
+                warn!("delegation {id} left as it is: {error}");
+                return false;
+            }
+        };
+        // Claimed since it was judged: it runs.
+        if is_open(status) && status != judged.status {
+            return false;
+        }
+        // An event this process has queued counts as recorded.
+        self.event_sink
+            .session_stream(parent_session_id)
+            .flush()
+            .await;
+        let recorded = match self
+            .event_sink
+            .journal()
+            .load_delegation_terminals(parent_session_id, std::slice::from_ref(id))
+            .await
+        {
+            Ok(events) => events
+                .last()
+                .and_then(|event| terminal_of(&event.kind).map(|(_, end)| end)),
+            Err(error) => {
+                warn!("delegation {id} left as it is: journal read failed: {error}");
+                return false;
+            }
+        };
+        let end = match recorded {
+            Some(end) => end,
+            None => {
+                let delegation_id = id.clone();
+                let kind = match status {
+                    DelegationStatus::Requested | DelegationStatus::Running => {
+                        AgentEventKind::DelegationFailed {
+                            delegation_id,
+                            error: format!(
+                                "The process running this delegation exited before it finished.{note}"
+                            ),
+                        }
+                    }
+                    DelegationStatus::Failed => AgentEventKind::DelegationFailed {
+                        delegation_id,
+                        error: format!(
+                            "The delegation failed, but its reason was not recorded.{note}"
+                        ),
+                    },
+                    DelegationStatus::Cancelled => AgentEventKind::DelegationCancelled {
+                        delegation_id,
+                        reason: Some(format!(
+                            "The end of this delegation was recorded late.{note}"
+                        )),
+                    },
+                    DelegationStatus::Complete => AgentEventKind::DelegationCompleted {
+                        delegation_id,
+                        result: Some(
+                            "The delegation completed, but its summary was not recorded."
+                                .to_string(),
+                        ),
+                    },
+                };
+                let end = terminal_of(&kind).map_or(DelegationStatus::Failed, |(_, end)| end);
+                if let Err(error) = self.event_sink.emit_durable(parent_session_id, kind).await {
+                    warn!("delegation {id} left as it is: event write failed: {error}");
+                    return false;
+                }
+                end
+            }
+        };
+        if is_open(status) {
             match self
                 .store
-                .transition_delegation_status(
-                    &delegation.public_id,
-                    delegation.status,
-                    DelegationStatus::Failed,
-                )
+                .transition_delegation_status(id, status, end)
                 .await
             {
                 Ok(true) => {}
-                Ok(false) => continue,
+                Ok(false) => return false,
                 Err(error) => {
-                    warn!(
-                        "delegation {} left open: status change failed: {error}",
-                        delegation.public_id
-                    );
-                    continue;
+                    warn!("delegation {id} left open: status change failed: {error}");
+                    return false;
                 }
             }
-            warn!(
-                "delegation {} of session {parent_session_id} closed: the process running it exited",
-                delegation.public_id
-            );
-            emit_delegation_event(
-                &delegator,
-                parent_session_id,
-                AgentEventKind::DelegationFailed {
-                    delegation_id: delegation.public_id.clone(),
-                    error: format!(
-                        "The process running this delegation exited before it finished.{note}"
-                    ),
-                },
-            );
-            closed = true;
         }
-        if closed {
-            // The event was only queued: the snapshot about to be served
-            // must contain it.
-            self.event_sink
-                .session_stream(parent_session_id)
-                .flush()
+        warn!("delegation {id} of session {parent_session_id} closed: nothing runs it");
+        true
+    }
+
+    /// Marks the child session of a closed delegation resolved, as every
+    /// other ending does. A remote owner is not waited for: it must not hold
+    /// up the load of the parent.
+    async fn resolve_exited_child(&self, delegation: &Delegation, child_session_id: &str) {
+        let Some(root) = self.root.upgrade() else {
+            return;
+        };
+        let member = self
+            .roster
+            .snapshot()
+            .get(&delegation.target_agent_id)
+            .cloned();
+        let Some(target) = member.and_then(|member| self.roster.resolve(&member).ok()) else {
+            warn!(
+                "child session {child_session_id} stays open: agent '{}' is not available",
+                delegation.target_agent_id
+            );
+            return;
+        };
+        let child_session_id = child_session_id.to_owned();
+        let delegation_id = delegation.public_id.clone();
+        let remote = matches!(target, MemberAgent::Remote(_));
+        let resolve = async move {
+            resolve_terminal_delegate_attempt(&root, &target, &child_session_id, &delegation_id)
                 .await;
+        };
+        if remote {
+            tokio::spawn(resolve.in_current_span());
+        } else {
+            resolve.await;
         }
     }
 
@@ -1992,14 +2146,15 @@ async fn complete_delegation(
         )
         .await;
     }
-    emit_delegation_event(
-        &ctx.delegator,
+    report_terminal(
+        &ctx.delegator.config.event_sink,
         parent_session_id,
         AgentEventKind::DelegationCompleted {
             delegation_id: delegation_id.to_owned(),
             result: Some(summary),
         },
-    );
+    )
+    .await;
 }
 
 /// Reports a stopped delegation: stops its child's turn, claims `Cancelled`,
@@ -2111,14 +2266,15 @@ async fn cancel_delegation(
         (Some(reason), note) => Some(format!("{reason}. {note}")),
         (None, note) => Some(note.to_string()),
     };
-    emit_delegation_event(
-        &ctx.delegator,
+    report_terminal(
+        &ctx.delegator.config.event_sink,
         parent_session_id,
         AgentEventKind::DelegationCancelled {
             delegation_id: delegation_id.to_owned(),
             reason,
         },
-    );
+    )
+    .await;
     // Surface where the cancelled delegate's files remain recoverable;
     // nothing is integrated.
     if !retention.is_empty() {
@@ -4057,14 +4213,48 @@ async fn fail_delegation_unboxed(ctx: DelegationFailureContext<'_>, error_messag
         failure_message = format!("{failure_message}\n\n{}", hook_contexts.join("\n\n"));
     }
 
-    emit_delegation_event(
-        ctx.delegator,
+    report_terminal(
+        &ctx.delegator.config.event_sink,
         ctx.parent_session_id,
         AgentEventKind::DelegationFailed {
             delegation_id: ctx.delegation_id.to_string(),
-            error: failure_message.clone(),
+            error: failure_message,
         },
-    );
+    )
+    .await;
+}
+
+/// Records the terminal event of a delegation and waits until the journal has
+/// it: the delegation's lease, which the caller holds, must not be released
+/// before, or a load elsewhere takes the event for lost and records another.
+/// A failed write is repaired by the next load of the parent session.
+async fn report_terminal(event_sink: &EventSink, parent_session_id: &str, kind: AgentEventKind) {
+    if let Err(error) = event_sink.emit_durable(parent_session_id, kind).await {
+        warn!("the end of a delegation of {parent_session_id} was not recorded: {error}");
+    }
+}
+
+/// The delegation a terminal event ends, and the status it reports.
+fn terminal_of(kind: &AgentEventKind) -> Option<(&str, DelegationStatus)> {
+    match kind {
+        AgentEventKind::DelegationCompleted { delegation_id, .. } => {
+            Some((delegation_id, DelegationStatus::Complete))
+        }
+        AgentEventKind::DelegationFailed { delegation_id, .. } => {
+            Some((delegation_id, DelegationStatus::Failed))
+        }
+        AgentEventKind::DelegationCancelled { delegation_id, .. } => {
+            Some((delegation_id, DelegationStatus::Cancelled))
+        }
+        _ => None,
+    }
+}
+
+fn is_open(status: DelegationStatus) -> bool {
+    matches!(
+        status,
+        DelegationStatus::Requested | DelegationStatus::Running
+    )
 }
 
 fn emit_delegation_event(

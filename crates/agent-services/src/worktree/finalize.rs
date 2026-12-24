@@ -353,7 +353,7 @@ fn stage(
         && messages
             .iter()
             .zip(chain.planned)
-            .all(|(hooked, planned)| *hooked == clean_message(planned.message.as_bytes()));
+            .all(|(hooked, planned)| *hooked == clean_message(&planned.message));
     let (commits, fast_forward) = match chain.fast_forward_to {
         Some(captured) if unchanged_by_hooks => {
             (kept_chain(repo, captured, chain.planned.len())?, true)
@@ -414,7 +414,7 @@ fn kept_chain(
 }
 
 /// Write the commit objects as a chain on `head`: kept delegate commits keep
-/// their author, the committer is the configured identity. The last commit
+/// their author and encoding, the committer is the configured identity. The last commit
 /// holds `final_tree`, which is what the hooks left staged.
 fn write_chain(
     repo: &gix::Repository,
@@ -456,7 +456,7 @@ fn write_chain(
                 parents: vec![parent].into(),
                 author,
                 committer: identity("committer", repo.committer())?,
-                encoding: None,
+                encoding: planned.encoding.clone(),
                 message: message.clone().into(),
                 extra_headers: Default::default(),
             })
@@ -1037,6 +1037,74 @@ mod tests {
         );
         assert_untouched(root, base);
         assert_eq!(ref_target(root, RECORD), Some(base));
+    }
+
+    /// A kept commit that is not UTF-8 is written with its own bytes and
+    /// `encoding` header, so Git still reads its message and author.
+    #[tokio::test]
+    async fn a_kept_commit_keeps_its_bytes_and_encoding() {
+        use crate::worktree::integrate::{History, PrepareOutcome, PrepareRequest};
+        let (dir, base, result) = fixture();
+        let root = dir.path();
+        let kept = {
+            let repo = gix::open(root).unwrap();
+            let source = repo.find_commit(result).unwrap();
+            let mut author = source.author().unwrap().to_owned().unwrap();
+            author.name = b"J\xf6rg".into();
+            repo.write_object(&gix::objs::Commit {
+                tree: source.tree_id().unwrap().detach(),
+                parents: vec![base].into(),
+                author: author.clone(),
+                committer: author,
+                encoding: Some("ISO-8859-1".into()),
+                message: b"caf\xe9\n".into(),
+                extra_headers: Default::default(),
+            })
+            .unwrap()
+            .detach()
+        };
+        let outcome = crate::worktree::prepare::prepare_blocking(&PrepareRequest {
+            checkout: root.to_path_buf(),
+            baseline_commit: base.to_string(),
+            result_commit: kept.to_string(),
+            source_head: None,
+            history: History::Commits,
+            captured_head: Some(kept.to_string()),
+            message: "remainder\n".into(),
+            trailers: "QueryMT-Result: r\n".into(),
+        })
+        .unwrap();
+        let PrepareOutcome::Ready(mut prepared) = outcome else {
+            panic!("expected a prepared integration, got {outcome:?}");
+        };
+        // Written, not fast-forwarded: as on a branch that moved.
+        prepared.fast_forward_to = None;
+        let applied = applied(apply_blocking(prepared).unwrap());
+        let HookOutcome::Passed(hooked) = run_hooks(HookRequest::planned(&applied), HOOK_TIMEOUT)
+            .await
+            .unwrap()
+        else {
+            panic!("no hooks are installed");
+        };
+
+        let done = integrated(
+            finalize_blocking(FinalizeRequest {
+                applied,
+                hooked,
+                integration_ref: RECORD.to_string(),
+                fault: None,
+            })
+            .unwrap(),
+        );
+
+        let repo = gix::open(root).unwrap();
+        let object = repo
+            .find_commit(done.commit.parse::<ObjectId>().unwrap())
+            .unwrap();
+        let commit = object.decode().unwrap();
+        assert_eq!(commit.message, b"caf\xe9\n\nQueryMT-Result: r\n".as_bstr());
+        assert_eq!(commit.encoding, Some(b"ISO-8859-1".as_bstr()));
+        assert_eq!(commit.author().unwrap().name, b"J\xf6rg".as_bstr());
     }
 
     #[test]

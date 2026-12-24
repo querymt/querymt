@@ -1381,6 +1381,14 @@ mod tests {
             self.inner.prune_worktrees(common_dir, checkout).await
         }
 
+        async fn registration_locked(
+            &self,
+            common_dir: &Path,
+            checkout: &Path,
+        ) -> WorktreeResult<bool> {
+            self.inner.registration_locked(common_dir, checkout).await
+        }
+
         async fn checkout_status(
             &self,
             checkout: &Path,

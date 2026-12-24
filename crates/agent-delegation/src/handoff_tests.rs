@@ -1990,6 +1990,63 @@ async fn accept_removes_the_worktree_under_a_loaded_reviewer() {
     );
 }
 
+/// A result the branch already holds (merged by hand here) retires the
+/// worktree like one the acceptance committed, as a merge does.
+#[tokio::test]
+async fn accept_without_changes_retires_the_worktree() {
+    use querymt_agent_core::config::workspace::AfterAccept;
+    use querymt_agent_services::tools::Tool as _;
+
+    let h = TestHarness::new_with_workspace(DelegateBehavior::AlwaysOk).await;
+    let repo = fixture_repo_with_index(&h);
+    let (d1, w) = coder_done(&h).await;
+    let (_d2, terminal) = delegate(
+        &h,
+        "agent1",
+        DelegationIsolation::Isolated,
+        Some(&d1.public_id),
+    )
+    .await;
+    let result = suggested_commit(&terminal.completed(), &d1.public_id);
+    std::fs::write(repo.join("coder.txt"), "A").unwrap();
+    git(&repo, &["add", "coder.txt"]);
+    git(&repo, &["commit", "-q", "--no-verify", "-m", "by hand"]);
+    let head = git(&repo, &["rev-parse", "HEAD"]);
+
+    let shared = service(&h);
+    let removing = Arc::new(
+        querymt_agent_services::worktree::WorkspaceService::new(
+            shared.ops().clone(),
+            shared.registry().clone(),
+            shared.storage_root(),
+        )
+        .with_after_accept(AfterAccept::Remove),
+    );
+    let context = querymt_agent_services::tools::context_impl::AgentToolContext::new(
+        h.env.session_id.clone(),
+        Some(repo.clone()),
+        None,
+    )
+    .with_extensions(tool_state(removing, Some(h.delegator.clone())))
+    .with_session_store(h.config.provider.history_store());
+    let outcome = querymt_agent_services::tools::builtins::AcceptDelegationResultTool::new()
+        .call(
+            serde_json::json!({ "delegation_id": d1.public_id, "result_commit": result }),
+            &context,
+        )
+        .await
+        .expect("the tool runs")
+        .iter()
+        .filter_map(|part| part.as_text())
+        .collect::<Vec<_>>()
+        .join("\n");
+
+    assert!(outcome.contains("Nothing to integrate"), "{outcome}");
+    assert!(outcome.contains("The worktree was removed"), "{outcome}");
+    assert!(!w.checkout_path.exists(), "the checkout is removed");
+    assert_eq!(git(&repo, &["rev-parse", "HEAD"]), head);
+}
+
 /// What the extensions of a runtime register for its tools
 /// (`AgentRuntimeBuilder::tool_state`): the workspace service, and the
 /// session layer when `owner` is given.

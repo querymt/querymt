@@ -395,7 +395,7 @@ cannot drift between surfaces. Existing ACP JSON shapes are unchanged.
     let merged = worktrees
         .merge(
             WorkspaceTarget::Session(owner),
-            MergeOptions { commit: None, follow_up: Some(FollowUp::Archive) },
+            MergeOptions { follow_up: Some(FollowUp::Archive), ..Default::default() },
         )
         .await?;
     ```
@@ -1145,7 +1145,8 @@ runtime code, not a prompt:
 - A refusal or conflict is final for that result. Delegate the underlying change
   again from the current state rather than patching by hand.
 - After a successful acceptance (or one that finds the result already
-  integrated), `[agent.workspace] after_accept` retires the worktree: `keep`
+  integrated, or the branch already holding all of it), `[agent.workspace]
+  after_accept` retires the worktree: `keep`
   (default) leaves it, `archive` archives it, `remove` archives it and removes
   the checkout. It is the same step as `/worktree merge --archive` /
   `--remove`: the idle delegate session that owns the worktree is unloaded
@@ -1165,7 +1166,8 @@ date). The committer is the repository's configured identity. A final commit
 holds whatever the delegate left uncommitted (the objective's message, as a squash
 would use); it is omitted when the worktree was clean. Every kept commit message
 gets the four `QueryMT-*` trailers, appended to its own trailer block (such as
-`Signed-off-by:`) when it ends with one. A result that has no recorded captured head,
+`Signed-off-by:`) when it ends with one. A message that is not UTF-8 keeps its
+bytes and its commit's `encoding` header. A result that has no recorded captured head,
 or no commits after the baseline, makes just that single commit.
 
 Use it when the delegate's commits must stay separate, for example a rename-only
@@ -1573,7 +1575,7 @@ the removal refusals.
 | `unpreserved_content` | The checkout holds content no retained result preserves |
 | `unpreserved_commits` | The branch holds commits no retained result preserves |
 | `check_failed` | A check could not be completed (no source checkout found, an unreadable ref or object, a storage root with no usable service, a ref that moved); `detail` has the error and nothing was changed |
-| `refused` | Any other refusal of the archive or removal, where `detail` starts with its code; or a missing checkout that could not be reconciled (its Git registration could not be pruned, or the record changed meanwhile), where `detail` says which |
+| `refused` | Any other refusal of the archive or removal, where `detail` starts with its code; or a missing checkout that could not be reconciled (its Git registration is locked with `git worktree lock` or could not be pruned, or the record changed meanwhile), where `detail` says which |
 
 A refusal code outside the set above shows as `refused`, with the code in
 `detail` (`<code>: <message>`).

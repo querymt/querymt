@@ -6,11 +6,14 @@
 //! that work may be discarded.
 
 use crate::worktree::integrate::{IntegrationRecord, Stop, integration_target};
+use crate::worktree::lock::with_admin_lock;
 use crate::worktree::ops::{
     FollowUpOutcome, OwnerHost, WorktreeOpError, WorktreeOps, WorktreeRemoveResponse,
 };
+use crate::worktree::repo_ops::registration_locked_error;
 use crate::worktree::{
-    WorkspaceLifecycle, WorkspaceRecord, baseline_ref_for, resolve_repository, validate_ref_name,
+    WorkspaceLifecycle, WorkspaceRecord, WorktreeError, baseline_ref_for, resolve_repository,
+    validate_ref_name,
 };
 use querymt_agent_core::events::ArchiveMerge;
 use serde::{Deserialize, Serialize};
@@ -545,42 +548,50 @@ impl WorktreeOps {
     }
 
     /// Prune the registration of a checkout that no longer exists and mark
-    /// the record `removed`. The branch and the refs stay.
+    /// the record `removed`. The branch and the refs stay. A registration
+    /// Git keeps (it is locked) keeps the record as it is: the checkout may
+    /// come back, and its workspace with it.
     async fn reconcile_missing(&self, record: &WorkspaceRecord, dry_run: bool) -> WorktreeGcEntry {
         use WorkspaceLifecycle as L;
-        let mut reconciled = entry(record, L::Removed, WorktreeGcAction::Reconciled);
-        reconciled.retained_refs = self.retained_refs(record).await;
-        if dry_run {
-            return reconciled;
-        }
         let service = self.service();
+        let ops = service.ops();
         let common_dir = &record.repository.common_dir;
-        if let Err(err) = service
-            .ops()
-            .prune_worktrees(common_dir, &record.checkout_path)
-            .await
-        {
-            return kept(
+        let checkout = &record.checkout_path;
+        let refused = |detail: String| {
+            kept(
                 record,
                 record.lifecycle,
                 WorktreeGcReason::Refused,
-                Some(format!("could not prune the Git registration: {err}")),
-            );
+                Some(detail),
+            )
+        };
+        let mut reconciled = entry(record, L::Removed, WorktreeGcAction::Reconciled);
+        reconciled.retained_refs = self.retained_refs(record).await;
+        if dry_run {
+            return match ops.registration_locked(common_dir, checkout).await {
+                Ok(false) => reconciled,
+                Ok(true) => refused(could_not_prune(&registration_locked_error(checkout))),
+                Err(err) => check_failed(record, err.to_string()),
+            };
         }
         let registry = service.registry();
-        let moved = registry
-            .transition_lifecycle(&record.id, record.lifecycle, L::Removed)
-            .await;
-        match moved {
-            Ok(true) => {}
-            Ok(false) => {
-                return kept(
-                    record,
-                    record.lifecycle,
-                    WorktreeGcReason::Refused,
-                    Some("the workspace changed while it was being reconciled".to_owned()),
-                );
+        // Like every change of a repository's worktrees, under its
+        // administration lock.
+        let moved = with_admin_lock(service.storage_root(), common_dir, async {
+            if let Err(err) = ops.prune_worktrees(common_dir, checkout).await {
+                return Ok(Err(could_not_prune(&err)));
             }
+            Ok(Ok(registry
+                .transition_lifecycle(&record.id, record.lifecycle, L::Removed)
+                .await?))
+        })
+        .await;
+        match moved {
+            Ok(Ok(true)) => {}
+            Ok(Ok(false)) => {
+                return refused("the workspace changed while it was being reconciled".to_owned());
+            }
+            Ok(Err(detail)) => return refused(detail),
             Err(err) => return check_failed(record, err.to_string()),
         }
         // A diagnostic naming gc, best effort: the transition is done. The
@@ -820,16 +831,10 @@ impl WorktreeOps {
 
         // A branch some checkout has checked out (someone took it over after
         // the removal) is that checkout's: it and every ref stay.
-        match ops.list_worktrees(common_dir).await {
-            Ok(checkouts) => {
-                if checkouts
-                    .iter()
-                    .any(|checkout| checkout.branch.as_deref() == Some(record.branch.as_str()))
-                {
-                    return None;
-                }
-            }
-            Err(err) => return failed(err.to_string()),
+        match self.branch_checked_out(record).await {
+            Ok(false) => {}
+            Ok(true) => return None,
+            Err(detail) => return failed(detail),
         }
 
         // The checks of the expiry, against the source HEAD read here; the
@@ -884,6 +889,14 @@ impl WorktreeOps {
                 }
                 Err(err) => return failed(err.to_string()),
             }
+            // Again right before the deletion: checking a branch out does not
+            // move it, so the compare-and-swap below cannot notice, and the
+            // checks since the first look take time.
+            match self.branch_checked_out(record).await {
+                Ok(false) => {}
+                Ok(true) => return None,
+                Err(detail) => return failed(detail),
+            }
             match ops.delete_refs(common_dir, &[], &exact).await {
                 Ok(deleted) => pruned = deleted,
                 // A ref moved since it was checked, or Git refused: nothing
@@ -898,6 +911,20 @@ impl WorktreeOps {
         );
         done.pruned_refs = pruned;
         Some(done)
+    }
+
+    /// Whether some checkout of the repository has the managed branch checked
+    /// out.
+    async fn branch_checked_out(&self, record: &WorkspaceRecord) -> Result<bool, String> {
+        let checkouts = self
+            .service()
+            .ops()
+            .list_worktrees(&record.repository.common_dir)
+            .await
+            .map_err(|e| e.to_string())?;
+        Ok(checkouts
+            .iter()
+            .any(|checkout| checkout.branch.as_deref() == Some(record.branch.as_str())))
     }
 
     /// Whether the managed branch's tip `tip` is held: reachable from a
@@ -937,6 +964,10 @@ impl WorktreeOps {
             .await
             .map_err(|e| e.to_string())
     }
+}
+
+fn could_not_prune(err: &WorktreeError) -> String {
+    format!("could not prune the Git registration: {err}")
 }
 
 /// The candidate whose storage root is the root that created `checkout` (its

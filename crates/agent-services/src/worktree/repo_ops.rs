@@ -173,9 +173,16 @@ pub trait RepositoryOps: Send + Sync {
     /// or unreadable.
     async fn commit_tree(&self, common_dir: &Path, commit: &str) -> Option<String>;
 
-    /// Prune registration metadata of linked worktrees whose checkout
-    /// directory no longer exists.
+    /// Prune the registration metadata of `checkout`, whose directory no
+    /// longer exists. Ok when Git has no registration of it afterwards; an
+    /// error when Git keeps one (it is locked, or the checkout is there).
     async fn prune_worktrees(&self, common_dir: &Path, checkout: &Path) -> WorktreeResult<()>;
+
+    /// Whether Git holds a locked registration of `checkout` (`git worktree
+    /// lock`), which neither a removal nor a prune takes away. The checkout
+    /// itself may be missing.
+    async fn registration_locked(&self, common_dir: &Path, checkout: &Path)
+    -> WorktreeResult<bool>;
 
     /// Working-tree state (uncommitted/untracked/ignored) for a checkout.
     async fn checkout_status(&self, checkout: &Path) -> WorktreeResult<CheckoutStatus>;
@@ -1032,17 +1039,31 @@ impl RepositoryOps for GixRepoOps {
             let repo = open_repo(&common_dir)?;
             let common_dir = repo.common_dir().to_path_buf();
             for proxy in repo.worktrees().map_err(native_err)? {
-                // Locked registrations (e.g. worktrees on removable media)
-                // are kept, matching `git worktree prune`.
-                if proxy.is_locked() {
-                    continue;
-                }
                 // Only the registration of the checkout being removed may
                 // be swept; unrelated registrations (even stale ones) are
                 // never touched by a targeted removal.
-                let base = proxy.base().map_err(native_err)?;
-                if base.exists() || !same_checkout_path(&base, &target) {
+                let base = match proxy.base() {
+                    Ok(base) => base,
+                    // Unreadable, so not known to be the target. A locked
+                    // one is Git's to keep and was never looked at.
+                    Err(_) if proxy.is_locked() => continue,
+                    Err(err) => return Err(native_err(err)),
+                };
+                if !same_checkout_path(&base, &target) {
                     continue;
+                }
+                // Locked registrations (e.g. worktrees on removable media)
+                // are kept, matching `git worktree prune`, and so is one
+                // whose checkout is there. The caller must not go on as if
+                // Git had let go of the checkout.
+                if proxy.is_locked() {
+                    return Err(registration_locked_error(&target));
+                }
+                if base.exists() {
+                    return Err(WorktreeError::InvalidOperation(format!(
+                        "Git keeps the registration of {}: the checkout exists",
+                        target.display()
+                    )));
                 }
                 // Registration metadata of a vanished checkout: remove the
                 // administrative directory under the common Git directory.
@@ -1056,6 +1077,26 @@ impl RepositoryOps for GixRepoOps {
                 }
             }
             Ok(())
+        })
+        .await
+        .map_err(native_err)?
+    }
+
+    async fn registration_locked(
+        &self,
+        common_dir: &Path,
+        checkout: &Path,
+    ) -> WorktreeResult<bool> {
+        let common_dir = common_dir.to_path_buf();
+        let target = checkout.to_path_buf();
+        tokio::task::spawn_blocking(move || {
+            let repo = open_repo(&common_dir)?;
+            Ok(repo.worktrees().map_err(native_err)?.iter().any(|proxy| {
+                proxy.is_locked()
+                    && proxy
+                        .base()
+                        .is_ok_and(|base| same_checkout_path(&base, &target))
+            }))
         })
         .await
         .map_err(native_err)?
@@ -1923,6 +1964,14 @@ fn classify_and_reconcile(
     Ok((ignored, kept))
 }
 
+/// The refusal of a removal or prune of a checkout Git keeps locked.
+pub(crate) fn registration_locked_error(checkout: &Path) -> WorktreeError {
+    WorktreeError::InvalidOperation(format!(
+        "Git keeps the registration of {}: it is locked (`git worktree unlock` releases it)",
+        checkout.display()
+    ))
+}
+
 /// Whether a registered worktree base path names `target`. A vanished
 /// checkout cannot be canonicalized, so compare its canonical parent plus
 /// file name, falling back to the literal spelling.
@@ -2609,6 +2658,14 @@ impl RepositoryOps for FaultInjectingRepoOps {
         self.inner().prune_worktrees(common_dir, checkout).await
     }
 
+    async fn registration_locked(
+        &self,
+        common_dir: &Path,
+        checkout: &Path,
+    ) -> WorktreeResult<bool> {
+        self.inner().registration_locked(common_dir, checkout).await
+    }
+
     async fn checkout_status(&self, checkout: &Path) -> WorktreeResult<CheckoutStatus> {
         if let Some(err) = self.take_failure(FailurePoint::CheckoutStatus) {
             return Err(err);
@@ -2970,6 +3027,31 @@ mod tests {
         );
     }
 
+    /// `merge.renormalize` must not make a change of line endings that `HEAD`
+    /// does not have look contained.
+    #[tokio::test]
+    async fn contains_result_ignores_renormalization() {
+        use crate::worktree::test_support::git;
+        let (repo, branch, _, _) = contains_fixture();
+        git(repo.path(), &["config", "merge.renormalize", "true"]);
+        std::fs::create_dir_all(repo.path().join(".git/info")).unwrap();
+        std::fs::write(repo.path().join(".git/info/attributes"), "a.txt text\n").unwrap();
+        let commit = |message: &str, content: &str| {
+            commit_files(repo.path(), message, &[("a.txt", content)]).to_string()
+        };
+        let baseline = commit("base", "1\n2\n3\n4\n5\n");
+        let result = commit("endings", "1\r\n2\n3\n4\n5\n");
+        git(repo.path(), &["update-ref", &branch, &baseline]);
+        commit("mine", "1\n2\n3\n4\nfive\n");
+        assert!(
+            !GixRepoOps::new()
+                .contains_result(repo.path(), &baseline, &result)
+                .await
+                .unwrap(),
+            "HEAD does not hold the result's line endings"
+        );
+    }
+
     /// Several refs go in one transaction: prefixes and exact names, and only
     /// the ones that exist.
     #[tokio::test]
@@ -3310,8 +3392,8 @@ mod tests {
     }
 
     /// Locked worktree registrations survive prune (as `git worktree
-    /// prune` does) even when their checkout is missing; unlocked ones are
-    /// removed.
+    /// prune` does) even when their checkout is missing, and the caller is
+    /// told; unlocked ones are removed.
     #[tokio::test]
     async fn prune_keeps_locked_registrations_of_missing_checkouts() {
         use crate::worktree::domain::ManagedBranch;
@@ -3352,7 +3434,9 @@ mod tests {
         std::fs::write(admin.join("locked"), "on removable media").unwrap();
         std::fs::remove_dir_all(&checkout).unwrap();
 
-        ops.prune_worktrees(&common, &checkout).await.unwrap();
+        let err = ops.prune_worktrees(&common, &checkout).await.unwrap_err();
+        assert!(err.to_string().contains("locked"), "{err}");
+        assert!(ops.registration_locked(&common, &checkout).await.unwrap());
         assert!(admin.is_dir(), "a locked registration must be kept");
 
         std::fs::remove_file(admin.join("locked")).unwrap();

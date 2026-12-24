@@ -234,28 +234,191 @@ async fn retained_worktree_is_named_on_closure() {
     );
 }
 
+/// The terminal events of the delegation in the parent's journal.
+async fn terminals(h: &TestHarness, delegation_id: &str) -> Vec<AgentEventKind> {
+    h.storage
+        .event_journal()
+        .load_delegation_terminals(h.parent_session_id(), &[delegation_id.to_owned()])
+        .await
+        .expect("journal")
+        .into_iter()
+        .map(|event| event.kind)
+        .collect()
+}
+
+/// The event is recorded before the status: a process that exits between the
+/// two leaves an open delegation with its event, which the next load ends
+/// without recording another.
+#[tokio::test]
+async fn closure_interrupted_after_its_event_is_finished() {
+    let h = TestHarness::new_on_disk(DelegateBehavior::AlwaysOk, false).await;
+    let (delegation, _child) =
+        left_by_exited_process(&h, DelegationIsolation::Shared, None, true).await;
+    journal(
+        &h,
+        h.parent_session_id(),
+        AgentEventKind::DelegationFailed {
+            delegation_id: delegation.public_id.clone(),
+            error: "exited".into(),
+        },
+    )
+    .await;
+
+    load(&h).await;
+    assert_eq!(terminals(&h, &delegation.public_id).await.len(), 1);
+    assert_eq!(
+        status(&h, &delegation.public_id).await,
+        DelegationStatus::Failed
+    );
+}
+
+/// A delegation that ended without its event reaching the journal gets the
+/// event of the status it has, once.
+#[tokio::test]
+async fn ended_delegation_without_its_event_is_reported_on_load() {
+    for ended in [
+        DelegationStatus::Complete,
+        DelegationStatus::Failed,
+        DelegationStatus::Cancelled,
+    ] {
+        let h = TestHarness::new_on_disk(DelegateBehavior::AlwaysOk, false).await;
+        let (delegation, _child) =
+            left_by_exited_process(&h, DelegationIsolation::Shared, None, true).await;
+        assert!(
+            h.storage
+                .transition_delegation_status(
+                    &delegation.public_id,
+                    DelegationStatus::Running,
+                    ended,
+                )
+                .await
+                .expect("status")
+        );
+
+        load(&h).await;
+        load(&h).await;
+        let events = terminals(&h, &delegation.public_id).await;
+        assert_eq!(events.len(), 1, "{ended:?}: {events:?}");
+        assert!(
+            matches!(
+                (&events[0], ended),
+                (
+                    AgentEventKind::DelegationCompleted { .. },
+                    DelegationStatus::Complete
+                ) | (
+                    AgentEventKind::DelegationFailed { .. },
+                    DelegationStatus::Failed
+                ) | (
+                    AgentEventKind::DelegationCancelled { .. },
+                    DelegationStatus::Cancelled
+                )
+            ),
+            "{ended:?}: {events:?}"
+        );
+        assert_eq!(status(&h, &delegation.public_id).await, ended);
+    }
+}
+
+/// Like every other ending, the closure marks the child session resolved.
+#[tokio::test]
+async fn closure_resolves_the_child_session() {
+    let h = TestHarness::new_on_disk(DelegateBehavior::AlwaysOk, true).await;
+    let (d, worktree) = coder_done(&h).await;
+    let child = worktree.ownership.owner_session_id.expect("owner");
+    h.storage
+        .patch_session_lifecycle(
+            &child,
+            &querymt_agent_kernel::session::lifecycle::SessionLifecyclePatch {
+                resolved: Some(false),
+                archived: None,
+            },
+        )
+        .await
+        .expect("reopen the child");
+    // An exited process left it running: no terminal event either.
+    let (open, _) = left_by_exited_process(&h, DelegationIsolation::Shared, None, false).await;
+    journal(
+        &h,
+        h.parent_session_id(),
+        AgentEventKind::SessionForked {
+            parent_session_id: h.parent_session_id().to_owned(),
+            child_session_id: child.clone(),
+            target_agent_id: d.target_agent_id.clone(),
+            origin: ForkOrigin::Delegation,
+            fork_point_type: ForkPointType::ProgressEntry,
+            fork_point_ref: open.public_id.clone(),
+            instructions: None,
+            selected_model_id: None,
+            selected_provider_node_id: None,
+        },
+    )
+    .await;
+
+    load(&h).await;
+    assert_eq!(status(&h, &open.public_id).await, DelegationStatus::Failed);
+    assert!(h.session_lifecycle(&child).await.resolved);
+}
+
+/// A delegation that outlasts shutdown's grace is reported by shutdown.
+#[tokio::test]
+async fn shutdown_reports_the_delegation_it_cuts_off() {
+    let gate = tempfile::TempDir::new().expect("gate directory");
+    let (entered, release) = (gate.path().join("entered"), gate.path().join("release"));
+    let h = TestHarness::new_on_disk(
+        DelegateBehavior::SessionStartGate {
+            entered: entered.clone(),
+            release: release.clone(),
+        },
+        false,
+    )
+    .await;
+    let parent = h.parent_session_id().to_owned();
+    let (delegation, _events) =
+        request(&h, &parent, "agent", DelegationIsolation::Shared, None).await;
+    tokio::time::timeout(WAIT, async {
+        while !entered.exists() {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await
+    .expect("the delegate's session is being created");
+
+    h.orchestrator.cancel_active_delegations().await;
+    let events = terminals(&h, &delegation.public_id).await;
+    assert!(
+        matches!(
+            events.as_slice(),
+            [AgentEventKind::DelegationCancelled { .. }]
+        ),
+        "{events:?}"
+    );
+    assert_eq!(
+        status(&h, &delegation.public_id).await,
+        DelegationStatus::Cancelled
+    );
+    std::fs::write(&release, b"").expect("open the gate");
+}
+
 /// The common case: an isolated delegation without `handoff_from` created
 /// its own worktree, which stays retained with edits, and its process exited
 /// before it ended. The worktree is recorded under the delegation itself.
 #[tokio::test]
 async fn stale_delegation_owning_its_worktree_is_named_on_closure() {
     let h = TestHarness::new_on_disk(DelegateBehavior::AlwaysOk, true).await;
-    // D ran in worktree W, created for it, and W has edits.
-    let (d, worktree) = coder_done(&h).await;
-    // Its process exited after W was recorded and before D's terminal
-    // status was written: D is stored `running`, its child is linked in the
-    // journal and nobody holds the child's lease.
-    assert!(
-        h.storage
-            .transition_delegation_status(
-                &d.public_id,
-                DelegationStatus::Complete,
-                DelegationStatus::Running,
-            )
-            .await
-            .expect("status"),
-        "D completed"
-    );
+    // W has edits and is recorded under D, whose process exited before D
+    // ended: D is stored `running`, its child is linked in the journal and
+    // nobody holds the child's lease.
+    let (_, mut worktree) = coder_done(&h).await;
+    let (d, _child) = left_by_exited_process(&h, DelegationIsolation::Isolated, None, true).await;
+    worktree.ownership.delegation_id = Some(d.public_id.clone());
+    h.workspace
+        .as_ref()
+        .expect("workspace")
+        .service
+        .registry()
+        .update_workspace(worktree.clone())
+        .await
+        .expect("record the worktree under D");
 
     let events = load(&h).await;
     let failed = failures(&events, &d.public_id);

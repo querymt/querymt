@@ -41,9 +41,11 @@ pub(crate) fn prepare_blocking(request: &PrepareRequest) -> WorktreeResult<Prepa
 /// Whether the checkout's HEAD already holds the change `baseline -> result`
 /// (design D2): the three-way merge of the result onto HEAD changes nothing.
 /// Read-only: no index lock, no local-work protection and no filter or
-/// gitlink checks; the merged tree stays in memory, and configured merge
-/// drivers (`merge.<name>.driver`) are not run, so a driver that keeps
-/// HEAD's side cannot make a missing change look contained. An unborn HEAD,
+/// gitlink checks; the merged tree stays in memory. The merge compares the
+/// content as stored: configured merge drivers (`merge.<name>.driver`) are
+/// not run and `merge.renormalize` is off, so neither a driver that keeps
+/// HEAD's side nor a change that normalization hides (line endings only) can
+/// make a missing change look contained. An unborn HEAD,
 /// a missing object or a conflict is `false`; other read failures are errors.
 pub(crate) fn contains_result_blocking(
     checkout: &std::path::Path,
@@ -59,7 +61,7 @@ pub(crate) fn contains_result_blocking(
 
 fn contains_result(checkout: &std::path::Path, baseline: &str, result: &str) -> Result<bool, Stop> {
     let mut repo = open_acceptance_checkout(checkout)?.with_object_memory();
-    without_merge_drivers(&mut repo)?;
+    compare_stored_content(&mut repo)?;
     let Some(head_tree) = head_tree_id(&repo)? else {
         return Ok(false);
     };
@@ -71,8 +73,9 @@ fn contains_result(checkout: &std::path::Path, baseline: &str, result: &str) -> 
 
 /// Drop every `[merge "<name>"]` section from this handle's in-memory
 /// configuration, so attribute-selected drivers fall back to the builtin text
-/// merge (the configuration on disk is not touched).
-fn without_merge_drivers(repo: &mut gix::Repository) -> Result<(), Stop> {
+/// merge, and turn `merge.renormalize` off, which also keeps clean and smudge
+/// filters from running (the configuration on disk is not touched).
+fn compare_stored_content(repo: &mut gix::Repository) -> Result<(), Stop> {
     let mut config = repo.config_snapshot_mut();
     let names: Vec<BString> = config
         .sections_by_name("merge")
@@ -86,6 +89,9 @@ fn without_merge_drivers(repo: &mut gix::Repository) -> Result<(), Stop> {
             .is_some()
         {}
     }
+    config
+        .set_raw_value("merge.renormalize", "false")
+        .map_err(native_err)?;
     config.commit().map_err(native_err)?;
     Ok(())
 }
@@ -141,7 +147,8 @@ fn prepare(request: &PrepareRequest) -> Result<PrepareOutcome, Stop> {
             let (tree, conflicted) = merge_step(&repo, base_tree, target.head_tree, result_tree)?;
             let planned = vec![PlannedCommit {
                 tree: tree.to_string(),
-                message: request.message.clone(),
+                message: request.message.as_str().into(),
+                encoding: None,
                 author: None,
             }];
             (tree, conflicted, planned, None)
@@ -289,7 +296,8 @@ struct Chain {
 struct DelegateCommit {
     tree: ObjectId,
     parent_tree: ObjectId,
-    message: String,
+    message: BString,
+    encoding: Option<BString>,
     author: gix::actor::Signature,
 }
 
@@ -330,7 +338,12 @@ fn delegate_commits(
         found.push(DelegateCommit {
             tree: commit.tree_id().map_err(native_err)?.detach(),
             parent_tree,
-            message: commit.message_raw_sloppy().to_str_lossy().into_owned(),
+            message: commit.message_raw_sloppy().to_owned(),
+            encoding: commit
+                .decode()
+                .map_err(native_err)?
+                .encoding
+                .map(ToOwned::to_owned),
             author,
         });
         id = *parent;
@@ -376,7 +389,8 @@ fn plan_chain(
         prev = tree;
         commits.push(PlannedCommit {
             tree: tree.to_string(),
-            message: with_trailers(&commit.message, &request.trailers),
+            message: with_trailers(commit.message.as_bstr(), &request.trailers),
+            encoding: commit.encoding.clone(),
             author: Some(commit.author.clone()),
         });
     }
@@ -394,7 +408,8 @@ fn plan_chain(
             prev = tree;
             commits.push(PlannedCommit {
                 tree: tree.to_string(),
-                message: request.message.clone(),
+                message: request.message.as_str().into(),
+                encoding: None,
                 author: None,
             });
         }
@@ -423,17 +438,24 @@ fn plan_chain(
 /// trailer block (a last paragraph, after the subject, of `Token: value`
 /// lines such as `Signed-off-by:`), the trailers join that block, so Git
 /// still reads the original ones; otherwise a blank line separates them.
-fn with_trailers(message: &str, trailers: &str) -> String {
-    let body = message.trim_end();
-    let ends_in_trailers = body.rsplit_once("\n\n").is_some_and(|(_, last)| {
-        last.lines().all(|line| {
-            line.split_once(": ").is_some_and(|(token, _)| {
-                !token.is_empty() && token.chars().all(|c| c.is_ascii_alphanumeric() || c == '-')
-            })
+fn with_trailers(message: &BStr, trailers: &str) -> BString {
+    let body = message.trim_ascii_end();
+    let is_trailer = |line: &[u8]| {
+        line.split_once_str(": ").is_some_and(|(token, _)| {
+            !token.is_empty()
+                && token
+                    .iter()
+                    .all(|c| c.is_ascii_alphanumeric() || *c == b'-')
         })
-    });
+    };
+    let ends_in_trailers = body
+        .rsplit_once_str("\n\n")
+        .is_some_and(|(_, last)| last.lines().all(is_trailer));
     let separator = if ends_in_trailers { "\n" } else { "\n\n" };
-    format!("{body}{separator}{trailers}")
+    let mut out = BString::from(body);
+    out.extend_from_slice(separator.as_bytes());
+    out.extend_from_slice(trailers.as_bytes());
+    out
 }
 
 fn sorted_unique(mut paths: Vec<String>) -> Vec<String> {
@@ -737,7 +759,7 @@ mod tests {
         assert!(
             chain.commits[0]
                 .message
-                .ends_with("\n\nQueryMT-Result: r\n")
+                .ends_with(b"\n\nQueryMT-Result: r\n")
         );
         assert!(chain.commits[0].author.is_some() && chain.commits[2].author.is_none());
         assert_eq!(chain.commits[2].message, "result\n");
@@ -762,15 +784,15 @@ mod tests {
     fn kept_commit_trailers_join_an_existing_trailer_block() {
         let ours = "QueryMT-Result: r\n";
         assert_eq!(
-            with_trailers("fix\n\nbody\n\nSigned-off-by: A <a@x>\n", ours),
+            with_trailers(BStr::new("fix\n\nbody\n\nSigned-off-by: A <a@x>\n"), ours),
             "fix\n\nbody\n\nSigned-off-by: A <a@x>\nQueryMT-Result: r\n"
         );
         assert_eq!(
-            with_trailers("fix: text\n", ours),
+            with_trailers(BStr::new("fix: text\n"), ours),
             "fix: text\n\nQueryMT-Result: r\n"
         );
         assert_eq!(
-            with_trailers("fix\n\nsee the notes below\n", ours),
+            with_trailers(BStr::new("fix\n\nsee the notes below\n"), ours),
             "fix\n\nsee the notes below\n\nQueryMT-Result: r\n"
         );
     }

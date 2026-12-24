@@ -469,6 +469,36 @@ impl WorkspaceService {
         Ok(())
     }
 
+    /// Allocate a fork's workspace ([`Self::allocate_for_fork_leased`]) and
+    /// bind the fork as its single writable owner. A failed binding is
+    /// compensated.
+    ///
+    /// The returned shared activity lease has been held since before the
+    /// checkout was `ready`. The caller keeps it until the fork is published
+    /// (its startup barrier released), so that no collection removes the
+    /// untouched workspace of a fork nobody can load yet.
+    pub async fn provision_fork(
+        &self,
+        fork_session_id: &str,
+        source_cwd: &Path,
+        options: &SessionCreationOptions,
+        source_gate: Option<&CheckoutMutationGate>,
+    ) -> WorktreeResult<(WorkspaceBinding, CheckoutActivityLease)> {
+        let (binding, lease) = self
+            .allocate_for_fork_leased(source_cwd, options, source_gate)
+            .await?;
+        if let Err(err) = self.bind_owner(&binding.record.id, fork_session_id).await {
+            let _ = self
+                .mark_owner_binding_failed(
+                    &binding.record.id,
+                    &format!("fork owner binding failed; workspace retained unused: {err}"),
+                )
+                .await;
+            return Err(err);
+        }
+        Ok((binding, lease))
+    }
+
     /// Explicit recovery for a pending isolated fork: complete provisioning
     /// for `fork_session_id` from its persisted intent and bind the fork as
     /// the single writable owner.
@@ -477,6 +507,9 @@ impl WorkspaceService {
     /// - an existing binding already owned by this session is reused
     ///   verbatim (the retry resumes after a crash between binding and
     ///   barrier release);
+    /// - a binding whose workspace was removed meanwhile (a fork that never
+    ///   ran leaves it untouched, so a collection may take it) is given up,
+    ///   and a fresh workspace is allocated;
     /// - otherwise a fresh workspace is allocated. Resources from prior
     ///   failed attempts remain as explicit failed/unowned records and are
     ///   never reowned; the unique-owner index guarantees this session owns
@@ -486,16 +519,19 @@ impl WorkspaceService {
     /// recorded source; the caller must disclose that it reflects
     /// recovery-time contents. After this returns, the caller persists the
     /// execution cwd and releases the startup barrier
-    /// ([`crate::session::store::SessionStore::complete_fork_isolation`]).
+    /// ([`crate::session::store::SessionStore::complete_fork_isolation`]),
+    /// holding the returned activity lease until then (`None` for a handoff,
+    /// whose workspace has a history of its own).
     pub async fn recover_fork_isolation(
         &self,
         fork_session_id: &str,
         intent: &crate::session::store::PendingForkIsolation,
-    ) -> WorktreeResult<WorkspaceBinding> {
+    ) -> WorktreeResult<(WorkspaceBinding, Option<CheckoutActivityLease>)> {
         if let Some(workspace_id) = intent.handoff_workspace_id.as_deref() {
             return self
                 .recover_handoff(fork_session_id, &intent.source_session_id, workspace_id)
-                .await;
+                .await
+                .map(|binding| (binding, None));
         }
         let options = SessionCreationOptions::from_workspace_options(&intent.options);
         options
@@ -509,35 +545,47 @@ impl WorkspaceService {
             ));
         }
 
-        if let Some(record) = self
+        if let Some(bound) = self
             .registry
             .get_workspace_by_session(fork_session_id)
             .await?
         {
-            if record.lifecycle != WorkspaceLifecycle::Ready {
-                return Err(WorktreeError::InvalidOperation(format!(
-                    "workspace {} for session {fork_session_id} is {} and cannot be attached",
-                    record.id, record.lifecycle
-                )));
+            // The lease comes first and the record is read again under it: a
+            // collection under way either refuses the lease or is over.
+            let lease = if bound.lifecycle == WorkspaceLifecycle::Ready {
+                Some(CheckoutActivityLease::acquire(
+                    &self.storage_root,
+                    &bound.checkout_path,
+                    false,
+                )?)
+            } else {
+                None
+            };
+            let record = self
+                .registry
+                .get_workspace(&bound.id)
+                .await?
+                .unwrap_or(bound);
+            match record.lifecycle {
+                WorkspaceLifecycle::Ready => {
+                    return Ok((WorkspaceBinding::new(record, &self.storage_root)?, lease));
+                }
+                WorkspaceLifecycle::Removed => {
+                    self.registry.detach_owner(&record.id).await?;
+                }
+                _ => {
+                    return Err(WorktreeError::InvalidOperation(format!(
+                        "workspace {} for session {fork_session_id} is {} and cannot be attached",
+                        record.id, record.lifecycle
+                    )));
+                }
             }
-            return WorkspaceBinding::new(record, &self.storage_root);
         }
 
         let options = options.with_source_session(intent.source_session_id.clone());
-        // The allocation lease is held until the owner is bound (DEV-18).
-        let (binding, _allocation_lease) = self
-            .allocate_for_fork_leased(&intent.source_cwd, &options, None)
-            .await?;
-        if let Err(err) = self.bind_owner(&binding.record.id, fork_session_id).await {
-            let _ = self
-                .mark_owner_binding_failed(
-                    &binding.record.id,
-                    &format!("fork owner binding failed during recovery: {err}"),
-                )
-                .await;
-            return Err(err);
-        }
-        Ok(binding)
+        self.provision_fork(fork_session_id, &intent.source_cwd, &options, None)
+            .await
+            .map(|(binding, lease)| (binding, Some(lease)))
     }
 
     /// Complete or confirm an interrupted ownership handoff for a pending
@@ -607,8 +655,8 @@ impl WorkspaceService {
 
     /// [`Self::allocate_for_fork`] that also returns the shared activity
     /// lease held on the new checkout since before it was `ready` (DEV-18).
-    /// The caller holds it until `bind_owner` has returned.
-    pub async fn allocate_for_fork_leased(
+    /// [`Self::provision_fork`] hands it on to its caller.
+    async fn allocate_for_fork_leased(
         &self,
         source_cwd: &Path,
         options: &SessionCreationOptions,
@@ -2198,7 +2246,12 @@ mod tests {
 
         host.busy.lock().unwrap().push("sess-child".into());
         let kept = ops
-            .retire_accepted(&host, "delegation-accept", &done.commit, Some("sess-owner"))
+            .retire_accepted(
+                &host,
+                "delegation-accept",
+                Some(&done.commit),
+                Some("sess-owner"),
+            )
             .await;
         assert!(
             matches!(
@@ -2217,7 +2270,12 @@ mod tests {
 
         host.busy.lock().unwrap().clear();
         let retired = ops
-            .retire_accepted(&host, "delegation-accept", &done.commit, Some("sess-owner"))
+            .retire_accepted(
+                &host,
+                "delegation-accept",
+                Some(&done.commit),
+                Some("sess-owner"),
+            )
             .await;
         assert!(matches!(retired, RetireOutcome::Removed(_)), "{retired}");
         assert!(!child.checkout_path.exists(), "the checkout is removed");
@@ -2241,7 +2299,12 @@ mod tests {
 
         // Retiring it again is a no-op: no second stop, no second announcement.
         let again = ops
-            .retire_accepted(&host, "delegation-accept", &commit, Some("sess-owner"))
+            .retire_accepted(
+                &host,
+                "delegation-accept",
+                Some(&commit),
+                Some("sess-owner"),
+            )
             .await;
         assert!(matches!(again, RetireOutcome::AlreadyRetired), "{again}");
         assert_eq!(host.quiesced.lock().unwrap().len(), 1);
@@ -2340,7 +2403,12 @@ mod tests {
         let host = RetireHost::default();
         let ops = WorktreeOps::new(svc.clone());
         let retired = ops
-            .retire_accepted(&host, "delegation-accept", &done.commit, Some("sess-owner"))
+            .retire_accepted(
+                &host,
+                "delegation-accept",
+                Some(&done.commit),
+                Some("sess-owner"),
+            )
             .await;
         assert!(
             !matches!(retired, RetireOutcome::Refused { .. }),

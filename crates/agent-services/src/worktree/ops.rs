@@ -1814,7 +1814,8 @@ impl WorktreeOps {
     }
 
     /// Retire the worktree of `delegation_id` after `commit` integrated its
-    /// result, as the service's `after_accept` configures.
+    /// result, or, without a commit, after the branch turned out to hold the
+    /// whole result, as the service's `after_accept` configures.
     ///
     /// Same path as the `--archive` / `--remove` step of a merge: the idle
     /// owner session is unloaded first, the archive is announced on its
@@ -1826,7 +1827,7 @@ impl WorktreeOps {
         &self,
         host: &dyn OwnerHost,
         delegation_id: &str,
-        commit: &str,
+        commit: Option<&str>,
         by_session: Option<&str>,
     ) -> RetireOutcome {
         use querymt_agent_core::config::workspace::AfterAccept;
@@ -1865,8 +1866,13 @@ impl WorktreeOps {
             return RetireOutcome::AlreadyRetired;
         }
         let merged = ArchiveMerge {
-            outcome: "merged".to_owned(),
-            commit: Some(commit.to_owned()),
+            outcome: if commit.is_some() {
+                "merged"
+            } else {
+                "no_changes"
+            }
+            .to_owned(),
+            commit: commit.map(str::to_owned),
             branch: None,
         };
         // An acceptance is not a command the session typed: no record.

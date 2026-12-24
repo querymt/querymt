@@ -82,6 +82,7 @@ async fn git(path: &Path, args: &[&str]) -> String {
     CliGit::new()
         .run(path, args)
         .await
+        .and_then(|output| output.into_checked(args))
         .unwrap()
         .stdout_str()
         .trim()
@@ -621,6 +622,46 @@ async fn directory_deleted_by_hand() {
     assert!(!listed.contains(w.wt().to_str().unwrap()), "{listed}");
     let branches = w.src(&["branch", "--list", w.record.branch.as_str()]).await;
     assert!(branches.contains(w.record.branch.as_str()), "{branches}");
+}
+
+/// Git keeps a locked registration, so neither collection nor removal may
+/// retire the workspace of a checkout that is away for now.
+#[tokio::test]
+async fn locked_registration_of_a_missing_checkout_keeps_the_workspace() {
+    let w = world().await;
+    let record = w.extra().await;
+    let checkout = record.checkout_path.as_path();
+    w.src(&["worktree", "lock", checkout.to_str().unwrap()])
+        .await;
+    let away = checkout.with_extension("away");
+    fs::rename(checkout, &away).unwrap();
+    for dry_run in [true, false] {
+        let report = w.gc(dry_run).await;
+        let entry = World::entry(&report, &record);
+        assert_eq!(entry.action, WorktreeGcAction::Kept, "{entry:?}");
+        assert_eq!(entry.reason, Some(WorktreeGcReason::Refused));
+        assert!(entry.detail.as_deref().unwrap().contains("locked"));
+        assert_eq!(
+            w.record_of(&record).await.lifecycle,
+            WorkspaceLifecycle::Ready
+        );
+    }
+    let manager = w.ops.service().manager();
+    let err = manager.remove(&record).await.unwrap_err();
+    assert!(err.to_string().contains("locked"), "{err}");
+    assert_eq!(
+        w.record_of(&record).await.lifecycle,
+        WorkspaceLifecycle::Ready
+    );
+    let branch = record.branch.as_str();
+    assert!(w.src(&["branch", "--list", branch]).await.contains(branch));
+
+    // Unlocked, the next collection reconciles it.
+    w.src(&["worktree", "unlock", checkout.to_str().unwrap()])
+        .await;
+    let report = w.gc(false).await;
+    let entry = World::entry(&report, &record);
+    assert_eq!(entry.action, WorktreeGcAction::Reconciled, "{entry:?}");
 }
 
 #[tokio::test]

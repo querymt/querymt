@@ -110,6 +110,14 @@ An isolated fork SHALL remain non-runnable until its independent workspace is du
 - **THEN** recovery retains or completes the isolated intent without executing in the source checkout
 - **AND** only a fully bound fork becomes runnable
 
+#### Scenario: Collection during fork creation
+- **WHEN** `/worktree gc` runs after a fork's workspace has its owner and before the fork is published
+- **THEN** the workspace is `kept` with `owner_active` and the fork is published
+
+#### Scenario: Workspace of an interrupted fork was collected
+- **WHEN** a fork was interrupted before publication, its untouched workspace was removed, and the fork is recovered
+- **THEN** the fork gets a fresh workspace, owns only that one, and is published
+
 ### Requirement: Workspace inspection and project grouping
 The system SHALL provide creation, listing, status, result inspection, and removal through agent operations and a worktree command surface. Creating through that surface SHALL return a new session identity without moving the current session. Workspace views SHALL distinguish project identity from execution path and SHALL expose ownership, branch, baseline mode, live change status, and lifecycle errors.
 
@@ -756,7 +764,11 @@ A `gc` operation SHALL exist on every management surface (native `/worktree gc [
 - **THEN** `/worktree gc` archives and removes it
 
 ### Requirement: Collection reconciles missing checkouts
-For a workspace in `ready`, `archived`, `failed` or `missing` whose checkout directory no longer exists, `gc` SHALL prune its Git worktree registration and mark it `removed`. It SHALL keep its branch and retained refs, and report them. Records in `provisioning` or `removing` SHALL be left to recovery and listed as `kept` with reason `recovery_needed`.
+For a workspace in `ready`, `archived`, `failed` or `missing` whose checkout directory no longer exists, `gc` SHALL prune its Git worktree registration and mark it `removed`. It SHALL keep its branch and retained refs, and report them. Records in `provisioning` or `removing` SHALL be left to recovery and listed as `kept` with reason `recovery_needed`. A checkout whose registration Git keeps (locked) SHALL be listed as `kept` with reason `refused`, unchanged.
+
+#### Scenario: Locked registration of a missing checkout
+- **WHEN** a `ready` workspace's checkout is away and its registration is locked with `git worktree lock`
+- **THEN** `/worktree gc` (a dry run too) lists it as `kept` with `refused`, `/worktree remove` refuses it, and it stays `ready` with its registration and branch
 
 #### Scenario: Directory deleted by hand
 - **WHEN** an `archived` workspace's checkout directory was deleted outside QueryMT
@@ -797,11 +809,15 @@ For a workspace in `ready`, `archived`, `failed` or `missing` whose checkout dir
 - **THEN** loading fails with an error naming `retain_refs_days` and its range
 
 ### Requirement: Collection after an integration
-With `after_integration = true`, a successful acceptance or merge (`merged`, `already_merged` or `no_changes`) SHALL run `gc` on the target repository after its own follow-up, and its reply SHALL report a summary: counts per action. A collection failure SHALL be reported in the reply and SHALL NOT undo the integration.
+With `after_integration = true`, a successful acceptance or merge (`merged`, `already_merged` or `no_changes`) SHALL run `gc` on the target repository after its own follow-up, leaving out the workspace just integrated, and its reply SHALL report a summary: counts per action. A collection failure SHALL be reported in the reply and SHALL NOT undo the integration.
 
 #### Scenario: Acceptance collects a worktree merged by hand earlier
 - **WHEN** `after_integration = true`, a sibling worktree's result was fast-forwarded by hand earlier, and the parent accepts another delegation's result
 - **THEN** the acceptance reply reports the integration and that one workspace was removed by collection
+
+#### Scenario: The integrated workspace is not collected
+- **WHEN** `after_integration = true` and a result is accepted with `after_accept = "keep"`
+- **THEN** its workspace stays `ready` and the summary does not count it; with `archive` or `remove`, that follow-up alone decides its state
 
 #### Scenario: Collection is off by default
 - **WHEN** `after_integration` is not set and a result is accepted
