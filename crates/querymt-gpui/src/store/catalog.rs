@@ -300,6 +300,7 @@ impl AgentsStore {
             return;
         }
         rt.catalog.refresh_scheduled = true;
+        let has_forks = rt.connection.capabilities.is_some();
         let (generation, id) = (rt.connection.generation, id.to_string());
         let task = cx.spawn(async move |this, cx| {
             cx.background_executor().timer(delay).await;
@@ -313,13 +314,25 @@ impl AgentsStore {
             })
             .await
             .map(|(page, _)| page);
+            // Forks of any lifecycle, so one closed elsewhere is known as such.
+            let forks = if has_forks && sessions.is_ok() {
+                let scope = json!({ "session_scope": "forks" });
+                titles::read_catalog(&this, &id, generation, cx, || {
+                    fetch_session_page(&rpc, &id, Some(&scope), None)
+                })
+                .await
+                .map_or_else(|_| Vec::new(), |(page, _)| page)
+            } else {
+                Vec::new()
+            };
             let _ = this.update(cx, |s, cx| {
                 let Some(rt) = s.live(&id, generation) else {
                     return;
                 };
                 rt.catalog.refresh_scheduled = false;
                 match sessions {
-                    Ok(fresh) => {
+                    Ok(mut fresh) => {
+                        fresh.extend(forks.into_iter().filter(|s| !s.root && s.users_own()));
                         merge_sessions(rt, fresh);
                         rt.catalog.sessions_loaded = true;
                         rt.catalog.sessions_error = None;
@@ -342,12 +355,27 @@ pub(super) const CATALOG_PAGES: usize = 200;
 pub(super) const CHILD_PAGES: usize = 50;
 
 /// `session/list` scope of the catalog: root sessions only, as the desktop
-/// app lists (`DEFAULT_SESSION_LIST_SCOPE`). Forks load per parent.
+/// app lists (`DEFAULT_SESSION_LIST_SCOPE`). The Sessions page loads forks
+/// per parent; the open ones are listed for the sidebar ([`open_forks_scope`]).
 pub(super) fn root_scope(remote_nodes: &[String]) -> Value {
     let mut meta = json!({ "session_scope": "root" });
     // Mesh peers whose sessions are listed too (desktop `remoteNodeIds`).
     if !remote_nodes.is_empty() {
         meta["remoteNodeIds"] = json!(remote_nodes);
+    }
+    meta
+}
+
+/// `session/list` scope of the open forks and worktree sessions of this
+/// machine, or of the mesh peer `node`, whoever their parents are.
+pub(super) fn open_forks_scope(node: Option<&str>) -> Value {
+    let mut meta = json!({
+        "session_scope": "forks",
+        "querymt": { "sessionFilters": { "resolution": "open", "archive": "excluded" } }
+    });
+    if let Some(node) = node {
+        meta["remoteNodeIds"] = json!([node]);
+        meta["querymt"]["sessionSource"] = json!("remote");
     }
     meta
 }

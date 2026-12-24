@@ -54,7 +54,10 @@ pub(crate) mod runtime;
 mod test_support;
 pub(crate) mod types;
 pub(crate) mod wire;
-use catalog::{CATALOG_PAGES, fetch_session_page, fetch_session_pages, merge_sessions, root_scope};
+use catalog::{
+    CATALOG_PAGES, fetch_session_page, fetch_session_pages, merge_sessions, open_forks_scope,
+    root_scope,
+};
 #[cfg(test)]
 use connection::load_details;
 use hub::OpenSessions;

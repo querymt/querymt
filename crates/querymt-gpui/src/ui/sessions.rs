@@ -429,7 +429,11 @@ impl GroupOpenState {
 }
 
 /// Wrap `el` so it shows `text` as a tooltip.
-fn with_tip(id: ElementId, el: impl IntoElement, text: impl Into<SharedString>) -> AnyElement {
+pub(super) fn with_tip(
+    id: ElementId,
+    el: impl IntoElement,
+    text: impl Into<SharedString>,
+) -> AnyElement {
     let text: SharedString = text.into();
     div()
         .id(id)
@@ -437,6 +441,17 @@ fn with_tip(id: ElementId, el: impl IntoElement, text: impl Into<SharedString>) 
         .child(el)
         .tooltip(move |window, cx| kit::wrap_tip(text.clone()).build(window, cx))
         .into_any_element()
+}
+
+/// Icon and name of what a session made from another one is.
+pub(super) fn child_mark(s: &SessionSummary) -> Option<(IconName, &'static str)> {
+    s.parent.as_ref()?;
+    Some(match s.fork_origin.as_deref() {
+        Some("user") => (IconName::GitFork, "Fork"),
+        Some("worktree") => (IconName::GitBranch, "Worktree"),
+        Some("delegation") => (IconName::Bot, "Delegate"),
+        _ => (IconName::GitFork, "Child"),
+    })
 }
 
 const NOT_ATTACHED_TIP: &str =
@@ -1337,13 +1352,7 @@ impl QmtApp {
                 "Pinned",
             ));
         }
-        if s.parent.is_some() {
-            let (icon, label) = match s.fork_origin.as_deref() {
-                Some("user") => (IconName::GitFork, "Fork"),
-                Some("worktree") => (IconName::GitBranch, "Worktree"),
-                Some("delegation") => (IconName::Bot, "Delegate"),
-                _ => (IconName::GitFork, "Child"),
-            };
+        if let Some((icon, label)) = child_mark(s) {
             out.push(kit::icon_chip(icon, label, p).into_any_element());
         }
         if let Some(w) = &s.worktree {
@@ -1452,7 +1461,7 @@ impl QmtApp {
             return trigger.loading(true).into_any_element();
         }
         let local = s.remote.is_none();
-        let can_pin = info.can_pin && s.root && local;
+        let can_pin = info.can_pin && s.users_own() && local;
         let can_lifecycle = info.can_lifecycle
             && s.lifecycle_known
             && s.remote.as_ref().is_none_or(|r| r.connected);
