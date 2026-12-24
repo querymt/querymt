@@ -660,7 +660,8 @@ pub fn account_meter(limit: &querymt::plugin::UsageLimit, expanded: bool, p: &Pa
     let tip = reset.map_or_else(|| full.clone(), |r| format!("{full} · Resets {r}"));
     let label = div().truncate().text_color(p.muted).child(name.to_owned());
     let percent = div()
-        .w(px(36.))
+        .flex_none()
+        .min_w(px(36.))
         .text_right()
         .font_semibold()
         .text_color(if level == UsageLevel::Normal {
@@ -671,37 +672,33 @@ pub fn account_meter(limit: &querymt::plugin::UsageLimit, expanded: bool, p: &Pa
         .child(percent_label(limit.used_percent));
     let time = h_flex()
         .gap_1()
-        .w(px(66.))
+        .flex_none()
+        .min_w(px(66.))
         .text_color(p.dim)
         .when_some(reset_countdown(limit.resets_at, now_secs()), |el, t| {
             el.child(icon(IconName::RefreshCw, 11., p.dim)).child(t)
         });
-    let bar = |width| {
-        div()
-            .w(px(width))
-            .child(usage_bar(limit.used_percent, color, p))
-    };
+    let bar = usage_bar(limit.used_percent, color, p);
     let content = if expanded {
         v_flex()
             .gap_1()
-            .w(px(166.))
+            .w(rpx(166.))
             .rounded_md()
             .bg(p.bg)
             .px_2()
             .py_1()
+            .child(h_flex().justify_between().gap_1().child(label).child(time))
             .child(
                 h_flex()
-                    .justify_between()
-                    .gap_1()
-                    .child(label)
-                    .child(time.flex_none()),
+                    .gap_2()
+                    .child(div().flex_1().child(bar))
+                    .child(percent),
             )
-            .child(h_flex().gap_2().child(bar(110.)).child(percent))
     } else {
         h_flex()
             .gap_2()
             .child(div().w(px(65.)).child(label))
-            .child(bar(54.))
+            .child(div().w(px(54.)).child(bar))
             .child(percent)
             .child(time)
     };
