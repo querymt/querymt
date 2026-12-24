@@ -52,6 +52,29 @@ Dismissing a remote session removes this node's copy of it as well (its journal 
 
 Deleting a session and creating another with the same id resets its history epoch to 0.
 
+## Measuring write volume
+
+`wal_watch` shows how much a running agent writes to the session database. It reads only the `-wal` file, read-only, and never opens the database, so it is safe to run against a database that is in use:
+
+```bash
+cargo run -p querymt-agent-sqlite --example wal_watch --features test-support \
+    -- <path/to/sessions.db> --secs 60
+```
+
+`--secs` is the length of the window (default 60). It prints one line:
+
+```text
+wal_watch: 3.0 s, 20 commits, 20 pages, 80.5 KiB, 1.0 pages/commit, 0 log restarts
+```
+
+- **commits**: transactions committed to the log in the window. A stored message is one transaction; the per-session event writer puts the journal events that are queued together (up to 64) into one, so this counts transactions, not events.
+- **pages**: database pages written to the log in the window. A commit rewrites every page it changes, so a small write still costs several pages.
+- **KiB**: the bytes those frames take in the log file (page size plus the 24-byte frame header). This is log traffic, not a measurement of what reaches the disk.
+- **pages/commit**: pages divided by commits, or `n/a` without commits. Lower is better.
+- **log restarts**: how many times the log was started over in the window (after a checkpoint has moved its content into the database). The log is polled every 100 ms; frames that a restart discards between two polls are not seen, so the figures are a lower bound when this is not 0.
+
+Only writes made after the command starts are counted.
+
 ## Rolling back
 
 There is no down migration, and an older build cannot open an upgraded database. To go back, stop every process that uses the database and restore a copy of the database file (and its `-wal` and `-shm` files, if present) taken before the upgrade. Take that copy before the first open of the new version: the first open runs the migrations and the `VACUUM`.

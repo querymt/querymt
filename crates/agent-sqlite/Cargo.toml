@@ -18,6 +18,10 @@ path = "src/lib.rs"
 name = "measure_upgrade"
 required-features = ["test-support"]
 
+[[example]]
+name = "wal_watch"
+required-features = ["test-support"]
+
 [features]
 # `TestStorage` and `sqlite_conn_with_schema` for tests in the layers above (design D6).
 test-support = ["dep:tempfile", "querymt-agent-core/test-support"]

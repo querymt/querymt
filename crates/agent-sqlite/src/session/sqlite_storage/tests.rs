@@ -4011,6 +4011,61 @@ async fn journal_last_unfinished_run_default_impl() {
     assert_last_unfinished_run_semantics(&StreamOnlyJournal(storage)).await;
 }
 
+async fn assert_last_provider_changed_semantics(journal: &dyn EventJournal) {
+    let selection = |model: &str| AgentEventKind::ProviderChanged {
+        provider: "p".into(),
+        model: model.into(),
+        config_id: 1,
+        context_limit: None,
+        provider_node_id: None,
+        model_id: None,
+    };
+    assert!(journal.last_provider_changed("s1").await.unwrap().is_none());
+
+    journal
+        .append_durable(&new_durable("s1", selection("first")))
+        .await
+        .unwrap();
+    journal
+        .append_durable(&new_durable("s2", selection("other-session")))
+        .await
+        .unwrap();
+    journal
+        .append_durable(&new_durable("s1", selection("second")))
+        .await
+        .unwrap();
+    journal
+        .append_durable(&new_durable("s1", AgentEventKind::Cancelled))
+        .await
+        .unwrap();
+
+    let last = journal.last_provider_changed("s1").await.unwrap().unwrap();
+    assert!(
+        matches!(&last.kind, AgentEventKind::ProviderChanged { model, .. } if model == "second"),
+        "{:?}",
+        last.kind
+    );
+    assert!(
+        journal
+            .last_provider_changed("unknown")
+            .await
+            .unwrap()
+            .is_none()
+    );
+}
+
+#[tokio::test]
+async fn journal_last_provider_changed_sqlite_override() {
+    let storage = SqliteStorage::connect(":memory:".into()).await.unwrap();
+    assert_last_provider_changed_semantics(&storage).await;
+}
+
+#[tokio::test]
+async fn journal_last_provider_changed_default_impl() {
+    let storage = SqliteStorage::connect(":memory:".into()).await.unwrap();
+    assert_last_provider_changed_semantics(&StreamOnlyJournal(storage)).await;
+}
+
 #[tokio::test]
 async fn journal_append_durable_assigns_monotonic_seq() {
     let storage = SqliteStorage::connect(":memory:".into()).await.unwrap();
@@ -7889,6 +7944,71 @@ async fn rewinding_past_every_todowrite_removes_the_plan() {
     assert_eq!(stored_plan(&conn.lock(), &session), None);
 }
 
+/// Undo does not revert the model selection, so a rewind keeps the
+/// `provider_changed` rows and deletes the conversation events around them.
+#[tokio::test]
+async fn rewind_keeps_provider_changed() {
+    let (storage, session) = storage_with_session().await;
+    let journal: &dyn EventJournal = &storage;
+    let selection = |model: &str, limit: u64| AgentEventKind::ProviderChanged {
+        provider: "p".into(),
+        model: model.into(),
+        config_id: 1,
+        context_limit: Some(limit),
+        provider_node_id: None,
+        model_id: None,
+    };
+
+    let first = journal
+        .append_durable(&new_durable(&session, AgentEventKind::Cancelled))
+        .await
+        .unwrap();
+    journal
+        .append_durable(&new_durable(&session, selection("x", 24_576)))
+        .await
+        .unwrap();
+    journal
+        .append_durable(&new_durable(&session, AgentEventKind::Cancelled))
+        .await
+        .unwrap();
+    journal
+        .append_durable(&new_durable(&session, selection("y", 131_072)))
+        .await
+        .unwrap();
+    journal
+        .append_durable(&new_durable(&session, AgentEventKind::Cancelled))
+        .await
+        .unwrap();
+
+    let deleted = journal
+        .delete_session_events_range(&session, first.stream_seq, None)
+        .await
+        .unwrap();
+    assert_eq!(deleted, 3, "only the three conversation events are deleted");
+
+    let kept = journal
+        .load_session_stream(&session, None, None)
+        .await
+        .unwrap();
+    let limits: Vec<_> = kept
+        .into_iter()
+        .map(querymt_agent_core::events::AgentEvent::from)
+        .map(|event| match event.kind {
+            AgentEventKind::ProviderChanged { context_limit, .. } => context_limit,
+            other => panic!("unexpected survivor {other:?}"),
+        })
+        .collect();
+    assert_eq!(limits, [Some(24_576), Some(131_072)]);
+    let last = journal.last_provider_changed(&session).await.unwrap();
+    assert!(matches!(
+        last.map(|event| event.kind),
+        Some(AgentEventKind::ProviderChanged {
+            context_limit: Some(131_072),
+            ..
+        })
+    ));
+}
+
 #[tokio::test]
 async fn deleting_a_session_removes_its_todo_plan() {
     let (storage, session) = storage_with_session().await;
@@ -9575,7 +9695,7 @@ mod journal_upgrade {
 mod journal_queries {
     use super::*;
     use crate::session::sqlite_storage::event_journal::{
-        LATEST_SOURCE_SEQ_SQL, LOAD_SESSION_RANGE_SQL,
+        LAST_PROVIDER_CHANGED_SQL, LATEST_SOURCE_SEQ_SQL, LOAD_SESSION_RANGE_SQL,
     };
     use crate::session::sqlite_storage::view_store::{latest_finish_reason_sql, recent_models_sql};
     use querymt::chat::FinishReason;
@@ -9801,6 +9921,30 @@ mod journal_queries {
         assert_eq!(stats[&a].last_finish_reason, Some(FinishReason::Stop));
         assert_eq!(stats[&b].last_finish_reason, Some(FinishReason::Error));
         assert_eq!(stats[&none].last_finish_reason, None);
+    }
+
+    #[tokio::test]
+    async fn last_selection_is_read_from_its_own_index() {
+        let storage = SqliteStorage::connect(":memory:".into()).await.unwrap();
+        let conn = storage.conn_for_test();
+        let conn = conn.lock();
+        let steps = plan(&conn, LAST_PROVIDER_CHANGED_SQL, 1);
+        assert!(
+            steps
+                .iter()
+                .any(|s| s.contains("idx_event_journal_provider_changed")),
+            "plan: {steps:?}"
+        );
+        assert!(
+            !steps.iter().any(|s| s.contains("TEMP B-TREE")),
+            "the index gives the order, plan: {steps:?}"
+        );
+        assert!(
+            !steps.iter().any(|s| s.contains("event_journal")
+                && s.starts_with("SCAN")
+                && !s.contains("idx_event_journal_provider_changed")),
+            "plan: {steps:?}"
+        );
     }
 
     #[tokio::test]
@@ -12917,5 +13061,92 @@ mod index_cleanup {
         for index in DROPPED.iter().filter(|n| **n != "idx_intent_session") {
             assert!(!names.contains(*index), "{index} is dropped");
         }
+    }
+}
+
+// ══════════════════════════════════════════════════════════════════════
+// Appending to a known session writes only the new event
+// (session-storage-write-volume)
+// ══════════════════════════════════════════════════════════════════════
+
+mod append_row_changes {
+    use super::*;
+
+    /// Rows inserted, updated or deleted on the storage's connection so far,
+    /// triggers included.
+    fn total_changes(storage: &SqliteStorage) -> i64 {
+        let conn = storage.conn_for_test();
+        let conn = conn.lock();
+        conn.query_row("SELECT total_changes()", [], |row| row.get(0))
+            .unwrap()
+    }
+
+    fn relayed(session: &str, source_seq: i64) -> NewDurableEvent {
+        let mut event = new_durable(session, AgentEventKind::Cancelled);
+        event.origin = EventOrigin::Remote;
+        event.source_node_id = Some("node-a".to_string());
+        event.source_seq = Some(source_seq);
+        event.session_seq = Some(source_seq);
+        event
+    }
+
+    #[tokio::test]
+    async fn second_event_of_a_session_changes_one_row() {
+        let storage = SqliteStorage::connect(":memory:".into()).await.unwrap();
+        let journal: &dyn EventJournal = &storage;
+        journal
+            .append_durable(&new_durable("s1", AgentEventKind::Cancelled))
+            .await
+            .unwrap();
+
+        let before = total_changes(&storage);
+        journal
+            .append_durable(&new_durable("s1", AgentEventKind::Cancelled))
+            .await
+            .unwrap();
+        assert_eq!(total_changes(&storage) - before, 1);
+    }
+
+    #[tokio::test]
+    async fn first_event_of_a_session_registers_it() {
+        let storage = SqliteStorage::connect(":memory:".into()).await.unwrap();
+        let journal: &dyn EventJournal = &storage;
+        // A session that is already known must not be disturbed.
+        journal
+            .append_durable(&new_durable("other", AgentEventKind::Cancelled))
+            .await
+            .unwrap();
+
+        let before = total_changes(&storage);
+        journal
+            .append_durable(&new_durable("s1", AgentEventKind::Cancelled))
+            .await
+            .unwrap();
+        assert_eq!(
+            total_changes(&storage) - before,
+            2,
+            "the session key row and the event row"
+        );
+        let replay = journal.load_session_stream("s1", None, None).await.unwrap();
+        assert_eq!(replay.len(), 1);
+    }
+
+    #[tokio::test]
+    async fn relayed_event_of_a_known_session_changes_one_row() {
+        let storage = SqliteStorage::connect(":memory:".into()).await.unwrap();
+        let journal: &dyn EventJournal = &storage;
+        journal
+            .append_durable_from_source(&relayed("s1", 1))
+            .await
+            .unwrap()
+            .expect("first relay persists");
+
+        let before = total_changes(&storage);
+        journal
+            .append_durable_from_source(&relayed("s1", 2))
+            .await
+            .unwrap()
+            .expect("second relay persists");
+        assert_eq!(total_changes(&storage) - before, 1);
     }
 }

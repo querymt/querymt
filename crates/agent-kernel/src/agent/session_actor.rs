@@ -111,8 +111,9 @@ fn reported_window_announcement(
 }
 
 /// Announce the window the run's provider reports, before the run's first
-/// model request. Every such run announces it: the size can differ between
-/// loads, and a repeat of the same size changes nothing downstream.
+/// model request. The event is stored only when the session's most recent
+/// `provider_changed` does not already record the same selection and window
+/// (so a changed size, or a switch that recorded another limit, is announced).
 pub(crate) async fn announce_reported_window(
     config: &KernelContext,
     session_id: &str,
@@ -149,8 +150,8 @@ pub(crate) async fn announce_reported_window(
         Ok(state) => state,
         Err(error) => {
             // Without the control state the binding cannot be confirmed as
-            // current. Every run announces its window, so the next run repairs
-            // a skipped announcement.
+            // current. The next run compares with what was recorded, so it
+            // repairs a skipped announcement.
             warn!(
                 "Session {session_id}: could not read the session control state before \
                  announcing the context window; not announcing it: {error}"
@@ -166,6 +167,22 @@ pub(crate) async fn announce_reported_window(
     let Some(event) = reported_window_announcement(llm_config, node, profile, model_id) else {
         return;
     };
+    // A read failure announces, as before; the run does not fail.
+    config.event_sink.session_stream(session_id).flush().await;
+    let last = config
+        .event_sink
+        .journal()
+        .last_provider_changed(session_id);
+    match last.await {
+        Ok(Some(last)) => {
+            let new = serde_json::to_value(&event).ok();
+            if new.is_some() && serde_json::to_value(&last.kind).ok() == new {
+                return;
+            }
+        }
+        Ok(None) => {}
+        Err(error) => warn!("Session {session_id}: last selection unreadable: {error}"),
+    }
     config.emit_event(session_id, event);
 }
 

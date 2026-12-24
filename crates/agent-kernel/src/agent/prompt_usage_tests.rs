@@ -215,3 +215,266 @@ async fn unreadable_control_state_is_not_announced() {
         "an unreadable control state does not announce"
     );
 }
+
+/// Scenarios "Repeated announcement stores nothing" and "Changed window is
+/// announced": announce `windows` in order on a session whose provider
+/// reports 24,576, and return the limits the journal holds afterwards.
+async fn announced_after(windows: &[u64]) -> Vec<Option<u64>> {
+    let (fixture, session, _provider) =
+        session_reporting(Some(24_576), 0, |_| Step::Answer(Some((1000, 200)))).await;
+    let config = fixture.handle.config.clone();
+    let pinned = config
+        .provider
+        .with_session(&session)
+        .await
+        .expect("pinned handle");
+    for window in windows {
+        let profile = crate::middleware::ModelProfile {
+            capabilities: ChatCapabilities::NONE
+                .with_context_window(std::num::NonZeroU64::new(*window).unwrap()),
+            ..Default::default()
+        };
+        super::session_actor::announce_reported_window(&config, &session, &pinned, &profile).await;
+    }
+    config.event_sink.session_stream(&session).flush().await;
+    announced_limits(&durable_events(&fixture, &session).await)
+        .into_iter()
+        .map(|(_, limit)| limit)
+        .collect()
+}
+
+/// Scenario "Repeated announcement stores nothing": a second run whose provider
+/// reports the same window stores and emits no `provider_changed`.
+#[tokio::test]
+async fn second_run_with_the_same_window_announces_nothing() {
+    let (fixture, session, _provider) =
+        session_reporting(Some(24_576), 0, |_| Step::Answer(Some((1000, 200)))).await;
+    prompt(&fixture, &session, "one").await.expect("first run");
+    let mut live = fixture.handle.config.subscribe_events();
+
+    prompt(&fixture, &session, "two").await.expect("second run");
+
+    let mut emitted = 0;
+    while let Ok(envelope) = live.try_recv() {
+        if matches!(
+            envelope.kind(),
+            querymt_agent_core::events::AgentEventKind::ProviderChanged { .. }
+        ) {
+            emitted += 1;
+        }
+    }
+    assert_eq!(emitted, 0, "no provider_changed is emitted");
+    let events = durable_events(&fixture, &session).await;
+    assert_eq!(
+        announced_limits(&events).len(),
+        1,
+        "one announcement stored"
+    );
+}
+
+/// Scenario "Changed window is announced": a window that differs from the one
+/// last recorded is announced once, and the same size again is not.
+#[tokio::test]
+async fn a_changed_window_is_announced_once() {
+    assert_eq!(
+        announced_after(&[24_576, 24_576, 32_768, 32_768, 24_576]).await,
+        [Some(24_576), Some(32_768), Some(24_576)]
+    );
+}
+
+/// A switch that recorded another limit than the reported window is followed
+/// by an announcement of the window on the next run.
+#[tokio::test]
+async fn a_window_after_a_switch_recording_another_limit_is_announced() {
+    let (fixture, session, _provider) =
+        session_reporting(Some(24_576), 0, |_| Step::Answer(Some((1000, 200)))).await;
+    prompt(&fixture, &session, "one").await.expect("first run");
+    select_model(&fixture, &session, "mock/other-model").await;
+    let before = announced_limits(&durable_events(&fixture, &session).await).len();
+    assert_eq!(before, 2, "the run's window and the switch");
+
+    prompt(&fixture, &session, "two").await.expect("second run");
+
+    let limits = announced_limits(&durable_events(&fixture, &session).await);
+    assert_eq!(limits.len(), 3, "{limits:?}");
+    assert_eq!(limits.last().unwrap().1, Some(24_576));
+}
+
+/// The sequence of DEV-6: run 1 announces 24,576; after prompt 2 the user
+/// switches away and back; undo to prompt 2; a new prompt prunes the journal
+/// from prompt 2 on. Undo does not revert the selection, so the prune keeps
+/// the switch rows and the new run compares with the selection in force: it
+/// announces the reported window once, before its first model request.
+#[tokio::test]
+async fn run_after_a_rewind_announces_the_reported_window() {
+    use querymt::chat::ChatRole;
+    use querymt_agent_core::events::AgentEventKind;
+    use querymt_agent_core::session::backend::StorageBackend;
+
+    let (fixture, session, _provider) =
+        session_reporting(Some(24_576), 0, |_| Step::Answer(Some((1000, 200)))).await;
+    prompt(&fixture, &session, "one").await.expect("first run");
+    prompt(&fixture, &session, "two").await.expect("second run");
+    select_model(&fixture, &session, "mock/other-model").await;
+    select_model(&fixture, &session, "mock/mock-model").await;
+    let before = announced_limits(&durable_events(&fixture, &session).await).len();
+    assert_eq!(before, 3, "the run's window and the two switches");
+
+    let second_prompt = fixture
+        .storage
+        .session_store()
+        .get_history(&session)
+        .await
+        .expect("history")
+        .into_iter()
+        .filter(|message| message.role == ChatRole::User)
+        .nth(1)
+        .expect("the second prompt")
+        .id;
+    fixture
+        .undo(&session, &second_prompt)
+        .await
+        .expect("undo to the second prompt");
+    prompt(&fixture, &session, "three")
+        .await
+        .expect("run after the rewind");
+    fixture
+        .handle
+        .config
+        .event_sink
+        .session_stream(&session)
+        .flush()
+        .await;
+
+    let events = durable_events(&fixture, &session).await;
+    let last_run = events
+        .iter()
+        .rposition(|event| matches!(event.kind, AgentEventKind::RunStarted { .. }))
+        .expect("the run after the rewind started");
+    let first_request = events[last_run..]
+        .iter()
+        .position(|event| matches!(event.kind, AgentEventKind::LlmRequestStart { .. }))
+        .map(|offset| last_run + offset)
+        .expect("the run sent a request");
+    let announced: Vec<_> = announced_limits(&events)
+        .into_iter()
+        .filter(|(index, _)| *index > last_run)
+        .collect();
+    assert_eq!(announced.len(), 1, "{announced:?}");
+    assert_eq!(announced[0].1, Some(24_576));
+    assert!(
+        announced[0].0 < first_request,
+        "announced before the first model request"
+    );
+}
+
+/// A journal that cannot be read does not fail the run: the window is
+/// announced, as before the comparison existed.
+#[tokio::test]
+async fn unreadable_last_selection_still_announces() {
+    let (fixture, session, _provider) =
+        session_reporting(Some(24_576), 0, |_| Step::Answer(Some((1000, 200)))).await;
+    let config = fixture.handle.config.clone();
+    let pinned = config
+        .provider
+        .with_session(&session)
+        .await
+        .expect("pinned handle");
+    let profile = crate::middleware::ModelProfile {
+        capabilities: ChatCapabilities::NONE
+            .with_context_window(std::num::NonZeroU64::new(24_576).unwrap()),
+        ..Default::default()
+    };
+    super::session_actor::announce_reported_window(&config, &session, &pinned, &profile).await;
+    config.event_sink.session_stream(&session).flush().await;
+
+    // The stored selection cannot be decoded; writes still work.
+    fixture
+        .storage
+        .conn_for_test()
+        .lock()
+        .execute_batch(
+            "UPDATE event_journal SET payload_json = '{' WHERE kind = 'provider_changed'",
+        )
+        .unwrap();
+    assert!(
+        config
+            .event_sink
+            .journal()
+            .last_provider_changed(&session)
+            .await
+            .is_err(),
+        "the last selection is unreadable"
+    );
+    super::session_actor::announce_reported_window(&config, &session, &pinned, &profile).await;
+
+    config.event_sink.session_stream(&session).flush().await;
+    let stored: i64 = fixture
+        .storage
+        .conn_for_test()
+        .lock()
+        .query_row(
+            "SELECT COUNT(*) FROM event_journal WHERE kind = 'provider_changed'",
+            [],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert_eq!(stored, 2, "the window is announced despite the read error");
+}
+
+// ── Model selection records (spec `session-journal-content`) ────────────────
+
+async fn stored_selections(fixture: &UndoTestFixture, session: &str) -> Vec<(String, String, i64)> {
+    use querymt_agent_core::events::AgentEventKind;
+    fixture
+        .handle
+        .config
+        .event_sink
+        .session_stream(session)
+        .flush()
+        .await;
+    durable_events(fixture, session)
+        .await
+        .into_iter()
+        .filter_map(|event| match event.kind {
+            AgentEventKind::ProviderChanged {
+                provider,
+                model,
+                config_id,
+                ..
+            } => Some((provider, model, config_id)),
+            _ => None,
+        })
+        .collect()
+}
+
+async fn select_model(fixture: &UndoTestFixture, session: &str, model: &str) {
+    fixture
+        .handle
+        .set_session_model(crate::acp::protocol::SetSessionModelRequest::new(
+            session.to_string(),
+            model,
+        ))
+        .await
+        .expect("model switch");
+}
+
+/// Scenarios "Switching the model is recorded" and "Re-selecting the current
+/// model".
+#[tokio::test]
+async fn switching_the_model_is_recorded_and_reselecting_it_is_not() {
+    let (fixture, session, _provider) = session_with(0, |_| Step::Answer(None)).await;
+    let before = stored_selections(&fixture, &session).await;
+
+    select_model(&fixture, &session, "mock/other-model").await;
+    let switched = stored_selections(&fixture, &session).await;
+    assert_eq!(switched.len(), before.len() + 1, "{switched:?}");
+    assert_eq!(switched.last().unwrap().1, "other-model");
+
+    select_model(&fixture, &session, "mock/other-model").await;
+    assert_eq!(
+        stored_selections(&fixture, &session).await,
+        switched,
+        "selecting the current model stores nothing"
+    );
+}

@@ -4,6 +4,8 @@
 
 See proposal.md for motivation. This section records what was measured and how the write path works today.
 
+This change shipped the measurement tooling (D1) and the session key lookup (D5) only. Event grouping (D2, D3, D4 and the grouping parts of D6) was designed but not built; see "Decision record: grouping not built". Sections marked "Not built" stay as the record for a later attempt.
+
 ### Measurements
 
 Taken on 2026-12-23 from a live debug `qmtcode` (`--api --mesh`, three sessions running) by reading `~/.qmt/sessions.db` and its `-wal` file read-only. Nothing was written to that database. The windows are short and come from one machine; they show the mechanism, not a benchmark.
@@ -59,13 +61,39 @@ The order of a model step in the code, which the reference step in D6 follows:
 
 `transitions.rs` and `tool_calls.rs` are in `crates/agent-kernel/src/agent/execution/`.
 
+## Decision record: grouping not built
+
+At the gate (task 2.1) on 2026-12-23 the user decided not to build event grouping.
+
+**The sample.** Taken by the user on their running instance, after group 1 of this change and group 7 of `reduce-agent-harness-overhead` had shipped:
+
+`wal_watch: 60.0 s, 70 commits, 631 pages, 2538.8 KiB, 9.0 pages/commit, 0 log restarts`
+
+**The comparison**, per minute, against the baseline in Measurements (70 s window, scaled):
+
+| Measure | Baseline | Sample | Change |
+|---|---|---|---|
+| Commits | 126 | 70 | -44% |
+| Log pages | 991 | 631 | -36% |
+| Log size | 3987 KiB | 2539 KiB | -36% |
+| Pages per commit | 7.9 | 9.0 | |
+
+**Limits.** Whether the load of the two windows was comparable is not known: the baseline had three running sessions, and the number of sessions and the activity in the sample were not recorded. Both are single one-minute windows from one machine. The drop cannot be split between group 1 (session key lookup), group 7 of `reduce-agent-harness-overhead` (fewer events and progress entries) and a difference in load. Log size is pages times the 4120-byte log frame (4 KiB page plus 24-byte header), so it falls exactly as the page count does; the 4.65 MB of Measurements is 4651 KiB (1156 frames), which is 3987 KiB per minute (about 4.0 MB in the same units, 4.1 MB in decimal), and the sample's 2539 KiB is 2.6 MB in decimal.
+
+**What grouping could still save.** At best the 74.5% of task 1.4 (35 of 47 pages for the reference step), which is about 160 of the 631 pages (0.65 MB) per minute. This is an estimate: it assumes the whole sample has the commit mix of the reference step, which was not checked. The rise from 7.9 to 9.0 pages per commit suggests, but does not prove, that larger commits such as stored messages now make up more of what remains; grouping does not reduce those.
+
+**The decision.** The offered options were stop (recommended), continue, or sample again. The user answered "Stop here (Recommended)", described as: "Leave grouping unbuilt. The remaining volume is small for an SSD, and the best-case saving is modest for the added delay, crash window and writer complexity. I record the sample and decision in the change and close it with what has shipped."
+
+**Consequences.** Groups 2 to 5 of the plan are not built (tasks.md, "Not built"). The `session-event-stream` delta spec and the grouping requirements of `session-storage-write-volume` are removed, so archiving puts only the append requirement into the main specs. D2, D3, D4 and the grouping parts of D6 below are kept, marked "Not built". The stop-rule test `reference_step_pages_grouped_vs_today` stays as the evidence behind D6.
+
 ## Goals / Non-Goals
 
 **Goals:**
 
-- Fewer log pages per model step, measured by an exact, repeatable metric.
+- A measurement of write volume by an exact, repeatable metric (shipped: D1).
+- Fewer rows modified by an append to a known session (shipped: D5).
 - No change to ordering, to what is stored, or to the persisted-before-published rule.
-- A measurement that can fail the change before the writer is touched.
+- Evidence on what grouping would save before the writer is touched (shipped: the stop-rule test of D6). Fewer log pages per model step through grouping was a goal of the original plan and is not built.
 
 **Non-Goals:**
 
@@ -85,7 +113,9 @@ The example `crates/agent-sqlite/examples/wal_watch.rs` uses the same reader to 
 
 *Alternatives:* `PRAGMA wal_checkpoint` reports pages but not commits. A commit hook needs rusqlite's `hooks` feature and counts only one connection. The process I/O counter is not reproducible and disagreed with the log (see Context).
 
-### D2. Group window in the per-session writer
+### D2. Group window in the per-session writer (Not built)
+
+*Not built: the user decided at task 2.1 not to build grouping (see "Decision record: grouping not built"). Kept as the record for a later attempt.*
 
 `run_writer` keeps its structure. After it has taken the first message and drained the queue, it commits at once when any of these holds, and otherwise waits:
 
@@ -120,14 +150,16 @@ sequenceDiagram
 
 The window is a constant, `GROUP_WINDOW = 50 ms`, next to `BATCH_LIMIT`. `SessionEventStream::open` takes the production value; a crate-private constructor takes a window so tests and the bench can run with 0 (today's behaviour) and other values.
 
-*Why 50 ms.* The gaps to bridge are storage writes between emits, which take about a millisecond. A longer window does not group more, because awaited accounting events end the window at every model request and tool runs are usually longer than any tolerable window. 50 ms is below what a user notices on a tool-call card. Task 1.4 measures 0, 25, 50 and 100 ms.
+*Why 50 ms.* The gaps to bridge are storage writes between emits, which take about a millisecond. A longer window does not group more, because awaited accounting events end the window at every model request and tool runs are usually longer than any tolerable window. 50 ms is below what a user notices on a tool-call card. The bench of the dropped plan (group 4) was to measure 0, 25, 50 and 100 ms.
 
 *Alternatives:*
 - *Connection-level deferred commit* (keep one transaction open across all storage calls and commit on a timer). It would also group messages, but it holds the database write lock for the whole window, which blocks other processes on the same file, it conflicts with the explicit `IMMEDIATE` transactions used throughout `querymt-agent-sqlite`, and it weakens the accounting rule that an attempt start is committed before the request is sent.
 - *Explicit batching in the turn loop.* Touches every emit site and misses emitters outside the loop.
 - *A configuration key.* Not asked for, and each key costs schema, parse tests and docs. The constant can become a key later without changing the mechanism.
 
-### D3. Streamed output ends the window
+### D3. Streamed output ends the window (Not built)
+
+*Not built: depends on D2. Kept as the record for a later attempt.*
 
 `SessionEventStream::emit_ephemeral_numbered` notifies the writer (a `tokio::sync::Notify` in `Shared`) when the event is an `AssistantContentDelta` or `AssistantThinkingDelta` and it was held behind an unpublished event. The writer then commits what it has. Other ephemeral kinds do not nudge; they wait for the window like the durable event before them.
 
@@ -137,7 +169,9 @@ A permit left by a nudge that arrives while the writer is not waiting ends the n
 
 *Alternative:* nudge on every ephemeral kind. Rejected: runtime-state events follow durable events often and would end most windows.
 
-### D4. Reads flush first
+### D4. Reads flush first (Not built)
+
+*Not built: only needed with D2. Kept as the record for a later attempt. Its task 3.4 belongs to the dropped plan.*
 
 A waiting event is not in the journal yet, so a reader that goes to the journal directly could miss up to 50 ms of events. `EventSink` gains `flush_session(session_id)`, which flushes the session's stream if one is registered and does nothing otherwise (it never creates a stream), and `flush_all_sessions()` for readers that are not scoped to one session.
 
@@ -147,24 +181,26 @@ Readers that need no flush: lag and gap recovery (`crates/agent-acp/src/delivery
 
 *Alternative:* flush inside the journal implementation. Rejected: the SQLite journal does not know the streams, and the dependency would point upward.
 
-### D5. Session key lookup reads first
+### D5. Session key lookup reads first (Shipped, group 1)
 
 `insert_journal_event` resolves `session_ref` with `SELECT id FROM journal_sessions WHERE public_id = ?1` and runs the upsert only on a miss, as `content_store::blob_id` already does for shared content. Both statements run inside the caller's `IMMEDIATE` transaction, so there is no race. The upsert stays for the miss, so a row another connection inserted still yields its id.
 
-### D6. Reference step and thresholds
+### D6. Reference step and thresholds (W1 shipped as evidence; the rest Not built)
 
-The reference step is the one in `session-storage-write-volume` / "Reference model step commits at most six times". It follows the order in Context and models fast tools: both calls finish within the window. It is driven in a `querymt-agent-services` test through `SessionEventStream` and `SqliteStorage` on a database file in a temporary directory and measured with the log reader. The test does not depend on wall-clock speed: it injects a window far longer than the step takes and ends the step with a flush, which commits the last group exactly as the deadline would.
+Shipped: the stop-rule test `reference_step_pages_grouped_vs_today` (task 1.4) and threshold W1, which measured run A (today's writer) at 9 commits and 47 pages and run B (the six grouped commits) at 6 commits and 35 pages, 74.5% of A. Not built: the reference-step regression test through a grouped writer, W2, W3 and the replacement of T3. The spec scenario "Reference model step commits at most six times" was removed with the grouping requirements; the description below is the record for a later attempt.
+
+The reference step was to be the one in that scenario. It follows the order in Context and models fast tools: both calls finish within the window. It is driven in a `querymt-agent-services` test through `SessionEventStream` and `SqliteStorage` on a database file in a temporary directory and measured with the log reader. The test does not depend on wall-clock speed: it injects a window far longer than the step takes and ends the step with a flush, which commits the last group exactly as the deadline would.
 
 Expected commits: attempt start (1), request start ended by the first delta (2), attempt settlement (3), assistant message (4), result message (5), and the six remaining events when the window ends (6): request end, stored message, two starts, two ends.
 
-Today's writer was not measured on this step. If every event committed alone it would take 11 commits. Task 1.4 measures it with a driver that lets the writer commit wherever the table in Context names an await, and leaves the two unchecked gaps (stored message to first start, one call's end to the next call's start) back to back, which favours today's writer. That driver is expected to give 9 commits.
+When this was planned, today's writer had not been measured on this step (task 1.4 later measured 9 commits, see above). If every event committed alone it would take 11 commits. Task 1.4 measures it with a driver that lets the writer commit wherever the table in Context names an await, and leaves the two unchecked gaps (stored message to first start, one call's end to the next call's start) back to back, which favours today's writer. That driver is expected to give 9 commits.
 
 Thresholds:
 
-- **W1 (stop rule, task 1.4):** the reference step written as the 6 commits above takes at most 80% of the log pages that today's writer takes for it. If not, grouping (groups 2 to 5) is not built; D5 and the measurement still ship.
-- **W2:** at most 6 commits for the reference step (spec).
-- **W3:** `event_emit` on `file` storage keeps T1 (0 inversions), T2 (paced ephemeral p99 at most 1 ms), T4 (burst time at most the pre-change production row) and T5 (emit cost at most 10 µs) from the archived `ordered-session-events` design.
-- **T3 is replaced** for non-awaited events by the spec bound (50 ms plus the write). The last durable events of a paced turn have no delta after them and wait for the window, so their p99 rises to about 50 ms by design. Awaited events keep T3.
+- **W1 (stop rule, task 1.4, shipped):** the reference step written as the 6 commits above takes at most 80% of the log pages that today's writer takes for it. It passed at 74.5%; the user then decided not to build grouping anyway (decision record).
+- **W2 (Not built):** at most 6 commits for the reference step.
+- **W3 (Not built):** `event_emit` on `file` storage keeps T1 (0 inversions), T2 (paced ephemeral p99 at most 1 ms), T4 (burst time at most the pre-change production row) and T5 (emit cost at most 10 µs) from the archived `ordered-session-events` design.
+- **T3 would have been replaced** (Not built) for non-awaited events by the spec bound (50 ms plus the write). The last durable events of a paced turn have no delta after them and wait for the window, so their p99 rises to about 50 ms by design. Awaited events keep T3.
 
 The estimate behind W1, from page counts that are themselves estimates: a one-event commit is about 4 pages after D5, the six-event commit about 6, a message commit about 8. Today, 7 to 9 event commits and 2 messages: 44 to 52 pages. Grouped, 3 x 4 + 6 + 16 = 34 pages, which is 65% to 77%. The upper end leaves little margin under W1. Messages are about half of what is left, which is why joining messages to event commits is named as the next lever in the proposal.
 
@@ -174,12 +210,21 @@ No migration. Existing databases need no upgrade step. `journal_size_limit`, `sy
 
 ### Affected code and builds
 
-- `crates/agent-services/src/session_event_stream.rs` (`run_writer`, `Shared`, `emit_ephemeral_numbered`, constructors), `crates/agent-services/src/event_sink.rs` (`flush_session`, `flush_all_sessions`), and the readers named in D4.
-- `crates/agent-sqlite/src/session/sqlite_storage/event_journal.rs` (`insert_journal_event`), the `test-support` module, `examples/wal_watch.rs`.
-- `crates/agent-acp/src/stdio.rs`, `crates/agent/src/server.rs`, `crates/agent/benches/event_emit.rs`.
+As shipped:
+
+- `crates/agent-sqlite/src/session/sqlite_storage/event_journal.rs` (`insert_journal_event`), the `test-support` module (`read_wal`, `wal_path`, `WalStats`), `examples/wal_watch.rs`, and the tests in `sqlite_storage/tests.rs`.
+- `crates/agent-services/src/session_event_stream.rs`: tests only (the stop-rule test of task 1.4). The writer is unchanged.
+- `docs/docs/agent/session-storage.md` ("Measuring write volume") and `CHANGELOG.md`.
+
+Not built (the plan for D2 to D4): `run_writer`, `Shared`, `emit_ephemeral_numbered` and the constructors of `session_event_stream.rs`, `event_sink.rs` (`flush_session`, `flush_all_sessions`), the readers named in D4, `crates/agent-acp/src/stdio.rs`, `crates/agent/src/server.rs` and `crates/agent/benches/event_emit.rs`.
+
 - No `cfg(feature)` path changes. No new dependencies. Provider plugins (wasm32-wasip1) do not contain this code. `querymt-agent-py` and `querymt-mobile-ffi` link the changed crates through `querymt-agent`; no source in them changes.
 
 ## Risks / Trade-offs
+
+Shipped parts: the session key lookup runs inside the caller's `IMMEDIATE` transaction, so it adds no race (D5), and the log reader and `wal_watch` only read the `-wal` file. No risk of note remains.
+
+The risks below belong to grouping (D2 to D4, Not built). They stay as the record for a later attempt and do not apply to what shipped. Task numbers 2.x to 5.x and the spec scenarios named in them refer to the dropped plan, which is described in tasks.md under "Not built".
 
 - [Events lost on a crash] A non-awaited event produced less than 50 ms before the process dies is not journaled; today that gap is about a millisecond. → Awaited events (accounting ledger, plan updates) are not delayed. `reconcile_orphaned_run` already closes tool calls and runs that a dead process left open. Documented in `event-ordering.md`.
 - [Message stored, its event not yet journaled] The gap between a history row and its journal event grows from about 1 ms to at most 50 ms. → No reader pairs the two tables without going through D4.
@@ -193,10 +238,10 @@ No migration. Existing databases need no upgrade step. `journal_size_limit`, `sy
 
 ## Migration Plan
 
-1. Order of work is in proposal.md: group 1 of this change, then group 7 of `reduce-agent-harness-overhead`, then a new measurement and the user's decision on groups 2 to 5.
+1. Order of work is in proposal.md and is history: group 1 of this change, then group 7 of `reduce-agent-harness-overhead`, then a new measurement and the user's decision to stop (decision record).
 2. Ships with the binary. No data migration and no configuration.
 3. Rollback is a revert. A reverted binary reads journals written by the new one unchanged, because nothing about stored rows differs.
-4. Mesh nodes need not upgrade together: grouping is local to the node that hosts a session.
+4. Mesh nodes need not upgrade together: the session key lookup is local to the node that writes the journal.
 
 ## Open Questions
 

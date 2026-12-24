@@ -1581,4 +1581,300 @@ mod tests {
             .unwrap();
         assert_eq!(event.session_seq, 4, "numbering continues after N");
     }
+
+    // ── Page cost of the reference model step: today's writer against a
+    // grouped write (`reduce-journal-write-amplification`, design D6) ──
+
+    use querymt::chat::ChatRole;
+    use querymt_agent_core::accounting::samples::{sample_settlement, sample_start};
+    use querymt_agent_core::events::ExecutionMetrics;
+    use querymt_agent_core::model::{AgentMessage, MessagePart};
+    use querymt_agent_sqlite::test_support::{WalStats, read_wal};
+    use std::path::PathBuf;
+
+    /// The nine durable events of the reference model step, in production
+    /// order (design D6): attempt start, request start, attempt settlement,
+    /// request end, stored message, then two tool calls with a start and an
+    /// end each.
+    struct ReferenceStep {
+        attempt_started: AgentEventKind,
+        request_start: AgentEventKind,
+        attempt_settled: AgentEventKind,
+        request_end: AgentEventKind,
+        assistant_stored: AgentEventKind,
+        call_start: [AgentEventKind; 2],
+        call_end: [AgentEventKind; 2],
+    }
+
+    impl ReferenceStep {
+        fn new() -> Self {
+            let call_start = |n: usize| AgentEventKind::ToolCallStart {
+                tool_call_id: format!("call-{n}"),
+                tool_name: "read_tool".into(),
+                arguments: format!("{{\"path\":\"src/file_{n}.rs\"}}"),
+            };
+            let call_end = |n: usize| AgentEventKind::ToolCallEnd {
+                tool_call_id: format!("call-{n}"),
+                tool_name: "read_tool".into(),
+                is_error: false,
+                result: format!("contents of file {n}"),
+                image_preview: None,
+            };
+            Self {
+                attempt_started: AgentEventKind::LlmAttemptStarted {
+                    start: sample_start(),
+                },
+                request_start: AgentEventKind::LlmRequestStart { message_count: 3 },
+                attempt_settled: AgentEventKind::LlmAttemptSettled {
+                    settlement: sample_settlement(),
+                },
+                request_end: AgentEventKind::LlmRequestEnd {
+                    usage: None,
+                    tool_calls: 2,
+                    finish_reason: None,
+                    cost_usd: Some(0.01),
+                    cumulative_cost_usd: Some(0.01),
+                    context_tokens: 1000,
+                    metrics: ExecutionMetrics { steps: 1, turns: 1 },
+                    accounting: None,
+                    prefix_change: None,
+                    idle_secs: None,
+                },
+                assistant_stored: stored(1),
+                call_start: [call_start(1), call_start(2)],
+                call_end: [call_end(1), call_end(2)],
+            }
+        }
+
+        /// The six events that are not awaited and follow the request end,
+        /// in production order.
+        fn tail(&self) -> Vec<AgentEventKind> {
+            vec![
+                self.request_end.clone(),
+                self.assistant_stored.clone(),
+                self.call_start[0].clone(),
+                self.call_end[0].clone(),
+                self.call_start[1].clone(),
+                self.call_end[1].clone(),
+            ]
+        }
+    }
+
+    fn step_message(session_id: &str, id: &str, role: ChatRole, texts: &[&str]) -> AgentMessage {
+        let mut message = AgentMessage::new(session_id.to_string(), role);
+        message.id = id.into();
+        for text in texts {
+            message.parts.push(MessagePart::Text {
+                content: (*text).into(),
+            });
+        }
+        message
+    }
+
+    fn assistant_message(session_id: &str) -> AgentMessage {
+        step_message(
+            session_id,
+            "assistant-1",
+            ChatRole::Assistant,
+            &["I will read both files."],
+        )
+    }
+
+    fn results_message(session_id: &str) -> AgentMessage {
+        step_message(
+            session_id,
+            "results-1",
+            ChatRole::User,
+            &["contents of file 1", "contents of file 2"],
+        )
+    }
+
+    /// A fresh database file in `dir` with one session, auto-checkpoint off
+    /// and an empty log: what the log holds afterwards is the step alone.
+    ///
+    /// The background maintenance task is not started; its work is run to
+    /// completion here instead, before the log is emptied. A fresh database
+    /// has free pages left by the migrations, so the task's first step runs
+    /// an incremental vacuum and a `PASSIVE` checkpoint. When a loaded machine
+    /// delays that step into the middle of a run, the next write restarts the
+    /// log and the commits before it no longer count (3 of 6 instead of 6).
+    async fn reference_database(
+        dir: &std::path::Path,
+        name: &str,
+    ) -> (Arc<SqliteStorage>, PathBuf, String) {
+        let path = dir.join(name);
+        let storage = Arc::new(
+            SqliteStorage::connect_without_maintenance_task(path.clone())
+                .await
+                .unwrap(),
+        );
+        storage.run_maintenance_to_completion().await.unwrap();
+        let session_id = storage
+            .session_store()
+            .create_session(None, None, None, None)
+            .await
+            .unwrap()
+            .public_id;
+        {
+            let conn = storage.conn_for_test();
+            let conn = conn.lock();
+            conn.execute_batch("PRAGMA wal_autocheckpoint = 0").unwrap();
+            conn.query_row("PRAGMA wal_checkpoint(TRUNCATE)", [], |_| Ok(()))
+                .unwrap();
+        }
+        assert_eq!(
+            read_wal(&path).unwrap(),
+            WalStats::default(),
+            "the log is empty before the step"
+        );
+        (storage, path, session_id)
+    }
+
+    fn new_event(session_id: &str, seq: i64, kind: AgentEventKind) -> NewDurableEvent {
+        NewDurableEvent {
+            session_seq: Some(seq),
+            session_id: session_id.to_string(),
+            origin: EventOrigin::Local,
+            source_node: None,
+            source_node_id: None,
+            source_seq: None,
+            kind,
+        }
+    }
+
+    /// Run A: today's writer. The driver lets the writer commit wherever the
+    /// reference step awaits something and leaves the two unchecked gaps
+    /// (stored message to first start, first end to second start) back to
+    /// back, which favours today's writer.
+    async fn run_reference_step_today(storage: &Arc<SqliteStorage>, session_id: &str) {
+        let step = ReferenceStep::new();
+        let store = storage.session_store();
+        let stream = SessionEventStream::new(
+            session_id,
+            storage.event_journal(),
+            Arc::new(EventFanout::new()),
+        );
+        stream
+            .emit_persisted(step.attempt_started.clone())
+            .await
+            .unwrap();
+        stream.emit(step.request_start.clone());
+        stream.flush().await;
+        stream
+            .emit_persisted(step.attempt_settled.clone())
+            .await
+            .unwrap();
+        stream.emit(step.request_end.clone());
+        stream.flush().await;
+        store
+            .add_message(session_id, assistant_message(session_id))
+            .await
+            .unwrap();
+        stream.emit(step.assistant_stored.clone());
+        stream.emit(step.call_start[0].clone());
+        stream.flush().await;
+        stream.emit(step.call_end[0].clone());
+        stream.emit(step.call_start[1].clone());
+        stream.flush().await;
+        stream.emit(step.call_end[1].clone());
+        stream.flush().await;
+        store
+            .add_message(session_id, results_message(session_id))
+            .await
+            .unwrap();
+    }
+
+    /// Run B: the same rows as the six commits of design D6.
+    async fn run_reference_step_grouped(storage: &Arc<SqliteStorage>, session_id: &str) {
+        let step = ReferenceStep::new();
+        let store = storage.session_store();
+        let journal = storage.event_journal();
+        journal
+            .append_durable(&new_event(session_id, 1, step.attempt_started.clone()))
+            .await
+            .unwrap();
+        journal
+            .append_durable(&new_event(session_id, 2, step.request_start.clone()))
+            .await
+            .unwrap();
+        journal
+            .append_durable(&new_event(session_id, 3, step.attempt_settled.clone()))
+            .await
+            .unwrap();
+        store
+            .add_message(session_id, assistant_message(session_id))
+            .await
+            .unwrap();
+        store
+            .add_message(session_id, results_message(session_id))
+            .await
+            .unwrap();
+        let tail: Vec<NewDurableEvent> = step
+            .tail()
+            .into_iter()
+            .enumerate()
+            .map(|(i, kind)| new_event(session_id, 4 + i as i64, kind))
+            .collect();
+        for result in journal.append_durable_batch(&tail).await {
+            result.unwrap();
+        }
+    }
+
+    async fn assert_step_rows(storage: &SqliteStorage, session_id: &str) {
+        let events = storage
+            .event_journal()
+            .load_session_stream(session_id, None, None)
+            .await
+            .unwrap();
+        let seqs: Vec<i64> = events.iter().map(|event| event.session_seq).collect();
+        assert_eq!(seqs, (1..=9).collect::<Vec<i64>>(), "nine events in order");
+        let messages = storage
+            .session_store()
+            .get_history(session_id)
+            .await
+            .unwrap();
+        assert_eq!(messages.len(), 2, "two stored messages");
+    }
+
+    /// Compares the log pages that today's writer takes for the reference
+    /// step (run A) with a grouped write of the same rows in six commits
+    /// (run B), and asserts that B takes at most 80% of A. It measures the
+    /// writer as it is: no grouped writer exists. It is the evidence behind
+    /// design D6 for the user's decision not to build grouping.
+    #[tokio::test]
+    async fn reference_step_pages_grouped_vs_today() {
+        let dir = tempfile::tempdir().unwrap();
+
+        let (storage_a, path_a, session_a) = reference_database(dir.path(), "today.db").await;
+        run_reference_step_today(&storage_a, &session_a).await;
+        assert_step_rows(&storage_a, &session_a).await;
+        let a = read_wal(&path_a).unwrap();
+
+        let (storage_b, path_b, session_b) = reference_database(dir.path(), "grouped.db").await;
+        run_reference_step_grouped(&storage_b, &session_b).await;
+        assert_step_rows(&storage_b, &session_b).await;
+        let b = read_wal(&path_b).unwrap();
+
+        let ratio = b.pages as f64 / a.pages as f64;
+        eprintln!(
+            "reference step, log: run A (today) {} commits, {} pages, {} distinct; \
+             run B (grouped) {} commits, {} pages, {} distinct; B/A pages {:.3}",
+            a.commits,
+            a.pages,
+            a.distinct_pages.len(),
+            b.commits,
+            b.pages,
+            b.distinct_pages.len(),
+            ratio,
+        );
+        assert_eq!(a.commits, 9, "today's writer takes 9 commits");
+        assert_eq!(b.commits, 6, "the grouped step takes 6 commits");
+        assert!(
+            b.pages * 10 <= a.pages * 8,
+            "grouped writes {} pages, today's writer {}: {:.1}% is above 80%",
+            b.pages,
+            a.pages,
+            ratio * 100.0
+        );
+    }
 }

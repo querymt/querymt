@@ -120,6 +120,36 @@
 
 ### Changed
 
+- **Appending a journal event writes less.** Appending an event to a session
+  that already has events no longer rewrites the row that maps the session to
+  its journal key, so each append modifies one row fewer and one index page
+  less. Stored rows, events and ACP behaviour are unchanged. The example
+  `wal_watch` (`cargo run -p querymt-agent-sqlite --example wal_watch
+  --features test-support -- <sessions.db> --secs 60`) reads the `-wal` file
+  read-only and prints commits, pages and KiB written, to measure write volume
+  (see "Measuring write volume" in `docs/docs/agent/session-storage.md`).
+- **BREAKING (consumers of `progress_recorded`): the journal is smaller.** The
+  agent no longer stores a `progress_recorded` event or a progress entry for
+  the start of a tool call ("Calling tool: ...") or for the receipt of a model
+  response ("Received response ..."); the tool-call start event and the
+  request-end event are the records of those facts. The event kind, the
+  `ProgressKind` values and entries of other kinds stay, and older journals
+  load, replay and export as before. `snapshot_start` and `snapshot_end` are
+  now live-only: attached connections still receive them in production order,
+  but they are not stored (undo and redo read the snapshot message parts, not
+  these events). A session load stores a `provider_changed` event only when the
+  provider, model, configuration or provider node differs from the session's
+  most recent one (or it has none), instead of one per load. A run whose
+  provider reports a context window announces it with `provider_changed` only
+  when it differs from the window recorded in the session's most recent
+  `provider_changed` (a run with the same window stores and emits none; a
+  changed fit size or a switch that recorded another limit is announced on the
+  next run; a rewind keeps `provider_changed` rows, because undo does not
+  revert the model selection). A load no longer refreshes the stored context limit from the
+  catalog. Repeated events in older journals replay as before. A client that read `progress_recorded` or
+  the snapshot events from the journal must stop doing so; the load snapshot
+  already sent no progress entries. `EventJournal` gains a default method
+  `last_provider_changed`.
 - **BREAKING (ACP): a refusal ends a prompt with `refusal`.** It was `end_turn`.
   The declined turn, from its prompt on, is left out of later requests, because
   providers keep declining a conversation that holds one; sessions refused before

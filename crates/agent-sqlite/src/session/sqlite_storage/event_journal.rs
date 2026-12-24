@@ -53,6 +53,18 @@ pub(super) const LOAD_SESSION_RANGE_SQL: &str = "\
        AND e.session_seq > ?2 AND e.session_seq <= ?3 \
      ORDER BY session_seq";
 
+/// Query behind [`EventJournal::last_provider_changed`]. The literal kind
+/// lets SQLite use the partial index `idx_event_journal_provider_changed`:
+/// one index probe, no scan of the session's other rows, whatever the
+/// journal's length.
+pub(super) const LAST_PROVIDER_CHANGED_SQL: &str = "\
+     SELECT e.event_id, e.stream_seq, j.public_id, e.timestamp, e.origin, \
+            e.source_node, e.payload_json, e.session_seq \
+     FROM journal_sessions j CROSS JOIN event_journal e ON e.session_ref = j.id \
+     WHERE j.public_id = ?1 AND e.kind = 'provider_changed' \
+     ORDER BY e.stream_seq DESC \
+     LIMIT 1";
+
 /// Query behind [`EventJournal::latest_source_seq`]. `source_seq IS NOT NULL`
 /// repeats the predicate of `idx_event_journal_source_identity`, so SQLite
 /// searches that index by session and source and reads no other row.
@@ -237,6 +249,18 @@ impl EventJournal for SqliteStorage {
                     AgentEventKind::DELEGATION_CANCELLED_TAG,
                 ],
             )
+        })
+        .await
+    }
+
+    async fn last_provider_changed(&self, session_id: &str) -> SessionResult<Option<DurableEvent>> {
+        let session_id = session_id.to_string();
+
+        blocking::with_conn_sqlite(&self.conn, move |conn| {
+            let mut stmt = conn.prepare_cached(LAST_PROVIDER_CHANGED_SQL)?;
+            Ok(query_events(conn, &mut stmt, params![session_id])?
+                .into_iter()
+                .next())
         })
         .await
     }
@@ -547,14 +571,17 @@ impl EventJournal for SqliteStorage {
             // Run lifecycle rows are kept as well: the delete starts at a
             // prompt inside a run, so removing only some of a run's
             // start/completion pair would leave it open or start-less.
+            // Model selections (`provider_changed`) are kept because undo
+            // does not revert the selection: the rows still describe the one
+            // in force, and the next run compares its window against them.
             // Retained rows keep their numbers; the resulting gaps are valid.
             let tx = conn.unchecked_transaction()?;
             let deleted = tx.execute(
                 "DELETE FROM event_journal \
                  WHERE session_ref = (SELECT id FROM journal_sessions WHERE public_id = ?1) \
                     AND stream_seq >= ?2 AND stream_seq < ?3 \
-                    AND kind NOT IN (?4, ?5, ?6, ?7) \
-                   AND NOT (kind = ?8 \
+                    AND kind NOT IN (?4, ?5, ?6, ?7, ?8) \
+                   AND NOT (kind = ?9 \
                             AND json_extract(payload_json, '$.data.accounting') IS NULL)",
                 params![
                     session_id,
@@ -564,6 +591,7 @@ impl EventJournal for SqliteStorage {
                     AgentEventKind::LLM_ATTEMPT_SETTLED_TAG,
                     AgentEventKind::RUN_STARTED_TAG,
                     AgentEventKind::RUN_COMPLETED_TAG,
+                    AgentEventKind::PROVIDER_CHANGED_TAG,
                     AgentEventKind::LLM_REQUEST_END_TAG,
                 ],
             )?;
@@ -992,14 +1020,24 @@ fn insert_journal_event(
     let timestamp = time::OffsetDateTime::now_utc().unix_timestamp();
 
     // The session's integer key. Relayed sessions have no `sessions` row, so
-    // the journal keeps its own table of ids.
-    let session_ref: i64 = conn
-        .prepare_cached(
-            "INSERT INTO journal_sessions (public_id) VALUES (?1) \
-             ON CONFLICT (public_id) DO UPDATE SET public_id = excluded.public_id \
-             RETURNING id",
-        )?
-        .query_row(params![event.session_id], |row| row.get(0))?;
+    // the journal keeps its own table of ids. A known session is a read only:
+    // the upsert counts as a changed row and rewrites the key's pages on every
+    // append. It stays for the miss, so a row another connection inserted
+    // still yields its id (design D5).
+    let known: Option<i64> = conn
+        .prepare_cached("SELECT id FROM journal_sessions WHERE public_id = ?1")?
+        .query_row(params![event.session_id], |row| row.get(0))
+        .optional()?;
+    let session_ref: i64 = match known {
+        Some(id) => id,
+        None => conn
+            .prepare_cached(
+                "INSERT INTO journal_sessions (public_id) VALUES (?1) \
+                 ON CONFLICT (public_id) DO UPDATE SET public_id = excluded.public_id \
+                 RETURNING id",
+            )?
+            .query_row(params![event.session_id], |row| row.get(0))?,
+    };
 
     // `stream_seq` is the rowid (AUTOINCREMENT, never reused). The conflict
     // target matches idx_event_journal_source_identity so duplicate replays are

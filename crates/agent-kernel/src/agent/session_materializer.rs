@@ -1497,25 +1497,60 @@ impl SessionMaterializer {
             .get_session_llm_config(&prepared.session_id)
             .await
         {
-            let context_limit = querymt_agent_services::model_info::get_model_info(
-                &llm_config.provider,
-                &llm_config.model,
-            )
-            .and_then(|m| m.context_limit());
-            self.config
-                .emit_event_persisted(
-                    &prepared.session_id,
-                    querymt_agent_core::events::AgentEventKind::ProviderChanged {
-                        provider: llm_config.provider.clone(),
-                        model: llm_config.model.clone(),
-                        config_id: llm_config.id,
-                        context_limit,
-                        provider_node_id: None,
-                        model_id: None,
-                    },
-                )
+            // The node the configuration runs on, as the session's control
+            // state binds it (only when it binds this configuration).
+            let provider_node_id = match self
+                .config
+                .provider
+                .history_store()
+                .get_session_control(&prepared.session_id)
                 .await
-                .map_err(|e| Error::internal_error().data(e.to_string()))?;
+            {
+                Ok(Some(state)) if state.effective_model.llm_config_id == llm_config.id => {
+                    state.effective_model.provider_node_id
+                }
+                _ => None,
+            };
+            // Stored only when the session's most recent `provider_changed`
+            // (queued events included) names another provider, model,
+            // configuration or node, or there is none. A failed read stores
+            // it again, as every load did before, instead of failing the load.
+            let sink = &self.config.event_sink;
+            sink.session_stream(&prepared.session_id).flush().await;
+            let last = sink.journal().last_provider_changed(&prepared.session_id);
+            let last = last.await.inspect_err(|e| {
+                log::warn!(
+                    "session {}: last selection unreadable: {e}",
+                    prepared.session_id
+                );
+            });
+            let recorded = matches!(
+                last.ok().flatten().map(|event| event.kind),
+                Some(AgentEventKind::ProviderChanged { provider, model, config_id, provider_node_id: node, .. })
+                    if provider == llm_config.provider && model == llm_config.model
+                        && config_id == llm_config.id && node == provider_node_id
+            );
+            if !recorded {
+                let context_limit = querymt_agent_services::model_info::get_model_info(
+                    &llm_config.provider,
+                    &llm_config.model,
+                )
+                .and_then(|m| m.context_limit());
+                self.config
+                    .emit_event_persisted(
+                        &prepared.session_id,
+                        querymt_agent_core::events::AgentEventKind::ProviderChanged {
+                            provider: llm_config.provider.clone(),
+                            model: llm_config.model.clone(),
+                            config_id: llm_config.id,
+                            context_limit,
+                            provider_node_id,
+                            model_id: None,
+                        },
+                    )
+                    .await
+                    .map_err(|e| Error::internal_error().data(e.to_string()))?;
+            }
         }
 
         // Background: initialize workspace index (only if the path exists on this machine)
@@ -2384,6 +2419,105 @@ mod worktree_binding_tests {
             )),
             "SessionConfigured must be persisted before finalize_session returns: {kinds:?}"
         );
+    }
+
+    /// Every `provider_changed` stored for the session, as
+    /// `(provider, model, config_id, provider_node_id)`.
+    async fn stored_selections(
+        fx: &WorktreeFixture,
+        session_id: &str,
+    ) -> Vec<(String, String, i64, Option<String>)> {
+        use crate::session::projection::EventJournal;
+        fx.storage
+            .load_session_stream(session_id, None, None)
+            .await
+            .unwrap()
+            .into_iter()
+            .filter_map(|e| match e.kind {
+                querymt_agent_core::events::AgentEventKind::ProviderChanged {
+                    provider,
+                    model,
+                    config_id,
+                    provider_node_id,
+                    ..
+                } => Some((provider, model, config_id, provider_node_id)),
+                _ => None,
+            })
+            .collect()
+    }
+
+    #[tokio::test]
+    async fn new_session_records_its_selection() {
+        let fx = worktree_fixture().await;
+        let prepared = fx
+            .materializer
+            .prepare_new_session(NewSessionRequest::new(fx.repo.path().to_path_buf()))
+            .await
+            .expect("session prepares");
+        fx.materializer.finalize_session(&prepared).await.unwrap();
+        assert_eq!(
+            stored_selections(&fx, &prepared.session_id).await.len(),
+            1,
+            "exactly one selection is stored"
+        );
+    }
+
+    #[tokio::test]
+    async fn loading_a_session_does_not_repeat_the_selection() {
+        let fx = worktree_fixture().await;
+        let prepared = fx
+            .materializer
+            .prepare_new_session(NewSessionRequest::new(fx.repo.path().to_path_buf()))
+            .await
+            .expect("session prepares");
+        fx.materializer.finalize_session(&prepared).await.unwrap();
+        let first = stored_selections(&fx, &prepared.session_id).await;
+        assert_eq!(first.len(), 1);
+
+        for _ in 0..2 {
+            let load = LoadSessionRequest::new(
+                SessionId::from(prepared.session_id.clone()),
+                PathBuf::new(),
+            );
+            let loaded = fx
+                .materializer
+                .prepare_load_session(load, None)
+                .await
+                .unwrap();
+            let PreparedSessionResult::Prepared(loaded) = loaded else {
+                panic!("a local session prepares");
+            };
+            fx.materializer.finalize_session(&loaded).await.unwrap();
+        }
+        assert_eq!(stored_selections(&fx, &prepared.session_id).await, first);
+    }
+
+    #[tokio::test]
+    async fn a_load_with_a_different_selection_records_it() {
+        let fx = worktree_fixture().await;
+        let prepared = fx
+            .materializer
+            .prepare_new_session(NewSessionRequest::new(fx.repo.path().to_path_buf()))
+            .await
+            .expect("session prepares");
+        // The journal's latest selection names another model.
+        crate::session::run_reconcile::fixtures::seed(
+            &fx.storage,
+            &prepared.session_id,
+            querymt_agent_core::events::AgentEventKind::ProviderChanged {
+                provider: "mock".into(),
+                model: "older-model".into(),
+                config_id: 999,
+                context_limit: None,
+                provider_node_id: None,
+                model_id: None,
+            },
+        )
+        .await;
+        fx.materializer.finalize_session(&prepared).await.unwrap();
+        let stored = stored_selections(&fx, &prepared.session_id).await;
+        assert_eq!(stored.len(), 2, "{stored:?}");
+        assert_ne!(stored[1].2, 999);
     }
 
     /// Start a session with `servers`, finalize it and return the stored

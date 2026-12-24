@@ -104,6 +104,7 @@ The groups are independent and can land separately, in the order below.
 - `anthropic-messages-protocol`: tool-change markers on the wire.
 - `tool-selection`: error for a call to a tool that was not offered.
 - `tool-argument-handling`: `~` expansion in path arguments.
+- `model-context-window`: a run announces the window its provider reports only when it differs from the session's last recorded `provider_changed`.
 - `acp-session-updates`: change notifications for session lifecycle and for the set of sessions; prompt failure of lifecycle requests when the owner node is not connected.
 
 ## Impact

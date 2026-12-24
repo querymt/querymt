@@ -499,10 +499,6 @@ impl Drop for ToolCallEndGuard<'_> {
     }
 }
 
-#[expect(
-    clippy::too_many_lines,
-    reason = "baseline debt; split, do not copy"
-)]
 async fn execute_prepared_inner(
     config: &KernelContext,
     call: &MiddlewareToolCall,
@@ -539,34 +535,6 @@ async fn execute_prepared_inner(
         call,
         armed: true,
     };
-
-    // Progress recording is observational — a failure here must not abort the
-    // tool call itself, otherwise the tool_use block ends up without a matching
-    // tool_result and the session becomes permanently broken.
-    match turn
-        .state
-        .record_progress(
-            crate::session::domain::ProgressKind::ToolCall,
-            format!("Calling tool: {}", call.function.name),
-            Some(args.clone()),
-        )
-        .await
-    {
-        Ok(progress_entry) => {
-            config.emit_event(
-                &env.session_id,
-                AgentEventKind::ProgressRecorded { progress_entry },
-            );
-        }
-        Err(e) => {
-            log::warn!(
-                "Failed to record progress for tool {} (session {}): {}",
-                call.function.name,
-                env.session_id,
-                e
-            );
-        }
-    }
 
     let (outcome, snapshot) = dispatch(config, env, turn, call, &args, &target, approval).await?;
     let ToolOutcome {
@@ -3941,6 +3909,190 @@ mod prepared_call_tests {
         let result = run_in_workspace(&fx, false).await;
         assert!(!result.is_error, "{}", text(&result));
         assert!(result.snapshot_part.is_some());
+    }
+
+    /// What one `rec_edit` call left behind: the events a connection attached
+    /// before the call received (in order), the events stored in the journal
+    /// (in order), and the number of stored progress entries.
+    struct CallRecord {
+        live: Vec<AgentEventKind>,
+        journal: Vec<AgentEventKind>,
+        progress_entries: usize,
+    }
+
+    /// Runs one `rec_edit` call in a workspace with the metadata snapshot
+    /// policy and waits until its `ToolCallEnd` is journaled.
+    async fn run_recording_call(fx: &Fixture) -> CallRecord {
+        let dir = tempfile::tempdir().unwrap();
+        let (exec, turn) = fx.agent.turn_in(dir.path().to_path_buf()).await;
+        let config = snapshot_config(fx, false);
+        let exec = exec.tools_from(&config);
+        let mut rx = config.subscribe_events();
+        let call = mock_tool_call(
+            "call-1",
+            "rec_edit",
+            &json!({"file_path": "a.rs", "new_string": "y"}).to_string(),
+        );
+        let result = execute_tool_call(&config, &call, &exec, &turn)
+            .await
+            .unwrap();
+        assert!(!result.is_error, "{}", text(&result));
+
+        let mut journal = Vec::new();
+        for _ in 0..100 {
+            journal = config
+                .event_sink
+                .journal()
+                .load_session_stream(&exec.session_id, None, None)
+                .await
+                .unwrap()
+                .into_iter()
+                .map(|e| e.kind)
+                .collect();
+            if journal
+                .iter()
+                .any(|k| matches!(k, AgentEventKind::ToolCallEnd { .. }))
+            {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+        let mut live = Vec::new();
+        while let Ok(envelope) = rx.try_recv() {
+            if envelope.session_id() == exec.session_id {
+                live.push(envelope.kind().clone());
+            }
+        }
+        let progress_entries = fx
+            .agent
+            .storage
+            .session_store()
+            .list_progress_entries(&exec.session_id, None)
+            .await
+            .unwrap()
+            .len();
+        CallRecord {
+            live,
+            journal,
+            progress_entries,
+        }
+    }
+
+    fn is_snapshot_event(kind: &AgentEventKind) -> bool {
+        matches!(
+            kind,
+            AgentEventKind::SnapshotStart { .. } | AgentEventKind::SnapshotEnd { .. }
+        )
+    }
+
+    #[tokio::test]
+    async fn tool_call_leaves_no_progress_record() {
+        let fx = Fixture::new().await;
+        let record = run_recording_call(&fx).await;
+        assert!(
+            record
+                .journal
+                .iter()
+                .any(|k| matches!(k, AgentEventKind::ToolCallStart { .. }))
+        );
+        assert!(
+            record
+                .journal
+                .iter()
+                .any(|k| matches!(k, AgentEventKind::ToolCallEnd { .. }))
+        );
+        assert!(
+            !record
+                .journal
+                .iter()
+                .any(|k| matches!(k, AgentEventKind::ProgressRecorded { .. })),
+            "{:?}",
+            record.journal
+        );
+        assert_eq!(record.progress_entries, 0);
+    }
+
+    /// No production path emits `progress_recorded` any more (the two
+    /// per-call emitters are gone and the tool context's `record_progress`
+    /// stores nothing), so this pins what is left: an artifact progress
+    /// entry is still stored, and its event is still journaled.
+    #[tokio::test]
+    async fn artifact_progress_is_still_recorded() {
+        let fx = Fixture::new().await;
+        let config = snapshot_config(&fx, false);
+        let (exec, turn) = fx.agent.turn().await;
+        let entry = turn
+            .state
+            .record_progress(
+                crate::session::domain::ProgressKind::Artifact,
+                "wrote report.md".into(),
+                None,
+            )
+            .await
+            .unwrap();
+        config
+            .emit_event_persisted(
+                &exec.session_id,
+                AgentEventKind::ProgressRecorded {
+                    progress_entry: entry,
+                },
+            )
+            .await
+            .unwrap();
+
+        let stored = fx
+            .agent
+            .storage
+            .session_store()
+            .list_progress_entries(&exec.session_id, None)
+            .await
+            .unwrap();
+        assert_eq!(stored.len(), 1);
+        let journal = config
+            .event_sink
+            .journal()
+            .load_session_stream(&exec.session_id, None, None)
+            .await
+            .unwrap();
+        assert!(journal.iter().any(|e| matches!(
+            &e.kind,
+            AgentEventKind::ProgressRecorded { progress_entry }
+                if progress_entry.kind == crate::session::domain::ProgressKind::Artifact
+        )));
+    }
+
+    #[tokio::test]
+    async fn snapshot_events_reach_a_live_connection() {
+        let fx = Fixture::new().await;
+        let record = run_recording_call(&fx).await;
+        let position = |pred: fn(&AgentEventKind) -> bool| {
+            record
+                .live
+                .iter()
+                .position(pred)
+                .unwrap_or_else(|| panic!("event missing from {:?}", record.live))
+        };
+        let start = position(|k| matches!(k, AgentEventKind::SnapshotStart { .. }));
+        let end_of_call = position(|k| matches!(k, AgentEventKind::ToolCallEnd { .. }));
+        let snapshot_end = position(|k| matches!(k, AgentEventKind::SnapshotEnd { .. }));
+        assert!(start < end_of_call, "{:?}", record.live);
+        assert!(end_of_call < snapshot_end, "{:?}", record.live);
+    }
+
+    #[tokio::test]
+    async fn snapshot_events_are_not_journaled() {
+        let fx = Fixture::new().await;
+        let record = run_recording_call(&fx).await;
+        assert!(
+            record.live.iter().any(is_snapshot_event),
+            "the call must have snapshotted: {:?}",
+            record.live
+        );
+        assert!(
+            !record.journal.iter().any(is_snapshot_event),
+            "{:?}",
+            record.journal
+        );
     }
 
     fn config_with_approval(
