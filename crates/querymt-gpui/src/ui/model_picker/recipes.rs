@@ -1,4 +1,4 @@
-//! Recipes in the model picker (design D12): the "Recipes" group and recipe rows, Enter on a
+//! Recipes in the model picker (design D12): recipe rows, Enter on a
 //! recipe (use, download, cancel), the preview of a pasted reference, and the question about
 //! a pinned build; the details of a recipe are in `details.rs`. State that outlives the
 //! picker (downloads, the pending pick) is in `store::recipes`; everything here is behind
@@ -18,9 +18,6 @@ use crate::store::recipes::{
 /// How long a pasted reference rests before it is read.
 pub(super) const PREVIEW_DEBOUNCE: Duration = Duration::from_millis(300);
 
-/// Most variants a row shows as buttons where the rest can be opened in the details.
-const ROW_VARIANTS: usize = 4;
-
 /// What makes model entries one row of the list: a recipe under a provider on a node. The
 /// entry of the recipe as written and the entries of its variants share it.
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
@@ -36,12 +33,12 @@ impl<'a> RecipeGroup<'a> {
         Some(Self {
             provider: &m.provider,
             node_id: m.node_id.as_deref(),
-            id: m.raw.pointer("/recipe/id")?.as_str()?,
+            id: m.recipe_text("id")?,
         })
     }
 }
 
-fn is_variant(m: &Model) -> bool {
+pub(super) fn is_variant(m: &Model) -> bool {
     m.raw.pointer("/recipe/variant").is_some()
 }
 
@@ -76,14 +73,14 @@ pub(super) fn shown_recipe_entries<'a>(
         .collect()
 }
 
-/// The entry a recipe's row stands for, and so what Enter picks: the chosen one, else the
-/// recipe as written, else (when the provider does not support that) the first variant it
-/// does.
-pub(super) fn row_entry<'a>(entries: &[&'a Model], selected: Option<&str>) -> Option<&'a Model> {
+/// The entry a recipe's row stands for, and so what Enter picks: the first of the
+/// `preferred` keys it has ([`ModelPicker::preferred_entries`]), else the recipe as written,
+/// else (when the provider does not support that) the first variant it does.
+pub(super) fn row_entry<'a>(entries: &[&'a Model], preferred: &[String]) -> Option<&'a Model> {
     let supported = |m: &Model| m.recipe().is_some_and(|r| !r.unsupported());
-    entries
+    preferred
         .iter()
-        .find(|m| selected == Some(m.key().as_str()))
+        .find_map(|key| entries.iter().find(|m| m.key() == *key))
         .or_else(|| entries.iter().find(|m| supported(m)))
         .or_else(|| entries.first())
         .copied()
@@ -321,8 +318,14 @@ pub(super) struct RecipeUi {
     pub details: Option<Details>,
     /// Counts the openings of the details ([`Details::seq`]).
     pub details_seq: u64,
-    /// Set by the frame: only the main window's picker offers details.
-    pub details_allowed: Cell<bool>,
+    /// The options (by selection key, one per recipe) the user chose for rows to stand for.
+    /// Only while the picker is open.
+    pub marked: Vec<String>,
+    /// The open menu of a recipe's options (`options.rs`), its scroll position, and the
+    /// click that closed it.
+    pub options: Option<super::options::OptionMenu>,
+    pub options_scroll: ScrollHandle,
+    pub dismissed: kit::Dismissed,
     /// The row to put the highlight on once the list has it (a recipe just added: the
     /// agent's list does not have it until it is read again).
     pub wanted: RefCell<Option<String>>,
@@ -340,7 +343,7 @@ pub(super) fn tag(text: &str, color: Hsla) -> Div {
         .child(text.to_string())
 }
 
-fn progress_bar(done: u64, total: Option<u64>, p: &Palette) -> Div {
+pub(super) fn progress_bar(done: u64, total: Option<u64>, p: &Palette) -> Div {
     let fraction = total
         .filter(|t| *t > 0)
         .map_or(0.0, |t| (done as f32 / t as f32).clamp(0.0, 1.0));
@@ -348,7 +351,7 @@ fn progress_bar(done: u64, total: Option<u64>, p: &Palette) -> Div {
         .w(px(72.))
         .h(px(4.))
         .rounded(px(2.))
-        .bg(p.card_hover)
+        .bg(p.border_strong)
         .child(
             div()
                 .h_full()
@@ -371,23 +374,32 @@ pub(super) fn option_text(value: &Value) -> String {
     }
 }
 
+/// `text` with a small first letter, to go on after other words.
+fn lowered(text: &str) -> String {
+    let mut chars = text.chars();
+    chars
+        .next()
+        .map(|c| c.to_lowercase().chain(chars).collect())
+        .unwrap_or_default()
+}
+
 /// What a recipe row says, in words (what `recipe_row` draws).
 pub(super) struct RowFacts {
     pub title: String,
-    pub file: String,
-    /// The state text: the size, "Not downloaded", the failure, the disk space; none when ready
-    /// or downloading.
+    /// The second line: where the files are, the fit, or the cause of a problem.
+    pub line: String,
+    /// The state at the row's end: the size, "Not downloaded", the kind of problem; none
+    /// when ready or downloading.
     pub state: Option<String>,
+    /// The line and the state tell of a problem.
+    pub problem: bool,
     /// "43%" (or "Downloading") while downloading.
     pub progress: Option<String>,
-    pub badges: Vec<&'static str>,
-    pub fit_reason: Option<String>,
+    pub caveats: bool,
+    /// The recipe brings a provider build that is not trusted yet.
+    pub pinned: bool,
     /// The provider's name, shown when the recipe is listed under several providers.
     pub provider: Option<String>,
-    /// "Not supported: <reason>"; the row has no action.
-    pub unsupported: Option<String>,
-    /// The node a peer's recipe is on, by name: the row says `on <node>`.
-    pub node: Option<String>,
 }
 
 /// What a peer's recipe that is not ready says: the files are on the peer's disk, not here.
@@ -407,26 +419,50 @@ pub(super) fn row_facts(
     node: Option<&str>,
 ) -> RowFacts {
     let node = node.filter(|_| info.is_peer());
-    let unsupported = info.unsupported().then(|| {
-        match info.support_reason.as_deref().filter(|r| !r.is_empty()) {
-            Some(reason) => format!("Not supported: {reason}"),
-            None => "Not supported".to_string(),
-        }
-    });
-    let state_text = match state {
-        _ if unsupported.is_some() => unsupported.clone(),
-        RowState::Ready | RowState::Downloading { .. } => None,
-        RowState::Missing if info.is_peer() => Some(not_downloaded_on(node)),
-        RowState::Missing => Some(
-            info.size_bytes
-                .map_or_else(|| "Not downloaded".to_string(), size_text),
+    let reason = info.fit_reason.as_deref().filter(|r| !r.is_empty());
+    let (line, state_text, problem) = match state {
+        _ if info.unsupported() => (
+            info.support_reason.clone().unwrap_or_default(),
+            Some("Not supported".to_string()),
+            true,
         ),
-        RowState::Failed(cause) => Some(format!("Download failed: {cause}")),
-        RowState::NoSpace { needed, free } => Some(format!(
-            "Needs {} free; {} available",
-            size_text(*needed),
-            free_size_text(*free)
-        )),
+        RowState::Failed(cause) => (cause.clone(), Some("Download failed".to_string()), true),
+        RowState::NoSpace { needed, free } => (
+            format!(
+                "Needs {} free; {} available",
+                size_text(*needed),
+                free_size_text(*free)
+            ),
+            Some("No disk space".to_string()),
+            true,
+        ),
+        RowState::Ready => {
+            let place = node.map_or_else(|| "On disk".to_string(), |node| format!("On {node}"));
+            let line = match reason.filter(|_| info.fit == "no") {
+                Some(reason) => format!("{place} · does not fit: {}", lowered(reason)),
+                None => place,
+            };
+            (line, None, false)
+        }
+        RowState::Downloading { .. } => {
+            let size = info.size_bytes.map(size_text);
+            let line = size.map_or("Downloading".into(), |size| format!("Downloading {size}"));
+            (line, None, false)
+        }
+        RowState::Missing => {
+            let line = match (info.fit.as_str(), reason) {
+                ("no", Some(reason)) => format!("Does not fit: {}", lowered(reason)),
+                ("no", None) => "Does not fit".to_string(),
+                ("yes", _) => format!("Fits {}", node.unwrap_or("this machine")),
+                _ => "Fit unknown".to_string(),
+            };
+            let state = match info.size_bytes {
+                _ if info.is_peer() => not_downloaded_on(node),
+                Some(bytes) => size_text(bytes),
+                None => "Not downloaded".to_string(),
+            };
+            (line, Some(state), false)
+        }
     };
     let progress = match state {
         RowState::Downloading { done, total } => Some(match percent(*done, *total) {
@@ -435,29 +471,19 @@ pub(super) fn row_facts(
         }),
         _ => None,
     };
-    let mut badges = match info.status.as_str() {
-        "experimental" => vec!["Experimental"],
-        "caveats" => vec!["Caveats"],
-        _ => Vec::new(),
-    };
-    if info.untrusted_pin().is_some() {
-        badges.push("Pinned provider");
-    }
     RowFacts {
         title: info.row_title(),
-        file: info.model_file.clone(),
+        line: if info.status == "experimental" && !problem {
+            format!("{line} · experimental")
+        } else {
+            line
+        },
         state: state_text,
+        problem,
         progress,
-        badges,
-        fit_reason: (info.fit == "no").then(|| {
-            format!(
-                "Does not fit: {}",
-                info.fit_reason.clone().unwrap_or_default()
-            )
-        }),
+        caveats: info.status == "caveats",
+        pinned: info.untrusted_pin().is_some(),
         provider: provider.map(str::to_owned),
-        unsupported,
-        node: node.map(str::to_owned),
     }
 }
 
@@ -515,87 +541,32 @@ pub(super) fn preview_lines(data: &PreviewData) -> Vec<(&'static str, String)> {
 /// The note under a preview of a recipe whose id is saved with other content.
 pub(super) const CONFLICT_NOTE: &str = "A different recipe with this id is saved.";
 
-/// The buttons of a row's recipe and variants (`entries`, the recipe first): a click picks
-/// that one, or starts its download. `current` is the entry the row stands for; it is marked
-/// when it is a variant or the chosen model. With `details`, variants beyond
-/// [`ROW_VARIANTS`] are behind "N more…"; without (the quick panel) all are buttons.
-fn variant_buttons(
-    entries: &[(String, RecipeInfo)],
-    current: &str,
-    selected: Option<&str>,
-    row_key: &str,
-    details: bool,
+/// The button that starts the download of `info`, with its size; `again` after a failure.
+fn download_button(
+    id: ElementId,
+    info: &RecipeInfo,
+    again: bool,
     p: &Palette,
-    cx: &mut Context<ModelPicker>,
-) -> Div {
-    let limit = if details {
-        ROW_VARIANTS + 1
+    on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+) -> AnyElement {
+    let size = info
+        .size_bytes
+        .map_or_else(|| "Download".to_string(), size_text);
+    let label = if again {
+        format!("Try again · {size}")
     } else {
-        entries.len()
+        size
     };
-    let mut shown: Vec<&(String, RecipeInfo)> = entries.iter().take(limit).collect();
-    // The row's own entry is always one of them.
-    if !shown.iter().any(|(key, _)| key == current)
-        && let Some(entry) = entries.iter().find(|(key, _)| key == current)
-        && let Some(last) = shown.last_mut()
-    {
-        *last = entry;
-    }
-    let more = entries.len() - shown.len();
-    let buttons: Vec<_> = shown
-        .into_iter()
-        .map(|(key, info)| {
-            let marked =
-                key == current && (info.variant.is_some() || selected == Some(key.as_str()));
-            let name = info
-                .variant
-                .as_ref()
-                .map_or("Default", |(_, name)| name.as_str());
-            let reason = info
-                .unsupported()
-                .then(|| info.support_reason.clone())
-                .flatten();
-            let id = kit::keyed("recipe-variant-button", format!("{row_key}:{key}"));
-            let enabled = pickable_entry(info);
-            let (key, info) = (key.clone(), info.clone());
-            kit::segment(id, marked, p)
-                .label(name.to_owned())
-                .inactive(!enabled)
-                // The segment's own text colour hides the disabled one.
-                .when(!enabled, |button| button.opacity(0.4))
-                .when_some(reason, |button, reason| {
-                    button.tooltip(format!("Not supported: {reason}"))
-                })
-                .on_click(cx.listener(move |this, _, _, cx| {
-                    cx.stop_propagation();
-                    this.activate_recipe(key.clone(), info.clone(), cx)
-                }))
-        })
-        .collect();
-    let more = (more > 0).then(|| {
-        let id = kit::keyed("recipe-variants-more", row_key.to_owned());
-        let current = current.to_owned();
-        kit::segment(id, false, p)
-            .label(format!("{more} more…"))
-            .on_click(cx.listener(move |this, _, _, cx| {
-                cx.stop_propagation();
-                if let Some((_, info)) = this.recipe_of_key(&current, cx) {
-                    this.open_details_on(current.clone(), info, cx);
-                }
-            }))
-    });
-    h_flex().pt_1().child(
-        kit::segment_bar(p)
-            .id(kit::keyed("recipe-variants", row_key.to_owned()))
-            .h_auto()
-            .flex_shrink_1()
-            .min_w_0()
-            .flex_wrap()
-            // A click that no button takes (a disabled one, the gaps) does not pick the row.
-            .on_click(|_, _, cx| cx.stop_propagation())
-            .children(buttons)
-            .children(more),
-    )
+    kit::flat_btn(id, true, true, p)
+        // Found by its name in a test or a film scene.
+        .test_support()
+        .aria_label(format!("Download {}", info.row_title()))
+        .h(kit::rpx(24.))
+        .px_2()
+        .child(kit::icon(IconName::Download, 13., p.text))
+        .child(label)
+        .on_click(on_click)
+        .into_any_element()
 }
 
 /// Whether picking the entry does anything: a peer's recipe that is not ready there, or one
@@ -620,7 +591,7 @@ impl ModelPicker {
             .is_some_and(|agent| self.store.read(cx).supports_recipes(&agent))
     }
 
-    /// A cached file no recipe covers shows the "Untuned" mark, when the agent says recipes
+    /// A cached file no recipe covers shows the "No recipe" mark, when the agent says recipes
     /// apply to it (`takes_recipes`).
     pub(super) fn untuned(&self, m: &Model, cx: &App) -> bool {
         m.is_cached_file()
@@ -699,7 +670,7 @@ impl ModelPicker {
         }
     }
 
-    /// What a recipe row's action is now, in words ("Use", "Download 14.4 GB", ...).
+    /// What a recipe row's action is now, in words ("Use this model", "Download 14.4 GB", ...).
     ///
     /// `node` is the name of the node a peer's recipe is on.
     pub(super) fn recipe_action(&self, info: &RecipeInfo, node: Option<&str>, cx: &App) -> String {
@@ -717,18 +688,13 @@ impl ModelPicker {
         if info.is_peer() {
             // Use it when the peer has it ready; nothing else can be done to a peer's recipe.
             return match state {
-                RowState::Ready => "Use".to_string(),
+                RowState::Ready => "Use this model".to_string(),
                 _ => not_downloaded_on(node),
             };
         }
         let base = self.recipe_base_action(&agent, info, &state, cx);
         if info.untrusted_pin().is_some() && !matches!(state, RowState::Downloading { .. }) {
-            let mut chars = base.chars();
-            let lowered = chars
-                .next()
-                .map(|c| c.to_lowercase().chain(chars).collect::<String>())
-                .unwrap_or_default();
-            return format!("Trust provider, then {lowered}");
+            return format!("Trust provider, then {}", lowered(&base));
         }
         base
     }
@@ -743,7 +709,7 @@ impl ModelPicker {
     ) -> String {
         let store = self.store.read(cx);
         match state.clone() {
-            RowState::Ready => "Use".to_string(),
+            RowState::Ready => "Use this model".to_string(),
             RowState::Downloading { done, total } => match percent(done, total) {
                 Some(pct) => format!("Downloading {pct}%"),
                 None => "Downloading".to_string(),
@@ -769,7 +735,32 @@ impl ModelPicker {
         }
     }
 
-    /// Enter or a click on the recipe entry `key`: pick it when ready, start its download when
+    /// The entries rows stand for before any other, by selection key: those the user marked,
+    /// the chosen model, and the one that is chosen here when its download ends.
+    pub(super) fn preferred_entries(&self, agent: &str, cx: &App) -> Vec<String> {
+        let pending = self
+            .pick_target(cx)
+            .and_then(|target| self.store.read(cx).pending_pick_key(agent, &target));
+        let marked = self.recipe_ui.marked.iter().cloned();
+        marked
+            .chain(self.selected_key(agent, cx))
+            .chain(pending)
+            .collect()
+    }
+
+    /// A click on the row of the entry `key`: pick it when it is on the disk; a download
+    /// takes its button.
+    fn click_recipe(&mut self, key: String, info: RecipeInfo, cx: &mut Context<Self>) {
+        let Some(agent) = self.agent(cx) else { return };
+        if self.store.read(cx).recipe_row_state(&agent, &info) == RowState::Ready {
+            self.activate_recipe(key, info, cx);
+        } else {
+            *self.cursor.get_mut() = Some(key);
+            cx.notify();
+        }
+    }
+
+    /// Enter on the recipe entry `key`, or a click that acts on it: pick it when ready, start its download when
     /// not, nothing while it downloads, another recipe does or the provider's build does not
     /// support the recipe. A provider build pinned by the recipe is trusted first.
     pub(super) fn activate_recipe(
@@ -785,7 +776,7 @@ impl ModelPicker {
             return;
         }
         if info.is_peer() {
-            self.pick_model(key, cx);
+            self.use_model(key, false, cx);
             return;
         }
         let state = self.store.read(cx).recipe_row_state(&agent, &info);
@@ -936,7 +927,7 @@ impl ModelPicker {
         let Some(agent) = self.agent(cx) else { return };
         let state = self.store.read(cx).recipe_row_state(&agent, &info);
         match state {
-            RowState::Ready => self.pick_model(key, cx),
+            RowState::Ready => self.use_model(key, false, cx),
             RowState::Downloading { .. } => {}
             _ => {
                 let target = self.pick_target(cx);
@@ -974,16 +965,25 @@ impl ModelPicker {
         cx.notify();
     }
 
-    pub(super) fn highlighted_recipe(&self, cx: &App) -> Option<(String, RecipeInfo)> {
-        let pickable = self.pickable(cx);
+    pub(super) fn highlighted_row(&self, cx: &App) -> Option<Pickable> {
+        let mut pickable = self.pickable(cx);
         let at = self.cursor_at(&pickable, cx);
-        let key = pickable.get(at)?.key.clone();
+        (at < pickable.len()).then(|| pickable.swap_remove(at))
+    }
+
+    pub(super) fn highlighted_recipe(&self, cx: &App) -> Option<(String, RecipeInfo)> {
+        let key = self.highlighted_row(cx)?.key;
         let (_, info) = self.recipe_of_key(&key, cx)?;
         Some((key, info))
     }
 
     /// The action line under the list for the highlighted recipe (or the preview).
     pub(crate) fn recipe_action_text(&self, cx: &App) -> Option<String> {
+        self.action_text(self.highlighted_row(cx).as_ref(), cx)
+    }
+
+    /// [`Self::recipe_action_text`] with the highlighted row given.
+    pub(super) fn action_text(&self, row: Option<&Pickable>, cx: &App) -> Option<String> {
         if !self.recipes_on(cx) {
             return None;
         }
@@ -1009,8 +1009,9 @@ impl ModelPicker {
         if self.details_shown() {
             return None;
         }
-        let (key, info) = self.highlighted_recipe(cx)?;
-        let node = self.recipe_node_name(&key, cx);
+        let key = &row?.key;
+        let (_, info) = self.recipe_of_key(key, cx)?;
+        let node = self.recipe_node_name(key, cx);
         Some(self.recipe_action(&info, node.as_deref(), cx))
     }
 
@@ -1133,7 +1134,7 @@ impl ModelPicker {
         // saved, and the highlight goes to its first row.
         let single = data.single().cloned();
         let first = data.targets[0].model_id.clone();
-        let (digest, replace) = (data.digest.clone(), data.conflict);
+        let (id, digest, replace) = (data.id.clone(), data.digest.clone(), data.conflict);
         let acting = single.map(|target| (target.model_id.clone(), data.info(Some(&target))));
         let Some(agent) = self.agent(cx) else { return };
         let request = self.store.read(cx).recipe_call(
@@ -1158,7 +1159,10 @@ impl ModelPicker {
                             && !same_target(target.as_ref(), this.pick_target(cx).as_ref())) =>
                 {
                     if result.is_ok() {
-                        this.store.update(cx, |s, cx| s.reload_models(&agent, cx));
+                        this.store.update(cx, |s, cx| {
+                            s.forget_recipe_settings(&agent, &id);
+                            s.reload_models(&agent, cx)
+                        });
                     }
                     // The preview is still shown: Enter works on it again.
                     if this.recipe_ui.preview_seq == seq {
@@ -1170,7 +1174,10 @@ impl ModelPicker {
                     this.recipe_ui.preview = None;
                     this.recipe_ui.preview_seq += 1;
                     this.clear_query(window, cx);
-                    this.store.update(cx, |s, cx| s.reload_models(&agent, cx));
+                    this.store.update(cx, |s, cx| {
+                        s.forget_recipe_settings(&agent, &id);
+                        s.reload_models(&agent, cx)
+                    });
                     // The model list has not heard of it yet: act on what the preview knew.
                     if let Some((model_id, info)) = acting.clone() {
                         this.activate_recipe(model_id, info, cx);
@@ -1355,196 +1362,156 @@ impl ModelPicker {
         &self,
         m: &Model,
         info: &RecipeInfo,
-        label: &str,
         shape: RowShape,
         p: &Palette,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let key = m.key();
-        let RowShape {
-            selected,
-            cursor,
-            entries,
-            ..
-        } = shape;
-        let is_selected = selected == Some(key.as_str());
-        let is_cursor = cursor == Some(key.as_str());
+        let entries = shape.entries;
+        // The chosen model's row stays the chosen one while the arrow keys pass its variants.
+        let is_selected = shape.selected.is_some_and(|selected| {
+            selected == key || entries.iter().any(|(entry, _)| entry == selected)
+        });
         let agent = self.agent(cx).unwrap_or_default();
-        let state = self.store.read(cx).recipe_row_state(&agent, info);
-        let row_key = format!("{label}:{key}");
-        let hover_key = key.clone();
-        let click_key = key.clone();
-        let click_info = info.clone();
-        let hover = p.card_hover;
-        let p = *p;
-        let detail_color = if is_selected { p.muted } else { p.dim };
-        let details_allowed = self.recipe_ui.details_allowed.get();
-        let (cancel_id, details_key) = (info.id.clone(), key.clone());
-        // A peer's recipe has no details beyond its variants.
-        let details_ok = details_allowed && (!info.is_peer() || entries.len() > 1);
-        // The variants are buttons on the row, which then names the recipe alone: the marked
-        // button says which variant the row stands for.
-        let variants = (entries.len() > 1)
-            .then(|| variant_buttons(entries, &key, selected, &row_key, details_allowed, &p, cx));
-        let title = match &variants {
+        // A peer sends nothing about its recipe beyond what the row says.
+        let about = self.is_dialog.get() && !info.is_peer();
+        // The button of the options says which one the row stands for; the title then names
+        // the recipe alone.
+        let options = self.option_button(&key, entries, p, cx);
+        let title = match &options {
             Some(_) => info.title.clone(),
             None => info.row_title(),
         };
 
         let store = self.store.read(cx);
+        let state = store.recipe_row_state(&agent, info);
         // The provider's name tells rows of one recipe apart when several providers list it.
         let provider = (store.recipe_provider_count(&agent, &info.id, m.node_id.as_deref()) > 1)
             .then(|| m.provider.clone());
-        let node = store.model_node_name(&agent, m);
-        let facts = row_facts(info, &state, provider.as_deref(), node.as_deref());
+        let mut facts = row_facts(info, &state, provider.as_deref(), m.node.as_deref());
         // Enter does something on this row (pick it, or start its download).
-        let peer_blocked = info.is_peer() && state != RowState::Ready;
-        let actionable = !info.unsupported() && !peer_blocked;
-        let unsupported = facts.unsupported.is_some();
-        let state_text: Option<(String, Hsla)> = facts.state.map(|text| {
-            let danger =
-                unsupported || matches!(state, RowState::Failed(_) | RowState::NoSpace { .. });
-            (text, if danger { p.danger } else { detail_color })
+        let actionable = pickable_entry(info);
+        let failed = matches!(state, RowState::Failed(_) | RowState::NoSpace { .. });
+        // What a recipe that is not on the disk costs is on its download button, unless
+        // nothing can be downloaded now.
+        let downloadable = actionable
+            && (failed || state == RowState::Missing)
+            && store.recipe_downloading(&agent).is_none();
+        let state_text = facts.state.take().filter(|_| failed || !downloadable);
+        let progress = match state {
+            RowState::Downloading { done, total } => {
+                let chosen = self
+                    .pick_target(cx)
+                    .and_then(|target| store.pending_pick_key(&agent, &target));
+                if entries
+                    .iter()
+                    .any(|(entry, _)| Some(entry) == chosen.as_ref())
+                {
+                    facts.line.push_str(". Chosen when it is done.");
+                }
+                Some(progress_bar(done, total, p).w(px(64.)))
+            }
+            _ => None,
+        };
+        let cancel = progress.is_some().then(|| {
+            let id = info.id.clone();
+            kit::flat_btn(kit::keyed("recipe-cancel", key.clone()), true, true, p)
+                .h(kit::rpx(24.))
+                .px_2()
+                .child("Cancel")
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    cx.stop_propagation();
+                    this.cancel_download(id.clone(), cx);
+                }))
         });
-        let fit_reason = facts.fit_reason;
-
-        h_flex()
-            .id(kit::keyed("model-row", row_key.clone()))
-            // Found like the plain row: `role:listboxoption label:"<title>"`.
-            .test_support()
-            .role(Role::ListBoxOption)
-            .aria_label(facts.title.clone())
-            .aria_selected(is_selected)
-            .when(actionable, |el| el.cursor_pointer())
-            .gap_3()
-            .px_2p5()
-            .py_1p5()
-            .rounded(px(8.))
-            .items_start()
-            .when(is_selected, |el| el.bg(p.card))
-            .when(is_cursor, |el| el.bg(hover))
+        let download = downloadable.then(|| {
+            let (key, clicked) = (key.clone(), info.clone());
+            download_button(
+                kit::keyed("recipe-download", key.clone()),
+                info,
+                failed,
+                p,
+                cx.listener(move |this, _, _, cx| {
+                    cx.stop_propagation();
+                    this.activate_recipe(key.clone(), clicked.clone(), cx)
+                }),
+            )
+        });
+        let about = about.then(|| {
+            let key = key.clone();
+            let id = kit::keyed("recipe-details", key.clone());
+            kit::icon_button(id, IconName::Info, "About this recipe").on_click(cx.listener(
+                move |this, _, _, cx| {
+                    cx.stop_propagation();
+                    this.open_details_of(key.clone(), cx);
+                },
+            ))
+        });
+        let mark = |name: &'static str, icon, tip: &'static str| {
+            div()
+                .id(kit::keyed(name, key.clone()))
+                .flex_none()
+                .child(kit::icon(icon, 13., p.warn))
+                .tooltip(move |window, cx| kit::wrap_tip(tip).build(window, cx))
+        };
+        let title = Self::row_title(title, is_selected, !actionable, p)
+            .children(facts.provider.iter().map(|name| tag(name, p.dim)))
+            .children(shape.node_chip(m, p))
+            .when(facts.caveats, |el| {
+                el.child(mark(
+                    "recipe-caveats",
+                    IconName::TriangleAlert,
+                    "This recipe has caveats.",
+                ))
+            });
+        let end = h_flex()
+            .gap_2()
+            .when(facts.pinned && actionable, |el| {
+                el.child(mark(
+                    "recipe-pinned",
+                    IconName::ShieldAlert,
+                    "Brings its own provider build. You are asked to trust it first.",
+                ))
+            })
+            .children(state_text.map(|text| {
+                div()
+                    .max_w(kit::rpx(200.))
+                    .truncate()
+                    .when(facts.problem, |el| el.text_color(p.danger))
+                    .child(text)
+            }))
+            .children(progress)
+            .children(facts.progress)
+            .children(cancel)
+            .children(download)
+            .children(about);
+        let line = div()
+            .id(kit::keyed("recipe-line", key.clone()))
+            .text_xs()
+            .text_color(if facts.problem { p.danger } else { p.dim })
+            .min_w_0()
+            .truncate()
+            .child(facts.line.clone())
+            .tooltip(move |window, cx| kit::wrap_tip(facts.line.clone()).build(window, cx));
+        let click = info.clone();
+        self.row(m, facts.title, &shape, is_selected, p, cx)
+            .when(!actionable, |el| el.cursor_default())
             .child(
                 v_flex()
                     .flex_1()
                     .min_w_0()
                     .gap_0p5()
-                    .child(
-                        h_flex()
-                            .gap_1p5()
-                            .child(
-                                div()
-                                    .text_sm()
-                                    .font_semibold()
-                                    .truncate()
-                                    .min_w_0()
-                                    // A peer's recipe that is not ready reads as disabled:
-                                    // quieter, and its state is said in words beside it.
-                                    .when(peer_blocked, |el| el.text_color(p.dim))
-                                    .when(is_selected, |el| el.text_color(p.accent))
-                                    .child(title),
-                            )
-                            .when(is_selected, |el| {
-                                el.child(kit::icon(IconName::Check, 12., p.accent))
-                            })
-                            .children(facts.provider.iter().map(|name| tag(name, p.dim)))
-                            .children(facts.node.iter().map(|name| {
-                                let text = format!("on {name}");
-                                let selector = format!("recipe-node:{key}:{text}");
-                                tag(&text, p.dim).debug_selector(move || selector)
-                            }))
-                            .children(facts.badges.iter().map(|badge| tag(badge, p.warn))),
-                    )
-                    .when(!facts.file.is_empty(), |el| {
-                        el.child(
-                            div()
-                                .text_xs()
-                                .text_color(p.dim)
-                                .font_family(kit::mono_family(cx))
-                                .truncate()
-                                .child(facts.file),
-                        )
-                    })
-                    .children(
-                        fit_reason.map(|reason| {
-                            div().text_xs().text_color(p.warn).truncate().child(reason)
-                        }),
-                    )
-                    .children(variants),
+                    .child(title)
+                    .child(h_flex().gap_2().children(options).child(line)),
             )
-            .child(
-                v_flex()
-                    .items_end()
-                    .gap_1()
-                    .flex_none()
-                    .max_w(px(220.))
-                    .text_xs()
-                    .text_color(detail_color)
-                    .children(state_text.map(|(text, color)| {
-                        div()
-                            .text_color(color)
-                            .max_w(px(220.))
-                            .truncate()
-                            .child(text)
-                    }))
-                    .when_some(
-                        match &state {
-                            RowState::Downloading { done, total } => Some((*done, *total)),
-                            _ => None,
-                        },
-                        |el, (done, total)| {
-                            el.child(
-                                h_flex()
-                                    .gap_2()
-                                    .child(progress_bar(done, total, &p))
-                                    .child(facts.progress.clone().unwrap_or_default()),
-                            )
-                            .child(
-                                kit::flat_btn(
-                                    kit::keyed("recipe-cancel", row_key.clone()),
-                                    true,
-                                    true,
-                                    &p,
-                                )
-                                .child("Cancel")
-                                .on_click(cx.listener(
-                                    move |this, _, _, cx| {
-                                        cx.stop_propagation();
-                                        this.cancel_download(cancel_id.clone(), cx);
-                                    },
-                                )),
-                            )
-                        },
-                    )
-                    .when(details_ok, |el| {
-                        el.child(
-                            kit::icon_button(
-                                kit::keyed("recipe-details", row_key.clone()),
-                                IconName::Info,
-                                "Details",
-                            )
-                            .on_click(cx.listener(
-                                move |this, _, _, cx| {
-                                    cx.stop_propagation();
-                                    let key = details_key.clone();
-                                    if let Some((_, info)) = this.recipe_of_key(&key, cx) {
-                                        this.open_details_on(key, info, cx);
-                                    }
-                                },
-                            )),
-                        )
-                    }),
+            .child(Self::row_end(is_selected, p).child(end))
+            .on_click(
+                cx.listener(move |this, _, _, cx| {
+                    this.click_recipe(key.clone(), click.clone(), cx)
+                }),
             )
-            .on_mouse_move(cx.listener(move |this, _, _, cx| {
-                if this.cursor.get_mut().as_deref() != Some(hover_key.as_str()) {
-                    *this.cursor.get_mut() = Some(hover_key.clone());
-                    // The user moved the highlight: a recipe just added no longer takes it.
-                    *this.recipe_ui.wanted.get_mut() = None;
-                    cx.notify();
-                }
-            }))
-            .on_click(cx.listener(move |this, _, _, cx| {
-                this.activate_recipe(click_key.clone(), click_info.clone(), cx)
-            }))
+            // Found by its title: `role:listboxoption label:"<title>"`.
+            .test_support()
             .into_any_element()
     }
 }

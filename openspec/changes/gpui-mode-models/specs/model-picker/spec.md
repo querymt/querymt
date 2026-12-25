@@ -43,7 +43,7 @@ Picking a model, by click or Enter, SHALL change the route of the delegate being
 - **THEN** Build mode's model and the agent's recent picks are unchanged
 
 ### Requirement: Searching models
-The model search SHALL match against each model's name, id, provider and serving node together, following the app's search rules (picker-search). While searching, the picker SHALL list every match in one list without group headings, ordered by match quality alone, each row naming its provider and, for a mesh node's model, the node. Whether a model was picked recently SHALL NOT change its place in the results.
+The model search SHALL match against each model's name, id, provider and serving node together, following the app's search rules (picker-search). While searching, the picker SHALL list every match, whatever its source: those ready to use and those to download, each ordered by match quality alone, the part with the best match first, each row naming its provider and, for a mesh node's model, the node. Whether a model was picked recently SHALL NOT change its place in the results.
 
 #### Scenario: Words across fields
 - **WHEN** the user searches `anthropic sonnet`
@@ -60,7 +60,7 @@ The model search SHALL match against each model's name, id, provider and serving
 #### Scenario: One list across providers
 - **GIVEN** the provider `openrouter` offers `claude-sonnet-4-5` and ten other models with `son` in their names, and the provider `anthropic` offers `claude-sonnet-4-5`
 - **WHEN** the user searches `sonnet 4 5`
-- **THEN** both `claude-sonnet-4-5` rows are the first two rows, each naming its provider, and no group heading is shown
+- **THEN** both `claude-sonnet-4-5` rows are the first two rows, each naming its provider
 
 #### Scenario: A recent pick does not move up
 - **GIVEN** the models `gpt-5`, not picked recently, and `gemini-pro-t5`, the agent's most recent pick
@@ -70,7 +70,7 @@ The model search SHALL match against each model's name, id, provider and serving
 ## ADDED Requirements
 
 ### Requirement: Recent group
-With no search, the picker's first group SHALL be headed "Recent" and SHALL list at most five models: the current model first, then the agent's recent picks, newest first. The agent's recent picks SHALL be the last five models picked for a session or for new sessions on that agent, from any surface, kept in the preferences as `recent_models`. A model listed in this group SHALL NOT be listed again under its provider. The group SHALL be left out when it would be empty.
+With no search, the picker's first group SHALL be headed "Recent" and SHALL list at most ten models: the current model first, then the agent's recent picks, newest first. The agent's recent picks SHALL be the last ten models picked for a session or for new sessions on that agent, from any surface, kept in the preferences as `recent_models`. A model listed in this group SHALL NOT be listed again under its provider. The group SHALL be left out when it would be empty.
 
 #### Scenario: Recent group in a session
 - **GIVEN** a session on `inkling-2`, and the agent's recent picks are `claude-opus-5`, `inkling-2` and `gpt-5`

@@ -67,13 +67,12 @@ impl Model {
         }
     }
 
-    /// `1M` / `200K` style context size, or `UNK`.
-    pub fn context_short(&self) -> String {
-        match self.context {
-            Some(t) if t >= 1_000_000 => format!("{}M", (t as f64 / 1_000_000.).round()),
-            Some(t) if t >= 1_000 => format!("{}K", (t as f64 / 1_000.).round()),
-            Some(t) => t.to_string(),
-            None => "UNK".into(),
-        }
+    /// `1M` / `200K` style context size, when known.
+    pub fn context_short(&self) -> Option<String> {
+        Some(match self.context? {
+            t if t >= 1_000_000 => format!("{}M", (t as f64 / 1_000_000.).round()),
+            t if t >= 1_000 => format!("{}K", (t as f64 / 1_000.).round()),
+            t => t.to_string(),
+        })
     }
 }
