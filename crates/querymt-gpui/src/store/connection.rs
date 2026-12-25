@@ -704,7 +704,14 @@ impl DetailsLoad {
         let has_mesh = self.capabilities(cx).await?;
         self.models(cx).await?;
         let (span, next, scope) = self.first_page(cx).await?;
-        let rest = self.rest_of_catalog(span.clone(), next, scope, cx.clone());
+        let mut catalog_cx = cx.clone();
+        let rest = async {
+            let rest = self.rest_of_catalog(span.clone(), next, scope, catalog_cx.clone());
+            let (rest, ()) = futures::join!(rest, self.forks(catalog_cx.clone()));
+            // Only now is a session that is missing gone (`sidebar::arrange`).
+            self.apply(&mut catalog_cx, |rt| rt.catalog.catalog_loading = false);
+            rest
+        };
         let extras = load_extras(
             self.this.clone(),
             self.id.clone(),
@@ -832,12 +839,11 @@ impl DetailsLoad {
         .await;
         let next = first.as_ref().ok().and_then(|(_, next)| next.clone());
         let apply_started = now_ms();
-        let more = next.is_some();
         self.apply(cx, |rt| match first {
             Ok((sessions, _)) => {
                 rt.catalog.sessions = sessions;
                 rt.catalog.sessions_loaded = true;
-                rt.catalog.catalog_loading = more;
+                rt.catalog.catalog_loading = true;
                 rt.catalog.sessions_error = None;
                 // Expanded children reload on next expansion.
                 rt.catalog.children.clear();
@@ -897,6 +903,37 @@ impl DetailsLoad {
         .instrument(span)
     }
 
+    /// What the sidebar shows besides open root sessions: the open forks and
+    /// everything pinned. One list each, and one per mesh peer shown.
+    async fn forks(&self, mut cx: AsyncApp) {
+        let scopes = self.this.read_with(&cx, |s, _| {
+            let rt = s.runtime.get(&self.id)?;
+            rt.connection.capabilities.as_ref()?;
+            let mut scopes = vec![open_forks_scope(None)];
+            scopes.extend(rt.can_pin().then(pins::pinned_scope));
+            let nodes = s.prefs.remote_node_ids();
+            scopes.extend(nodes.iter().map(|node| open_forks_scope(Some(node))));
+            Some(scopes)
+        });
+        for scope in scopes.ok().flatten().unwrap_or_default() {
+            let listed = titles::read_catalog(&self.this, &self.id, self.generation, &cx, || {
+                fetch_session_pages(&self.rpc, &self.id, Some(scope.clone()), CATALOG_PAGES)
+            })
+            .await;
+            match listed {
+                Ok(mut listed) => {
+                    listed.retain(SessionSummary::users_own);
+                    self.merge_page(&mut cx, listed);
+                }
+                Err(err) => {
+                    self.apply(&mut cx, |rt| {
+                        rt.log_warn(format!("Forks unavailable: {err}"));
+                    });
+                }
+            }
+        }
+    }
+
     /// Show an older page; `false` when the connection is gone.
     fn merge_page(&self, cx: &mut AsyncApp, page: Vec<SessionSummary>) -> bool {
         self.this
@@ -926,7 +963,6 @@ impl DetailsLoad {
         cx: &mut AsyncApp,
     ) -> Option<()> {
         self.apply(cx, |rt| {
-            rt.catalog.catalog_loading = false;
             if let Err(err) = rest {
                 rt.log_warn(format!("Older sessions unavailable: {err}"));
             }

@@ -1,7 +1,7 @@
 //! Live pins (desktop `querymt/session/pinsChanged`): another client pinned
 //! or unpinned a session. The notification names only the session, so the
-//! pinned list is re-read and every local root session is reconciled with
-//! it, like the desktop's `ensurePinnedSessions(force)`.
+//! pinned list is re-read and every local session of the user is reconciled
+//! with it, like the desktop's `ensurePinnedSessions(force)`.
 
 use std::collections::HashSet;
 use std::time::Duration;
@@ -16,20 +16,20 @@ use super::{
 /// Notifications arrive in bursts (one per changed session): coalesce.
 const PINS_DEBOUNCE: Duration = Duration::from_millis(250);
 
-/// `session/list` `_meta` of every pinned root session, whatever its
+/// `session/list` `_meta` of every pinned session, forks too, whatever its
 /// lifecycle. Pins are local: mesh peers are never asked.
-fn pinned_scope() -> Value {
+pub(super) fn pinned_scope() -> Value {
     json!({
-        "session_scope": "root",
+        "session_scope": "all",
         "querymt": {
             "sessionFilters": { "resolution": "any", "archive": "any", "pinned": true }
         }
     })
 }
 
-/// Pin state of the known sessions from the agent's pinned list: local root
-/// sessions are pinned exactly when listed (children and peer sessions are
-/// not in that list, so they keep theirs). Pinned sessions the catalog has
+/// Pin state of the known sessions from the agent's pinned list: the user's
+/// local sessions are pinned exactly when listed (peer sessions are not in
+/// that list, so they keep theirs). Pinned sessions the catalog has
 /// not loaded yet are added. Sessions with a pin request of ours in flight
 /// keep their optimistic state; its response settles them.
 fn apply_pins(rt: &mut AgentRuntime, listed: Vec<SessionSummary>) {
@@ -47,13 +47,13 @@ fn apply_pins(rt: &mut AgentRuntime, listed: Vec<SessionSummary>) {
             .flat_map(|c| c.sessions.iter_mut()),
     ) {
         known.insert(s.id.clone());
-        if s.root && s.remote.is_none() && !pending.contains(&s.id) {
+        if s.users_own() && s.remote.is_none() && !pending.contains(&s.id) {
             s.pinned = pinned.contains(s.id.as_str());
         }
     }
     let missing: Vec<SessionSummary> = listed
         .into_iter()
-        .filter(|s| s.pinned && !known.contains(&s.id))
+        .filter(|s| s.pinned && s.users_own() && !known.contains(&s.id))
         .collect();
     if !missing.is_empty() {
         merge_sessions(rt, missing);
@@ -130,9 +130,13 @@ mod tests {
             },
             ..Default::default()
         };
-        // A fork keeps its own pin: it is not in the root list.
+        // Forks follow the list too, a delegate keeps its own pin.
+        let fork = |id, pinned| SessionSummary {
+            fork_origin: Some("user".into()),
+            ..session(id, pinned, false)
+        };
         rt.catalog.children.entry("bb".into()).or_default().sessions =
-            vec![session("fork", true, false)];
+            vec![fork("fork", true), session("delegate", true, false)];
         rt.catalog.session_pending.insert("pend".into());
         apply_pins(
             &mut rt,
@@ -158,7 +162,8 @@ mod tests {
             Some(false),
             "our request in flight wins"
         );
-        assert_eq!(pinned(&rt, "fork"), Some(true));
+        assert_eq!(pinned(&rt, "fork"), Some(false), "unpinned elsewhere");
+        assert_eq!(pinned(&rt, "delegate"), Some(true));
     }
 
     #[gpui_kit::test]

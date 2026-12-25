@@ -116,8 +116,11 @@ impl StartView {
         };
 
         let sessions = store.all_sessions();
-        let running = sessions.iter().filter(|s| s.root && s.running()).count();
-        let open_count = sessions.iter().filter(|s| s.root && s.open).count();
+        let running = sessions
+            .iter()
+            .filter(|s| s.users_own() && s.running())
+            .count();
+        let open_count = sessions.iter().filter(|s| s.users_own() && s.open).count();
         // Sorted by reference; only the four shown are cloned.
         let mut recent: Vec<&SessionSummary> =
             sessions.into_iter().filter(|s| s.root && s.open).collect();

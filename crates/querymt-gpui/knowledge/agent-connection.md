@@ -160,7 +160,8 @@ mark, which a disconnect does not clear.
   title too. An omitted title follows normal routing without changing the title; explicit
   null clears it.
 - **Other list-level notifications** (runtime/lifecycle/update) schedule a debounced
-  `session/list` refresh of the first page (1.2 s), so the sidebar phase stays current.
+  `session/list` refresh of the first page of root sessions and of forks (1.2 s), so the
+  sidebar phase stays current.
   Streamed `session/update`s (message, thought and user chunks, `tool_call_update`,
   `usage_update`, `plan`, `available_commands_update`; `is_streamed_update`) do not: they
   change nothing the list shows, and re-reading on each chunk kept a `session/list` going
@@ -352,7 +353,7 @@ through `RpcClient::handle`) and `cx.executor().advance_clock` as the controllab
 | `../src/store/persist.rs` | `Persisted`, state file load and save, config seeding (`seed_configs`, `local_qmtcode_seed`, `startup_state`), `reset_app_data`, and the `seed_tests`. |
 | `../src/store/connection.rs` | Connection lifecycle: `connect`, `stop_process`, `disconnect`, `refresh*`, `fail`, `schedule_reconnect`, `on_incoming`, `load_details` (one `DetailsLoad` method per phase: capabilities, models, first catalog page, rest of the catalog, finish), `load_extras`. |
 | `../src/store/models.rs` | Model loading (`ModelsRead`, `ModelsAnswer`, `fetch_models`, `refresh_models`, `load_models`) and picks (`mode_pick`, `launch_model`, `recent_models`, `note_pick`, `follow_mode`). |
-| `../src/store/catalog.rs` | The session catalog: `machine_name` (the one name of the machine a session runs on), `set_pinned`, `delete_session`, `load_children`, `set_lifecycle`, `merge_sessions`, `fetch_session_page(s)`, `schedule_sessions_refresh`. |
+| `../src/store/catalog.rs` | The session catalog: `machine_name` (the one name of the machine a session runs on), `set_pinned`, `delete_session`, `load_children`, `set_lifecycle`, `merge_sessions`, `fetch_session_page(s)`, `schedule_sessions_refresh`. `Catalog.sessions` holds the root sessions and, for the sidebar, the open forks and worktree sessions (`open_forks_scope`) and everything pinned: `DetailsLoad::forks` reads them at a start with one list each (one per mesh peer shown), never one per parent, and the refresh reads the latest page of forks. Readers choose with `SessionSummary::root` (the Sessions page, which loads children per parent) or `users_own` (roots, forks and worktree sessions, not delegates). |
 | `../src/store/references.rs` | `DelegateReferences`, `session_reference`, `reference_on`, `discover_delegate_references`, the reference glance cache; `look_up_folder` (the folder of an open session nobody named). |
 | `../src/store/hub.rs` | `OpenSessions`, `live_session`, `with_session`, `adopt`, `open`, `on_session_event`, `send_prompt`, `set_session_option`, undo and redo of workspace changes. |
 | `../src/store/invites.rs` | Mesh invites: create, show, revoke, dismiss. |
@@ -365,9 +366,9 @@ through `RpcClient::handle`) and `cx.executor().advance_clock` as the controllab
 | `../src/store/fork.rs` | `session/fork` from a reply or the last turn. |
 | `../src/store/worktree.rs` | Worktree session creation and handoff. |
 | `../src/store/automations.rs` | ACP schedule catalog and mutations. A peer's automations need its session permission: one that clearly shares no sessions (`denies_sessions`) is not asked and its old ones go; a `mesh_access_denied` answer is no error (`refused`), and a new sharing answer asks again. Other failures name the machine (`list_failure`). |
-| `../src/store/sidebar.rs` | Stable, user-ordered open/pinned session lists and attention markers. |
+| `../src/store/sidebar.rs` | Stable, user-ordered open/pinned session lists (`users_own` sessions) and attention markers. A settled agent's missing sessions lose their place, so `catalog_loading` ends only after the forks are read. |
 | `../src/store/plans.rs` | Plans (todo lists) of listed sessions without opening them. |
-| `../src/store/pins.rs` | Live pin changes from other clients (debounced per connection generation). |
+| `../src/store/pins.rs` | Live pin changes from other clients (debounced per connection generation); `pinned_scope` lists every pinned session, forks too. |
 | `../src/store/mesh_live.rs` | Mesh joined/left/peer-expired handling: one debounced re-read per connection generation. |
 | `../src/store/mesh_join.rs` | The `JoinFlow` state machine (preview, restart, join, failures), `leave_mesh` and the joined-mesh list. |
 | `../src/store/mesh_toggle.rs` | The Mesh page's mesh switch of the bundled agent: `--mesh` in the command line, and the restart it needs. |

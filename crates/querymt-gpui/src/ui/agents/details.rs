@@ -66,7 +66,7 @@ impl DetailsView {
                 r.catalog
                     .sessions
                     .iter()
-                    .filter(|s| s.root && s.open)
+                    .filter(|s| s.users_own() && s.open)
                     .count()
             }),
             control: rt.and_then(|r| r.control_version()),
