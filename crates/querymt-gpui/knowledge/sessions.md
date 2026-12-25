@@ -107,6 +107,21 @@ GPUI panics on re-entrant entity updates, so:
   call that changes is built again with a new `uid`).
   `Item.key` is the core entry id; consecutive reasoning and tool entries group into one
   `ItemKind::Work` keyed by its first entry.
+- **Times.** The core gives every message and turn its times, whole seconds as the agent stores
+  them (`Entry::at_ms`, `read_at_ms`, `Turn::started_at_ms`, `ended_at_ms`; rules in
+  `crates/agent-session-core/src/times.rs`, behaviour in `openspec/specs/session-view-state`).
+  The projection copies them to `Item::times` (`ItemTimes`; `Taken::Started` for the message
+  that opened its turn after waiting in the queue, `Taken::Read` for steering), `turn_ends`
+  gives `TurnEnd::finished`, and `PendingInput::at` is the core's time, else the moment `send`
+  added it. After a load all come from the event timestamps. Live, a run's start and end are the
+  host's (`atMs`) and the prompt that opens a run has its start; the end of a text, a steered
+  message and the moment a message was queued are this machine's clock when the notification
+  arrived, so with another machine's session and clocks that differ they move on a reload (a
+  turn whose times alone changed is reported as updated, with its revisions kept). Until a
+  load is answered `update_input` passes no arrival time: an agent without snapshots replays the
+  conversation then. No time: a replayed conversation, the end of an interrupted run (the agent
+  closes it when it starts again), and when a queued message was written if that is on an older
+  page than the run it started.
 - A delegate tool call's `ToolCall.delegation_stage` is copied from the core's
   `ToolCallEntry.delegation_stage` (`build_tool_call`). The core sets it from a
   `tool_call_update` with `_meta.querymt.delegation.stage` (`queued` while the delegation
