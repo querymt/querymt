@@ -332,10 +332,16 @@ fn a_pick_is_recent_and_the_modes_model() {
         store.note_pick("a", Some("build"), id);
     }
     assert_eq!(store.prefs.mode_picks["a"]["build"], "f");
-    assert_eq!(store.prefs.recent_models["a"], ["f", "e", "d", "c", "b", "a"]);
+    assert_eq!(
+        store.prefs.recent_models["a"],
+        ["f", "e", "d", "c", "b", "a"]
+    );
     // Without a mode only the recent list changes.
     store.note_pick("a", None, "c");
-    assert_eq!(store.prefs.recent_models["a"], ["c", "f", "e", "d", "b", "a"]);
+    assert_eq!(
+        store.prefs.recent_models["a"],
+        ["c", "f", "e", "d", "b", "a"]
+    );
     assert_eq!(store.prefs.mode_picks["a"]["build"], "f");
 }
 

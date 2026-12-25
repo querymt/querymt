@@ -66,7 +66,7 @@ Picking a model, by click or Enter, SHALL change the route of the delegate being
 - **THEN** it becomes the model for new sessions
 
 ### Requirement: Searching models
-The model search SHALL match against each model's name, id, provider and serving node together, following the app's search rules (picker-search). Results stay grouped by provider: groups SHALL be ordered by their best match, and models within a group best first, so the best match is the first model listed. While searching, the "Recent" group SHALL be hidden and every match SHALL be listed.
+The model search SHALL match against each model's name, id, provider and serving node together, following the app's search rules (picker-search), over all sources. While searching, the "Recent" group SHALL be hidden and every match SHALL be listed, in two groups: "Ready to use" (what can be used now, wherever it is) and "To download". Each group SHALL be ordered by match quality alone, and the group with the best match SHALL come first, "Ready to use" when both have it. Recipes listed apart SHALL follow both.
 
 #### Scenario: Words across fields
 - **WHEN** the user searches `anthropic sonnet`
@@ -80,28 +80,36 @@ The model search SHALL match against each model's name, id, provider and serving
 - **WHEN** the user searches `gpt5`
 - **THEN** models whose name or id is `gpt-5…` are listed before models that only match loosely
 
-### Requirement: Recipes group
-Without a search, the model picker SHALL list a "Recipes" group after "Recent" and before the provider groups, when the agent lists recipes. It SHALL hold one row per recipe and provider (not per variant; see "Variant buttons"): every recipe whose files are on disk, then recipes that are not downloaded, each part ordered by title. A recipe of this node that is not downloaded and whose fit is `no` SHALL be left out; a peer's recipe SHALL be listed whatever its fit. The group SHALL be cut and continued by a "more" line like a provider group. Without recipes there SHALL be no group.
+### Requirement: Models are listed by source
+Without a search, the model picker SHALL list the models after "Recent" by source, in this order: each provider the agent runs itself, "This machine" (cached files and the recipes whose files are on the agent's disk), each other machine by name with everything it serves, and "Download" (the recipes of this machine that are not on its disk). Recipes SHALL be ordered by title, a recipe that is downloading first and recipes the provider does not support last, and SHALL come before cached files. There SHALL be one row per recipe and provider (not per variant; see "Variant buttons"). A source without models SHALL NOT be listed. A long source SHALL be cut and continued by a "more" line.
 
 #### Scenario: Ready and downloadable recipes
 - **GIVEN** the agent lists a ready recipe "Qwen4 35B · 24 GB" and a not-downloaded recipe "Gemma 4 31B · 24 GB" that fits
 - **WHEN** the user opens the model picker
-- **THEN** a "Recipes" group lists "Qwen4 35B · 24 GB" first and "Gemma 4 31B · 24 GB" second
+- **THEN** "Qwen4 35B · 24 GB" is listed under "This machine" and "Gemma 4 31B · 24 GB" under "Download"
 
-#### Scenario: Recipe that does not fit and is not downloaded
-- **GIVEN** a not-downloaded recipe that needs two 24 GB GPUs on a machine with one
+#### Scenario: Another machine serves several providers
+- **GIVEN** the mesh node `workstation` serves models of the providers `anthropic` and `codex`
 - **WHEN** the user opens the model picker
-- **THEN** that recipe is not in the "Recipes" group
-
-#### Scenario: Ready recipe that does not fit
-- **GIVEN** a recipe whose files are on disk and whose fit is `no`
-- **WHEN** the user opens the model picker
-- **THEN** it is listed in the "Recipes" group with its fit reason
+- **THEN** one group headed `workstation` lists them, each row naming its provider
 
 #### Scenario: Agent without recipes
 - **GIVEN** an agent that lists no recipes
 - **WHEN** the user opens the model picker
-- **THEN** there is no "Recipes" group and the list is as before
+- **THEN** there is no "Download" group
+
+### Requirement: Recipes that cannot be used here are listed apart
+A recipe of this machine that is not on its disk and whose fit is `no` SHALL be listed apart, last under "Download"; a recipe of another machine that is not on that machine's disk SHALL be listed apart, last under that machine. A row that says how many there are SHALL show and hide them, by click or Enter; without a search they SHALL be hidden at first, while searching they SHALL be shown at first. A recipe whose download runs, failed or did not start for lack of space SHALL NOT be listed apart.
+
+#### Scenario: Recipe that does not fit and is not downloaded
+- **GIVEN** a not-downloaded recipe that needs two 24 GB GPUs on a machine with one
+- **WHEN** the user opens the model picker
+- **THEN** the last row reads "1 recipe does not fit this machine", and Enter on it lists the recipe with its fit reason
+
+#### Scenario: Ready recipe that does not fit
+- **GIVEN** a recipe whose files are on disk and whose fit is `no`
+- **WHEN** the user opens the model picker
+- **THEN** it is listed under "This machine" with its fit reason
 
 ### Requirement: Recipe rows
 A recipe row SHALL show the recipe's title, its model file name, and its state in words: nothing extra when ready, the download size when not downloaded ("14.4 GB", or "Not downloaded" when the size is unknown), and a progress bar with the percentage while downloading. It SHALL show a badge for status `experimental` ("Experimental") and `caveats` ("Caveats"), and the fit reason when the fit is `no`. A row that stands for a variant SHALL mark that variant's button; its accessible name SHALL be the title followed by the variant's name.
@@ -144,7 +152,7 @@ When a recipe is listed under more than one provider, each of its rows SHALL sho
 #### Scenario: Recipe listed under two providers
 - **GIVEN** the agent lists "Qwen4 35B · 24 GB" under the providers `llama_cpp` and `fubar`
 - **WHEN** the user opens the model picker and picks the row that shows `fubar`
-- **THEN** the "Recipes" group has two rows for it, one showing `llama_cpp` and one `fubar`, and the chosen model is the recipe on `fubar`
+- **THEN** there are two rows for it, one showing `llama_cpp` and one `fubar`, and the chosen model is the recipe on `fubar`
 
 #### Scenario: Recipe listed under one provider
 - **GIVEN** the agent lists a recipe under one provider
@@ -152,7 +160,7 @@ When a recipe is listed under more than one provider, each of its rows SHALL sho
 - **THEN** the row shows no provider name
 
 ### Requirement: Recipes a build does not support
-A recipe row whose provider's build does not support the recipe SHALL be listed after the other rows of its part, SHALL say "Not supported" with the agent's reason, and SHALL have no action: Enter and a click do nothing, and the named action reads the reason.
+A recipe row whose provider's build does not support the recipe SHALL be listed after the other recipes of its source, SHALL say "Not supported" with the agent's reason, and SHALL have no action: Enter and a click do nothing, and the named action reads the reason.
 
 #### Scenario: Row of an unsupported recipe
 - **GIVEN** the agent lists a ready recipe as unsupported under `fubar`, with a reason naming the option `dspark_window`

@@ -266,8 +266,7 @@ fn within_a_provider_the_better_name_leads(cx: &mut TestAppContext) {
         at("openrouter/anthropic/claude-opus-4") < at("openrouter/thinkingmachines/inkling-2-mini"),
         "{found:?}"
     );
-    // One list: no group headings while searching.
-    assert_eq!(headings(cx, &rig), [String::new()]);
+    assert_eq!(headings(cx, &rig), ["Ready to use"]);
 }
 
 #[gpui_kit::test]
@@ -340,48 +339,45 @@ fn hidden_rows_are_not_reachable(cx: &mut TestAppContext) {
 /// headings: the shared budget goes on the provider's first row.
 /// Launching on another node: that node pays, so neither shows this
 /// machine's budget.
+/// Another machine's group holds several providers: what a provider's models share is on
+/// its first row, wherever that is listed; the other rows have only their own quotas.
 #[gpui_kit::test]
-fn remote_usage_sits_on_the_provider_unless_set_per_model(cx: &mut TestAppContext) {
-    const HEADING: &str = "remote-heading-usage:provider \u{b7} \
-        inference-gpu-worker-07.eu-central-1.research.example.test:meter";
-    const SHOWN: [&str; 2] = [
+fn remote_usage_sits_on_the_providers_first_row(cx: &mut TestAppContext) {
+    const SHOWN: [&str; 3] = [
         "remote-usage:provider/model-0:meter",
-        "remote-usage:provider/model-2:blocked",
-    ];
-    const HIDDEN: [&str; 3] = [
         "remote-usage:provider/model-1:meter",
-        "remote-usage:provider/model-1:blocked",
-        "remote-usage:provider/model-2:meter",
+        "remote-usage:provider/model-2:blocked",
     ];
     let rig = rig(cx, 0, Page::Start, |s| {
         crate::store::remote_usage::fixtures::seed(s, "test-agent", crate::util::now_ms())
     });
-    let shown = |cx: &mut TestAppContext, selector: &'static str| {
-        VisualTestContext::from_window(rig.handle, cx)
-            .debug_bounds(selector)
-            .is_some()
+    let shown = |cx: &mut TestAppContext| {
+        let mut visual = VisualTestContext::from_window(rig.handle, cx);
+        SHOWN.map(|selector| visual.debug_bounds(selector).is_some())
     };
-    assert!(shown(cx, HEADING), "the provider heading carries it");
-    for selector in SHOWN {
-        assert!(shown(cx, selector), "{selector}");
-    }
-    for selector in HIDDEN {
-        assert!(!shown(cx, selector), "{selector}");
-    }
+    assert_eq!(shown(cx), [true, false, true]);
 
-    // Searching: no heading, so the provider's first row carries what
-    // the heading did; the other rows keep only their own quotas.
+    // `model-1` has no quota of its own, but leads the matches.
     search(cx, &rig, "provider/model");
-    assert!(!shown(cx, HEADING), "the search list has no headings");
-    let first = listed(cx, &rig)[0].clone();
-    assert_eq!(first, "provider/model-1");
-    for selector in SHOWN {
-        assert!(shown(cx, selector), "{selector}");
-    }
-    assert!(shown(cx, "remote-usage:provider/model-1:meter"));
-    for selector in &HIDDEN[1..] {
-        assert!(!shown(cx, selector), "{selector}");
-    }
+    assert_eq!(listed(cx, &rig)[0], "provider/model-1");
+    assert_eq!(shown(cx), [true; 3]);
+
+    // The first of the recent rows carries it too.
+    search(cx, &rig, "");
+    let store = rig.app.read_with(cx, |app, _| app.store.clone());
+    cx.update_window(rig.handle, |_, window, cx| {
+        store.update(cx, |s, cx| {
+            let key = |m: &crate::store::Model| (m.model == "model-1").then(|| m.key());
+            let key = s.models("test-agent").iter().find_map(key).unwrap();
+            s.prefs_mut()
+                .recent_models
+                .insert("test-agent".into(), vec![key]);
+            cx.notify();
+        });
+        window.render_frame(cx);
+    })
+    .unwrap();
+    assert_eq!(shown(cx), [true; 3]);
 
     cx.update_window(rig.handle, |_, window, cx| {
         rig.app.update(cx, |app, cx| {
@@ -395,51 +391,7 @@ fn remote_usage_sits_on_the_provider_unless_set_per_model(cx: &mut TestAppContex
     .unwrap();
     search(cx, &rig, "provider/model");
     assert_eq!(listed(cx, &rig).len(), 3, "the rows are still listed");
-    for selector in SHOWN {
-        assert!(!shown(cx, selector), "{selector} while another node pays");
-    }
-}
-
-#[gpui_kit::test]
-fn recent_keeps_one_shared_budget_when_the_provider_heading_is_gone(cx: &mut TestAppContext) {
-    let rig = rig(cx, 0, Page::Start, |s| {
-        crate::store::remote_usage::fixtures::seed(s, "test-agent", crate::util::now_ms());
-    });
-    let store = rig.app.read_with(cx, |app, _| app.store.clone());
-    let recent = store.read_with(cx, |store, _| {
-        let models = store.models("test-agent");
-        ["model-1", "model-0", "model-2"]
-            .map(|id| models.iter().find(|m| m.model == id).unwrap().key())
-    });
-    let set_recent = |cx: &mut TestAppContext, count| {
-        cx.update_window(rig.handle, |_, window, cx| {
-            store.update(cx, |s, cx| {
-                s.prefs_mut()
-                    .recent_models
-                    .insert("test-agent".into(), recent[..count].to_vec());
-                cx.notify();
-            });
-            window.render_frame(cx);
-        })
-        .unwrap();
-    };
-    const SHARED: &str = "remote-usage:provider/model-1:meter";
-    const HEADING: &str = "remote-heading-usage:provider \u{b7} \
-        inference-gpu-worker-07.eu-central-1.research.example.test:meter";
-    set_recent(cx, 1);
-    let mut visual = VisualTestContext::from_window(rig.handle, cx);
-    assert!(visual.debug_bounds(HEADING).is_some());
-    assert!(visual.debug_bounds(SHARED).is_none());
-
-    set_recent(cx, 3);
-    let mut visual = VisualTestContext::from_window(rig.handle, cx);
-    assert!(visual.debug_bounds(HEADING).is_none());
-    assert!(visual.debug_bounds(SHARED).is_some());
-    assert!(
-        visual
-            .debug_bounds("remote-usage:provider/model-2:blocked")
-            .is_some()
-    );
+    assert_eq!(shown(cx), [false; 3], "another node pays");
 }
 
 #[gpui_kit::test]
@@ -450,8 +402,8 @@ fn local_account_usage_moves_from_heading_to_first_recent_row(cx: &mut TestAppCo
     const FIRST: &str = "anthropic/claude-sonnet-4-5";
     const SECOND: &str = "anthropic/claude-haiku-4-5";
     const HEADING: &str = "model-usage:anthropic";
-    const FIRST_ROW: &str = "model-usage:Recent:anthropic/claude-sonnet-4-5";
-    const SECOND_ROW: &str = "model-usage:Recent:anthropic/claude-haiku-4-5";
+    const FIRST_ROW: &str = "model-usage:anthropic/claude-sonnet-4-5";
+    const SECOND_ROW: &str = "model-usage:anthropic/claude-haiku-4-5";
     let rig = rig(cx, 0, Page::Start, |store| {
         let mut account = ProviderAccount::new();
         account.push_limit(UsageLimit::new("weekly", 100.));
@@ -509,14 +461,11 @@ fn a_nameless_node_shows_its_short_peer_id(cx: &mut TestAppContext) {
     });
     let heads = headings(cx, &rig);
     assert!(
-        heads.contains(&"codex · 12D3KooWAbCd\u{2026}WxYz1234".to_string()),
+        heads.contains(&"12D3KooWAbCd\u{2026}WxYz1234".to_string()),
         "{heads:?}"
     );
     // The mesh's own name wins over the id.
-    assert!(
-        heads.contains(&"codex · peer-beta".to_string()),
-        "{heads:?}"
-    );
+    assert!(heads.contains(&"peer-beta".to_string()), "{heads:?}");
     // The full id still finds it.
     search(cx, &rig, peer);
     assert_eq!(listed(cx, &rig), ["codex/gpt-6.2-sol"]);
@@ -543,7 +492,7 @@ fn nodes_with_the_same_name_stay_apart(cx: &mut TestAppContext) {
     });
     let twins = headings(cx, &rig)
         .into_iter()
-        .filter(|h| h == "codex · peer-twin")
+        .filter(|h| h == "peer-twin")
         .count();
     assert_eq!(twins, 2);
 }
@@ -850,7 +799,10 @@ fn no_recent_group(cx: &mut TestAppContext) {
     let rig = rig_with(cx, 0, Page::Session, |_| {}, in_mode("build", None));
     picker(cx, &rig).read_with(cx, |picker, cx| {
         let first = picker.groups(cx).into_iter().next().unwrap();
-        assert_eq!(first.kind, super::Kind::Provider);
+        assert_eq!(
+            first.kind,
+            super::Kind::Source(super::Source::Provider("anthropic".into()))
+        );
         assert_eq!(first.label, "anthropic");
     });
 }
@@ -1121,13 +1073,8 @@ fn one_list_across_providers(cx: &mut TestAppContext) {
         ],
         "{found:?}"
     );
-    // One list, no heading, and every row names its provider.
-    picker(cx, &rig).read_with(cx, |picker, cx| {
-        let groups = picker.groups(cx);
-        assert_eq!(groups.len(), 1);
-        assert_eq!(groups[0].kind, super::Kind::Flat);
-    });
-    assert_eq!(headings(cx, &rig), [String::new()]);
+    // One list for all providers.
+    assert_eq!(headings(cx, &rig), ["Ready to use"]);
 }
 
 #[gpui_kit::test]
@@ -1340,6 +1287,7 @@ fn sent(rig: &Rig, method: &str) -> Option<String> {
 fn highlight(cx: &mut TestAppContext, rig: &Rig, key: &str) {
     picker(cx, rig).update(cx, |p, cx| {
         *p.cursor.get_mut() = Some(key.to_string());
+        p.reveal_cursor.set(true);
         cx.notify();
     });
 }
@@ -1499,9 +1447,11 @@ fn has_element(cx: &mut TestAppContext, rig: &Rig, id: &'static str) -> bool {
         .is_some()
 }
 
-/// Click the button of the entry `entry` on the Recipes group's row of the entry `row`.
+/// Click the button of the entry `entry` on the row of the entry `row`.
 fn click_variant(cx: &mut TestAppContext, rig: &Rig, row: &str, entry: &str) {
-    let id = crate::ui::kit::keyed("recipe-variant-button", format!("Recipes:{row}:{entry}"));
+    let id = crate::ui::kit::keyed("recipe-variant-button", format!("{row}:{entry}"));
+    highlight(cx, rig, row);
+    assert!(row_in_view(cx, rig));
     cx.update_window(rig.handle, |_, window, cx| {
         window.render_frame(cx);
         window.click(id, cx);
@@ -1533,16 +1483,19 @@ mod recipes {
     #[gpui_kit::test]
     fn ready_and_downloadable_recipes(cx: &mut TestAppContext) {
         let rig = rig(cx, 0, Page::Start, two());
-        let headings = headings(cx, &rig);
-        let at = headings
-            .iter()
-            .position(|h| h == "Recipes")
-            .expect("a Recipes group");
-        // After Recent, before the provider groups.
-        assert!(headings[..at].iter().all(|h| h == "Recent"), "{headings:?}");
-        let ids = listed(cx, &rig);
-        let first = ids.iter().position(|id| id == QWEN).unwrap();
-        assert_eq!(ids[first + 1], GEMMA);
+        // After the providers: what is on the disk, and last what must be downloaded.
+        assert_eq!(
+            headings(cx, &rig),
+            [
+                "Recent",
+                "anthropic",
+                "openai",
+                "google",
+                "This machine",
+                "Download"
+            ]
+        );
+        assert!(listed(cx, &rig).ends_with(&[QWEN.to_string(), GEMMA.to_string()]));
     }
 
     #[gpui_kit::test]
@@ -1559,10 +1512,22 @@ mod recipes {
                 json!({"fit_reason": "needs two 24 GB GPUs"}),
             )]),
         );
-        assert!(!listed(cx, &rig).iter().any(|id| id.contains("recipe:big")));
+        let shown =
+            |cx: &mut TestAppContext| listed(cx, &rig).iter().any(|id| id.contains("recipe:big"));
+        assert!(!shown(cx));
+        // The last row says how many there are; Enter on it shows and hides them.
+        assert_eq!(
+            headings(cx, &rig).last().unwrap(),
+            "1 recipe does not fit this machine"
+        );
+        keys(cx, &rig, "up enter");
+        assert!(shown(cx));
+        keys(cx, &rig, "enter");
+        assert!(!shown(cx));
         // Found by search, with its reason.
-        search(cx, &rig, "Big");
-        assert!(listed(cx, &rig).iter().any(|id| id.contains("recipe:big")));
+        keys(cx, &rig, "b i g");
+        assert!(shown(cx));
+        assert_eq!(highlighted(cx, &rig), "llama_cpp/recipe:big");
     }
 
     #[gpui_kit::test]
@@ -1585,7 +1550,7 @@ mod recipes {
     #[gpui_kit::test]
     fn agent_without_recipes(cx: &mut TestAppContext) {
         let rig = rig(cx, 0, Page::Start, |_| {});
-        assert!(!headings(cx, &rig).contains(&"Recipes".to_string()));
+        assert!(!headings(cx, &rig).contains(&"Download".to_string()));
     }
 
     #[gpui_kit::test]
@@ -1823,7 +1788,9 @@ mod recipes {
             entries.push(variant_entry("qwen38", "Qwen3.8", &id, &id, "ready"));
         }
         let rig = rig(cx, 0, Page::Start, with_recipes(entries));
-        let more = crate::ui::kit::keyed("recipe-variants-more", format!("Recipes:{PLAIN}"));
+        let more = crate::ui::kit::keyed("recipe-variants-more", PLAIN);
+        highlight(cx, &rig, PLAIN);
+        assert!(row_in_view(cx, &rig));
         cx.update_window(rig.handle, |_, window, cx| {
             window.render_frame(cx);
             window.click(more, cx);
@@ -2067,13 +2034,10 @@ mod recipes {
     #[gpui_kit::test]
     fn row_of_an_unsupported_recipe(cx: &mut TestAppContext) {
         let rig = unsupported_rig(cx);
-        let ids = listed(cx, &rig);
-        let recipes: Vec<&String> = ids.iter().filter(|id| id.contains("recipe:")).collect();
-        assert_eq!(
-            recipes.last().map(|id| id.as_str()),
-            Some("fubar/recipe:aardvark"),
-            "after the supported rows, ready or not: {recipes:?}"
-        );
+        let mut recipes = listed(cx, &rig);
+        recipes.retain(|id| id.contains("recipe:"));
+        // Last of what is on the disk, whatever its title.
+        assert_eq!(recipes, [QWEN, "fubar/recipe:aardvark", GEMMA]);
         let row = facts(cx, &rig, "fubar/recipe:aardvark");
         let text = row.state.expect("the row says it");
         assert!(
@@ -3780,6 +3744,12 @@ mod peer_recipes {
         })
     }
 
+    /// Show the recipes that are not on the peer's disk.
+    fn show_absent(cx: &mut TestAppContext, rig: &Rig) {
+        let source = super::super::Source::Node(PEER.into());
+        picker(cx, rig).update(cx, |picker, cx| picker.toggle_apart(source, cx));
+    }
+
     /// What the row of the peer's recipe says, and its action line.
     fn peer_row(cx: &mut TestAppContext, rig: &Rig) -> (super::super::recipes::RowFacts, String) {
         let key = peer_key();
@@ -3891,6 +3861,7 @@ mod peer_recipes {
             ),
         );
         let big = on_peer("llama_cpp/recipe:big");
+        show_absent(cx, &rig);
         let mut recipes = listed_keys(cx, &rig);
         recipes.retain(|key| key.contains("recipe:"));
         assert_eq!(recipes, [QWEN.to_string(), peer_key(), big.clone()]);
@@ -3982,6 +3953,7 @@ mod peer_recipes {
         assert_eq!(action, "Not downloaded on workstation");
         assert_eq!(facts.progress, None, "no download of ours is shown on it");
         let _ = all_sent(&rig);
+        show_absent(cx, &rig);
         // Enter, a click's path (`pick`) and the cancel and details keys change nothing.
         highlight(cx, &rig, &peer_key());
         picker(cx, &rig).update(cx, |p, _| p.recipe_ui.details_allowed.set(true));
@@ -4019,10 +3991,12 @@ mod peer_recipes {
             Page::Start,
             with_peer(vec![], vec![peer_entry("qwen4", "Qwen4", "missing", "no")]),
         );
-        assert!(
-            listed_keys(cx, &rig).contains(&peer_key()),
-            "shown, with the reason"
+        assert_eq!(
+            headings(cx, &rig).last().unwrap(),
+            "1 recipe not on the disk of workstation"
         );
+        show_absent(cx, &rig);
+        assert!(listed_keys(cx, &rig).contains(&peer_key()));
         let (facts, _) = peer_row(cx, &rig);
         assert_eq!(
             facts.fit_reason.as_deref(),
@@ -4060,6 +4034,7 @@ mod peer_recipes {
                 ],
             ),
         );
+        show_absent(cx, &rig);
         for dark in [true, false] {
             cx.update(|cx| {
                 crate::theme::apply(crate::theme::Appearance::builtin(dark), cx);

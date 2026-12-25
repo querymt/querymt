@@ -2,8 +2,8 @@
 //!
 //! A peer's budget has two levels. The host's provider account and the
 //! grant's provider-wide quotas apply to every model of that provider, so the
-//! picker shows them once, on the provider's heading. A quota the grant sets
-//! on one model belongs to that model's row alone.
+//! picker shows them once, on the first row of the provider. A quota the grant
+//! sets on one model belongs to that model's row alone.
 use super::accounts::{STALE_AFTER_MS, UsageLevel, limit_label, percent_label, resets_label};
 use super::mesh_access::{
     AccessMode, Incoming, ModelSelection, PeerSharing, QuotaLimit, QuotaWindow, usage_fraction,
@@ -58,12 +58,10 @@ impl RemoteUsage {
 /// Which part of a remote budget to collect.
 #[derive(Clone, Copy)]
 enum Part<'a> {
-    /// Shared by every model of the provider: the host's account and the
-    /// grant's provider-wide quotas.
-    Provider,
     /// Only the quotas the grant sets on this model.
     Model(&'a str),
-    /// Both: the whole budget of the model a session uses.
+    /// Also what every model of the provider shares (the host's account and the grant's
+    /// provider-wide quotas): the whole budget of the model a session uses.
     All(&'a str),
 }
 
@@ -84,17 +82,15 @@ fn select(
     let Incoming::Granted { effective, quotas } = access.incoming.as_ref()? else {
         return None;
     };
-    let model = match part {
-        Part::Provider => None,
-        Part::Model(m) | Part::All(m) => Some(m).filter(|m| *m != "*"),
-    };
+    let (Part::Model(model) | Part::All(model)) = part;
+    let model = Some(model).filter(|m| *m != "*");
     let provider_level = !matches!(part, Part::Model(_));
     if effective.mode == AccessMode::Custom
         && !effective.providers.iter().any(|p| {
             p.provider_id == provider
-                && match (&p.models, part) {
-                    (ModelSelection::All, _) | (_, Part::Provider) => true,
-                    (ModelSelection::Selected { model_ids }, _) => {
+                && match &p.models {
+                    ModelSelection::All => true,
+                    ModelSelection::Selected { model_ids } => {
                         model.is_some_and(|m| model_ids.iter().any(|id| id == m))
                     }
                 }
@@ -229,15 +225,6 @@ impl AgentsStore {
     pub(crate) fn remote_usage(&self, agent: &str, m: &Model) -> Option<RemoteUsage> {
         let peer = m.node_id.as_deref()?;
         self.remote(agent, peer, &m.provider, Part::All(&m.model))
-    }
-    /// What every model of `provider` on `peer` shares.
-    pub(crate) fn remote_provider_usage(
-        &self,
-        agent: &str,
-        peer: &str,
-        provider: &str,
-    ) -> Option<RemoteUsage> {
-        self.remote(agent, peer, provider, Part::Provider)
     }
     /// Only what the grant sets on this one model.
     pub(crate) fn remote_model_usage(&self, agent: &str, m: &Model) -> Option<RemoteUsage> {
@@ -440,7 +427,8 @@ pub(crate) mod fixtures {
             (source, limit.used_percent.round(), limit.reached)
         };
 
-        let provider = select(s, PEER, "provider", Part::Provider, now);
+        // `model-1` has no quota of its own: all it spends is the provider's.
+        let provider = select(s, PEER, "provider", Part::All("model-1"), now);
         let details = provider.clone().unwrap().details;
         assert_eq!(headline(provider), ("Host account".into(), 42., false));
         assert!(
@@ -463,16 +451,21 @@ pub(crate) mod fixtures {
         );
 
         let all = |m: &str| select(s, PEER, "provider", Part::All(m), now);
-        assert_eq!(
-            headline(all("model-1")),
-            ("Host account".into(), 42., false)
-        );
         assert_eq!(headline(all("model-2")), ("Mesh grant".into(), 100., true));
 
         // Another peer, another provider, or stale: nothing.
-        assert!(select(s, "other", "provider", Part::Provider, now).is_none());
-        assert!(select(s, PEER, "other", Part::Provider, now).is_none());
-        assert!(select(s, PEER, "provider", Part::Provider, now + STALE_AFTER_MS).is_none());
+        assert!(select(s, "other", "provider", Part::All("model-1"), now).is_none());
+        assert!(select(s, PEER, "other", Part::All("model-1"), now).is_none());
+        assert!(
+            select(
+                s,
+                PEER,
+                "provider",
+                Part::All("model-1"),
+                now + STALE_AFTER_MS
+            )
+            .is_none()
+        );
     }
 
     #[test]
@@ -501,7 +494,7 @@ pub(crate) mod fixtures {
         seed(&mut store, "test-agent", now);
         let mut s = store.peer_sharing("test-agent", PEER).unwrap().clone();
         let source = |s: &PeerSharing| {
-            let usage = select(s, PEER, "provider", Part::Provider, now)?;
+            let usage = select(s, PEER, "provider", Part::All("model-1"), now)?;
             Some(usage.headline?.0)
         };
         s.verified_at_ms = Some(now - STALE_AFTER_MS);
@@ -595,16 +588,14 @@ pub(crate) mod fixtures {
         cx.run_until_parked();
 
         store.read_with(cx, |s, _| {
-            let shown = s
-                .remote_provider_usage("test-agent", HOST, "p")
-                .expect("host usage");
+            let shown = s.remote_usage("test-agent", &first[0]).expect("host usage");
             let (source, limit) = shown.headline.expect("a headline");
             assert_eq!(
                 (source.as_str(), limit.used_percent),
                 ("Host account", 40.0)
             );
             assert!(shown.details.contains(&"Host account · Pro".to_string()));
-            assert!(s.remote_provider_usage("test-agent", HOST, "q").is_none());
+            assert!(s.remote_usage("test-agent", &first[2]).is_none());
             // The account is the provider's: no model row repeats it.
             assert!(s.remote_model_usage("test-agent", &first[1]).is_none());
             // A session on `p/b` still spends it.

@@ -42,6 +42,7 @@ mod catalog;
 mod connection;
 mod hub;
 mod invites;
+pub(crate) mod model_sources;
 pub(crate) mod models;
 #[cfg(test)]
 mod open_tests;

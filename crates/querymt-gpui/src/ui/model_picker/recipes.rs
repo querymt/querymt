@@ -1,4 +1,4 @@
-//! Recipes in the model picker (design D12): the "Recipes" group and recipe rows, Enter on a
+//! Recipes in the model picker (design D12): recipe rows, Enter on a
 //! recipe (use, download, cancel), the preview of a pasted reference, and the question about
 //! a pinned build; the details of a recipe are in `details.rs`. State that outlives the
 //! picker (downloads, the pending pick) is in `store::recipes`; everything here is behind
@@ -41,7 +41,7 @@ impl<'a> RecipeGroup<'a> {
     }
 }
 
-fn is_variant(m: &Model) -> bool {
+pub(super) fn is_variant(m: &Model) -> bool {
     m.raw.pointer("/recipe/variant").is_some()
 }
 
@@ -1355,7 +1355,6 @@ impl ModelPicker {
         &self,
         m: &Model,
         info: &RecipeInfo,
-        label: &str,
         shape: RowShape,
         p: &Palette,
         cx: &mut Context<Self>,
@@ -1371,7 +1370,7 @@ impl ModelPicker {
         let is_cursor = cursor == Some(key.as_str());
         let agent = self.agent(cx).unwrap_or_default();
         let state = self.store.read(cx).recipe_row_state(&agent, info);
-        let row_key = format!("{label}:{key}");
+        let row_key = key.clone();
         let hover_key = key.clone();
         let click_key = key.clone();
         let click_info = info.clone();
@@ -1534,14 +1533,7 @@ impl ModelPicker {
                         )
                     }),
             )
-            .on_mouse_move(cx.listener(move |this, _, _, cx| {
-                if this.cursor.get_mut().as_deref() != Some(hover_key.as_str()) {
-                    *this.cursor.get_mut() = Some(hover_key.clone());
-                    // The user moved the highlight: a recipe just added no longer takes it.
-                    *this.recipe_ui.wanted.get_mut() = None;
-                    cx.notify();
-                }
-            }))
+            .on_mouse_move(cx.listener(move |this, _, _, cx| this.point_at(&hover_key, cx)))
             .on_click(cx.listener(move |this, _, _, cx| {
                 this.activate_recipe(click_key.clone(), click_info.clone(), cx)
             }))

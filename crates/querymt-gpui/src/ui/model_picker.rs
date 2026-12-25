@@ -11,11 +11,13 @@
 //! The target also names the agent mode (`gpui-mode-models`), only to resolve
 //! the current model of a launch (`launch_model(agent, mode)`). With no search
 //! the first group, "Recent", is the current model, then the agent's recent
-//! picks (`recent_models`, or the delegate's own), ten rows at most. The
-//! highlight is a selection key, not a row number, so it survives a changed
-//! list; the mouse moves it, and it starts on the first recent row that is
-//! not the current model. While searching, matches are one flat list without
-//! headings, ordered by match quality alone; a recent pick does not move up.
+//! picks (`recent_models`, or the delegate's own), ten rows at most; then the
+//! sources follow (`store::model_sources`): each provider, this machine, each
+//! other machine, and the recipes to download. The highlight is a selection
+//! key, not a row number, so it survives a changed list; the mouse moves it,
+//! and it starts on the first recent row that is not the current model. While
+//! searching, the matches of every source are listed best first: those ready
+//! to use and those to download; a recent pick does not move up.
 
 use gpui_kit::assets::IconName;
 use gpui_kit::component::input::{
@@ -32,6 +34,7 @@ use std::rc::Rc;
 use super::kit::{self, ButtonExt as _};
 use super::smooth_scroll::SmoothScroll;
 use crate::session::open::{OpenSession, SessionKey};
+use crate::store::model_sources::Source;
 use crate::store::prefs::{LAUNCH_REASONING, RECENT_MODELS};
 use crate::store::{AgentsStore, Model};
 use crate::theme::{Palette, palette};
@@ -42,11 +45,11 @@ mod recipes;
 mod rows;
 mod search;
 
-use rows::{Heading, RowShape, Section};
+use rows::{Heading, RowShape};
 #[cfg(test)]
 use search::listing_error_line;
 
-/// Rows shown per provider group before "N more" (searching shows everything).
+/// Rows shown per source before "N more" (searching shows everything).
 const GROUP_ROW_LIMIT: usize = 40;
 
 /// Label of the recent group.
@@ -149,6 +152,9 @@ pub(crate) struct ModelPicker {
     /// [`SHEET_MODEL_ROWS`] models (headings count as children, not models).
     /// `None`: fewer models than that, so the whole list is wanted.
     sheet_cap: Rc<Cell<Option<usize>>>,
+    /// The sources whose recipes listed apart were opened, or closed while searching
+    /// (where they start open).
+    apart_toggled: Vec<Source>,
     /// The group headings of the last [`Self::rows`], for the sticky copy.
     headings: RefCell<Vec<Heading>>,
     /// Scroll offset of the last render, to re-render the sticky heading.
@@ -163,23 +169,28 @@ pub(crate) struct ModelPicker {
 }
 
 /// What a group of the list holds.
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+#[derive(Clone, PartialEq, Eq, Debug)]
 enum Kind {
     /// The recently used models.
     Recent,
-    /// The "Recipes" group.
-    Recipes,
-    /// One provider's models (on one node).
-    Provider,
-    /// Every search match, without a heading.
-    Flat,
+    /// The models of a source.
+    Source(Source),
+    /// The recipes a source lists apart, under a row that shows and hides them.
+    Apart(Source),
+    /// The matches of a search that can be used now.
+    Ready,
+    /// The matches of a search that must be downloaded first.
+    ToDownload,
+    /// The saved recipe a pasted link names, without a heading.
+    Saved,
 }
 
 /// One group as the list shows it.
 struct Group {
     label: String,
     kind: Kind,
-    /// The models listed, at most [`GROUP_ROW_LIMIT`] unless searching.
+    /// The models listed, at most [`GROUP_ROW_LIMIT`] unless searching; none while the
+    /// recipes listed apart are hidden.
     shown: Vec<Model>,
     /// Models left out, for the "N more" row.
     hidden: usize,
@@ -187,11 +198,14 @@ struct Group {
 
 /// A row that can be highlighted.
 struct Pickable {
+    /// The model's selection key, or the row that shows a source's recipes listed apart.
     key: String,
     /// Index among the list's children (headings and "N more" rows count).
     child: usize,
     /// In the recent group.
     recent: bool,
+    /// The row shows and hides the recipes this source lists apart.
+    apart: Option<Source>,
 }
 
 impl EventEmitter<ModelPickerEvent> for ModelPicker {}
@@ -231,6 +245,7 @@ impl ModelPicker {
                         {
                             *this.cursor.get_mut() = None;
                             *this.recipe_ui.wanted.get_mut() = None;
+                            this.apart_toggled.clear();
                             this.reveal_cursor.set(true);
                         }
                         this.on_query_changed(cx);
@@ -252,6 +267,7 @@ impl ModelPicker {
             palette: None,
             scroll: ScrollHandle::new(),
             sheet_cap: Rc::new(Cell::new(None)),
+            apart_toggled: Vec::new(),
             headings: RefCell::default(),
             seen_offset: Rc::default(),
             pinned: Cell::new(false),
@@ -359,12 +375,38 @@ impl ModelPicker {
         was
     }
 
+    fn searching(&self, cx: &App) -> bool {
+        !self.query.read(cx).value().trim().is_empty()
+    }
+
+    /// Show or hide the recipes `source` lists apart.
+    fn toggle_apart(&mut self, source: Source, cx: &mut Context<Self>) {
+        match self.apart_toggled.iter().position(|s| *s == source) {
+            Some(at) => {
+                self.apart_toggled.remove(at);
+            }
+            None => self.apart_toggled.push(source.clone()),
+        }
+        // The first of the recipes shown come into view with the row.
+        let pickable = self.pickable(cx);
+        if let Some(at) = pickable
+            .iter()
+            .position(|r| r.apart.as_ref() == Some(&source))
+        {
+            let to = pickable[at + 1..].iter().take(3).next_back();
+            self.scroll
+                .scroll_to_item(to.unwrap_or(&pickable[at]).child);
+        }
+        cx.notify();
+    }
+
     /// Empty the search field; the highlight goes back to where it starts.
     pub(crate) fn clear_query(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.query
             .update(cx, |s, cx| s.set_value(SharedString::default(), window, cx));
         // The field's change event (if any) is not a new search by the user.
         self.recipe_ui.seen_value.clear();
+        self.apart_toggled.clear();
         self.restart_highlight();
     }
 
@@ -419,37 +461,6 @@ impl ModelPicker {
         cx.notify();
     }
 
-    /// The groups as the list shows them.
-    fn groups(&self, cx: &App) -> Vec<Group> {
-        // A preview, the details or the question about a pinned build replace the list.
-        if self.preview_shown() || self.trust_shown() {
-            return Vec::new();
-        }
-        self.sections(cx)
-            .into_iter()
-            .map(|section| {
-                let Section {
-                    label,
-                    kind,
-                    mut models,
-                } = section;
-                let shown = if matches!(kind, Kind::Provider | Kind::Recipes) {
-                    models.len().min(GROUP_ROW_LIMIT)
-                } else {
-                    models.len()
-                };
-                let hidden = models.len() - shown;
-                models.truncate(shown);
-                Group {
-                    label,
-                    kind,
-                    shown: models,
-                    hidden,
-                }
-            })
-            .collect()
-    }
-
     /// The rows that can be picked, top to bottom: selection key and the
     /// index of the row among the list's children (headers and "N more" rows
     /// count there).
@@ -462,7 +473,15 @@ impl ModelPicker {
         let mut out = Vec::new();
         let mut child = 0;
         for group in groups {
-            if group.kind != Kind::Flat {
+            if let Kind::Apart(source) = &group.kind {
+                out.push(Pickable {
+                    key: format!("apart:{source:?}"),
+                    child,
+                    recent: false,
+                    apart: Some(source.clone()),
+                });
+            }
+            if group.kind != Kind::Saved {
                 child += 1; // the group's header
             }
             for m in &group.shown {
@@ -470,6 +489,7 @@ impl ModelPicker {
                     key: m.key(),
                     child,
                     recent: group.kind == Kind::Recent,
+                    apart: None,
                 });
                 child += 1;
             }
@@ -491,8 +511,9 @@ impl ModelPicker {
         {
             return at;
         }
-        if pickable.is_empty() || !self.query.read(cx).value().trim().is_empty() {
-            return 0;
+        let first = pickable.iter().position(|r| r.apart.is_none()).unwrap_or(0);
+        if self.searching(cx) {
+            return first;
         }
         let selected = self
             .agent(cx)
@@ -504,7 +525,7 @@ impl ModelPicker {
                 let selected = selected.as_ref()?;
                 pickable.iter().position(|r| r.key == *selected)
             })
-            .unwrap_or(0)
+            .unwrap_or(first)
     }
 
     /// Up and Down in the search field; wraps around. False when there is
@@ -604,7 +625,10 @@ impl ModelPicker {
         let pickable = self.pickable(cx);
         let at = self.cursor_at(&pickable, cx);
         if let Some(row) = pickable.into_iter().nth(at) {
-            self.pick(row.key, cx);
+            match row.apart {
+                Some(source) => self.toggle_apart(source, cx),
+                None => self.pick(row.key, cx),
+            }
         }
     }
 
