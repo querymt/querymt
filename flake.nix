@@ -247,7 +247,8 @@
           CARGO_PROFILE_RELEASE_OPT_LEVEL = "z";
           CARGO_PROFILE_RELEASE_LTO = "fat";
           CARGO_PROFILE_RELEASE_CODEGEN_UNITS = "1";
-          CARGO_PROFILE_RELEASE_PANIC = "abort";
+          # Not "abort": a panic of the Markdown parser must be caught (see Cargo.toml).
+          CARGO_PROFILE_RELEASE_PANIC = "unwind";
           CARGO_PROFILE_RELEASE_STRIP = "symbols";
 
           preBuild = gpuiFontSetup;

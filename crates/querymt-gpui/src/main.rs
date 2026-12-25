@@ -14,6 +14,10 @@
 // console so `eprintln!` logs stay visible during development.
 #![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
 
+// The Markdown parser panics on some ordinary messages, and the app catches it.
+#[cfg(all(panic = "abort", not(target_family = "wasm")))]
+compile_error!("build QueryMT Desktop with panic = \"unwind\": some messages would close it");
+
 #[cfg(not(target_family = "wasm"))]
 mod agent_lifetime;
 #[cfg(test)]

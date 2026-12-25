@@ -89,7 +89,8 @@ On macOS an earlier GPUI test install, `QueryMT.app`, is not replaced: delete it
 The desktop has only a binary target: no application `.so`, `.dylib`, `.dll`, or
 `.rlib` is built. Rust dependency archives remain internal Cargo build artifacts.
 The `release-gpui` profile (root `Cargo.toml`) uses `opt-level = "z"`, full LTO, one codegen
-unit, no debug symbols, and abort-on-panic (a panic terminates the app instead of unwinding).
+unit and no debug symbols. It unwinds on a panic, although aborting is smaller, because the Markdown
+parser panics on some ordinary messages and the app must catch that instead of closing.
 System graphics/windowing libraries are still required; this is not a fully static
 portable Linux binary. Size optimization can reduce peak throughput; use debug
 builds when you need symbols and panic backtraces.

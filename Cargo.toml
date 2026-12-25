@@ -183,10 +183,14 @@ lto = "fat"
 codegen-units = 1
 debug = 0
 strip = "symbols"
-panic = "abort"
+# Not "abort", which is smaller: the Markdown parser panics on some ordinary messages,
+# and only an unwinding panic can be caught instead of closing the app.
+panic = "unwind"
 incremental = false
 
 [profile.release-gpui-web]
 inherits = "release-gpui"
 # wasm-bindgen needs target-feature metadata; wasm-opt strips names afterward.
 strip = "debuginfo"
+# wasm cannot catch a panic, so unwinding would only cost size here.
+panic = "abort"

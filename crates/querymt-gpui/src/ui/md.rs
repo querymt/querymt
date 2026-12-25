@@ -622,7 +622,7 @@ impl PreparedReferences {
             let mut options = markdown::ParseOptions::gfm();
             options.constructs.math_text = true;
             options.constructs.math_flow = true;
-            if let Ok(ast) = markdown::to_mdast(&original, &options) {
+            if let Some(ast) = crate::util::to_mdast(&original, &options) {
                 Self::collect(&ast, &original, &mut edits, &mut ids);
             }
         }
@@ -1885,8 +1885,8 @@ impl RenderOnce for CopyButton {
 /// e.g. `**Checking scope**` → `Checking scope` (desktop `stripHtml` of the
 /// rendered markdown).
 pub fn plain_text(source: &str) -> String {
-    let text = match markdown::to_mdast(source, &markdown::ParseOptions::gfm()) {
-        Ok(root) => match root.children() {
+    let text = match crate::util::to_mdast(source, &markdown::ParseOptions::gfm()) {
+        Some(root) => match root.children() {
             Some(blocks) => blocks
                 .iter()
                 .map(ToString::to_string)
@@ -1894,7 +1894,7 @@ pub fn plain_text(source: &str) -> String {
                 .join(" "),
             None => root.to_string(),
         },
-        Err(_) => source.to_string(),
+        None => source.to_string(),
     };
     text.split_whitespace().collect::<Vec<_>>().join(" ")
 }
@@ -1959,6 +1959,17 @@ mod tests {
         let prepared = PreparedReferences::new(original.into());
         assert_eq!(prepared.markdown.as_ref(), original);
         assert!(prepared.ids.is_empty());
+    }
+
+    #[test]
+    fn transcript_session_reference_the_parser_panics_on_stays_text() {
+        use super::PreparedReferences;
+        for text in crate::util::PARSER_PANICS {
+            let original = format!("See 01a17a64-9b92-7769-9277-2cebc12467da.\n\n{text}");
+            let prepared = PreparedReferences::new(original.clone().into());
+            assert_eq!(prepared.markdown.as_ref(), original);
+            assert!(prepared.ids.is_empty());
+        }
     }
 
     #[test]
@@ -3116,6 +3127,10 @@ mod tests {
             "Title Some code and a link."
         );
         assert_eq!(plain_text("  "), "");
+        for text in crate::util::PARSER_PANICS {
+            let words: Vec<_> = text.split_whitespace().collect();
+            assert_eq!(plain_text(text), words.join(" "));
+        }
     }
 
     struct SelectionFixture;
