@@ -75,8 +75,8 @@ struct Flow {
     /// edited server, the follow-up after a load).
     force: bool,
     phase: Phase,
-    /// The agent's error for the last change, shown in the composer.
-    error: Option<String>,
+    /// Why the last change failed, shown by the servers button and dialog.
+    error: Option<McpError>,
     /// Servers another client attached that the user agreed to remove with
     /// the waiting (or sending) selection.
     approved: Vec<String>,
@@ -86,6 +86,36 @@ struct Flow {
     /// The inventory was read again after a failed read for the waiting
     /// selection: a second failure is shown instead of reading in a loop.
     rechecked: bool,
+}
+
+/// Why the last change of a session's servers failed.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct McpError {
+    pub(crate) text: String,
+    /// The agent's raw JSON-RPC error, when it answered with one.
+    pub(crate) details: Option<String>,
+}
+
+impl McpError {
+    /// The agent refused the change. Its reason is in the error's `data`,
+    /// behind a message that only names the kind ("Invalid request").
+    fn refused(err: &crate::rpc::RpcError) -> Self {
+        let raw = err.raw();
+        let reason = raw.and_then(|raw| raw.get("data")).and_then(|data| {
+            [Some(data), data.get("message"), data.get("error")]
+                .into_iter()
+                .flatten()
+                .filter_map(serde_json::Value::as_str)
+                .find(|text| !text.trim().is_empty())
+        });
+        Self {
+            text: match reason {
+                Some(reason) => format!("Could not change the servers: {reason}"),
+                None => format!("Could not change the servers: {err}"),
+            },
+            details: raw.and_then(|raw| serde_json::to_string_pretty(raw).ok()),
+        }
+    }
 }
 
 /// Whether another client's servers can be told from the inventory now.
@@ -235,9 +265,9 @@ impl AgentsStore {
         }
     }
 
-    /// The agent's error for the last change of `key`, if it gave one.
-    pub(crate) fn mcp_error(&self, key: &SessionKey) -> Option<&str> {
-        self.mcp_live.flows.get(key)?.error.as_deref()
+    /// Why the last change of `key` failed, if it did.
+    pub(crate) fn mcp_error(&self, key: &SessionKey) -> Option<&McpError> {
+        self.mcp_live.flows.get(key)?.error.as_ref()
     }
 
     /// The servers of another client the waiting change of `key` would
@@ -620,9 +650,12 @@ impl AgentsStore {
                     return;
                 };
                 if flow.rechecked {
-                    flow.error = Some(format!(
-                        "Could not check which servers other clients attached: {error}"
-                    ));
+                    flow.error = Some(McpError {
+                        text: format!(
+                            "Could not check which servers other clients attached: {error}"
+                        ),
+                        details: None,
+                    });
                 } else {
                     flow.rechecked = true;
                     // Its answer pumps again.
@@ -813,7 +846,7 @@ impl AgentsStore {
             // The agent said no, and why.
             Err(err) if err.raw().is_some() => {
                 refused = true;
-                flow.error = Some(format!("Could not change the servers: {err}"));
+                flow.error = Some(McpError::refused(err));
             }
             // The connection ended: whether the change applied is not known.
             Err(_) => {}

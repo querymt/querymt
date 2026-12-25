@@ -1712,8 +1712,9 @@ mod attach_changes {
         toggle(&rig, cx, &rig.docs);
         let resumes = of(&rig.agent.sent(cx), "session/resume");
         rig.agent.rpc.handle(
-            &json!({ "id": resumes[0]["id"], "error": { "code": -32602,
-                "message": "MCP servers can only change while the session is idle" } })
+            &json!({ "id": resumes[0]["id"], "error": { "code": -32600,
+                "message": "Invalid request",
+                "data": { "message": "MCP servers can only change while the session is idle" } } })
             .to_string(),
         );
         cx.run_until_parked();
@@ -1724,17 +1725,51 @@ mod attach_changes {
         // The agent reports no `docs`: not attached, and the error is shown.
         assert!(attached(&rig, cx).is_empty());
         assert!(chips(&rig, cx).is_empty());
-        let error = cx.update(|cx| {
-            rig.agent
-                .store
-                .read(cx)
-                .mcp_error(&key("s"))
-                .map(str::to_owned)
-        });
-        assert!(
-            error.is_some_and(|e| e.contains("only change while the session is idle")),
-            "the agent's error reaches the composer"
+        let error = cx.update(|cx| rig.agent.store.read(cx).mcp_error(&key("s")).cloned());
+        let error = error.expect("the error is kept");
+        assert_eq!(
+            error.text,
+            "Could not change the servers: MCP servers can only change while the session is idle"
         );
+        assert!(
+            error
+                .details
+                .is_some_and(|raw| raw.contains("Invalid request")),
+            "the raw error stays available"
+        );
+    }
+
+    /// The agent's reason is in `data`, in one of three places; without one
+    /// the message is all there is.
+    #[gpui_kit::test]
+    fn refusal_says_the_agents_reason(cx: &mut TestAppContext) {
+        for (data, reason) in [
+            (
+                json!("server 'docs' has no command"),
+                "server 'docs' has no command",
+            ),
+            (json!({ "message": "read-only", "code": "x" }), "read-only"),
+            (
+                json!({ "error": "database is locked" }),
+                "database is locked",
+            ),
+            (json!({ "message": " " }), "Invalid request"),
+            (Value::Null, "Invalid request"),
+        ] {
+            let rig = rig(cx);
+            toggle(&rig, cx, &rig.docs);
+            let resumes = of(&rig.agent.sent(cx), "session/resume");
+            let error = json!({ "code": -32600, "message": "Invalid request", "data": data });
+            rig.agent
+                .rpc
+                .handle(&json!({ "id": resumes[0]["id"], "error": error }).to_string());
+            cx.run_until_parked();
+            let text = cx.update(|cx| {
+                let error = rig.agent.store.read(cx).mcp_error(&key("s")).cloned();
+                error.expect("an error").text
+            });
+            assert_eq!(text, format!("Could not change the servers: {reason}"));
+        }
     }
 
     fn fail_read(rig: &Rig, cx: &mut TestAppContext, read: &Value) {
@@ -2155,7 +2190,7 @@ mod after_load {
 
     /// The inventory cannot be read after the load: who else attached
     /// servers is unknown, so nothing is sent that could remove them. It is
-    /// read once more, then the composer says why the resend waits.
+    /// read once more, then the servers button says why the resend waits.
     #[gpui_kit::test]
     fn failed_inventory_read_does_not_resend_after_load(cx: &mut TestAppContext) {
         testing::install_mock();
@@ -2185,10 +2220,10 @@ mod after_load {
         let sent = agent.sent(cx);
         assert!(of(&sent, "session/resume").is_empty(), "{sent:?}");
         assert!(of(&sent, "_querymt/session/tools").is_empty(), "no loop");
-        let error = cx.update(|cx| agent.store.read(cx).mcp_error(&key("s")).map(str::to_owned));
+        let error = cx.update(|cx| agent.store.read(cx).mcp_error(&key("s")).cloned());
         assert!(
-            error.is_some_and(|e| e.contains("Could not check which servers")),
-            "the composer says why it waits"
+            error.is_some_and(|e| e.text.contains("Could not check which servers")),
+            "the servers button says why it waits"
         );
     }
 
