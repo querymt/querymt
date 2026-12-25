@@ -139,6 +139,11 @@ impl Model {
         self.raw.get("recipe").and_then(RecipeInfo::parse)
     }
 
+    /// One text of the `recipe` object, without reading all of it (rows look at every entry).
+    pub(crate) fn recipe_text(&self, key: &str) -> Option<&str> {
+        self.raw.get("recipe")?.get(key)?.as_str()
+    }
+
     /// The model id of the recipe a cached file runs with.
     pub(crate) fn default_recipe(&self) -> Option<String> {
         self.raw
@@ -329,8 +334,8 @@ impl AgentsStore {
         rt.models_state
             .models
             .iter()
-            .filter_map(Model::recipe)
-            .find(|r| r.state == "downloading")
+            .filter(|m| m.recipe_text("state") == Some("downloading"))
+            .find_map(Model::recipe)
             .map(|r| (r.id, r.title))
     }
 
@@ -349,7 +354,7 @@ impl AgentsStore {
             .models(agent)
             .iter()
             .filter(|m| m.node_id.as_deref() == node_id)
-            .filter(|m| m.recipe().is_some_and(|r| r.id == id))
+            .filter(|m| m.recipe_text("id") == Some(id))
             .map(|m| m.provider.as_str())
             .collect();
         providers.sort_unstable();

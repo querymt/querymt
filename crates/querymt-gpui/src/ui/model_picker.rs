@@ -21,8 +21,8 @@
 
 use gpui_kit::assets::IconName;
 use gpui_kit::component::input::{
-    DeleteToBeginningOfLine, DeleteToPreviousWordStart, Input, InputEvent, InputState, MoveDown,
-    MoveLeft, MoveRight, MoveUp,
+    DeleteToBeginningOfLine, DeleteToPreviousWordStart, IndentInline, Input, InputEvent,
+    InputState, MoveDown, MoveLeft, MoveRight, MoveUp, OutdentInline,
 };
 use gpui_kit::component::{StyledExt as _, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
@@ -40,6 +40,7 @@ use crate::store::{AgentsStore, Model};
 use crate::theme::{Palette, palette};
 
 mod card;
+mod column;
 mod details;
 mod recipes;
 mod rows;
@@ -49,8 +50,18 @@ use rows::{Heading, RowShape};
 #[cfg(test)]
 use search::listing_error_line;
 
-/// Rows shown per source before "N more" (searching shows everything).
+/// Rows shown per source before "N more" (searching shows everything), where all sources
+/// are in one list.
 const GROUP_ROW_LIMIT: usize = 40;
+
+/// The same where the list shows one source.
+const SOURCE_ROW_LIMIT: usize = 200;
+
+/// With fewer recent models than this, models of the sources fill the list.
+const FEW_RECENT: usize = 5;
+
+/// Rows the list has then.
+const FILLED_ROWS: usize = 8;
 
 /// Label of the recent group.
 const RECENT: &str = "Recent";
@@ -97,9 +108,9 @@ pub(crate) enum ModelPickerEvent {
 
 /// How [`ModelPicker::card`] is framed.
 pub(crate) enum PickerFrame {
-    /// A card of its own, `width` wide and at most `max_h` tall (the main
-    /// window's modal).
-    Card { width: Pixels, max_h: Pixels },
+    /// A card of its own, with the column of sources (the main window's
+    /// dialog).
+    Card,
     /// No frame: it fills what it is placed in and lies on that surface (the
     /// quick panel, design D17). `probe` (a measuring canvas of the host,
     /// absolutely placed) goes over the whole sheet; see
@@ -127,6 +138,19 @@ pub(crate) struct ModelPicker {
     /// Search field.
     query: Entity<InputState>,
     open: bool,
+    /// The last frame was the main window's dialog: it has the column of
+    /// sources and offers a recipe's details.
+    is_dialog: Cell<bool>,
+    #[cfg(test)]
+    one_list_for_test: bool,
+    /// The source the list shows without a search; `None`: "Recent".
+    source: Option<Source>,
+    /// The source the matches of the search are narrowed to; `None`: all.
+    narrowed: Option<Source>,
+    /// Scroll position of the column, and whether to scroll the shown
+    /// source into view at the next frame.
+    column_scroll: ScrollHandle,
+    reveal_source: Cell<bool>,
     target: Option<Target>,
     /// The reasoning-effort control is shown in the modal. A host that must
     /// not touch the launch preference turns it off for launch targets.
@@ -152,8 +176,8 @@ pub(crate) struct ModelPicker {
     /// [`SHEET_MODEL_ROWS`] models (headings count as children, not models).
     /// `None`: fewer models than that, so the whole list is wanted.
     sheet_cap: Rc<Cell<Option<usize>>>,
-    /// The sources whose recipes listed apart were opened, or closed while searching
-    /// (where they start open).
+    /// The sources whose recipes listed apart were shown or hidden by the user
+    /// ([`Self::apart_open`]).
     apart_toggled: Vec<Source>,
     /// The group headings of the last [`Self::rows`], for the sticky copy.
     headings: RefCell<Vec<Heading>>,
@@ -173,6 +197,8 @@ pub(crate) struct ModelPicker {
 enum Kind {
     /// The recently used models.
     Recent,
+    /// Models of the sources, under a few recent ones.
+    AlsoReady,
     /// The models of a source.
     Source(Source),
     /// The recipes a source lists apart, under a row that shows and hides them.
@@ -189,6 +215,8 @@ enum Kind {
 struct Group {
     label: String,
     kind: Kind,
+    /// The label is a heading over the models. Not when the column says what they are.
+    headed: bool,
     /// The models listed, at most [`GROUP_ROW_LIMIT`] unless searching; none while the
     /// recipes listed apart are hidden.
     shown: Vec<Model>,
@@ -229,8 +257,9 @@ impl ModelPicker {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
-        let query = cx
-            .new(|cx| InputState::new(window, cx).placeholder("Search models, providers, nodes…"));
+        let query = cx.new(|cx| {
+            InputState::new(window, cx).placeholder("Search models, providers, machines…")
+        });
         let subs =
             vec![cx.subscribe_in(
                 &query,
@@ -246,6 +275,9 @@ impl ModelPicker {
                             *this.cursor.get_mut() = None;
                             *this.recipe_ui.wanted.get_mut() = None;
                             this.apart_toggled.clear();
+                            if value.trim().is_empty() {
+                                this.narrowed = None;
+                            }
                             this.reveal_cursor.set(true);
                         }
                         this.on_query_changed(cx);
@@ -258,6 +290,13 @@ impl ModelPicker {
             store,
             query,
             open: false,
+            is_dialog: Cell::new(false),
+            #[cfg(test)]
+            one_list_for_test: false,
+            source: None,
+            narrowed: None,
+            column_scroll: ScrollHandle::new(),
+            reveal_source: Cell::new(false),
             target: None,
             launch_reasoning: true,
             recent: None,
@@ -348,6 +387,8 @@ impl ModelPicker {
             .update(cx, |s, cx| s.load_accounts(&agent, false, cx));
         self.target = Some(target);
         self.open = true;
+        self.source = None;
+        self.reveal_source.set(true);
         self.recipe_ui.preview = None;
         self.recipe_ui.details = None;
         self.recipe_ui.marked.clear();
@@ -381,6 +422,13 @@ impl ModelPicker {
         !self.query.read(cx).value().trim().is_empty()
     }
 
+    /// Whether the recipes `source` lists apart are shown. At first only in a search and
+    /// only those of this machine, which can be downloaded all the same.
+    fn apart_open(&self, source: &Source, cx: &App) -> bool {
+        let at_first = self.searching(cx) && *source == Source::Download;
+        at_first != self.apart_toggled.contains(source)
+    }
+
     /// Show or hide the recipes `source` lists apart.
     fn toggle_apart(&mut self, source: Source, cx: &mut Context<Self>) {
         match self.apart_toggled.iter().position(|s| *s == source) {
@@ -409,6 +457,7 @@ impl ModelPicker {
         // The field's change event (if any) is not a new search by the user.
         self.recipe_ui.seen_value.clear();
         self.apart_toggled.clear();
+        self.narrowed = None;
         self.restart_highlight();
     }
 
@@ -483,8 +532,8 @@ impl ModelPicker {
                     apart: Some(source.clone()),
                 });
             }
-            if group.kind != Kind::Saved {
-                child += 1; // the group's header
+            if group.headed || matches!(group.kind, Kind::Apart(_)) {
+                child += 1;
             }
             for m in &group.shown {
                 out.push(Pickable {
@@ -698,18 +747,13 @@ impl ModelPicker {
             return None;
         }
         let p = self.colours(cx);
-        let card = self.card(
-            PickerFrame::Card {
-                width: px(620.),
-                max_h: px(640.),
-            },
-            cx,
-        )?;
+        let card = self.card(PickerFrame::Card, cx)?;
         Some(
             div()
                 .id("scrim-model")
                 .absolute()
                 .inset_0()
+                .p_4()
                 .rounded_tl(radii.top_left)
                 .rounded_tr(radii.top_right)
                 .rounded_bl(radii.bottom_left)

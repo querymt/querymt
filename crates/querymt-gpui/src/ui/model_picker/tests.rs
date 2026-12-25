@@ -55,6 +55,10 @@ fn rig_with(
             app.go(page, cx);
             app.aim_model_picker(cx);
             app.open_model_picker(window, cx);
+            // The list setup, the delegate dialog and the quick panel show; the column has
+            // tests of its own.
+            app.model_picker
+                .update(cx, |p, _| p.one_list_for_test = true);
         });
         window.render_frame(cx);
     })
@@ -2611,7 +2615,7 @@ mod recipe_downloads {
             picker(cx, &rig).read_with(cx, |p, cx| p.recipe_action_text(cx))
         };
         highlight(cx, &rig, QWEN);
-        assert_eq!(action(cx).as_deref(), Some("Use"));
+        assert_eq!(action(cx).as_deref(), Some("Use this model"));
         highlight(cx, &rig, GEMMA);
         assert_eq!(action(cx).as_deref(), Some("Download 14.4 GB"));
     }
@@ -3890,7 +3894,7 @@ mod peer_recipes {
         assert_eq!(facts.line, "On workstation");
         assert_eq!(facts.state, None, "a ready recipe has no state to say");
         assert_eq!(facts.title, "Qwen4");
-        assert_eq!(action, "Use");
+        assert_eq!(action, "Use this model");
         highlight(cx, &rig, &peer_key());
         keys(cx, &rig, "enter");
         assert_eq!(launch_choice(cx, &rig), Some(peer_key()));
@@ -4064,7 +4068,7 @@ mod peer_recipes {
         show_absent(cx, &rig);
         // Enter, a click's path (`pick`) and the cancel and details keys change nothing.
         highlight(cx, &rig, &peer_key());
-        picker(cx, &rig).update(cx, |p, _| p.recipe_ui.details_allowed.set(true));
+        picker(cx, &rig).update(cx, |p, _| p.is_dialog.set(true));
         keys(cx, &rig, "enter");
         picker(cx, &rig).update(cx, |p, cx| p.pick(peer_key(), cx));
         secondary_key(cx, &rig, "backspace");
@@ -4163,5 +4167,184 @@ mod peer_recipes {
                 ["Ready to use", "1 recipe not on the disk of workstation"]
             );
         }
+    }
+}
+
+/// The main window's dialog: the column of sources beside the list.
+mod column {
+    use super::*;
+    use crate::store::model_sources::Source;
+
+    fn dialog(cx: &mut TestAppContext, bulk: usize, setup: impl FnOnce(&mut AgentsStore)) -> Rig {
+        let rig = rig(cx, bulk, Page::Start, setup);
+        picker(cx, &rig).update(cx, |p, cx| {
+            p.one_list_for_test = false;
+            cx.notify();
+        });
+        cx.run_until_parked();
+        rig
+    }
+
+    /// The column: each line's name and count, and the name of the one shown.
+    fn lines(cx: &mut TestAppContext, rig: &Rig) -> (Vec<(String, usize)>, String) {
+        picker(cx, rig).read_with(cx, |p, cx| {
+            let lines = p.source_lines(cx);
+            let shown = p.shown_source(&lines, cx);
+            let on = lines.iter().find(|l| l.source == shown).unwrap();
+            let on = on.name.clone();
+            (lines.into_iter().map(|l| (l.name, l.count)).collect(), on)
+        })
+    }
+
+    fn click(cx: &mut TestAppContext, rig: &Rig, source: Option<Source>) {
+        let id = crate::ui::kit::keyed("model-source", format!("{source:?}"));
+        cx.update_window(rig.handle, |_, window, cx| {
+            window.render_frame(cx);
+            window.click(id, cx);
+        })
+        .unwrap();
+        cx.run_until_parked();
+    }
+
+    fn provider(name: &str) -> Option<Source> {
+        Some(Source::Provider(name.into()))
+    }
+
+    #[gpui_kit::test]
+    fn one_source_is_shown_with_the_current_model_in_it(cx: &mut TestAppContext) {
+        let rig = dialog(cx, 0, |s| {
+            s.prefs_mut()
+                .launch_models
+                .insert("test-agent".into(), MINI.into());
+            recent(s, &[SONNET, MINI, GPT5, O3, "google/gemini-2.5-pro"]);
+        });
+        let (names, shown) = lines(cx, &rig);
+        let names: Vec<(&str, usize)> = names.iter().map(|(n, c)| (n.as_str(), *c)).collect();
+        assert_eq!(
+            names,
+            [
+                ("Recent", 5),
+                ("anthropic", 2),
+                ("openai", 3),
+                ("google", 1)
+            ]
+        );
+        assert_eq!(shown, "Recent");
+        assert_eq!(listed(cx, &rig)[0], MINI, "the current model leads");
+
+        // Its own source has it too, and the highlight starts on it.
+        click(cx, &rig, provider("openai"));
+        assert_eq!(listed(cx, &rig), [GPT5, MINI, O3]);
+        assert_eq!(highlighted(cx, &rig), MINI);
+
+        // Tab and Shift+Tab go through the column, around its ends.
+        keys(cx, &rig, "tab");
+        assert_eq!(lines(cx, &rig).1, "google");
+        keys(cx, &rig, "tab");
+        assert_eq!(lines(cx, &rig).1, "Recent");
+        keys(cx, &rig, "shift-tab shift-tab");
+        assert_eq!(lines(cx, &rig).1, "openai");
+        // Typing still goes to the search.
+        keys(cx, &rig, "o 3");
+        assert_eq!(listed(cx, &rig)[0], O3);
+    }
+
+    /// While searching the column filters: it counts the matches, a source narrows them, and
+    /// clearing the search shows the source chosen before.
+    #[gpui_kit::test]
+    fn searching_makes_the_column_a_filter(cx: &mut TestAppContext) {
+        let rig = dialog(cx, 0, |_| {});
+        click(cx, &rig, provider("google"));
+        keys(cx, &rig, "g p t");
+        let (names, shown) = lines(cx, &rig);
+        assert_eq!(names[0], ("All matches".to_string(), 2));
+        assert_eq!(names[2], ("openai".to_string(), 2));
+        assert_eq!(names[3], ("google".to_string(), 0));
+        assert_eq!(shown, "All matches", "whichever source was shown");
+        // A source without a match cannot be chosen, by click or Tab.
+        click(cx, &rig, provider("google"));
+        assert_eq!(lines(cx, &rig).1, "All matches");
+        keys(cx, &rig, "tab");
+        assert_eq!(lines(cx, &rig).1, "openai");
+        assert_eq!(listed(cx, &rig), [GPT5, MINI]);
+        // Once more shows all matches again.
+        click(cx, &rig, provider("openai"));
+        assert_eq!(lines(cx, &rig).1, "All matches");
+        search(cx, &rig, "");
+        assert_eq!(lines(cx, &rig).1, "google");
+    }
+
+    /// A few recent models are followed by others that can be used now, one source after the
+    /// other; what must be downloaded is not among them.
+    #[gpui_kit::test]
+    fn a_few_recent_models_are_filled_up(cx: &mut TestAppContext) {
+        let rig = dialog(
+            cx,
+            0,
+            with_recipes(vec![
+                recipe_entry("qwen4", "Qwen4", "ready", "yes", json!({})),
+                recipe_entry("gemma4", "Gemma 4", "missing", "yes", json!({})),
+            ]),
+        );
+        assert_eq!(headings(cx, &rig), ["Recent", "Also ready to use"]);
+        assert_eq!(
+            listed(cx, &rig),
+            [
+                SONNET,
+                "anthropic/claude-haiku-4-5",
+                GPT5,
+                "google/gemini-2.5-pro",
+                QWEN,
+                MINI,
+                O3
+            ]
+        );
+    }
+
+    /// A long source is cut, but never the current model.
+    #[gpui_kit::test]
+    fn the_current_model_is_never_cut(cx: &mut TestAppContext) {
+        const LAST: &str = "bulk/m249";
+        let rig = dialog(cx, 250, |s| {
+            s.prefs_mut()
+                .launch_models
+                .insert("test-agent".into(), LAST.into());
+        });
+        click(cx, &rig, provider("bulk"));
+        let rows = listed(cx, &rig);
+        assert_eq!(rows.len(), super::super::SOURCE_ROW_LIMIT);
+        assert!(rows.iter().any(|id| id == LAST));
+        assert_eq!(highlighted(cx, &rig), LAST);
+        assert!(row_in_view(cx, &rig));
+    }
+
+    #[gpui_kit::test]
+    fn a_provider_that_could_not_be_listed_keeps_its_line(cx: &mut TestAppContext) {
+        let rig = dialog(cx, 0, |s| {
+            s.runtime_mut_for_test("test-agent")
+                .models_state
+                .model_errors
+                .insert("mistral".into(), "401 Unauthorized".into());
+        });
+        assert!(lines(cx, &rig).0.contains(&("mistral".to_string(), 0)));
+        click(cx, &rig, provider("mistral"));
+        assert!(listed(cx, &rig).is_empty());
+    }
+
+    /// A recipe that was just added is shown where it is.
+    #[gpui_kit::test]
+    fn an_added_recipe_shows_its_source(cx: &mut TestAppContext) {
+        let rig = dialog(
+            cx,
+            0,
+            with_recipes(vec![recipe_entry("big", "Big", "missing", "no", json!({}))]),
+        );
+        picker(cx, &rig).update(cx, |p, cx| {
+            *p.recipe_ui.wanted.get_mut() = Some("llama_cpp/recipe:big".into());
+            cx.notify();
+        });
+        cx.run_until_parked();
+        assert_eq!(lines(cx, &rig).1, "Download");
+        assert_eq!(highlighted(cx, &rig), "llama_cpp/recipe:big");
     }
 }

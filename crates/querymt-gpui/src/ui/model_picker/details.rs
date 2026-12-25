@@ -300,7 +300,7 @@ impl ModelPicker {
     /// Cmd/Ctrl+I or the row's button: the details of the highlighted recipe. Only the main
     /// window's picker has them.
     pub(super) fn open_details(&mut self, cx: &mut Context<Self>) {
-        if !self.recipe_ui.details_allowed.get() || !self.recipes_on(cx) || self.details_shown() {
+        if !self.is_dialog.get() || !self.recipes_on(cx) || self.details_shown() {
             return;
         }
         let Some((key, info)) = self.highlighted_recipe(cx) else {

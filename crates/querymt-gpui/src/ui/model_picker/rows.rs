@@ -57,8 +57,7 @@ impl ModelPicker {
     /// The rows of the list before they are grouped, with their match score. Without a
     /// search: the order in which a source lists them; with one: the matches, best first.
     /// A recipe and its variants are one row, and a file a listed recipe covers has none.
-    fn matches(&self, agent: &str, cx: &App) -> Vec<(Model, u32)> {
-        let query = self.query.read(cx).value().trim().to_string();
+    pub(super) fn matches(&self, agent: &str, query: &str, cx: &App) -> Vec<(Model, u32)> {
         let store = self.store.read(cx);
         let groups = recipe_groups(store.models(agent));
         let preferred = self.preferred_entries(agent, cx);
@@ -77,7 +76,7 @@ impl ModelPicker {
         // The model's own names lead; its id (which repeats the provider as
         // a prefix), provider and node only describe where it is served.
         let ranked = crate::search::rank_tiered(
-            &query,
+            query,
             &models,
             |m| {
                 let mut names = vec![m.label.clone(), m.model.clone()];
@@ -141,7 +140,7 @@ impl ModelPicker {
     /// The current model, then the delegate's own recent models or the agent's recent
     /// picks. A covered file stays as the current model (a profile's own model runs as the
     /// file), but not as a recent pick.
-    fn recent_rows(&self, agent: &str, cx: &App) -> Vec<Model> {
+    pub(super) fn recent_rows(&self, agent: &str, cx: &App) -> Vec<Model> {
         let store = self.store.read(cx);
         let groups = recipe_groups(store.models(agent));
         let preferred = self.preferred_entries(agent, cx);
@@ -178,7 +177,7 @@ impl ModelPicker {
     }
 
     /// The groups as the list shows them: "Recent" and every source, or the matches of a
-    /// search.
+    /// search. Beside the column only what is chosen there.
     pub(super) fn groups(&self, cx: &App) -> Vec<Group> {
         // A preview, the details or the question about a pinned build replace the list.
         if self.preview_shown() || self.trust_shown() {
@@ -188,9 +187,10 @@ impl ModelPicker {
             return Vec::new();
         };
         let store = self.store.read(cx);
-        let all = |label: &str, kind, shown| Group {
+        let group = |label: &str, kind, headed, shown| Group {
             label: label.to_string(),
             kind,
+            headed,
             shown,
             hidden: 0,
         };
@@ -200,12 +200,26 @@ impl ModelPicker {
                 m.recipe()
                     .is_some_and(|r| r.id == id && r.variant.is_none())
             });
-            return vec![all("", Kind::Saved, saved.cloned().collect())];
+            return vec![group("", Kind::Saved, false, saved.cloned().collect())];
         }
+        let column = self.has_column();
         let searching = self.searching(cx);
-        let mut matches = self.matches(&agent, cx);
+        let query = self.query.read(cx).value();
+        let mut matches = self.matches(&agent, query.trim(), cx);
+        // As the column does (`shown_source`): a source without models is not shown, except a
+        // provider that could not be listed.
+        let shown_source = self.wanted_source(cx).filter(|wanted| {
+            let has = |(m, _): &(Model, u32)| store.model_source(&agent, m).0 == **wanted;
+            let failed = || match wanted {
+                Source::Provider(provider) => store
+                    .runtime(&agent)
+                    .is_some_and(|rt| rt.models_state.model_errors.contains_key(provider)),
+                _ => false,
+            };
+            column && (matches.iter().any(has) || (!searching && failed()))
+        });
         let mut groups = Vec::new();
-        if searching {
+        if searching && shown_source.is_none() {
             let of = |download: bool| -> Vec<&(Model, u32)> {
                 let wanted = |m: &Model| match store.model_source(&agent, m) {
                     (_, true) => false,
@@ -225,37 +239,62 @@ impl ModelPicker {
             for (label, kind, part) in found {
                 if !part.is_empty() {
                     let shown = part.into_iter().map(|(m, _)| m.clone()).collect();
-                    groups.push(all(label, kind, shown));
+                    groups.push(group(label, kind, true, shown));
                 }
             }
-        } else {
+        } else if !searching && shown_source.is_none() {
             let recent = self.recent_rows(&agent, cx);
             matches.retain(|(m, _)| !recent.iter().any(|r| r.key() == m.key()));
+            if column {
+                let filler = self.ready_models(&agent, &matches, recent.len(), cx);
+                if !recent.is_empty() {
+                    groups.push(group(RECENT, Kind::Recent, false, recent));
+                }
+                if !filler.is_empty() {
+                    groups.push(group("Also ready to use", Kind::AlsoReady, true, filler));
+                }
+                return groups;
+            }
             if !recent.is_empty() {
-                groups.push(all(RECENT, Kind::Recent, recent));
+                groups.push(group(RECENT, Kind::Recent, true, recent));
             }
         }
-        let limit = if searching {
-            usize::MAX
-        } else {
-            GROUP_ROW_LIMIT
+        let shown_source = shown_source.cloned();
+        let limit = match (searching, column) {
+            (true, _) => usize::MAX,
+            (false, true) => SOURCE_ROW_LIMIT,
+            (false, false) => GROUP_ROW_LIMIT,
         };
+        let selected = self.selected_key(&agent, cx);
         let models = matches.into_iter().map(|(m, _)| m).collect();
         for source in store.models_by_source(&agent, models) {
-            let mut cut = |label: String, kind, mut shown: Vec<Model>| {
+            if shown_source.as_ref().is_some_and(|s| *s != source.source) {
+                continue;
+            }
+            let mut cut = |label: String, kind, headed, mut shown: Vec<Model>| {
+                // The current model is never among those left out.
+                if let Some(at) = shown
+                    .iter()
+                    .position(|m| selected.as_deref() == Some(m.key().as_str()))
+                    && at >= limit
+                {
+                    shown.swap(at, limit - 1);
+                }
                 let hidden = shown.len().saturating_sub(limit);
                 shown.truncate(limit);
                 groups.push(Group {
                     label,
                     kind,
+                    headed,
                     shown,
                     hidden,
                 });
             };
-            if !searching && !source.models.is_empty() {
+            if (!searching || shown_source.is_some()) && !source.models.is_empty() {
                 cut(
                     source.name.clone(),
                     Kind::Source(source.source.clone()),
+                    !column,
                     source.models,
                 );
             }
@@ -269,18 +308,41 @@ impl ModelPicker {
                     _ if count == 1 => "1 recipe does not fit this machine".to_string(),
                     _ => format!("{count} {recipes} do not fit this machine"),
                 };
-                let open = searching != self.apart_toggled.contains(&source.source);
+                let open = self.apart_open(&source.source, cx);
                 let shown = if open { source.apart } else { Vec::new() };
-                cut(label, Kind::Apart(source.source), shown);
+                cut(label, Kind::Apart(source.source), false, shown);
             }
         }
         groups
     }
 
+    /// What fills the list under a few recent models: models that can be used now, the first
+    /// of each source, then the second of each, and so on.
+    fn ready_models(
+        &self,
+        agent: &str,
+        others: &[(Model, u32)],
+        recent: usize,
+        cx: &App,
+    ) -> Vec<Model> {
+        if recent >= FEW_RECENT {
+            return Vec::new();
+        }
+        let others = others.iter().map(|(m, _)| m.clone()).collect();
+        let mut sources = self.store.read(cx).models_by_source(agent, others);
+        sources.retain(|s| s.source != Source::Download);
+        let longest = sources.iter().map(|s| s.models.len()).max().unwrap_or(0);
+        (0..longest)
+            .flat_map(|n| sources.iter().filter_map(move |s| s.models.get(n)))
+            .take(FILLED_ROWS - recent)
+            .cloned()
+            .collect()
+    }
+
     /// The picker's rows: the groups' headings and models, with context size,
     /// modalities and mesh node. Shared by the modal, setup and the delegate
     /// dialog.
-    pub(crate) fn rows(&self, cx: &mut Context<Self>) -> Vec<AnyElement> {
+    pub(crate) fn rows(&mut self, cx: &mut Context<Self>) -> Vec<AnyElement> {
         let p = self.colours(cx);
         if self.trust_shown() {
             return self.trust_rows(&p, cx);
@@ -291,6 +353,7 @@ impl ModelPicker {
         if self.preview_shown() {
             return self.preview_rows(&p, cx);
         }
+        self.show_wanted(cx);
         let groups = self.groups(cx);
         let Some(agent) = self.agent(cx) else {
             return Vec::new();
@@ -367,6 +430,8 @@ impl ModelPicker {
             .into_iter()
             .map(|provider| (provider, None))
             .collect();
+        // The column has the usage of the agent's own accounts, always in view.
+        let column = self.has_column();
         let mut rows: Vec<AnyElement> = Vec::new();
         let mut headings = Vec::new();
         let mut models_listed = 0;
@@ -374,17 +439,17 @@ impl ModelPicker {
         for Group {
             label,
             kind,
+            headed,
             shown: models,
             hidden,
         } in groups
         {
             match &kind {
-                Kind::Saved => {}
                 Kind::Apart(source) => {
                     let open = !models.is_empty();
                     rows.push(self.apart_row(source, &label, open, cursor.as_deref(), &p, cx));
                 }
-                _ => {
+                _ if headed => {
                     let account = match &kind {
                         Kind::Source(Source::Provider(provider)) => self
                             .store
@@ -404,13 +469,14 @@ impl ModelPicker {
                     rows.push(Self::heading(&heading, &p).into_any_element());
                     headings.push(heading);
                 }
+                _ => {}
             }
             let shared = !matches!(kind, Kind::Source(Source::Provider(_)));
             for m in models.iter() {
                 let row_key = m.key();
                 let store = self.store.read(cx);
                 let usage = if m.node_id.is_none() {
-                    if shared && shared_usage_shown.insert((m.provider.clone(), None)) {
+                    if shared && !column && shared_usage_shown.insert((m.provider.clone(), None)) {
                         store
                             .runtime(&agent)
                             .and_then(|rt| rt.auth_state.accounts.account(&m.provider))
@@ -480,21 +546,45 @@ impl ModelPicker {
         // Until `pinned_list` frames these rows.
         self.pinned.set(false);
         if total == 0 {
+            let query = self.query.read(cx).value().trim().to_string();
             rows.push(
                 div()
                     .p_6()
                     .text_sm()
                     .text_color(p.dim)
                     .text_center()
-                    .child(if refreshing {
-                        "Loading models…"
+                    .child(if !query.is_empty() {
+                        format!("No model matches “{query}”.")
+                    } else if refreshing {
+                        "Loading models…".to_string()
                     } else {
-                        "No models match your search."
+                        "No models here.".to_string()
                     })
                     .into_any_element(),
             );
         }
         rows
+    }
+
+    /// A recipe just added gets its source shown as soon as the list has it; the rows then
+    /// put the highlight on it.
+    fn show_wanted(&mut self, cx: &App) {
+        let wanted = self.recipe_ui.wanted.borrow().clone();
+        let Some(((model, _), agent)) = wanted
+            .and_then(|key| self.recipe_of_key(&key, cx))
+            .zip(self.agent(cx))
+        else {
+            return;
+        };
+        if self.searching(cx) {
+            return;
+        }
+        let (source, apart) = self.store.read(cx).model_source(&agent, &model);
+        if apart && !self.apart_toggled.contains(&source) {
+            self.apart_toggled.push(source.clone());
+        }
+        self.source = Some(source);
+        self.reveal_source.set(true);
     }
 
     /// The frame of a model's row, with the provider's icon when `shape` asks for it.
@@ -598,7 +688,7 @@ impl ModelPicker {
                 el.child(
                     div()
                         .id(kit::keyed("model-untuned", id.clone()))
-                        .child("Untuned")
+                        .child("No recipe")
                         .tooltip(move |window, cx| kit::wrap_tip(tip).build(window, cx)),
                 )
             })
@@ -672,7 +762,7 @@ impl ModelPicker {
     }
 
     /// The icon of a source.
-    fn source_icon(source: &Source, size: f32, color: Hsla) -> AnyElement {
+    pub(super) fn source_icon(source: &Source, size: f32, color: Hsla) -> AnyElement {
         let name = match source {
             Source::Provider(provider) => return kit::provider_icon(provider, size, color),
             Source::Here => IconName::HardDrive,
@@ -687,7 +777,9 @@ impl ModelPicker {
         let icon = match &h.kind {
             Kind::Source(source) => Self::source_icon(source, 12., p.dim),
             Kind::ToDownload => Self::source_icon(&Source::Download, 12., p.dim),
-            Kind::Ready => kit::icon(IconName::Check, 12., p.dim).into_any_element(),
+            Kind::Ready | Kind::AlsoReady => {
+                kit::icon(IconName::Check, 12., p.dim).into_any_element()
+            }
             _ => kit::icon(IconName::Clock, 12., p.dim).into_any_element(),
         };
         h_flex()

@@ -38,7 +38,7 @@ impl ModelPicker {
                     return;
                 }
                 let handled = match keystroke.key.as_str() {
-                    "i" if this.recipe_ui.details_allowed.get() && this.recipes_on(cx) => {
+                    "i" if this.is_dialog.get() && this.recipes_on(cx) => {
                         this.open_details(cx);
                         true
                     }
@@ -83,6 +83,16 @@ impl ModelPicker {
                     cx.stop_propagation();
                 }
             }))
+            .when(self.has_column(), |el| {
+                el.capture_action(cx.listener(|this, _: &IndentInline, _, cx| {
+                    cx.stop_propagation();
+                    this.step_source(false, cx);
+                }))
+                .capture_action(cx.listener(|this, _: &OutdentInline, _, cx| {
+                    cx.stop_propagation();
+                    this.step_source(true, cx);
+                }))
+            })
             .child(kit::icon(IconName::Search, 15., p.dim))
             // In the palette it is drawn in, not the app theme's: the quick
             // panel's is dark whatever the app theme.

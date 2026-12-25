@@ -98,8 +98,37 @@ Without a search, the model picker SHALL list the models after "Recent" by sourc
 - **WHEN** the user opens the model picker
 - **THEN** there is no "Download" group
 
+### Requirement: Column of sources in the main window
+In the main window's picker a column at the left SHALL list "Recent" and every source, each with the number of its models, and the list SHALL show the one chosen there: "Recent" when the picker opens. A source SHALL list all its models, the recent and the current one too, and the highlight SHALL start on the current model when the source has it. A provider with an account SHALL show how much of its busiest limit is used, or that a limit is reached; "Download" SHALL show the progress of a running download; a provider whose models could not be listed SHALL keep its line. Tab and Shift+Tab in the search field SHALL choose the next and previous line of the column. Setup, the delegate dialog and the quick panel SHALL have no column and list every source in one list.
+
+#### Scenario: Choose a source
+- **GIVEN** the current model is `gpt-5-mini` of the provider `openai`
+- **WHEN** the user opens the picker and chooses `openai` in the column
+- **THEN** the list shows the models of `openai` alone, with the highlight on `gpt-5-mini`
+
+#### Scenario: Next source with the keyboard
+- **GIVEN** the list shows "Recent"
+- **WHEN** the user presses Tab in the search field
+- **THEN** the list shows the first provider's models, and typing still searches
+
+### Requirement: The column filters a search
+While searching, the list SHALL show the matches of all sources whichever source was chosen before; the first line of the column SHALL read "All matches", and every line SHALL count its matches. Choosing a source SHALL narrow the list to its matches, choosing it again or "All matches" SHALL show all, and a source without a match SHALL NOT be chosen. Clearing the search SHALL show the source chosen before it.
+
+#### Scenario: Narrow a search
+- **GIVEN** the list shows `google` and the user searches `gpt`, which only models of `openai` match
+- **WHEN** the user chooses `openai` in the column and then clears the search
+- **THEN** the matches of `openai` were shown, and the list shows `google` again
+
+### Requirement: Few recent models
+When the main window's picker shows "Recent" with fewer than five models, models that can be used now SHALL follow under "Also ready to use": the first of each source, then the second of each, up to eight rows in all. Models that must be downloaded SHALL NOT be among them.
+
+#### Scenario: First use
+- **GIVEN** no model was picked yet
+- **WHEN** the user opens the picker in the main window
+- **THEN** the current model is followed by models of the other sources under "Also ready to use"
+
 ### Requirement: Recipes that cannot be used here are listed apart
-A recipe of this machine that is not on its disk and whose fit is `no` SHALL be listed apart, last under "Download"; a recipe of another machine that is not on that machine's disk SHALL be listed apart, last under that machine. A row that says how many there are SHALL show and hide them, by click or Enter; without a search they SHALL be hidden at first, while searching they SHALL be shown at first. A recipe whose download runs, failed or did not start for lack of space SHALL NOT be listed apart.
+A recipe of this machine that is not on its disk and whose fit is `no` SHALL be listed apart, last under "Download"; a recipe of another machine that is not on that machine's disk SHALL be listed apart, last under that machine. A row that says how many there are SHALL show and hide them, by click or Enter; they SHALL be hidden at first, except while searching those of this machine. A recipe whose download runs, failed or did not start for lack of space SHALL NOT be listed apart.
 
 #### Scenario: Recipe that does not fit and is not downloaded
 - **GIVEN** a not-downloaded recipe that needs two 24 GB GPUs on a machine with one
@@ -112,16 +141,16 @@ A recipe of this machine that is not on its disk and whose fit is `no` SHALL be 
 - **THEN** it is listed under "This machine" with its fit reason
 
 ### Requirement: Recipe rows
-A recipe row SHALL show the recipe's title, its model file name, and its state in words: nothing extra when ready, a button with the download size when not downloaded ("14.4 GB", or "Download" when the size is unknown; while another recipe downloads the size alone), and a progress bar with the percentage while downloading. It SHALL show a badge for status `experimental` ("Experimental") and `caveats` ("Caveats"), and the fit reason when the fit is `no`. A row that stands for a variant SHALL mark that variant's button; its accessible name SHALL be the title followed by the variant's name.
+A recipe row SHALL show the recipe's title, one line in words (where its files are, whether it fits with the reason when it does not, or the cause of a problem, and the status `experimental`), and its state: nothing extra when ready, a button with the download size when not downloaded ("14.4 GB", or "Download" when the size is unknown; while another recipe downloads the size alone), and a progress bar with the percentage while downloading. It SHALL show a mark for the status `caveats`. A row that stands for a variant SHALL mark that variant's button; its accessible name SHALL be the title followed by the variant's name.
 
 #### Scenario: Row of a recipe that is not downloaded
 - **GIVEN** an experimental recipe of 15,408,000,000 bytes that is not downloaded
 - **WHEN** its row is shown
-- **THEN** the row shows the title, the model file name, "14.4 GB" and an "Experimental" badge
+- **THEN** the row shows the title, "Fits this machine · experimental" and a download button that reads "14.4 GB"
 
 #### Scenario: Row of a production recipe that is ready
 - **WHEN** the row of a ready recipe with status `production` is shown
-- **THEN** it shows the title and the model file name, with no size and no badge
+- **THEN** it shows the title and "On disk", with no size and no mark
 
 #### Scenario: Row of a variant
 - **GIVEN** a session whose model is variant "No thinking" of "Qwen3.8 27B · 24 GB"
@@ -188,12 +217,12 @@ A recipe row whose provider's build does not support the recipe SHALL be listed 
 - **THEN** nothing is picked or downloaded, and the picker stays open
 
 ### Requirement: Pinned recipes ask before a provider is loaded
-A recipe row on a host-added provider whose artifact is not trusted SHALL show a "Pinned provider" badge. Enter on it SHALL ask the agent to trust the artifact. When the agent trusts it without confirmation, the row's action SHALL follow. Otherwise the picker SHALL show, in place of the list, the artifact, its digest, the signer and the signature result, with "Trust and continue" and "Cancel"; nothing SHALL be fetched before the user confirms.
+A recipe row on a host-added provider whose artifact is not trusted SHALL show a mark that says so. Enter on it SHALL ask the agent to trust the artifact. When the agent trusts it without confirmation, the row's action SHALL follow. Otherwise the picker SHALL show, in place of the list, the artifact, its digest, the signer and the signature result, with "Trust and continue" and "Cancel"; nothing SHALL be fetched before the user confirms.
 
 #### Scenario: Row of an untrusted pinned recipe
 - **GIVEN** the agent lists a recipe under a host-added provider whose artifact is not trusted
 - **WHEN** its row is shown
-- **THEN** the row shows a "Pinned provider" badge
+- **THEN** the row shows the mark
 
 #### Scenario: Pin trusted without a question
 - **GIVEN** the highlight is on that row, and the agent trusts the artifact without confirmation
@@ -216,7 +245,7 @@ A recipe row on a host-added provider whose artifact is not trusted SHALL show a
 - **THEN** the agent is asked to trust the artifact with confirmation, and the recipe's download starts
 
 ### Requirement: Enter on a recipe row
-Enter on a highlighted recipe row SHALL do what the row's state allows: pick the recipe when it is ready, start its download when it is not downloaded, and nothing while it downloads. A click on the row SHALL pick a recipe that is ready and otherwise only highlight the row; a click starts a download with the row's download button alone. On a peer's recipe that is not ready it SHALL do nothing. Starting a download SHALL keep the picker open with the highlight on the row. The picker SHALL name that action for the highlighted recipe row: "Use", "Download 14.4 GB" or "Downloading 43%".
+Enter on a highlighted recipe row SHALL do what the row's state allows: pick the recipe when it is ready, start its download when it is not downloaded, and nothing while it downloads. A click on the row SHALL pick a recipe that is ready and otherwise only highlight the row; a click starts a download with the row's download button alone. On a peer's recipe that is not ready it SHALL do nothing. Starting a download SHALL keep the picker open with the highlight on the row. The picker SHALL name that action for the highlighted recipe row: "Use this model", "Download 14.4 GB" or "Downloading 43%".
 
 #### Scenario: Pick a ready recipe
 - **GIVEN** the highlight is on a ready recipe
@@ -264,7 +293,7 @@ A downloading recipe row SHALL have a "Cancel" button, and Cmd/Ctrl+Backspace SH
 - **THEN** the download stops and no model is chosen
 
 ### Requirement: Download problems are shown on the row
-When a download cannot start or fails, the recipe's row SHALL say why, in words: "Download failed" with the cause, "Needs 15 GB free; 4 GB available" for too little disk space. While one recipe downloads, the action of other not-downloaded recipes SHALL be unavailable, with the reason naming the recipe that is downloading. Enter on a failed row SHALL start the download again.
+When a download cannot start or fails, the recipe's row SHALL say why, in words: "Download failed" with the cause, "No disk space" with "Needs 15 GB free; 4 GB available". While one recipe downloads, the action of other not-downloaded recipes SHALL be unavailable, with the reason naming the recipe that is downloading. Enter on a failed row SHALL start the download again.
 
 #### Scenario: Download fails
 - **WHEN** a download fails because a file no longer exists
@@ -411,14 +440,14 @@ The details SHALL offer "Copy link" (the recipe's `qmt://recipe/` link) and "Cop
 #### Scenario: Remove a saved recipe
 - **GIVEN** the details of the saved recipe "Qwen4 35B · 24 GB"
 - **WHEN** the user chooses "Remove" and confirms
-- **THEN** the recipe is removed, the list is shown, and its model file is listed as a cached file marked "Untuned"
+- **THEN** the recipe is removed, the list is shown, and its model file is listed as a cached file marked "No recipe"
 
 #### Scenario: Catalog recipe
 - **WHEN** the details of a catalog recipe are shown
 - **THEN** there is no "Remove" action
 
 ### Requirement: A cached file covered by a recipe is listed once
-A cached GGUF file whose default recipe is listed SHALL NOT have a row of its own, in the groups or in search results. A cached GGUF file without a recipe SHALL keep its row and, when the agent says recipes apply to it, show an "Untuned" mark that explains, on hover or keyboard focus, that it runs with the provider's defaults. The mark SHALL be shown only with agents that support recipes.
+A cached GGUF file whose default recipe is listed SHALL NOT have a row of its own, in the groups or in search results. A cached GGUF file without a recipe SHALL keep its row and, when the agent says recipes apply to it, show a "No recipe" mark that explains, on hover or keyboard focus, that it runs with the provider's defaults. The mark SHALL be shown only with agents that support recipes.
 
 #### Scenario: Covered file
 - **GIVEN** the agent lists a cached file whose default recipe is "Qwen4 35B · 24 GB"
@@ -428,14 +457,14 @@ A cached GGUF file whose default recipe is listed SHALL NOT have a row of its ow
 #### Scenario: File without a recipe
 - **GIVEN** the agent lists a cached file that recipes apply to, without a default recipe
 - **WHEN** the user opens the model picker
-- **THEN** the file's row shows the "Untuned" mark
+- **THEN** the file's row shows the "No recipe" mark
 
 #### Scenario: Agent without recipe support
 - **GIVEN** an agent that does not advertise the recipe methods
 - **WHEN** the user opens the model picker
-- **THEN** cached files are listed as before, without an "Untuned" mark, and a pasted URL is treated as search text
+- **THEN** cached files are listed as before, without a "No recipe" mark, and a pasted URL is treated as search text
 
 #### Scenario: File under another engine
 - **GIVEN** the agent lists a cached file under a provider recipes do not apply to
 - **WHEN** the user opens the model picker
-- **THEN** the file's row is listed without an "Untuned" mark
+- **THEN** the file's row is listed without a "No recipe" mark

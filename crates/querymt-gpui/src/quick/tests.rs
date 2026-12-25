@@ -5351,7 +5351,7 @@ mod recipe_details {
             picker
                 .read_with(cx, |p, cx| p.recipe_action_text(cx))
                 .as_deref(),
-            Some("Use")
+            Some("Use this model")
         );
         let _ = rig.sent(cx);
         // Cmd on macOS, Ctrl elsewhere: `cmd-` is the Super key on Linux, which would make this

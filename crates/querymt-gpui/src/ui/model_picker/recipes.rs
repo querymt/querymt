@@ -36,7 +36,7 @@ impl<'a> RecipeGroup<'a> {
         Some(Self {
             provider: &m.provider,
             node_id: m.node_id.as_deref(),
-            id: m.raw.pointer("/recipe/id")?.as_str()?,
+            id: m.recipe_text("id")?,
         })
     }
 }
@@ -321,8 +321,6 @@ pub(super) struct RecipeUi {
     pub details: Option<Details>,
     /// Counts the openings of the details ([`Details::seq`]).
     pub details_seq: u64,
-    /// Set by the frame: only the main window's picker offers details.
-    pub details_allowed: Cell<bool>,
     /// The entries (by selection key, one per recipe) the user made their rows stand for:
     /// a variant to download, or one the arrow keys moved to. Only while the picker is open.
     pub marked: Vec<String>,
@@ -343,7 +341,7 @@ pub(super) fn tag(text: &str, color: Hsla) -> Div {
         .child(text.to_string())
 }
 
-fn progress_bar(done: u64, total: Option<u64>, p: &Palette) -> Div {
+pub(super) fn progress_bar(done: u64, total: Option<u64>, p: &Palette) -> Div {
     let fraction = total
         .filter(|t| *t > 0)
         .map_or(0.0, |t| (done as f32 / t as f32).clamp(0.0, 1.0));
@@ -351,7 +349,7 @@ fn progress_bar(done: u64, total: Option<u64>, p: &Palette) -> Div {
         .w(px(72.))
         .h(px(4.))
         .rounded(px(2.))
-        .bg(p.card_hover)
+        .bg(p.border_strong)
         .child(
             div()
                 .h_full()
@@ -372,6 +370,15 @@ pub(super) fn option_text(value: &Value) -> String {
         Value::String(s) => format!("\"{s}\""),
         other => other.to_string(),
     }
+}
+
+/// `text` with a small first letter, to go on after other words.
+fn lowered(text: &str) -> String {
+    let mut chars = text.chars();
+    chars
+        .next()
+        .map(|c| c.to_lowercase().chain(chars).collect())
+        .unwrap_or_default()
 }
 
 /// What a recipe row says, in words (what `recipe_row` draws).
@@ -430,7 +437,7 @@ pub(super) fn row_facts(
         RowState::Ready => {
             let place = node.map_or_else(|| "On disk".to_string(), |node| format!("On {node}"));
             let line = match reason.filter(|_| info.fit == "no") {
-                Some(reason) => format!("{place} · does not fit: {reason}"),
+                Some(reason) => format!("{place} · does not fit: {}", lowered(reason)),
                 None => place,
             };
             (line, None, false)
@@ -442,7 +449,7 @@ pub(super) fn row_facts(
         }
         RowState::Missing => {
             let line = match (info.fit.as_str(), reason) {
-                ("no", Some(reason)) => format!("Does not fit: {reason}"),
+                ("no", Some(reason)) => format!("Does not fit: {}", lowered(reason)),
                 ("no", None) => "Does not fit".to_string(),
                 ("yes", _) => format!("Fits {}", node.unwrap_or("this machine")),
                 _ => "Fit unknown".to_string(),
@@ -668,7 +675,7 @@ impl ModelPicker {
             .is_some_and(|agent| self.store.read(cx).supports_recipes(&agent))
     }
 
-    /// A cached file no recipe covers shows the "Untuned" mark, when the agent says recipes
+    /// A cached file no recipe covers shows the "No recipe" mark, when the agent says recipes
     /// apply to it (`takes_recipes`).
     pub(super) fn untuned(&self, m: &Model, cx: &App) -> bool {
         m.is_cached_file()
@@ -747,7 +754,7 @@ impl ModelPicker {
         }
     }
 
-    /// What a recipe row's action is now, in words ("Use", "Download 14.4 GB", ...).
+    /// What a recipe row's action is now, in words ("Use this model", "Download 14.4 GB", ...).
     ///
     /// `node` is the name of the node a peer's recipe is on.
     pub(super) fn recipe_action(&self, info: &RecipeInfo, node: Option<&str>, cx: &App) -> String {
@@ -765,18 +772,13 @@ impl ModelPicker {
         if info.is_peer() {
             // Use it when the peer has it ready; nothing else can be done to a peer's recipe.
             return match state {
-                RowState::Ready => "Use".to_string(),
+                RowState::Ready => "Use this model".to_string(),
                 _ => not_downloaded_on(node),
             };
         }
         let base = self.recipe_base_action(&agent, info, &state, cx);
         if info.untrusted_pin().is_some() && !matches!(state, RowState::Downloading { .. }) {
-            let mut chars = base.chars();
-            let lowered = chars
-                .next()
-                .map(|c| c.to_lowercase().chain(chars).collect::<String>())
-                .unwrap_or_default();
-            return format!("Trust provider, then {lowered}");
+            return format!("Trust provider, then {}", lowered(&base));
         }
         base
     }
@@ -791,7 +793,7 @@ impl ModelPicker {
     ) -> String {
         let store = self.store.read(cx);
         match state.clone() {
-            RowState::Ready => "Use".to_string(),
+            RowState::Ready => "Use this model".to_string(),
             RowState::Downloading { done, total } => match percent(done, total) {
                 Some(pct) => format!("Downloading {pct}%"),
                 None => "Downloading".to_string(),
@@ -1119,16 +1121,25 @@ impl ModelPicker {
         cx.notify();
     }
 
-    pub(super) fn highlighted_recipe(&self, cx: &App) -> Option<(String, RecipeInfo)> {
-        let pickable = self.pickable(cx);
+    pub(super) fn highlighted_row(&self, cx: &App) -> Option<Pickable> {
+        let mut pickable = self.pickable(cx);
         let at = self.cursor_at(&pickable, cx);
-        let key = pickable.get(at)?.key.clone();
+        (at < pickable.len()).then(|| pickable.swap_remove(at))
+    }
+
+    pub(super) fn highlighted_recipe(&self, cx: &App) -> Option<(String, RecipeInfo)> {
+        let key = self.highlighted_row(cx)?.key;
         let (_, info) = self.recipe_of_key(&key, cx)?;
         Some((key, info))
     }
 
     /// The action line under the list for the highlighted recipe (or the preview).
     pub(crate) fn recipe_action_text(&self, cx: &App) -> Option<String> {
+        self.action_text(self.highlighted_row(cx).as_ref(), cx)
+    }
+
+    /// [`Self::recipe_action_text`] with the highlighted row given.
+    pub(super) fn action_text(&self, row: Option<&Pickable>, cx: &App) -> Option<String> {
         if !self.recipes_on(cx) {
             return None;
         }
@@ -1154,8 +1165,9 @@ impl ModelPicker {
         if self.details_shown() {
             return None;
         }
-        let (key, info) = self.highlighted_recipe(cx)?;
-        let node = self.recipe_node_name(&key, cx);
+        let key = &row?.key;
+        let (_, info) = self.recipe_of_key(key, cx)?;
+        let node = self.recipe_node_name(key, cx);
         Some(self.recipe_action(&info, node.as_deref(), cx))
     }
 
@@ -1511,7 +1523,7 @@ impl ModelPicker {
             selected == key || entries.iter().any(|(entry, _)| entry == selected)
         });
         let agent = self.agent(cx).unwrap_or_default();
-        let details_allowed = self.recipe_ui.details_allowed.get();
+        let details_allowed = self.is_dialog.get();
         // A peer's recipe has no details beyond its variants.
         let details_ok = details_allowed && (!info.is_peer() || entries.len() > 1);
         // The variants are buttons on the row, which then names the recipe alone: the marked
