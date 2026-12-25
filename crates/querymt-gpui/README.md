@@ -91,6 +91,8 @@ The desktop has only a binary target: no application `.so`, `.dylib`, `.dll`, or
 The `release-gpui` profile (root `Cargo.toml`) uses `opt-level = "z"`, full LTO, one codegen
 unit and no debug symbols. It unwinds on a panic, although aborting is smaller, because the Markdown
 parser panics on some ordinary messages and the app must catch that instead of closing.
+Panics are logged to `panic.log` beside `state.json` in the app's configuration folder (on Linux
+`~/.config/querymt-gpui`), once per place and run; the file can hold parts of a chat and is never sent.
 System graphics/windowing libraries are still required; this is not a fully static
 portable Linux binary. Size optimization can reduce peak throughput; use debug
 builds when you need symbols and panic backtraces.

@@ -15,7 +15,7 @@ pub(super) struct Persisted {
 }
 
 #[cfg(not(target_family = "wasm"))]
-pub(super) fn state_path() -> Option<std::path::PathBuf> {
+pub(crate) fn state_path() -> Option<std::path::PathBuf> {
     Some(dirs::config_dir()?.join("querymt-gpui").join("state.json"))
 }
 

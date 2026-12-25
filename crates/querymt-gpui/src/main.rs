@@ -78,6 +78,7 @@ impl Global for CliArgs {}
 fn main() {
     use clap::Parser as _;
     let args = CliArgs::parse();
+    panics::log_to_file();
     let quick = args.quick;
     let panel_enabled = store::persist::persisted_quick_prefs().enabled;
     // A link goes to the running instance, whether or not the panel is on;
