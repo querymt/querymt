@@ -81,6 +81,8 @@ pub(super) struct ComposerState {
     pub(super) attachments: Vec<Attachment>,
     pub(super) attach_error: Option<String>,
     pub(super) options_open: bool,
+    /// The toolbar has room for "Waiting for you" on the MCP servers button.
+    pub(super) waiting_words: bool,
     pub(super) delivery: Delivery,
     /// Callback / code input of the connector sign-in shown above the composer.
     pub(super) oauth_code: Entity<InputState>,
@@ -123,6 +125,7 @@ impl ComposerState {
             attachments: Vec::new(),
             attach_error: None,
             options_open: false,
+            waiting_words: false,
             delivery: Delivery::Steer,
             oauth_code,
             slash_cursor: 0,

@@ -1660,6 +1660,95 @@ mod attach_changes {
         assert_eq!(names(&resumes[0]), ["docs"]);
     }
 
+    /// The user's own change is asked about at once, also while a turn runs:
+    /// it says what it would do, and goes out after the turn once agreed.
+    #[gpui_kit::test]
+    fn a_change_during_a_turn_is_asked_about_at_once(cx: &mut TestAppContext) {
+        let rig = rig(cx);
+        cx.update(|cx| {
+            let (store, docs) = (&rig.agent.store, vec![rig.docs.clone()]);
+            store.update(cx, |s, cx| s.attach_for_test(&key("s"), docs, cx))
+        });
+        rig.agent.notify(
+            cx,
+            "querymt/session/toolsChanged",
+            json!({ "session_id": "s" }),
+        );
+        let reads = of(&rig.agent.sent(cx), "_querymt/session/tools");
+        let servers = json!([row("docs", "connected", 1), row("search", "connected", 2)]);
+        rig.agent
+            .reply(cx, reads.last().unwrap(), answer("s", servers));
+        set_phase(&rig, cx, "model");
+
+        let request = |cx: &mut TestAppContext, selection: Vec<String>| {
+            cx.update(|cx| {
+                rig.agent.store.update(cx, |s, cx| {
+                    let held = s.request_session_mcp(&key("s"), selection, false, cx);
+                    (held, s.mcp_held_change(&key("s")))
+                })
+            })
+        };
+        let (held, change) = request(cx, vec![rig.api.clone()]);
+        assert!(held);
+        let change = change.unwrap();
+        assert_eq!(change.elsewhere, ["search"]);
+        assert_eq!(
+            (change.removed, change.added),
+            (vec!["docs".into()], vec!["api".into()])
+        );
+        let (held, _) = request(cx, vec![rig.docs.clone()]);
+        assert!(!held, "changed back: nothing would be removed");
+
+        let (_, change) = request(cx, vec![rig.docs.clone(), rig.api.clone()]);
+        assert_eq!(change.unwrap().kept, ["docs"]);
+        cx.update(|cx| {
+            let store = &rig.agent.store;
+            store.update(cx, |s, cx| s.confirm_held_mcp(&key("s"), cx))
+        });
+        assert!(of(&rig.agent.sent(cx), "session/resume").is_empty());
+        set_phase(&rig, cx, "idle");
+        let resumes = of(&rig.agent.sent(cx), "session/resume");
+        assert_eq!(names(&resumes[0]), ["docs", "api"]);
+    }
+
+    /// A refused change is kept to be made once more, on top of what is
+    /// selected by then; not when a server it added was deleted.
+    #[gpui_kit::test]
+    fn a_refused_change_can_be_tried_again(cx: &mut TestAppContext) {
+        let rig = rig(cx);
+        toggle(&rig, cx, &rig.docs);
+        let resumes = of(&rig.agent.sent(cx), "session/resume");
+        let error = json!({ "code": -32600, "message": "Invalid request", "data": "busy" });
+        rig.agent
+            .rpc
+            .handle(&json!({ "id": resumes[0]["id"], "error": error }).to_string());
+        cx.run_until_parked();
+        let reads = of(&rig.agent.sent(cx), "_querymt/session/tools");
+        rig.agent
+            .reply(cx, reads.last().unwrap(), answer("s", json!([])));
+        let again = |cx: &mut TestAppContext| {
+            cx.update(|cx| rig.agent.store.read(cx).mcp_failed_change(&key("s")))
+        };
+        cx.update(|cx| {
+            let store = rig.agent.store.read(cx);
+            assert!(store.mcp_selection(&key("s")).is_empty());
+            let error = store.mcp_error(&key("s")).expect("the error is kept");
+            assert_eq!(error.reason, "busy");
+            assert_eq!(error.servers.len(), 1);
+            assert_eq!(error.servers[0].name, "docs");
+            assert!(error.servers[0].added);
+        });
+        assert_eq!(again(cx), Some(vec![rig.docs.clone()]));
+
+        let deleting = cx.update(|cx| {
+            let store = &rig.agent.store;
+            store.update(cx, |s, cx| s.delete_mcp_server(rig.docs.clone(), cx))
+        });
+        cx.run_until_parked();
+        futures::executor::block_on(deleting).expect("deleted");
+        assert_eq!(again(cx), None);
+    }
+
     /// A change waits for the turn; meanwhile another client attaches
     /// `search`. When the turn ends the change would remove it, which the
     /// user never agreed to: it is held instead of sent, until they do.

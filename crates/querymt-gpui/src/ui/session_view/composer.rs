@@ -1,3 +1,5 @@
+use gpui_kit::base::ElementExt as _;
+
 use super::*;
 
 /// The other delivery while the agent works: what Alt sends.
@@ -467,10 +469,9 @@ impl SessionPane {
         });
         let options = (!compact).then(|| self.options_control(mode.as_ref(), &pending, p, cx));
 
-        // The session's MCP servers: a toolbar button, and a line only
-        // while a change needs an answer.
-        let mcp_button = mcp_composer::servers_button(self, "s-mcp", p, cx);
-        let mcp_notice = mcp_composer::notice_row(self, p, cx).map(|s| s.pt_1p5());
+        // The session's MCP servers.
+        let waiting_words = self.composer.waiting_words && !compact;
+        let mcp_button = mcp_composer::servers_button(self, "s-mcp", waiting_words, p, cx);
         let attachments = preview::attachment_strip(self, p, cx).map(|s| s.pt_1p5());
 
         // Right side: stop / send, like the desktop composer.
@@ -622,27 +623,47 @@ impl SessionPane {
                             .children(mcp_button)
                             .child(actions),
                     )
-                    .children(mcp_notice)
                     .children(attachments)
                 } else {
-                    el.child(input)
-                        .children(attachments)
-                        .children(mcp_notice)
-                        .child(
-                            h_flex()
-                                .gap_2()
-                                .pt_2()
-                                .border_t_1()
-                                .border_color(p.border.opacity(0.6))
-                                .child(plus)
-                                .children(model_button)
-                                .children(options)
-                                .children(mcp_button)
-                                .child(div().flex_1())
-                                .child(actions),
-                        )
+                    el.child(input).children(attachments).child(
+                        h_flex()
+                            .gap_2()
+                            .pt_2()
+                            .border_t_1()
+                            .border_color(p.border.opacity(0.6))
+                            .child(plus)
+                            .children(model_button)
+                            .children(options)
+                            .children(mcp_button)
+                            .child(self.toolbar_room(cx))
+                            .child(actions),
+                    )
                 }
             })
+    }
+
+    /// The free room of the toolbar, which decides whether the MCP servers
+    /// button says "Waiting for you" or only shows its dot.
+    fn toolbar_room(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        let held = self
+            .key(cx)
+            .is_some_and(|key| self.store.read(cx).mcp_held(&key).is_some());
+        let shown = self.composer.waiting_words && held;
+        let this = cx.entity().downgrade();
+        div().flex_1().on_prepaint(move |bounds, window, cx| {
+            let room = bounds.size.width;
+            let fits = if shown {
+                room > px(0.)
+            } else {
+                room >= mcp_composer::WAITING_WORDS.to_pixels(window.rem_size())
+            };
+            let _ = this.update(cx, |this, cx| {
+                if this.composer.waiting_words != fits {
+                    this.composer.waiting_words = fits;
+                    cx.notify();
+                }
+            });
+        })
     }
 
     /// The Options button with its panel, for the comfortable composer.
