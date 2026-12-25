@@ -1006,6 +1006,9 @@ impl AgentsStore {
                         );
                     }
                     s.schedule_sessions_refresh(&agent_id, Duration::from_millis(1500), cx);
+                    // A new session is not loaded: read here what a load reads.
+                    let key = SessionKey::new(&agent_id, &session_id);
+                    s.refresh_delegates(&key, cx);
                 });
                 Ok(session)
             }
