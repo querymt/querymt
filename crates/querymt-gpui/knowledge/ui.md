@@ -854,7 +854,9 @@ The bar and its state live on `SessionPane` (`items.find: Option<FindBar>`, in `
     `SOURCE_ROW_LIMIT` (never the current model), its recent models included. While searching
     the first line is "All matches", the lines count matches and `narrowed` filters; it falls
     back to all when the source has no match and is cleared with the search. `step_source` is
-    Tab / Shift+Tab, captured in the search field as `IndentInline` / `OutdentInline`. The usage
+    Tab / Shift+Tab, captured in the search field as `IndentInline` / `OutdentInline`
+    (`next_source`); without the column (the quick panel) `jump_source` moves the highlight to the
+    next group. Setup and the delegate dialog do not `open` the picker and keep Tab for the focus. The usage
     of the agent's accounts is on the lines, not on rows, and `source_note` says it in words over the
     list. With fewer than `FEW_RECENT` recent models `ready_models` fills the list
     (`Kind::AlsoReady`). `show_wanted` shows the source of a recipe just added.

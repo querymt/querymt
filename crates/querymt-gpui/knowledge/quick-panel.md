@@ -197,6 +197,8 @@ and can be dragged; its position is remembered per display in `Prefs.quick.posit
   pill has a 1 px outline all round in `mode_tone` at `MODE_OUTLINE_STRENGTH` (`composer-outline`,
   replaces the white top highlight; without modes the highlight stays). There are no model or
   mode chips. The model sheet (`PickerFrame::Sheet`) is the search field and the list only:
+  Tab and Shift+Tab in the search field jump from source to source (the mode changes with Tab
+  only while the keyboard is in the bar or the composer); it has
   no title, reasoning footer, close button or Done; the reasoning effort changes by
   Cmd/Ctrl+T or the header. A new Quick Chat launches locally, so its picker shows
   the primary agent's applicable mesh usage regardless of the Start page destination.
