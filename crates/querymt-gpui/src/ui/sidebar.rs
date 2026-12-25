@@ -289,7 +289,7 @@ impl Render for DraggedTab {
         let shell = shell.debug_selector(|| "tab-drag-preview".into());
         match &self.look {
             TabLook::Tile => shell
-                .size(kit::RAIL_TILE)
+                .size(kit::rpx(kit::RAIL_TILE))
                 .flex()
                 .items_center()
                 .justify_center()

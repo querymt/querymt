@@ -567,11 +567,11 @@ impl QmtApp {
         let (title, help) = match field {
             FontField::Ui => (
                 "Interface size",
-                "Scales all text and the controls around it, like zoom. In px.",
+                "Scales everything in the app, like zoom in a browser. 16 is normal.",
             ),
             FontField::Code => (
                 "Code size",
-                "Size of code, diffs and tool output, whatever the interface size. In px.",
+                "Size of code, diffs and tool output at interface size 16. It grows with the interface.",
             ),
         };
         let key = field.key();
@@ -942,7 +942,11 @@ mod tests {
         click(cx, handle, "font-size-inc-code");
         assert_eq!(prefs(cx, &store).mono_font_size, Some(13.5));
         assert_eq!(cx.update(|cx| Theme::global(cx).mono_font_size), px(13.5));
-        assert_eq!(cx.update(|cx| crate::ui::kit::mono_scale(cx)), 13.5 / 13.);
+        // The interface is at 15.5 here, and code grows with it.
+        assert_eq!(
+            cx.update(|cx| crate::ui::kit::mono_scale(cx)),
+            13.5 / 13. * (15.5 / 16.)
+        );
         // A preset chip.
         cx.update_window(handle, |_, window, cx| {
             app.update(cx, |app, cx| {

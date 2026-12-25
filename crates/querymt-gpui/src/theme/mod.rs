@@ -218,13 +218,15 @@ fn apply_resolved(
     // kit reload the config over whatever the same closure wrote after it.
     Theme::update(cx, |t| t.apply_config(&config));
     let syntax = id.syntax();
+    // The kit's corners grow with the interface size, like everything else.
+    let scale = typography.ui_size / fonts::DEFAULT_UI_SIZE;
     Theme::update(cx, |t| {
         t.font_family = typography.ui_family.clone();
         t.font_size = px(typography.ui_size);
         t.mono_font_family = typography.mono_family.clone();
         t.mono_font_size = px(typography.mono_size);
-        t.radius = px(8.);
-        t.radius_lg = px(12.);
+        t.radius = px(8. * scale);
+        t.radius_lg = px(12. * scale);
         t.window_radius = if cfg!(target_os = "linux") {
             px(12.)
         } else {
