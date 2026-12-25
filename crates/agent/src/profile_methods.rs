@@ -33,8 +33,6 @@ macro_rules! served {
         async fn $serve(_: &$ext, cx: CallCx<'_>, params: RawParams) -> Result<RawReply, Error> {
             let $h = cx.runtime();
             let $cx = cx;
-            #[expect(clippy::allow_attributes, reason = "fires in some build configs only")]
-            #[allow(unused_variables, reason = "unused in some build configs")]
             let $req = params.into_request($name);
             $call.await.map(RawReply::from)
         }
@@ -50,8 +48,6 @@ macro_rules! served {
 
         async fn $serve(_: &$ext, cx: CallCx<'_>, params: RawParams) -> Result<RawReply, Error> {
             let $h = cx.runtime();
-            #[expect(clippy::allow_attributes, reason = "fires in some build configs only")]
-            #[allow(unused_variables, reason = "unused in some build configs")]
             let $req = params.into_request($name);
             $call.await.map(RawReply::from)
         }

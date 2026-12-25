@@ -748,6 +748,34 @@ async fn cleanup_attachment_parts(parts: RemoteAttachmentCleanupParts<'_>, notif
     );
 }
 
+#[derive(Clone, Debug)]
+#[doc(hidden)]
+pub enum CachedNodeEntry {
+    Ready {
+        info: crate::NodeInfo,
+        expires_at: std::time::Instant,
+    },
+    Unreachable {
+        expires_at: std::time::Instant,
+    },
+}
+
+#[derive(Debug)]
+#[doc(hidden)]
+pub struct RemoteNodeMetadataCache {
+    pub by_label: parking_lot::RwLock<std::collections::HashMap<String, CachedNodeEntry>>,
+    pub(crate) invalidation_task_started: AtomicBool,
+}
+
+impl RemoteNodeMetadataCache {
+    pub(crate) fn new() -> Self {
+        Self {
+            by_label: parking_lot::RwLock::new(std::collections::HashMap::new()),
+            invalidation_task_started: AtomicBool::new(false),
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -938,33 +966,5 @@ mod tests {
                 .is_none()
         );
         cleanup_installed_remote_attachment(invalidated, false).await;
-    }
-}
-
-#[derive(Clone, Debug)]
-#[doc(hidden)]
-pub enum CachedNodeEntry {
-    Ready {
-        info: crate::NodeInfo,
-        expires_at: std::time::Instant,
-    },
-    Unreachable {
-        expires_at: std::time::Instant,
-    },
-}
-
-#[derive(Debug)]
-#[doc(hidden)]
-pub struct RemoteNodeMetadataCache {
-    pub by_label: parking_lot::RwLock<std::collections::HashMap<String, CachedNodeEntry>>,
-    pub(crate) invalidation_task_started: AtomicBool,
-}
-
-impl RemoteNodeMetadataCache {
-    pub(crate) fn new() -> Self {
-        Self {
-            by_label: parking_lot::RwLock::new(std::collections::HashMap::new()),
-            invalidation_task_started: AtomicBool::new(false),
-        }
     }
 }

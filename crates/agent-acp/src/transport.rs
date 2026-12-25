@@ -1,6 +1,7 @@
 //! Transport types for ACP server
 
 use std::fmt;
+use std::str::FromStr;
 
 /// Transport type for the ACP server
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -48,6 +49,14 @@ impl TryFrom<&str> for AcpTransport {
     type Error = String;
 
     fn try_from(s: &str) -> Result<Self, Self::Error> {
+        s.parse()
+    }
+}
+
+impl FromStr for AcpTransport {
+    type Err = String;
+
+    fn from_str(s: &str) -> Result<Self, Self::Err> {
         match s.to_lowercase().as_str() {
             "stdio" => Ok(AcpTransport::Stdio),
             s if s.starts_with("ws://") => {
