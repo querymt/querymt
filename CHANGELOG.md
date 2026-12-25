@@ -897,6 +897,10 @@
   session loaded, could be followed by a `provider_changed` that named the
   previous model. The journal now stores such an event only while its model is
   the session's.
+- **Changing the reasoning effort keeps the context window.** The
+  `provider_changed` of the change carried the catalog's window (none for a
+  local model) instead of the one the provider reported, so clients dropped
+  their context measurement until the next request.
 - **Loading a session on a recipe records the recipe's id** instead of only its
   weights file, when the load stores a `provider_changed`.
 - **Delegations left running by an exited process are closed.** When a local

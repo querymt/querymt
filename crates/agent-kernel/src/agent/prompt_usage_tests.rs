@@ -672,3 +672,23 @@ async fn planning_context_reaches_the_run_after_an_effort_change() {
         "{params}"
     );
 }
+
+/// A change that keeps the provider, model and node keeps the window the
+/// provider reported, so clients keep their context measurement.
+#[tokio::test]
+async fn an_effort_change_keeps_the_reported_window() {
+    let (fixture, session, _provider) =
+        session_reporting(Some(24_576), 0, |_| Step::Answer(Some((1000, 200)))).await;
+    prompt(&fixture, &session, "one").await.expect("run");
+    let endpoint = endpoint(&fixture, &session).await;
+    let effort = Some(querymt::chat::ReasoningEffort::High);
+    endpoint.set_reasoning_effort(effort).await.unwrap();
+    let sink = &fixture.handle.config.event_sink;
+    sink.session_stream(&session).flush().await;
+
+    let limits: Vec<_> = announced_limits(&durable_events(&fixture, &session).await)
+        .into_iter()
+        .map(|(_, limit)| limit)
+        .collect();
+    assert_eq!(limits, [Some(24_576), Some(24_576)]);
+}

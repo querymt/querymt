@@ -1327,7 +1327,10 @@ impl SessionActor {
             );
         }
         if model_changed {
-            let window = catalog_window(&current.effective_model);
+            let window = self
+                .recorded_window(&previous.effective_model, &current.effective_model)
+                .await
+                .or_else(|| catalog_window(&current.effective_model));
             let event = selection_event(&self.config, &current.effective_model, window);
             self.config.emit_event(&self.session_id, event);
         }
@@ -1346,6 +1349,36 @@ impl SessionActor {
         }
 
         Ok(SessionControlTransition { previous, current })
+    }
+
+    /// The window the session's last selection record holds, when `current`
+    /// keeps the provider, model and node of `previous`: another configuration
+    /// of the same model keeps the size its provider reported.
+    async fn recorded_window(
+        &self,
+        previous: &SessionModelBinding,
+        current: &SessionModelBinding,
+    ) -> Option<u64> {
+        fn identity(binding: &SessionModelBinding) -> (&str, &str, Option<&str>) {
+            let node = binding.provider_node_id.as_deref();
+            (&binding.provider, &binding.model, node)
+        }
+        if identity(previous) != identity(current) {
+            return None;
+        }
+        let sink = &self.config.event_sink;
+        sink.session_stream(&self.session_id).flush().await;
+        let last = sink.journal().last_provider_changed(&self.session_id).await;
+        match last.ok()??.kind {
+            AgentEventKind::ProviderChanged {
+                provider,
+                model,
+                provider_node_id: node,
+                context_limit,
+                ..
+            } if (&*provider, &*model, node.as_deref()) == identity(current) => context_limit,
+            _ => None,
+        }
     }
 
     async fn rebase_control_once(
