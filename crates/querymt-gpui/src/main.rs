@@ -16,6 +16,7 @@
 
 #[cfg(not(target_family = "wasm"))]
 mod agent_lifetime;
+mod clock;
 #[cfg(test)]
 mod film;
 mod highlight;

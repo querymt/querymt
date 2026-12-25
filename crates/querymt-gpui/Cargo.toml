@@ -71,6 +71,11 @@ markdown = "1.0.0"
 tracing.workspace = true
 # The system time zone, default of the automation time zone picker.
 iana-time-zone = "0.1"
+# UTC to local time with summer time, for the times in the chat (src/clock.rs).
+# The version GPUI itself links, with its features (`js` on wasm included): 1.x,
+# which gpui-kit's calendar uses, would bring its own copy of the code and of the
+# time zone table (Windows and web), some 300 KB. Move when GPUI does.
+jiff = "0.2"
 # Fuzzy, typo-tolerant matching behind every search box (src/search.rs).
 frizbee = "0.13"
 limu = "~0.2"

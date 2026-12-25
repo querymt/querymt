@@ -160,12 +160,12 @@ impl Overlay {
         let mut merged: Vec<PendingInput> = core
             .into_iter()
             .map(|mut input| {
-                if let Some(local) = self.inputs.iter().find(|i| i.input_id == input.input_id)
-                    && input.text.is_empty()
-                    && input.attachments == 0
-                {
-                    input.text.clone_from(&local.text);
-                    input.attachments = local.attachments;
+                if let Some(local) = self.inputs.iter().find(|i| i.input_id == input.input_id) {
+                    input.at = input.at.or(local.at);
+                    if input.text.is_empty() && input.attachments == 0 {
+                        input.text.clone_from(&local.text);
+                        input.attachments = local.attachments;
+                    }
                 }
                 input
             })

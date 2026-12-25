@@ -741,10 +741,45 @@ impl Compaction {
     }
 }
 
+/// When a message was written, in milliseconds since the epoch (whole
+/// seconds); all `None` for other rows and when the agent did not say.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct ItemTimes {
+    /// The user wrote it, or the agent finished it.
+    pub at: Option<i64>,
+    /// The agent took a user message that waited for it.
+    pub taken: Option<Taken>,
+}
+
+/// How the agent took a message that waited.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Taken {
+    /// Steering: the run read it.
+    Read(i64),
+    /// Queued: it started a run.
+    Started(i64),
+}
+
+/// When an answer was finished, and how long after its message.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Finished {
+    pub at: i64,
+    pub took: Option<i64>,
+}
+
+/// What the closing row of a turn says about the turn.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct TurnEnd {
+    /// Lines added and removed, and files changed.
+    pub changes: (usize, usize, usize),
+    pub finished: Option<Finished>,
+}
+
 #[derive(Clone, Debug)]
 pub struct Item {
     pub key: String,
     pub rev: u64,
+    pub times: ItemTimes,
     pub kind: ItemKind,
 }
 
@@ -998,6 +1033,8 @@ pub struct PendingInput {
     pub text: String,
     pub attachments: usize,
     pub discard_pending: bool,
+    /// When it was written, in milliseconds since the epoch.
+    pub at: Option<i64>,
 }
 
 /// The open session as the UI reads it: a projection of the session core

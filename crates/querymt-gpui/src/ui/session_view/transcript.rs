@@ -276,6 +276,10 @@ impl Transcript {
                 // inside a potentially tall row.
                 self.list.remeasure_items(old_ix..old_ix + 1);
                 crate::telemetry::record_remeasure();
+            } else if items[old_ix].item.times != view[specs[new_ix].ix].times {
+                // A load brought the agent's times in place of this
+                // machine's. No time changes the row's height.
+                items[old_ix] = row(&specs[new_ix]);
             }
         }
         let (old_mid, new_mid) = (head..old_len - tail, head..new_len - tail);
@@ -408,9 +412,7 @@ pub(super) fn render_row(row: &Row, rc: &RenderCtx) -> AnyElement {
                 .w_full()
                 .when(rc.density.hover_actions(), |el| el.group(turn_group(ix)))
                 .child(render_block(&entries[range.clone()], *live, rc))
-                .when_some(actions, |el, stats| {
-                    el.child(turn_actions(ix, item, stats, rc))
-                })
+                .when_some(actions, |el, end| el.child(turn_actions(ix, item, end, rc)))
                 .into_any_element();
             row_frame(ix, body, (*first, *last), rc)
         }

@@ -1,4 +1,5 @@
 use super::*;
+use crate::clock::Clock;
 
 /// How much a session pane shows. The row renderers are the same in both;
 /// compact changes defaults and limits only (design D6).
@@ -159,6 +160,17 @@ pub(super) struct ToolFetch {
     pub(super) image: bool,
 }
 
+/// The workspace undo and redo a frame offers.
+#[derive(Default)]
+pub(super) struct Undo {
+    /// They can be offered now (supported, idle, nothing pending).
+    pub(super) ready: bool,
+    /// User turns a workspace undo can go back to.
+    pub(super) targets: HashSet<String>,
+    /// User turn that redo restores (top of the undo stack).
+    pub(super) redo: Option<String>,
+}
+
 /// Per-render facts the item renderer needs besides the item itself.
 pub(super) struct RenderCtx {
     pub(super) p: Palette,
@@ -173,8 +185,10 @@ pub(super) struct RenderCtx {
     pub(super) last_turn_start: usize,
     /// Index of the transcript's last item: only it can still be streaming.
     pub(super) last_ix: usize,
-    /// Items that close a turn → (added, removed, files) of that turn's edits.
-    pub(super) turn_end: HashMap<usize, (usize, usize, usize)>,
+    /// Items that close a turn → that turn's changes and end.
+    pub(super) turn_end: HashMap<usize, TurnEnd>,
+    /// Today and the time zone: the words for every time of the frame.
+    pub(super) clock: Clock,
     pub(super) copied: Option<String>,
     pub(super) block_scrolls: Rc<RefCell<HashMap<String, ScrollHandle>>>,
     /// Viewers of the expanded edit cards, by tool call id.
@@ -187,12 +201,8 @@ pub(super) struct RenderCtx {
     pub(super) cwd: String,
     /// Items that close a turn → message id of that turn's user prompt.
     pub(super) turn_user: HashMap<usize, String>,
-    /// Workspace undo/redo can be offered now (supported, idle, nothing pending).
-    pub(super) undo_ready: bool,
-    /// User turns a workspace undo can go back to.
-    pub(super) undoable: HashSet<String>,
-    /// User turn that redo restores (top of the undo stack).
-    pub(super) redo_target: Option<String>,
+    /// What undo and redo can do now.
+    pub(super) undo: Undo,
     /// Turn-closing items whose turn can be forked now (supported, idle,
     /// not rolled back, with an agent-identified fork point).
     pub(super) fork_points: HashSet<usize>,
@@ -345,12 +355,12 @@ impl RenderCtx {
     /// What the closing row of a turn shows besides its content: response
     /// actions, undo/redo, dimming after an undo, the copied flash, theme.
     fn hash_turn(&self, ix: usize, item: &Item, h: &mut crate::util::FastHasher) {
-        self.turn_end.get(&ix).hash(h);
+        self.turn_end.get(&ix).map(|end| end.changes).hash(h);
         self.live_turn(ix).hash(h);
         if let Some(user) = self.turn_user.get(&ix) {
-            self.undo_ready.hash(h);
-            self.undoable.contains(user).hash(h);
-            (self.redo_target.as_ref() == Some(user)).hash(h);
+            self.undo.ready.hash(h);
+            self.undo.targets.contains(user).hash(h);
+            (self.undo.redo.as_ref() == Some(user)).hash(h);
         }
         self.fork_points.contains(&ix).hash(h);
         (self.diff_open == Some(ix)).hash(h);

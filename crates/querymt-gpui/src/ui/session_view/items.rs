@@ -306,21 +306,16 @@ pub(super) fn turn_group(ix: usize) -> SharedString {
     SharedString::from(format!("turn-{ix}"))
 }
 
-/// Copy / change-stats row under the last block of a turn (desktop "response actions").
-pub(super) fn turn_actions(
-    ix: usize,
-    item: &Item,
-    stats: (usize, usize, usize),
-    rc: &RenderCtx,
-) -> AnyElement {
+/// Copy / time / change-stats row under the last block of a turn (desktop "response actions").
+pub(super) fn turn_actions(ix: usize, item: &Item, end: TurnEnd, rc: &RenderCtx) -> AnyElement {
     let p = &rc.p;
     let copied = rc.copied.as_deref() == Some(item.key.as_str());
-    let (adds, dels, files) = stats;
+    let (adds, dels, files) = end.changes;
     let key = item.key.clone();
     let weak = rc.weak.clone();
-    let user = rc.turn_user.get(&ix).filter(|_| rc.undo_ready);
-    let undo_to = user.filter(|u| rc.undoable.contains(*u)).cloned();
-    let redo = user.is_some_and(|u| rc.redo_target.as_ref() == Some(u));
+    let user = rc.turn_user.get(&ix).filter(|_| rc.undo.ready);
+    let undo_to = user.filter(|u| rc.undo.targets.contains(*u)).cloned();
+    let redo = user.is_some_and(|u| rc.undo.redo.as_ref() == Some(u));
     let fork = rc.fork_points.contains(&ix);
     let diff_open = rc.diff_open == Some(ix);
     let live = rc.live_turn(ix);
@@ -399,6 +394,11 @@ pub(super) fn turn_actions(
         .pt_0p5()
         .text_color(p.muted)
         .child(buttons)
+        .children(
+            end.finished
+                .filter(|_| !live)
+                .map(|finished| times::answer_times(item, finished, rc)),
+        )
         .child(div().flex_1())
         .when(adds > 0 || dels > 0, |el| {
             // Desktop `.session-turn-diff-pill`: 0.28rem/0.5rem padding,
@@ -572,8 +572,70 @@ fn render_user_message(
     let expansion_key = expansion_key(&item.key);
     let expansion_open = command.is_some() && rc.expanded.contains(&expansion_key);
     let has_body = command.is_some() || !text.is_empty();
+    let actions = h_flex()
+        .gap_0p5()
+        .invisible()
+        .group_hover(group.clone(), |s| s.visible())
+        .when(copied || fm_open || expansion_open, |el| el.visible())
+        .when(command.is_some(), |el| {
+            let (weak, key) = (rc.weak.clone(), expansion_key.clone());
+            el.child(
+                h_flex()
+                    .id(SharedString::from(format!("uexp-{}", item.key)))
+                    .debug_selector(|| "user-command-toggle".into())
+                    .gap_0p5()
+                    .px_1()
+                    .rounded(px(4.))
+                    .cursor_pointer()
+                    .text_xs()
+                    .text_color(p.dim)
+                    .hover(move |s| s.text_color(hover_fg))
+                    .child(if expansion_open {
+                        "Hide prompt"
+                    } else {
+                        "Show prompt"
+                    })
+                    .on_click(move |_, _, cx| toggle_expanded(&weak, key.clone(), cx)),
+            )
+        })
+        .when(front.is_some(), |el| {
+            let (weak, fm_key) = (rc.weak.clone(), fm_key.clone());
+            let label = if fm_open {
+                "Hide metadata"
+            } else {
+                "Show metadata"
+            };
+            el.child(
+                kit::icon_button(
+                    SharedString::from(format!("ufm-{}", item.key)),
+                    IconName::Braces,
+                    label,
+                )
+                .xsmall()
+                .selected(fm_open)
+                .on_click(move |_, _, cx| toggle_expanded(&weak, fm_key.clone(), cx)),
+            )
+        })
+        .child(
+            kit::icon_button(
+                SharedString::from(format!("ucopy-{}", item.key)),
+                if copied {
+                    IconName::Check
+                } else {
+                    IconName::Copy
+                },
+                if copied { "Copied" } else { "Copy prompt" },
+            )
+            .xsmall()
+            .debug_selector(|| "user-copy".into())
+            .on_click(move |_, _, cx| {
+                cx.write_to_clipboard(ClipboardItem::new_string(text2.clone()));
+                let key = key.clone();
+                let _ = weak.update(cx, |this, cx| this.flash_copied(key, cx));
+            }),
+        );
     v_flex()
-        .group(group.clone())
+        .group(group)
         .w_full()
         .items_end()
         .pt_2()
@@ -682,71 +744,14 @@ fn render_user_message(
                     ),
             )
         })
+        // Copy shows with the pointer on the message; its time always does.
         .child(
             h_flex()
                 .h(px(26.))
                 .pr_1()
-                .gap_0p5()
-                .invisible()
-                .group_hover(group, |s| s.visible())
-                .when(copied || fm_open || expansion_open, |el| el.visible())
-                .when(command.is_some(), |el| {
-                    let (weak, key) = (rc.weak.clone(), expansion_key.clone());
-                    el.child(
-                        h_flex()
-                            .id(SharedString::from(format!("uexp-{}", item.key)))
-                            .debug_selector(|| "user-command-toggle".into())
-                            .gap_0p5()
-                            .px_1()
-                            .rounded(px(4.))
-                            .cursor_pointer()
-                            .text_xs()
-                            .text_color(p.dim)
-                            .hover(move |s| s.text_color(hover_fg))
-                            .child(if expansion_open {
-                                "Hide prompt"
-                            } else {
-                                "Show prompt"
-                            })
-                            .on_click(move |_, _, cx| toggle_expanded(&weak, key.clone(), cx)),
-                    )
-                })
-                .when(front.is_some(), |el| {
-                    let (weak, fm_key) = (rc.weak.clone(), fm_key.clone());
-                    let label = if fm_open {
-                        "Hide metadata"
-                    } else {
-                        "Show metadata"
-                    };
-                    el.child(
-                        kit::icon_button(
-                            SharedString::from(format!("ufm-{}", item.key)),
-                            IconName::Braces,
-                            label,
-                        )
-                        .xsmall()
-                        .selected(fm_open)
-                        .on_click(move |_, _, cx| toggle_expanded(&weak, fm_key.clone(), cx)),
-                    )
-                })
-                .child(
-                    kit::icon_button(
-                        SharedString::from(format!("ucopy-{}", item.key)),
-                        if copied {
-                            IconName::Check
-                        } else {
-                            IconName::Copy
-                        },
-                        if copied { "Copied" } else { "Copy prompt" },
-                    )
-                    .xsmall()
-                    .debug_selector(|| "user-copy".into())
-                    .on_click(move |_, _, cx| {
-                        cx.write_to_clipboard(ClipboardItem::new_string(text2.clone()));
-                        let key = key.clone();
-                        let _ = weak.update(cx, |this, cx| this.flash_copied(key, cx));
-                    }),
-                ),
+                .gap_1()
+                .child(actions)
+                .children(times::user_times(item, rc)),
         )
         .into_any_element()
 }
@@ -767,9 +772,7 @@ pub(super) fn render_item(ix: usize, item: &Item, rc: &RenderCtx) -> AnyElement 
             .w_full()
             .when(rc.density.hover_actions(), |el| el.group(turn_group(ix)))
             .child(render_work(ix, item, entries, rc))
-            .when_some(actions, |el, stats| {
-                el.child(turn_actions(ix, item, stats, rc))
-            })
+            .when_some(actions, |el, end| el.child(turn_actions(ix, item, end, rc)))
             .into_any_element(),
         // A limit or refusal that needs words, not a red line: a soft card.
         ItemKind::Notice { text, detail, .. } if !detail.is_empty() => h_flex()
@@ -848,11 +851,19 @@ pub(super) fn agent_message(
     ix: usize,
     item: &Item,
     text: &str,
-    actions: Option<(usize, usize, usize)>,
+    actions: Option<TurnEnd>,
     rc: &RenderCtx,
 ) -> Div {
+    let hover_time = match actions {
+        Some(TurnEnd {
+            finished: Some(_), ..
+        }) => None,
+        _ => times::hover_time(ix, item, rc),
+    };
     prose(v_flex().w_full().px_1(), rc.density)
-        .when(rc.density.hover_actions(), |el| el.group(turn_group(ix)))
+        .when(rc.density.hover_actions() || hover_time.is_some(), |el| {
+            el.group(turn_group(ix)).relative()
+        })
         .child(
             rc.md
                 .markdown(find::reply_view_id(&item.key), text.to_owned(), &rc.p)
@@ -864,9 +875,8 @@ pub(super) fn agent_message(
                 .quotable(rc.quotable.then(|| rc.weak.clone()))
                 .motion(md::stream_motion(rc.stream_fade)),
         )
-        .when_some(actions, |el, stats| {
-            el.child(turn_actions(ix, item, stats, rc))
-        })
+        .children(hover_time)
+        .when_some(actions, |el, end| el.child(turn_actions(ix, item, end, rc)))
 }
 
 /// The document column around a row. `(top, bottom)`: the row starts or
@@ -901,11 +911,11 @@ pub(super) fn row_frame(
 /// Response actions of a turn's closing item. The running turn gets only
 /// its change pill, once it changed something (desktop: the pill is there
 /// while the turn works; copy, undo and fork wait until it settles).
-pub(super) fn turn_actions_of(ix: usize, rc: &RenderCtx) -> Option<(usize, usize, usize)> {
-    rc.turn_end
-        .get(&ix)
-        .copied()
-        .filter(|&(adds, dels, _)| !rc.live_turn(ix) || adds > 0 || dels > 0)
+pub(super) fn turn_actions_of(ix: usize, rc: &RenderCtx) -> Option<TurnEnd> {
+    rc.turn_end.get(&ix).copied().filter(|end| {
+        let (adds, dels, _) = end.changes;
+        !rc.live_turn(ix) || adds > 0 || dels > 0
+    })
 }
 
 /// A slash command the agent runs itself: a record of an action, not a

@@ -825,6 +825,7 @@ mod tests {
 
     fn agent(key: &str, rev: u64, text: &str) -> Item {
         Item {
+            times: Default::default(),
             key: key.into(),
             rev,
             kind: ItemKind::Agent { text: text.into() },
@@ -833,6 +834,7 @@ mod tests {
 
     fn user(key: &str, text: &str) -> Item {
         Item {
+            times: Default::default(),
             key: key.into(),
             rev: 1,
             kind: ItemKind::User {
@@ -851,6 +853,7 @@ mod tests {
             format!("/{name} {arguments}")
         };
         Item {
+            times: Default::default(),
             key: key.into(),
             rev: 1,
             kind: ItemKind::User {
