@@ -68,7 +68,8 @@ profile".
   read per agent by `launch_mcp`) go in `LaunchRequest.mcp`; `new_session_params(.., servers)`
   carries them. A session on a mesh peer gets none (`McpSnapshot.remote`). After `session/new` the
   checked list becomes the session's attached list, including servers that had to be left
-  out (`attach_launched_mcp`).
+  out (`attach_launched_mcp`). A new session is shown without a load, so the launch reads its
+  tool inventory once (`request_tools`), which gives the servers' state.
 - **Load**: an open session cannot read the store ([sessions.md](sessions.md), "Calls go one
   way"), so the store hands each `OpenSession` an `McpSnapshot { attached, saved, connectors,
   secrets, remote }` and keeps it current (`sync_mcp_snapshots`, after every change to the
@@ -157,6 +158,8 @@ selection, and `Held` also has the `held` flag (the test-only `McpPhase` reports
   them through `session/resume` (so a session that was already running on the agent uses
   them); the gate holds the re-send until the read answers. Without attached servers only the
   inventory is read.
+  A session opened again while a change waits (for the turn or for the user) reads the
+  inventory too, since `adopt` forgot the last answer; a change on its way reads it itself.
 - Another client's servers: `mcp_elsewhere` lists client servers in the inventory that this
   app did not attach. They show as read-only chips. A change that would remove servers nobody
   approved is held: `hold_if_unapproved` sets `held`, the servers button and dialog show it,
