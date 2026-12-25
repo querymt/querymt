@@ -64,7 +64,9 @@ configuration, or to the files through which `qmtcode --dashboard` embeds the we
 `dashboard-embed` job with its `dashboard_embed` input. Formatting and the workspace-hack check are in
 `lint.yml`. Code must compile on both native and `wasm32-unknown-unknown`: native-only
 code (quick panel, processes, sockets, tray) is gated with
-`#[cfg(not(target_family = "wasm"))]`.
+`#[cfg(not(target_family = "wasm"))]`. `std::time`'s clocks
+compile for the browser and panic there: use `crate::session::Instant`
+(`the_browser_build_reads_no_std_clock` in `src/source_budget_tests.rs` checks it).
 
 The OpenTelemetry export to `otel.query.mt` is scrubbed by the workspace crate
 `querymt-telemetry-scrub` (`crates/telemetry-scrub`, a path dependency in `Cargo.toml`, shared
