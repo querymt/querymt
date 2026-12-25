@@ -200,7 +200,7 @@ and can be dragged; its position is remembered per display in `Prefs.quick.posit
   no title, reasoning footer, close button or Done; the reasoning effort changes by
   Cmd/Ctrl+T or the header. A new Quick Chat launches locally, so its picker shows
   the primary agent's applicable mesh usage regardless of the Start page destination.
-  Recipes appear in the model sheet like in the main window's picker (the "Recipes" group, recipe
+  Recipes appear in the model sheet like in the main window's picker (the same sources, recipe
   rows with their download state, Enter to use or download, a pasted reference's preview). A recipe
   and its variants are one row, and the sheet draws a button for every variant on it (the main
   window's card stops at four and ends in "N more…"). The sheet has no recipe details: `details_allowed` is only set by `PickerFrame::Card`, so
