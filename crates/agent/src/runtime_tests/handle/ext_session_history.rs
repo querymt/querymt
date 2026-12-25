@@ -383,6 +383,7 @@ async fn glance_returns_status_even_without_a_completed_turn() {
             &SessionLifecyclePatch {
                 archived: Some(true),
                 resolved: Some(false),
+                ..Default::default()
             },
         )
         .await

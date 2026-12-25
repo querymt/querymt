@@ -1242,7 +1242,7 @@ pub(crate) fn fitted_n_ctx_for_test(cfg: &LlamaCppConfig, shares_compute: bool) 
     let load_mtp = bundled_mtp_requested(cfg);
     let mut cparams = fit_context_params(&settings).ok()?;
     let inputs = fit_inputs(Path::new(&cfg.model), &[], &settings, load_mtp, &cparams)?;
-    let mut params = Box::pin(target_model_params(&placement, None, load_mtp, &load).ok()?);
+    let mut params = std::pin::pin!(target_model_params(&placement, None, load_mtp, &load).ok()?);
     run_layer_fit(
         params.as_mut(),
         &inputs,

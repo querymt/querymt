@@ -1805,6 +1805,7 @@ async fn test_delegation_failure_recovery() {
             &querymt_agent_kernel::session::lifecycle::SessionLifecyclePatch {
                 resolved: Some(false),
                 archived: None,
+                ..Default::default()
             },
         )
         .await
@@ -1902,6 +1903,7 @@ async fn test_delegation_completion_message_format_and_replay_safety() {
             &querymt_agent_kernel::session::lifecycle::SessionLifecyclePatch {
                 resolved: Some(false),
                 archived: None,
+                ..Default::default()
             },
         )
         .await
@@ -2039,6 +2041,7 @@ async fn watchdog_cancellation_resolves_child_and_preserves_reopen() {
             &querymt_agent_kernel::session::lifecycle::SessionLifecyclePatch {
                 resolved: None,
                 archived: Some(true),
+                ..Default::default()
             },
         )
         .await
@@ -2096,6 +2099,7 @@ async fn watchdog_cancellation_resolves_child_and_preserves_reopen() {
             &querymt_agent_kernel::session::lifecycle::SessionLifecyclePatch {
                 resolved: Some(false),
                 archived: None,
+                ..Default::default()
             },
         )
         .await

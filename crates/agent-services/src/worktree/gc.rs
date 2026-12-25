@@ -262,6 +262,17 @@ fn refusal_message(err: &WorktreeOpError) -> String {
     }
 }
 
+/// What started a collection.
+#[derive(Clone, Copy)]
+enum Trigger<'a> {
+    /// Someone asked for it.
+    Request,
+    /// It follows an integration. The workspace just integrated (its id) is
+    /// neither listed nor counted (DEV-17), and the refs of a removed
+    /// workspace no service here created are left to a requested collection.
+    Integration(Option<&'a str>),
+}
+
 impl WorktreeOps {
     /// [`Self::gc`] for the repository that contains `cwd`.
     ///
@@ -322,7 +333,13 @@ impl WorktreeOps {
         }
         Some(
             match self
-                .gc_excluding(host, common_dir, false, &[], integrated)
+                .gc_records(
+                    host,
+                    common_dir,
+                    false,
+                    &[],
+                    Trigger::Integration(integrated),
+                )
                 .await
             {
                 Ok(report) => report.summary(),
@@ -339,7 +356,7 @@ impl WorktreeOps {
     ///
     /// Records that need no lease (`provisioning`/`removing`, a missing
     /// checkout, `removed`) go through the matching service, or `self` when
-    /// none matches. Any other record with no matching root is `kept` with
+    /// none matches (a `removed` one then expires by `self`'s settings). Any other record with no matching root is `kept` with
     /// `check_failed` and nothing is changed.
     ///
     /// # Errors
@@ -352,19 +369,18 @@ impl WorktreeOps {
         dry_run: bool,
         others: &[WorktreeOps],
     ) -> Result<WorktreeGcReport, WorktreeOpError> {
-        self.gc_excluding(host, common_dir, dry_run, others, None)
+        self.gc_records(host, common_dir, dry_run, others, Trigger::Request)
             .await
     }
 
-    /// [`Self::gc_routed`] that leaves the record with id `skip` out of the
-    /// collection: it is not listed and not counted (DEV-17).
-    async fn gc_excluding(
+    /// [`Self::gc_routed`] for `trigger`.
+    async fn gc_records(
         &self,
         host: &dyn OwnerHost,
         common_dir: &Path,
         dry_run: bool,
         others: &[WorktreeOps],
-        skip: Option<&str>,
+        trigger: Trigger<'_>,
     ) -> Result<WorktreeGcReport, WorktreeOpError> {
         let mut records = self
             .service()
@@ -373,12 +389,24 @@ impl WorktreeOps {
             .await
             .map_err(crate::worktree::WorktreeError::from)?;
         records.sort_by(|a, b| a.id.as_str().cmp(b.id.as_str()));
-        records.retain(|record| skip != Some(record.id.as_str()));
+        if let Trigger::Integration(Some(integrated)) = trigger {
+            records.retain(|record| record.id.as_str() != integrated);
+        }
         let candidates: Vec<&WorktreeOps> = std::iter::once(self).chain(others).collect();
         let mut entries = Vec::new();
         for record in &records {
-            let routed = route_record(&candidates, &record.checkout_path);
+            let routed = route_by_creating_root(
+                &candidates,
+                |ops| ops.service().storage_root(),
+                &record.checkout_path,
+            )
+            .copied();
             let listed = if record.lifecycle == WorkspaceLifecycle::Removed {
+                // Its refs expire by the settings of the profile that created
+                // it, which nobody asked this service to stand in for.
+                if routed.is_none() && matches!(trigger, Trigger::Integration(_)) {
+                    continue;
+                }
                 routed
                     .unwrap_or(self)
                     .gc_removed(host, record, dry_run)
@@ -977,22 +1005,20 @@ fn could_not_prune(err: &WorktreeError) -> String {
 /// check the wrong lease (DEV-40). The paths are compared as stored first and
 /// then in canonical form (a symlinked root, `/tmp` against `/private/tmp`),
 /// so a form difference does not hide every record.
-fn route_record<'a>(candidates: &[&'a WorktreeOps], checkout: &Path) -> Option<&'a WorktreeOps> {
+pub fn route_by_creating_root<'a, T>(
+    candidates: &'a [T],
+    storage_root: impl Fn(&T) -> &Path,
+    checkout: &Path,
+) -> Option<&'a T> {
     // A checkout is created at `<root>/<repo slug>/<id>` (`checkout_path_for`).
-    fn creator<'a>(
-        candidates: &[&'a WorktreeOps],
-        checkout: &Path,
-        form: impl Fn(&Path) -> PathBuf,
-    ) -> Option<&'a WorktreeOps> {
+    let creator = |form: fn(&Path) -> PathBuf| {
         let checkout = form(checkout);
         let created_under = checkout.parent().and_then(Path::parent)?;
         candidates
             .iter()
-            .copied()
-            .find(|candidate| form(candidate.service().storage_root()) == created_under)
-    }
-    creator(candidates, checkout, Path::to_path_buf)
-        .or_else(|| creator(candidates, checkout, canonical_lossy))
+            .find(|candidate| form(storage_root(candidate)) == created_under)
+    };
+    creator(Path::to_path_buf).or_else(|| creator(canonical_lossy))
 }
 
 /// `path` with its deepest existing ancestor canonicalized.

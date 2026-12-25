@@ -435,6 +435,7 @@ readable messages may be reworded; codes do not change.
 | `conflicting_cwd` | load/resume with a cwd that contradicts the persisted binding |
 | `owner_conflict` | another session already owns the writable workspace |
 | `owner_active` | handoff, archive or removal refused: the owner has a running turn, queued input or steering, or shared delegates / another process are using the checkout |
+| `storage_root_mismatch` | archive or removal refused: nobody owns the workspace and no loaded profile has the storage root that created its checkout, so nothing can tell whether the checkout is in use; load that profile or restore its `storage_root` |
 | `workspace_not_archived` | removal of an owned workspace before it was archived; run `archive` (or `remove --archive`) |
 | `unpreserved_content` | removal would discard uncommitted, untracked or ignored files that no published result preserves; the (bounded) path lists are in the message, which names committing, publishing (`/worktree publish`) or deleting them as the way forward, and, when a published result exists but the files changed since, names that result as stale |
 | `unpreserved_commits` | removal would discard commits beyond the baseline that no retained ref contains; publish or integrate them |
@@ -1166,8 +1167,10 @@ date). The committer is the repository's configured identity. A final commit
 holds whatever the delegate left uncommitted (the objective's message, as a squash
 would use); it is omitted when the worktree was clean. Every kept commit message
 gets the four `QueryMT-*` trailers, appended to its own trailer block (such as
-`Signed-off-by:`) when it ends with one. A message that is not UTF-8 keeps its
-bytes and its commit's `encoding` header. A result that has no recorded captured head,
+`Signed-off-by:`) when it ends with one. The message is otherwise kept as it is:
+blank lines, trailing spaces and line endings are not cleaned up (only blank
+lines at its end go), and one that is not UTF-8 keeps its bytes and its commit's
+`encoding` header. A result that has no recorded captured head,
 or no commits after the baseline, makes just that single commit.
 
 Use it when the delegate's commits must stay separate, for example a rename-only
@@ -1208,6 +1211,10 @@ changed. The refusal changes nothing.
   commit**, in order, each seeing that commit's message; a rejection of any one
   (`commit_rejected`) rolls back the whole acceptance. A hook that checks every
   commit separately (for example, that each commit builds) cannot do that here.
+  Content that is only in an earlier commit, such as a file a later commit
+  deletes, is **not** seen by `pre-commit` but does enter the branch's history,
+  and is pushed with it. Where `pre-commit` keeps secrets or other content out of
+  the history, use the default squash.
 
 A delegate that ran by [handoff](#delegating-to-a-successor-handoff_from) in
 an earlier delegate's worktree publishes its own result on that worktree.
@@ -1587,6 +1594,12 @@ Removal keeps the branch `qmt/workspace/<id>` and the refs under `refs/qmt/`
 (`baselines`, `results`, `integrations`) so a result can still be presented. A
 later `gc` expires them for a `removed` workspace, once it was removed at least
 `retain_refs_days` ago (default 30; `0` expires them at the next collection).
+The setting is that of the profile that collects the workspace, not of the one
+that created it: the collecting profile's own when it shares the creating
+profile's storage root (the default root is shared), or when `/worktree gc` finds
+no loaded profile with that root. A collection after an integration never expires
+the refs of a workspace another root created. Give profiles that work on the same repository the same `retain_refs_days`;
+otherwise refs can expire after the shortest of them.
 A removed workspace is listed only when its refs expire (`refs_pruned`) or a
 check fails (`kept` with `check_failed`). It is not listed when it has nothing
 left to expire, when it was removed less than `retain_refs_days` ago, or when
@@ -1625,7 +1638,8 @@ Collection: 2 removed, 0 reconciled, 1 refs pruned, 1 kept: 01a2b3 (owner_active
   continued before another result is accepted or merged.
 - A workspace under another storage root than the profile's is counted as `kept`
   (`check_failed`) on the line and left for `/worktree gc`, which routes across
-  profiles.
+  profiles. When it is already `removed`, its refs are left for `/worktree gc`
+  too, and it is not counted.
 - A failed collection is reported on that line (`Collection failed: ...`) and
   never changes the integration outcome. With the setting off (the default) the
   line is absent.

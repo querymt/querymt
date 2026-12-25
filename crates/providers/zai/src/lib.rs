@@ -198,11 +198,11 @@ impl HTTPEmbeddingProvider for Zai {
 
 impl HTTPCompletionProvider for Zai {
     fn complete_request(&self, _req: &CompletionRequest) -> Result<Request<Vec<u8>>, LLMError> {
-        !unimplemented!("feature is missing!")
+        unimplemented!("feature is missing!")
     }
 
     fn parse_complete(&self, _resp: Response<Vec<u8>>) -> Result<CompletionResponse, LLMError> {
-        !unimplemented!("feature is missing!")
+        unimplemented!("feature is missing!")
     }
 }
 

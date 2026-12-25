@@ -7,9 +7,10 @@
 //!    the baseline-relative delta are accepted; any other difference from the
 //!    merged tree (or an unmerged entry) refuses with
 //!    `hook_changed_paths_outside_delta`.
-//! 2. Clean the message like `git commit -m` (trailing whitespace stripped,
-//!    blank runs collapsed, leading and trailing blank lines dropped) and
-//!    refuse an empty one.
+//! 2. Clean each composed message like `git commit -m` (trailing whitespace
+//!    stripped, blank runs collapsed, leading and trailing blank lines
+//!    dropped); a kept delegate commit's message is written as the hooks
+//!    left it. Refuse a message that is empty after cleanup.
 //! 3. Write the tree from the private index and a commit with the configured
 //!    author and committer whose only parent is the recorded `HEAD`.
 //! 4. Record the commit in the persisted intent, then run **one** reference
@@ -335,20 +336,30 @@ fn stage(
         .with_paths(outside)));
     }
 
-    let messages: Vec<Vec<u8>> = chain
+    let cleaned: Vec<Vec<u8>> = chain
         .messages
         .iter()
         .map(|raw| clean_message(raw))
         .collect();
-    if messages.is_empty() || messages.iter().any(Vec::is_empty) {
+    if cleaned.is_empty() || cleaned.iter().any(Vec::is_empty) {
         return Ok(Err(Refusal::new(
             "empty_commit_message",
             "the commit message is empty after cleanup",
         )));
     }
-    let last_message = &messages[messages.len() - 1];
+    let last_message = &cleaned[cleaned.len() - 1];
     let subject =
         String::from_utf8_lossy(last_message.lines().next().unwrap_or_default()).into_owned();
+    // A kept commit (it has its own author) keeps its message bytes; only
+    // messages composed here are cleaned.
+    let messages: Vec<Vec<u8>> = cleaned
+        .into_iter()
+        .enumerate()
+        .map(|(index, cleaned)| match chain.planned.get(index) {
+            Some(planned) if planned.author.is_some() => chain.messages[index].clone(),
+            _ => cleaned,
+        })
+        .collect();
 
     let kept: HashSet<BString> = flat.keys().cloned().collect();
     let tree = write_tree_from_index(repo, &private, &kept)?;
@@ -1037,8 +1048,9 @@ mod tests {
         assert_eq!(ref_target(root, RECORD), Some(base));
     }
 
-    /// A kept commit that is not UTF-8 is written with its own bytes and
-    /// `encoding` header, so Git still reads its message and author.
+    /// A kept commit is written with its own message bytes (not UTF-8 here,
+    /// with blank runs and trailing spaces cleanup would drop) and `encoding`
+    /// header, so Git still reads its message and author.
     #[tokio::test]
     async fn a_kept_commit_keeps_its_bytes_and_encoding() {
         use crate::worktree::integrate::{History, PrepareOutcome, PrepareRequest};
@@ -1055,7 +1067,7 @@ mod tests {
                 author: author.clone(),
                 committer: author,
                 encoding: Some("ISO-8859-1".into()),
-                message: b"caf\xe9\n".into(),
+                message: b"caf\xe9\n\n\nhard break  \nnext\t\n".into(),
                 extra_headers: Default::default(),
             })
             .unwrap()
@@ -1100,7 +1112,10 @@ mod tests {
             .find_commit(done.commit.parse::<ObjectId>().unwrap())
             .unwrap();
         let commit = object.decode().unwrap();
-        assert_eq!(commit.message, b"caf\xe9\n\nQueryMT-Result: r\n".as_bstr());
+        assert_eq!(
+            commit.message,
+            b"caf\xe9\n\n\nhard break  \nnext\t\n\nQueryMT-Result: r\n".as_bstr()
+        );
         assert_eq!(commit.encoding, Some(b"ISO-8859-1".as_bstr()));
         assert_eq!(commit.author().unwrap().name, b"J\xf6rg".as_bstr());
     }

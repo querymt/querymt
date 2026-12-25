@@ -296,11 +296,11 @@ impl HTTPEmbeddingProvider for OpenRouter {
 
 impl HTTPCompletionProvider for OpenRouter {
     fn complete_request(&self, _req: &CompletionRequest) -> Result<Request<Vec<u8>>, LLMError> {
-        !unimplemented!("feature is missing!")
+        unimplemented!("feature is missing!")
     }
 
     fn parse_complete(&self, _resp: Response<Vec<u8>>) -> Result<CompletionResponse, LLMError> {
-        !unimplemented!("feature is missing!")
+        unimplemented!("feature is missing!")
     }
 }
 
@@ -530,8 +530,7 @@ mod tests {
 
         let error = provider
             .parse_chat(response, serde_json::Value::Null)
-            .err()
-            .expect("HTTP 200 error body should fail");
+            .expect_err("HTTP 200 error body should fail");
         assert!(matches!(
             error,
             LLMError::ProviderResponseError(ref failure)
@@ -554,8 +553,7 @@ mod tests {
 
         let error = provider
             .parse_chat(response, serde_json::Value::Null)
-            .err()
-            .expect("choice-level error should fail");
+            .expect_err("choice-level error should fail");
         assert!(matches!(
             error,
             LLMError::ProviderResponseError(ref failure)

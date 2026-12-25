@@ -322,7 +322,7 @@ async fn summarize_span_records_rejected_outcome() {
             .await
             .1
             .completed();
-        h.orchestrator.wait_until_idle().await;
+        orchestrator.wait_until_idle().await;
     })
     .await;
 

@@ -125,10 +125,8 @@ impl Sessions {
         req: ExtRequest,
     ) -> Result<ExtResponse, Error> {
         let parsed: SetSessionLifecycleRequest = parse_session_op_request(&req)?;
-        let patch = crate::session::lifecycle::SessionLifecyclePatch {
-            resolved: parsed.resolved,
-            archived: parsed.archived,
-        };
+        let patch =
+            crate::session::lifecycle::SessionLifecyclePatch::new(parsed.resolved, parsed.archived);
         patch
             .validate()
             .map_err(|error| Error::invalid_params().data(error.to_string()))?;

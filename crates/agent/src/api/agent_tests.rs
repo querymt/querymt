@@ -2082,6 +2082,7 @@ async fn lifecycle_api_filters_before_paging_and_acp_returns_metadata() -> Resul
             crate::session::lifecycle::SessionLifecyclePatch {
                 resolved: Some(true),
                 archived: None,
+                ..Default::default()
             },
         )
         .await?;
@@ -2206,6 +2207,7 @@ async fn lifecycle_query_modes_preserve_filters_pages_and_metadata() -> Result<(
                 &SessionLifecyclePatch {
                     resolved: Some(resolved),
                     archived: Some(archived),
+                    ..Default::default()
                 },
             )
             .await?;
@@ -2385,6 +2387,7 @@ async fn lifecycle_query_children_keep_parent_and_authoritative_state() -> Resul
                 &SessionLifecyclePatch {
                     resolved: Some(true),
                     archived: Some(archived),
+                    ..Default::default()
                 },
             )
             .await?;

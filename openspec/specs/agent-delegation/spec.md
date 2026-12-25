@@ -320,6 +320,10 @@ Before a local parent session's actor accepts input, and before its load snapsho
 - **WHEN** the user reopens the child session of a closed delegation and the parent session is loaded again
 - **THEN** the child session stays open
 
+#### Scenario: Child reopened before its resolution arrives
+- **WHEN** a load closes a delegation and the user reopens its child session before the child's owner applies the resolution
+- **THEN** the child session stays open
+
 ### Requirement: An ended delegation has its terminal event
 The final status of a delegation of a local parent session and the terminal event that matches it SHALL be recorded in one transaction: neither SHALL exist without the other, also when the process exits or shuts down meanwhile. Only the path that ends the delegation SHALL report it. Delegations that earlier versions ended without an event SHALL get it once, when the session database is upgraded.
 
@@ -353,6 +357,10 @@ A `requested` or `running` delegation that a live process runs SHALL keep its st
 #### Scenario: Requested delegation of a live parent run is left alone
 - **WHEN** a parent session is loaded while a live process holds its run lease and its delegation D is `requested`
 - **THEN** D stays `requested` and no event is recorded
+
+#### Scenario: Delegation lease cannot be taken
+- **WHEN** the process that would execute a `requested` delegation repeatedly fails to take its delegation lease with an I/O error
+- **THEN** the delegation ends `failed` with that error and its delegate never starts
 
 #### Scenario: Running delegation without a lease of its own
 - **WHEN** a parent session is loaded while a live process holds its run lease, and its `running` delegation D has a free delegation lease and no recorded child session

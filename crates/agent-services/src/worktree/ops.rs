@@ -1046,6 +1046,11 @@ impl WorktreeOps {
     /// window in which an just-unloaded actor is still dropping its shared
     /// lease. Anything still holding it after the grace period (a running
     /// turn, shared delegates, another process) is `owner_active`.
+    ///
+    /// The lease file lives under a storage root. An owned checkout's is that
+    /// of the owner's service, which this service then is; one nobody owns is
+    /// leased under the root that created it, so another root's lease would
+    /// prove nothing: `storage_root_mismatch`, unless the checkout is gone.
     #[doc(hidden)]
     pub async fn acquire_exclusive_activity(
         &self,
@@ -1053,6 +1058,29 @@ impl WorktreeOps {
     ) -> Result<crate::worktree::gate::CheckoutActivityLease, WorktreeOpError> {
         const ATTEMPTS: u32 = 40;
         const PAUSE: std::time::Duration = std::time::Duration::from_millis(50);
+        let created_here = || {
+            crate::worktree::gc::route_by_creating_root(
+                &[self.service.storage_root()],
+                |root| root,
+                &record.checkout_path,
+            )
+            .is_some()
+        };
+        if record.ownership.owner_session_id.is_none()
+            && record.checkout_path.exists()
+            && !created_here()
+        {
+            return Err(WorktreeOpError::rejected(
+                "storage_root_mismatch",
+                format!(
+                    "checkout {} was not created under the storage root {}; its activity \
+                     lease cannot be checked. Load the profile whose storage root created it, \
+                     or restore that `storage_root`",
+                    record.checkout_path.display(),
+                    self.service.storage_root().display()
+                ),
+            ));
+        }
         let mut attempt = 1;
         loop {
             match crate::worktree::gate::CheckoutActivityLease::acquire(

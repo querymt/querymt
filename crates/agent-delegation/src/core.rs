@@ -182,6 +182,7 @@ impl DelegationProgress {
                     &target,
                     &child_session_id,
                     &delegation_id,
+                    false,
                 )
                 .await;
             })
@@ -363,6 +364,11 @@ impl Drop for AcceptedGuard {
 /// has for a moment before it takes the request for one run elsewhere.
 const DELEGATION_LEASE_GRACE: Duration = Duration::from_millis(250);
 
+/// How often taking a delegation's lease is tried when it fails with an I/O
+/// error, and the pause between two attempts.
+const DELEGATION_LEASE_ATTEMPTS: usize = 3;
+const DELEGATION_LEASE_RETRY: Duration = Duration::from_millis(50);
+
 /// The directory of delegation leases inside a run-lease root. A delegation's
 /// lease is `<root>/delegations/<public_id>.lock`, apart from the session
 /// leases (design D7, DEV-33).
@@ -375,7 +381,7 @@ fn delegation_lease_root(
 /// The lease of a delegation this process executes, held from the moment the
 /// request is accepted until the final status is written. Dropping it
 /// releases the lock and removes the lease file when nobody else holds it.
-/// Empty when there is no lease root or the lease could not be taken.
+/// Empty when leases do not apply (see `take_delegation_lease`).
 ///
 /// Removing the file can let a process that opened it before the removal
 /// lock the old file while another locks a new one. That is acceptable only
@@ -643,7 +649,21 @@ impl DelegationOrchestrator {
             handle.abort();
             // The task may have ended it (an end it queued before the abort is
             // written before this one); then this changes nothing.
-            let note = self.stale_workspace_note(&delegation_id, None).await;
+            // The worktree the run recorded: also right for one it took over by
+            // handoff, which is registered under the delegation that made it.
+            // A session creation the abort left running holds `creation`.
+            let workspace = progress.workspace.lock().clone();
+            let note = if workspace.is_some() {
+                let creation_unsettled = progress.creation.try_lock().is_err();
+                workspace_note(
+                    self.workspace_service.as_ref(),
+                    workspace.as_ref(),
+                    creation_unsettled,
+                )
+                .await
+            } else {
+                self.stale_workspace_note(&delegation_id, None).await
+            };
             end_delegation(
                 &self.event_sink,
                 &parent_session_id,
@@ -756,28 +776,52 @@ impl DelegationOrchestrator {
 
     /// Takes the delegation's lease (design D7, DEV-33), waiting
     /// [`DELEGATION_LEASE_GRACE`] for a momentary holder. `None` when another
-    /// live process holds it; an empty lease when there is no lease root or
-    /// the lease could not be taken (the delegation then runs without one).
+    /// live process holds it; an empty lease when leases do not apply: there
+    /// is no lease root, the id cannot name a file, or the file system has no
+    /// locks. No other process can take such a lease either, so none closes
+    /// the delegation as stale.
+    ///
+    /// # Errors
+    /// The lease could not be taken in [`DELEGATION_LEASE_ATTEMPTS`]. The
+    /// delegation must not run then: a process that can take the lease would
+    /// close it as stale, and its result would be lost.
     async fn take_delegation_lease(
         delegator: &Arc<querymt_agent_kernel::agent::AgentRuntime>,
         delegation_id: &str,
-    ) -> Option<DelegationLease> {
+    ) -> std::io::Result<Option<DelegationLease>> {
+        use std::io::ErrorKind;
         let Some(lease_root) = delegator.config.storage.run_lease_root() else {
-            return Some(DelegationLease { held: None });
+            return Ok(Some(DelegationLease { held: None }));
         };
         let root = delegation_lease_root(&lease_root);
-        match root
-            .acquire_with_grace(delegation_id, DELEGATION_LEASE_GRACE)
-            .await
-        {
-            Ok(Some(lease)) => Some(DelegationLease {
-                held: Some((root, delegation_id.to_string(), lease)),
-            }),
-            // Another live process runs it.
-            Ok(None) => None,
-            Err(error) => {
-                warn!("delegation {delegation_id} runs without a lease: {error}");
-                Some(DelegationLease { held: None })
+        let mut attempt = 1;
+        loop {
+            match root
+                .acquire_with_grace(delegation_id, DELEGATION_LEASE_GRACE)
+                .await
+            {
+                Ok(Some(lease)) => {
+                    return Ok(Some(DelegationLease {
+                        held: Some((root, delegation_id.to_string(), lease)),
+                    }));
+                }
+                // Another live process runs it.
+                Ok(None) => return Ok(None),
+                Err(error)
+                    if matches!(
+                        error.kind(),
+                        ErrorKind::InvalidInput | ErrorKind::Unsupported
+                    ) =>
+                {
+                    debug!("delegation {delegation_id} runs without a lease: {error}");
+                    return Ok(Some(DelegationLease { held: None }));
+                }
+                Err(error) if attempt < DELEGATION_LEASE_ATTEMPTS => {
+                    debug!("lease of delegation {delegation_id}, attempt {attempt}: {error}");
+                    attempt += 1;
+                    tokio::time::sleep(DELEGATION_LEASE_RETRY).await;
+                }
+                Err(error) => return Err(error),
             }
         }
     }
@@ -843,7 +887,18 @@ impl DelegationOrchestrator {
         // another profile's listener never holds it, so it cannot make the
         // owner give up the request (DEV-35). It outlives the listener's own
         // `fail_delegation` calls; a started run takes it along.
-        let lease = Self::take_delegation_lease(delegator, &delegation.public_id).await?;
+        let lease = match Self::take_delegation_lease(delegator, &delegation.public_id).await {
+            Ok(lease) => lease?,
+            Err(error) => {
+                self.fail_unclaimed_delegation(
+                    delegation,
+                    session_id,
+                    &format!("Failed to take the delegation's lease before execution: {error}"),
+                )
+                .await;
+                return None;
+            }
+        };
         match self.claim_delegation(&delegation.public_id).await {
             Ok(DelegationClaim::Claimed) => {}
             Ok(DelegationClaim::AlreadyClaimed) => {
@@ -1237,8 +1292,7 @@ impl DelegationOrchestrator {
         // judged: a `requested` one is on its way to the listener and the
         // claim must find it open (DEV-31), and a `running` one may belong to
         // a process that holds no delegation lease, because its version has
-        // none or the lease could not be taken (DEV-42). The lease is only
-        // looked at, and released at once.
+        // none (DEV-42). The lease is only looked at, and released at once.
         match root.acquire(parent_session_id).await {
             Ok(Some(lease)) => drop(lease),
             Ok(None) => return,
@@ -1370,7 +1424,8 @@ impl DelegationOrchestrator {
 
     /// Marks the child session of a closed delegation resolved, as every
     /// other ending does. A remote owner is not waited for: it must not hold
-    /// up the load of the parent.
+    /// up the load of the parent. The user sees the closed delegation
+    /// meanwhile, so a child reopened by then stays open.
     async fn resolve_exited_child(&self, delegation: &Delegation, child_session_id: &str) {
         let Some(root) = self.root.upgrade() else {
             return;
@@ -1391,8 +1446,14 @@ impl DelegationOrchestrator {
         let delegation_id = delegation.public_id.clone();
         let remote = matches!(target, MemberAgent::Remote(_));
         let resolve = async move {
-            resolve_terminal_delegate_attempt(&root, &target, &child_session_id, &delegation_id)
-                .await;
+            resolve_terminal_delegate_attempt(
+                &root,
+                &target,
+                &child_session_id,
+                &delegation_id,
+                true,
+            )
+            .await;
         };
         if remote {
             tokio::spawn(resolve.in_current_span());
@@ -1985,6 +2046,11 @@ async fn complete_delegation(
     .await
     {
         ctx.progress.resolve(delegation_id).await;
+    } else {
+        warn!(
+            "delegation {delegation_id} finished, but its result was not recorded: it was \
+             already ended elsewhere, or its end could not be written"
+        );
     }
 }
 
@@ -3886,11 +3952,14 @@ async fn persist_delegate_runtime_binding(
         .await
 }
 
+/// Marks a delegate's session resolved at its owner; with `unless_reopened`
+/// not when it was explicitly reopened.
 async fn resolve_terminal_delegate_attempt(
     root: &querymt_agent_kernel::agent::AgentRuntime,
     target: &MemberAgent,
     child_session_id: &str,
     delegation_id: &str,
+    unless_reopened: bool,
 ) {
     // Resolution marks the one-shot attempt as finished, not as successful
     // execution. A remote owner that does not answer in time leaves the child
@@ -3903,6 +3972,7 @@ async fn resolve_terminal_delegate_attempt(
             querymt_agent_kernel::session::lifecycle::SessionLifecyclePatch {
                 resolved: Some(true),
                 archived: None,
+                unless_reopened,
             },
         ),
     )
@@ -4785,6 +4855,7 @@ mod tests {
                 &querymt_agent_kernel::session::lifecycle::SessionLifecyclePatch {
                     resolved: Some(false),
                     archived: Some(true),
+                    ..Default::default()
                 },
             )
             .await

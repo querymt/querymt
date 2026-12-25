@@ -608,8 +608,10 @@ The final status of a delegation and its terminal event are one database
 transaction, for every way a delegation can end, so neither is ever recorded
 without the other. The child session is resolved right after it, once. If the
 process is killed in that instant the child stays open; resolve it by hand. A
-load never resolves the child of a delegation that already ended, so a child you
-reopened stays open.
+load never resolves the child of a delegation that already ended, and the
+resolution of a closed delegation's child skips one you reopened meanwhile, so a
+child you reopened stays open. (A remote owner running an earlier version does
+not make that check.)
 
 **Upgrading.** Earlier versions wrote the status and the event separately. The
 upgrade of the session database records the missing event of each delegation
@@ -623,8 +625,12 @@ listener has checked that the request belongs to its profile and has taken the
 lease. A `requested` delegation whose parent's run has already ended, but whose
 request the listener has not accepted yet, can be closed by a load of the parent
 in another process.
-If the lease file cannot be taken at all (an I/O error, logged as a warning),
-the delegation runs without it and only the two run leases protect it.
+
+If the lease file cannot be taken because of an I/O error, also after a few
+attempts, the delegation ends `failed` with that error before it starts: run
+without its lease, it could be closed by a load in another process and its
+result lost. On a file system without file locks no process can take a lease, so
+delegations run without one and no load closes them.
 
 ## Verification
 

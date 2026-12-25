@@ -278,30 +278,35 @@ async fn reopen(h: &TestHarness, child: &str) {
             &querymt_agent_kernel::session::lifecycle::SessionLifecyclePatch {
                 resolved: Some(false),
                 archived: None,
+                ..Default::default()
             },
         )
         .await
         .expect("reopen the child");
 }
 
-/// Like every other ending, the closure marks the child session resolved,
-/// once: a later load leaves a child the user reopened alone.
-#[tokio::test]
-async fn closure_resolves_the_child_session_once() {
-    let h = TestHarness::new_on_disk(DelegateBehavior::AlwaysOk, true).await;
-    let (d, worktree) = coder_done(&h).await;
-    h.orchestrator.wait_until_idle().await;
-    let child = worktree.ownership.owner_session_id.expect("owner");
-    reopen(&h, &child).await;
-    // An exited process left it running: no terminal event either.
-    let (open, _) = left_by_exited_process(&h, DelegationIsolation::Shared, None, false).await;
+/// A delegation an exited process left running, with a stored child session
+/// nobody has resolved or reopened yet.
+async fn left_with_a_stored_child(h: &TestHarness) -> (Delegation, String) {
+    let child = h
+        .storage
+        .create_session(
+            None,
+            None,
+            Some(h.parent_session_id().to_owned()),
+            Some(ForkOrigin::Delegation),
+        )
+        .await
+        .expect("child session")
+        .public_id;
+    let (open, _) = left_by_exited_process(h, DelegationIsolation::Shared, None, false).await;
     journal(
-        &h,
+        h,
         h.parent_session_id(),
         AgentEventKind::SessionForked {
             parent_session_id: h.parent_session_id().to_owned(),
             child_session_id: child.clone(),
-            target_agent_id: d.target_agent_id.clone(),
+            target_agent_id: open.target_agent_id.clone(),
             origin: ForkOrigin::Delegation,
             fork_point_type: ForkPointType::ProgressEntry,
             fork_point_ref: open.public_id.clone(),
@@ -311,6 +316,28 @@ async fn closure_resolves_the_child_session_once() {
         },
     )
     .await;
+    (open, child)
+}
+
+/// The closure's resolution can reach the child's owner after the user
+/// reopened the child: the reopen wins.
+#[tokio::test]
+async fn closure_does_not_undo_a_reopen() {
+    let h = TestHarness::new_on_disk(DelegateBehavior::AlwaysOk, false).await;
+    let (open, child) = left_with_a_stored_child(&h).await;
+    reopen(&h, &child).await;
+
+    load(&h).await;
+    assert_eq!(status(&h, &open.public_id).await, DelegationStatus::Failed);
+    assert!(!h.session_lifecycle(&child).await.resolved);
+}
+
+/// Like every other ending, the closure marks the child session resolved,
+/// once: a later load leaves a child the user reopened alone.
+#[tokio::test]
+async fn closure_resolves_the_child_session_once() {
+    let h = TestHarness::new_on_disk(DelegateBehavior::AlwaysOk, false).await;
+    let (open, child) = left_with_a_stored_child(&h).await;
 
     load(&h).await;
     assert_eq!(status(&h, &open.public_id).await, DelegationStatus::Failed);
@@ -360,6 +387,84 @@ async fn shutdown_reports_the_delegation_it_cuts_off() {
         DelegationStatus::Cancelled
     );
     std::fs::write(&release, b"").expect("open the gate");
+}
+
+/// The worktree a cut-off delegation took over by handoff is registered under
+/// the delegation that created it: shutdown's report still names it.
+#[tokio::test]
+async fn shutdown_names_the_worktree_a_delegation_continued() {
+    let gate = tempfile::TempDir::new().expect("gate directory");
+    let (entered, release) = (gate.path().join("entered"), gate.path().join("release"));
+    // Open for the first delegate, closed for its successor.
+    std::fs::write(&release, b"").expect("open the gate");
+    let h = TestHarness::new_on_disk(
+        DelegateBehavior::SessionStartGate {
+            entered: entered.clone(),
+            release: release.clone(),
+        },
+        true,
+    )
+    .await;
+    let (d1, worktree) = coder_done(&h).await;
+    h.orchestrator.wait_until_idle().await;
+    std::fs::remove_file(&release).expect("close the gate");
+    std::fs::remove_file(&entered).expect("the first delegate passed the gate");
+
+    let parent = h.parent_session_id().to_owned();
+    let (d2, _events) = request(
+        &h,
+        &parent,
+        "agent",
+        DelegationIsolation::Isolated,
+        Some(&d1.public_id),
+    )
+    .await;
+    tokio::time::timeout(WAIT, async {
+        while !entered.exists() {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await
+    .expect("the successor's session is being created");
+
+    h.orchestrator.cancel_active_delegations().await;
+    let events = terminals(&h, &d2.public_id).await;
+    std::fs::write(&release, b"").expect("open the gate");
+    let [
+        AgentEventKind::DelegationCancelled {
+            reason: Some(reason),
+            ..
+        },
+    ] = events.as_slice()
+    else {
+        panic!("{events:?}");
+    };
+    assert!(reason.contains("shut down"), "{reason}");
+    assert!(reason.contains(&worktree.id.to_string()), "{reason}");
+}
+
+/// A delegation whose lease cannot be taken is failed before it is claimed:
+/// run without one, another process could close it and lose its result.
+#[tokio::test]
+async fn delegation_without_an_obtainable_lease_does_not_run() {
+    let h = TestHarness::new_on_disk(DelegateBehavior::AlwaysOk, false).await;
+    // A file where the lease directory belongs: every attempt is an I/O error.
+    let leases = delegation_leases(&h);
+    std::fs::create_dir_all(leases.parent().expect("run lease root")).expect("run lease root");
+    std::fs::write(&leases, b"").expect("block the lease directory");
+
+    let parent = h.parent_session_id().to_owned();
+    let (delegation, mut events) =
+        request(&h, &parent, "agent", DelegationIsolation::Shared, None).await;
+    let terminal = wait_terminal(&mut events, &delegation.public_id).await;
+    let crate::handoff_tests::Terminal::Failed(error) = terminal else {
+        panic!("the delegation must not run");
+    };
+    assert!(error.contains("lease"), "{error}");
+    assert_eq!(
+        status(&h, &delegation.public_id).await,
+        DelegationStatus::Failed
+    );
 }
 
 /// The common case: an isolated delegation without `handoff_from` created
@@ -529,8 +634,7 @@ async fn delegation_lease_held_by_another_process_is_left_alone() {
 
 /// DEV-31, DEV-42: while its parent's run lives, a `requested` delegation is
 /// on its way to the listener, and a `running` one may belong to a process
-/// that holds no delegation lease (an older version, or a lease it could not
-/// take).
+/// that holds no delegation lease (an older version).
 #[tokio::test]
 async fn delegation_of_a_live_parent_run_is_left_alone() {
     for open in [DelegationStatus::Requested, DelegationStatus::Running] {

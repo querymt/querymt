@@ -1365,10 +1365,6 @@ pub(super) async fn transition_call_llm(
                         emit_thinking_part!(part_id, thinking_delta);
                     }
                     if $reset_timer {
-                        #[expect(
-                            clippy::allow_attributes,
-                            reason = "fires in some build configs only"
-                        )]
                         #[allow(
                             unused_assignments,
                             reason = "overwritten before read on some paths"

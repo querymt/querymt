@@ -819,6 +819,10 @@ With `after_integration = true`, a successful acceptance or merge (`merged`, `al
 - **WHEN** `after_integration = true` and a result is accepted with `after_accept = "keep"`
 - **THEN** its workspace stays `ready` and the summary does not count it; with `archive` or `remove`, that follow-up alone decides its state
 
+#### Scenario: Refs of another storage root are left alone
+- **WHEN** `after_integration = true`, a result is accepted, and a workspace created under another profile's storage root was removed longer ago than this profile's `retain_refs_days`
+- **THEN** its refs and branch are kept
+
 #### Scenario: Collection is off by default
 - **WHEN** `after_integration` is not set and a result is accepted
 - **THEN** no workspace other than the accepted one is archived or removed

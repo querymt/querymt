@@ -323,14 +323,19 @@ impl ToolTrait for AcceptDelegationResultTool {
                             .registry()
                             .get_workspace_by_delegation(delegation_id)
                             .await;
-                        match (accepted, crate::worktree::resolve_repository(cwd)) {
-                            (Err(err), _) => Some(format!("Collection failed: {err}.")),
-                            (_, Err(err)) => Some(format!("Collection failed: {err}.")),
-                            (Ok(accepted), Ok(repository)) => {
+                        match accepted {
+                            Err(err) => Some(format!("Collection failed: {err}.")),
+                            // Integrated, so it was found a moment ago.
+                            Ok(None) => Some(format!(
+                                "Collection failed: delegation {delegation_id} has no worktree."
+                            )),
+                            // Only a checkout of its own repository takes the
+                            // result, so this is the target's repository too.
+                            Ok(Some(accepted)) => {
                                 ops.collect_after_integration(
                                     &*host,
-                                    &repository.identity.common_dir,
-                                    accepted.as_ref().map(|r| r.id.as_str()),
+                                    &accepted.repository.common_dir,
+                                    Some(accepted.id.as_str()),
                                 )
                                 .await
                             }

@@ -445,9 +445,6 @@ mod tests {
     #[test]
     fn chat_request_includes_kimi_agent_headers() {
         let provider = test_provider();
-        let mut parser = provider
-            .chat_stream_parser(serde_json::Value::Null)
-            .expect("stream parser should initialize");
 
         let messages = vec![ChatMessage::user().text("hello").build()];
         let request = provider
@@ -555,9 +552,6 @@ mod tests {
     #[test]
     fn chat_request_injects_reasoning_content_for_assistant_tool_calls() {
         let provider = test_provider();
-        let mut parser = provider
-            .chat_stream_parser(serde_json::Value::Null)
-            .expect("stream parser should initialize");
         let messages = vec![
             ChatMessage::user().text("run tool").build(),
             ChatMessage::assistant()
@@ -595,9 +589,6 @@ mod tests {
     #[test]
     fn chat_request_omits_reasoning_content_when_no_thinking() {
         let provider = test_provider();
-        let mut parser = provider
-            .chat_stream_parser(serde_json::Value::Null)
-            .expect("stream parser should initialize");
         let messages = vec![
             ChatMessage::user().text("run tool").build(),
             ChatMessage::assistant()
@@ -636,9 +627,6 @@ mod tests {
     #[test]
     fn reasoning_content_matches_by_tool_call_id_not_position() {
         let provider = test_provider();
-        let mut parser = provider
-            .chat_stream_parser(serde_json::Value::Null)
-            .expect("stream parser should initialize");
         let messages = vec![
             ChatMessage::user().text("first").build(),
             ChatMessage::assistant()
@@ -682,9 +670,6 @@ mod tests {
     fn supports_streaming_defaults_to_false() {
         // Default (stream: None) → no streaming
         let provider = test_provider();
-        let mut parser = provider
-            .chat_stream_parser(serde_json::Value::Null)
-            .expect("stream parser should initialize");
         assert!(!provider.capabilities().streaming);
 
         // Explicit stream: true → streaming enabled
@@ -710,9 +695,6 @@ mod tests {
     fn stream_config_defaults_to_false_in_request() {
         // When stream is omitted, the request body should have stream: false
         let provider = test_provider();
-        let mut parser = provider
-            .chat_stream_parser(serde_json::Value::Null)
-            .expect("stream parser should initialize");
         let messages = vec![ChatMessage::user().text("hi").build()];
         let request = provider
             .prepare_chat_request(&ChatCall::new(&messages).maybe_tools(None), false)

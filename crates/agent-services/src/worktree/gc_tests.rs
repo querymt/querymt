@@ -1109,6 +1109,78 @@ async fn outer_storage_root_alone_leaves_the_nested_roots_checkouts() {
     assert!(foreign.checkout_path.is_dir());
 }
 
+/// A collection after an integration does not expire the refs of a removed
+/// workspace another profile's root created: that profile may keep them
+/// longer. A requested collection does.
+#[tokio::test]
+async fn collection_after_an_integration_leaves_foreign_refs() {
+    let w = world().await;
+    let (other, _root) = service_on_another_root(&w);
+    let foreign = integrated_under(&w, &other).await;
+    let target = WorkspaceTarget::Workspace(foreign.id.to_string());
+    other.remove(&w.host, &target, true).await.unwrap();
+    w.age(&foreign, 40).await;
+    let automatic = WorktreeOps::new(Arc::new(
+        WorkspaceService::new(
+            w.faults.clone(),
+            w.ops.service().registry().clone(),
+            w.ops.service().storage_root(),
+        )
+        .with_gc_settings(WorkspaceGcSettings {
+            after_integration: true,
+            retain_refs_days: 30,
+        }),
+    ));
+    let common_dir = &w.record.repository.common_dir;
+    let refs = format!("refs/qmt/results/{}", foreign.id);
+    let before = w.src(&["for-each-ref", &refs]).await;
+    assert!(!before.is_empty());
+
+    automatic
+        .collect_after_integration(&w.host, common_dir, None)
+        .await
+        .expect("the collection runs");
+    assert_eq!(w.src(&["for-each-ref", &refs]).await, before);
+
+    let report = w.gc(false).await;
+    let entry = World::entry(&report, &foreign);
+    assert_eq!(entry.action, WorktreeGcAction::RefsPruned, "{entry:?}");
+    assert_eq!(w.src(&["for-each-ref", &refs]).await, "");
+}
+
+/// Removal by id through a service on another root would check the wrong
+/// activity lease: an unowned checkout in use under its own root stays.
+#[tokio::test]
+async fn removal_through_another_root_is_refused() {
+    let w = world().await;
+    let nested_root = w.ops.service().storage_root().join("profile");
+    let nested = WorktreeOps::new(Arc::new(WorkspaceService::new(
+        w.faults.clone(),
+        w.ops.service().registry().clone(),
+        &nested_root,
+    )));
+    let foreign = integrated_under(&w, &nested).await;
+    let target = WorkspaceTarget::Workspace(foreign.id.to_string());
+    let lease = crate::worktree::gate::CheckoutActivityLease::acquire(
+        &nested_root,
+        &foreign.checkout_path,
+        false,
+    )
+    .unwrap();
+
+    let refused = w.ops.remove(&w.host, &target, true).await.unwrap_err();
+    assert_eq!(refused.code(), "storage_root_mismatch", "{refused}");
+    assert!(foreign.checkout_path.is_dir());
+    assert_eq!(
+        w.record_of(&foreign).await.lifecycle,
+        WorkspaceLifecycle::Ready
+    );
+
+    drop(lease);
+    nested.remove(&w.host, &target, true).await.unwrap();
+    assert!(!foreign.checkout_path.exists());
+}
+
 #[tokio::test]
 async fn missing_checkout_under_another_root_is_reconciled() {
     let w = world().await;

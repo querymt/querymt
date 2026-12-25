@@ -649,8 +649,8 @@ impl WorktreeExtension {
     ///
     /// - a session: the service of the runtime hosting it, which is the one
     ///   its `/worktree` catalog entry was advertised from;
-    /// - a workspace: its owner's, else the service whose storage root holds
-    ///   the checkout;
+    /// - a workspace: its owner's, else the service whose storage root created
+    ///   the checkout, else the first (enough to read the record);
     /// - nothing (listing): the first service, in [`Self::workspace_services`]
     ///   order.
     ///
@@ -725,12 +725,16 @@ impl WorktreeExtension {
             return Ok(Some(service));
         }
         let services = Self::workspace_services(runtime).await;
-        let holding_checkout = record.as_ref().and_then(|record| {
-            services
-                .iter()
-                .find(|service| record.checkout_path.starts_with(service.storage_root()))
+        let creator = record.as_ref().and_then(|record| {
+            querymt_agent_services::worktree::gc::route_by_creating_root(
+                &services,
+                |service| service.storage_root(),
+                &record.checkout_path,
+            )
         });
-        Ok(holding_checkout.or(services.first()).cloned())
+        // No creator: any service can read the shared registry; an operation
+        // that needs the checkout's lease refuses.
+        Ok(creator.or(services.first()).cloned())
     }
 
     /// Create a session with its own managed worktree, in the runtime that
@@ -1353,7 +1357,6 @@ macro_rules! served {
 
         async fn $serve(_: &$ext, cx: CallCx<'_>, params: RawParams) -> Result<RawReply, Error> {
             let $h = cx.runtime();
-            #[expect(clippy::allow_attributes, reason = "fires in some build configs only")]
             #[allow(unused_variables, reason = "unused in some build configs")]
             let $req = params.into_request($name);
             $call.await.map(RawReply::from)

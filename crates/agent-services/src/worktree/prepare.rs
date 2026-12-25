@@ -28,6 +28,8 @@ use crate::worktree::repo_ops::{
 use gix::bstr::{BStr, BString, ByteSlice};
 use gix::hash::ObjectId;
 use gix::index::entry::Mode;
+use gix::objs::commit::MessageRef;
+use gix::objs::commit::message::BodyRef;
 
 /// Preflight, delta and merge for `request`; see the module docs.
 pub(crate) fn prepare_blocking(request: &PrepareRequest) -> WorktreeResult<PrepareOutcome> {
@@ -435,24 +437,25 @@ fn plan_chain(
 }
 
 /// `message` with `trailers` appended. When the message already ends with a
-/// trailer block (a last paragraph, after the subject, of `Token: value`
-/// lines such as `Signed-off-by:`), the trailers join that block, so Git
-/// still reads the original ones; otherwise a blank line separates them.
+/// trailer block as Git defines it (after the subject; folded values and
+/// `cherry-pick -x` lines included), the trailers join that block, so Git
+/// still reads the original ones; otherwise a blank line separates them. Only
+/// blank lines at the end of `message` are dropped.
 fn with_trailers(message: &BStr, trailers: &str) -> BString {
-    let body = message.trim_ascii_end();
-    let is_trailer = |line: &[u8]| {
-        line.split_once_str(": ").is_some_and(|(token, _)| {
-            !token.is_empty()
-                && token
-                    .iter()
-                    .all(|c| c.is_ascii_alphanumeric() || *c == b'-')
-        })
-    };
-    let ends_in_trailers = body
-        .rsplit_once_str("\n\n")
-        .is_some_and(|(_, last)| last.lines().all(is_trailer));
+    let text_end = message.trim_ascii_end().len();
+    if text_end == 0 {
+        return trailers.into();
+    }
+    // The last line that is not blank, whole: its trailing whitespace stays.
+    let end = message[text_end..]
+        .find_byte(b'\n')
+        .map_or(message.len(), |newline| text_end + newline);
+    let kept = &message[..end];
+    let ends_in_trailers = MessageRef::from_bytes(kept)
+        .body
+        .is_some_and(|body| BodyRef::from_bytes(body).without_trailer().len() < body.len());
     let separator = if ends_in_trailers { "\n" } else { "\n\n" };
-    let mut out = BString::from(body);
+    let mut out = BString::from(kept);
     out.extend_from_slice(separator.as_bytes());
     out.extend_from_slice(trailers.as_bytes());
     out
@@ -795,6 +798,43 @@ mod tests {
             with_trailers(BStr::new("fix\n\nsee the notes below\n"), ours),
             "fix\n\nsee the notes below\n\nQueryMT-Result: r\n"
         );
+    }
+
+    /// What Git accepts in a trailer block besides plain `Token: value`
+    /// lines keeps the block together too.
+    #[test]
+    fn kept_commit_trailers_join_every_block_git_reads() {
+        let ours = "QueryMT-Result: r\n";
+        for block in [
+            "fix\n\nSigned-off-by: A <a@x>\n(cherry picked from commit 0123abc)\n",
+            "fix\n\nbody\n\nSigned-off-by: A <a@x>\nReviewed-by: B\n  <b@x>\n",
+            "fix\r\n\r\nSigned-off-by: A <a@x>\r\n",
+        ] {
+            assert_eq!(
+                with_trailers(BStr::new(block), ours),
+                format!("{block}{ours}"),
+                "{block:?}"
+            );
+        }
+    }
+
+    /// Only blank lines at the end go; a message without text is just the
+    /// trailers.
+    #[test]
+    fn trailers_keep_the_bytes_of_the_message() {
+        let ours = "QueryMT-Result: r\n";
+        for (message, expected) in [
+            ("a\n\n\nb  \n\n \n", "a\n\n\nb  \n\nQueryMT-Result: r\n"),
+            ("a", "a\n\nQueryMT-Result: r\n"),
+            ("", "QueryMT-Result: r\n"),
+            (" \n\n", "QueryMT-Result: r\n"),
+        ] {
+            assert_eq!(
+                with_trailers(BStr::new(message), ours),
+                expected,
+                "{message:?}"
+            );
+        }
     }
 
     #[test]

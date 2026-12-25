@@ -5314,6 +5314,7 @@ async fn session_lifecycle_storage_defaults_patches_and_cascades() {
     let resolved_patch = SessionLifecyclePatch {
         resolved: Some(true),
         archived: None,
+        ..Default::default()
     };
     let resolved = store
         .patch_session_lifecycle(&session.public_id, &resolved_patch)
@@ -5332,6 +5333,7 @@ async fn session_lifecycle_storage_defaults_patches_and_cascades() {
             &SessionLifecyclePatch {
                 resolved: None,
                 archived: Some(true),
+                ..Default::default()
             },
         )
         .await
@@ -5342,6 +5344,7 @@ async fn session_lifecycle_storage_defaults_patches_and_cascades() {
             &SessionLifecyclePatch {
                 resolved: Some(false),
                 archived: None,
+                ..Default::default()
             },
         )
         .await
@@ -5350,6 +5353,40 @@ async fn session_lifecycle_storage_defaults_patches_and_cascades() {
     assert_eq!(reopened.resolved_at, None);
     assert!(reopened.archived);
     assert_eq!(reopened.archived_at, archived.archived_at);
+
+    // A late resolution leaves a reopened session open, and resolves one
+    // nobody decided about.
+    let late = SessionLifecyclePatch {
+        resolved: Some(true),
+        archived: None,
+        unless_reopened: true,
+    };
+    let other = store.create_session(None, None, None, None).await.unwrap();
+    let undecided = store
+        .patch_session_lifecycle(&other.public_id, &late)
+        .await
+        .unwrap();
+    assert!(undecided.resolved);
+    let again = store
+        .patch_session_lifecycle(&other.public_id, &late)
+        .await
+        .unwrap();
+    assert_eq!(again.resolved_at, undecided.resolved_at);
+    store
+        .patch_session_lifecycle(
+            &other.public_id,
+            &SessionLifecyclePatch {
+                resolved: Some(false),
+                ..Default::default()
+            },
+        )
+        .await
+        .unwrap();
+    let kept_open = store
+        .patch_session_lifecycle(&other.public_id, &late)
+        .await
+        .unwrap();
+    assert!(!kept_open.resolved);
     assert_eq!(
         store
             .get_session(&session.public_id)
@@ -5500,6 +5537,7 @@ async fn session_lifecycle_state_survives_reopening_storage() {
                 &SessionLifecyclePatch {
                     resolved: Some(true),
                     archived: Some(true),
+                    ..Default::default()
                 },
             )
             .await
@@ -5593,6 +5631,7 @@ async fn lifecycle_filters_apply_before_pages_counts_and_activity() {
             &SessionLifecyclePatch {
                 resolved: None,
                 archived: Some(true),
+                ..Default::default()
             },
         )
         .await
@@ -5603,6 +5642,7 @@ async fn lifecycle_filters_apply_before_pages_counts_and_activity() {
             &SessionLifecyclePatch {
                 resolved: Some(true),
                 archived: None,
+                ..Default::default()
             },
         )
         .await
@@ -5613,6 +5653,7 @@ async fn lifecycle_filters_apply_before_pages_counts_and_activity() {
             &SessionLifecyclePatch {
                 resolved: None,
                 archived: Some(true),
+                ..Default::default()
             },
         )
         .await
@@ -5623,6 +5664,7 @@ async fn lifecycle_filters_apply_before_pages_counts_and_activity() {
             &SessionLifecyclePatch {
                 resolved: Some(true),
                 archived: None,
+                ..Default::default()
             },
         )
         .await

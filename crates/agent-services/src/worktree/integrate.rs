@@ -492,6 +492,12 @@ pub(crate) fn stop_outcome(stop: Stop) -> WorktreeResult<IntegrationOutcome> {
     }
 }
 
+/// `text` in lower case when it can name a commit: at least 7 hex digits.
+fn commit_prefix(text: &str) -> Option<String> {
+    (text.len() >= 7 && text.bytes().all(|b| b.is_ascii_hexdigit()))
+        .then(|| text.to_ascii_lowercase())
+}
+
 fn same_checkout(a: &Path, b: &Path) -> bool {
     match (std::fs::canonicalize(a), std::fs::canonicalize(b)) {
         (Ok(a), Ok(b)) => a == b,
@@ -515,8 +521,7 @@ impl WorkspaceService {
                 ),
             );
         }
-        let wanted = request.result_commit.to_ascii_lowercase();
-        if wanted.len() < 7 || !wanted.bytes().all(|b| b.is_ascii_hexdigit()) {
+        if commit_prefix(request.result_commit).is_none() {
             return refused(
                 "invalid_result_commit",
                 "result_commit must be the reviewed commit id (at least 7 hex digits)",
@@ -684,9 +689,6 @@ impl WorkspaceService {
         })
     }
 
-    /// Find the retained result of `record` that `prefix` names: `Ok(None)`
-    /// when `prefix` is not a hex prefix of at least 7 digits or matches no
-    /// retained result, a refusal when it matches several.
     /// The delegation whose completion published the retained result of
     /// `delegation_id`'s workspace matching `result_commit` (full id or a
     /// prefix of at least 7 hex digits). `None` when no single result
@@ -701,10 +703,6 @@ impl WorkspaceService {
         delegation_id: &str,
         result_commit: &str,
     ) -> WorktreeResult<Option<String>> {
-        let wanted = result_commit.to_ascii_lowercase();
-        if wanted.len() < 7 || !wanted.bytes().all(|b| b.is_ascii_hexdigit()) {
-            return Ok(None);
-        }
         let Some(record) = self
             .registry()
             .get_workspace_by_delegation(delegation_id)
@@ -712,33 +710,17 @@ impl WorkspaceService {
         else {
             return Ok(None);
         };
-        let results = self.registry().list_results(&record.id).await?;
-        let matching: Vec<_> = results
-            .iter()
-            .filter(|r| {
-                r.result_commit
-                    .as_deref()
-                    .is_some_and(|c| c.starts_with(&wanted))
-            })
-            .collect();
+        let matching = self.matching_results(&record, result_commit).await?;
         // One commit, one publisher: anything else is left to the
         // acceptance's own matching and refusals.
-        let mut commits: Vec<_> = matching
-            .iter()
-            .filter_map(|r| r.result_commit.as_deref())
-            .collect();
-        commits.sort_unstable();
-        commits.dedup();
-        let mut publishers: Vec<_> = matching
-            .iter()
-            .map(|r| r.delegation_id.as_deref())
-            .collect();
-        publishers.sort_unstable();
-        publishers.dedup();
-        Ok(match (commits.as_slice(), publishers.as_slice()) {
-            ([_], [Some(publisher)]) => Some((*publisher).to_owned()),
-            _ => None,
-        })
+        Ok(matching
+            .first()
+            .filter(|first| {
+                matching.iter().all(|r| {
+                    r.result_commit == first.result_commit && r.delegation_id == first.delegation_id
+                })
+            })
+            .and_then(|first| first.delegation_id.clone()))
     }
 
     /// What accepting `result_commit` of `delegation_id` would integrate,
@@ -756,10 +738,6 @@ impl WorkspaceService {
         result_commit: &str,
         requesting_session_id: &str,
     ) -> WorktreeResult<Option<crate::worktree::ResultReview>> {
-        let wanted = result_commit.to_ascii_lowercase();
-        if wanted.len() < 7 || !wanted.bytes().all(|b| b.is_ascii_hexdigit()) {
-            return Ok(None);
-        }
         let Some(record) = self
             .registry()
             .get_workspace_by_delegation(delegation_id)
@@ -770,15 +748,7 @@ impl WorkspaceService {
         if record.ownership.parent_session_id.as_deref() != Some(requesting_session_id) {
             return Ok(None);
         }
-        let results = self.registry().list_results(&record.id).await?;
-        let matching: Vec<_> = results
-            .iter()
-            .filter(|r| {
-                r.result_commit
-                    .as_deref()
-                    .is_some_and(|c| c.starts_with(&wanted))
-            })
-            .collect();
+        let matching = self.matching_results(&record, result_commit).await?;
         let Some(first) = matching.first() else {
             return Ok(None);
         };
@@ -791,24 +761,18 @@ impl WorkspaceService {
         self.review_result(&record, first).await.map(Some)
     }
 
+    /// Find the retained result of `record` that `prefix` names: `Ok(None)`
+    /// when `prefix` is not a hex prefix of at least 7 digits or matches no
+    /// retained result, a refusal when it matches several.
     pub(crate) async fn match_result(
         &self,
         record: &WorkspaceRecord,
         prefix: &str,
     ) -> Result<Option<String>, Stop> {
-        let wanted = prefix.to_ascii_lowercase();
-        if wanted.len() < 7 || !wanted.bytes().all(|b| b.is_ascii_hexdigit()) {
-            return Ok(None);
-        }
-        let results = self
-            .registry()
-            .list_results(&record.id)
-            .await
-            .map_err(WorktreeError::from)?;
+        let results = self.matching_results(record, prefix).await?;
         let mut matching: Vec<&str> = results
             .iter()
             .filter_map(|r| r.result_commit.as_deref())
-            .filter(|c| c.starts_with(&wanted))
             .collect();
         matching.sort_unstable();
         matching.dedup();
@@ -822,6 +786,25 @@ impl WorkspaceService {
             ));
         }
         Ok(matching.first().map(|c| c.to_string()))
+    }
+
+    /// The retained results of `record` whose commit starts with `prefix`;
+    /// none when `prefix` is not a [`commit_prefix`].
+    async fn matching_results(
+        &self,
+        record: &WorkspaceRecord,
+        prefix: &str,
+    ) -> WorktreeResult<Vec<crate::worktree::ResultProvenance>> {
+        let Some(wanted) = commit_prefix(prefix) else {
+            return Ok(Vec::new());
+        };
+        let mut results = self.registry().list_results(&record.id).await?;
+        results.retain(|r| {
+            r.result_commit
+                .as_deref()
+                .is_some_and(|c| c.starts_with(&wanted))
+        });
+        Ok(results)
     }
 
     /// Run the integration transaction for `plan`, serialized on `gate` when
