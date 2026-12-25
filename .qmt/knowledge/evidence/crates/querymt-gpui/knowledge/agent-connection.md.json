@@ -57,7 +57,7 @@
     },
     "row:crates/querymt-gpui/src/store/hub.rs": {
       "dependencies": {
-        "crates/querymt-gpui/src/store/hub.rs": "sha256-v1:4f8701cce0effbd66d7ed5e9ea424cba3d702f58842c1ee1ed31a8cb426f141b"
+        "crates/querymt-gpui/src/store/hub.rs": "sha256-v1:f76374f5eb9be89f9abc95856b0c93346589449aafab3022d66ffe2a5980885a"
       },
       "text": "sha256-v1:22a4797e03cafe03593d651017670b81d967dc47d35d4509cadf615cf17fd9b6"
     },
@@ -69,7 +69,7 @@
     },
     "row:crates/querymt-gpui/src/store/launch.rs": {
       "dependencies": {
-        "crates/querymt-gpui/src/store/launch.rs": "sha256-v1:f1cf1d5c6faa81c3b4c31c33fc775b804ffa40d74e2cbc7f6ccfdb3fc8444a1f"
+        "crates/querymt-gpui/src/store/launch.rs": "sha256-v1:0df07e2a873a971e2ba2039925d8c95359f6cf706133966223c19486d931443b"
       },
       "text": "sha256-v1:035a87242ba47eb35b89d1b4f9fb876a9d6b94deadf0e736efaebf10ee0728a2"
     },
@@ -153,9 +153,9 @@
     },
     "row:crates/querymt-gpui/src/store/prefs.rs": {
       "dependencies": {
-        "crates/querymt-gpui/src/store/prefs.rs": "sha256-v1:ff8140f4b3e664262c99233ccb3aaca1d9821976102e4e43ac3f2b8f8d74b73b"
+        "crates/querymt-gpui/src/store/prefs.rs": "sha256-v1:6c1ecdb0a1a3ae820511626f4bebfd98b679df6e778ffac8b61d1d4df9694107"
       },
-      "text": "sha256-v1:a66029067ae76ccca945c0c027db3e2e2ac0fb5840dc780e83ca040a3c641ca6"
+      "text": "sha256-v1:fcd9c330fb144a03c5b912012607f75a7133e9c9b2c260841ceed42fa668ba5a"
     },
     "row:crates/querymt-gpui/src/store/recipes.rs": {
       "dependencies": {
@@ -279,7 +279,7 @@
         "crates/querymt-gpui/src/store/connection.rs#AgentsStore::on_incoming": "symbol-v1:3f4cb3ad2bff0c81",
         "crates/querymt-gpui/src/transport.rs": "sha256-v1:0f532904c06529f79390c8a18b30d1c807209104d23561668b62be3e40f53105"
       },
-      "text": "sha256-v1:0c971512bb6dd545d5b2870c5f9216be035922da432cfa8c8e5980edf316f786"
+      "text": "sha256-v1:cc9a998ced08770fcc4daa22e7b5a9d229d15d7272e6e4eaa497e648e67d8c1c"
     },
     "section:[\"Agent connections, RPC routing and the store\",\"Generations\"]": {
       "dependencies": {
