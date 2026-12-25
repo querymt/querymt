@@ -72,99 +72,189 @@ pub fn flush_saves() {
     writer::flush();
 }
 
-/// Saves on a thread of their own: the UI thread only queues the state. It
+/// Saves on a thread of their own: the UI thread only leaves the state here. It
 /// serialized and wrote the whole file itself, from 37 places, one of them
-/// reached from a render. Saves queued while one is written are merged: only
-/// the newest is written, and not at all when the file already holds it.
+/// reached from a render. Of the states saved while one is written only the
+/// newest is written, and not at all when the file already holds it. When the
+/// thread is gone (a panic), the caller writes.
 #[cfg(not(target_family = "wasm"))]
 mod writer {
-    use std::sync::OnceLock;
+    use std::path::PathBuf;
     use std::sync::mpsc::{Receiver, Sender, SyncSender, channel, sync_channel};
+    use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
 
     use super::{Persisted, state_path};
 
     enum Job {
-        Save(Box<Persisted>),
+        Save,
         Flush(SyncSender<()>),
     }
 
-    fn jobs() -> Option<&'static Sender<Job>> {
-        static JOBS: OnceLock<Option<Sender<Job>>> = OnceLock::new();
-        JOBS.get_or_init(|| {
-            let (tx, rx) = channel();
-            std::thread::Builder::new()
-                .name("qmt-state-writer".into())
-                .spawn(move || run(rx))
-                .ok()
-                .map(|_| tx)
-        })
-        .as_ref()
+    pub(super) struct Writer {
+        jobs: Sender<Job>,
+        file: Arc<StateFile>,
+    }
+
+    struct StateFile {
+        path: Option<PathBuf>,
+        /// The newest state, until it is on disk.
+        unsaved: Mutex<Option<Arc<Persisted>>>,
+        /// What the file holds. Locked while writing, so an older state never
+        /// replaces a newer one.
+        written: Mutex<Option<String>>,
+    }
+
+    fn writer() -> &'static Writer {
+        static WRITER: OnceLock<Writer> = OnceLock::new();
+        WRITER.get_or_init(|| Writer::new(state_path()))
     }
 
     pub(super) fn save(state: Persisted) {
-        match jobs() {
-            Some(jobs) => {
-                let _ = jobs.send(Job::Save(Box::new(state)));
-            }
-            // No thread: write here, as before.
-            None => write(&state, &mut None),
-        }
+        writer().save(state);
     }
 
     pub(super) fn flush() {
-        let Some(jobs) = jobs() else {
-            return;
-        };
-        let (done, wait) = sync_channel(1);
-        if jobs.send(Job::Flush(done)).is_ok() {
-            let _ = wait.recv();
+        writer().flush();
+    }
+
+    impl Writer {
+        fn new(path: Option<PathBuf>) -> Self {
+            let (jobs, queue) = channel();
+            let file = Arc::new(StateFile {
+                path,
+                unsaved: Mutex::default(),
+                written: Mutex::default(),
+            });
+            let shared = file.clone();
+            // When it does not start, nobody receives and the saves write.
+            let _ = std::thread::Builder::new()
+                .name("qmt-state-writer".into())
+                .spawn(move || run(&queue, &shared));
+            Self { jobs, file }
+        }
+
+        fn save(&self, state: Persisted) {
+            *lock(&self.file.unsaved) = Some(Arc::new(state));
+            if self.jobs.send(Job::Save).is_err() {
+                self.file.write();
+            }
+        }
+
+        fn flush(&self) {
+            let (done, wait) = sync_channel(1);
+            if self.jobs.send(Job::Flush(done)).is_err() || wait.recv().is_err() {
+                self.file.write();
+            }
         }
     }
 
-    fn run(jobs: Receiver<Job>) {
-        let mut written: Option<String> = None;
+    fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
+        mutex.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    fn run(jobs: &Receiver<Job>, file: &StateFile) {
         while let Ok(first) = jobs.recv() {
-            // Everything queued since: the newest state wins.
-            let (mut latest, mut flushes) = (None, Vec::new());
-            for job in std::iter::once(first).chain(jobs.try_iter()) {
-                match job {
-                    Job::Save(state) => latest = Some(state),
-                    Job::Flush(done) => flushes.push(done),
+            // Everything queued since: one write serves it.
+            let jobs: Vec<Job> = std::iter::once(first).chain(jobs.try_iter()).collect();
+            file.write();
+            for job in jobs {
+                if let Job::Flush(done) = job {
+                    let _ = done.send(());
                 }
             }
-            if let Some(state) = latest {
-                write(&state, &mut written);
+        }
+    }
+
+    impl StateFile {
+        /// Write the newest state unless the file holds it already. It stays
+        /// unsaved when that fails: the next save or flush tries again.
+        fn write(&self) {
+            let mut written = lock(&self.written);
+            let Some(state) = lock(&self.unsaved).clone() else {
+                return;
+            };
+            let Ok(text) = serde_json::to_string_pretty(&*state) else {
+                return;
+            };
+            let Some(path) = &self.path else {
+                return;
+            };
+            if written.as_ref() != Some(&text) {
+                // Write a sibling file and rename it over the old one, so a crash or a
+                // full disk mid-write never leaves a truncated state file behind.
+                let result = (|| -> std::io::Result<()> {
+                    if let Some(dir) = path.parent() {
+                        std::fs::create_dir_all(dir)?;
+                    }
+                    let tmp = path.with_extension("json.tmp");
+                    std::fs::write(&tmp, &text)?;
+                    std::fs::rename(&tmp, path)
+                })();
+                if let Err(err) = result {
+                    eprintln!("querymt-gpui: failed to save {}: {err}", path.display());
+                    return;
+                }
+                *written = Some(text);
             }
-            for done in flushes {
-                let _ = done.send(());
+            let mut unsaved = lock(&self.unsaved);
+            if unsaved
+                .as_ref()
+                .is_some_and(|newest| Arc::ptr_eq(newest, &state))
+            {
+                *unsaved = None;
             }
         }
     }
 
-    /// Write `state` unless it is `written` already.
-    fn write(state: &Persisted, written: &mut Option<String>) {
-        let Ok(text) = serde_json::to_string_pretty(state) else {
-            return;
-        };
-        if written.as_ref() == Some(&text) {
-            return;
+    #[cfg(test)]
+    mod tests {
+        use super::*;
+
+        fn state(cwd: &str) -> Persisted {
+            let mut state = Persisted::default();
+            state.prefs.cwd = cwd.into();
+            state
         }
-        let Some(path) = state_path() else {
-            return;
-        };
-        // Write a sibling file and rename it over the old one, so a crash or a
-        // full disk mid-write never leaves a truncated state file behind.
-        let result = (|| -> std::io::Result<()> {
-            if let Some(dir) = path.parent() {
-                std::fs::create_dir_all(dir)?;
+
+        fn saved(writer: &Writer) -> String {
+            let path = writer.file.path.as_ref().expect("a path");
+            let text = std::fs::read_to_string(path).expect("a state file");
+            serde_json::from_str::<Persisted>(&text)
+                .expect("a state")
+                .prefs
+                .cwd
+        }
+
+        #[test]
+        fn the_newest_state_is_on_disk_after_a_flush() {
+            let dir = tempfile::tempdir().unwrap();
+            let writer = Writer::new(Some(dir.path().join("state.json")));
+            for n in 0..50 {
+                writer.save(state(&n.to_string()));
             }
-            let tmp = path.with_extension("json.tmp");
-            std::fs::write(&tmp, &text)?;
-            std::fs::rename(&tmp, &path)
-        })();
-        match result {
-            Ok(()) => *written = Some(text),
-            Err(err) => eprintln!("querymt-gpui: failed to save {}: {err}", path.display()),
+            writer.flush();
+            assert_eq!(saved(&writer), "49");
+        }
+
+        #[test]
+        fn settings_are_saved_after_the_writer_died() {
+            let dir = tempfile::tempdir().unwrap();
+            let mut writer = Writer::new(Some(dir.path().join("state.json")));
+            let (jobs, queue) = channel();
+            writer.jobs = jobs;
+            // It dies with this state in its queue: closing the app writes it.
+            writer.save(state("queued"));
+            std::thread::scope(|scope| {
+                scope.spawn(|| writer.flush());
+                while !matches!(queue.recv(), Ok(Job::Flush(_))) {}
+                drop(queue);
+            });
+            assert_eq!(saved(&writer), "queued");
+            // From now on every change is written at once.
+            writer.save(state("later"));
+            assert_eq!(saved(&writer), "later");
+            writer.flush();
+            assert_eq!(saved(&writer), "later");
         }
     }
 }
