@@ -141,7 +141,7 @@ A harness scene, `film/scenes/message-quotes.toml`, films a fixture session with
 
 ## Risks / Trade-offs
 
-- [Quotes are cleared when the prompt is handed over. If delivery then fails, they are lost, as the typed text is today] → Since drafts are kept per session, the message goes back to the draft with its quotes as text.
+- [Quotes are cleared when the prompt is handed over. If delivery then fails, they are lost, as the typed text is today] → Since drafts are kept per session, a message sent while the agent is not connected, and a steer or queue it refuses, goes back to the draft with its quotes as text. A failed prompt of an idle session stays on its card, which offers Retry.
 - [Long quotes make long prompts] → No limit is added (no new knobs). The list clamps the display only.
 
 ## Open questions
@@ -151,7 +151,7 @@ A harness scene, `film/scenes/message-quotes.toml`, films a fixture session with
 3. **Scope of quotable content.** Agent replies and the user's own messages can be quoted. Should reasoning, tool output and the diff view be too? And should a drag that ends past the text, outside the message, still offer Quote? Today the drag must end inside the message.
 4. **Touch.** Should the touch selection's edit menu (web on tablets) get Quote?
 5. **Restart.** Should pending quotes survive an app restart? Drafts, which are kept per session in the same way, do not.
-6. **Failed delivery.** Answered: a message that could not be delivered goes back to the session's draft as it was sent, quotes included.
+6. **Failed delivery.** Answered: a message sent while the agent is not connected, and a refused steer or queue, goes back to the session's draft as it was sent, quotes included. A failed prompt of an idle session stays on its card.
 7. **Slash commands.** Quotes stay pending when a command is sent (D7). Should a prompt-template command take them as arguments instead?
 8. **Shortcut.** Should there be a key to quote the current selection? None is added.
 9. **Agent awareness.** If agents should see quotes as structured data (for example to answer each one separately), that needs an ACP `_meta` or content-block convention. It would be a protocol change outside this client-only change.
