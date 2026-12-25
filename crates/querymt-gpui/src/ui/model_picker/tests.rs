@@ -1655,9 +1655,8 @@ mod recipes {
         );
         let row = facts(cx, &rig, "llama_cpp/recipe:exp");
         assert_eq!(row.title, "Exp 35B");
-        assert_eq!(row.file, "Exp-Q4.gguf");
+        assert_eq!(row.line, "Fits this machine · experimental");
         assert_eq!(row.state.as_deref(), Some("14.4 GB"));
-        assert_eq!(row.badges, ["Experimental"]);
         assert_eq!(row.progress, None);
     }
 
@@ -1689,11 +1688,10 @@ mod recipes {
         );
         let row = facts(cx, &rig, QWEN);
         assert_eq!(row.title, "Qwen4 35B · 24 GB");
-        assert_eq!(row.file, "qwen4.gguf");
+        assert_eq!(row.line, "On disk");
         assert_eq!(row.state, None, "no size");
-        assert!(row.badges.is_empty(), "no badge");
+        assert!(!row.caveats && !row.pinned, "no mark");
         assert_eq!(row.progress, None);
-        assert_eq!(row.fit_reason, None);
     }
 
     #[gpui_kit::test]
@@ -1906,10 +1904,8 @@ mod recipes {
             )]),
         );
         assert_eq!(
-            facts(cx, &rig, "llama_cpp/recipe:big")
-                .fit_reason
-                .as_deref(),
-            Some("Does not fit: needs two 24 GB GPUs")
+            facts(cx, &rig, "llama_cpp/recipe:big").line,
+            "On disk · does not fit: needs two 24 GB GPUs"
         );
     }
 
@@ -1930,10 +1926,8 @@ mod recipes {
         search(cx, &rig, "big model");
         assert!(listed(cx, &rig).iter().any(|id| id.contains("recipe:big")));
         assert_eq!(
-            facts(cx, &rig, "llama_cpp/recipe:big")
-                .fit_reason
-                .as_deref(),
-            Some("Does not fit: needs two 24 GB GPUs")
+            facts(cx, &rig, "llama_cpp/recipe:big").line,
+            "Does not fit: needs two 24 GB GPUs"
         );
     }
 
@@ -2131,11 +2125,8 @@ mod recipes {
         // Last of what is on the disk, whatever its title.
         assert_eq!(recipes, [QWEN, "fubar/recipe:aardvark", GEMMA]);
         let row = facts(cx, &rig, "fubar/recipe:aardvark");
-        let text = row.state.expect("the row says it");
-        assert!(
-            text.starts_with("Not supported") && text.contains("dspark_window"),
-            "{text}"
-        );
+        assert_eq!(row.state.as_deref(), Some("Not supported"));
+        assert!(row.line.contains("dspark_window"), "{}", row.line);
         highlight(cx, &rig, "fubar/recipe:aardvark");
         let action = picker(cx, &rig).read_with(cx, |p, cx| p.recipe_action_text(cx));
         assert!(
@@ -2235,13 +2226,13 @@ mod recipe_pins {
     #[gpui_kit::test]
     fn row_of_an_untrusted_pinned_recipe(cx: &mut TestAppContext) {
         let rig = rig(cx, 0, Page::Start, pinned(false, "missing"));
-        assert!(facts(cx, &rig, BUILT).badges.contains(&"Pinned provider"));
+        assert!(facts(cx, &rig, BUILT).pinned);
     }
 
     #[gpui_kit::test]
     fn a_trusted_pin_shows_no_badge(cx: &mut TestAppContext) {
         let rig = rig(cx, 0, Page::Start, pinned(true, "missing"));
-        assert!(!facts(cx, &rig, BUILT).badges.contains(&"Pinned provider"));
+        assert!(!facts(cx, &rig, BUILT).pinned);
     }
 
     #[gpui_kit::test]
@@ -2586,10 +2577,9 @@ mod recipe_downloads {
                 free: 4 << 30
             }
         );
-        assert_eq!(
-            facts(cx, &rig, GEMMA).state.as_deref(),
-            Some("Needs 15 GB free; 4 GB available")
-        );
+        let row = facts(cx, &rig, GEMMA);
+        assert_eq!(row.state.as_deref(), Some("No disk space"));
+        assert_eq!(row.line, "Needs 15 GB free; 4 GB available");
     }
 
     #[gpui_kit::test]
@@ -2732,10 +2722,9 @@ mod recipe_downloads {
             &rig,
             json!({"id": "gemma4", "state": "failed", "error": "file no longer exists"}),
         );
-        assert_eq!(
-            facts(cx, &rig, GEMMA).state.as_deref(),
-            Some("Download failed: file no longer exists")
-        );
+        let row = facts(cx, &rig, GEMMA);
+        assert_eq!(row.state.as_deref(), Some("Download failed"));
+        assert_eq!(row.line, "file no longer exists");
         assert_eq!(launch_choice(cx, &rig), None);
         keys(cx, &rig, "enter");
         assert!(
@@ -3898,7 +3887,7 @@ mod peer_recipes {
             with_peer(vec![], vec![peer_entry("qwen4", "Qwen4", "ready", "yes")]),
         );
         let (facts, action) = peer_row(cx, &rig);
-        assert_eq!(facts.node.as_deref(), Some("workstation"));
+        assert_eq!(facts.line, "On workstation");
         assert_eq!(facts.state, None, "a ready recipe has no state to say");
         assert_eq!(facts.title, "Qwen4");
         assert_eq!(action, "Use");
@@ -4117,10 +4106,7 @@ mod peer_recipes {
         show_absent(cx, &rig);
         assert!(listed_keys(cx, &rig).contains(&peer_key()));
         let (facts, _) = peer_row(cx, &rig);
-        assert_eq!(
-            facts.fit_reason.as_deref(),
-            Some("Does not fit: needs 48 GB, the node has 16")
-        );
+        assert_eq!(facts.line, "Does not fit: needs 48 GB, the node has 16");
         assert_eq!(
             facts.state.as_deref(),
             Some("Not downloaded on workstation")
@@ -4153,7 +4139,8 @@ mod peer_recipes {
                 ],
             ),
         );
-        show_absent(cx, &rig);
+        // Without its machine's heading a row names the machine.
+        search(cx, &rig, "llama_cpp recipe");
         for dark in [true, false] {
             cx.update(|cx| {
                 crate::theme::apply(crate::theme::Appearance::builtin(dark), cx);
@@ -4164,17 +4151,17 @@ mod peer_recipes {
             })
             .unwrap();
             assert!(is_open(cx, &rig));
-            // Both peer recipes are drawn with the node's name, the blocked one too.
-            let mut vcx = gpui::VisualTestContext::from_window(rig.handle, cx);
-            for model in ["qwen4", "gemma4"] {
-                let key = peer_key().replace("qwen4", model);
-                let selector: &'static str =
-                    Box::leak(format!("recipe-node:{key}:on workstation").into_boxed_str());
-                let drawn = vcx
-                    .debug_bounds(selector)
-                    .is_some_and(|b| b.size.width > gpui::px(0.));
-                assert!(drawn, "{key} is drawn with its node (dark: {dark})");
-            }
+            let selector: &'static str =
+                Box::leak(format!("model-node:{}", peer_key()).into_boxed_str());
+            let drawn = VisualTestContext::from_window(rig.handle, cx)
+                .debug_bounds(selector)
+                .is_some_and(|b| b.size.width > gpui::px(0.));
+            assert!(drawn, "the ready recipe names its node (dark: {dark})");
+            // The row over the others says where they are missing.
+            assert_eq!(
+                headings(cx, &rig),
+                ["Ready to use", "1 recipe not on the disk of workstation"]
+            );
         }
     }
 }

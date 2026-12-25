@@ -377,20 +377,20 @@ pub(super) fn option_text(value: &Value) -> String {
 /// What a recipe row says, in words (what `recipe_row` draws).
 pub(super) struct RowFacts {
     pub title: String,
-    pub file: String,
-    /// The state text: the size, "Not downloaded", the failure, the disk space; none when ready
-    /// or downloading.
+    /// The second line: where the files are, the fit, or the cause of a problem.
+    pub line: String,
+    /// The state at the row's end: the size, "Not downloaded", the kind of problem; none
+    /// when ready or downloading.
     pub state: Option<String>,
+    /// The line and the state tell of a problem.
+    pub problem: bool,
     /// "43%" (or "Downloading") while downloading.
     pub progress: Option<String>,
-    pub badges: Vec<&'static str>,
-    pub fit_reason: Option<String>,
+    pub caveats: bool,
+    /// The recipe brings a provider build that is not trusted yet.
+    pub pinned: bool,
     /// The provider's name, shown when the recipe is listed under several providers.
     pub provider: Option<String>,
-    /// "Not supported: <reason>"; the row has no action.
-    pub unsupported: Option<String>,
-    /// The node a peer's recipe is on, by name: the row says `on <node>`.
-    pub node: Option<String>,
 }
 
 /// What a peer's recipe that is not ready says: the files are on the peer's disk, not here.
@@ -410,26 +410,50 @@ pub(super) fn row_facts(
     node: Option<&str>,
 ) -> RowFacts {
     let node = node.filter(|_| info.is_peer());
-    let unsupported = info.unsupported().then(|| {
-        match info.support_reason.as_deref().filter(|r| !r.is_empty()) {
-            Some(reason) => format!("Not supported: {reason}"),
-            None => "Not supported".to_string(),
-        }
-    });
-    let state_text = match state {
-        _ if unsupported.is_some() => unsupported.clone(),
-        RowState::Ready | RowState::Downloading { .. } => None,
-        RowState::Missing if info.is_peer() => Some(not_downloaded_on(node)),
-        RowState::Missing => Some(
-            info.size_bytes
-                .map_or_else(|| "Not downloaded".to_string(), size_text),
+    let reason = info.fit_reason.as_deref().filter(|r| !r.is_empty());
+    let (line, state_text, problem) = match state {
+        _ if info.unsupported() => (
+            info.support_reason.clone().unwrap_or_default(),
+            Some("Not supported".to_string()),
+            true,
         ),
-        RowState::Failed(cause) => Some(format!("Download failed: {cause}")),
-        RowState::NoSpace { needed, free } => Some(format!(
-            "Needs {} free; {} available",
-            size_text(*needed),
-            free_size_text(*free)
-        )),
+        RowState::Failed(cause) => (cause.clone(), Some("Download failed".to_string()), true),
+        RowState::NoSpace { needed, free } => (
+            format!(
+                "Needs {} free; {} available",
+                size_text(*needed),
+                free_size_text(*free)
+            ),
+            Some("No disk space".to_string()),
+            true,
+        ),
+        RowState::Ready => {
+            let place = node.map_or_else(|| "On disk".to_string(), |node| format!("On {node}"));
+            let line = match reason.filter(|_| info.fit == "no") {
+                Some(reason) => format!("{place} · does not fit: {reason}"),
+                None => place,
+            };
+            (line, None, false)
+        }
+        RowState::Downloading { .. } => {
+            let size = info.size_bytes.map(size_text);
+            let line = size.map_or("Downloading".into(), |size| format!("Downloading {size}"));
+            (line, None, false)
+        }
+        RowState::Missing => {
+            let line = match (info.fit.as_str(), reason) {
+                ("no", Some(reason)) => format!("Does not fit: {reason}"),
+                ("no", None) => "Does not fit".to_string(),
+                ("yes", _) => format!("Fits {}", node.unwrap_or("this machine")),
+                _ => "Fit unknown".to_string(),
+            };
+            let state = match info.size_bytes {
+                _ if info.is_peer() => not_downloaded_on(node),
+                Some(bytes) => size_text(bytes),
+                None => "Not downloaded".to_string(),
+            };
+            (line, Some(state), false)
+        }
     };
     let progress = match state {
         RowState::Downloading { done, total } => Some(match percent(*done, *total) {
@@ -438,29 +462,19 @@ pub(super) fn row_facts(
         }),
         _ => None,
     };
-    let mut badges = match info.status.as_str() {
-        "experimental" => vec!["Experimental"],
-        "caveats" => vec!["Caveats"],
-        _ => Vec::new(),
-    };
-    if info.untrusted_pin().is_some() {
-        badges.push("Pinned provider");
-    }
     RowFacts {
         title: info.row_title(),
-        file: info.model_file.clone(),
+        line: if info.status == "experimental" && !problem {
+            format!("{line} · experimental")
+        } else {
+            line
+        },
         state: state_text,
+        problem,
         progress,
-        badges,
-        fit_reason: (info.fit == "no").then(|| {
-            format!(
-                "Does not fit: {}",
-                info.fit_reason.clone().unwrap_or_default()
-            )
-        }),
+        caveats: info.status == "caveats",
+        pinned: info.untrusted_pin().is_some(),
         provider: provider.map(str::to_owned),
-        unsupported,
-        node: node.map(str::to_owned),
     }
 }
 
@@ -1491,206 +1505,156 @@ impl ModelPicker {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let key = m.key();
-        let RowShape {
-            selected,
-            cursor,
-            entries,
-            ..
-        } = shape;
+        let entries = shape.entries;
         // The chosen model's row stays the chosen one while the arrow keys pass its variants.
-        let is_selected = selected.is_some_and(|selected| {
+        let is_selected = shape.selected.is_some_and(|selected| {
             selected == key || entries.iter().any(|(entry, _)| entry == selected)
         });
-        let is_cursor = cursor == Some(key.as_str());
         let agent = self.agent(cx).unwrap_or_default();
-        let state = self.store.read(cx).recipe_row_state(&agent, info);
-        let row_key = key.clone();
-        let hover_key = key.clone();
-        let click_key = key.clone();
-        let click_info = info.clone();
-        let hover = p.card_hover;
-        let p = *p;
-        let detail_color = if is_selected { p.muted } else { p.dim };
         let details_allowed = self.recipe_ui.details_allowed.get();
-        let (cancel_id, details_key) = (info.id.clone(), key.clone());
         // A peer's recipe has no details beyond its variants.
         let details_ok = details_allowed && (!info.is_peer() || entries.len() > 1);
         // The variants are buttons on the row, which then names the recipe alone: the marked
         // button says which variant the row stands for.
         let variants = (entries.len() > 1)
-            .then(|| variant_buttons(entries, &key, selected, &row_key, details_allowed, &p, cx));
+            .then(|| variant_buttons(entries, &key, shape.selected, &key, details_allowed, p, cx));
         let title = match &variants {
             Some(_) => info.title.clone(),
             None => info.row_title(),
         };
 
         let store = self.store.read(cx);
+        let state = store.recipe_row_state(&agent, info);
         // The provider's name tells rows of one recipe apart when several providers list it.
         let provider = (store.recipe_provider_count(&agent, &info.id, m.node_id.as_deref()) > 1)
             .then(|| m.provider.clone());
-        let node = store.model_node_name(&agent, m);
-        let facts = row_facts(info, &state, provider.as_deref(), node.as_deref());
+        let mut facts = row_facts(info, &state, provider.as_deref(), m.node.as_deref());
         // Enter does something on this row (pick it, or start its download).
-        let peer_blocked = info.is_peer() && state != RowState::Ready;
-        let actionable = !info.unsupported() && !peer_blocked;
-        let unsupported = facts.unsupported.is_some();
+        let actionable = pickable_entry(info);
+        let failed = matches!(state, RowState::Failed(_) | RowState::NoSpace { .. });
         // What a recipe that is not on the disk costs is on its download button, unless
         // nothing can be downloaded now.
-        let failed = matches!(state, RowState::Failed(_) | RowState::NoSpace { .. });
         let downloadable = actionable
             && (failed || state == RowState::Missing)
             && store.recipe_downloading(&agent).is_none();
-        let state_text = facts.state.filter(|_| failed || !downloadable);
-        let state_text: Option<(String, Hsla)> = state_text.map(|text| {
-            let danger = unsupported || failed;
-            (text, if danger { p.danger } else { detail_color })
+        let state_text = facts.state.take().filter(|_| failed || !downloadable);
+        let progress = match state {
+            RowState::Downloading { done, total } => {
+                let chosen = self
+                    .pick_target(cx)
+                    .and_then(|target| store.pending_pick_key(&agent, &target));
+                if entries
+                    .iter()
+                    .any(|(entry, _)| Some(entry) == chosen.as_ref())
+                {
+                    facts.line.push_str(". Chosen when it is done.");
+                }
+                Some(progress_bar(done, total, p).w(px(64.)))
+            }
+            _ => None,
+        };
+        let cancel = progress.is_some().then(|| {
+            let id = info.id.clone();
+            kit::flat_btn(kit::keyed("recipe-cancel", key.clone()), true, true, p)
+                .h(kit::rpx(24.))
+                .px_2()
+                .child("Cancel")
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    cx.stop_propagation();
+                    this.cancel_download(id.clone(), cx);
+                }))
         });
-        let fit_reason = facts.fit_reason;
-
-        h_flex()
-            .id(kit::keyed("model-row", row_key.clone()))
-            // Found like the plain row: `role:listboxoption label:"<title>"`.
-            .test_support()
-            .role(Role::ListBoxOption)
-            .aria_label(facts.title.clone())
-            .aria_selected(is_selected)
-            .when(actionable, |el| el.cursor_pointer())
-            .gap_3()
-            .px_2p5()
-            .py_1p5()
-            .rounded(px(8.))
-            .items_start()
-            .when(is_selected, |el| el.bg(p.card))
-            .when(is_cursor, |el| el.bg(hover))
+        let download = downloadable.then(|| {
+            let (key, clicked) = (key.clone(), info.clone());
+            download_button(
+                kit::keyed("recipe-download", key.clone()),
+                info,
+                failed,
+                kit::rpx(24.),
+                p,
+                cx.listener(move |this, _, _, cx| {
+                    cx.stop_propagation();
+                    this.activate_recipe(key.clone(), clicked.clone(), cx)
+                }),
+            )
+        });
+        let details = details_ok.then(|| {
+            let key = key.clone();
+            let id = kit::keyed("recipe-details", key.clone());
+            kit::icon_button(id, IconName::Info, "Details").on_click(cx.listener(
+                move |this, _, _, cx| {
+                    cx.stop_propagation();
+                    if let Some((_, info)) = this.recipe_of_key(&key, cx) {
+                        this.open_details_on(key.clone(), info, cx);
+                    }
+                },
+            ))
+        });
+        let mark = |name: &'static str, icon, tip: &'static str| {
+            div()
+                .id(kit::keyed(name, key.clone()))
+                .flex_none()
+                .child(kit::icon(icon, 13., p.warn))
+                .tooltip(move |window, cx| kit::wrap_tip(tip).build(window, cx))
+        };
+        let title = Self::row_title(title, is_selected, !actionable, p)
+            .children(facts.provider.iter().map(|name| tag(name, p.dim)))
+            .children(shape.node_chip(m, p))
+            .when(facts.caveats, |el| {
+                el.child(mark(
+                    "recipe-caveats",
+                    IconName::TriangleAlert,
+                    "This recipe has caveats.",
+                ))
+            });
+        let end = h_flex()
+            .gap_2()
+            .when(facts.pinned && actionable, |el| {
+                el.child(mark(
+                    "recipe-pinned",
+                    IconName::ShieldAlert,
+                    "Brings its own provider build. You are asked to trust it first.",
+                ))
+            })
+            .children(state_text.map(|text| {
+                div()
+                    .max_w(kit::rpx(200.))
+                    .truncate()
+                    .when(facts.problem, |el| el.text_color(p.danger))
+                    .child(text)
+            }))
+            .children(progress)
+            .children(facts.progress)
+            .children(cancel)
+            .children(download)
+            .children(details);
+        let line = div()
+            .id(kit::keyed("recipe-line", key.clone()))
+            .text_xs()
+            .text_color(if facts.problem { p.danger } else { p.dim })
+            .truncate()
+            .child(facts.line.clone())
+            .tooltip(move |window, cx| kit::wrap_tip(facts.line.clone()).build(window, cx));
+        let click = info.clone();
+        self.row(m, facts.title, &shape, is_selected, p, cx)
+            .when(!actionable, |el| el.cursor_default())
             .child(
                 v_flex()
                     .flex_1()
                     .min_w_0()
                     .gap_0p5()
-                    .child(
-                        h_flex()
-                            .gap_1p5()
-                            .child(
-                                div()
-                                    .text_sm()
-                                    .font_semibold()
-                                    .truncate()
-                                    .min_w_0()
-                                    // A peer's recipe that is not ready reads as disabled:
-                                    // quieter, and its state is said in words beside it.
-                                    .when(peer_blocked, |el| el.text_color(p.dim))
-                                    .when(is_selected, |el| el.text_color(p.accent))
-                                    .child(title),
-                            )
-                            .when(is_selected, |el| {
-                                el.child(kit::icon(IconName::Check, 12., p.accent))
-                            })
-                            .children(facts.provider.iter().map(|name| tag(name, p.dim)))
-                            .children(facts.node.iter().map(|name| {
-                                let text = format!("on {name}");
-                                let selector = format!("recipe-node:{key}:{text}");
-                                tag(&text, p.dim).debug_selector(move || selector)
-                            }))
-                            .children(facts.badges.iter().map(|badge| tag(badge, p.warn))),
-                    )
-                    .when(!facts.file.is_empty(), |el| {
-                        el.child(
-                            div()
-                                .text_xs()
-                                .text_color(p.dim)
-                                .font_family(kit::mono_family(cx))
-                                .truncate()
-                                .child(facts.file),
-                        )
-                    })
-                    .children(
-                        fit_reason.map(|reason| {
-                            div().text_xs().text_color(p.warn).truncate().child(reason)
-                        }),
-                    )
+                    .child(title)
+                    .child(line)
                     .children(variants),
             )
-            .child(
-                v_flex()
-                    .items_end()
-                    .gap_1()
-                    .flex_none()
-                    .max_w(px(220.))
-                    .text_xs()
-                    .text_color(detail_color)
-                    .children(state_text.map(|(text, color)| {
-                        div()
-                            .text_color(color)
-                            .max_w(px(220.))
-                            .truncate()
-                            .child(text)
-                    }))
-                    .when_some(
-                        match &state {
-                            RowState::Downloading { done, total } => Some((*done, *total)),
-                            _ => None,
-                        },
-                        |el, (done, total)| {
-                            el.child(
-                                h_flex()
-                                    .gap_2()
-                                    .child(progress_bar(done, total, &p))
-                                    .child(facts.progress.clone().unwrap_or_default()),
-                            )
-                            .child(
-                                kit::flat_btn(
-                                    kit::keyed("recipe-cancel", row_key.clone()),
-                                    true,
-                                    true,
-                                    &p,
-                                )
-                                .child("Cancel")
-                                .on_click(cx.listener(
-                                    move |this, _, _, cx| {
-                                        cx.stop_propagation();
-                                        this.cancel_download(cancel_id.clone(), cx);
-                                    },
-                                )),
-                            )
-                        },
-                    )
-                    .when(downloadable, |el| {
-                        let (key, clicked) = (key.clone(), info.clone());
-                        el.child(download_button(
-                            kit::keyed("recipe-download", row_key.clone()),
-                            info,
-                            failed,
-                            kit::rpx(24.),
-                            &p,
-                            cx.listener(move |this, _, _, cx| {
-                                cx.stop_propagation();
-                                this.activate_recipe(key.clone(), clicked.clone(), cx)
-                            }),
-                        ))
-                    })
-                    .when(details_ok, |el| {
-                        el.child(
-                            kit::icon_button(
-                                kit::keyed("recipe-details", row_key.clone()),
-                                IconName::Info,
-                                "Details",
-                            )
-                            .on_click(cx.listener(
-                                move |this, _, _, cx| {
-                                    cx.stop_propagation();
-                                    let key = details_key.clone();
-                                    if let Some((_, info)) = this.recipe_of_key(&key, cx) {
-                                        this.open_details_on(key, info, cx);
-                                    }
-                                },
-                            )),
-                        )
-                    }),
+            .child(Self::row_end(is_selected, p).child(end))
+            .on_click(
+                cx.listener(move |this, _, _, cx| {
+                    this.click_recipe(key.clone(), click.clone(), cx)
+                }),
             )
-            .on_mouse_move(cx.listener(move |this, _, _, cx| this.point_at(&hover_key, cx)))
-            .on_click(cx.listener(move |this, _, _, cx| {
-                this.click_recipe(click_key.clone(), click_info.clone(), cx)
-            }))
+            // Found by its title: `role:listboxoption label:"<title>"`.
+            .test_support()
             .into_any_element()
     }
 }

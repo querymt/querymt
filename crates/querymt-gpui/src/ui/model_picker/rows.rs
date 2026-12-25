@@ -4,6 +4,9 @@ use super::recipes::{RecipeGroup, is_variant, recipe_groups, row_entry, shown_re
 use super::*;
 use crate::store::types::model::find_model;
 
+/// Height of a row's name and second line, at the design's text size.
+const ROW_LINES_H: f32 = 36.;
+
 /// A group heading among the list's rows.
 #[derive(Clone)]
 pub(super) struct Heading {
@@ -18,8 +21,9 @@ pub(super) struct Heading {
 
 /// How a model row differs from its neighbours.
 pub(super) struct RowShape<'a> {
-    /// Name the provider: no heading of the row's group does.
-    pub(super) show_provider: bool,
+    /// Show the provider's icon, and the machine's name: no heading says them.
+    pub(super) icon: bool,
+    pub(super) node: bool,
     /// The key shown as chosen, and the key the highlight is on.
     pub(super) selected: Option<&'a str>,
     pub(super) cursor: Option<&'a str>,
@@ -27,6 +31,26 @@ pub(super) struct RowShape<'a> {
     pub(super) usage: Option<AnyElement>,
     /// The entries of the recipe a recipe row stands for: as written, then its variants.
     pub(super) entries: &'a [(String, crate::store::recipes::RecipeInfo)],
+}
+
+impl RowShape<'_> {
+    /// The machine that serves `m`, after its name.
+    pub(super) fn node_chip(&self, m: &Model, p: &Palette) -> Option<Stateful<Div>> {
+        let node = m.node.clone().filter(|_| self.node)?;
+        let selector = format!("model-node:{}", m.key());
+        Some(
+            h_flex()
+                .id(kit::keyed("model-node", m.key()))
+                .debug_selector(move || selector)
+                .flex_none()
+                .gap_1()
+                .text_xs()
+                .text_color(p.dim)
+                .child(kit::icon(IconName::Network, 11., p.dim))
+                .child(div().max_w(kit::rpx(120.)).truncate().child(node.clone()))
+                .tooltip(move |w, cx| kit::wrap_tip(node.clone()).build(w, cx)),
+        )
+    }
 }
 
 impl ModelPicker {
@@ -413,10 +437,12 @@ impl ModelPicker {
                 rows.push(self.model_row(
                     m,
                     RowShape {
-                        show_provider: !matches!(
+                        icon: !matches!(
                             kind,
-                            Kind::Recent | Kind::Source(Source::Provider(_))
+                            Kind::Source(Source::Provider(_) | Source::Here | Source::Download)
+                                | Kind::Apart(Source::Download)
                         ),
+                        node: !matches!(kind, Kind::Source(_) | Kind::Apart(_)),
                         selected: selected.as_deref(),
                         cursor: cursor.as_deref(),
                         usage,
@@ -471,10 +497,70 @@ impl ModelPicker {
         rows
     }
 
+    /// The frame of a model's row, with the provider's icon when `shape` asks for it.
+    pub(super) fn row(
+        &self,
+        m: &Model,
+        name: String,
+        shape: &RowShape,
+        is_selected: bool,
+        p: &Palette,
+        cx: &mut Context<Self>,
+    ) -> Stateful<Div> {
+        let key = m.key();
+        h_flex()
+            .id(kit::keyed("model-row", key.clone()))
+            .role(Role::ListBoxOption)
+            .aria_label(name)
+            .aria_selected(is_selected)
+            .cursor_pointer()
+            .gap_2p5()
+            .px_2p5()
+            .py_1p5()
+            .rounded(px(8.))
+            .items_start()
+            .when(is_selected, |el| el.bg(p.card))
+            .when(shape.cursor == Some(key.as_str()), |el| el.bg(p.card_hover))
+            .when(shape.icon, |el| {
+                let icon = kit::provider_icon(&m.provider, 15., p.dim);
+                el.child(h_flex().flex_none().h(kit::rpx(ROW_LINES_H)).child(icon))
+            })
+            .on_mouse_move(cx.listener(move |this, _, _, cx| this.point_at(&key, cx)))
+    }
+
+    /// The first line of a row: the model's name, marked when it is the chosen one.
+    pub(super) fn row_title(name: String, is_selected: bool, quiet: bool, p: &Palette) -> Div {
+        h_flex()
+            .gap_1p5()
+            .child(
+                div()
+                    .min_w_0()
+                    .text_sm()
+                    .font_semibold()
+                    .truncate()
+                    .when(quiet, |el| el.text_color(p.dim))
+                    .when(is_selected, |el| el.text_color(p.accent))
+                    .child(name),
+            )
+            .when(is_selected, |el| {
+                el.child(kit::icon(IconName::Check, 13., p.accent))
+            })
+    }
+
+    /// The end of a row, level with its first two lines.
+    pub(super) fn row_end(is_selected: bool, p: &Palette) -> Div {
+        h_flex()
+            .flex_none()
+            .h(kit::rpx(ROW_LINES_H))
+            .gap_2p5()
+            .text_xs()
+            .text_color(if is_selected { p.muted } else { p.dim })
+    }
+
     fn model_row(
         &self,
         m: &Model,
-        shape: RowShape,
+        mut shape: RowShape,
         p: &Palette,
         cx: &mut Context<Self>,
     ) -> AnyElement {
@@ -483,163 +569,57 @@ impl ModelPicker {
         }
         let untuned = self.untuned(m, cx);
         let id = m.key();
-        let RowShape {
-            show_provider,
-            selected,
-            cursor,
-            usage,
-            entries: _,
-        } = shape;
-        let is_selected = selected == Some(id.as_str());
-        let is_cursor = cursor == Some(id.as_str());
-        let hover = p.card_hover;
-        let provider = show_provider.then(|| m.provider.clone());
-        let row_key = id.clone();
-        let hover_key = id.clone();
-        let known = !m.modalities.is_empty();
-        let modalities: Vec<String> = if known {
-            m.modalities.clone()
-        } else {
-            vec!["text".into()]
-        };
-        let context_tip = match m.context {
-            Some(t) => format!("{t} token context window"),
-            None => "Context size unknown".to_string(),
-        };
-        let detail_color = if is_selected { p.muted } else { p.dim };
-        let p = *p;
-        let name = m.label.clone();
-        h_flex()
-            .id(kit::keyed("model-row", row_key.clone()))
+        let is_selected = shape.selected == Some(id.as_str());
+        let color = if is_selected { p.muted } else { p.dim };
+        let title =
+            Self::row_title(m.label.clone(), is_selected, false, p).children(shape.node_chip(m, p));
+        // Nothing is said of what is not known (a local file has neither).
+        let modalities = m.modalities.iter().map(|modality| {
+            let tip = format!("Supports {modality} input");
+            let key = format!("{id}:{modality}");
+            div()
+                .id(kit::keyed("model-modality", key))
+                .tooltip(move |window, cx| kit::wrap_tip(tip.clone()).build(window, cx))
+                .child(kit::icon(kit::modality_icon(modality), 13., color))
+        });
+        let context = m.context_short().map(|short| {
+            let tip = format!("{} token context window", m.context.unwrap_or_default());
+            div()
+                .id(kit::keyed("model-ctx", id.clone()))
+                .min_w(kit::rpx(30.))
+                .text_right()
+                .tooltip(move |window, cx| kit::wrap_tip(tip.clone()).build(window, cx))
+                .child(short)
+        });
+        let end = Self::row_end(is_selected, p)
+            .children(shape.usage.take())
+            .when(untuned, |el| {
+                let tip = "No recipe covers this file: it runs with llama.cpp's defaults.";
+                el.child(
+                    div()
+                        .id(kit::keyed("model-untuned", id.clone()))
+                        .child("Untuned")
+                        .tooltip(move |window, cx| kit::wrap_tip(tip).build(window, cx)),
+                )
+            })
+            .child(h_flex().gap_1().children(modalities))
+            .children(context);
+        self.row(m, m.label.clone(), &shape, is_selected, p, cx)
+            .child(
+                v_flex().flex_1().min_w_0().gap_0p5().child(title).child(
+                    div()
+                        .text_xs()
+                        .text_color(p.dim)
+                        .font_family(kit::mono_family(cx))
+                        .truncate()
+                        .child(m.id.clone()),
+                ),
+            )
+            .child(end)
+            .on_click(cx.listener(move |this, _, _, cx| this.pick(id.clone(), cx)))
             // A film scene or a test finds the row by its model's name:
             // `role:listboxoption label:"<model label>"`. Inert in a release build.
             .test_support()
-            .role(Role::ListBoxOption)
-            .aria_label(name)
-            .aria_selected(is_selected)
-            .cursor_pointer()
-            .gap_3()
-            .px_2p5()
-            .py_1p5()
-            .rounded(px(8.))
-            .cursor_pointer()
-            .items_start()
-            .when(is_selected, |el| el.bg(p.card))
-            .when(is_cursor, |el| el.bg(hover))
-            .child(
-                v_flex()
-                    .flex_1()
-                    .min_w_0()
-                    .gap_0p5()
-                    .child(
-                        h_flex()
-                            .gap_1p5()
-                            .child(
-                                div()
-                                    .text_sm()
-                                    .font_semibold()
-                                    .truncate()
-                                    .when(is_selected, |el| el.text_color(p.accent))
-                                    .child(m.label.clone()),
-                            )
-                            .when(is_selected, |el| {
-                                el.child(kit::icon(IconName::Check, 12., p.accent))
-                            }),
-                    )
-                    .child(
-                        div()
-                            .text_xs()
-                            .text_color(p.dim)
-                            .font_family(kit::mono_family(cx))
-                            .truncate()
-                            .child(m.id.clone()),
-                    ),
-            )
-            .child(
-                v_flex()
-                    .items_end()
-                    .gap_1()
-                    .flex_none()
-                    .text_xs()
-                    .text_color(detail_color)
-                    .child(
-                        h_flex()
-                            .gap_2p5()
-                            .children(usage)
-                            .when_some(provider, |el, provider| {
-                                el.child(
-                                    h_flex()
-                                        .gap_1()
-                                        .child(kit::provider_icon(&provider, 11., detail_color))
-                                        .child(provider),
-                                )
-                            })
-                            .when_some(m.node.clone(), |el, node| {
-                                el.child(
-                                    h_flex()
-                                        .gap_1()
-                                        .child(kit::icon(IconName::Network, 11., detail_color))
-                                        .child(div().max_w(px(88.)).truncate().child(node.clone()))
-                                        .id(kit::keyed("model-node", row_key.clone()))
-                                        .tooltip(move |w, cx| {
-                                            kit::wrap_tip(node.clone()).build(w, cx)
-                                        }),
-                                )
-                            })
-                            .when(untuned, |el| {
-                                el.child(
-                                    div()
-                                        .id(kit::keyed("model-untuned", row_key.clone()))
-                                        .child("Untuned")
-                                        .tooltip(move |window, cx| {
-                                            kit::wrap_tip(
-                                                "No recipe covers this file: it runs with llama.cpp's defaults."
-                                                    .to_string(),
-                                            )
-                                            .build(window, cx)
-                                        }),
-                                )
-                            })
-                            .child(
-                                h_flex()
-                                    .id(kit::keyed("model-ctx", row_key.clone()))
-                                    .cursor_pointer()
-                                    .gap_1()
-                                    .tooltip(move |window, cx| {
-                                        kit::wrap_tip(context_tip.clone()).build(window, cx)
-                                    })
-                                    .child(kit::icon(IconName::Gauge, 12., detail_color))
-                                    .child(m.context_short()),
-                            ),
-                    )
-                    .child(
-                        h_flex()
-                            .gap_1()
-                            .children(modalities.into_iter().map(|modality| {
-                                let tip = if known {
-                                    format!("Supports {modality} input")
-                                } else {
-                                    "Model modalities unknown".to_string()
-                                };
-                                div()
-                                    .id(kit::keyed(
-                                        "model-modality",
-                                        format!("{row_key}:{modality}"),
-                                    ))
-                                    .cursor_pointer()
-                                    .tooltip(move |window, cx| {
-                                        kit::wrap_tip(tip.clone()).build(window, cx)
-                                    })
-                                    .child(kit::icon(
-                                        kit::modality_icon(&modality),
-                                        13.,
-                                        detail_color,
-                                    ))
-                            })),
-                    ),
-            )
-            .on_mouse_move(cx.listener(move |this, _, _, cx| this.point_at(&hover_key, cx)))
-            .on_click(cx.listener(move |this, _, _, cx| this.pick(id.clone(), cx)))
             .into_any_element()
     }
 

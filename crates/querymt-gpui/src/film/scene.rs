@@ -100,7 +100,7 @@ pub(super) struct ModelCfg {
     #[serde(default)]
     pub extra: Option<Value>,
     /// The context window in tokens, as `_querymt/modelInfo` reports it; the picker shows it
-    /// as `1M` or `200K`. Left out, the picker shows `UNK`, which is right for a local
+    /// as `1M` or `200K`. Left out, the picker shows none, which is right for a local
     /// model (llama.cpp does not know its window ahead of loading).
     #[serde(default)]
     pub context: Option<u64>,
