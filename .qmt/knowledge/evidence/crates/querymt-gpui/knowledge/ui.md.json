@@ -201,7 +201,7 @@
     },
     "row:crates/querymt-gpui/src/ui/model_picker/rows.rs": {
       "dependencies": {
-        "crates/querymt-gpui/src/ui/model_picker/rows.rs": "sha256-v1:41ebbbefc1e563c0904033f91ad6b742f86c5c6d6eaacedc25a26a0e5467c22a"
+        "crates/querymt-gpui/src/ui/model_picker/rows.rs": "sha256-v1:ea41aec9ea6c47ba2b6b16ca844ccfbcda0485c301ba0ed1a08ca82dd5208629"
       },
       "text": "sha256-v1:d5ab6ee754f782107e4f06ad14c806475488e80f349a19bc11451253086d3727"
     },
@@ -470,7 +470,7 @@
         "crates/querymt-gpui/src/ui/session_pane.rs": "sha256-v1:337ce9d292eeac2c65fd15b70fa9b9b92b6fe1ffb27ff9497a3f85c56bac4587",
         "crates/querymt-gpui/src/ui/text_settings.rs": "sha256-v1:7b246735711b44622d76a09d201b59b76ce66a4a8bc8619f97b1f541315d3e9c"
       },
-      "text": "sha256-v1:800d4930e9beb74aab5b582871d4f5c9a3e08e6adb004604c6cee5eddfc5e80c"
+      "text": "sha256-v1:cfb44e06f7ea1187de892232babc61328da0680f38f2235384aca813774b2892"
     },
     "section:[\"UI shell, pages and the session pane\",\"The shell\",\"QmtApp sub-states\"]": {
       "dependencies": {

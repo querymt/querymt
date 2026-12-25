@@ -855,7 +855,8 @@ The bar and its state live on `SessionPane` (`items.find: Option<FindBar>`, in `
     next group. Setup and the delegate dialog do not `open` the picker and keep Tab for the focus. The usage
     of the agent's accounts is on the lines, not on rows, and `source_note` says it in words over the
     list. With fewer than `FEW_RECENT` recent models `ready_models` fills the list
-    (`Kind::AlsoReady`). `show_wanted` shows the source of a recipe just added.
+    (`Kind::AlsoReady`). `show_wanted` shows the source of a recipe just added, and
+    of the highlighted one when its download ended.
   - *Effort without effect* (`src/store/recipe_settings.rs`): `AgentsStore::effort_unused(agent,
     model)` is the reason when the settings of a llama.cpp recipe of this machine (`sets`, a
     variant's over them, from `querymt/recipes/get`) have `enable_thinking = false`; `None` also
