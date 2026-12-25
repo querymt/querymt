@@ -64,12 +64,15 @@ pub(crate) fn decode_notification(value: &Value) -> Decoded<Notification> {
 #[derive(Debug)]
 pub(crate) struct Event {
     pub seq: i64,
+    /// When it happened, in whole seconds on the host's clock.
+    pub timestamp: Option<i64>,
     pub kind: AgentEventKind,
 }
 
 #[derive(Deserialize)]
 struct Envelope {
     seq: i64,
+    timestamp: Option<i64>,
     kind: Value,
 }
 
@@ -84,6 +87,7 @@ pub(crate) fn decode_event(value: &Value) -> (Option<i64>, Decoded<Event>) {
     let decoded = match serde_json::from_value::<AgentEventKind>(envelope.kind) {
         Ok(kind) => Decoded::Value(Event {
             seq: envelope.seq,
+            timestamp: envelope.timestamp,
             kind,
         }),
         Err(error) if is_unknown_variant(&error) => Decoded::Unknown,

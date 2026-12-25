@@ -156,6 +156,7 @@ pub(crate) fn parse_snapshot(snapshot: &Value, input_index: u32) -> Result<Parse
 use crate::core::SessionCore;
 use crate::project::event_updates;
 use crate::store::Store;
+use crate::times::whole_seconds;
 use crate::view::ChangeReport;
 use querymt_agent_protocol_types::events::AgentEventKind;
 use querymt_agent_protocol_types::protocol::{ContentChunk, MessageId, SessionUpdate};
@@ -235,6 +236,10 @@ impl SessionCore {
         for event in events {
             self.store.seq_hint = Some(event.seq);
             self.seqs.insert(event.seq);
+            self.store.now_ms = event
+                .timestamp
+                .and_then(|secs| whole_seconds(secs.checked_mul(1000)?));
+            self.observe_event_times(&event.kind);
             // Events between a run's start and end belong to that run.
             if let AgentEventKind::RunStarted { run_id, .. } = &event.kind {
                 self.store.active_run = Some(run_id.clone());
@@ -279,6 +284,7 @@ impl SessionCore {
             }
         }
         self.store.seq_hint = None;
+        self.store.now_ms = None;
         if let Some(title) = observed_title {
             self.title_observed = true;
             self.header.title = title;
@@ -310,6 +316,7 @@ impl SessionCore {
             let Some(prompt_id) = user.client_prompt_id.clone() else {
                 continue;
             };
+            self.store.now_ms = entry.at_ms;
             let key = self.store.push(
                 entry.id,
                 entry.kind,
@@ -317,6 +324,7 @@ impl SessionCore {
             );
             self.store.idx.prompt.insert(prompt_id, key);
         }
+        self.store.now_ms = None;
     }
 }
 
@@ -406,6 +414,9 @@ impl SessionCore {
             });
             self.header.provider = summary.provider.clone();
             self.header.pending_inputs = summary.pending_inputs.clone();
+            for input in &summary.pending_inputs {
+                self.input_written(&input.input_id, Some(input.created_at));
+            }
             // A measurement taken before the current model was selected does
             // not describe the new model (the agent's `reliable_used` rule).
             let stale = match (usage.context_position, &summary.provider) {

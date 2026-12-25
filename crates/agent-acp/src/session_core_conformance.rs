@@ -321,13 +321,16 @@ fn replay_stream(events: &[AgentEvent]) -> Vec<SessionInput> {
     .collect()
 }
 
-fn without_revisions(value: &mut Value) {
+/// Drops the revisions, and the times: these streams carry no arrival times.
+fn without_revisions_and_times(value: &mut Value) {
     match value {
         Value::Object(map) => {
-            map.remove("revision");
-            map.values_mut().for_each(without_revisions);
+            for key in ["revision", "atMs", "readAtMs", "startedAtMs", "endedAtMs"] {
+                map.remove(key);
+            }
+            map.values_mut().for_each(without_revisions_and_times);
         }
-        Value::Array(items) => items.iter_mut().for_each(without_revisions),
+        Value::Array(items) => items.iter_mut().for_each(without_revisions_and_times),
         _ => {}
     }
 }
@@ -372,7 +375,7 @@ pub(super) fn comparable(core: &SessionCore) -> Value {
         "title": header.title,
         "cursors": header.cursors,
     });
-    without_revisions(&mut view);
+    without_revisions_and_times(&mut view);
     view
 }
 
@@ -629,6 +632,62 @@ async fn active_time_agrees_live_and_after_a_load() {
                 .and_then(|t| t.active_since_ms),
             None,
             "{name}: no run is active at the end"
+        );
+    }
+}
+
+/// The times of every message and turn agree between the live stream and a
+/// load, to the second the journal stores: the arrival times are the events'
+/// own here, as on a client with the host's clock.
+#[tokio::test]
+async fn message_times_agree_live_and_after_a_load() {
+    for (name, spec) in specs() {
+        let (sid, windowed, _, stored) = agent_snapshots_with_journal(&journal(spec)).await;
+        let from_snapshot = apply_all(&sid, &[SessionInput::SnapshotLoaded { response: windowed }]);
+        let mut translator = AcpLiveEventTranslator::new();
+        translator.set_capabilities(gpui_capabilities());
+        let mut blocked = HashSet::new();
+        let mut inputs = Vec::new();
+        for event in &stored {
+            let arrived = event.timestamp * 1000 + 400;
+            // An input's lifecycle goes to clients beside the updates.
+            let envelope = EventEnvelope::from(event.clone());
+            if let Some(notification) = crate::shared::input_state_from_event(&envelope) {
+                let value = serde_json::to_value(notification).expect("an input state serializes");
+                inputs.push(SessionInput::InputState {
+                    notification: serde_json::from_value(value).expect("an input state decodes"),
+                    at_ms: arrived,
+                });
+            }
+            for mut input in forwarded(&mut translator, &live_envelopes(event, &mut blocked)) {
+                if let SessionInput::AcpNotification { at_ms, .. } = &mut input {
+                    *at_ms = arrived;
+                }
+                inputs.push(input);
+            }
+        }
+        let from_live = apply_all(SESSION, &inputs);
+        let times = |core: &SessionCore| -> Vec<Value> {
+            core.turns(&core.turn_ids())
+                .iter()
+                .map(|turn| {
+                    let entries: Vec<_> = turn
+                        .entries
+                        .iter()
+                        .map(|entry| json!([entry.id, entry.at_ms, entry.read_at_ms]))
+                        .collect();
+                    json!([turn.id, turn.started_at_ms, turn.ended_at_ms, entries])
+                })
+                .collect()
+        };
+        assert_same_view(
+            &name,
+            &json!(times(&from_live)),
+            &json!(times(&from_snapshot)),
+        );
+        assert!(
+            times(&from_snapshot).iter().all(|turn| turn[2].is_i64()),
+            "{name}: every turn has an end"
         );
     }
 }

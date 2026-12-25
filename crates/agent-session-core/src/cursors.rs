@@ -16,6 +16,7 @@ impl SessionCore {
     /// anchor cannot be placed and is skipped.
     pub(crate) fn cursor_update(&mut self, update: &CursorUpdate) {
         let cursor_id = update.cursor_id.0.to_string();
+        let known = self.header.cursors.len();
         let index = match self
             .header
             .cursors
@@ -41,6 +42,9 @@ impl SessionCore {
                 self.header.cursors.len() - 1
             }
         };
+        if index == known {
+            self.message_announced(index);
+        }
         let cursor = &mut self.header.cursors[index];
         match &update.capabilities {
             MaybeUndefined::Undefined => {}
@@ -53,6 +57,17 @@ impl SessionCore {
             MaybeUndefined::Value(meta) => cursor.meta = Some(Value::Object(meta.clone())),
         }
         self.refresh_cursor_placement();
+    }
+
+    /// The agent announces a message's cursor once it stored the message.
+    fn message_announced(&mut self, index: usize) {
+        let anchor = &self.header.cursors[index].anchor;
+        let text = |key: &str| anchor.get(key).and_then(Value::as_str);
+        if text("type") == Some("agent_message")
+            && let Some(id) = text("messageId").map(str::to_owned)
+        {
+            self.assistant_message_stored(&id);
+        }
     }
 
     /// Place every cursor next to the entry of its anchored entity; a cursor

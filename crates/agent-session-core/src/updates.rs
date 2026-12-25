@@ -518,9 +518,15 @@ impl SessionCore {
             }
             return;
         }
+        // This client's own prompt: the time it was sent is known.
+        let sent = prompt_id
+            .as_ref()
+            .and_then(|id| self.store.idx.prompt.get(id))
+            .and_then(|key| self.store.entry_at_ms(*key));
         if let Some(id) = &prompt_id {
             self.drop_unsent_prompt(id);
         }
+        let (at_ms, read_at_ms) = self.user_message_times(sent);
         let (entry_id, hint) = match &message_id {
             Some(id) => (format!("user-{id}"), TurnHint::Message(id.clone())),
             None => (
@@ -543,6 +549,10 @@ impl SessionCore {
             }),
             hint,
         );
+        self.store.change_times(key, |entry| {
+            entry.at_ms = at_ms;
+            entry.read_at_ms = read_at_ms;
+        });
         if let Some(id) = message_id {
             self.store.idx.user.insert(id, key);
         }
@@ -891,6 +901,7 @@ impl SessionCore {
                 }
                 _ => false,
             });
+            self.store.touch(key);
             return;
         }
         let id = match &message_id {
