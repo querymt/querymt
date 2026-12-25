@@ -583,11 +583,12 @@ impl QmtApp {
                     ImageSendMode::Image => "image-mode-image",
                     ImageSendMode::Resource => "image-mode-resource",
                 };
-                kit::segment(id, prefs.image_send_mode == mode, p)
+                kit::segment(id, prefs.sending.image_send_mode == mode, p)
                     .label(label)
                     .on_click(cx.listener(move |this, _, _, cx| {
-                        this.store
-                            .update(cx, |s, cx| s.update_prefs(|p| p.image_send_mode = mode, cx))
+                        this.store.update(cx, |s, cx| {
+                            s.update_prefs(|p| p.sending.image_send_mode = mode, cx)
+                        })
                     }))
             }));
             settings_card(p)

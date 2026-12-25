@@ -847,7 +847,7 @@ impl AgentsStore {
                 .get(agent_id)
                 .is_some_and(|rt| rt.supports_method("querymt/profiles"))
         });
-        let image_mode = self.prefs.image_send_mode;
+        let image_mode = self.prefs.sending.image_send_mode;
         let reasoning = reasoning.unwrap_or_else(|| self.prefs.reasoning().to_string());
         self.set_cwd(cwd.clone());
         cx.notify();
