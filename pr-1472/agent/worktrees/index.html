@@ -1809,6 +1809,17 @@
       <ul class="md-nav__list">
         
           <li class="md-nav__item">
+  <a href="#keeping-the-delegates-commits-history" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Keeping the delegate's commits (<code>history</code>)
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
   <a href="#how-an-acceptance-runs" class="md-nav__link">
     <span class="md-ellipsis">
       <span class="md-typeset">
@@ -1865,6 +1876,67 @@
       </span>
     </span>
   </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#cleaning-up-worktrees" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Cleaning up worktrees
+      </span>
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="Cleaning up worktrees">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#dry-run" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Dry run
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#reason-codes" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Reason codes
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#expiry-of-retained-refs" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Expiry of retained refs
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#collection-after-an-integration" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Collection after an integration
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
   
 </li>
       
@@ -2295,14 +2367,17 @@ no worktree, and is unchanged whether or not the service is enabled.</p>
 <div class="tabbed-set tabbed-alternate" data-tabs="1:3"><input checked="checked" id="__tabbed_1_1" name="__tabbed_1" type="radio" /><input id="__tabbed_1_2" name="__tabbed_1" type="radio" /><input id="__tabbed_1_3" name="__tabbed_1" type="radio" /><div class="tabbed-labels"><label for="__tabbed_1_1">TOML</label><label for="__tabbed_1_2">Rust</label><label for="__tabbed_1_3">Python</label></div>
 <div class="tabbed-content">
 <div class="tabbed-block">
-<div class="highlight"><table class="highlighttable"><tr><td class="linenos"><div class="linenodiv"><pre><span></span><span class="normal"><a href="#__codelineno-0-1">1</a></span>
-<span class="normal"><a href="#__codelineno-0-2">2</a></span>
-<span class="normal"><a href="#__codelineno-0-3">3</a></span>
-<span class="normal"><a href="#__codelineno-0-4">4</a></span>
-<span class="normal"><a href="#__codelineno-0-5">5</a></span>
-<span class="normal"><a href="#__codelineno-0-6">6</a></span>
-<span class="normal"><a href="#__codelineno-0-7">7</a></span>
-<span class="normal"><a href="#__codelineno-0-8">8</a></span></pre></div></td><td class="code"><div><pre><span></span><code><a id="__codelineno-0-1" name="__codelineno-0-1"></a><span class="k">[agent.workspace]</span>
+<div class="highlight"><table class="highlighttable"><tr><td class="linenos"><div class="linenodiv"><pre><span></span><span class="normal"><a href="#__codelineno-0-1"> 1</a></span>
+<span class="normal"><a href="#__codelineno-0-2"> 2</a></span>
+<span class="normal"><a href="#__codelineno-0-3"> 3</a></span>
+<span class="normal"><a href="#__codelineno-0-4"> 4</a></span>
+<span class="normal"><a href="#__codelineno-0-5"> 5</a></span>
+<span class="normal"><a href="#__codelineno-0-6"> 6</a></span>
+<span class="normal"><a href="#__codelineno-0-7"> 7</a></span>
+<span class="normal"><a href="#__codelineno-0-8"> 8</a></span>
+<span class="normal"><a href="#__codelineno-0-9"> 9</a></span>
+<span class="normal"><a href="#__codelineno-0-10">10</a></span>
+<span class="normal"><a href="#__codelineno-0-11">11</a></span></pre></div></td><td class="code"><div><pre><span></span><code><a id="__codelineno-0-1" name="__codelineno-0-1"></a><span class="k">[agent.workspace]</span>
 <a id="__codelineno-0-2" name="__codelineno-0-2"></a><span class="n">enabled</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="kc">true</span><span class="w">               </span><span class="c1"># default false: no service, behavior unchanged</span>
 <a id="__codelineno-0-3" name="__codelineno-0-3"></a><span class="c1"># storage_root = "~/.qmt/worktrees"   # default; relative paths resolve</span>
 <a id="__codelineno-0-4" name="__codelineno-0-4"></a><span class="c1">#                                       # against the config file</span>
@@ -2310,7 +2385,12 @@ no worktree, and is unchanged whether or not the service is enabled.</p>
 <a id="__codelineno-0-6" name="__codelineno-0-6"></a><span class="c1"># after_accept = "keep"      # "keep" (default) | "archive" | "remove":</span>
 <a id="__codelineno-0-7" name="__codelineno-0-7"></a><span class="c1">#                             # what happens to a delegate's worktree once</span>
 <a id="__codelineno-0-8" name="__codelineno-0-8"></a><span class="c1">#                             # accept_delegation_result integrated it</span>
+<a id="__codelineno-0-9" name="__codelineno-0-9"></a><span class="c1"># [agent.workspace.gc]</span>
+<a id="__codelineno-0-10" name="__codelineno-0-10"></a><span class="c1"># after_integration = false  # default false: collect after every integration</span>
+<a id="__codelineno-0-11" name="__codelineno-0-11"></a><span class="c1"># retain_refs_days = 30      # default 30, 0..=3650: keep refs of removed worktrees this long</span>
 </code></pre></div></td></tr></table></div>
+<p>The <code>gc</code> settings are described under
+<a href="#cleaning-up-worktrees">Cleaning up worktrees</a>.</p>
 </div>
 <div class="tabbed-block">
 <div class="highlight"><table class="highlighttable"><tr><td class="linenos"><div class="linenodiv"><pre><span></span><span class="normal"><a href="#__codelineno-1-1">1</a></span>
@@ -2589,7 +2669,8 @@ to run Git commands:</p>
 <span class="normal"><a href="#__codelineno-5-9"> 9</a></span>
 <span class="normal"><a href="#__codelineno-5-10">10</a></span>
 <span class="normal"><a href="#__codelineno-5-11">11</a></span>
-<span class="normal"><a href="#__codelineno-5-12">12</a></span></pre></div></td><td class="code"><div><pre><span></span><code><a id="__codelineno-5-1" name="__codelineno-5-1"></a>/worktree create
+<span class="normal"><a href="#__codelineno-5-12">12</a></span>
+<span class="normal"><a href="#__codelineno-5-13">13</a></span></pre></div></td><td class="code"><div><pre><span></span><code><a id="__codelineno-5-1" name="__codelineno-5-1"></a>/worktree create
 <a id="__codelineno-5-2" name="__codelineno-5-2"></a>/worktree create HEAD review
 <a id="__codelineno-5-3" name="__codelineno-5-3"></a>/worktree create --include-local-changes review
 <a id="__codelineno-5-4" name="__codelineno-5-4"></a>/worktree handoff [name] [--summary]
@@ -2597,10 +2678,11 @@ to run Git commands:</p>
 <a id="__codelineno-5-6" name="__codelineno-5-6"></a>/worktree status &lt;workspace-id&gt;
 <a id="__codelineno-5-7" name="__codelineno-5-7"></a>/worktree result &lt;workspace-id&gt;
 <a id="__codelineno-5-8" name="__codelineno-5-8"></a>/worktree publish [workspace-id]
-<a id="__codelineno-5-9" name="__codelineno-5-9"></a>/worktree merge [workspace-id] [--commit &lt;rev&gt;] [--archive|--remove]
+<a id="__codelineno-5-9" name="__codelineno-5-9"></a>/worktree merge [workspace-id] [--commit &lt;rev&gt;] [--keep-commits] [--archive|--remove]
 <a id="__codelineno-5-10" name="__codelineno-5-10"></a>/worktree archive [workspace-id]
 <a id="__codelineno-5-11" name="__codelineno-5-11"></a>/worktree remove [workspace-id] [--archive]
 <a id="__codelineno-5-12" name="__codelineno-5-12"></a>/worktree recover &lt;workspace-id&gt;
+<a id="__codelineno-5-13" name="__codelineno-5-13"></a>/worktree gc [--dry-run]
 </code></pre></div></td></tr></table></div>
 <p><code>create</code> returns a <strong>new session ID</strong>, workspace ID, checkout path, branch,
 and baseline. Attach to that new session to work there: the conversation
@@ -2616,7 +2698,7 @@ update on the issuing session before the prompt response, on stdio and
 WebSocket alike, so every client attached to the session sees it. The replies
 to <code>list</code>, <code>status</code>, <code>result</code> and <code>create</code>, and usage errors, are ephemeral
 events, never journaled or replayed. The replies to the mutating commands
-<code>publish</code>, <code>merge</code>, <code>archive</code>, <code>remove</code>, <code>recover</code> and <code>handoff</code>, successful or refused,
+<code>publish</code>, <code>merge</code>, <code>archive</code>, <code>remove</code>, <code>recover</code>, <code>gc</code> and <code>handoff</code>, successful or refused,
 are <strong>durable</strong>: they are recorded as a <code>worktree_command_completed</code> event,
 sent with the stable <code>message_id</code> <code>worktree-cmd-&lt;id&gt;</code> and
 <code>_meta.querymt.worktreeCommand = {command, code?, archived?}</code> (<code>code</code> is the
@@ -2678,6 +2760,10 @@ guaranteed.</p>
 <tr>
 <td><code>querymt/worktree/recover</code></td>
 <td><code>{"workspace_id":"&lt;id&gt;"}</code> or <code>{"session_id":"&lt;id&gt;"}</code> (pending isolated forks)</td>
+</tr>
+<tr>
+<td><code>querymt/worktree/gc</code></td>
+<td><code>{"session_id":"&lt;id&gt;"}</code> (the repository of its working directory), optional <code>"dry_run":true</code>; see <a href="#cleaning-up-worktrees">Cleaning up worktrees</a></td>
 </tr>
 </tbody>
 </table>
@@ -2743,7 +2829,7 @@ cannot drift between surfaces. Existing ACP JSON shapes are unchanged.</p>
 <a id="__codelineno-6-15" name="__codelineno-6-15"></a><span class="kd">let</span><span class="w"> </span><span class="n">merged</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="n">worktrees</span>
 <a id="__codelineno-6-16" name="__codelineno-6-16"></a><span class="w">    </span><span class="p">.</span><span class="n">merge</span><span class="p">(</span>
 <a id="__codelineno-6-17" name="__codelineno-6-17"></a><span class="w">        </span><span class="n">WorkspaceTarget</span><span class="p">::</span><span class="n">Session</span><span class="p">(</span><span class="n">owner</span><span class="p">),</span>
-<a id="__codelineno-6-18" name="__codelineno-6-18"></a><span class="w">        </span><span class="n">MergeOptions</span><span class="w"> </span><span class="p">{</span><span class="w"> </span><span class="n">commit</span><span class="p">:</span><span class="w"> </span><span class="nb">None</span><span class="p">,</span><span class="w"> </span><span class="n">follow_up</span><span class="p">:</span><span class="w"> </span><span class="nb">Some</span><span class="p">(</span><span class="n">FollowUp</span><span class="p">::</span><span class="n">Archive</span><span class="p">)</span><span class="w"> </span><span class="p">},</span>
+<a id="__codelineno-6-18" name="__codelineno-6-18"></a><span class="w">        </span><span class="n">MergeOptions</span><span class="w"> </span><span class="p">{</span><span class="w"> </span><span class="n">follow_up</span><span class="p">:</span><span class="w"> </span><span class="nb">Some</span><span class="p">(</span><span class="n">FollowUp</span><span class="p">::</span><span class="n">Archive</span><span class="p">),</span><span class="w"> </span><span class="o">..</span><span class="nb">Default</span><span class="p">::</span><span class="n">default</span><span class="p">()</span><span class="w"> </span><span class="p">},</span>
 <a id="__codelineno-6-19" name="__codelineno-6-19"></a><span class="w">    </span><span class="p">)</span>
 <a id="__codelineno-6-20" name="__codelineno-6-20"></a><span class="w">    </span><span class="p">.</span><span class="k">await</span><span class="o">?</span><span class="p">;</span>
 </code></pre></div></td></tr></table></div>
@@ -2758,7 +2844,8 @@ cannot drift between surfaces. Existing ACP JSON shapes are unchanged.</p>
 <span class="normal"><a href="#__codelineno-7-7"> 7</a></span>
 <span class="normal"><a href="#__codelineno-7-8"> 8</a></span>
 <span class="normal"><a href="#__codelineno-7-9"> 9</a></span>
-<span class="normal"><a href="#__codelineno-7-10">10</a></span></pre></div></td><td class="code"><div><pre><span></span><code><a id="__codelineno-7-1" name="__codelineno-7-1"></a><span class="n">session</span> <span class="o">=</span> <span class="k">await</span> <span class="n">agent</span><span class="o">.</span><span class="n">chat_session</span><span class="p">(</span><span class="n">workspace</span><span class="o">=</span><span class="s2">"worktree"</span><span class="p">,</span> <span class="n">name</span><span class="o">=</span><span class="s2">"refactor"</span><span class="p">,</span>
+<span class="normal"><a href="#__codelineno-7-10">10</a></span>
+<span class="normal"><a href="#__codelineno-7-11">11</a></span></pre></div></td><td class="code"><div><pre><span></span><code><a id="__codelineno-7-1" name="__codelineno-7-1"></a><span class="n">session</span> <span class="o">=</span> <span class="k">await</span> <span class="n">agent</span><span class="o">.</span><span class="n">chat_session</span><span class="p">(</span><span class="n">workspace</span><span class="o">=</span><span class="s2">"worktree"</span><span class="p">,</span> <span class="n">name</span><span class="o">=</span><span class="s2">"refactor"</span><span class="p">,</span>
 <a id="__codelineno-7-2" name="__codelineno-7-2"></a>                                   <span class="n">include_local_changes</span><span class="o">=</span><span class="kc">True</span><span class="p">)</span>
 <a id="__codelineno-7-3" name="__codelineno-7-3"></a><span class="nb">print</span><span class="p">(</span><span class="n">session</span><span class="o">.</span><span class="n">workspace</span><span class="p">[</span><span class="s2">"sessionCwd"</span><span class="p">])</span>      <span class="c1"># None for a local session</span>
 <a id="__codelineno-7-4" name="__codelineno-7-4"></a>
@@ -2768,6 +2855,7 @@ cannot drift between surfaces. Existing ACP JSON shapes are unchanged.</p>
 <a id="__codelineno-7-8" name="__codelineno-7-8"></a><span class="k">await</span> <span class="n">wt</span><span class="o">.</span><span class="n">merge</span><span class="p">(</span><span class="n">workspace_id</span><span class="o">=</span><span class="n">wid</span><span class="p">)</span>              <span class="c1"># or merge(session_id=owner, commit=rev, archive=True)</span>
 <a id="__codelineno-7-9" name="__codelineno-7-9"></a><span class="k">await</span> <span class="n">wt</span><span class="o">.</span><span class="n">archive</span><span class="p">(</span><span class="n">workspace_id</span><span class="o">=</span><span class="n">wid</span><span class="p">)</span>            <span class="c1"># or archive(session_id=owner)</span>
 <a id="__codelineno-7-10" name="__codelineno-7-10"></a><span class="k">await</span> <span class="n">wt</span><span class="o">.</span><span class="n">remove</span><span class="p">(</span><span class="n">workspace_id</span><span class="o">=</span><span class="n">wid</span><span class="p">)</span>             <span class="c1"># or remove(session_id=owner, archive=True)</span>
+<a id="__codelineno-7-11" name="__codelineno-7-11"></a><span class="n">report</span> <span class="o">=</span> <span class="k">await</span> <span class="n">wt</span><span class="o">.</span><span class="n">gc</span><span class="p">(</span><span class="n">dry_run</span><span class="o">=</span><span class="kc">True</span><span class="p">)</span>            <span class="c1"># collect leftovers; see "Cleaning up worktrees"</span>
 </code></pre></div></td></tr></table></div>
 <p>Failures raise <code>querymt_agent.WorktreeError</code> (a <code>RuntimeError</code>) carrying a
 <code>.code</code> and, for merge refusals that name files, <code>.paths</code>.</p>
@@ -2817,6 +2905,10 @@ readable messages may be reworded; codes do not change.</p>
 <tr>
 <td><code>owner_active</code></td>
 <td>handoff, archive or removal refused: the owner has a running turn, queued input or steering, or shared delegates / another process are using the checkout</td>
+</tr>
+<tr>
+<td><code>storage_root_mismatch</code></td>
+<td>archive or removal refused: nobody owns the workspace and no loaded profile has the storage root that created its checkout, so nothing can tell whether the checkout is in use; load that profile or restore its <code>storage_root</code></td>
 </tr>
 <tr>
 <td><code>workspace_not_archived</code></td>
@@ -3594,7 +3686,8 @@ runtime code, not a prompt:</p>
 <li>A refusal or conflict is final for that result. Delegate the underlying change
   again from the current state rather than patching by hand.</li>
 <li>After a successful acceptance (or one that finds the result already
-  integrated), <code>[agent.workspace] after_accept</code> retires the worktree: <code>keep</code>
+  integrated, or the branch already holding all of it), <code>[agent.workspace]
+  after_accept</code> retires the worktree: <code>keep</code>
   (default) leaves it, <code>archive</code> archives it, <code>remove</code> archives it and removes
   the checkout. It is the same step as <code>/worktree merge --archive</code> /
   <code>--remove</code>: the idle delegate session that owns the worktree is unloaded
@@ -3603,6 +3696,62 @@ runtime code, not a prompt:</p>
   repeated acceptance still reports the original commit). Retirement never
   fails the acceptance: a worktree whose owner is still running, or with
   content no result preserves, stays, and the tool result says why.</li>
+</ul>
+<h3 id="keeping-the-delegates-commits-history">Keeping the delegate's commits (<code>history</code>)</h3>
+<p><code>accept_delegation_result</code> takes an optional <code>history</code>: <code>"squash"</code> (the default,
+the behaviour described above) or <code>"commits"</code>. With <code>history = "commits"</code> each
+commit the delegate made after its baseline is replayed onto the checkout's
+current branch, oldest first (a commit that changes nothing there is skipped), with its own message and <strong>author</strong> (name, email and
+date). The committer is the repository's configured identity. A final commit
+holds whatever the delegate left uncommitted (the objective's message, as a squash
+would use); it is omitted when the worktree was clean. Every kept commit message
+gets the four <code>QueryMT-*</code> trailers, appended to its own trailer block (such as
+<code>Signed-off-by:</code>) when it ends with one. The message is otherwise kept as it is:
+blank lines, trailing spaces and line endings are not cleaned up (only blank
+lines at its end go), and one that is not UTF-8 keeps its bytes and its commit's
+<code>encoding</code> header. A result that has no recorded captured head,
+or no commits after the baseline, makes just that single commit.</p>
+<p>Use it when the delegate's commits must stay separate, for example a rename-only
+commit followed by an edit, instead of merging them by hand. Any other <code>history</code>
+value is rejected as invalid input before anything runs.</p>
+<p><strong>Integrating the same worktree again.</strong> Every integration that keeps commits
+replays them from the worktree's baseline, not from what an earlier integration
+already landed. If you continue a worktree after an acceptance (or merge) and
+keep its commits again, the first commits are replayed onto a branch that
+already holds them and their changes usually conflict, so the integration is
+refused with a conflict. Use <code>history = "squash"</code> (the default) for a later
+integration of the same worktree: it replays no earlier commit, though it still
+conflicts where the continued work changes lines the earlier integration already
+changed. The refusal changes nothing.</p>
+<ul>
+<li><strong>Linear history only.</strong> The commits are walked along first parents from the
+  captured head to the baseline. A merge commit in that range, or a range that
+  does not reach the baseline, is refused with <code>history_not_linear</code>; accept with
+  the default squash instead.</li>
+<li><strong>Each commit is a three-way merge</strong> of its own change onto the previous
+  step, starting from the checkout's current <code>HEAD</code>. The first conflicting
+  commit is reported as a conflict with its paths, and nothing is written.</li>
+<li><strong>One transaction.</strong> The branch moves to the last commit and the integration
+  record is created in the same compare-and-swap reference transaction, and the
+  intent file lists the commits, so an interrupted acceptance is recovered as
+  one unit. Accepting the same result again returns the last commit.</li>
+<li><strong>Fast-forward.</strong> If the checkout is still on the delegate's baseline commit,
+  the delegate left nothing uncommitted, every one of its commits still changes
+  the branch, no message hook ran and <code>pre-commit</code> changed nothing, the branch is
+  moved onto the delegate's own commits and no new commit object is written. Those commits carry <strong>no
+  <code>QueryMT-*</code> trailers</strong>. The reply says the branch was moved forward and that
+  no commit was created. If a hook edits the tree, or a <code>prepare-commit-msg</code> or
+  <code>commit-msg</code> hook runs at all, the chain is written with trailers instead: those
+  hooks were given the messages with trailers, so those are the ones that land.</li>
+<li><strong>Hooks.</strong> <code>pre-commit</code> runs <strong>once</strong>, on the final contents the branch will
+  hold, not per commit. <code>prepare-commit-msg</code> and <code>commit-msg</code> run <strong>once per
+  commit</strong>, in order, each seeing that commit's message; a rejection of any one
+  (<code>commit_rejected</code>) rolls back the whole acceptance. A hook that checks every
+  commit separately (for example, that each commit builds) cannot do that here.
+  Content that is only in an earlier commit, such as a file a later commit
+  deletes, is <strong>not</strong> seen by <code>pre-commit</code> but does enter the branch's history,
+  and is pushed with it. Where <code>pre-commit</code> keeps secrets or other content out of
+  the history, use the default squash.</li>
 </ul>
 <p>A delegate that ran by <a href="#delegating-to-a-successor-handoff_from">handoff</a> in
 an earlier delegate's worktree publishes its own result on that worktree.
@@ -3722,6 +3871,10 @@ edits in place).</p>
 <td>A hook exited non-zero, timed out or could not start; the message names the hook and its output</td>
 </tr>
 <tr>
+<td><code>history_not_linear</code></td>
+<td><code>history = "commits"</code> (or <code>--keep-commits</code>) found a merge commit in the delegate's range, or a range that does not reach the baseline; use the default squash</td>
+</tr>
+<tr>
 <td><code>hook_changed_paths_outside_delta</code>, <code>empty_commit_message</code>, <code>hook_requires_sh</code></td>
 <td>The hook phase did not produce a committable result</td>
 </tr>
@@ -3775,11 +3928,13 @@ commit hooks, a compare-and-swap branch update and crash recovery.</p>
 <span class="normal"><a href="#__codelineno-14-2">2</a></span>
 <span class="normal"><a href="#__codelineno-14-3">3</a></span>
 <span class="normal"><a href="#__codelineno-14-4">4</a></span>
-<span class="normal"><a href="#__codelineno-14-5">5</a></span></pre></div></td><td class="code"><div><pre><span></span><code><a id="__codelineno-14-1" name="__codelineno-14-1"></a>/worktree merge                       # snapshot this session's worktree and merge it
+<span class="normal"><a href="#__codelineno-14-5">5</a></span>
+<span class="normal"><a href="#__codelineno-14-6">6</a></span></pre></div></td><td class="code"><div><pre><span></span><code><a id="__codelineno-14-1" name="__codelineno-14-1"></a>/worktree merge                       # snapshot this session's worktree and merge it
 <a id="__codelineno-14-2" name="__codelineno-14-2"></a>/worktree merge &lt;workspace-id&gt;        # from the source session or any other
 <a id="__codelineno-14-3" name="__codelineno-14-3"></a>/worktree merge --commit 3f9a2c1      # merge a chosen version, no snapshot
-<a id="__codelineno-14-4" name="__codelineno-14-4"></a>/worktree merge --archive             # then archive the worktree
-<a id="__codelineno-14-5" name="__codelineno-14-5"></a>/worktree merge --remove              # then archive and remove it
+<a id="__codelineno-14-4" name="__codelineno-14-4"></a>/worktree merge --keep-commits        # keep the branch's commits instead of squashing
+<a id="__codelineno-14-5" name="__codelineno-14-5"></a>/worktree merge --archive             # then archive the worktree
+<a id="__codelineno-14-6" name="__codelineno-14-6"></a>/worktree merge --remove              # then archive and remove it
 </code></pre></div></td></tr></table></div>
 <pre class="mermaid"><code>flowchart TD
   A[/worktree merge/] --&gt; B{--commit?}
@@ -3810,6 +3965,22 @@ one parent. Its message is <code>Merge worktree &lt;name&gt;</code> with <code>Q
 <code>QueryMT-Result</code> and <code>QueryMT-Baseline</code> trailers. Because only the
 baseline-relative delta is applied, uncommitted files the worktree inherited from
 a dirty source are not committed, unlike <code>git merge &lt;managed-branch&gt;</code>.</p>
+<p><strong><code>--keep-commits</code>.</strong> Instead of squashing, the commits the worktree branch made
+after its baseline are replayed onto the source branch with their own messages and
+authors, followed by one commit for the uncommitted remainder (<code>Merge worktree
+&lt;name&gt;</code>) when there is one. It is the same chain as <code>history = "commits"</code> in
+<a href="#keeping-the-delegates-commits-history">accepting a delegate result</a>: linear
+history only (<code>history_not_linear</code> otherwise), <code>pre-commit</code> once and
+<code>prepare-commit-msg</code> / <code>commit-msg</code> per commit, one reference transaction, and a
+fast-forward without trailers when the source is still on the baseline commit
+and the conditions listed there hold.
+The baseline commit itself is never replayed. A later <code>--keep-commits</code> merge of
+a worktree that was already integrated replays from the baseline again and
+usually conflicts; use the default squash for it (the refusal changes nothing).
+The reply lists the kept commits
+(<code>commits</code>, oldest first, the last is <code>commit</code>) for an integrated merge; squash,
+<code>already_merged</code> and <code>no_changes</code> replies are unchanged. <code>--keep-commits</code> combines
+with <code>--archive</code> and <code>--remove</code>.</p>
 <p><strong>Target.</strong> The source checkout is the effective checkout of the session the
 worktree was created from, otherwise the worktree's recorded source cwd. If that
 checkout is gone, merge refuses with <code>source_missing</code>. The source session must
@@ -3854,6 +4025,200 @@ which would omit earlier commits on the worktree branch:</p>
 <p><code>git apply</code> refuses a path whose source content differs from the baseline, so
 for the file with your uncommitted edit, merge that file by hand.</p>
 </div>
+<h2 id="cleaning-up-worktrees">Cleaning up worktrees</h2>
+<p>Worktrees pile up when their work reaches the source branch by a path that does
+not retire them: a merge done by hand, a fast-forward, an acceptance with
+<code>after_accept = "keep"</code>, a checkout deleted from the file manager. <code>gc</code>
+collects them in one pass over a repository:</p>
+<div class="highlight"><table class="highlighttable"><tr><td class="linenos"><div class="linenodiv"><pre><span></span><span class="normal"><a href="#__codelineno-16-1">1</a></span>
+<span class="normal"><a href="#__codelineno-16-2">2</a></span></pre></div></td><td class="code"><div><pre><span></span><code><a id="__codelineno-16-1" name="__codelineno-16-1"></a>/worktree gc --dry-run      # list what would happen, change nothing
+<a id="__codelineno-16-2" name="__codelineno-16-2"></a>/worktree gc                # do it
+</code></pre></div></td></tr></table></div>
+<p>The same operation is <code>querymt/worktree/gc</code> (<code>{"session_id":"&lt;id&gt;"}</code>, optional
+<code>"dry_run":true</code>; the repository is the one of the session's working
+directory), and <code>agent.worktrees().gc(dry_run)</code> in Rust and <code>await
+agent.worktrees.gc(dry_run=False)</code> in Python (the repository of the agent's
+configured working directory). The reply is a <code>WorktreeGcReport</code>
+(typeshare type): the repository, <code>dry_run</code>, a list of entries and an optional
+<code>note</code>. Each entry names the workspace and its branch, the lifecycle before and
+after, an <code>action</code> (<code>removed</code>, <code>reconciled</code>, <code>refs_pruned</code> or <code>kept</code>), and
+<code>retained_refs</code> or <code>pruned_refs</code>. A <code>kept</code> entry carries a <code>reason</code> and often a
+<code>detail</code>. A native <code>/worktree gc</code> reply is durable (it survives a reload), and
+the command is accepted from an archived session.</p>
+<p><code>gc</code> never decides on its own that work may be thrown away. It decides whether a
+workspace is <em>finished</em>, then calls the same archive and removal steps as
+<code>/worktree remove --archive</code>, under the same <a href="#removing-after-publishing">removal rules</a>
+and with the same activity lease. Whatever the removal refuses stays, with the
+refusal as the reason. Collection holds no repository-wide lock: two collections
+that run at once each skip what the other holds (<code>owner_active</code>).</p>
+<pre class="mermaid"><code>flowchart TD
+    A[record not removed] --&gt; P{provisioning or removing?}
+    P -- yes --&gt; K1[kept: recovery_needed]
+    P -- no --&gt; M{checkout directory exists?}
+    M -- no --&gt; X[prune registration, mark removed: reconciled]
+    M -- yes --&gt; O{owner idle?}
+    O -- no --&gt; K2[kept: owner_active]
+    O -- yes --&gt; I{integrated, or no changes beyond baseline?}
+    I -- no --&gt; K3[kept: not_integrated]
+    I -- yes --&gt; R[archive + remove]
+    R -- refused --&gt; K4[kept: refusal code]
+    R -- ok --&gt; D[removed]</code></pre>
+<ul>
+<li><strong>Integrated</strong> means the latest retained result is on the source branch: its
+  integration record (<code>refs/qmt/integrations/...</code>) is reachable from the branch,
+  or merging the result into the branch would change nothing. The second test
+  covers a merge or fast-forward you did by hand or with another tool. A result
+  merged by hand whose changes were reverted on the branch afterwards is not
+  integrated; one merged by QueryMT stays integrated after a revert, because its
+  integration record is still reachable from the branch. The
+  source checkout is found as for <a href="#merging-a-worktree">merge</a>: the checkout of
+  the session the worktree was created from, otherwise its recorded source
+  directory.</li>
+<li><strong>No changes beyond baseline</strong> covers a workspace without a result whose
+  checkout and branch still equal the baseline. An isolated session or fork that
+  was never loaded or used counts as idle and untouched, so <code>gc</code> can remove it.</li>
+<li><strong>Owner idle</strong> means the owning session is hosted on this node and has no
+  running turn or queued input in the process that runs <code>gc</code>. A session open in
+  another process counts as idle here; its checkout's activity lease protects
+  it instead, and the removal keeps it (<code>owner_active</code>). An archived workspace,
+  or one with no owner, needs no idle owner; a session or delegate that is
+  starting in a workspace holds its activity lease, so the removal keeps it
+  (<code>owner_active</code>).</li>
+<li><strong>Edits after the integrated result</strong> (a later commit or uncommitted work)
+  fail the removal rules and the workspace is kept
+  (<code>unpreserved_content</code> or <code>unpreserved_commits</code>). An owned workspace was
+  archived before the removal was asked, so it stays <code>archived</code>; the next
+  collection retries the removal once the cause is gone.</li>
+<li><strong>Missing checkout.</strong> When the directory was deleted by hand, <code>gc</code> prunes the
+  Git registration and marks the record <code>removed</code> (<code>reconciled</code>). The branch and
+  the retained refs stay, and the entry lists them in <code>retained_refs</code>.
+  Interrupted provisioning or removal is not touched: <code>/worktree recover &lt;id&gt;</code>
+  completes it.</li>
+</ul>
+<p>Each workspace is collected through the profile whose storage root created its
+checkout (the directory two levels above it, <code>&lt;storage root&gt;/&lt;repository&gt;/&lt;id&gt;</code>),
+because only that root has the activity lease that protects a delegate working
+in it. <code>/worktree gc</code> and <code>querymt/worktree/gc</code> route across the loaded
+profiles that way. A workspace whose creating root no loaded profile has, such
+as one nested under another profile's root or one left behind when a profile's
+<code>storage_root</code> moved, cannot have its lease checked; it is kept as
+<code>check_failed</code>, unchanged, until a profile on that root collects it. Only
+the steps that need no lease still apply to it: <code>recovery_needed</code>, a missing
+checkout (<code>reconciled</code>) and the expiry of refs of a <code>removed</code> workspace.</p>
+<h3 id="dry-run">Dry run</h3>
+<p><code>--dry-run</code> takes the same path and stops before every change. It does not take
+the activity lease, so it cannot see a session that holds a checkout from
+another process: it can list such a workspace as <code>removed</code> while a real run
+keeps it as <code>owner_active</code>. A real run can also differ when an owner starts
+working in between. The reply's <code>note</code> says so. Run it first when a repository
+holds many worktrees.</p>
+<h3 id="reason-codes">Reason codes</h3>
+<p>A <code>kept</code> entry's <code>reason</code> is one of these. Most are the codes of the same name
+in the <a href="#error-codes">error codes</a> table, which carries the full explanation of
+the removal refusals.</p>
+<table>
+<thead>
+<tr>
+<th>Reason</th>
+<th>Meaning</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>recovery_needed</code></td>
+<td>Interrupted provisioning or removal; run <code>/worktree recover &lt;id&gt;</code></td>
+</tr>
+<tr>
+<td><code>owner_not_local</code></td>
+<td>The owner session is not hosted on this node, or no longer exists</td>
+</tr>
+<tr>
+<td><code>owner_active</code></td>
+<td>The owner has a running turn or queued input, or a delegate or another process holds the checkout</td>
+</tr>
+<tr>
+<td><code>not_owner</code></td>
+<td>Ownership changed while the workspace was being collected</td>
+</tr>
+<tr>
+<td><code>not_integrated</code></td>
+<td>The latest retained result is not on the source branch, or there is no result and the workspace holds changes beyond its baseline</td>
+</tr>
+<tr>
+<td><code>workspace_not_archived</code></td>
+<td>An owned workspace is not archived</td>
+</tr>
+<tr>
+<td><code>unpreserved_content</code></td>
+<td>The checkout holds content no retained result preserves</td>
+</tr>
+<tr>
+<td><code>unpreserved_commits</code></td>
+<td>The branch holds commits no retained result preserves</td>
+</tr>
+<tr>
+<td><code>check_failed</code></td>
+<td>A check could not be completed (no source checkout found, an unreadable ref or object, a storage root with no usable service, a ref that moved); <code>detail</code> has the error and nothing was changed</td>
+</tr>
+<tr>
+<td><code>refused</code></td>
+<td>Any other refusal of the archive or removal, where <code>detail</code> starts with its code; or a missing checkout that could not be reconciled (its Git registration is locked with <code>git worktree lock</code> or could not be pruned, or the record changed meanwhile), where <code>detail</code> says which</td>
+</tr>
+</tbody>
+</table>
+<p>A refusal code outside the set above shows as <code>refused</code>, with the code in
+<code>detail</code> (<code>&lt;code&gt;: &lt;message&gt;</code>).</p>
+<h3 id="expiry-of-retained-refs">Expiry of retained refs</h3>
+<p>Removal keeps the branch <code>qmt/workspace/&lt;id&gt;</code> and the refs under <code>refs/qmt/</code>
+(<code>baselines</code>, <code>results</code>, <code>integrations</code>) so a result can still be presented. A
+later <code>gc</code> expires them for a <code>removed</code> workspace, once it was removed at least
+<code>retain_refs_days</code> ago (default 30; <code>0</code> expires them at the next collection).
+The setting is that of the profile that collects the workspace, not of the one
+that created it: the collecting profile's own when it shares the creating
+profile's storage root (the default root is shared), or when <code>/worktree gc</code> finds
+no loaded profile with that root. A collection after an integration never expires
+the refs of a workspace another root created. Give profiles that work on the same repository the same <code>retain_refs_days</code>;
+otherwise refs can expire after the shortest of them.
+A removed workspace is listed only when its refs expire (<code>refs_pruned</code>) or a
+check fails (<code>kept</code> with <code>check_failed</code>). It is not listed when it has nothing
+left to expire, when it was removed less than <code>retain_refs_days</code> ago, or when
+its refs must stay. The refs stay while:</p>
+<ul>
+<li>any result of the workspace is not integrated;</li>
+<li>the branch holds commits that no result captured and the source branch does
+  not contain (a workspace with no result and commits on its branch included);</li>
+<li>a checkout still has the branch checked out.</li>
+</ul>
+<p>Only refs that were checked are deleted, by exact name and in one transaction
+that fails if any of them moved since; a moved branch or source <code>HEAD</code> keeps the
+refs and the entry is <code>check_failed</code>, not a failure of the collection. An
+orphan ref under <code>refs/qmt/results/&lt;id&gt;/</code> that no result row names stays and is
+not reported. The workspace record stays: it is history, and the session that
+owned it still names it.</p>
+<h3 id="collection-after-an-integration">Collection after an integration</h3>
+<p>With <code>[agent.workspace.gc] after_integration = true</code>, a successful integration
+(<code>accept_delegation_result</code> or <code>/worktree merge</code>, including an <code>already_merged</code>
+or <code>no_changes</code> outcome) runs a real collection of the repository afterwards.
+The tool result gains one line, and the merge reply an optional <code>collection</code>
+string:</p>
+<div class="highlight"><table class="highlighttable"><tr><td class="linenos"><div class="linenodiv"><pre><span></span><span class="normal"><a href="#__codelineno-17-1">1</a></span></pre></div></td><td class="code"><div><pre><span></span><code><a id="__codelineno-17-1" name="__codelineno-17-1"></a>Collection: 2 removed, 0 reconciled, 1 refs pruned, 1 kept: 01a2b3 (owner_active).
+</code></pre></div></td></tr></table></div>
+<ul>
+<li>It skips the worktree of the current integration: that one is neither listed
+  nor counted, and only <code>after_accept</code> or the merge follow-up decide what happens
+  to it. A later <code>/worktree gc</code> collects it.</li>
+<li>Every <em>earlier</em> integrated worktree whose owner is idle is collected,
+  including ones kept with <code>after_accept = "keep"</code>. A worktree you mean to
+  continue with <a href="#delegating-to-a-successor-handoff_from"><code>handoff_from</code></a> must be
+  continued before another result is accepted or merged.</li>
+<li>A workspace under another storage root than the profile's is counted as <code>kept</code>
+  (<code>check_failed</code>) on the line and left for <code>/worktree gc</code>, which routes across
+  profiles. When it is already <code>removed</code>, its refs are left for <code>/worktree gc</code>
+  too, and it is not counted.</li>
+<li>A failed collection is reported on that line (<code>Collection failed: ...</code>) and
+  never changes the integration outcome. With the setting off (the default) the
+  line is absent.</li>
+</ul>
 <h2 id="reviewing-and-integrating-results">Reviewing and integrating results</h2>
 <p>Nothing is ever merged back automatically; <code>/worktree merge</code> is an explicit
 request. Delegates publish their uncommitted
@@ -3878,9 +4243,9 @@ consulting the live checkout:</p>
   create-only ref.</li>
 </ul>
 <p>You can also reproduce the delta with Git directly:</p>
-<div class="highlight"><table class="highlighttable"><tr><td class="linenos"><div class="linenodiv"><pre><span></span><span class="normal"><a href="#__codelineno-16-1">1</a></span>
-<span class="normal"><a href="#__codelineno-16-2">2</a></span></pre></div></td><td class="code"><div><pre><span></span><code><a id="__codelineno-16-1" name="__codelineno-16-1"></a>git<span class="w"> </span>diff<span class="w"> </span>--name-status<span class="w"> </span><span class="s2">"refs/qmt/baselines/&lt;workspace-id&gt;"</span><span class="w"> </span><span class="se">\</span>
-<a id="__codelineno-16-2" name="__codelineno-16-2"></a><span class="w">                        </span><span class="s2">"refs/qmt/results/&lt;workspace-id&gt;/&lt;result-id&gt;"</span>
+<div class="highlight"><table class="highlighttable"><tr><td class="linenos"><div class="linenodiv"><pre><span></span><span class="normal"><a href="#__codelineno-18-1">1</a></span>
+<span class="normal"><a href="#__codelineno-18-2">2</a></span></pre></div></td><td class="code"><div><pre><span></span><code><a id="__codelineno-18-1" name="__codelineno-18-1"></a>git<span class="w"> </span>diff<span class="w"> </span>--name-status<span class="w"> </span><span class="s2">"refs/qmt/baselines/&lt;workspace-id&gt;"</span><span class="w"> </span><span class="se">\</span>
+<a id="__codelineno-18-2" name="__codelineno-18-2"></a><span class="w">                        </span><span class="s2">"refs/qmt/results/&lt;workspace-id&gt;/&lt;result-id&gt;"</span>
 </code></pre></div></td></tr></table></div>
 <p>Example: a parent with uncommitted edits to <code>config.rs</code> dispatches an
 isolated delegate that changes <code>auth.rs</code> and leaves <code>notes.md</code> untracked.
@@ -3897,11 +4262,11 @@ workspace's changes since its baseline.</p>
 baseline, so <code>git merge &lt;managed-branch&gt;</code> (or cherry-picking its tip
 wholesale) can bring the parent's baseline edits along with the
 workspace's work. Integrate the delta deliberately instead:</p>
-<div class="highlight"><table class="highlighttable"><tr><td class="linenos"><div class="linenodiv"><pre><span></span><span class="normal"><a href="#__codelineno-17-1">1</a></span>
-<span class="normal"><a href="#__codelineno-17-2">2</a></span>
-<span class="normal"><a href="#__codelineno-17-3">3</a></span></pre></div></td><td class="code"><div><pre><span></span><code><a id="__codelineno-17-1" name="__codelineno-17-1"></a><span class="c1"># Apply only the published delta onto your current branch:</span>
-<a id="__codelineno-17-2" name="__codelineno-17-2"></a>git<span class="w"> </span>diff<span class="w"> </span><span class="s2">"refs/qmt/baselines/&lt;workspace-id&gt;"</span><span class="w"> </span><span class="se">\</span>
-<a id="__codelineno-17-3" name="__codelineno-17-3"></a><span class="w">         </span><span class="s2">"refs/qmt/results/&lt;workspace-id&gt;/&lt;result-id&gt;"</span><span class="w"> </span><span class="p">|</span><span class="w"> </span>git<span class="w"> </span>apply
+<div class="highlight"><table class="highlighttable"><tr><td class="linenos"><div class="linenodiv"><pre><span></span><span class="normal"><a href="#__codelineno-19-1">1</a></span>
+<span class="normal"><a href="#__codelineno-19-2">2</a></span>
+<span class="normal"><a href="#__codelineno-19-3">3</a></span></pre></div></td><td class="code"><div><pre><span></span><code><a id="__codelineno-19-1" name="__codelineno-19-1"></a><span class="c1"># Apply only the published delta onto your current branch:</span>
+<a id="__codelineno-19-2" name="__codelineno-19-2"></a>git<span class="w"> </span>diff<span class="w"> </span><span class="s2">"refs/qmt/baselines/&lt;workspace-id&gt;"</span><span class="w"> </span><span class="se">\</span>
+<a id="__codelineno-19-3" name="__codelineno-19-3"></a><span class="w">         </span><span class="s2">"refs/qmt/results/&lt;workspace-id&gt;/&lt;result-id&gt;"</span><span class="w"> </span><span class="p">|</span><span class="w"> </span>git<span class="w"> </span>apply
 </code></pre></div></td></tr></table></div>
 <p>or, if the workspace produced real commits and the parent was clean,
 cherry-pick the commit range. If the parent was dirty, either commit the
