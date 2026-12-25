@@ -1150,6 +1150,119 @@ async fn rejected_and_uncertain_submissions_keep_the_generated_input_id() {
 }
 
 #[tokio::test]
+async fn new_and_prompt_new_send_metadata_for_explicit_parents() {
+    for (args, meta) in [
+        (
+            &["new", "--parent", "parent-1"][..],
+            Some(json!({"parent_session_id": "parent-1"})),
+        ),
+        (
+            &[
+                "prompt",
+                "--new",
+                "--parent",
+                "parent-1",
+                "--profile",
+                "beta",
+                "--until-idle",
+                "false",
+                "work",
+            ][..],
+            Some(json!({"querymt": {"profile_id": "beta"}, "parent_session_id": "parent-1"})),
+        ),
+        (&["new"][..], None),
+        (
+            &["new", "--profile", "beta"][..],
+            Some(json!({"querymt": {"profile_id": "beta"}})),
+        ),
+        (
+            &[
+                "prompt",
+                "--new",
+                "--profile",
+                "beta",
+                "--until-idle",
+                "false",
+                "work",
+            ][..],
+            Some(json!({"querymt": {"profile_id": "beta"}})),
+        ),
+    ] {
+        let mut init = plain_init();
+        if args.contains(&"--parent") {
+            init["agentCapabilities"]["_meta"] = json!({"querymt": {"sessionNewParent": true}});
+        }
+        let server =
+            MockServer::start_with_init(init, |request| match request["method"].as_str() {
+                Some("session/new") => Reply::Result(json!({"sessionId": "created-session"})),
+                Some("session/resume" | "session/load") => Reply::Result(json!({})),
+                Some("session/prompt") => Reply::Result(json!({"stopReason": "end_turn"})),
+                _ => unexpected(request),
+            })
+            .await;
+        let output = invoke(
+            cli().args(["--url", &server.url, "--quiet"]).args(args),
+            None,
+        )
+        .await;
+        assert!(output.status.success(), "{args:?}: {output:?}");
+        let requests = server.finish().await;
+        let created = requests
+            .iter()
+            .find(|request| request["method"] == "session/new")
+            .expect("session/new was sent");
+        assert_eq!(created["params"].get("_meta"), meta.as_ref(), "{args:?}");
+        assert_eq!(
+            requests.iter().any(|r| r["method"] == "session/prompt"),
+            args[0] == "prompt"
+        );
+    }
+}
+
+#[tokio::test]
+async fn new_and_prompt_new_reject_unadvertised_explicit_parents_before_creation() {
+    for querymt in [
+        json!({"workspace": {"supported": true}}),
+        json!({"sessionNewParent": false}),
+        json!({"sessionNewParent": "true"}),
+        json!(true),
+    ] {
+        for args in [
+            &["new", "--parent", "parent-1"][..],
+            &[
+                "prompt",
+                "--new",
+                "--parent",
+                "parent-1",
+                "--profile",
+                "beta",
+                "work",
+            ][..],
+        ] {
+            let mut init = plain_init();
+            init["agentInfo"] = json!({"name": "querymt-agent", "version": "old"});
+            init["agentCapabilities"]["_meta"] = json!({"querymt": querymt});
+            let server = MockServer::start_with_init(init, unexpected).await;
+            let output = invoke(
+                cli().args(["--url", &server.url, "--quiet"]).args(args),
+                None,
+            )
+            .await;
+            assert_eq!(output.status.code(), Some(3), "{args:?}: {output:?}");
+            let error = error_json(&output);
+            assert_eq!(error["kind"], "unsupported", "{error}");
+            assert!(
+                error["error"].as_str().unwrap().contains("explicit parent"),
+                "{error}"
+            );
+            let requests = server.finish().await;
+            assert_eq!(requests.len(), 1, "{requests:?}");
+            assert_eq!(requests[0]["method"], "initialize");
+        }
+    }
+}
+
+#[tokio::test]
 async fn new_and_prompt_new_preserve_creation_on_configuration_failure() {
     for prompt in [false, true] {
         let server = MockServer::start(|request| match request["method"].as_str().unwrap() {
@@ -1227,6 +1340,7 @@ async fn exec_checks_cwd_before_any_mutation_including_nested_commands() {
         "exec 'new --cwd relative'",
         "prompt --cwd /tmp worker-b work",
         "prompt --profile beta worker-b work",
+        "prompt --parent parent-1 worker-b work",
     ] {
         let server = MockServer::start(unexpected).await;
         let output = invoke(
