@@ -309,6 +309,11 @@ impl QmtApp {
     fn cycle_reasoning(&mut self, cx: &mut Context<Self>) {
         match self.page {
             Page::Start => {
+                if let Some((agent, m)) = self.picker_agent(cx).zip(self.start_model(cx))
+                    && self.store.read(cx).effort_unused(&agent, &m).is_some()
+                {
+                    return;
+                }
                 let current = self.store.read(cx).prefs().reasoning().to_string();
                 let n = LAUNCH_REASONING.len();
                 let at = LAUNCH_REASONING
@@ -319,22 +324,7 @@ impl QmtApp {
                 self.store
                     .update(cx, |s, cx| s.set_launch_reasoning(next, cx));
             }
-            Page::Session => {
-                let Some(option) = self.main_view(cx).and_then(|v| {
-                    v.reasoning_option()
-                        .filter(|o| !o.choices.is_empty() && !v.pending_options.contains(&o.id))
-                }) else {
-                    return;
-                };
-                let at = option
-                    .choices
-                    .iter()
-                    .position(|(v, _)| *v == option.current)
-                    .unwrap_or(0);
-                let value = option.choices[(at + 1) % option.choices.len()].0.clone();
-                self.pane
-                    .update(cx, |pane, cx| pane.set_option(&option.id, &value, cx));
-            }
+            Page::Session => self.pane.update(cx, |pane, cx| pane.cycle_reasoning(cx)),
             _ => {}
         }
     }

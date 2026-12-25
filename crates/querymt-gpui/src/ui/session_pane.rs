@@ -765,14 +765,20 @@ impl SessionPane {
         }
     }
 
-    /// Switch the session shown to its next reasoning effort (Cmd/Ctrl+T in
-    /// the quick panel). Nothing happens while the agent offers none or a
-    /// change is still pending.
-    #[cfg_attr(
-        target_family = "wasm",
-        allow(dead_code, reason = "used by the desktop-only quick panel")
-    )]
+    /// Why the effort has no effect with the session's model ([`AgentsStore::effort_unused`]).
+    fn effort_unused(&self, cx: &App) -> Option<String> {
+        let store = self.store.read(cx);
+        let view = self.view(cx)?;
+        store.effort_unused(&view.agent_id, store.session_model(view)?)
+    }
+
+    /// Switch the session shown to its next reasoning effort (Cmd/Ctrl+T).
+    /// Nothing happens while the agent offers none, a change is still pending
+    /// or the model does not use it.
     pub(crate) fn cycle_reasoning(&mut self, cx: &mut Context<Self>) {
+        if self.effort_unused(cx).is_some() {
+            return;
+        }
         let Some(option) = self.view(cx).and_then(|v| {
             v.reasoning_option()
                 .filter(|o| !o.choices.is_empty() && !v.pending_options.contains(&o.id))

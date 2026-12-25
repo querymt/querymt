@@ -1,7 +1,11 @@
 use std::collections::HashSet;
 
-use super::recipes::{RecipeGroup, recipe_groups, row_entry, shown_recipe_entries};
+use super::recipes::{RecipeGroup, is_variant, recipe_groups, row_entry, shown_recipe_entries};
 use super::*;
+use crate::store::types::model::find_model;
+
+/// Height of a row's name and second line, at the design's text size.
+const ROW_LINES_H: f32 = 36.;
 
 /// A group heading among the list's rows.
 #[derive(Clone)]
@@ -9,27 +13,17 @@ pub(super) struct Heading {
     /// Index among the list's children.
     pub(super) row: usize,
     pub(super) label: String,
-    /// Provider whose icon it shows; `None`: the Recent group.
-    provider: Option<String>,
+    kind: Kind,
     count: usize,
-    /// The provider's account, when it reported one and the group lists the
-    /// agent's own models (a mesh peer's run on the peer's account).
+    /// The account of the provider whose models the group lists.
     account: Option<querymt::plugin::ProviderAccount>,
-    /// A mesh peer's group, when this machine pays: what all its models share.
-    remote: Option<crate::store::remote_usage::RemoteUsage>,
-}
-
-/// A group of models before the list cuts it.
-pub(super) struct Section {
-    pub(super) label: String,
-    pub(super) kind: Kind,
-    pub(super) models: Vec<Model>,
 }
 
 /// How a model row differs from its neighbours.
 pub(super) struct RowShape<'a> {
-    /// Name the provider (the flat search list has no headings).
-    pub(super) show_provider: bool,
+    /// Show the provider's icon, and the machine's name: no heading says them.
+    pub(super) icon: bool,
+    pub(super) node: bool,
     /// The key shown as chosen, and the key the highlight is on.
     pub(super) selected: Option<&'a str>,
     pub(super) cursor: Option<&'a str>,
@@ -39,182 +33,50 @@ pub(super) struct RowShape<'a> {
     pub(super) entries: &'a [(String, crate::store::recipes::RecipeInfo)],
 }
 
+impl RowShape<'_> {
+    /// The machine that serves `m`, after its name.
+    pub(super) fn node_chip(&self, m: &Model, p: &Palette) -> Option<Stateful<Div>> {
+        let node = m.node.clone().filter(|_| self.node)?;
+        let selector = format!("model-node:{}", m.key());
+        Some(
+            h_flex()
+                .id(kit::keyed("model-node", m.key()))
+                .debug_selector(move || selector)
+                .flex_none()
+                .gap_1()
+                .text_xs()
+                .text_color(p.dim)
+                .child(kit::icon(IconName::Network, 11., p.dim))
+                .child(div().max_w(kit::rpx(120.)).truncate().child(node.clone()))
+                .tooltip(move |w, cx| kit::wrap_tip(node.clone()).build(w, cx)),
+        )
+    }
+}
+
 impl ModelPicker {
-    /// Models for the picker: "Recent" first (when not searching), then
-    /// grouped by provider (and node). While searching, models and groups
-    /// follow the match order, best first.
-    pub(super) fn sections(&self, cx: &App) -> Vec<Section> {
-        let query = self.query.read(cx).value().trim().to_string();
-        let Some(agent) = self.agent(cx) else {
-            return vec![];
-        };
+    /// The rows of the list before they are grouped, with their match score. Without a
+    /// search: the order in which a source lists them; with one: the matches, best first.
+    /// A recipe and its variants are one row, and a file a listed recipe covers has none.
+    pub(super) fn matches(&self, agent: &str, query: &str, cx: &App) -> Vec<(Model, u32)> {
         let store = self.store.read(cx);
-        // Rows and headings name a node by its name, else its short peer id.
-        let named = |m: &Model| Model {
-            node: store.model_node_name(&agent, m),
-            ..m.clone()
-        };
-        let mut sections: Vec<Section> = Vec::new();
-        let mut taken = std::collections::HashSet::new();
-        let recipes_on = store.supports_recipes(&agent);
-        // A recipe and its variants are one row (their buttons are on it), so the list
-        // holds one of their entries.
-        let groups = recipe_groups(store.models(&agent));
-        let selected = self.selected_key(&agent, cx);
-        let entry_of = |group: &RecipeGroup| {
-            groups
-                .get(group)
-                .and_then(|entries| row_entry(entries, selected.as_deref()))
-        };
-        let same_recipe = |a: &Model, b: &Model| {
-            RecipeGroup::of(a).is_some_and(|group| RecipeGroup::of(b) == Some(group))
-        };
-        // A previewed recipe that is already saved is shown as its row.
-        if let Some(id) = self.saved_preview_id() {
-            let models: Vec<Model> = store
-                .models(&agent)
-                .iter()
-                .filter(|m| {
-                    m.recipe()
-                        .is_some_and(|r| r.id == id && r.variant.is_none())
-                })
-                .map(named)
-                .collect();
-            return vec![Section {
-                label: String::new(),
-                kind: Kind::Flat,
-                models,
-            }];
-        }
-        // A cached file whose default recipe is listed has no row of its own; recipes are
-        // rows of the "Recipes" group (and, while searching, of the flat list).
-        let listed: std::collections::HashSet<&str> =
-            store.models(&agent).iter().map(|m| m.id.as_str()).collect();
-        let covered = |m: &Model| {
-            recipes_on
-                && m.default_recipe()
-                    .is_some_and(|id| listed.contains(id.as_str()))
-        };
-        if query.is_empty() {
-            // The current model first, then the delegate's own recent models
-            // or the agent's recent picks. A covered file stays as the current model (a
-            // profile's own model runs as the file), but not as a recent pick.
-            let mut models: Vec<Model> = Vec::new();
-            let current = self.selected_key(&agent, cx).and_then(|key| {
-                crate::store::types::model::find_model(store.models(&agent), &key).cloned()
-            });
-            if let Some(current) = current {
-                models.push(named(&current));
-            }
-            let candidates: Vec<Model> = match &self.recent {
-                Some(recent) => recent.clone(),
-                None => store.recent_models(&agent).into_iter().cloned().collect(),
-            };
-            for m in candidates {
-                if models.len() == RECENT_ROWS {
-                    break;
-                }
-                if covered(&m)
-                    || models
-                        .iter()
-                        .any(|x| x.key() == m.key() || same_recipe(x, &m))
-                {
-                    continue;
-                }
-                // A recipe's row stands for the same entry here as in its own group, not for
-                // the variant picked back then.
-                let row = RecipeGroup::of(&m).and_then(|group| entry_of(&group));
-                models.push(named(row.unwrap_or(&m)));
-            }
-            if !models.is_empty() {
-                taken.extend(models.iter().map(Model::key));
-                sections.push(Section {
-                    label: RECENT.to_string(),
-                    kind: Kind::Recent,
-                    models,
-                });
-            }
-        }
-        if recipes_on && query.is_empty() {
-            let mut ready: Vec<Model> = Vec::new();
-            let mut missing: Vec<Model> = Vec::new();
-            // Rows whose provider's build does not support the recipe come last.
-            let mut unsupported: Vec<Model> = Vec::new();
-            // A recipe already listed as recent has its row there.
-            let mut listed_recipes: HashSet<RecipeGroup> = store
-                .models(&agent)
-                .iter()
-                .filter(|m| taken.contains(&m.key()))
-                .filter_map(RecipeGroup::of)
-                .collect();
-            for m in store.models(&agent) {
-                let Some(group) = RecipeGroup::of(m) else {
-                    continue;
-                };
-                if !listed_recipes.insert(group) {
-                    continue;
-                }
-                let Some(m) = entry_of(&group) else {
-                    continue;
-                };
-                let Some(info) = m.recipe() else {
-                    continue;
-                };
-                let on_disk =
-                    store.recipe_row_state(&agent, &info) == crate::store::recipes::RowState::Ready;
-                // A peer's recipe is shown whatever its fit: the fit is the peer's, and the row
-                // says it.
-                if !on_disk && !info.is_peer() && info.fit == "no" && info.state != "downloading" {
-                    continue;
-                }
-                if info.unsupported() {
-                    unsupported.push(named(m));
-                } else if on_disk {
-                    ready.push(named(m));
-                } else {
-                    missing.push(named(m));
-                }
-            }
-            let title = |m: &Model| {
-                (
-                    m.recipe()
-                        .map(|r| r.title.to_lowercase())
-                        .unwrap_or_default(),
-                    m.provider.clone(),
-                )
-            };
-            ready.sort_by_key(|m| title(m));
-            missing.sort_by_key(|m| title(m));
-            unsupported.sort_by_key(|m| title(m));
-            ready.extend(missing);
-            ready.extend(unsupported);
-            if !ready.is_empty() {
-                sections.push(Section {
-                    label: "Recipes".to_string(),
-                    kind: Kind::Recipes,
-                    models: ready,
-                });
-                taken.extend(
-                    sections
-                        .last()
-                        .into_iter()
-                        .flat_map(|s| s.models.iter().map(Model::key)),
-                );
-            }
-        }
-        let models: Vec<Model> = store
-            .models(&agent)
+        let groups = recipe_groups(store.models(agent));
+        let preferred = self.preferred_entries(agent, cx);
+        let mut models: Vec<Model> = store
+            .models(agent)
             .iter()
-            .filter(|m| !taken.contains(&m.key()))
-            .filter(|m| !covered(m))
-            // Without a search the recipes are in their own group, not under a provider.
-            .filter(|m| !(recipes_on && query.is_empty() && m.recipe().is_some()))
-            .map(named)
+            .filter(|m| !self.covered(agent, m, cx))
+            .cloned()
             .collect();
+        if query.is_empty() {
+            store.sort_for_sources(agent, &mut models);
+        }
+        for m in &mut models {
+            m.node = store.model_node_name(agent, m);
+        }
         // The model's own names lead; its id (which repeats the provider as
         // a prefix), provider and node only describe where it is served.
         let ranked = crate::search::rank_tiered(
-            &query,
+            query,
             &models,
             |m| {
                 let mut names = vec![m.label.clone(), m.model.clone()];
@@ -235,68 +97,257 @@ impl ModelPicker {
                 fields
             },
         );
-        if !query.is_empty() {
-            // One list, best first: `rank_tiered` orders by match quality, ties
-            // in catalog order.
-            // A recipe is listed once, where its best match is. A match of the recipe as
-            // written does not say which variant is meant, so the row stands for the chosen
-            // one.
-            let mut listed_recipes: HashSet<RecipeGroup> = HashSet::new();
-            let models: Vec<Model> = ranked
-                .iter()
-                .filter_map(|&(ix, _)| {
-                    let m = &models[ix];
-                    let Some(group) = RecipeGroup::of(m) else {
-                        return Some(m.clone());
-                    };
-                    if !listed_recipes.insert(group) {
-                        return None;
-                    }
-                    match m.recipe() {
-                        Some(info) if info.variant.is_none() => entry_of(&group).map(named),
-                        _ => Some(m.clone()),
-                    }
-                })
-                .collect();
-            sections.push(Section {
-                label: String::new(),
-                kind: Kind::Flat,
-                models,
-            });
-            return sections;
-        }
-        // Grouped by provider and node ID: two nodes whose names (or short
-        // IDs) read the same stay apart. The name is only the heading.
-        // `None`: the Recent group, which no model's key matches.
-        let mut keys: Vec<Option<(String, Option<String>)>> = vec![None; sections.len()];
-        for (ix, _) in ranked {
-            let m = &models[ix];
-            let key = Some((m.provider.clone(), m.node_id.clone()));
-            match keys.iter().position(|k| *k == key) {
-                Some(at) => {
-                    sections[at].models.push(m.clone());
+        // A recipe is listed once, where its best match is. A match of the recipe as
+        // written does not say which variant is meant, so the row stands for the chosen
+        // one.
+        let mut listed: HashSet<RecipeGroup> = HashSet::new();
+        ranked
+            .iter()
+            .filter_map(|&(ix, score)| {
+                let m = &models[ix];
+                let Some(group) = RecipeGroup::of(m) else {
+                    return Some((m.clone(), score));
+                };
+                if !listed.insert(group) {
+                    return None;
                 }
-                None => {
-                    let label = match &m.node {
-                        Some(node) => format!("{} · {node}", m.provider),
-                        None => m.provider.clone(),
-                    };
-                    keys.push(key);
-                    sections.push(Section {
-                        label,
-                        kind: Kind::Provider,
-                        models: vec![m.clone()],
-                    });
+                let entries = groups.get(&group)?;
+                let marked = |m: &&Model| self.recipe_ui.marked.contains(&m.key());
+                if !query.is_empty() && is_variant(m) && !entries.iter().any(marked) {
+                    return Some((m.clone(), score));
                 }
-            }
-        }
-        sections
+                let row = row_entry(entries, &preferred)?;
+                let node = m.node.clone();
+                Some((
+                    Model {
+                        node,
+                        ..row.clone()
+                    },
+                    score,
+                ))
+            })
+            .collect()
     }
 
-    /// The picker's rows: "Recent", then models grouped by provider (and
-    /// node), with context size, modalities and mesh node. Shared by the
-    /// modal, setup and the delegate dialog.
-    pub(crate) fn rows(&self, cx: &mut Context<Self>) -> Vec<AnyElement> {
+    /// A cached file whose default recipe is listed: the recipe's row stands for it.
+    fn covered(&self, agent: &str, m: &Model, cx: &App) -> bool {
+        let store = self.store.read(cx);
+        store.supports_recipes(agent)
+            && m.default_recipe()
+                .is_some_and(|id| store.models(agent).iter().any(|m| m.id == id))
+    }
+
+    /// The current model, then the delegate's own recent models or the agent's recent
+    /// picks. A covered file stays as the current model (a profile's own model runs as the
+    /// file), but not as a recent pick.
+    pub(super) fn recent_rows(&self, agent: &str, cx: &App) -> Vec<Model> {
+        let store = self.store.read(cx);
+        let groups = recipe_groups(store.models(agent));
+        let preferred = self.preferred_entries(agent, cx);
+        // A recipe's row stands for the same entry here as in its source, not for the
+        // variant picked back then.
+        let row = |m: &Model| {
+            RecipeGroup::of(m)
+                .and_then(|group| row_entry(groups.get(&group)?, &preferred))
+                .unwrap_or(m)
+                .clone()
+        };
+        let current = self
+            .selected_key(agent, cx)
+            .and_then(|key| find_model(store.models(agent), &key));
+        let mut models: Vec<Model> = current.map(row).into_iter().collect();
+        let picks: Vec<Model> = match &self.recent {
+            Some(recent) => recent.clone(),
+            None => store.recent_models(agent).into_iter().cloned().collect(),
+        };
+        for m in picks {
+            if self.covered(agent, &m, cx) {
+                continue;
+            }
+            let row = row(&m);
+            if !models.iter().any(|x| x.key() == row.key()) {
+                models.push(row);
+            }
+        }
+        models.truncate(RECENT_MODELS);
+        for m in &mut models {
+            m.node = store.model_node_name(agent, m);
+        }
+        models
+    }
+
+    /// The groups as the list shows them: "Recent" and every source, or the matches of a
+    /// search. Beside the column only what is chosen there.
+    pub(super) fn groups(&self, cx: &App) -> Vec<Group> {
+        // A preview, the details or the question about a pinned build replace the list.
+        if self.preview_shown() || self.trust_shown() {
+            return Vec::new();
+        }
+        let Some(agent) = self.agent(cx) else {
+            return Vec::new();
+        };
+        let store = self.store.read(cx);
+        let group = |label: &str, kind, headed, shown| Group {
+            label: label.to_string(),
+            kind,
+            headed,
+            shown,
+            hidden: 0,
+        };
+        // A previewed recipe that is already saved is shown as its row.
+        if let Some(id) = self.saved_preview_id() {
+            let saved = store.models(&agent).iter().filter(|m| {
+                m.recipe()
+                    .is_some_and(|r| r.id == id && r.variant.is_none())
+            });
+            return vec![group("", Kind::Saved, false, saved.cloned().collect())];
+        }
+        let column = self.has_column();
+        let searching = self.searching(cx);
+        let query = self.query.read(cx).value();
+        let mut matches = self.matches(&agent, query.trim(), cx);
+        // As the column does (`shown_source`): a source without models is not shown, except a
+        // provider that could not be listed.
+        let shown_source = self.wanted_source(cx).filter(|wanted| {
+            let has = |(m, _): &(Model, u32)| store.model_source(&agent, m).0 == **wanted;
+            let failed = || match wanted {
+                Source::Provider(provider) => store
+                    .runtime(&agent)
+                    .is_some_and(|rt| rt.models_state.model_errors.contains_key(provider)),
+                _ => false,
+            };
+            column && (matches.iter().any(has) || (!searching && failed()))
+        });
+        let mut groups = Vec::new();
+        if searching && shown_source.is_none() {
+            let of = |download: bool| -> Vec<&(Model, u32)> {
+                let wanted = |m: &Model| match store.model_source(&agent, m) {
+                    (_, true) => false,
+                    (source, false) => (source == Source::Download) == download,
+                };
+                matches.iter().filter(|(m, _)| wanted(m)).collect()
+            };
+            let mut found = [
+                ("Ready to use", Kind::Ready, of(false)),
+                ("To download", Kind::ToDownload, of(true)),
+            ];
+            // The part with the best match leads; what can be used now when both have it.
+            let best = |part: &[&(Model, u32)]| part.first().map(|(_, score)| *score);
+            if best(&found[1].2) > best(&found[0].2) {
+                found.reverse();
+            }
+            for (label, kind, part) in found {
+                if !part.is_empty() {
+                    let shown = part.into_iter().map(|(m, _)| m.clone()).collect();
+                    groups.push(group(label, kind, true, shown));
+                }
+            }
+        } else if !searching && shown_source.is_none() {
+            let recent = self.recent_rows(&agent, cx);
+            matches.retain(|(m, _)| !recent.iter().any(|r| r.key() == m.key()));
+            if column {
+                let filler = self.ready_models(&agent, &matches, recent.len(), cx);
+                if !recent.is_empty() {
+                    groups.push(group(RECENT, Kind::Recent, false, recent));
+                }
+                if !filler.is_empty() {
+                    groups.push(group("Also ready to use", Kind::AlsoReady, true, filler));
+                }
+                return groups;
+            }
+            if !recent.is_empty() {
+                groups.push(group(RECENT, Kind::Recent, true, recent));
+            }
+        }
+        let shown_source = shown_source.cloned();
+        let limit = match (searching, column) {
+            (true, _) => usize::MAX,
+            (false, true) => SOURCE_ROW_LIMIT,
+            (false, false) => GROUP_ROW_LIMIT,
+        };
+        let selected = self.selected_key(&agent, cx);
+        let models = matches.into_iter().map(|(m, _)| m).collect();
+        for source in store.models_by_source(&agent, models) {
+            if shown_source.as_ref().is_some_and(|s| *s != source.source) {
+                continue;
+            }
+            let mut cut = |label: String, kind, headed, mut shown: Vec<Model>| {
+                // The current model is never among those left out.
+                if let Some(at) = shown
+                    .iter()
+                    .position(|m| selected.as_deref() == Some(m.key().as_str()))
+                    && at >= limit
+                {
+                    shown.swap(at, limit - 1);
+                }
+                let hidden = shown.len().saturating_sub(limit);
+                shown.truncate(limit);
+                groups.push(Group {
+                    label,
+                    kind,
+                    headed,
+                    shown,
+                    hidden,
+                });
+            };
+            if (!searching || shown_source.is_some()) && !source.models.is_empty() {
+                cut(
+                    source.name.clone(),
+                    Kind::Source(source.source.clone()),
+                    !column,
+                    source.models,
+                );
+            }
+            if !source.apart.is_empty() {
+                let count = source.apart.len();
+                let recipes = if count == 1 { "recipe" } else { "recipes" };
+                let label = match &source.source {
+                    Source::Node(_) => {
+                        format!("{count} {recipes} not on the disk of {}", source.name)
+                    }
+                    _ if count == 1 => "1 recipe does not fit this machine".to_string(),
+                    _ => format!("{count} {recipes} do not fit this machine"),
+                };
+                let open = self.apart_open(&source.source, cx);
+                let shown = if open { source.apart } else { Vec::new() };
+                cut(label, Kind::Apart(source.source), false, shown);
+            }
+        }
+        groups
+    }
+
+    /// What fills the list under a few recent models: models that can be used now, the first
+    /// of each source, then the second of each, and so on. Not a recipe its provider does not
+    /// support: choosing it does nothing.
+    fn ready_models(
+        &self,
+        agent: &str,
+        others: &[(Model, u32)],
+        recent: usize,
+        cx: &App,
+    ) -> Vec<Model> {
+        if recent >= FEW_RECENT {
+            return Vec::new();
+        }
+        let usable = |m: &Model| m.recipe().is_none_or(|r| !r.unsupported());
+        let others = others.iter().map(|(m, _)| m.clone()).filter(usable);
+        let mut sources = self
+            .store
+            .read(cx)
+            .models_by_source(agent, others.collect());
+        sources.retain(|s| s.source != Source::Download);
+        let longest = sources.iter().map(|s| s.models.len()).max().unwrap_or(0);
+        (0..longest)
+            .flat_map(|n| sources.iter().filter_map(move |s| s.models.get(n)))
+            .take(FILLED_ROWS - recent)
+            .cloned()
+            .collect()
+    }
+
+    /// The picker's rows: the groups' headings and models, with context size,
+    /// modalities and mesh node. Shared by the modal, setup and the delegate
+    /// dialog.
+    pub(crate) fn rows(&mut self, cx: &mut Context<Self>) -> Vec<AnyElement> {
         let p = self.colours(cx);
         if self.trust_shown() {
             return self.trust_rows(&p, cx);
@@ -307,6 +358,7 @@ impl ModelPicker {
         if self.preview_shown() {
             return self.preview_rows(&p, cx);
         }
+        self.show_wanted(cx);
         let groups = self.groups(cx);
         let Some(agent) = self.agent(cx) else {
             return Vec::new();
@@ -342,6 +394,10 @@ impl ModelPicker {
             *self.recipe_ui.wanted.borrow_mut() = None;
             self.reveal_cursor.set(true);
         }
+        // An open menu goes with its row, or the keys would act on a menu nobody sees.
+        self.recipe_ui
+            .options
+            .take_if(|menu| !pickable.iter().any(|row| row.key == menu.key));
         let at = self.cursor_at(&pickable, cx);
         // The highlighted model left the list: the highlight goes back to
         // where it starts, and is brought into view like on opening.
@@ -370,17 +426,21 @@ impl ModelPicker {
         let recipe_entries =
             shown_recipe_entries(store.models(&agent), groups.iter().flat_map(|g| &g.shown));
 
-        // Recent and the flat search list have no provider heading of their
-        // own. Where a provider's heading is missing, its shared budget goes
-        // on just its first row.
-        let mut shared_usage_shown: std::collections::HashSet<_> = groups
+        // Only a provider's own group has a heading for its account. Elsewhere
+        // the budget its models share goes on just the first row.
+        let headed: Vec<String> = groups
             .iter()
-            .filter(|g| g.kind == Kind::Provider)
-            .map(|g| {
-                let m = &g.shown[0];
-                (m.provider.clone(), m.node_id.clone())
+            .filter_map(|g| match &g.kind {
+                Kind::Source(Source::Provider(provider)) => Some(provider.clone()),
+                _ => None,
             })
             .collect();
+        let mut shared_usage_shown: HashSet<_> = headed
+            .into_iter()
+            .map(|provider| (provider, None))
+            .collect();
+        // The column has the usage of the agent's own accounts, always in view.
+        let column = self.has_column();
         let mut rows: Vec<AnyElement> = Vec::new();
         let mut headings = Vec::new();
         let mut models_listed = 0;
@@ -388,53 +448,44 @@ impl ModelPicker {
         for Group {
             label,
             kind,
+            headed,
             shown: models,
             hidden,
         } in groups
         {
-            // Only a provider group has a heading usage; the flat search
-            // list may be empty.
-            let provider = (kind == Kind::Provider).then(|| models[0].provider.clone());
-            let node_id = models.first().and_then(|m| m.node_id.clone());
-            let account = provider
-                .as_ref()
-                .filter(|_| node_id.is_none())
-                .and_then(|provider| {
-                    self.store
-                        .read(cx)
-                        .runtime(&agent)?
-                        .auth_state
-                        .accounts
-                        .account(provider)
-                        .cloned()
-                });
-            let remote = provider
-                .as_ref()
-                .filter(|_| direct)
-                .zip(node_id.as_deref())
-                .and_then(|(provider, peer)| {
-                    self.store
-                        .read(cx)
-                        .remote_provider_usage(&agent, peer, provider)
-                });
-            if kind != Kind::Flat {
-                let heading = Heading {
-                    row: rows.len(),
-                    label: label.clone(),
-                    provider,
-                    count: models.len() + hidden,
-                    account,
-                    remote,
-                };
-                rows.push(Self::heading(&heading, &p).into_any_element());
-                headings.push(heading);
+            match &kind {
+                Kind::Apart(source) => {
+                    let open = !models.is_empty();
+                    rows.push(self.apart_row(source, &label, open, cursor.as_deref(), &p, cx));
+                }
+                _ if headed => {
+                    let account = match &kind {
+                        Kind::Source(Source::Provider(provider)) => self
+                            .store
+                            .read(cx)
+                            .runtime(&agent)
+                            .and_then(|rt| rt.auth_state.accounts.account(provider))
+                            .cloned(),
+                        _ => None,
+                    };
+                    let heading = Heading {
+                        row: rows.len(),
+                        label: label.clone(),
+                        kind: kind.clone(),
+                        count: models.len() + hidden,
+                        account,
+                    };
+                    rows.push(Self::heading(&heading, &p).into_any_element());
+                    headings.push(heading);
+                }
+                _ => {}
             }
-            let shared = kind != Kind::Provider;
+            let shared = !matches!(kind, Kind::Source(Source::Provider(_)));
             for m in models.iter() {
-                let row_key = format!("{label}:{}", m.key());
+                let row_key = m.key();
                 let store = self.store.read(cx);
                 let usage = if m.node_id.is_none() {
-                    if shared && shared_usage_shown.insert((m.provider.clone(), None)) {
+                    if shared && !column && shared_usage_shown.insert((m.provider.clone(), None)) {
                         store
                             .runtime(&agent)
                             .and_then(|rt| rt.auth_state.accounts.account(&m.provider))
@@ -460,9 +511,13 @@ impl ModelPicker {
                 };
                 rows.push(self.model_row(
                     m,
-                    &label,
                     RowShape {
-                        show_provider: kind == Kind::Flat,
+                        icon: !matches!(
+                            kind,
+                            Kind::Source(Source::Provider(_) | Source::Here | Source::Download)
+                                | Kind::Apart(Source::Download)
+                        ),
+                        node: !matches!(kind, Kind::Source(_) | Kind::Apart(_)),
                         selected: selected.as_deref(),
                         cursor: cursor.as_deref(),
                         usage,
@@ -500,16 +555,19 @@ impl ModelPicker {
         // Until `pinned_list` frames these rows.
         self.pinned.set(false);
         if total == 0 {
+            let query = self.query.read(cx).value().trim().to_string();
             rows.push(
                 div()
                     .p_6()
                     .text_sm()
                     .text_color(p.dim)
                     .text_center()
-                    .child(if refreshing {
-                        "Loading models…"
+                    .child(if !query.is_empty() {
+                        format!("No model matches “{query}”.")
+                    } else if refreshing {
+                        "Loading models…".to_string()
                     } else {
-                        "No models match your search."
+                        "No models here.".to_string()
                     })
                     .into_any_element(),
             );
@@ -517,193 +575,235 @@ impl ModelPicker {
         rows
     }
 
-    fn model_row(
+    /// A recipe just added gets its source shown as soon as the list has it; the rows then
+    /// put the highlight on it.
+    fn show_wanted(&mut self, cx: &App) {
+        // So does the highlighted one when its download ended: the highlight must not land on
+        // the next recipe, where Enter downloads.
+        let downloaded = || {
+            let key = self.cursor.borrow().clone()?;
+            let (model, _) = self.recipe_of_key(&key, cx)?;
+            let (source, _) = self.store.read(cx).model_source(&self.agent(cx)?, &model);
+            (self.wanted_source(cx) == Some(&Source::Download) && source == Source::Here)
+                .then_some(key)
+        };
+        let wanted = self.recipe_ui.wanted.borrow().clone().or_else(downloaded);
+        let Some(((model, _), agent)) = wanted
+            .and_then(|key| self.recipe_of_key(&key, cx))
+            .zip(self.agent(cx))
+        else {
+            return;
+        };
+        let (source, apart) = self.store.read(cx).model_source(&agent, &model);
+        if self.searching(cx) {
+            // A search narrowed to "Download" is narrowed to the recipe's new place.
+            if self.narrowed == Some(Source::Download) {
+                self.narrowed = Some(source);
+                self.reveal_source.set(true);
+            }
+            return;
+        }
+        if apart && !self.apart_toggled.contains(&source) {
+            self.apart_toggled.push(source.clone());
+        }
+        self.source = Some(source);
+        self.reveal_source.set(true);
+    }
+
+    /// The frame of a model's row, with the provider's icon when `shape` asks for it.
+    pub(super) fn row(
         &self,
         m: &Model,
-        label: &str,
-        shape: RowShape,
+        name: String,
+        shape: &RowShape,
+        is_selected: bool,
         p: &Palette,
         cx: &mut Context<Self>,
-    ) -> AnyElement {
-        if let Some(info) = m.recipe() {
-            return self.recipe_row(m, &info, label, shape, p, cx);
-        }
-        let untuned = self.untuned(m, cx);
-        let id = m.key();
-        let RowShape {
-            show_provider,
-            selected,
-            cursor,
-            usage,
-            entries: _,
-        } = shape;
-        let is_selected = selected == Some(id.as_str());
-        let is_cursor = cursor == Some(id.as_str());
-        let hover = p.card_hover;
-        let provider = show_provider.then(|| m.provider.clone());
-        let row_key = format!("{label}:{id}");
-        let hover_key = id.clone();
-        let known = !m.modalities.is_empty();
-        let modalities: Vec<String> = if known {
-            m.modalities.clone()
-        } else {
-            vec!["text".into()]
-        };
-        let context_tip = match m.context {
-            Some(t) => format!("{t} token context window"),
-            None => "Context size unknown".to_string(),
-        };
-        let detail_color = if is_selected { p.muted } else { p.dim };
-        let p = *p;
-        let name = m.label.clone();
+    ) -> Stateful<Div> {
+        let key = m.key();
         h_flex()
-            .id(kit::keyed("model-row", row_key.clone()))
-            // A film scene or a test finds the row by its model's name:
-            // `role:listboxoption label:"<model label>"`. Inert in a release build.
-            .test_support()
+            .id(kit::keyed("model-row", key.clone()))
             .role(Role::ListBoxOption)
             .aria_label(name)
             .aria_selected(is_selected)
             .cursor_pointer()
-            .gap_3()
+            .gap_2p5()
             .px_2p5()
             .py_1p5()
             .rounded(px(8.))
-            .cursor_pointer()
             .items_start()
             .when(is_selected, |el| el.bg(p.card))
-            .when(is_cursor, |el| el.bg(hover))
+            .when(shape.cursor == Some(key.as_str()), |el| el.bg(p.card_hover))
+            .when(shape.icon, |el| {
+                let icon = kit::provider_icon(&m.provider, 15., p.dim);
+                el.child(h_flex().flex_none().h(kit::rpx(ROW_LINES_H)).child(icon))
+            })
+            .on_mouse_move(cx.listener(move |this, _, _, cx| this.point_at(&key, cx)))
+    }
+
+    /// The first line of a row: the model's name, marked when it is the chosen one.
+    pub(super) fn row_title(name: String, is_selected: bool, quiet: bool, p: &Palette) -> Div {
+        h_flex()
+            .gap_1p5()
             .child(
-                v_flex()
-                    .flex_1()
+                div()
                     .min_w_0()
-                    .gap_0p5()
-                    .child(
-                        h_flex()
-                            .gap_1p5()
-                            .child(
-                                div()
-                                    .text_sm()
-                                    .font_semibold()
-                                    .truncate()
-                                    .when(is_selected, |el| el.text_color(p.accent))
-                                    .child(m.label.clone()),
-                            )
-                            .when(is_selected, |el| {
-                                el.child(kit::icon(IconName::Check, 12., p.accent))
-                            }),
-                    )
-                    .child(
-                        div()
-                            .text_xs()
-                            .text_color(p.dim)
-                            .font_family(kit::mono_family(cx))
-                            .truncate()
-                            .child(m.id.clone()),
-                    ),
+                    .text_sm()
+                    .font_semibold()
+                    .truncate()
+                    .when(quiet, |el| el.text_color(p.dim))
+                    .when(is_selected, |el| el.text_color(p.accent))
+                    .child(name),
             )
+            .when(is_selected, |el| {
+                el.child(kit::icon(IconName::Check, 13., p.accent))
+            })
+    }
+
+    /// The end of a row, level with its first two lines.
+    pub(super) fn row_end(is_selected: bool, p: &Palette) -> Div {
+        h_flex()
+            .flex_none()
+            .h(kit::rpx(ROW_LINES_H))
+            .gap_2p5()
+            .text_xs()
+            .text_color(if is_selected { p.muted } else { p.dim })
+    }
+
+    fn model_row(
+        &self,
+        m: &Model,
+        mut shape: RowShape,
+        p: &Palette,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        if let Some(info) = m.recipe() {
+            return self.recipe_row(m, &info, shape, p, cx);
+        }
+        let untuned = self.untuned(m, cx);
+        let id = m.key();
+        let is_selected = shape.selected == Some(id.as_str());
+        let color = if is_selected { p.muted } else { p.dim };
+        let title =
+            Self::row_title(m.label.clone(), is_selected, false, p).children(shape.node_chip(m, p));
+        // Nothing is said of what is not known (a local file has neither).
+        let modalities = m.modalities.iter().map(|modality| {
+            let tip = format!("Supports {modality} input");
+            let key = format!("{id}:{modality}");
+            div()
+                .id(kit::keyed("model-modality", key))
+                .tooltip(move |window, cx| kit::wrap_tip(tip.clone()).build(window, cx))
+                .child(kit::icon(kit::modality_icon(modality), 13., color))
+        });
+        let context = m.context_short().map(|short| {
+            let tip = format!("{} token context window", m.context.unwrap_or_default());
+            div()
+                .id(kit::keyed("model-ctx", id.clone()))
+                .min_w(kit::rpx(30.))
+                .text_right()
+                .tooltip(move |window, cx| kit::wrap_tip(tip.clone()).build(window, cx))
+                .child(short)
+        });
+        let end = Self::row_end(is_selected, p)
+            .children(shape.usage.take())
+            .when(untuned, |el| {
+                let tip = "No recipe covers this file: it runs with llama.cpp's defaults.";
+                el.child(
+                    div()
+                        .id(kit::keyed("model-untuned", id.clone()))
+                        .child("No recipe")
+                        .tooltip(move |window, cx| kit::wrap_tip(tip).build(window, cx)),
+                )
+            })
+            .child(h_flex().gap_1().children(modalities))
+            .children(context);
+        self.row(m, m.label.clone(), &shape, is_selected, p, cx)
             .child(
-                v_flex()
-                    .items_end()
-                    .gap_1()
-                    .flex_none()
-                    .text_xs()
-                    .text_color(detail_color)
-                    .child(
-                        h_flex()
-                            .gap_2p5()
-                            .children(usage)
-                            .when_some(provider, |el, provider| {
-                                el.child(
-                                    h_flex()
-                                        .gap_1()
-                                        .child(kit::provider_icon(&provider, 11., detail_color))
-                                        .child(provider),
-                                )
-                            })
-                            .when_some(m.node.clone(), |el, node| {
-                                el.child(
-                                    h_flex()
-                                        .gap_1()
-                                        .child(kit::icon(IconName::Network, 11., detail_color))
-                                        .child(div().max_w(px(88.)).truncate().child(node.clone()))
-                                        .id(kit::keyed("model-node", row_key.clone()))
-                                        .tooltip(move |w, cx| {
-                                            kit::wrap_tip(node.clone()).build(w, cx)
-                                        }),
-                                )
-                            })
-                            .when(untuned, |el| {
-                                el.child(
-                                    div()
-                                        .id(kit::keyed("model-untuned", row_key.clone()))
-                                        .child("Untuned")
-                                        .tooltip(move |window, cx| {
-                                            kit::wrap_tip(
-                                                "No recipe covers this file: it runs with llama.cpp's defaults."
-                                                    .to_string(),
-                                            )
-                                            .build(window, cx)
-                                        }),
-                                )
-                            })
-                            .child(
-                                h_flex()
-                                    .id(kit::keyed("model-ctx", row_key.clone()))
-                                    .cursor_pointer()
-                                    .gap_1()
-                                    .tooltip(move |window, cx| {
-                                        kit::wrap_tip(context_tip.clone()).build(window, cx)
-                                    })
-                                    .child(kit::icon(IconName::Gauge, 12., detail_color))
-                                    .child(m.context_short()),
-                            ),
-                    )
-                    .child(
-                        h_flex()
-                            .gap_1()
-                            .children(modalities.into_iter().map(|modality| {
-                                let tip = if known {
-                                    format!("Supports {modality} input")
-                                } else {
-                                    "Model modalities unknown".to_string()
-                                };
-                                div()
-                                    .id(kit::keyed(
-                                        "model-modality",
-                                        format!("{row_key}:{modality}"),
-                                    ))
-                                    .cursor_pointer()
-                                    .tooltip(move |window, cx| {
-                                        kit::wrap_tip(tip.clone()).build(window, cx)
-                                    })
-                                    .child(kit::icon(
-                                        kit::modality_icon(&modality),
-                                        13.,
-                                        detail_color,
-                                    ))
-                            })),
-                    ),
+                v_flex().flex_1().min_w_0().gap_0p5().child(title).child(
+                    div()
+                        .text_xs()
+                        .text_color(p.dim)
+                        .font_family(kit::mono_family(cx))
+                        .truncate()
+                        .child(m.id.clone()),
+                ),
             )
-            // The highlight follows the mouse. Not `on_hover`: that fires
-            // too when rows scroll under a resting pointer.
-            .on_mouse_move(cx.listener(move |this, _, _, cx| {
-                if this.cursor.get_mut().as_deref() != Some(hover_key.as_str()) {
-                    *this.cursor.get_mut() = Some(hover_key.clone());
-                    // The user moved the highlight: a recipe just added no longer takes it.
-                    *this.recipe_ui.wanted.get_mut() = None;
-                    cx.notify();
-                }
-            }))
+            .child(end)
             .on_click(cx.listener(move |this, _, _, cx| this.pick(id.clone(), cx)))
+            // A film scene or a test finds the row by its model's name:
+            // `role:listboxoption label:"<model label>"`. Inert in a release build.
+            .test_support()
             .into_any_element()
+    }
+
+    /// The row that shows and hides the recipes `source` lists apart.
+    fn apart_row(
+        &self,
+        source: &Source,
+        label: &str,
+        open: bool,
+        cursor: Option<&str>,
+        p: &Palette,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let key = format!("apart:{source:?}");
+        let chevron = if open {
+            IconName::ChevronDown
+        } else {
+            IconName::ChevronRight
+        };
+        let source = source.clone();
+        h_flex()
+            .id(kit::keyed("model-apart", key.clone()))
+            .test_support()
+            .role(Role::ListBoxOption)
+            .aria_label(label.to_string())
+            .cursor_pointer()
+            .gap_1p5()
+            .px_2p5()
+            .py_1p5()
+            .rounded(px(8.))
+            .text_xs()
+            .text_color(p.muted)
+            .when(cursor == Some(key.as_str()), |el| el.bg(p.card_hover))
+            .child(kit::icon(chevron, 14., p.dim))
+            .child(label.to_string())
+            .on_mouse_move(cx.listener(move |this, _, _, cx| this.point_at(&key, cx)))
+            .on_click(cx.listener(move |this, _, _, cx| this.toggle_apart(source.clone(), cx)))
+            .into_any_element()
+    }
+
+    /// The mouse moved over the row with this key: the highlight follows it. Not
+    /// `on_hover`: that fires too when rows scroll under a resting pointer.
+    pub(super) fn point_at(&mut self, key: &str, cx: &mut Context<Self>) {
+        if self.cursor.get_mut().as_deref() != Some(key) {
+            *self.cursor.get_mut() = Some(key.to_string());
+            // The user moved the highlight: a recipe just added no longer takes it.
+            *self.recipe_ui.wanted.get_mut() = None;
+            cx.notify();
+        }
+    }
+
+    /// The icon of a source.
+    pub(super) fn source_icon(source: &Source, size: f32, color: Hsla) -> AnyElement {
+        let name = match source {
+            Source::Provider(provider) => return kit::provider_icon(provider, size, color),
+            Source::Here => IconName::HardDrive,
+            Source::Node(_) => IconName::Network,
+            Source::Download => IconName::Download,
+        };
+        kit::icon(name, size, color).into_any_element()
     }
 
     /// A group's heading: icon, label and model count.
     fn heading(h: &Heading, p: &Palette) -> Div {
-        let icon: AnyElement = match &h.provider {
-            Some(provider) => kit::provider_icon(provider, 12., p.dim),
-            None => kit::icon(IconName::Clock, 12., p.dim).into_any_element(),
+        let icon = match &h.kind {
+            Kind::Source(source) => Self::source_icon(source, 12., p.dim),
+            Kind::ToDownload => Self::source_icon(&Source::Download, 12., p.dim),
+            Kind::Ready | Kind::AlsoReady => {
+                kit::icon(IconName::Check, 12., p.dim).into_any_element()
+            }
+            _ => kit::icon(IconName::Clock, 12., p.dim).into_any_element(),
         };
         h_flex()
             .gap_1p5()
@@ -719,17 +819,8 @@ impl ModelPicker {
             .children(
                 h.account
                     .as_ref()
-                    .and_then(|account| Self::usage_indicator(h.provider.as_deref()?, account, p)),
+                    .and_then(|account| Self::usage_indicator(&h.label, account, p)),
             )
-            .children(h.remote.clone().and_then(|usage| {
-                let id = kit::keyed("remote-heading-usage", h.label.clone());
-                let selector = format!("remote-heading-usage:{}", h.label);
-                Some(
-                    Self::remote_meter(usage, id, selector, 40., p)?
-                        .ml_auto()
-                        .font_normal(),
-                )
-            }))
     }
 
     /// A remote budget's busiest limit: a short bar and its percentage, or an

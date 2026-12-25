@@ -153,12 +153,12 @@ A client's model list SHALL show a peer's recipe entries under the peer's name, 
 
 #### Scenario: Variant of a peer's recipe
 - **GIVEN** a peer's ready recipe with variant `fast`
-- **WHEN** the user picks `fast` on the recipe's row, or in the list of its variants
+- **WHEN** the user picks `fast` in the menu on the recipe's row
 - **THEN** the session's model becomes `recipe:<id>@fast` on that node
 
 #### Scenario: Peer's recipe that is not ready
 - **GIVEN** a peer's recipe whose files are missing there
-- **WHEN** the user opens the model picker
+- **WHEN** the user opens the model picker and shows the recipes that are not on the peer's disk
 - **THEN** its row says `Not downloaded on workstation`, offers no download, and Enter does nothing
 
 #### Scenario: Same recipe on two nodes

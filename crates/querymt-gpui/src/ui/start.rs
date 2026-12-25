@@ -581,6 +581,12 @@ pub(super) fn model_toolbar_button(
     usage: Option<Hsla>,
     p: &Palette,
 ) -> Stateful<Div> {
+    // The option of a recipe is named after its title.
+    let recipe = model.and_then(Model::recipe);
+    let (label, option) = match recipe.map(|info| (info.title, info.variant)) {
+        Some((title, Some((_, name)))) => (title, Some(name)),
+        _ => (label, None),
+    };
     toolbar_button(id, p)
         .max_w(px(352.))
         .min_w_0()
@@ -615,6 +621,14 @@ pub(super) fn model_toolbar_button(
                 .min_w_0()
                 .gap(px(4.8))
                 .child(div().min_w_0().truncate().child(label))
+                // Never cut off by a long title.
+                .children(option.map(|name| {
+                    div()
+                        .flex_none()
+                        .max_w(px(140.))
+                        .truncate()
+                        .child(format!("· {name}"))
+                }))
                 .when(model.is_some_and(|m| m.node.is_some()), |el| {
                     el.child(kit::icon(IconName::Network, 12., p.dim))
                 })
@@ -772,7 +786,14 @@ impl QmtApp {
             .when(has_models, |el| {
                 el.on_click(cx.listener(|this, _, window, cx| this.open_model_picker(window, cx)))
             });
-        kit::badged_tone(button, &level, reasoning_color(&level, p), p).into_any_element()
+        let unused = agent.as_deref().and_then(|agent| {
+            crate::ui::model_picker::effort_unused(&self.store, agent, model.as_ref(), cx)
+        });
+        let color = match unused {
+            Some(_) => p.dim,
+            None => reasoning_color(&level, p),
+        };
+        kit::badged_tone(button, &level, color, p).into_any_element()
     }
 
     /// What the model picker applies to: the open session on the Session
@@ -839,9 +860,6 @@ impl QmtApp {
             self.store.update(cx, |s, cx| {
                 let mode = s.prefs().mode().to_string();
                 s.choose_launch_model(&agent, &mode, key.to_owned(), cx)
-            });
-            self.model_picker.update(cx, |picker, cx| {
-                picker.close(cx);
             });
         }
         cx.notify();

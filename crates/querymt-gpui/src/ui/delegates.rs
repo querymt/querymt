@@ -257,15 +257,9 @@ impl QmtApp {
         let footer = match &picking {
             Some(Picking::Delegate(a)) => {
                 let is_default = a.route.is_none();
-                let default = a
-                    .default_model
-                    .as_deref()
-                    .map(|id| {
-                        models
-                            .iter()
-                            .find(|m| m.id == id && m.node_id.is_none())
-                            .map_or_else(|| id.to_string(), |m| m.label.clone())
-                    })
+                let default = default_model(a, &models)
+                    .map(|m| m.label.clone())
+                    .or_else(|| a.default_model.clone())
                     .unwrap_or_else(|| "Profile default".into());
                 let agent = a.agent_id.clone();
                 h_flex()
@@ -799,6 +793,13 @@ impl QmtApp {
         let search = self
             .model_picker
             .update(cx, |picker, cx| picker.search(owner, p, cx));
+        let models = self.store.read(cx).models(owner);
+        let runs = match &a.route {
+            Some(route) => find_model(models, &route.key()),
+            None => default_model(a, models),
+        }
+        .cloned();
+        let unused = super::model_picker::effort_unused(&self.store, owner, runs.as_ref(), cx);
         let reasoning = routes.reasoning_supported.then(|| {
             let current = a.reasoning.clone();
             let inherit_label = match inherited {
@@ -822,43 +823,47 @@ impl QmtApp {
                         .child(kit::icon(IconName::Brain, 12., p.dim))
                         .child("Reasoning effort"),
                 )
-                .child(kit::segment_bar(p).children(choices.enumerate().map(
-                    |(ix, (value, label))| {
-                        let agent = a.agent_id.clone();
-                        let selected = value == current;
-                        kit::segment(("delegate-reasoning", ix), selected, p)
-                            .flex_1()
-                            .label(label)
-                            .inactive(busy)
-                            .on_click(cx.listener(move |this, _, _, cx| {
-                                if selected {
-                                    return;
-                                }
-                                let Some(skey) = this.session_key(cx) else {
-                                    return;
-                                };
-                                let route = this
-                                    .store
-                                    .read(cx)
-                                    .delegate_state(&skey)
-                                    .and_then(|s| s.routes.as_ref())
-                                    .and_then(|r| {
-                                        r.assignments.iter().find(|x| x.agent_id == agent)
-                                    })
-                                    .and_then(|x| x.route.clone());
-                                let change = RouteChange {
-                                    route,
-                                    reasoning: Some(value.clone()),
-                                };
-                                this.route_delegate(&agent, change, cx);
-                            }))
-                    },
-                )))
+                .child(
+                    kit::segment_bar(p)
+                        .when(unused.is_some(), |el| el.opacity(0.4))
+                        .children(choices.enumerate().map(|(ix, (value, label))| {
+                            let agent = a.agent_id.clone();
+                            let selected = value == current;
+                            kit::segment(("delegate-reasoning", ix), selected, p)
+                                .flex_1()
+                                .label(label)
+                                .inactive(busy || unused.is_some())
+                                .on_click(cx.listener(move |this, _, _, cx| {
+                                    if selected {
+                                        return;
+                                    }
+                                    let Some(skey) = this.session_key(cx) else {
+                                        return;
+                                    };
+                                    let route = this
+                                        .store
+                                        .read(cx)
+                                        .delegate_state(&skey)
+                                        .and_then(|s| s.routes.as_ref())
+                                        .and_then(|r| {
+                                            r.assignments.iter().find(|x| x.agent_id == agent)
+                                        })
+                                        .and_then(|x| x.route.clone());
+                                    let change = RouteChange {
+                                        route,
+                                        reasoning: Some(value.clone()),
+                                    };
+                                    this.route_delegate(&agent, change, cx);
+                                }))
+                        })),
+                )
                 .child(
                     div()
                         .text_xs()
                         .text_color(p.muted)
-                        .child("Inherit the parent session, or set this delegate's own effort."),
+                        .child(unused.unwrap_or_else(|| {
+                            "Inherit the parent session, or set this delegate's own effort.".into()
+                        })),
                 )
         });
         v_flex()
@@ -907,6 +912,13 @@ struct RouteCtx<'a> {
     models: &'a [Model],
     /// A change or a read is in flight, so rows are not clickable.
     busy: bool,
+}
+
+/// The model the delegate runs with when it has no route: its profile's default, which is one
+/// of the owner's own node.
+fn default_model<'a>(a: &Assignment, models: &'a [Model]) -> Option<&'a Model> {
+    let id = a.default_model.as_deref()?;
+    models.iter().find(|m| m.id == id && m.node_id.is_none())
 }
 
 fn route_label(route: Option<&Route>, models: &[crate::store::Model]) -> String {

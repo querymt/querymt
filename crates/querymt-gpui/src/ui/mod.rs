@@ -1360,7 +1360,8 @@ impl Render for QmtApp {
                     || this.close_topmost(cx)
                     || this.close_automation_overlay(cx)
                 {
-                    if popover {
+                    // A picker that only went back a step keeps the keyboard.
+                    if popover && !this.composer_popover_open(cx) {
                         this.restore_focus(window, cx);
                     }
                     this.last_escape = None;

@@ -427,6 +427,9 @@ impl SessionPane {
             let (store, agent, model) = (self.store.clone(), v.agent_id.clone(), m.clone());
             cx.defer(move |cx| store.update(cx, |s, cx| s.load_remote_usage(&agent, &[model], cx)));
         }
+        let unused = agent.as_deref().and_then(|agent| {
+            crate::ui::model_picker::effort_unused(&self.store, agent, model.as_ref(), cx)
+        });
         let button =
             start::model_toolbar_button("s-model", label, model.as_ref(), pending, usage, p)
                 .test_support()
@@ -436,7 +439,11 @@ impl SessionPane {
                 });
         match reasoning {
             Some((text, level)) => {
-                badged_tone(button, &text, start::reasoning_color(&level, p), p).into_any_element()
+                let color = match unused {
+                    Some(_) => p.dim,
+                    None => start::reasoning_color(&level, p),
+                };
+                badged_tone(button, &text, color, p).into_any_element()
             }
             None => button.into_any_element(),
         }

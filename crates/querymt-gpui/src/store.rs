@@ -26,6 +26,7 @@ mod pins;
 mod plans;
 pub(crate) mod plugins;
 mod quotes;
+pub(crate) mod recipe_settings;
 pub(crate) mod recipes;
 pub(crate) mod remote_usage;
 pub(crate) mod request_help;
@@ -42,6 +43,7 @@ mod catalog;
 mod connection;
 mod hub;
 mod invites;
+pub(crate) mod model_sources;
 pub(crate) mod models;
 #[cfg(test)]
 mod open_tests;

@@ -1841,6 +1841,48 @@ fn the_open_model_picker_follows_a_mode_change(cx: &mut TestAppContext) {
     assert_eq!(saved, (Some("m-a".into()), Some("m-a".into())));
 }
 
+// Tab goes from source to source in the model sheet. It is free there: the mode changes with
+// Tab only while the keyboard is in the bar or the composer.
+#[gpui_kit::test]
+fn tab_jumps_from_source_to_source_in_the_model_sheet(cx: &mut TestAppContext) {
+    let rig = rig(cx);
+    cx.update(|cx| {
+        rig.store.update(cx, |s, _| {
+            crate::store::launch::add_models_for_test(
+                s,
+                json!([
+                    { "id": "one/a", "provider": "one" },
+                    { "id": "one/b", "provider": "one" },
+                    { "id": "two/a", "provider": "two" },
+                    { "id": "two/b", "provider": "two" },
+                ]),
+            );
+            s.note_pick("test-agent", None, "two/a");
+            s.note_pick("test-agent", Some("build"), "one/a");
+        })
+    });
+    let (window, panel) = rig.open_panel(cx);
+    let mode = panel.read_with(cx, |p, _| p.picks_for_test().mode);
+    open_models(cx, window, &panel);
+    settle(cx, window);
+    let picker = panel.read_with(cx, |p, _| p.models_for_test().clone());
+    let mut press = |key: &str| {
+        cx.update_window(window, |_, window, cx| {
+            window.render_frame(cx);
+            window.press(key, cx);
+        })
+        .unwrap();
+        cx.run_until_parked();
+        picker.read_with(cx, |p, _| p.highlight_for_test())
+    };
+    // "Recent" holds `one/a` and `two/a`; each provider the other one.
+    assert_eq!(press("tab").as_deref(), Some("one/b"));
+    assert_eq!(press("tab").as_deref(), Some("two/b"));
+    assert_eq!(press("tab").as_deref(), Some("one/a"), "around the end");
+    assert_eq!(press("shift-tab").as_deref(), Some("two/b"));
+    assert_eq!(panel.read_with(cx, |p, _| p.picks_for_test().mode), mode);
+}
+
 #[gpui_kit::test]
 fn panel_model_choice_is_kept_while_the_panel_is_closed(cx: &mut TestAppContext) {
     let rig = rig(cx);
@@ -5351,7 +5393,7 @@ mod recipe_details {
             picker
                 .read_with(cx, |p, cx| p.recipe_action_text(cx))
                 .as_deref(),
-            Some("Use")
+            Some("Use this model")
         );
         let _ = rig.sent(cx);
         // Cmd on macOS, Ctrl elsewhere: `cmd-` is the Super key on Linux, which would make this

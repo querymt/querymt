@@ -397,6 +397,7 @@ web_icons!(
     // Text and fonts settings.
     ALargeSmall,
     Archive,
+    Download,
     // Quotes of messages.
     Quote,
     // Diff layout toggle.
