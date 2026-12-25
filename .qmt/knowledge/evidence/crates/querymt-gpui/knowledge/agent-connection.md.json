@@ -159,7 +159,7 @@
     },
     "row:crates/querymt-gpui/src/store/recipes.rs": {
       "dependencies": {
-        "crates/querymt-gpui/src/store/recipes.rs": "sha256-v1:465ae91d8ee2bb80a46777633448d3443f98cb5730720852d11838d78ca0de33"
+        "crates/querymt-gpui/src/store/recipes.rs": "sha256-v1:0c888cf9dc3d9ef8612347a4298d5fbba23386aaacc7dd51f89be46f0738298f"
       },
       "text": "sha256-v1:a8036daa3b1d434c3d0bd3a2ad73e8ec6ac24e1b5ed7b94a2c12fdae11361db1"
     },
@@ -279,7 +279,7 @@
         "crates/querymt-gpui/src/store/connection.rs#AgentsStore::on_incoming": "symbol-v1:3f4cb3ad2bff0c81",
         "crates/querymt-gpui/src/transport.rs": "sha256-v1:0f532904c06529f79390c8a18b30d1c807209104d23561668b62be3e40f53105"
       },
-      "text": "sha256-v1:8c63c80d91c21bd6d11385383fcde6b16c3b103332a000469d7758bb7858842e"
+      "text": "sha256-v1:c506d5781e937307404ffcfbc1afbb6d21fc4d41308c7be6792362d080b42d1a"
     },
     "section:[\"Agent connections, RPC routing and the store\",\"Generations\"]": {
       "dependencies": {

@@ -860,6 +860,13 @@ The bar and its state live on `SessionPane` (`items.find: Option<FindBar>`, in `
     of the agent's accounts is on the lines, not on rows, and `source_note` says it in words over the
     list. With fewer than `FEW_RECENT` recent models `ready_models` fills the list
     (`Kind::AlsoReady`). `show_wanted` shows the source of a recipe just added.
+  - *Effort without effect* (`src/store/recipe_settings.rs`): `AgentsStore::effort_unused(agent,
+    model)` is the reason when the settings of a llama.cpp recipe of this machine (`sets`, a
+    variant's over them, from `querymt/recipes/get`) have `enable_thinking = false`; `None` also
+    when that is not known. `model_picker::effort_unused` asks for the settings too, once per
+    recipe and connection (`RecipeState::settings`). The effort line, the delegate dialog, the
+    quick panel's two labels and Cmd/Ctrl+T (`SessionPane::cycle_reasoning`, Start) are inert
+    then; nothing changes the effort that was chosen.
   - *Cost*: `groups` reads and ranks every entry, so a frame calls it as rarely as it can
     (`card` counts the lines once). There is no virtual list; the limits keep it short.
   - *Highlight* is a selection key (`cursor: RefCell<Option<String>>`), resolved against

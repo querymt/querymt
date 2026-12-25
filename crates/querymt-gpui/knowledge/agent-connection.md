@@ -379,6 +379,7 @@ through `RpcClient::handle`) and `cx.executor().advance_clock` as the controllab
 | `../src/store/mcp_tools.rs` | A session's tool inventory (`querymt/session/tools`) and the `toolsChanged` hint; a read's answer resumes a waiting change. |
 | `../src/store/plugins.rs` | Provider plugin update progress. |
 | `../src/store/model_sources.rs` | Where the model picker lists a model: `Source`, `model_source`, `models_by_source`, `sort_for_sources`; see the model picker part of [ui.md](ui.md). |
+| `../src/store/recipe_settings.rs` | What a recipe and its variants set, read once (`load_recipe_settings`), and whether the effort is used (`effort_unused`). |
 | `../src/store/recipes.rs` | Model recipes (`querymt/recipes/*`): the per-agent `RecipeState` (downloads, the pending pick, notices), `downloadProgress` handling and trust; see the model picker part of [ui.md](ui.md). |
 | `../src/store/setup.rs` | First-run readiness and onboarding state; `finish_onboarding` gives an unmade usage data choice the default (on). |
 | `../src/store/agent_log.rs` | Per-agent log: app notes plus parsed agent stderr. |
