@@ -725,7 +725,7 @@ The bar and its state live on `SessionPane` (`items.find: Option<FindBar>`, in `
 
 - **Recipes in the model picker** (`src/ui/model_picker/recipes.rs`, `src/store/recipes.rs`):
   everything is gated on `AgentsStore::supports_recipes` (`querymt/recipes/preview` in
-  `querymt/capabilities`); without it cached files have no "Untuned" mark
+  `querymt/capabilities`); without it cached files have no "No recipe" mark
   and a pasted URL is search text.
   - Store: `Model::recipe()` (`RecipeInfo`, parsed from `raw["recipe"]`: `provider_type`,
     `support` (`supported` / `unsupported` / `unknown`), `support_reason` and `pin`
@@ -767,14 +767,14 @@ The bar and its state live on `SessionPane` (`items.find: Option<FindBar>`, in `
     Left and Right with the caret at the end of the search text move through the variants of the
     highlighted row (`move_variant`). A cached file whose
     `default_recipe` is listed has no row, in the Recent group either (unless it is the current
-    model); one without gets the "Untuned" mark, only when its entry has `takes_recipes`
+    model); one without gets the "No recipe" mark, only when its entry has `takes_recipes`
     (a file under another engine has none).
     A recipe listed under more than one provider has one row per provider, each with the
     provider's name as a tag (`RowFacts::provider`); with one provider the row shows no name.
     A row whose `support` is `unsupported` says "Not supported: <reason>", is listed after the
     other recipes of its source, and has no action: `activate_recipe` returns before anything is
-    sent and the action line reads the reason. A row with an untrusted `pin` has a "Pinned
-    provider" badge.
+    sent and the action line reads the reason. A row with an untrusted `pin` has a
+    shield mark. What a row says is `row_facts`: the title, one line in words and the state.
     Enter on a recipe row or its download button (`activate_recipe`): pick when ready, start
     the download when missing or failed, nothing while downloading or while another recipe
     downloads. A click on the row picks what is ready and never downloads (`click_recipe`). A
@@ -784,8 +784,8 @@ The bar and its state live on `SessionPane` (`items.find: Option<FindBar>`, in `
     when the agent trusts it, `act_on_recipe` follows with the row as trusted.
     Cmd/Ctrl+Backspace is captured as the search field's `DeleteToBeginningOfLine` /
     `DeleteToPreviousWordStart` action and cancels the highlighted download; the row has a
-    "Cancel" button. Row problems are words: "Download failed: <cause>", "Needs 15 GB free; 4 GB
-    available", "<recipe> is downloading".
+    "Cancel" button. Row problems are words: "Download failed" and the cause, "No disk space" and what is
+    needed, "<recipe> is downloading".
   - States of `RecipeUi`: `preview` (`Reading` / `Failed` / `Ready`; a pasted `https://` or
     `qmt://recipe/` text, read after 300 ms, one request at a time, an older answer dropped; a
     saved unchanged recipe is shown as its row; Enter adds then acts on the row; `preview_seq` is
@@ -797,7 +797,7 @@ The bar and its state live on `SessionPane` (`items.find: Option<FindBar>`, in `
      preview's failure instead of being dropped) and `details`
     (`Loading` / `Failed` / `Ready` / `Peer`; `Peer` lists a peer recipe's variants by name from
     the model list, asking the agent for nothing; Cmd/Ctrl+I or the row's button; main window only,
-    `details_allowed` is set by the card frame; the recipe and its variants are rows for Up/Down
+    `is_dialog`; the recipe and its variants are rows for Up/Down
     and Enter; the highlighted row is the variant's id (`Details::variant`, `None`: the recipe as
     written), not a position, so a list that changes under the details cannot move it, and
     Up/Down from a variant that is gone go back to the recipe itself (`details_variants` takes
@@ -823,7 +823,7 @@ The bar and its state live on `SessionPane` (`items.find: Option<FindBar>`, in `
     choosing; with a `problem` and no targets Enter does nothing.
     `close()` leaves the question, then the details first (Escape), then closes the picker.
 
-- **Model picker** (`src/ui/model_picker.rs`; its groups and rows are in `model_picker/rows.rs`, recipe rows, previews and pinned builds in `recipes.rs`, recipe details in `details.rs`, the search line and listing errors in `search.rs`, the card and the reasoning footer in `card.rs`): one `ModelPicker` entity for the main
+- **Model picker** (`src/ui/model_picker.rs`; its groups and rows are in `model_picker/rows.rs`, recipe rows, previews and pinned builds in `recipes.rs`, recipe details in `details.rs`, the search line and listing errors in `search.rs`, the column of sources in `column.rs`, the dialog, the sheet and the effort line in `card.rs`): one `ModelPicker` entity for the main
   window and the quick panel. Every pick emits `ModelPickerEvent::Picked { key }`. For
   `Target::Session` the picker has already set the session's model; for
   `Target::Launch { agent, local, mode }` the event is all that happens and the caller decides
@@ -847,6 +847,19 @@ The bar and its state live on `SessionPane` (`items.find: Option<FindBar>`, in `
     (`apart_row`, a `Pickable` with `apart`) shows and hides the others (`toggle_apart`;
     `apart_toggled` holds the sources that differ from the default, closed without a search,
     open with one, and is cleared with the search).
+  - *Column* (`column.rs`, only the main window's dialog: `has_column`, `is_dialog` is set by
+    the frame): `source_lines` has "Recent" and a line per source with its count, plus a
+    provider that could not be listed; `source` is the one shown (`None`: "Recent", so on
+    every opening). `groups` then returns that source alone, without a heading and cut at
+    `SOURCE_ROW_LIMIT` (never the current model), its recent models included. While searching
+    the first line is "All matches", the lines count matches and `narrowed` filters; it falls
+    back to all when the source has no match and is cleared with the search. `step_source` is
+    Tab / Shift+Tab, captured in the search field as `IndentInline` / `OutdentInline`. The usage
+    of the agent's accounts is on the lines, not on rows, and `source_note` says it in words over the
+    list. With fewer than `FEW_RECENT` recent models `ready_models` fills the list
+    (`Kind::AlsoReady`). `show_wanted` shows the source of a recipe just added.
+  - *Cost*: `groups` reads and ranks every entry, so a frame calls it as rarely as it can
+    (`card` counts the lines once). There is no virtual list; the limits keep it short.
   - *Highlight* is a selection key (`cursor: RefCell<Option<String>>`), resolved against
     `pickable()` at every use, so a refresh or a node leaving cannot move it. `rows()` pins
     the key it draws the highlight on (the default too), so a reordered list or a model
@@ -908,8 +921,8 @@ The bar and its state live on `SessionPane` (`items.find: Option<FindBar>`, in `
   `set_session_option` for `model`) is busy while the mode option is pending
   (`SessionView::mode_change_pending`), so a pick always belongs to the confirmed mode. A
   mode change during a running turn sends the same requests as an idle one.
-  `PickerFrame::Card` (the main window's modal) has the title, reasoning footer, close
-  button and Done; `PickerFrame::Sheet` (the quick panel) is the search row and the list.
+  `PickerFrame::Card` (the main window's dialog) has the title with the model chosen now,
+  the column, the effort line, what Enter does (`enter_hint`), close button and Done; `PickerFrame::Sheet` (the quick panel) is the search row and the list.
   In a compact `SessionPane` the model and effort are the panel header's text and the mode
   is the composer's name (`SessionPane::run_labels`, `mode_name`), not chips.
 - **Badges** (`src/ui/kit.rs`): `badged` puts one tag (`badge_tag`) at the right of a
@@ -1102,7 +1115,8 @@ Settings > Appearance (font pickers, size inputs, presets).
 | `../src/ui/model_picker/rows.rs` | The picker's groups and rows: `matches`, `recent_rows`, `groups`, `rows`, `model_row` (a listbox option named by the model's label, found by `role:listboxoption label:"..."`; a recipe row in `recipes.rs` the same by its title), the sticky heading, `pinned_list`. A Recent recipe row stands for the group's `row_entry`, as in its source, not for the variant picked when it became recent. |
 | `../src/ui/model_picker/details.rs` | A recipe's details in place of the list: the recipe and its variants as rows (`VariantRow`, the highlight kept by variant id), the document's facts and "Remove"; a peer's recipe lists its variants only. |
 | `../src/ui/model_picker/search.rs` | The picker's search line (its input is labelled `Search models`) and the listing errors under it. |
-| `../src/ui/model_picker/card.rs` | The picker's card, with the reasoning-effort footer. |
+| `../src/ui/model_picker/card.rs` | The main window's dialog (title, effort line, what Enter does) and the quick panel's sheet. |
+| `../src/ui/model_picker/column.rs` | The dialog's column of sources: its lines and counts, choosing one, narrowing a search. |
 | `../src/ui/mesh_sharing.rs` | The Sharing page's shared row helpers and constants; its parts are the modules below. |
 | `../src/ui/mesh_sharing/state.rs` | `SharingPage` (drafts, busy writes, errors, the open machine) and the writes it starts. |
 | `../src/ui/mesh_sharing/machines.rs` | The machine list rows and the machine dialog. |
