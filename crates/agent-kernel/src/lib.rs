@@ -61,19 +61,19 @@ pub mod session;
 // `crate::worktree::…`). These are private names, not public items: the kernel
 // re-exports none of them (task 9.7, deviations.md DEV-212, "9.7 layout and
 // façade, one answer." point 2); users outside the kernel name the home package.
-#[expect(
-    clippy::allow_attributes,
+#[expect(clippy::allow_attributes, reason = "fires in some build configs only")]
+#[allow(
     clippy::useless_attribute,
-    reason = "fires in some build configs only"
+    unused_imports,
+    reason = "unused in some build configs"
 )]
-#[allow(unused_imports, reason = "unused in some build configs")]
 use querymt_agent_config::{config, template};
-#[expect(
-    clippy::allow_attributes,
+#[expect(clippy::allow_attributes, reason = "fires in some build configs only")]
+#[allow(
     clippy::useless_attribute,
-    reason = "fires in some build configs only"
+    unused_imports,
+    reason = "unused in some build configs"
 )]
-#[allow(unused_imports, reason = "unused in some build configs")]
 use querymt_agent_services::{tools, worktree};
 
 #[cfg(any(test, feature = "test-support"))]
