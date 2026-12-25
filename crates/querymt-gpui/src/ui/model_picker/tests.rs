@@ -4303,6 +4303,19 @@ mod column {
         );
     }
 
+    /// A recipe its provider does not support is no filler: choosing it does nothing. It stays
+    /// in its source.
+    #[gpui_kit::test]
+    fn an_unsupported_recipe_is_not_ready_to_use(cx: &mut TestAppContext) {
+        let unsupported = json!({"support": "unsupported"});
+        let entry = recipe_entry("qwen4", "Qwen4", "ready", "yes", unsupported);
+        let rig = dialog(cx, 0, with_recipes(vec![entry]));
+        assert_eq!(headings(cx, &rig), ["Recent", "Also ready to use"]);
+        assert!(!listed(cx, &rig).iter().any(|id| id == QWEN));
+        click(cx, &rig, Some(Source::Here));
+        assert_eq!(listed(cx, &rig), [QWEN]);
+    }
+
     /// A long source is cut, but never the current model.
     #[gpui_kit::test]
     fn the_current_model_is_never_cut(cx: &mut TestAppContext) {

@@ -317,7 +317,8 @@ impl ModelPicker {
     }
 
     /// What fills the list under a few recent models: models that can be used now, the first
-    /// of each source, then the second of each, and so on.
+    /// of each source, then the second of each, and so on. Not a recipe its provider does not
+    /// support: choosing it does nothing.
     fn ready_models(
         &self,
         agent: &str,
@@ -328,8 +329,12 @@ impl ModelPicker {
         if recent >= FEW_RECENT {
             return Vec::new();
         }
-        let others = others.iter().map(|(m, _)| m.clone()).collect();
-        let mut sources = self.store.read(cx).models_by_source(agent, others);
+        let usable = |m: &Model| m.recipe().is_none_or(|r| !r.unsupported());
+        let others = others.iter().map(|(m, _)| m.clone()).filter(usable);
+        let mut sources = self
+            .store
+            .read(cx)
+            .models_by_source(agent, others.collect());
         sources.retain(|s| s.source != Source::Download);
         let longest = sources.iter().map(|s| s.models.len()).max().unwrap_or(0);
         (0..longest)
