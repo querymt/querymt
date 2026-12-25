@@ -1922,6 +1922,41 @@ mod recipes {
         assert!(sent(&rig, "recipes/get").is_none());
     }
 
+    /// A delegate without a route of its own runs with its profile's default model, and the
+    /// effort is inactive when that one does not think.
+    #[gpui_kit::test]
+    fn the_effort_of_a_delegate_follows_its_default_model(cx: &mut TestAppContext) {
+        for thinks in [true, false] {
+            let rig = rig(cx, 0, Page::Session, |s| {
+                let llama = json!({"provider_type": "llama_cpp"});
+                let entry = recipe_entry("qwen38", "Qwen3.8", "ready", "yes", llama);
+                with_recipes(vec![entry])(s);
+                s.set_delegate_routes_for_test(
+                    &crate::session::open::SessionKey::new("test-agent", "s"),
+                    &json!({"session_id": "s", "profile_id": "dev", "revision": 2,
+                        "durable": true, "editable": true, "reasoning_effort_supported": true,
+                        "assignments": [{"agent_id": "coder", "name": "Coder", "description": "",
+                            "model": null, "configured_default_model_id": PLAIN,
+                            "reasoning_effort": null}],
+                        "orphaned_overrides": []}),
+                );
+            });
+            picker(cx, &rig).update(cx, |p, cx| p.close(cx));
+            rig.app.update(cx, |app, cx| {
+                app.delegates.open = true;
+                app.delegates.picking = Some("coder".into());
+                cx.notify();
+            });
+            cx.run_until_parked();
+            let get = sent(&rig, "recipes/get").expect("the default model's recipe is read");
+            let sets = json!({"enable_thinking": thinks});
+            reply(cx, &rig, &get, json!({"recipe": {"sets": sets}}));
+            click_id(cx, &rig, ("delegate-reasoning", 2usize).into());
+            let set = sent(&rig, crate::store::delegates::SET);
+            assert_eq!(set.is_some(), thinks);
+        }
+    }
+
     /// What was marked is forgotten when the picker closes.
     #[gpui_kit::test]
     fn a_marked_variant_is_not_kept(cx: &mut TestAppContext) {

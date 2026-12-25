@@ -257,15 +257,9 @@ impl QmtApp {
         let footer = match &picking {
             Some(Picking::Delegate(a)) => {
                 let is_default = a.route.is_none();
-                let default = a
-                    .default_model
-                    .as_deref()
-                    .map(|id| {
-                        models
-                            .iter()
-                            .find(|m| m.id == id && m.node_id.is_none())
-                            .map_or_else(|| id.to_string(), |m| m.label.clone())
-                    })
+                let default = default_model(a, &models)
+                    .map(|m| m.label.clone())
+                    .or_else(|| a.default_model.clone())
                     .unwrap_or_else(|| "Profile default".into());
                 let agent = a.agent_id.clone();
                 h_flex()
@@ -799,11 +793,13 @@ impl QmtApp {
         let search = self
             .model_picker
             .update(cx, |picker, cx| picker.search(owner, p, cx));
-        let route = a
-            .route
-            .as_ref()
-            .and_then(|r| find_model(self.store.read(cx).models(owner), &r.key()).cloned());
-        let unused = super::model_picker::effort_unused(&self.store, owner, route.as_ref(), cx);
+        let models = self.store.read(cx).models(owner);
+        let runs = match &a.route {
+            Some(route) => find_model(models, &route.key()),
+            None => default_model(a, models),
+        }
+        .cloned();
+        let unused = super::model_picker::effort_unused(&self.store, owner, runs.as_ref(), cx);
         let reasoning = routes.reasoning_supported.then(|| {
             let current = a.reasoning.clone();
             let inherit_label = match inherited {
@@ -916,6 +912,13 @@ struct RouteCtx<'a> {
     models: &'a [Model],
     /// A change or a read is in flight, so rows are not clickable.
     busy: bool,
+}
+
+/// The model the delegate runs with when it has no route: its profile's default, which is one
+/// of the owner's own node.
+fn default_model<'a>(a: &Assignment, models: &'a [Model]) -> Option<&'a Model> {
+    let id = a.default_model.as_deref()?;
+    models.iter().find(|m| m.id == id && m.node_id.is_none())
 }
 
 fn route_label(route: Option<&Route>, models: &[crate::store::Model]) -> String {
