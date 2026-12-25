@@ -564,6 +564,40 @@ fn launch_error_reaches_only_its_caller(cx: &mut TestAppContext) {
     assert_eq!(good.read_with(cx, |o, _| o.key.session.to_string()), "s-a");
 }
 
+/// A new session is never loaded, so its delegates are read when it starts:
+/// they are there while its first turn runs.
+#[gpui_kit::test]
+fn a_new_session_reads_its_delegates(cx: &mut TestAppContext) {
+    use super::delegates::{GET, SET};
+    let agent = Agent::new(cx);
+    cx.update(|cx| {
+        agent.store.update(cx, |s, _| {
+            s.runtime_mut_for_test("test-agent").connection.capabilities =
+                Some(json!({ "methods": [GET, SET] }));
+        })
+    });
+    let launched = launch(cx, &agent, launch_request("test-agent", "/a", "one"));
+    let new = agent.sent(cx).remove(0);
+    agent.reply(cx, &new, json!({ "sessionId": "s-a" }));
+
+    let sent = agent.sent(cx);
+    assert!(sent.iter().any(|r| r["method"] == "session/prompt"));
+    let read = sent
+        .iter()
+        .find(|r| r["method"] == format!("_{GET}"))
+        .expect("the delegates are read");
+    let routes = json!({ "session_id": "s-a", "assignments": [{ "agent_id": "coder" }] });
+    agent.reply(cx, read, routes);
+    let session = futures::FutureExt::now_or_never(launched)
+        .expect("finished")
+        .expect("a session");
+    let key = session.read_with(cx, |o, _| o.key.clone());
+    assert!(session.read_with(cx, |o, _| o.view.running()));
+    agent.store.read_with(cx, |s, _| {
+        assert!(s.delegate_state(&key).is_some_and(|d| d.has_routes()));
+    });
+}
+
 /// Opening a listed session attaches it, so the list stops saying it is not.
 #[gpui_kit::test]
 fn an_opened_remote_session_is_listed_as_attached(cx: &mut TestAppContext) {
