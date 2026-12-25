@@ -38,7 +38,7 @@ History, as it happened:
 
 ### New Capabilities
 
-- `session-storage-write-volume`: what a journal append may modify: appending to a known session writes only the new event.
+- `session-storage-write-volume`: what a journal append may modify: appending to a known session writes only the new event, plus any rows its content requires (shared content and its links, and the plan projection of a todo update).
 
 ### Modified Capabilities
 
