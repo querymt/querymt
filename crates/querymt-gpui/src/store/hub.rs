@@ -267,6 +267,22 @@ impl AgentsStore {
             }
             OpenSessionEvent::Idle => self.pump_mcp(&key, cx),
             OpenSessionEvent::Loaded { skipped_mcp, title } => {
+                // The list still says what it said before this load attached it.
+                let phase = {
+                    let view = &session.read(cx).view;
+                    let link = view.remote_link.as_ref();
+                    link.is_some_and(|l| l.detached.is_none())
+                        .then(|| view.phase.clone())
+                };
+                if let Some(phase) = phase
+                    && let Some(s) = self.runtime.get_mut(agent_id).and_then(|rt| {
+                        let mut sessions = rt.catalog.sessions.iter_mut();
+                        sessions.find(|s| s.id == session_id && s.not_attached)
+                    })
+                {
+                    s.not_attached = false;
+                    s.phase = phase;
+                }
                 if let Some(title) = title {
                     self.project_catalog_title(
                         &key,

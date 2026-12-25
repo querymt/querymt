@@ -586,6 +586,7 @@ impl AgentsStore {
                         .and_then(|rt| rt.catalog.sessions.iter_mut().find(|s| s.id == sid))
                     {
                         s.phase = phase;
+                        s.not_attached = false;
                     }
                     cx.notify();
                 }

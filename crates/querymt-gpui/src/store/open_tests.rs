@@ -491,6 +491,42 @@ fn launch_error_reaches_only_its_caller(cx: &mut TestAppContext) {
     assert_eq!(good.read_with(cx, |o, _| o.key.session.to_string()), "s-a");
 }
 
+/// Opening a listed session attaches it, so the list stops saying it is not.
+#[gpui_kit::test]
+fn an_opened_remote_session_is_listed_as_attached(cx: &mut TestAppContext) {
+    for (state, attached) in [("attached", true), ("detached", false)] {
+        let agent = Agent::new(cx);
+        cx.update(|cx| {
+            agent.store.update(cx, |s, _| {
+                s.runtime_mut_for_test("test-agent").catalog.sessions =
+                    vec![super::SessionSummary {
+                        agent_id: "test-agent".into(),
+                        id: "s".into(),
+                        phase: "unknown".into(),
+                        not_attached: true,
+                        ..Default::default()
+                    }];
+            })
+        });
+        let _open = agent.open(cx, "s");
+        let load = agent
+            .sent(cx)
+            .into_iter()
+            .find(|r| r["method"] == "session/load")
+            .expect("a load");
+        let attachment = json!({ "state": state, "nodeId": "peer-a-id" });
+        agent.reply(
+            cx,
+            &load,
+            json!({ "_meta": { "querymt": { "remoteAttachment": attachment } } }),
+        );
+        agent.store.read_with(cx, |s, _| {
+            let listed = s.session_summary("test-agent", "s").expect("listed");
+            assert_eq!(listed.not_attached, !attached, "{state}");
+        });
+    }
+}
+
 /// A mesh host that refuses the prompt for a used-up usage limit: the
 /// session explains which limit, on which machine, instead of the raw error.
 #[gpui_kit::test]

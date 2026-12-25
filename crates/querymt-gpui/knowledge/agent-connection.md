@@ -341,7 +341,7 @@ through `RpcClient::handle`) and `cx.executor().advance_clock` as the controllab
 |------|---------|
 | `../src/store/types/agent.rs` | `AgentConfig`, `Endpoint`, `normalize_address`, `same_endpoint`. Re-exported by `store.rs`, as are the other `types` modules. |
 | `../src/store/types/model.rs` | `Model`, `model_key`, `find_model`, `find_model_exact`. |
-| `../src/store/types/session.rs` | `SessionSummary`, `Worktree`, `RemoteOwner`, `Attachment`. |
+| `../src/store/types/session.rs` | `SessionSummary` (`not_attached`: a session of a node that answers, without an attachment here, by `connectionState` and the observation's `reason`; the load that opens it, or a `runtimeChanged`, clears it, other unknown statuses stay "Status unavailable"), `Worktree`, `RemoteOwner`, `Attachment`. |
 | `../src/store/types/mesh.rs` | `MeshStatus`, `MeshScope`, `MeshNode`, `MeshInvite`. |
 | `../src/store/types/provider.rs` | `ProviderAuth`, `Profile`, `parse_auth_status`, `parse_profiles`, `parse_provider_errors`. |
 | `../src/store/requests.rs` | Pending permission and elicitation requests: `PendingRequest`, the form types, `parse_request`, `elicitation_content`, the stepped question card's rules (`stepped`, `step_states`, `first_incomplete`, `actions_at`: Back, Next or Submit, Decline), the elicitation recovery helpers, and the `AgentsStore` request methods (`receive_request`, `resolve_request`, `answer_permission`, `answer_elicitation`). |

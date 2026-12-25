@@ -28,6 +28,9 @@ pub struct SessionSummary {
     pub has_children: bool,
     pub worktree: Option<Worktree>,
     pub remote: Option<RemoteOwner>,
+    /// The owner node answers, but the agent is not attached to the session,
+    /// so its status is unknown until it is opened.
+    pub not_attached: bool,
     /// `items` plans from `_meta["querymt/plans"]`, kept current by
     /// `querymt/session/plansChanged`. Empty for agents that send none.
     pub plans: Vec<ListedPlan>,
@@ -140,6 +143,15 @@ impl SessionSummary {
                 label: opt(m("nodeLabel")),
                 connected: text(m("connectionState")) != "disconnected",
             });
+        // `available`: the owner listed the session just now. The reasons are
+        // the agent's for a session it has no bookmark of, and for one it has
+        // no attachment to; others (a timeout) say nothing about that.
+        let not_attached = remote.is_some()
+            && text(m("connectionState")) == "available"
+            && matches!(
+                p("/runtimeStatus/observation/reason").and_then(Value::as_str),
+                Some("session_not_found" | "owner_unavailable")
+            );
         Self {
             agent_id: agent_id.to_string(),
             id: text(s.get("sessionId")),
@@ -161,6 +173,7 @@ impl SessionSummary {
             has_children: m("hasChildren").and_then(Value::as_bool) == Some(true),
             worktree,
             remote,
+            not_attached,
             plans: ListedPlan::parse_all(m("querymt/plans")),
         }
     }
