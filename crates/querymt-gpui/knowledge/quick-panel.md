@@ -23,7 +23,9 @@ macOS, Ctrl+Alt+Space elsewhere), off by default (`Prefs.quick.enabled`). Everyt
   panel if any, the main window handle while known, and the hotkey/tray/socket channel.
 - `QuickState { session, draft, picks, hidden_at }`: the strong `Entity<OpenSession>` keeps
   the conversation open while the panel is hidden. `RELEASE_AFTER` (15 min) after a dismiss
-  it is released and the next opening starts a new quick chat.
+  it is released and the next opening starts a new quick chat. `draft` is the text of the
+  quick chat that has not started; a session's draft is the store's (see [ui.md](ui.md),
+  "Drafts"), so it is still there after the release and shows in the main window.
 - Every opening builds a **new window and a new `SessionPane`** (Compact density) from
   `QuickState`; closing writes the session and draft back. Text inputs belong to a window,
   so panes are not reused across windows.
@@ -49,7 +51,7 @@ macOS, Ctrl+Alt+Space elsewhere), off by default (`Prefs.quick.enabled`). Everyt
   one `opening_main` task; `main_opened` runs the queued requests in order, or warns and
   drops them. `show_main`, `open_in_main` and the link handling go through it.
   `open_in_main` takes `from` (a `HandoffFrom`: the asking panel's entity id with the
-  session and draft it showed when it asked) and closes only that panel, and only while it
+  session and the composer's text when it asked) and closes only that panel, and only while it
   still shows those (`HandoffFrom::matches`), so a panel opened, or a draft typed or session
   picked in it, while the main window was reopening stays. At startup `QuickHost::install`
   runs once the main window exists (`open_at_startup` in `main.rs`); `--quick` installs it
