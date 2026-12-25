@@ -219,7 +219,8 @@ files still load (tests: `old_prefs_load_with_quick_defaults`). `mcp_servers` ho
 servers without any secret value, and `session_mcp` the server ids attached to each session;
 secrets are in the OS credential store ([mcp-servers.md](mcp-servers.md)).
 `reset_app_data` ("Reset app data" in Settings) also deletes the saved servers and their
-secrets (`forget_mcp_servers`) and sets the usage data choice back to not asked.
+secrets (`forget_mcp_servers`) and the panic log (`panics::delete_log`), and sets the usage data
+choice back to not asked.
 `Prefs::telemetry` is the one field whose missing value is not its serde default: on load
 (`startup_state`), a saved state without it becomes `Some(true)` while a fresh install stays
 `None` (`usage_data::after_load`; [updates.md](updates.md#usage-data)).
