@@ -81,3 +81,32 @@ fn ext_answer_from_an_old_connection_is_ignored(cx: &mut gpui_kit::TestAppContex
         assert_eq!(rt.mesh_state.last_invite.as_deref(), Some("new"));
     });
 }
+
+/// A transport thread that panics says nothing: the end of its channel fails
+/// the agent and the requests that wait for it.
+#[gpui_kit::test]
+fn a_connection_that_ends_without_a_reason_fails(cx: &mut gpui_kit::TestAppContext) {
+    use gpui_kit::AppContext as _;
+    let links = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
+    let opened = links.clone();
+    transport::fake::install(move |_| {
+        let (outgoing, requests) = async_channel::unbounded();
+        let (inbound, incoming) = async_channel::unbounded();
+        opened.borrow_mut().push((requests, inbound));
+        Some(transport::Connection {
+            outgoing,
+            incoming,
+            pid: None,
+            exit: None,
+        })
+    });
+    let store = cx.new(|_| automations::schedule_ui_fixture());
+    cx.update(|cx| store.update(cx, |s, cx| s.connect("test-agent", cx)));
+    cx.run_until_parked();
+    let state =
+        |cx: &mut gpui_kit::TestAppContext| cx.update(|cx| store.read(cx).state("test-agent"));
+    assert_eq!(state(cx), ConnState::Connecting);
+    links.borrow_mut().clear();
+    cx.run_until_parked();
+    assert!(matches!(state(cx), ConnState::Failed(_)), "{:?}", state(cx));
+}

@@ -195,6 +195,12 @@ impl AgentsStore {
                             }
                         }
                     }
+                    // Still in use, so nobody closed it: the transport's thread panicked.
+                    let _ = this.update(cx, |s, cx| {
+                        if s.live(&id, generation).is_some_and(|rt| rt.connection.rpc.is_some()) {
+                            s.fail(&id, generation, "The connection ended unexpectedly.".into(), cx);
+                        }
+                    });
                 })
             };
             let ok = this
