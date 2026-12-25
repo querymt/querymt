@@ -112,7 +112,7 @@ A recipe of this machine that is not on its disk and whose fit is `no` SHALL be 
 - **THEN** it is listed under "This machine" with its fit reason
 
 ### Requirement: Recipe rows
-A recipe row SHALL show the recipe's title, its model file name, and its state in words: nothing extra when ready, the download size when not downloaded ("14.4 GB", or "Not downloaded" when the size is unknown), and a progress bar with the percentage while downloading. It SHALL show a badge for status `experimental` ("Experimental") and `caveats` ("Caveats"), and the fit reason when the fit is `no`. A row that stands for a variant SHALL mark that variant's button; its accessible name SHALL be the title followed by the variant's name.
+A recipe row SHALL show the recipe's title, its model file name, and its state in words: nothing extra when ready, a button with the download size when not downloaded ("14.4 GB", or "Download" when the size is unknown; while another recipe downloads the size alone), and a progress bar with the percentage while downloading. It SHALL show a badge for status `experimental` ("Experimental") and `caveats` ("Caveats"), and the fit reason when the fit is `no`. A row that stands for a variant SHALL mark that variant's button; its accessible name SHALL be the title followed by the variant's name.
 
 #### Scenario: Row of a recipe that is not downloaded
 - **GIVEN** an experimental recipe of 15,408,000,000 bytes that is not downloaded
@@ -129,12 +129,27 @@ A recipe row SHALL show the recipe's title, its model file name, and its state i
 - **THEN** the current model's row reads "Qwen3.8 27B · 24 GB" with its "No thinking" button marked
 
 ### Requirement: Variant buttons
-The row of a recipe with variants SHALL show a button for the recipe as written ("Default") and one for each variant. Activating a button SHALL do for that variant what activating a row does: pick it when the files are on disk, and start the download otherwise. For a peer's recipe that is not ready, activating a button SHALL do nothing. A variant the provider does not support SHALL have a disabled button, and activating it SHALL do nothing. A recipe SHALL be listed once per provider and node, also in "Recent" and in search. The row, and Enter on it, SHALL stand for the chosen variant when there is one, else for the recipe as written, else (when the provider does not support that) for the first variant it does. With more than four variants, a row in a picker with details SHALL show "N more…" for the rest, which opens the details.
+The row of a recipe with variants SHALL show a button for the recipe as written ("Default") and one for each variant. Activating a button SHALL pick that variant when the files are on disk. Otherwise it SHALL only make the row stand for that variant, and SHALL NOT start, stop or repeat a download: the variants of a recipe use the same files. When the recipe downloads, the variant its row stands for SHALL be the one chosen at the end. What a row was made to stand for SHALL be forgotten when the picker closes. For a peer's recipe that is not ready, activating a button SHALL do nothing. A variant the provider does not support SHALL have a disabled button, and activating it SHALL do nothing. A recipe SHALL be listed once per provider and node, also in "Recent" and in search. The row, and Enter on it, SHALL stand for the variant the user made it stand for, else for the chosen variant when there is one, else for the recipe as written, else (when the provider does not support that) for the first variant it does. With more than four variants, a row in a picker with details SHALL show "N more…" for the rest, which opens the details.
 
 #### Scenario: Pick a variant on its row
 - **GIVEN** a ready recipe with variant "No thinking"
 - **WHEN** the user clicks "No thinking" on the recipe's row
 - **THEN** that variant becomes the chosen model
+
+#### Scenario: Variant of a recipe that is not on the disk
+- **GIVEN** a recipe that is not downloaded, with variant "No thinking"
+- **WHEN** the user clicks "No thinking" on its row, and then the row's download button
+- **THEN** the click only marks "No thinking", the button starts the download, and "No thinking" is chosen when it completes
+
+#### Scenario: Another variant while it downloads
+- **GIVEN** the user started the download of a recipe and it runs
+- **WHEN** the user clicks another of its variants
+- **THEN** the download goes on, no other starts, and the variant clicked last is chosen when it completes
+
+#### Scenario: Variants with the keyboard
+- **GIVEN** the highlight is on a recipe with variants and the caret is at the end of the search text
+- **WHEN** the user presses Right and then Enter
+- **THEN** the row stands for the next variant, and Enter does for it what it does for a row
 
 #### Scenario: Unsupported variant
 - **GIVEN** a variant the provider does not support
@@ -201,7 +216,7 @@ A recipe row on a host-added provider whose artifact is not trusted SHALL show a
 - **THEN** the agent is asked to trust the artifact with confirmation, and the recipe's download starts
 
 ### Requirement: Enter on a recipe row
-Enter on a highlighted recipe row, like a click on it, SHALL do what the row's state allows: pick the recipe when it is ready, start its download when it is not downloaded, and nothing while it downloads. On a peer's recipe that is not ready it SHALL do nothing. Starting a download SHALL keep the picker open with the highlight on the row. The picker SHALL name that action for the highlighted recipe row: "Use", "Download 14.4 GB" or "Downloading 43%".
+Enter on a highlighted recipe row SHALL do what the row's state allows: pick the recipe when it is ready, start its download when it is not downloaded, and nothing while it downloads. A click on the row SHALL pick a recipe that is ready and otherwise only highlight the row; a click starts a download with the row's download button alone. On a peer's recipe that is not ready it SHALL do nothing. Starting a download SHALL keep the picker open with the highlight on the row. The picker SHALL name that action for the highlighted recipe row: "Use", "Download 14.4 GB" or "Downloading 43%".
 
 #### Scenario: Pick a ready recipe
 - **GIVEN** the highlight is on a ready recipe
@@ -375,7 +390,7 @@ The recipe details SHALL show the recipe's provider type and the provider the ro
 - **THEN** they show the provider type, the artifact with its digest, and that it is trusted
 
 ### Requirement: Picking a variant in the details
-The details SHALL list the recipe itself and each variant by name, with the options the variant changes, as rows the Up and Down keys move through. Enter on one SHALL pick it when the recipe is ready, and SHALL start the download when it is not, after which that variant becomes the model that was asked for.
+The details SHALL list the recipe itself and each variant by name, with the options the variant changes, as rows the Up and Down keys move through. Enter on one SHALL pick it when the recipe is ready, and SHALL start the download when it is not, after which that variant becomes the model that was asked for. A click on one SHALL do what a click on its button in the list does. For a recipe that is not on the disk the details SHALL have a download button with the size.
 
 #### Scenario: Pick a variant
 - **GIVEN** the details of a ready recipe with variant "No thinking"

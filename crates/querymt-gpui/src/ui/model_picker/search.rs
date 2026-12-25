@@ -71,6 +71,18 @@ impl ModelPicker {
                     cx.stop_propagation();
                 }
             }))
+            // At the end of the text the caret has nowhere to go: there Left and Right reach
+            // the variants of the highlighted recipe.
+            .capture_action(cx.listener(|this, _: &MoveRight, _, cx| {
+                if this.caret_at_end(cx) && this.move_variant(true, cx) {
+                    cx.stop_propagation();
+                }
+            }))
+            .capture_action(cx.listener(|this, _: &MoveLeft, _, cx| {
+                if this.caret_at_end(cx) && this.move_variant(false, cx) {
+                    cx.stop_propagation();
+                }
+            }))
             .child(kit::icon(IconName::Search, 15., p.dim))
             // In the palette it is drawn in, not the app theme's: the quick
             // panel's is dark whatever the app theme.
@@ -98,6 +110,11 @@ impl ModelPicker {
                     })
                     .into_any_element()
             })
+    }
+
+    fn caret_at_end(&self, cx: &App) -> bool {
+        let query = self.query.read(cx);
+        query.cursor() == query.value().len()
     }
 
     /// Providers whose models the agent could not list, under the search

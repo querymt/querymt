@@ -4,9 +4,9 @@
 
 use serde_json::{Value, json};
 
-use super::recipes::{digest_of, option_text, pickable_entry, tag};
+use super::recipes::{digest_of, download_button, option_text, pickable_entry, tag};
 use super::*;
-use crate::store::recipes::{CallError, RecipeInfo, RecipePin, size_text};
+use crate::store::recipes::{CallError, RecipeInfo, RecipePin, RowState, size_text};
 
 #[derive(Clone, Debug, PartialEq)]
 pub(super) enum DetailsState {
@@ -251,10 +251,7 @@ fn variant_list(
                         .child(changes),
                 )
                 .on_click(cx.listener(move |this, _, _, cx| {
-                    if let Some(details) = this.recipe_ui.details.as_mut() {
-                        details.variant = id.clone();
-                    }
-                    this.pick_details_row(cx);
+                    this.click_details_row(id.clone(), cx);
                 }))
                 .into_any_element()
         })
@@ -471,6 +468,24 @@ impl ModelPicker {
             .or_else(|| store.models(&agent).iter().find_map(of_row))
     }
 
+    /// A click on a row of the details means what a click on the variant's button in the list
+    /// does: it is picked when the recipe is on the disk, else only marked.
+    pub(super) fn click_details_row(&mut self, variant: Option<String>, cx: &mut Context<Self>) {
+        let Some(details) = self.recipe_ui.details.as_mut() else {
+            return;
+        };
+        details.variant = variant;
+        cx.notify();
+        let Some((key, info)) = self.details_row_key(cx) else {
+            return;
+        };
+        self.choose_variant(key.clone(), info, cx);
+        if let Some(details) = self.recipe_ui.details.as_mut() {
+            // Back in the list, its row stands for this entry.
+            details.key = key;
+        }
+    }
+
     /// Enter in the details: pick (or start the download of) the row's recipe or variant.
     pub(super) fn pick_details_row(&mut self, cx: &mut Context<Self>) {
         if let Some((key, info)) = self.details_row_key(cx) {
@@ -478,6 +493,7 @@ impl ModelPicker {
                 return;
             }
             self.recipe_ui.details = None;
+            self.mark_variant(key.clone(), &info, cx);
             self.activate_recipe(key, info, cx);
         }
     }
@@ -661,11 +677,29 @@ impl ModelPicker {
         }
         let variant_rows = variant_list(variant_changes(&value), details.variant.as_deref(), p, cx);
 
+        // A download starts here with this button or Enter, never with a click on a variant.
+        let agent = self.agent(cx).unwrap_or_default();
+        let store = self.store.read(cx);
+        let download = self
+            .details_row_key(cx)
+            .map(|(_, info)| (store.recipe_row_state(&agent, &info), info))
+            .filter(|(state, info)| {
+                pickable_entry(info)
+                    && !matches!(state, RowState::Ready | RowState::Downloading { .. })
+                    && store.recipe_downloading(&agent).is_none()
+            })
+            .map(|(state, info)| {
+                let again = state != RowState::Missing;
+                let start = cx.listener(|this, _, _, cx| this.pick_details_row(cx));
+                let id = "recipe-details-download".into();
+                download_button(id, &info, again, px(32.), p, start)
+            });
         let copied = details.copied;
         let title = text("/recipe/title");
         let actions = h_flex()
             .gap_2()
             .p_3()
+            .children(download)
             .child(
                 kit::flat_btn("recipe-copy-link", true, true, p)
                     .debug_selector(|| "recipe-copy-link".into())

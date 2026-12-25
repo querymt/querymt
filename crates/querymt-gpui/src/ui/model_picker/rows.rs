@@ -37,7 +37,7 @@ impl ModelPicker {
         let query = self.query.read(cx).value().trim().to_string();
         let store = self.store.read(cx);
         let groups = recipe_groups(store.models(agent));
-        let selected = self.selected_key(agent, cx);
+        let preferred = self.preferred_entries(agent, cx);
         let mut models: Vec<Model> = store
             .models(agent)
             .iter()
@@ -88,10 +88,12 @@ impl ModelPicker {
                 if !listed.insert(group) {
                     return None;
                 }
-                if !query.is_empty() && is_variant(m) {
+                let entries = groups.get(&group)?;
+                let marked = |m: &&Model| self.recipe_ui.marked.contains(&m.key());
+                if !query.is_empty() && is_variant(m) && !entries.iter().any(marked) {
                     return Some((m.clone(), score));
                 }
-                let row = row_entry(groups.get(&group)?, selected.as_deref())?;
+                let row = row_entry(entries, &preferred)?;
                 let node = m.node.clone();
                 Some((
                     Model {
@@ -118,11 +120,19 @@ impl ModelPicker {
     fn recent_rows(&self, agent: &str, cx: &App) -> Vec<Model> {
         let store = self.store.read(cx);
         let groups = recipe_groups(store.models(agent));
-        let selected = self.selected_key(agent, cx);
-        let current = selected
-            .as_deref()
-            .and_then(|key| find_model(store.models(agent), key));
-        let mut models: Vec<Model> = current.cloned().into_iter().collect();
+        let preferred = self.preferred_entries(agent, cx);
+        // A recipe's row stands for the same entry here as in its source, not for the
+        // variant picked back then.
+        let row = |m: &Model| {
+            RecipeGroup::of(m)
+                .and_then(|group| row_entry(groups.get(&group)?, &preferred))
+                .unwrap_or(m)
+                .clone()
+        };
+        let current = self
+            .selected_key(agent, cx)
+            .and_then(|key| find_model(store.models(agent), &key));
+        let mut models: Vec<Model> = current.map(row).into_iter().collect();
         let picks: Vec<Model> = match &self.recent {
             Some(recent) => recent.clone(),
             None => store.recent_models(agent).into_iter().cloned().collect(),
@@ -131,13 +141,9 @@ impl ModelPicker {
             if self.covered(agent, &m, cx) {
                 continue;
             }
-            // A recipe's row stands for the same entry here as in its source, not for the
-            // variant picked back then.
-            let row = RecipeGroup::of(&m)
-                .and_then(|group| row_entry(groups.get(&group)?, selected.as_deref()))
-                .unwrap_or(&m);
+            let row = row(&m);
             if !models.iter().any(|x| x.key() == row.key()) {
-                models.push(row.clone());
+                models.push(row);
             }
         }
         models.truncate(RECENT_MODELS);

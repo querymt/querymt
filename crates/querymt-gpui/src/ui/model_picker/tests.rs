@@ -127,6 +127,18 @@ fn highlighted(cx: &mut TestAppContext, rig: &Rig) -> String {
     })
 }
 
+/// Close the picker and open it again.
+fn open_again(cx: &mut TestAppContext, rig: &Rig) {
+    cx.update_window(rig.handle, |_, window, cx| {
+        rig.app.update(cx, |app, cx| {
+            app.model_picker.update(cx, |picker, cx| picker.close(cx));
+            app.open_model_picker(window, cx);
+        });
+        window.render_frame(cx);
+    })
+    .unwrap();
+}
+
 fn is_open(cx: &mut TestAppContext, rig: &Rig) -> bool {
     picker(cx, rig).read_with(cx, |picker, _| picker.is_open())
 }
@@ -1731,6 +1743,86 @@ mod recipes {
         assert!(!ids.iter().any(|id| id == VARIANT));
         click_variant(cx, &rig, PLAIN, VARIANT);
         assert_eq!(launch_choice(cx, &rig).as_deref(), Some(VARIANT));
+    }
+
+    /// A recipe that is not on the disk, with two variants.
+    fn to_download() -> Vec<serde_json::Value> {
+        vec![
+            recipe_entry("qwen38", "Qwen3.8", "missing", "yes", json!({})),
+            variant_entry("qwen38", "Qwen3.8", "no-thinking", "No thinking", "missing"),
+            variant_entry("qwen38", "Qwen3.8", "fast", "Fast", "missing"),
+        ]
+    }
+
+    /// A click on a variant of a recipe that is not on the disk only changes the row; the
+    /// row's button starts the download, and the variant marked last is chosen at its end.
+    #[gpui_kit::test]
+    fn a_variant_is_marked_without_a_download(cx: &mut TestAppContext) {
+        const FAST: &str = "llama_cpp/recipe:qwen38#fast";
+        let rig = rig(cx, 0, Page::Start, with_recipes(to_download()));
+        let click = |cx: &mut TestAppContext, id: gpui_kit::ElementId| {
+            cx.update_window(rig.handle, |_, window, cx| {
+                window.render_frame(cx);
+                window.click(id, cx);
+            })
+            .unwrap();
+            cx.run_until_parked();
+        };
+        click_variant(cx, &rig, PLAIN, VARIANT);
+        assert_eq!(highlighted(cx, &rig), VARIANT, "the row stands for it");
+        // Neither does a click on the row start it.
+        click(cx, crate::ui::kit::keyed("model-row", VARIANT));
+        assert!(sent(&rig, "recipes/download").is_none());
+        assert_eq!(launch_choice(cx, &rig), None);
+
+        click(cx, crate::ui::kit::keyed("recipe-download", VARIANT));
+        let request = sent(&rig, "recipes/download").expect("the download starts");
+        assert!(request.contains("\"qwen38\""), "{request}");
+
+        // While it downloads another variant is only marked: no second download, no cancel.
+        click_variant(cx, &rig, VARIANT, FAST);
+        assert_eq!(highlighted(cx, &rig), FAST);
+        let requests = all_sent(&rig);
+        assert!(
+            !requests.iter().any(|r| r.contains("recipes/")),
+            "{requests:?}"
+        );
+        notify(cx, &rig, json!({"id": "qwen38", "state": "completed"}));
+        assert_eq!(launch_choice(cx, &rig).as_deref(), Some(FAST));
+    }
+
+    /// Right and Left at the end of the search text pass the variants; Enter takes the one
+    /// shown.
+    #[gpui_kit::test]
+    fn arrow_keys_reach_the_variants(cx: &mut TestAppContext) {
+        let rig = rig(cx, 0, Page::Start, with_recipes(with_variant()));
+        highlight(cx, &rig, PLAIN);
+        keys(cx, &rig, "right");
+        assert_eq!(highlighted(cx, &rig), VARIANT);
+        // The last one: nothing after it.
+        keys(cx, &rig, "right left");
+        assert_eq!(highlighted(cx, &rig), PLAIN);
+        keys(cx, &rig, "right enter");
+        assert_eq!(launch_choice(cx, &rig).as_deref(), Some(VARIANT));
+
+        // From the first one Left moves the caret as usual.
+        open_again(cx, &rig);
+        keys(cx, &rig, "q w e n");
+        assert_eq!(highlighted(cx, &rig), VARIANT, "the chosen one");
+        keys(cx, &rig, "left left x");
+        assert_eq!(highlighted(cx, &rig), PLAIN);
+        let text = picker(cx, &rig).read_with(cx, |p, cx| p.query.read(cx).value().to_string());
+        assert_eq!(text, "qwexn");
+    }
+
+    /// What was marked is forgotten when the picker closes.
+    #[gpui_kit::test]
+    fn a_marked_variant_is_not_kept(cx: &mut TestAppContext) {
+        let rig = rig(cx, 0, Page::Start, with_recipes(to_download()));
+        click_variant(cx, &rig, PLAIN, VARIANT);
+        open_again(cx, &rig);
+        let ids = listed(cx, &rig);
+        assert!(ids.iter().any(|id| id == PLAIN), "{ids:?}");
     }
 
     /// The row of a recipe whose variant is chosen stands for that variant, with and
@@ -3397,6 +3489,33 @@ mod recipe_details {
         )));
         assert!(lines.contains(&("Signer", "querymt/club3090".to_string())));
         assert!(lines.contains(&("Trust", "Trusted".to_string())));
+    }
+
+    /// In the details, too, a click on a variant of a recipe that is not on the disk only
+    /// marks it, and back in the list its row stands for it.
+    #[gpui_kit::test]
+    fn a_variant_is_marked_in_the_details(cx: &mut TestAppContext) {
+        let entries = vec![
+            recipe_entry("qwen38", "Qwen3.8", "missing", "yes", json!({})),
+            variant_entry("qwen38", "Qwen3.8", "no-thinking", "No thinking", "missing"),
+        ];
+        let rig = rig(cx, 0, Page::Start, with_recipes(entries));
+        open(
+            cx,
+            &rig,
+            "llama_cpp/recipe:qwen38",
+            two_variants(["no-thinking", "fast"]),
+        );
+        picker(cx, &rig).update(cx, |p, cx| {
+            p.click_details_row(Some("no-thinking".into()), cx)
+        });
+        assert!(sent(&rig, "recipes/download").is_none());
+        assert!(picker(cx, &rig).read_with(cx, |p, _| p.details_shown()));
+        keys(cx, &rig, "escape");
+        assert_eq!(highlighted(cx, &rig), VARIANT);
+        // Enter on the row starts it.
+        keys(cx, &rig, "enter");
+        assert!(sent(&rig, "recipes/download").is_some());
     }
 
     #[gpui_kit::test]

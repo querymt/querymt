@@ -22,7 +22,7 @@
 use gpui_kit::assets::IconName;
 use gpui_kit::component::input::{
     DeleteToBeginningOfLine, DeleteToPreviousWordStart, Input, InputEvent, InputState, MoveDown,
-    MoveUp,
+    MoveLeft, MoveRight, MoveUp,
 };
 use gpui_kit::component::{StyledExt as _, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
@@ -350,6 +350,7 @@ impl ModelPicker {
         self.open = true;
         self.recipe_ui.preview = None;
         self.recipe_ui.details = None;
+        self.recipe_ui.marked.clear();
         self.recipe_ui.trust = None;
         self.recipe_ui.trust_seq += 1;
         self.recipe_ui.preview_seq += 1;
@@ -368,6 +369,7 @@ impl ModelPicker {
         *self.recipe_ui.wanted.borrow_mut() = None;
         let was = std::mem::replace(&mut self.open, false);
         if was {
+            self.recipe_ui.marked.clear();
             self.recipe_ui.trust_seq += 1;
             self.recipe_ui.preview_seq += 1;
             cx.notify();

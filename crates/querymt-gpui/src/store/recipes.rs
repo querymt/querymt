@@ -606,6 +606,33 @@ impl AgentsStore {
         }
     }
 
+    /// What is chosen for `target` when the recipe that downloads is ready.
+    pub(crate) fn pending_pick_key(&self, agent: &str, target: &PickTarget) -> Option<String> {
+        let pending = self.runtime(agent)?.models_state.recipes.pending.as_ref()?;
+        pending
+            .target
+            .same_target(target)
+            .then(|| pending.key.clone())
+    }
+
+    /// The user marked another variant (`key`) of the recipe `id` that downloads for
+    /// `target`: it is chosen in place of the one the download was started with.
+    pub(crate) fn change_pending_pick(
+        &mut self,
+        agent: &str,
+        id: &str,
+        target: &PickTarget,
+        key: String,
+    ) {
+        if let Some(rt) = self.runtime.get_mut(agent)
+            && let Some(pending) = rt.models_state.recipes.pending.as_mut()
+            && pending.recipe_id == id
+            && pending.target.same_target(target)
+        {
+            pending.key = key;
+        }
+    }
+
     /// Stop the download of `id` (the row's button, Cmd/Ctrl+Backspace). The recipe is not
     /// chosen.
     pub(crate) fn cancel_recipe_download(&mut self, agent: &str, id: &str, cx: &mut Context<Self>) {
