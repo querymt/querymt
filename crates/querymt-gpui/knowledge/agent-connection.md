@@ -74,7 +74,9 @@ generation, so any connect or disconnect in between makes it moot.
   catalog page or history window is not parsed on the UI thread; `RpcClient::handle_parsed`),
   `Log` (agent stderr), `Note` (transport notes) or `Closed(reason)`. `exit`
   (`Exit`, `None` for a WebSocket) is marked once a local process has exited and been reaped;
-  `has_exited` and `wait(timeout)` read it. Closing the outgoing sender tears the transport
+  `has_exited` and `wait(timeout)` read it. When the thread that reads the peer panics, no `Closed`
+  comes: the channel just ends, and the reader task then `fail`s the agent (the stderr thread
+  holds a weak sender, so it does not keep the channel open). Closing the outgoing sender tears the transport
   down (a local process is then killed and reaped). The native `incoming` queue is bounded
   (`INBOUND_CAPACITY`, 1024): when the UI falls behind, the reader threads wait
   (`send_blocking`), which slows the peer down instead of letting the queue grow. The native

@@ -581,8 +581,10 @@ The app ships with the main QueryMT release and nightly (`.github/workflows/buil
 The version is the workspace version; CI passes the exact release or nightly version as
 `QMT_VERSION`, which `build.rs` exposes as `QMT_BUILD_VERSION` (the `util::APP_VERSION` the
 app reports instead of `CARGO_PKG_VERSION`).
-Native release builds use the `release-gpui` profile (size-optimized, fat LTO, abort on
-panic) and are packaged by `scripts/package/{macos,windows,linux}.sh`, which also put the
+Native release builds use the `release-gpui` profile (size-optimized, fat LTO; it unwinds on a
+panic, because the Markdown parser panics on some ordinary messages and `util::to_mdast` and
+gpui-kit catch that; `src/main.rs` refuses to compile with abort, except for the web, where a
+panic cannot be caught) and are packaged by `scripts/package/{macos,windows,linux}.sh`, which also put the
 bundled `qmtcode` beside the app. The release and nightly workflows write and sign the
 `release.json` the app updates itself from (`scripts/release/write-release-json.sh` and
 `scripts/release/sign-release-json.sh`, under the repository root's `scripts/`); the app side is in [updates.md](updates.md).
