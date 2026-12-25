@@ -79,6 +79,11 @@ baseline = "current_working_tree"
 # result preserves is kept, and the merge result says so).
 after_accept = "remove"
 
+# Collect leftover worktrees (merged by hand earlier, deleted by hand) right
+# after each integration.
+[agent.workspace.gc]
+after_integration = true
+
 [agent]
 cwd = "/tmp"
 mode = "build"

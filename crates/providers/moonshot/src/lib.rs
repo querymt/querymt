@@ -157,21 +157,21 @@ impl HTTPChatProvider for MoonshotAI {
 
 impl HTTPEmbeddingProvider for MoonshotAI {
     fn embed_request(&self, _inputs: &[String]) -> Result<Request<Vec<u8>>, LLMError> {
-        !unimplemented!("feature is missing!")
+        unimplemented!("feature is missing!")
     }
 
     fn parse_embed(&self, _resp: Response<Vec<u8>>) -> Result<Vec<Vec<f32>>, LLMError> {
-        !unimplemented!("feature is missing!")
+        unimplemented!("feature is missing!")
     }
 }
 
 impl HTTPCompletionProvider for MoonshotAI {
     fn complete_request(&self, _req: &CompletionRequest) -> Result<Request<Vec<u8>>, LLMError> {
-        !unimplemented!("feature is missing!")
+        unimplemented!("feature is missing!")
     }
 
     fn parse_complete(&self, _resp: Response<Vec<u8>>) -> Result<CompletionResponse, LLMError> {
-        !unimplemented!("feature is missing!")
+        unimplemented!("feature is missing!")
     }
 }
 

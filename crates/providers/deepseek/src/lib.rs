@@ -7,8 +7,8 @@ use qmt_openai::api::{
 use querymt::{
     HTTPLLMProvider,
     chat::{
-        ChatCall, ChatCapabilities, ChatMessage, ChatOutput, StreamChunk, StructuredOutputFormat,
-        Tool, ToolChoice,
+        ChatCall, ChatCapabilities, ChatOutput, StreamChunk, StructuredOutputFormat, Tool,
+        ToolChoice,
         http::{ChatStreamParser, HTTPChatProvider, PreparedChatRequest},
     },
     completion::{CompletionRequest, CompletionResponse, http::HTTPCompletionProvider},
@@ -211,11 +211,11 @@ impl HTTPEmbeddingProvider for Deepseek {
 
 impl HTTPCompletionProvider for Deepseek {
     fn complete_request(&self, _req: &CompletionRequest) -> Result<Request<Vec<u8>>, LLMError> {
-        !unimplemented!("feature is missing!")
+        unimplemented!("feature is missing!")
     }
 
     fn parse_complete(&self, _resp: Response<Vec<u8>>) -> Result<CompletionResponse, LLMError> {
-        !unimplemented!("feature is missing!")
+        unimplemented!("feature is missing!")
     }
 }
 

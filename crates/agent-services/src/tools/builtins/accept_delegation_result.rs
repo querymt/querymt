@@ -42,12 +42,36 @@ fn describe(outcome: &IntegrationOutcome) -> (String, bool) {
                 .map(|p| format!("  {} ({})", p.path, p.kind))
                 .collect::<Vec<_>>()
                 .join("\n");
+            let created = if done.fast_forward {
+                format!(
+                    "branch `{}` was moved forward (parent {}) onto the delegate's {} own \
+                     commit(s), none was created: {}; the last is {}",
+                    done.branch,
+                    done.parent,
+                    done.commits.len(),
+                    done.commits.join(", "),
+                    done.commit
+                )
+            } else if done.commits.len() > 1 {
+                format!(
+                    "{} commits were created on branch `{}` (parent {}): {}; the last is {}",
+                    done.commits.len(),
+                    done.branch,
+                    done.parent,
+                    done.commits.join(", "),
+                    done.commit
+                )
+            } else {
+                format!(
+                    "commit {} was created on branch `{}` (parent {})",
+                    done.commit, done.branch, done.parent
+                )
+            };
             (
                 format!(
-                    "Integrated: commit {} was created on branch `{}` (parent {}). The \
-                     repository's pre-commit, prepare-commit-msg and commit-msg hooks ran \
-                     natively and could not be bypassed.\nChanged paths:\n{paths}",
-                    done.commit, done.branch, done.parent
+                    "Integrated: {created}. The repository's pre-commit, prepare-commit-msg \
+                     and commit-msg hooks ran natively and could not be bypassed.\nChanged \
+                     paths:\n{paths}"
                 ),
                 false,
             )
@@ -58,7 +82,7 @@ fn describe(outcome: &IntegrationOutcome) -> (String, bool) {
         ),
         IntegrationOutcome::NoChanges => (
             "Nothing to integrate: the current branch already contains this result's whole \
-             delta, or the delegate made no changes. Nothing was changed."
+             delta, or the delegate made no changes. No commit was created."
                 .to_string(),
             true,
         ),
@@ -96,6 +120,22 @@ fn describe(outcome: &IntegrationOutcome) -> (String, bool) {
     }
 }
 
+/// The optional `history` argument; anything but "squash" or "commits" is an
+/// invalid argument and nothing is changed.
+fn parse_history(args: &Value) -> Result<crate::worktree::History, ToolError> {
+    match args.get("history") {
+        None | Some(Value::Null) => Ok(crate::worktree::History::Squash),
+        Some(value) => value
+            .as_str()
+            .and_then(crate::worktree::History::parse)
+            .ok_or_else(|| {
+                ToolError::InvalidRequest(
+                    "invalid history: expected \"squash\" or \"commits\"".into(),
+                )
+            }),
+    }
+}
+
 #[async_trait]
 impl ToolTrait for AcceptDelegationResultTool {
     fn name(&self) -> &str {
@@ -129,6 +169,11 @@ impl ToolTrait for AcceptDelegationResultTool {
                         "result_commit": {
                             "type": "string",
                             "description": "The result commit you reviewed, as reported in the delegation summary (full id or at least 7 hex digits). Pins acceptance to exactly what was reviewed."
+                        },
+                        "history": {
+                            "type": "string",
+                            "enum": ["squash", "commits"],
+                            "description": "\"squash\" (default): one commit. \"commits\": the delegate's commits in order, with message and author, then one for any uncommitted remainder."
                         }
                     },
                     "required": ["delegation_id", "result_commit"]
@@ -169,6 +214,7 @@ impl ToolTrait for AcceptDelegationResultTool {
         let result_commit = args["result_commit"]
             .as_str()
             .ok_or_else(|| ToolError::InvalidRequest("Missing result_commit".into()))?;
+        let history = parse_history(&args)?;
         let cwd = context.cwd().ok_or_else(|| {
             ToolError::InvalidRequest("no working directory is set for this session".into())
         })?;
@@ -222,6 +268,7 @@ impl ToolTrait for AcceptDelegationResultTool {
                 requesting_session_id: context.session_id(),
                 target_cwd: cwd,
                 objective: &delegation.objective,
+                history,
                 delegation_status: run_status,
                 mutation_gate: gate.as_deref(),
             })
@@ -234,30 +281,77 @@ impl ToolTrait for AcceptDelegationResultTool {
         } else {
             text
         };
-        // Once the result is on the branch, the worktree has no more work:
-        // retire it as `[agent.workspace] after_accept` configures.
-        let commit = match &outcome {
-            IntegrationOutcome::Integrated(done) => Some(done.commit.as_str()),
-            IntegrationOutcome::AlreadyIntegrated { commit } => Some(commit.as_str()),
-            _ => None,
+        // Once the branch holds the result, whether this acceptance put it
+        // there or not, the worktree has no more work: retire it as
+        // `[agent.workspace] after_accept` configures.
+        let (integrated, commit) = match &outcome {
+            IntegrationOutcome::Integrated(done) => (true, Some(done.commit.as_str())),
+            IntegrationOutcome::AlreadyIntegrated { commit } => (true, Some(commit.as_str())),
+            IntegrationOutcome::NoChanges => (true, None),
+            _ => (false, None),
         };
         let owner = context
             .extensions()
             .get::<Arc<OwnerHostSlot>>()
             .and_then(|slot| slot.host());
-        let retired = match (commit, owner) {
-            (None, _) => RetireOutcome::Kept,
-            (Some(commit), Some(host)) => {
+        let collecting_owner = owner.clone();
+        let retired = match (integrated, owner) {
+            (false, _) => RetireOutcome::Kept,
+            (true, Some(host)) => {
                 WorktreeOps::new(service.clone())
                     .retire_accepted(&*host, delegation_id, commit, Some(context.session_id()))
                     .await
             }
             // The session layer is needed to stop the worktree's session.
-            (Some(_), None) => without_owner(service.after_accept(), delegation_id),
+            (true, None) => without_owner(service.after_accept(), delegation_id),
         };
         let text = match retired {
             RetireOutcome::Kept | RetireOutcome::AlreadyRetired => text,
             retired => format!("{text}\n{retired}"),
+        };
+        // The result is on the branch (or was already): collect the other
+        // integrated worktrees of the repository when asked to. The line is
+        // informative only and never changes the integration outcome.
+        let text = match (integrated, service.gc_settings().after_integration) {
+            (true, true) => {
+                let line = match collecting_owner {
+                    Some(host) => {
+                        let ops = WorktreeOps::new(service.clone());
+                        // The workspace just accepted is not collected here
+                        // (DEV-17): `after_accept` alone decides about it.
+                        let accepted = service
+                            .registry()
+                            .get_workspace_by_delegation(delegation_id)
+                            .await;
+                        match accepted {
+                            Err(err) => Some(format!("Collection failed: {err}.")),
+                            // Integrated, so it was found a moment ago.
+                            Ok(None) => Some(format!(
+                                "Collection failed: delegation {delegation_id} has no worktree."
+                            )),
+                            // Only a checkout of its own repository takes the
+                            // result, so this is the target's repository too.
+                            Ok(Some(accepted)) => {
+                                ops.collect_after_integration(
+                                    &*host,
+                                    &accepted.repository.common_dir,
+                                    Some(accepted.id.as_str()),
+                                )
+                                .await
+                            }
+                        }
+                    }
+                    None => Some(
+                        "Collection skipped: this runtime cannot stop worktree sessions."
+                            .to_owned(),
+                    ),
+                };
+                match line {
+                    Some(line) => format!("{text}\n{line}"),
+                    None => text,
+                }
+            }
+            _ => text,
         };
         Ok(vec![ToolResultPart::text(text)])
     }
@@ -339,7 +433,45 @@ mod tests {
             params["required"],
             json!(["delegation_id", "result_commit"])
         );
-        assert_eq!(params["properties"].as_object().unwrap().len(), 2);
+        assert_eq!(params["properties"].as_object().unwrap().len(), 3);
+    }
+
+    #[test]
+    fn invalid_history_value() {
+        use crate::worktree::History;
+        assert_eq!(parse_history(&json!({})).unwrap(), History::Squash);
+        assert_eq!(
+            parse_history(&json!({"history": "commits"})).unwrap(),
+            History::Commits
+        );
+        let err = parse_history(&json!({"history": "rebase"})).unwrap_err();
+        let text = err.to_string();
+        assert!(text.contains("history") && text.contains("squash") && text.contains("commits"));
+    }
+
+    #[test]
+    fn a_fast_forward_is_not_described_as_creating_commits() {
+        let done = |fast_forward, commits: Vec<String>| {
+            IntegrationOutcome::Integrated(crate::worktree::IntegratedCommit {
+                commit: commits.last().unwrap().clone(),
+                commits,
+                fast_forward,
+                parent: "p0".into(),
+                branch: "main".into(),
+                changed_paths: Vec::new(),
+            })
+        };
+        let (kept, _) = describe(&done(true, vec!["c1".into(), "c2".into()]));
+        assert!(
+            kept.contains("none was created") && kept.contains("c1, c2"),
+            "{kept}"
+        );
+        assert!(!kept.contains("were created"), "{kept}");
+        let (single, _) = describe(&done(false, vec!["c1".into()]));
+        assert!(
+            single.contains("commit c1 was created on branch `main`"),
+            "{single}"
+        );
     }
 
     #[test]

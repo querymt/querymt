@@ -2082,6 +2082,7 @@ async fn lifecycle_api_filters_before_paging_and_acp_returns_metadata() -> Resul
             crate::session::lifecycle::SessionLifecyclePatch {
                 resolved: Some(true),
                 archived: None,
+                ..Default::default()
             },
         )
         .await?;
@@ -2206,6 +2207,7 @@ async fn lifecycle_query_modes_preserve_filters_pages_and_metadata() -> Result<(
                 &SessionLifecyclePatch {
                     resolved: Some(resolved),
                     archived: Some(archived),
+                    ..Default::default()
                 },
             )
             .await?;
@@ -2385,6 +2387,7 @@ async fn lifecycle_query_children_keep_parent_and_authoritative_state() -> Resul
                 &SessionLifecyclePatch {
                     resolved: Some(true),
                     archived: Some(archived),
+                    ..Default::default()
                 },
             )
             .await?;
@@ -3200,6 +3203,207 @@ mod workspace_api {
             "3",
             "one squashed commit per merge"
         );
+    }
+
+    /// The same keep-commits merge through the facade, native
+    /// `/worktree merge --keep-commits` and `querymt/worktree/merge` with
+    /// `keepCommits: true`: the same outcome, commit list and changed paths.
+    #[tokio::test]
+    async fn equivalent_keep_commits_merge_across_surfaces() {
+        use crate::worktree::MergeOptions;
+
+        let f = fixture(Some(WorkspaceSettings::enabled())).await;
+        git(f.repo.path(), &["reset", "-q"]);
+        let worktrees = f.agent.worktrees().unwrap();
+        let handle = f.agent.handle();
+
+        // A worktree holding one commit of its own and nothing uncommitted.
+        let committing = async |file: &str| {
+            let (session, workspace) = worktree_writing(&f, file).await;
+            let status = git(f.repo.path(), &["worktree", "list", "--porcelain"]);
+            let cwd = status
+                .lines()
+                .filter_map(|line| line.strip_prefix("worktree "))
+                .find(|path| std::path::Path::new(path).join(file).exists())
+                .expect("the worktree checkout")
+                .to_owned();
+            git(std::path::Path::new(&cwd), &["add", file]);
+            git(
+                std::path::Path::new(&cwd),
+                &["commit", "-q", "-m", &format!("add {file}")],
+            );
+            (session, workspace)
+        };
+        let (native_session, native_ws) = committing("native.txt").await;
+        let (_, facade_ws) = committing("facade.txt").await;
+        let (_, ext_ws) = committing("ext.txt").await;
+        let head = git(f.repo.path(), &["rev-parse", "HEAD"]);
+
+        let facade_done = serde_json::to_value(
+            worktrees
+                .merge(
+                    WorkspaceTarget::Workspace(facade_ws),
+                    MergeOptions {
+                        keep_commits: true,
+                        ..MergeOptions::default()
+                    },
+                )
+                .await
+                .unwrap(),
+        )
+        .unwrap();
+        let native_done = handle
+            .prompt(crate::acp::protocol::PromptRequest::new(
+                native_session.clone(),
+                vec![crate::acp::protocol::ContentBlock::Text(
+                    crate::acp::protocol::TextContent::new(format!(
+                        "/worktree merge {native_ws} --keep-commits"
+                    )),
+                )],
+            ))
+            .await
+            .unwrap()
+            .meta
+            .unwrap()["querymt.worktree"]
+            .clone();
+        let params = serde_json::json!({ "workspace_id": ext_ws, "keepCommits": true });
+        let ext_done: serde_json::Value = serde_json::from_str(
+            handle
+                .ext_method(crate::acp::protocol::ExtRequest::new(
+                    "querymt/worktree/merge",
+                    Arc::from(
+                        serde_json::value::RawValue::from_string(params.to_string()).unwrap(),
+                    ),
+                ))
+                .await
+                .unwrap()
+                .0
+                .get(),
+        )
+        .unwrap();
+
+        for done in [&facade_done, &native_done, &ext_done] {
+            assert_eq!(done["outcome"], "merged", "{done}");
+            assert_eq!(done["commits"].as_array().map(Vec::len), Some(1), "{done}");
+            assert_eq!(done["commits"][0], done["commit"], "{done}");
+            assert_eq!(done["changed_paths"].as_array().map(Vec::len), Some(1));
+            assert_eq!(
+                done["changed_paths"][0]["kind"],
+                facade_done["changed_paths"][0]["kind"]
+            );
+        }
+        let subjects = git(
+            f.repo.path(),
+            &["log", "--format=%s", &format!("{head}..HEAD")],
+        );
+        let mut subjects: Vec<_> = subjects.lines().collect();
+        subjects.sort();
+        assert_eq!(
+            subjects,
+            ["add ext.txt", "add facade.txt", "add native.txt"]
+        );
+    }
+
+    /// The same dry-run collection through the facade, native
+    /// `/worktree gc --dry-run` and `querymt/worktree/gc`: the same
+    /// workspaces, actions and reason codes. A real collection through the
+    /// native surface then does what the dry run said.
+    #[tokio::test]
+    async fn equivalent_collection_across_surfaces() {
+        let f = fixture(Some(WorkspaceSettings::enabled())).await;
+        git(f.repo.path(), &["reset", "-q"]);
+        let worktrees = f.agent.worktrees().unwrap();
+        let handle = f.agent.handle();
+
+        // One untouched worktree (removable) and one with unmerged edits.
+        let untouched = f
+            .agent
+            .chat_session_with(SessionOptions::worktree())
+            .await
+            .unwrap();
+        let untouched_ws = untouched.workspace().unwrap()["workspaceId"]
+            .as_str()
+            .unwrap()
+            .to_string();
+        let (working_session, working_ws) = worktree_writing(&f, "work.txt").await;
+
+        let native = async |line: &str| -> serde_json::Value {
+            handle
+                .prompt(crate::acp::protocol::PromptRequest::new(
+                    working_session.clone(),
+                    vec![crate::acp::protocol::ContentBlock::Text(
+                        crate::acp::protocol::TextContent::new(line),
+                    )],
+                ))
+                .await
+                .unwrap()
+                .meta
+                .unwrap()["querymt.worktree"]
+                .clone()
+        };
+        let params = serde_json::json!({ "session_id": working_session, "dry_run": true });
+        let ext_done: serde_json::Value = serde_json::from_str(
+            handle
+                .ext_method(crate::acp::protocol::ExtRequest::new(
+                    "querymt/worktree/gc",
+                    Arc::from(
+                        serde_json::value::RawValue::from_string(params.to_string()).unwrap(),
+                    ),
+                ))
+                .await
+                .unwrap()
+                .0
+                .get(),
+        )
+        .unwrap();
+        let facade_done = serde_json::to_value(worktrees.gc(true).await.unwrap()).unwrap();
+        let native_done = native("/worktree gc --dry-run").await;
+
+        // (workspace id, action, reason) of each entry, in the report's order.
+        let digest = |report: &serde_json::Value| -> Vec<(String, String, String)> {
+            assert_eq!(report["dry_run"], true, "{report}");
+            report["entries"]
+                .as_array()
+                .unwrap_or_else(|| panic!("entries: {report}"))
+                .iter()
+                .map(|e| {
+                    (
+                        e["workspace_id"].as_str().unwrap().to_owned(),
+                        e["action"].as_str().unwrap().to_owned(),
+                        e["reason"].as_str().unwrap_or("").to_owned(),
+                    )
+                })
+                .collect()
+        };
+        let expected = digest(&facade_done);
+        assert_eq!(expected.len(), 2, "{facade_done}");
+        assert!(
+            expected.contains(&(untouched_ws.clone(), "removed".into(), String::new())),
+            "{expected:?}"
+        );
+        assert!(
+            expected.contains(&(working_ws.clone(), "kept".into(), "not_integrated".into())),
+            "{expected:?}"
+        );
+        assert_eq!(digest(&native_done), expected, "native");
+        assert_eq!(digest(&ext_done), expected, "ext");
+        assert_eq!(
+            worktrees.list().await.unwrap().workspaces.len(),
+            2,
+            "a dry run changes nothing"
+        );
+
+        // The real run through the native surface removes only the first.
+        let done = native("/worktree gc").await;
+        assert_eq!(done["dry_run"], false, "{done}");
+        let listed = worktrees.list().await.unwrap();
+        let alive: Vec<_> = listed
+            .workspaces
+            .iter()
+            .filter(|w| w.lifecycle != "removed")
+            .map(|w| w.workspace_id.clone())
+            .collect();
+        assert_eq!(alive, vec![working_ws]);
     }
 
     /// A loaded isolated session reports its durable binding; a loaded local

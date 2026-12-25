@@ -22,6 +22,7 @@ use querymt_agent_core::session_control::{SessionControlState, SessionModelBindi
 use super::SqliteStorage;
 use super::event_journal::LAST_UNFINISHED_RUN_SQL;
 use super::migrations::{MIGRATIONS, apply_migrations};
+use querymt_agent_core::session::domain::{Delegation, DelegationStatus};
 
 #[tokio::test]
 async fn workspace_less_peer_create_and_fork_keep_their_origins_after_reopen() {
@@ -4316,6 +4317,142 @@ async fn journal_rejects_duplicate_session_seq_but_allows_unsequenced_rows() {
     }
 }
 
+/// A session with one delegation in `status`.
+async fn delegation_in(storage: &SqliteStorage, status: DelegationStatus) -> (String, Delegation) {
+    let session = storage
+        .create_session(None, None, None, None)
+        .await
+        .unwrap();
+    let delegation = storage
+        .create_delegation(Delegation {
+            isolation: Default::default(),
+            id: 0,
+            public_id: String::new(),
+            session_id: session.id,
+            task_id: None,
+            target_agent_id: "coder".into(),
+            objective: "work".into(),
+            objective_hash: querymt_agent_core::hash::RapidHash::new(b"work"),
+            context: None,
+            constraints: None,
+            expected_output: None,
+            verification_spec: None,
+            planning_summary: None,
+            status,
+            retry_count: 0,
+            created_at: time::OffsetDateTime::now_utc(),
+            completed_at: None,
+        })
+        .await
+        .unwrap();
+    (session.public_id, delegation)
+}
+
+/// The status and the terminal event of a delegation are written together or
+/// not at all.
+#[tokio::test]
+async fn delegation_end_writes_status_and_event_together() {
+    let storage = SqliteStorage::connect(":memory:".into()).await.unwrap();
+    let (session, delegation) = delegation_in(&storage, DelegationStatus::Running).await;
+    let id = delegation.public_id.clone();
+    let state = async || {
+        let row = storage.get_delegation(&id).await.unwrap().unwrap();
+        let events = storage
+            .load_delegation_terminals(&session, std::slice::from_ref(&id))
+            .await
+            .unwrap();
+        (row.status, row.completed_at.is_some(), events.len())
+    };
+    let completed = |seq| {
+        let mut event = new_durable(
+            &session,
+            AgentEventKind::DelegationCompleted {
+                delegation_id: id.clone(),
+                result: Some("done".into()),
+            },
+        );
+        event.session_seq = Some(seq);
+        event
+    };
+
+    // The event cannot be written (its number is taken): no status either.
+    let mut taken = new_durable(&session, AgentEventKind::SessionCreated);
+    taken.session_seq = Some(1);
+    storage.append_durable(&taken).await.unwrap();
+    let running = [DelegationStatus::Running];
+    assert!(
+        storage
+            .append_delegation_end(&completed(1), &running)
+            .await
+            .is_err()
+    );
+    assert_eq!(state().await, (DelegationStatus::Running, false, 0));
+
+    // Not in an expected status: no event either.
+    let requested = [DelegationStatus::Requested];
+    let lost = storage
+        .append_delegation_end(&completed(2), &requested)
+        .await;
+    assert!(lost.unwrap().is_none());
+    assert_eq!(state().await, (DelegationStatus::Running, false, 0));
+
+    let won = storage.append_delegation_end(&completed(2), &running).await;
+    assert!(won.unwrap().is_some());
+    let again = storage.append_delegation_end(&completed(3), &running).await;
+    assert!(again.unwrap().is_none());
+    assert_eq!(state().await, (DelegationStatus::Complete, true, 1));
+}
+
+/// `0048` reports the delegations that ended without their event, once, and
+/// nothing else.
+#[tokio::test]
+async fn missing_delegation_ends_are_recorded_once() {
+    let storage = SqliteStorage::connect(":memory:".into()).await.unwrap();
+    let mut expected = Vec::new();
+    for (status, requested, terminals) in [
+        (DelegationStatus::Complete, true, 1),
+        (DelegationStatus::Failed, true, 1),
+        (DelegationStatus::Cancelled, true, 1),
+        (DelegationStatus::Running, true, 0),
+        // Its events were rewound.
+        (DelegationStatus::Failed, false, 0),
+    ] {
+        let (session, delegation) = delegation_in(&storage, status).await;
+        if requested {
+            let kind = AgentEventKind::DelegationRequested {
+                delegation: delegation.clone(),
+                tool_call_id: None,
+                batch_id: None,
+                cycle_id: None,
+                handoff_from: None,
+            };
+            storage
+                .append_durable(&new_durable(&session, kind))
+                .await
+                .unwrap();
+        }
+        expected.push((session, delegation.public_id, status, terminals));
+    }
+
+    let migration = MIGRATIONS
+        .iter()
+        .find(|m| m.version == "0048_missing_delegation_ends")
+        .unwrap();
+    for _ in 0..2 {
+        migration.apply_raw(&mut storage.conn().lock()).unwrap();
+        for (session, id, status, terminals) in &expected {
+            let events = storage
+                .load_delegation_terminals(session, std::slice::from_ref(id))
+                .await
+                .unwrap();
+            assert_eq!(events.len(), *terminals, "{status:?}");
+            for event in events {
+                assert_eq!(event.kind.delegation_end(), Some((id.as_str(), *status)));
+            }
+        }
+    }
+}
+
 #[tokio::test]
 async fn journal_batch_append_keeps_order_and_isolates_failures() {
     let storage = SqliteStorage::connect(":memory:".into()).await.unwrap();
@@ -5177,6 +5314,7 @@ async fn session_lifecycle_storage_defaults_patches_and_cascades() {
     let resolved_patch = SessionLifecyclePatch {
         resolved: Some(true),
         archived: None,
+        ..Default::default()
     };
     let resolved = store
         .patch_session_lifecycle(&session.public_id, &resolved_patch)
@@ -5195,6 +5333,7 @@ async fn session_lifecycle_storage_defaults_patches_and_cascades() {
             &SessionLifecyclePatch {
                 resolved: None,
                 archived: Some(true),
+                ..Default::default()
             },
         )
         .await
@@ -5205,6 +5344,7 @@ async fn session_lifecycle_storage_defaults_patches_and_cascades() {
             &SessionLifecyclePatch {
                 resolved: Some(false),
                 archived: None,
+                ..Default::default()
             },
         )
         .await
@@ -5213,6 +5353,40 @@ async fn session_lifecycle_storage_defaults_patches_and_cascades() {
     assert_eq!(reopened.resolved_at, None);
     assert!(reopened.archived);
     assert_eq!(reopened.archived_at, archived.archived_at);
+
+    // A late resolution leaves a reopened session open, and resolves one
+    // nobody decided about.
+    let late = SessionLifecyclePatch {
+        resolved: Some(true),
+        archived: None,
+        unless_reopened: true,
+    };
+    let other = store.create_session(None, None, None, None).await.unwrap();
+    let undecided = store
+        .patch_session_lifecycle(&other.public_id, &late)
+        .await
+        .unwrap();
+    assert!(undecided.resolved);
+    let again = store
+        .patch_session_lifecycle(&other.public_id, &late)
+        .await
+        .unwrap();
+    assert_eq!(again.resolved_at, undecided.resolved_at);
+    store
+        .patch_session_lifecycle(
+            &other.public_id,
+            &SessionLifecyclePatch {
+                resolved: Some(false),
+                ..Default::default()
+            },
+        )
+        .await
+        .unwrap();
+    let kept_open = store
+        .patch_session_lifecycle(&other.public_id, &late)
+        .await
+        .unwrap();
+    assert!(!kept_open.resolved);
     assert_eq!(
         store
             .get_session(&session.public_id)
@@ -5363,6 +5537,7 @@ async fn session_lifecycle_state_survives_reopening_storage() {
                 &SessionLifecyclePatch {
                     resolved: Some(true),
                     archived: Some(true),
+                    ..Default::default()
                 },
             )
             .await
@@ -5456,6 +5631,7 @@ async fn lifecycle_filters_apply_before_pages_counts_and_activity() {
             &SessionLifecyclePatch {
                 resolved: None,
                 archived: Some(true),
+                ..Default::default()
             },
         )
         .await
@@ -5466,6 +5642,7 @@ async fn lifecycle_filters_apply_before_pages_counts_and_activity() {
             &SessionLifecyclePatch {
                 resolved: Some(true),
                 archived: None,
+                ..Default::default()
             },
         )
         .await
@@ -5476,6 +5653,7 @@ async fn lifecycle_filters_apply_before_pages_counts_and_activity() {
             &SessionLifecyclePatch {
                 resolved: None,
                 archived: Some(true),
+                ..Default::default()
             },
         )
         .await
@@ -5486,6 +5664,7 @@ async fn lifecycle_filters_apply_before_pages_counts_and_activity() {
             &SessionLifecyclePatch {
                 resolved: Some(true),
                 archived: None,
+                ..Default::default()
             },
         )
         .await

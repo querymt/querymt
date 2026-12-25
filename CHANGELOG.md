@@ -4,6 +4,54 @@
 
 ### Added
 
+- **`/worktree gc` shows a report card in QueryMT Desktop.** The reply is a headline
+  with the number of worktrees per outcome (and a `dry run` mark), one collapsible
+  section per outcome (removed, checkout missing, refs expired) and one per reason
+  for the worktrees that were kept, each with the full workspace ID, the detail the
+  agent gave and whether the worktree was archived on the way, and the note of the
+  reply. Reports of more than 8 entries start collapsed. A reply the card cannot
+  count (no list of entries, or an unknown action) stays JSON.
+- **BREAKING (tool schema): keep a delegate's commits on acceptance and merge.**
+  `accept_delegation_result` gains the optional `history` property (`"squash"`,
+  the default, or `"commits"`), so the tool's input schema has three properties
+  (two still required); clients and tests that pin the schema must be updated.
+  With `"commits"`, each commit the delegate made after its baseline lands on
+  the checkout's branch in order with its own message and author, then one
+  commit for the uncommitted remainder, in one compare-and-swap reference
+  transaction. A merge commit in the range is refused with
+  `history_not_linear`. `pre-commit` runs once, `prepare-commit-msg` and
+  `commit-msg` once per commit. A commit that changes nothing on the branch is
+  skipped. On an unmoved commit baseline, with nothing left uncommitted, no
+  commit skipped, no message hook run and `pre-commit` changing nothing, the
+  branch is fast-forwarded
+  onto the delegate's commits (no trailers; the reply says no commit was
+  created). `/worktree merge --keep-commits`, `querymt/worktree/merge`
+  `keepCommits`, the simple API and Python `merge(keep_commits=...)` do the same
+  for a worktree; the merge reply gains the optional `commits` field (oldest
+  first, the last equals `commit`; sent only for an integrated keep-commits
+  merge). The `qmacp` manifest's `worktree merge` gains `keep_commits`. Squash
+  behaviour is unchanged. Keeping commits again for a worktree that was
+  already integrated replays them from its baseline and usually conflicts (the
+  refusal changes nothing); use squash for that later integration. Rollback: the older schema has no `history`, so
+  remove it from prompts and tool calls before downgrading.
+- **Worktree collection: `/worktree gc`.** One command cleans up the worktrees
+  of a repository that were integrated by hand, left behind by
+  `after_accept = "keep"`, or whose checkout was deleted. It removes integrated
+  or untouched worktrees with an idle owner under the usual removal rules,
+  marks a worktree whose directory is gone as removed (`reconciled`), expires
+  the retained refs and branch of long-removed worktrees, and lists everything
+  else as `kept` with a reason code. `--dry-run` changes nothing. The same
+  operation is `querymt/worktree/gc` (`session_id`, `dry_run`), the simple API
+  `worktrees().gc(dry_run)` and Python `worktrees.gc(dry_run=False)`; the
+  `qmacp` manifest gains `worktree gc`. New settings: `[agent.workspace.gc]`
+  (and `[quorum.workspace.gc]`) `after_integration` (default `false`: collect
+  after every acceptance or merge, skipping the worktree just integrated) and
+  `retain_refs_days` (default 30, 0 to 3650; a value outside fails the load).
+  The `querymt/worktree/merge` reply gains the optional string `collection`
+  (the summary line, only with `after_integration`), and the acceptance result
+  gains the same line. New typeshare types, for querymt-desktop to regenerate:
+  `WorktreeGcReport`, `WorktreeGcEntry`, `WorktreeGcAction` and
+  `WorktreeGcReason`. See `docs/docs/agent/worktrees.md`.
 - **BREAKING (Rust API): delegates run their own hooks.** A `[[delegates]]`
   entry accepts `hooks`, with the keys and validation of `[agent.hooks]`; an
   invalid entry fails loading with an error naming the delegate. Every session
@@ -123,7 +171,13 @@
   yet belongs to the orchestrator session that delegated it: another session can
   neither continue nor accept it. Finish, merge or recover such work from the
   original session before you upgrade, then start a new orchestrator session for
-  the rest of the change. Rollback: revert the profile files.
+  the rest of the change. The profile also sets
+  `[agent.workspace.gc] after_integration = true`: each acceptance or merge
+  removes the earlier integrated worktrees whose owner is idle, so the
+  orchestrator continues a merged worktree with `handoff_from` before accepting
+  another result, and passes `history = "commits"` when the coder's commits must stay
+  separate (squash for a worktree it already accepted once). Rollback: revert
+  the profile files.
 - **The `coder-team` reviewer no longer depends on CodeRabbit.** It always reads
   the whole diff itself, and runs CodeRabbit on top only when the `coderabbit`
   CLI is installed and logged in; a skipped or failed run does not fail the
@@ -802,6 +856,19 @@
 
 ### Fixed
 
+- **Delegations left running by an exited process are closed.** When a local
+  parent session is loaded, a `requested` or `running` delegation that no live
+  process runs (this process does not execute it, and no live process holds its
+  delegation lease or the run lease of its child or parent session) ends `failed`
+  with one `delegation_failed` event. The reason
+  says the process exited and names a retained worktree and its `handoff_from`
+  id. Remote-hosted parents are left to their host.
+- **A delegation's status and its terminal event are recorded together.** They
+  were two writes, so a shutdown or crash between them could lose a finished
+  delegate's summary and leave the delegation shown as running. The session
+  database upgrade (`0048_missing_delegation_ends`) records the missing event of
+  delegations that ended that way. `delegation_failure` hooks now run just before
+  the failure is recorded, while the delegation is still `running`.
 - **Replies a provider reports as broken are not used.** A reply that ends with
   Anthropic's `schema_enforcement_failed`, Gemini's `MALFORMED_FUNCTION_CALL` or
   an upstream error (`error`, `network_error`, `insufficient_system_resource`,

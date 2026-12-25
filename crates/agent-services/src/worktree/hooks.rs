@@ -34,6 +34,7 @@ use crate::process::ProcessTree;
 use crate::worktree::error::{WorktreeError, WorktreeResult};
 use crate::worktree::integrate::{AppliedIntegration, Refusal, Stop};
 use crate::worktree::repo_ops::{hooks_dir, native_err, open_acceptance_checkout, parse_oid};
+use gix::bstr::BString;
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
@@ -60,17 +61,35 @@ pub struct HookRequest {
     pub operation_id: String,
     /// The tree the private index is built from.
     pub merged_tree: String,
-    /// Initial commit message, as handed to `prepare-commit-msg`.
-    pub message: String,
+    /// Initial message of every commit to create, in order, as handed to
+    /// `prepare-commit-msg`. `pre-commit` runs once; the message hooks run
+    /// once per entry. Bytes: a kept commit's message need not be UTF-8.
+    pub messages: Vec<BString>,
 }
 
 impl HookRequest {
+    /// A request for one commit with `message`.
     pub fn for_applied(applied: &AppliedIntegration, message: impl Into<String>) -> Self {
+        Self::with_messages(applied, vec![BString::from(message.into())])
+    }
+
+    /// A request for the commits `applied` planned, one message each.
+    pub fn planned(applied: &AppliedIntegration) -> Self {
+        let messages = applied
+            .prepared
+            .commits
+            .iter()
+            .map(|commit| commit.message.clone())
+            .collect();
+        Self::with_messages(applied, messages)
+    }
+
+    fn with_messages(applied: &AppliedIntegration, messages: Vec<BString>) -> Self {
         Self {
             checkout: applied.prepared.checkout.clone(),
             operation_id: applied.operation_id.clone(),
             merged_tree: applied.prepared.merged_tree.clone(),
-            message: message.into(),
+            messages,
         }
     }
 }
@@ -111,11 +130,20 @@ pub struct HookRejection {
 pub struct HookedIntegration {
     /// Private index the hooks saw (and possibly re-staged into).
     pub private_index: PathBuf,
-    /// Commit message after `prepare-commit-msg` and `commit-msg`, exactly as
-    /// the message file holds it (cleanup and the empty check are finalization's).
-    pub message: Vec<u8>,
+    /// Message of each commit after `prepare-commit-msg` and `commit-msg`,
+    /// exactly as the message file holds it (cleanup and the empty check are
+    /// finalization's); one entry per requested message.
+    pub messages: Vec<Vec<u8>>,
     /// Hooks that actually ran, in order.
     pub hooks_run: Vec<&'static str>,
+}
+
+impl HookedIntegration {
+    /// Whether a hook was given the commit messages (`prepare-commit-msg` or
+    /// `commit-msg`), whether or not it changed them.
+    pub(crate) fn message_hook_ran(&self) -> bool {
+        self.hooks_run.iter().any(|hook| *hook != PRE_COMMIT)
+    }
 }
 
 #[derive(Debug)]
@@ -148,6 +176,8 @@ struct PlannedHook {
 struct HookPlan {
     checkout: PathBuf,
     hooks: Vec<PlannedHook>,
+    /// Initial message of each commit; empty for the `post-commit` plan.
+    messages: Vec<BString>,
     private_index: PathBuf,
     /// Whether hooks see `private_index` as `GIT_INDEX_FILE`; `post-commit`
     /// runs against the real index and gets none.
@@ -194,7 +224,8 @@ pub(crate) async fn run_hooks(
     };
 
     let mut hooks_run = Vec::new();
-    match run_planned(&plan, timeout, &mut hooks_run).await {
+    let mut messages = Vec::new();
+    match run_planned(&plan, timeout, &mut hooks_run, &mut messages).await {
         Ok(None) => {}
         Ok(Some(rejection)) => {
             plan.discard(false);
@@ -205,17 +236,10 @@ pub(crate) async fn run_hooks(
             return Err(err);
         }
     }
-    let message = match tokio::fs::read(&plan.message_file).await {
-        Ok(message) => message,
-        Err(err) => {
-            plan.discard(false);
-            return Err(err.into());
-        }
-    };
     plan.discard(true);
     Ok(HookOutcome::Passed(HookedIntegration {
         private_index: plan.private_index,
-        message,
+        messages,
         hooks_run,
     }))
 }
@@ -264,6 +288,7 @@ fn plan_post_commit(checkout: &Path, operation_id: &str) -> Result<Option<HookPl
             name: POST_COMMIT,
             path,
         }],
+        messages: Vec::new(),
         private_index: PathBuf::new(),
         export_index: false,
         message_file: PathBuf::new(),
@@ -272,8 +297,8 @@ fn plan_post_commit(checkout: &Path, operation_id: &str) -> Result<Option<HookPl
     }))
 }
 
-/// Blocking half: resolve the hooks, write the private index and the
-/// initial message file.
+/// Blocking half: resolve the hooks and write the private index. The
+/// message file is written per message by [`run_planned`].
 fn plan_hooks(request: &HookRequest) -> Result<HookPlan, Stop> {
     let repo = open_acceptance_checkout(&request.checkout)?;
     let git_dir = repo.git_dir().to_path_buf();
@@ -297,13 +322,10 @@ fn plan_hooks(request: &HookRequest) -> Result<HookPlan, Stop> {
         .map_err(native_err)?;
 
     let message_file = message_file_path(&git_dir, &request.operation_id);
-    if let Err(err) = std::fs::write(&message_file, request.message.as_bytes()) {
-        let _ = std::fs::remove_file(&private_index);
-        return Err(WorktreeError::from(err).into());
-    }
     Ok(HookPlan {
         checkout: request.checkout.clone(),
         hooks,
+        messages: request.messages.clone(),
         private_index,
         export_index: true,
         message_file,
@@ -359,22 +381,34 @@ fn resolve_sh(hooks_present: bool) -> Result<Option<PathBuf>, Stop> {
     }
 }
 
-/// Run the planned hooks in order; the first failure is returned.
+/// Run the planned hooks in Git's order: `pre-commit` once, then for each
+/// message `prepare-commit-msg` and `commit-msg`. The first failure is
+/// returned; the final text of each message is appended to `messages`.
 async fn run_planned(
     plan: &HookPlan,
     timeout: Duration,
     hooks_run: &mut Vec<&'static str>,
+    messages: &mut Vec<Vec<u8>>,
 ) -> WorktreeResult<Option<HookRejection>> {
-    for hook in &plan.hooks {
-        let args: Vec<OsString> = match hook.name {
-            PREPARE_COMMIT_MSG => vec![plan.message_file.clone().into(), "message".into()],
-            COMMIT_MSG => vec![plan.message_file.clone().into()],
-            _ => Vec::new(),
-        };
+    for hook in plan.hooks.iter().filter(|hook| hook.name == PRE_COMMIT) {
         hooks_run.push(hook.name);
-        if let Some(rejection) = run_hook(plan, hook, &args, timeout).await? {
+        if let Some(rejection) = run_hook(plan, hook, &[], timeout).await? {
             return Ok(Some(rejection));
         }
+    }
+    for initial in &plan.messages {
+        tokio::fs::write(&plan.message_file, initial.as_slice()).await?;
+        for hook in plan.hooks.iter().filter(|hook| hook.name != PRE_COMMIT) {
+            let args: Vec<OsString> = match hook.name {
+                PREPARE_COMMIT_MSG => vec![plan.message_file.clone().into(), "message".into()],
+                _ => vec![plan.message_file.clone().into()],
+            };
+            hooks_run.push(hook.name);
+            if let Some(rejection) = run_hook(plan, hook, &args, timeout).await? {
+                return Ok(Some(rejection));
+            }
+        }
+        messages.push(tokio::fs::read(&plan.message_file).await?);
     }
     Ok(None)
 }
@@ -555,7 +589,7 @@ mod tests {
         let passed = passed(run(&applied, "accept result\n").await);
 
         assert!(passed.hooks_run.is_empty());
-        assert_eq!(passed.message, b"accept result\n");
+        assert_eq!(passed.messages[0], b"accept result\n");
         assert_eq!(
             passed.private_index,
             private_index_path(&root.join(".git"), &applied.operation_id)
@@ -669,7 +703,7 @@ mod tests {
             b"pre-commit\nprepare-commit-msg\ncommit-msg\n"
         );
         assert_eq!(read(root, ".git/seen-source"), b"message");
-        assert_eq!(passed.message, b"prefix: subject\n\nChecked-by: hook\n");
+        assert_eq!(passed.messages[0], b"prefix: subject\n\nChecked-by: hook\n");
         // The message file is consumed; only the private index remains.
         assert_eq!(
             scratch_files(root),
@@ -844,6 +878,7 @@ mod tests {
         let plan = HookPlan {
             checkout: PathBuf::from("/checkout"),
             hooks: Vec::new(),
+            messages: Vec::new(),
             private_index: PathBuf::from("/checkout/.git/private.index"),
             export_index: true,
             message_file: PathBuf::from("/checkout/.git/msg"),
@@ -916,7 +951,7 @@ mod tests {
             .await
             .unwrap();
         let passed = passed(outcome);
-        assert_eq!(passed.message, b"msg\n");
+        assert_eq!(passed.messages[0], b"msg\n");
         // The intent written by the apply phase is untouched by this phase.
         assert!(matches!(
             crate::worktree::apply::read_intent(&dir.path().join(".git")),

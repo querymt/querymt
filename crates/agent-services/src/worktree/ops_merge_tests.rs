@@ -105,6 +105,14 @@ async fn git(path: &Path, args: &[&str]) -> String {
 /// `dirty_source`: the source has an uncommitted edit to `file.txt` when the
 /// worktree is created from its current working tree.
 async fn world(dirty_source: bool) -> World {
+    world_with(dirty_source, Default::default()).await
+}
+
+/// [`world`] with the given `[agent.workspace.gc]` settings.
+async fn world_with(
+    dirty_source: bool,
+    gc: querymt_agent_core::config::workspace::WorkspaceGcSettings,
+) -> World {
     let repo = init_repo();
     let files = [("file.txt", "one"), (".gitignore", "*.log\n")];
     commit_files(repo.path(), "init", &files);
@@ -124,13 +132,16 @@ async fn world(dirty_source: bool) -> World {
         )
         .unwrap();
     }
-    let service = Arc::new(WorkspaceService::new(
-        faults.clone(),
-        Arc::new(SqliteWorkspaceRepository::new(Arc::new(StdMutex::new(
-            conn,
-        )))),
-        storage.path(),
-    ));
+    let service = Arc::new(
+        WorkspaceService::new(
+            faults.clone(),
+            Arc::new(SqliteWorkspaceRepository::new(Arc::new(StdMutex::new(
+                conn,
+            )))),
+            storage.path(),
+        )
+        .with_gc_settings(gc),
+    );
     let baseline = if dirty_source {
         fs::write(repo.path().join("file.txt"), "uncommitted").unwrap();
         BaselineMode::CurrentWorkingTree
@@ -207,6 +218,7 @@ impl World {
                 MergeOptions {
                     commit: commit.map(str::to_owned),
                     follow_up,
+                    keep_commits: false,
                 },
             )
             .await
@@ -214,6 +226,23 @@ impl World {
 
     async fn merge(&self) -> Result<WorktreeMergeResponse, WorktreeOpError> {
         self.merge_with(None, None).await
+    }
+
+    async fn merge_keeping_commits(
+        &self,
+        commit: Option<&str>,
+    ) -> Result<WorktreeMergeResponse, WorktreeOpError> {
+        self.ops
+            .merge(
+                &self.host,
+                &self.target(),
+                MergeOptions {
+                    commit: commit.map(str::to_owned),
+                    follow_up: None,
+                    keep_commits: true,
+                },
+            )
+            .await
     }
 
     async fn results(&self) -> Vec<ResultProvenance> {
@@ -257,6 +286,73 @@ fn error_paths(err: &WorktreeOpError) -> Vec<String> {
         WorktreeOpError::Refused { paths, .. } => paths.clone(),
         other => panic!("expected a refusal with paths, got {other:?}"),
     }
+}
+
+// ── Collection after the merge (design D6) ──────────────────────────────────
+
+/// With `after_integration`, the merge reply carries the summary line of
+/// the collection that ran after the follow-up; without it the field is
+/// absent from the reply.
+#[tokio::test]
+async fn merge_reply_carries_the_collection_summary() {
+    use querymt_agent_core::config::workspace::WorkspaceGcSettings;
+
+    for after_integration in [false, true] {
+        let w = world_with(
+            false,
+            WorkspaceGcSettings {
+                after_integration,
+                retain_refs_days: 30,
+            },
+        )
+        .await;
+        w.write_wt("out.txt", "o");
+
+        let done = w.merge_with(None, Some(FollowUp::Remove)).await.unwrap();
+
+        assert_eq!(done.outcome, "merged");
+        let wire = serde_json::to_value(&done).unwrap();
+        if after_integration {
+            // The merged worktree was removed by the follow-up; the removed
+            // record is not listed again while its refs are retained.
+            assert_eq!(
+                done.collection.as_deref(),
+                Some("Collection: 0 removed, 0 reconciled, 0 refs pruned, 0 kept."),
+            );
+            assert!(wire.get("collection").is_some(), "{wire}");
+        } else {
+            assert_eq!(done.collection, None);
+            assert!(wire.get("collection").is_none(), "{wire}");
+        }
+    }
+}
+
+/// DEV-17: the collection after a merge without a follow-up does not touch
+/// the worktree that was just merged, and does not count it.
+#[tokio::test]
+async fn merge_collection_skips_the_merged_worktree() {
+    use querymt_agent_core::config::workspace::WorkspaceGcSettings;
+
+    let w = world_with(
+        false,
+        WorkspaceGcSettings {
+            after_integration: true,
+            retain_refs_days: 30,
+        },
+    )
+    .await;
+    w.write_wt("out.txt", "o");
+
+    let done = w.merge().await.unwrap();
+
+    assert_eq!(done.outcome, "merged");
+    assert_eq!(
+        done.collection.as_deref(),
+        Some("Collection: 0 removed, 0 reconciled, 0 refs pruned, 0 kept."),
+    );
+    let record = w.ops.lookup(w.record.id.as_str()).await.unwrap();
+    assert_eq!(record.lifecycle, WorkspaceLifecycle::Ready);
+    assert!(w.wt().exists());
 }
 
 // ── Version selection ───────────────────────────────────────────────────────
@@ -764,6 +860,7 @@ async fn announcement_on_the_issuers_own_stream_carries_the_record() {
             MergeOptions {
                 commit: None,
                 follow_up: Some(FollowUp::Archive),
+                keep_commits: false,
             },
             Some(Issuer {
                 session_id: "sess-wt",
@@ -881,4 +978,84 @@ async fn pending_handoff_commit_transfers_ownership() {
         after.ownership.owner_session_id.as_deref(),
         Some("sess-src")
     );
+}
+
+// ── Keep commits ────────────────────────────────────────────────────────────
+
+/// A worktree created from a dirty source starts on a private baseline
+/// commit. Merging with keep-commits lands the two commits made after it, in
+/// order, and not the baseline commit; the reply lists them.
+#[tokio::test]
+async fn merge_keeps_commits_and_skips_the_baseline_commit() {
+    let w = world(true).await;
+    let baseline = git(w.wt(), &["rev-parse", "HEAD"]).await;
+    let first = w.commit_wt("a.txt", "a").await;
+    let second = w.commit_wt("b.txt", "b").await;
+    let source_before = w.src_head().await;
+
+    let done = w.merge_keeping_commits(None).await.unwrap();
+
+    assert_eq!(done.outcome, "merged");
+    assert_eq!(done.commit.as_deref(), Some(w.src_head().await.as_str()));
+    assert_eq!(done.commits.len(), 2);
+    let subjects = git(
+        w.src(),
+        &[
+            "log",
+            "--reverse",
+            "--format=%s",
+            &format!("{source_before}..HEAD"),
+        ],
+    )
+    .await;
+    assert_eq!(subjects.lines().collect::<Vec<_>>(), ["a.txt", "b.txt"]);
+    let landed = git(
+        w.src(),
+        &[
+            "log",
+            "--reverse",
+            "--format=%H",
+            &format!("{source_before}..HEAD"),
+        ],
+    )
+    .await;
+    assert_eq!(landed.lines().collect::<Vec<_>>(), done.commits);
+    assert!(!done.commits.contains(&baseline));
+    assert_eq!(
+        git(w.src(), &["rev-parse", &format!("{}~1", done.commits[1])]).await,
+        done.commits[0]
+    );
+    assert_ne!(first, second);
+    // The uncommitted source edit the baseline carried is not committed.
+    assert_eq!(
+        git(w.src(), &["show", "HEAD:file.txt"]).await,
+        "one",
+        "the baseline commit's content is not landed"
+    );
+    assert_eq!(paths(&done), ["a.txt", "b.txt"]);
+}
+
+/// `--commit <rev>` with keep-commits ends the kept range at that commit.
+#[tokio::test]
+async fn merge_keep_commits_with_a_commit_stops_at_it() {
+    let w = world(true).await;
+    let first = w.commit_wt("a.txt", "a").await;
+    w.commit_wt("b.txt", "b").await;
+    let source_before = w.src_head().await;
+
+    let done = w.merge_keeping_commits(Some(&first)).await.unwrap();
+
+    assert_eq!(done.commits.len(), 1);
+    let subjects = git(
+        w.src(),
+        &[
+            "log",
+            "--reverse",
+            "--format=%s",
+            &format!("{source_before}..HEAD"),
+        ],
+    )
+    .await;
+    assert_eq!(subjects.lines().collect::<Vec<_>>(), ["a.txt"]);
+    assert!(!w.src().join("b.txt").exists());
 }

@@ -21,6 +21,7 @@
 //! the same order.
 
 use crate::event_fanout::EventFanout;
+use crate::session::domain::DelegationStatus;
 use crate::session::error::{SessionError, SessionResult};
 use crate::session::projection::{EventJournal, NewDurableEvent};
 use parking_lot::Mutex;
@@ -38,7 +39,8 @@ const BATCH_LIMIT: usize = 64;
 
 /// Something waiting for its turn to be published.
 enum Slot {
-    /// A durable write failed: nothing to publish, but do not block later events.
+    /// A durable write failed or was not due (a delegation something else had
+    /// ended): nothing to publish, but do not block later events.
     Skip,
     Publish(Box<(EventEnvelope, Option<tracing::Span>)>),
 }
@@ -150,6 +152,10 @@ enum WriterMsg {
     Flush(oneshot::Sender<()>),
 }
 
+/// Answers the caller awaiting a write: the persisted event, or `None` when a
+/// delegation's end was not written because something else had ended it.
+type Reply = oneshot::Sender<SessionResult<Option<DurableEvent>>>;
+
 struct PendingWrite {
     /// Relative to the base when `relative`, absolute otherwise.
     seq: i64,
@@ -157,7 +163,11 @@ struct PendingWrite {
     relative: bool,
     event: NewDurableEvent,
     parent: Option<tracing::Span>,
-    reply: Option<oneshot::Sender<SessionResult<DurableEvent>>>,
+    reply: Option<Reply>,
+    /// Set for an event that ends a delegation: the statuses it may end it
+    /// from. Written on its own, with the delegation's status
+    /// ([`EventJournal::append_delegation_end`]).
+    ends_from: Option<Box<[DelegationStatus]>>,
     /// Ephemeral events numbered right before `seq` (same `relative` rule),
     /// published only when this write persists and skipped when it fails.
     announced: Vec<EphemeralEvent>,
@@ -376,7 +386,9 @@ impl SessionEventStream {
     /// durable events are published); durable events are queued to the writer.
     pub fn emit(&self, kind: AgentEventKind) {
         match classify_durability(&kind) {
-            Durability::Durable => self.enqueue(kind, EventOrigin::Local, None, None, Vec::new()),
+            Durability::Durable => {
+                self.enqueue(kind, EventOrigin::Local, None, None, None, Vec::new());
+            }
             Durability::Ephemeral => self.emit_ephemeral(kind),
         }
     }
@@ -394,10 +406,32 @@ impl SessionEventStream {
         source_node: Option<String>,
     ) -> SessionResult<DurableEvent> {
         let (reply, receive) = oneshot::channel();
-        self.enqueue(kind, origin, source_node, Some(reply), Vec::new());
-        receive.await.map_err(|_| {
-            SessionError::Other("event writer stopped before persisting the event".into())
-        })?
+        self.enqueue(kind, origin, source_node, Some(reply), None, Vec::new());
+        persisted(receive).await
+    }
+
+    /// End a delegation of this session with its terminal event `kind`: its
+    /// status and the event are persisted together, in this stream's order,
+    /// then the event is published. `None`, with nothing persisted or
+    /// published, when the delegation is in none of the `from` statuses.
+    ///
+    /// The write is queued before this waits, so a caller cut off while
+    /// waiting does not stop it.
+    pub(crate) async fn end_delegation(
+        &self,
+        kind: AgentEventKind,
+        from: &[DelegationStatus],
+    ) -> SessionResult<Option<DurableEvent>> {
+        let (reply, receive) = oneshot::channel();
+        self.enqueue(
+            kind,
+            EventOrigin::Local,
+            None,
+            Some(reply),
+            Some(from.into()),
+            Vec::new(),
+        );
+        answered(receive).await
     }
 
     /// Like [`Self::emit_persisted`], with ephemeral events that announce the
@@ -410,10 +444,8 @@ impl SessionEventStream {
         kind: AgentEventKind,
     ) -> SessionResult<DurableEvent> {
         let (reply, receive) = oneshot::channel();
-        self.enqueue(kind, EventOrigin::Local, None, Some(reply), announced);
-        receive.await.map_err(|_| {
-            SessionError::Other("event writer stopped before persisting the event".into())
-        })?
+        self.enqueue(kind, EventOrigin::Local, None, Some(reply), None, announced);
+        persisted(receive).await
     }
 
     /// Publish an ephemeral event with the next sequence number.
@@ -475,7 +507,8 @@ impl SessionEventStream {
         kind: AgentEventKind,
         origin: EventOrigin,
         source_node: Option<String>,
-        reply: Option<oneshot::Sender<SessionResult<DurableEvent>>>,
+        reply: Option<Reply>,
+        ends_from: Option<Box<[DelegationStatus]>>,
         announced: Vec<AgentEventKind>,
     ) {
         let parent = (origin == EventOrigin::Local && EventFanout::is_delegation_event(&kind))
@@ -517,6 +550,7 @@ impl SessionEventStream {
             },
             parent,
             reply,
+            ends_from,
             announced,
         };
         if let Err(mpsc::error::SendError(WriterMsg::Write(write))) =
@@ -537,6 +571,65 @@ impl SessionEventStream {
             }
         }
     }
+}
+
+/// What the writer answered.
+async fn answered(
+    receive: oneshot::Receiver<SessionResult<Option<DurableEvent>>>,
+) -> SessionResult<Option<DurableEvent>> {
+    receive.await.map_err(|_| {
+        SessionError::Other("event writer stopped before persisting the event".into())
+    })?
+}
+
+/// [`answered`] for a write that is always due.
+async fn persisted(
+    receive: oneshot::Receiver<SessionResult<Option<DurableEvent>>>,
+) -> SessionResult<DurableEvent> {
+    answered(receive)
+        .await?
+        .ok_or_else(|| SessionError::Other("the event was not persisted".into()))
+}
+
+/// Persists a batch in order, one result per event. The events before, between
+/// and after the ends of delegations (`ends`: index in `events` and the
+/// statuses each may end from) go in one transaction per run; each end is a
+/// transaction of its own.
+async fn persist_batch(
+    journal: &dyn EventJournal,
+    events: &[NewDurableEvent],
+    ends: Vec<(usize, Box<[DelegationStatus]>)>,
+) -> Vec<SessionResult<Option<DurableEvent>>> {
+    async fn run(
+        journal: &dyn EventJournal,
+        events: &[NewDurableEvent],
+        results: &mut Vec<SessionResult<Option<DurableEvent>>>,
+    ) {
+        if events.is_empty() {
+            return;
+        }
+        let mut appended = journal.append_durable_batch(events).await.into_iter();
+        results.extend(events.iter().map(|_| {
+            appended
+                .next()
+                .unwrap_or_else(|| {
+                    Err(SessionError::Other(
+                        "journal returned fewer results than events".into(),
+                    ))
+                })
+                .map(Some)
+        }));
+    }
+
+    let mut results = Vec::with_capacity(events.len());
+    let mut next = 0;
+    for (index, from) in ends {
+        run(journal, &events[next..index], &mut results).await;
+        results.push(journal.append_delegation_end(&events[index], &from).await);
+        next = index + 1;
+    }
+    run(journal, &events[next..], &mut results).await;
+    results
 }
 
 /// Error handed to the writes of a failed stream after the first, which gets
@@ -670,28 +763,23 @@ async fn run_writer(shared: Arc<Shared>, mut rx: mpsc::UnboundedReceiver<WriterM
 
         let mut events = Vec::with_capacity(queue.len());
         let mut pending = Vec::with_capacity(queue.len());
+        let mut ends = Vec::new();
         for write in queue.drain(..) {
+            if let Some(from) = write.ends_from {
+                ends.push((events.len(), from));
+            }
             events.push(write.event);
             pending.push((write.seq, write.parent, write.reply, write.announced));
         }
 
-        let mut results = shared
-            .journal
-            .append_durable_batch(&events)
-            .await
-            .into_iter();
+        let results = persist_batch(shared.journal.as_ref(), &events, ends).await;
 
         let mut outcomes = Vec::with_capacity(pending.len());
         {
             let mut state = shared.state.lock();
-            for (seq, parent, reply, announced) in pending {
-                let result = results.next().unwrap_or_else(|| {
-                    Err(SessionError::Other(
-                        "journal returned fewer results than events".into(),
-                    ))
-                });
+            for ((seq, parent, reply, announced), result) in pending.into_iter().zip(results) {
                 match result {
-                    Ok(persisted) => {
+                    Ok(Some(persisted)) => {
                         for event in announced {
                             state.complete(
                                 event.session_seq,
@@ -708,7 +796,13 @@ async fn run_writer(shared: Arc<Shared>, mut rx: mpsc::UnboundedReceiver<WriterM
                             &shared.fanout,
                         );
                         if let Some((reply, persisted)) = reply {
-                            outcomes.push((reply, Ok(persisted)));
+                            outcomes.push((reply, Ok(Some(persisted))));
+                        }
+                    }
+                    Ok(None) => {
+                        state.complete(seq, Slot::Skip, &shared.fanout);
+                        if let Some(reply) = reply {
+                            outcomes.push((reply, Ok(None)));
                         }
                     }
                     Err(err) => {
@@ -1061,6 +1155,80 @@ mod tests {
             persisted,
             "no batch was written after the close"
         );
+    }
+
+    /// The end of a delegation keeps its place among the other events, is
+    /// written although its caller was cut off while waiting, and a second
+    /// end writes and publishes nothing without holding up later events.
+    #[tokio::test]
+    async fn a_delegation_ends_once_in_order() {
+        use crate::session::domain::Delegation;
+        use crate::session::store::SessionStore as _;
+
+        let storage = Arc::new(SqliteStorage::connect(":memory:".into()).await.unwrap());
+        let session = storage
+            .create_session(None, None, None, None)
+            .await
+            .unwrap();
+        let delegation = storage
+            .create_delegation(Delegation {
+                isolation: Default::default(),
+                id: 0,
+                public_id: String::new(),
+                session_id: session.id,
+                task_id: None,
+                target_agent_id: "coder".into(),
+                objective: "work".into(),
+                objective_hash: Default::default(),
+                context: None,
+                constraints: None,
+                expected_output: None,
+                verification_spec: None,
+                planning_summary: None,
+                status: DelegationStatus::Running,
+                retry_count: 0,
+                created_at: time::OffsetDateTime::now_utc(),
+                completed_at: None,
+            })
+            .await
+            .unwrap();
+        let id = delegation.public_id;
+        let fanout = Arc::new(EventFanout::new());
+        let mut events = fanout.subscribe();
+        let stream =
+            SessionEventStream::new(&session.public_id, storage.event_journal(), fanout.clone());
+        let running = [DelegationStatus::Running];
+
+        stream.emit(stored(1));
+        {
+            let completed = AgentEventKind::DelegationCompleted {
+                delegation_id: id.clone(),
+                result: Some("the result".into()),
+            };
+            let mut end = std::pin::pin!(stream.end_delegation(completed, &running));
+            assert!(futures_util::poll!(end.as_mut()).is_pending());
+        }
+        let cancelled = AgentEventKind::DelegationCancelled {
+            delegation_id: id.clone(),
+            reason: None,
+        };
+        let lost = stream.end_delegation(cancelled, &running).await;
+        assert!(lost.unwrap().is_none(), "the first end stands");
+        stream.emit_persisted(stored(4)).await.unwrap();
+
+        let published: Vec<_> = std::iter::from_fn(|| events.try_recv().ok())
+            .map(|event| (event.session_seq(), event.kind().tag()))
+            .collect();
+        assert_eq!(
+            published,
+            [
+                (1, "assistant_message_stored"),
+                (2, "delegation_completed"),
+                (4, "assistant_message_stored"),
+            ]
+        );
+        let row = storage.get_delegation(&id).await.unwrap().unwrap();
+        assert_eq!(row.status, DelegationStatus::Complete);
     }
 
     #[tokio::test]

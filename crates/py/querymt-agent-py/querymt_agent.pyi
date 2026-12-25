@@ -110,6 +110,15 @@ class Worktrees:
         archive: bool = False,
     ) -> dict[str, Any]: ...
     async def recover(self, workspace_id: str) -> dict[str, Any]: ...
+    async def gc(self, dry_run: bool = False) -> dict[str, Any]:
+        """Collect the worktrees of the agent's repository: archive and remove
+        the integrated ones, reconcile missing checkouts and expire old refs.
+        Returns ``{"repository", "dry_run", "entries", "note"}``; each entry has
+        ``workspace_id``, ``branch``, ``lifecycle_before``, ``lifecycle_after``,
+        ``action`` (``removed``, ``reconciled``, ``refs_pruned`` or ``kept``)
+        and, for ``kept``, a ``reason`` code. With ``dry_run=True`` nothing is
+        changed. Unintegrated work is never removed."""
+        ...
     async def merge(
         self,
         workspace_id: str | None = None,
@@ -117,8 +126,16 @@ class Worktrees:
         commit: str | None = None,
         archive: bool = False,
         remove: bool = False,
+        keep_commits: bool = False,
     ) -> dict[str, Any]:
-        """Merge a workspace into its source checkout as one squashed commit.
+        """Merge a workspace into its source checkout as one squashed commit,
+        or with ``keep_commits=True`` as the worktree's own commits in order
+        (original author and message, QueryMT trailers added) plus one commit
+        for uncommitted work. When the source branch is still at the baseline,
+        nothing is left uncommitted and the hooks change nothing, the branch is
+        fast-forwarded onto those commits unchanged (no trailers are added).
+        A non-linear history raises :class:`WorktreeError` with code
+        ``history_not_linear``.
 
         Takes exactly one of ``workspace_id`` or ``session_id`` (the owner).
         By default the working state is snapshotted (the owner must be idle)

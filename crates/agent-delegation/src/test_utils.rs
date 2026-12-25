@@ -294,6 +294,80 @@ pub struct WorkspaceFixture {
     pub _storage_root: TempDir,
 }
 
+/// A git repository with one commit and a workspace service over `storage`.
+fn workspace_fixture(storage: &SqliteStorage) -> WorkspaceFixture {
+    let repo = querymt_agent_services::worktree::test_support::init_repo();
+    let files = [("README.md", "hello\n")];
+    querymt_agent_services::worktree::test_support::commit_files(repo.path(), "initial", &files);
+    querymt_agent_services::worktree::test_support::materialize(repo.path(), &files);
+    let storage_root = TempDir::new().expect("workspace storage root");
+    let service = Arc::new(querymt_agent_services::worktree::WorkspaceService::new(
+        Arc::new(querymt_agent_services::worktree::GixRepoOps::new()),
+        storage
+            .workspace_repository()
+            .expect("sqlite storage exposes a workspace repository"),
+        storage_root.path(),
+    ));
+    WorkspaceFixture {
+        service,
+        repo,
+        _storage_root: storage_root,
+    }
+}
+
+type SlotOut = Arc<Mutex<Option<Arc<crate::service::ServiceSlot>>>>;
+
+/// The real delegation extension, which hands its slot to `slot_out` when the
+/// runtime installs it.
+fn delegation_extension_factory(
+    params: crate::service::ServiceParams,
+    slot_out: SlotOut,
+) -> querymt_agent_kernel::extension::ExtensionFactory {
+    Box::new(move |env| {
+        let slot = env.state.get_or_init(crate::service::ServiceSlot::default);
+        *slot_out.try_lock().expect("the slot is set once") = Some(slot.clone());
+        Arc::new(crate::service::DelegationExtension::new(
+            slot,
+            Arc::default(),
+            params,
+        ))
+    })
+}
+
+/// Starts the runtime's extensions and returns the orchestrator the delegation
+/// extension started.
+async fn start_delegation_service(
+    delegator: &Arc<querymt_agent_kernel::agent::AgentRuntime>,
+    slot_out: &SlotOut,
+) -> Arc<DelegationOrchestrator> {
+    delegator
+        .start_extensions()
+        .await
+        .expect("the extensions start");
+    let slot = slot_out
+        .lock()
+        .await
+        .clone()
+        .expect("the delegation extension was installed");
+    slot.orchestrator()
+        .expect("the delegation service is started")
+}
+
+/// How [`TestHarness::build_with`] differs from the default harness.
+#[derive(Default, Clone)]
+pub(crate) struct HarnessVariant {
+    /// The profile the orchestrator serves and the parent session is bound
+    /// to (with a provider lock).
+    pub profile_id: Option<String>,
+    /// The database is a file in a temporary directory, so the storage has a
+    /// run-lease root (an in-memory one has none).
+    pub on_disk: bool,
+    /// The delegation service is the real extension, started with the
+    /// runtime, instead of an orchestrator the harness wires by hand: the
+    /// stages the runtime raises reach the extension's handlers.
+    pub extension: bool,
+}
+
 pub struct TestHarness {
     pub config: Arc<KernelContext>,
     /// The root handle the orchestrator is weakly bound to.
@@ -304,10 +378,40 @@ pub struct TestHarness {
     pub orchestrator_handle: Option<tokio::task::JoinHandle<()>>,
     pub workspace: Option<WorkspaceFixture>,
     pub storage: Arc<SqliteStorage>,
+    /// The orchestrator that serves the harness: the one the harness wired,
+    /// or the one the delegation extension started.
+    pub(crate) orchestrator: Arc<DelegationOrchestrator>,
+    /// Holds the database file of an on-disk harness.
+    pub db_dir: Option<TempDir>,
     pub _temp_dir: TempDir,
 }
 
 impl TestHarness {
+    /// A harness on a database file with the real delegation extension
+    /// started, with a real git repository and workspace service when
+    /// `workspace` is set: the storage has a run-lease root, and loading
+    /// the parent session raises the stage the extension handles.
+    #[cfg(test)]
+    pub(crate) async fn new_on_disk(behavior: DelegateBehavior, workspace: bool) -> Self {
+        let members = ["agent", "agent1", "agent2"]
+            .map(|id| (id.to_string(), behavior.clone(), None))
+            .to_vec();
+        Self::build_with(
+            vec![],
+            members,
+            None,
+            workspace,
+            None,
+            None,
+            HarnessVariant {
+                on_disk: true,
+                extension: true,
+                ..HarnessVariant::default()
+            },
+        )
+        .await
+    }
+
     /// The id of the harness's parent session.
     pub fn parent_session_id(&self) -> &str {
         &self.env.session_id
@@ -409,7 +513,7 @@ impl TestHarness {
             workspace,
             None,
             Some((settings, wait_timeout)),
-            None,
+            HarnessVariant::default(),
         )
         .await
     }
@@ -432,7 +536,10 @@ impl TestHarness {
             workspace,
             None,
             Some((settings, wait_timeout)),
-            Some(profile_id.to_owned()),
+            HarnessVariant {
+                profile_id: Some(profile_id.to_owned()),
+                ..HarnessVariant::default()
+            },
         )
         .await
     }
@@ -451,7 +558,7 @@ impl TestHarness {
             with_workspace,
             stages,
             None,
-            None,
+            HarnessVariant::default(),
         )
         .await
     }
@@ -466,8 +573,9 @@ impl TestHarness {
             querymt_agent_config::config::DelegationSettings,
             Option<std::time::Duration>,
         )>,
-        profile_id: Option<String>,
+        variant: HarnessVariant,
     ) -> Self {
+        let profile_id = variant.profile_id.clone();
         let provider = Arc::new(Mutex::new(MockLlmProvider::new()));
         let shared_provider = SharedLlmProvider {
             inner: provider.clone(),
@@ -478,8 +586,15 @@ impl TestHarness {
         let registry = Arc::new(registry);
 
         // Use a single shared in-memory SQLite store for orchestrator and delegates.
+        let db_dir = variant
+            .on_disk
+            .then(|| TempDir::new().expect("database directory"));
+        let db_path = match &db_dir {
+            Some(dir) => dir.path().join("sessions.db"),
+            None => ":memory:".into(),
+        };
         let shared_storage = Arc::new(
-            SqliteStorage::connect(":memory:".into())
+            SqliteStorage::connect(db_path)
                 .await
                 .expect("shared sqlite storage"),
         );
@@ -493,31 +608,7 @@ impl TestHarness {
         .with_agent_id(Some("parent".into()));
         let provider_context = Arc::new(provider_context);
 
-        let workspace = if with_workspace {
-            let repo = querymt_agent_services::worktree::test_support::init_repo();
-            let files = [("README.md", "hello\n")];
-            querymt_agent_services::worktree::test_support::commit_files(
-                repo.path(),
-                "initial",
-                &files,
-            );
-            querymt_agent_services::worktree::test_support::materialize(repo.path(), &files);
-            let storage_root = TempDir::new().expect("workspace storage root");
-            let service = Arc::new(querymt_agent_services::worktree::WorkspaceService::new(
-                Arc::new(querymt_agent_services::worktree::GixRepoOps::new()),
-                shared_storage
-                    .workspace_repository()
-                    .expect("sqlite storage exposes a workspace repository"),
-                storage_root.path(),
-            ));
-            Some(WorkspaceFixture {
-                service,
-                repo,
-                _storage_root: storage_root,
-            })
-        } else {
-            None
-        };
+        let workspace = with_workspace.then(|| workspace_fixture(&shared_storage));
         let workspace_service = workspace.as_ref().map(|fixture| fixture.service.clone());
         // A harness with a workspace runs the real worktree extension, which
         // only the package's own tests can name (a dev-dependency).
@@ -632,24 +723,45 @@ impl TestHarness {
                 workspace_service.clone(),
             ));
         }
+        let slot_out = SlotOut::default();
+        if variant.extension {
+            let params = crate::service::ServiceParams {
+                config: config.clone(),
+                roster: roster.clone(),
+                overrides: overrides.clone(),
+                settings: settings.clone(),
+                cwd: None,
+                routing_table: None,
+                profile_id: profile_id.clone(),
+                plugin_registry: registry.clone(),
+                session_store: store.clone(),
+                workspace_service: workspace_service.clone(),
+            };
+            extensions.insert(0, delegation_extension_factory(params, slot_out.clone()));
+        }
         let delegator = Arc::new(querymt_agent_kernel::agent::AgentRuntime::from_config_with(
             config.clone(),
             extensions,
         ));
 
-        let mut orchestrator = DelegationOrchestrator::new(&delegator, roster, &settings, None)
-            .with_delegate_model_overrides(overrides);
-        if let Some(wait_timeout) = wait_timeout {
-            orchestrator = orchestrator.with_wait_timeout(wait_timeout);
-        }
-        if let Some(profile_id) = profile_id {
-            orchestrator = orchestrator.with_profile_id(profile_id);
-        }
-        if let Some(service) = &workspace_service {
-            orchestrator = orchestrator.with_workspace_service(service.clone());
-        }
-        let orchestrator = Arc::new(orchestrator);
-        let orchestrator_handle = Some(orchestrator.start_listening(config.event_sink.fanout()));
+        let (orchestrator, orchestrator_handle) = if variant.extension {
+            (start_delegation_service(&delegator, &slot_out).await, None)
+        } else {
+            let mut orchestrator = DelegationOrchestrator::new(&delegator, roster, &settings, None)
+                .with_delegate_model_overrides(overrides);
+            if let Some(wait_timeout) = wait_timeout {
+                orchestrator = orchestrator.with_wait_timeout(wait_timeout);
+            }
+            if let Some(profile_id) = profile_id {
+                orchestrator = orchestrator.with_profile_id(profile_id);
+            }
+            if let Some(service) = &workspace_service {
+                orchestrator = orchestrator.with_workspace_service(service.clone());
+            }
+            let orchestrator = Arc::new(orchestrator);
+            let handle = orchestrator.start_listening(config.event_sink.fanout());
+            (orchestrator, Some(handle))
+        };
 
         // Create a SessionRuntime for the execution context
         let session_runtime = querymt_agent_kernel::agent::core::SessionRuntime::new(
@@ -679,6 +791,8 @@ impl TestHarness {
             orchestrator_handle,
             workspace,
             storage: shared_storage,
+            orchestrator,
+            db_dir,
             _temp_dir: temp_dir,
         }
     }

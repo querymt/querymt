@@ -1246,6 +1246,24 @@ mod tests {
             self.inner.prepare_integration(request).await
         }
 
+        async fn contains_result(
+            &self,
+            checkout: &Path,
+            baseline: &str,
+            result: &str,
+        ) -> WorktreeResult<bool> {
+            self.inner.contains_result(checkout, baseline, result).await
+        }
+
+        async fn delete_refs(
+            &self,
+            common_dir: &Path,
+            prefixes: &[String],
+            exact: &[(String, Option<String>)],
+        ) -> WorktreeResult<Vec<String>> {
+            self.inner.delete_refs(common_dir, prefixes, exact).await
+        }
+
         async fn apply_integration(
             &self,
             prepared: crate::worktree::integrate::PreparedIntegration,
@@ -1361,6 +1379,14 @@ mod tests {
 
         async fn prune_worktrees(&self, common_dir: &Path, checkout: &Path) -> WorktreeResult<()> {
             self.inner.prune_worktrees(common_dir, checkout).await
+        }
+
+        async fn registration_locked(
+            &self,
+            common_dir: &Path,
+            checkout: &Path,
+        ) -> WorktreeResult<bool> {
+            self.inner.registration_locked(common_dir, checkout).await
         }
 
         async fn checkout_status(

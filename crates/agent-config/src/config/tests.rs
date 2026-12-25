@@ -1636,9 +1636,123 @@ fn workspace_schema_is_generated_for_both_config_roots() {
             .pointer("/$defs/WorkspaceSettings/properties")
             .and_then(|v| v.as_object())
             .expect("WorkspaceSettings must be in the schema");
-        for key in ["enabled", "storage_root", "baseline"] {
+        for key in ["enabled", "storage_root", "baseline", "gc"] {
             assert!(props.contains_key(key), "missing {key}");
         }
+        let gc = schema
+            .pointer("/$defs/WorkspaceGcSettings/properties")
+            .and_then(|v| v.as_object())
+            .expect("WorkspaceGcSettings must be in the schema");
+        for key in ["after_integration", "retain_refs_days"] {
+            assert!(gc.contains_key(key), "missing gc.{key}");
+        }
+    }
+}
+
+/// `[agent.workspace.gc]` and `[quorum.workspace.gc]` through the real loader.
+mod workspace_gc {
+    use super::*;
+    use querymt_agent_core::config::workspace::WorkspaceGcSettings;
+
+    fn agent(gc: &str) -> String {
+        format!("{AGENT_HEAD}\n[agent.workspace]\nenabled = true\n{gc}")
+    }
+
+    fn quorum(gc: &str) -> String {
+        quorum_toml(&format!("[quorum.workspace]\nenabled = true\n{gc}"), "")
+    }
+
+    async fn agent_gc(gc: &str) -> Result<WorkspaceGcSettings> {
+        load_single(agent(gc)).await.map(|c| c.agent.workspace.gc)
+    }
+
+    async fn quorum_gc(gc: &str) -> Result<WorkspaceGcSettings> {
+        match load_config(ConfigSource::Toml(quorum(gc))).await? {
+            Config::Multi(multi) => Ok(multi.quorum.workspace.gc),
+            Config::Single(_) => panic!("expected a quorum config"),
+        }
+    }
+
+    #[tokio::test]
+    async fn defaults() {
+        let expected = WorkspaceGcSettings {
+            after_integration: false,
+            retain_refs_days: 30,
+        };
+        assert_eq!(agent_gc("").await.unwrap(), expected);
+        assert_eq!(quorum_gc("").await.unwrap(), expected);
+        // An empty table keeps the defaults too.
+        assert_eq!(agent_gc("[agent.workspace.gc]\n").await.unwrap(), expected);
+        assert_eq!(WorkspaceGcSettings::default(), expected);
+    }
+
+    #[tokio::test]
+    async fn out_of_range_retention_is_rejected() {
+        for (table, gc) in [
+            ("agent", "[agent.workspace.gc]\nretain_refs_days = 5000\n"),
+            ("quorum", "[quorum.workspace.gc]\nretain_refs_days = 5000\n"),
+        ] {
+            let err = match table {
+                "agent" => agent_gc(gc).await,
+                _ => quorum_gc(gc).await,
+            }
+            .unwrap_err();
+            let text = format!("{err:#}");
+            assert!(
+                text.contains("retain_refs_days") && text.contains("0..=3650"),
+                "{table}: {text}"
+            );
+        }
+        for bad in ["-1", "\"soon\"", "3651", "1.5"] {
+            let err = agent_gc(&format!("[agent.workspace.gc]\nretain_refs_days = {bad}\n"))
+                .await
+                .unwrap_err();
+            assert!(
+                format!("{err:#}").contains("retain_refs_days"),
+                "{bad}: {err:#}"
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn gc_accepts_valid_values() {
+        let gc = "after_integration = true\nretain_refs_days = 3650\n";
+        let expected = WorkspaceGcSettings {
+            after_integration: true,
+            retain_refs_days: 3650,
+        };
+        assert_eq!(
+            agent_gc(&format!("[agent.workspace.gc]\n{gc}"))
+                .await
+                .unwrap(),
+            expected
+        );
+        assert_eq!(
+            quorum_gc(&format!("[quorum.workspace.gc]\n{gc}"))
+                .await
+                .unwrap(),
+            expected
+        );
+        let zero = agent_gc("[agent.workspace.gc]\nretain_refs_days = 0\n")
+            .await
+            .unwrap();
+        assert_eq!(zero.retain_refs_days, 0);
+
+        // Unknown keys and wrong types fail the load, naming the key.
+        let unknown = agent_gc("[agent.workspace.gc]\nkeep_forever = true\n")
+            .await
+            .unwrap_err();
+        assert!(
+            format!("{unknown:#}").contains("keep_forever"),
+            "{unknown:#}"
+        );
+        let wrong = agent_gc("[agent.workspace.gc]\nafter_integration = \"yes\"\n")
+            .await
+            .unwrap_err();
+        assert!(
+            format!("{wrong:#}").contains("after_integration"),
+            "{wrong:#}"
+        );
     }
 }
 

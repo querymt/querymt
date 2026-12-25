@@ -446,6 +446,7 @@ struct GoogleCandidate {
     finish_reason: Option<String>,
     /// Index of this candidate; absent when it is the only one
     #[serde(default)]
+    #[expect(dead_code, reason = "not read, but checked when parsing")]
     index: usize,
 }
 
@@ -1089,13 +1090,13 @@ impl HTTPChatProvider for Google {
         let path = format!(
             "{}{}:{}",
             Google::default_base_url().path(),
-            &self.model,
+            self.model,
             endpoint
         );
         let mut url = Google::default_base_url()
             .join(&path)
             .map_err(|e| LLMError::HttpError(e.to_string()))?;
-        url.set_query(Some(&format!("key={}", &resolved_key)));
+        url.set_query(Some(&format!("key={}", resolved_key)));
 
         let request = Request::builder()
             .method(Method::POST)
@@ -1172,7 +1173,7 @@ impl HTTPEmbeddingProvider for Google {
         //let mut embeddings = Vec::new();
 
         // Process each text separately as Gemini API accepts one text at a time
-        let mut json_body;
+        let mut _json_body;
         for text in inputs {
             let req_body = GoogleEmbeddingRequest {
                 model: "models/text-embedding-004",
@@ -1180,7 +1181,7 @@ impl HTTPEmbeddingProvider for Google {
                     parts: vec![GoogleContentPart::text(text)],
                 },
             };
-            json_body = serde_json::to_vec(&req_body)?;
+            _json_body = serde_json::to_vec(&req_body)?;
         }
 
         let mut url = Google::default_base_url()
@@ -1188,16 +1189,15 @@ impl HTTPEmbeddingProvider for Google {
             .map_err(|e| LLMError::HttpError(e.to_string()))?
             .join(":embedContent")
             .map_err(|e| LLMError::HttpError(e.to_string()))?;
-        url.set_query(Some(&format!("key={}", &resolved_key)));
+        url.set_query(Some(&format!("key={}", resolved_key)));
 
-        unimplemented!();
-        Err(LLMError::ProviderError("asd".to_string()))
+        unimplemented!()
         /*
         Ok(Request::builder()
             .method(Method::POST)
             .uri(url.as_str())
             .header(CONTENT_TYPE, "application/json")
-            .body(json_body)?)
+            .body(_json_body)?)
             */
     }
 
@@ -1205,8 +1205,7 @@ impl HTTPEmbeddingProvider for Google {
         let embedding_resp: GoogleEmbeddingResponse = serde_json::from_slice(resp.body())?;
         let _x = embedding_resp.embedding.values;
         //Ok(embedding_resp.embedding.values)
-        todo!("finish google embedding");
-        Err(LLMError::ProviderError("asd".to_string()))
+        todo!("finish google embedding")
     }
 }
 

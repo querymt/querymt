@@ -242,8 +242,15 @@ fn complete(
     }
     finish(git_dir, intent)?;
 
+    let commits = if intent.commits.is_empty() {
+        vec![commit.to_string()]
+    } else {
+        intent.commits.clone()
+    };
     Ok(IntegratedCommit {
         commit: commit.to_string(),
+        commits,
+        fast_forward: intent.fast_forward,
         parent: intent.head.clone(),
         branch: intent.branch.clone(),
         changed_paths: diff_flattened(&head_flat, &flat),

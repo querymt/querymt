@@ -157,7 +157,7 @@ impl LoadedLibrary {
     /// # Errors
     ///
     /// Fails when the table is too small or `init` reports a failure.
-    #[cfg(test)]
+    #[cfg(all(test, feature = "native-plugin"))]
     pub(crate) fn from_table(
         table: &'static QmtNativePlugin,
     ) -> Result<&'static LoadedLibrary, LLMError> {

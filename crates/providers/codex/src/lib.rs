@@ -618,12 +618,10 @@ mod stream_parser_tests {
 
         // The reasoning item completed with its encrypted continuation intact.
         let reasoning = events.iter().find_map(|event| match event {
-            StreamChunk::Structured(StructuredStreamEvent::ItemCompleted { item, .. }) => {
-                match item {
-                    ChatOutputItem::Reasoning(reasoning) => Some(reasoning),
-                    _ => None,
-                }
-            }
+            StreamChunk::Structured(StructuredStreamEvent::ItemCompleted {
+                item: ChatOutputItem::Reasoning(reasoning),
+                ..
+            }) => Some(reasoning),
             _ => None,
         });
         let reasoning = reasoning.expect("reasoning item completion emitted");
@@ -636,12 +634,10 @@ mod stream_parser_tests {
 
         // Item IDs and byte-exact arguments survive for the function call.
         let call = events.iter().find_map(|event| match event {
-            StreamChunk::Structured(StructuredStreamEvent::ItemCompleted { item, .. }) => {
-                match item {
-                    ChatOutputItem::FunctionCall(call) => Some(call),
-                    _ => None,
-                }
-            }
+            StreamChunk::Structured(StructuredStreamEvent::ItemCompleted {
+                item: ChatOutputItem::FunctionCall(call),
+                ..
+            }) => Some(call),
             _ => None,
         });
         let call = call.expect("function call item completion emitted");

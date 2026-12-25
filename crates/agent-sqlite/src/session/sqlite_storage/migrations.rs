@@ -260,6 +260,10 @@ pub(super) const MIGRATIONS: &[Migration] = &[
         version: "0047_drop_redundant_indexes",
         apply: MigrationFn::Atomic(migration_0047_drop_redundant_indexes),
     },
+    Migration {
+        version: "0048_missing_delegation_ends",
+        apply: MigrationFn::Atomic(migration_0048_missing_delegation_ends),
+    },
 ];
 
 /// Remove the journal events and per-session state that sessions deleted in the
@@ -616,6 +620,63 @@ fn migration_0047_drop_redundant_indexes(tx: &Transaction) -> Result<(), rusqlit
         }
     }
     Ok(())
+}
+
+/// Record the missing terminal event of delegations that ended without one.
+///
+/// Until this version the status and the event were two writes, so a process
+/// that exited between them left an ended delegation its parent's journal
+/// still shows as running. They are one transaction now
+/// (`EventJournal::append_delegation_end`), so this runs once. Skipped: a
+/// delegation the journal never requested (its events were rewound), and the
+/// sessions of a remote node. The rows carry no `session_seq`, so replay keeps
+/// them in insert order.
+fn migration_0048_missing_delegation_ends(tx: &Transaction) -> Result<(), rusqlite::Error> {
+    tx.execute_batch(
+        "CREATE TEMP TABLE _delegation_events AS
+         SELECT e.kind = 'delegation_requested' AS requested,
+                CASE WHEN e.kind = 'delegation_requested'
+                     THEN json_extract(e.payload_json, '$.data.delegation.public_id')
+                     ELSE json_extract(e.payload_json, '$.data.delegation_id') END AS delegation_id
+         FROM event_journal e
+         WHERE e.session_ref IN (
+                   SELECT j.id FROM delegations d
+                   JOIN sessions s ON s.id = d.session_id
+                   JOIN journal_sessions j ON j.public_id = s.public_id
+                   WHERE d.status IN ('complete', 'failed', 'cancelled')
+                     AND s.public_id NOT IN (SELECT session_id FROM remote_session_bookmarks))
+           AND e.kind IN ('delegation_requested', 'delegation_completed',
+                          'delegation_failed', 'delegation_cancelled');
+         CREATE INDEX temp._delegation_events_id
+             ON _delegation_events(delegation_id, requested);
+         INSERT INTO event_journal
+             (session_ref, timestamp, origin, kind, event_id, payload_json)
+         SELECT j.id, CAST(strftime('%s', 'now') AS INTEGER), 'local',
+                CASE d.status WHEN 'complete' THEN 'delegation_completed'
+                              WHEN 'failed' THEN 'delegation_failed'
+                              ELSE 'delegation_cancelled' END,
+                randomblob(16),
+                CASE d.status
+                    WHEN 'complete' THEN json_object('type', 'delegation_completed', 'data',
+                        json_object('delegation_id', d.public_id, 'result',
+                            'The delegation completed, but its summary was not recorded.'))
+                    WHEN 'failed' THEN json_object('type', 'delegation_failed', 'data',
+                        json_object('delegation_id', d.public_id, 'error',
+                            'The delegation failed, but its reason was not recorded.'))
+                    ELSE json_object('type', 'delegation_cancelled', 'data',
+                        json_object('delegation_id', d.public_id, 'reason',
+                            'The end of this delegation was recorded late.')) END
+         FROM delegations d
+         JOIN sessions s ON s.id = d.session_id
+         JOIN journal_sessions j ON j.public_id = s.public_id
+         WHERE d.status IN ('complete', 'failed', 'cancelled')
+           AND EXISTS (SELECT 1 FROM _delegation_events x
+                       WHERE x.delegation_id = d.public_id AND x.requested)
+           AND NOT EXISTS (SELECT 1 FROM _delegation_events x
+                           WHERE x.delegation_id = d.public_id AND NOT x.requested)
+         ORDER BY d.id;
+         DROP TABLE _delegation_events;",
+    )
 }
 
 /// Record which delegation published each retained result, so a result

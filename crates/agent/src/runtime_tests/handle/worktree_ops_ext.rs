@@ -770,6 +770,49 @@ async fn worktree_operations_fail_closed_without_a_workspace_service() {
     );
 }
 
+/// Collection on an agent without a workspace service fails closed on the
+/// native and the ACP surface, with the same code.
+#[tokio::test]
+async fn collection_without_a_workspace_service() {
+    let code_of = |err: crate::acp::protocol::Error| {
+        err.data
+            .and_then(|data| data.get("code").and_then(|c| c.as_str().map(str::to_owned)))
+    };
+    let f = worktree_fixture(false).await;
+    let session = f
+        .handle
+        .new_session(crate::acp::protocol::NewSessionRequest::new(
+            f.repo.path().to_path_buf(),
+        ))
+        .await
+        .unwrap();
+    let session_id = session.session_id.to_string();
+
+    // A native command reports its failure in the durable reply.
+    let native = native_command(&f.handle, &session_id, "/worktree gc --dry-run")
+        .await
+        .expect("the native reply carries the error");
+    let native_code = native["error"]["code"].as_str().map(str::to_owned);
+
+    let params = format!(r#"{{"session_id":"{session_id}","dry_run":true}}"#);
+    let err = f
+        .handle
+        .ext_method(crate::acp::protocol::ExtRequest::new(
+            "querymt/worktree/gc",
+            raw_params(&params),
+        ))
+        .await
+        .expect_err("no workspace service: querymt/worktree/gc must fail closed");
+    assert_eq!(
+        code_of(err).as_deref(),
+        Some("workspace_service_unavailable")
+    );
+    assert_eq!(
+        native_code.as_deref(),
+        Some("workspace_service_unavailable")
+    );
+}
+
 /// Explicit top-level publication and immutable review: `/worktree publish`
 /// and `querymt/worktree/result` expose baseline-relative changed paths and
 /// change kinds, captured HEAD distinct from live state, and never republish

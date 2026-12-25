@@ -466,6 +466,11 @@ enum RemovalGuard {
         owner: Option<String>,
         deadline: tokio::time::Instant,
     },
+    /// Collection (`gc`): removal's own checks, and under the exclusive
+    /// lease, before archiving, the verdict gc reached without it still
+    /// holds: the latest retained result is still `latest_result`, and with
+    /// no result the workspace still holds nothing beyond its baseline.
+    Collected { latest_result: Option<String> },
 }
 
 /// Result of [`WorktreeOps::archive_announced`].
@@ -494,6 +499,9 @@ pub struct MergeOptions {
     /// worktree branch after its baseline.
     pub commit: Option<String>,
     pub follow_up: Option<FollowUp>,
+    /// Keep the worktree's commits on the source branch instead of one
+    /// squashed commit (`history = "commits"`).
+    pub keep_commits: bool,
 }
 
 /// A refusal of the follow-up step, reported next to a successful merge.
@@ -578,6 +586,10 @@ pub struct WorktreeMergeResponse {
     /// already contained the result. Absent for `no_changes`.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub commit: Option<String>,
+    /// With keep-commits, every commit this merge put on the source branch,
+    /// oldest first (the last is `commit`). Empty otherwise.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub commits: Vec<String>,
     /// The source branch that received the commit, when it was created now.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub branch: Option<String>,
@@ -592,6 +604,10 @@ pub struct WorktreeMergeResponse {
     pub ignored_files: Vec<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub follow_up: Option<FollowUpOutcome>,
+    /// The summary of the collection that ran after this merge
+    /// (`[agent.workspace.gc] after_integration`); absent when it is off.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub collection: Option<String>,
 }
 
 /// [`WorktreeOps::merge_announced`]'s response plus the owner-stream
@@ -1030,6 +1046,11 @@ impl WorktreeOps {
     /// window in which an just-unloaded actor is still dropping its shared
     /// lease. Anything still holding it after the grace period (a running
     /// turn, shared delegates, another process) is `owner_active`.
+    ///
+    /// The lease file lives under a storage root. An owned checkout's is that
+    /// of the owner's service, which this service then is; one nobody owns is
+    /// leased under the root that created it, so another root's lease would
+    /// prove nothing: `storage_root_mismatch`, unless the checkout is gone.
     #[doc(hidden)]
     pub async fn acquire_exclusive_activity(
         &self,
@@ -1037,6 +1058,29 @@ impl WorktreeOps {
     ) -> Result<crate::worktree::gate::CheckoutActivityLease, WorktreeOpError> {
         const ATTEMPTS: u32 = 40;
         const PAUSE: std::time::Duration = std::time::Duration::from_millis(50);
+        let created_here = || {
+            crate::worktree::gc::route_by_creating_root(
+                &[self.service.storage_root()],
+                |root| root,
+                &record.checkout_path,
+            )
+            .is_some()
+        };
+        if record.ownership.owner_session_id.is_none()
+            && record.checkout_path.exists()
+            && !created_here()
+        {
+            return Err(WorktreeOpError::rejected(
+                "storage_root_mismatch",
+                format!(
+                    "checkout {} was not created under the storage root {}; its activity \
+                     lease cannot be checked. Load the profile whose storage root created it, \
+                     or restore that `storage_root`",
+                    record.checkout_path.display(),
+                    self.service.storage_root().display()
+                ),
+            ));
+        }
         let mut attempt = 1;
         loop {
             match crate::worktree::gate::CheckoutActivityLease::acquire(
@@ -1535,7 +1579,11 @@ impl WorktreeOps {
     ) -> Result<MergeOutcome, WorktreeOpError> {
         use crate::worktree::IntegrationOutcome;
 
-        let MergeOptions { commit, follow_up } = options;
+        let MergeOptions {
+            commit,
+            follow_up,
+            keep_commits,
+        } = options;
         let record = self.resolve(target).await?;
         Self::ensure_mergeable(&record, commit.is_some())?;
 
@@ -1609,21 +1657,32 @@ impl WorktreeOps {
                 record: &record,
                 result_commit: &result_commit,
                 source_session_cwd: source_cwd,
+                history: if keep_commits {
+                    crate::worktree::History::Commits
+                } else {
+                    crate::worktree::History::Squash
+                },
             })
             .await?;
+        let mut kept = Vec::new();
         let (outcome, merged_commit, branch, changed_paths) = match integrated {
-            IntegrationOutcome::Integrated(done) => (
-                "merged",
-                Some(done.commit),
-                Some(done.branch),
-                done.changed_paths
-                    .into_iter()
-                    .map(|changed| WorktreeChangedPath {
-                        path: changed.path,
-                        kind: changed.kind.to_string(),
-                    })
-                    .collect(),
-            ),
+            IntegrationOutcome::Integrated(done) => {
+                if keep_commits {
+                    kept = done.commits;
+                }
+                (
+                    "merged",
+                    Some(done.commit),
+                    Some(done.branch),
+                    done.changed_paths
+                        .into_iter()
+                        .map(|changed| WorktreeChangedPath {
+                            path: changed.path,
+                            kind: changed.kind.to_string(),
+                        })
+                        .collect(),
+                )
+            }
             IntegrationOutcome::AlreadyIntegrated { commit } => (
                 "already_merged",
                 Some(commit),
@@ -1663,6 +1722,11 @@ impl WorktreeOps {
             }
             None => None,
         };
+        // Collect the other integrated worktrees (DEV-17); failure is reported.
+        let id = Some(record.id.as_str());
+        let collection = self
+            .collect_after_integration(host, &record.repository.common_dir, id)
+            .await;
 
         Ok(MergeOutcome {
             response: WorktreeMergeResponse {
@@ -1670,12 +1734,14 @@ impl WorktreeOps {
                 workspace_branch: record.branch.as_str().to_string(),
                 outcome: outcome.to_owned(),
                 commit: merged_commit,
+                commits: kept,
                 branch,
                 changed_paths,
                 result: entry,
                 published,
                 ignored_files,
                 follow_up,
+                collection,
             },
             announcement,
         })
@@ -1776,7 +1842,8 @@ impl WorktreeOps {
     }
 
     /// Retire the worktree of `delegation_id` after `commit` integrated its
-    /// result, as the service's `after_accept` configures.
+    /// result, or, without a commit, after the branch turned out to hold the
+    /// whole result, as the service's `after_accept` configures.
     ///
     /// Same path as the `--archive` / `--remove` step of a merge: the idle
     /// owner session is unloaded first, the archive is announced on its
@@ -1788,7 +1855,7 @@ impl WorktreeOps {
         &self,
         host: &dyn OwnerHost,
         delegation_id: &str,
-        commit: &str,
+        commit: Option<&str>,
         by_session: Option<&str>,
     ) -> RetireOutcome {
         use querymt_agent_core::config::workspace::AfterAccept;
@@ -1827,8 +1894,13 @@ impl WorktreeOps {
             return RetireOutcome::AlreadyRetired;
         }
         let merged = ArchiveMerge {
-            outcome: "merged".to_owned(),
-            commit: Some(commit.to_owned()),
+            outcome: if commit.is_some() {
+                "merged"
+            } else {
+                "no_changes"
+            }
+            .to_owned(),
+            commit: commit.map(str::to_owned),
             branch: None,
         };
         // An acceptance is not a command the session typed: no record.
@@ -1854,6 +1926,43 @@ impl WorktreeOps {
         step: FollowUp,
         issuer: Option<Issuer<'_>>,
         merged: ArchiveMerge,
+    ) -> (FollowUpOutcome, Option<Announcement>) {
+        self.follow_up_guarded(host, record, step, issuer, merged, RemovalGuard::None)
+            .await
+    }
+
+    /// The archive and removal of a workspace that collection (`gc`) found
+    /// integrated (`latest_result`, the latest retained result it checked)
+    /// or untouched (`None`): [`Self::run_follow_up`]'s removal, which first
+    /// checks again under the exclusive lease that the verdict still holds
+    /// and otherwise refuses with `not_integrated`, changing nothing.
+    pub(crate) async fn collect_follow_up(
+        &self,
+        host: &dyn OwnerHost,
+        record: &WorkspaceRecord,
+        merged: ArchiveMerge,
+        latest_result: Option<String>,
+    ) -> FollowUpOutcome {
+        self.follow_up_guarded(
+            host,
+            record,
+            FollowUp::Remove,
+            None,
+            merged,
+            RemovalGuard::Collected { latest_result },
+        )
+        .await
+        .0
+    }
+
+    async fn follow_up_guarded(
+        &self,
+        host: &dyn OwnerHost,
+        record: &WorkspaceRecord,
+        step: FollowUp,
+        issuer: Option<Issuer<'_>>,
+        merged: ArchiveMerge,
+        guard: RemovalGuard,
     ) -> (FollowUpOutcome, Option<Announcement>) {
         let target = WorkspaceTarget::Workspace(record.id.to_string());
         let failure = |err: &WorktreeOpError| WorktreeFollowUpError {
@@ -1891,7 +2000,7 @@ impl WorktreeOps {
             },
             FollowUp::Remove => {
                 let outcome = self
-                    .remove_after_merge(host, &target, true, issuer, Some(merged))
+                    .remove_after_merge(host, &target, true, issuer, Some(merged), guard)
                     .await;
                 let done = match outcome.result {
                     Ok(removal) => FollowUpOutcome {
@@ -1955,7 +2064,7 @@ impl WorktreeOps {
         archive: bool,
         issuer: Option<Issuer<'_>>,
     ) -> RemoveOutcome {
-        self.remove_after_merge(host, target, archive, issuer, None)
+        self.remove_after_merge(host, target, archive, issuer, None, RemovalGuard::None)
             .await
     }
 
@@ -1968,6 +2077,7 @@ impl WorktreeOps {
         archive: bool,
         issuer: Option<Issuer<'_>>,
         merged: Option<ArchiveMerge>,
+        guard: RemovalGuard,
     ) -> RemoveOutcome {
         let mut announcement = None;
         let result = self
@@ -1977,7 +2087,7 @@ impl WorktreeOps {
                 archive,
                 issuer,
                 merged,
-                RemovalGuard::None,
+                guard,
                 &mut announcement,
             )
             .await;
@@ -2056,7 +2166,7 @@ impl WorktreeOps {
             lease,
             needs_archive,
         } = match &guard {
-            RemovalGuard::None => {
+            RemovalGuard::None | RemovalGuard::Collected { .. } => {
                 let record = self.resolve(target).await?;
                 let needs_archive = needs_archive(&record);
                 if needs_archive && !archive {
@@ -2065,6 +2175,10 @@ impl WorktreeOps {
                 let (current, lease) = self
                     .acquire_for_removal(host, &record, needs_archive)
                     .await?;
+                if let RemovalGuard::Collected { latest_result } = &guard {
+                    self.ensure_collectable(&current, latest_result.as_deref())
+                        .await?;
+                }
                 Prepared {
                     current,
                     lease,
@@ -2136,6 +2250,42 @@ impl WorktreeOps {
             let lease = self.acquire_exclusive_activity(record).await?;
             Ok((self.lookup(record.id.as_str()).await?, lease))
         }
+    }
+
+    /// Under the exclusive lease, before anything changes: the verdict of a
+    /// collection still holds for `current` (see [`RemovalGuard::Collected`]).
+    async fn ensure_collectable(
+        &self,
+        current: &WorkspaceRecord,
+        latest_result: Option<&str>,
+    ) -> Result<(), WorktreeOpError> {
+        let results = self
+            .service
+            .registry()
+            .list_results(&current.id)
+            .await
+            .map_err(WorktreeError::from)?;
+        // Newest first, as collection read them.
+        let latest_now = results.iter().find_map(|r| r.result_commit.as_deref());
+        if latest_now != latest_result {
+            return Err(WorktreeOpError::rejected(
+                "not_integrated",
+                format!(
+                    "workspace {} retained a new result while it was being collected; it was \
+                     left as it was",
+                    current.id
+                ),
+            ));
+        }
+        if latest_result.is_none()
+            && let Some(change) = self.service.manager().status(current).await?.change()
+        {
+            return Err(WorktreeOpError::rejected(
+                "not_integrated",
+                format!("no result was retained and the workspace {change}; it was left as it was"),
+            ));
+        }
+        Ok(())
     }
 
     /// Everything [`Self::remove_if_unchanged`] does before the workspace

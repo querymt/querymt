@@ -405,3 +405,69 @@ A baseline capture span SHALL record its attempt count, files read, bytes read a
 #### Scenario: Contended gate is visible
 - **WHEN** baseline capture waits for the source checkout's mutation gate held by another operation
 - **THEN** a gate-wait span records the wait time and the checkout it serialises
+
+### Requirement: Acceptance can keep the delegate's commits
+`accept_delegation_result` SHALL accept an optional `history`, `"squash"` (default) or `"commits"`. With `"commits"` it SHALL replay, in order, each commit between the baseline and the head the result was captured on, keeping message and author and adding the QueryMT trailers. A commit for the result's uncommitted remainder SHALL follow, with the objective as subject. All of it SHALL be one compare-and-swap branch update. A commit whose replay changes nothing SHALL be skipped.
+
+#### Scenario: Commits are kept in order
+- **WHEN** the delegate of D1 committed "rename only" and then "fix callers", left one uncommitted edit, and the parent accepts D1's result with `history = "commits"`
+- **THEN** the parent's branch gains three commits: "rename only", "fix callers", then one with the objective as subject that holds the uncommitted edit
+- **AND** each commit carries the `QueryMT-Delegation`, `QueryMT-Workspace`, `QueryMT-Result` and `QueryMT-Baseline` trailers and keeps its original author
+
+#### Scenario: Commit that changes nothing is skipped
+- **WHEN** the delegate's range holds an empty commit, or one whose change the branch already has, and the parent accepts with `history = "commits"`
+- **THEN** no commit is created for it, and its message and author are not kept
+
+#### Scenario: Commit message that is not UTF-8
+- **WHEN** a kept commit declares `encoding ISO-8859-1` and is written anew
+- **THEN** the created commit has the same message bytes before the trailers, the same author bytes and the same `encoding` header
+
+#### Scenario: Squash stays the default
+- **WHEN** the parent accepts a result with several delegate commits and no `history`
+- **THEN** exactly one commit is created, as before
+
+#### Scenario: Result with no delegate commits
+- **WHEN** the delegate committed nothing and the parent accepts with `history = "commits"`
+- **THEN** exactly one commit with the objective as subject is created
+
+#### Scenario: Fast-forward onto an unmoved commit baseline
+- **WHEN** the workspace's baseline is the commit the parent's branch still points to, the delegate's commits hold the whole result, none of them is skipped, no `prepare-commit-msg` or `commit-msg` hook runs, no hook edits the final tree, and the parent accepts with `history = "commits"`
+- **THEN** the branch moves to the delegate's last commit, no new commit object is created, and the commits keep their messages without added trailers
+
+#### Scenario: Hook prevents the fast-forward
+- **WHEN** the same acceptance runs with a `prepare-commit-msg` or `commit-msg` hook, whether or not it edits the message, or with a hook that edits the final tree
+- **THEN** a new chain of commits is written with the messages those hooks accepted, the QueryMT trailers included, and any edit they made
+
+#### Scenario: Conflict in a replayed commit refuses everything
+- **WHEN** the second of three delegate commits conflicts with the parent's branch
+- **THEN** acceptance reports a conflict naming the paths, and the branch, index and files are unchanged
+
+#### Scenario: Merge commit in the range
+- **WHEN** the commits between the baseline and the captured head include a merge commit
+- **THEN** acceptance is refused with `history_not_linear` and nothing changes
+
+#### Scenario: Invalid history value
+- **WHEN** `accept_delegation_result` is called with `history = "rebase"`
+- **THEN** the call fails as an invalid argument naming `history` and its allowed values, and nothing changes
+
+### Requirement: Acceptance retires the worktree as configured
+Once the target branch holds a result, `accept_delegation_result` SHALL apply `after_accept` (`keep`, `archive` or `remove`) to its worktree. This SHALL hold when the acceptance integrated the result, found it integrated earlier, or found nothing to integrate. A refused retirement SHALL be reported in the reply and SHALL NOT change the integration outcome.
+
+#### Scenario: Branch already holds the result
+- **WHEN** `after_accept = "remove"`, the result's changes were committed to the branch by hand, and the parent accepts the result
+- **THEN** no commit is created, the worktree is removed, and the reply says so
+
+### Requirement: Kept commits pass the same protections as a squashed result
+With `history = "commits"`, acceptance SHALL refuse paths with local state, run the pre-commit hook once on the final contents and the commit-msg hooks for every created commit, and record the integration so a repeated acceptance reports the last created commit. A hook rejection SHALL leave branch, index and files unchanged.
+
+#### Scenario: commit-msg hook sees every message
+- **WHEN** a commit-msg hook records each message it is given, and a result with two delegate commits is accepted with `history = "commits"`
+- **THEN** the hook ran for each of the three commit messages
+
+#### Scenario: Hook rejects one kept commit
+- **WHEN** the commit-msg hook rejects the second kept commit
+- **THEN** acceptance is refused with `commit_rejected`, and the branch, index and touched paths are unchanged
+
+#### Scenario: Repeated acceptance with kept commits
+- **WHEN** a result accepted with `history = "commits"` is accepted again
+- **THEN** the reply reports the last commit of the first acceptance and no commit is created

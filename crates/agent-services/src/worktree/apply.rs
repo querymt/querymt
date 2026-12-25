@@ -70,6 +70,14 @@ pub(crate) struct IntegrationIntent {
     /// the commit" (finish the index update).
     #[serde(default)]
     pub commit: Option<String>,
+    /// Every commit of a kept-commits chain in order, the last being
+    /// `commit`. Empty for intents written before chains existed (the one
+    /// commit is then `commit`). Set together with `commit`.
+    #[serde(default)]
+    pub commits: Vec<String>,
+    /// The branch moves to existing delegate commits; none was written.
+    #[serde(default)]
+    pub fast_forward: bool,
     /// Paths whose real-index entries the commit replaces: the touched paths
     /// plus delta paths a hook re-staged. Set together with `commit`.
     #[serde(default)]
@@ -173,6 +181,8 @@ pub(crate) fn apply_blocking(prepared: PreparedIntegration) -> WorktreeResult<Ap
             index_lock_identity: crate::worktree::protect::lock_identity(prepared.lock.path()),
             touched: prepared.touched.clone(),
             commit: None,
+            commits: Vec::new(),
+            fast_forward: false,
             index_paths: Vec::new(),
             integration_ref: None,
         },
@@ -487,6 +497,10 @@ pub(crate) mod tests {
             baseline_commit: base.to_string(),
             result_commit: result.to_string(),
             source_head: None,
+            history: crate::worktree::integrate::History::Squash,
+            captured_head: None,
+            message: "result\n".to_string(),
+            trailers: String::new(),
         })
         .unwrap();
         match outcome {

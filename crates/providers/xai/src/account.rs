@@ -182,7 +182,7 @@ fn format_cents(cents: i64) -> String {
 mod tests {
     use super::*;
 
-    fn token(claims: Value) -> String {
+    fn token(claims: &Value) -> String {
         format!(
             "eyJ.{}.sig",
             URL_SAFE_NO_PAD.encode(claims.to_string().as_bytes())
@@ -201,14 +201,14 @@ mod tests {
 
     #[test]
     fn xai_ignores_a_token_from_another_issuer() {
-        let other = token(serde_json::json!({"iss": "https://auth.example.com", "sub": "u1"}));
+        let other = token(&serde_json::json!({"iss": "https://auth.example.com", "sub": "u1"}));
 
         assert!(request_for(&other).is_none());
     }
 
     #[test]
     fn xai_oauth_request_carries_the_grok_cli_headers() {
-        let oauth = token(serde_json::json!({"iss": "https://auth.x.ai", "sub": "user-7"}));
+        let oauth = token(&serde_json::json!({"iss": "https://auth.x.ai", "sub": "user-7"}));
 
         let req = request_for(&oauth).expect("xai oauth token has an account");
 

@@ -87,6 +87,8 @@ pub mod test_utils;
 #[cfg(test)]
 mod delegation_loop_tests;
 #[cfg(test)]
+mod exited_delegation_tests;
+#[cfg(test)]
 mod forwarding_tests;
 #[cfg(test)]
 mod handoff_announcement_tests;

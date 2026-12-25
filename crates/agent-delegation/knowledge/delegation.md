@@ -175,12 +175,16 @@ The run (`execute_delegation_inner_unboxed`) only does the work and returns a `R
 itself. What it creates is recorded in `DelegationProgress` as it goes (the child session
 and its actor once created, the isolated worktree from its allocation on).
 `finish_delegation` is the single terminal step, run by the delegation's own task after the
-run: `complete_delegation`, `fail_delegation` (transition `Running`, else `Requested`, to
-`Failed`, resolve the child's terminal attempt, run the `delegation_failure` hook, emit
-`DelegationFailed`) or `cancel_delegation`. The task then leaves the active set, and its
+run: `complete_delegation`, `fail_delegation` (runs the `delegation_failure` hook first: its
+context is part of the reported error) or `cancel_delegation` (cleans up the worktree first:
+the reason says what became of it). Each builds its whole terminal event, then ends the
+delegation with `end_delegation`, then resolves the child through the one-shot
+`DelegationProgress::resolve`. The task then leaves the active set, and its
 `WorkflowActivity` ends (stage `None`) only after the terminal event.
-Status transitions are compare-and-set; losing the race (already cancelled, for example)
-reports nothing. Waits on another actor or node in the terminal step (stopping the child's
+`end_delegation` (`EventSink::end_delegation`, `EventJournal::append_delegation_end`) is the only
+way a delegation ends: status and event in one transaction, from the expected statuses only, in
+the parent stream's order. Losing the race (already cancelled, for example) writes and reports
+nothing. Waits on another actor or node in the terminal step (stopping the child's
 turn, resolving the child) are bounded by `TERMINAL_STEP_LIMIT` (30 s).
 
 ## Cancellation and shutdown
@@ -201,12 +205,19 @@ turn, resolving the child) are bounded by `TERMINAL_STEP_LIMIT` (30 s).
   `cancel_delegation` finds it by the delegation id. A run cut off inside the creation of a
   shared delegate's session leaves that (never prompted) session unresolved.
 - `cancel_active_delegations` (shutdown) sets `shutting_down`, cancels all tokens first, waits 1 second for
-  all the tasks together, then aborts each and records `Cancelled`; the orchestrator ignores events afterwards. Shutdown
-  is the only abort: `DelegationProgress::settle_if_cancelled` then settles the child
-  (`settle_cancelled_child`) unless the task already did. It first waits, without a limit and
+  all the tasks together, then aborts each and ends it `Cancelled` unless the task ended it (an end the
+  task queued before the abort is still written, and first); the orchestrator ignores events afterwards.
+  Shutdown is the only abort: `DelegationProgress::settle_if_ended` then resolves the child of an ended
+  delegation (`settle_cancelled_child` for a cancelled one) unless the task already did. It first waits, without a limit and
   outside shutdown's grace period, for a session creation the abort left running, so a child
   made after the abort is announced, stopped, released and resolved rather than left running
   (`resolve` is one-shot, so a replay never undoes a reopen).
+- `close_exited_delegations` (stage `SessionReconcile`, raised by a load of the parent) ends what a
+  dead process left open. It judges nothing while the parent's run lease is held: that is the only sign
+  of a worker without a delegation lease (an older version, or a lease it could not take). It resolves
+  the child only of a delegation it closed itself and never looks at an ended one, so a repeat cannot undo
+  a reopen; a process killed between the end and the child leaves the child open. Rows that earlier
+  versions ended without an event got it from migration `0048_missing_delegation_ends`.
 
 ## Stalled delegates
 
@@ -222,7 +233,8 @@ expiry it skips the cancel while the delegate waits for the user
 `PermissionRequested`/`ElicitationRequested` for a remote one). Otherwise it returns a
 `StallReport`; the run returns `Stopped(StopCause::Stalled)` and `cancel_delegation` cancels
 the child, marks the delegation `cancelled` and emits `DelegationCancelled` with the report as
-`reason`. `cancel_delegation` is the only emitter of `DelegationCancelled`. It first waits (at
+`reason`. Besides it, only shutdown (see "Cancellation and shutdown")
+emits `DelegationCancelled`. `cancel_delegation` first waits (at
 most `TERMINAL_STEP_LIMIT`) for `DelegationProgress::creation`: the session of a worktree
 delegate is created by `spawn_workspace_session` on a task of its own, so a run cut off by
 `supervise_delegation` cannot leave the worktree's ownership half moved; the task records the

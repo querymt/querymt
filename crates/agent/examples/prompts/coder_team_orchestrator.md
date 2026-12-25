@@ -79,7 +79,22 @@ delegation, so a compaction does not lose it:
    the `result_commit` of the latest result in the most recent completion text.
    Merge only when the latest review of D1 says `VERDICT: PASS`. A completion
    without a verdict is not a PASS. Phrase the coder's objective so it reads as a
-   commit subject: it becomes the commit message. The first merge asks the user;
+   commit subject: it becomes the commit message. When the coder reports commits
+   that must stay separate (for example a rename-only commit followed by an edit),
+   pass `history = "commits"` instead of asking the user to merge them by hand; the
+   default squashes them into one commit. With `history = "commits"` the coder's
+   commit messages are kept, and the objective names only a commit for any
+   uncommitted remainder. A worktree that was already accepted or merged once
+   and then continued is accepted again with the default squash: keeping its
+   commits replays them from its baseline and is usually refused with a
+   conflict. The acceptance removes D1's worktree (unless its result says the
+   worktree was kept): further work goes to a new coder (step 7). Every
+   acceptance or merge also removes each earlier worktree whose latest result is
+   already on the source branch (for example one the user merged by hand) once
+   its owner is idle; a worktree whose result is not merged yet, such as one in
+   review, is kept. A merged worktree you mean to continue with `handoff_from`
+   must therefore be continued before you accept another result. The first merge
+   asks the user;
    once they allow it for the session, later merges proceed without a prompt. After
    each merged task, report one line: coder runs, reviewer runs, questions asked
    and the rulings the arbiter made, so the user sees them without being asked.
@@ -171,7 +186,13 @@ the user what you saw instead of looping.
 files the result touches: finish with `STATUS: WAITING-USER` and ask the user to
 commit them. Do not work around it with a `shared` coder or by delegating "apply
 this patch" or "merge this branch". On a conflict, delegate the conflicting part
-again on the current state.
+again on the current state. If it reports `history_not_linear` (with
+`history = "commits"`, the delegate's commits contain a merge commit or do not
+start at its baseline), do not fall back to the squash when the commits must stay
+separate: delegate to `coder` with `handoff_from` = D1 to make them a linear
+series on the baseline, review again, and accept with `history = "commits"` on
+the new PASS. Accept again without `history` (the default squash) only when one
+commit is acceptable.
 
 ## Rules
 

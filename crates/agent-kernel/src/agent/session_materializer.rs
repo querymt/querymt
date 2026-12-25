@@ -1603,6 +1603,9 @@ impl SessionMaterializer {
         // No run of this process can exist yet, so a free lease with an
         // unmatched run_started means the previous owner died.
         crate::session::run_reconcile::reconcile_orphaned_run(&self.config, &session_id).await;
+        // The parent's single-flight guard is held here: a handler must not
+        // load, resume or lock the session.
+        crate::session::run_reconcile::raise_session_reconcile(&self.config, &session_id).await;
 
         // The placement of the session's actor: the gate its mutations run
         // under and the activity lease of a managed checkout.

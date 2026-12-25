@@ -585,6 +585,53 @@ See the [Hooks Guide](hooks.md) for JSON payloads, schemas, and output examples.
 | `Failed` | Delegate encountered an error |
 | `Cancelled` | Delegation was cancelled |
 
+### Delegations of an exited process
+
+A delegation that is `requested` or `running` while the process that ran it has
+exited would otherwise stay open forever. When a local parent session is loaded
+(a load snapshot, or the session's actor starting), each such delegation that no
+live process runs ends `failed`, with one `delegation_failed` event that says
+the process running the delegation exited. If the delegate ran in an isolated
+worktree that is still retained, the reason also names the worktree and the
+`handoff_from` id that continues it. A delegation counts as run when the loading
+process executes it; when a live process holds its delegation lease (the process
+that executes it takes the lease when it accepts the request and keeps it until
+the final status is written, so setup, result capture and a remote child are
+covered); or when the run lease of its child session or of its parent session is
+held. A delegation of a dead process therefore stays open while a run of its
+parent is live, and is closed by the next load after that. A delegation in a
+remote-hosted parent is left to its host. Two processes that load the session
+after the exit close the delegation once. Its child session is marked resolved,
+as for every other ending.
+
+The final status of a delegation and its terminal event are one database
+transaction, for every way a delegation can end, so neither is ever recorded
+without the other. The child session is resolved right after it, once. If the
+process is killed in that instant the child stays open; resolve it by hand. A
+load never resolves the child of a delegation that already ended, and the
+resolution of a closed delegation's child skips one you reopened meanwhile, so a
+child you reopened stays open. (A remote owner running an earlier version does
+not make that check.)
+
+**Upgrading.** Earlier versions wrote the status and the event separately. The
+upgrade of the session database records the missing event of each delegation
+that ended without one. Versions before the delegation lease take none; a load
+by this version leaves their delegations alone only while the parent's or the
+child's run is live. Stop older QueryMT processes that use the same session
+database before starting this one.
+
+Known window: only the time before the request is accepted, that is before the
+listener has checked that the request belongs to its profile and has taken the
+lease. A `requested` delegation whose parent's run has already ended, but whose
+request the listener has not accepted yet, can be closed by a load of the parent
+in another process.
+
+If the lease file cannot be taken because of an I/O error, also after a few
+attempts, the delegation ends `failed` with that error before it starts: run
+without its lease, it could be closed by a load in another process and its
+result lost. On a file system without file locks no process can take a lease, so
+delegations run without one and no load closes them.
+
 ## Verification
 
 ### Verification Types

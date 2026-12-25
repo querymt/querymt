@@ -29,9 +29,24 @@ pub struct SessionLifecyclePatch {
         deserialize_with = "deserialize_patch_bool"
     )]
     pub archived: Option<bool>,
+    /// Leaves `resolved: true` out for a session that was explicitly reopened
+    /// (stored as neither resolved nor archived). For a resolution that may
+    /// arrive late: the owner checks it in the same write, so it never undoes
+    /// a newer reopen. An owner of an earlier version ignores it.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub unless_reopened: bool,
 }
 
 impl SessionLifecyclePatch {
+    /// The flags to set; `None` leaves one as it is.
+    pub fn new(resolved: Option<bool>, archived: Option<bool>) -> Self {
+        Self {
+            resolved,
+            archived,
+            unless_reopened: false,
+        }
+    }
+
     /// Reject empty patches so every accepted update is explicit.
     pub fn validate(&self) -> SessionResult<()> {
         if self.resolved.is_none() && self.archived.is_none() {

@@ -722,6 +722,7 @@ async fn acp_pinned_filter_composes_before_paging_and_hydrates_local_pin_metadat
     let lifecycle = crate::session::lifecycle::SessionLifecyclePatch {
         resolved: Some(true),
         archived: Some(true),
+        ..Default::default()
     };
     for session_id in [
         oldest.public_id.as_str(),
