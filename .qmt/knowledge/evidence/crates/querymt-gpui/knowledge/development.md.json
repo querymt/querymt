@@ -31,7 +31,7 @@
         "crates/querymt-gpui/Cargo.toml": "sha256-v1:d55354b123f465699345256e4237edc768021dc553db6512b9cf7cedb2ae2735",
         "crates/querymt-gpui/web/build.sh": "sha256-v1:058b245cb745e09b2b8f815335ffae02dafea9fcd93affbb87ec0b24b884d80b"
       },
-      "text": "sha256-v1:9e62ee60c9828d20ce15b54a955e0c40aa18b4944c208d380853d870471ffe7d"
+      "text": "sha256-v1:a82ff491c8016cc8ea96b20ea48c8dd01f107b5f35e7495f38e90966f1e05326"
     },
     "section:[\"Building, testing and changing querymt-gpui\",\"Filming demo clips\",\"Clicks that do not zoom\"]": {
       "dependencies": {

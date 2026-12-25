@@ -147,7 +147,7 @@ D4 of `finish-gpui-restructure`):
 | `MeshUi` (`mesh`) | `ui/mesh/state.rs` | Invite and Join dialogs (`invite_*`, `join_input`), connection details, `SharingPage`, the restart confirmation (native) and `MeshAction` |
 | `PaletteUi` (`palette_ui`) | `ui/keys/palette.rs` | the command list state, open flag, mode, row to highlight, the targets last drawn |
 | `StartUi` (`start`) | `ui/start/state.rs` | workspace and prompt fields, options panel flag, attachments, launch progress and task, a pending open, the workspace field |
-| `OptionSelect` (`start.select`) | `ui/profile_select.rs` | the open Profile or Target select, its search, cursor, scroll and menu bounds |
+| `OptionSelect` (`start.select`) | `ui/profile_select.rs` | the open Profile or Target select, its search, cursor, scroll and menu bounds; `disabled` items (a target without sessions) are greyed, last, and skipped by mouse and keyboard |
 
 Rules:
 
@@ -277,10 +277,10 @@ the command palette only. Attached servers belong to the session, not the messag
 are not drawn between the prompt and the attachments: `mcp_composer::servers_button` is one
 toolbar button next to Options (the MCP mark, `kit::mcp_icon`, served by `AppAssets` at
 `MCP_ICON_PATH`; the count; a warning dot on a problem, a spinner while one connects; each
-server's state in the tooltip) that opens the servers dialog. A compact pane puts it in its
-one-line row after the mode name, so the quick panel's chats have it too. Only a change that
-needs an answer (the agent's error, a held change) is a line above the toolbar
-(`mcp_composer::notice_row`). The Start page's target is
+server's state in the tooltip) that opens the servers dialog. A last change that failed and a
+change that waits for the user's answer (held) are problems of the button too, also while
+nothing is attached; the dialog says why, or asks. A compact pane puts it in its
+one-line row after the mode name, so the quick panel's chats have it too. The Start page's target is
 `McpTarget::Launch(agent)` (the next session's servers), a pane's is `McpTarget::Session`.
 The section and the button are hidden on the web build and for agents without
 `session_mcp_replace`. The transcript's MCP notice (`SessionPane::mcp_notice`, `session_view/chrome.rs`) skips servers that
@@ -735,8 +735,8 @@ The bar and its state live on `SessionPane` (`items.find: Option<FindBar>`, in `
 
 - **Recipes in the model picker** (`src/ui/model_picker/recipes.rs`, `src/store/recipes.rs`):
   everything is gated on `AgentsStore::supports_recipes` (`querymt/recipes/preview` in
-  `querymt/capabilities`); without it the picker is as before (no "Recipes" group, no
-  "Untuned" mark, a pasted URL is search text).
+  `querymt/capabilities`); without it cached files have no "No recipe" mark
+  and a pasted URL is search text.
   - Store: `Model::recipe()` (`RecipeInfo`, parsed from `raw["recipe"]`: `provider_type`,
     `support` (`supported` / `unsupported` / `unknown`), `support_reason` and `pin`
     (`RecipePin { artifact, signer, trusted }`)), `Model::default_recipe()`,
@@ -761,34 +761,43 @@ The bar and its state live on `SessionPane` (`items.find: Option<FindBar>`, in `
     highlight (arrow keys or mouse), a new search or closing drops it. `connect` and `disconnect` reset `RecipeState`: the new connection's model
     list says what still downloads. `take_recipe_notices` is drained by `QmtApp`'s store
     observer, which shows a notification only when the picker is closed.
-  - Picker: `Kind::Recipes` is the "Recipes" group (ready first, then not-downloaded ones whose
-    fit is not `no`; all fits while searching, matched by title, id, variant name, `model_file`
-    and `model_repo`). A recipe and its variants are one row per provider and node, also in
-    Recent and in search (`RecipeGroup`): the row stands for one entry (`row_entry`: the chosen
-    one, else the first entry its provider supports, the recipe as written before its variants,
+  - Picker: a recipe is listed under "This machine" when its files are on the disk, else under
+    "Download" (`model_sources`, below); the search matches it by title, id, variant name,
+    `model_file` and `model_repo`. A recipe and its variants are one row per provider and node, also in
+    Recent and in search (`RecipeGroup`): the row stands for one entry (`row_entry`: the first
+    of `preferred_entries` it has (one the user marked, the chosen one, the pending pick's), else the first entry its provider supports, the recipe as written before its variants,
     else the first; in search the best match, except that a match of the recipe as written
-    shows the row's usual entry), so highlight and Enter work on an ordinary model key. `variant_buttons` draws a
-    segment per entry, marked for a variant row or the chosen model; more than four variants
-    end in "N more…", which opens the details (the quick panel's sheet shows them all). A cached file whose
+    shows the row's usual entry), so highlight and Enter work on an ordinary model key. `options.rs` has the
+    row's options: `option_button` names the entry the row stands for and opens the menu
+    (`OptionMenu`, drawn in place with `deferred` and `anchored`, not a kit menu: the keyboard
+    stays in the search field, whose captured Right, Up, Down, Enter, Left and Escape drive it;
+    Tab closes it, and `rows` drops it when its row is no longer listed).
+    `choose_option`: on the disk it is used (`use_model`, which leaves the picker open for
+    another option of the model in use); else `mark_option` only makes the row stand for it
+    (`RecipeUi::marked`, cleared with the picker) and, while the recipe downloads for this
+    target, changes the pending pick's key (`change_pending_pick`): variants share the files,
+    `recipes/download` takes the recipe's id. The sentences are `OptionSettings::sentence`
+    (`recipe_settings.rs`), read when the menu opens. A cached file whose
     `default_recipe` is listed has no row, in the Recent group either (unless it is the current
-    model); one without gets the "Untuned" mark, only when its entry has `takes_recipes`
+    model); one without gets the "No recipe" mark, only when its entry has `takes_recipes`
     (a file under another engine has none).
     A recipe listed under more than one provider has one row per provider, each with the
     provider's name as a tag (`RowFacts::provider`); with one provider the row shows no name.
     A row whose `support` is `unsupported` says "Not supported: <reason>", is listed after the
-    other rows of the group, and has no action: `activate_recipe` returns before anything is
-    sent and the action line reads the reason. A row with an untrusted `pin` has a "Pinned
-    provider" badge.
-    Enter or a click on a recipe row (`activate_recipe`): pick when ready, start the download
-    when missing or failed, nothing while downloading or while another recipe downloads. A
+    other recipes of its source, and has no action: `activate_recipe` returns before anything is
+    sent and the action line reads the reason. A row with an untrusted `pin` has a
+    shield mark. What a row says is `row_facts`: the title, one line in words and the state.
+    Enter on a recipe row or its download button (`activate_recipe`): pick when ready, start
+    the download when missing or failed, nothing while downloading or while another recipe
+    downloads. A click on the row picks what is ready and never downloads (`click_recipe`). A
     peer's recipe is picked when `pickable_entry` allows it (ready, supported) and does nothing
     otherwise: nothing is downloaded, trusted or cancelled on another node. On a
     row with an untrusted pin Enter first calls `querymt/recipes/trustProvider` (`ask_trust`);
     when the agent trusts it, `act_on_recipe` follows with the row as trusted.
     Cmd/Ctrl+Backspace is captured as the search field's `DeleteToBeginningOfLine` /
     `DeleteToPreviousWordStart` action and cancels the highlighted download; the row has a
-    "Cancel" button. Row problems are words: "Download failed: <cause>", "Needs 15 GB free; 4 GB
-    available", "<recipe> is downloading".
+    "Cancel" button. Row problems are words: "Download failed" and the cause, "No disk space" and what is
+    needed, "<recipe> is downloading".
   - States of `RecipeUi`: `preview` (`Reading` / `Failed` / `Ready`; a pasted `https://` or
     `qmt://recipe/` text, read after 300 ms, one request at a time, an older answer dropped; a
     saved unchanged recipe is shown as its row; Enter adds then acts on the row; `preview_seq` is
@@ -798,13 +807,8 @@ The bar and its state live on `SessionPane` (`items.find: Option<FindBar>`, in `
      the search; a successful late add leaves a still-shown preview's Add usable again
      (`adding` cleared), and a failed late add after a target change is shown as the
      preview's failure instead of being dropped) and `details`
-    (`Loading` / `Failed` / `Ready` / `Peer`; `Peer` lists a peer recipe's variants by name from
-    the model list, asking the agent for nothing; Cmd/Ctrl+I or the row's button; main window only,
-    `details_allowed` is set by the card frame; the recipe and its variants are rows for Up/Down
-    and Enter; the highlighted row is the variant's id (`Details::variant`, `None`: the recipe as
-    written), not a position, so a list that changes under the details cannot move it, and
-    Up/Down from a variant that is gone go back to the recipe itself (`details_variants` takes
-    the rows from the document once read, else from the model list); `Details::seq` counts the
+    (`Loading` / `Failed` / `Ready`; "About this recipe", Cmd/Ctrl+I or the row's button; main
+    window only, `is_dialog`; not for a peer's recipe; facts only, Up and Down scroll; `Details::seq` counts the
     openings of the details (`RecipeUi::details_seq`), and an answer to a request of another
     opening, `Remove` included, does not change them (`details_opened_as`), though a removal
     still reloads the list; "Copy link", "Copy as TOML", "Remove" with an in-place confirmation for saved
@@ -826,7 +830,7 @@ The bar and its state live on `SessionPane` (`items.find: Option<FindBar>`, in `
     choosing; with a `problem` and no targets Enter does nothing.
     `close()` leaves the question, then the details first (Escape), then closes the picker.
 
-- **Model picker** (`src/ui/model_picker.rs`; its rows and sections are in `model_picker/rows.rs`, recipe rows, previews and pinned builds in `recipes.rs`, recipe details in `details.rs`, the search line and listing errors in `search.rs`, the card and the reasoning footer in `card.rs`): one `ModelPicker` entity for the main
+- **Model picker** (`src/ui/model_picker.rs`; its groups and rows are in `model_picker/rows.rs`, recipe rows, previews and pinned builds in `recipes.rs`, recipe details in `details.rs`, the search line and listing errors in `search.rs`, the column of sources in `column.rs`, the dialog, the sheet and the effort line in `card.rs`): one `ModelPicker` entity for the main
   window and the quick panel. Every pick emits `ModelPickerEvent::Picked { key }`. For
   `Target::Session` the picker has already set the session's model; for
   `Target::Launch { agent, local, mode }` the event is all that happens and the caller decides
@@ -836,10 +840,43 @@ The bar and its state live on `SessionPane` (`items.find: Option<FindBar>`, in `
   (`launch_model(agent, mode)`). A pick with `Target::Session` goes through
   `AgentsStore::set_session_option`, which calls `note_pick` with the session's mode; the
   session remembers it for that mode once the agent confirms it.
-  - *Recent group* (no search): `sections` lists the current model, then the delegate's
-    override or `AgentsStore::recent_models(agent)` (the five last picks, from every surface),
-    de-duplicated, five rows at most, headed `Recent`. A listed model is not repeated under
-    its provider (`Kind::{Recent, Provider, Flat}`). No row names a mode.
+  - *Sources* (`src/store/model_sources.rs`): `AgentsStore::model_source` says where a model
+    is listed: `Source::Provider` (the agent's own), `Here` (cached files, recipes on the
+    disk), `Node` (a mesh peer, everything it serves) or `Download` (recipes to download),
+    and whether it is listed apart there: a missing recipe with fit `no`, a peer's recipe that
+    is not on its disk (a download that runs or failed never is). `models_by_source` groups
+    in the order of that list, `sort_for_sources` orders a source's models.
+  - *Groups* (`ModelPicker::groups`, no search): "Recent" (`recent_rows`: the current model,
+    then the delegate's override or `AgentsStore::recent_models(agent)`, the last picks from
+    every surface; de-duplicated, `RECENT_MODELS` (ten) rows at most), then a group per
+    source, cut at `GROUP_ROW_LIMIT`. A recent model is not repeated under its source. No row
+    names a mode. What a source lists apart is a `Kind::Apart` group: its first row
+    (`apart_row`, a `Pickable` with `apart`) shows and hides the others (`toggle_apart`;
+    `apart_toggled` holds the sources that differ from the default, closed without a search,
+    open with one, and is cleared with the search).
+  - *Column* (`column.rs`, only the main window's dialog: `has_column`, `is_dialog` is set by
+    the frame): `source_lines` has "Recent" and a line per source with its count, plus a
+    provider that could not be listed; `source` is the one shown (`None`: "Recent", so on
+    every opening). `groups` then returns that source alone, without a heading and cut at
+    `SOURCE_ROW_LIMIT` (never the current model), its recent models included. While searching
+    the first line is "All matches", the lines count matches and `narrowed` filters; it falls
+    back to all when the source has no match and is cleared with the search. `step_source` is
+    Tab / Shift+Tab, captured in the search field as `IndentInline` / `OutdentInline`
+    (`next_source`); without the column (the quick panel) `jump_source` moves the highlight to the
+    next group. Setup and the delegate dialog do not `open` the picker and keep Tab for the focus. The usage
+    of the agent's accounts is on the lines, not on rows, and `source_note` says it in words over the
+    list. With fewer than `FEW_RECENT` recent models `ready_models` fills the list
+    (`Kind::AlsoReady`). `show_wanted` shows the source of a recipe just added, and
+    of the highlighted one when its download ended.
+  - *Effort without effect* (`src/store/recipe_settings.rs`): `AgentsStore::effort_unused(agent,
+    model)` is the reason when the settings of a llama.cpp recipe of this machine (`sets`, a
+    variant's over them, from `querymt/recipes/get`) have `enable_thinking = false`; `None` also
+    when that is not known. `model_picker::effort_unused` asks for the settings too, once per
+    recipe and connection (`RecipeState::settings`). The effort line, the delegate dialog, the
+    quick panel's two labels and Cmd/Ctrl+T (`SessionPane::cycle_reasoning`, Start) are inert
+    then; nothing changes the effort that was chosen.
+  - *Cost*: `groups` reads and ranks every entry, so a frame calls it as rarely as it can
+    (`card` counts the lines once). There is no virtual list; the limits keep it short.
   - *Highlight* is a selection key (`cursor: RefCell<Option<String>>`), resolved against
     `pickable()` at every use, so a refresh or a node leaving cannot move it. `rows()` pins
     the key it draws the highlight on (the default too), so a reordered list or a model
@@ -851,17 +888,18 @@ The bar and its state live on `SessionPane` (`items.find: Option<FindBar>`, in `
     opening) and a search change clear the key and set `reveal_cursor`, which the next `rows()` turns into a scroll to the default row; so does a highlighted model leaving the list.
     `rows()` builds the groups once per frame and derives `pickable` and the cursor from
     that copy (`pickable_of`).
-  - *Search* is one `Kind::Flat` section with no heading and the provider on each row, in
-    `rank_tiered` order (match quality, ties in catalog order). Nothing recent is scored up.
+  - *Search* covers all sources: `Kind::Ready` ("Ready to use") and `Kind::ToDownload`, each
+    in `rank_tiered` order (match quality, ties in catalog order), the one with the best score
+    first ("Ready to use" on a tie), then what is listed apart. Nothing recent is scored up.
   - *Usage*: the launch's placement (`local`) determines whether the agent's mesh usage
     applies. The picker shows remote host and provider-wide grant usage once per provider
-    and peer, on the provider heading, and model-specific quotas on their rows. Where no
-    heading shows the provider (Recent absorbed the whole group, or the flat search list),
-    its first matching row shows the shared usage instead. Visible surfaces request these
+    and peer, on the first row of that provider, and model-specific quotas on their rows. The
+    agent's own account is on its provider's heading, or on the provider's first row where no
+    heading shows it. Visible surfaces request these
     reads after rendering. One wakeup per agent tracks the earliest reset, expiry or retry,
     rather than notifying the whole store every second.
 - **Models per mode** (`src/store/prefs.rs`, `src/store/models.rs`): `Prefs::mode_picks` (agent -> mode -> selection key
-  of the model last picked in that mode). `recent_models` (five picks per agent, newest
+  of the model last picked in that mode). `recent_models` (ten picks per agent, newest
   first) and `launch_models` (the model last chosen for new sessions; the fallback for a mode
   without a pick, and what setup's Model check reads) keep their meaning.
   `AgentsStore::note_pick(agent, mode: Option<&str>, key)` is the one writer of the first
@@ -900,8 +938,8 @@ The bar and its state live on `SessionPane` (`items.find: Option<FindBar>`, in `
   `set_session_option` for `model`) is busy while the mode option is pending
   (`SessionView::mode_change_pending`), so a pick always belongs to the confirmed mode. A
   mode change during a running turn sends the same requests as an idle one.
-  `PickerFrame::Card` (the main window's modal) has the title, reasoning footer, close
-  button and Done; `PickerFrame::Sheet` (the quick panel) is the search row and the list.
+  `PickerFrame::Card` (the main window's dialog) has the title with the model chosen now,
+  the column, the effort line, what Enter does (`enter_hint`), close button and Done; `PickerFrame::Sheet` (the quick panel) is the search row and the list.
   In a compact `SessionPane` the model and effort are the panel header's text and the mode
   is the composer's name (`SessionPane::run_labels`, `mode_name`), not chips.
 - **Badges** (`src/ui/kit.rs`): `badged` puts one tag (`badge_tag`) at the right of a
@@ -1080,7 +1118,7 @@ Settings > Appearance (font pickers, size inputs, presets).
 | `../src/ui/selectable.rs` | Selectable card text: `block` (one selection participant per card) and the `text`/`styled` runs inside it. |
 | `../src/ui/turn_diff.rs` | The turn changes panel: frame, resize separator (`separator`, shared with the sidebar), header (counts, layout toggle, fold all, close), `TurnDiffView`; its viewer is at the code size (`CODE_PX`) under `PinRem`. |
 | `../src/session/patch.rs` | `TurnPatch`: patch text per changed file (`diffy`), anchors, unanchored marker, composition of successive edits. |
-| `../src/ui/sidebar.rs` | Session tabs in the sidebar: order, drag, context menu (including **Edit title** for supported local sessions), attention dots, the machine of a remote session next to its workspace (`place`); its width (`sync_sidebar_width` once per frame, `max_sidebar_width` keeps room for the chat and an open turn diff, the saved width stays), changed with the separator (double click: default) or Cmd/Ctrl+Shift+B; an open-session row is findable by `open-session|<session id>` in test builds (the film harness). |
+| `../src/ui/sidebar.rs` | Session tabs in the sidebar: order, drag, context menu (including **Edit title** for supported local sessions), attention dots, the mark of a fork or worktree session (`child_mark`, shared with the Sessions page), the machine of a remote session next to its workspace (`place`); its width (`sync_sidebar_width` once per frame, `max_sidebar_width` keeps room for the chat and an open turn diff, the saved width stays), changed with the separator (double click: default) or Cmd/Ctrl+Shift+B; an open-session row is findable by `open-session|<session id>` in test builds (the film harness). |
 | `../src/ui/sessions/state.rs` | `SessionsUi`: the Sessions page state (search, filters, groups, list, delete confirmation); `sessions/regions.rs` is `render_sessions` by region. |
 | `../src/ui/settings/state.rs` | `SettingsUi`: the Settings page state; `settings/providers.rs` is the Providers section by card and region. |
 | `../src/ui/agents/state.rs` | `AgentsUi` and `AgentDialog`; `agents/row.rs` is one agent row, `agents/details.rs` the details sheet, and `agents.rs` the page and the modal overlays. |
@@ -1091,11 +1129,13 @@ Settings > Appearance (font pickers, size inputs, presets).
 | `../src/ui/inbox.rs` | Permission and elicitation cards (Inbox page and inline), an elicitation's "Copy question" button, the stepped question card (`step_bar`, `RequestCards::steps`; `inbox_step_for_test` for the film harness); a permission's command summary fill (`summary_fill`). Its card tests are in `inbox/stepper_tests.rs`. |
 | `../src/ui/segment_bar.rs` | The segmented progress bar (one capsule cut into sections, rounded at its two ends) shared by the quick panel's session bars and the stepped question card. |
 | `../src/store/request_help.rs` | `request_text`: an elicitation as plain text (title, detail, fields with what they take, options; a detail or description repeating already-shown text is left out), what its card's Copy puts on the clipboard. |
-| `../src/ui/model_picker.rs` | Shared model picker: "Recent", provider groups, flat search by match quality, the highlight (kept on its model, revealed when it returns), reasoning effort. |
-| `../src/ui/model_picker/rows.rs` | The picker's sections and rows: `sections`, `rows`, `model_row` (a listbox option named by the model's label, found by `role:listboxoption label:"..."`; a recipe row in `recipes.rs` the same by its title), the sticky heading, `pinned_list`. A Recent recipe row stands for the group's `row_entry`, as in the Recipes group, not for the variant picked when it became recent. |
-| `../src/ui/model_picker/details.rs` | A recipe's details in place of the list: the recipe and its variants as rows (`VariantRow`, the highlight kept by variant id), the document's facts and "Remove"; a peer's recipe lists its variants only. |
+| `../src/ui/model_picker.rs` | Shared model picker: "Recent", the sources, search by match quality, the highlight (kept on its model, revealed when it returns), reasoning effort. |
+| `../src/ui/model_picker/rows.rs` | The picker's groups and rows: `matches`, `recent_rows`, `groups`, `rows`, `model_row` (a listbox option named by the model's label, found by `role:listboxoption label:"..."`; a recipe row in `recipes.rs` the same by its title), the sticky heading, `pinned_list`. A Recent recipe row stands for the group's `row_entry`, as in its source, not for the variant picked when it became recent. |
+| `../src/ui/model_picker/details.rs` | "About this recipe" in place of the list: the document's facts, copying it and "Remove". |
+| `../src/ui/model_picker/options.rs` | The options of a recipe on its row: the button, the menu and its keys, using or marking an option. |
 | `../src/ui/model_picker/search.rs` | The picker's search line (its input is labelled `Search models`) and the listing errors under it. |
-| `../src/ui/model_picker/card.rs` | The picker's card, with the reasoning-effort footer. |
+| `../src/ui/model_picker/card.rs` | The main window's dialog (title, effort line, what Enter does) and the quick panel's sheet. |
+| `../src/ui/model_picker/column.rs` | The dialog's column of sources: its lines and counts, choosing one, narrowing a search. |
 | `../src/ui/mesh_sharing.rs` | The Sharing page's shared row helpers and constants; its parts are the modules below. |
 | `../src/ui/mesh_sharing/state.rs` | `SharingPage` (drafts, busy writes, errors, the open machine) and the writes it starts. |
 | `../src/ui/mesh_sharing/machines.rs` | The machine list rows and the machine dialog. |
@@ -1105,8 +1145,8 @@ Settings > Appearance (font pickers, size inputs, presets).
 | `../src/ui/mode_follow_tests.rs` | Tests: a session's model follows its mode (change `gpui-mode-models`): the mode's model, a mode without one, round trips (also before a model change is confirmed), quick and failed mode changes, a mode change reported by the agent, a pick during a mode change (busy) and one during a running turn. |
 | `../src/ui/keys.rs` | Key bindings (shared with the quick panel's root), `on_shortcuts`, the sidebar-session shortcuts and the composer's `AlternateSend`. |
 | `../src/ui/keys/palette.rs` | The palette (session, command and slash scopes): `PaletteUi` (its state), `PaletteTarget`, `Scope`, the groups and rows, theme preview, and its overlay. |
-| `../src/ui/mcp_composer.rs` | `McpHost`, the `+` menu's MCP section, the composer's MCP servers button (findable by id) and the notice line, with a held change's Replace / Keep theirs. |
-| `../src/ui/mcp_servers.rs` | MCP server picker (a row is a listbox option named by the server, `role:listboxoption label:docs`; its Done button is findable by id), add/edit dialog, replace confirmation, saved-server rows. |
+| `../src/ui/mcp_composer.rs` | `McpHost`, the `+` menu's MCP section and the composer's MCP servers button (findable by id). |
+| `../src/ui/mcp_servers.rs` | MCP server picker (a row is a listbox option named by the server, `role:listboxoption label:docs`; its Done button is findable by id), the question about a change that removes another app's servers, add/edit dialog, saved-server rows. |
 | `../src/ui/session_tools.rs` | A session's tools dialog (`querymt/session/tools`). |
 | `../src/ui/connectors.rs` | Settings → Connectors: saved MCP servers and the agent's OAuth connectors. |
 | `../src/ui/nav.rs` | `Route` and its URL paths, `initial_route` (URL, or `QMT_SESSION` / `--page` / `QMT_PAGE`), back/forward `History`, browser history, F5 refresh; `Nav::shown` (sessions shown, latest first). |

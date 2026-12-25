@@ -122,6 +122,48 @@ impl AgentsStore {
         rt.connection.tasks.push(task);
     }
 
+    /// Ask for the folder of the loaded session `key`, when neither who opened
+    /// it nor its load named one.
+    pub(super) fn look_up_folder(&mut self, key: &SessionKey, cx: &mut Context<Self>) {
+        use querymt_agent_session_core::reference::{LOOKUP_METHOD, LookupResponse, LookupResult};
+        let unknown = |view: &SessionView| view.cwd.is_empty() && view.error.is_none();
+        if self.with_session(key, cx, unknown) != Some(true) {
+            return;
+        }
+        let Some(session) = self.live_session(key) else {
+            return;
+        };
+        let Some(rpc) = self
+            .runtime(key.agent.as_str())
+            .filter(|rt| rt.supports_method(LOOKUP_METHOD))
+            .and_then(|rt| rt.connection.rpc.clone())
+        else {
+            return;
+        };
+        let request = rpc.request(
+            "_querymt/session/lookup",
+            json!({ "sessionIds": [key.session.as_str()] }),
+        );
+        let session = session.downgrade();
+        cx.spawn(async move |_, cx| {
+            let found = request
+                .await
+                .ok()
+                .and_then(|value| serde_json::from_value::<LookupResponse>(value).ok())
+                .and_then(|response| response.sessions.into_iter().next());
+            let Some(LookupResult::Found { metadata, .. }) = found.map(|entry| entry.result) else {
+                return;
+            };
+            let _ = session.update(cx, |o, cx| {
+                if let Some(cwd) = metadata.cwd.filter(|_| o.view.cwd.is_empty()) {
+                    o.view.cwd = cwd;
+                    cx.notify();
+                }
+            });
+        })
+        .detach();
+    }
+
     /// Runtime of `id` if `generation` is still the current connection.
     pub(crate) fn known_reference_pin(&self, summary: &SessionSummary) -> Option<bool> {
         // Mesh pins live on the owning node, not in the viewer's catalog.

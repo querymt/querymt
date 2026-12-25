@@ -11,7 +11,11 @@ pub use querymt_agent_core::dotagents_tasks::{
 };
 #[cfg(any(test, feature = "test-support"))]
 #[expect(clippy::allow_attributes, reason = "fires in some build configs only")]
-#[allow(unused_imports, reason = "unused in some build configs")]
+#[allow(
+    clippy::useless_attribute,
+    unused_imports,
+    reason = "unused in some build configs"
+)]
 pub(crate) use querymt_agent_sqlite::repo_dotagents_tasks::SqliteDotagentsTaskStateRepository;
 use sha2::{Digest, Sha256};
 use std::collections::BTreeSet;

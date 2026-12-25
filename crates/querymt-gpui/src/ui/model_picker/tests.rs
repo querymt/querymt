@@ -55,6 +55,10 @@ fn rig_with(
             app.go(page, cx);
             app.aim_model_picker(cx);
             app.open_model_picker(window, cx);
+            // The list setup, the delegate dialog and the quick panel show; the column has
+            // tests of its own.
+            app.model_picker
+                .update(cx, |p, _| p.one_list_for_test = true);
         });
         window.render_frame(cx);
     })
@@ -125,6 +129,18 @@ fn highlighted(cx: &mut TestAppContext, rig: &Rig) -> String {
         let at = picker.cursor_at(&pickable, cx);
         pickable[at].key.clone()
     })
+}
+
+/// Close the picker and open it again.
+fn open_again(cx: &mut TestAppContext, rig: &Rig) {
+    cx.update_window(rig.handle, |_, window, cx| {
+        rig.app.update(cx, |app, cx| {
+            app.model_picker.update(cx, |picker, cx| picker.close(cx));
+            app.open_model_picker(window, cx);
+        });
+        window.render_frame(cx);
+    })
+    .unwrap();
 }
 
 fn is_open(cx: &mut TestAppContext, rig: &Rig) -> bool {
@@ -266,8 +282,7 @@ fn within_a_provider_the_better_name_leads(cx: &mut TestAppContext) {
         at("openrouter/anthropic/claude-opus-4") < at("openrouter/thinkingmachines/inkling-2-mini"),
         "{found:?}"
     );
-    // One list: no group headings while searching.
-    assert_eq!(headings(cx, &rig), [String::new()]);
+    assert_eq!(headings(cx, &rig), ["Ready to use"]);
 }
 
 #[gpui_kit::test]
@@ -340,48 +355,45 @@ fn hidden_rows_are_not_reachable(cx: &mut TestAppContext) {
 /// headings: the shared budget goes on the provider's first row.
 /// Launching on another node: that node pays, so neither shows this
 /// machine's budget.
+/// Another machine's group holds several providers: what a provider's models share is on
+/// its first row, wherever that is listed; the other rows have only their own quotas.
 #[gpui_kit::test]
-fn remote_usage_sits_on_the_provider_unless_set_per_model(cx: &mut TestAppContext) {
-    const HEADING: &str = "remote-heading-usage:provider \u{b7} \
-        inference-gpu-worker-07.eu-central-1.research.example.test:meter";
-    const SHOWN: [&str; 2] = [
+fn remote_usage_sits_on_the_providers_first_row(cx: &mut TestAppContext) {
+    const SHOWN: [&str; 3] = [
         "remote-usage:provider/model-0:meter",
-        "remote-usage:provider/model-2:blocked",
-    ];
-    const HIDDEN: [&str; 3] = [
         "remote-usage:provider/model-1:meter",
-        "remote-usage:provider/model-1:blocked",
-        "remote-usage:provider/model-2:meter",
+        "remote-usage:provider/model-2:blocked",
     ];
     let rig = rig(cx, 0, Page::Start, |s| {
         crate::store::remote_usage::fixtures::seed(s, "test-agent", crate::util::now_ms())
     });
-    let shown = |cx: &mut TestAppContext, selector: &'static str| {
-        VisualTestContext::from_window(rig.handle, cx)
-            .debug_bounds(selector)
-            .is_some()
+    let shown = |cx: &mut TestAppContext| {
+        let mut visual = VisualTestContext::from_window(rig.handle, cx);
+        SHOWN.map(|selector| visual.debug_bounds(selector).is_some())
     };
-    assert!(shown(cx, HEADING), "the provider heading carries it");
-    for selector in SHOWN {
-        assert!(shown(cx, selector), "{selector}");
-    }
-    for selector in HIDDEN {
-        assert!(!shown(cx, selector), "{selector}");
-    }
+    assert_eq!(shown(cx), [true, false, true]);
 
-    // Searching: no heading, so the provider's first row carries what
-    // the heading did; the other rows keep only their own quotas.
+    // `model-1` has no quota of its own, but leads the matches.
     search(cx, &rig, "provider/model");
-    assert!(!shown(cx, HEADING), "the search list has no headings");
-    let first = listed(cx, &rig)[0].clone();
-    assert_eq!(first, "provider/model-1");
-    for selector in SHOWN {
-        assert!(shown(cx, selector), "{selector}");
-    }
-    assert!(shown(cx, "remote-usage:provider/model-1:meter"));
-    for selector in &HIDDEN[1..] {
-        assert!(!shown(cx, selector), "{selector}");
-    }
+    assert_eq!(listed(cx, &rig)[0], "provider/model-1");
+    assert_eq!(shown(cx), [true; 3]);
+
+    // The first of the recent rows carries it too.
+    search(cx, &rig, "");
+    let store = rig.app.read_with(cx, |app, _| app.store.clone());
+    cx.update_window(rig.handle, |_, window, cx| {
+        store.update(cx, |s, cx| {
+            let key = |m: &crate::store::Model| (m.model == "model-1").then(|| m.key());
+            let key = s.models("test-agent").iter().find_map(key).unwrap();
+            s.prefs_mut()
+                .recent_models
+                .insert("test-agent".into(), vec![key]);
+            cx.notify();
+        });
+        window.render_frame(cx);
+    })
+    .unwrap();
+    assert_eq!(shown(cx), [true; 3]);
 
     cx.update_window(rig.handle, |_, window, cx| {
         rig.app.update(cx, |app, cx| {
@@ -395,51 +407,7 @@ fn remote_usage_sits_on_the_provider_unless_set_per_model(cx: &mut TestAppContex
     .unwrap();
     search(cx, &rig, "provider/model");
     assert_eq!(listed(cx, &rig).len(), 3, "the rows are still listed");
-    for selector in SHOWN {
-        assert!(!shown(cx, selector), "{selector} while another node pays");
-    }
-}
-
-#[gpui_kit::test]
-fn recent_keeps_one_shared_budget_when_the_provider_heading_is_gone(cx: &mut TestAppContext) {
-    let rig = rig(cx, 0, Page::Start, |s| {
-        crate::store::remote_usage::fixtures::seed(s, "test-agent", crate::util::now_ms());
-    });
-    let store = rig.app.read_with(cx, |app, _| app.store.clone());
-    let recent = store.read_with(cx, |store, _| {
-        let models = store.models("test-agent");
-        ["model-1", "model-0", "model-2"]
-            .map(|id| models.iter().find(|m| m.model == id).unwrap().key())
-    });
-    let set_recent = |cx: &mut TestAppContext, count| {
-        cx.update_window(rig.handle, |_, window, cx| {
-            store.update(cx, |s, cx| {
-                s.prefs_mut()
-                    .recent_models
-                    .insert("test-agent".into(), recent[..count].to_vec());
-                cx.notify();
-            });
-            window.render_frame(cx);
-        })
-        .unwrap();
-    };
-    const SHARED: &str = "remote-usage:provider/model-1:meter";
-    const HEADING: &str = "remote-heading-usage:provider \u{b7} \
-        inference-gpu-worker-07.eu-central-1.research.example.test:meter";
-    set_recent(cx, 1);
-    let mut visual = VisualTestContext::from_window(rig.handle, cx);
-    assert!(visual.debug_bounds(HEADING).is_some());
-    assert!(visual.debug_bounds(SHARED).is_none());
-
-    set_recent(cx, 3);
-    let mut visual = VisualTestContext::from_window(rig.handle, cx);
-    assert!(visual.debug_bounds(HEADING).is_none());
-    assert!(visual.debug_bounds(SHARED).is_some());
-    assert!(
-        visual
-            .debug_bounds("remote-usage:provider/model-2:blocked")
-            .is_some()
-    );
+    assert_eq!(shown(cx), [false; 3], "another node pays");
 }
 
 #[gpui_kit::test]
@@ -450,8 +418,8 @@ fn local_account_usage_moves_from_heading_to_first_recent_row(cx: &mut TestAppCo
     const FIRST: &str = "anthropic/claude-sonnet-4-5";
     const SECOND: &str = "anthropic/claude-haiku-4-5";
     const HEADING: &str = "model-usage:anthropic";
-    const FIRST_ROW: &str = "model-usage:Recent:anthropic/claude-sonnet-4-5";
-    const SECOND_ROW: &str = "model-usage:Recent:anthropic/claude-haiku-4-5";
+    const FIRST_ROW: &str = "model-usage:anthropic/claude-sonnet-4-5";
+    const SECOND_ROW: &str = "model-usage:anthropic/claude-haiku-4-5";
     let rig = rig(cx, 0, Page::Start, |store| {
         let mut account = ProviderAccount::new();
         account.push_limit(UsageLimit::new("weekly", 100.));
@@ -509,14 +477,11 @@ fn a_nameless_node_shows_its_short_peer_id(cx: &mut TestAppContext) {
     });
     let heads = headings(cx, &rig);
     assert!(
-        heads.contains(&"codex · 12D3KooWAbCd\u{2026}WxYz1234".to_string()),
+        heads.contains(&"12D3KooWAbCd\u{2026}WxYz1234".to_string()),
         "{heads:?}"
     );
     // The mesh's own name wins over the id.
-    assert!(
-        heads.contains(&"codex · peer-beta".to_string()),
-        "{heads:?}"
-    );
+    assert!(heads.contains(&"peer-beta".to_string()), "{heads:?}");
     // The full id still finds it.
     search(cx, &rig, peer);
     assert_eq!(listed(cx, &rig), ["codex/gpt-6.2-sol"]);
@@ -543,7 +508,7 @@ fn nodes_with_the_same_name_stay_apart(cx: &mut TestAppContext) {
     });
     let twins = headings(cx, &rig)
         .into_iter()
-        .filter(|h| h == "codex · peer-twin")
+        .filter(|h| h == "peer-twin")
         .count();
     assert_eq!(twins, 2);
 }
@@ -850,7 +815,10 @@ fn no_recent_group(cx: &mut TestAppContext) {
     let rig = rig_with(cx, 0, Page::Session, |_| {}, in_mode("build", None));
     picker(cx, &rig).read_with(cx, |picker, cx| {
         let first = picker.groups(cx).into_iter().next().unwrap();
-        assert_eq!(first.kind, super::Kind::Provider);
+        assert_eq!(
+            first.kind,
+            super::Kind::Source(super::Source::Provider("anthropic".into()))
+        );
         assert_eq!(first.label, "anthropic");
     });
 }
@@ -1121,13 +1089,8 @@ fn one_list_across_providers(cx: &mut TestAppContext) {
         ],
         "{found:?}"
     );
-    // One list, no heading, and every row names its provider.
-    picker(cx, &rig).read_with(cx, |picker, cx| {
-        let groups = picker.groups(cx);
-        assert_eq!(groups.len(), 1);
-        assert_eq!(groups[0].kind, super::Kind::Flat);
-    });
-    assert_eq!(headings(cx, &rig), [String::new()]);
+    // One list for all providers.
+    assert_eq!(headings(cx, &rig), ["Ready to use"]);
 }
 
 #[gpui_kit::test]
@@ -1340,6 +1303,7 @@ fn sent(rig: &Rig, method: &str) -> Option<String> {
 fn highlight(cx: &mut TestAppContext, rig: &Rig, key: &str) {
     picker(cx, rig).update(cx, |p, cx| {
         *p.cursor.get_mut() = Some(key.to_string());
+        p.reveal_cursor.set(true);
         cx.notify();
     });
 }
@@ -1499,15 +1463,41 @@ fn has_element(cx: &mut TestAppContext, rig: &Rig, id: &'static str) -> bool {
         .is_some()
 }
 
-/// Click the button of the entry `entry` on the Recipes group's row of the entry `row`.
-fn click_variant(cx: &mut TestAppContext, rig: &Rig, row: &str, entry: &str) {
-    let id = crate::ui::kit::keyed("recipe-variant-button", format!("Recipes:{row}:{entry}"));
+/// Open the menu on the row of the entry `row` with its button.
+fn open_options(cx: &mut TestAppContext, rig: &Rig, row: &str) {
+    highlight(cx, rig, row);
+    assert!(row_in_view(cx, rig));
+    click_id(
+        cx,
+        rig,
+        crate::ui::kit::keyed("recipe-options", row.to_string()),
+    );
+}
+
+fn click_id(cx: &mut TestAppContext, rig: &Rig, id: gpui_kit::ElementId) {
     cx.update_window(rig.handle, |_, window, cx| {
         window.render_frame(cx);
         window.click(id, cx);
     })
     .unwrap();
     cx.run_until_parked();
+}
+
+/// Choose the entry `entry` in the menu on the row of the entry `row`.
+fn choose_option(cx: &mut TestAppContext, rig: &Rig, row: &str, entry: &str) {
+    open_options(cx, rig, row);
+    click_id(
+        cx,
+        rig,
+        crate::ui::kit::keyed("recipe-option", entry.to_string()),
+    );
+}
+
+/// The menu of a recipe's options is on screen.
+fn menu_open(cx: &mut TestAppContext, rig: &Rig) -> bool {
+    VisualTestContext::from_window(rig.handle, cx)
+        .debug_bounds("recipe-option-menu")
+        .is_some()
 }
 
 const QWEN: &str = "llama_cpp/recipe:qwen4";
@@ -1533,16 +1523,19 @@ mod recipes {
     #[gpui_kit::test]
     fn ready_and_downloadable_recipes(cx: &mut TestAppContext) {
         let rig = rig(cx, 0, Page::Start, two());
-        let headings = headings(cx, &rig);
-        let at = headings
-            .iter()
-            .position(|h| h == "Recipes")
-            .expect("a Recipes group");
-        // After Recent, before the provider groups.
-        assert!(headings[..at].iter().all(|h| h == "Recent"), "{headings:?}");
-        let ids = listed(cx, &rig);
-        let first = ids.iter().position(|id| id == QWEN).unwrap();
-        assert_eq!(ids[first + 1], GEMMA);
+        // After the providers: what is on the disk, and last what must be downloaded.
+        assert_eq!(
+            headings(cx, &rig),
+            [
+                "Recent",
+                "anthropic",
+                "openai",
+                "google",
+                "This machine",
+                "Download"
+            ]
+        );
+        assert!(listed(cx, &rig).ends_with(&[QWEN.to_string(), GEMMA.to_string()]));
     }
 
     #[gpui_kit::test]
@@ -1559,10 +1552,22 @@ mod recipes {
                 json!({"fit_reason": "needs two 24 GB GPUs"}),
             )]),
         );
-        assert!(!listed(cx, &rig).iter().any(|id| id.contains("recipe:big")));
+        let shown =
+            |cx: &mut TestAppContext| listed(cx, &rig).iter().any(|id| id.contains("recipe:big"));
+        assert!(!shown(cx));
+        // The last row says how many there are; Enter on it shows and hides them.
+        assert_eq!(
+            headings(cx, &rig).last().unwrap(),
+            "1 recipe does not fit this machine"
+        );
+        keys(cx, &rig, "up enter");
+        assert!(shown(cx));
+        keys(cx, &rig, "enter");
+        assert!(!shown(cx));
         // Found by search, with its reason.
-        search(cx, &rig, "Big");
-        assert!(listed(cx, &rig).iter().any(|id| id.contains("recipe:big")));
+        keys(cx, &rig, "b i g");
+        assert!(shown(cx));
+        assert_eq!(highlighted(cx, &rig), "llama_cpp/recipe:big");
     }
 
     #[gpui_kit::test]
@@ -1585,7 +1590,7 @@ mod recipes {
     #[gpui_kit::test]
     fn agent_without_recipes(cx: &mut TestAppContext) {
         let rig = rig(cx, 0, Page::Start, |_| {});
-        assert!(!headings(cx, &rig).contains(&"Recipes".to_string()));
+        assert!(!headings(cx, &rig).contains(&"Download".to_string()));
     }
 
     #[gpui_kit::test]
@@ -1678,9 +1683,8 @@ mod recipes {
         );
         let row = facts(cx, &rig, "llama_cpp/recipe:exp");
         assert_eq!(row.title, "Exp 35B");
-        assert_eq!(row.file, "Exp-Q4.gguf");
+        assert_eq!(row.line, "Fits this machine · experimental");
         assert_eq!(row.state.as_deref(), Some("14.4 GB"));
-        assert_eq!(row.badges, ["Experimental"]);
         assert_eq!(row.progress, None);
     }
 
@@ -1712,11 +1716,10 @@ mod recipes {
         );
         let row = facts(cx, &rig, QWEN);
         assert_eq!(row.title, "Qwen4 35B · 24 GB");
-        assert_eq!(row.file, "qwen4.gguf");
+        assert_eq!(row.line, "On disk");
         assert_eq!(row.state, None, "no size");
-        assert!(row.badges.is_empty(), "no badge");
+        assert!(!row.caveats && !row.pinned, "no mark");
         assert_eq!(row.progress, None);
-        assert_eq!(row.fit_reason, None);
     }
 
     #[gpui_kit::test]
@@ -1764,8 +1767,204 @@ mod recipes {
         let ids = listed(cx, &rig);
         assert!(ids.iter().any(|id| id == PLAIN));
         assert!(!ids.iter().any(|id| id == VARIANT));
-        click_variant(cx, &rig, PLAIN, VARIANT);
+        choose_option(cx, &rig, PLAIN, VARIANT);
         assert_eq!(launch_choice(cx, &rig).as_deref(), Some(VARIANT));
+    }
+
+    /// A recipe that is not on the disk, with two variants.
+    fn to_download() -> Vec<serde_json::Value> {
+        vec![
+            recipe_entry("qwen38", "Qwen3.8", "missing", "yes", json!({})),
+            variant_entry("qwen38", "Qwen3.8", "no-thinking", "No thinking", "missing"),
+            variant_entry("qwen38", "Qwen3.8", "fast", "Fast", "missing"),
+        ]
+    }
+
+    /// A click on a variant of a recipe that is not on the disk only changes the row; the
+    /// row's button starts the download, and the variant marked last is chosen at its end.
+    #[gpui_kit::test]
+    fn a_variant_is_marked_without_a_download(cx: &mut TestAppContext) {
+        const FAST: &str = "llama_cpp/recipe:qwen38#fast";
+        let rig = rig(cx, 0, Page::Start, with_recipes(to_download()));
+        choose_option(cx, &rig, PLAIN, VARIANT);
+        assert_eq!(highlighted(cx, &rig), VARIANT, "the row stands for it");
+        // Neither does a click on the row start it.
+        click_id(cx, &rig, crate::ui::kit::keyed("model-row", VARIANT));
+        assert!(sent(&rig, "recipes/download").is_none());
+        assert_eq!(launch_choice(cx, &rig), None);
+
+        click_id(cx, &rig, crate::ui::kit::keyed("recipe-download", VARIANT));
+        let request = sent(&rig, "recipes/download").expect("the download starts");
+        assert!(request.contains("\"qwen38\""), "{request}");
+
+        // While it downloads another variant is only marked: no second download, no cancel.
+        choose_option(cx, &rig, VARIANT, FAST);
+        assert_eq!(highlighted(cx, &rig), FAST);
+        let requests = all_sent(&rig);
+        assert!(
+            !requests.iter().any(|r| r.contains("recipes/")),
+            "{requests:?}"
+        );
+        notify(cx, &rig, json!({"id": "qwen38", "state": "completed"}));
+        assert_eq!(launch_choice(cx, &rig).as_deref(), Some(FAST));
+    }
+
+    /// Right at the end of the search text opens the options of the highlighted recipe; the
+    /// arrows and Enter choose one, Escape and Left close only the menu.
+    #[gpui_kit::test]
+    fn the_keys_of_the_options(cx: &mut TestAppContext) {
+        let rig = rig(cx, 0, Page::Start, with_recipes(with_variant()));
+        highlight(cx, &rig, PLAIN);
+        for close in ["escape", "left"] {
+            keys(cx, &rig, "right");
+            assert!(menu_open(cx, &rig));
+            keys(cx, &rig, close);
+            assert!(!menu_open(cx, &rig), "{close}");
+            assert!(is_open(cx, &rig), "{close} closes the menu alone");
+        }
+        keys(cx, &rig, "right down enter");
+        assert_eq!(launch_choice(cx, &rig).as_deref(), Some(VARIANT));
+        assert!(!is_open(cx, &rig), "another model was chosen");
+
+        // Another option of the model in use: the picker stays open.
+        open_again(cx, &rig);
+        highlight(cx, &rig, VARIANT);
+        keys(cx, &rig, "right up enter");
+        assert_eq!(launch_choice(cx, &rig).as_deref(), Some(PLAIN));
+        assert!(is_open(cx, &rig));
+        assert!(!menu_open(cx, &rig));
+
+        // Tab leaves the menu with its row: the keys do not act on a menu nobody sees.
+        keys(cx, &rig, "right tab");
+        assert!(!picker(cx, &rig).read_with(cx, |p, _| p.options_shown()));
+
+        // In the text Right moves the caret, and a model without options has no menu.
+        keys(cx, &rig, "q w e n left right x");
+        let text = picker(cx, &rig).read_with(cx, |p, cx| p.query.read(cx).value().to_string());
+        assert_eq!(text, "qwenx");
+        search(cx, &rig, "gpt");
+        keys(cx, &rig, "right");
+        assert!(!menu_open(cx, &rig));
+    }
+
+    /// The button opens and closes the menu, and a click elsewhere closes it.
+    #[gpui_kit::test]
+    fn the_button_of_the_options(cx: &mut TestAppContext) {
+        let rig = rig(cx, 0, Page::Start, with_recipes(with_variant()));
+        open_options(cx, &rig, PLAIN);
+        assert!(menu_open(cx, &rig));
+        click_id(cx, &rig, crate::ui::kit::keyed("recipe-options", PLAIN));
+        assert!(
+            !menu_open(cx, &rig),
+            "the click that closed it does not reopen it"
+        );
+        assert!(is_open(cx, &rig));
+    }
+
+    /// The effort is inactive while the chosen variant does not think, and what was chosen
+    /// comes back with a variant that does. The recipe's document is read once.
+    #[gpui_kit::test]
+    fn the_effort_is_inactive_without_thinking(cx: &mut TestAppContext) {
+        let rig = rig(cx, 0, Page::Start, |s| {
+            let mut entries = with_variant();
+            for entry in &mut entries {
+                entry["recipe"]["provider_type"] = json!("llama_cpp");
+            }
+            with_recipes(entries)(s);
+            s.prefs_mut()
+                .launch_models
+                .insert("test-agent".into(), VARIANT.into());
+        });
+        let unused = |cx: &mut TestAppContext| {
+            VisualTestContext::from_window(rig.handle, cx)
+                .debug_bounds("model-effort-unused")
+                .is_some()
+        };
+        let effort = |cx: &mut TestAppContext| {
+            rig.app.read_with(cx, |app, cx| {
+                app.store.read(cx).prefs().reasoning().to_string()
+            })
+        };
+        let next = |cx: &mut TestAppContext| {
+            cx.update_window(rig.handle, |_, window, cx| {
+                window.dispatch_action(Box::new(crate::ui::keys::CycleReasoning), cx)
+            })
+            .unwrap();
+            cx.run_until_parked();
+        };
+        // Not known yet: active, as the key shows.
+        assert!(!unused(cx));
+        next(cx);
+        let chosen = effort(cx);
+        assert_ne!(chosen, "auto");
+
+        let requests = all_sent(&rig);
+        let reads: Vec<_> = requests
+            .iter()
+            .filter(|r| r.contains("recipes/get"))
+            .collect();
+        assert_eq!(reads.len(), 1, "{requests:?}");
+        reply(
+            cx,
+            &rig,
+            reads[0],
+            json!({ "recipe": { "sets": {}, "variants": [
+                { "id": "no-thinking", "name": "x", "sets": { "enable_thinking": false } }] } }),
+        );
+        assert!(unused(cx));
+        next(cx);
+        assert_eq!(effort(cx), chosen, "the key does nothing either");
+
+        picker(cx, &rig).update(cx, |p, cx| p.pick(PLAIN.into(), cx));
+        open_again(cx, &rig);
+        assert!(!unused(cx));
+        assert_eq!(effort(cx), chosen, "kept");
+        assert!(sent(&rig, "recipes/get").is_none());
+    }
+
+    /// A delegate without a route of its own runs with its profile's default model, and the
+    /// effort is inactive when that one does not think.
+    #[gpui_kit::test]
+    fn the_effort_of_a_delegate_follows_its_default_model(cx: &mut TestAppContext) {
+        for thinks in [true, false] {
+            let rig = rig(cx, 0, Page::Session, |s| {
+                let llama = json!({"provider_type": "llama_cpp"});
+                let entry = recipe_entry("qwen38", "Qwen3.8", "ready", "yes", llama);
+                with_recipes(vec![entry])(s);
+                s.set_delegate_routes_for_test(
+                    &crate::session::open::SessionKey::new("test-agent", "s"),
+                    &json!({"session_id": "s", "profile_id": "dev", "revision": 2,
+                        "durable": true, "editable": true, "reasoning_effort_supported": true,
+                        "assignments": [{"agent_id": "coder", "name": "Coder", "description": "",
+                            "model": null, "configured_default_model_id": PLAIN,
+                            "reasoning_effort": null}],
+                        "orphaned_overrides": []}),
+                );
+            });
+            picker(cx, &rig).update(cx, |p, cx| p.close(cx));
+            rig.app.update(cx, |app, cx| {
+                app.delegates.open = true;
+                app.delegates.picking = Some("coder".into());
+                cx.notify();
+            });
+            cx.run_until_parked();
+            let get = sent(&rig, "recipes/get").expect("the default model's recipe is read");
+            let sets = json!({"enable_thinking": thinks});
+            reply(cx, &rig, &get, json!({"recipe": {"sets": sets}}));
+            click_id(cx, &rig, ("delegate-reasoning", 2usize).into());
+            let set = sent(&rig, crate::store::delegates::SET);
+            assert_eq!(set.is_some(), thinks);
+        }
+    }
+
+    /// What was marked is forgotten when the picker closes.
+    #[gpui_kit::test]
+    fn a_marked_variant_is_not_kept(cx: &mut TestAppContext) {
+        let rig = rig(cx, 0, Page::Start, with_recipes(to_download()));
+        choose_option(cx, &rig, PLAIN, VARIANT);
+        open_again(cx, &rig);
+        let ids = listed(cx, &rig);
+        assert!(ids.iter().any(|id| id == PLAIN), "{ids:?}");
     }
 
     /// The row of a recipe whose variant is chosen stands for that variant, with and
@@ -1810,26 +2009,8 @@ mod recipes {
         let mut entries = with_variant();
         entries[1]["recipe"]["support"] = json!("unsupported");
         let rig = rig(cx, 0, Page::Start, with_recipes(entries));
-        click_variant(cx, &rig, PLAIN, VARIANT);
+        choose_option(cx, &rig, PLAIN, VARIANT);
         assert_eq!(launch_choice(cx, &rig), None);
-    }
-
-    /// Variants beyond the fourth are behind "N more", which opens the details.
-    #[gpui_kit::test]
-    fn many_variants_are_behind_more(cx: &mut TestAppContext) {
-        let mut entries = with_variant();
-        for n in 2..=6 {
-            let id = format!("v{n}");
-            entries.push(variant_entry("qwen38", "Qwen3.8", &id, &id, "ready"));
-        }
-        let rig = rig(cx, 0, Page::Start, with_recipes(entries));
-        let more = crate::ui::kit::keyed("recipe-variants-more", format!("Recipes:{PLAIN}"));
-        cx.update_window(rig.handle, |_, window, cx| {
-            window.render_frame(cx);
-            window.click(more, cx);
-        })
-        .unwrap();
-        assert!(picker(cx, &rig).read_with(cx, |p, _| p.details_shown()));
     }
 
     #[gpui_kit::test]
@@ -1847,10 +2028,8 @@ mod recipes {
             )]),
         );
         assert_eq!(
-            facts(cx, &rig, "llama_cpp/recipe:big")
-                .fit_reason
-                .as_deref(),
-            Some("Does not fit: needs two 24 GB GPUs")
+            facts(cx, &rig, "llama_cpp/recipe:big").line,
+            "On disk · does not fit: needs two 24 GB GPUs"
         );
     }
 
@@ -1871,10 +2050,8 @@ mod recipes {
         search(cx, &rig, "big model");
         assert!(listed(cx, &rig).iter().any(|id| id.contains("recipe:big")));
         assert_eq!(
-            facts(cx, &rig, "llama_cpp/recipe:big")
-                .fit_reason
-                .as_deref(),
-            Some("Does not fit: needs two 24 GB GPUs")
+            facts(cx, &rig, "llama_cpp/recipe:big").line,
+            "Does not fit: needs two 24 GB GPUs"
         );
     }
 
@@ -2067,19 +2244,13 @@ mod recipes {
     #[gpui_kit::test]
     fn row_of_an_unsupported_recipe(cx: &mut TestAppContext) {
         let rig = unsupported_rig(cx);
-        let ids = listed(cx, &rig);
-        let recipes: Vec<&String> = ids.iter().filter(|id| id.contains("recipe:")).collect();
-        assert_eq!(
-            recipes.last().map(|id| id.as_str()),
-            Some("fubar/recipe:aardvark"),
-            "after the supported rows, ready or not: {recipes:?}"
-        );
+        let mut recipes = listed(cx, &rig);
+        recipes.retain(|id| id.contains("recipe:"));
+        // Last of what is on the disk, whatever its title.
+        assert_eq!(recipes, [QWEN, "fubar/recipe:aardvark", GEMMA]);
         let row = facts(cx, &rig, "fubar/recipe:aardvark");
-        let text = row.state.expect("the row says it");
-        assert!(
-            text.starts_with("Not supported") && text.contains("dspark_window"),
-            "{text}"
-        );
+        assert_eq!(row.state.as_deref(), Some("Not supported"));
+        assert!(row.line.contains("dspark_window"), "{}", row.line);
         highlight(cx, &rig, "fubar/recipe:aardvark");
         let action = picker(cx, &rig).read_with(cx, |p, cx| p.recipe_action_text(cx));
         assert!(
@@ -2179,13 +2350,13 @@ mod recipe_pins {
     #[gpui_kit::test]
     fn row_of_an_untrusted_pinned_recipe(cx: &mut TestAppContext) {
         let rig = rig(cx, 0, Page::Start, pinned(false, "missing"));
-        assert!(facts(cx, &rig, BUILT).badges.contains(&"Pinned provider"));
+        assert!(facts(cx, &rig, BUILT).pinned);
     }
 
     #[gpui_kit::test]
     fn a_trusted_pin_shows_no_badge(cx: &mut TestAppContext) {
         let rig = rig(cx, 0, Page::Start, pinned(true, "missing"));
-        assert!(!facts(cx, &rig, BUILT).badges.contains(&"Pinned provider"));
+        assert!(!facts(cx, &rig, BUILT).pinned);
     }
 
     #[gpui_kit::test]
@@ -2201,6 +2372,27 @@ mod recipe_pins {
             sent(&rig, "recipes/download").is_some(),
             "the download starts"
         );
+    }
+
+    /// Another option of the model in use is no way around the question.
+    #[gpui_kit::test]
+    fn an_option_of_an_untrusted_pinned_recipe(cx: &mut TestAppContext) {
+        const OTHER: &str = "llama_cpp+club3090-3f2a9c1e77b0/recipe:dspark@fast";
+        let rig = rig(cx, 0, Page::Start, |s| {
+            pinned(false, "ready")(s);
+            let models = &mut s.runtime_mut_for_test("test-agent").models_state.models;
+            let entry = models.iter().find(|m| m.key() == BUILT).unwrap();
+            let mut other = entry.raw.clone();
+            other["id"] = json!(OTHER);
+            other["recipe"]["variant"] = json!({"id": "fast", "name": "Fast"});
+            crate::store::launch::add_models_for_test(s, json!([other]));
+            s.prefs_mut()
+                .launch_models
+                .insert("test-agent".into(), BUILT.into());
+        });
+        choose_option(cx, &rig, BUILT, OTHER);
+        assert!(sent(&rig, "recipes/trustProvider").is_some());
+        assert_eq!(launch_choice(cx, &rig).as_deref(), Some(BUILT));
     }
 
     #[gpui_kit::test]
@@ -2530,10 +2722,9 @@ mod recipe_downloads {
                 free: 4 << 30
             }
         );
-        assert_eq!(
-            facts(cx, &rig, GEMMA).state.as_deref(),
-            Some("Needs 15 GB free; 4 GB available")
-        );
+        let row = facts(cx, &rig, GEMMA);
+        assert_eq!(row.state.as_deref(), Some("No disk space"));
+        assert_eq!(row.line, "Needs 15 GB free; 4 GB available");
     }
 
     #[gpui_kit::test]
@@ -2565,7 +2756,7 @@ mod recipe_downloads {
             picker(cx, &rig).read_with(cx, |p, cx| p.recipe_action_text(cx))
         };
         highlight(cx, &rig, QWEN);
-        assert_eq!(action(cx).as_deref(), Some("Use"));
+        assert_eq!(action(cx).as_deref(), Some("Use this model"));
         highlight(cx, &rig, GEMMA);
         assert_eq!(action(cx).as_deref(), Some("Download 14.4 GB"));
     }
@@ -2676,10 +2867,9 @@ mod recipe_downloads {
             &rig,
             json!({"id": "gemma4", "state": "failed", "error": "file no longer exists"}),
         );
-        assert_eq!(
-            facts(cx, &rig, GEMMA).state.as_deref(),
-            Some("Download failed: file no longer exists")
-        );
+        let row = facts(cx, &rig, GEMMA);
+        assert_eq!(row.state.as_deref(), Some("Download failed"));
+        assert_eq!(row.line, "file no longer exists");
         assert_eq!(launch_choice(cx, &rig), None);
         keys(cx, &rig, "enter");
         assert!(
@@ -3022,6 +3212,34 @@ mod recipe_preview {
                 assert!(!ready_preview(cx, &rig).adding, "Enter works again");
             }
         }
+    }
+
+    /// A recipe replaced by an "Add" the user walked away from is read again when needed.
+    #[gpui_kit::test]
+    fn late_replace_forgets_the_old_settings(cx: &mut TestAppContext) {
+        let entry = recipe_entry("qwen4", "QWEN4", "ready", "yes", json!({}));
+        let rig = rig(cx, 0, Page::Start, with_recipes(vec![entry]));
+        let store = rig.app.read_with(cx, |app, _| app.store.clone());
+        let model = store.read_with(cx, |s, _| {
+            let mut models = s.models("test-agent").iter();
+            models.find(|m| m.key() == QWEN).unwrap().clone()
+        });
+        store.update(cx, |s, cx| s.load_recipe_settings("test-agent", &model, cx));
+        cx.run_until_parked();
+        let get = sent(&rig, "recipes/get").expect("the settings are read");
+        reply(cx, &rig, &get, json!({"recipe": {"sets": {}}}));
+
+        let conflict = json!({"saved_conflict": true});
+        read(cx, &rig, URL, Ok(answer("qwen4", "ready", conflict)));
+        keys(cx, &rig, "enter");
+        let add = sent(&rig, "recipes/add").expect("the recipe is replaced");
+        picker(cx, &rig).update(cx, |p, cx| p.close(cx));
+        let wanted = |cx: &mut TestAppContext| {
+            store.read_with(cx, |s, _| s.wants_recipe_settings("test-agent", &model))
+        };
+        assert!(!wanted(cx));
+        reply(cx, &rig, &add, json!({"id": "qwen4"}));
+        assert!(wanted(cx));
     }
 
     /// An "Add" that fails after the picker went on to choose for something else says so in the
@@ -3435,93 +3653,6 @@ mod recipe_details {
         assert!(lines.contains(&("Trust", "Trusted".to_string())));
     }
 
-    #[gpui_kit::test]
-    fn pick_a_variant(cx: &mut TestAppContext) {
-        let rig = rig(
-            cx,
-            0,
-            Page::Start,
-            with_recipes(vec![
-                recipe_entry("qwen38", "Qwen3.8", "ready", "yes", json!({})),
-                variant_entry("qwen38", "Qwen3.8", "no-thinking", "No thinking", "ready"),
-            ]),
-        );
-        open(
-            cx,
-            &rig,
-            "llama_cpp/recipe:qwen38",
-            get(
-                "saved",
-                json!({"id": "qwen38", "title": "Qwen3.8", "status": "production", "model": {},
-                    "variants": [{"id": "no-thinking", "name": "No thinking", "sets": {"temperature": 0.7}}]}),
-            ),
-        );
-        keys(cx, &rig, "down");
-        let variant = picker(cx, &rig).read_with(cx, |p, _| {
-            p.recipe_ui.details.as_ref().unwrap().variant.clone()
-        });
-        assert_eq!(variant.as_deref(), Some("no-thinking"), "on the variant");
-        keys(cx, &rig, "enter");
-        assert_eq!(launch_choice(cx, &rig).as_deref(), Some(VARIANT));
-        assert!(!is_open(cx, &rig));
-    }
-
-    fn two_variants(order: [&str; 2]) -> serde_json::Value {
-        let variants = order.map(|id| json!({"id": id, "name": id, "sets": {}}));
-        get(
-            "saved",
-            json!({"id": "qwen38", "title": "Qwen3.8", "model": {}, "variants": variants}),
-        )
-    }
-
-    /// The row shown is the one picked, also when the model list has the variants in another
-    /// order than the document.
-    #[gpui_kit::test]
-    fn the_variant_picked_is_the_one_shown(cx: &mut TestAppContext) {
-        let rig = rig(
-            cx,
-            0,
-            Page::Start,
-            with_recipes(vec![
-                recipe_entry("qwen38", "Qwen3.8", "ready", "yes", json!({})),
-                variant_entry("qwen38", "Qwen3.8", "fast", "fast", "ready"),
-                variant_entry("qwen38", "Qwen3.8", "no-thinking", "no-thinking", "ready"),
-            ]),
-        );
-        let document = two_variants(["no-thinking", "fast"]);
-        open(cx, &rig, "llama_cpp/recipe:qwen38", document);
-        keys(cx, &rig, "down enter");
-        assert_eq!(launch_choice(cx, &rig).as_deref(), Some(VARIANT));
-    }
-
-    /// Enter on a variant the model list no longer has picks nothing, not the recipe itself.
-    #[gpui_kit::test]
-    fn a_variant_that_is_gone_is_not_picked(cx: &mut TestAppContext) {
-        let rig = rig(
-            cx,
-            0,
-            Page::Start,
-            with_recipes(vec![
-                recipe_entry("qwen38", "Qwen3.8", "ready", "yes", json!({})),
-                variant_entry("qwen38", "Qwen3.8", "no-thinking", "No thinking", "ready"),
-            ]),
-        );
-        let document = two_variants(["no-thinking", "fast"]);
-        open(cx, &rig, "llama_cpp/recipe:qwen38", document);
-        keys(cx, &rig, "down");
-        rig.app.update(cx, |app, cx| {
-            app.store.update(cx, |s, _| {
-                s.runtime_mut_for_test("test-agent")
-                    .models_state
-                    .models
-                    .retain(|m| m.key() != VARIANT);
-            })
-        });
-        keys(cx, &rig, "enter");
-        assert_eq!(launch_choice(cx, &rig), None);
-        assert!(is_open(cx, &rig));
-    }
-
     /// An answer for details that were left does not change those opened since, also of the
     /// same recipe; a removal still reads the models again.
     #[gpui_kit::test]
@@ -3570,28 +3701,6 @@ mod recipe_details {
             assert_eq!(state(cx), loading, "removed: {ok}");
             reply(cx, &rig, &read, document());
         }
-    }
-
-    #[gpui_kit::test]
-    fn variant_lists_what_it_changes(cx: &mut TestAppContext) {
-        let rig = rig(cx, 0, Page::Start, one_recipe());
-        let value = get(
-            "saved",
-            json!({"id": "qwen4", "title": "Qwen4", "status": "production", "model": {},
-                "variants": [{"id": "no-thinking", "name": "No thinking",
-                    "sets": {"temperature": 0.7, "enable_thinking": false}}]}),
-        );
-        open(cx, &rig, QWEN, value.clone());
-        let rows = super::super::details::variant_changes(&value);
-        assert_eq!(rows[0].name, "The recipe as written");
-        assert_eq!(rows[1].name, "No thinking");
-        assert!(rows[1].changes.contains("temperature = 0.7"), "{rows:?}");
-        assert!(
-            rows[1].changes.contains("enable_thinking = false"),
-            "{rows:?}"
-        );
-        // The picker shows the same rows from the agent's answer.
-        assert!(picker(cx, &rig).read_with(cx, |p, _| p.details_shown()));
     }
 
     #[gpui_kit::test]
@@ -3780,6 +3889,12 @@ mod peer_recipes {
         })
     }
 
+    /// Show the recipes that are not on the peer's disk.
+    fn show_absent(cx: &mut TestAppContext, rig: &Rig) {
+        let source = super::super::Source::Node(PEER.into());
+        picker(cx, rig).update(cx, |picker, cx| picker.toggle_apart(source, cx));
+    }
+
     /// What the row of the peer's recipe says, and its action line.
     fn peer_row(cx: &mut TestAppContext, rig: &Rig) -> (super::super::recipes::RowFacts, String) {
         let key = peer_key();
@@ -3809,10 +3924,10 @@ mod peer_recipes {
             with_peer(vec![], vec![peer_entry("qwen4", "Qwen4", "ready", "yes")]),
         );
         let (facts, action) = peer_row(cx, &rig);
-        assert_eq!(facts.node.as_deref(), Some("workstation"));
+        assert_eq!(facts.line, "On workstation");
         assert_eq!(facts.state, None, "a ready recipe has no state to say");
         assert_eq!(facts.title, "Qwen4");
-        assert_eq!(action, "Use");
+        assert_eq!(action, "Use this model");
         highlight(cx, &rig, &peer_key());
         keys(cx, &rig, "enter");
         assert_eq!(launch_choice(cx, &rig), Some(peer_key()));
@@ -3891,48 +4006,23 @@ mod peer_recipes {
             ),
         );
         let big = on_peer("llama_cpp/recipe:big");
+        show_absent(cx, &rig);
         let mut recipes = listed_keys(cx, &rig);
         recipes.retain(|key| key.contains("recipe:"));
         assert_eq!(recipes, [QWEN.to_string(), peer_key(), big.clone()]);
-        // Neither the button nor its row is picked.
-        click_variant(cx, &rig, &big, &on_peer("llama_cpp/recipe:big@fast"));
-        assert_eq!(launch_choice(cx, &rig), None);
+        // What is not on its machine's disk cannot be used, so there is nothing to choose.
+        highlight(cx, &rig, &big);
+        keys(cx, &rig, "right");
+        assert!(!menu_open(cx, &rig));
         let fast = on_peer("llama_cpp/recipe:qwen4@fast");
-        click_variant(cx, &rig, &peer_key(), &fast);
+        choose_option(cx, &rig, &peer_key(), &fast);
         assert_eq!(launch_choice(cx, &rig), Some(fast));
-    }
-
-    /// Cmd/Ctrl+I on a peer's recipe lists its variants, without asking the agent for a
-    /// document that stays on the peer.
-    #[gpui_kit::test]
-    fn the_details_of_a_peer_recipe_pick_a_variant(cx: &mut TestAppContext) {
-        let rig = rig(
-            cx,
-            0,
-            Page::Start,
-            with_peer(
-                Vec::new(),
-                vec![
-                    peer_entry("qwen4", "Qwen4", "ready", "yes"),
-                    peer_variant("qwen4", "Qwen4", "ready"),
-                ],
-            ),
-        );
-        highlight(cx, &rig, &peer_key());
-        secondary_key(cx, &rig, "i");
-        assert!(picker(cx, &rig).read_with(cx, |p, _| p.details_shown()));
-        assert!(sent(&rig, "recipes/get").is_none());
-        keys(cx, &rig, "down enter");
-        assert_eq!(
-            launch_choice(cx, &rig),
-            Some(on_peer("llama_cpp/recipe:qwen4@fast"))
-        );
     }
 
     /// The details of our recipe have only our rows: a variant that only the peer's recipe of
     /// the same id has is not one of them.
     #[gpui_kit::test]
-    fn the_details_of_our_recipe_leave_out_the_peers_variants(cx: &mut TestAppContext) {
+    fn the_options_of_our_recipe_leave_out_the_peers(cx: &mut TestAppContext) {
         let mut variant = peer_entry("qwen4", "Qwen4 (Fast)", "ready", "yes");
         variant["id"] = json!("llama_cpp/recipe:qwen4@fast");
         variant["model"] = json!("recipe:qwen4@fast");
@@ -3947,13 +4037,8 @@ mod peer_recipes {
             ),
         );
         highlight(cx, &rig, QWEN);
-        secondary_key(cx, &rig, "i");
-        picker(cx, &rig).update(cx, |p, cx| {
-            assert!(p.details_shown());
-            p.move_details_row(true, cx);
-            p.pick_details_row(cx);
-        });
-        assert_eq!(launch_choice(cx, &rig).as_deref(), Some(QWEN));
+        keys(cx, &rig, "right");
+        assert!(!menu_open(cx, &rig), "ours has no variant");
     }
 
     #[gpui_kit::test]
@@ -3982,9 +4067,10 @@ mod peer_recipes {
         assert_eq!(action, "Not downloaded on workstation");
         assert_eq!(facts.progress, None, "no download of ours is shown on it");
         let _ = all_sent(&rig);
+        show_absent(cx, &rig);
         // Enter, a click's path (`pick`) and the cancel and details keys change nothing.
         highlight(cx, &rig, &peer_key());
-        picker(cx, &rig).update(cx, |p, _| p.recipe_ui.details_allowed.set(true));
+        picker(cx, &rig).update(cx, |p, _| p.is_dialog.set(true));
         keys(cx, &rig, "enter");
         picker(cx, &rig).update(cx, |p, cx| p.pick(peer_key(), cx));
         secondary_key(cx, &rig, "backspace");
@@ -4019,15 +4105,14 @@ mod peer_recipes {
             Page::Start,
             with_peer(vec![], vec![peer_entry("qwen4", "Qwen4", "missing", "no")]),
         );
-        assert!(
-            listed_keys(cx, &rig).contains(&peer_key()),
-            "shown, with the reason"
-        );
-        let (facts, _) = peer_row(cx, &rig);
         assert_eq!(
-            facts.fit_reason.as_deref(),
-            Some("Does not fit: needs 48 GB, the node has 16")
+            headings(cx, &rig).last().unwrap(),
+            "1 recipe not on the disk of workstation"
         );
+        show_absent(cx, &rig);
+        assert!(listed_keys(cx, &rig).contains(&peer_key()));
+        let (facts, _) = peer_row(cx, &rig);
+        assert_eq!(facts.line, "Does not fit: needs 48 GB, the node has 16");
         assert_eq!(
             facts.state.as_deref(),
             Some("Not downloaded on workstation")
@@ -4060,6 +4145,8 @@ mod peer_recipes {
                 ],
             ),
         );
+        // Without its machine's heading a row names the machine.
+        search(cx, &rig, "llama_cpp recipe");
         for dark in [true, false] {
             cx.update(|cx| {
                 crate::theme::apply(crate::theme::Appearance::builtin(dark), cx);
@@ -4070,17 +4157,281 @@ mod peer_recipes {
             })
             .unwrap();
             assert!(is_open(cx, &rig));
-            // Both peer recipes are drawn with the node's name, the blocked one too.
-            let mut vcx = gpui::VisualTestContext::from_window(rig.handle, cx);
-            for model in ["qwen4", "gemma4"] {
-                let key = peer_key().replace("qwen4", model);
-                let selector: &'static str =
-                    Box::leak(format!("recipe-node:{key}:on workstation").into_boxed_str());
-                let drawn = vcx
-                    .debug_bounds(selector)
-                    .is_some_and(|b| b.size.width > gpui::px(0.));
-                assert!(drawn, "{key} is drawn with its node (dark: {dark})");
-            }
+            let selector: &'static str =
+                Box::leak(format!("model-node:{}", peer_key()).into_boxed_str());
+            let drawn = VisualTestContext::from_window(rig.handle, cx)
+                .debug_bounds(selector)
+                .is_some_and(|b| b.size.width > gpui::px(0.));
+            assert!(drawn, "the ready recipe names its node (dark: {dark})");
+            // The row over the others says where they are missing.
+            assert_eq!(
+                headings(cx, &rig),
+                ["Ready to use", "1 recipe not on the disk of workstation"]
+            );
         }
+    }
+}
+
+/// The main window's dialog: the column of sources beside the list.
+mod column {
+    use super::*;
+    use crate::store::model_sources::Source;
+
+    fn dialog(cx: &mut TestAppContext, bulk: usize, setup: impl FnOnce(&mut AgentsStore)) -> Rig {
+        let rig = rig(cx, bulk, Page::Start, setup);
+        picker(cx, &rig).update(cx, |p, cx| {
+            p.one_list_for_test = false;
+            cx.notify();
+        });
+        cx.run_until_parked();
+        rig
+    }
+
+    /// The column: each line's name and count, and the name of the one shown.
+    fn lines(cx: &mut TestAppContext, rig: &Rig) -> (Vec<(String, usize)>, String) {
+        picker(cx, rig).read_with(cx, |p, cx| {
+            let lines = p.source_lines(cx);
+            let shown = p.shown_source(&lines, cx);
+            let on = lines.iter().find(|l| l.source == shown).unwrap();
+            let on = on.name.clone();
+            (lines.into_iter().map(|l| (l.name, l.count)).collect(), on)
+        })
+    }
+
+    fn click(cx: &mut TestAppContext, rig: &Rig, source: Option<Source>) {
+        let id = crate::ui::kit::keyed("model-source", format!("{source:?}"));
+        cx.update_window(rig.handle, |_, window, cx| {
+            window.render_frame(cx);
+            window.click(id, cx);
+        })
+        .unwrap();
+        cx.run_until_parked();
+    }
+
+    fn provider(name: &str) -> Option<Source> {
+        Some(Source::Provider(name.into()))
+    }
+
+    #[gpui_kit::test]
+    fn one_source_is_shown_with_the_current_model_in_it(cx: &mut TestAppContext) {
+        let rig = dialog(cx, 0, |s| {
+            s.prefs_mut()
+                .launch_models
+                .insert("test-agent".into(), MINI.into());
+            recent(s, &[SONNET, MINI, GPT5, O3, "google/gemini-2.5-pro"]);
+        });
+        let (names, shown) = lines(cx, &rig);
+        let names: Vec<(&str, usize)> = names.iter().map(|(n, c)| (n.as_str(), *c)).collect();
+        assert_eq!(
+            names,
+            [
+                ("Recent", 5),
+                ("anthropic", 2),
+                ("openai", 3),
+                ("google", 1)
+            ]
+        );
+        assert_eq!(shown, "Recent");
+        assert_eq!(listed(cx, &rig)[0], MINI, "the current model leads");
+
+        // Its own source has it too, and the highlight starts on it.
+        click(cx, &rig, provider("openai"));
+        assert_eq!(listed(cx, &rig), [GPT5, MINI, O3]);
+        assert_eq!(highlighted(cx, &rig), MINI);
+
+        // Tab and Shift+Tab go through the column, around its ends.
+        keys(cx, &rig, "tab");
+        assert_eq!(lines(cx, &rig).1, "google");
+        keys(cx, &rig, "tab");
+        assert_eq!(lines(cx, &rig).1, "Recent");
+        keys(cx, &rig, "shift-tab shift-tab");
+        assert_eq!(lines(cx, &rig).1, "openai");
+        // Typing still goes to the search.
+        keys(cx, &rig, "o 3");
+        assert_eq!(listed(cx, &rig)[0], O3);
+    }
+
+    /// While searching the column filters: it counts the matches, a source narrows them, and
+    /// clearing the search shows the source chosen before.
+    #[gpui_kit::test]
+    fn searching_makes_the_column_a_filter(cx: &mut TestAppContext) {
+        let rig = dialog(cx, 0, |_| {});
+        click(cx, &rig, provider("google"));
+        keys(cx, &rig, "g p t");
+        let (names, shown) = lines(cx, &rig);
+        assert_eq!(names[0], ("All matches".to_string(), 2));
+        assert_eq!(names[2], ("openai".to_string(), 2));
+        assert_eq!(names[3], ("google".to_string(), 0));
+        assert_eq!(shown, "All matches", "whichever source was shown");
+        // A source without a match cannot be chosen, by click or Tab.
+        click(cx, &rig, provider("google"));
+        assert_eq!(lines(cx, &rig).1, "All matches");
+        keys(cx, &rig, "tab");
+        assert_eq!(lines(cx, &rig).1, "openai");
+        assert_eq!(listed(cx, &rig), [GPT5, MINI]);
+        // Once more shows all matches again.
+        click(cx, &rig, provider("openai"));
+        assert_eq!(lines(cx, &rig).1, "All matches");
+        search(cx, &rig, "");
+        assert_eq!(lines(cx, &rig).1, "google");
+    }
+
+    /// A few recent models are followed by others that can be used now, one source after the
+    /// other; what must be downloaded is not among them.
+    #[gpui_kit::test]
+    fn a_few_recent_models_are_filled_up(cx: &mut TestAppContext) {
+        let rig = dialog(
+            cx,
+            0,
+            with_recipes(vec![
+                recipe_entry("qwen4", "Qwen4", "ready", "yes", json!({})),
+                recipe_entry("gemma4", "Gemma 4", "missing", "yes", json!({})),
+            ]),
+        );
+        assert_eq!(headings(cx, &rig), ["Recent", "Also ready to use"]);
+        assert_eq!(
+            listed(cx, &rig),
+            [
+                SONNET,
+                "anthropic/claude-haiku-4-5",
+                GPT5,
+                "google/gemini-2.5-pro",
+                QWEN,
+                MINI,
+                O3
+            ]
+        );
+    }
+
+    /// A recipe its provider does not support is no filler: choosing it does nothing. It stays
+    /// in its source.
+    #[gpui_kit::test]
+    fn an_unsupported_recipe_is_not_ready_to_use(cx: &mut TestAppContext) {
+        let unsupported = json!({"support": "unsupported"});
+        let entry = recipe_entry("qwen4", "Qwen4", "ready", "yes", unsupported);
+        let rig = dialog(cx, 0, with_recipes(vec![entry]));
+        assert_eq!(headings(cx, &rig), ["Recent", "Also ready to use"]);
+        assert!(!listed(cx, &rig).iter().any(|id| id == QWEN));
+        click(cx, &rig, Some(Source::Here));
+        assert_eq!(listed(cx, &rig), [QWEN]);
+    }
+
+    /// A long source is cut, but never the current model.
+    #[gpui_kit::test]
+    fn the_current_model_is_never_cut(cx: &mut TestAppContext) {
+        const LAST: &str = "bulk/m249";
+        let rig = dialog(cx, 250, |s| {
+            s.prefs_mut()
+                .launch_models
+                .insert("test-agent".into(), LAST.into());
+        });
+        click(cx, &rig, provider("bulk"));
+        let rows = listed(cx, &rig);
+        assert_eq!(rows.len(), super::super::SOURCE_ROW_LIMIT);
+        assert!(rows.iter().any(|id| id == LAST));
+        assert_eq!(highlighted(cx, &rig), LAST);
+        assert!(row_in_view(cx, &rig));
+    }
+
+    #[gpui_kit::test]
+    fn a_provider_that_could_not_be_listed_keeps_its_line(cx: &mut TestAppContext) {
+        let rig = dialog(cx, 0, |s| {
+            s.runtime_mut_for_test("test-agent")
+                .models_state
+                .model_errors
+                .insert("mistral".into(), "401 Unauthorized".into());
+        });
+        assert!(lines(cx, &rig).0.contains(&("mistral".to_string(), 0)));
+        click(cx, &rig, provider("mistral"));
+        assert!(listed(cx, &rig).is_empty());
+    }
+
+    /// A recipe that was just added is shown where it is.
+    #[gpui_kit::test]
+    fn an_added_recipe_shows_its_source(cx: &mut TestAppContext) {
+        let rig = dialog(
+            cx,
+            0,
+            with_recipes(vec![recipe_entry("big", "Big", "missing", "no", json!({}))]),
+        );
+        picker(cx, &rig).update(cx, |p, cx| {
+            *p.recipe_ui.wanted.get_mut() = Some("llama_cpp/recipe:big".into());
+            cx.notify();
+        });
+        cx.run_until_parked();
+        assert_eq!(lines(cx, &rig).1, "Download");
+        assert_eq!(highlighted(cx, &rig), "llama_cpp/recipe:big");
+    }
+    /// A highlighted recipe whose download ends is shown in its new place, so that Enter does
+    /// not start the download of the one after it.
+    #[gpui_kit::test]
+    fn a_finished_download_is_followed_to_its_source(cx: &mut TestAppContext) {
+        let recipes = |state| {
+            vec![
+                recipe_entry("gemma4", "Gemma 4", state, "yes", json!({})),
+                recipe_entry("qwen4", "Qwen4", "missing", "yes", json!({})),
+            ]
+        };
+        let rig = dialog(cx, 0, with_recipes(recipes("missing")));
+        click(cx, &rig, Some(Source::Download));
+        keys(cx, &rig, "enter");
+        assert!(sent(&rig, "recipes/download").is_some());
+        notify(cx, &rig, json!({"id": "gemma4", "state": "completed"}));
+        set_state(cx, &rig, "gemma4", "ready");
+        assert_eq!(lines(cx, &rig).1, "This machine");
+        assert_eq!(highlighted(cx, &rig), GEMMA);
+    }
+
+    /// So is one in a search narrowed to "Download"; the search stays.
+    #[gpui_kit::test]
+    fn a_finished_download_is_followed_in_a_narrowed_search(cx: &mut TestAppContext) {
+        let rig = dialog(
+            cx,
+            0,
+            with_recipes(vec![
+                recipe_entry("gemma4", "Gemma 4", "missing", "yes", json!({})),
+                recipe_entry("gemma5", "Gemma 5", "missing", "yes", json!({})),
+            ]),
+        );
+        search(cx, &rig, "gemma");
+        click(cx, &rig, Some(Source::Download));
+        highlight(cx, &rig, GEMMA);
+        keys(cx, &rig, "enter");
+        assert!(sent(&rig, "recipes/download").is_some());
+        notify(cx, &rig, json!({"id": "gemma4", "state": "completed"}));
+        set_state(cx, &rig, "gemma4", "ready");
+        assert_eq!(highlighted(cx, &rig), GEMMA);
+        assert_eq!(lines(cx, &rig).1, "This machine");
+        let query = picker(cx, &rig).read_with(cx, |p, cx| p.query.read(cx).value());
+        assert_eq!(query.as_ref(), "gemma");
+    }
+
+    /// The list no longer has the row of the open menu: its keys are the list's again.
+    #[gpui_kit::test]
+    fn an_open_menu_goes_with_its_row(cx: &mut TestAppContext) {
+        let recipes = || {
+            vec![
+                recipe_entry("qwen38", "Qwen3.8", "missing", "yes", json!({})),
+                variant_entry("qwen38", "Qwen3.8", "no-thinking", "No thinking", "missing"),
+                recipe_entry("qwen4", "Qwen4", "missing", "yes", json!({})),
+            ]
+        };
+        let rig = dialog(cx, 0, with_recipes(recipes()));
+        click(cx, &rig, Some(Source::Download));
+        let shown =
+            |cx: &mut TestAppContext| picker(cx, &rig).read_with(cx, |p, _| p.options_shown());
+        keys(cx, &rig, "right");
+        assert!(shown(cx));
+        keys(cx, &rig, "tab");
+        assert!(!shown(cx), "another source");
+
+        click(cx, &rig, Some(Source::Download));
+        keys(cx, &rig, "enter right");
+        assert!(shown(cx), "while it downloads");
+        picker(cx, &rig).update(cx, |p, cx| p.point_at(QWEN, cx));
+        notify(cx, &rig, json!({"id": "qwen38", "state": "completed"}));
+        set_state(cx, &rig, "qwen38", "ready");
+        assert_eq!(lines(cx, &rig).1, "Download");
+        assert!(!shown(cx), "the recipe moved to this machine");
     }
 }

@@ -1366,6 +1366,7 @@ pub(super) async fn transition_call_llm(
                     }
                     if $reset_timer {
                         #[allow(
+                            clippy::allow_attributes,
                             unused_assignments,
                             reason = "overwritten before read on some paths"
                         )]

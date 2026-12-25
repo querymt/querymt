@@ -44,6 +44,15 @@ impl fmt::Display for AcpTransport {
     }
 }
 
+/// Parse from string for convenience
+impl TryFrom<&str> for AcpTransport {
+    type Error = String;
+
+    fn try_from(s: &str) -> Result<Self, Self::Error> {
+        s.parse()
+    }
+}
+
 impl FromStr for AcpTransport {
     type Err = String;
 
@@ -65,15 +74,6 @@ impl FromStr for AcpTransport {
                 s
             )),
         }
-    }
-}
-
-/// Parse from string for convenience
-impl TryFrom<&str> for AcpTransport {
-    type Error = String;
-
-    fn try_from(s: &str) -> Result<Self, Self::Error> {
-        s.parse()
     }
 }
 

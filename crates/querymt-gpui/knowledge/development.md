@@ -378,7 +378,7 @@ sessions = [{ id = "s-1", title = "Billing", phase = "tools",
   history = [{ user = "...", agent = "...", command = "cargo test", output = "ok" },
              { user = "...", command = "make", live = true }] }]   # what `session/load` replays; `live` = still running
 models = [{ id = "...", label = "...", provider = "...", node_id = "n1", node = "odin-gpu", source = "...", recipe = "...",
-  context = 1000000 }]            # the picker's context size (`1M`); left out it shows `UNK`: right for a local model only
+  context = 1000000 }]            # the picker's context size (`1M`); left out it shows none: right for a local model only
 [world.capabilities]               # merged into `_querymt/capabilities`
 [world.mcp]                        # saved MCP servers, with a mock credential store
 [[world.reply]]                    # answer a request: method, when (params subset), after (seconds), result or error,

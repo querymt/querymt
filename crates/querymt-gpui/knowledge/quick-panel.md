@@ -197,13 +197,15 @@ and can be dragged; its position is remembered per display in `Prefs.quick.posit
   pill has a 1 px outline all round in `mode_tone` at `MODE_OUTLINE_STRENGTH` (`composer-outline`,
   replaces the white top highlight; without modes the highlight stays). There are no model or
   mode chips. The model sheet (`PickerFrame::Sheet`) is the search field and the list only:
+  Tab and Shift+Tab in the search field jump from source to source (the mode changes with Tab
+  only while the keyboard is in the bar or the composer); it has
   no title, reasoning footer, close button or Done; the reasoning effort changes by
   Cmd/Ctrl+T or the header. A new Quick Chat launches locally, so its picker shows
   the primary agent's applicable mesh usage regardless of the Start page destination.
-  Recipes appear in the model sheet like in the main window's picker (the "Recipes" group, recipe
+  Recipes appear in the model sheet like in the main window's picker (the same sources, recipe
   rows with their download state, Enter to use or download, a pasted reference's preview). A recipe
-  and its variants are one row, and the sheet draws a button for every variant on it (the main
-  window's card stops at four and ends in "N more…"). The sheet has no recipe details: `details_allowed` is only set by `PickerFrame::Card`, so
+  and its variants are one row, with the same menu of
+  options on the row as in the main window. The sheet has no recipe details: `is_dialog` is only set by `PickerFrame::Card`, so
   Cmd/Ctrl+I does nothing there. See the model picker section of `ui.md` for the store fields
   (`RecipeState`, `PendingPick`, `RecipeInfo` with `provider_type`, `support`, `pin`;
   `Model::takes_recipes`) and the picker states (`RecipeUi`: `preview`, `details`, `trust`).

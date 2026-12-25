@@ -81,6 +81,8 @@ pub(super) struct ComposerState {
     pub(super) attachments: Vec<Attachment>,
     pub(super) attach_error: Option<String>,
     pub(super) options_open: bool,
+    /// The toolbar has room for "Waiting for you" on the MCP servers button.
+    pub(super) waiting_words: bool,
     pub(super) delivery: Delivery,
     /// Callback / code input of the connector sign-in shown above the composer.
     pub(super) oauth_code: Entity<InputState>,
@@ -123,6 +125,7 @@ impl ComposerState {
             attachments: Vec::new(),
             attach_error: None,
             options_open: false,
+            waiting_words: false,
             delivery: Delivery::Steer,
             oauth_code,
             slash_cursor: 0,
@@ -550,17 +553,31 @@ impl SessionPane {
     }
 
     /// Open delegated session `child` of the session shown; Back returns to
-    /// the current one. Uses the child's own title and workspace when the
-    /// session list knows them.
+    /// the current one. The child may run in a folder of its own: the one the
+    /// agent told, by its list or its subagent update. Else a QueryMT agent
+    /// gets none, opens the session where it runs and says where; for other
+    /// agents an unset folder is the parent's (ACP).
     pub(super) fn open_child(&mut self, agent: &str, child: &str, cx: &mut Context<Self>) {
         let Some(current) = self.current_ref(cx) else {
             return;
         };
-        let (cwd, title) = match self.store.read(cx).session_summary(agent, child) {
-            Some(s) if !s.cwd.is_empty() => (s.cwd.clone(), s.title.clone()),
-            Some(s) => (current.cwd.clone(), s.title.clone()),
-            None => (current.cwd.clone(), String::new()),
-        };
+        let store = self.store.read(cx);
+        let summary = store.session_summary(agent, child);
+        let title = summary.map(|s| s.title.clone()).unwrap_or_default();
+        let querymt = store
+            .runtime(agent)
+            .is_some_and(|rt| rt.connection.capabilities.is_some());
+        let cwd = summary
+            .map(|s| s.cwd.clone())
+            .filter(|cwd| !cwd.is_empty())
+            .or_else(|| self.view(cx)?.subagent_cwd(child))
+            .unwrap_or_else(|| {
+                if querymt {
+                    String::new()
+                } else {
+                    current.cwd.clone()
+                }
+            });
         let target = SessionRef {
             key: SessionKey::new(agent, child),
             cwd,
@@ -747,14 +764,20 @@ impl SessionPane {
         }
     }
 
-    /// Switch the session shown to its next reasoning effort (Cmd/Ctrl+T in
-    /// the quick panel). Nothing happens while the agent offers none or a
-    /// change is still pending.
-    #[cfg_attr(
-        target_family = "wasm",
-        allow(dead_code, reason = "used by the desktop-only quick panel")
-    )]
+    /// Why the effort has no effect with the session's model ([`AgentsStore::effort_unused`]).
+    fn effort_unused(&self, cx: &App) -> Option<String> {
+        let store = self.store.read(cx);
+        let view = self.view(cx)?;
+        store.effort_unused(&view.agent_id, store.session_model(view)?)
+    }
+
+    /// Switch the session shown to its next reasoning effort (Cmd/Ctrl+T).
+    /// Nothing happens while the agent offers none, a change is still pending
+    /// or the model does not use it.
     pub(crate) fn cycle_reasoning(&mut self, cx: &mut Context<Self>) {
+        if self.effort_unused(cx).is_some() {
+            return;
+        }
         let Some(option) = self.view(cx).and_then(|v| {
             v.reasoning_option()
                 .filter(|o| !o.choices.is_empty() && !v.pending_options.contains(&o.id))
@@ -1688,6 +1711,66 @@ mod tests {
             vec!["p".to_string()],
             "Back returns to the parent"
         );
+    }
+
+    /// A delegate may work in its own worktree, which the session list does
+    /// not say: its load leaves the folder open and the answer names it. What
+    /// the agent says about the delegate goes first, and one that is not
+    /// QueryMT's means the parent's folder when it says nothing (ACP).
+    #[gpui_kit::test]
+    fn a_delegate_opens_in_its_own_folder(cx: &mut TestAppContext) {
+        cx.update(|cx| {
+            gpui_kit::init(cx);
+            crate::theme::apply(crate::theme::Appearance::builtin(true), cx);
+        });
+        for (querymt, reported, asked) in [
+            (true, None, ""),
+            (true, Some("/wt/c1"), "/wt/c1"),
+            (false, None, "/w"),
+            (false, Some("/wt/c1"), "/wt/c1"),
+        ] {
+            let mut store = crate::store::automations::schedule_ui_fixture();
+            let (rpc, requests) = store.rpc_for_test("test-agent");
+            let connection = &mut store.runtime_mut_for_test("test-agent").connection;
+            connection.capabilities = querymt.then(|| json!({ "methods": [] }));
+            let mut parent = SessionView::new("test-agent", "p", "/w", "Parent");
+            let mut update = json!({ "sessionUpdate": "subagent_update", "sessionId": "c1",
+                "title": "coder", "state": { "state": "running" } });
+            if let Some(cwd) = reported {
+                update["cwd"] = json!(cwd);
+            }
+            parent.session_update(&json!({ "sessionId": "p", "update": update }));
+            let (_window, pane) = open_pane_for_test(cx, store, parent);
+            child(cx, &pane, "c1");
+            cx.run_until_parked();
+            let load = std::iter::from_fn(|| requests.try_recv().ok())
+                .map(|text| serde_json::from_str::<serde_json::Value>(&text).unwrap())
+                .find(|r| r["method"] == "session/load")
+                .expect("the delegate is loaded");
+            assert_eq!(load["params"]["cwd"], asked, "{querymt} {reported:?}");
+
+            let workspace = json!({ "execution": "worktree", "workspaceId": "ws",
+                "sessionCwd": "/wt/c1", "checkoutPath": "/wt/c1", "branch": "qmt/c1",
+                "baseline": "commit" });
+            rpc.handle(
+                &json!({ "id": load["id"], "result": { "_meta": { "querymt": {
+                    "sessionWorkspace": workspace } } } })
+                .to_string(),
+            );
+            cx.run_until_parked();
+            let folder = |cx: &mut TestAppContext| {
+                pane.read_with(cx, |pane, cx| pane.current_ref(cx).unwrap().cwd)
+            };
+            assert_eq!(folder(cx), "/wt/c1", "the delegate's own");
+            pane.read_with(cx, |pane, cx| {
+                let worktree = pane.session().unwrap().read(cx).worktree.clone();
+                let checkout = worktree.and_then(|w| w.checkout_path);
+                assert_eq!(checkout.as_deref(), Some("/wt/c1"), "for the details");
+            });
+            go_back(cx, &pane);
+            assert_eq!(shown(cx, &pane).as_deref(), Some("p"));
+            assert_eq!(folder(cx), "/w");
+        }
     }
 
     // desktop-delegation-status / Pill of a session opened after the child was created

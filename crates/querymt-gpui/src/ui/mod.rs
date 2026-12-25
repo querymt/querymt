@@ -676,6 +676,10 @@ impl QmtApp {
         if (prompt.is_empty() && self.start.attachments.is_empty()) || self.start.launch.busy {
             return;
         }
+        // The composer says why.
+        if self.store.read(cx).launch_target_denied(&agent).is_some() {
+            return;
+        }
         if cwd.is_empty() {
             self.start.launch.error =
                 Some("Choose a workspace: an absolute path on the agent's machine.".into());
@@ -1356,7 +1360,8 @@ impl Render for QmtApp {
                     || this.close_topmost(cx)
                     || this.close_automation_overlay(cx)
                 {
-                    if popover {
+                    // A picker that only went back a step keeps the keyboard.
+                    if popover && !this.composer_popover_open(cx) {
                         this.restore_focus(window, cx);
                     }
                     this.last_escape = None;

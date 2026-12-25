@@ -436,8 +436,8 @@ pub enum ImageSendMode {
     Resource,
 }
 
-/// How many models a recent list keeps.
-pub(super) const RECENT_MODELS: usize = 5;
+/// How many models a recent list keeps, and most rows of the picker's "Recent" group.
+pub(crate) const RECENT_MODELS: usize = 10;
 
 /// The setters: plain state changes (design D7). Where it matters they answer
 /// whether anything changed; the store saves and notifies on top.

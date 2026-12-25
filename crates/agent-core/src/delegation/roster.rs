@@ -70,6 +70,14 @@ impl TryFrom<String> for AgentId {
     }
 }
 
+impl TryFrom<&str> for AgentId {
+    type Error = RosterError;
+
+    fn try_from(value: &str) -> Result<Self, Self::Error> {
+        value.parse()
+    }
+}
+
 impl FromStr for AgentId {
     type Err = RosterError;
 
@@ -79,14 +87,6 @@ impl FromStr for AgentId {
             return Err(RosterError::InvalidId);
         }
         Ok(Self(Arc::from(trimmed)))
-    }
-}
-
-impl TryFrom<&str> for AgentId {
-    type Error = RosterError;
-
-    fn try_from(value: &str) -> Result<Self, Self::Error> {
-        value.parse()
     }
 }
 

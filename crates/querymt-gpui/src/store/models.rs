@@ -57,7 +57,7 @@ impl AgentsStore {
             .or_else(|| models.first())
     }
 
-    /// The agent's recent picks (at most five, newest first) that its catalog
+    /// The agent's recent picks (at most ten, newest first) that its catalog
     /// resolves.
     pub fn recent_models(&self, agent_id: &str) -> Vec<&Model> {
         let models = self.models(agent_id);

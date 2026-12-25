@@ -266,6 +266,7 @@ fn hash_summary(s: &SessionSummary, h: &mut impl Hasher) {
         s.archived,
         s.lifecycle_known,
         s.pinned,
+        s.not_attached,
     )
         .hash(h);
     (s.messages, s.has_errors, s.fork_count, s.has_children).hash(h);
@@ -428,7 +429,11 @@ impl GroupOpenState {
 }
 
 /// Wrap `el` so it shows `text` as a tooltip.
-fn with_tip(id: ElementId, el: impl IntoElement, text: impl Into<SharedString>) -> AnyElement {
+pub(super) fn with_tip(
+    id: ElementId,
+    el: impl IntoElement,
+    text: impl Into<SharedString>,
+) -> AnyElement {
     let text: SharedString = text.into();
     div()
         .id(id)
@@ -437,6 +442,20 @@ fn with_tip(id: ElementId, el: impl IntoElement, text: impl Into<SharedString>) 
         .tooltip(move |window, cx| kit::wrap_tip(text.clone()).build(window, cx))
         .into_any_element()
 }
+
+/// Icon and name of what a session made from another one is.
+pub(super) fn child_mark(s: &SessionSummary) -> Option<(IconName, &'static str)> {
+    s.parent.as_ref()?;
+    Some(match s.fork_origin.as_deref() {
+        Some("user") => (IconName::GitFork, "Fork"),
+        Some("worktree") => (IconName::GitBranch, "Worktree"),
+        Some("delegation") => (IconName::Bot, "Delegate"),
+        _ => (IconName::GitFork, "Child"),
+    })
+}
+
+const NOT_ATTACHED_TIP: &str =
+    "Not attached: this session is on another machine, open it to attach.";
 
 /// Icon, title, explanation and an optional action, centred in the page.
 fn state_panel(
@@ -1185,11 +1204,20 @@ impl QmtApp {
             div().flex_none().w(px(22.)).into_any_element()
         };
 
+        let not_attached = s.status_unknown() && s.not_attached;
         let status: Option<AnyElement> = if s.running() {
             Some(
                 kit::spinner(kit::keyed("row-spin", row_key.clone()), 13., p.success)
                     .into_any_element(),
             )
+        } else if not_attached {
+            let icon = with_tip(
+                kit::keyed("row-not-attached", row_key.clone()),
+                kit::icon(IconName::Plug, 13., p.dim),
+                NOT_ATTACHED_TIP,
+            );
+            // Closer to its words than the row's gap.
+            Some(div().flex_none().ml(px(-6.)).child(icon).into_any_element())
         } else if s.status_unknown() {
             Some(with_tip(
                 kit::keyed("row-unknown", row_key.clone()),
@@ -1226,6 +1254,47 @@ impl QmtApp {
             })
             .children(self.session_badges(s, rc, in_pinned, &row_key, action_error));
 
+        let title = div()
+            .min_w_0()
+            .truncate()
+            .text_sm()
+            .font_semibold()
+            .child(s.display_title());
+        let text = v_flex().min_w_0().gap_0p5();
+        let text = if not_attached {
+            let selector = format!("not-attached-{}", s.id);
+            // The words stand beside the text as long as its second line keeps
+            // its width. Else they wrap below it, into a box without height
+            // that cuts them off, so the row keeps its height.
+            h_flex()
+                .flex_1()
+                .min_w_0()
+                .flex_wrap()
+                .overflow_hidden()
+                .gap_x_3()
+                .child(
+                    text.flex_grow_1()
+                        .max_w_full()
+                        .child(title.w(kit::rpx(240.)).min_w_full().max_w_full())
+                        .child(meta),
+                )
+                .child(
+                    h_flex().self_stretch().overflow_hidden().child(
+                        h_flex().h_0().child(with_tip(
+                            kit::keyed("row-not-attached-text", row_key.clone()),
+                            div()
+                                .text_xs()
+                                .text_color(p.dim)
+                                .debug_selector(move || selector)
+                                .child("Not attached"),
+                            NOT_ATTACHED_TIP,
+                        )),
+                    ),
+                )
+        } else {
+            text.flex_1().child(title).child(meta)
+        };
+
         let main = h_flex()
             .id(kit::keyed("session-open", row_key.clone()))
             .flex_1()
@@ -1237,27 +1306,15 @@ impl QmtApp {
                 cx.listener(move |this, _, _, cx| this.open_summary(&s, cx))
             })
             .child(kit::identicon(&s.id, 18.))
-            .child(
-                v_flex()
-                    .flex_1()
-                    .min_w_0()
-                    .gap_0p5()
-                    .child(
-                        div()
-                            .min_w_0()
-                            .truncate()
-                            .text_sm()
-                            .font_semibold()
-                            .child(s.display_title()),
-                    )
-                    .child(meta),
-            )
+            .child(text)
             .children(status)
             .child(time);
 
         let hover = p.card;
+        let selector = format!("session-row-{}", s.id);
         h_flex()
             .id(kit::keyed("session-row", row_key.clone()))
+            .debug_selector(move || selector)
             .gap_1()
             .pl(px(depth as f32 * CHILD_INDENT + 2.))
             .pr_1()
@@ -1295,13 +1352,7 @@ impl QmtApp {
                 "Pinned",
             ));
         }
-        if s.parent.is_some() {
-            let (icon, label) = match s.fork_origin.as_deref() {
-                Some("user") => (IconName::GitFork, "Fork"),
-                Some("worktree") => (IconName::GitBranch, "Worktree"),
-                Some("delegation") => (IconName::Bot, "Delegate"),
-                _ => (IconName::GitFork, "Child"),
-            };
+        if let Some((icon, label)) = child_mark(s) {
             out.push(kit::icon_chip(icon, label, p).into_any_element());
         }
         if let Some(w) = &s.worktree {
@@ -1410,7 +1461,7 @@ impl QmtApp {
             return trigger.loading(true).into_any_element();
         }
         let local = s.remote.is_none();
-        let can_pin = info.can_pin && s.root && local;
+        let can_pin = info.can_pin && s.users_own() && local;
         let can_lifecycle = info.can_lifecycle
             && s.lifecycle_known
             && s.remote.as_ref().is_none_or(|r| r.connected);
@@ -1624,6 +1675,75 @@ mod tests {
             open: !resolved && !archived,
             lifecycle_known: lifecycle.is_some(),
             ..Default::default()
+        }
+    }
+
+    /// "Not attached" is centred in the row where there is room, and never
+    /// makes the row higher than the question mark of the other rows does.
+    #[gpui_kit::test]
+    fn not_attached_keeps_the_row_height(cx: &mut gpui_kit::TestAppContext) {
+        use gpui_kit::test::TestWindowExt as _;
+        use gpui_kit::{AppContext as _, px};
+
+        let mut store = crate::store::automations::schedule_ui_fixture();
+        store.prefs_mut().show_remote_sessions = true;
+        store.prefs_mut().remote_session_peers = vec!["node".into()];
+        let rt = store.runtime_mut_for_test("test-agent");
+        rt.catalog.sessions_loaded = true;
+        rt.catalog.sessions = [("unknown", false), ("off", true)]
+            .map(|(id, not_attached)| SessionSummary {
+                agent_id: "test-agent".into(),
+                id: id.into(),
+                cwd: "/w".into(),
+                title: "Compare the parser documentation with the code".into(),
+                phase: "unknown".into(),
+                not_attached,
+                remote: Some(crate::store::RemoteOwner {
+                    node_id: "node".into(),
+                    label: Some("a-machine-with-a-long-name".into()),
+                    connected: true,
+                }),
+                messages: 1234,
+                ..session(Some((false, false)))
+            })
+            .to_vec();
+        let store = cx.update(|cx| {
+            gpui_kit::init(cx);
+            crate::theme::apply(crate::theme::Appearance::builtin(true), cx);
+            cx.new(|_| store)
+        });
+        for rem in [16., 28.] {
+            store.update(cx, |s, _| s.prefs_mut().ui_font_size = Some(rem));
+            let mut words = Vec::new();
+            for width in [560., 840., 1000., 1160., 1520.] {
+                let size = gpui_kit::size(px(width), px(800.));
+                let (handle, app) = crate::ui::test_window::open(cx, Some(size), |window, cx| {
+                    cx.new(|cx| super::QmtApp::new(store.clone(), window, cx))
+                });
+                cx.update_window(handle, |_, window, cx| {
+                    app.update(cx, |app, cx| {
+                        app.apply_theme(window, cx);
+                        app.page = crate::ui::Page::Sessions;
+                        cx.notify();
+                    });
+                    window.render_frame(cx);
+                })
+                .unwrap();
+                let mut vcx = gpui_kit::VisualTestContext::from_window(handle, cx);
+                let unknown = vcx.debug_bounds("session-row-unknown").expect("a row");
+                let off = vcx.debug_bounds("session-row-off").expect("a row");
+                assert!(
+                    off.size.height <= unknown.size.height,
+                    "{rem} px, {width} wide: {off:?}, {unknown:?}"
+                );
+                let text = vcx.debug_bounds("not-attached-off").expect("the words");
+                // Without room they are below the row's text, cut off.
+                words.push((text.center().y - off.center().y).abs() <= px(1.));
+            }
+            assert!(
+                !words[0] && words[words.len() - 1] && words.is_sorted(),
+                "{rem} px: {words:?}"
+            );
         }
     }
 

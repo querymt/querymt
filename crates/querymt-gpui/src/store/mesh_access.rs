@@ -324,6 +324,17 @@ pub enum Incoming {
     Incompatible,
 }
 
+impl Incoming {
+    /// The peer said that it shares no sessions; not knowing is not a no.
+    pub fn denies_sessions(&self) -> bool {
+        match self {
+            Self::Granted { effective, .. } => !effective.sessions,
+            Self::Denied => true,
+            Self::Unavailable | Self::Incompatible => false,
+        }
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ShareableModel {
     pub model_id: String,
@@ -534,6 +545,15 @@ impl AccessError {
             Self::Other(text) => text.clone(),
         }
     }
+}
+
+/// Why nothing about sessions works on the machine named `peer`, and what
+/// helps.
+pub fn sessions_not_shared(peer: &str) -> String {
+    format!(
+        "{peer} does not share sessions with you. Its owner can allow them on the Mesh page \
+         there: Access \"Custom\" with Tools \"Sessions\"."
+    )
 }
 
 /// One exhausted scope of a `mesh_quota_exhausted` denial.
@@ -1349,6 +1369,17 @@ impl PeerSharing {
         self.started + 1
     }
 
+    /// The peer clearly shares no sessions, as far as the last read is not
+    /// out of date.
+    pub fn denies_sessions(&self) -> bool {
+        self.error.is_none()
+            && self
+                .access
+                .as_ref()
+                .and_then(|a| a.incoming.as_ref())
+                .is_some_and(Incoming::denies_sessions)
+    }
+
     /// The number of the read `access` came from (0: none yet).
     pub fn read_from(&self) -> u64 {
         self.read_from
@@ -1472,6 +1503,7 @@ impl AgentsStore {
                 };
                 let sharing = rt.mesh_state.sharing.entry(peer.clone()).or_default();
                 sharing.loading = false;
+                let denied = sharing.denies_sessions();
                 let outdated = sharing.writes != writes;
                 match result
                     .map_err(|e| AccessError::from_rpc(&e).message())
@@ -1490,6 +1522,21 @@ impl AgentsStore {
                     Err(err) => sharing.error = Some(err),
                 }
                 let again = std::mem::take(&mut sharing.reread);
+                // Its automations come and go with its sessions.
+                let schedules_changed = (rt.schedules.loaded || rt.schedules.loading)
+                    && (sharing.denies_sessions() != denied
+                        || rt.schedules.refused.contains(&peer));
+                // The launch target may share its sessions now: its profiles
+                // were refused before.
+                let retry_profiles = !sharing.denies_sessions()
+                    && s.launch.target.as_ref() == Some(&peer)
+                    && s.peer_profiles(&id, &peer).is_some_and(|p| p.denied);
+                if retry_profiles {
+                    s.load_peer_profiles(&id, &peer, cx);
+                }
+                if schedules_changed {
+                    s.refresh_schedules(&id, cx);
+                }
                 cx.notify();
                 if again {
                     s.load_peer_sharing(&id, &peer, cx);
@@ -2297,6 +2344,51 @@ mod tests {
             );
             self.reply(&read, reply(), cx);
         }
+    }
+
+    /// The chosen launch target follows what its machine shares: refused
+    /// until the owner allows sessions, then its profiles are read again.
+    #[gpui_kit::test]
+    fn the_launch_target_follows_the_peers_sharing(cx: &mut gpui_kit::TestAppContext) {
+        let h = Harness::new(cx);
+        let peer = "12D3KooWPeer";
+        h.store.update(cx, |s, cx| {
+            crate::store::launch::share_for_test(s, peer, Value::Null);
+            let rt = s.runtime_mut_for_test("test-agent");
+            let caps = rt.connection.capabilities.as_mut().unwrap();
+            caps["methods"] = json!([GET, "querymt/profiles", "querymt/remote/createSession"]);
+            s.set_launch_target("test-agent", Some(peer.into()), cx);
+        });
+        cx.run_until_parked();
+        let denied = |cx: &mut gpui_kit::TestAppContext| {
+            h.store
+                .read_with(cx, |s, _| s.launch_target_denied("test-agent").is_some())
+        };
+        let profiles = h.next();
+        assert_eq!(profiles["method"], "_querymt/profiles");
+        let refusal = json!({ "code": -32000, "message": "mesh access denied",
+                              "data": { "code": "mesh_access_denied" } });
+        h.fail(&profiles, refusal, cx);
+        assert!(denied(cx));
+
+        // `reply()` shares models only.
+        h.load(cx);
+        assert!(denied(cx));
+        assert!(h.requests.try_recv().is_err(), "nothing to ask again yet");
+
+        let hint = json!({ "version": 1, "peer_id": peer,
+                           "direction": "incoming", "reason": "policy" });
+        h.notify(hint, cx);
+        cx.executor().advance_clock(CHANGE_DEBOUNCE);
+        cx.run_until_parked();
+        let read = h.next();
+        let mut shared = reply();
+        shared["incoming"]["effective"]["sessions"] = json!(true);
+        h.reply(&read, shared, cx);
+        let profiles = h.next();
+        assert_eq!(profiles["method"], "_querymt/profiles");
+        h.reply(&profiles, json!({ "node_id": peer, "profiles": [] }), cx);
+        assert!(!denied(cx));
     }
 
     /// A read the old connection never answered does not keep the new one

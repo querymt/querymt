@@ -1900,6 +1900,7 @@ pub fn corner_mask(radius: f32, color: Hsla) -> impl IntoElement {
 
 /// Segmented ring (usage breakdown): `(share 0..=1, color)` clockwise from 12
 /// o'clock over a track; a dashed track marks proportions of reported tokens only.
+/// `size` and `stroke` are design pixels and grow with the text in the ring ([`rpx`]).
 pub fn donut(
     segments: Vec<(f32, Hsla)>,
     size: f32,
@@ -1912,7 +1913,9 @@ pub fn donut(
         |_, _, _| {},
         move |bounds, _, window, _| {
             let c = bounds.center();
-            let r = f32::from(bounds.size.width) / 2. - stroke / 2.;
+            let width = f32::from(bounds.size.width);
+            let stroke = stroke * width / size;
+            let r = width / 2. - stroke / 2.;
             if dashed {
                 let n = 36;
                 let step = TAU / n as f32;
@@ -1934,7 +1937,7 @@ pub fn donut(
         },
     )
     .flex_none()
-    .size(px(size))
+    .size(rpx(size))
 }
 
 struct SecondClock {

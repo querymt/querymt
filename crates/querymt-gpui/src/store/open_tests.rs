@@ -290,6 +290,79 @@ fn reconnect_rebinds_every_open_session(cx: &mut TestAppContext) {
     drop(rpc);
 }
 
+/// A session opened without a folder (a delegate, a link from the Inbox)
+/// whose load does not name one either: the agent is asked for it.
+#[gpui_kit::test]
+fn an_unknown_folder_is_looked_up(cx: &mut TestAppContext) {
+    let agent = Agent::new(cx);
+    cx.update(|cx| {
+        agent.store.update(cx, |s, _| {
+            let rt = s.runtime_mut_for_test("test-agent");
+            rt.connection.capabilities = Some(json!({ "methods": ["querymt/session/lookup"] }));
+        })
+    });
+    let open = |cx: &mut TestAppContext, id: &str, cwd: &str| {
+        let target = SessionRef {
+            cwd: cwd.into(),
+            ..target(id)
+        };
+        cx.update(|cx| agent.store.update(cx, |s, cx| s.open(target, cx)))
+    };
+    let lookups = |cx: &mut TestAppContext| -> Vec<Value> {
+        let sent = agent.sent(cx).into_iter();
+        sent.filter(|r| r["method"] == "_querymt/session/lookup")
+            .collect()
+    };
+    let _known = open(cx, "a", "/w");
+    agent.finish_loads(cx);
+    assert!(lookups(cx).is_empty(), "its folder is known");
+
+    let session = open(cx, "b", "");
+    agent.finish_loads(cx);
+    let asked = lookups(cx);
+    assert_eq!(asked.len(), 1);
+    assert_eq!(asked[0]["params"]["sessionIds"], json!(["b"]));
+    let found = json!({ "sessionId": "b", "status": "found", "title": null,
+        "cwd": "/shared", "location": "local" });
+    agent.reply(cx, &asked[0], json!({ "sessions": [found] }));
+    session.read_with(cx, |o, _| assert_eq!(o.view.cwd, "/shared"));
+}
+
+/// A session that belongs to another folder says so in words, and opening it
+/// again with the right one does not repeat the wrong one.
+#[gpui_kit::test]
+fn a_session_of_another_folder_says_so(cx: &mut TestAppContext) {
+    let agent = Agent::new(cx);
+    let session = agent.open(cx, "a");
+    let load = agent.sent(cx).remove(0);
+    let error = json!({ "code": -32602, "message": "Invalid params", "data": {
+        "code": "conflicting_cwd",
+        "message": "session a is bound to workspace ws at /wt/a; refusing conflicting cwd /w" } });
+    agent
+        .rpc
+        .handle(&json!({ "id": load["id"], "error": error }).to_string());
+    cx.run_until_parked();
+    session.read_with(cx, |o, _| {
+        let error = o.view.error.as_deref().expect("an error");
+        assert!(
+            error.contains("does not belong to the folder /w"),
+            "{error}"
+        );
+        assert!(!error.contains("conflicting_cwd"), "{error}");
+        let details = o.view.error_details.as_deref().expect("the raw error");
+        assert!(details.contains("conflicting_cwd"));
+    });
+
+    let right = SessionRef {
+        cwd: "/wt/a".into(),
+        ..target("a")
+    };
+    let again = cx.update(|cx| agent.store.update(cx, |s, cx| s.open(right, cx)));
+    assert_eq!(again, session);
+    let load = agent.sent(cx).remove(0);
+    assert_eq!(load["params"]["cwd"], "/wt/a");
+}
+
 #[gpui_kit::test]
 fn nested_update_does_not_double_lease(cx: &mut TestAppContext) {
     let agent = Agent::new(cx);
@@ -489,6 +562,42 @@ fn launch_error_reaches_only_its_caller(cx: &mut TestAppContext) {
         .expect("finished")
         .expect("the other launch is not affected");
     assert_eq!(good.read_with(cx, |o, _| o.key.session.to_string()), "s-a");
+}
+
+/// Opening a listed session attaches it, so the list stops saying it is not.
+#[gpui_kit::test]
+fn an_opened_remote_session_is_listed_as_attached(cx: &mut TestAppContext) {
+    for (state, attached) in [("attached", true), ("detached", false)] {
+        let agent = Agent::new(cx);
+        cx.update(|cx| {
+            agent.store.update(cx, |s, _| {
+                s.runtime_mut_for_test("test-agent").catalog.sessions =
+                    vec![super::SessionSummary {
+                        agent_id: "test-agent".into(),
+                        id: "s".into(),
+                        phase: "unknown".into(),
+                        not_attached: true,
+                        ..Default::default()
+                    }];
+            })
+        });
+        let _open = agent.open(cx, "s");
+        let load = agent
+            .sent(cx)
+            .into_iter()
+            .find(|r| r["method"] == "session/load")
+            .expect("a load");
+        let attachment = json!({ "state": state, "nodeId": "peer-a-id" });
+        agent.reply(
+            cx,
+            &load,
+            json!({ "_meta": { "querymt": { "remoteAttachment": attachment } } }),
+        );
+        agent.store.read_with(cx, |s, _| {
+            let listed = s.session_summary("test-agent", "s").expect("listed");
+            assert_eq!(listed.not_attached, !attached, "{state}");
+        });
+    }
 }
 
 /// A mesh host that refuses the prompt for a used-up usage limit: the
@@ -1551,6 +1660,95 @@ mod attach_changes {
         assert_eq!(names(&resumes[0]), ["docs"]);
     }
 
+    /// The user's own change is asked about at once, also while a turn runs:
+    /// it says what it would do, and goes out after the turn once agreed.
+    #[gpui_kit::test]
+    fn a_change_during_a_turn_is_asked_about_at_once(cx: &mut TestAppContext) {
+        let rig = rig(cx);
+        cx.update(|cx| {
+            let (store, docs) = (&rig.agent.store, vec![rig.docs.clone()]);
+            store.update(cx, |s, cx| s.attach_for_test(&key("s"), docs, cx))
+        });
+        rig.agent.notify(
+            cx,
+            "querymt/session/toolsChanged",
+            json!({ "session_id": "s" }),
+        );
+        let reads = of(&rig.agent.sent(cx), "_querymt/session/tools");
+        let servers = json!([row("docs", "connected", 1), row("search", "connected", 2)]);
+        rig.agent
+            .reply(cx, reads.last().unwrap(), answer("s", servers));
+        set_phase(&rig, cx, "model");
+
+        let request = |cx: &mut TestAppContext, selection: Vec<String>| {
+            cx.update(|cx| {
+                rig.agent.store.update(cx, |s, cx| {
+                    let held = s.request_session_mcp(&key("s"), selection, false, cx);
+                    (held, s.mcp_held_change(&key("s")))
+                })
+            })
+        };
+        let (held, change) = request(cx, vec![rig.api.clone()]);
+        assert!(held);
+        let change = change.unwrap();
+        assert_eq!(change.elsewhere, ["search"]);
+        assert_eq!(
+            (change.removed, change.added),
+            (vec!["docs".into()], vec!["api".into()])
+        );
+        let (held, _) = request(cx, vec![rig.docs.clone()]);
+        assert!(!held, "changed back: nothing would be removed");
+
+        let (_, change) = request(cx, vec![rig.docs.clone(), rig.api.clone()]);
+        assert_eq!(change.unwrap().kept, ["docs"]);
+        cx.update(|cx| {
+            let store = &rig.agent.store;
+            store.update(cx, |s, cx| s.confirm_held_mcp(&key("s"), cx))
+        });
+        assert!(of(&rig.agent.sent(cx), "session/resume").is_empty());
+        set_phase(&rig, cx, "idle");
+        let resumes = of(&rig.agent.sent(cx), "session/resume");
+        assert_eq!(names(&resumes[0]), ["docs", "api"]);
+    }
+
+    /// A refused change is kept to be made once more, on top of what is
+    /// selected by then; not when a server it added was deleted.
+    #[gpui_kit::test]
+    fn a_refused_change_can_be_tried_again(cx: &mut TestAppContext) {
+        let rig = rig(cx);
+        toggle(&rig, cx, &rig.docs);
+        let resumes = of(&rig.agent.sent(cx), "session/resume");
+        let error = json!({ "code": -32600, "message": "Invalid request", "data": "busy" });
+        rig.agent
+            .rpc
+            .handle(&json!({ "id": resumes[0]["id"], "error": error }).to_string());
+        cx.run_until_parked();
+        let reads = of(&rig.agent.sent(cx), "_querymt/session/tools");
+        rig.agent
+            .reply(cx, reads.last().unwrap(), answer("s", json!([])));
+        let again = |cx: &mut TestAppContext| {
+            cx.update(|cx| rig.agent.store.read(cx).mcp_failed_change(&key("s")))
+        };
+        cx.update(|cx| {
+            let store = rig.agent.store.read(cx);
+            assert!(store.mcp_selection(&key("s")).is_empty());
+            let error = store.mcp_error(&key("s")).expect("the error is kept");
+            assert_eq!(error.reason, "busy");
+            assert_eq!(error.servers.len(), 1);
+            assert_eq!(error.servers[0].name, "docs");
+            assert!(error.servers[0].added);
+        });
+        assert_eq!(again(cx), Some(vec![rig.docs.clone()]));
+
+        let deleting = cx.update(|cx| {
+            let store = &rig.agent.store;
+            store.update(cx, |s, cx| s.delete_mcp_server(rig.docs.clone(), cx))
+        });
+        cx.run_until_parked();
+        futures::executor::block_on(deleting).expect("deleted");
+        assert_eq!(again(cx), None);
+    }
+
     /// A change waits for the turn; meanwhile another client attaches
     /// `search`. When the turn ends the change would remove it, which the
     /// user never agreed to: it is held instead of sent, until they do.
@@ -1676,8 +1874,9 @@ mod attach_changes {
         toggle(&rig, cx, &rig.docs);
         let resumes = of(&rig.agent.sent(cx), "session/resume");
         rig.agent.rpc.handle(
-            &json!({ "id": resumes[0]["id"], "error": { "code": -32602,
-                "message": "MCP servers can only change while the session is idle" } })
+            &json!({ "id": resumes[0]["id"], "error": { "code": -32600,
+                "message": "Invalid request",
+                "data": { "message": "MCP servers can only change while the session is idle" } } })
             .to_string(),
         );
         cx.run_until_parked();
@@ -1688,17 +1887,51 @@ mod attach_changes {
         // The agent reports no `docs`: not attached, and the error is shown.
         assert!(attached(&rig, cx).is_empty());
         assert!(chips(&rig, cx).is_empty());
-        let error = cx.update(|cx| {
-            rig.agent
-                .store
-                .read(cx)
-                .mcp_error(&key("s"))
-                .map(str::to_owned)
-        });
-        assert!(
-            error.is_some_and(|e| e.contains("only change while the session is idle")),
-            "the agent's error reaches the composer"
+        let error = cx.update(|cx| rig.agent.store.read(cx).mcp_error(&key("s")).cloned());
+        let error = error.expect("the error is kept");
+        assert_eq!(
+            error.text,
+            "Could not change the servers: MCP servers can only change while the session is idle"
         );
+        assert!(
+            error
+                .details
+                .is_some_and(|raw| raw.contains("Invalid request")),
+            "the raw error stays available"
+        );
+    }
+
+    /// The agent's reason is in `data`, in one of three places; without one
+    /// the message is all there is.
+    #[gpui_kit::test]
+    fn refusal_says_the_agents_reason(cx: &mut TestAppContext) {
+        for (data, reason) in [
+            (
+                json!("server 'docs' has no command"),
+                "server 'docs' has no command",
+            ),
+            (json!({ "message": "read-only", "code": "x" }), "read-only"),
+            (
+                json!({ "error": "database is locked" }),
+                "database is locked",
+            ),
+            (json!({ "message": " " }), "Invalid request"),
+            (Value::Null, "Invalid request"),
+        ] {
+            let rig = rig(cx);
+            toggle(&rig, cx, &rig.docs);
+            let resumes = of(&rig.agent.sent(cx), "session/resume");
+            let error = json!({ "code": -32600, "message": "Invalid request", "data": data });
+            rig.agent
+                .rpc
+                .handle(&json!({ "id": resumes[0]["id"], "error": error }).to_string());
+            cx.run_until_parked();
+            let text = cx.update(|cx| {
+                let error = rig.agent.store.read(cx).mcp_error(&key("s")).cloned();
+                error.expect("an error").text
+            });
+            assert_eq!(text, format!("Could not change the servers: {reason}"));
+        }
     }
 
     fn fail_read(rig: &Rig, cx: &mut TestAppContext, read: &Value) {
@@ -2119,7 +2352,7 @@ mod after_load {
 
     /// The inventory cannot be read after the load: who else attached
     /// servers is unknown, so nothing is sent that could remove them. It is
-    /// read once more, then the composer says why the resend waits.
+    /// read once more, then the servers button says why the resend waits.
     #[gpui_kit::test]
     fn failed_inventory_read_does_not_resend_after_load(cx: &mut TestAppContext) {
         testing::install_mock();
@@ -2149,10 +2382,10 @@ mod after_load {
         let sent = agent.sent(cx);
         assert!(of(&sent, "session/resume").is_empty(), "{sent:?}");
         assert!(of(&sent, "_querymt/session/tools").is_empty(), "no loop");
-        let error = cx.update(|cx| agent.store.read(cx).mcp_error(&key("s")).map(str::to_owned));
+        let error = cx.update(|cx| agent.store.read(cx).mcp_error(&key("s")).cloned());
         assert!(
-            error.is_some_and(|e| e.contains("Could not check which servers")),
-            "the composer says why it waits"
+            error.is_some_and(|e| e.text.contains("Could not check which servers")),
+            "the servers button says why it waits"
         );
     }
 

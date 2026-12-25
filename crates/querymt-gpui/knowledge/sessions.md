@@ -41,7 +41,17 @@ cites D9 of the archived slash-commands change. See the map in [README.md](READM
   detached remote session (see "Detached remote sessions" below).
 - `AgentsStore::open(SessionRef)` returns the live entity from the store's hub
   (`HashMap<SessionKey, WeakEntity<OpenSession>>`) or creates one and starts `session/load`.
-  A session whose last load failed is reloaded when opened again.
+  A session whose last load failed is reloaded when opened again, with the folder it is
+  opened with then.
+- **The folder** (`view.cwd`). A QueryMT agent refuses a load with another folder than the
+  session's own (`conflicting_cwd`, for a session bound to a worktree) and takes an empty one
+  as "where it runs". A delegate may have its own worktree and is not in the session list, so
+  `SessionPane::open_child` uses only what the agent said (the list, the `cwd` of the
+  `subagent_update`), else opens it with an empty folder; for an agent that is not QueryMT's an
+  unset folder is the parent's (ACP). The load's answer then sets `view.cwd`
+  (`launch::loaded_cwd`) and `OpenSession::worktree`, which the details panel shows for a
+  session that is not listed. When the answer names no folder either (a delegate in its
+  parent's checkout), `AgentsStore::look_up_folder` asks `querymt/session/lookup`.
 - **Lifetime is the strong handles.** Surfaces (`SessionPane`, the quick panel's
   `QuickState`) hold `Entity<OpenSession>`; the store holds only weak ones. When the last
   surface drops its handle the session closes; the next input routed to it finds a dead

@@ -160,7 +160,8 @@ mark, which a disconnect does not clear.
   title too. An omitted title follows normal routing without changing the title; explicit
   null clears it.
 - **Other list-level notifications** (runtime/lifecycle/update) schedule a debounced
-  `session/list` refresh of the first page (1.2 s), so the sidebar phase stays current.
+  `session/list` refresh of the first page of root sessions and of forks (1.2 s), so the
+  sidebar phase stays current.
   Streamed `session/update`s (message, thought and user chunks, `tool_call_update`,
   `usage_update`, `plan`, `available_commands_update`; `is_streamed_update`) do not: they
   change nothing the list shows, and re-reading on each chunk kept a `session/list` going
@@ -303,7 +304,9 @@ MeshNotRunning, TimedOut, Other(message)}`.
 - On success the flow re-reads the mesh through `on_mesh_membership_changed`, the debounced
   re-read the agent's `querymt/mesh/joined` starts too (`mesh_live.rs`), so the Machines list
   fills without a manual refresh. A joined mesh is named by the scope's `name` (the invite's
-  mesh name, saved by the agent), else the shortened mesh id.
+  mesh name, saved by the agent), else by the machine that invited (`mesh_name`; the scope's
+  id is `<its peer id>:<mesh name>`). "unknown", which the agent sends for a machine that could
+  not read its own name, is no name (`util::known_name`, also in `peer_name`).
 - **Leave**: `joined_meshes(agent)` lists the `iroh` scopes of `MeshStatus::scopes`
   (`querymt/mesh/status` `scopes: [{ kind, id, role? }]`) whose `role` is `member`; a
   mesh this agent hosts (`host`, `both`: creating an invite makes one) cannot be left and
@@ -341,7 +344,7 @@ through `RpcClient::handle`) and `cx.executor().advance_clock` as the controllab
 |------|---------|
 | `../src/store/types/agent.rs` | `AgentConfig`, `Endpoint`, `normalize_address`, `same_endpoint`. Re-exported by `store.rs`, as are the other `types` modules. |
 | `../src/store/types/model.rs` | `Model`, `model_key`, `find_model`, `find_model_exact`. |
-| `../src/store/types/session.rs` | `SessionSummary`, `Worktree`, `RemoteOwner`, `Attachment`. |
+| `../src/store/types/session.rs` | `SessionSummary` (`not_attached`: a session of a node that answers, without an attachment here, by `connectionState` and the observation's `reason`; the load that opens it, or a `runtimeChanged`, clears it, other unknown statuses stay "Status unavailable"), `Worktree`, `RemoteOwner`, `Attachment`. |
 | `../src/store/types/mesh.rs` | `MeshStatus`, `MeshScope`, `MeshNode`, `MeshInvite`. |
 | `../src/store/types/provider.rs` | `ProviderAuth`, `Profile`, `parse_auth_status`, `parse_profiles`, `parse_provider_errors`. |
 | `../src/store/requests.rs` | Pending permission and elicitation requests: `PendingRequest`, the form types, `parse_request`, `elicitation_content`, the stepped question card's rules (`stepped`, `step_states`, `first_incomplete`, `actions_at`: Back, Next or Submit, Decline), the elicitation recovery helpers, and the `AgentsStore` request methods (`receive_request`, `resolve_request`, `answer_permission`, `answer_elicitation`). |
@@ -350,22 +353,22 @@ through `RpcClient::handle`) and `cx.executor().advance_clock` as the controllab
 | `../src/store/persist.rs` | `Persisted`, state file load and save, config seeding (`seed_configs`, `local_qmtcode_seed`, `startup_state`), `reset_app_data`, and the `seed_tests`. |
 | `../src/store/connection.rs` | Connection lifecycle: `connect`, `stop_process`, `disconnect`, `refresh*`, `fail`, `schedule_reconnect`, `on_incoming`, `load_details` (one `DetailsLoad` method per phase: capabilities, models, first catalog page, rest of the catalog, finish), `load_extras`. |
 | `../src/store/models.rs` | Model loading (`ModelsRead`, `ModelsAnswer`, `fetch_models`, `refresh_models`, `load_models`) and picks (`mode_pick`, `launch_model`, `recent_models`, `note_pick`, `follow_mode`). |
-| `../src/store/catalog.rs` | The session catalog: `machine_name` (the one name of the machine a session runs on), `set_pinned`, `delete_session`, `load_children`, `set_lifecycle`, `merge_sessions`, `fetch_session_page(s)`, `schedule_sessions_refresh`. |
-| `../src/store/references.rs` | `DelegateReferences`, `session_reference`, `reference_on`, `discover_delegate_references`, the reference glance cache. |
+| `../src/store/catalog.rs` | The session catalog: `machine_name` (the one name of the machine a session runs on), `set_pinned`, `delete_session`, `load_children`, `set_lifecycle`, `merge_sessions`, `fetch_session_page(s)`, `schedule_sessions_refresh`. `Catalog.sessions` holds the root sessions and, for the sidebar, the open forks and worktree sessions (`open_forks_scope`) and everything pinned: `DetailsLoad::forks` reads them at a start with one list each (one per mesh peer shown), never one per parent, and the refresh reads the latest page of forks. Readers choose with `SessionSummary::root` (the Sessions page, which loads children per parent) or `users_own` (roots, forks and worktree sessions, not delegates). |
+| `../src/store/references.rs` | `DelegateReferences`, `session_reference`, `reference_on`, `discover_delegate_references`, the reference glance cache; `look_up_folder` (the folder of an open session nobody named). |
 | `../src/store/hub.rs` | `OpenSessions`, `live_session`, `with_session`, `adopt`, `open`, `on_session_event`, `send_prompt`, `set_session_option`, undo and redo of workspace changes. |
 | `../src/store/invites.rs` | Mesh invites: create, show, revoke, dismiss. |
 | `../src/store/auth.rs` | Provider API keys, auth method, logout and OAuth. |
 | `../src/store/wire.rs` | Wire helpers: `config_options`, `update_options`, `apply_option_value`, `find_option`, `percent_encode`, `load_error_report`, `json_size`, `prompt_content`, `strs`, `str_at`. |
 | `../src/store/test_support.rs` | Test helpers shared by several modules' tests (`next_request`). Each split module keeps its tests in a child file, `store/<module>/tests.rs` (`requests`, `connection`, `models`, `references`, `hub`, `prefs`, `launch`, `wire`, `invites`, `runtime`, `types/provider`, `types/session`). |
-| `../src/store/launch.rs` | Where a new session runs: local or mesh peer, checkout or new worktree, peer profiles. |
+| `../src/store/launch.rs` | Where a new session runs: local or mesh peer, checkout or new worktree, peer profiles. A peer that clearly shares no sessions (`Incoming::denies_sessions`; an unknown answer is not a no) is a `denied` target, listed last. A chosen one stays chosen: `launch_target_denied` (its sharing, or `mesh_access_denied` to the profile request) says why and blocks the start, until a new sharing answer allows it. |
 | `../src/store/early_commands.rs` | Slash commands advertised before a launched session's view exists. |
 | `../src/store/delegates.rs` | Delegate model routing of a session's profile. |
 | `../src/store/fork.rs` | `session/fork` from a reply or the last turn. |
 | `../src/store/worktree.rs` | Worktree session creation and handoff. |
-| `../src/store/automations.rs` | ACP schedule catalog and mutations. |
-| `../src/store/sidebar.rs` | Stable, user-ordered open/pinned session lists and attention markers. |
+| `../src/store/automations.rs` | ACP schedule catalog and mutations. A peer's automations need its session permission: one that clearly shares no sessions (`denies_sessions`) is not asked and its old ones go; a `mesh_access_denied` answer is no error (`refused`), and a new sharing answer asks again. Other failures name the machine (`list_failure`). |
+| `../src/store/sidebar.rs` | Stable, user-ordered open/pinned session lists (`users_own` sessions) and attention markers. A settled agent's missing sessions lose their place, so `catalog_loading` ends only after the forks are read. |
 | `../src/store/plans.rs` | Plans (todo lists) of listed sessions without opening them. |
-| `../src/store/pins.rs` | Live pin changes from other clients (debounced per connection generation). |
+| `../src/store/pins.rs` | Live pin changes from other clients (debounced per connection generation); `pinned_scope` lists every pinned session, forks too. |
 | `../src/store/mesh_live.rs` | Mesh joined/left/peer-expired handling: one debounced re-read per connection generation. |
 | `../src/store/mesh_join.rs` | The `JoinFlow` state machine (preview, restart, join, failures), `leave_mesh` and the joined-mesh list. |
 | `../src/store/mesh_toggle.rs` | The Mesh page's mesh switch of the bundled agent: `--mesh` in the command line, and the restart it needs. |
@@ -375,6 +378,8 @@ through `RpcClient::handle`) and `cx.executor().advance_clock` as the controllab
 | `../src/store/mcp_session.rs` | Attaching MCP servers to an open session through `session/resume`: the pending / held / sending / reconciling machine, the inventory gate and the per-server states (`mcp_chips`) shown by the composer's MCP servers button and the servers dialog. |
 | `../src/store/mcp_tools.rs` | A session's tool inventory (`querymt/session/tools`) and the `toolsChanged` hint; a read's answer resumes a waiting change. |
 | `../src/store/plugins.rs` | Provider plugin update progress. |
+| `../src/store/model_sources.rs` | Where the model picker lists a model: `Source`, `model_source`, `models_by_source`, `sort_for_sources`; see the model picker part of [ui.md](ui.md). |
+| `../src/store/recipe_settings.rs` | What a recipe and its variants set, read once (`load_recipe_settings`), and whether the effort is used (`effort_unused`). |
 | `../src/store/recipes.rs` | Model recipes (`querymt/recipes/*`): the per-agent `RecipeState` (downloads, the pending pick, notices), `downloadProgress` handling and trust; see the model picker part of [ui.md](ui.md). |
 | `../src/store/setup.rs` | First-run readiness and onboarding state; `finish_onboarding` gives an unmade usage data choice the default (on). |
 | `../src/store/agent_log.rs` | Per-agent log: app notes plus parsed agent stderr. |

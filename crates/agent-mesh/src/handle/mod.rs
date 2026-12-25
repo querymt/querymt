@@ -25,5 +25,9 @@ use std::sync::atomic::Ordering;
 // What the tests of this module's files take through `use super::*`.
 #[cfg(test)]
 #[expect(clippy::allow_attributes, reason = "fires in some build configs only")]
-#[allow(unused_imports, reason = "unused in some build configs")]
+#[allow(
+    clippy::useless_attribute,
+    unused_imports,
+    reason = "unused in some build configs"
+)]
 use querymt_agent_core::events::AgentEventKind;

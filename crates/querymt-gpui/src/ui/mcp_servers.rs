@@ -12,14 +12,16 @@
 //! From a composer, "MCP servers…" shows every saved server and connector
 //! ([`McpServerPicker`], with search), checked when attached: a click
 //! attaches or detaches and the dialog stays open; ⋮ edits or deletes a
-//! saved server; "New server…" opens the form on top. Every dialog here
-//! fades in and out ([`kit::DIALOG_ENTRANCE`]), none slides.
+//! saved server; "New server…" opens the form on top. A change that would
+//! remove another client's servers waits: the dialog then shows only what
+//! the change would do and asks. Every dialog here fades in and out ([`kit::DIALOG_ENTRANCE`]), none slides.
 //!
 //! The form is an entity, because the dialog builder may run again while it is
 //! open: the inputs are created once and captured.
 
 use gpui_kit::Focusable as _;
 use gpui_kit::assets::IconName;
+use gpui_kit::base::actions::Confirm;
 use gpui_kit::component::dialog::DialogFooter;
 use gpui_kit::component::input::{Input, InputEvent, InputState, MoveDown, MoveUp};
 use gpui_kit::component::menu::{DropdownMenu as _, PopupMenu, PopupMenuItem};
@@ -35,7 +37,7 @@ use super::mcp_composer::{McpTarget, is_problem, state_label};
 use crate::session::open::SessionKey;
 use crate::store::AgentsStore;
 use crate::store::mcp_servers::{FormErrors, McpChoice, McpForm, McpKind, SavedMcpServer};
-use crate::store::mcp_session::{McpAvailability, McpChip};
+use crate::store::mcp_session::{McpAvailability, McpChange, McpChip, McpError};
 use crate::theme::{Palette, palette};
 
 /// One row of a list in the form: a name (or the only text, for arguments)
@@ -64,6 +66,8 @@ pub(crate) struct McpServerForm {
     /// `Some(id)`: editing that saved server.
     editing: Option<String>,
     then: Then,
+    /// The session whose "MCP servers" dialog is open below: it asks itself.
+    below: Option<SessionKey>,
     kind: McpKind,
     name: Entity<InputState>,
     command: Entity<InputState>,
@@ -114,6 +118,7 @@ impl McpServerForm {
             store,
             editing,
             then,
+            below: None,
             kind: initial.kind,
             name,
             command,
@@ -238,8 +243,8 @@ impl McpServerForm {
         if self.editing.is_some() {
             // Open sessions that use the edited server got their list again,
             // except those with servers another client attached: sending
-            // would remove them, so ask first (Cancel keeps the old settings
-            // on the agent until the session's next change or load).
+            // would remove them, so ask first (discarding keeps the old
+            // settings on the agent until the session's next change or load).
             let waiting: Vec<_> = {
                 let store = self.store.read(cx);
                 store
@@ -252,7 +257,12 @@ impl McpServerForm {
                     .collect()
             };
             for (key, selection) in waiting {
-                request_selection(self.store.clone(), key, selection, true, window, cx);
+                if self.below.as_ref() == Some(&key) {
+                    self.store
+                        .update(cx, |s, cx| s.request_session_mcp(&key, selection, true, cx));
+                } else {
+                    request_selection(self.store.clone(), key, selection, true, window, cx);
+                }
             }
         }
         let key = match self.then.clone() {
@@ -280,8 +290,11 @@ impl McpServerForm {
         if !selection.contains(&id) {
             selection.push(id);
         }
-        // The agent's answer reaches the composer as chips and an error line.
-        request_selection(self.store.clone(), key, selection, false, window, cx);
+        // The dialog this form was opened from shows the question or the
+        // agent's answer.
+        self.store.update(cx, |s, cx| {
+            s.request_session_mcp(&key, selection, false, cx)
+        });
     }
 
     fn set_kind(&mut self, kind: McpKind, cx: &mut Context<Self>) {
@@ -555,10 +568,10 @@ pub(crate) fn open_add_dialog(
     form
 }
 
-/// Ask the session `key` to have `selection` (saved server ids) attached.
-/// A change replaces the whole list on the agent, so when another client
-/// attached servers that the change removes, the user confirms first and the
-/// dialog names them. A change that sends nothing asks for nothing.
+/// Ask the session `key` to have `selection` (saved server ids) attached,
+/// from a place outside its "MCP servers" dialog. A change replaces the
+/// whole list on the agent, so one that would remove servers another client
+/// attached waits, and the dialog opens to ask about it.
 pub(crate) fn request_selection(
     store: Entity<AgentsStore>,
     key: SessionKey,
@@ -567,60 +580,39 @@ pub(crate) fn request_selection(
     window: &mut Window,
     cx: &mut App,
 ) {
-    let (elsewhere, unchanged) = {
-        let store = store.read(cx);
-        (
-            store.mcp_elsewhere(&key),
-            !resend && selection == store.mcp_selection(&key),
-        )
-    };
-    if elsewhere.is_empty() || unchanged {
-        store.update(cx, |s, cx| s.set_session_mcp(&key, selection, resend, cx));
-        return;
-    }
-    let (title, body) = replace_prompt(&elsewhere);
-    window.open_alert_dialog(cx, move |alert, _, _| {
-        use gpui_kit::component::dialog::DialogButtonProps;
-        let (store, key, selection) = (store.clone(), key.clone(), selection.clone());
-        // Only the servers the dialog names are agreed to: one another
-        // client attaches before the change goes out is asked about again.
-        let approved = elsewhere.clone();
-        alert
-            .entrance(kit::DIALOG_ENTRANCE)
-            .title(title.clone())
-            .description(body.clone())
-            .button_props(
-                DialogButtonProps::default()
-                    .ok_text("Replace")
-                    .cancel_text("Cancel"),
-            )
-            .show_cancel(true)
-            .on_ok(move |_, _, cx| {
-                store.update(cx, |s, cx| {
-                    s.set_session_mcp_approving(
-                        &key,
-                        selection.clone(),
-                        resend,
-                        approved.clone(),
-                        cx,
-                    )
-                });
-                true
-            })
+    let held = store.update(cx, |s, cx| {
+        s.request_session_mcp(&key, selection, resend, cx)
     });
+    if held {
+        open_picker(store, McpTarget::Session(key), window, cx)
+            .update(cx, |picker, _| picker.only_asks = true);
+    }
 }
 
-/// The confirmation's title and body: it names the servers the change removes.
-pub(super) fn replace_prompt(names: &[String]) -> (String, String) {
-    let quoted = names
-        .iter()
-        .map(|n| format!("“{n}”"))
-        .collect::<Vec<_>>()
-        .join(", ");
-    (
-        "Replace servers from another client?".into(),
-        format!("This change removes {quoted}, which another client attached to this session."),
-    )
+/// The question's title, its text and the label of the answer that removes
+/// `names`, another client's servers.
+fn change_words(names: &[String]) -> (String, &'static str, String) {
+    let quoted: Vec<String> = names.iter().map(|n| format!("“{n}”")).collect();
+    let listed = match quoted.split_last() {
+        Some((last, rest)) if !rest.is_empty() => format!("{} and {last}", rest.join(", ")),
+        _ => quoted.concat(),
+    };
+    let title = format!("Your change would remove {listed}");
+    match names {
+        [name] => (
+            title,
+            "Another app added it to this session.",
+            format!("Remove {name}"),
+        ),
+        _ => (
+            title,
+            "Another app added them to this session.",
+            match names.len() {
+                2 => "Remove both".into(),
+                n => format!("Remove all {n}"),
+            },
+        ),
+    }
 }
 
 /// Open "Add MCP server" from the start page: confirming saves the server
@@ -665,7 +657,7 @@ pub(super) fn open_add_form(
 // "MCP servers": the saved servers and connectors, checked when attached
 
 /// The words on a session's attached server that waits for the turn to end.
-const PENDING_IN_SESSION: &str = "applies after the turn";
+pub(super) const PENDING_IN_SESSION: &str = "applies after the turn";
 
 /// One server in the dialog: saved or a connector.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -784,7 +776,36 @@ pub(crate) struct McpServerPicker {
     keyed: bool,
     /// The list's scroll, kept on the highlighted row.
     scroll: ScrollHandle,
+    /// The raw text of the last change's error is open.
+    error_details: bool,
+    /// Opened from another place only to ask: an answer closes it.
+    only_asks: bool,
+    focus: PickerFocus,
     _subscriptions: Vec<Subscription>,
+}
+
+/// The dialog's own focus and that of its buttons the keyboard reaches.
+struct PickerFocus {
+    dialog: FocusHandle,
+    remove: FocusHandle,
+    discard: FocusHandle,
+    again: FocusHandle,
+    details: FocusHandle,
+    dismiss: FocusHandle,
+}
+
+impl PickerFocus {
+    fn new(cx: &App) -> Self {
+        let button = || cx.focus_handle().tab_stop(true);
+        Self {
+            dialog: cx.focus_handle(),
+            remove: button(),
+            discard: button(),
+            again: button(),
+            details: button(),
+            dismiss: button(),
+        }
+    }
 }
 
 impl McpServerPicker {
@@ -808,6 +829,9 @@ impl McpServerPicker {
             cursor: 0,
             keyed: false,
             scroll: ScrollHandle::new(),
+            error_details: false,
+            only_asks: false,
+            focus: PickerFocus::new(cx),
             _subscriptions,
         }
     }
@@ -867,12 +891,399 @@ impl McpServerPicker {
     }
 
     /// "Retry" of a server with a problem: the session's list, sent again.
-    fn retry(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    fn retry(&mut self, cx: &mut Context<Self>) {
         if let McpTarget::Session(key) = self.target.clone() {
-            let store = self.store.clone();
-            let selection = store.read(cx).mcp_selection(&key);
-            request_selection(store, key, selection, true, window, cx);
+            self.store.update(cx, |s, cx| {
+                let selection = s.mcp_selection(&key);
+                s.request_session_mcp(&key, selection, true, cx)
+            });
         }
+    }
+
+    /// What the session's change that waits for the user would do.
+    fn held_change(&self, cx: &App) -> Option<McpChange> {
+        match &self.target {
+            McpTarget::Session(key) => self.store.read(cx).mcp_held_change(key),
+            McpTarget::Launch(_) => None,
+        }
+    }
+
+    fn error<'a>(&self, cx: &'a App) -> Option<&'a McpError> {
+        match &self.target {
+            McpTarget::Session(key) => self.store.read(cx).mcp_error(key),
+            McpTarget::Launch(_) => None,
+        }
+    }
+
+    /// Where the keyboard starts: on the harmless answer while the dialog
+    /// asks, so a careless Enter removes nothing, else in the search.
+    fn first_focus(&self, cx: &App) -> FocusHandle {
+        if self.held_change(cx).is_some() {
+            self.focus.discard.clone()
+        } else {
+            self.query.focus_handle(cx)
+        }
+    }
+
+    /// Move the focus there when what had it is no longer shown.
+    fn keep_focus(&self, window: &mut Window, cx: &mut Context<Self>) {
+        let asks = self.held_change(cx).is_some();
+        let on = |handle: &FocusHandle| handle.is_focused(window);
+        let focus = &self.focus;
+        let lost = if asks {
+            on(&self.query.focus_handle(cx))
+        } else {
+            on(&focus.remove) || on(&focus.discard)
+        };
+        let lost = lost
+            // A click on a row or beside the buttons.
+            || on(&focus.dialog)
+            || (asks || self.error(cx).is_none())
+                && (on(&focus.again) || on(&focus.details) || on(&focus.dismiss));
+        if lost {
+            let first = self.first_focus(cx);
+            cx.defer_in(window, move |_, window, cx| first.focus(window, cx));
+        }
+    }
+
+    /// The answer to the held change: send it, removing the other client's
+    /// servers, or drop it.
+    fn answer(&mut self, remove: bool, window: &mut Window, cx: &mut Context<Self>) {
+        if let McpTarget::Session(key) = &self.target {
+            self.store.update(cx, |s, cx| {
+                if remove {
+                    s.confirm_held_mcp(key, cx);
+                } else {
+                    s.drop_held_mcp(key, cx);
+                }
+            });
+        }
+        if self.only_asks {
+            window.close_dialog(cx);
+        }
+    }
+
+    /// The dialog while a change waits for the user: only what it would do,
+    /// and the two answers.
+    fn change_view(
+        &self,
+        change: McpChange,
+        p: &Palette,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let (title, text, remove) = change_words(&change.elsewhere);
+        let (divider, _) = subtle(p);
+        // Only a change that also detaches the user's own needs to tell them
+        // apart in the list.
+        let theirs = (!change.removed.is_empty()).then_some("from another app");
+        let line = |icon: IconName, color: Hsla, name: String, note: Option<&'static str>| {
+            h_flex()
+                .min_w_0()
+                .gap_3()
+                .child(kit::icon(icon, 14., color))
+                .child(
+                    h_flex()
+                        .min_w_0()
+                        .gap_1p5()
+                        .items_baseline()
+                        .child(div().min_w_0().truncate().font_semibold().child(name))
+                        .children(
+                            note.map(|n| div().flex_none().text_xs().text_color(p.muted).child(n)),
+                        ),
+                )
+        };
+        let mine = Some("your change");
+        let removed = change
+            .elsewhere
+            .into_iter()
+            .map(|name| line(IconName::Minus, p.danger, name, theirs))
+            .chain(
+                change
+                    .removed
+                    .into_iter()
+                    .map(|name| line(IconName::Minus, p.danger, name, mine)),
+            )
+            .collect::<Vec<_>>();
+        let added = change
+            .added
+            .into_iter()
+            .map(|name| line(IconName::Plus, p.success, name, mine))
+            .collect::<Vec<_>>();
+        let kept = change
+            .kept
+            .into_iter()
+            .map(|name| line(IconName::Check, p.muted, name, None))
+            .collect::<Vec<_>>();
+        let groups = [
+            ("Would be removed", removed),
+            ("Would be added", added),
+            ("Would stay", kept),
+        ];
+        let groups = groups
+            .into_iter()
+            .filter(|(_, lines)| !lines.is_empty())
+            .enumerate()
+            .map(|(ix, (label, lines))| {
+                group(label, p)
+                    .when(ix > 0, |el| el.border_t_1().border_color(divider))
+                    .child(v_flex().gap(px(14.)).children(lines))
+            });
+        // The answers stay in view: the list scrolls instead.
+        let room = window.viewport_size().height - px(150.) - window.rem_size() * 9.;
+        let list = kit::card(p)
+            .id("mcp-change-list")
+            .text_sm()
+            .max_h((window.rem_size() * 24.).min(room).max(px(120.)))
+            .overflow_y_scroll()
+            .children(groups);
+        v_flex()
+            .debug_selector(|| "mcp-change".into())
+            .gap_3()
+            .child(
+                v_flex()
+                    .pt_1()
+                    .gap_1p5()
+                    .child(div().text_base().font_semibold().child(title))
+                    .child(div().text_sm().text_color(p.muted).child(text)),
+            )
+            .when(self.error(cx).is_some(), |el| {
+                el.child(
+                    h_flex()
+                        .debug_selector(|| "mcp-change-error".into())
+                        .items_start()
+                        .gap_2()
+                        .text_xs()
+                        .text_color(p.muted)
+                        .child(h_flex().flex_none().h(kit::rpx(19.)).child(kit::icon(
+                            IconName::CircleAlert,
+                            14.,
+                            p.danger,
+                        )))
+                        .child(
+                            div()
+                                .flex_1()
+                                .min_w_0()
+                                .child("Your last change also failed. You see why after this."),
+                        ),
+                )
+            })
+            .child(list)
+            .child(
+                h_flex()
+                    .justify_end()
+                    .gap_2()
+                    .child(
+                        // As large as the button beside it; a long name gives way.
+                        self.key_button(
+                            kit::danger_btn("mcp-change-remove", true, p)
+                                .h(px(36.))
+                                .px(px(15.2))
+                                .text_size(kit::rpx(13.1)),
+                            &self.focus.remove,
+                            p,
+                            |this, window, cx| this.answer(true, window, cx),
+                            cx,
+                        )
+                        .test_support()
+                        .debug_selector(|| "mcp-change-remove".into())
+                        .flex_shrink(1.)
+                        .min_w_0()
+                        .child(div().min_w_0().truncate().child(remove)),
+                    )
+                    .child(
+                        self.key_button(
+                            flat_btn("mcp-change-discard", true, false, p),
+                            &self.focus.discard,
+                            p,
+                            |this, window, cx| this.answer(false, window, cx),
+                            cx,
+                        )
+                        .test_support()
+                        .debug_selector(|| "mcp-change-discard".into())
+                        .child("Discard my change"),
+                    ),
+            )
+            .into_any_element()
+    }
+
+    /// `button`, for the keyboard too: Tab reaches it, and Enter presses it
+    /// (Enter is the dialog's otherwise, which does nothing with it).
+    fn key_button(
+        &self,
+        button: Stateful<Div>,
+        focus: &FocusHandle,
+        p: &Palette,
+        press: fn(&mut Self, &mut Window, &mut Context<Self>),
+        cx: &mut Context<Self>,
+    ) -> Stateful<Div> {
+        let ring = p.accent;
+        button
+            .track_focus(focus)
+            .focus_visible(move |s| s.border_color(ring))
+            .on_click(cx.listener(move |this, _, window, cx| press(this, window, cx)))
+            .on_action(cx.listener(move |this, _: &Confirm, window, cx| press(this, window, cx)))
+    }
+
+    /// The last change of the session's servers that failed, until it is
+    /// dismissed or another change is made.
+    fn error_view(&self, enabled: bool, p: &Palette, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let McpTarget::Session(key) = &self.target else {
+            return None;
+        };
+        let store = self.store.read(cx);
+        let McpError {
+            reason,
+            servers,
+            details,
+            ..
+        } = store.mcp_error(key)?.clone();
+        let again = enabled && store.mcp_failed_change(key).is_some();
+        let open = self.error_details;
+        let line = |icon: IconName, text: Div| {
+            h_flex()
+                .min_w_0()
+                .items_start()
+                .gap_3()
+                .child(
+                    // As high as a line of the text, so it stays beside the first.
+                    h_flex()
+                        .flex_none()
+                        .h(kit::rpx(22.))
+                        .child(kit::icon(icon, 14., p.danger)),
+                )
+                .child(text.flex_1().min_w_0())
+        };
+        let named = !servers.is_empty();
+        let lines: Vec<_> = if named {
+            servers
+                .into_iter()
+                .map(|server| {
+                    let icon = if server.added {
+                        IconName::Plus
+                    } else {
+                        IconName::Minus
+                    };
+                    line(icon, div().truncate().font_semibold().child(server.name))
+                })
+                .collect()
+        } else {
+            vec![line(IconName::CircleAlert, div().child(reason.clone()))]
+        };
+        let buttons = h_flex()
+            .flex_wrap()
+            .gap_2()
+            .pt_2()
+            .when(again, |el| {
+                el.child(
+                    self.key_button(
+                        flat_btn("mcp-error-again", true, true, p),
+                        &self.focus.again,
+                        p,
+                        |this, _, cx| this.try_again(cx),
+                        cx,
+                    )
+                    .test_support()
+                    .debug_selector(|| "mcp-error-again".into())
+                    .child("Try again"),
+                )
+            })
+            .when(details.is_some(), |el| {
+                el.child(
+                    self.key_button(
+                        flat_btn("mcp-error-details", true, true, p),
+                        &self.focus.details,
+                        p,
+                        |this, _, cx| {
+                            this.error_details = !this.error_details;
+                            cx.notify();
+                        },
+                        cx,
+                    )
+                    .test_support()
+                    .debug_selector(|| "mcp-error-details".into())
+                    .child(if open { "Hide details" } else { "Details" }),
+                )
+            })
+            .child(
+                self.key_button(
+                    flat_btn("mcp-error-dismiss", true, true, p),
+                    &self.focus.dismiss,
+                    p,
+                    |this, _, cx| this.dismiss_error(cx),
+                    cx,
+                )
+                .test_support()
+                .debug_selector(|| "mcp-error-dismiss".into())
+                .child("Dismiss"),
+            )
+            .children(
+                details
+                    .clone()
+                    .filter(|_| open)
+                    .map(|raw| kit::copy_button("mcp-error-copy", raw, "Copy details")),
+            );
+        let raw = details.filter(|_| open).map(|raw| {
+            div()
+                .id("mcp-error-raw")
+                .mt_2()
+                .max_h(rems(10.))
+                .overflow_y_scroll()
+                .font_family(kit::mono_family(cx))
+                .text_size(kit::mono_px(cx, 12.))
+                .text_color(p.muted)
+                .child(raw)
+        });
+        Some(
+            kit::card(p)
+                .debug_selector(|| "mcp-error".into())
+                .text_sm()
+                .child(
+                    group("Did not work", p).child(
+                        v_flex().min_w_0().children(lines).child(
+                            // Below the text, not the icon.
+                            h_flex()
+                                .items_start()
+                                .gap_3()
+                                .child(div().flex_none().w(px(14.)))
+                                .child(
+                                    v_flex()
+                                        .flex_1()
+                                        .min_w_0()
+                                        .when(named, |el| {
+                                            el.child(
+                                                div().text_xs().text_color(p.muted).child(reason),
+                                            )
+                                        })
+                                        .child(buttons)
+                                        .children(raw),
+                                ),
+                        ),
+                    ),
+                )
+                .into_any_element(),
+        )
+    }
+
+    fn dismiss_error(&mut self, cx: &mut Context<Self>) {
+        self.error_details = false;
+        if let McpTarget::Session(key) = &self.target {
+            self.store.update(cx, |s, cx| s.dismiss_mcp_error(key, cx));
+        }
+        cx.notify();
+    }
+
+    /// "Try again": the change that failed, once more.
+    fn try_again(&mut self, cx: &mut Context<Self>) {
+        let McpTarget::Session(key) = self.target.clone() else {
+            return;
+        };
+        let Some(selection) = self.store.read(cx).mcp_failed_change(&key) else {
+            return;
+        };
+        self.dismiss_error(cx);
+        self.store
+            .update(cx, |s, cx| s.request_session_mcp(&key, selection, true, cx));
     }
 
     /// Why nothing can be changed now (a disconnected agent, …), if so.
@@ -893,7 +1304,7 @@ impl McpServerPicker {
         &mut self,
         _: &Entity<InputState>,
         event: &InputEvent,
-        window: &mut Window,
+        _: &mut Window,
         cx: &mut Context<Self>,
     ) {
         match event {
@@ -907,7 +1318,7 @@ impl McpServerPicker {
             InputEvent::PressEnter { .. } => {
                 let rows = self.rows(cx);
                 if let Some(ix) = self.highlighted(&rows) {
-                    self.toggle(&rows[ix].id, window, cx);
+                    self.toggle(&rows[ix].id, cx);
                 }
             }
             _ => {}
@@ -915,20 +1326,19 @@ impl McpServerPicker {
     }
 
     /// Attach server `id`, or detach it when attached, the way a chip's
-    /// remove does. The dialog stays open; a change that removes another
-    /// client's servers asks first, on top of it.
-    pub(super) fn toggle(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) {
+    /// remove does. The dialog stays open; it asks when the change would
+    /// remove another client's servers.
+    pub(super) fn toggle(&mut self, id: &str, cx: &mut Context<Self>) {
         if self.disabled_reason(cx).is_some() {
             return;
         }
-        let store = self.store.clone();
-        match self.target.clone() {
+        self.store.update(cx, |s, cx| match &self.target {
             McpTarget::Session(key) => {
-                let selection = store.read(cx).mcp_selection_toggled(&key, id);
-                request_selection(store, key, selection, false, window, cx);
+                let selection = s.mcp_selection_toggled(key, id);
+                s.request_session_mcp(key, selection, false, cx);
             }
-            McpTarget::Launch(_) => store.update(cx, |s, cx| s.toggle_launch_mcp(id, cx)),
-        }
+            McpTarget::Launch(_) => s.toggle_launch_mcp(id, cx),
+        });
     }
 
     /// "New server…": the form on top, for the same target; what it saves
@@ -991,10 +1401,10 @@ impl McpServerPicker {
                 .debug_selector(move || selector)
                 .flex_none()
                 .child("Retry")
-                .on_click(cx.listener(|this, _, window, cx| {
+                .on_click(cx.listener(|this, _, _, cx| {
                     // The row toggles on click; Retry does not.
                     cx.stop_propagation();
-                    this.retry(window, cx);
+                    this.retry(cx);
                 }))
         });
         // Attached: an accent check before the ⋮, as the profile picker
@@ -1025,7 +1435,7 @@ impl McpServerPicker {
             .when(changeable, |el| {
                 el.cursor_pointer()
                     .hover(move |s| s.bg(hover))
-                    .on_click(cx.listener(move |this, _, window, cx| this.toggle(&id, window, cx)))
+                    .on_click(cx.listener(move |this, _, _, cx| this.toggle(&id, cx)))
             })
             .child(kit::mcp_icon(15., p.muted))
             .child(
@@ -1073,6 +1483,10 @@ impl McpServerPicker {
     /// of this one, which follows the change when it closes.
     fn row_menu(&self, row: &PickerRow, p: &Palette, cx: &mut Context<Self>) -> AnyElement {
         let (store, id, name) = (self.store.clone(), row.id.clone(), row.name.clone());
+        let below = match &self.target {
+            McpTarget::Session(key) => Some(key.clone()),
+            McpTarget::Launch(_) => None,
+        };
         let selector = format!("mcp-pick-menu-{name}");
         div()
             .id(kit::keyed("mcp-pick-menu-wrap", id.clone()))
@@ -1089,25 +1503,32 @@ impl McpServerPicker {
                 )
                 .debug_selector(move || selector)
                 .dropdown_menu_with_anchor(Anchor::TopRight, move |menu, _, _| {
-                    server_menu(menu, &store, &id, &name)
+                    server_menu(menu, &store, &id, &name, below.clone())
                 }),
             )
             .into_any_element()
     }
 }
 
-/// The ⋮ menu of saved server `id` (the dialog's rows and Settings).
-fn server_menu(menu: PopupMenu, store: &Entity<AgentsStore>, id: &str, name: &str) -> PopupMenu {
+/// The ⋮ menu of saved server `id` (Settings, and the dialog's rows, there
+/// with the dialog's session as `below`).
+fn server_menu(
+    menu: PopupMenu,
+    store: &Entity<AgentsStore>,
+    id: &str,
+    name: &str,
+    below: Option<SessionKey>,
+) -> PopupMenu {
     let (edit_store, edit_id) = (store.clone(), id.to_owned());
     let (delete_store, delete_id, delete_name) = (store.clone(), id.to_owned(), name.to_owned());
     menu.item(
         PopupMenuItem::new("Edit…")
             .icon(Icon::new(IconName::Pencil))
             .on_click(move |_, window, cx| {
-                let (store, id) = (edit_store.clone(), edit_id.clone());
+                let (store, id, below) = (edit_store.clone(), edit_id.clone(), below.clone());
                 // After the menu has closed: the dialog takes the focus.
                 window.defer(cx, move |window, cx| {
-                    open_edit_dialog(store, id, window, cx)
+                    open_edit_dialog(store, id, below, window, cx)
                 });
             }),
     )
@@ -1124,6 +1545,23 @@ fn server_menu(menu: PopupMenu, store: &Entity<AgentsStore>, id: &str, name: &st
     )
 }
 
+/// A labelled group of a card: what a change would do, or what failed.
+fn group(label: &'static str, p: &Palette) -> Div {
+    v_flex()
+        .min_w_0()
+        .px(px(14.4))
+        .pt(px(9.))
+        .pb(px(11.))
+        .gap(px(7.))
+        .child(
+            div()
+                .text_xs()
+                .font_semibold()
+                .text_color(p.muted)
+                .child(label),
+        )
+}
+
 /// How one row of the dialog is drawn.
 struct RowLook {
     highlighted: bool,
@@ -1137,10 +1575,19 @@ struct RowLook {
 }
 
 impl Render for McpServerPicker {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let p = *palette(cx);
+        self.keep_focus(window, cx);
+        let root = v_flex()
+            .id("mcp-server-picker")
+            .track_focus(&self.focus.dialog)
+            .gap_3();
+        if let Some(change) = self.held_change(cx) {
+            return root.child(self.change_view(change, &p, window, cx));
+        }
         let rows = self.rows(cx);
         let reason = self.disabled_reason(cx);
+        let error = self.error_view(reason.is_none(), &p, cx);
         let searching = !McpServerForm::text(&self.query, cx).trim().is_empty();
         let highlighted = (self.keyed || searching)
             .then(|| self.highlighted(&rows))
@@ -1206,9 +1653,7 @@ impl Render for McpServerPicker {
                 .child(kit::corner_mask(12., cx.theme().tokens.background.color))
                 .into_any_element()
         };
-        v_flex()
-            .id("mcp-server-picker")
-            .gap_3()
+        root
             // Up / Down move the highlight while the search has focus.
             .capture_action(cx.listener(|this, _: &MoveUp, _, cx| {
                 if this.move_cursor(false, cx) {
@@ -1221,12 +1666,16 @@ impl Render for McpServerPicker {
                 }
             }))
             .child(Input::new(&self.query).prefix(kit::icon(IconName::Search, 14., p.dim)))
-            .child(
-                div()
-                    .text_xs()
-                    .text_color(if reason.is_some() { p.warn } else { p.muted })
-                    .child(hint),
-            )
+            // The hint gives way to what failed, a reason does not.
+            .when(reason.is_some() || error.is_none(), |el| {
+                el.child(
+                    div()
+                        .text_xs()
+                        .text_color(if reason.is_some() { p.warn } else { p.muted })
+                        .child(hint),
+                )
+            })
+            .children(error)
             .child(list)
             .child(
                 DialogFooter::new()
@@ -1258,14 +1707,14 @@ pub(super) fn open_picker(
     cx: &mut App,
 ) -> Entity<McpServerPicker> {
     let picker = cx.new(|cx| McpServerPicker::new(store, target, window, cx));
-    // The builder may run again while the dialog is open: focus the search once.
-    let query = picker.read(cx).query.clone();
+    // The builder may run again while the dialog is open: focus once.
+    let first = picker.read(cx).first_focus(cx);
     let initial_focus = std::cell::Cell::new(true);
     window.open_dialog(cx, {
         let picker = picker.clone();
         move |dialog, window, cx| {
             if initial_focus.replace(false) {
-                query.focus_handle(cx).focus(window, cx);
+                first.focus(window, cx);
             }
             dialog
                 .title("MCP servers")
@@ -1281,10 +1730,12 @@ pub(super) fn open_picker(
 }
 
 /// Open "Edit MCP server" for saved server `id`, once its stored secrets are
-/// read. Does nothing when the server no longer exists.
-pub(crate) fn open_edit_dialog(
+/// read. Does nothing when the server no longer exists. `below`: the session
+/// whose "MCP servers" dialog it opens on.
+fn open_edit_dialog(
     store: Entity<AgentsStore>,
     id: String,
+    below: Option<SessionKey>,
     window: &mut Window,
     cx: &mut App,
 ) {
@@ -1296,7 +1747,11 @@ pub(crate) fn open_edit_dialog(
             };
             let _ = cx.update(|window, cx| {
                 let form = cx.new(|cx| {
-                    McpServerForm::new(store, Some(id), Then::Save, initial, notice, window, cx)
+                    let editing = Some(id);
+                    let mut form =
+                        McpServerForm::new(store, editing, Then::Save, initial, notice, window, cx);
+                    form.below = below;
+                    form
                 });
                 open_dialog("Edit MCP server", form, window, cx);
             });
@@ -1415,9 +1870,12 @@ pub(super) fn saved_server_rows(
                         "Server actions",
                     )
                     .debug_selector(move || menu_selector)
-                    .dropdown_menu_with_anchor(Anchor::TopRight, move |menu, _, _| {
-                        server_menu(menu, &menu_store, &menu_id, &menu_name)
-                    }),
+                    .dropdown_menu_with_anchor(
+                        Anchor::TopRight,
+                        move |menu, _, _| {
+                            server_menu(menu, &menu_store, &menu_id, &menu_name, None)
+                        },
+                    ),
                 )
                 .into_any_element();
             (server.name.clone(), row)
@@ -1563,8 +2021,9 @@ mod tests {
     }
 
     /// Spec "Change replaces servers attached elsewhere": checking `docs`
-    /// while the agent reports `search` from another client asks first, and
-    /// after the confirmation the resume carries only `docs`.
+    /// while the agent reports `search` from another client asks first, also
+    /// from outside the dialog, which opens for it. A careless Enter drops
+    /// the change; after the agreement the resume carries only `docs`.
     #[gpui_kit::test]
     fn change_replaces_servers_attached_elsewhere(cx: &mut gpui_kit::TestAppContext) {
         use crate::store::mcp_servers::McpForm;
@@ -1631,42 +2090,76 @@ mod tests {
         cx.run_until_parked();
 
         // The user checks `docs`: asked first, nothing sent yet.
-        cx.update_window(handle, |_, window, cx| {
-            super::request_selection(
-                store.clone(),
-                key.clone(),
-                vec![docs_id.clone()],
-                false,
-                window,
-                cx,
-            )
-        })
-        .unwrap();
+        let ask = |cx: &mut gpui_kit::TestAppContext| {
+            cx.update_window(handle, |_, window, cx| {
+                super::request_selection(
+                    store.clone(),
+                    key.clone(),
+                    vec![docs_id.clone()],
+                    false,
+                    window,
+                    cx,
+                );
+                window.render_frame(cx);
+            })
+            .unwrap();
+            let mut vcx = gpui_kit::VisualTestContext::from_window(handle, cx);
+            vcx.run_until_parked();
+            assert!(vcx.debug_bounds("mcp-change").is_some(), "the dialog asks");
+        };
+        let resumes = |requests: Vec<Value>| -> Vec<Value> {
+            let resumes = requests.into_iter();
+            resumes
+                .filter(|r| r["method"] == "session/resume")
+                .collect()
+        };
+        ask(cx);
         let mut vcx = gpui_kit::VisualTestContext::from_window(handle, cx);
-        vcx.run_until_parked();
-        assert!(
-            !requests_now()
-                .iter()
-                .any(|r| r["method"] == "session/resume"),
-            "nothing is sent before the confirmation"
-        );
-        vcx.update(|window, cx| assert!(window.has_active_dialog(cx), "asks for confirmation"));
-        assert!(
-            super::replace_prompt(&["search".to_owned()])
-                .1
-                .contains("“search”")
-        );
-
-        // Confirmed: the list goes out with `docs` only.
         vcx.simulate_keystrokes("enter");
         vcx.run_until_parked();
-        let resume = requests_now()
-            .into_iter()
-            .find(|r| r["method"] == "session/resume")
-            .expect("the resume goes out after the confirmation");
-        let servers = resume["params"]["mcpServers"].as_array().unwrap();
+        vcx.update(|window, cx| {
+            assert!(!window.has_active_dialog(cx), "it was open only to ask");
+            assert!(store.read(cx).mcp_selection(&key).is_empty(), "dropped");
+        });
+        assert!(resumes(requests_now()).is_empty(), "nothing is sent");
+
+        ask(cx);
+        let mut vcx = gpui_kit::VisualTestContext::from_window(handle, cx);
+        // Agreed: the list goes out with `docs` only.
+        vcx.simulate_keystrokes("shift-tab enter");
+        vcx.run_until_parked();
+        let resumes = resumes(requests_now());
+        assert_eq!(resumes.len(), 1);
+        let servers = resumes[0]["params"]["mcpServers"].as_array().unwrap();
         assert_eq!(servers.len(), 1);
         assert_eq!(servers[0]["name"], "docs");
+    }
+
+    #[test]
+    fn the_question_names_every_server() {
+        let words = |names: &[&str]| {
+            let names: Vec<String> = names.iter().map(|n| n.to_string()).collect();
+            super::change_words(&names)
+        };
+        assert_eq!(
+            words(&["search"]),
+            (
+                "Your change would remove “search”".into(),
+                "Another app added it to this session.",
+                "Remove search".into()
+            )
+        );
+        assert_eq!(
+            words(&["search", "notes"]),
+            (
+                "Your change would remove “search” and “notes”".into(),
+                "Another app added them to this session.",
+                "Remove both".into()
+            )
+        );
+        let (title, _, remove) = words(&["a", "b", "c"]);
+        assert_eq!(title, "Your change would remove “a”, “b” and “c”");
+        assert_eq!(remove, "Remove all 3");
     }
 
     // -----------------------------------------------------------------------

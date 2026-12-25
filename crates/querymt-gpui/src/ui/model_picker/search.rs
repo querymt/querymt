@@ -34,11 +34,15 @@ impl ModelPicker {
             // Before the field, which takes Cmd/Ctrl+Backspace for its own editing.
             .capture_key_down(cx.listener(|this, event: &KeyDownEvent, _, cx| {
                 let keystroke = &event.keystroke;
+                if keystroke.key == "escape" && this.close_options(cx) {
+                    cx.stop_propagation();
+                    return;
+                }
                 if !keystroke.modifiers.secondary(cx) || keystroke.modifiers.shift {
                     return;
                 }
                 let handled = match keystroke.key.as_str() {
-                    "i" if this.recipe_ui.details_allowed.get() && this.recipes_on(cx) => {
+                    "i" if this.is_dialog.get() && this.recipes_on(cx) => {
                         this.open_details(cx);
                         true
                     }
@@ -71,6 +75,32 @@ impl ModelPicker {
                     cx.stop_propagation();
                 }
             }))
+            // At the end of the text the caret has nowhere to go: there Right opens the options
+            // of the highlighted recipe, and Left closes them.
+            .capture_action(cx.listener(|this, _: &MoveRight, _, cx| {
+                if this.options_shown()
+                    || (this.caret_at_end(cx) && this.open_highlighted_options(cx))
+                {
+                    cx.stop_propagation();
+                }
+            }))
+            .capture_action(cx.listener(|this, _: &MoveLeft, _, cx| {
+                if this.close_options(cx) {
+                    cx.stop_propagation();
+                }
+            }))
+            // Setup and the delegate dialog, which do not open the picker, keep Tab for their
+            // own controls.
+            .when(self.open, |el| {
+                el.capture_action(cx.listener(|this, _: &IndentInline, _, cx| {
+                    cx.stop_propagation();
+                    this.next_source(false, cx);
+                }))
+                .capture_action(cx.listener(|this, _: &OutdentInline, _, cx| {
+                    cx.stop_propagation();
+                    this.next_source(true, cx);
+                }))
+            })
             .child(kit::icon(IconName::Search, 15., p.dim))
             // In the palette it is drawn in, not the app theme's: the quick
             // panel's is dark whatever the app theme.
@@ -98,6 +128,20 @@ impl ModelPicker {
                     })
                     .into_any_element()
             })
+    }
+
+    /// Tab and Shift+Tab: the next or previous source, in the column or in the one list.
+    fn next_source(&mut self, back: bool, cx: &mut Context<Self>) {
+        if self.has_column() {
+            self.step_source(back, cx);
+        } else {
+            self.jump_source(back, cx);
+        }
+    }
+
+    fn caret_at_end(&self, cx: &App) -> bool {
+        let query = self.query.read(cx);
+        query.cursor() == query.value().len()
     }
 
     /// Providers whose models the agent could not list, under the search

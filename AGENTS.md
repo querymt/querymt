@@ -246,8 +246,9 @@ pull request.
 - A lint that fires in some build configurations only (feature sets, test versus non-test)
   cannot be an `expect`: it would be unfulfilled in the others. Use
   `#[allow(<lint>, reason = "..")]` and put `#[expect(clippy::allow_attributes, reason = "..")]`
-  next to it, under the same `cfg_attr` condition; on a `use` also `clippy::useless_attribute`;
-  on an item that derives, one `#![expect(clippy::allow_attributes, ..)]` on the module,
+  next to it, under the same `cfg_attr` condition; on a `use` add `clippy::useless_attribute` to
+  the `allow`; inside a `macro_rules!` body, where Rust 1.101 no longer reports
+  `allow_attributes`, add that lint to the `allow` instead of using an `expect`; on an item that derives, one `#![expect(clippy::allow_attributes, ..)]` on the module,
   because `derive` copies the `allow` onto its generated impls.
 - Only the configurations CI runs are held to zero warnings (`cargo cl-<pkg>`, which use the
   features of `.cargo/config.toml`). Another feature set, such as `querymt-agent` with

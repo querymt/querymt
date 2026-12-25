@@ -577,6 +577,12 @@ pub(super) fn model_toolbar_button(
     usage: Option<Hsla>,
     p: &Palette,
 ) -> Stateful<Div> {
+    // The option of a recipe is named after its title.
+    let recipe = model.and_then(Model::recipe);
+    let (label, option) = match recipe.map(|info| (info.title, info.variant)) {
+        Some((title, Some((_, name)))) => (title, Some(name)),
+        _ => (label, None),
+    };
     toolbar_button(id, p)
         .max_w(px(352.))
         .min_w_0()
@@ -611,6 +617,14 @@ pub(super) fn model_toolbar_button(
                 .min_w_0()
                 .gap(px(4.8))
                 .child(div().min_w_0().truncate().child(label))
+                // Never cut off by a long title.
+                .children(option.map(|name| {
+                    div()
+                        .flex_none()
+                        .max_w(px(140.))
+                        .truncate()
+                        .child(format!("· {name}"))
+                }))
                 .when(model.is_some_and(|m| m.node.is_some()), |el| {
                     el.child(kit::icon(IconName::Network, 12., p.dim))
                 })
@@ -768,7 +782,14 @@ impl QmtApp {
             .when(has_models, |el| {
                 el.on_click(cx.listener(|this, _, window, cx| this.open_model_picker(window, cx)))
             });
-        kit::badged_tone(button, &level, reasoning_color(&level, p), p).into_any_element()
+        let unused = agent.as_deref().and_then(|agent| {
+            crate::ui::model_picker::effort_unused(&self.store, agent, model.as_ref(), cx)
+        });
+        let color = match unused {
+            Some(_) => p.dim,
+            None => reasoning_color(&level, p),
+        };
+        kit::badged_tone(button, &level, color, p).into_any_element()
     }
 
     /// What the model picker applies to: the open session on the Session
@@ -835,9 +856,6 @@ impl QmtApp {
             self.store.update(cx, |s, cx| {
                 let mode = s.prefs().mode().to_string();
                 s.choose_launch_model(&agent, &mode, key.to_owned(), cx)
-            });
-            self.model_picker.update(cx, |picker, cx| {
-                picker.close(cx);
             });
         }
         cx.notify();
@@ -1145,6 +1163,108 @@ mod launch_option_tests {
         })
         .unwrap();
     }
+
+    /// A machine that says it shares no sessions is listed last and cannot be
+    /// chosen, by mouse or keyboard, until it shares them. Losing the
+    /// permission keeps the choice, but nothing starts there.
+    #[gpui_kit::test]
+    fn a_target_without_sessions_cannot_be_chosen(cx: &mut gpui_kit::TestAppContext) {
+        use super::super::profile_select::OptionMenu;
+        use crate::store::launch::share_for_test;
+        use gpui_kit::AppContext as _;
+        use gpui_kit::test::TestWindowExt as _;
+        use serde_json::json;
+
+        cx.update(|cx| {
+            gpui_kit::init(cx);
+            crate::theme::apply(crate::theme::Appearance::builtin(true), cx);
+        });
+        let store = cx.update(|cx| {
+            cx.new(|_| {
+                let mut store = crate::store::launch::peer_fixture();
+                share_for_test(&mut store, "freya-id", json!({ "status": "denied" }));
+                store
+            })
+        });
+        let (handle, app) = crate::ui::test_window::open(cx, None, |window, cx| {
+            cx.new(|cx| QmtApp::new(store.clone(), window, cx))
+        });
+        let open_menu = |cx: &mut gpui_kit::TestAppContext| {
+            cx.update_window(handle, |_, window, cx| {
+                app.update(cx, |app, cx| {
+                    app.go(Page::Start, cx);
+                    app.start.options_open = true;
+                    app.open_option_menu(OptionMenu::Target, window, cx);
+                });
+                window.render_frame(cx);
+                window.render_frame(cx);
+            })
+            .unwrap();
+        };
+        let click = |cx: &mut gpui_kit::TestAppContext, row: &'static str| {
+            let mut vcx = gpui_kit::VisualTestContext::from_window(handle, cx);
+            let bounds = vcx.debug_bounds(row).expect("a row");
+            vcx.simulate_click(bounds.center(), gpui_kit::Modifiers::none());
+            vcx.run_until_parked();
+            bounds
+        };
+        let target = |cx: &mut gpui_kit::TestAppContext| {
+            store.read_with(cx, |s, _| s.launch_state().target.clone())
+        };
+
+        open_menu(cx);
+        let denied = click(cx, "opt-row-freya-id");
+        assert_eq!(target(cx), None, "a click on it does nothing");
+        // Local, thor, and around to Local again: the arrows skip it.
+        let mut vcx = gpui_kit::VisualTestContext::from_window(handle, cx);
+        let usable = vcx.debug_bounds("opt-row-thor-id").expect("a row");
+        assert!(usable.top() < denied.top(), "usable machines come first");
+        vcx.simulate_keystrokes("down down");
+        cx.update(|cx| assert_eq!(app.read(cx).start.select.cursor, 0));
+
+        // The permission arrives while the list is open.
+        let grant = |sessions: bool| {
+            json!({ "status": "granted", "quotas": [], "effective": { "mode": "custom",
+                "sessions": sessions, "filesystem": false, "shell": false, "providers": [] } })
+        };
+        store.update(cx, |s, cx| {
+            share_for_test(s, "freya-id", grant(true));
+            cx.notify();
+        });
+        open_menu(cx);
+        click(cx, "opt-row-freya-id");
+        assert_eq!(target(cx).as_deref(), Some("freya-id"));
+        let said = |cx: &mut gpui_kit::TestAppContext| {
+            cx.update_window(handle, |_, window, cx| window.render_frame(cx))
+                .unwrap();
+            let mut vcx = gpui_kit::VisualTestContext::from_window(handle, cx);
+            vcx.debug_bounds("start-target-denied").is_some()
+        };
+        assert!(!said(cx));
+
+        // And is taken away again: the choice stays, the start is refused.
+        store.update(cx, |s, cx| {
+            share_for_test(s, "freya-id", grant(false));
+            cx.notify();
+        });
+        cx.update_window(handle, |_, window, cx| {
+            app.update(cx, |app, cx| {
+                app.start
+                    .cwd
+                    .update(cx, |s, cx| s.set_value("/w", window, cx));
+                app.start
+                    .prompt
+                    .update(cx, |s, cx| s.set_value("hi", window, cx));
+                app.start_session(window, cx);
+                assert!(!app.start.launch.busy, "nothing starts there");
+                assert_eq!(app.start.prompt.read(cx).value(), "hi");
+            });
+        })
+        .unwrap();
+        assert!(said(cx), "the composer says why");
+        assert_eq!(target(cx).as_deref(), Some("freya-id"));
+    }
+
     /// The start page's launch shows the new session in this window, as it
     /// did when the store owned the main window's session.
     #[gpui_kit::test]

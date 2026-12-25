@@ -198,6 +198,8 @@ impl AgentsStore {
                 let link = self.link_for(key.agent.as_str());
                 existing.update(cx, |o, cx| {
                     o.rebind(link, cx);
+                    // The folder it was opened with may be what failed.
+                    o.view.cwd = cwd;
                     o.reload(cx);
                 });
             }
@@ -267,6 +269,22 @@ impl AgentsStore {
             }
             OpenSessionEvent::Idle => self.pump_mcp(&key, cx),
             OpenSessionEvent::Loaded { skipped_mcp, title } => {
+                // The list still says what it said before this load attached it.
+                let phase = {
+                    let view = &session.read(cx).view;
+                    let link = view.remote_link.as_ref();
+                    link.is_some_and(|l| l.detached.is_none())
+                        .then(|| view.phase.clone())
+                };
+                if let Some(phase) = phase
+                    && let Some(s) = self.runtime.get_mut(agent_id).and_then(|rt| {
+                        let mut sessions = rt.catalog.sessions.iter_mut();
+                        sessions.find(|s| s.id == session_id && s.not_attached)
+                    })
+                {
+                    s.not_attached = false;
+                    s.phase = phase;
+                }
                 if let Some(title) = title {
                     self.project_catalog_title(
                         &key,
@@ -279,6 +297,7 @@ impl AgentsStore {
                     mcp_notice::record(rt, session_id, servers.clone(), false);
                 }
                 self.refresh_delegates(&key, cx);
+                self.look_up_folder(&key, cx);
                 if skipped_mcp.is_some() {
                     // The load answered: servers attached here go to the agent,
                     // else the inventory is read (design D10).

@@ -1,3 +1,5 @@
+use gpui_kit::base::ElementExt as _;
+
 use super::*;
 
 /// The other delivery while the agent works: what Alt sends.
@@ -46,6 +48,7 @@ pub(super) fn usage_ring(
     cx: &mut Context<SessionPane>,
 ) -> Div {
     const SIZE: f32 = 76.;
+    let name = chart.label;
     let active = selected.and_then(|k| chart.segment(k));
     let segments: Vec<(f32, Hsla)> = chart
         .segments
@@ -56,20 +59,26 @@ pub(super) fn usage_ring(
             (s.share, if dimmed { color.opacity(0.25) } else { color })
         })
         .collect();
+    // An exact count from here on is wider than the ring's hole: the caption
+    // shows it, and the ring the short form.
+    const LONG: u64 = 10_000_000;
+    let long = active.and_then(|a| a.count).filter(|n| *n >= LONG);
     let (value, exact) = match active {
         Some(a) => (
-            a.count
-                .map_or("Not reported".to_string(), usage::format_exact),
+            a.count.map_or("Not reported".to_string(), |n| {
+                if long.is_some() {
+                    usage::format_tokens(n)
+                } else {
+                    usage::format_exact(n)
+                }
+            }),
             true,
         ),
         None => (usage::format_tokens(chart.total), false),
     };
-    let label = match active {
-        Some(a) => a.key.short().to_string(),
-        None if chart.complete => chart.label.to_string(),
-        None => format!("Reported {}", chart.label.to_lowercase()),
-    };
+    let label = active.map_or(chart.label, |a| a.key.short());
     let caption = match active {
+        _ if let Some(count) = long => usage::format_exact(count),
         Some(a) if a.count.is_none() => "Count unavailable".to_string(),
         Some(a) if chart.complete && chart.total > 0 => {
             format!("{:.1}% of {}", a.share * 100., chart.label.to_lowercase())
@@ -125,7 +134,8 @@ pub(super) fn usage_ring(
         .child(
             div()
                 .relative()
-                .size(px(SIZE))
+                .size(kit::rpx(SIZE))
+                .debug_selector(move || format!("usage-ring-{name}"))
                 .child(kit::donut(
                     segments,
                     SIZE,
@@ -145,12 +155,14 @@ pub(super) fn usage_ring(
                                 .text_color(p.text)
                                 .when(exact, |el| el.text_size(kit::rpx(11.)))
                                 .when(!exact, |el| el.text_size(kit::rpx(16.)))
+                                .debug_selector(move || format!("usage-count-{name}"))
                                 .child(value),
                         )
                         .child(
                             div()
                                 .text_size(kit::rpx(11.))
                                 .text_color(p.muted)
+                                .debug_selector(move || format!("usage-label-{name}"))
                                 .child(label),
                         ),
                 ),
@@ -457,10 +469,9 @@ impl SessionPane {
         });
         let options = (!compact).then(|| self.options_control(mode.as_ref(), &pending, p, cx));
 
-        // The session's MCP servers: a toolbar button, and a line only
-        // while a change needs an answer.
-        let mcp_button = mcp_composer::servers_button(self, "s-mcp", p, cx);
-        let mcp_notice = mcp_composer::notice_row(self, p, cx).map(|s| s.pt_1p5());
+        // The session's MCP servers.
+        let waiting_words = self.composer.waiting_words && !compact;
+        let mcp_button = mcp_composer::servers_button(self, "s-mcp", waiting_words, p, cx);
         let attachments = preview::attachment_strip(self, p, cx).map(|s| s.pt_1p5());
 
         // Right side: stop / send, like the desktop composer.
@@ -612,27 +623,47 @@ impl SessionPane {
                             .children(mcp_button)
                             .child(actions),
                     )
-                    .children(mcp_notice)
                     .children(attachments)
                 } else {
-                    el.child(input)
-                        .children(attachments)
-                        .children(mcp_notice)
-                        .child(
-                            h_flex()
-                                .gap_2()
-                                .pt_2()
-                                .border_t_1()
-                                .border_color(p.border.opacity(0.6))
-                                .child(plus)
-                                .children(model_button)
-                                .children(options)
-                                .children(mcp_button)
-                                .child(div().flex_1())
-                                .child(actions),
-                        )
+                    el.child(input).children(attachments).child(
+                        h_flex()
+                            .gap_2()
+                            .pt_2()
+                            .border_t_1()
+                            .border_color(p.border.opacity(0.6))
+                            .child(plus)
+                            .children(model_button)
+                            .children(options)
+                            .children(mcp_button)
+                            .child(self.toolbar_room(cx))
+                            .child(actions),
+                    )
                 }
             })
+    }
+
+    /// The free room of the toolbar, which decides whether the MCP servers
+    /// button says "Waiting for you" or only shows its dot.
+    fn toolbar_room(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        let held = self
+            .key(cx)
+            .is_some_and(|key| self.store.read(cx).mcp_held(&key).is_some());
+        let shown = self.composer.waiting_words && held;
+        let this = cx.entity().downgrade();
+        div().flex_1().on_prepaint(move |bounds, window, cx| {
+            let room = bounds.size.width;
+            let fits = if shown {
+                room > px(0.)
+            } else {
+                room >= mcp_composer::WAITING_WORDS.to_pixels(window.rem_size())
+            };
+            let _ = this.update(cx, |this, cx| {
+                if this.composer.waiting_words != fits {
+                    this.composer.waiting_words = fits;
+                    cx.notify();
+                }
+            });
+        })
     }
 
     /// The Options button with its panel, for the comfortable composer.

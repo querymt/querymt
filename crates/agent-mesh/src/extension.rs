@@ -32,7 +32,6 @@ macro_rules! served {
 
         async fn $serve(_: &$ext, cx: CallCx<'_>, params: RawParams) -> Result<RawReply, Error> {
             let $h = cx.runtime();
-            #[allow(unused_variables, reason = "unused in some build configs")]
             let $req = params.into_request($name);
             $call.await.map(RawReply::from)
         }
@@ -217,7 +216,7 @@ served!(
     MeshStatus,
     "querymt/mesh/status",
     serve_mesh_status,
-    |h, req| h.handle_ext_mesh_status()
+    |h, _req| h.handle_ext_mesh_status()
 );
 served!(
     Mesh,
@@ -245,7 +244,7 @@ served!(
     MeshNodes,
     "querymt/mesh/nodes",
     serve_mesh_nodes,
-    |h, req| h.handle_ext_mesh_nodes()
+    |h, _req| h.handle_ext_mesh_nodes()
 );
 served!(
     Mesh,
@@ -259,7 +258,7 @@ served!(
     MeshListInvites,
     "querymt/mesh/listInvites",
     serve_mesh_list_invites,
-    |h, req| h.handle_ext_mesh_list_invites()
+    |h, _req| h.handle_ext_mesh_list_invites()
 );
 served!(
     Mesh,

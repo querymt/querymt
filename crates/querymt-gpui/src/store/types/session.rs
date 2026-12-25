@@ -28,6 +28,9 @@ pub struct SessionSummary {
     pub has_children: bool,
     pub worktree: Option<Worktree>,
     pub remote: Option<RemoteOwner>,
+    /// The owner node answers, but the agent is not attached to the session,
+    /// so its status is unknown until it is opened.
+    pub not_attached: bool,
     /// `items` plans from `_meta["querymt/plans"]`, kept current by
     /// `querymt/session/plansChanged`. Empty for agents that send none.
     pub plans: Vec<ListedPlan>,
@@ -49,6 +52,18 @@ pub struct Worktree {
 }
 
 impl Worktree {
+    /// `_meta.querymt.sessionWorkspace` of a `session/load` response.
+    pub fn of_load(response: &Value) -> Option<Self> {
+        let workspace = response.pointer("/_meta/querymt/sessionWorkspace")?;
+        let text = |key: &str| Some(workspace.get(key)?.as_str()?.to_owned());
+        Some(Self {
+            branch: text("branch"),
+            checkout_path: text("checkoutPath"),
+            baseline_mode: text("baseline"),
+            ..Self::default()
+        })
+    }
+
     pub fn usable(&self) -> bool {
         self.lifecycle.as_deref().is_none_or(|l| l == "ready")
     }
@@ -66,7 +81,7 @@ impl RemoteOwner {
     pub fn name(&self) -> String {
         self.label
             .clone()
-            .filter(|l| !l.trim().is_empty())
+            .filter(|l| crate::util::known_name(l).is_some())
             .unwrap_or_else(|| crate::util::short_peer(&self.node_id))
     }
 }
@@ -74,6 +89,12 @@ impl RemoteOwner {
 impl SessionSummary {
     pub fn running(&self) -> bool {
         ACTIVE_PHASES.contains(&self.phase.as_str())
+    }
+
+    /// A session of the user's own: a root one, or one the user made from
+    /// another (a fork, a session in a new worktree). Delegates are not.
+    pub fn users_own(&self) -> bool {
+        self.root || matches!(self.fork_origin.as_deref(), Some("user" | "worktree"))
     }
 
     /// The agent could not report whether the session is running.
@@ -140,6 +161,15 @@ impl SessionSummary {
                 label: opt(m("nodeLabel")),
                 connected: text(m("connectionState")) != "disconnected",
             });
+        // `available`: the owner listed the session just now. The reasons are
+        // the agent's for a session it has no bookmark of, and for one it has
+        // no attachment to; others (a timeout) say nothing about that.
+        let not_attached = remote.is_some()
+            && text(m("connectionState")) == "available"
+            && matches!(
+                p("/runtimeStatus/observation/reason").and_then(Value::as_str),
+                Some("session_not_found" | "owner_unavailable")
+            );
         Self {
             agent_id: agent_id.to_string(),
             id: text(s.get("sessionId")),
@@ -161,6 +191,7 @@ impl SessionSummary {
             has_children: m("hasChildren").and_then(Value::as_bool) == Some(true),
             worktree,
             remote,
+            not_attached,
             plans: ListedPlan::parse_all(m("querymt/plans")),
         }
     }

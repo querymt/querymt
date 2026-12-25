@@ -1357,7 +1357,6 @@ macro_rules! served {
 
         async fn $serve(_: &$ext, cx: CallCx<'_>, params: RawParams) -> Result<RawReply, Error> {
             let $h = cx.runtime();
-            #[allow(unused_variables, reason = "unused in some build configs")]
             let $req = params.into_request($name);
             $call.await.map(RawReply::from)
         }
@@ -1511,7 +1510,7 @@ served!(
     WorktreeList,
     "querymt/worktree/list",
     serve_worktree_list,
-    |h, req| WorktreeExtension::handle_ext_worktree_list(h)
+    |h, _req| WorktreeExtension::handle_ext_worktree_list(h)
 );
 served!(
     WorktreeExtension,

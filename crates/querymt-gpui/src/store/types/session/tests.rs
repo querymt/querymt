@@ -35,3 +35,29 @@ fn session_list_entry_reads_relations_worktree_remote_and_status() {
     let live = json!({ "sessionId": "s3", "_meta": { "runtimeStatus": { "phase": "tools" } } });
     assert!(SessionSummary::from_list_entry("a", &live).running());
 }
+
+/// Only a session of a node that answers, without an attachment here, is "not
+/// attached"; every other unknown status stays unknown.
+#[test]
+fn not_attached_is_told_from_an_unknown_status() {
+    let parse = |location: &str, connection: &str, reason: &str| {
+        let entry = json!({ "sessionId": "s", "_meta": {
+            "location": location, "nodeId": "n", "connectionState": connection,
+            "runtimeStatus": { "phase": "unknown",
+                "observation": { "availability": "unavailable", "reason": reason } } } });
+        SessionSummary::from_list_entry("a", &entry)
+    };
+    for (location, connection, reason, expected) in [
+        ("remote", "available", "session_not_found", true),
+        ("remote", "available", "owner_unavailable", true),
+        ("remote", "available", "observation_timeout", false),
+        ("remote", "disconnected", "session_not_found", false),
+        ("remote", "disconnected", "owner_unavailable", false),
+        ("local", "", "owner_unavailable", false),
+        ("local", "", "live_owner_elsewhere", false),
+    ] {
+        let s = parse(location, connection, reason);
+        assert!(s.status_unknown());
+        assert_eq!(s.not_attached, expected, "{location} {connection} {reason}");
+    }
+}

@@ -20,7 +20,11 @@ pub fn all_builtin_tools() -> Vec<Arc<dyn Tool>> {
 }
 
 #[expect(clippy::allow_attributes, reason = "fires in some build configs only")]
-#[allow(unused_imports, reason = "unused in some build configs")]
+#[allow(
+    clippy::useless_attribute,
+    unused_imports,
+    reason = "unused in some build configs"
+)]
 pub(crate) use crate::config::builtin_tool_names;
 
 /// The tool names baseline recorded before the crate split (task 0.1).

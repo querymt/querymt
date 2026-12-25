@@ -38,8 +38,8 @@ impl RowView {
             rt.map_or(0, |r| r.catalog.sessions.iter().filter(|s| keep(s)).count())
         };
         Self {
-            sessions: count(|s| s.root && s.open),
-            running: count(|s| s.root && s.running()),
+            sessions: count(|s| s.users_own() && s.open),
+            running: count(|s| s.users_own() && s.running()),
             models: rt.map_or(0, |r| r.models_state.models.len()),
             version: rt.and_then(|r| r.connection.agent_version.clone()),
             host: rt.and_then(|r| r.mesh_state.mesh.as_ref()?.hostname.clone()),

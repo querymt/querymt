@@ -1,4 +1,11 @@
+use super::recipes::pickable_entry;
 use super::*;
+use crate::store::recipes::RowState;
+use crate::store::types::model::find_model;
+
+/// The dialog's size, at the design's text size; less in a smaller window.
+const DIALOG_W: f32 = 840.;
+const DIALOG_H: f32 = 640.;
 
 /// Presentation snapshot of the reasoning-effort control.
 pub(super) struct ReasoningControl {
@@ -38,14 +45,8 @@ impl ModelPicker {
         }
     }
 
-    /// The reasoning-effort footer: one pill per level, with the selected
-    /// level's description underneath.
-    fn reasoning_footer(
-        &self,
-        p: &Palette,
-        cx: &mut Context<Self>,
-    ) -> Option<impl IntoElement + use<>> {
-        let in_session = matches!(self.target, Some(Target::Session(_)));
+    /// The reasoning effort: one line with a pill per level, which its tooltip describes.
+    fn reasoning_line(&self, p: &Palette, cx: &mut Context<Self>) -> Option<Div> {
         let session = match &self.target {
             Some(Target::Session(session)) => Some(session.clone()),
             _ => None,
@@ -56,25 +57,23 @@ impl ModelPicker {
             choices,
             pending,
         } = self.reasoning(cx)?;
-        let describe = LAUNCH_REASONING
-            .iter()
-            .find(|(v, _, _)| *v == current)
-            .map(|(_, _, d)| d.to_string())
-            .unwrap_or_else(|| {
-                if in_session {
-                    "Adjust reasoning for the next reply.".into()
-                } else {
-                    "Applied when the session starts.".into()
-                }
-            });
+        let model = self.agent(cx).and_then(|agent| {
+            let key = self.selected_key(&agent, cx)?;
+            let model = find_model(self.store.read(cx).models(&agent), &key)?;
+            Some((agent, model.clone()))
+        });
+        let unused = model
+            .and_then(|(agent, model)| super::effort_unused(&self.store, &agent, Some(&model), cx));
         let segments = choices.into_iter().enumerate().map(|(ix, (value, label))| {
             let config_id = config_id.clone();
             let session = session.clone();
             let selected = value == current;
+            let describe = LAUNCH_REASONING.iter().find(|(v, _, _)| *v == value);
             kit::segment(("model-reasoning", ix), selected, p)
                 .flex_1()
                 .label(label)
-                .inactive(pending)
+                .when_some(describe, |el, (_, _, text)| el.tooltip(*text))
+                .inactive(pending || unused.is_some())
                 .on_click(cx.listener(move |this, _, _, cx| {
                     match (&config_id, &session) {
                         (Some(config_id), Some(session)) => this.store.update(cx, |s, cx| {
@@ -87,165 +86,242 @@ impl ModelPicker {
                 }))
         });
         Some(
-            v_flex()
+            h_flex()
                 .debug_selector(|| "model-reasoning".into())
-                .mx_4()
-                .pt_3()
-                .gap_1p5()
+                .px_4()
+                .pt_2p5()
+                .gap_3()
                 .border_t_1()
                 .border_color(p.border)
                 .child(
                     h_flex()
+                        .flex_none()
                         .gap_1p5()
                         .text_xs()
                         .font_semibold()
                         .text_color(p.dim)
                         .child(kit::icon(IconName::Brain, 13., p.dim))
-                        .child("Reasoning effort")
+                        .child("Effort")
                         .when(pending, |el| {
                             el.child(kit::spinner("reasoning-pending", 12., p.dim))
                         }),
                 )
-                .child(kit::segment_bar(p).children(segments))
-                .child(div().text_xs().text_color(p.muted).child(describe)),
+                .child(
+                    kit::segment_bar(p)
+                        .flex_1()
+                        .max_w(kit::rpx(400.))
+                        // The segments' own text colour hides the disabled one.
+                        .when(unused.is_some(), |el| el.opacity(0.4))
+                        .children(segments),
+                )
+                .children(unused.map(|note| {
+                    div()
+                        .debug_selector(|| "model-effort-unused".into())
+                        .flex_1()
+                        .min_w_0()
+                        .text_xs()
+                        .text_color(p.dim)
+                        .child(note)
+                })),
         )
     }
 
-    /// The picker card: search + refresh, "Recent", models grouped by
-    /// provider, the reasoning-effort control and Done.
+    /// The footer's words for Enter: what it does on the highlighted row, in the question or
+    /// the preview, or why it does nothing there.
+    fn enter_hint(&self, cx: &App) -> Option<String> {
+        if let Some(text) = self.option_action(cx) {
+            return Some(text);
+        }
+        let row = self.highlighted_row(cx);
+        if let Some(text) = self.action_text(row.as_ref(), cx) {
+            return Some(
+                match row.is_some_and(|row| self.enter_is_idle(&row.key, cx)) {
+                    true => text,
+                    false => format!("Enter: {text}"),
+                },
+            );
+        }
+        // The preview, the question and the details replace the rows.
+        let row = row.filter(|_| !self.details_shown())?;
+        Some(match row.apart {
+            Some(source) if self.apart_open(&source, cx) => "Enter: Hide them".to_string(),
+            Some(_) => "Enter: Show them".to_string(),
+            None => "Enter: Use this model".to_string(),
+        })
+    }
+
+    /// Enter does nothing on this recipe now: it cannot be used, it downloads, or another
+    /// one does.
+    fn enter_is_idle(&self, key: &str, cx: &App) -> bool {
+        let (Some(agent), Some((_, info))) = (self.agent(cx), self.recipe_of_key(key, cx)) else {
+            return false;
+        };
+        let store = self.store.read(cx);
+        !pickable_entry(&info)
+            || (store.recipe_row_state(&agent, &info) != RowState::Ready
+                && store.recipe_downloading(&agent).is_some())
+    }
+
+    /// The title row: what is chosen for, the model chosen now, and the close button.
+    fn title_row(&self, agent: &str, p: &Palette, cx: &mut Context<Self>) -> Div {
+        let title = match self.target {
+            Some(Target::Session(_)) => "Switch model",
+            _ => "Choose a model",
+        };
+        let store = self.store.read(cx);
+        let now = self
+            .selected_key(agent, cx)
+            .and_then(|key| find_model(store.models(agent), &key))
+            .map(|m| match m.recipe() {
+                Some(info) => info.row_title(),
+                None => m.label.clone(),
+            });
+        h_flex()
+            .pl_4()
+            .pr_2p5()
+            .pt_3()
+            .pb_2p5()
+            .gap_3()
+            .child(div().flex_none().font_semibold().child(title))
+            .child(
+                div()
+                    .debug_selector(|| "model-now".into())
+                    .flex_1()
+                    .min_w_0()
+                    .truncate()
+                    .text_xs()
+                    .text_color(p.dim)
+                    .children(now.map(|now| format!("Now: {now}"))),
+            )
+            .child(
+                kit::icon_button("model-close", IconName::X, "Close").on_click(cx.listener(
+                    |this, _, _, cx| {
+                        this.close(cx);
+                    },
+                )),
+            )
+    }
+
+    /// The picker's card: the main window's dialog, or the quick panel's
+    /// sheet, which is the search field and the list and nothing else (design
+    /// D20): the model and the effort change by key and in the conversation's
+    /// header.
     pub(crate) fn card(
         &mut self,
         frame: PickerFrame,
         cx: &mut Context<Self>,
     ) -> Option<Stateful<Div>> {
+        self.is_dialog.set(matches!(frame, PickerFrame::Card));
         self.on_query_changed(cx);
         let p = self.colours(cx);
         let agent = self.agent(cx)?;
-        let in_session = matches!(self.target, Some(Target::Session(_)));
         let rows = self.rows(cx);
         let search = self.search(&agent, &p, cx);
         let listing_errors = self.listing_errors(&agent, &p, cx);
-        let smooth_scroll = self.smooth_scroll.clone();
-        // A sheet is the search field and the list and nothing else (design
-        // D20): no title, reasoning footer, close button or Done. The model
-        // and the effort change by key and in the conversation's header.
-        let is_card = matches!(frame, PickerFrame::Card { .. });
-        // Only the main window's picker has recipe details (the quick panel's sheet has none).
-        self.recipe_ui.details_allowed.set(is_card);
-        let action_line = self.recipe_action_text(cx).map(|text| {
-            div()
-                .px_4()
-                .pb_1()
-                .text_xs()
-                .text_color(p.dim)
-                .child(format!("Enter: {text}"))
-        });
-        let footer = if is_card {
-            self.reasoning_footer(&p, cx)
-        } else {
-            None
-        };
-        let (framed, probe) = match frame {
-            PickerFrame::Card { width, max_h } => (
-                v_flex()
-                    .id("model-card")
-                    .w(width)
-                    .max_h(max_h)
+        let list = v_flex()
+            // The rows are the box's direct children: the keyboard
+            // cursor scrolls to them by index.
+            .id("model-list")
+            .flex_1()
+            .min_h_0()
+            .overflow_y_scroll()
+            .track_scroll(&self.scroll)
+            .px_2()
+            .pb(px(LIST_PAD_BOTTOM))
+            .children(rows)
+            .map(|el| self.smooth_scroll.region("model-list", el));
+        let card = v_flex()
+            .id("model-card")
+            .on_click(|_, _, cx| cx.stop_propagation());
+        Some(match frame {
+            // No frame of its own: it lies on the host's surface (design
+            // D17), which may be see-through, so no heading stays pinned.
+            PickerFrame::Sheet { probe } => card
+                .relative()
+                .w_full()
+                .flex_1()
+                .min_h_0()
+                .child(probe)
+                .child(div().px_4().pt_4().child(search))
+                .children(listing_errors)
+                .child(list)
+                .children(
+                    self.option_action(cx)
+                        .or_else(|| Some(format!("Enter: {}", self.recipe_action_text(cx)?)))
+                        .map(|text| div().px_4().pb_1().text_xs().text_color(p.dim).child(text)),
+                ),
+            PickerFrame::Card => {
+                let footer = h_flex()
+                    .px_4()
+                    .pt_2p5()
+                    .pb_3()
+                    .gap_3()
+                    .child(
+                        h_flex()
+                            .flex_1()
+                            .min_w_0()
+                            .gap_1p5()
+                            .text_xs()
+                            .text_color(p.muted)
+                            .children(
+                                self.enter_hint(cx)
+                                    .map(|text| div().min_w_0().truncate().child(text)),
+                            ),
+                    )
+                    .child(
+                        kit::flat_btn("model-done", true, true, &p)
+                            .debug_selector(|| "model-done".into())
+                            .child("Done")
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                this.close(cx);
+                            })),
+                    );
+                let list = if p.popover.a >= 1. {
+                    self.pinned_list(list, p.popover, px(8.), cx)
+                        .into_any_element()
+                } else {
+                    list.into_any_element()
+                };
+                // The sources are counted once a frame.
+                let lines = self.source_lines(cx);
+                let source = self.shown_source(&lines, cx);
+                let shown = v_flex()
+                    .flex_1()
+                    .min_w_0()
+                    .h_full()
+                    .map(
+                        |el| match self.source_note(&lines, source.as_ref(), &p, cx) {
+                            Some(note) => el.child(note),
+                            None => el.pt_2(),
+                        },
+                    )
+                    .child(list);
+                card.w(kit::rpx(DIALOG_W))
+                    .max_w_full()
+                    .h(kit::rpx(DIALOG_H))
+                    .max_h_full()
                     .rounded(px(16.))
                     .bg(p.popover)
                     .border_1()
                     .border_color(p.border)
-                    .when(p.overlay_shadow(), |el| el.shadow_lg()),
-                None,
-            ),
-            // No frame of its own: it lies on the host's surface (design D17).
-            PickerFrame::Sheet { probe } => (
-                v_flex()
-                    .id("model-card")
-                    .relative()
-                    .w_full()
-                    .flex_1()
-                    .min_h_0(),
-                Some(probe),
-            ),
-        };
-        Some(
-            framed
-                .on_click(|_, _, cx| cx.stop_propagation())
-                .children(probe)
-                .when(is_card, |el| {
-                    el.child(
+                    .when(p.overlay_shadow(), |el| el.shadow_lg())
+                    .child(self.title_row(&agent, &p, cx))
+                    .child(div().px_4().child(search))
+                    .children(listing_errors)
+                    .child(
                         h_flex()
-                            .px_4()
-                            .pt_4()
-                            .pb_3()
-                            .gap_3()
-                            .child(
-                                v_flex()
-                                    .flex_1()
-                                    .child(div().font_semibold().child(if in_session {
-                                        "Switch model"
-                                    } else {
-                                        "Choose a model"
-                                    }))
-                                    .child(
-                                        div()
-                                            .text_xs()
-                                            .text_color(p.dim)
-                                            .child("Search by model, provider, or mesh node."),
-                                    ),
-                            )
-                            .child(
-                                kit::icon_button("model-close", IconName::X, "Close").on_click(
-                                    cx.listener(|this, _, _, cx| {
-                                        this.close(cx);
-                                    }),
-                                ),
-                            ),
+                            .mt_3()
+                            .flex_1()
+                            .min_h_0()
+                            .items_start()
+                            .border_t_1()
+                            .border_color(p.border)
+                            .child(self.column(lines, source, &p, cx))
+                            .child(shown),
                     )
-                })
-                // The sheet's search row takes the title row's top padding.
-                .child(div().px_4().when(!is_card, |el| el.pt_4()).child(search))
-                .children(listing_errors)
-                .child(
-                    // The rows are the box's direct children: the keyboard
-                    // cursor scrolls to them by index.
-                    v_flex()
-                        .id("model-list")
-                        .flex_1()
-                        .min_h_0()
-                        .overflow_y_scroll()
-                        .track_scroll(&self.scroll)
-                        .px_2()
-                        .pb(px(LIST_PAD_BOTTOM))
-                        .children(rows)
-                        .map(|el| smooth_scroll.region("model-list", el))
-                        // On the card's own opaque fill, the heading in view
-                        // stays pinned and the edges fade. A sheet lies on
-                        // its host's surface, which may be see-through.
-                        .map(|list| {
-                            if is_card && p.popover.a >= 1. {
-                                self.pinned_list(list, p.popover, px(8.), cx)
-                                    .into_any_element()
-                            } else {
-                                list.into_any_element()
-                            }
-                        }),
-                )
-                .children(action_line)
-                .children(footer)
-                .when(is_card, |el| {
-                    el.child(
-                        h_flex().px_4().py_3().justify_end().child(
-                            kit::flat_btn("model-done", true, true, &p)
-                                .debug_selector(|| "model-done".into())
-                                .child("Done")
-                                .on_click(cx.listener(|this, _, _, cx| {
-                                    this.close(cx);
-                                })),
-                        ),
-                    )
-                }),
-        )
+                    .children(self.reasoning_line(&p, cx))
+                    .child(footer)
+            }
+        })
     }
 }

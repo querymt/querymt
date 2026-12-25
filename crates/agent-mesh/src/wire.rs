@@ -84,7 +84,11 @@ macro_rules! plain {
         impl ToWire for messages::$name {
             type Wire = $name;
 
-            #[allow(clippy::redundant_clone, reason = "needed in some feature sets")]
+            #[allow(
+                clippy::allow_attributes,
+                clippy::redundant_clone,
+                reason = "needed in some feature sets"
+            )]
             fn to_wire(&self, session_id: &str) -> $name {
                 $name {
                     session_id: session_id.to_owned(),
