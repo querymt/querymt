@@ -24,7 +24,7 @@ use crate::acp::protocol::{
 };
 use crate::agent::agent_config::KernelContext;
 use crate::agent::core::SessionRuntime;
-use crate::agent::session_actor::SessionActor;
+use crate::agent::session_actor::{SessionActor, catalog_window, config_binding, selection_event};
 use crate::agent::session_mcp::{
     ConnectedMcpPeer, SessionMaterializationKind, SessionMcpAttachmentContext,
 };
@@ -35,6 +35,7 @@ use crate::extension::{
 use crate::worktree::{PlacedWorkspace, WorkspaceBinding};
 use kameo::actor::{ActorRef, Spawn};
 use querymt_agent_core::events::AgentEventKind;
+use querymt_agent_core::session::projection::SelectionRepeat;
 use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex as StdMutex};
@@ -1489,68 +1490,26 @@ impl SessionMaterializer {
             }
         }
 
-        // Emit initial provider configuration
-        if let Ok(Some(llm_config)) = self
-            .config
-            .provider
-            .history_store()
-            .get_session_llm_config(&prepared.session_id)
-            .await
-        {
-            // The node the configuration runs on, as the session's control
-            // state binds it (only when it binds this configuration).
-            let provider_node_id = match self
-                .config
-                .provider
-                .history_store()
-                .get_session_control(&prepared.session_id)
-                .await
-            {
-                Ok(Some(state)) if state.effective_model.llm_config_id == llm_config.id => {
-                    state.effective_model.provider_node_id
-                }
-                _ => None,
-            };
-            // Stored only when the session's most recent `provider_changed`
-            // (queued events included) names another provider, model,
-            // configuration or node, or there is none. A failed read stores
-            // it again, as every load did before, instead of failing the load.
-            let sink = &self.config.event_sink;
-            sink.session_stream(&prepared.session_id).flush().await;
-            let last = sink.journal().last_provider_changed(&prepared.session_id);
-            let last = last.await.inspect_err(|e| {
-                log::warn!(
-                    "session {}: last selection unreadable: {e}",
-                    prepared.session_id
-                );
-            });
-            let recorded = matches!(
-                last.ok().flatten().map(|event| event.kind),
-                Some(AgentEventKind::ProviderChanged { provider, model, config_id, provider_node_id: node, .. })
-                    if provider == llm_config.provider && model == llm_config.model
-                        && config_id == llm_config.id && node == provider_node_id
-            );
-            if !recorded {
-                let context_limit = querymt_agent_services::model_info::get_model_info(
-                    &llm_config.provider,
-                    &llm_config.model,
-                )
-                .and_then(|m| m.context_limit());
-                self.config
-                    .emit_event_persisted(
-                        &prepared.session_id,
-                        querymt_agent_core::events::AgentEventKind::ProviderChanged {
-                            provider: llm_config.provider.clone(),
-                            model: llm_config.model.clone(),
-                            config_id: llm_config.id,
-                            context_limit,
-                            provider_node_id,
-                            model_id: None,
-                        },
-                    )
-                    .await
-                    .map_err(|e| Error::internal_error().data(e.to_string()))?;
+        // Record the session's selection, unless its most recent
+        // `provider_changed` already names it. The journal compares both with
+        // the session's binding as it writes, so a switch that commits
+        // meanwhile is not followed by the selection it replaced.
+        let store = self.config.provider.history_store();
+        let binding = match store.get_session_control(&prepared.session_id).await {
+            Ok(Some(state)) => Some(state.effective_model),
+            _ => {
+                let stored = store.get_session_llm_config(&prepared.session_id).await;
+                stored.ok().flatten().map(|c| config_binding(c, None))
             }
+        };
+        if let Some(binding) = binding {
+            let event = selection_event(&self.config, &binding, catalog_window(&binding));
+            self.config
+                .event_sink
+                .session_stream(&prepared.session_id)
+                .emit_selection(event, SelectionRepeat::SameBinding)
+                .await
+                .map_err(|e| Error::internal_error().data(e.to_string()))?;
         }
 
         // Background: initialize workspace index (only if the path exists on this machine)
@@ -2518,6 +2477,58 @@ mod worktree_binding_tests {
         let stored = stored_selections(&fx, &prepared.session_id).await;
         assert_eq!(stored.len(), 2, "{stored:?}");
         assert_ne!(stored[1].2, 999);
+    }
+
+    /// A load records the id a recipe's session reports, not its weights file.
+    #[tokio::test]
+    async fn a_load_records_the_reported_model_id() {
+        use crate::agent::session_control::SessionControlState;
+        use crate::extension::{ModelSelection, ModelSelectionRequest, SelectionAnswer};
+        use crate::session::projection::EventJournal;
+
+        struct RecipeIds;
+        #[async_trait::async_trait]
+        impl ModelSelection for RecipeIds {
+            async fn select(&self, _: &ModelSelectionRequest) -> SelectionAnswer {
+                SelectionAnswer::NotMine
+            }
+            fn owns(&self, model: &str) -> bool {
+                model.starts_with("recipe:")
+            }
+        }
+
+        let fx = worktree_fixture().await;
+        let prepared = fx
+            .materializer
+            .prepare_new_session(NewSessionRequest::new(fx.repo.path().to_path_buf()))
+            .await
+            .expect("session prepares");
+        let config = &fx.materializer.config;
+        let ports = crate::extension::scripted_commands_tests::selecting(Arc::new(RecipeIds));
+        config.turn_ports.store(Arc::new(ports));
+        let store = config.provider.history_store();
+        let stored = store.get_session_llm_config(&prepared.session_id).await;
+        let mut binding = config_binding(stored.unwrap().unwrap(), None);
+        binding.model_id = format!("{}/recipe:r", binding.provider);
+        let state = SessionControlState {
+            revision: 1,
+            active_mode: crate::agent::core::AgentMode::Build,
+            reasoning_effort: None,
+            effective_model: binding.clone(),
+            mode_models: HashMap::from([("build".to_string(), binding.clone())]),
+        };
+        store
+            .commit_session_control(&prepared.session_id, 0, &state)
+            .await
+            .unwrap();
+
+        fx.materializer.finalize_session(&prepared).await.unwrap();
+
+        let last = fx.storage.last_provider_changed(&prepared.session_id).await;
+        let AgentEventKind::ProviderChanged { model_id, .. } = last.unwrap().unwrap().kind else {
+            panic!("a selection is stored");
+        };
+        assert_eq!(model_id, Some(binding.model_id));
     }
 
     /// Start a session with `servers`, finalize it and return the stored

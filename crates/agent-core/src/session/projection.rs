@@ -111,6 +111,53 @@ pub struct NewDurableEvent {
     pub kind: AgentEventKind,
 }
 
+/// Which most recent `provider_changed` makes a new one a repeat that
+/// [`EventJournal::append_selection`] does not store.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SelectionRepeat {
+    /// The same provider, model, configuration and node. A session load uses
+    /// it: it has only the catalog's window, which must not replace the one a
+    /// provider reported.
+    SameBinding,
+    /// Also the same context limit and reported model id. A run that announces
+    /// its provider's window uses it.
+    SameEvent,
+}
+
+impl SelectionRepeat {
+    /// Whether `last` already records the selection `new`.
+    #[must_use]
+    pub fn matches(self, last: &AgentEventKind, new: &AgentEventKind) -> bool {
+        let (
+            AgentEventKind::ProviderChanged {
+                provider,
+                model,
+                config_id,
+                context_limit,
+                provider_node_id,
+                model_id,
+            },
+            AgentEventKind::ProviderChanged {
+                provider: new_provider,
+                model: new_model,
+                config_id: new_config_id,
+                context_limit: new_context_limit,
+                provider_node_id: new_node_id,
+                model_id: new_model_id,
+            },
+        ) = (last, new)
+        else {
+            return false;
+        };
+        provider == new_provider
+            && model == new_model
+            && config_id == new_config_id
+            && provider_node_id == new_node_id
+            && (self == Self::SameBinding
+                || (context_limit == new_context_limit && model_id == new_model_id))
+    }
+}
+
 /// Direction of an [`EventJournal::load_history_page`] read. Positions are
 /// exclusive bounds.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

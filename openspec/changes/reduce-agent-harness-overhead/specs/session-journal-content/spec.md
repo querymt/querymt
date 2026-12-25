@@ -64,6 +64,13 @@ The agent SHALL store a `provider_changed` event only when the session's provide
 - **WHEN** a run starts whose provider reports the window the session's last `provider_changed` event, read successfully, records for the same selection
 - **THEN** no `provider_changed` event is stored or emitted
 
+### Requirement: A recorded model selection is the session's when it is stored
+A run or a session load SHALL NOT store a `provider_changed` event for a selection that is no longer the session's when the event is written.
+
+#### Scenario: A switch during the announcement wins
+- **WHEN** a run on model A is about to record its window and the session switches to model B before that event is written
+- **THEN** no `provider_changed` event naming A is stored after the switch
+
 ### Requirement: Journals written before this change stay readable
 A session whose journal contains `progress_recorded` events for tool calls or model responses, journaled `snapshot_start` or `snapshot_end` events, or repeated `provider_changed` events SHALL load, replay and export without error, and those events SHALL be handled as they were when they were written.
 

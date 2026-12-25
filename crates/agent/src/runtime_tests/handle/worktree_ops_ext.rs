@@ -256,6 +256,13 @@ impl crate::session::projection::EventJournal for AnnouncementRejectingJournal {
         }
         self.0.append_durable(event).await
     }
+    async fn append_selection(
+        &self,
+        event: &crate::session::projection::NewDurableEvent,
+        repeat: querymt_agent_core::session::projection::SelectionRepeat,
+    ) -> crate::session::error::SessionResult<Option<crate::events::DurableEvent>> {
+        self.0.append_selection(event, repeat).await
+    }
     async fn max_session_seq(&self, session_id: &str) -> crate::session::error::SessionResult<i64> {
         self.0.max_session_seq(session_id).await
     }

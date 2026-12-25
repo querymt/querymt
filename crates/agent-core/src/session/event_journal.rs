@@ -53,6 +53,30 @@ pub trait EventJournal: Send + Sync {
         ))
     }
 
+    /// Record a model selection: append `event` (a `provider_changed`) only
+    /// while it names the session's current model binding and the session's
+    /// most recent `provider_changed` does not already record it (`repeat`).
+    /// `None`, with nothing written, otherwise. The checks and the append are
+    /// one transaction, so a selection that a switch superseded is never
+    /// recorded after the switch.
+    ///
+    /// A session without control state has no binding to compare with: only
+    /// the repeat is checked. A binding that cannot be read is not confirmed
+    /// as current, so nothing is written; a most recent event that cannot be
+    /// read counts as different.
+    ///
+    /// Only a journal that shares its database with the session control state
+    /// can do this; the default refuses.
+    async fn append_selection(
+        &self,
+        _event: &NewDurableEvent,
+        _repeat: SelectionRepeat,
+    ) -> SessionResult<Option<DurableEvent>> {
+        Err(SessionError::InvalidOperation(
+            "this event journal does not hold the session control state".into(),
+        ))
+    }
+
     /// Highest producer `session_seq` persisted for a session (0 when none).
     /// Read once per session per process, when its event stream opens.
     ///

@@ -148,8 +148,9 @@
   revert the model selection). A load no longer refreshes the stored context limit from the
   catalog. Repeated events in older journals replay as before. A client that read `progress_recorded` or
   the snapshot events from the journal must stop doing so; the load snapshot
-  already sent no progress entries. `EventJournal` gains a default method
-  `last_provider_changed`.
+  already sent no progress entries. `EventJournal` gains the default methods
+  `last_provider_changed` and `append_selection` (which refuses unless the
+  journal implements it).
 - **BREAKING (ACP): a refusal ends a prompt with `refusal`.** It was `end_turn`.
   The declined turn, from its prompt on, is left out of later requests, because
   providers keep declining a conversation that holds one; sessions refused before
@@ -891,6 +892,13 @@
   must be changed through session control") because the delegate's reasoning
   effort had been set first, and the delegate ran without it. It is now part of
   the system prompt of every mode of the delegate.
+- **A model switch is no longer undone in the client by a starting run.** A
+  switch that committed while a run announced its context window, or while a
+  session loaded, could be followed by a `provider_changed` that named the
+  previous model. The journal now stores such an event only while its model is
+  the session's.
+- **Loading a session on a recipe records the recipe's id** instead of only its
+  weights file, when the load stores a `provider_changed`.
 - **Delegations left running by an exited process are closed.** When a local
   parent session is loaded, a `requested` or `running` delegation that no live
   process runs (this process does not execute it, and no live process holds its

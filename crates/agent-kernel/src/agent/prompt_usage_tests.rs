@@ -479,6 +479,159 @@ async fn switching_the_model_is_recorded_and_reselecting_it_is_not() {
     );
 }
 
+// ── Announcements and session control (one order for both) ─────────────────
+
+/// A journal whose stream opens only after a model switch has committed: the
+/// switch lands after the announcement read the session's binding and before
+/// its event is written.
+struct SwitchBeforeWrite {
+    inner: std::sync::Arc<dyn querymt_agent_core::session::projection::EventJournal>,
+    store: std::sync::Arc<dyn crate::session::store::SessionStore>,
+    switched: crate::agent::session_control::SessionControlState,
+}
+
+mod switch_before_write {
+    use super::SwitchBeforeWrite;
+    use querymt_agent_core::events::DurableEvent;
+    use querymt_agent_core::session::error::SessionResult;
+    use querymt_agent_core::session::projection::{EventJournal, NewDurableEvent, SelectionRepeat};
+
+    #[async_trait::async_trait]
+    impl EventJournal for SwitchBeforeWrite {
+        async fn max_session_seq(&self, session_id: &str) -> SessionResult<i64> {
+            self.store
+                .commit_session_control(session_id, self.switched.revision - 1, &self.switched)
+                .await?;
+            self.inner.max_session_seq(session_id).await
+        }
+        async fn append_durable(&self, event: &NewDurableEvent) -> SessionResult<DurableEvent> {
+            self.inner.append_durable(event).await
+        }
+        async fn append_selection(
+            &self,
+            event: &NewDurableEvent,
+            repeat: SelectionRepeat,
+        ) -> SessionResult<Option<DurableEvent>> {
+            self.inner.append_selection(event, repeat).await
+        }
+        async fn load_session_stream(
+            &self,
+            session_id: &str,
+            after: Option<i64>,
+            limit: Option<usize>,
+        ) -> SessionResult<Vec<DurableEvent>> {
+            self.inner
+                .load_session_stream(session_id, after, limit)
+                .await
+        }
+        async fn load_global_stream(
+            &self,
+            after: Option<i64>,
+            limit: Option<usize>,
+        ) -> SessionResult<Vec<DurableEvent>> {
+            self.inner.load_global_stream(after, limit).await
+        }
+        async fn delete_session_events_range(
+            &self,
+            session_id: &str,
+            from: i64,
+            before: Option<i64>,
+        ) -> SessionResult<usize> {
+            self.inner
+                .delete_session_events_range(session_id, from, before)
+                .await
+        }
+        async fn append_durable_from_source(
+            &self,
+            event: &NewDurableEvent,
+        ) -> SessionResult<Option<DurableEvent>> {
+            self.inner.append_durable_from_source(event).await
+        }
+        async fn latest_source_seq(&self, id: &str, node: &str) -> SessionResult<Option<i64>> {
+            self.inner.latest_source_seq(id, node).await
+        }
+        async fn remote_sync_cursor(&self, id: &str, node: &str) -> SessionResult<Option<i64>> {
+            self.inner.remote_sync_cursor(id, node).await
+        }
+        async fn advance_remote_sync_cursor(
+            &self,
+            id: &str,
+            node: &str,
+            seq: i64,
+            complete: bool,
+        ) -> SessionResult<()> {
+            self.inner
+                .advance_remote_sync_cursor(id, node, seq, complete)
+                .await
+        }
+        async fn load_remote_session_stream(
+            &self,
+            id: &str,
+            node: &str,
+        ) -> SessionResult<Vec<DurableEvent>> {
+            self.inner.load_remote_session_stream(id, node).await
+        }
+        async fn max_stream_seq(&self, session_id: &str) -> SessionResult<i64> {
+            self.inner.max_stream_seq(session_id).await
+        }
+    }
+}
+
+/// A switch that commits while the run's announcement waits for the session's
+/// writer wins: the run's model is not recorded after it.
+#[tokio::test]
+async fn a_switch_during_the_announcement_wins() {
+    use querymt_agent_core::session::backend::StorageBackend;
+
+    let (fixture, session, _provider) =
+        session_reporting(Some(24_576), 0, |_| Step::Answer(Some((1000, 200)))).await;
+    let config = fixture.handle.config.clone();
+    let store = config.provider.history_store();
+    select_model(&fixture, &session, "mock/other-model").await;
+    config.event_sink.session_stream(&session).flush().await;
+    let before = durable_events(&fixture, &session).await.len();
+    let pinned = config.provider.with_session(&session).await.unwrap();
+
+    // The switch back to the first model.
+    let current = store.get_session_control(&session).await.unwrap().unwrap();
+    let params = querymt::LLMParams::new()
+        .provider("mock")
+        .model("mock-model");
+    let first = store.create_or_get_llm_config(&params).await.unwrap();
+    let mut switched = current.clone();
+    switched.revision += 1;
+    switched.effective_model.model_id = "mock/mock-model".into();
+    switched.effective_model.model = first.model;
+    switched.effective_model.llm_config_id = first.id;
+    switched.set_binding(current.active_mode, switched.effective_model.clone());
+
+    let journal = SwitchBeforeWrite {
+        inner: fixture.storage.event_journal(),
+        store,
+        switched,
+    };
+    let mut context = (*config).clone();
+    context.event_sink = std::sync::Arc::new(querymt_agent_services::event_sink::EventSink::new(
+        std::sync::Arc::new(journal),
+        std::sync::Arc::new(querymt_agent_services::event_fanout::EventFanout::new()),
+    ));
+    let profile = crate::middleware::ModelProfile {
+        capabilities: ChatCapabilities::NONE
+            .with_context_window(std::num::NonZeroU64::new(24_576).unwrap()),
+        ..Default::default()
+    };
+    super::session_actor::announce_reported_window(&context, &session, &pinned, &profile).await;
+    context.event_sink.session_stream(&session).flush().await;
+
+    let stored = durable_events(&fixture, &session).await;
+    assert_eq!(
+        stored.len(),
+        before,
+        "the superseded model is not recorded: {:?}",
+        &stored[before..]
+    );
+}
+
 async fn endpoint(
     fixture: &UndoTestFixture,
     session: &str,

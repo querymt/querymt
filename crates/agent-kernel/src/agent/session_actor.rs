@@ -26,6 +26,7 @@ use querymt_agent_core::events::{AgentEventKind, RunOutcome};
 use querymt_agent_core::model::{
     AgentMessage, MessagePart, prompt_contains_images, validate_prompt_blocks,
 };
+use querymt_agent_core::session::projection::SelectionRepeat;
 
 /// How long a run start waits for a momentarily held run lease (a reconciler
 /// or session delete) before treating the session as running elsewhere.
@@ -89,30 +90,51 @@ fn emit_hook_notices(config: &KernelContext, session_id: &str, notices: Vec<Hook
     }
 }
 
-/// The `provider_changed` a run announces after it resolves its model: the
-/// window the provider reports, as the session's context limit. `None` when
-/// the provider reports no window. `model_id` is the id the session reports when
-/// it is not `<provider>/<model>` (a recipe), so the announcement does not turn
-/// the session's model option back into the weights file.
-fn reported_window_announcement(
-    llm_config: &LLMConfig,
-    provider_node_id: Option<&str>,
-    profile: &crate::middleware::ModelProfile,
-    model_id: Option<&str>,
-) -> Option<AgentEventKind> {
-    let window = profile.capabilities.context_window?;
-    Some(AgentEventKind::ProviderChanged {
-        provider: llm_config.provider.clone(),
-        model: llm_config.model.clone(),
-        config_id: llm_config.id,
-        context_limit: Some(window.get()),
-        provider_node_id: provider_node_id.map(str::to_owned),
-        model_id: model_id.map(str::to_owned),
-    })
+/// The binding of a session that has no control state yet: its stored
+/// configuration.
+pub(crate) fn config_binding(
+    config: LLMConfig,
+    provider_node_id: Option<String>,
+) -> SessionModelBinding {
+    SessionModelBinding {
+        model_id: format!("{}/{}", config.provider, config.model),
+        provider: config.provider,
+        model: config.model,
+        llm_config_id: config.id,
+        provider_node_id,
+    }
+}
+
+/// The context window the catalog lists for the bound model.
+pub(crate) fn catalog_window(binding: &SessionModelBinding) -> Option<u64> {
+    querymt_agent_services::model_info::get_model_info(&binding.provider, &binding.model)
+        .and_then(|model| model.context_limit())
+}
+
+/// The `provider_changed` that records `binding` as the session's selection.
+/// It carries the id the session reports when that is not
+/// `<provider>/<model>` (a recipe), so no record turns the session's model
+/// option back into the weights file.
+pub(crate) fn selection_event(
+    config: &KernelContext,
+    binding: &SessionModelBinding,
+    context_limit: Option<u64>,
+) -> AgentEventKind {
+    let ports = config.turn_ports.load();
+    AgentEventKind::ProviderChanged {
+        provider: binding.provider.clone(),
+        model: binding.model.clone(),
+        config_id: binding.llm_config_id,
+        context_limit,
+        provider_node_id: binding.provider_node_id.clone(),
+        model_id: crate::extension::reported_model_id(ports.model_selection(), binding)
+            .map(str::to_owned),
+    }
 }
 
 /// Announce the window the run's provider reports, before the run's first
-/// model request. The event is stored only when the session's most recent
+/// model request. The journal stores the event only if the run's binding is
+/// still the session's when it is written, and the session's most recent
 /// `provider_changed` does not already record the same selection and window
 /// (so a changed size, or a switch that recorded another limit, is announced).
 pub(crate) async fn announce_reported_window(
@@ -121,70 +143,38 @@ pub(crate) async fn announce_reported_window(
     session_handle: &crate::session::provider::SessionHandle,
     profile: &crate::middleware::ModelProfile,
 ) {
-    let Some(llm_config) = session_handle.llm_config() else {
+    let (Some(llm_config), Some(window)) = (
+        session_handle.llm_config(),
+        profile.capabilities.context_window,
+    ) else {
         return;
     };
-    let node = session_handle.provider_node_id();
-    if profile.capabilities.context_window.is_none() {
-        return;
-    }
-    // The run is pinned to the binding it started with, but a model switch
-    // can commit (and announce the new model) while the model loads. Clients
-    // read `provider_changed` as the selection, so a superseded binding is
-    // not announced.
-    let state = match config
-        .provider
-        .history_store()
-        .get_session_control(session_id)
-        .await
-    {
-        Ok(Some(state))
-            if state.effective_model.llm_config_id != llm_config.id
-                || state.effective_model.provider_node_id.as_deref() != node =>
-        {
-            debug!(
-                "Session {session_id}: model switched while the run resolved its model; \
-                 not announcing its context window"
-            );
-            return;
-        }
-        Ok(state) => state,
+    let store = config.provider.history_store();
+    let run = config_binding(
+        llm_config.clone(),
+        session_handle.provider_node_id().map(str::to_owned),
+    );
+    // The control state names the id the session reports for the binding.
+    let binding = match store.get_session_control(session_id).await {
+        Ok(Some(state)) => state.effective_model,
+        Ok(None) => run.clone(),
         Err(error) => {
-            // Without the control state the binding cannot be confirmed as
-            // current. The next run compares with what was recorded, so it
-            // repairs a skipped announcement.
-            warn!(
-                "Session {session_id}: could not read the session control state before \
-                 announcing the context window; not announcing it: {error}"
-            );
+            // The next run compares with what was recorded, so it repairs a
+            // skipped announcement.
+            warn!("Session {session_id}: control state unreadable, window not announced: {error}");
             return;
         }
     };
-    // The binding is the run's own (checked above): a recipe keeps its reported id.
-    let ports = config.turn_ports.load();
-    let model_id = state.as_ref().and_then(|state| {
-        crate::extension::reported_model_id(ports.model_selection(), &state.effective_model)
-    });
-    let Some(event) = reported_window_announcement(llm_config, node, profile, model_id) else {
+    if (binding.llm_config_id, &binding.provider_node_id)
+        != (run.llm_config_id, &run.provider_node_id)
+    {
+        debug!("Session {session_id}: model switched while the run resolved its model");
         return;
-    };
-    // A read failure announces, as before; the run does not fail.
-    config.event_sink.session_stream(session_id).flush().await;
-    let last = config
-        .event_sink
-        .journal()
-        .last_provider_changed(session_id);
-    match last.await {
-        Ok(Some(last)) => {
-            let new = serde_json::to_value(&event).ok();
-            if new.is_some() && serde_json::to_value(&last.kind).ok() == new {
-                return;
-            }
-        }
-        Ok(None) => {}
-        Err(error) => warn!("Session {session_id}: last selection unreadable: {error}"),
     }
-    config.emit_event(session_id, event);
+    let event = selection_event(config, &binding, Some(window.get()));
+    // Queued before the run's next event; the writer logs a failed write.
+    let stream = config.event_sink.session_stream(session_id);
+    drop(stream.emit_selection(event, SelectionRepeat::SameEvent));
 }
 
 fn summarize_intent_candidate(input: &str) -> Option<String> {
@@ -1264,13 +1254,7 @@ impl SessionActor {
             }
         };
         let provider_node_id = store.get_session_provider_node_id(&self.session_id).await?;
-        let binding = SessionModelBinding {
-            model_id: format!("{}/{}", config.provider, config.model),
-            provider: config.provider,
-            model: config.model,
-            llm_config_id: config.id,
-            provider_node_id,
-        };
+        let binding = config_binding(config, provider_node_id);
         let mut mode_models = HashMap::new();
         for mode in [AgentMode::Build, AgentMode::Plan, AgentMode::Review] {
             mode_models.insert(mode.as_str().to_string(), binding.clone());
@@ -1343,27 +1327,9 @@ impl SessionActor {
             );
         }
         if model_changed {
-            let binding = &current.effective_model;
-            let context_limit = querymt_agent_services::model_info::get_model_info(
-                &binding.provider,
-                &binding.model,
-            )
-            .and_then(|model| model.context_limit());
-            self.config.emit_event(
-                &self.session_id,
-                AgentEventKind::ProviderChanged {
-                    provider: binding.provider.clone(),
-                    model: binding.model.clone(),
-                    config_id: binding.llm_config_id,
-                    context_limit,
-                    provider_node_id: binding.provider_node_id.clone(),
-                    model_id: crate::extension::reported_model_id(
-                        self.config.turn_ports.load().model_selection(),
-                        binding,
-                    )
-                    .map(str::to_string),
-                },
-            );
+            let window = catalog_window(&current.effective_model);
+            let event = selection_event(&self.config, &current.effective_model, window);
+            self.config.emit_event(&self.session_id, event);
         }
         // One authoritative post-commit configuration snapshot whenever any
         // effective value changed; no-op transitions emit nothing. Mode changes
@@ -4306,7 +4272,7 @@ pub mod fixtures {
     use crate::agent::core::ToolPolicy;
     use crate::session::backend::StorageBackend;
     use crate::session::error::{SessionError, SessionResult};
-    use crate::session::projection::{EventJournal, NewDurableEvent};
+    use crate::session::projection::{EventJournal, NewDurableEvent, SelectionRepeat};
     #[cfg(test)]
     use crate::session::runtime::RuntimeContext;
     use crate::session::store::SessionStore;
@@ -4344,6 +4310,14 @@ pub mod fixtures {
                 ));
             }
             self.inner.append_durable(event).await
+        }
+
+        async fn append_selection(
+            &self,
+            event: &NewDurableEvent,
+            repeat: SelectionRepeat,
+        ) -> SessionResult<Option<DurableEvent>> {
+            self.inner.append_selection(event, repeat).await
         }
 
         async fn load_session_stream(

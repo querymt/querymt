@@ -13150,3 +13150,83 @@ mod append_row_changes {
         assert_eq!(total_changes(&storage) - before, 1);
     }
 }
+
+/// `append_selection` compares with the session's binding and its last
+/// recorded selection in the transaction that writes the event.
+#[tokio::test]
+async fn a_selection_is_recorded_only_while_current_and_new() {
+    use querymt_agent_core::session::projection::SelectionRepeat::{SameBinding, SameEvent};
+
+    let storage = SqliteStorage::connect(":memory:".into()).await.unwrap();
+    let session = storage
+        .create_session(None, None, None, None)
+        .await
+        .unwrap()
+        .public_id;
+    let mut bindings = Vec::new();
+    for model in ["a", "b"] {
+        let params = querymt::LLMParams::new().provider("mock").model(model);
+        let config = storage.create_or_get_llm_config(&params).await.unwrap();
+        bindings.push(SessionModelBinding {
+            model_id: format!("mock/{model}"),
+            provider: "mock".into(),
+            model: model.into(),
+            llm_config_id: config.id,
+            provider_node_id: None,
+        });
+    }
+    let [a, b] = [&bindings[0], &bindings[1]];
+    let selection = |binding: &SessionModelBinding, limit, node: Option<&str>| {
+        let mut event = new_durable(
+            &session,
+            AgentEventKind::ProviderChanged {
+                provider: binding.provider.clone(),
+                model: binding.model.clone(),
+                config_id: binding.llm_config_id,
+                context_limit: limit,
+                provider_node_id: node.map(str::to_owned),
+                model_id: None,
+            },
+        );
+        event.session_seq = None;
+        event
+    };
+    let append = async |event: &NewDurableEvent, repeat| {
+        let stored = storage.append_selection(event, repeat).await;
+        stored.unwrap().is_some()
+    };
+
+    // No control state: only the repeat is checked.
+    assert!(append(&selection(a, Some(1), None), SameEvent).await);
+    assert!(!append(&selection(a, Some(1), None), SameEvent).await);
+    assert!(!append(&selection(a, Some(2), None), SameBinding).await);
+    assert!(append(&selection(a, Some(2), None), SameEvent).await);
+
+    // Build runs `b`, plan runs `a`: the active mode's binding decides.
+    let mut state = SessionControlState {
+        revision: 1,
+        active_mode: AgentMode::Build,
+        reasoning_effort: None,
+        effective_model: b.clone(),
+        mode_models: HashMap::from([
+            ("build".to_string(), b.clone()),
+            ("plan".to_string(), a.clone()),
+        ]),
+    };
+    let commit = storage.commit_session_control(&session, 0, &state);
+    commit.await.unwrap();
+    assert!(!append(&selection(a, Some(3), None), SameEvent).await);
+    assert!(!append(&selection(b, Some(3), Some("node")), SameEvent).await);
+    assert!(append(&selection(b, Some(3), None), SameEvent).await);
+    state.revision = 2;
+    state.active_mode = AgentMode::Plan;
+    state.effective_model = a.clone();
+    let commit = storage.commit_session_control(&session, 1, &state);
+    commit.await.unwrap();
+    assert!(!append(&selection(b, Some(4), None), SameEvent).await);
+    assert!(append(&selection(a, Some(4), None), SameEvent).await);
+
+    // Not a selection: refused.
+    let other = new_durable(&session, AgentEventKind::Cancelled);
+    assert!(storage.append_selection(&other, SameEvent).await.is_err());
+}

@@ -23,7 +23,7 @@
 use crate::event_fanout::EventFanout;
 use crate::session::domain::DelegationStatus;
 use crate::session::error::{SessionError, SessionResult};
-use crate::session::projection::{EventJournal, NewDurableEvent};
+use crate::session::projection::{EventJournal, NewDurableEvent, SelectionRepeat};
 use parking_lot::Mutex;
 use querymt_agent_core::events::{
     AgentEventKind, Durability, DurableEvent, EphemeralEvent, EventEnvelope, EventOrigin,
@@ -39,8 +39,8 @@ const BATCH_LIMIT: usize = 64;
 
 /// Something waiting for its turn to be published.
 enum Slot {
-    /// A durable write failed or was not due (a delegation something else had
-    /// ended): nothing to publish, but do not block later events.
+    /// A durable write failed or was not due (its [`Condition`] did not hold):
+    /// nothing to publish, but do not block later events.
     Skip,
     Publish(Box<(EventEnvelope, Option<tracing::Span>)>),
 }
@@ -152,9 +152,21 @@ enum WriterMsg {
     Flush(oneshot::Sender<()>),
 }
 
-/// Answers the caller awaiting a write: the persisted event, or `None` when a
-/// delegation's end was not written because something else had ended it.
+/// Answers the caller awaiting a write: the persisted event, or `None` when its
+/// [`Condition`] did not hold.
 type Reply = oneshot::Sender<SessionResult<Option<DurableEvent>>>;
+
+/// What must hold when the journal writes an event. The check and the write are
+/// one transaction of their own; when it does not hold, nothing is persisted
+/// or published.
+enum Condition {
+    /// The event ends a delegation, from one of these statuses
+    /// ([`EventJournal::append_delegation_end`]).
+    DelegationIn(Box<[DelegationStatus]>),
+    /// The event records the session's current model selection and does not
+    /// repeat the last one ([`EventJournal::append_selection`]).
+    NewSelection(SelectionRepeat),
+}
 
 struct PendingWrite {
     /// Relative to the base when `relative`, absolute otherwise.
@@ -164,10 +176,8 @@ struct PendingWrite {
     event: NewDurableEvent,
     parent: Option<tracing::Span>,
     reply: Option<Reply>,
-    /// Set for an event that ends a delegation: the statuses it may end it
-    /// from. Written on its own, with the delegation's status
-    /// ([`EventJournal::append_delegation_end`]).
-    ends_from: Option<Box<[DelegationStatus]>>,
+    /// Set for an event that is written only under a condition.
+    condition: Option<Condition>,
     /// Ephemeral events numbered right before `seq` (same `relative` rule),
     /// published only when this write persists and skipped when it fails.
     announced: Vec<EphemeralEvent>,
@@ -428,10 +438,34 @@ impl SessionEventStream {
             EventOrigin::Local,
             None,
             Some(reply),
-            Some(from.into()),
+            Some(Condition::DelegationIn(from.into())),
             Vec::new(),
         );
         answered(receive).await
+    }
+
+    /// Record a model selection: `kind` (a `provider_changed`) is persisted and
+    /// published only if, when the writer reaches it, it names the session's
+    /// current binding and is not a `repeat` of the last recorded selection.
+    /// The future resolves to `None` when it was not.
+    ///
+    /// The write is queued before this returns; a caller that does not need
+    /// the outcome drops the future.
+    pub fn emit_selection(
+        &self,
+        kind: AgentEventKind,
+        repeat: SelectionRepeat,
+    ) -> impl Future<Output = SessionResult<Option<DurableEvent>>> + Send + use<> {
+        let (reply, receive) = oneshot::channel();
+        self.enqueue(
+            kind,
+            EventOrigin::Local,
+            None,
+            Some(reply),
+            Some(Condition::NewSelection(repeat)),
+            Vec::new(),
+        );
+        answered(receive)
     }
 
     /// Like [`Self::emit_persisted`], with ephemeral events that announce the
@@ -508,7 +542,7 @@ impl SessionEventStream {
         origin: EventOrigin,
         source_node: Option<String>,
         reply: Option<Reply>,
-        ends_from: Option<Box<[DelegationStatus]>>,
+        condition: Option<Condition>,
         announced: Vec<AgentEventKind>,
     ) {
         let parent = (origin == EventOrigin::Local && EventFanout::is_delegation_event(&kind))
@@ -550,7 +584,7 @@ impl SessionEventStream {
             },
             parent,
             reply,
-            ends_from,
+            condition,
             announced,
         };
         if let Err(mpsc::error::SendError(WriterMsg::Write(write))) =
@@ -592,13 +626,13 @@ async fn persisted(
 }
 
 /// Persists a batch in order, one result per event. The events before, between
-/// and after the ends of delegations (`ends`: index in `events` and the
-/// statuses each may end from) go in one transaction per run; each end is a
+/// and after the conditional ones (`conditions`: index in `events` and what
+/// must hold) go in one transaction per run; each conditional event is a
 /// transaction of its own.
 async fn persist_batch(
     journal: &dyn EventJournal,
     events: &[NewDurableEvent],
-    ends: Vec<(usize, Box<[DelegationStatus]>)>,
+    conditions: Vec<(usize, Condition)>,
 ) -> Vec<SessionResult<Option<DurableEvent>>> {
     async fn run(
         journal: &dyn EventJournal,
@@ -623,9 +657,13 @@ async fn persist_batch(
 
     let mut results = Vec::with_capacity(events.len());
     let mut next = 0;
-    for (index, from) in ends {
+    for (index, condition) in conditions {
         run(journal, &events[next..index], &mut results).await;
-        results.push(journal.append_delegation_end(&events[index], &from).await);
+        let event = &events[index];
+        results.push(match condition {
+            Condition::DelegationIn(from) => journal.append_delegation_end(event, &from).await,
+            Condition::NewSelection(repeat) => journal.append_selection(event, repeat).await,
+        });
         next = index + 1;
     }
     run(journal, &events[next..], &mut results).await;
@@ -763,16 +801,16 @@ async fn run_writer(shared: Arc<Shared>, mut rx: mpsc::UnboundedReceiver<WriterM
 
         let mut events = Vec::with_capacity(queue.len());
         let mut pending = Vec::with_capacity(queue.len());
-        let mut ends = Vec::new();
+        let mut conditions = Vec::new();
         for write in queue.drain(..) {
-            if let Some(from) = write.ends_from {
-                ends.push((events.len(), from));
+            if let Some(condition) = write.condition {
+                conditions.push((events.len(), condition));
             }
             events.push(write.event);
             pending.push((write.seq, write.parent, write.reply, write.announced));
         }
 
-        let results = persist_batch(shared.journal.as_ref(), &events, ends).await;
+        let results = persist_batch(shared.journal.as_ref(), &events, conditions).await;
 
         let mut outcomes = Vec::with_capacity(pending.len());
         {
@@ -1876,5 +1914,33 @@ mod tests {
             a.pages,
             ratio * 100.0
         );
+    }
+
+    /// A selection that is not due takes its number but publishes nothing, and
+    /// does not hold back the events around it.
+    #[tokio::test]
+    async fn a_repeated_selection_is_skipped_in_order() {
+        let (stream, fanout) = make_stream("s1").await;
+        let mut live = fanout.subscribe();
+        let selection = || AgentEventKind::ProviderChanged {
+            provider: "mock".into(),
+            model: "m".into(),
+            config_id: 1,
+            context_limit: Some(8),
+            provider_node_id: None,
+            model_id: None,
+        };
+        stream.emit(stored(0));
+        drop(stream.emit_selection(selection(), SelectionRepeat::SameEvent));
+        let repeat = stream.emit_selection(selection(), SelectionRepeat::SameEvent);
+        stream.emit(stored(1));
+        assert!(repeat.await.unwrap().is_none());
+        stream.flush().await;
+
+        let mut seqs = Vec::new();
+        while let Ok(envelope) = live.try_recv() {
+            seqs.push(envelope.session_seq());
+        }
+        assert_eq!(seqs, [1, 2, 4]);
     }
 }
