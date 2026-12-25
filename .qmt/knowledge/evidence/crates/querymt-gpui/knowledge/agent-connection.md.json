@@ -69,7 +69,7 @@
     },
     "row:crates/querymt-gpui/src/store/launch.rs": {
       "dependencies": {
-        "crates/querymt-gpui/src/store/launch.rs": "sha256-v1:84f9af6539493cad5dfae63d26e8f78fa3a46557ac5b1f9ff9cd2c4244e18d76"
+        "crates/querymt-gpui/src/store/launch.rs": "sha256-v1:f1cf1d5c6faa81c3b4c31c33fc775b804ffa40d74e2cbc7f6ccfdb3fc8444a1f"
       },
       "text": "sha256-v1:035a87242ba47eb35b89d1b4f9fb876a9d6b94deadf0e736efaebf10ee0728a2"
     },
@@ -93,7 +93,7 @@
     },
     "row:crates/querymt-gpui/src/store/mcp_session.rs": {
       "dependencies": {
-        "crates/querymt-gpui/src/store/mcp_session.rs": "sha256-v1:35e13e98cc76dba46508495e4fa66836190756bea7c4f5b1e5785f29c32558b7"
+        "crates/querymt-gpui/src/store/mcp_session.rs": "sha256-v1:40d945b9bbf73e28d7cb0de2ed0a539e20cb571cfd0af44b21bac650d6d621dc"
       },
       "text": "sha256-v1:dc13caf1a7a0091de10c91439eb6a585f36cea7e25b597e16536fe38919abc28"
     },

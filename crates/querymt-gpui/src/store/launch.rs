@@ -1009,6 +1009,7 @@ impl AgentsStore {
                     // A new session is not loaded: read here what a load reads.
                     let key = SessionKey::new(&agent_id, &session_id);
                     s.refresh_delegates(&key, cx);
+                    s.request_tools(&key, cx).detach();
                 });
                 Ok(session)
             }
