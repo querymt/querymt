@@ -392,6 +392,79 @@ fn the_details_name_the_machine(cx: &mut TestAppContext) {
     }
 }
 
+/// The count and the label stay clear of the token ring around them, at
+/// every text size and for long counts.
+#[gpui_kit::test]
+fn token_ring_text_stays_inside_the_ring(cx: &mut TestAppContext) {
+    use crate::usage::{Breakdown, TokenKey, TokenUsage};
+    let rig = rig(cx, Value::Null);
+    let pane = rig.pane.clone();
+    let (handle, _) = crate::ui::test_window::open(cx, None, |_, cx| cx.new(|_| Chrome(pane)));
+    let usage = |read, output| TokenUsage {
+        input: Some(420),
+        cache_read: Some(read),
+        cache_write: Some(280),
+        output: Some(output),
+        reasoning: Some(0),
+    };
+    let (short, long) = (usage(69_300, 399), usage(123_456_789, 112_345_678));
+    for (counts, partial, pinned) in [
+        (short, false, None),
+        (long, false, None),
+        (long, false, Some(TokenKey::CacheRead)),
+        (short, true, None),
+    ] {
+        rig.pane.update(cx, |pane, cx| {
+            pane.chrome.details_open = true;
+            pane.chrome.usage_totals = true;
+            pane.chrome.usage_pinned = pinned;
+            let session = pane.session().expect("a session").clone();
+            session.update(cx, |open, _| {
+                open.view.breakdown = Some(Breakdown {
+                    latest: None,
+                    totals: Some(counts),
+                    partial,
+                });
+            });
+        });
+        for rem in [16., 20., 24., 28.] {
+            cx.update(|cx| {
+                gpui_kit::component::Theme::update(cx, |t| t.font_size = gpui_kit::px(rem));
+            });
+            cx.update_window(handle, |_, window, cx| {
+                window.refresh();
+                window.render_frame(cx);
+            })
+            .unwrap();
+            let mut vcx = gpui_kit::VisualTestContext::from_window(handle, cx);
+            for (ring_id, texts) in [
+                (
+                    "usage-ring-Input",
+                    ["usage-count-Input", "usage-label-Input"],
+                ),
+                (
+                    "usage-ring-Output",
+                    ["usage-count-Output", "usage-label-Output"],
+                ),
+            ] {
+                let ring = vcx.debug_bounds(ring_id).expect("a ring");
+                // 8 of the ring's 76 px are its stroke.
+                let inner = f32::from(ring.size.width) * (0.5 - 8. / 76.);
+                for id in texts {
+                    let text = vcx.debug_bounds(id).expect("a text");
+                    let x = f32::from(text.size.width) / 2.;
+                    let y = f32::from(text.center().y - ring.center().y);
+                    assert!(
+                        x.hypot(y) < inner,
+                        "{id} at {rem} px, partial {partial}, pinned {pinned:?}: \
+                         {x} x {y} in a ring of {inner}"
+                    );
+                }
+            }
+        }
+    }
+}
+
 /// The title bar's part of a pane.
 struct Chrome(Entity<SessionPane>);
 

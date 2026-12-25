@@ -46,6 +46,7 @@ pub(super) fn usage_ring(
     cx: &mut Context<SessionPane>,
 ) -> Div {
     const SIZE: f32 = 76.;
+    let name = chart.label;
     let active = selected.and_then(|k| chart.segment(k));
     let segments: Vec<(f32, Hsla)> = chart
         .segments
@@ -56,20 +57,26 @@ pub(super) fn usage_ring(
             (s.share, if dimmed { color.opacity(0.25) } else { color })
         })
         .collect();
+    // An exact count from here on is wider than the ring's hole: the caption
+    // shows it, and the ring the short form.
+    const LONG: u64 = 10_000_000;
+    let long = active.and_then(|a| a.count).filter(|n| *n >= LONG);
     let (value, exact) = match active {
         Some(a) => (
-            a.count
-                .map_or("Not reported".to_string(), usage::format_exact),
+            a.count.map_or("Not reported".to_string(), |n| {
+                if long.is_some() {
+                    usage::format_tokens(n)
+                } else {
+                    usage::format_exact(n)
+                }
+            }),
             true,
         ),
         None => (usage::format_tokens(chart.total), false),
     };
-    let label = match active {
-        Some(a) => a.key.short().to_string(),
-        None if chart.complete => chart.label.to_string(),
-        None => format!("Reported {}", chart.label.to_lowercase()),
-    };
+    let label = active.map_or(chart.label, |a| a.key.short());
     let caption = match active {
+        _ if let Some(count) = long => usage::format_exact(count),
         Some(a) if a.count.is_none() => "Count unavailable".to_string(),
         Some(a) if chart.complete && chart.total > 0 => {
             format!("{:.1}% of {}", a.share * 100., chart.label.to_lowercase())
@@ -125,7 +132,8 @@ pub(super) fn usage_ring(
         .child(
             div()
                 .relative()
-                .size(px(SIZE))
+                .size(kit::rpx(SIZE))
+                .debug_selector(move || format!("usage-ring-{name}"))
                 .child(kit::donut(
                     segments,
                     SIZE,
@@ -145,12 +153,14 @@ pub(super) fn usage_ring(
                                 .text_color(p.text)
                                 .when(exact, |el| el.text_size(kit::rpx(11.)))
                                 .when(!exact, |el| el.text_size(kit::rpx(16.)))
+                                .debug_selector(move || format!("usage-count-{name}"))
                                 .child(value),
                         )
                         .child(
                             div()
                                 .text_size(kit::rpx(11.))
                                 .text_color(p.muted)
+                                .debug_selector(move || format!("usage-label-{name}"))
                                 .child(label),
                         ),
                 ),
