@@ -320,7 +320,7 @@ impl SessionPane {
         };
         let attachments = std::mem::take(&mut self.composer.attachments);
         self.composer.attach_error = None;
-        let delivery = delivery.unwrap_or(self.composer.delivery);
+        let delivery = delivery.unwrap_or(self.delivery(cx));
         self.store.update(cx, |s, cx| {
             s.send_prompt(&session, text, attachments, delivery, cx)
         });
@@ -338,15 +338,29 @@ impl SessionPane {
             .is_some_and(|session| !self.store.read(cx).quotes(&session.read(cx).key).is_empty())
     }
 
-    /// Set how the draft goes to a working agent (the split send button's
-    /// menu). Nothing is sent.
+    /// How a draft goes to a working agent: the last choice, in any window.
+    pub(crate) fn delivery(&self, cx: &App) -> Delivery {
+        if self.store.read(cx).prefs().sending.queue_messages {
+            Delivery::Queue
+        } else {
+            Delivery::Steer
+        }
+    }
+
+    /// Choose how a draft goes to a working agent (the split send button's
+    /// menu), for every session and window. Nothing is sent.
     pub(crate) fn set_delivery(
         &mut self,
         delivery: Delivery,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        self.composer.delivery = delivery;
+        self.store.update(cx, |s, cx| {
+            s.update_prefs(
+                |p| p.sending.queue_messages = delivery == Delivery::Queue,
+                cx,
+            )
+        });
         self.restore_focus(window, cx);
         cx.notify();
     }
@@ -521,7 +535,7 @@ impl SessionPane {
                     if this.send_shortcut(cx).is_exactly(a.shift, a.secondary) {
                         cx.stop_propagation();
                         let running = this.view(cx).is_some_and(|v| v.running());
-                        let delivery = running.then(|| alternate(this.composer.delivery));
+                        let delivery = running.then(|| alternate(this.delivery(cx)));
                         this.send_session_prompt_as(delivery, window, cx);
                     }
                 }),
@@ -721,7 +735,7 @@ impl SessionPane {
     fn split_send(&self, (blocked, alt): (bool, bool), p: &Palette, cx: &mut Context<Self>) -> Div {
         use crate::store::prefs::key_hint;
         use gpui_kit::component::menu::{DropdownMenu as _, PopupMenuItem};
-        let selected = self.composer.delivery;
+        let selected = self.delivery(cx);
         let queue = selected == Delivery::Queue;
         let shown = if alt { alternate(selected) } else { selected };
         let mac = cx.platform_info().is_mac();
@@ -749,10 +763,7 @@ impl SessionPane {
             .inactive(blocked)
             .on_click(cx.listener(|this, ev: &ClickEvent, window, cx| {
                 // Alt with the click: the other delivery, once.
-                let delivery = ev
-                    .modifiers()
-                    .alt
-                    .then(|| alternate(this.composer.delivery));
+                let delivery = ev.modifiers().alt.then(|| alternate(this.delivery(cx)));
                 this.send_session_prompt_as(delivery, window, cx);
             }));
         let pane = cx.entity().downgrade();

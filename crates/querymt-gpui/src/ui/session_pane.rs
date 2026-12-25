@@ -22,7 +22,7 @@ use super::start::AttachmentHost;
 use super::turn_diff::TurnDiff;
 use super::{Page, QmtApp, kit};
 use crate::session::SessionView;
-use crate::session::open::{Delivery, OpenSession, ReconnectOrigin, SessionKey, SessionRef};
+use crate::session::open::{OpenSession, ReconnectOrigin, SessionKey, SessionRef};
 use crate::store::worktree::WorktreeAction;
 use crate::store::{AgentsStore, Attachment, StoreEvent};
 use crate::theme::Palette;
@@ -71,7 +71,7 @@ pub(crate) enum SessionPaneEvent {
     OpenInMain,
 }
 
-/// The composer: its input and size, attachments, the delivery mode, the slash command list, why a command was not sent and the connector sign-in code.
+/// The composer: its input and size, attachments, the slash command list, why a command was not sent and the connector sign-in code.
 pub(super) struct ComposerState {
     /// Lines the empty composer is tall (see `set_composer_bar`).
     rest_lines: usize,
@@ -83,7 +83,6 @@ pub(super) struct ComposerState {
     pub(super) options_open: bool,
     /// The toolbar has room for "Waiting for you" on the MCP servers button.
     pub(super) waiting_words: bool,
-    pub(super) delivery: Delivery,
     /// Callback / code input of the connector sign-in shown above the composer.
     pub(super) oauth_code: Entity<InputState>,
     /// Highlighted row of the composer's slash command list.
@@ -126,7 +125,6 @@ impl ComposerState {
             attach_error: None,
             options_open: false,
             waiting_words: false,
-            delivery: Delivery::Steer,
             oauth_code,
             slash_cursor: 0,
             slash_dismissed: None,
@@ -206,7 +204,7 @@ pub(crate) struct SessionPane {
     /// Colours of this pane in place of the app's, for a host with a look of
     /// its own (the quick panel's HUD). `None` uses the global palette.
     palette: Option<Palette>,
-    /// The composer: its input and size, attachments, the delivery mode, the slash command list, why a command was not sent and the connector sign-in code.
+    /// The composer: its input and size, attachments, the slash command list, why a command was not sent and the connector sign-in code.
     pub(super) composer: ComposerState,
     /// The session shown. The strong handle is what keeps it open.
     pub(super) session: Option<Entity<OpenSession>>,

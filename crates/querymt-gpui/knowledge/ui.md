@@ -183,7 +183,7 @@ never take `Context`):
 
 | Group (`SessionPane` field) | Owns | Logic on the group |
 |---|---|---|
-| `ComposerState` (`composer`) | the prompt input, its resting and maximum lines (`set_composer_bar`), attachments and their error, the options popover, the delivery mode, the slash list cursor, scroll and dismissal, why a command was not sent (`blocked`), the connector sign-in input (`oauth_code`), the comment inputs of the pending quotes shown (`quote_comments`) | `on_edit`: an edit resets the slash cursor, dismissal and `blocked` |
+| `ComposerState` (`composer`) | the prompt input, its resting and maximum lines (`set_composer_bar`), attachments and their error, the options popover, the slash list cursor, scroll and dismissal, why a command was not sent (`blocked`), the connector sign-in input (`oauth_code`), the comment inputs of the pending quotes shown (`quote_comments`) | `on_edit`: an edit resets the slash cursor, dismissal and `blocked` |
 | `ChromeState` (`chrome`) | the details panel, actions menu, plan, waiting list and quotes list flags, the usage ring's totals, pin and hover | `close_popover` (quotes list, waiting list, details, menu, first open one), `close_all` (details and menu) |
 | `ItemsState` (`items`) | expanded rows (`expanded`), the copied marker, the find bar, the turn changes panel, the edit card viewers (`diff_cards`) | `retain_for_session`: the viewers belong to one session |
 
@@ -293,12 +293,13 @@ was attached. Dialogs, the tools dialog and Settings → Connectors are in
 `SessionPane::composer_actions` (`session_view/composer.rs`) puts one box at the composer's
 end. Idle: Send. Running without a draft (or without run control): Stop. Running with run
 control and a draft: Stop, then `split_send`, one primary control in two parts. The main
-part does the selected delivery (`ComposerState::delivery`, Steer by default, or Queue) and
+part does the selected delivery (`SessionPane::delivery`, Steer by default, or Queue) and
 names it; the chevron (`send-delivery`) opens a menu with both, the selection checked.
 The main part has the element id `composer-send` and `.test_support()`, so the driver and
 headless tests find it (`send_a_prompt_by_id`).
 Choosing one only changes the selection (`set_delivery`, which hands the focus back to the
-prompt); nothing is sent. The Session options panel has no delivery section. Both parts use
+prompt); nothing is sent. The selection is the preference `SendPrefs::queue_messages`, so every
+session, the quick panel and the next start have it; it has no entry in Settings. The Session options panel has no delivery section. Both parts use
 `kit::button` (pointer cursor; `inactive` while the session cannot take input).
 
 Keys come from the Keybindings setting (`SendShortcut`, in a compact composer always

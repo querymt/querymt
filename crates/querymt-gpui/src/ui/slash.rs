@@ -329,7 +329,7 @@ impl SessionPane {
             .clone()
             .filter(|_| self.readiness(command.as_ref(), cx).is_ok())
         {
-            let delivery = self.composer.delivery;
+            let delivery = self.delivery(cx);
             self.store.update(cx, |s, cx| {
                 s.send_prompt(&session, format!("/{name}"), Vec::new(), delivery, cx)
             });

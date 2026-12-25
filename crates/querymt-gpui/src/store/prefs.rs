@@ -110,6 +110,18 @@ pub struct PaneWidths {
     pub turn_diff_width: Option<f32>,
 }
 
+/// How prompts are sent; saved as keys of [`Prefs`] itself.
+#[derive(Clone, Default, Serialize, Deserialize)]
+pub struct SendPrefs {
+    /// How image attachments are sent in prompts.
+    #[serde(default)]
+    pub image_send_mode: ImageSendMode,
+    /// The send button's last choice while the agent works: Queue instead of
+    /// Steer.
+    #[serde(default)]
+    pub queue_messages: bool,
+}
+
 #[derive(Clone, Default, Serialize, Deserialize)]
 pub struct Prefs {
     pub dark: Option<bool>,
@@ -207,9 +219,8 @@ pub struct Prefs {
     /// Fade streamed reply text in word by word; `None` means on.
     #[serde(default)]
     pub stream_fade: Option<bool>,
-    /// How image attachments are sent in prompts.
-    #[serde(default)]
-    pub image_send_mode: ImageSendMode,
+    #[serde(flatten)]
+    pub sending: SendPrefs,
     /// Shortcut that sends a prompt from the composers.
     #[serde(default)]
     pub send_shortcut: SendShortcut,

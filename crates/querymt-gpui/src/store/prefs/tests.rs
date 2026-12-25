@@ -125,9 +125,12 @@ fn old_prefs_load_with_quick_defaults() {
 #[test]
 fn prefs_without_image_mode_default_to_native_images() {
     let prefs: Prefs = serde_json::from_str(r#"{"dark":null,"primary_agent":null}"#).unwrap();
-    assert_eq!(prefs.image_send_mode, ImageSendMode::Image);
+    assert_eq!(prefs.sending.image_send_mode, ImageSendMode::Image);
     let json = serde_json::to_string(&Prefs {
-        image_send_mode: ImageSendMode::Resource,
+        sending: SendPrefs {
+            image_send_mode: ImageSendMode::Resource,
+            ..Default::default()
+        },
         ..prefs
     })
     .unwrap();
