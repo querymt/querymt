@@ -26,6 +26,7 @@ use querymt_agent_core::events::{AgentEventKind, RunOutcome};
 use querymt_agent_core::model::{
     AgentMessage, MessagePart, prompt_contains_images, validate_prompt_blocks,
 };
+use querymt_agent_core::session::projection::SelectionRepeat;
 
 /// How long a run start waits for a momentarily held run lease (a reconciler
 /// or session delete) before treating the session as running elsewhere.
@@ -71,6 +72,7 @@ enum ControlTransitionIntent {
         params: Box<querymt::LLMParams>,
     },
     ReasoningEffort(Option<ReasoningEffort>),
+    PlanningContext(String),
 }
 
 const ATTACHMENTS_PLACEHOLDER: &str = "(attachments included)";
@@ -88,85 +90,91 @@ fn emit_hook_notices(config: &KernelContext, session_id: &str, notices: Vec<Hook
     }
 }
 
-/// The `provider_changed` a run announces after it resolves its model: the
-/// window the provider reports, as the session's context limit. `None` when
-/// the provider reports no window. `model_id` is the id the session reports when
-/// it is not `<provider>/<model>` (a recipe), so the announcement does not turn
-/// the session's model option back into the weights file.
-fn reported_window_announcement(
-    llm_config: &LLMConfig,
-    provider_node_id: Option<&str>,
-    profile: &crate::middleware::ModelProfile,
-    model_id: Option<&str>,
-) -> Option<AgentEventKind> {
-    let window = profile.capabilities.context_window?;
-    Some(AgentEventKind::ProviderChanged {
-        provider: llm_config.provider.clone(),
-        model: llm_config.model.clone(),
-        config_id: llm_config.id,
-        context_limit: Some(window.get()),
-        provider_node_id: provider_node_id.map(str::to_owned),
-        model_id: model_id.map(str::to_owned),
-    })
+/// The binding of a session that has no control state yet: its stored
+/// configuration.
+pub(crate) fn config_binding(
+    config: LLMConfig,
+    provider_node_id: Option<String>,
+) -> SessionModelBinding {
+    SessionModelBinding {
+        model_id: format!("{}/{}", config.provider, config.model),
+        provider: config.provider,
+        model: config.model,
+        llm_config_id: config.id,
+        provider_node_id,
+    }
+}
+
+/// The context window the catalog lists for the bound model.
+pub(crate) fn catalog_window(binding: &SessionModelBinding) -> Option<u64> {
+    querymt_agent_services::model_info::get_model_info(&binding.provider, &binding.model)
+        .and_then(|model| model.context_limit())
+}
+
+/// The `provider_changed` that records `binding` as the session's selection.
+/// It carries the id the session reports when that is not
+/// `<provider>/<model>` (a recipe), so no record turns the session's model
+/// option back into the weights file.
+pub(crate) fn selection_event(
+    config: &KernelContext,
+    binding: &SessionModelBinding,
+    context_limit: Option<u64>,
+) -> AgentEventKind {
+    let ports = config.turn_ports.load();
+    AgentEventKind::ProviderChanged {
+        provider: binding.provider.clone(),
+        model: binding.model.clone(),
+        config_id: binding.llm_config_id,
+        context_limit,
+        provider_node_id: binding.provider_node_id.clone(),
+        model_id: crate::extension::reported_model_id(ports.model_selection(), binding)
+            .map(str::to_owned),
+    }
 }
 
 /// Announce the window the run's provider reports, before the run's first
-/// model request. Every such run announces it: the size can differ between
-/// loads, and a repeat of the same size changes nothing downstream.
+/// model request. The journal stores the event only if the run's binding is
+/// still the session's when it is written, and the session's most recent
+/// `provider_changed` does not already record the same selection and window
+/// (so a changed size, or a switch that recorded another limit, is announced).
 pub(crate) async fn announce_reported_window(
     config: &KernelContext,
     session_id: &str,
     session_handle: &crate::session::provider::SessionHandle,
     profile: &crate::middleware::ModelProfile,
 ) {
-    let Some(llm_config) = session_handle.llm_config() else {
+    let (Some(llm_config), Some(window)) = (
+        session_handle.llm_config(),
+        profile.capabilities.context_window,
+    ) else {
         return;
     };
-    let node = session_handle.provider_node_id();
-    if profile.capabilities.context_window.is_none() {
+    let store = config.provider.history_store();
+    let run = config_binding(
+        llm_config.clone(),
+        session_handle.provider_node_id().map(str::to_owned),
+    );
+    // The control state names the id the session reports for the binding.
+    let binding = match store.get_session_control(session_id).await {
+        Ok(Some(state)) => state.effective_model,
+        Ok(None) => run.clone(),
+        Err(error) => {
+            // The next run compares with what was recorded, so it repairs a
+            // skipped announcement.
+            warn!("Session {session_id}: control state unreadable, window not announced: {error}");
+            return;
+        }
+    };
+    if (binding.llm_config_id, &binding.provider_node_id)
+        != (run.llm_config_id, &run.provider_node_id)
+    {
+        debug!("Session {session_id}: model switched while the run resolved its model");
         return;
     }
-    // The run is pinned to the binding it started with, but a model switch
-    // can commit (and announce the new model) while the model loads. Clients
-    // read `provider_changed` as the selection, so a superseded binding is
-    // not announced.
-    let state = match config
-        .provider
-        .history_store()
-        .get_session_control(session_id)
-        .await
-    {
-        Ok(Some(state))
-            if state.effective_model.llm_config_id != llm_config.id
-                || state.effective_model.provider_node_id.as_deref() != node =>
-        {
-            debug!(
-                "Session {session_id}: model switched while the run resolved its model; \
-                 not announcing its context window"
-            );
-            return;
-        }
-        Ok(state) => state,
-        Err(error) => {
-            // Without the control state the binding cannot be confirmed as
-            // current. Every run announces its window, so the next run repairs
-            // a skipped announcement.
-            warn!(
-                "Session {session_id}: could not read the session control state before \
-                 announcing the context window; not announcing it: {error}"
-            );
-            return;
-        }
-    };
-    // The binding is the run's own (checked above): a recipe keeps its reported id.
-    let ports = config.turn_ports.load();
-    let model_id = state.as_ref().and_then(|state| {
-        crate::extension::reported_model_id(ports.model_selection(), &state.effective_model)
-    });
-    let Some(event) = reported_window_announcement(llm_config, node, profile, model_id) else {
-        return;
-    };
-    config.emit_event(session_id, event);
+    let event = selection_event(config, &binding, Some(window.get()));
+    // Queued before the run's next event; the writer logs a failed write.
+    let stream = config.event_sink.session_stream(session_id);
+    drop(stream.emit_selection(event, SelectionRepeat::SameEvent));
 }
 
 fn summarize_intent_candidate(input: &str) -> Option<String> {
@@ -1246,13 +1254,7 @@ impl SessionActor {
             }
         };
         let provider_node_id = store.get_session_provider_node_id(&self.session_id).await?;
-        let binding = SessionModelBinding {
-            model_id: format!("{}/{}", config.provider, config.model),
-            provider: config.provider,
-            model: config.model,
-            llm_config_id: config.id,
-            provider_node_id,
-        };
+        let binding = config_binding(config, provider_node_id);
         let mut mode_models = HashMap::new();
         for mode in [AgentMode::Build, AgentMode::Plan, AgentMode::Review] {
             mode_models.insert(mode.as_str().to_string(), binding.clone());
@@ -1325,27 +1327,12 @@ impl SessionActor {
             );
         }
         if model_changed {
-            let binding = &current.effective_model;
-            let context_limit = querymt_agent_services::model_info::get_model_info(
-                &binding.provider,
-                &binding.model,
-            )
-            .and_then(|model| model.context_limit());
-            self.config.emit_event(
-                &self.session_id,
-                AgentEventKind::ProviderChanged {
-                    provider: binding.provider.clone(),
-                    model: binding.model.clone(),
-                    config_id: binding.llm_config_id,
-                    context_limit,
-                    provider_node_id: binding.provider_node_id.clone(),
-                    model_id: crate::extension::reported_model_id(
-                        self.config.turn_ports.load().model_selection(),
-                        binding,
-                    )
-                    .map(str::to_string),
-                },
-            );
+            let window = self
+                .recorded_window(&previous.effective_model, &current.effective_model)
+                .await
+                .or_else(|| catalog_window(&current.effective_model));
+            let event = selection_event(&self.config, &current.effective_model, window);
+            self.config.emit_event(&self.session_id, event);
         }
         // One authoritative post-commit configuration snapshot whenever any
         // effective value changed; no-op transitions emit nothing. Mode changes
@@ -1362,6 +1349,36 @@ impl SessionActor {
         }
 
         Ok(SessionControlTransition { previous, current })
+    }
+
+    /// The window the session's last selection record holds, when `current`
+    /// keeps the provider, model and node of `previous`: another configuration
+    /// of the same model keeps the size its provider reported.
+    async fn recorded_window(
+        &self,
+        previous: &SessionModelBinding,
+        current: &SessionModelBinding,
+    ) -> Option<u64> {
+        fn identity(binding: &SessionModelBinding) -> (&str, &str, Option<&str>) {
+            let node = binding.provider_node_id.as_deref();
+            (&binding.provider, &binding.model, node)
+        }
+        if identity(previous) != identity(current) {
+            return None;
+        }
+        let sink = &self.config.event_sink;
+        sink.session_stream(&self.session_id).flush().await;
+        let last = sink.journal().last_provider_changed(&self.session_id).await;
+        match last.ok()??.kind {
+            AgentEventKind::ProviderChanged {
+                provider,
+                model,
+                provider_node_id: node,
+                context_limit,
+                ..
+            } if (&*provider, &*model, node.as_deref()) == identity(current) => context_limit,
+            _ => None,
+        }
     }
 
     async fn rebase_control_once(
@@ -1412,7 +1429,22 @@ impl SessionActor {
                 .await
             }
             ControlTransitionIntent::ReasoningEffort(effort) => {
-                self.commit_reasoning_effort(previous, *effort).await
+                let mut proposed = previous.clone();
+                proposed.reasoning_effort = *effort;
+                self.commit_config_edit(previous, proposed, |params| {
+                    params.reasoning_effort = *effort;
+                })
+                .await
+            }
+            ControlTransitionIntent::PlanningContext(summary) => {
+                let default_system = self.config.provider.initial_config().system.clone();
+                self.commit_config_edit(previous.clone(), previous, |params| {
+                    if params.system.is_empty() {
+                        params.system.clone_from(&default_system);
+                    }
+                    params.system.push(summary.clone().into());
+                })
+                .await
             }
         }
     }
@@ -1605,14 +1637,15 @@ impl SessionActor {
             .await
     }
 
-    async fn commit_reasoning_effort(
+    /// Commit `proposed` with `edit` applied to the configuration of every
+    /// mode's binding.
+    async fn commit_config_edit(
         &mut self,
         previous: SessionControlState,
-        effort: Option<ReasoningEffort>,
+        mut proposed: SessionControlState,
+        edit: impl Fn(&mut querymt::LLMParams) + Send + Sync,
     ) -> Result<SessionControlTransition, AgentError> {
         let store = self.config.provider.history_store();
-        let mut proposed = previous.clone();
-        proposed.reasoning_effort = effort;
         let mut mode_models = previous.mode_models.clone();
         mode_models
             .entry(previous.active_mode.as_str().to_string())
@@ -1635,7 +1668,7 @@ impl SessionActor {
                 .unwrap_or_default()
                 .provider(&current.provider)
                 .model(&current.model);
-            params.reasoning_effort = effort;
+            edit(&mut params);
             let config = store.create_or_get_llm_config(&params).await?;
             let mut binding = binding.clone();
             binding.llm_config_id = config.id;
@@ -2270,55 +2303,11 @@ impl Message<crate::agent::messages::SetPlanningContext> for SessionActor {
             msg.summary.len()
         );
 
-        // Get current system prompt and append the planning summary
-        let mut system_prompt = self.get_session_system_prompt().await;
-        system_prompt.push(msg.summary.into());
-
-        // Rebuild the LLM config with the updated system prompt
-        let current_config = self
-            .config
-            .provider
-            .history_store()
-            .get_session_llm_config(&self.session_id)
+        // Runs use the session control's configuration, so the summary is
+        // committed there, for every mode.
+        self.rebase_control_once(ControlTransitionIntent::PlanningContext(msg.summary))
             .await
-            .map_err(|e| AgentError::Internal(e.to_string()))?;
-
-        if let Some(current) = current_config {
-            // Reconstruct full LLMParams from the stored config JSON.
-            // This preserves provider-specific custom params (e.g. text_only,
-            // n_ctx, flash_attention for llama_cpp) that are stored via
-            // #[serde(flatten)] on LLMParams.custom.  Previously this built
-            // a fresh LLMParams with only provider/model/system, silently
-            // dropping all custom params — causing delegate sessions to lose
-            // their inference configuration.
-            let mut llm_params = if let Some(ref params_json) = current.params {
-                serde_json::from_value::<querymt::LLMParams>(params_json.clone())
-                    .unwrap_or_default()
-            } else {
-                querymt::LLMParams::new()
-            };
-            // Re-add provider/model (stored in separate columns, stripped from params JSON)
-            llm_params = llm_params.provider(&current.provider).model(&current.model);
-            // Replace system prompt with updated version (original + planning context)
-            llm_params.system = system_prompt;
-
-            let new_config = self
-                .config
-                .provider
-                .history_store()
-                .create_or_get_llm_config(&llm_params)
-                .await
-                .map_err(|e| AgentError::Internal(e.to_string()))?;
-
-            self.config
-                .provider
-                .history_store()
-                .set_session_llm_config(&self.session_id, new_config.id)
-                .await
-                .map_err(|e| AgentError::Internal(e.to_string()))?;
-        }
-
-        Ok(())
+            .map(|_| ())
     }
 }
 
@@ -4316,7 +4305,7 @@ pub mod fixtures {
     use crate::agent::core::ToolPolicy;
     use crate::session::backend::StorageBackend;
     use crate::session::error::{SessionError, SessionResult};
-    use crate::session::projection::{EventJournal, NewDurableEvent};
+    use crate::session::projection::{EventJournal, NewDurableEvent, SelectionRepeat};
     #[cfg(test)]
     use crate::session::runtime::RuntimeContext;
     use crate::session::store::SessionStore;
@@ -4354,6 +4343,14 @@ pub mod fixtures {
                 ));
             }
             self.inner.append_durable(event).await
+        }
+
+        async fn append_selection(
+            &self,
+            event: &NewDurableEvent,
+            repeat: SelectionRepeat,
+        ) -> SessionResult<Option<DurableEvent>> {
+            self.inner.append_selection(event, repeat).await
         }
 
         async fn load_session_stream(

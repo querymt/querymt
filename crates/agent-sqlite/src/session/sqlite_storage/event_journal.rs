@@ -7,8 +7,8 @@ use querymt_agent_core::events::{AgentEventKind, DurableEvent, EventOrigin};
 use querymt_agent_core::session::domain::DelegationStatus;
 use querymt_agent_core::session::error::{SessionError, SessionResult};
 use querymt_agent_core::session::projection::{
-    EventJournal, HistoryPageDirection, NewDurableEvent, RunLifecycle, last_unfinished_run_in,
-    slice_history_page,
+    EventJournal, HistoryPageDirection, NewDurableEvent, RunLifecycle, SelectionRepeat,
+    last_unfinished_run_in, slice_history_page,
 };
 
 use querymt_agent_core::replay::todo_plan_of;
@@ -52,6 +52,30 @@ pub(super) const LOAD_SESSION_RANGE_SQL: &str = "\
        AND e.session_seq IS NOT NULL AND e.source_node_id IS NOT NULL \
        AND e.session_seq > ?2 AND e.session_seq <= ?3 \
      ORDER BY session_seq";
+
+/// Query behind [`EventJournal::last_provider_changed`]. The literal kind
+/// lets SQLite use the partial index `idx_event_journal_provider_changed`:
+/// one index probe, no scan of the session's other rows, whatever the
+/// journal's length.
+pub(super) const LAST_PROVIDER_CHANGED_SQL: &str = "\
+     SELECT e.event_id, e.stream_seq, j.public_id, e.timestamp, e.origin, \
+            e.source_node, e.payload_json, e.session_seq \
+     FROM journal_sessions j CROSS JOIN event_journal e ON e.session_ref = j.id \
+     WHERE j.public_id = ?1 AND e.kind = 'provider_changed' \
+     ORDER BY e.stream_seq DESC \
+     LIMIT 1";
+
+/// The configuration and node a session's runs use, as `get_session_control`
+/// resolves them: the active mode's binding, else the session row's. No row
+/// when the session has no control state.
+const CURRENT_BINDING_SQL: &str = "\
+     SELECT CASE WHEN b.mode IS NULL THEN s.llm_config_id ELSE b.llm_config_id END, \
+            CASE WHEN b.mode IS NULL THEN s.provider_node_id ELSE b.provider_node_id END \
+     FROM sessions s \
+     JOIN session_control_states c ON c.session_id = s.id \
+     LEFT JOIN session_mode_model_bindings b \
+       ON b.session_id = s.id AND b.mode = c.active_mode \
+     WHERE s.public_id = ?1";
 
 /// Query behind [`EventJournal::latest_source_seq`]. `source_seq IS NOT NULL`
 /// repeats the predicate of `idx_event_journal_source_identity`, so SQLite
@@ -161,6 +185,39 @@ impl EventJournal for SqliteStorage {
         .await
     }
 
+    async fn append_selection(
+        &self,
+        event: &NewDurableEvent,
+        repeat: SelectionRepeat,
+    ) -> SessionResult<Option<DurableEvent>> {
+        if !matches!(event.kind, AgentEventKind::ProviderChanged { .. }) {
+            return Err(SessionError::InvalidOperation(format!(
+                "a {} event does not record a model selection",
+                event.kind.tag()
+            )));
+        }
+        let event = event.clone();
+        blocking::with_conn(&self.conn, move |conn| {
+            let tx = conn
+                .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
+                .map_err(session_db_error)?;
+            if !selection_is_current(&tx, &event) || selection_is_recorded(&tx, &event, repeat) {
+                return Ok(None);
+            }
+            let inserted = insert_journal_event(
+                &tx,
+                &event,
+                event.source_node_id.as_deref(),
+                event.source_seq,
+            )
+            .map_err(session_db_error)?
+            .ok_or_else(duplicate_source_rejected)?;
+            tx.commit().map_err(session_db_error)?;
+            Ok(Some(inserted))
+        })
+        .await
+    }
+
     async fn max_session_seq(&self, session_id: &str) -> SessionResult<i64> {
         let key = session_id.to_string();
         blocking::with_conn_sqlite(&self.conn, move |conn| {
@@ -237,6 +294,18 @@ impl EventJournal for SqliteStorage {
                     AgentEventKind::DELEGATION_CANCELLED_TAG,
                 ],
             )
+        })
+        .await
+    }
+
+    async fn last_provider_changed(&self, session_id: &str) -> SessionResult<Option<DurableEvent>> {
+        let session_id = session_id.to_string();
+
+        blocking::with_conn_sqlite(&self.conn, move |conn| {
+            let mut stmt = conn.prepare_cached(LAST_PROVIDER_CHANGED_SQL)?;
+            Ok(query_events(conn, &mut stmt, params![session_id])?
+                .into_iter()
+                .next())
         })
         .await
     }
@@ -547,14 +616,17 @@ impl EventJournal for SqliteStorage {
             // Run lifecycle rows are kept as well: the delete starts at a
             // prompt inside a run, so removing only some of a run's
             // start/completion pair would leave it open or start-less.
+            // Model selections (`provider_changed`) are kept because undo
+            // does not revert the selection: the rows still describe the one
+            // in force, and the next run compares its window against them.
             // Retained rows keep their numbers; the resulting gaps are valid.
             let tx = conn.unchecked_transaction()?;
             let deleted = tx.execute(
                 "DELETE FROM event_journal \
                  WHERE session_ref = (SELECT id FROM journal_sessions WHERE public_id = ?1) \
                     AND stream_seq >= ?2 AND stream_seq < ?3 \
-                    AND kind NOT IN (?4, ?5, ?6, ?7) \
-                   AND NOT (kind = ?8 \
+                    AND kind NOT IN (?4, ?5, ?6, ?7, ?8) \
+                   AND NOT (kind = ?9 \
                             AND json_extract(payload_json, '$.data.accounting') IS NULL)",
                 params![
                     session_id,
@@ -564,6 +636,7 @@ impl EventJournal for SqliteStorage {
                     AgentEventKind::LLM_ATTEMPT_SETTLED_TAG,
                     AgentEventKind::RUN_STARTED_TAG,
                     AgentEventKind::RUN_COMPLETED_TAG,
+                    AgentEventKind::PROVIDER_CHANGED_TAG,
                     AgentEventKind::LLM_REQUEST_END_TAG,
                 ],
             )?;
@@ -959,6 +1032,63 @@ fn read_coverage(
     ))
 }
 
+/// Whether the `provider_changed` `event` names the session's current binding.
+/// A session without control state has none to differ from; one that cannot be
+/// read is not confirmed.
+fn selection_is_current(conn: &rusqlite::Connection, event: &NewDurableEvent) -> bool {
+    let AgentEventKind::ProviderChanged {
+        config_id,
+        provider_node_id,
+        ..
+    } = &event.kind
+    else {
+        return false;
+    };
+    let current = conn
+        .query_row(CURRENT_BINDING_SQL, params![event.session_id], |row| {
+            Ok((
+                row.get::<_, Option<i64>>(0)?,
+                row.get::<_, Option<String>>(1)?,
+            ))
+        })
+        .optional();
+    match current {
+        Ok(None) => true,
+        Ok(Some((config, node))) => config == Some(*config_id) && node == *provider_node_id,
+        Err(err) => {
+            log::warn!(
+                "session {}: model binding unreadable, selection not recorded: {err}",
+                event.session_id
+            );
+            false
+        }
+    }
+}
+
+/// Whether the session's most recent `provider_changed` already records
+/// `event`. One that cannot be read does not.
+fn selection_is_recorded(
+    conn: &rusqlite::Connection,
+    event: &NewDurableEvent,
+    repeat: SelectionRepeat,
+) -> bool {
+    let last = conn
+        .prepare_cached(LAST_PROVIDER_CHANGED_SQL)
+        .and_then(|mut stmt| query_events(conn, &mut stmt, params![event.session_id]));
+    match last {
+        Ok(last) => last
+            .first()
+            .is_some_and(|last| repeat.matches(&last.kind, &event.kind)),
+        Err(err) => {
+            log::warn!(
+                "session {}: last selection unreadable: {err}",
+                event.session_id
+            );
+            false
+        }
+    }
+}
+
 /// Shared event-journal insertion: derives the storage columns from the event,
 /// resolves the session key, and inserts the row (its rowid is the stream sequence). Returns `None`
 /// when the partial source-identity unique index
@@ -992,14 +1122,24 @@ fn insert_journal_event(
     let timestamp = time::OffsetDateTime::now_utc().unix_timestamp();
 
     // The session's integer key. Relayed sessions have no `sessions` row, so
-    // the journal keeps its own table of ids.
-    let session_ref: i64 = conn
-        .prepare_cached(
-            "INSERT INTO journal_sessions (public_id) VALUES (?1) \
-             ON CONFLICT (public_id) DO UPDATE SET public_id = excluded.public_id \
-             RETURNING id",
-        )?
-        .query_row(params![event.session_id], |row| row.get(0))?;
+    // the journal keeps its own table of ids. A known session is a read only:
+    // the upsert counts as a changed row and rewrites the key's pages on every
+    // append. It stays for the miss, so a row another connection inserted
+    // still yields its id (design D5).
+    let known: Option<i64> = conn
+        .prepare_cached("SELECT id FROM journal_sessions WHERE public_id = ?1")?
+        .query_row(params![event.session_id], |row| row.get(0))
+        .optional()?;
+    let session_ref: i64 = match known {
+        Some(id) => id,
+        None => conn
+            .prepare_cached(
+                "INSERT INTO journal_sessions (public_id) VALUES (?1) \
+                 ON CONFLICT (public_id) DO UPDATE SET public_id = excluded.public_id \
+                 RETURNING id",
+            )?
+            .query_row(params![event.session_id], |row| row.get(0))?,
+    };
 
     // `stream_seq` is the rowid (AUTOINCREMENT, never reused). The conflict
     // target matches idx_event_journal_source_identity so duplicate replays are

@@ -1763,6 +1763,14 @@ pub fn classify_durability(kind: &AgentEventKind) -> Durability {
         // authoritative; a durable kind would make stored sessions unreadable
         // for older loaders.
         AgentEventKind::ToolsChanged => Durability::Ephemeral,
+        // Rationale: per-call live hints that a workspace snapshot began or
+        // ended. The snapshot record in message history (the `Snapshot`
+        // message part and the turn snapshot parts that undo and redo read)
+        // is authoritative, and journaling two events per mutating call only
+        // repeated it. Older journals still hold them and keep loading.
+        AgentEventKind::SnapshotStart { .. } | AgentEventKind::SnapshotEnd { .. } => {
+            Durability::Ephemeral
+        }
 
         // ── Durable: accounting ledger ──────────────────────────────
         // Rationale: the start must survive a crash to expose unresolved
@@ -2876,6 +2884,30 @@ mod tests {
                 "data": {"commands": [{"name": "compact"}]}
             })
         );
+    }
+
+    #[test]
+    fn snapshot_events_are_ephemeral_and_keep_their_wire_form() {
+        let start = AgentEventKind::SnapshotStart {
+            policy: "diff".into(),
+        };
+        let end = AgentEventKind::SnapshotEnd { summary: None };
+        assert_eq!(classify_durability(&start), Durability::Ephemeral);
+        assert_eq!(classify_durability(&end), Durability::Ephemeral);
+        // Journals written before the change still deserialize.
+        let stored = serde_json::json!({"type": "snapshot_start", "data": {"policy": "diff"}});
+        let back: AgentEventKind = serde_json::from_value(stored).unwrap();
+        assert!(matches!(back, AgentEventKind::SnapshotStart { .. }));
+        // Progress entries of other kinds stay durable.
+        let progress = AgentEventKind::ProgressRecorded {
+            progress_entry: serde_json::from_value(serde_json::json!({
+                "id": 1, "session_id": 1, "task_id": null, "kind": "artifact",
+                "content": "c", "metadata": null,
+                "created_at": "2026-01-01T00:00:00Z"
+            }))
+            .unwrap(),
+        };
+        assert_eq!(classify_durability(&progress), Durability::Durable);
     }
 
     #[test]

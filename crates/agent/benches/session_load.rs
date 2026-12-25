@@ -202,6 +202,10 @@ async fn seed_scenario(spec: SyntheticSessionSpec) -> Scenario {
         event_count += 1;
     }
 
+    // The reference mix keeps the per-call progress and snapshot events that
+    // sessions recorded before `reduce-agent-harness-overhead`: the benchmark
+    // measures loading such journals, which stay readable. New sessions no
+    // longer write them.
     for index in 0..spec.scaled(REFERENCE_PROGRESS) {
         let progress = ProgressEntry {
             id: 0,

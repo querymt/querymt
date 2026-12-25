@@ -100,6 +100,15 @@ impl CommandCatalog for ScriptedCommands {
     }
 }
 
+/// The ports of a composition whose only provider is this model selection.
+#[cfg(test)]
+pub(crate) fn selecting(selection: Arc<dyn super::ModelSelection>) -> TurnPorts {
+    TurnPorts {
+        model_selection: Some(selection),
+        ..TurnPorts::default()
+    }
+}
+
 /// [`super::reported_model_id`] for the tests of the packages that implement the
 /// `ModelSelection` port (DEV-139: `pub` under `test-support` only).
 #[must_use]
