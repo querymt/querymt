@@ -111,7 +111,7 @@ impl ModelPicker {
                 None => store.recent_models(&agent).into_iter().cloned().collect(),
             };
             for m in candidates {
-                if models.len() == RECENT_ROWS {
+                if models.len() == RECENT_MODELS {
                     break;
                 }
                 if covered(&m)

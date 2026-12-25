@@ -14,7 +14,7 @@ fn a_pick_is_recorded_per_mode_and_recent() {
     assert_eq!(prefs.recent_models["a"], ["m3", "m2", "m1"]);
     assert_eq!(prefs.recent_models["b"], ["other"]);
 
-    // A repeated pick moves to the front once; the list keeps five.
+    // A repeated pick moves to the front once; the list keeps ten.
     prefs.record_pick("a", Some("plan"), "m1");
     assert_eq!(prefs.recent_models["a"], ["m1", "m3", "m2"]);
     for n in 0..RECENT_MODELS + 2 {

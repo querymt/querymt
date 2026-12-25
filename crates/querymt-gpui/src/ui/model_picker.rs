@@ -11,7 +11,7 @@
 //! The target also names the agent mode (`gpui-mode-models`), only to resolve
 //! the current model of a launch (`launch_model(agent, mode)`). With no search
 //! the first group, "Recent", is the current model, then the agent's recent
-//! picks (`recent_models`, or the delegate's own), five rows at most. The
+//! picks (`recent_models`, or the delegate's own), ten rows at most. The
 //! highlight is a selection key, not a row number, so it survives a changed
 //! list; the mouse moves it, and it starts on the first recent row that is
 //! not the current model. While searching, matches are one flat list without
@@ -32,7 +32,7 @@ use std::rc::Rc;
 use super::kit::{self, ButtonExt as _};
 use super::smooth_scroll::SmoothScroll;
 use crate::session::open::{OpenSession, SessionKey};
-use crate::store::prefs::LAUNCH_REASONING;
+use crate::store::prefs::{LAUNCH_REASONING, RECENT_MODELS};
 use crate::store::{AgentsStore, Model};
 use crate::theme::{Palette, palette};
 
@@ -51,9 +51,6 @@ const GROUP_ROW_LIMIT: usize = 40;
 
 /// Label of the recent group.
 const RECENT: &str = "Recent";
-
-/// Most rows of the recent group, the current model included.
-const RECENT_ROWS: usize = 5;
 
 /// Height of the fades at the list's scrolled edges.
 const EDGE_FADE_H: f32 = 14.;
