@@ -754,12 +754,18 @@ The bar and its state live on `SessionPane` (`items.find: Option<FindBar>`, in `
   - Picker: a recipe is listed under "This machine" when its files are on the disk, else under
     "Download" (`model_sources`, below); the search matches it by title, id, variant name,
     `model_file` and `model_repo`. A recipe and its variants are one row per provider and node, also in
-    Recent and in search (`RecipeGroup`): the row stands for one entry (`row_entry`: the chosen
-    one, else the first entry its provider supports, the recipe as written before its variants,
+    Recent and in search (`RecipeGroup`): the row stands for one entry (`row_entry`: the first
+    of `preferred_entries` it has (one the user marked, the chosen one, the pending pick's), else the first entry its provider supports, the recipe as written before its variants,
     else the first; in search the best match, except that a match of the recipe as written
     shows the row's usual entry), so highlight and Enter work on an ordinary model key. `variant_buttons` draws a
     segment per entry, marked for a variant row or the chosen model; more than four variants
-    end in "N more…", which opens the details (the quick panel's sheet shows them all). A cached file whose
+    end in "N more…", which opens the details (the quick panel's sheet shows them all). A click
+    on a segment (`choose_variant`, also a click in the details) picks a recipe that is on the
+    disk; else `mark_variant` only makes the row stand for it (`RecipeUi::marked`, cleared with
+    the picker) and, while the recipe downloads for this target, changes the pending pick's key
+    (`change_pending_pick`): variants share the files, `recipes/download` takes the recipe's id.
+    Left and Right with the caret at the end of the search text move through the variants of the
+    highlighted row (`move_variant`). A cached file whose
     `default_recipe` is listed has no row, in the Recent group either (unless it is the current
     model); one without gets the "Untuned" mark, only when its entry has `takes_recipes`
     (a file under another engine has none).
@@ -769,8 +775,9 @@ The bar and its state live on `SessionPane` (`items.find: Option<FindBar>`, in `
     other recipes of its source, and has no action: `activate_recipe` returns before anything is
     sent and the action line reads the reason. A row with an untrusted `pin` has a "Pinned
     provider" badge.
-    Enter or a click on a recipe row (`activate_recipe`): pick when ready, start the download
-    when missing or failed, nothing while downloading or while another recipe downloads. A
+    Enter on a recipe row or its download button (`activate_recipe`): pick when ready, start
+    the download when missing or failed, nothing while downloading or while another recipe
+    downloads. A click on the row picks what is ready and never downloads (`click_recipe`). A
     peer's recipe is picked when `pickable_entry` allows it (ready, supported) and does nothing
     otherwise: nothing is downloaded, trusted or cancelled on another node. On a
     row with an untrusted pin Enter first calls `querymt/recipes/trustProvider` (`ask_trust`);
