@@ -277,11 +277,10 @@ the command palette only. Attached servers belong to the session, not the messag
 are not drawn between the prompt and the attachments: `mcp_composer::servers_button` is one
 toolbar button next to Options (the MCP mark, `kit::mcp_icon`, served by `AppAssets` at
 `MCP_ICON_PATH`; the count; a warning dot on a problem, a spinner while one connects; each
-server's state in the tooltip) that opens the servers dialog. A last change that failed is a
-problem of the button too, also while nothing is attached; the dialog says why. A compact pane puts it in its
-one-line row after the mode name, so the quick panel's chats have it too. Only a change that
-needs an answer (a held change) is a line above the toolbar
-(`mcp_composer::notice_row`). The Start page's target is
+server's state in the tooltip) that opens the servers dialog. A last change that failed and a
+change that waits for the user's answer (held) are problems of the button too, also while
+nothing is attached; the dialog says why, or asks. A compact pane puts it in its
+one-line row after the mode name, so the quick panel's chats have it too. The Start page's target is
 `McpTarget::Launch(agent)` (the next session's servers), a pane's is `McpTarget::Session`.
 The section and the button are hidden on the web build and for agents without
 `session_mcp_replace`. The transcript's MCP notice (`SessionPane::mcp_notice`, `session_view/chrome.rs`) skips servers that
@@ -1095,8 +1094,8 @@ Settings > Appearance (font pickers, size inputs, presets).
 | `../src/ui/mode_follow_tests.rs` | Tests: a session's model follows its mode (change `gpui-mode-models`): the mode's model, a mode without one, round trips (also before a model change is confirmed), quick and failed mode changes, a mode change reported by the agent, a pick during a mode change (busy) and one during a running turn. |
 | `../src/ui/keys.rs` | Key bindings (shared with the quick panel's root), `on_shortcuts`, the sidebar-session shortcuts and the composer's `AlternateSend`. |
 | `../src/ui/keys/palette.rs` | The palette (session, command and slash scopes): `PaletteUi` (its state), `PaletteTarget`, `Scope`, the groups and rows, theme preview, and its overlay. |
-| `../src/ui/mcp_composer.rs` | `McpHost`, the `+` menu's MCP section, the composer's MCP servers button (findable by id) and the notice line of a held change, with its Replace / Keep theirs. |
-| `../src/ui/mcp_servers.rs` | MCP server picker (a row is a listbox option named by the server, `role:listboxoption label:docs`; its Done button is findable by id), add/edit dialog, replace confirmation, saved-server rows. |
+| `../src/ui/mcp_composer.rs` | `McpHost`, the `+` menu's MCP section and the composer's MCP servers button (findable by id). |
+| `../src/ui/mcp_servers.rs` | MCP server picker (a row is a listbox option named by the server, `role:listboxoption label:docs`; its Done button is findable by id), the question about a change that removes another app's servers, add/edit dialog, saved-server rows. |
 | `../src/ui/session_tools.rs` | A session's tools dialog (`querymt/session/tools`). |
 | `../src/ui/connectors.rs` | Settings → Connectors: saved MCP servers and the agent's OAuth connectors. |
 | `../src/ui/nav.rs` | `Route` and its URL paths, `initial_route` (URL, or `QMT_SESSION` / `--page` / `QMT_PAGE`), back/forward `History`, browser history, F5 refresh; `Nav::shown` (sessions shown, latest first). |

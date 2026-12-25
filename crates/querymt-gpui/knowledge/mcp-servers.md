@@ -93,8 +93,9 @@ Applied --selection changed, idle--> Sending
 Applied --selection changed, turn--> Pending (waits for idle)
 Pending --idle, inventory loading or its read failed--> Pending (the read's answer pumps again)
 Pending --idle, would remove another client's servers--> Held (waits for the user)
-Held --Replace (confirm_held_mcp)--> Pending (sent when idle)
-Held --Keep theirs (drop_held_mcp)--> Applied (nothing sent)
+Applied --the user's own change would remove another client's servers--> Held (also during a turn)
+Held --Remove (confirm_held_mcp)--> Pending (sent when idle)
+Held --Discard my change (drop_held_mcp)--> Applied (nothing sent)
 Held --new selection--> Pending
 Sending --before the request: turn started or a newer selection--> Pending
 Sending --before the request: inventory loading or its read failed--> Pending (the read's answer pumps again)
@@ -113,8 +114,8 @@ selection, and `Held` also has the `held` flag (the test-only `McpPhase` reports
 
 - The persisted attached list is the **applied** selection. `mcp_selection(key)` is what the
   user asked for: the pending list, else the list in flight, else the applied one.
-- `set_session_mcp(key, selection, resend)` (or `set_session_mcp_approving` with the
-  servers the user agreed to remove) stores the pending list and calls `pump_mcp`, which
+- `set_session_mcp(key, selection, resend)` (for a change the user makes in the app through
+  `request_session_mcp`, see below) stores the pending list and calls `pump_mcp`, which
   sends only when the flow is `Applied` and not held, the session is idle
   (`view.running()`), the agent is connected and `mcp_availability` is `Enabled`. One resume
   per session is in flight. A selection changed and changed back during a turn sends
@@ -129,7 +130,8 @@ selection, and `Held` also has the `held` flag (the test-only `McpPhase` reports
   (see [sessions.md](sessions.md)), after a load, and on reconnect (`continue_mcp_agent`
   from `rebind_sessions`). Nothing here sends `replayFrom`.
 - `finish_send` records the response's skipped servers, keeps an agent error (`McpError`) for the
-  servers button and dialog (`refused`), and moves to `Reconciling`; `reconcile_mcp` reads the tool inventory and
+  servers button and dialog (`refused`, with the servers the change added and removed, so
+  `mcp_failed_change` can make it once more), and moves to `Reconciling`; `reconcile_mcp` reads the tool inventory and
   reads again when a newer read started meanwhile (`Inventories::seq`), and
   `finish_reconcile` applies the newest answer: the attached list becomes what the agent
   reports (servers the app could not build stay attached), then it saves and re-syncs the
@@ -147,7 +149,7 @@ selection, and `Held` also has the `held` flag (the test-only `McpPhase` reports
   `pump_mcp` when its newest read ends), so the held-removal check runs against the answer. A
   failed read (`Failed`, not "Method not found") sends nothing either: the inventory is read
   once more (`Flow::rechecked`), and a second failure shows "Could not check which servers
-  other clients attached" on the servers button. A new selection or a chip's retry (both go through
+  other apps added" on the servers button. A new selection or a chip's retry (both go through
   `set_session_mcp`) clears `rechecked`, so the inventory is read once more for it. An agent
   whose tools cannot be read, or that does not know the method (`ToolsState::Failed` with
   `unsupported`), has no inventory to wait for: the change goes out.
@@ -156,12 +158,11 @@ selection, and `Held` also has the `held` flag (the test-only `McpPhase` reports
   them); the gate holds the re-send until the read answers. Without attached servers only the
   inventory is read.
 - Another client's servers: `mcp_elsewhere` lists client servers in the inventory that this
-  app did not attach. They show as read-only chips. A change that would remove them is
-  confirmed first (`request_selection` in `src/ui/mcp_servers.rs`, "Replace servers from
-  another client?"; its OK approves only the servers it named). A change that would remove
-  servers nobody approved (another client attached them while it waited, or after a load)
-  is held: `hold_if_unapproved` sets `held`, the composer shows it, and `confirm_held_mcp` /
-  `drop_held_mcp` send or drop it (`mcp_held` reads it).
+  app did not attach. They show as read-only chips. A change that would remove servers nobody
+  approved is held: `hold_if_unapproved` sets `held`, the servers button and dialog show it,
+  and `confirm_held_mcp` (approves only the servers it named) / `drop_held_mcp` send or drop
+  it (`mcp_held` reads it, `mcp_held_change` what it would do). `pump_mcp` holds when the
+  change would go out; `request_session_mcp` holds the user's own change at once.
 - Availability (`mcp_availability`, `launch_mcp_availability`): `Hidden` on wasm or without
   `session_mcp_replace`; `Disabled(reason)` for a session on another node, a read-only
   session or a disconnected agent; else `Enabled`.
@@ -223,14 +224,19 @@ cannot help, and is what lets the inventory gate let a change through.
   in the composer's toolbar (start page and session; in a compact pane, the one-line row) with
   the MCP mark (`kit::mcp_icon`), the count and `overall` (a warning dot on a problem, a
   spinner while connecting or waiting for the turn), the states in its tooltip; it opens the
-  servers dialog, hidden while nothing is attached and nothing failed. The last change's error
+  servers dialog, hidden while nothing is attached, failed or held. The last change's error
   (`mcp_error`: the agent refused it, or the inventory could not be checked) is a problem of
-  the button, named in its tooltip, never a line in the composer. `notice_row` is the line
-  above the toolbar for a held change only ("Replace" / "Keep theirs", `answer_held`).
+  the button, named in its tooltip, and so is a held change ("A change is waiting for your
+  answer"), for which the button also says "Waiting for you" when the session's toolbar has
+  room (`SessionPane::toolbar_room` measures it; never in a compact pane); neither is a line
+  in the composer.
 - **Servers dialog and form** (`src/ui/mcp_servers.rs`): "MCP servers…" opens
-  `McpServerPicker` (title "MCP servers"): the last change's error at the top (`error_view`:
-  the reason from the error's `data`, `McpError::refused`; the raw error behind "Details";
-  Dismiss, or a later change, clears it and the button), a search, a hint line (or the reason nothing can
+  `McpServerPicker` (title "MCP servers"). While a change is held it shows only that
+  (`change_view`): what would be removed, added and stay, "Remove …" and "Discard my change",
+  where the keyboard starts (`first_focus`; `keep_focus` moves it when what had it goes).
+  Closing is no answer. `request_selection` opens it from other places (the sign-in notice, an
+  edit in Settings) only to ask, and an answer closes it then (`only_asks`). Otherwise it is a
+  search, a hint line (or the reason nothing can
   be changed), and every saved server and connector as a `kit::card_row`: MCP mark, name,
   summary and, on the right, an accent ✓ before the ⋮ when attached (or selected for the
   next session on the start page; muted for "from profile"; the empty slot keeps the checks
@@ -240,7 +246,7 @@ cannot help, and is what lets the inventory gate let a change through.
   that are neither saved nor connectors are rows too (`chip_only_rows`): one another client
   attached (checked, locked) and a deleted saved server (checked; a click detaches it). A click, or Enter on the highlighted row
   (Up / Down; the highlight shows once the arrows are used or while searching), toggles it
-  (`request_selection`, so removing another client's servers still asks)
+  (`request_session_mcp`, so removing another client's servers still asks)
   and the dialog stays open (`on_ok` returns false); "from profile" rows are checked and
   locked (`PickerRow::locked`). A saved server has a vertical ⋮ menu (`server_menu`: Edit… opens
   `open_edit_dialog`, Delete… `confirm_delete`) on top of the dialog; connectors have none.
@@ -250,7 +256,11 @@ cannot help, and is what lets the inventory gate let a change through.
   form is a dialog entity with a Command / URL segmented choice, argument, variable and header
   rows, and per-field errors; its `Then` says whether a save also attaches to a session or
   checks the server for launch. Every dialog here fades (`kit::DIALOG_ENTRANCE`), none
-  slides (see [ui.md](ui.md), "Dialogs and motion").
+  slides (see [ui.md](ui.md), "Dialogs and motion"). The last change's error replaces the hint
+  line (`error_view`, "Did not work": the servers of the change, the reason from the error's
+  `data`, "Try again", the raw error behind "Details", "Dismiss"); dismissing it or a later
+  change clears it and the button. The buttons of the error and the question are app buttons
+  the keyboard reaches (`key_button`: Enter is the dialog's own key otherwise).
 - **Settings → Connectors** (`src/ui/connectors.rs`): one "MCP servers" list (D13) of the
   saved servers (Add, and the same ⋮ menu, `saved_server_rows`; only when the primary agent can attach) and the
   agent's OAuth connectors (sign in), connectors needing sign-in first, then by name. The tab
@@ -289,8 +299,8 @@ servers only.
   `_querymt/session/tools`, so a request without the `_` fails them.
 - List, validation (`unread_secrets_are_not_replaced_with_blanks`) and `build_servers`:
   tests in `src/store/mcp_servers.rs`; skipped-server parsing in `mcp_notice.rs`.
-- UI: tests in `src/ui/mcp_composer.rs` (menu, servers button, notice), `src/ui/mcp_servers.rs` (picker,
-  form, confirmation), `src/ui/session_tools.rs` (tools dialog), `src/ui/connectors.rs` (settings
+- UI: tests in `src/ui/mcp_composer.rs` (menu, servers button, the dialog's error and question), `src/ui/mcp_servers.rs` (picker,
+  form, the question from another place), `src/ui/session_tools.rs` (tools dialog), `src/ui/connectors.rs` (settings
   list) and `src/ui/keys/tests.rs` (`palette_offers_show_tools`). Agents in these tests report
   `features.session_mcp_replace` and list `querymt/session/tools` explicitly.
 - Redaction: `mcp_server_secrets_are_not_recorded` in `src/rpc_log.rs`.
@@ -304,8 +314,8 @@ servers only.
 | `../src/store/mcp_session.rs` | Attach state machine per open session, held changes, chips, availability, follow-up after load and reconnect. |
 | `../src/store/mcp_tools.rs` | `querymt/session/tools` inventory cache and the `toolsChanged` hint. |
 | `../src/store/mcp_notice.rs` | Servers a session had to skip, with the agent's `kind`. |
-| `../src/ui/mcp_composer.rs` | `McpHost`, the `+` menu's "MCP servers…" item and the composer's servers button (findable by id, for film scenes and tests) and notice line with the held-change answer. |
-| `../src/ui/mcp_servers.rs` | "MCP servers" dialog (attach / detach, ⋮ edit and delete; a row is a listbox option named by the server, so a scene or test finds it as `role:listboxoption label:<name>`), add/edit form dialog, replace confirmation, saved-server rows. |
+| `../src/ui/mcp_composer.rs` | `McpHost`, the `+` menu's "MCP servers…" item and the composer's servers button (findable by id, for film scenes and tests). |
+| `../src/ui/mcp_servers.rs` | "MCP servers" dialog (attach / detach, ⋮ edit and delete; a row is a listbox option named by the server, so a scene or test finds it as `role:listboxoption label:<name>`), the question about a held change, the last error, add/edit form dialog, saved-server rows. |
 | `../src/ui/session_tools.rs` | The session's tools dialog and where it is offered. |
 | `../src/ui/connectors.rs` | Settings → Connectors: saved servers and OAuth connectors in one list. |
 

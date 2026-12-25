@@ -216,7 +216,6 @@ impl QmtApp {
     /// The composer card: workspace, prompt, attachments and the toolbar
     /// (with the next session's MCP servers button).
     fn start_composer(&self, v: &StartView, p: &Palette, cx: &mut Context<Self>) -> Div {
-        let mcp_notice = mcp_composer::notice_row(self, p, cx).map(|s| s.pt_1p5());
         let attachments = crate::ui::preview::attachment_strip(self, p, cx).map(|s| s.pt_1p5());
         v_flex()
             .w_full()
@@ -237,7 +236,6 @@ impl QmtApp {
             )
             .child(self.start_prompt(cx))
             .children(attachments)
-            .children(mcp_notice)
             .children(v.target_denied.clone().map(|why| {
                 h_flex()
                     .debug_selector(|| "start-target-denied".into())
@@ -314,7 +312,7 @@ impl QmtApp {
     ) -> impl IntoElement {
         let plus = add_menu("attach", toolbar_button("attach", p), p, cx);
         let model_button = self.model_picker_button(p, cx);
-        let mcp_button = mcp_composer::servers_button(self, "start-mcp", p, cx);
+        let mcp_button = mcp_composer::servers_button(self, "start-mcp", false, p, cx);
         let launch_busy = v.launch_busy;
         let start = kit::button("start")
             .primary()

@@ -8,8 +8,9 @@
 //! Applied --selection changed, turn--> Pending (waits for idle)
 //! Pending --idle, inventory loading or its read failed--> Pending (the read's answer pumps again)
 //! Pending --idle, would remove another client's servers--> Held (waits for the user)
-//! Held --Replace (confirm_held_mcp)--> Pending (sent when idle)
-//! Held --Keep theirs (drop_held_mcp)--> Applied (nothing sent)
+//! Applied --the user's own change would remove another client's servers--> Held (also during a turn)
+//! Held --Remove (confirm_held_mcp)--> Pending (sent when idle)
+//! Held --Discard my change (drop_held_mcp)--> Applied (nothing sent)
 //! Held --new selection--> Pending
 //! Sending --before the request: turn started or a newer selection--> Pending
 //! Sending --before the request: inventory loading or its read failed--> Pending (the read's answer pumps again)
@@ -27,9 +28,9 @@
 //!
 //! A resume replaces every client-supplied server, so one that would remove
 //! servers another client attached is held until the user confirms removing
-//! them ([`AgentsStore::mcp_held`]). This is checked when the change would
-//! go out and again right before the request, against the inventory as it
-//! is then; the session must also still be idle then, else the change waits
+//! them ([`AgentsStore::mcp_held`]). This is checked when the user makes the
+//! change, when it would go out and again right before the request, against
+//! the inventory as it is then; the session must also still be idle then, else the change waits
 //! for the turn to end.
 //!
 //! The persisted attached list ([`McpServers::attached`]) is the *applied*
@@ -92,14 +93,39 @@ struct Flow {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct McpError {
     pub(crate) text: String,
+    /// `text` without the words that say what failed.
+    pub(crate) reason: String,
+    /// What the failed change added and removed, to name it and to try it
+    /// again; empty when it was no change of the list.
+    pub(crate) servers: Vec<FailedServer>,
     /// The agent's raw JSON-RPC error, when it answered with one.
     pub(crate) details: Option<String>,
 }
 
+/// A server of a change that failed.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct FailedServer {
+    id: String,
+    pub(crate) name: String,
+    /// The change added it, else it removed it.
+    pub(crate) added: bool,
+}
+
+/// What a held change would do to a session's servers, by their names.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub(crate) struct McpChange {
+    /// Another client's servers it would remove.
+    pub(crate) elsewhere: Vec<String>,
+    /// The user's own servers it detaches.
+    pub(crate) removed: Vec<String>,
+    pub(crate) added: Vec<String>,
+    pub(crate) kept: Vec<String>,
+}
+
 impl McpError {
-    /// The agent refused the change. Its reason is in the error's `data`,
+    /// The agent refused the change of `servers`. Its reason is in the error's `data`,
     /// behind a message that only names the kind ("Invalid request").
-    fn refused(err: &crate::rpc::RpcError) -> Self {
+    fn refused(err: &crate::rpc::RpcError, servers: Vec<FailedServer>) -> Self {
         let raw = err.raw();
         let reason = raw.and_then(|raw| raw.get("data")).and_then(|data| {
             [Some(data), data.get("message"), data.get("error")]
@@ -108,11 +134,11 @@ impl McpError {
                 .filter_map(serde_json::Value::as_str)
                 .find(|text| !text.trim().is_empty())
         });
+        let reason = reason.map_or_else(|| err.to_string(), str::to_owned);
         Self {
-            text: match reason {
-                Some(reason) => format!("Could not change the servers: {reason}"),
-                None => format!("Could not change the servers: {err}"),
-            },
+            text: format!("Could not change the servers: {reason}"),
+            reason,
+            servers,
             details: raw.and_then(|raw| serde_json::to_string_pretty(raw).ok()),
         }
     }
@@ -276,6 +302,53 @@ impl AgentsStore {
         self.mcp_live.flows.get(key)?.held.as_deref()
     }
 
+    /// What the held change of `key` would do.
+    pub(crate) fn mcp_held_change(&self, key: &SessionKey) -> Option<McpChange> {
+        let elsewhere = self.mcp_held(key)?.to_vec();
+        let (applied, selection) = (self.mcp.attached(key), self.mcp_selection(key));
+        let names = |ids: &[String], other: &[String], in_both: bool| -> Vec<String> {
+            ids.iter()
+                .filter(|id| other.contains(id) == in_both)
+                .map(|id| self.mcp_label(key.agent.as_str(), id))
+                .collect()
+        };
+        let mut kept = names(applied, &selection, true);
+        // The agent keeps what the session's profile provides.
+        for name in self.mcp_profile_servers(key) {
+            if !kept.contains(&name) {
+                kept.push(name);
+            }
+        }
+        Some(McpChange {
+            elsewhere,
+            removed: names(applied, &selection, false),
+            added: names(&selection, applied, false),
+            kept,
+        })
+    }
+
+    /// The name of server `id`. A connector keeps it when the agent stops
+    /// listing it; a deleted saved server has none.
+    fn mcp_label(&self, agent: &str, id: &str) -> String {
+        self.mcp_name(agent, id)
+            .or_else(|| super::mcp_servers::connector_name(id).map(str::to_owned))
+            .unwrap_or_else(|| "Deleted server".into())
+    }
+
+    /// The selection that makes the change of `key` that failed once more;
+    /// `None` when that is not possible, because a server it added is gone.
+    pub(crate) fn mcp_failed_change(&self, key: &SessionKey) -> Option<Vec<String>> {
+        let mut selection = self.mcp_selection(key);
+        for server in &self.mcp_error(key)?.servers {
+            selection.retain(|id| *id != server.id);
+            if server.added {
+                self.mcp_name(key.agent.as_str(), &server.id)?;
+                selection.push(server.id.clone());
+            }
+        }
+        Some(selection)
+    }
+
     /// The user agreed to remove the servers the held change of `key`
     /// names: it goes out.
     pub(crate) fn confirm_held_mcp(&mut self, key: &SessionKey, cx: &mut Context<Self>) {
@@ -372,9 +445,7 @@ impl AgentsStore {
         let mut chips = Vec::new();
         for id in self.mcp_selection(key) {
             let Some(name) = self.mcp_name(key.agent.as_str(), &id) else {
-                // A connector keeps its name; a deleted saved server has none.
-                let name = super::mcp_servers::connector_name(&id)
-                    .map_or_else(|| "Deleted server".into(), str::to_owned);
+                let name = self.mcp_label(key.agent.as_str(), &id);
                 chips.push(McpChip {
                     id: Some(id),
                     name,
@@ -502,26 +573,11 @@ impl AgentsStore {
         resend: bool,
         cx: &mut Context<Self>,
     ) {
-        self.set_session_mcp_approving(key, selection, resend, Vec::new(), cx);
-    }
-
-    /// [`Self::set_session_mcp`] after the user agreed to remove `approved`,
-    /// servers another client attached. Removing any other server of another
-    /// client holds the change for the user ([`Self::mcp_held`]).
-    pub(crate) fn set_session_mcp_approving(
-        &mut self,
-        key: &SessionKey,
-        selection: Vec<String>,
-        resend: bool,
-        approved: Vec<String>,
-        cx: &mut Context<Self>,
-    ) {
         let flow = self.mcp_live.flows.entry(key.clone()).or_default();
         // An agreement is for the selection it was given for.
         if flow.pending.as_ref() != Some(&selection) {
             flow.approved.clear();
         }
-        flow.approved.extend(approved);
         flow.held = None;
         flow.rechecked = false;
         flow.pending = Some(selection);
@@ -530,10 +586,35 @@ impl AgentsStore {
         self.pump_mcp(key, cx);
     }
 
-    /// Check or uncheck saved server `id` for `key`'s session. The menu and
-    /// the chips go through `ui::mcp_servers::request_selection`, which asks
-    /// first when the change removes another client's servers; this is the
-    /// plain change the store tests drive.
+    /// [`Self::set_session_mcp`] for a change the user just made: when it
+    /// would remove another client's servers it is held at once, also while
+    /// a turn runs, so the user is asked where they made it. Whether it is
+    /// held.
+    pub(crate) fn request_session_mcp(
+        &mut self,
+        key: &SessionKey,
+        selection: Vec<String>,
+        resend: bool,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        self.set_session_mcp(key, selection, resend, cx);
+        let waits = self.mcp_live.flows.get(key).is_some_and(|flow| {
+            // Behind a change on its way, only that one's end tells what is left.
+            matches!(flow.phase, Phase::Applied)
+                && flow
+                    .pending
+                    .as_ref()
+                    .is_some_and(|new| flow.force || new != self.mcp.attached(key))
+        });
+        if waits && self.mcp_held(key).is_none() && self.hold_if_unapproved(key) {
+            cx.notify();
+        }
+        self.mcp_held(key).is_some()
+    }
+
+    /// Check or uncheck saved server `id` for `key`'s session: the plain
+    /// change the store tests drive. The app's own changes go through
+    /// [`Self::request_session_mcp`].
     #[cfg(test)]
     pub(crate) fn toggle_session_mcp(
         &mut self,
@@ -650,10 +731,11 @@ impl AgentsStore {
                     return;
                 };
                 if flow.rechecked {
+                    let text = format!("Could not check which servers other apps added: {error}");
                     flow.error = Some(McpError {
-                        text: format!(
-                            "Could not check which servers other clients attached: {error}"
-                        ),
+                        reason: text.clone(),
+                        text,
+                        servers: Vec::new(),
                         details: None,
                     });
                 } else {
@@ -832,6 +914,19 @@ impl AgentsStore {
         result: Result<serde_json::Value, crate::rpc::RpcError>,
         cx: &mut Context<Self>,
     ) {
+        let before = self.mcp.attached(key).to_vec();
+        let changed = |ids: &[String], other: &[String], added: bool| -> Vec<FailedServer> {
+            ids.iter()
+                .filter(|id| !other.contains(id))
+                .map(|id| FailedServer {
+                    id: id.clone(),
+                    name: self.mcp_label(key.agent.as_str(), id),
+                    added,
+                })
+                .collect()
+        };
+        let mut servers = changed(&sent, &before, true);
+        servers.extend(changed(&before, &sent, false));
         let Some(flow) = self.mcp_live.flows.get_mut(key) else {
             return;
         };
@@ -846,13 +941,12 @@ impl AgentsStore {
             // The agent said no, and why.
             Err(err) if err.raw().is_some() => {
                 refused = true;
-                flow.error = Some(McpError::refused(err));
+                flow.error = Some(McpError::refused(err, servers));
             }
             // The connection ended: whether the change applied is not known.
             Err(_) => {}
         }
         flow.approved.clear();
-        let before = self.mcp.attached(key).to_vec();
         flow.phase = Phase::Reconciling {
             sent,
             before,
