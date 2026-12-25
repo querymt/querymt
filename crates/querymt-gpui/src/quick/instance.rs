@@ -138,14 +138,27 @@ pub(crate) struct Listening {
 
 /// Listen for commands of later instances and send them as signals.
 pub(crate) fn listen(endpoint: &Endpoint, signals: Sender<Signal>) -> io::Result<Listening> {
-    listen_with(endpoint, signals, &super::links::LINKS)
+    listen_with(endpoint, move |command| {
+        send(command, &signals, &super::links::LINKS);
+    })
 }
 
-/// [`listen`], with the links waiting in `links`.
+/// Hand `command` to the app.
+fn send(command: Command, signals: &Sender<Signal>, links: &super::links::LinkQueue) {
+    match command {
+        // A link is kept when the queue is full, not dropped.
+        Command::Join(link) => links.forward(signals, link),
+        // A full queue already holds requests for the app.
+        command => {
+            let _ = signals.try_send(command.signal());
+        }
+    }
+}
+
+/// [`listen`], with what to do with a command.
 fn listen_with(
     endpoint: &Endpoint,
-    signals: Sender<Signal>,
-    links: &'static super::links::LinkQueue,
+    take: impl Fn(Command) + Send + 'static,
 ) -> io::Result<Listening> {
     // A file left by a crashed instance would make the bind fail.
     if Stream::connect(endpoint.socket_name()?).is_err() {
@@ -168,14 +181,11 @@ fn listen_with(
                 if BufReader::new(connection).read_line(&mut line).is_err() {
                     continue;
                 }
-                match Command::parse(&line) {
-                    // A link is kept when the queue is full, not dropped.
-                    Some(Command::Join(link)) => links.forward(&signals, link),
-                    // A full queue already holds requests for the app.
-                    Some(command) => {
-                        let _ = signals.try_send(command.signal());
-                    }
-                    None => {}
+                if let Some(command) = Command::parse(&line) {
+                    // A panic must not end the thread: the next start would
+                    // find nobody and run beside this one.
+                    let take = std::panic::AssertUnwindSafe(|| take(command));
+                    let _ = std::panic::catch_unwind(take);
                 }
             }
         })?;
@@ -233,7 +243,7 @@ mod tests {
 
     use async_channel::Receiver;
 
-    use super::{Command, Endpoint, Signal, forward, listen, listen_with};
+    use super::{Command, Endpoint, Signal, forward, listen, listen_with, send};
 
     fn endpoint() -> Endpoint {
         static NEXT: AtomicUsize = AtomicUsize::new(0);
@@ -331,7 +341,8 @@ mod tests {
         let (signals, requests) = async_channel::bounded(8);
         // Its own link queue: no other test shares what waits there.
         let links = Box::leak(Box::new(super::super::links::LinkQueue::new()));
-        let listening = listen_with(&endpoint, signals, links).expect("listen");
+        let take = move |command| send(command, &signals, links);
+        let listening = listen_with(&endpoint, take).expect("listen");
         // The link reaches the running instance, which opens its dialog; the
         // second process has nothing left to do.
         assert!(forward(&endpoint, Command::Join(link.clone())));
@@ -339,6 +350,22 @@ mod tests {
             Some(Signal::Join(received)) => assert_eq!(received, link),
             other => panic!("a join signal, not {other:?}"),
         }
+        drop(listening);
+    }
+
+    #[test]
+    fn the_listener_survives_a_panic() {
+        let endpoint = endpoint();
+        let (signals, requests) = async_channel::bounded(8);
+        let take = move |command| {
+            assert_ne!(command, Command::Show, "a bad request");
+            send(command, &signals, &super::super::links::LINKS);
+        };
+        let listening = listen_with(&endpoint, take).expect("listen");
+        assert!(forward(&endpoint, Command::Show));
+        std::thread::sleep(Duration::from_millis(100));
+        assert!(forward(&endpoint, Command::Quick), "still listening");
+        assert!(matches!(next(&requests), Some(Signal::TogglePanel)));
         drop(listening);
     }
 
