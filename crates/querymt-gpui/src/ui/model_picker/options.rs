@@ -12,7 +12,7 @@ const MENU: &str = "recipe-options";
 /// The open menu.
 pub(super) struct OptionMenu {
     /// The entry its row stands for, by selection key.
-    key: String,
+    pub(super) key: String,
     /// The option the highlight is on.
     at: usize,
 }
@@ -139,7 +139,8 @@ impl ModelPicker {
         let in_use = self
             .selected_key(&agent, cx)
             .is_some_and(|used| entries.iter().any(|(entry, _)| *entry == used));
-        if ready && !in_use {
+        // A provider build that is not trusted is asked about first, as on the row.
+        if ready && (!in_use || info.untrusted_pin().is_some()) {
             self.activate_recipe(key, info, cx);
             return;
         }

@@ -132,6 +132,7 @@ impl ModelPicker {
         }
         self.recipe_ui.details = None;
         self.recipe_ui.trust = None;
+        self.recipe_ui.options = None;
         self.restart_highlight();
         cx.notify();
     }

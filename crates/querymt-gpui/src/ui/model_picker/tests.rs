@@ -1834,6 +1834,10 @@ mod recipes {
         assert!(is_open(cx, &rig));
         assert!(!menu_open(cx, &rig));
 
+        // Tab leaves the menu with its row: the keys do not act on a menu nobody sees.
+        keys(cx, &rig, "right tab");
+        assert!(!picker(cx, &rig).read_with(cx, |p, _| p.options_shown()));
+
         // In the text Right moves the caret, and a model without options has no menu.
         keys(cx, &rig, "q w e n left right x");
         let text = picker(cx, &rig).read_with(cx, |p, cx| p.query.read(cx).value().to_string());
@@ -2333,6 +2337,27 @@ mod recipe_pins {
             sent(&rig, "recipes/download").is_some(),
             "the download starts"
         );
+    }
+
+    /// Another option of the model in use is no way around the question.
+    #[gpui_kit::test]
+    fn an_option_of_an_untrusted_pinned_recipe(cx: &mut TestAppContext) {
+        const OTHER: &str = "llama_cpp+club3090-3f2a9c1e77b0/recipe:dspark@fast";
+        let rig = rig(cx, 0, Page::Start, |s| {
+            pinned(false, "ready")(s);
+            let models = &mut s.runtime_mut_for_test("test-agent").models_state.models;
+            let entry = models.iter().find(|m| m.key() == BUILT).unwrap();
+            let mut other = entry.raw.clone();
+            other["id"] = json!(OTHER);
+            other["recipe"]["variant"] = json!({"id": "fast", "name": "Fast"});
+            crate::store::launch::add_models_for_test(s, json!([other]));
+            s.prefs_mut()
+                .launch_models
+                .insert("test-agent".into(), BUILT.into());
+        });
+        choose_option(cx, &rig, BUILT, OTHER);
+        assert!(sent(&rig, "recipes/trustProvider").is_some());
+        assert_eq!(launch_choice(cx, &rig).as_deref(), Some(BUILT));
     }
 
     #[gpui_kit::test]
@@ -4279,5 +4304,34 @@ mod column {
         set_state(cx, &rig, "gemma4", "ready");
         assert_eq!(lines(cx, &rig).1, "This machine");
         assert_eq!(highlighted(cx, &rig), GEMMA);
+    }
+
+    /// The list no longer has the row of the open menu: its keys are the list's again.
+    #[gpui_kit::test]
+    fn an_open_menu_goes_with_its_row(cx: &mut TestAppContext) {
+        let recipes = || {
+            vec![
+                recipe_entry("qwen38", "Qwen3.8", "missing", "yes", json!({})),
+                variant_entry("qwen38", "Qwen3.8", "no-thinking", "No thinking", "missing"),
+                recipe_entry("qwen4", "Qwen4", "missing", "yes", json!({})),
+            ]
+        };
+        let rig = dialog(cx, 0, with_recipes(recipes()));
+        click(cx, &rig, Some(Source::Download));
+        let shown =
+            |cx: &mut TestAppContext| picker(cx, &rig).read_with(cx, |p, _| p.options_shown());
+        keys(cx, &rig, "right");
+        assert!(shown(cx));
+        keys(cx, &rig, "tab");
+        assert!(!shown(cx), "another source");
+
+        click(cx, &rig, Some(Source::Download));
+        keys(cx, &rig, "enter right");
+        assert!(shown(cx), "while it downloads");
+        picker(cx, &rig).update(cx, |p, cx| p.point_at(QWEN, cx));
+        notify(cx, &rig, json!({"id": "qwen38", "state": "completed"}));
+        set_state(cx, &rig, "qwen38", "ready");
+        assert_eq!(lines(cx, &rig).1, "Download");
+        assert!(!shown(cx), "the recipe moved to this machine");
     }
 }

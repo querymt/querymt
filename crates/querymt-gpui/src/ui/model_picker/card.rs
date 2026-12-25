@@ -245,14 +245,11 @@ impl ModelPicker {
                 .child(div().px_4().pt_4().child(search))
                 .children(listing_errors)
                 .child(list)
-                .children(self.recipe_action_text(cx).map(|text| {
-                    div()
-                        .px_4()
-                        .pb_1()
-                        .text_xs()
-                        .text_color(p.dim)
-                        .child(format!("Enter: {text}"))
-                })),
+                .children(
+                    self.option_action(cx)
+                        .or_else(|| Some(format!("Enter: {}", self.recipe_action_text(cx)?)))
+                        .map(|text| div().px_4().pb_1().text_xs().text_color(p.dim).child(text)),
+                ),
             PickerFrame::Card => {
                 let footer = h_flex()
                     .px_4()

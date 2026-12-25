@@ -167,7 +167,7 @@ The row of a recipe with variants SHALL show a button with the name of the optio
 
 Choosing an option SHALL use the model with it when the files are on disk; the main window's picker and the quick panel's sheet SHALL then stay open when it is another option of the model in use. Otherwise it SHALL only make the row stand for that option, and SHALL NOT start, stop or repeat a download: the options of a recipe use the same files. When the recipe downloads, the option its row stands for SHALL be the one chosen at the end. What a row was made to stand for SHALL be forgotten when the picker closes. A recipe SHALL be listed once per provider and node, also in "Recent" and in search. The row, and Enter on it, SHALL stand for the option the user made it stand for, else for the one in use, else for the recipe as written, else (when the provider does not support that) for the first variant it does.
 
-With the caret at the end of the search text, Right SHALL open the menu of the highlighted row; there Up and Down SHALL move through the options, Enter SHALL choose one, and Escape and Left SHALL close the menu alone. The keyboard SHALL stay in the search field.
+With the caret at the end of the search text, Right SHALL open the menu of the highlighted row; there Up and Down SHALL move through the options, Enter SHALL choose one, and Escape and Left SHALL close the menu alone. Tab, and a row that leaves the list, SHALL close it too. The keyboard SHALL stay in the search field.
 
 #### Scenario: Choose an option on a row
 - **GIVEN** a ready recipe with variant "No thinking"

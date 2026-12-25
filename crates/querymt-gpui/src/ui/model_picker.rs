@@ -683,6 +683,7 @@ impl ModelPicker {
             return;
         };
         *self.recipe_ui.wanted.get_mut() = None;
+        self.recipe_ui.options = None;
         *self.cursor.get_mut() = Some(row.key.clone());
         self.scroll
             .scroll_to_top_of_item(row.child.saturating_sub(1));

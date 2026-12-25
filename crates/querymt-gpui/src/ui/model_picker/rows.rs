@@ -389,6 +389,10 @@ impl ModelPicker {
             *self.recipe_ui.wanted.borrow_mut() = None;
             self.reveal_cursor.set(true);
         }
+        // An open menu goes with its row, or the keys would act on a menu nobody sees.
+        self.recipe_ui
+            .options
+            .take_if(|menu| !pickable.iter().any(|row| row.key == menu.key));
         let at = self.cursor_at(&pickable, cx);
         // The highlighted model left the list: the highlight goes back to
         // where it starts, and is brought into view like on opening.
