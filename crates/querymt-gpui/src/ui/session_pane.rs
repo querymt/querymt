@@ -917,14 +917,35 @@ impl AttachmentHost for SessionPane {
         &self.composer.attachments
     }
 
+    fn shown_draft(&self) -> Option<SessionKey> {
+        self.composer.shown_draft.0.clone()
+    }
+
     fn edit_attachments(
         &mut self,
+        session: Option<&SessionKey>,
         edit: impl FnOnce(&mut Vec<Attachment>),
         cx: &mut Context<Self>,
     ) {
-        edit(&mut self.composer.attachments);
-        let attachments = self.composer.attachments.clone();
-        self.keep_draft(|draft| draft.attachments = attachments, cx);
+        let Some(key) = session else {
+            return edit(match self.composer.shown_draft {
+                (None, _) => &mut self.composer.attachments,
+                _ => &mut self.composer.next_chat.attachments,
+            });
+        };
+        let store = self.store.clone();
+        if store.read(cx).draft_deleted(key) {
+            return;
+        }
+        let before = store.read(cx).draft(key).map_or(0, |draft| draft.edit);
+        let change = |draft: &mut Draft| edit(&mut draft.attachments);
+        let now = store.update(cx, |s, cx| s.edit_draft(key, change, cx));
+        // A draft that changed elsewhere since is left to `sync_draft`.
+        if self.composer.shown_draft == (Some(key.clone()), before) {
+            self.composer.shown_draft.1 = now;
+            let files = store.read(cx).draft(key).map(|d| d.attachments.clone());
+            self.composer.attachments = files.unwrap_or_default();
+        }
     }
 
     fn set_attach_error(&mut self, error: Option<String>) {

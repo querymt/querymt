@@ -13,6 +13,7 @@ use gpui_kit::*;
 use super::mcp_composer::{self, McpHost, McpSection, McpTarget};
 use super::model_picker::Target;
 use super::{Page, QmtApp, kit};
+use crate::session::open::SessionKey;
 use crate::store::launch::WorktreeMode;
 use crate::store::prefs::LAUNCH_MODES;
 use crate::store::{Attachment, Model};
@@ -133,7 +134,18 @@ fn admit(existing: &[Attachment], candidates: Vec<Attachment>) -> (Vec<Attachmen
 /// session pane.
 pub(super) trait AttachmentHost: Sized + 'static {
     fn attachments(&self) -> &[Attachment];
-    fn edit_attachments(&mut self, edit: impl FnOnce(&mut Vec<Attachment>), cx: &mut Context<Self>);
+    /// The session whose draft the composer shows; `None`: the chat not
+    /// started yet.
+    fn shown_draft(&self) -> Option<SessionKey> {
+        None
+    }
+    /// Change the files of the draft of `session`, shown or not.
+    fn edit_attachments(
+        &mut self,
+        session: Option<&SessionKey>,
+        edit: impl FnOnce(&mut Vec<Attachment>),
+        cx: &mut Context<Self>,
+    );
     fn set_attach_error(&mut self, error: Option<String>);
     /// Open the composer's image attachment `id` in the lightbox.
     fn open_attachment_image(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>);
@@ -269,11 +281,14 @@ pub(super) fn attach_files<T: AttachmentHost>(host: &mut T, cx: &mut Context<T>)
         multiple: true,
         prompt: Some("Attach".into()),
     });
-    cx.spawn(async move |this, cx| {
+    let session = host.shown_draft();
+    // Held until it is answered: the quick panel closes when it opens.
+    let this = cx.entity();
+    cx.spawn(async move |_, cx| {
         let paths = match rx.await {
             Ok(Ok(Some(paths))) => paths,
             Ok(Err(err)) => {
-                let _ = this.update(cx, |this, cx| {
+                this.update(cx, |this, cx| {
                     this.set_attach_error(Some(format!("Could not open the file picker: {err}")));
                     cx.notify();
                 });
@@ -281,26 +296,30 @@ pub(super) fn attach_files<T: AttachmentHost>(host: &mut T, cx: &mut Context<T>)
             }
             _ => return,
         };
-        let _ = this.update(cx, |this, cx| attach_paths(this, paths, cx));
+        this.update(cx, |_, cx| attach_paths(session, paths, cx));
     })
     .detach();
 }
 
-/// Read files (picker, drop, copied in a file manager) off the UI thread and attach them.
-pub(super) fn attach_paths<T: AttachmentHost>(
-    _host: &mut T,
+/// Read files (picker, drop, copied in a file manager) off the UI thread and
+/// attach them to the draft of `session`.
+fn attach_paths<T: AttachmentHost>(
+    session: Option<SessionKey>,
     paths: Vec<std::path::PathBuf>,
     cx: &mut Context<T>,
 ) {
     if paths.is_empty() {
         return;
     }
-    cx.spawn(async move |this, cx| {
+    let this = cx.entity();
+    cx.spawn(async move |_, cx| {
         let (loaded, errors) = cx
             .background_executor()
             .spawn(async move { read_attachments(paths) })
             .await;
-        let _ = this.update(cx, |this, cx| add_attachments(this, loaded, errors, cx));
+        this.update(cx, |this, cx| {
+            add_attachments(this, session, loaded, errors, cx)
+        });
     })
     .detach();
 }
@@ -324,20 +343,31 @@ pub(super) fn attach_images<T: AttachmentHost>(
             Attachment::from_bytes(attachment_id(), name, mime.to_string(), &bytes)
         })
         .collect();
-    add_attachments(host, loaded, Vec::new(), cx);
+    let session = host.shown_draft();
+    add_attachments(host, session, loaded, Vec::new(), cx);
 }
 
-/// Apply the desktop limits (10 MiB each, 20 MiB total, 8 images) and add what fits.
+/// Apply the desktop limits (10 MiB each, 20 MiB total, 8 images) and add what
+/// fits to the draft of `session`.
 fn add_attachments<T: AttachmentHost>(
     host: &mut T,
+    session: Option<SessionKey>,
     loaded: Vec<Attachment>,
     mut errors: Vec<String>,
     cx: &mut Context<T>,
 ) {
-    let (ok, rejected) = admit(host.attachments(), loaded);
-    host.edit_attachments(|list| list.extend(ok), cx);
-    errors.extend(rejected);
-    host.set_attach_error((!errors.is_empty()).then(|| errors.join(" ")));
+    host.edit_attachments(
+        session.as_ref(),
+        |list| {
+            let (ok, rejected) = admit(list, loaded);
+            list.extend(ok);
+            errors.extend(rejected);
+        },
+        cx,
+    );
+    if host.shown_draft() == session {
+        host.set_attach_error((!errors.is_empty()).then(|| errors.join(" ")));
+    }
     cx.notify();
 }
 
@@ -353,7 +383,7 @@ pub(super) fn paste_handler<T: AttachmentHost>(
         };
         let _ = this.update(cx, |this, cx| match payload {
             PastePayload::Images(images) => attach_images(this, images, cx),
-            PastePayload::Paths(paths) => attach_paths(this, paths, cx),
+            PastePayload::Paths(paths) => attach_paths(this.shown_draft(), paths, cx),
         });
         true
     }
@@ -389,7 +419,7 @@ pub(super) fn drop_zone<T: AttachmentHost>(
                 }),
         )
         .on_drop(cx.listener(move |this, paths: &ExternalPaths, _, cx| {
-            attach_paths(this, paths.paths().to_vec(), cx);
+            attach_paths(this.shown_draft(), paths.paths().to_vec(), cx);
         }))
 }
 
@@ -398,7 +428,12 @@ impl AttachmentHost for QmtApp {
         &self.start.attachments
     }
 
-    fn edit_attachments(&mut self, edit: impl FnOnce(&mut Vec<Attachment>), _: &mut Context<Self>) {
+    fn edit_attachments(
+        &mut self,
+        _: Option<&SessionKey>,
+        edit: impl FnOnce(&mut Vec<Attachment>),
+        _: &mut Context<Self>,
+    ) {
         edit(&mut self.start.attachments);
     }
 

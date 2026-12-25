@@ -1,12 +1,13 @@
 //! One draft for each session: text and files stay with the session they
 //! were written for.
 
-use gpui_kit::{Entity, TestAppContext};
+use gpui_kit::{AppContext as _, Entity, TestAppContext};
 use serde_json::{Value, json};
 
 use super::split_send_tests::{Rig, choose, keys, render, rig, text, type_text, window};
 use crate::session::SessionView;
 use crate::session::open::{OpenSession, SessionKey, SessionRef};
+use crate::ui::session_pane::SessionPane;
 
 /// Session `s2` beside the rig's `s1`, held open.
 fn second_session(cx: &mut TestAppContext, rig: &Rig) -> Entity<OpenSession> {
@@ -107,4 +108,126 @@ fn an_undelivered_message_comes_back(cx: &mut TestAppContext) {
     render(cx, &rig);
     assert_eq!(text(cx, &rig), "keep me\n\nand this");
     assert_eq!(files(cx, &rig), 1);
+}
+
+fn pane(cx: &mut TestAppContext, rig: &Rig) -> Entity<SessionPane> {
+    rig.app.read_with(cx, |app, _| app.pane.clone())
+}
+
+/// Show the chat that has not started yet, as the quick panel does.
+fn show_none(cx: &mut TestAppContext, rig: &Rig) {
+    let pane = pane(cx, rig);
+    cx.update_window(rig.handle, |_, window, cx| {
+        pane.update(cx, |pane, cx| {
+            pane.clear(cx);
+            pane.sync_draft(window, cx);
+        })
+    })
+    .unwrap();
+}
+
+/// Open the file chooser from the composer of `rig`.
+fn open_chooser(cx: &mut TestAppContext, rig: &Rig) {
+    pane(cx, rig).update(cx, crate::ui::start::attach_files);
+}
+
+/// Choose a file in the chooser that is open.
+fn choose_file(cx: &mut TestAppContext, rig: &Rig) {
+    let file = concat!(env!("CARGO_MANIFEST_DIR"), "/Cargo.toml");
+    cx.simulate_path_prompt_response(|_| Some(vec![file.into()]));
+    render(cx, rig);
+}
+
+/// A chosen file goes to the draft whose composer asked for it, also when
+/// that shows another session by then or is closed. It is dropped
+/// when its session was deleted.
+#[gpui_kit::test]
+fn a_file_goes_to_the_draft_that_asked(cx: &mut TestAppContext) {
+    let rig = rig(cx, false, false);
+    let one = rig
+        .app
+        .read_with(cx, |app, cx| app.main_session_for_test(cx))
+        .expect("a session is shown");
+    let two = second_session(cx, &rig);
+    let kept = |cx: &mut TestAppContext, session: &Entity<OpenSession>| {
+        let key = session.read_with(cx, |o, _| o.key.clone());
+        let store = rig.app.read_with(cx, |app, _| app.store.clone());
+        store.read_with(cx, |s, _| s.draft(&key).map_or(0, |d| d.attachments.len()))
+    };
+
+    open_chooser(cx, &rig);
+    show(cx, &rig, &two);
+    choose_file(cx, &rig);
+    assert_eq!((kept(cx, &one), kept(cx, &two)), (1, 0));
+    assert_eq!(files(cx, &rig), 0);
+
+    // The chat that has not started yet.
+    show_none(cx, &rig);
+    open_chooser(cx, &rig);
+    show(cx, &rig, &two);
+    choose_file(cx, &rig);
+    assert_eq!((kept(cx, &two), files(cx, &rig)), (0, 0));
+    show_none(cx, &rig);
+    assert_eq!(files(cx, &rig), 1);
+
+    // The quick panel closes, and its composer goes, when the chooser opens.
+    let store = rig.app.read_with(cx, |app, _| app.store.clone());
+    let (panel, composer) = crate::ui::test_window::open(cx, None, |window, cx| {
+        cx.new(|cx| SessionPane::new(store.clone(), Default::default(), window, cx))
+    });
+    cx.update_window(panel, |_, window, cx| {
+        composer.update(cx, |pane, cx| {
+            pane.show(two.clone(), cx);
+            pane.sync_draft(window, cx);
+            crate::ui::start::attach_files(pane, cx);
+        });
+        window.remove_window();
+        drop(composer);
+    })
+    .unwrap();
+    choose_file(cx, &rig);
+    assert_eq!(kept(cx, &two), 1);
+
+    show(cx, &rig, &one);
+    open_chooser(cx, &rig);
+    store.update(cx, |s, cx| {
+        let rt = s.runtime_mut_for_test("test-agent");
+        rt.catalog.can_delete_sessions = true;
+        s.delete_session("test-agent", "s1", cx);
+    });
+    cx.run_until_parked();
+    let request = std::iter::from_fn(|| rig.requests.try_recv().ok())
+        .map(|line| serde_json::from_str::<Value>(&line).unwrap())
+        .find(|r| r["method"] == "session/delete")
+        .expect("the session is deleted");
+    rig.rpc
+        .handle(&json!({ "id": request["id"], "result": {} }).to_string());
+    render(cx, &rig);
+    choose_file(cx, &rig);
+    show_none(cx, &rig);
+    assert_eq!(kept(cx, &one), 0);
+    assert_eq!(files(cx, &rig), 1, "the next chat has only its own file");
+}
+
+/// Two windows add a file each before either is drawn again: both files stay.
+#[gpui_kit::test]
+fn files_of_two_windows_add_up(cx: &mut TestAppContext) {
+    let rig = rig(cx, false, false);
+    let (store, one) = rig.app.read_with(cx, |app, cx| {
+        (app.store.clone(), app.main_session_for_test(cx))
+    });
+    let other = window(cx, store, rig.rpc.clone(), rig.requests.clone());
+    show(cx, &other, &one.expect("a session is shown"));
+    let panes = [pane(cx, &other), pane(cx, &rig)];
+    cx.update(|cx| {
+        for pane in panes {
+            pane.update(cx, |pane, cx| {
+                let picture = (vec![1, 2, 3], "image/png", "png");
+                crate::ui::start::attach_images(pane, vec![picture], cx)
+            });
+        }
+    });
+    render(cx, &rig);
+    render(cx, &other);
+    assert_eq!((files(cx, &rig), files(cx, &other)), (2, 2));
 }
