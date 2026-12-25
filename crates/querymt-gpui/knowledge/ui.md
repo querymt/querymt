@@ -760,7 +760,8 @@ The bar and its state live on `SessionPane` (`items.find: Option<FindBar>`, in `
     shows the row's usual entry), so highlight and Enter work on an ordinary model key. `options.rs` has the
     row's options: `option_button` names the entry the row stands for and opens the menu
     (`OptionMenu`, drawn in place with `deferred` and `anchored`, not a kit menu: the keyboard
-    stays in the search field, whose captured Right, Up, Down, Enter, Left and Escape drive it).
+    stays in the search field, whose captured Right, Up, Down, Enter, Left and Escape drive it;
+    Tab closes it, and `rows` drops it when its row is no longer listed).
     `choose_option`: on the disk it is used (`use_model`, which leaves the picker open for
     another option of the model in use); else `mark_option` only makes the row stand for it
     (`RecipeUi::marked`, cleared with the picker) and, while the recipe downloads for this
