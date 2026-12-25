@@ -81,6 +81,7 @@ harness (`src/film/`, test-only), are in [development.md](development.md).
 | `../src/telemetry.rs` | OpenTelemetry export: to `otel.query.mt` (scrubbed by `querymt-telemetry-scrub`) while usage data is on, to the user's own collector when `OTEL_EXPORTER_OTLP_ENDPOINT` is set (each signal still scrubbed when it resolves to `otel.query.mt`), nowhere with `QMT_NO_TELEMETRY` (native only). |
 | `../src/usage_data.rs` | The Usage data choice: pure rules (upgrade default, effective value, environment override). See [updates.md](updates.md). |
 | `../src/profile_templates.rs` | Curated agent profiles copied into `~/.qmt/profiles` on request. |
+| `../src/panics.rs` | `background`, which starts every background task of the app and turns its panic into an error, and the panic hook that writes `panic.log` (native only). |
 | `../src/util.rs` | Clock, timestamps, labels, session titles as one line (`title_line`). |
 | `../build.rs` | Downloads, verifies and caches the pinned IBM Plex fonts for embedding; sets the build version (`QMT_BUILD_VERSION`, plus `QMT_CLI_VERSION` with the source revision via `querymt-utils/build_support/version.rs`) and the update channel; for Windows targets it embeds the exe icon and version information (`packaging/icons/icon.ico`; required when `CI` is set, otherwise a missing resource compiler only warns). |
 

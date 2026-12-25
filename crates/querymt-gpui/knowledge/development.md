@@ -584,8 +584,12 @@ app reports instead of `CARGO_PKG_VERSION`).
 Native release builds use the `release-gpui` profile (size-optimized, fat LTO; it unwinds on a
 panic, because the Markdown parser panics on some ordinary messages and `util::to_mdast` and
 gpui-kit catch that; `src/main.rs` refuses to compile with abort, except for the web, where a
-panic cannot be caught) and are packaged by `scripts/package/{macos,windows,linux}.sh`, which also put the
-bundled `qmtcode` beside the app. The release and nightly workflows write and sign the
+panic cannot be caught). Start background tasks with `panics::background`, never with GPUI's executor
+(`source_budget` checks it): an uncaught panic ends a worker thread for good on Linux, and awaiting the
+task then panics on the main thread. The caller shows the error as its other failures. A panic hook
+writes each place that panicked, once per run, to `panic.log` beside `state.json` (at most about 256 KiB,
+user-only on Unix, never through `tracing`, so no telemetry layer sees it). Release builds are
+packaged by `scripts/package/{macos,windows,linux}.sh`, which also put the bundled `qmtcode` beside the app. The release and nightly workflows write and sign the
 `release.json` the app updates itself from (`scripts/release/write-release-json.sh` and
 `scripts/release/sign-release-json.sh`, under the repository root's `scripts/`); the app side is in [updates.md](updates.md).
 

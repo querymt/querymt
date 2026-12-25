@@ -144,7 +144,8 @@ GPUI panics on re-entrant entity updates, so:
   has not confirmed yet, and why a prompt sent here failed (`failures`, with the cards
   dismissed in `dismissed_failures`).
 - **Background hydration.** A `session/load` response over `HYDRATE_BYTES` (256 KiB) is
-  decoded on `cx.background_executor()` (native only; wasm hydrates inline). While it runs
+  decoded with `panics::background` (native only; wasm hydrates inline; a panic ends the load
+  with an error and Retry, `load_failed`). While it runs
   `flush` leaves the queue alone, so live inputs apply after the load, in order.
 - **MCP servers on load.** When the snapshot has attached servers (`needs_build`),
   `load` first builds the request's `mcpServers` on the background executor (it reads the

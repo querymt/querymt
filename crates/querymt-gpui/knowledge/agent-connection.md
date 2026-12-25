@@ -207,7 +207,10 @@ across hovers.
 `<config_dir>/querymt-gpui/state.json` natively and to `localStorage["querymt-gpui:state"]`
 on the web. Natively `AgentsStore::save` only queues the state: a writer thread
 (`persist::writer`) serializes and writes it, merging saves queued meanwhile (the newest
-wins) and skipping a state the file already holds. `flush_saves` waits for the writes, and
+wins) and skipping a state the file already holds. The state waits in a slot outside the
+thread until it is on disk, so when the thread is gone (a panic) the next save, or
+`flush_saves`, writes it itself; a lock around the write keeps an older state from replacing a
+newer one. `flush_saves` waits for the writes, and
 the app calls it as it quits (`on_app_quit`), before a failed start exits, before the
 new version starts on a restart to update, and when a saved MCP server is reported saved.
 Sets of agent-chosen ids (`merge_sessions`, the older catalog page in `DetailsLoad`) use the

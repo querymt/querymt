@@ -95,7 +95,8 @@ and can be dragged; its position is remembered per display in `Prefs.quick.posit
   and key regardless of spelling, against `held_shortcut(status, saved)`, the registered
   shortcut when one is active (a rejected change leaves the old one registered) and the
   saved preference otherwise.
-- `src/quick/instance.rs`: one instance per user on a local socket. A later start sends
+- `src/quick/instance.rs`: one instance per user on a local socket (a panic while handling a request
+  is caught, so the thread keeps listening). A later start sends
   `Command::Quick` (`--quick`) or `Command::Show` and exits.
   **Invite links**: a launch with a positional `qmt://mesh/join/…` argument (`CliArgs::link`)
   sends `Command::Join(link)` (wire `join <url>`, one line) whether or not the panel is on, and
