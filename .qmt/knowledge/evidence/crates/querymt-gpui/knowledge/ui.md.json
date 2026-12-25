@@ -129,7 +129,7 @@
     },
     "row:crates/querymt-gpui/src/ui/mesh_join/cards.rs": {
       "dependencies": {
-        "crates/querymt-gpui/src/ui/mesh_join/cards.rs": "sha256-v1:223d4942b45250b4c5708301225bf036100cf5735169d3a3141a10264c33bf3c"
+        "crates/querymt-gpui/src/ui/mesh_join/cards.rs": "sha256-v1:8534e02c8b18c63f8511e392fbb0a8d00c21c60ecf140747625c49dc886112f3"
       },
       "text": "sha256-v1:f00a41f7c3ca7f56274c25fc7f0eee539f1376bac873e5bbc1010cc63f76db62"
     },

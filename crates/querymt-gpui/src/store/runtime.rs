@@ -1,4 +1,5 @@
 use super::*;
+use crate::util::known_name;
 
 #[derive(Clone, Debug, PartialEq, Default)]
 pub enum ConnState {
@@ -193,20 +194,20 @@ impl AgentRuntime {
         self.mesh_state
             .mesh_nodes
             .iter()
-            .find(|n| n.id == id && !n.label.trim().is_empty())
+            .find(|n| n.id == id && known_name(&n.label).is_some())
             .map(|n| n.label.clone())
             .or_else(|| self.mesh_state.peer_labels.get(id).cloned())
             .unwrap_or_else(|| crate::util::short_peer(id))
     }
 
     /// Keep the names the mesh list gives its nodes, for when they go
-    /// offline. A blank label is no name.
+    /// offline.
     pub(super) fn remember_peer_labels(&mut self) {
         for n in self
             .mesh_state
             .mesh_nodes
             .iter()
-            .filter(|n| !n.label.trim().is_empty())
+            .filter(|n| known_name(&n.label).is_some())
         {
             self.mesh_state
                 .peer_labels

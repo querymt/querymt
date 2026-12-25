@@ -14,7 +14,7 @@ use crate::store::mesh_join::{JoinFailure, JoinStage, Preview};
 use crate::theme::Palette;
 use crate::ui::mesh::expires_label;
 use crate::ui::{Page, QmtApp, kit};
-use crate::util::short_peer;
+use crate::util::{known_name, short_peer};
 
 /// What the store says about the open join flow and its agent, read once per
 /// render so the cards hold no borrow of the store.
@@ -67,7 +67,7 @@ impl JoinView {
             text: flow.text.clone(),
             preview: flow.preview.clone(),
             stage: flow.stage.clone(),
-            inviter_name: flow.inviter_name(),
+            inviter_name: flow.inviter_name(rt),
             restarted: flow.restarted,
             pending_link: flow.pending_link.clone(),
             can_join: flow.can_join(),
@@ -410,7 +410,7 @@ fn ready_preview(
     let name = info
         .mesh_name
         .as_deref()
-        .filter(|n| !n.is_empty())
+        .and_then(known_name)
         .unwrap_or("A QueryMT mesh")
         .to_owned();
     let left = expires_label(info.expires_at);
