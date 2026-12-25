@@ -45,6 +45,7 @@ mod render_ctx;
 mod split_send_tests;
 #[cfg(test)]
 mod test_support;
+mod times;
 mod tool_cards;
 mod tools;
 mod transcript;
@@ -63,7 +64,7 @@ use items::{
 };
 pub(crate) use quotes::QuoteComment;
 pub(crate) use render_ctx::Density;
-use render_ctx::{RenderCtx, ToolFetch};
+use render_ctx::{RenderCtx, ToolFetch, Undo};
 pub(super) use tools::workspace_relative;
 #[cfg(test)]
 use tools::{
@@ -93,7 +94,7 @@ use crate::session::result_view::ResultView;
 use crate::session::worktree_reply::WorktreeReply;
 use crate::session::{
     COMPACTING_LABEL, CommandState, Compaction, CompactionStatus, Item, ItemKind, SelectOption,
-    SessionView, Thought, ToolCall, UserAttachment, WorkEntry,
+    SessionView, Thought, ToolCall, TurnEnd, UserAttachment, WorkEntry,
 };
 use crate::store::worktree::WorktreeAction;
 use crate::theme::Palette;

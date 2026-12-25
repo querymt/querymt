@@ -9,6 +9,7 @@
 //! cache per turn or per entry.
 
 use crate::entry::{Entry, EntryKind, Turn};
+use crate::times::{RunTimes, last_answer_ms, run_turn};
 use std::collections::{BTreeMap, VecDeque};
 
 /// Prefix of the ids of client-local pending prompt turns.
@@ -48,6 +49,9 @@ struct Slot {
 struct TurnState {
     revision: u64,
     keys: Vec<i64>,
+    /// Start and end of the turn's run, as [`Store::runs`] has them: turns
+    /// are read far more often than runs start and end.
+    run: RunTimes,
 }
 
 /// A turn read in place: nothing of its entries is copied.
@@ -63,6 +67,7 @@ pub struct TurnRef<'a> {
     revision: u64,
     keys: &'a [i64],
     items: &'a BTreeMap<i64, Slot>,
+    run: RunTimes,
 }
 
 impl<'a> TurnRef<'a> {
@@ -76,8 +81,25 @@ impl<'a> TurnRef<'a> {
         self.revision
     }
 
+    /// When the turn started ([`Turn::started_at_ms`]).
+    pub fn started_at_ms(self) -> Option<i64> {
+        self.run.started_ms.or_else(|| {
+            self.entries()
+                .find(|entry| matches!(entry.kind, EntryKind::UserMessage(_)))?
+                .at_ms
+        })
+    }
+
+    /// When the turn ended ([`Turn::ended_at_ms`]).
+    pub fn ended_at_ms(self) -> Option<i64> {
+        match self.run.started_ms {
+            Some(_) => self.run.ended_ms,
+            None => self.run.ended_ms.or_else(|| last_answer_ms(self.entries())),
+        }
+    }
+
     /// The entries in order.
-    pub fn entries(self) -> impl Iterator<Item = &'a Entry> {
+    pub fn entries(self) -> impl DoubleEndedIterator<Item = &'a Entry> {
         let items = self.items;
         self.keys
             .iter()
@@ -108,6 +130,13 @@ pub(crate) struct Store {
     /// Entry id → key, so an entry is read without scanning the turns.
     by_entry: BTreeMap<String, i64>,
     pub idx: Indexes,
+    /// When the input being applied happened, in whole seconds; `None` when
+    /// it does not say.
+    pub now_ms: Option<i64>,
+    /// Start and end of the runs, by turn id.
+    pub runs: BTreeMap<String, RunTimes>,
+    /// When steering and queued inputs were written, by input id.
+    pub inputs_written: BTreeMap<String, i64>,
     /// History position of the event being replayed; live hints use it for
     /// turn ids while it is set.
     pub seq_hint: Option<i64>,
@@ -122,7 +151,8 @@ pub(crate) struct Store {
 }
 
 fn push_unique(list: &mut Vec<String>, id: &str) {
-    if !list.iter().any(|existing| existing == id) {
+    // From the end: a load changes one turn after the other.
+    if !list.iter().rev().any(|existing| existing == id) {
         list.push(id.to_owned());
     }
 }
@@ -203,6 +233,7 @@ impl Store {
             TurnState {
                 revision: self.rev,
                 keys: Vec::new(),
+                run: self.runs.get(&id).copied().unwrap_or_default(),
             },
         );
         if Self::is_pending(&id) {
@@ -231,7 +262,7 @@ impl Store {
         let run = self.update_run.clone().or_else(|| self.active_run.clone());
         let target = match (&hint, run) {
             (TurnHint::Pending(_), _) => self.fallback_turn_id(&hint),
-            (_, Some(run)) => format!("run-{run}"),
+            (_, Some(run)) => run_turn(&run),
             (_, None) => match self.last_run_turn() {
                 Some(last) if !opens_turn => last.clone(),
                 _ => self.fallback_turn_id(&hint),
@@ -249,6 +280,10 @@ impl Store {
             turn.keys.push(key);
         }
         self.by_entry.insert(id.clone(), key);
+        let at_ms = match kind {
+            EntryKind::UserMessage(_) | EntryKind::AssistantMessage(_) => self.now_ms,
+            _ => None,
+        };
         self.items.insert(
             key,
             Slot {
@@ -256,6 +291,8 @@ impl Store {
                 entry: Entry {
                     id,
                     revision: self.rev,
+                    at_ms,
+                    read_at_ms: None,
                     kind,
                 },
             },
@@ -281,6 +318,69 @@ impl Store {
         true
     }
 
+    /// Change the times of an entry in place. They are not content: the
+    /// entry keeps its revision, its turn is reported as updated.
+    pub(crate) fn change_times(&mut self, key: i64, change: impl FnOnce(&mut Entry)) {
+        let Some(slot) = self.items.get_mut(&key) else {
+            return;
+        };
+        let before = (slot.entry.at_ms, slot.entry.read_at_ms);
+        change(&mut slot.entry);
+        if before != (slot.entry.at_ms, slot.entry.read_at_ms) {
+            push_unique(&mut self.updated, &slot.turn);
+        }
+    }
+
+    /// The entry `key` grew or was completed by the input being applied.
+    pub(crate) fn touch(&mut self, key: i64) {
+        if let Some(now) = self.now_ms {
+            self.change_times(key, |entry| entry.at_ms = Some(now));
+        }
+    }
+
+    /// [`Self::change_times`] of the newest user message of `turn`.
+    pub(crate) fn change_last_user_message(&mut self, turn: &str, change: impl FnOnce(&mut Entry)) {
+        let newest = self.user_messages(turn).next_back();
+        if let Some(key) = newest {
+            self.change_times(key, change);
+        }
+    }
+
+    pub(crate) fn has_user_message(&self, turn: &str) -> bool {
+        self.user_messages(turn).next().is_some()
+    }
+
+    fn user_messages(&self, turn: &str) -> impl DoubleEndedIterator<Item = i64> {
+        let keys = self.turns.get(turn).map_or(&[][..], |turn| &turn.keys);
+        keys.iter()
+            .copied()
+            .filter(|key| matches!(self.kind(*key), Some(EntryKind::UserMessage(_))))
+    }
+
+    /// Run `run_id` started; the first time known stays.
+    pub(crate) fn run_started(&mut self, run_id: &str, at_ms: Option<i64>) {
+        self.change_run(run_id, |run| run.started_ms = run.started_ms.or(at_ms));
+    }
+
+    /// Run `run_id` ended.
+    pub(crate) fn run_ended(&mut self, run_id: &str, at_ms: Option<i64>) {
+        self.change_run(run_id, |run| run.ended_ms = at_ms);
+    }
+
+    /// Change what is known about run `run_id`, before or after its turn
+    /// opens; an open turn whose times changed is reported as updated.
+    pub(crate) fn change_run(&mut self, run_id: &str, change: impl FnOnce(&mut RunTimes)) {
+        let id = run_turn(run_id);
+        let run = self.runs.entry(id.clone()).or_default();
+        change(run);
+        if let Some(turn) = self.turns.get_mut(&id)
+            && turn.run != *run
+        {
+            turn.run = *run;
+            push_unique(&mut self.updated, &id);
+        }
+    }
+
     pub(crate) fn kind(&self, key: i64) -> Option<&EntryKind> {
         self.items.get(&key).map(|slot| &slot.entry.kind)
     }
@@ -288,6 +388,11 @@ impl Store {
     /// Id of the turn that holds the entry stored under `key`.
     pub(crate) fn turn_of(&self, key: i64) -> Option<&str> {
         self.items.get(&key).map(|slot| slot.turn.as_str())
+    }
+
+    /// Time of the entry stored under `key`.
+    pub(crate) fn entry_at_ms(&self, key: i64) -> Option<i64> {
+        self.items.get(&key)?.entry.at_ms
     }
 
     /// Id of the entry stored under `key`.
@@ -366,6 +471,7 @@ impl Store {
             revision: state.revision,
             keys: &state.keys,
             items: &self.items,
+            run: state.run,
         })
     }
 
@@ -381,6 +487,8 @@ impl Store {
         Some(Turn {
             id: turn.id().to_owned(),
             revision: turn.revision(),
+            started_at_ms: turn.started_at_ms(),
+            ended_at_ms: turn.ended_at_ms(),
             entries: turn.entries().cloned().collect(),
         })
     }
@@ -420,6 +528,12 @@ impl Store {
             std::mem::take(&mut other.by_entry),
             shift,
         );
+        for (turn, times) in std::mem::take(&mut other.runs) {
+            self.runs.entry(turn).or_insert(times);
+        }
+        for (input, at) in std::mem::take(&mut other.inputs_written) {
+            self.inputs_written.entry(input).or_insert(at);
+        }
         self.rev = self.rev.max(other.rev);
         self.anon = self.anon.max(other.anon);
         for id in other.added {
@@ -430,7 +544,8 @@ impl Store {
     /// Mark this freshly built store as the replacement of one that held
     /// `old`: new ids are added, gone ids removed, and a turn with the same
     /// id keeps its revisions and is not reported when its content (entry ids
-    /// and kinds) is unchanged.
+    /// and kinds) is unchanged. Only its times may then still differ (the
+    /// client's clock was used before): it keeps its revisions and is updated.
     pub(crate) fn finish_rebuild(&mut self, old: &[Turn]) {
         let mut added = Vec::new();
         let mut updated = Vec::new();
@@ -457,6 +572,15 @@ impl Store {
             if !unchanged {
                 updated.push(id.clone());
                 continue;
+            }
+            if self.turn_ref(id).is_some_and(|turn| {
+                turn.started_at_ms() != before.started_at_ms
+                    || turn.ended_at_ms() != before.ended_at_ms
+                    || turn.entries().zip(&before.entries).any(|(entry, old)| {
+                        (entry.at_ms, entry.read_at_ms) != (old.at_ms, old.read_at_ms)
+                    })
+            }) {
+                updated.push(id.clone());
             }
             // Same content: keep the revisions a client may have cached.
             if let Some(state) = self.turns.get_mut(id) {

@@ -263,6 +263,31 @@ impl SessionPane {
         Self::with_density(store, smooth_scroll, Density::Comfortable, window, cx)
     }
 
+    /// Draw the pane again when a new day begins (`14:32` is then
+    /// `yesterday 14:32`) or the machine's time zone changed: looked at once
+    /// a minute, which a machine that slept over midnight needs. One frame;
+    /// no row is measured again.
+    fn follow_the_day(cx: &mut Context<Self>) {
+        use crate::clock::{Clock, to_next_minute};
+        let mut clock = Clock::now(cx);
+        cx.spawn(async move |this, cx| {
+            loop {
+                cx.background_executor().timer(to_next_minute()).await;
+                let alive = this.update(cx, |_, cx| {
+                    let now = Clock::now(cx);
+                    if now != clock {
+                        clock = now;
+                        cx.notify();
+                    }
+                });
+                if alive.is_err() {
+                    return;
+                }
+            }
+        })
+        .detach();
+    }
+
     /// A pane at `density` (the quick panel passes [`Density::Compact`]).
     pub(crate) fn with_density(
         store: Entity<AgentsStore>,
@@ -274,6 +299,7 @@ impl SessionPane {
         let (min_lines, max_lines) = density.composer_lines();
         let composer = ComposerState::new(min_lines, max_lines, window, cx);
         let cards = cx.new(|cx| RequestCards::new(store.clone(), cx));
+        Self::follow_the_day(cx);
         let subs = vec![
             cx.observe(&store, |_, _, cx| cx.notify()),
             cx.observe(&cards, |_, _, cx| cx.notify()),

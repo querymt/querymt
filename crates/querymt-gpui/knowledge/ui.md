@@ -361,6 +361,22 @@ invariant when touching the projection (see [sessions.md](sessions.md)). Markdow
 turn diffs `src/ui/turn_diff.rs`, diffs themselves `src/ui/diff_view.rs`, slash commands
 `src/ui/slash.rs`.
 
+**Times.** `session_view/times.rs` shows when a message was written and an answer finished, in
+room the rows already have: in the strip under a user message (`user_times`; `14:26 · read
+14:28` for steering, `started` for a queued message), beside the icons of a turn's closing row
+(`answer_times`: `RenderCtx::turn_end`'s `finished`, the run's end and length), and, for a text
+without such a line (in the middle of a run, or of an interrupted one), over the end of its
+first line while the pointer is on it (`hover_time`). The list of waiting messages has them too
+(`body.rs`). A missing time shows nothing. `time_label` is the one element for all: dim, one
+line of its own size, the exact date and zone in the tooltip, a click copies it
+(`Clock::plain`) and flashes `copied_badge` under a key of its own (`time:<id>`). It is no
+selectable text, so no selection or copy contains a time.
+- **Not in the signature.** No time makes a row taller, so none is hashed; the words are made
+  from `RenderCtx::clock` (`Clock::now` once a frame) when a visible row is drawn. When only an
+  item's times change, `Transcript::sync` replaces the snapshot without measuring the row.
+- **A new day.** `SessionPane::follow_the_day` compares `Clock` (today and the zone) at the start
+  of each minute and notifies once when it changed. Nothing ticks otherwise.
+
 **Diffs.** The turn changes panel and the expanded edit cards both show the kit's diff
 viewer (`gpui_kit::component::diff`), used only through `src/ui/diff_view.rs`. Patch text is
 built off render by `src/session/patch.rs` (`TurnPatch::build`, with `diffy`): one patch per
@@ -1105,6 +1121,7 @@ Settings > Appearance (font pickers, size inputs, presets).
 | `../src/ui/session_view/transcript.rs` | The virtualized transcript list: `Transcript`, row building and the scroll probe. |
 | `../src/ui/session_view/items.rs` | Item rendering: user messages, agent messages, commands, compaction, failures, attachments, front matter, the turn's diff pill (wrapped in the test-only id `turn-diff-pill` so a film scene can click it). |
 | `../src/ui/session_view/tools.rs` | Tool rows and cards (`render_tool`, `tool_card_frame`, `dock_fill`), with the skill and delegation cards in `tools/skill.rs` and `tools/delegation.rs`. |
+| `../src/ui/session_view/times.rs` | The times in the transcript and the waiting list: `time_label`, `user_times`, `answer_times`, `hover_time`. |
 | `../src/ui/session_view/work.rs` | Work groups and reasoning: `WorkPlan`, `render_work`, `render_block`, `work_header`. |
 | `../src/ui/session_view/chrome.rs` | The title-bar chrome (`session_chrome`: title group with the machine of a remote session, details panel with its peer ID (`remote_machine`), actions menu, plan; the delegates button and the model button are findable by id, `open-delegates` and `s-model`), the MCP and reconnect notices, run labels. |
 | `../src/ui/session_view/composer.rs` | The composer and its options panel, sending, the split send button and its delivery keys, the usage ring; the Options button's wrapper has the test-only id `composer-options-wrap`. |

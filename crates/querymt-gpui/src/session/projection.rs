@@ -26,9 +26,9 @@ use super::commands::{CommandTraits, recognise};
 use super::overlay::{Notice, Overlay};
 use super::worktree_reply::WorktreeReply;
 use super::{
-    CommandState, Compaction, CompactionStatus, ContentFetch, Diff, Item, ItemKind, PendingInput,
-    PlanEntry, Thought, ToolCall, ToolImage, UndoFrame, UserCommand, WorkEntry, content_text,
-    diff_stats, prompt_parts, synthesized_diffs,
+    CommandState, Compaction, CompactionStatus, ContentFetch, Diff, Finished, Item, ItemKind,
+    ItemTimes, PendingInput, PlanEntry, Taken, Thought, ToolCall, ToolImage, UndoFrame,
+    UserCommand, WorkEntry, content_text, diff_stats, prompt_parts, synthesized_diffs,
 };
 use crate::usage::{Accounting, Breakdown, TokenUsage};
 
@@ -38,6 +38,19 @@ pub struct TurnSlice {
     pub id: String,
     pub revision: u64,
     pub len: usize,
+    /// When the turn ended, read here once: every frame asks for all turns.
+    pub finished: Option<Finished>,
+}
+
+/// The end and length of `turn`, once it ended.
+fn finished(turn: TurnRef<'_>) -> Option<Finished> {
+    let at = turn.ended_at_ms()?;
+    // Two clocks can disagree: no length then.
+    let took = turn.started_at_ms().map(|start| at - start);
+    Some(Finished {
+        at,
+        took: took.filter(|took| *took >= 0),
+    })
 }
 
 /// The header fields the UI reads, mapped from `SessionHeader` (design D2).
@@ -271,9 +284,10 @@ impl Projection {
             );
             let start: usize = self.lead + self.slices[..at].iter().map(|s| s.len).sum::<usize>();
             let old = self.slices[at].len;
-            let revision = turn.revision();
+            let (revision, finished) = (turn.revision(), finished(turn));
             self.slices[at].len = rows.len();
             self.slices[at].revision = revision;
+            self.slices[at].finished = finished;
             self.items.splice(start..start + old, rows);
             self.rebuilt_turns += 1;
         }
@@ -341,6 +355,7 @@ impl Projection {
                 id: id.clone(),
                 revision: turn.revision(),
                 len: rows.len(),
+                finished: finished(turn),
             });
             self.items.extend(rows);
         }
@@ -530,6 +545,7 @@ fn notice_item(notice: &Notice) -> Item {
     Item {
         key: notice.key.clone(),
         rev: 1,
+        times: ItemTimes::default(),
         kind: ItemKind::Notice {
             text: notice.text.clone(),
             error: notice.error,
@@ -622,6 +638,7 @@ fn project_turn(
 ) -> Vec<Item> {
     let mut rows = Vec::new();
     let mut work = WorkGroup::default();
+    let mut prompted = false;
     for entry in ordered_entries(turn) {
         match &entry.kind {
             EntryKind::UserMessage(message) => {
@@ -649,9 +666,20 @@ fn project_turn(
                     ),
                     None => (text, None),
                 };
+                // The message that opens a turn after waiting was queued,
+                // any later one steered the run.
+                let opens = !std::mem::replace(&mut prompted, true);
+                let taken = entry.read_at_ms.map(|at| match opens {
+                    true => Taken::Started(at),
+                    false => Taken::Read(at),
+                });
                 rows.push(Item {
                     key: entry.id.clone(),
                     rev: entry.revision,
+                    times: ItemTimes {
+                        at: entry.at_ms,
+                        taken,
+                    },
                     kind: ItemKind::User {
                         text,
                         attachments,
@@ -667,6 +695,7 @@ fn project_turn(
                         Some((id, failure)) => rows.push(Item {
                             key: format!("failure-{}", entry.id),
                             rev: entry.revision,
+                            times: ItemTimes::default(),
                             kind: ItemKind::Failure {
                                 client_prompt_id: id.to_owned(),
                                 failure: failure.clone(),
@@ -676,6 +705,7 @@ fn project_turn(
                         None => rows.push(Item {
                             key: format!("notice-{}", entry.id),
                             rev: entry.revision,
+                            times: ItemTimes::default(),
                             kind: ItemKind::Notice {
                                 text: message
                                     .error
@@ -693,6 +723,10 @@ fn project_turn(
                 rows.push(Item {
                     key: entry.id.clone(),
                     rev: entry.revision,
+                    times: ItemTimes {
+                        at: entry.at_ms,
+                        taken: None,
+                    },
                     kind: ItemKind::Agent {
                         text: message.text.clone(),
                     },
@@ -724,6 +758,7 @@ fn project_turn(
                 rows.push(Item {
                     key: entry.id.clone(),
                     rev: entry.revision,
+                    times: ItemTimes::default(),
                     kind: ItemKind::Compaction(Box::new(compaction_row(
                         compaction,
                         cache.interrupted.get(&entry.id) == Some(&entry.revision),
@@ -748,6 +783,7 @@ fn project_turn(
                 rows.push(Item {
                     key: entry.id.clone(),
                     rev: entry.revision,
+                    times: ItemTimes::default(),
                     kind: ItemKind::Command {
                         name: reply.slash_command.name.clone(),
                         arguments: reply.slash_command.arguments.clone(),
@@ -794,6 +830,7 @@ impl WorkGroup {
         rows.push(Item {
             key,
             rev: std::mem::take(&mut self.rev),
+            times: ItemTimes::default(),
             kind: ItemKind::Work(std::mem::take(&mut self.entries)),
         });
     }
@@ -980,6 +1017,7 @@ fn pending_command_row(
     Some(Item {
         key: entry.id.clone(),
         rev: entry.revision,
+        times: ItemTimes::default(),
         kind: ItemKind::Command {
             name: command.name.trim_start_matches('/').to_owned(),
             arguments: rest[word.len()..].trim().to_owned(),
@@ -1139,6 +1177,7 @@ fn map_header(header: &SessionHeader) -> HeaderFields {
                     .filter(|b| b.get("type").and_then(Value::as_str) != Some("text"))
                     .count(),
                 discard_pending: false,
+                at: (i.created_at > 0).then_some(i.created_at),
             })
             .collect(),
     }
@@ -2248,6 +2287,7 @@ mod tests {
 
     fn input_note(id: &str, state: &str) -> SessionInput {
         SessionInput::InputState {
+            at_ms: 0,
             notification: serde_json::from_value(json!({
                 "version": 1, "session_id": "s1", "input_id": id,
                 "delivery": "queue", "state": state
@@ -2264,6 +2304,7 @@ mod tests {
             text: text.into(),
             attachments: 0,
             discard_pending: false,
+            at: None,
         }
     }
 

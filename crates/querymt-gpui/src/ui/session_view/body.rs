@@ -1,4 +1,5 @@
 use super::*;
+use crate::clock::Clock;
 
 impl SessionPane {
     /// The per-frame render context the transcript rows are built from.
@@ -52,15 +53,18 @@ impl SessionPane {
             last_turn_start: view.last_turn_start(),
             last_ix: view.items.len().saturating_sub(1),
             turn_end,
+            clock: Clock::now(cx),
             copied: self.items.copied.clone(),
             block_scrolls: self.transcript.block_scrolls.clone(),
             diff_card_h,
             diff_cards: self.items.diff_cards.clone(),
             cwd: view.cwd.clone(),
             turn_user,
-            undo_ready: open.supports_undo() && !running && !loading && !view.undo_pending,
-            undoable,
-            redo_target: view.redo_target().map(str::to_owned),
+            undo: Undo {
+                ready: open.supports_undo() && !running && !loading && !view.undo_pending,
+                targets: undoable,
+                redo: view.redo_target().map(str::to_owned),
+            },
             fork_points,
             diff_open,
             reverted_from,
@@ -445,6 +449,7 @@ impl SessionPane {
         cx: &mut Context<Self>,
     ) -> Option<Stateful<Div>> {
         (waiting_open && !pending_inputs.is_empty()).then(|| {
+            let (clock, weak) = (Clock::now(cx), cx.entity().downgrade());
             let rows = pending_inputs.iter().map(|input| {
                 let queue =
                     Delivery::from_input_state_name(&input.delivery) == Some(Delivery::Queue);
@@ -548,6 +553,20 @@ impl SessionPane {
                                 input.text.clone()
                             }),
                     )
+                    .children(input.at.map(|at| {
+                        let shown = (&clock, self.items.copied.as_deref());
+                        let words = ("Sent", clock.short(at));
+                        h_flex()
+                            .flex_none()
+                            .h(kit::rpx(20.))
+                            .child(times::time_label(
+                                &input.input_id,
+                                words,
+                                at,
+                                shown,
+                                (&weak, &p),
+                            ))
+                    }))
                     .children(copy)
                     .when(removable, |el| {
                         let selector = format!("waiting-rm-{id}");

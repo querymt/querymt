@@ -206,6 +206,17 @@ pub struct Entry {
     pub id: String,
     #[typeshare(serialized_as = "number")]
     pub revision: u64,
+    /// When a user message was written, or when the text of an assistant
+    /// message was complete: milliseconds since the epoch, whole seconds.
+    /// `None` when no input said so, and for the other kinds.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[typeshare(serialized_as = "Option<number>")]
+    pub at_ms: Option<i64>,
+    /// When the agent took a user message that waited for it: steering, or
+    /// the queued input that started the turn.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[typeshare(serialized_as = "Option<number>")]
+    pub read_at_ms: Option<i64>,
     pub kind: EntryKind,
 }
 
@@ -218,5 +229,15 @@ pub struct Turn {
     /// Grows whenever any entry of the turn changes.
     #[typeshare(serialized_as = "number")]
     pub revision: u64,
+    /// When the turn started, as [`Entry::at_ms`]: its run's start, else its
+    /// first user message.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[typeshare(serialized_as = "Option<number>")]
+    pub started_at_ms: Option<i64>,
+    /// When the turn ended: its run's end; without a known run its last
+    /// assistant message. `None` for a run that was interrupted.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[typeshare(serialized_as = "Option<number>")]
+    pub ended_at_ms: Option<i64>,
     pub entries: Vec<Entry>,
 }

@@ -15774,6 +15774,7 @@ dependencies = [
  "gpui_platform_apple",
  "iana-time-zone",
  "interprocess",
+ "jiff 0.2.38",
  "js-sys",
  "keyring-core",
  "ksni",
