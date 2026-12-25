@@ -39,6 +39,7 @@ fn input(id: &str, steer: bool, text: &str) -> PendingInput {
         text: text.into(),
         attachments: 0,
         discard_pending: false,
+        at: None,
     }
 }
 

@@ -1000,3 +1000,88 @@ fn reload_of_a_detached_session_keeps_the_controls() {
         "the option list keeps its entries"
     );
 }
+
+/// The last row's times, after a live message of the agent's with `id`.
+fn told(v: &mut SessionView, id: &str) -> super::ItemTimes {
+    v.apply(
+        &json!({ "sessionUpdate": "agent_message_chunk", "messageId": id,
+        "content": { "type": "text", "text": "x" } }),
+    );
+    v.items.last().expect("the message").times
+}
+
+/// An agent without snapshots replays the conversation while the load is
+/// open: when that arrives is not when it was said.
+#[test]
+fn a_conversation_replayed_by_a_load_has_no_times() {
+    let mut v = view();
+    v.loading = true;
+    assert_eq!(told(&mut v, "old").at, None);
+    v.load(json!({}));
+    v.loading = false;
+    assert!(told(&mut v, "new").at.is_some());
+}
+
+/// Steered and queued messages: written when they were sent, taken when the
+/// agent says so; the live notices carry no time, the view remembers.
+#[test]
+fn waiting_messages_keep_when_they_were_written() {
+    let mut v = view();
+    let state = |v: &mut SessionView, id: &str, delivery: &str, state: &str, run: &str| {
+        v.queue_input_state(&json!({ "version": 1, "session_id": "s1", "input_id": id,
+            "delivery": delivery, "state": state, "run_id": run }));
+        v.flush();
+    };
+    let user = |v: &mut SessionView, id: &str| {
+        v.apply(
+            &json!({ "sessionUpdate": "user_message_chunk", "messageId": id,
+            "content": { "type": "text", "text": id } }),
+        );
+        v.items.last().expect("the message").clone()
+    };
+    let run = |v: &mut SessionView, state: &str, run: &str, at: i64| {
+        v.state_update(
+            &json!({ "sessionId": "s1", "state": state, "runId": run, "atMs": at * 1000 }),
+        );
+    };
+    run(&mut v, "running", "r1", 1_000);
+    assert_eq!(user(&mut v, "u1").times.at, Some(1_000_000));
+    // Shown while it is sent, before the agent answers.
+    v.add_pending_input(super::PendingInput {
+        input_id: "mine".into(),
+        state: "sending".into(),
+        at: Some(7_000),
+        ..Default::default()
+    });
+    assert_eq!(v.pending_inputs[0].at, Some(7_000));
+    state(&mut v, "steer", "steer", "accepted", "r1");
+    state(&mut v, "queue", "queue", "queued", "r1");
+    let written: Vec<_> = v.pending_inputs.iter().map(|i| i.at.is_some()).collect();
+    assert_eq!(written, [true, true, true]);
+    let steered = user(&mut v, "u2");
+    state(&mut v, "steer", "steer", "applied", "r1");
+    let taken = |v: &SessionView, key: &str| {
+        let item = v.items.iter().find(|i| i.key == key).expect("the row");
+        assert!(item.times.at.is_some(), "{key}");
+        item.times.taken
+    };
+    let read = steered.times.at.map(super::Taken::Read);
+    assert_eq!(taken(&v, &steered.key), read);
+    run(&mut v, "idle", "r1", 1_060);
+    run(&mut v, "running", "r2", 1_061);
+    state(&mut v, "queue", "queue", "started", "r2");
+    let queued = user(&mut v, "u3");
+    assert!(matches!(
+        taken(&v, &queued.key),
+        Some(super::Taken::Started(_))
+    ));
+    // The answer's end and length come from the host.
+    told(&mut v, "a3");
+    run(&mut v, "idle", "r2", 1_100);
+    let ends = v.turn_ends();
+    let end = ends
+        .values()
+        .filter_map(|end| end.finished)
+        .max_by_key(|f| f.at);
+    assert_eq!(end.map(|f| (f.at, f.took)), Some((1_100_000, Some(39_000))));
+}

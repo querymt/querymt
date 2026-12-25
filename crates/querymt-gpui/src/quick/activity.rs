@@ -588,6 +588,7 @@ mod tests {
         let key = SessionKey::new("agent", "s");
         let mut view = SessionView::new("agent", "s", "/w", "S");
         view.items.push(crate::session::Item {
+            times: Default::default(),
             key: "c1".into(),
             rev: 1,
             kind: ItemKind::Command {

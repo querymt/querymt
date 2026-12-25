@@ -401,6 +401,7 @@ fn waiting_messages_offer_copy(cx: &mut gpui_kit::TestAppContext) {
         text: text.into(),
         attachments,
         discard_pending: false,
+        at: None,
     };
     let long = "check the docs\nthen the tests";
     view.add_pending_input(input("q", "queue", "queued", long, 0));
@@ -493,6 +494,7 @@ fn waiting_messages_keep_their_height(cx: &mut gpui_kit::TestAppContext) {
             text: "one\ntwo\nthree".into(),
             attachments: 0,
             discard_pending: false,
+            at: None,
         });
     }
     cx.update(|cx| {
@@ -533,6 +535,7 @@ fn accepted_steering_has_remove_when_the_agent_withdraws_it(cx: &mut gpui_kit::T
             text: "go faster".into(),
             attachments: 0,
             discard_pending: false,
+            at: None,
         });
     }
     cx.update(|cx| {
@@ -739,15 +742,14 @@ fn agent_reply(
         last_turn_start: 0,
         last_ix: 0,
         turn_end: HashMap::new(),
+        clock: crate::clock::Clock::now(cx),
         copied: None,
         block_scrolls: Default::default(),
         diff_cards: Default::default(),
         diff_card_h: Default::default(),
         cwd: String::new(),
         turn_user: HashMap::new(),
-        undo_ready: false,
-        undoable: HashSet::new(),
-        redo_target: None,
+        undo: Default::default(),
         fork_points: HashSet::new(),
         diff_open: None,
         reverted_from: None,
