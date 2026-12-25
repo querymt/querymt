@@ -215,7 +215,7 @@ fn read_ram_gb() -> Option<f64> {
     let mut system = sysinfo::System::new();
     system.refresh_memory();
     let total = system.total_memory();
-    (total > 0).then(|| total as f64 / GIB)
+    (total > 0).then_some(total as f64 / GIB)
 }
 
 /// Free space, in bytes, on the volume that holds `path` (or its nearest existing parent).

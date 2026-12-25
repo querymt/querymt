@@ -69,8 +69,6 @@ macro_rules! served {
 
         async fn $serve(_: &$ext, cx: CallCx<'_>, params: RawParams) -> Result<RawReply, Error> {
             let $h = cx.runtime();
-            #[expect(clippy::allow_attributes, reason = "fires in some build configs only")]
-            #[allow(unused_variables, reason = "unused in some build configs")]
             let $req = params.into_request($name);
             $call.await.map(RawReply::from)
         }
@@ -167,7 +165,7 @@ served!(
     Capabilities,
     "querymt/capabilities",
     serve_capabilities,
-    |h, req| Core::handle_ext_capabilities(h)
+    |h, _req| Core::handle_ext_capabilities(h)
 );
 
 impl Extension for Core {

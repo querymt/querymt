@@ -218,6 +218,129 @@ impl TurnMiddleware for LimitsTurn {
     }
 }
 
+/// Factory for creating LimitsMiddleware from config
+pub(crate) struct LimitsFactory;
+
+/// Configuration structure for LimitsMiddleware
+///
+/// # TOML Example
+///
+/// ```toml
+/// [[middleware]]
+/// type = "limits"
+/// max_steps = 100    # Total LLM API calls (including tool use)
+/// max_turns = 20     # User/Assistant message pairs
+/// max_price_usd = 1.0
+///
+/// # Optional manual budget rates (USD per million tokens). Valued separately
+/// # from reported API spend; unset cache rates stay unset (never defaulted to
+/// # the input rate), so used-but-unpriced cache categories are partial.
+/// input_cost_per_million = 3.0
+/// output_cost_per_million = 15.0
+/// cache_read_cost_per_million = 0.3
+/// cache_write_cost_per_million = 3.75
+/// cache_write_1h_cost_per_million = 6.0
+/// ```
+#[derive(Debug, Deserialize)]
+#[serde(default)]
+struct LimitsFactoryConfig {
+    enabled: bool,
+    /// Maximum number of LLM calls (including tool invocations)
+    max_steps: Option<usize>,
+    /// Maximum number of user/assistant conversation turns
+    max_turns: Option<usize>,
+    /// Maximum total cost in USD
+    max_price_usd: Option<f64>,
+    input_cost_per_million: Option<f64>,
+    output_cost_per_million: Option<f64>,
+    cache_read_cost_per_million: Option<f64>,
+    cache_write_cost_per_million: Option<f64>,
+    cache_write_1h_cost_per_million: Option<f64>,
+}
+
+impl LimitsFactoryConfig {
+    fn has_manual_rates(&self) -> bool {
+        [
+            self.input_cost_per_million,
+            self.output_cost_per_million,
+            self.cache_read_cost_per_million,
+            self.cache_write_cost_per_million,
+            self.cache_write_1h_cost_per_million,
+        ]
+        .iter()
+        .any(Option::is_some)
+    }
+}
+
+impl Default for LimitsFactoryConfig {
+    fn default() -> Self {
+        Self {
+            enabled: true,
+            max_steps: None,
+            max_turns: None,
+            max_price_usd: None,
+            input_cost_per_million: None,
+            output_cost_per_million: None,
+            cache_read_cost_per_million: None,
+            cache_write_cost_per_million: None,
+            cache_write_1h_cost_per_million: None,
+        }
+    }
+}
+
+impl MiddlewareFactory for LimitsFactory {
+    fn type_name(&self) -> &'static str {
+        "limits"
+    }
+
+    fn create(
+        &self,
+        config: &serde_json::Value,
+        _cx: &querymt_agent_kernel::middleware::factory::FactoryCx<'_>,
+    ) -> anyhow::Result<Option<Arc<dyn Middleware>>> {
+        let cfg: LimitsFactoryConfig = serde_json::from_value(config.clone())?;
+
+        if !cfg.enabled {
+            return Ok(None);
+        }
+
+        let mut limits_config = LimitsConfig::default();
+
+        if let Some(max_steps) = cfg.max_steps {
+            limits_config = limits_config.max_steps(max_steps);
+        }
+
+        if let Some(max_turns) = cfg.max_turns {
+            limits_config = limits_config.max_turns(max_turns);
+        }
+
+        if let Some(max_price_usd) = cfg.max_price_usd {
+            limits_config = limits_config.max_price_usd(max_price_usd);
+        }
+
+        if cfg.has_manual_rates() {
+            let mut source = ModelInfoSource::manual().cache_pricing(
+                cfg.cache_read_cost_per_million,
+                cfg.cache_write_cost_per_million,
+                cfg.cache_write_1h_cost_per_million,
+            );
+            if let ModelInfoSource::Manual {
+                ref mut input_cost_per_million,
+                ref mut output_cost_per_million,
+                ..
+            } = source
+            {
+                *input_cost_per_million = cfg.input_cost_per_million;
+                *output_cost_per_million = cfg.output_cost_per_million;
+            }
+            limits_config = limits_config.model_info_source(source);
+        }
+
+        // Invalid (negative / non-finite) manual rates fail validation.
+        Ok(Some(Arc::new(LimitsMiddleware::try_new(limits_config)?)))
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -399,128 +522,5 @@ mod tests {
             .unwrap();
 
         assert!(matches!(result, Step::Continue(Stage::BeforeRequest)));
-    }
-}
-
-/// Factory for creating LimitsMiddleware from config
-pub(crate) struct LimitsFactory;
-
-/// Configuration structure for LimitsMiddleware
-///
-/// # TOML Example
-///
-/// ```toml
-/// [[middleware]]
-/// type = "limits"
-/// max_steps = 100    # Total LLM API calls (including tool use)
-/// max_turns = 20     # User/Assistant message pairs
-/// max_price_usd = 1.0
-///
-/// # Optional manual budget rates (USD per million tokens). Valued separately
-/// # from reported API spend; unset cache rates stay unset (never defaulted to
-/// # the input rate), so used-but-unpriced cache categories are partial.
-/// input_cost_per_million = 3.0
-/// output_cost_per_million = 15.0
-/// cache_read_cost_per_million = 0.3
-/// cache_write_cost_per_million = 3.75
-/// cache_write_1h_cost_per_million = 6.0
-/// ```
-#[derive(Debug, Deserialize)]
-#[serde(default)]
-struct LimitsFactoryConfig {
-    enabled: bool,
-    /// Maximum number of LLM calls (including tool invocations)
-    max_steps: Option<usize>,
-    /// Maximum number of user/assistant conversation turns
-    max_turns: Option<usize>,
-    /// Maximum total cost in USD
-    max_price_usd: Option<f64>,
-    input_cost_per_million: Option<f64>,
-    output_cost_per_million: Option<f64>,
-    cache_read_cost_per_million: Option<f64>,
-    cache_write_cost_per_million: Option<f64>,
-    cache_write_1h_cost_per_million: Option<f64>,
-}
-
-impl LimitsFactoryConfig {
-    fn has_manual_rates(&self) -> bool {
-        [
-            self.input_cost_per_million,
-            self.output_cost_per_million,
-            self.cache_read_cost_per_million,
-            self.cache_write_cost_per_million,
-            self.cache_write_1h_cost_per_million,
-        ]
-        .iter()
-        .any(Option::is_some)
-    }
-}
-
-impl Default for LimitsFactoryConfig {
-    fn default() -> Self {
-        Self {
-            enabled: true,
-            max_steps: None,
-            max_turns: None,
-            max_price_usd: None,
-            input_cost_per_million: None,
-            output_cost_per_million: None,
-            cache_read_cost_per_million: None,
-            cache_write_cost_per_million: None,
-            cache_write_1h_cost_per_million: None,
-        }
-    }
-}
-
-impl MiddlewareFactory for LimitsFactory {
-    fn type_name(&self) -> &'static str {
-        "limits"
-    }
-
-    fn create(
-        &self,
-        config: &serde_json::Value,
-        _cx: &querymt_agent_kernel::middleware::factory::FactoryCx<'_>,
-    ) -> anyhow::Result<Option<Arc<dyn Middleware>>> {
-        let cfg: LimitsFactoryConfig = serde_json::from_value(config.clone())?;
-
-        if !cfg.enabled {
-            return Ok(None);
-        }
-
-        let mut limits_config = LimitsConfig::default();
-
-        if let Some(max_steps) = cfg.max_steps {
-            limits_config = limits_config.max_steps(max_steps);
-        }
-
-        if let Some(max_turns) = cfg.max_turns {
-            limits_config = limits_config.max_turns(max_turns);
-        }
-
-        if let Some(max_price_usd) = cfg.max_price_usd {
-            limits_config = limits_config.max_price_usd(max_price_usd);
-        }
-
-        if cfg.has_manual_rates() {
-            let mut source = ModelInfoSource::manual().cache_pricing(
-                cfg.cache_read_cost_per_million,
-                cfg.cache_write_cost_per_million,
-                cfg.cache_write_1h_cost_per_million,
-            );
-            if let ModelInfoSource::Manual {
-                ref mut input_cost_per_million,
-                ref mut output_cost_per_million,
-                ..
-            } = source
-            {
-                *input_cost_per_million = cfg.input_cost_per_million;
-                *output_cost_per_million = cfg.output_cost_per_million;
-            }
-            limits_config = limits_config.model_info_source(source);
-        }
-
-        // Invalid (negative / non-finite) manual rates fail validation.
-        Ok(Some(Arc::new(LimitsMiddleware::try_new(limits_config)?)))
     }
 }
