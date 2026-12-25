@@ -886,6 +886,11 @@
 
 ### Fixed
 
+- **A delegate receives its planning context.** When a delegation summary was
+  configured, the summary was refused with a logged warning ("session LLM config
+  must be changed through session control") because the delegate's reasoning
+  effort had been set first, and the delegate ran without it. It is now part of
+  the system prompt of every mode of the delegate.
 - **Delegations left running by an exited process are closed.** When a local
   parent session is loaded, a `requested` or `running` delegation that no live
   process runs (this process does not execute it, and no live process holds its

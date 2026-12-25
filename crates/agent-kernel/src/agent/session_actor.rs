@@ -71,6 +71,7 @@ enum ControlTransitionIntent {
         params: Box<querymt::LLMParams>,
     },
     ReasoningEffort(Option<ReasoningEffort>),
+    PlanningContext(String),
 }
 
 const ATTACHMENTS_PLACEHOLDER: &str = "(attachments included)";
@@ -1429,7 +1430,22 @@ impl SessionActor {
                 .await
             }
             ControlTransitionIntent::ReasoningEffort(effort) => {
-                self.commit_reasoning_effort(previous, *effort).await
+                let mut proposed = previous.clone();
+                proposed.reasoning_effort = *effort;
+                self.commit_config_edit(previous, proposed, |params| {
+                    params.reasoning_effort = *effort;
+                })
+                .await
+            }
+            ControlTransitionIntent::PlanningContext(summary) => {
+                let default_system = self.config.provider.initial_config().system.clone();
+                self.commit_config_edit(previous.clone(), previous, |params| {
+                    if params.system.is_empty() {
+                        params.system.clone_from(&default_system);
+                    }
+                    params.system.push(summary.clone().into());
+                })
+                .await
             }
         }
     }
@@ -1622,14 +1638,15 @@ impl SessionActor {
             .await
     }
 
-    async fn commit_reasoning_effort(
+    /// Commit `proposed` with `edit` applied to the configuration of every
+    /// mode's binding.
+    async fn commit_config_edit(
         &mut self,
         previous: SessionControlState,
-        effort: Option<ReasoningEffort>,
+        mut proposed: SessionControlState,
+        edit: impl Fn(&mut querymt::LLMParams) + Send + Sync,
     ) -> Result<SessionControlTransition, AgentError> {
         let store = self.config.provider.history_store();
-        let mut proposed = previous.clone();
-        proposed.reasoning_effort = effort;
         let mut mode_models = previous.mode_models.clone();
         mode_models
             .entry(previous.active_mode.as_str().to_string())
@@ -1652,7 +1669,7 @@ impl SessionActor {
                 .unwrap_or_default()
                 .provider(&current.provider)
                 .model(&current.model);
-            params.reasoning_effort = effort;
+            edit(&mut params);
             let config = store.create_or_get_llm_config(&params).await?;
             let mut binding = binding.clone();
             binding.llm_config_id = config.id;
@@ -2287,55 +2304,11 @@ impl Message<crate::agent::messages::SetPlanningContext> for SessionActor {
             msg.summary.len()
         );
 
-        // Get current system prompt and append the planning summary
-        let mut system_prompt = self.get_session_system_prompt().await;
-        system_prompt.push(msg.summary.into());
-
-        // Rebuild the LLM config with the updated system prompt
-        let current_config = self
-            .config
-            .provider
-            .history_store()
-            .get_session_llm_config(&self.session_id)
+        // Runs use the session control's configuration, so the summary is
+        // committed there, for every mode.
+        self.rebase_control_once(ControlTransitionIntent::PlanningContext(msg.summary))
             .await
-            .map_err(|e| AgentError::Internal(e.to_string()))?;
-
-        if let Some(current) = current_config {
-            // Reconstruct full LLMParams from the stored config JSON.
-            // This preserves provider-specific custom params (e.g. text_only,
-            // n_ctx, flash_attention for llama_cpp) that are stored via
-            // #[serde(flatten)] on LLMParams.custom.  Previously this built
-            // a fresh LLMParams with only provider/model/system, silently
-            // dropping all custom params — causing delegate sessions to lose
-            // their inference configuration.
-            let mut llm_params = if let Some(ref params_json) = current.params {
-                serde_json::from_value::<querymt::LLMParams>(params_json.clone())
-                    .unwrap_or_default()
-            } else {
-                querymt::LLMParams::new()
-            };
-            // Re-add provider/model (stored in separate columns, stripped from params JSON)
-            llm_params = llm_params.provider(&current.provider).model(&current.model);
-            // Replace system prompt with updated version (original + planning context)
-            llm_params.system = system_prompt;
-
-            let new_config = self
-                .config
-                .provider
-                .history_store()
-                .create_or_get_llm_config(&llm_params)
-                .await
-                .map_err(|e| AgentError::Internal(e.to_string()))?;
-
-            self.config
-                .provider
-                .history_store()
-                .set_session_llm_config(&self.session_id, new_config.id)
-                .await
-                .map_err(|e| AgentError::Internal(e.to_string()))?;
-        }
-
-        Ok(())
+            .map(|_| ())
     }
 }
 

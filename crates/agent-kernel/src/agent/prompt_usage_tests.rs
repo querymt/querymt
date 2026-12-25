@@ -478,3 +478,44 @@ async fn switching_the_model_is_recorded_and_reselecting_it_is_not() {
         "selecting the current model stores nothing"
     );
 }
+
+async fn endpoint(
+    fixture: &UndoTestFixture,
+    session: &str,
+) -> std::sync::Arc<dyn crate::extension::SessionEndpoint> {
+    crate::agent::session_registry::live_session(&fixture.handle.registry, session)
+        .await
+        .expect("live session")
+}
+
+/// A delegate's planning context reaches its runs when its control state
+/// already exists: delegation sets the reasoning effort first.
+#[tokio::test]
+async fn planning_context_reaches_the_run_after_an_effort_change() {
+    let (fixture, session, _provider) = session_with(0, |_| Step::Answer(None)).await;
+    let endpoint = endpoint(&fixture, &session).await;
+    let effort = Some(querymt::chat::ReasoningEffort::High);
+    endpoint.set_reasoning_effort(effort).await.unwrap();
+    endpoint
+        .set_planning_context("<planning-context>the plan</planning-context>".into())
+        .await
+        .unwrap();
+
+    let provider = &fixture.handle.config.provider;
+    let run = provider.with_session(&session).await.unwrap();
+    let params = run.llm_config().unwrap().params.clone().unwrap();
+    assert!(
+        params["system"].to_string().contains("the plan"),
+        "the run's configuration carries the planning context: {params}"
+    );
+    assert_eq!(params["reasoning_effort"], "high", "the effort is kept");
+
+    // Kept by a later effort change too.
+    endpoint.set_reasoning_effort(None).await.unwrap();
+    let run = provider.with_session(&session).await.unwrap();
+    let params = run.llm_config().unwrap().params.clone().unwrap();
+    assert!(
+        params["system"].to_string().contains("the plan"),
+        "{params}"
+    );
+}
