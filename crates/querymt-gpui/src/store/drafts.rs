@@ -23,11 +23,11 @@ impl Draft {
     /// A message that was not delivered comes back, before what was typed
     /// since.
     pub(crate) fn put_back(&mut self, text: String, attachments: Vec<Attachment>) {
-        self.text = match (text.is_empty(), self.text.is_empty()) {
-            (true, _) => return self.attachments.extend(attachments),
-            (_, true) => text,
-            _ => format!("{text}\n\n{}", self.text),
-        };
+        if self.text.is_empty() {
+            self.text = text;
+        } else if !text.is_empty() {
+            self.text = format!("{text}\n\n{}", self.text);
+        }
         self.attachments.splice(0..0, attachments);
     }
 }

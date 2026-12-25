@@ -231,3 +231,22 @@ fn files_of_two_windows_add_up(cx: &mut TestAppContext) {
     render(cx, &other);
     assert_eq!((files(cx, &rig), files(cx, &other)), (2, 2));
 }
+
+/// Returned files come before newer ones, with or without a text.
+#[test]
+fn returned_files_come_first() {
+    let file = |name: &str| {
+        crate::store::Attachment::from_bytes(name.into(), name.into(), "text/plain".into(), b"x")
+    };
+    for text in ["", "returned"] {
+        let mut draft = crate::store::drafts::Draft {
+            text: "typed".into(),
+            attachments: vec![file("newer")],
+            edit: 0,
+        };
+        draft.put_back(text.into(), vec![file("first"), file("second")]);
+        let names: Vec<&str> = draft.attachments.iter().map(|a| a.name.as_str()).collect();
+        assert_eq!(names, ["first", "second", "newer"], "{text:?}");
+        assert!(draft.text.starts_with(text) && draft.text.ends_with("typed"));
+    }
+}
