@@ -596,6 +596,19 @@ fn inputs_during_background_hydration_keep_their_order() {
     assert_eq!(texts(&v), inline, "the inputs follow the load, in order");
 }
 
+/// Decoding the snapshot panicked: the view shows why and is not stuck behind
+/// a load that never ends.
+#[test]
+fn a_failed_hydration_ends_the_load() {
+    let mut v = view();
+    v.loading = true;
+    assert!(v.begin_load(snapshot_response("small_snapshot")).is_ok());
+    agent(&mut v, "live", "m-live-1", "a live chunk");
+    v.fail_load("why".into());
+    assert!(!v.loading && !v.hydrating() && !v.has_queued());
+    assert_eq!(v.error.as_deref(), Some("why"));
+}
+
 fn advertise(v: &mut SessionView, names: &[&str]) {
     let list: Vec<Value> = names
         .iter()

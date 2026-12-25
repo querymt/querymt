@@ -140,7 +140,7 @@ pub fn match_ranges(text: &str, query: &str) -> Vec<Range<usize>> {
 /// Markdown tree: one line per leaf block, inline syntax removed. A corpus
 /// test (`md.rs`) renders fixtures and requires the same match counts.
 pub fn searchable_text(source: &str) -> String {
-    let Ok(root) = markdown::to_mdast(source, &markdown::ParseOptions::gfm()) else {
+    let Some(root) = crate::util::to_mdast(source, &markdown::ParseOptions::gfm()) else {
         return source.to_string();
     };
     let mut out = String::new();
@@ -821,6 +821,13 @@ mod tests {
             match_ranges(&searchable_text("the **retry** loop"), "retry loop").len(),
             1
         );
+    }
+
+    #[test]
+    fn text_the_parser_panics_on_is_searched_as_it_is() {
+        for text in crate::util::PARSER_PANICS {
+            assert_eq!(searchable_text(text), text);
+        }
     }
 
     fn agent(key: &str, rev: u64, text: &str) -> Item {

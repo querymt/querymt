@@ -14,6 +14,10 @@
 // console so `eprintln!` logs stay visible during development.
 #![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
 
+// The Markdown parser panics on some ordinary messages, and the app catches it.
+#[cfg(all(panic = "abort", not(target_family = "wasm")))]
+compile_error!("build QueryMT Desktop with panic = \"unwind\": some messages would close it");
+
 #[cfg(not(target_family = "wasm"))]
 mod agent_lifetime;
 #[cfg(test)]
@@ -21,6 +25,7 @@ mod film;
 mod highlight;
 #[cfg(not(target_family = "wasm"))]
 mod local_agent;
+mod panics;
 mod profile_templates;
 #[cfg(not(target_family = "wasm"))]
 mod quick;
@@ -73,6 +78,7 @@ impl Global for CliArgs {}
 fn main() {
     use clap::Parser as _;
     let args = CliArgs::parse();
+    panics::log_to_file();
     let quick = args.quick;
     let panel_enabled = store::persist::persisted_quick_prefs().enabled;
     // A link goes to the running instance, whether or not the panel is on;

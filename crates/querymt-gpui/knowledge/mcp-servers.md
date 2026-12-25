@@ -100,6 +100,7 @@ Held --new selection--> Pending
 Sending --before the request: turn started or a newer selection--> Pending
 Sending --before the request: inventory loading or its read failed--> Pending (the read's answer pumps again)
 Sending --before the request: idle, another client's servers--> Held
+Sending --the request could not be built (a panic)--> Applied (nothing sent, attached stays)
 Sending --answer (ok or error) or connection lost--> Reconciling
 Reconciling --newest inventory read--> Applied (attached = what the agent reports)
 Reconciling --agent refused, inventory read failed--> Applied (the selection from before)
@@ -125,7 +126,7 @@ selection, and `Held` also has the `held` flag (the test-only `McpPhase` reports
   one goes instead), when the session started a turn meanwhile (pending until idle), when
   the inventory is being read or its last read failed (pending; see the inventory gate
   below), or when it would now remove another client's servers the user did not approve
-  (held).
+  (held). When the build panicked, `fail_unsent` keeps the error and the attached list as it was.
 - `pump_mcp` runs on a selection change, on `OpenSessionEvent::Idle` and `TurnFinished`
   (see [sessions.md](sessions.md)), after a load, and on reconnect (`continue_mcp_agent`
   from `rebind_sessions`). Nothing here sends `replayFrom`.

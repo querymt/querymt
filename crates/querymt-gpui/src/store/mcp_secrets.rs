@@ -236,6 +236,35 @@ pub(crate) mod testing {
         }
     }
 
+    /// A store that panics on every entry.
+    #[derive(Debug)]
+    struct Panicking;
+
+    impl CredentialStoreApi for Panicking {
+        fn vendor(&self) -> String {
+            "Panicking test store".into()
+        }
+        fn id(&self) -> String {
+            "panicking".into()
+        }
+        fn build(
+            &self,
+            _service: &str,
+            _user: &str,
+            _mods: Option<&HashMap<&str, &str>>,
+        ) -> keyring_core::Result<Entry> {
+            panic!("the store panics")
+        }
+        fn as_any(&self) -> &dyn std::any::Any {
+            self
+        }
+    }
+
+    /// Replace the default with a store that panics on every call.
+    pub(crate) fn install_panicking() {
+        keyring_core::set_default_store(Arc::new(Panicking));
+    }
+
     /// Replace the default with a store that fails every call.
     pub(crate) fn install_locked() {
         keyring_core::set_default_store(Arc::new(Locked));

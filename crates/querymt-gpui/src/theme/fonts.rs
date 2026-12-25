@@ -10,6 +10,8 @@ use std::{collections::HashSet, sync::Arc};
 
 use gpui_kit::{App, Global, SharedString, TextSystem, font, px};
 
+use crate::panics::background;
+
 /// The bundled proportional family, the app default for the interface.
 pub const DEFAULT_UI_FAMILY: &str = "IBM Plex Sans";
 /// The bundled monospace family, the app default for code.
@@ -324,12 +326,14 @@ impl FontCatalog {
             let found = match known {
                 Some(found) => found,
                 None => {
-                    let names = {
+                    let list = {
                         let system = system.clone();
-                        cx.background_executor()
-                            .spawn(async move { list_system_families(&system) })
-                            .await
+                        async move { list_system_families(&system) }
                     };
+                    // A failed listing leaves the bundled families.
+                    let names = background(cx.background_executor(), list)
+                        .await
+                        .unwrap_or_default();
                     cx.update(|cx| {
                         let state = Self::state(cx);
                         let found = state
@@ -343,15 +347,14 @@ impl FontCatalog {
                 }
             };
             let families: Vec<SharedString> = found.families().to_vec();
-            let mono = cx
-                .background_executor()
-                .spawn(async move {
-                    families
-                        .into_iter()
-                        .filter(|f| is_monospace(&system, f))
-                        .collect::<HashSet<_>>()
-                })
-                .await;
+            let mono = background(cx.background_executor(), async move {
+                families
+                    .into_iter()
+                    .filter(|f| is_monospace(&system, f))
+                    .collect::<HashSet<_>>()
+            })
+            .await
+            .unwrap_or_default();
             cx.update(|cx| {
                 Self::state(cx).installed = Some(Arc::new(Installed {
                     families: found.families.clone(),

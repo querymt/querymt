@@ -13,6 +13,7 @@ use std::fmt;
 
 use super::mesh_access::{AccessError, sessions_not_shared};
 use super::{AgentsStore, Attachment, DEFAULT_PROFILE, Profile};
+use crate::panics::background;
 use crate::rpc::RpcError;
 
 /// Profile id meaning "the owner's active profile" on a mesh peer.
@@ -870,7 +871,11 @@ impl AgentsStore {
                 }
                 let mut left_out = Vec::new();
                 let servers = if mcp.needs_build() {
-                    let built = cx.background_spawn(async move { mcp.build() }).await;
+                    let built = background(cx.background_executor(), async move { mcp.build() })
+                        .await
+                        .map_err(|why| {
+                            LaunchError::Create(format!("Could not start the session: {why}."))
+                        })?;
                     left_out = built.unavailable;
                     built.servers
                 } else {

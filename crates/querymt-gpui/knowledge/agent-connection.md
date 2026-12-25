@@ -74,7 +74,9 @@ generation, so any connect or disconnect in between makes it moot.
   catalog page or history window is not parsed on the UI thread; `RpcClient::handle_parsed`),
   `Log` (agent stderr), `Note` (transport notes) or `Closed(reason)`. `exit`
   (`Exit`, `None` for a WebSocket) is marked once a local process has exited and been reaped;
-  `has_exited` and `wait(timeout)` read it. Closing the outgoing sender tears the transport
+  `has_exited` and `wait(timeout)` read it. When the thread that reads the peer panics, no `Closed`
+  comes: the channel just ends, and the reader task then `fail`s the agent (the stderr thread
+  holds a weak sender, so it does not keep the channel open). Closing the outgoing sender tears the transport
   down (a local process is then killed and reaped). The native `incoming` queue is bounded
   (`INBOUND_CAPACITY`, 1024): when the UI falls behind, the reader threads wait
   (`send_blocking`), which slows the peer down instead of letting the queue grow. The native
@@ -205,7 +207,10 @@ across hovers.
 `<config_dir>/querymt-gpui/state.json` natively and to `localStorage["querymt-gpui:state"]`
 on the web. Natively `AgentsStore::save` only queues the state: a writer thread
 (`persist::writer`) serializes and writes it, merging saves queued meanwhile (the newest
-wins) and skipping a state the file already holds. `flush_saves` waits for the writes, and
+wins) and skipping a state the file already holds. The state waits in a slot outside the
+thread until it is on disk, so when the thread is gone (a panic) the next save, or
+`flush_saves`, writes it itself; a lock around the write keeps an older state from replacing a
+newer one. `flush_saves` waits for the writes, and
 the app calls it as it quits (`on_app_quit`), before a failed start exits, before the
 new version starts on a restart to update, and when a saved MCP server is reported saved.
 Sets of agent-chosen ids (`merge_sessions`, the older catalog page in `DetailsLoad`) use the
@@ -214,7 +219,8 @@ files still load (tests: `old_prefs_load_with_quick_defaults`). `mcp_servers` ho
 servers without any secret value, and `session_mcp` the server ids attached to each session;
 secrets are in the OS credential store ([mcp-servers.md](mcp-servers.md)).
 `reset_app_data` ("Reset app data" in Settings) also deletes the saved servers and their
-secrets (`forget_mcp_servers`) and sets the usage data choice back to not asked.
+secrets (`forget_mcp_servers`) and the panic log (`panics::delete_log`), and sets the usage data
+choice back to not asked.
 `Prefs::telemetry` is the one field whose missing value is not its serde default: on load
 (`startup_state`), a saved state without it becomes `Some(true)` while a fresh install stays
 `None` (`usage_data::after_load`; [updates.md](updates.md#usage-data)).

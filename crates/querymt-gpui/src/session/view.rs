@@ -387,6 +387,14 @@ impl SessionView {
         self.flush();
     }
 
+    /// The load, hydrated or not, ends with `error` instead.
+    pub fn fail_load(&mut self, error: String) {
+        self.hydrating = false;
+        self.loading = false;
+        self.error = Some(error);
+        self.flush();
+    }
+
     /// One `session/update` notification's params (`sessionId`, `update`).
     pub fn session_update(&mut self, params: &Value) {
         let input = Self::update_input(params);

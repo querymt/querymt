@@ -333,6 +333,21 @@ pub fn split_front_matter(text: &str) -> Option<(FrontMatter, &str)> {
     None
 }
 
+/// Texts the Markdown parser panics on: the shortest, and an ordinary answer.
+#[cfg(test)]
+pub(crate) const PARSER_PANICS: [&str; 2] = [
+    "1. ```\n* a",
+    "1. Add these steps:\n   ```yaml\n- uses: actions/checkout@v4\n- uses: docker/login-action@v3\n   ```\n\n2. Push.",
+];
+
+/// The Markdown tree of `source`, or `None` when it cannot be parsed. The parser
+/// panics on some ordinary lists (wooorm/markdown-rs#299), so that is caught.
+pub fn to_mdast(source: &str, options: &markdown::ParseOptions) -> Option<markdown::mdast::Node> {
+    // Nothing the parser holds outlives the call.
+    let parse = std::panic::AssertUnwindSafe(|| markdown::to_mdast(source, options));
+    std::panic::catch_unwind(parse).ok()?.ok()
+}
+
 /// A session title as one line of text. Agents name a session after its first
 /// prompt, so a title can hold several lines, code fences and other Markdown.
 /// They do not say whether the user typed it: only sure markers go, and what
@@ -363,9 +378,9 @@ pub fn title_line(title: &str) -> String {
         .map(|line| fence_on_own_line(list_item(line, numbered)))
         .collect::<String>();
     let mut text = String::new();
-    match markdown::to_mdast(&source, &options) {
-        Ok(root) => push_title(&root, &source, &mut text),
-        Err(_) => text = source,
+    match to_mdast(&source, &options) {
+        Some(root) => push_title(&root, &source, &mut text),
+        None => text = source,
     }
     // Fences that are left had text on their line, or lost their other half.
     let text = text.replace("```", "\n");
@@ -472,8 +487,8 @@ fn push_title(node: &markdown::mdast::Node, source: &str, out: &mut String) {
 #[cfg(test)]
 mod tests {
     use super::{
-        format_rfc3339, parse_rfc3339_ms, parse_zone_tab, split_front_matter, time_zones,
-        title_line,
+        PARSER_PANICS, format_rfc3339, parse_rfc3339_ms, parse_zone_tab, split_front_matter,
+        time_zones, title_line, to_mdast,
     };
 
     #[test]
@@ -517,6 +532,15 @@ mod tests {
         let secs = (parse_rfc3339_ms(s).unwrap() / 1000.) as i64;
         assert_eq!(format_rfc3339(secs), s);
         assert_eq!(format_rfc3339(951_782_400), "2000-02-29T00:00:00Z");
+    }
+
+    #[test]
+    fn a_panic_of_the_markdown_parser_is_no_tree() {
+        let options = markdown::ParseOptions::gfm();
+        for text in PARSER_PANICS {
+            assert!(to_mdast(text, &options).is_none(), "{text:?}");
+        }
+        assert!(to_mdast("1. a", &options).is_some());
     }
 
     #[test]

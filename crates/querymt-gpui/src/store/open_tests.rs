@@ -1749,6 +1749,50 @@ mod attach_changes {
         assert_eq!(again(cx), None);
     }
 
+    /// Building the request panics, so nothing is sent: what was attached
+    /// stays, also `docs`, which the agent does not report, and the session
+    /// takes the next change.
+    #[gpui_kit::test]
+    fn a_change_that_was_never_sent_keeps_what_was_attached(cx: &mut TestAppContext) {
+        let rig = rig(cx);
+        let before = vec![rig.docs.clone(), rig.search.clone()];
+        cx.update(|cx| {
+            rig.agent.store.update(cx, |s, cx| {
+                s.attach_for_test(&key("s"), before.clone(), cx);
+                // Not cached any more: the build reads it from the store.
+                s.mcp.secrets().remove(&rig.search).expect("removed");
+            })
+        });
+        testing::install_panicking();
+
+        toggle(&rig, cx, &rig.docs);
+        let sent = rig.agent.sent(cx);
+        assert!(of(&sent, "session/resume").is_empty(), "{sent:?}");
+        for read in of(&sent, "_querymt/session/tools") {
+            rig.agent.reply(cx, &read, answer("s", json!([])));
+        }
+        assert_eq!(attached(&rig, cx), before);
+        assert_eq!(phase(&rig, cx), McpPhase::Applied);
+        cx.update(|cx| {
+            let error = rig.agent.store.read(cx).mcp_error(&key("s"));
+            let error = error.expect("the error is shown");
+            assert!(error.text.contains("internal error"), "{error:?}");
+            assert_eq!(error.servers.len(), 1);
+            assert_eq!(error.servers[0].name, "docs");
+        });
+
+        // A newer selection, made while the request is built, goes out.
+        cx.update(|cx| {
+            rig.agent.store.update(cx, |s, cx| {
+                s.toggle_session_mcp(&key("s"), &rig.docs, cx);
+                s.set_session_mcp(&key("s"), vec![rig.docs.clone()], false, cx);
+            })
+        });
+        let resumes = of(&rig.agent.sent(cx), "session/resume");
+        assert_eq!(resumes.len(), 1);
+        assert_eq!(names(&resumes[0]), ["docs"]);
+    }
+
     /// A change waits for the turn; meanwhile another client attaches
     /// `search`. When the turn ends the change would remove it, which the
     /// user never agreed to: it is held instead of sent, until they do.

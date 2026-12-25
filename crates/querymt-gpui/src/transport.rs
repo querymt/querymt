@@ -369,7 +369,9 @@ mod native {
         let _ = in_tx.try_send(Inbound::Note(start_note(&resolved, command_line, pid)));
         let child = crate::agent_lifetime::adopt(child);
 
-        let tx = in_tx.clone();
+        // Weak: the connection ends with the thread that reads stdout.
+        let log_tx = in_tx.downgrade();
+        let tx = in_tx;
         std::thread::spawn(move || {
             for line in BufReader::new(stdout).lines() {
                 match line {
@@ -384,10 +386,11 @@ mod native {
             }
             let _ = tx.send_blocking(Inbound::Closed("Agent process exited.".into()));
         });
-        let tx = in_tx;
         std::thread::spawn(move || {
             for line in BufReader::new(stderr).lines().map_while(Result::ok) {
-                let _ = tx.send_blocking(Inbound::Log(line));
+                if let Some(tx) = log_tx.upgrade() {
+                    let _ = tx.send_blocking(Inbound::Log(line));
+                }
             }
         });
         let exit = Exit::default();

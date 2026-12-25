@@ -13,6 +13,7 @@ use gpui_kit::*;
 use super::mcp_composer::{self, McpHost, McpSection, McpTarget};
 use super::model_picker::Target;
 use super::{Page, QmtApp, kit};
+use crate::panics::background;
 use crate::store::launch::WorktreeMode;
 use crate::store::prefs::LAUNCH_MODES;
 use crate::store::{Attachment, Model};
@@ -296,10 +297,13 @@ pub(super) fn attach_paths<T: AttachmentHost>(
         return;
     }
     cx.spawn(async move |this, cx| {
-        let (loaded, errors) = cx
-            .background_executor()
-            .spawn(async move { read_attachments(paths) })
-            .await;
+        let read = background(cx.background_executor(), async { read_attachments(paths) });
+        let (loaded, errors) = read.await.unwrap_or_else(|reason| {
+            (
+                Vec::new(),
+                vec![format!("Could not read the files: {reason}.")],
+            )
+        });
         let _ = this.update(cx, |this, cx| add_attachments(this, loaded, errors, cx));
     })
     .detach();
