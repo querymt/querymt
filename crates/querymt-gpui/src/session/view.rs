@@ -242,6 +242,16 @@ impl SessionView {
         self.refresh_delegations();
     }
 
+    /// The folder the agent reported for its subagent `child`, if it did.
+    pub(crate) fn subagent_cwd(&self, child: &str) -> Option<String> {
+        let subagents = &self.proj.core.header().subagents;
+        subagents
+            .iter()
+            .find(|s| s.session_id == child)?
+            .cwd
+            .clone()
+    }
+
     /// [`SessionView::delegations`] from the core's subagents, replaced only
     /// when it changed (rows key on it).
     fn refresh_delegations(&mut self) {
@@ -307,6 +317,10 @@ impl SessionView {
     /// What a load needs besides the core's decode: access, modes and the
     /// response's config options.
     fn load_parts(&mut self, response: &Value) -> LoadParts {
+        // Where the session really runs, whatever folder it was opened with.
+        if let Some(cwd) = crate::store::launch::loaded_cwd(response) {
+            self.cwd = cwd;
+        }
         self.access = SessionAccess::parse(response);
         self.remote_link = RemoteLink::parse(response);
         self.apply_modes(response.get("modes"));

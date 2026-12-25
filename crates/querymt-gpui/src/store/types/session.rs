@@ -52,6 +52,18 @@ pub struct Worktree {
 }
 
 impl Worktree {
+    /// `_meta.querymt.sessionWorkspace` of a `session/load` response.
+    pub fn of_load(response: &Value) -> Option<Self> {
+        let workspace = response.pointer("/_meta/querymt/sessionWorkspace")?;
+        let text = |key: &str| Some(workspace.get(key)?.as_str()?.to_owned());
+        Some(Self {
+            branch: text("branch"),
+            checkout_path: text("checkoutPath"),
+            baseline_mode: text("baseline"),
+            ..Self::default()
+        })
+    }
+
     pub fn usable(&self) -> bool {
         self.lifecycle.as_deref().is_none_or(|l| l == "ready")
     }
