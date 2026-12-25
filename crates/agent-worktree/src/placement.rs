@@ -284,38 +284,6 @@ impl WorktreePlacement {
             source_gate: source_binding.as_ref().map(|b| b.mutation_gate.clone()),
         }))
     }
-
-    /// Allocate the fork's own workspace through the same create path as
-    /// fresh sessions and bind the fork session as the single writable owner;
-    /// a failed owner binding is compensated.
-    async fn execute_fork_isolation(
-        &self,
-        plan: ForkWorkspacePlan,
-        fork_session_id: &str,
-    ) -> Result<WorkspaceBinding, Error> {
-        let binding = self
-            .service
-            .allocate_for_fork(&plan.source_cwd, &plan.options, plan.source_gate.as_deref())
-            .await
-            .map_err(|e| worktree_error_to_acp(&e))?;
-        // The message fork point was recorded by the session store and
-        // remains independent of this association.
-        if let Err(err) = self
-            .service
-            .bind_owner(&binding.record.id, fork_session_id)
-            .await
-        {
-            let _ = self
-                .service
-                .mark_owner_binding_failed(
-                    &binding.record.id,
-                    &format!("fork owner binding failed; workspace retained unused: {err}"),
-                )
-                .await;
-            return Err(worktree_error_to_acp(&err));
-        }
-        Ok(binding)
-    }
 }
 
 #[async_trait]
@@ -347,16 +315,20 @@ impl SessionPlacement for WorktreePlacement {
             );
             // Allocation provisions the checkout and records the ready
             // binding durably; the owner association follows (`bind_new`).
-            if let Some(binding) = self
+            if let Some((binding, lease)) = self
                 .service
-                .allocate_for_new_session(source_cwd, &options)
+                .allocate_for_new_session_leased(source_cwd, &options)
                 .await
                 .map_err(|e| worktree_error_to_acp(&e))?
             {
-                return Ok(Some(Placement::of_workspace(
-                    PlacedWorkspace::fresh(binding),
-                    session.requested_cwd,
-                )));
+                let mut placement =
+                    Placement::of_workspace(PlacedWorkspace::fresh(binding), session.requested_cwd);
+                // The allocation lease keeps a collection away from the
+                // unowned checkout until the session's actor holds its own
+                // lease (the kernel drops the placement after creating the
+                // session, DEV-18).
+                placement.lease = Some(Arc::new(lease));
+                return Ok(Some(placement));
             }
         }
 
@@ -593,8 +565,20 @@ impl SessionPlacement for WorktreePlacement {
     }
 
     async fn commit_fork(&self, plan: ForkPlan, fork_session_id: &str) -> Result<Placement, Error> {
-        let binding = match plan.downcast::<ForkWorkspacePlan>() {
-            Ok(plan) => self.execute_fork_isolation(*plan, fork_session_id).await?,
+        // The message fork point was recorded by the session store and
+        // remains independent of the workspace.
+        let (binding, lease) = match plan.downcast::<ForkWorkspacePlan>() {
+            Ok(plan) => self
+                .service
+                .provision_fork(
+                    fork_session_id,
+                    &plan.source_cwd,
+                    &plan.options,
+                    plan.source_gate.as_deref(),
+                )
+                .await
+                .map(|(binding, lease)| (binding, Some(lease)))
+                .map_err(|e| worktree_error_to_acp(&e))?,
             // The pending intent itself is the plan of the retry path: a
             // pending fork or handoff successor is completed, reusing its
             // bound workspace when a previous attempt already attached it.
@@ -609,6 +593,9 @@ impl SessionPlacement for WorktreePlacement {
         // current contents, not the historical filesystem state at the
         // message fork point.
         let mut placement = Self::bound_placement(&binding);
+        // The kernel drops the placement once the fork is published; until
+        // then no collection takes the checkout.
+        placement.lease = lease.map(Arc::new);
         let mut meta = serde_json::Map::new();
         meta.insert(
             SESSION_WORKSPACE_META_KEY.to_string(),

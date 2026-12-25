@@ -1412,6 +1412,228 @@ mod tool_card_tests {
         assert!(vcx.debug_bounds("worktree-table").is_some());
     }
 
+    fn gc_entry(id: &str, action: &str, reason: Option<&str>) -> Value {
+        let mut e = json!({ "workspace_id": id, "branch": format!("qmt/workspace/{id}"),
+            "lifecycle_before": "ready", "lifecycle_after": "ready", "action": action });
+        if let Some(reason) = reason {
+            e["reason"] = json!(reason);
+        }
+        e
+    }
+
+    fn gc_report(dry_run: bool, entries: Vec<Value>) -> Value {
+        json!({ "repository": "/r/.git", "dry_run": dry_run, "entries": entries })
+    }
+
+    fn open_gc(cx: &mut gpui_kit::TestAppContext, report: &Value) -> gpui_kit::AnyWindowHandle {
+        let (handle, _pane) = open(cx, reply("worktree", "gc", &report.to_string(), None));
+        handle
+    }
+
+    fn removed(n: usize) -> Vec<Value> {
+        (0..n)
+            .map(|i| gc_entry(&format!("ws-{i:02}"), "removed", None))
+            .collect()
+    }
+
+    fn click(vcx: &mut gpui_kit::VisualTestContext, selector: &'static str) {
+        let at = vcx.debug_bounds(selector).expect(selector).center();
+        vcx.simulate_click(at, gpui_kit::Modifiers::none());
+        vcx.update(|window, cx| window.render_frame(cx));
+    }
+
+    // desktop-worktree-replies / Nothing to collect
+    #[gpui_kit::test]
+    fn nothing_to_collect(cx: &mut gpui_kit::TestAppContext) {
+        let handle = open_gc(cx, &gc_report(false, Vec::new()));
+        let mut vcx = gpui_kit::VisualTestContext::from_window(handle, cx);
+        assert!(vcx.debug_bounds("gc-card").is_some());
+        assert!(vcx.debug_bounds("gc-empty").is_some());
+        assert!(vcx.debug_bounds("gc-headline").is_none());
+        assert!(vcx.debug_bounds("gc-heading-removed").is_none());
+        assert!(vcx.debug_bounds("gc-dry-run").is_none());
+    }
+
+    // desktop-worktree-replies / Dry run report
+    #[gpui_kit::test]
+    fn dry_run_report_is_marked(cx: &mut gpui_kit::TestAppContext) {
+        let mut report = gc_report(true, vec![gc_entry("ws-a", "removed", None)]);
+        report["note"] = json!("dry run: nothing was changed.");
+        let handle = open_gc(cx, &report);
+        {
+            let mut vcx = gpui_kit::VisualTestContext::from_window(handle, cx);
+            assert!(vcx.debug_bounds("gc-dry-run").is_some());
+            assert!(vcx.debug_bounds("card-note").is_some());
+            assert!(vcx.debug_bounds("gc-headline").is_some());
+        }
+        let report = gc_report(false, vec![gc_entry("ws-a", "removed", None)]);
+        let handle = open_gc(cx, &report);
+        let mut vcx = gpui_kit::VisualTestContext::from_window(handle, cx);
+        assert!(vcx.debug_bounds("gc-headline").is_some());
+        assert!(vcx.debug_bounds("gc-dry-run").is_none());
+        assert!(vcx.debug_bounds("card-note").is_none());
+    }
+
+    // desktop-worktree-replies / Kept worktrees by reason
+    #[gpui_kit::test]
+    fn kept_reasons_needing_attention_are_marked(cx: &mut gpui_kit::TestAppContext) {
+        let mut check = gc_entry("ws-c", "kept", Some("check_failed"));
+        check["detail"] = json!("could not read the branch");
+        let report = gc_report(
+            false,
+            vec![
+                gc_entry("ws-a", "kept", Some("not_integrated")),
+                gc_entry("ws-b", "kept", Some("not_integrated")),
+                check,
+            ],
+        );
+        let handle = open_gc(cx, &report);
+        let mut vcx = gpui_kit::VisualTestContext::from_window(handle, cx);
+        let failed = vcx
+            .debug_bounds("gc-heading-kept-check_failed")
+            .expect("heading");
+        let integrated = vcx
+            .debug_bounds("gc-heading-kept-not_integrated")
+            .expect("heading");
+        assert!(failed.origin.y < integrated.origin.y);
+        // One warning icon, in the heading of the section that needs attention.
+        let warning = vcx.debug_bounds("gc-warning").expect("a warning icon");
+        assert!(failed.contains(&warning.center()));
+        assert!(!integrated.contains(&warning.center()));
+        for id in ["ws-a", "ws-b", "ws-c"] {
+            let row: &'static str = Box::leak(format!("gc-row-{id}").into_boxed_str());
+            assert!(vcx.debug_bounds(row).is_some(), "{row}");
+        }
+    }
+
+    // desktop-worktree-replies / Unknown collection action
+    #[gpui_kit::test]
+    fn unknown_collection_action_shows_json(cx: &mut gpui_kit::TestAppContext) {
+        let report = gc_report(
+            false,
+            vec![
+                gc_entry("ws-a", "removed", None),
+                gc_entry("ws-b", "quarantined", None),
+            ],
+        );
+        let handle = open_gc(cx, &report);
+        let mut vcx = gpui_kit::VisualTestContext::from_window(handle, cx);
+        assert!(vcx.debug_bounds("command-output").is_some());
+        assert!(vcx.debug_bounds("gc-card").is_none());
+        assert!(vcx.debug_bounds("gc-headline").is_none());
+    }
+
+    // desktop-worktree-replies / Small report starts open
+    #[gpui_kit::test]
+    fn small_report_starts_open(cx: &mut gpui_kit::TestAppContext) {
+        let mut entries = removed(7);
+        entries.push(gc_entry("ws-k", "kept", Some("not_integrated")));
+        let handle = open_gc(cx, &gc_report(false, entries));
+        {
+            let mut vcx = gpui_kit::VisualTestContext::from_window(handle, cx);
+            assert!(vcx.debug_bounds("gc-row-ws-00").is_some());
+            assert!(vcx.debug_bounds("gc-row-ws-06").is_some());
+            assert!(vcx.debug_bounds("gc-row-ws-k").is_some());
+        }
+        // One more entry and every section starts collapsed.
+        let mut entries = removed(8);
+        entries.push(gc_entry("ws-k", "kept", Some("not_integrated")));
+        let handle = open_gc(cx, &gc_report(false, entries));
+        let mut vcx = gpui_kit::VisualTestContext::from_window(handle, cx);
+        assert!(vcx.debug_bounds("gc-heading-removed").is_some());
+        assert!(vcx.debug_bounds("gc-row-ws-00").is_none());
+        assert!(vcx.debug_bounds("gc-row-ws-k").is_none());
+    }
+
+    // desktop-worktree-replies / Opening one section of a large report
+    #[gpui_kit::test]
+    fn opening_one_section_of_a_large_report(cx: &mut gpui_kit::TestAppContext) {
+        let mut entries = removed(30);
+        entries.push(gc_entry("ws-k", "kept", Some("not_integrated")));
+        let handle = open_gc(cx, &gc_report(false, entries));
+        let mut vcx = gpui_kit::VisualTestContext::from_window(handle, cx);
+        assert!(vcx.debug_bounds("gc-row-ws-00").is_none());
+        click(&mut vcx, "gc-heading-removed");
+        assert!(vcx.debug_bounds("gc-row-ws-00").is_some());
+        assert!(vcx.debug_bounds("gc-row-ws-19").is_some());
+        assert!(vcx.debug_bounds("gc-row-ws-20").is_none());
+        assert!(vcx.debug_bounds("accept-more").is_some());
+        assert!(vcx.debug_bounds("gc-row-ws-k").is_none());
+        // A second click closes it again.
+        click(&mut vcx, "gc-heading-removed");
+        assert!(vcx.debug_bounds("gc-row-ws-00").is_none());
+    }
+
+    // A heading is reached with Tab and toggled with Enter and Space (design
+    // D4); it is named and says whether its section is open.
+    #[gpui_kit::test]
+    fn section_heading_by_keyboard(cx: &mut gpui_kit::TestAppContext) {
+        use gpui_kit::test::TestQueryExt as _;
+        const HEADING: &str = "Removed, 9";
+        let handle = open_gc(cx, &gc_report(false, removed(9)));
+        let mut focused = false;
+        for _ in 0..30 {
+            focused = cx
+                .update_window(handle, |_, window, cx| {
+                    window.press("tab", cx);
+                    window.find_by_label(HEADING).focused() == Some(true)
+                })
+                .unwrap();
+            if focused {
+                break;
+            }
+        }
+        assert!(focused, "Tab reaches the heading");
+        for (key, open) in [("enter", true), ("space", false)] {
+            cx.update_window(handle, |_, window, cx| window.press(key, cx))
+                .unwrap();
+            cx.run_until_parked();
+            let expanded = cx
+                .update_window(handle, |_, window, cx| {
+                    window.render_frame(cx);
+                    window.find_by_label(HEADING).expanded()
+                })
+                .unwrap();
+            assert_eq!(expanded, Some(open), "{key}");
+            let mut vcx = gpui_kit::VisualTestContext::from_window(handle, cx);
+            assert_eq!(vcx.debug_bounds("gc-row-ws-00").is_some(), open, "{key}");
+        }
+    }
+
+    // desktop-worktree-replies / Showing the rest of a section
+    #[gpui_kit::test]
+    fn showing_the_rest_of_a_section(cx: &mut gpui_kit::TestAppContext) {
+        let mut entries = removed(30);
+        entries.push(gc_entry("ws-k", "kept", Some("not_integrated")));
+        let handle = open_gc(cx, &gc_report(false, entries));
+        let mut vcx = gpui_kit::VisualTestContext::from_window(handle, cx);
+        click(&mut vcx, "gc-heading-removed");
+        assert!(vcx.debug_bounds("gc-row-ws-29").is_none());
+        click(&mut vcx, "accept-more");
+        assert!(vcx.debug_bounds("gc-row-ws-20").is_some());
+        assert!(vcx.debug_bounds("gc-row-ws-29").is_some());
+    }
+
+    // desktop-worktree-replies / Copy keeps the reply text
+    #[gpui_kit::test]
+    fn copy_a_collection_report(cx: &mut gpui_kit::TestAppContext) {
+        let mut entries = removed(12);
+        entries.push(gc_entry("ws-k", "kept", Some("not_integrated")));
+        let report = gc_report(false, entries);
+        let handle = open_gc(cx, &report);
+        let mut vcx = gpui_kit::VisualTestContext::from_window(handle, cx);
+        // The sections are collapsed, the clipboard still has everything.
+        assert!(vcx.debug_bounds("gc-row-ws-00").is_none());
+        let name = vcx.debug_bounds("command-name").expect("the row");
+        vcx.simulate_mouse_move(name.center(), None, gpui_kit::Modifiers::none());
+        vcx.update(|window, cx| window.render_frame(cx));
+        let copy = vcx.debug_bounds("command-copy").expect("the copy button");
+        vcx.simulate_click(copy.center(), gpui_kit::Modifiers::none());
+        let copied = vcx.read_from_clipboard().and_then(|i| i.text());
+        let want = serde_json::to_string_pretty(&report).unwrap();
+        assert_eq!(copied.as_deref(), Some(want.as_str()));
+    }
+
     // desktop-worktree-replies / Refused command keeps its message
     #[gpui_kit::test]
     fn refused_command_keeps_its_message(cx: &mut gpui_kit::TestAppContext) {

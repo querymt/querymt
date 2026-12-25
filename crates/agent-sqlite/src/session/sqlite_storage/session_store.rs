@@ -375,6 +375,8 @@ impl SessionStore for SqliteStorage {
                      resolved_at = CASE
                          WHEN ?2 IS NULL THEN session_lifecycle.resolved_at
                          WHEN ?2 = 0 THEN NULL
+                         WHEN ?6 AND session_lifecycle.resolved_at IS NULL
+                              AND session_lifecycle.archived_at IS NULL THEN NULL
                          WHEN session_lifecycle.resolved_at IS NULL THEN ?3
                          ELSE session_lifecycle.resolved_at
                      END,
@@ -384,7 +386,14 @@ impl SessionStore for SqliteStorage {
                          WHEN session_lifecycle.archived_at IS NULL THEN ?5
                          ELSE session_lifecycle.archived_at
                      END",
-                params![internal_id, resolved, now, archived, now],
+                params![
+                    internal_id,
+                    resolved,
+                    now,
+                    archived,
+                    now,
+                    patch.unless_reopened
+                ],
             )
             .db()?;
 

@@ -121,7 +121,9 @@ impl super::AgentRuntime {
             | crate::session::location::SessionLocation::NotFound => {
                 let lifecycle =
                     patch_stored_session_lifecycle(store.as_ref(), session_id, patch).await?;
-                if patch.archived == Some(true) || patch.resolved == Some(true) {
+                if patch.archived == Some(true)
+                    || (patch.resolved == Some(true) && lifecycle.resolved)
+                {
                     self.release_managed_owner_lease(session_id).await;
                 }
                 Ok(lifecycle)

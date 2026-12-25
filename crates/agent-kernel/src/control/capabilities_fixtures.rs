@@ -223,9 +223,9 @@ pub fn names(report: &serde_json::Value, list: &str) -> Vec<String> {
         .collect()
 }
 
-pub const WORKTREE_METHODS: [&str; 10] = [
+pub const WORKTREE_METHODS: [&str; 11] = [
     "create", "list", "status", "result", "publish", "merge", "handoff", "remove", "recover",
-    "archive",
+    "archive", "gc",
 ];
 
 pub const PROFILE_METHODS: [&str; 3] = [
@@ -340,6 +340,7 @@ pub fn fixture_params(method: &str) -> Option<&'static str> {
         "querymt/worktree/status" | "querymt/worktree/result" => {
             r#"{"workspace_id":"no-such-workspace"}"#
         }
+        "querymt/worktree/gc" => r#"{"session_id":"no-such-session","dry_run":true}"#,
         name if name.starts_with("querymt/worktree/") => SESSION,
         _ => return None,
     })

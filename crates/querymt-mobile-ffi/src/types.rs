@@ -43,100 +43,6 @@ impl FfiErrorCode {
     }
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn ffi_error_code_names_match_public_constants() {
-        assert_eq!(FfiErrorCode::Ok.name(), "QMT_MOBILE_OK");
-        assert_eq!(
-            FfiErrorCode::InvalidArgument.name(),
-            "QMT_MOBILE_INVALID_ARGUMENT"
-        );
-        assert_eq!(FfiErrorCode::NotFound.name(), "QMT_MOBILE_NOT_FOUND");
-        assert_eq!(
-            FfiErrorCode::RuntimeError.name(),
-            "QMT_MOBILE_RUNTIME_ERROR"
-        );
-        assert_eq!(FfiErrorCode::Unsupported.name(), "QMT_MOBILE_UNSUPPORTED");
-        assert_eq!(
-            FfiErrorCode::AlreadyExists.name(),
-            "QMT_MOBILE_ALREADY_EXISTS"
-        );
-        assert_eq!(FfiErrorCode::Busy.name(), "QMT_MOBILE_BUSY");
-        assert_eq!(
-            FfiErrorCode::InvalidState.name(),
-            "QMT_MOBILE_INVALID_STATE"
-        );
-    }
-
-    #[test]
-    fn error_code_values_match_names() {
-        assert_eq!(FfiErrorCode::Ok as i32, 0);
-        assert_eq!(FfiErrorCode::InvalidArgument as i32, 1);
-        assert_eq!(FfiErrorCode::NotFound as i32, 2);
-        assert_eq!(FfiErrorCode::RuntimeError as i32, 3);
-        assert_eq!(FfiErrorCode::Unsupported as i32, 4);
-        assert_eq!(FfiErrorCode::AlreadyExists as i32, 5);
-        assert_eq!(FfiErrorCode::Busy as i32, 6);
-        assert_eq!(FfiErrorCode::InvalidState as i32, 7);
-    }
-
-    #[test]
-    fn session_options_parse_partial() {
-        let json = r#"{"provider": "anthropic", "model": "claude-3"}"#;
-        let opts: SessionOptions = serde_json::from_str(json).expect("should parse");
-        assert_eq!(opts.provider, Some("anthropic".into()));
-        assert_eq!(opts.model, Some("claude-3".into()));
-        assert!(opts.cwd.is_none());
-    }
-
-    #[test]
-    fn invite_options_defaults() {
-        let json = r#"{"mesh_name": "test-mesh"}"#;
-        let opts: InviteOptions = serde_json::from_str(json).expect("should parse");
-        assert_eq!(opts.mesh_name, Some("test-mesh".into()));
-        assert_eq!(opts.expires_at, 0);
-        assert_eq!(opts.max_uses, None);
-        assert!(!opts.can_invite);
-    }
-
-    #[test]
-    fn session_list_response_serializes() {
-        let response = SessionListResponse {
-            sessions: vec![SessionSummary {
-                session_id: "sess-1".into(),
-                title: "Test".into(),
-                created_at: 1000,
-                updated_at: 2000,
-                runtime_state: "idle".into(),
-                is_remote: false,
-                node_id: None,
-            }],
-            next_cursor: None,
-        };
-        let json = serde_json::to_string(&response).expect("should serialize");
-        assert!(json.contains("sess-1"));
-        assert!(json.contains("Test"));
-    }
-
-    #[test]
-    fn event_envelope_serializes() {
-        let envelope = EventEnvelope {
-            session_id: Some("sess-1".into()),
-            session_handle: Some(42),
-            is_remote: false,
-            node_id: None,
-            request_id: None,
-            event: serde_json::json!({"type": "message", "content": "hello"}),
-        };
-        let json = serde_json::to_string(&envelope).expect("should serialize");
-        assert!(json.contains("sess-1"));
-        assert!(json.contains("\"type\":\"message\""));
-    }
-}
-
 // ─── Handle Types ────────────────────────────────────────────────────────────
 
 /// Opaque handle type for agent instances.
@@ -302,4 +208,98 @@ pub struct SessionMessage {
     pub parts: Vec<serde_json::Value>,
     pub created_at: i64,
     pub message_id: String,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn ffi_error_code_names_match_public_constants() {
+        assert_eq!(FfiErrorCode::Ok.name(), "QMT_MOBILE_OK");
+        assert_eq!(
+            FfiErrorCode::InvalidArgument.name(),
+            "QMT_MOBILE_INVALID_ARGUMENT"
+        );
+        assert_eq!(FfiErrorCode::NotFound.name(), "QMT_MOBILE_NOT_FOUND");
+        assert_eq!(
+            FfiErrorCode::RuntimeError.name(),
+            "QMT_MOBILE_RUNTIME_ERROR"
+        );
+        assert_eq!(FfiErrorCode::Unsupported.name(), "QMT_MOBILE_UNSUPPORTED");
+        assert_eq!(
+            FfiErrorCode::AlreadyExists.name(),
+            "QMT_MOBILE_ALREADY_EXISTS"
+        );
+        assert_eq!(FfiErrorCode::Busy.name(), "QMT_MOBILE_BUSY");
+        assert_eq!(
+            FfiErrorCode::InvalidState.name(),
+            "QMT_MOBILE_INVALID_STATE"
+        );
+    }
+
+    #[test]
+    fn error_code_values_match_names() {
+        assert_eq!(FfiErrorCode::Ok as i32, 0);
+        assert_eq!(FfiErrorCode::InvalidArgument as i32, 1);
+        assert_eq!(FfiErrorCode::NotFound as i32, 2);
+        assert_eq!(FfiErrorCode::RuntimeError as i32, 3);
+        assert_eq!(FfiErrorCode::Unsupported as i32, 4);
+        assert_eq!(FfiErrorCode::AlreadyExists as i32, 5);
+        assert_eq!(FfiErrorCode::Busy as i32, 6);
+        assert_eq!(FfiErrorCode::InvalidState as i32, 7);
+    }
+
+    #[test]
+    fn session_options_parse_partial() {
+        let json = r#"{"provider": "anthropic", "model": "claude-3"}"#;
+        let opts: SessionOptions = serde_json::from_str(json).expect("should parse");
+        assert_eq!(opts.provider, Some("anthropic".into()));
+        assert_eq!(opts.model, Some("claude-3".into()));
+        assert!(opts.cwd.is_none());
+    }
+
+    #[test]
+    fn invite_options_defaults() {
+        let json = r#"{"mesh_name": "test-mesh"}"#;
+        let opts: InviteOptions = serde_json::from_str(json).expect("should parse");
+        assert_eq!(opts.mesh_name, Some("test-mesh".into()));
+        assert_eq!(opts.expires_at, 0);
+        assert_eq!(opts.max_uses, None);
+        assert!(!opts.can_invite);
+    }
+
+    #[test]
+    fn session_list_response_serializes() {
+        let response = SessionListResponse {
+            sessions: vec![SessionSummary {
+                session_id: "sess-1".into(),
+                title: "Test".into(),
+                created_at: 1000,
+                updated_at: 2000,
+                runtime_state: "idle".into(),
+                is_remote: false,
+                node_id: None,
+            }],
+            next_cursor: None,
+        };
+        let json = serde_json::to_string(&response).expect("should serialize");
+        assert!(json.contains("sess-1"));
+        assert!(json.contains("Test"));
+    }
+
+    #[test]
+    fn event_envelope_serializes() {
+        let envelope = EventEnvelope {
+            session_id: Some("sess-1".into()),
+            session_handle: Some(42),
+            is_remote: false,
+            node_id: None,
+            request_id: None,
+            event: serde_json::json!({"type": "message", "content": "hello"}),
+        };
+        let json = serde_json::to_string(&envelope).expect("should serialize");
+        assert!(json.contains("sess-1"));
+        assert!(json.contains("\"type\":\"message\""));
+    }
 }

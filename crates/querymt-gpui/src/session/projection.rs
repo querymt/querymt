@@ -1953,6 +1953,40 @@ mod tests {
         assert_eq!(replies(&reloaded), live);
     }
 
+    // desktop-worktree-replies / Replayed replies use the same card
+    #[test]
+    fn collection_report_after_reload() {
+        let text = json!({ "repository": "/r/.git", "dry_run": true, "entries": [
+            { "workspace_id": "w1", "branch": "qmt/workspace/w1", "lifecycle_before": "ready",
+              "lifecycle_after": "removed", "action": "removed" },
+            { "workspace_id": "w2", "branch": "qmt/workspace/w2", "lifecycle_before": "ready",
+              "lifecycle_after": "ready", "action": "kept", "reason": "not_integrated" },
+        ], "note": "dry run: nothing was changed." })
+        .to_string();
+        let mut live_view = Projection::new("s1");
+        live_view.feed(&[
+            catalog(&[("worktree", Some("action"))]),
+            sending_text("c1", "/worktree gc --dry-run"),
+            command_reply("worktree", "gc --dry-run", Some("c1"), &text, None),
+        ]);
+        let mut reloaded = Projection::new("s1");
+        reloaded.feed(&[snapshot(
+            vec![history_event(
+                1,
+                "worktree_command_completed",
+                json!({ "id": "c1", "command": "gc --dry-run", "text": text,
+                        "slash_command": record("worktree", "gc --dry-run", "builtin", "action") }),
+            )],
+            json!({}),
+        )]);
+        let live = replies(&live_view);
+        assert!(matches!(
+            &live[0],
+            Some(super::WorktreeReply::Gc(g)) if g.dry_run && g.total == 2 && g.sections.len() == 2
+        ));
+        assert_eq!(replies(&reloaded), live);
+    }
+
     #[test]
     fn reply_the_agent_does_not_store_is_gone_after_a_reload() {
         let mut p = Projection::new("s1");

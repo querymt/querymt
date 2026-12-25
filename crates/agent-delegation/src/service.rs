@@ -13,11 +13,13 @@ use async_trait::async_trait;
 use parking_lot::Mutex;
 use querymt::plugin::host::PluginRegistry;
 use querymt_agent_config::config::DelegationSettings;
+use querymt_agent_core::stage::StageError;
 use querymt_agent_kernel::agent::AgentRuntime;
 use querymt_agent_kernel::agent::agent_config::KernelContext;
+use querymt_agent_kernel::extension::hook_stages::SessionReconcile;
 use querymt_agent_kernel::extension::{
-    After, AgentRuntimeBuilder, Extension, ExtensionError, ExtensionId, InstallError, PortId,
-    RoutingTable, WeakAgentRuntime,
+    After, AgentRuntimeBuilder, Extension, ExtensionError, ExtensionId, Handles, InstallError,
+    Phase, PortId, RoutingTable, StageCx, WeakAgentRuntime,
 };
 use querymt_agent_kernel::session::store::SessionStore;
 use std::path::PathBuf;
@@ -109,6 +111,37 @@ pub(crate) struct ServiceParams {
     pub(crate) workspace_service: Option<Arc<querymt_agent_services::worktree::WorkspaceService>>,
 }
 
+#[async_trait]
+impl Handles<SessionReconcile> for DelegationExtension {
+    /// An enrich handler: its errors are logged and never fail a load.
+    fn phase(&self) -> Phase {
+        Phase::Enrich
+    }
+
+    async fn handle(
+        &self,
+        cx: &StageCx<'_>,
+        stage: &SessionReconcile,
+        _out: &mut <SessionReconcile as querymt_agent_core::stage::Stage>::Outcome,
+    ) -> Result<(), StageError> {
+        let Some(config) = cx.kernel() else {
+            return Ok(());
+        };
+        // Not started yet: a later load closes what is stale.
+        let Some(orchestrator) = self.slot.orchestrator() else {
+            tracing::debug!(
+                session_id = %stage.session_id,
+                "delegations not reconciled: the delegation service is not started"
+            );
+            return Ok(());
+        };
+        orchestrator
+            .close_exited_delegations(config, &stage.session_id)
+            .await;
+        Ok(())
+    }
+}
+
 /// Starts and stops the delegation service of a root runtime.
 pub(crate) struct DelegationExtension {
     slot: Arc<ServiceSlot>,
@@ -138,7 +171,10 @@ impl Extension for DelegationExtension {
         vec![After::Port(PortId::EndpointResolver)]
     }
 
-    fn install(self: Arc<Self>, _builder: &mut AgentRuntimeBuilder) -> Result<(), InstallError> {
+    fn install(self: Arc<Self>, builder: &mut AgentRuntimeBuilder) -> Result<(), InstallError> {
+        // Closes the delegations a dead process left open, when a local
+        // session is loaded.
+        builder.handler::<SessionReconcile>(self);
         Ok(())
     }
 

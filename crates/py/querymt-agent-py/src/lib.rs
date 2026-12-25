@@ -732,6 +732,15 @@ impl PyWorktrees {
         worktree_future!(py, self.inner, |w| w.recover(&workspace_id))
     }
 
+    /// Collect the worktrees of the repository of the agent's working
+    /// directory: archive and remove the integrated ones, reconcile missing
+    /// checkouts and expire old refs. With `dry_run=True` nothing is changed.
+    /// Unintegrated work is never removed.
+    #[pyo3(signature = (dry_run = false))]
+    fn gc<'py>(&self, py: Python<'py>, dry_run: bool) -> PyResult<Bound<'py, PyAny>> {
+        worktree_future!(py, self.inner, |w| w.gc(dry_run))
+    }
+
     /// Merge a workspace into its source checkout as one squashed commit.
     /// Provide exactly one of `workspace_id` or `session_id` (the owner).
     ///
@@ -741,8 +750,17 @@ impl PyWorktrees {
     /// or `remove=True` (mutually exclusive) then archives, or archives and
     /// removes, the workspace once the source contains the result; a failure
     /// there is reported under `follow_up.error` and never undoes the merge.
+    /// `keep_commits=True` puts the worktree's own commits on the source
+    /// branch one by one (original author and message, QueryMT trailers added),
+    /// followed by one commit for uncommitted work, instead of one squashed
+    /// commit. When the source branch is still at the baseline, nothing is
+    /// left uncommitted, no message hook runs and `pre-commit` changes
+    /// nothing, the branch is fast-forwarded onto those commits unchanged (no
+    /// trailers are added).
+    /// A non-linear history is refused with `history_not_linear`.
     /// Refusals raise `WorktreeError` with a stable `.code` and `.paths`.
-    #[pyo3(signature = (workspace_id=None, session_id=None, commit=None, archive=false, remove=false))]
+    #[pyo3(signature = (workspace_id=None, session_id=None, commit=None, archive=false, remove=false, keep_commits=false))]
+    #[allow(clippy::too_many_arguments)]
     fn merge<'py>(
         &self,
         py: Python<'py>,
@@ -751,6 +769,7 @@ impl PyWorktrees {
         commit: Option<String>,
         archive: bool,
         remove: bool,
+        keep_commits: bool,
     ) -> PyResult<Bound<'py, PyAny>> {
         let target = WorkspaceTarget::from_parts(workspace_id, session_id).map_err(worktree_err)?;
         let follow_up = match (archive, remove) {
@@ -763,7 +782,11 @@ impl PyWorktrees {
             (false, true) => Some(FollowUp::Remove),
             (false, false) => None,
         };
-        let options = MergeOptions { commit, follow_up };
+        let options = MergeOptions {
+            commit,
+            follow_up,
+            keep_commits,
+        };
         worktree_future!(py, self.inner, |w| w.merge(target, options))
     }
 }

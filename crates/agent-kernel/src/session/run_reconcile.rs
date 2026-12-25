@@ -34,6 +34,19 @@ pub async fn reconcile_orphaned_run(config: &KernelContext, session_id: &str) ->
         .unwrap_or_default()
 }
 
+/// Raise [`SessionReconcile`](crate::extension::hook_stages::SessionReconcile)
+/// for a local session, so extensions close what a dead process left open
+/// for it. Raised after [`reconcile_orphaned_run`] whatever that returned.
+/// Best-effort: a failing handler is logged and never fails the caller.
+pub(crate) async fn raise_session_reconcile(config: &KernelContext, session_id: &str) {
+    let stage = crate::extension::hook_stages::SessionReconcile {
+        session_id: session_id.to_owned(),
+    };
+    if let Err(error) = config.raise(stage).await {
+        tracing::warn!(session_id, %error, "a session reconcile handler failed");
+    }
+}
+
 async fn reconcile_with_root(
     config: &KernelContext,
     session_id: &str,

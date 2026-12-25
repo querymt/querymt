@@ -1694,9 +1694,9 @@ mod tests {
             .unwrap();
         let mut accumulator = ChatStreamAccumulator::new();
 
-        let mut feed = |parser: &mut Box<dyn ChatStreamParser>,
-                        accumulator: &mut ChatStreamAccumulator,
-                        payload: &str| {
+        let feed = |parser: &mut Box<dyn ChatStreamParser>,
+                    accumulator: &mut ChatStreamAccumulator,
+                    payload: &str| {
             for chunk in parser.parse_chunk(&sse(payload)).unwrap() {
                 accumulator.push(&chunk).expect("accumulator accepts event");
             }

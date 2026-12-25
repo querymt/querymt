@@ -1305,6 +1305,7 @@ extension/hook_stages.rs: field struct SessionEndRequest::reason
 extension/hook_stages.rs: field struct SessionEndRequest::session_id
 extension/hook_stages.rs: field struct SessionEndResult::notices
 extension/hook_stages.rs: field struct SessionPrepared::session_id
+extension/hook_stages.rs: field struct SessionReconcile::session_id
 extension/hook_stages.rs: field struct SessionStartRequest::cwd
 extension/hook_stages.rs: field struct SessionStartRequest::model
 extension/hook_stages.rs: field struct SessionStartRequest::permission_mode
@@ -1354,6 +1355,8 @@ extension/hook_stages.rs: struct SessionEndRequest
 extension/hook_stages.rs: struct SessionEndResult
 extension/hook_stages.rs: struct SessionPrepared
 extension/hook_stages.rs: struct SessionPreparedOutcome
+extension/hook_stages.rs: struct SessionReconcile
+extension/hook_stages.rs: struct SessionReconcileOutcome
 extension/hook_stages.rs: struct SessionStartRequest
 extension/hook_stages.rs: struct SessionStartResult
 extension/hook_stages.rs: struct StopRequest

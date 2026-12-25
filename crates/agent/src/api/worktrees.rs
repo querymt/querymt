@@ -13,10 +13,10 @@
 use crate::agent::AgentRuntime;
 use crate::worktree::{
     BaselineMode, ExecutionMode, HandoffOptions, MergeOptions, WorkspaceTarget,
-    WorktreeCreateRequest, WorktreeCreateResponse, WorktreeHandoffResponse, WorktreeListResponse,
-    WorktreeMergeResponse, WorktreeOpError, WorktreeOps, WorktreePublishResponse,
-    WorktreeRecoverResponse, WorktreeRemoveResponse, WorktreeResultResponse,
-    WorktreeStatusResponse, WorktreeSummary,
+    WorktreeCreateRequest, WorktreeCreateResponse, WorktreeGcReport, WorktreeHandoffResponse,
+    WorktreeListResponse, WorktreeMergeResponse, WorktreeOpError, WorktreeOps,
+    WorktreePublishResponse, WorktreeRecoverResponse, WorktreeRemoveResponse,
+    WorktreeResultResponse, WorktreeStatusResponse, WorktreeSummary,
 };
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -300,6 +300,22 @@ impl AgentWorktrees {
     ) -> Result<WorktreeRemoveResponse, WorktreeOpError> {
         self.ops
             .remove(self.handle.as_ref(), &target, archive)
+            .await
+    }
+
+    /// Collect the worktrees of the repository of the agent's working
+    /// directory: archive and remove the integrated ones, reconcile missing
+    /// checkouts and expire old refs. With `dry_run` nothing is changed and
+    /// the report says what would happen. Unintegrated work is never removed.
+    pub async fn gc(&self, dry_run: bool) -> Result<WorktreeGcReport, WorktreeOpError> {
+        let cwd = self.default_cwd.as_ref().ok_or_else(|| {
+            WorktreeOpError::InvalidOptions(
+                "the agent has no configured working directory to find the repository from".into(),
+            )
+        })?;
+        let others = querymt_agent_worktree::WorktreeExtension::collection_ops(&self.handle).await;
+        self.ops
+            .gc_for_cwd(self.handle.as_ref(), cwd, dry_run, &others)
             .await
     }
 

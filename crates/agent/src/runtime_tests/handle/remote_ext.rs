@@ -709,6 +709,7 @@ async fn remote_owner_lifecycle_updates_and_filters_before_paging() {
                 &crate::session::lifecycle::SessionLifecyclePatch {
                     resolved: Some(true),
                     archived: None,
+                    ..Default::default()
                 },
             )
             .await
@@ -727,6 +728,7 @@ async fn remote_owner_lifecycle_updates_and_filters_before_paging() {
             crate::session::lifecycle::SessionLifecyclePatch {
                 resolved: None,
                 archived: Some(true),
+                ..Default::default()
             },
         )
         .await
@@ -818,6 +820,7 @@ async fn lifecycle_query_remote_owner_scopes_relationships_and_live_metadata() {
                 patch: SessionLifecyclePatch {
                     resolved: Some(true),
                     archived: Some(true),
+                    ..Default::default()
                 },
             })
             .await
@@ -840,6 +843,7 @@ async fn lifecycle_query_remote_owner_scopes_relationships_and_live_metadata() {
                 &SessionLifecyclePatch {
                     resolved: Some(resolved),
                     archived: Some(archived),
+                    ..Default::default()
                 },
             )
             .await
@@ -983,6 +987,7 @@ async fn lifecycle_query_remote_owner_scopes_relationships_and_live_metadata() {
             patch: SessionLifecyclePatch {
                 resolved: Some(true),
                 archived: None,
+                ..Default::default()
             },
         })
         .await
@@ -1010,6 +1015,7 @@ async fn lifecycle_location_conflicts_reject_get_patch_and_acp_hydration() {
             &crate::session::lifecycle::SessionLifecyclePatch {
                 resolved: Some(true),
                 archived: None,
+                ..Default::default()
             },
         )
         .await
@@ -1055,6 +1061,7 @@ async fn lifecycle_location_conflicts_reject_get_patch_and_acp_hydration() {
             &crate::session::lifecycle::SessionLifecyclePatch {
                 resolved: Some(false),
                 archived: Some(true),
+                ..Default::default()
             },
         )
         .await
@@ -1097,6 +1104,7 @@ async fn lifecycle_location_conflicts_reject_get_patch_and_acp_hydration() {
             &crate::session::lifecycle::SessionLifecyclePatch {
                 resolved: Some(true),
                 archived: None,
+                ..Default::default()
             },
         )
         .await
@@ -1126,6 +1134,7 @@ async fn lifecycle_location_conflicts_reject_get_patch_and_acp_hydration() {
             &crate::session::lifecycle::SessionLifecyclePatch {
                 resolved: None,
                 archived: Some(true),
+                ..Default::default()
             },
         )
         .await
@@ -1193,6 +1202,7 @@ async fn acp_remote_lifecycle_filter_uses_owner_before_page_and_includes_metadat
                 &crate::session::lifecycle::SessionLifecyclePatch {
                     resolved: Some(true),
                     archived: None,
+                    ..Default::default()
                 },
             )
             .await
@@ -2773,6 +2783,7 @@ async fn session_fork_of_a_remote_hosted_source_is_forked_by_the_owner() {
 }
 
 /// The generation of the attachment the mesh installed for `session_id`.
+#[cfg(feature = "remote")]
 async fn installed_attachment_id(handle: &AgentRuntime, session_id: &str, what: &str) -> u64 {
     handle
         .ports()

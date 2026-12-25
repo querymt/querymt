@@ -286,7 +286,7 @@ impl From<OllamaResponse> for ChatOutput {
             .as_ref()
             .or(response.response.as_ref())
             .or(response.message.as_ref().map(|m| &m.content))
-            .map(|s| s.clone());
+            .cloned();
 
         let tool_calls = response.message.as_ref().and_then(|msg| {
             msg.tool_calls.as_ref().map(|calls| {
@@ -699,10 +699,10 @@ impl HTTPLLMProviderFactory for OllamaFactory {
             .method(Method::GET)
             .header(CONTENT_TYPE, "application/json")
             .uri(url);
-        if let Some(key) = api_key {
-            if !key.is_empty() {
-                builder = builder.header(AUTHORIZATION, format!("Bearer {}", key));
-            }
+        if let Some(key) = api_key
+            && !key.is_empty()
+        {
+            builder = builder.header(AUTHORIZATION, format!("Bearer {}", key));
         }
         Ok(builder.body(Vec::new())?)
     }
@@ -750,6 +750,66 @@ mod extism_exports {
         factory = OllamaFactory,
         name   = "ollama",
     }
+}
+
+/// Classify an Ollama non-success chat response from its JSON (or plain) body.
+///
+/// Ollama typically returns `{"error":"..."}` (string) rather than a typed code table.
+/// Message heuristics map the common permanent/transient cases; otherwise status-only.
+fn classify_ollama_http_error(response: &Response<Vec<u8>>) -> LLMError {
+    let status = response.status().as_u16();
+    let retry_after_secs = parse_retry_after(response.headers());
+    let message = serde_json::from_slice::<Value>(response.body())
+        .ok()
+        .and_then(|value| {
+            value.get("error").and_then(|error| {
+                error.as_str().map(str::to_owned).or_else(|| {
+                    error
+                        .get("message")
+                        .and_then(Value::as_str)
+                        .map(str::to_owned)
+                })
+            })
+        })
+        .filter(|message| !message.is_empty());
+
+    let status_error = classify_status_only(status, response.headers(), response.body());
+    let Some(message) = message else {
+        return status_error;
+    };
+    let LLMError::ProviderResponseError(status_failure) = status_error else {
+        return status_error;
+    };
+
+    let lower = message.to_ascii_lowercase();
+    let kind = if status == 401
+        || status == 403
+        || lower.contains("unauthorized")
+        || lower.contains("authentication")
+        || lower.contains("api key")
+        || lower.contains("access denied")
+    {
+        ProviderErrorKind::Authentication
+    } else if (lower.contains("context") && (lower.contains("length") || lower.contains("window")))
+        || lower.contains("exceeds the context")
+        || (lower.contains("token") && lower.contains("limit"))
+        || lower.contains("too many tokens")
+    {
+        ProviderErrorKind::ContextWindowExceeded
+    } else if !status_failure.is_retryable()
+        && (lower.contains("not found")
+            || lower.contains("does not support")
+            || lower.contains("unknown model")
+            || lower.contains("pull model"))
+    {
+        ProviderErrorKind::InvalidRequest
+    } else {
+        status_failure.kind()
+    };
+
+    ProviderFailure::new(kind, message)
+        .with_retry_after_secs(retry_after_secs.or(status_failure.retry_after_secs()))
+        .into()
 }
 
 #[cfg(test)]
@@ -997,64 +1057,4 @@ mod tests {
             other => panic!("expected ProviderResponseError, got {other}"),
         }
     }
-}
-
-/// Classify an Ollama non-success chat response from its JSON (or plain) body.
-///
-/// Ollama typically returns `{"error":"..."}` (string) rather than a typed code table.
-/// Message heuristics map the common permanent/transient cases; otherwise status-only.
-fn classify_ollama_http_error(response: &Response<Vec<u8>>) -> LLMError {
-    let status = response.status().as_u16();
-    let retry_after_secs = parse_retry_after(response.headers());
-    let message = serde_json::from_slice::<Value>(response.body())
-        .ok()
-        .and_then(|value| {
-            value.get("error").and_then(|error| {
-                error.as_str().map(str::to_owned).or_else(|| {
-                    error
-                        .get("message")
-                        .and_then(Value::as_str)
-                        .map(str::to_owned)
-                })
-            })
-        })
-        .filter(|message| !message.is_empty());
-
-    let status_error = classify_status_only(status, response.headers(), response.body());
-    let Some(message) = message else {
-        return status_error;
-    };
-    let LLMError::ProviderResponseError(status_failure) = status_error else {
-        return status_error;
-    };
-
-    let lower = message.to_ascii_lowercase();
-    let kind = if status == 401
-        || status == 403
-        || lower.contains("unauthorized")
-        || lower.contains("authentication")
-        || lower.contains("api key")
-        || lower.contains("access denied")
-    {
-        ProviderErrorKind::Authentication
-    } else if (lower.contains("context") && (lower.contains("length") || lower.contains("window")))
-        || lower.contains("exceeds the context")
-        || (lower.contains("token") && lower.contains("limit"))
-        || lower.contains("too many tokens")
-    {
-        ProviderErrorKind::ContextWindowExceeded
-    } else if !status_failure.is_retryable()
-        && (lower.contains("not found")
-            || lower.contains("does not support")
-            || lower.contains("unknown model")
-            || lower.contains("pull model"))
-    {
-        ProviderErrorKind::InvalidRequest
-    } else {
-        status_failure.kind()
-    };
-
-    ProviderFailure::new(kind, message)
-        .with_retry_after_secs(retry_after_secs.or(status_failure.retry_after_secs()))
-        .into()
 }

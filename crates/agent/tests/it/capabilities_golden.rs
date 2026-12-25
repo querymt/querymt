@@ -108,7 +108,7 @@ fn worktree_methods_of(report: &Value) -> Vec<String> {
 }
 
 /// Covers agent-extensions / Worktree methods are listed: a composed root
-/// with a workspace service lists the ten worktree methods, and the baseline
+/// with a workspace service lists the eleven worktree methods, and the baseline
 /// of its state lists the two it listed before the split.
 #[tokio::test]
 async fn worktree_methods_are_listed() {

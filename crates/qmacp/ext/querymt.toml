@@ -514,7 +514,7 @@ help = "id of the session that owns the workspace (give this or --workspace-id)"
 name = "worktree merge"
 method = "_querymt/worktree/merge"
 about = "Merge a worktree"
-params = { "workspace_id" = "{workspace_id}", "session_id" = "{session_id}", "commit" = "{commit}", "archive" = "{archive}", "remove" = "{remove}" }
+params = { "workspace_id" = "{workspace_id}", "session_id" = "{session_id}", "commit" = "{commit}", "keep_commits" = "{keep_commits}", "archive" = "{archive}", "remove" = "{remove}" }
 [command.requires]
 method = "_querymt/capabilities"
 pointer = "/methods"
@@ -528,6 +528,10 @@ help = "id of the session that owns the workspace (give this or --workspace-id)"
 [[command.arg]]
 name = "commit"
 help = "the version to merge"
+[[command.arg]]
+name = "keep_commits"
+type = "boolean"
+help = "keep the worktree's own commits instead of squashing them into one"
 [[command.arg]]
 name = "archive"
 type = "boolean"
@@ -588,6 +592,24 @@ help = "workspace id (give this or --session-id)"
 [[command.arg]]
 name = "session_id"
 help = "id of the session that owns the workspace (give this or --workspace-id)"
+
+[[command]]
+name = "worktree gc"
+method = "_querymt/worktree/gc"
+about = "Collect the integrated worktrees of a repository"
+params = { "session_id" = "{session_id}", "dry_run" = "{dry_run}" }
+[command.requires]
+method = "_querymt/capabilities"
+pointer = "/methods"
+contains = "querymt/worktree/gc"
+[[command.arg]]
+name = "session_id"
+required = true
+help = "id of a session working in the repository to collect"
+[[command.arg]]
+name = "dry_run"
+type = "boolean"
+help = "only report what would be removed; change nothing"
 
 [[command]]
 name = "mesh status"

@@ -10,8 +10,8 @@ use qmt_openai::api::{
 use querymt::{
     HTTPLLMProvider, ToolCall,
     chat::{
-        ChatCall, ChatCapabilities, ChatMessage, ChatOutput, StreamChunk, StructuredOutputFormat,
-        Tool, ToolChoice,
+        ChatCall, ChatCapabilities, ChatOutput, StreamChunk, StructuredOutputFormat, Tool,
+        ToolChoice,
         http::{ChatStreamParser, HTTPChatProvider, PreparedChatRequest},
     },
     completion::{CompletionRequest, CompletionResponse, http::HTTPCompletionProvider},
@@ -67,20 +67,25 @@ struct GroqCompletionRequest<'a> {
 
 #[derive(Deserialize)]
 struct GroqCompletionResponse {
+    #[expect(dead_code, reason = "not read, but a response without it is refused")]
     model: String,
     choices: Vec<ChatCompletionChoice>,
 }
 
 #[derive(Deserialize)]
 struct ChatCompletionChoice {
+    #[expect(dead_code, reason = "not read, but a response without it is refused")]
     index: u32,
     message: AssistantMessage,
+    #[expect(dead_code, reason = "not read, but a response without it is refused")]
     finish_reason: String,
 }
 
 #[derive(Deserialize)]
 struct AssistantMessage {
+    #[expect(dead_code, reason = "not read, but a response without it is refused")]
     role: String,
+    #[expect(dead_code, reason = "not read, but checked when parsing")]
     tool_calls: Option<Vec<ToolCall>>,
     content: String, //TODO: Either<String, Vec<String>>,
 }

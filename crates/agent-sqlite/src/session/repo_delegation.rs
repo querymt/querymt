@@ -214,26 +214,8 @@ impl DelegationRepository for SqliteDelegationRepository {
         next: DelegationStatus,
     ) -> SessionResult<bool> {
         let delegation_id = delegation_id.to_string();
-        self.run_blocking(move |conn| {
-            let completed_at = matches!(
-                next,
-                DelegationStatus::Complete
-                    | DelegationStatus::Failed
-                    | DelegationStatus::Cancelled
-            )
-            .then(|| format_rfc3339(&OffsetDateTime::now_utc()));
-            conn.execute(
-                "UPDATE delegations SET status = ?, completed_at = ? WHERE public_id = ? AND status = ?",
-                params![
-                    next.to_string(),
-                    completed_at,
-                    delegation_id,
-                    expected.to_string()
-                ],
-            )
-            .map(|affected| affected == 1)
-        })
-        .await
+        self.run_blocking(move |conn| transition_status(conn, &delegation_id, expected, next))
+            .await
     }
 
     async fn set_delegation_planning_summary(
@@ -299,6 +281,31 @@ impl DelegationRepository for SqliteDelegationRepository {
             _ => e,
         })
     }
+}
+
+/// Moves a delegation from `expected` to `next`; `false` when it is not in
+/// `expected`. Also run inside the journal transaction that ends a delegation.
+pub(crate) fn transition_status(
+    conn: &Connection,
+    delegation_id: &str,
+    expected: DelegationStatus,
+    next: DelegationStatus,
+) -> Result<bool, rusqlite::Error> {
+    let completed_at = matches!(
+        next,
+        DelegationStatus::Complete | DelegationStatus::Failed | DelegationStatus::Cancelled
+    )
+    .then(|| format_rfc3339(&OffsetDateTime::now_utc()));
+    conn.execute(
+        "UPDATE delegations SET status = ?, completed_at = ? WHERE public_id = ? AND status = ?",
+        params![
+            next.to_string(),
+            completed_at,
+            delegation_id,
+            expected.to_string()
+        ],
+    )
+    .map(|affected| affected == 1)
 }
 
 fn format_rfc3339(dt: &OffsetDateTime) -> String {

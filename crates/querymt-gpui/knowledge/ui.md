@@ -504,7 +504,8 @@ in `p.warn` and the detail muted, on one line until clicked open, with an icon-o
 at its end (on hover, a check while `copied` is `<note key>#copy`; it copies the message as shown
 and does not toggle the note) (its toggle and copy keys name the row, so the row signature sees
 them; `tidy_workspace_error` drops the agent's repeated "workspace <id> was
-archived but not removed:"), not an outlined `Alert`. A patch-shaped result
+archived but not removed:"), not an outlined `Alert`. `neutral_note` is the same line with a dim
+info icon, for a caveat that asks for nothing. A patch-shaped result
 (`git diff`) attaches to the header and reuses the edit card's diff view (`calls_with_diffs`,
 `DiffView` in `diff_cards`). Nothing is parsed while rendering: the shape was decided in
 `ToolCall::set_output` and the arguments in `ToolCall::set_input` (see [sessions.md](sessions.md)).
@@ -553,8 +554,17 @@ truncated) in the code face, and at the end a spinner while `Running` or a dange
 changed paths as status letters and warnings as notes (see Tool cards; an entry names its baseline
 commit, also without a result commit, which reads "no result commit"; a merge's outcome line opens
 with an icon and ends with its `follow_up` as "archived" / "removed" icons and words, a failed step
-in the warning colour with its reason as a note, apart from the warnings), a summary list, or
-coloured JSON. Every expanded key naming the row is part of its signature. Otherwise it
+in the warning colour with its reason as a note, apart from the warnings), a summary list,
+a `/worktree gc` report (`WorktreeReply::Gc`, drawn by `gc_card` in
+`tool_cards/worktree_gc.rs`: a headline with a `dry run` chip, one section per outcome with a
+ghost `kit::button` heading (chevron, title, count; a `TriangleAlert` and the warning colour
+for `recovery_needed`, `check_failed` and `refused`), a row per worktree with its full id in
+the code face, its lifecycle, "N refs kept" and "now archived" / "would be archived", the kept
+detail dim under it, expired refs by name, and the reply's note as a `neutral_note`; "Nothing to
+collect" without entries; a report of at most 8 entries starts open, a larger one collapsed, and
+the key `{row key}:gc-{section}` in `expanded` inverts that for its section; an open section
+lists 20 rows, then `more_files` with the noun "worktree"), or coloured JSON (also for a `gc`
+reply with an unknown action). Every expanded key naming the row is part of its signature. Otherwise it
 is a `code_block` under the row (muted, danger when failed), clipped to the density's output lines with a "more" toggle
 keyed by `more_key(item.key)` (part of the row signature), and a hover-only copy button
 that copies the shown (indented) output. While the last row is a running command the
@@ -1120,6 +1130,7 @@ Settings > Appearance (font pickers, size inputs, presets).
 | `../src/store/quotes.rs` | Pending quotes per session in `AgentsStore`. |
 | `../src/session/quotes.rs` | `PendingQuote` and `compose_prompt`, the text a prompt with quotes is sent as. |
 | `../src/ui/session_view/tool_cards.rs` | Tool argument and result cards (the generic card `tool_card`, the acceptance and question cards), the shell card, ANSI colour mapping, and the `/worktree` reply cards (`reply_card`); their text is `selectable`. |
+| `../src/ui/session_view/tool_cards/worktree_gc.rs` | The `/worktree gc` report card (`gc_card`): headline, collapsible sections (`section_open`), rows, the note. A child module of `tool_cards.rs`. |
 | `../src/ui/diff_view.rs` | `DiffView`: the kit diff viewer over a `TurnPatch` (files, headers, highlighter and size limits, layout, theme), the edit card's fitted and wrapped height, `PinRem`; `SessionPane::sync_diff_cards`. |
 | `../src/ui/selectable.rs` | Selectable card text: `block` (one selection participant per card) and the `text`/`styled` runs inside it. |
 | `../src/ui/turn_diff.rs` | The turn changes panel: frame, resize separator (`separator`, shared with the sidebar), header (counts, layout toggle, fold all, close), `TurnDiffView`; its viewer is at the code size (`CODE_PX`) under `PinRem`. |

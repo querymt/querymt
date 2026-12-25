@@ -33,7 +33,13 @@ no worktree, and is unchanged whether or not the service is enabled.
     # after_accept = "keep"      # "keep" (default) | "archive" | "remove":
     #                             # what happens to a delegate's worktree once
     #                             # accept_delegation_result integrated it
+    # [agent.workspace.gc]
+    # after_integration = false  # default false: collect after every integration
+    # retain_refs_days = 30      # default 30, 0..=3650: keep refs of removed worktrees this long
     ```
+
+    The `gc` settings are described under
+    [Cleaning up worktrees](#cleaning-up-worktrees).
 
 === "Rust"
 
@@ -289,10 +295,11 @@ to run Git commands:
 /worktree status <workspace-id>
 /worktree result <workspace-id>
 /worktree publish [workspace-id]
-/worktree merge [workspace-id] [--commit <rev>] [--archive|--remove]
+/worktree merge [workspace-id] [--commit <rev>] [--keep-commits] [--archive|--remove]
 /worktree archive [workspace-id]
 /worktree remove [workspace-id] [--archive]
 /worktree recover <workspace-id>
+/worktree gc [--dry-run]
 ```
 
 `create` returns a **new session ID**, workspace ID, checkout path, branch,
@@ -310,7 +317,7 @@ update on the issuing session before the prompt response, on stdio and
 WebSocket alike, so every client attached to the session sees it. The replies
 to `list`, `status`, `result` and `create`, and usage errors, are ephemeral
 events, never journaled or replayed. The replies to the mutating commands
-`publish`, `merge`, `archive`, `remove`, `recover` and `handoff`, successful or refused,
+`publish`, `merge`, `archive`, `remove`, `recover`, `gc` and `handoff`, successful or refused,
 are **durable**: they are recorded as a `worktree_command_completed` event,
 sent with the stable `message_id` `worktree-cmd-<id>` and
 `_meta.querymt.worktreeCommand = {command, code?, archived?}` (`code` is the
@@ -339,6 +346,7 @@ The same service backs additive ACP extension methods:
 | `querymt/worktree/archive` | `{"workspace_id":"<id>"}` or `{"session_id":"<owner>"}` |
 | `querymt/worktree/remove` | `{"workspace_id":"<id>"}` or `{"session_id":"<owner>"}`, optional `"archive":true` |
 | `querymt/worktree/recover` | `{"workspace_id":"<id>"}` or `{"session_id":"<id>"}` (pending isolated forks) |
+| `querymt/worktree/gc` | `{"session_id":"<id>"}` (the repository of its working directory), optional `"dry_run":true`; see [Cleaning up worktrees](#cleaning-up-worktrees) |
 
 Commit-based creation also accepts `base_ref` (or `baseRef`). Result responses
 carry the immutable baseline/result OIDs and retained result refs, the
@@ -387,7 +395,7 @@ cannot drift between surfaces. Existing ACP JSON shapes are unchanged.
     let merged = worktrees
         .merge(
             WorkspaceTarget::Session(owner),
-            MergeOptions { commit: None, follow_up: Some(FollowUp::Archive) },
+            MergeOptions { follow_up: Some(FollowUp::Archive), ..Default::default() },
         )
         .await?;
     ```
@@ -405,6 +413,7 @@ cannot drift between surfaces. Existing ACP JSON shapes are unchanged.
     await wt.merge(workspace_id=wid)              # or merge(session_id=owner, commit=rev, archive=True)
     await wt.archive(workspace_id=wid)            # or archive(session_id=owner)
     await wt.remove(workspace_id=wid)             # or remove(session_id=owner, archive=True)
+    report = await wt.gc(dry_run=True)            # collect leftovers; see "Cleaning up worktrees"
     ```
 
     Failures raise `querymt_agent.WorktreeError` (a `RuntimeError`) carrying a
@@ -426,6 +435,7 @@ readable messages may be reworded; codes do not change.
 | `conflicting_cwd` | load/resume with a cwd that contradicts the persisted binding |
 | `owner_conflict` | another session already owns the writable workspace |
 | `owner_active` | handoff, archive or removal refused: the owner has a running turn, queued input or steering, or shared delegates / another process are using the checkout |
+| `storage_root_mismatch` | archive or removal refused: nobody owns the workspace and no loaded profile has the storage root that created its checkout, so nothing can tell whether the checkout is in use; load that profile or restore its `storage_root` |
 | `workspace_not_archived` | removal of an owned workspace before it was archived; run `archive` (or `remove --archive`) |
 | `unpreserved_content` | removal would discard uncommitted, untracked or ignored files that no published result preserves; the (bounded) path lists are in the message, which names committing, publishing (`/worktree publish`) or deleting them as the way forward, and, when a published result exists but the files changed since, names that result as stale |
 | `unpreserved_commits` | removal would discard commits beyond the baseline that no retained ref contains; publish or integrate them |
@@ -1136,7 +1146,8 @@ runtime code, not a prompt:
 - A refusal or conflict is final for that result. Delegate the underlying change
   again from the current state rather than patching by hand.
 - After a successful acceptance (or one that finds the result already
-  integrated), `[agent.workspace] after_accept` retires the worktree: `keep`
+  integrated, or the branch already holding all of it), `[agent.workspace]
+  after_accept` retires the worktree: `keep`
   (default) leaves it, `archive` archives it, `remove` archives it and removes
   the checkout. It is the same step as `/worktree merge --archive` /
   `--remove`: the idle delegate session that owns the worktree is unloaded
@@ -1145,6 +1156,65 @@ runtime code, not a prompt:
   repeated acceptance still reports the original commit). Retirement never
   fails the acceptance: a worktree whose owner is still running, or with
   content no result preserves, stays, and the tool result says why.
+
+### Keeping the delegate's commits (`history`)
+
+`accept_delegation_result` takes an optional `history`: `"squash"` (the default,
+the behaviour described above) or `"commits"`. With `history = "commits"` each
+commit the delegate made after its baseline is replayed onto the checkout's
+current branch, oldest first (a commit that changes nothing there is skipped), with its own message and **author** (name, email and
+date). The committer is the repository's configured identity. A final commit
+holds whatever the delegate left uncommitted (the objective's message, as a squash
+would use); it is omitted when the worktree was clean. Every kept commit message
+gets the four `QueryMT-*` trailers, appended to its own trailer block (such as
+`Signed-off-by:`) when it ends with one. The message is otherwise kept as it is:
+blank lines, trailing spaces and line endings are not cleaned up (only blank
+lines at its end go), and one that is not UTF-8 keeps its bytes and its commit's
+`encoding` header. A result that has no recorded captured head,
+or no commits after the baseline, makes just that single commit.
+
+Use it when the delegate's commits must stay separate, for example a rename-only
+commit followed by an edit, instead of merging them by hand. Any other `history`
+value is rejected as invalid input before anything runs.
+
+**Integrating the same worktree again.** Every integration that keeps commits
+replays them from the worktree's baseline, not from what an earlier integration
+already landed. If you continue a worktree after an acceptance (or merge) and
+keep its commits again, the first commits are replayed onto a branch that
+already holds them and their changes usually conflict, so the integration is
+refused with a conflict. Use `history = "squash"` (the default) for a later
+integration of the same worktree: it replays no earlier commit, though it still
+conflicts where the continued work changes lines the earlier integration already
+changed. The refusal changes nothing.
+
+- **Linear history only.** The commits are walked along first parents from the
+  captured head to the baseline. A merge commit in that range, or a range that
+  does not reach the baseline, is refused with `history_not_linear`; accept with
+  the default squash instead.
+- **Each commit is a three-way merge** of its own change onto the previous
+  step, starting from the checkout's current `HEAD`. The first conflicting
+  commit is reported as a conflict with its paths, and nothing is written.
+- **One transaction.** The branch moves to the last commit and the integration
+  record is created in the same compare-and-swap reference transaction, and the
+  intent file lists the commits, so an interrupted acceptance is recovered as
+  one unit. Accepting the same result again returns the last commit.
+- **Fast-forward.** If the checkout is still on the delegate's baseline commit,
+  the delegate left nothing uncommitted, every one of its commits still changes
+  the branch, no message hook ran and `pre-commit` changed nothing, the branch is
+  moved onto the delegate's own commits and no new commit object is written. Those commits carry **no
+  `QueryMT-*` trailers**. The reply says the branch was moved forward and that
+  no commit was created. If a hook edits the tree, or a `prepare-commit-msg` or
+  `commit-msg` hook runs at all, the chain is written with trailers instead: those
+  hooks were given the messages with trailers, so those are the ones that land.
+- **Hooks.** `pre-commit` runs **once**, on the final contents the branch will
+  hold, not per commit. `prepare-commit-msg` and `commit-msg` run **once per
+  commit**, in order, each seeing that commit's message; a rejection of any one
+  (`commit_rejected`) rolls back the whole acceptance. A hook that checks every
+  commit separately (for example, that each commit builds) cannot do that here.
+  Content that is only in an earlier commit, such as a file a later commit
+  deletes, is **not** seen by `pre-commit` but does enter the branch's history,
+  and is pushed with it. Where `pre-commit` keeps secrets or other content out of
+  the history, use the default squash.
 
 A delegate that ran by [handoff](#delegating-to-a-successor-handoff_from) in
 an earlier delegate's worktree publishes its own result on that worktree.
@@ -1236,6 +1306,7 @@ edits in place).
 | `branch_moved`, `head_changed` | The branch moved (or `HEAD` left it) while the acceptance ran, or an earlier interrupted acceptance cannot be resolved because of it |
 | `touched_paths_edited` | An interrupted acceptance would be rolled back, but files it wrote were changed since |
 | `commit_rejected` | A hook exited non-zero, timed out or could not start; the message names the hook and its output |
+| `history_not_linear` | `history = "commits"` (or `--keep-commits`) found a merge commit in the delegate's range, or a range that does not reach the baseline; use the default squash |
 | `hook_changed_paths_outside_delta`, `empty_commit_message`, `hook_requires_sh` | The hook phase did not produce a committable result |
 
 A conflict is reported separately and lists the overlapping paths.
@@ -1294,6 +1365,7 @@ commit hooks, a compare-and-swap branch update and crash recovery.
 /worktree merge                       # snapshot this session's worktree and merge it
 /worktree merge <workspace-id>        # from the source session or any other
 /worktree merge --commit 3f9a2c1      # merge a chosen version, no snapshot
+/worktree merge --keep-commits        # keep the branch's commits instead of squashing
 /worktree merge --archive             # then archive the worktree
 /worktree merge --remove              # then archive and remove it
 ```
@@ -1331,6 +1403,23 @@ one parent. Its message is `Merge worktree <name>` with `QueryMT-Workspace`,
 `QueryMT-Result` and `QueryMT-Baseline` trailers. Because only the
 baseline-relative delta is applied, uncommitted files the worktree inherited from
 a dirty source are not committed, unlike `git merge <managed-branch>`.
+
+**`--keep-commits`.** Instead of squashing, the commits the worktree branch made
+after its baseline are replayed onto the source branch with their own messages and
+authors, followed by one commit for the uncommitted remainder (`Merge worktree
+<name>`) when there is one. It is the same chain as `history = "commits"` in
+[accepting a delegate result](#keeping-the-delegates-commits-history): linear
+history only (`history_not_linear` otherwise), `pre-commit` once and
+`prepare-commit-msg` / `commit-msg` per commit, one reference transaction, and a
+fast-forward without trailers when the source is still on the baseline commit
+and the conditions listed there hold.
+The baseline commit itself is never replayed. A later `--keep-commits` merge of
+a worktree that was already integrated replays from the baseline again and
+usually conflicts; use the default squash for it (the refusal changes nothing).
+The reply lists the kept commits
+(`commits`, oldest first, the last is `commit`) for an integrated merge; squash,
+`already_merged` and `no_changes` replies are unchanged. `--keep-commits` combines
+with `--archive` and `--remove`.
 
 **Target.** The source checkout is the effective checkout of the session the
 worktree was created from, otherwise the worktree's recorded source cwd. If that
@@ -1379,6 +1468,181 @@ merge outcome.
 
     `git apply` refuses a path whose source content differs from the baseline, so
     for the file with your uncommitted edit, merge that file by hand.
+
+## Cleaning up worktrees
+
+Worktrees pile up when their work reaches the source branch by a path that does
+not retire them: a merge done by hand, a fast-forward, an acceptance with
+`after_accept = "keep"`, a checkout deleted from the file manager. `gc`
+collects them in one pass over a repository:
+
+```text
+/worktree gc --dry-run      # list what would happen, change nothing
+/worktree gc                # do it
+```
+
+The same operation is `querymt/worktree/gc` (`{"session_id":"<id>"}`, optional
+`"dry_run":true`; the repository is the one of the session's working
+directory), and `agent.worktrees().gc(dry_run)` in Rust and `await
+agent.worktrees.gc(dry_run=False)` in Python (the repository of the agent's
+configured working directory). The reply is a `WorktreeGcReport`
+(typeshare type): the repository, `dry_run`, a list of entries and an optional
+`note`. Each entry names the workspace and its branch, the lifecycle before and
+after, an `action` (`removed`, `reconciled`, `refs_pruned` or `kept`), and
+`retained_refs` or `pruned_refs`. A `kept` entry carries a `reason` and often a
+`detail`. A native `/worktree gc` reply is durable (it survives a reload), and
+the command is accepted from an archived session.
+
+`gc` never decides on its own that work may be thrown away. It decides whether a
+workspace is *finished*, then calls the same archive and removal steps as
+`/worktree remove --archive`, under the same [removal rules](#removing-after-publishing)
+and with the same activity lease. Whatever the removal refuses stays, with the
+refusal as the reason. Collection holds no repository-wide lock: two collections
+that run at once each skip what the other holds (`owner_active`).
+
+```mermaid
+flowchart TD
+    A[record not removed] --> P{provisioning or removing?}
+    P -- yes --> K1[kept: recovery_needed]
+    P -- no --> M{checkout directory exists?}
+    M -- no --> X[prune registration, mark removed: reconciled]
+    M -- yes --> O{owner idle?}
+    O -- no --> K2[kept: owner_active]
+    O -- yes --> I{integrated, or no changes beyond baseline?}
+    I -- no --> K3[kept: not_integrated]
+    I -- yes --> R[archive + remove]
+    R -- refused --> K4[kept: refusal code]
+    R -- ok --> D[removed]
+```
+
+- **Integrated** means the latest retained result is on the source branch: its
+  integration record (`refs/qmt/integrations/...`) is reachable from the branch,
+  or merging the result into the branch would change nothing. The second test
+  covers a merge or fast-forward you did by hand or with another tool. A result
+  merged by hand whose changes were reverted on the branch afterwards is not
+  integrated; one merged by QueryMT stays integrated after a revert, because its
+  integration record is still reachable from the branch. The
+  source checkout is found as for [merge](#merging-a-worktree): the checkout of
+  the session the worktree was created from, otherwise its recorded source
+  directory.
+- **No changes beyond baseline** covers a workspace without a result whose
+  checkout and branch still equal the baseline. An isolated session or fork that
+  was never loaded or used counts as idle and untouched, so `gc` can remove it.
+- **Owner idle** means the owning session is hosted on this node and has no
+  running turn or queued input in the process that runs `gc`. A session open in
+  another process counts as idle here; its checkout's activity lease protects
+  it instead, and the removal keeps it (`owner_active`). An archived workspace,
+  or one with no owner, needs no idle owner; a session or delegate that is
+  starting in a workspace holds its activity lease, so the removal keeps it
+  (`owner_active`).
+- **Edits after the integrated result** (a later commit or uncommitted work)
+  fail the removal rules and the workspace is kept
+  (`unpreserved_content` or `unpreserved_commits`). An owned workspace was
+  archived before the removal was asked, so it stays `archived`; the next
+  collection retries the removal once the cause is gone.
+- **Missing checkout.** When the directory was deleted by hand, `gc` prunes the
+  Git registration and marks the record `removed` (`reconciled`). The branch and
+  the retained refs stay, and the entry lists them in `retained_refs`.
+  Interrupted provisioning or removal is not touched: `/worktree recover <id>`
+  completes it.
+
+Each workspace is collected through the profile whose storage root created its
+checkout (the directory two levels above it, `<storage root>/<repository>/<id>`),
+because only that root has the activity lease that protects a delegate working
+in it. `/worktree gc` and `querymt/worktree/gc` route across the loaded
+profiles that way. A workspace whose creating root no loaded profile has, such
+as one nested under another profile's root or one left behind when a profile's
+`storage_root` moved, cannot have its lease checked; it is kept as
+`check_failed`, unchanged, until a profile on that root collects it. Only
+the steps that need no lease still apply to it: `recovery_needed`, a missing
+checkout (`reconciled`) and the expiry of refs of a `removed` workspace.
+
+### Dry run
+
+`--dry-run` takes the same path and stops before every change. It does not take
+the activity lease, so it cannot see a session that holds a checkout from
+another process: it can list such a workspace as `removed` while a real run
+keeps it as `owner_active`. A real run can also differ when an owner starts
+working in between. The reply's `note` says so. Run it first when a repository
+holds many worktrees.
+
+### Reason codes
+
+A `kept` entry's `reason` is one of these. Most are the codes of the same name
+in the [error codes](#error-codes) table, which carries the full explanation of
+the removal refusals.
+
+| Reason | Meaning |
+| --- | --- |
+| `recovery_needed` | Interrupted provisioning or removal; run `/worktree recover <id>` |
+| `owner_not_local` | The owner session is not hosted on this node, or no longer exists |
+| `owner_active` | The owner has a running turn or queued input, or a delegate or another process holds the checkout |
+| `not_owner` | Ownership changed while the workspace was being collected |
+| `not_integrated` | The latest retained result is not on the source branch, or there is no result and the workspace holds changes beyond its baseline |
+| `workspace_not_archived` | An owned workspace is not archived |
+| `unpreserved_content` | The checkout holds content no retained result preserves |
+| `unpreserved_commits` | The branch holds commits no retained result preserves |
+| `check_failed` | A check could not be completed (no source checkout found, an unreadable ref or object, a storage root with no usable service, a ref that moved); `detail` has the error and nothing was changed |
+| `refused` | Any other refusal of the archive or removal, where `detail` starts with its code; or a missing checkout that could not be reconciled (its Git registration is locked with `git worktree lock` or could not be pruned, or the record changed meanwhile), where `detail` says which |
+
+A refusal code outside the set above shows as `refused`, with the code in
+`detail` (`<code>: <message>`).
+
+### Expiry of retained refs
+
+Removal keeps the branch `qmt/workspace/<id>` and the refs under `refs/qmt/`
+(`baselines`, `results`, `integrations`) so a result can still be presented. A
+later `gc` expires them for a `removed` workspace, once it was removed at least
+`retain_refs_days` ago (default 30; `0` expires them at the next collection).
+The setting is that of the profile that collects the workspace, not of the one
+that created it: the collecting profile's own when it shares the creating
+profile's storage root (the default root is shared), or when `/worktree gc` finds
+no loaded profile with that root. A collection after an integration never expires
+the refs of a workspace another root created. Give profiles that work on the same repository the same `retain_refs_days`;
+otherwise refs can expire after the shortest of them.
+A removed workspace is listed only when its refs expire (`refs_pruned`) or a
+check fails (`kept` with `check_failed`). It is not listed when it has nothing
+left to expire, when it was removed less than `retain_refs_days` ago, or when
+its refs must stay. The refs stay while:
+
+- any result of the workspace is not integrated;
+- the branch holds commits that no result captured and the source branch does
+  not contain (a workspace with no result and commits on its branch included);
+- a checkout still has the branch checked out.
+
+Only refs that were checked are deleted, by exact name and in one transaction
+that fails if any of them moved since; a moved branch or source `HEAD` keeps the
+refs and the entry is `check_failed`, not a failure of the collection. An
+orphan ref under `refs/qmt/results/<id>/` that no result row names stays and is
+not reported. The workspace record stays: it is history, and the session that
+owned it still names it.
+
+### Collection after an integration
+
+With `[agent.workspace.gc] after_integration = true`, a successful integration
+(`accept_delegation_result` or `/worktree merge`, including an `already_merged`
+or `no_changes` outcome) runs a real collection of the repository afterwards.
+The tool result gains one line, and the merge reply an optional `collection`
+string:
+
+```text
+Collection: 2 removed, 0 reconciled, 1 refs pruned, 1 kept: 01a2b3 (owner_active).
+```
+
+- It skips the worktree of the current integration: that one is neither listed
+  nor counted, and only `after_accept` or the merge follow-up decide what happens
+  to it. A later `/worktree gc` collects it.
+- Every *earlier* integrated worktree whose owner is idle is collected,
+  including ones kept with `after_accept = "keep"`. A worktree you mean to
+  continue with [`handoff_from`](#delegating-to-a-successor-handoff_from) must be
+  continued before another result is accepted or merged.
+- A workspace under another storage root than the profile's is counted as `kept`
+  (`check_failed`) on the line and left for `/worktree gc`, which routes across
+  profiles. When it is already `removed`, its refs are left for `/worktree gc`
+  too, and it is not counted.
+- A failed collection is reported on that line (`Collection failed: ...`) and
+  never changes the integration outcome. With the setting off (the default) the
+  line is absent.
 
 ## Reviewing and integrating results
 

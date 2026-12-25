@@ -177,6 +177,8 @@ pub async fn load_session_snapshot_with_bookmark(
         // Close a dead process's run before the audit view is read, so the
         // served snapshot already contains the closing event.
         crate::session::run_reconcile::reconcile_orphaned_run(&agent.config, session_id).await;
+        // Likewise for delegations left open by a dead process.
+        crate::session::run_reconcile::raise_session_reconcile(&agent.config, session_id).await;
         view_store.get_audit_view(session_id, false).await?
     };
     // The cursor keeps its meaning (local `stream_seq`), so it is computed
@@ -266,6 +268,7 @@ async fn windowed_snapshot(
         },
         None => {
             crate::session::run_reconcile::reconcile_orphaned_run(&agent.config, session_id).await;
+            crate::session::run_reconcile::raise_session_reconcile(&agent.config, session_id).await;
             view_store.get_audit_view_metadata(session_id).await?
         }
     };

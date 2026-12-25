@@ -28,6 +28,7 @@ pub use querymt_agent_core::worktree::domain;
 pub mod error;
 pub mod finalize;
 pub mod gate;
+pub mod gc;
 #[cfg(test)]
 pub(crate) mod git;
 pub mod hooks;
@@ -65,6 +66,7 @@ pub use domain::{
 };
 pub use error::{PathSample, WorktreeError, WorktreeResult};
 pub use gate::CheckoutMutationGate;
+pub use gc::{WorktreeGcAction, WorktreeGcEntry, WorktreeGcReason, WorktreeGcReport};
 #[cfg(test)]
 pub(crate) use git::{CliGit, GitRunner};
 pub use hooks::{HookOutcome, HookRejection, HookRequest, HookStatus, HookedIntegration};
@@ -74,9 +76,9 @@ pub use identity::{
 };
 pub use integrate::{
     AcceptRequest, AppliedIntegration, ApplyOutcome, FinalizeFault, FinalizeOutcome,
-    FinalizeRequest, FinalizeStage, INTEGRATION_REF_PREFIX, IntegratedCommit, IntegrationOutcome,
-    MergeRequest, PrepareOutcome, PrepareRequest, PreparedIntegration, RecoveryOutcome, Refusal,
-    sanitize_subject,
+    FinalizeRequest, FinalizeStage, History, INTEGRATION_REF_PREFIX, IntegratedCommit,
+    IntegrationOutcome, MergeRequest, PlannedCommit, PrepareOutcome, PrepareRequest,
+    PreparedIntegration, RecoveryOutcome, Refusal, sanitize_subject,
 };
 pub use lifecycle::{RemovalReport, WorkspaceManager, WorkspaceStatus};
 pub use lock::{admin_lock_path, with_admin_lock};

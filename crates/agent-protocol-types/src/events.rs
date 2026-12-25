@@ -7,8 +7,8 @@ use typeshare::typeshare;
 
 use crate::hash::RapidHash;
 use crate::session::domain::{
-    Alternative, Artifact, Decision, Delegation, ForkOrigin, ForkPointType, IntentSnapshot,
-    ProgressEntry, Task,
+    Alternative, Artifact, Decision, Delegation, DelegationStatus, ForkOrigin, ForkPointType,
+    IntentSnapshot, ProgressEntry, Task,
 };
 
 /// Why execution was stopped.
@@ -1374,6 +1374,23 @@ impl AgentEventKind {
     pub const LLM_ATTEMPT_SETTLED_TAG: &'static str = "llm_attempt_settled";
     pub const PROMPT_RECEIVED_TAG: &'static str = "prompt_received";
     pub const ASSISTANT_MESSAGE_STORED_TAG: &'static str = "assistant_message_stored";
+
+    /// The delegation a terminal delegation event ends, and the status it
+    /// ends with. `None` for every other event.
+    pub fn delegation_end(&self) -> Option<(&str, DelegationStatus)> {
+        match self {
+            Self::DelegationCompleted { delegation_id, .. } => {
+                Some((delegation_id, DelegationStatus::Complete))
+            }
+            Self::DelegationFailed { delegation_id, .. } => {
+                Some((delegation_id, DelegationStatus::Failed))
+            }
+            Self::DelegationCancelled { delegation_id, .. } => {
+                Some((delegation_id, DelegationStatus::Cancelled))
+            }
+            _ => None,
+        }
+    }
 
     /// The serde `"type"` tag of this event kind, as stored in the journal's
     /// `kind` column. The match is exhaustive so a new variant must add its
