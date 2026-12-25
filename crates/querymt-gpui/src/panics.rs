@@ -28,8 +28,10 @@ pub async fn caught<R>(task: impl Future<Output = R>) -> Result<R, String> {
     result.map_err(|_| REASON.to_owned())
 }
 
+#[cfg(all(test, not(target_family = "wasm")))]
+pub use log::use_log_for_test;
 #[cfg(not(target_family = "wasm"))]
-pub use log::log_to_file;
+pub use log::{delete_log, log_to_file};
 
 /// `panic.log`, beside the app's `state.json`. It is never sent anywhere.
 #[cfg(not(target_family = "wasm"))]
@@ -45,12 +47,43 @@ mod log {
     /// Characters kept of a panic's message.
     const MAX_MESSAGE: usize = 2_000;
 
+    #[cfg(not(test))]
+    fn log_path() -> Option<PathBuf> {
+        Some(crate::store::persist::state_path()?.with_file_name("panic.log"))
+    }
+
+    #[cfg(test)]
+    thread_local! {
+        static TEST_LOG: std::cell::RefCell<Option<PathBuf>> = const { std::cell::RefCell::new(None) };
+    }
+
+    /// Tests must never touch the user's file: no log, unless one names its own.
+    #[cfg(test)]
+    fn log_path() -> Option<PathBuf> {
+        TEST_LOG.with_borrow(Clone::clone)
+    }
+
+    #[cfg(test)]
+    pub fn use_log_for_test(path: PathBuf) {
+        TEST_LOG.set(Some(path));
+    }
+
+    /// Delete the file: it can hold parts of a chat.
+    pub fn delete_log() {
+        if let Some(path) = log_path()
+            && let Err(err) = std::fs::remove_file(&path)
+            && err.kind() != std::io::ErrorKind::NotFound
+        {
+            eprintln!("querymt-gpui: failed to delete {}: {err}", path.display());
+        }
+    }
+
     /// Log panics to the file as well as to stderr.
     pub fn log_to_file() {
-        let Some(state) = crate::store::persist::state_path() else {
+        let Some(path) = log_path() else {
             return;
         };
-        let log = PanicLog::new(state.with_file_name("panic.log"));
+        let log = PanicLog::new(path);
         let stderr = panic::take_hook();
         panic::set_hook(Box::new(move |info| {
             stderr(info);

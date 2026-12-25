@@ -410,8 +410,9 @@ impl AgentsStore {
     }
 
     /// Forget everything this app stores (agent configurations, saved MCP
-    /// servers with their secrets, and preferences) and start over like a fresh install. Sessions on the
-    /// agents, provider sign-ins and project files are not touched.
+    /// servers with their secrets, preferences and the panic log) and start
+    /// over like a fresh install. Sessions on the agents, provider sign-ins and
+    /// project files are not touched.
     pub fn reset_app_data(&mut self, cx: &mut Context<Self>) {
         self.reset_with_seeds(seed_configs(cx), cx);
     }
@@ -437,6 +438,8 @@ impl AgentsStore {
         self.updates.invalidate();
         self.configs = seeds;
         self.forget_mcp_servers(cx);
+        #[cfg(not(target_family = "wasm"))]
+        crate::panics::delete_log();
         // Starts over like a fresh install, setup included.
         self.first_run = true;
         self.save();
@@ -855,6 +858,21 @@ mod seed_tests {
             assert!(s.prefs.dismissed_seeds.is_empty());
             assert_eq!(ids(&s.configs), ["local-qmtcode"]);
         });
+    }
+
+    /// The panic log can hold parts of a chat. A second reset finds no file.
+    #[gpui_kit::test]
+    fn reset_app_data_deletes_the_panic_log(cx: &mut gpui_kit::TestAppContext) {
+        use gpui_kit::AppContext as _;
+        let dir = tempfile::tempdir().unwrap();
+        let log = dir.path().join("panic.log");
+        std::fs::write(&log, "a chat text").unwrap();
+        crate::panics::use_log_for_test(log.clone());
+        let store = cx.new(|_| automations::schedule_ui_fixture());
+        for _ in 0..2 {
+            cx.update(|cx| store.update(cx, |s, cx| s.reset_with_seeds(Vec::new(), cx)));
+            assert!(!log.exists());
+        }
     }
 
     #[gpui_kit::test]
