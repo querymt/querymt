@@ -1,12 +1,11 @@
-//! The details of one recipe, in place of the list: the recipe and its variants to pick
-//! from, what this node's document says about them, and for a saved recipe "Remove". A
-//! peer's recipe has only its variants here.
+//! "About this recipe": what this machine's document says of one recipe, in place of the
+//! list, and for a saved recipe "Remove". Its options are chosen on its row (`options.rs`).
 
 use serde_json::{Value, json};
 
-use super::recipes::{digest_of, download_button, option_text, pickable_entry, tag};
+use super::recipes::{digest_of, option_text, tag};
 use super::*;
-use crate::store::recipes::{CallError, RecipeInfo, RecipePin, RowState, size_text};
+use crate::store::recipes::{CallError, RecipePin, size_text};
 
 #[derive(Clone, Debug, PartialEq)]
 pub(super) enum DetailsState {
@@ -14,22 +13,15 @@ pub(super) enum DetailsState {
     Failed(String),
     /// The result of `querymt/recipes/get`.
     Ready(Box<Value>),
-    /// A peer's recipe: its document stays on that node, so only the model list says what
-    /// it has.
-    Peer,
 }
 
 /// The details of one recipe, in place of the list.
 #[derive(Clone, Debug, PartialEq)]
 pub(super) struct Details {
     pub id: String,
-    /// The node the recipe is on; `None`: this one.
-    pub node_id: Option<String>,
     /// The selection key of the row the details were opened from.
     pub key: String,
     pub state: DetailsState,
-    /// The variant the highlight is on; `None`: the recipe itself.
-    pub variant: Option<String>,
     /// Which opening of the details this is: an answer to a request of another one does not
     /// change them, also when they are of a recipe with the same id.
     pub seq: u64,
@@ -191,203 +183,48 @@ pub(super) fn details_lines(value: &Value) -> Vec<(&'static str, String)> {
     lines
 }
 
-/// A row of the details the arrow keys move through.
-#[derive(Clone, Debug, PartialEq)]
-pub(super) struct VariantRow {
-    /// The variant; `None`: the recipe as written.
-    pub id: Option<String>,
-    pub name: String,
-    /// What the variant changes; empty when not known.
-    pub changes: String,
-}
-
-impl VariantRow {
-    fn as_written() -> Self {
-        Self {
-            id: None,
-            name: "The recipe as written".into(),
-            changes: String::new(),
-        }
-    }
-}
-
-/// The recipe and its variants as rows, the one of the variant `current` highlighted.
-fn variant_list(
-    rows: Vec<VariantRow>,
-    current: Option<&str>,
-    p: &Palette,
-    cx: &mut Context<ModelPicker>,
-) -> Vec<AnyElement> {
-    let mono = kit::mono_family(cx);
-    let hover = p.card_hover;
-    let dim = p.dim;
-    rows.into_iter()
-        .enumerate()
-        .map(|(ix, VariantRow { id, name, changes })| {
-            h_flex()
-                .id(kit::keyed("recipe-variant", ix.to_string()))
-                .gap_3()
-                .items_start()
-                .px_2p5()
-                .py_1p5()
-                .rounded(px(8.))
-                .when(id.as_deref() == current, |el| el.bg(hover))
-                .child(
-                    div()
-                        .w(px(160.))
-                        .flex_none()
-                        .text_sm()
-                        .font_semibold()
-                        .child(name),
-                )
-                // What a variant changes can be long (`a = 1, b = 2, ...`): it wraps.
-                .child(
-                    div()
-                        .flex_1()
-                        .min_w_0()
-                        .text_xs()
-                        .text_color(dim)
-                        .font_family(mono.clone())
-                        .child(changes),
-                )
-                .on_click(cx.listener(move |this, _, _, cx| {
-                    this.click_details_row(id.clone(), cx);
-                }))
-                .into_any_element()
-        })
-        .collect()
-}
-
-/// The rows of a recipe whose document was read: the recipe as written, then each variant with
-/// what it changes.
-pub(super) fn variant_changes(value: &Value) -> Vec<VariantRow> {
-    let mut rows = vec![VariantRow::as_written()];
-    for variant in value
-        .pointer("/recipe/variants")
-        .and_then(Value::as_array)
-        .into_iter()
-        .flatten()
-    {
-        let changes = variant
-            .get("sets")
-            .and_then(Value::as_object)
-            .map(|o| {
-                o.iter()
-                    .map(|(k, v)| format!("{k} = {}", option_text(v)))
-                    .collect::<Vec<_>>()
-                    .join(", ")
-            })
-            .unwrap_or_default();
-        let text = |key: &str| {
-            variant
-                .get(key)
-                .and_then(Value::as_str)
-                .unwrap_or("")
-                .to_string()
-        };
-        rows.push(VariantRow {
-            id: Some(text("id")),
-            name: text("name"),
-            changes,
-        });
-    }
-    rows
-}
-
 impl ModelPicker {
     // ---- recipe details -----------------------------------------------------------------
 
-    /// Cmd/Ctrl+I or the row's button: the details of the highlighted recipe. Only the main
-    /// window's picker has them.
+    /// Cmd/Ctrl+I: the details of the highlighted recipe. Only the main window's picker has
+    /// them.
     pub(super) fn open_details(&mut self, cx: &mut Context<Self>) {
         if !self.is_dialog.get() || !self.recipes_on(cx) || self.details_shown() {
             return;
         }
-        let Some((key, info)) = self.highlighted_recipe(cx) else {
-            return;
-        };
-        self.open_details_on(key, info, cx);
-    }
-
-    /// The details of the recipe of the row `key`, on the row's own variant. A peer's recipe
-    /// without variants has nothing more to show than its row.
-    pub(super) fn open_details_on(
-        &mut self,
-        key: String,
-        info: RecipeInfo,
-        cx: &mut Context<Self>,
-    ) {
-        let Some((model, _)) = self.recipe_of_key(&key, cx) else {
-            return;
-        };
-        let node = model.node_id.as_deref();
-        if info.is_peer() && self.variants_of(&info.id, node, cx).is_empty() {
-            return;
+        if let Some((key, _)) = self.highlighted_recipe(cx) {
+            self.open_details_of(key, cx);
         }
-        let variant = info.variant.map(|(variant, _)| variant);
-        self.open_details_of(key, info.id, variant, cx);
     }
 
-    /// `(variant id, variant name)` of the recipe `id` on `node` (`None`: this one), from the
-    /// model list.
-    fn variants_of(&self, id: &str, node: Option<&str>, cx: &App) -> Vec<(String, String)> {
-        let Some(agent) = self.agent(cx) else {
-            return Vec::new();
-        };
-        // A recipe listed under several providers lists each variant once.
-        let mut variants: Vec<(String, String)> = Vec::new();
-        for variant in self
-            .store
-            .read(cx)
-            .models(&agent)
-            .iter()
-            .filter(|m| m.node_id.as_deref() == node)
-            .filter_map(Model::recipe)
-            .filter(|r| r.id == id)
-            .filter_map(|r| r.variant)
-        {
-            if !variants.iter().any(|(known, _)| *known == variant.0) {
-                variants.push(variant);
-            }
-        }
-        variants
-    }
-
-    pub(super) fn open_details_of(
-        &mut self,
-        key: String,
-        id: String,
-        variant: Option<String>,
-        cx: &mut Context<Self>,
-    ) {
+    /// The details of the recipe of the row `key`. A recipe of another machine has none: its
+    /// document stays there.
+    pub(super) fn open_details_of(&mut self, key: String, cx: &mut Context<Self>) {
         let Some(agent) = self.agent(cx) else { return };
-        let Some((model, info)) = self.recipe_of_key(&key, cx) else {
+        let Some((_, info)) = self.recipe_of_key(&key, cx) else {
             return;
         };
+        if info.is_peer() {
+            return;
+        }
+        let request = self.store.read(cx).recipe_call(
+            &agent,
+            "querymt/recipes/get",
+            json!({ "id": info.id }),
+        );
+        let Some(request) = request else { return };
+        self.recipe_ui.options = None;
         self.recipe_ui.details_seq += 1;
         let seq = self.recipe_ui.details_seq;
-        let mut details = Details {
-            id: id.clone(),
-            node_id: model.node_id,
+        self.recipe_ui.details = Some(Details {
+            id: info.id,
             key,
-            state: DetailsState::Peer,
-            variant,
+            state: DetailsState::Loading,
             seq,
             confirm_remove: false,
             copied: None,
-        };
-        if info.is_peer() {
-            self.recipe_ui.details = Some(details);
-            cx.notify();
-            return;
-        }
-        let request =
-            self.store
-                .read(cx)
-                .recipe_call(&agent, "querymt/recipes/get", json!({ "id": id }));
-        let Some(request) = request else { return };
-        details.state = DetailsState::Loading;
-        self.recipe_ui.details = Some(details);
+        });
+        self.scroll.scroll_to_item(0);
         cx.spawn(async move |this, cx| {
             let result = request.await;
             let _ = this.update(cx, |this, cx| {
@@ -418,100 +255,6 @@ impl ModelPicker {
         self.reveal_cursor.set(true);
         cx.notify();
         true
-    }
-
-    /// The rows of the details as they are shown: from the document when it was read, else from
-    /// the model list.
-    fn details_variants(&self, cx: &App) -> Vec<VariantRow> {
-        let Some(details) = self.recipe_ui.details.as_ref() else {
-            return Vec::new();
-        };
-        if let DetailsState::Ready(value) = &details.state {
-            return variant_changes(value);
-        }
-        let variants = self.variants_of(&details.id, details.node_id.as_deref(), cx);
-        std::iter::once(VariantRow::as_written())
-            .chain(variants.into_iter().map(|(id, name)| VariantRow {
-                id: Some(id),
-                name,
-                changes: String::new(),
-            }))
-            .collect()
-    }
-
-    /// The model key of the highlighted row of the details. `None` when the model list does not
-    /// have that variant (any more).
-    fn details_row_key(&self, cx: &App) -> Option<(String, RecipeInfo)> {
-        let details = self.recipe_ui.details.as_ref()?;
-        let agent = self.agent(cx)?;
-        let store = self.store.read(cx);
-        let node = details.node_id.as_deref();
-        let wanted = details.variant.as_deref();
-        // The row the details were opened from names the provider; its variants are on it.
-        let provider = store
-            .models(&agent)
-            .iter()
-            .find(|m| m.key() == details.key)
-            .map(|m| m.provider.clone());
-        let of_row = |m: &Model| {
-            let info = m.recipe()?;
-            (info.id == details.id
-                && m.node_id.as_deref() == node
-                && info.variant.as_ref().map(|v| v.0.as_str()) == wanted)
-                .then(|| (m.key(), info))
-        };
-        store
-            .models(&agent)
-            .iter()
-            .filter(|m| Some(&m.provider) == provider.as_ref())
-            .find_map(of_row)
-            .or_else(|| store.models(&agent).iter().find_map(of_row))
-    }
-
-    /// A click on a row of the details means what a click on the variant's button in the list
-    /// does: it is picked when the recipe is on the disk, else only marked.
-    pub(super) fn click_details_row(&mut self, variant: Option<String>, cx: &mut Context<Self>) {
-        let Some(details) = self.recipe_ui.details.as_mut() else {
-            return;
-        };
-        details.variant = variant;
-        cx.notify();
-        let Some((key, info)) = self.details_row_key(cx) else {
-            return;
-        };
-        self.choose_variant(key.clone(), info, cx);
-        if let Some(details) = self.recipe_ui.details.as_mut() {
-            // Back in the list, its row stands for this entry.
-            details.key = key;
-        }
-    }
-
-    /// Enter in the details: pick (or start the download of) the row's recipe or variant.
-    pub(super) fn pick_details_row(&mut self, cx: &mut Context<Self>) {
-        if let Some((key, info)) = self.details_row_key(cx) {
-            if !pickable_entry(&info) {
-                return;
-            }
-            self.recipe_ui.details = None;
-            self.mark_variant(key.clone(), &info, cx);
-            self.activate_recipe(key, info, cx);
-        }
-    }
-
-    pub(super) fn move_details_row(&mut self, down: bool, cx: &mut Context<Self>) {
-        let mut rows = self.details_variants(cx);
-        let Some(details) = self.recipe_ui.details.as_mut() else {
-            return;
-        };
-        let len = rows.len();
-        // From a variant that is gone, back to the recipe itself.
-        let next = match rows.iter().position(|row| row.id == details.variant) {
-            Some(at) if down => (at + 1) % len,
-            Some(at) => (at + len - 1) % len,
-            None => 0,
-        };
-        details.variant = rows.swap_remove(next).id;
-        cx.notify();
     }
 
     fn details_value(&self) -> Option<&Value> {
@@ -588,7 +331,10 @@ impl ModelPicker {
                             this.leave_details(cx);
                         }
                         // Its list changed, whatever the picker shows by now.
-                        this.store.update(cx, |s, cx| s.reload_models(&agent, cx));
+                        this.store.update(cx, |s, cx| {
+                            s.forget_recipe_settings(&agent, &id);
+                            s.reload_models(&agent, cx)
+                        });
                     }
                     Err(CallError { message, .. }) => {
                         if let Some(details) = this.details_opened_as(seq) {
@@ -623,7 +369,6 @@ impl ModelPicker {
             DetailsState::Loading => return note("Reading recipe…".into(), p.dim),
             DetailsState::Failed(cause) => return note(cause.clone(), p.danger),
             DetailsState::Ready(value) => value.as_ref().clone(),
-            DetailsState::Peer => return self.peer_details_rows(&details, p, cx),
         };
         let mono = kit::mono_family(cx);
         let text = |ptr: &str| {
@@ -648,13 +393,27 @@ impl ModelPicker {
         };
         let saved = text("/origin") == "saved";
         // The details show everything in full: text wraps, nothing is cut with an ellipsis.
-        let mut head = v_flex().p_3().gap_1p5().child(
+        let back = kit::flat_btn("recipe-back", true, true, p)
+            .child(kit::icon(IconName::ArrowLeft, 13., p.text))
+            .child("Back to the list")
+            .on_click(cx.listener(|this, _, _, cx| {
+                this.leave_details(cx);
+            }));
+        let about = h_flex()
+            .gap_1p5()
+            .text_xs()
+            .font_semibold()
+            .text_color(p.dim)
+            .child(kit::icon(IconName::Info, 13., p.dim))
+            .child("About this recipe");
+        let mut head = v_flex().p_3().gap_1p5().child(h_flex().child(back)).child(
             h_flex()
                 .gap_2()
                 .items_start()
                 .child(div().min_w_0().font_semibold().child(text("/recipe/title")))
                 .child(tag(&text("/recipe/status"), p.dim)),
         );
+        head = head.child(about);
         let row_model = self.recipe_of_key(&details.key, cx);
         let mut lines = details_lines(&value);
         lines.splice(
@@ -675,31 +434,11 @@ impl ModelPicker {
                 },
             );
         }
-        let variant_rows = variant_list(variant_changes(&value), details.variant.as_deref(), p, cx);
-
-        // A download starts here with this button or Enter, never with a click on a variant.
-        let agent = self.agent(cx).unwrap_or_default();
-        let store = self.store.read(cx);
-        let download = self
-            .details_row_key(cx)
-            .map(|(_, info)| (store.recipe_row_state(&agent, &info), info))
-            .filter(|(state, info)| {
-                pickable_entry(info)
-                    && !matches!(state, RowState::Ready | RowState::Downloading { .. })
-                    && store.recipe_downloading(&agent).is_none()
-            })
-            .map(|(state, info)| {
-                let again = state != RowState::Missing;
-                let start = cx.listener(|this, _, _, cx| this.pick_details_row(cx));
-                let id = "recipe-details-download".into();
-                download_button(id, &info, again, px(32.), p, start)
-            });
         let copied = details.copied;
         let title = text("/recipe/title");
         let actions = h_flex()
             .gap_2()
             .p_3()
-            .children(download)
             .child(
                 kit::flat_btn("recipe-copy-link", true, true, p)
                     .debug_selector(|| "recipe-copy-link".into())
@@ -762,42 +501,8 @@ impl ModelPicker {
                 )
         });
         let mut out = vec![head.into_any_element()];
-        out.extend(variant_rows);
         out.push(actions.into_any_element());
         out.extend(confirm.map(IntoElement::into_any_element));
-        out
-    }
-
-    /// A peer's recipe: its title, node and status, and the recipe and its variants to pick
-    /// from. Nothing here changes anything on that node.
-    fn peer_details_rows(
-        &self,
-        details: &Details,
-        p: &Palette,
-        cx: &mut Context<Self>,
-    ) -> Vec<AnyElement> {
-        let node = self.recipe_node_name(&details.key, cx);
-        let Some((_, info)) = self.recipe_of_key(&details.key, cx) else {
-            return vec![
-                div()
-                    .p_6()
-                    .text_sm()
-                    .text_color(p.dim)
-                    .text_center()
-                    .child("This recipe is no longer listed.")
-                    .into_any_element(),
-            ];
-        };
-        let head = h_flex()
-            .p_3()
-            .gap_2()
-            .items_start()
-            .child(div().min_w_0().font_semibold().child(info.title.clone()))
-            .children(node.map(|name| tag(&format!("on {name}"), p.dim)))
-            .child(tag(&info.status, p.dim));
-        let rows = self.details_variants(cx);
-        let mut out = vec![head.into_any_element()];
-        out.extend(variant_list(rows, details.variant.as_deref(), p, cx));
         out
     }
 }

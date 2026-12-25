@@ -81,7 +81,7 @@ The model search SHALL match against each model's name, id, provider and serving
 - **THEN** models whose name or id is `gpt-5…` are listed before models that only match loosely
 
 ### Requirement: Models are listed by source
-Without a search, the model picker SHALL list the models after "Recent" by source, in this order: each provider the agent runs itself, "This machine" (cached files and the recipes whose files are on the agent's disk), each other machine by name with everything it serves, and "Download" (the recipes of this machine that are not on its disk). Recipes SHALL be ordered by title, a recipe that is downloading first and recipes the provider does not support last, and SHALL come before cached files. There SHALL be one row per recipe and provider (not per variant; see "Variant buttons"). A source without models SHALL NOT be listed. A long source SHALL be cut and continued by a "more" line.
+Without a search, the model picker SHALL list the models after "Recent" by source, in this order: each provider the agent runs itself, "This machine" (cached files and the recipes whose files are on the agent's disk), each other machine by name with everything it serves, and "Download" (the recipes of this machine that are not on its disk). Recipes SHALL be ordered by title, a recipe that is downloading first and recipes the provider does not support last, and SHALL come before cached files. There SHALL be one row per recipe and provider (not per variant; see "Options of a recipe"). A source without models SHALL NOT be listed. A long source SHALL be cut and continued by a "more" line.
 
 #### Scenario: Ready and downloadable recipes
 - **GIVEN** the agent lists a ready recipe "Qwen4 35B · 24 GB" and a not-downloaded recipe "Gemma 4 31B · 24 GB" that fits
@@ -146,7 +146,7 @@ A recipe of this machine that is not on its disk and whose fit is `no` SHALL be 
 - **THEN** it is listed under "This machine" with its fit reason
 
 ### Requirement: Recipe rows
-A recipe row SHALL show the recipe's title, one line in words (where its files are, whether it fits with the reason when it does not, or the cause of a problem, and the status `experimental`), and its state: nothing extra when ready, a button with the download size when not downloaded ("14.4 GB", or "Download" when the size is unknown; while another recipe downloads the size alone), and a progress bar with the percentage while downloading. It SHALL show a mark for the status `caveats`. A row that stands for a variant SHALL mark that variant's button; its accessible name SHALL be the title followed by the variant's name.
+A recipe row SHALL show the recipe's title, one line in words (where its files are, whether it fits with the reason when it does not, or the cause of a problem, and the status `experimental`), and its state: nothing extra when ready, a button with the download size when not downloaded ("14.4 GB", or "Download" when the size is unknown; while another recipe downloads the size alone), and a progress bar with the percentage while downloading. It SHALL show a mark for the status `caveats`. A row that stands for a variant SHALL name it on its options button; its accessible name SHALL be the title followed by the variant's name.
 
 #### Scenario: Row of a recipe that is not downloaded
 - **GIVEN** an experimental recipe of 15,408,000,000 bytes that is not downloaded
@@ -160,40 +160,49 @@ A recipe row SHALL show the recipe's title, one line in words (where its files a
 #### Scenario: Row of a variant
 - **GIVEN** a session whose model is variant "No thinking" of "Qwen3.8 27B · 24 GB"
 - **WHEN** the user opens the model picker
-- **THEN** the current model's row reads "Qwen3.8 27B · 24 GB" with its "No thinking" button marked
+- **THEN** the current model's row reads "Qwen3.8 27B · 24 GB" with "No thinking" on its options button
 
-### Requirement: Variant buttons
-The row of a recipe with variants SHALL show a button for the recipe as written ("Default") and one for each variant. Activating a button SHALL pick that variant when the files are on disk. Otherwise it SHALL only make the row stand for that variant, and SHALL NOT start, stop or repeat a download: the variants of a recipe use the same files. When the recipe downloads, the variant its row stands for SHALL be the one chosen at the end. What a row was made to stand for SHALL be forgotten when the picker closes. For a peer's recipe that is not ready, activating a button SHALL do nothing. A variant the provider does not support SHALL have a disabled button, and activating it SHALL do nothing. A recipe SHALL be listed once per provider and node, also in "Recent" and in search. The row, and Enter on it, SHALL stand for the variant the user made it stand for, else for the chosen variant when there is one, else for the recipe as written, else (when the provider does not support that) for the first variant it does. With more than four variants, a row in a picker with details SHALL show "N more…" for the rest, which opens the details.
+### Requirement: Options of a recipe
+The row of a recipe with variants SHALL show a button with the name of the option the row stands for: "Default" for the recipe as written, else the variant's name. The button SHALL open a menu that lists every option with a sentence on what it changes and a mark on the current one. The sentence SHALL come from the settings the option changes, never from its name; for settings the app does not know the menu SHALL show the name alone, with the settings in a tooltip, and for a recipe of another machine it SHALL say that the machine does not tell. An option the provider does not support SHALL say so with the reason, and choosing it SHALL do nothing. A recipe without variants, and one of which no option can be used, SHALL have no button. This SHALL be the same in the main window, in setup, in the delegate dialog and in the quick panel.
 
-#### Scenario: Pick a variant on its row
+Choosing an option SHALL use the model with it when the files are on disk; the main window's picker and the quick panel's sheet SHALL then stay open when it is another option of the model in use. Otherwise it SHALL only make the row stand for that option, and SHALL NOT start, stop or repeat a download: the options of a recipe use the same files. When the recipe downloads, the option its row stands for SHALL be the one chosen at the end. What a row was made to stand for SHALL be forgotten when the picker closes. A recipe SHALL be listed once per provider and node, also in "Recent" and in search. The row, and Enter on it, SHALL stand for the option the user made it stand for, else for the one in use, else for the recipe as written, else (when the provider does not support that) for the first variant it does.
+
+With the caret at the end of the search text, Right SHALL open the menu of the highlighted row; there Up and Down SHALL move through the options, Enter SHALL choose one, and Escape and Left SHALL close the menu alone. The keyboard SHALL stay in the search field.
+
+#### Scenario: Choose an option on a row
 - **GIVEN** a ready recipe with variant "No thinking"
-- **WHEN** the user clicks "No thinking" on the recipe's row
-- **THEN** that variant becomes the chosen model
+- **WHEN** the user opens the menu on the recipe's row and chooses "No thinking"
+- **THEN** that variant becomes the chosen model and the picker closes
 
-#### Scenario: Variant of a recipe that is not on the disk
+#### Scenario: Another option of the model in use
+- **GIVEN** a session on a recipe as written
+- **WHEN** the user chooses "No thinking" in the menu on its row
+- **THEN** the session's model is that variant, and the picker stays open and shows the effort as inactive
+
+#### Scenario: What an option changes
+- **GIVEN** a variant that sets `enable_thinking = false` and `temperature = 0.7`
+- **WHEN** the menu is open
+- **THEN** its sentence reads "Answers at once, without thinking first. Own sampling."
+
+#### Scenario: Option of a recipe that is not on the disk
 - **GIVEN** a recipe that is not downloaded, with variant "No thinking"
-- **WHEN** the user clicks "No thinking" on its row, and then the row's download button
-- **THEN** the click only marks "No thinking", the button starts the download, and "No thinking" is chosen when it completes
+- **WHEN** the user chooses "No thinking" in the menu, and then the row's download button
+- **THEN** the choice only changes the row, the button starts the download, and "No thinking" is chosen when it completes
 
-#### Scenario: Another variant while it downloads
+#### Scenario: Another option while it downloads
 - **GIVEN** the user started the download of a recipe and it runs
-- **WHEN** the user clicks another of its variants
-- **THEN** the download goes on, no other starts, and the variant clicked last is chosen when it completes
+- **WHEN** the user chooses another of its options
+- **THEN** the download goes on, no other starts, and the option chosen last is used when it completes
 
-#### Scenario: Variants with the keyboard
-- **GIVEN** the highlight is on a recipe with variants and the caret is at the end of the search text
-- **WHEN** the user presses Right and then Enter
-- **THEN** the row stands for the next variant, and Enter does for it what it does for a row
-
-#### Scenario: Unsupported variant
+#### Scenario: Unsupported option
 - **GIVEN** a variant the provider does not support
-- **WHEN** the user clicks its button
-- **THEN** nothing is picked
+- **WHEN** the user chooses it in the menu
+- **THEN** nothing is picked, and its line gives the reason
 
-#### Scenario: Many variants
-- **GIVEN** a recipe with six variants in the main window's picker
-- **WHEN** the user chooses "2 more…"
-- **THEN** the details list the recipe and its six variants
+#### Scenario: Options with the keyboard
+- **GIVEN** the highlight is on a recipe with variants and the caret is at the end of the search text
+- **WHEN** the user presses Right, Down and Enter
+- **THEN** the menu opened, and the second option is chosen
 
 ### Requirement: Effort of a recipe that does not think
 When the settings of the chosen recipe or variant turn thinking off (`enable_thinking = false`, a variant's settings over the recipe's), every control of the reasoning effort for it SHALL be inactive and SHALL say why; the effort chosen before SHALL be kept, and SHALL apply again with a model that thinks. The app SHALL read the settings from the recipe's document, once, and SHALL NOT conclude it from a name. While it does not know them (the document is not read yet, a recipe of another machine, any other model) the controls SHALL stay active.
@@ -347,7 +356,7 @@ The model search SHALL match a recipe by its title, id, model file name and repo
 
 #### Scenario: Variant found by search
 - **WHEN** the user searches `qwen3.8 no thinking`
-- **THEN** the Qwen3.8 recipe is listed with "No thinking" marked, and Enter picks that variant
+- **THEN** the Qwen3.8 recipe is listed with "No thinking" on its options button, and Enter picks that variant
 
 #### Scenario: Recipe that does not fit found by search
 - **GIVEN** a not-downloaded recipe that needs two 24 GB GPUs on a machine with one
@@ -413,7 +422,7 @@ A preview SHALL name the recipe's provider type and, for a recipe that would use
 - **THEN** the preview shows that no provider of type `llama_cpp+club3090` is set up, and nothing is saved
 
 ### Requirement: Recipe details
-In the main window's picker, Cmd/Ctrl+I on a highlighted recipe row, or the row's details button, SHALL replace the list with the recipe's details: title, status, origin and source, model files, size and state, requirements with the fit, the options it sets, caveats and measured results. Escape SHALL return to the list with the highlight on that recipe. The quick panel's model sheet SHALL NOT offer details.
+In the main window's picker, Cmd/Ctrl+I on a highlighted recipe row, or the row's button "About this recipe", SHALL replace the list with what is known of the recipe: title, status, origin and source, model files, size and state, requirements with the fit, the options it sets, caveats and measured results. It SHALL hold facts only; options are chosen on the row. Escape and "Back to the list" SHALL return to the list with the highlight on that recipe. A recipe of another machine SHALL have none. The quick panel's model sheet SHALL NOT offer details.
 
 #### Scenario: Open and leave details
 - **GIVEN** the highlight is on a recipe row in the main window's picker
@@ -434,18 +443,6 @@ The recipe details SHALL show the recipe's provider type and the provider the ro
 #### Scenario: Details of a pinned recipe
 - **WHEN** the details of a recipe on a host-added provider whose artifact is trusted are shown
 - **THEN** they show the provider type, the artifact with its digest, and that it is trusted
-
-### Requirement: Picking a variant in the details
-The details SHALL list the recipe itself and each variant by name, with the options the variant changes, as rows the Up and Down keys move through. Enter on one SHALL pick it when the recipe is ready, and SHALL start the download when it is not, after which that variant becomes the model that was asked for. A click on one SHALL do what a click on its button in the list does. For a recipe that is not on the disk the details SHALL have a download button with the size.
-
-#### Scenario: Pick a variant
-- **GIVEN** the details of a ready recipe with variant "No thinking"
-- **WHEN** the user moves to "No thinking" and presses Enter
-- **THEN** the variant becomes the chosen model and the picker closes
-
-#### Scenario: Variant lists what it changes
-- **WHEN** the details of a recipe whose variant "No thinking" sets `temperature = 0.7` and `enable_thinking = false` are shown
-- **THEN** the variant's row lists those two options
 
 ### Requirement: Sharing and removing from the details
 The details SHALL offer "Copy link" (the recipe's `qmt://recipe/` link) and "Copy as TOML" (its document), each confirmed where the button is. For a saved recipe they SHALL offer "Remove", which asks in place `Remove "<title>"?` with "Remove" and "Cancel", states that downloaded files are kept, and on "Remove" deletes the saved recipe and returns to the list. A catalog recipe SHALL have no "Remove".

@@ -34,6 +34,10 @@ impl ModelPicker {
             // Before the field, which takes Cmd/Ctrl+Backspace for its own editing.
             .capture_key_down(cx.listener(|this, event: &KeyDownEvent, _, cx| {
                 let keystroke = &event.keystroke;
+                if keystroke.key == "escape" && this.close_options(cx) {
+                    cx.stop_propagation();
+                    return;
+                }
                 if !keystroke.modifiers.secondary(cx) || keystroke.modifiers.shift {
                     return;
                 }
@@ -71,15 +75,17 @@ impl ModelPicker {
                     cx.stop_propagation();
                 }
             }))
-            // At the end of the text the caret has nowhere to go: there Left and Right reach
-            // the variants of the highlighted recipe.
+            // At the end of the text the caret has nowhere to go: there Right opens the options
+            // of the highlighted recipe, and Left closes them.
             .capture_action(cx.listener(|this, _: &MoveRight, _, cx| {
-                if this.caret_at_end(cx) && this.move_variant(true, cx) {
+                if this.options_shown()
+                    || (this.caret_at_end(cx) && this.open_highlighted_options(cx))
+                {
                     cx.stop_propagation();
                 }
             }))
             .capture_action(cx.listener(|this, _: &MoveLeft, _, cx| {
-                if this.caret_at_end(cx) && this.move_variant(false, cx) {
+                if this.close_options(cx) {
                     cx.stop_propagation();
                 }
             }))

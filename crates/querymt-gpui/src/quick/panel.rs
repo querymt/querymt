@@ -614,9 +614,6 @@ impl QuickPanel {
                             s.choose_launch_model(&agent, &mode, key.clone(), cx)
                         });
                     }
-                    this.models.update(cx, |models, cx| {
-                        models.close(cx);
-                    });
                 }
                 cx.notify();
             }),
@@ -3351,6 +3348,11 @@ impl Render for QuickPanel {
                     {
                         // Only the composer's command list closes.
                         cx.notify();
+                    } else if this
+                        .models
+                        .update(cx, |models, cx| models.close_options(cx))
+                    {
+                        // Only the menu of a recipe's options closes.
                     } else if this.close_sheet(window, cx) {
                         // The composer has the focus again.
                     } else if this.pane.update(cx, |pane, cx| {

@@ -129,6 +129,9 @@ impl ModelPicker {
     /// The footer's words for Enter: what it does on the highlighted row, in the question or
     /// the preview, or why it does nothing there.
     fn enter_hint(&self, cx: &App) -> Option<String> {
+        if let Some(text) = self.option_action(cx) {
+            return Some(text);
+        }
         let row = self.highlighted_row(cx);
         if let Some(text) = self.action_text(row.as_ref(), cx) {
             return Some(

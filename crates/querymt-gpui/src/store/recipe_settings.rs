@@ -37,7 +37,70 @@ impl RecipeSettings {
     }
 }
 
+/// What one option of a recipe sets.
+pub(crate) struct OptionSettings(Map<String, Value>);
+
+impl OptionSettings {
+    /// What it changes, in words, from the settings the app knows; `None` when it knows none
+    /// of them.
+    pub(crate) fn sentence(&self) -> Option<String> {
+        let sets = &self.0;
+        let mut words: Vec<String> = Vec::new();
+        match sets.get("enable_thinking").and_then(Value::as_bool) {
+            Some(false) => words.push("Answers at once, without thinking first.".into()),
+            Some(true) => words.push("Thinks before it answers.".into()),
+            None => {}
+        }
+        if sets.get("speculative").is_some_and(|v| !v.is_null()) {
+            words.push("Guesses words ahead. Often faster, not on every machine.".into());
+        }
+        if sets.get("text_only") == Some(&json!(true)) {
+            words.push("Reads text only, no images.".into());
+        }
+        if let Some(tokens) = sets.get("n_ctx").and_then(Value::as_u64) {
+            words.push(format!("Context of {}K tokens.", tokens / 1024));
+        }
+        let sampling: Vec<String> = [
+            "temperature",
+            "top_p",
+            "top_k",
+            "min_p",
+            "presence_penalty",
+            "repeat_penalty",
+        ]
+        .iter()
+        .filter_map(|key| Some(format!("{} {}", key.replace('_', " "), sets.get(*key)?)))
+        .collect();
+        if !sampling.is_empty() {
+            words.push(if words.is_empty() {
+                format!("Own sampling: {}.", sampling.join(", "))
+            } else {
+                "Own sampling.".into()
+            });
+        }
+        (!words.is_empty()).then(|| words.join(" "))
+    }
+
+    /// The settings as they are, one per line.
+    pub(crate) fn text(&self) -> String {
+        let line = |(key, value): (&String, &Value)| format!("{key} = {value}");
+        self.0.iter().map(line).collect::<Vec<_>>().join("\n")
+    }
+}
+
 impl AgentsStore {
+    /// What the variant `info` stands for sets, when its recipe's settings were read.
+    pub(crate) fn option_settings(
+        &self,
+        agent: &str,
+        info: &super::recipes::RecipeInfo,
+    ) -> Option<OptionSettings> {
+        let recipes = &self.runtime(agent)?.models_state.recipes;
+        let settings = recipes.settings.get(&info.id)?.as_ref()?;
+        let (variant, _) = info.variant.as_ref().filter(|_| !info.is_peer())?;
+        Some(OptionSettings(settings.variants.get(variant)?.clone()))
+    }
+
     /// Why the reasoning effort has no effect with `m`: a llama.cpp recipe whose settings turn
     /// thinking off is given none. `None` when it has, or when that is not known: a recipe
     /// on another machine, settings not read yet, any other model.
@@ -108,6 +171,24 @@ impl AgentsStore {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_sentence_comes_from_the_settings() {
+        let sentence = |sets: Value| OptionSettings(sets.as_object().unwrap().clone()).sentence();
+        assert_eq!(
+            sentence(json!({ "enable_thinking": false, "temperature": 0.7 })).as_deref(),
+            Some("Answers at once, without thinking first. Own sampling.")
+        );
+        assert_eq!(
+            sentence(json!({ "top_p": 0.95 })).as_deref(),
+            Some("Own sampling: top p 0.95.")
+        );
+        assert_eq!(
+            sentence(json!({ "n_ctx": 393216 })).as_deref(),
+            Some("Context of 384K tokens.")
+        );
+        assert_eq!(sentence(json!({ "fit_min_ctx": 16384 })), None);
+    }
 
     /// A variant overrides the recipe key by key; a name says nothing.
     #[test]

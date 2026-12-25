@@ -42,6 +42,7 @@ use crate::theme::{Palette, palette};
 mod card;
 mod column;
 mod details;
+mod options;
 mod recipes;
 mod rows;
 mod search;
@@ -119,7 +120,8 @@ impl Target {
 #[derive(Clone, Debug)]
 pub(crate) enum ModelPickerEvent {
     /// A model was chosen, by selection key ([`Model::key`]). A session
-    /// target has already been changed.
+    /// target has already been changed, and the picker has closed unless
+    /// another option of the model in use was chosen.
     Picked { key: String },
 }
 
@@ -297,6 +299,7 @@ impl ModelPicker {
                         {
                             *this.cursor.get_mut() = None;
                             *this.recipe_ui.wanted.get_mut() = None;
+                            this.recipe_ui.options = None;
                             this.apart_toggled.clear();
                             if value.trim().is_empty() {
                                 this.narrowed = None;
@@ -415,6 +418,7 @@ impl ModelPicker {
         self.recipe_ui.preview = None;
         self.recipe_ui.details = None;
         self.recipe_ui.marked.clear();
+        self.recipe_ui.options = None;
         self.recipe_ui.trust = None;
         self.recipe_ui.trust_seq += 1;
         self.recipe_ui.preview_seq += 1;
@@ -426,7 +430,10 @@ impl ModelPicker {
 
     /// Close the picker; true when it was open.
     pub(crate) fn close(&mut self, cx: &mut Context<Self>) -> bool {
-        // Escape in a recipe's details goes back to the list first.
+        // Escape in a menu or a recipe's details goes back to the list first.
+        if self.close_options(cx) {
+            return true;
+        }
         if self.open && (self.leave_trust(cx) || self.leave_details(cx)) {
             return true;
         }
@@ -480,6 +487,8 @@ impl ModelPicker {
         // The field's change event (if any) is not a new search by the user.
         self.recipe_ui.seen_value.clear();
         self.apart_toggled.clear();
+        self.recipe_ui.options = None;
+        self.recipe_ui.marked.clear();
         self.narrowed = None;
         self.restart_highlight();
     }
@@ -510,11 +519,11 @@ impl ModelPicker {
             self.activate_recipe(key, info, cx);
             return;
         }
-        self.pick_model(key, cx);
+        self.use_model(key, false, cx);
     }
 
-    /// [`Self::pick`] of a model that can be chosen now.
-    fn pick_model(&mut self, key: String, cx: &mut Context<Self>) {
+    /// [`Self::pick`] of a model that can be chosen now. The picker closes, unless `stay`.
+    fn use_model(&mut self, key: String, stay: bool, cx: &mut Context<Self>) {
         // A trust request still out was for another recipe: its answer no longer acts.
         self.recipe_ui.trust_seq += 1;
         // Another model was chosen for this target: a download that waits to be chosen for
@@ -529,8 +538,8 @@ impl ModelPicker {
             self.store.update(cx, |s, cx| {
                 s.set_session_option(&session, "model", &key, cx)
             });
-            self.open = false;
         }
+        self.open &= stay;
         cx.emit(ModelPickerEvent::Picked { key });
         cx.notify();
     }
@@ -609,8 +618,16 @@ impl ModelPicker {
             self.move_trust_choice(cx);
             return true;
         }
+        if self.options_shown() {
+            self.move_option(down, cx);
+            return true;
+        }
         if self.details_shown() {
-            self.move_details_row(down, cx);
+            // Nothing to choose there: the arrows scroll.
+            let step = px(if down { -48. } else { 48. });
+            let y = (self.scroll.offset().y + step).clamp(-self.scroll.max_offset().y, px(0.));
+            self.scroll.set_offset(point(px(0.), y));
+            cx.notify();
             return true;
         }
         let pickable = self.pickable(cx);
@@ -724,8 +741,11 @@ impl ModelPicker {
             self.enter_trust(cx);
             return;
         }
+        if self.options_shown() {
+            self.choose_highlighted_option(cx);
+            return;
+        }
         if self.details_shown() {
-            self.pick_details_row(cx);
             return;
         }
         if self.preview_shown() {
