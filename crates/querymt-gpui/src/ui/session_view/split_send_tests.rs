@@ -16,12 +16,12 @@ use serde_json::{Value, json};
 
 use super::Delivery;
 
-struct Rig {
-    handle: AnyWindowHandle,
-    app: Entity<QmtApp>,
+pub(super) struct Rig {
+    pub(super) handle: AnyWindowHandle,
+    pub(super) app: Entity<QmtApp>,
     /// The agent's side: answers the run lookup a steer makes first.
-    rpc: std::rc::Rc<crate::rpc::RpcClient>,
-    requests: async_channel::Receiver<String>,
+    pub(super) rpc: std::rc::Rc<crate::rpc::RpcClient>,
+    pub(super) requests: async_channel::Receiver<String>,
 }
 
 /// The active run the agent reports, which a steer must name.
@@ -29,7 +29,7 @@ const RUN: &str = "r1";
 
 /// The Session page of a session that is running (or idle) on an agent that
 /// steers and queues, with the app's key bindings and the composer focused.
-fn rig(cx: &mut TestAppContext, running: bool, loading: bool) -> Rig {
+pub(super) fn rig(cx: &mut TestAppContext, running: bool, loading: bool) -> Rig {
     cx.update(|cx| {
         gpui_kit::init(cx);
         crate::theme::apply(crate::theme::Appearance::builtin(true), cx);
@@ -61,7 +61,7 @@ fn rig(cx: &mut TestAppContext, running: bool, loading: bool) -> Rig {
 }
 
 /// A window on `store` showing the session, with the composer focused.
-fn window(
+pub(super) fn window(
     cx: &mut TestAppContext,
     store: Entity<AgentsStore>,
     rpc: std::rc::Rc<crate::rpc::RpcClient>,
@@ -89,18 +89,18 @@ fn window(
     }
 }
 
-fn render(cx: &mut TestAppContext, rig: &Rig) {
+pub(super) fn render(cx: &mut TestAppContext, rig: &Rig) {
     cx.run_until_parked();
     cx.update_window(rig.handle, |_, window, cx| window.render_frame(cx))
         .unwrap();
 }
 
-fn type_text(cx: &mut TestAppContext, rig: &Rig, text: &str) {
+pub(super) fn type_text(cx: &mut TestAppContext, rig: &Rig, text: &str) {
     VisualTestContext::from_window(rig.handle, cx).simulate_input(text);
     render(cx, rig);
 }
 
-fn keys(cx: &mut TestAppContext, rig: &Rig, keys: &str) {
+pub(super) fn keys(cx: &mut TestAppContext, rig: &Rig, keys: &str) {
     VisualTestContext::from_window(rig.handle, cx).simulate_keystrokes(keys);
     render(cx, rig);
 }
@@ -118,7 +118,7 @@ fn shown(cx: &mut TestAppContext, rig: &Rig, selector: &'static str) -> bool {
         .is_some()
 }
 
-fn text(cx: &mut TestAppContext, rig: &Rig) -> String {
+pub(super) fn text(cx: &mut TestAppContext, rig: &Rig) -> String {
     rig.app.read_with(cx, |app, cx| {
         app.pane
             .read(cx)
@@ -249,7 +249,7 @@ fn alt_click_on(cx: &mut TestAppContext, rig: &Rig, selector: &'static str) {
 
 /// Choose `queue` in the chevron's menu (its keyboard: Down to Steer, Down
 /// to Queue, Enter), or Steer.
-fn choose(cx: &mut TestAppContext, rig: &Rig, queue: bool) {
+pub(super) fn choose(cx: &mut TestAppContext, rig: &Rig, queue: bool) {
     click(cx, rig, "send-delivery");
     keys(
         cx,
@@ -356,10 +356,10 @@ fn the_choice_is_remembered(cx: &mut TestAppContext) {
     })
     .unwrap();
     render(cx, &second);
-    type_text(cx, &second, "b");
+    type_text(cx, &first, "a");
+    render(cx, &second);
     assert_eq!(main_label(cx, &second), "steer");
 
-    type_text(cx, &first, "a");
     choose(cx, &first, true);
     render(cx, &second);
     assert_eq!(main_label(cx, &second), "queue", "the other window follows");

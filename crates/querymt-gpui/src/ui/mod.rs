@@ -709,15 +709,42 @@ impl QmtApp {
         // The start page shows the new session in this window: the
         // placeholder takes the place of the one it showed.
         self.pane.update(cx, |pane, cx| pane.clear(cx));
+        let (text, files) = (request.prompt.clone(), request.attachments.clone());
         let launched = self.store.update(cx, |s, cx| s.launch(request, cx));
-        self.start.launch_task = Some(cx.spawn(async move |this, cx| {
+        self.start.launch_task = Some(cx.spawn_in(window, async move |this, cx| {
             let result = launched.await;
-            let _ = this.update(cx, |app, cx| app.finish_launch(result, cx));
+            let _ = this.update_in(cx, |app, window, cx| {
+                if result.is_err() {
+                    app.return_to_start(text, files, window, cx);
+                }
+                app.finish_launch(result, cx)
+            });
         }));
         self.page = Page::Session;
         self.start
             .prompt
             .update(cx, |s, cx| s.set_value(SharedString::default(), window, cx));
+    }
+
+    /// No session took the start page's prompt: it is there again, before
+    /// what was typed since.
+    fn return_to_start(
+        &mut self,
+        text: String,
+        files: Vec<crate::store::Attachment>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let mut draft = crate::store::drafts::Draft {
+            text: self.start.prompt.read(cx).value().to_string(),
+            attachments: std::mem::take(&mut self.start.attachments),
+            edit: 0,
+        };
+        draft.put_back(text, files);
+        self.start.attachments = draft.attachments;
+        self.start.prompt.update(cx, |s, cx| {
+            s.set_value(SharedString::from(draft.text), window, cx)
+        });
     }
 
     /// The launch of this window ended: show its session, or its error.

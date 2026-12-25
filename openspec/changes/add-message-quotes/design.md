@@ -141,7 +141,7 @@ A harness scene, `film/scenes/message-quotes.toml`, films a fixture session with
 
 ## Risks / Trade-offs
 
-- [Quotes are cleared when the prompt is handed over. If delivery then fails, they are lost, as the typed text is today] → This matches the composer's behaviour. Restoring both is listed as an open question rather than special-cased for quotes.
+- [Quotes are cleared when the prompt is handed over. If delivery then fails, they are lost, as the typed text is today] → Since drafts are kept per session, the message goes back to the draft with its quotes as text.
 - [Long quotes make long prompts] → No limit is added (no new knobs). The list clamps the display only.
 
 ## Open questions
@@ -150,8 +150,8 @@ A harness scene, `film/scenes/message-quotes.toml`, films a fixture session with
 2. **Floating comment input.** The owner would consider a comment input that floats over the selection, instead of writing the comment in the list. It is not built; the list is the only place a comment is written.
 3. **Scope of quotable content.** Agent replies and the user's own messages can be quoted. Should reasoning, tool output and the diff view be too? And should a drag that ends past the text, outside the message, still offer Quote? Today the drag must end inside the message.
 4. **Touch.** Should the touch selection's edit menu (web on tablets) get Quote?
-5. **Restart.** Should pending quotes survive an app restart? Drafts do not today.
-6. **Failed delivery.** Should a failed send put the typed text and the quotes back? That would be a composer change for both.
+5. **Restart.** Should pending quotes survive an app restart? Drafts, which are kept per session in the same way, do not.
+6. **Failed delivery.** Answered: a message that could not be delivered goes back to the session's draft as it was sent, quotes included.
 7. **Slash commands.** Quotes stay pending when a command is sent (D7). Should a prompt-template command take them as arguments instead?
 8. **Shortcut.** Should there be a key to quote the current selection? None is added.
 9. **Agent awareness.** If agents should see quotes as structured data (for example to answer each one separately), that needs an ACP `_meta` or content-block convention. It would be a protocol change outside this client-only change.

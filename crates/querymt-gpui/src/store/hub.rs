@@ -310,6 +310,10 @@ impl AgentsStore {
             OpenSessionEvent::ModeChanged { mode, before } => {
                 self.follow_mode(session, mode, before, cx)
             }
+            OpenSessionEvent::Undelivered { text, attachments } => {
+                let (text, attachments) = (text.clone(), attachments.clone());
+                self.edit_draft(&key, |draft| draft.put_back(text, attachments), cx);
+            }
             OpenSessionEvent::Cancelled => self.cancel_session_requests(&key, cx),
         }
         cx.notify();

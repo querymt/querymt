@@ -219,6 +219,12 @@ pub(crate) enum OpenSessionEvent {
     /// `before` is the model (selection key) the session had, or had last
     /// been asked to change to, when the user changed the mode.
     ModeChanged { mode: String, before: String },
+    /// A message did not reach the agent and is shown nowhere: it goes back
+    /// to the session's draft.
+    Undelivered {
+        text: String,
+        attachments: Vec<Attachment>,
+    },
     /// The user stopped the run: its pending requests are moot.
     Cancelled,
 }
@@ -1086,6 +1092,7 @@ impl OpenSession {
         let control = self.can_control_run();
         let Some(rpc) = self.link.rpc.clone() else {
             self.view.push_notice("The agent is not connected.", true);
+            cx.emit(OpenSessionEvent::Undelivered { text, attachments });
             cx.notify();
             return;
         };
@@ -1118,14 +1125,17 @@ impl OpenSession {
             input_id: input_id.clone(),
             delivery: wanted.input_state_name().unwrap_or_default().into(),
             state: "sending".into(),
-            text,
+            text: text.clone(),
             attachments: attachments.len(),
             discard_pending: false,
         });
         let known_run = self.view.run_id.clone();
         let session_id = self.key.session.to_string();
+        // Open until the answer: a message that fails after the user went to
+        // another session is not lost.
+        let open = cx.entity();
         cx.notify();
-        cx.spawn(async move |this, cx| {
+        cx.spawn(async move |_, cx| {
             // Steering must name the active run (`expected_run_id`); ask the
             // agent for it, falling back to the last one we saw.
             let mut delivery = wanted;
@@ -1154,7 +1164,7 @@ impl OpenSession {
                         run_id = None;
                     }
                     closing = phase == "closing";
-                    let _ = this.update(cx, |o, cx| {
+                    open.update(cx, |o, cx| {
                         o.view.apply_runtime(rt);
                         o.view.sync_inputs();
                         o.note_run_state(cx);
@@ -1185,10 +1195,11 @@ impl OpenSession {
                 result = rpc.request_detailed(delivery.wire_method(), params).await;
             }
             let result = result.map_err(|e| e.to_string());
-            let _ = this.update(cx, |o, cx| {
+            open.update(cx, |o, cx| {
                 let view = &mut o.view;
                 match &result {
                     Err(err) => {
+                        cx.emit(OpenSessionEvent::Undelivered { text, attachments });
                         view.set_input_state(
                             &input_id,
                             delivery.input_state_name().unwrap_or_default(),

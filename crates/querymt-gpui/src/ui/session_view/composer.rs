@@ -292,6 +292,7 @@ impl SessionPane {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        self.sync_draft(window, cx);
         let text = self.composer.prompt.read(cx).value().trim().to_string();
         let has_quotes = self.has_quotes(cx);
         if text.is_empty() && self.composer.attachments.is_empty() && !has_quotes {
@@ -319,14 +320,11 @@ impl SessionPane {
             text
         };
         let attachments = std::mem::take(&mut self.composer.attachments);
-        self.composer.attach_error = None;
         let delivery = delivery.unwrap_or(self.delivery(cx));
         self.store.update(cx, |s, cx| {
             s.send_prompt(&session, text, attachments, delivery, cx)
         });
-        self.composer
-            .prompt
-            .update(cx, |s, cx| s.set_value(SharedString::default(), window, cx));
+        self.clear_draft(window, cx);
         self.transcript.list.set_follow_mode(FollowMode::Tail);
         self.transcript.list.scroll_to_end();
     }

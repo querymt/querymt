@@ -545,7 +545,7 @@ pub(super) fn attachment_strip<T: AttachmentHost>(
                     let id = a.id.clone();
                     cx.listener(move |this: &mut T, _: &ClickEvent, _, cx| {
                         cx.stop_propagation();
-                        this.attachments_mut().retain(|a| a.id != id);
+                        this.edit_attachments(|list| list.retain(|a| a.id != id), cx);
                         cx.notify();
                     })
                 };

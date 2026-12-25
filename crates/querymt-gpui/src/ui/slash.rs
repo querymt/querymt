@@ -230,6 +230,7 @@ impl SessionPane {
             // Moves the caret and focuses the composer.
             state.set_cursor_position(Position::new(0, column), window, cx);
         });
+        self.keep_text(cx);
         self.composer.slash_cursor = 0;
         self.composer.slash_dismissed = None;
         cx.notify();
@@ -266,6 +267,7 @@ impl SessionPane {
             // Moves the caret and focuses the composer.
             state.set_cursor_position(cursor, window, cx);
         });
+        self.keep_text(cx);
         self.composer.slash_cursor = 0;
         self.composer.slash_dismissed = None;
         cx.notify();
@@ -296,6 +298,7 @@ impl SessionPane {
             // Moves the caret and focuses the composer.
             state.set_cursor_position(cursor, window, cx);
         });
+        self.keep_text(cx);
         self.composer.slash_cursor = 0;
         self.composer.slash_dismissed = None;
         cx.notify();
