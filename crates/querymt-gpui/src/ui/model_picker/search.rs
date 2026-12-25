@@ -83,14 +83,16 @@ impl ModelPicker {
                     cx.stop_propagation();
                 }
             }))
-            .when(self.has_column(), |el| {
+            // Setup and the delegate dialog, which do not open the picker, keep Tab for their
+            // own controls.
+            .when(self.open, |el| {
                 el.capture_action(cx.listener(|this, _: &IndentInline, _, cx| {
                     cx.stop_propagation();
-                    this.step_source(false, cx);
+                    this.next_source(false, cx);
                 }))
                 .capture_action(cx.listener(|this, _: &OutdentInline, _, cx| {
                     cx.stop_propagation();
-                    this.step_source(true, cx);
+                    this.next_source(true, cx);
                 }))
             })
             .child(kit::icon(IconName::Search, 15., p.dim))
@@ -120,6 +122,15 @@ impl ModelPicker {
                     })
                     .into_any_element()
             })
+    }
+
+    /// Tab and Shift+Tab: the next or previous source, in the column or in the one list.
+    fn next_source(&mut self, back: bool, cx: &mut Context<Self>) {
+        if self.has_column() {
+            self.step_source(back, cx);
+        } else {
+            self.jump_source(back, cx);
+        }
     }
 
     fn caret_at_end(&self, cx: &App) -> bool {

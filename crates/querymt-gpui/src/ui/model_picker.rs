@@ -245,6 +245,12 @@ impl ModelPicker {
         &self.query
     }
 
+    /// The key of the highlighted row, as last drawn.
+    #[cfg(test)]
+    pub(crate) fn highlight_for_test(&self) -> Option<String> {
+        self.cursor.borrow().clone()
+    }
+
     /// The key shown as chosen.
     #[cfg(test)]
     pub(crate) fn selected_key_for_test(&self, cx: &App) -> Option<String> {
@@ -611,6 +617,42 @@ impl ModelPicker {
         }
         cx.notify();
         true
+    }
+
+    /// Tab and Shift+Tab in the one list: the highlight goes to the first model of the next
+    /// or previous group, around the ends, with the group's heading at the list's top.
+    fn jump_source(&mut self, back: bool, cx: &mut Context<Self>) {
+        // Nothing to jump over in the details, the question or the preview.
+        let groups = self.groups(cx);
+        let pickable = Self::pickable_of(&groups);
+        let mut row = 0;
+        let mut firsts = Vec::new();
+        for group in &groups {
+            match group.kind {
+                Kind::Apart(_) => row += 1,
+                _ => firsts.push(row),
+            }
+            row += group.shown.len();
+        }
+        let Some(last) = firsts.len().checked_sub(1) else {
+            return;
+        };
+        let at = self.cursor_at(&pickable, cx);
+        let group = firsts.iter().rposition(|first| *first <= at).unwrap_or(0);
+        let to = match (back, group) {
+            (true, 0) => last,
+            (true, group) => group - 1,
+            (false, group) if group == last => 0,
+            (false, group) => group + 1,
+        };
+        let Some(row) = pickable.get(firsts[to]) else {
+            return;
+        };
+        *self.recipe_ui.wanted.get_mut() = None;
+        *self.cursor.get_mut() = Some(row.key.clone());
+        self.scroll
+            .scroll_to_top_of_item(row.child.saturating_sub(1));
+        cx.notify();
     }
 
     /// Scroll so row `ix` (a child of the list) is in view below the

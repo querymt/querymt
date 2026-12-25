@@ -99,7 +99,7 @@ Without a search, the model picker SHALL list the models after "Recent" by sourc
 - **THEN** there is no "Download" group
 
 ### Requirement: Column of sources in the main window
-In the main window's picker a column at the left SHALL list "Recent" and every source, each with the number of its models, and the list SHALL show the one chosen there: "Recent" when the picker opens. A source SHALL list all its models, the recent and the current one too, and the highlight SHALL start on the current model when the source has it. A provider with an account SHALL show how much of its busiest limit is used, or that a limit is reached; "Download" SHALL show the progress of a running download; a provider whose models could not be listed SHALL keep its line. Tab and Shift+Tab in the search field SHALL choose the next and previous line of the column. Setup, the delegate dialog and the quick panel SHALL have no column and list every source in one list.
+In the main window's picker a column at the left SHALL list "Recent" and every source, each with the number of its models, and the list SHALL show the one chosen there: "Recent" when the picker opens. A source SHALL list all its models, the recent and the current one too, and the highlight SHALL start on the current model when the source has it. A provider with an account SHALL show how much of its busiest limit is used, or that a limit is reached; "Download" SHALL show the progress of a running download; a provider whose models could not be listed SHALL keep its line. Tab and Shift+Tab in the search field SHALL choose the next and previous line of the column. Setup, the delegate dialog and the quick panel SHALL have no column and list every source in one list. In the quick panel's model sheet Tab and Shift+Tab in the search field SHALL move the highlight to the first model of the next and previous source, around the ends of the list.
 
 #### Scenario: Choose a source
 - **GIVEN** the current model is `gpt-5-mini` of the provider `openai`
@@ -110,6 +110,11 @@ In the main window's picker a column at the left SHALL list "Recent" and every s
 - **GIVEN** the list shows "Recent"
 - **WHEN** the user presses Tab in the search field
 - **THEN** the list shows the first provider's models, and typing still searches
+
+#### Scenario: Next source in the quick panel
+- **GIVEN** the quick panel's model sheet is open with the highlight in "Recent"
+- **WHEN** the user presses Tab
+- **THEN** the highlight is on the first model of the first provider, and the agent mode is unchanged
 
 ### Requirement: The column filters a search
 While searching, the list SHALL show the matches of all sources whichever source was chosen before; the first line of the column SHALL read "All matches", and every line SHALL count its matches. Choosing a source SHALL narrow the list to its matches, choosing it again or "All matches" SHALL show all, and a source without a match SHALL NOT be chosen. Clearing the search SHALL show the source chosen before it.
