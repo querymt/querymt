@@ -335,9 +335,10 @@ impl AgentsStore {
         rt.connection.state = ConnState::Connecting;
         rt.log("Waiting for the previous process to exit…");
         let generation = rt.connection.generation;
-        let wait = cx
-            .background_executor()
-            .spawn(updates::wait_exits(waits, updates::STOP_TIMEOUT));
+        let wait = crate::panics::background(
+            cx.background_executor(),
+            updates::wait_exits(waits, updates::STOP_TIMEOUT),
+        );
         let id = id.to_string();
         cx.spawn(async move |this, cx| {
             let still_running = wait.await;
@@ -345,7 +346,7 @@ impl AgentsStore {
                 if s.live(&id, generation).is_none() {
                     return;
                 }
-                if still_running.is_empty() {
+                if still_running.is_ok_and(|ids| ids.is_empty()) {
                     s.connect(&id, cx);
                 } else {
                     s.fail(

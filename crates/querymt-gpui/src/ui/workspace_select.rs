@@ -16,6 +16,7 @@ use gpui_kit::*;
 
 use super::kit;
 use super::smooth_scroll::SmoothScroll;
+use crate::panics::background;
 use crate::store::{AgentsStore, Endpoint};
 use crate::theme::{Palette, palette};
 use crate::util::workspace_name;
@@ -418,10 +419,10 @@ impl WorkspaceField {
         // Replacing the task drops (cancels) a listing of an older directory.
         self.task = Some(cx.spawn(async move |this, cx| {
             let dir = base.clone();
-            let names = cx
-                .background_executor()
-                .spawn(async move { list_dirs(&dir) })
-                .await;
+            // No suggestions, as for a folder that cannot be read.
+            let names = background(cx.background_executor(), async move { list_dirs(&dir) })
+                .await
+                .unwrap_or_default();
             let _ = this.update(cx, |this, cx| {
                 if this.loading.as_deref() == Some(base.as_str()) {
                     this.loading = None;

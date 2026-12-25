@@ -434,18 +434,22 @@ impl Hotkey {
 mod portal {
     use async_channel::Sender;
     use futures::StreamExt as _;
-    use gpui_kit::{App, AppContext as _, Task};
+    use gpui_kit::{App, Task};
 
     use super::{HotkeyStatus, Signal, portal_trigger};
+    use crate::panics::{background, caught};
 
     const SHORTCUT_ID: &str = "toggle-quick-panel";
+
+    /// A shortcut and the task that holds its portal session.
+    type Session = (String, Task<Result<(), String>>);
 
     /// The GlobalShortcuts portal. Each bind opens a session; the previous
     /// session is closed once the new one is bound.
     pub(crate) struct Portal {
         signals: Sender<Signal>,
-        active: Option<(String, Task<()>)>,
-        pending: Option<(String, Task<()>)>,
+        active: Option<Session>,
+        pending: Option<Session>,
         error: Option<String>,
     }
 
@@ -466,14 +470,27 @@ mod portal {
             let signals = self.signals.clone();
             let trigger = portal_trigger(shortcut);
             let name = shortcut.to_owned();
-            let task = cx.background_spawn(async move {
-                run(name, trigger, signals).await;
+            let task = background(cx.background_executor(), async move {
+                let running = caught(run(name.clone(), trigger, signals.clone())).await;
+                if let Err(reason) = running {
+                    let stopped = Signal::PortalBound {
+                        shortcut: name,
+                        result: Err(reason),
+                    };
+                    let _ = signals.send(stopped).await;
+                }
             });
             self.pending = Some((shortcut.to_owned(), task));
         }
 
         pub(crate) fn bound(&mut self, shortcut: String, result: Result<(), String>) {
             let Some((pending, task)) = self.pending.take() else {
+                // The session in use ended: its shortcut does nothing any more.
+                if let Err(reason) = result
+                    && self.active.take_if(|(s, _)| *s == shortcut).is_some()
+                {
+                    self.error = Some(reason);
+                }
                 return;
             };
             if pending != shortcut {

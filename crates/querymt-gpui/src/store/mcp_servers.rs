@@ -38,6 +38,7 @@ use serde_json::{Value, json};
 
 use super::AgentsStore;
 use super::mcp_secrets::{McpSecret, McpSecrets, SecretError};
+use crate::panics::background;
 use crate::session::open::SessionKey;
 
 // ---------------------------------------------------------------------------
@@ -854,10 +855,13 @@ impl AgentsStore {
         cx.spawn(async move |this, cx| {
             let write = {
                 let (id, secret) = (id.clone(), valid.secret);
-                cx.background_spawn(async move { secrets.write(&id, &secret) })
+                background(cx.background_executor(), async move {
+                    secrets.write(&id, &secret)
+                })
             };
             write
                 .await
+                .flatten()
                 .map_err(|reason| Box::new(FormErrors::secrets(reason)))?;
             let saved = SavedMcpServer {
                 id: id.clone(),
@@ -882,8 +886,11 @@ impl AgentsStore {
             // credential store: report the save only once the file holds the
             // command that goes with the secret just written.
             #[cfg(not(target_family = "wasm"))]
-            cx.background_spawn(async { super::persist::flush_saves() })
-                .await;
+            // A write that failed is tried again with the next save or at quit.
+            let _ = background(cx.background_executor(), async {
+                super::persist::flush_saves()
+            })
+            .await;
             Ok(id)
         })
     }
@@ -900,10 +907,11 @@ impl AgentsStore {
         cx.spawn(async move |this, cx| {
             let removal = {
                 let id = id.clone();
-                cx.background_spawn(async move { secrets.remove(&id) })
+                background(cx.background_executor(), async move { secrets.remove(&id) })
             };
             removal
                 .await
+                .flatten()
                 .map_err(|e| format!("The stored secrets could not be deleted: {e}"))?;
             let _ = this.update(cx, |store, cx| {
                 store.mcp.saved.retain(|s| s.id != id);
@@ -929,7 +937,7 @@ impl AgentsStore {
             return;
         }
         let secrets = old.secrets;
-        cx.background_spawn(async move {
+        background(cx.background_executor(), async move {
             for id in ids {
                 let _ = secrets.remove(&id);
             }
@@ -949,8 +957,11 @@ impl AgentsStore {
         };
         let secrets = self.mcp.secrets().clone();
         let id = id.to_owned();
-        cx.background_spawn(async move {
-            Some(match secrets.read(&id) {
+        let read = background(cx.background_executor(), async move {
+            secrets.read(&id).map_err(|err| err.to_string())
+        });
+        cx.spawn(async move |_, _| {
+            Some(match read.await.flatten() {
                 Ok(secret) => (form_of(&saved, Some(&secret)), None),
                 Err(err) => (
                     form_of(&saved, None),
@@ -1247,5 +1258,51 @@ mod tests {
             cx.update(|cx| store.read(cx).saved_mcp_servers().is_empty()),
             "nothing is saved"
         );
+    }
+
+    /// Reading, writing or deleting secrets panics on its background thread:
+    /// each place says that it failed, and nothing waits for ever.
+    #[gpui_kit::test]
+    fn a_panic_in_the_credential_store_is_an_error(cx: &mut TestAppContext) {
+        testing::install_panicking();
+        let failed = |text: Option<&str>| text.is_some_and(|t| t.contains("internal error"));
+        let store = new_store(cx);
+        let errors = save(cx, &store, docs()).expect_err("the write panics");
+        assert!(failed(errors.secrets.as_deref()), "{errors:?}");
+
+        let key = crate::store::SessionKey::new("test-agent", "s");
+        let _agent = cx.update(|cx| {
+            store.update(cx, |s, _| {
+                s.mcp.saved.push(SavedMcpServer {
+                    id: "m1".into(),
+                    name: "docs".into(),
+                    transport: SavedTransport::Stdio {
+                        command: "docs".into(),
+                        env_names: Vec::new(),
+                    },
+                });
+                s.mcp.set_attached(&key, vec!["m1".into()]);
+                s.rpc_for_test("test-agent")
+            })
+        });
+        let form = cx.update(|cx| store.update(cx, |s, cx| s.mcp_form("m1", cx)));
+        let delete = cx.update(|cx| store.update(cx, |s, cx| s.delete_mcp_server("m1".into(), cx)));
+        let session = cx.update(|cx| {
+            let target = crate::store::SessionRef {
+                key,
+                cwd: "/w".into(),
+                title: "s".into(),
+            };
+            store.update(cx, |s, cx| s.open(target, cx))
+        });
+        cx.run_until_parked();
+        let (_, notice) = futures::executor::block_on(form).expect("a form");
+        assert!(failed(notice.as_deref()), "{notice:?}");
+        let error = futures::executor::block_on(delete).expect_err("the delete panics");
+        assert!(failed(Some(&error)), "{error}");
+        session.read_with(cx, |o, _| {
+            assert!(!o.view.loading, "not loading for ever");
+            assert!(failed(o.view.error.as_deref()), "{:?}", o.view.error);
+        });
     }
 }

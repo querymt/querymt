@@ -21,6 +21,7 @@ use super::smooth_scroll::SmoothScroll;
 use super::start::AttachmentHost;
 use super::turn_diff::TurnDiff;
 use super::{Page, QmtApp, kit};
+use crate::panics::background;
 use crate::session::SessionView;
 use crate::session::open::{Delivery, OpenSession, ReconnectOrigin, SessionKey, SessionRef};
 use crate::store::worktree::WorktreeAction;
@@ -838,9 +839,8 @@ impl SessionPane {
         cx.spawn(async move |this, cx| {
             let image = match request.await {
                 Ok(reply) => {
-                    cx.background_executor()
-                        .spawn(async move { decode_tool_image(&reply) })
-                        .await
+                    let decode = async move { decode_tool_image(&reply) };
+                    background(cx.background_executor(), decode).await.flatten()
                 }
                 Err(error) => Err(error),
             };

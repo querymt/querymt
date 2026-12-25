@@ -13,6 +13,8 @@
 //!   suppressing the lint;
 //! * a file has more `too_many_arguments` suppressions than its entry in
 //!   [`ARGUMENT_DEBT`] (the table only shrinks);
+//! * a background task is started without `panics::background`, which catches
+//!   its panic;
 //! * a struct has more than [`MAX_STRUCT_FIELDS`] fields and is not in
 //!   [`FIELD_EXCEPTIONS`], or is over its ceiling there.
 //!
@@ -499,6 +501,13 @@ fn is_store_file(rel: &str) -> bool {
     rel == "store.rs" || rel.starts_with("store/")
 }
 
+/// Whether `src` starts a task on GPUI's background executor itself.
+fn spawns_in_background(src: &str) -> bool {
+    let mut code = blank_literals(src);
+    code.retain(|c| !c.is_whitespace());
+    code.contains(".background_spawn(") || code.contains("background_executor().spawn")
+}
+
 #[test]
 fn source_budget() {
     let src = Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
@@ -582,6 +591,11 @@ fn source_budget() {
                 )),
                 None => {}
             }
+        }
+        if rel != "panics.rs" && spawns_in_background(&text) {
+            failures.push(format!(
+                "src/{rel}: a background task that nothing catches; start it with `panics::background`"
+            ));
         }
         if !is_store_file(&rel) && impls_agents_store(&text) {
             failures.push(format!(

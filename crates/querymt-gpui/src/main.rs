@@ -25,6 +25,7 @@ mod film;
 mod highlight;
 #[cfg(not(target_family = "wasm"))]
 mod local_agent;
+mod panics;
 mod profile_templates;
 #[cfg(not(target_family = "wasm"))]
 mod quick;

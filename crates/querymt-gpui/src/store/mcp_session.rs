@@ -57,6 +57,8 @@ use super::mcp_notice::{self, SkippedKind};
 use super::mcp_secrets::SecretError;
 use super::mcp_servers::{build_servers, resume_params};
 use super::mcp_tools::{Inventories, Status, ToolsError, ToolsState};
+use crate::panics::background;
+use crate::rpc::RpcError;
 use crate::session::open::SessionKey;
 
 /// The live state of the MCP flows and inventories of open sessions. Not
@@ -828,11 +830,10 @@ impl AgentsStore {
         let key = key.clone();
         cx.spawn(async move |this, cx| {
             let sent = selection.clone();
-            let built = cx
-                .background_spawn(
-                    async move { build_servers(&sent, &saved, &connectors, &secrets) },
-                )
-                .await;
+            let built = background(cx.background_executor(), async move {
+                build_servers(&sent, &saved, &connectors, &secrets)
+            })
+            .await;
             // The build took a while: the session may be running now, or
             // another client may have attached servers meanwhile.
             let go = this
@@ -843,10 +844,19 @@ impl AgentsStore {
             if !go {
                 return;
             }
-            let params = resume_params(key.session.as_str(), &cwd, built.servers);
-            let result = rpc.request_detailed("session/resume", params).await;
+            let (result, unavailable) = match built {
+                Ok(built) => {
+                    let params = resume_params(key.session.as_str(), &cwd, built.servers);
+                    let result = rpc.request_detailed("session/resume", params).await;
+                    (result, Some(built.unavailable))
+                }
+                // Nothing was sent: what was attached stays.
+                Err(why) => (Err(RpcError::not_sent(why)), None),
+            };
             let _ = this.update(cx, |store, cx| {
-                store.mcp.set_unavailable(&key, built.unavailable);
+                if let Some(unavailable) = unavailable {
+                    store.mcp.set_unavailable(&key, unavailable);
+                }
                 store.finish_send(&key, selection, result, cx);
             });
         })

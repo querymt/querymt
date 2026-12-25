@@ -12,6 +12,7 @@ use async_channel::Sender;
 use gpui_kit::*;
 
 use super::{AgentsStore, ConnState};
+use crate::panics::background;
 use crate::update::install::{self, restart};
 use crate::update::{
     BuildChannel, Channel, build_channel, check,
@@ -286,12 +287,11 @@ impl AgentsStore {
         let skipped = self.prefs.updates.skipped_version.clone();
         let generation = self.updates.generation;
         cx.spawn(async move |this, cx| {
-            let result = cx
-                .background_executor()
-                .spawn(async move {
-                    check::run_check(&feed, &key, channel, &running, skipped.as_deref(), manual)
-                })
-                .await;
+            let result = background(cx.background_executor(), async move {
+                check::run_check(&feed, &key, channel, &running, skipped.as_deref(), manual)
+            })
+            .await
+            .unwrap_or_else(|why| check::CheckResult::Failed(check::CheckError::Internal(why)));
             let _ = this.update(cx, |s, cx| s.finish_check(&result, manual, generation, cx));
         })
         .detach();
@@ -436,20 +436,21 @@ impl AgentsStore {
             // Where to download from: the QueryMT site when it answers, else
             // the GitHub release (one short request, off the UI thread). A
             // download from the site that fails falls back to GitHub.
-            let (url, fallback) = {
+            let resolve = {
                 let (feed, channel) = (feed.clone(), offer.channel);
                 let (version, file) = (offer.version.clone(), asset.file.clone());
-                cx.background_executor()
-                    .spawn(async move {
-                        let url = feed.resolve_asset_url(channel, &version, &file);
-                        let fallback = feed.asset_fallback(&url, channel, &version, &file);
-                        (url, fallback)
-                    })
-                    .await
+                async move {
+                    let url = feed.resolve_asset_url(channel, &version, &file);
+                    let fallback = feed.asset_fallback(&url, channel, &version, &file);
+                    AssetSource { url, fallback }
+                }
             };
-            let source = AssetSource { url, fallback };
-            let outcome =
-                run_install(&this, cx, kind, &offer, asset, feed, source, progress_tx).await;
+            let outcome = match background(cx.background_executor(), resolve).await {
+                Ok(source) => {
+                    run_install(&this, cx, kind, &offer, asset, feed, source, progress_tx).await
+                }
+                Err(why) => Err(format!("Could not find the download: {why}.")),
+            };
             let _ = this.update(cx, |s, cx| s.finish_install(&offer, outcome, cx));
         })
         .detach();
@@ -543,7 +544,7 @@ impl AgentsStore {
     ///
     /// The returned task resolves to the ids of agents still running when
     /// `timeout` passed; an install must not go ahead while that is not
-    /// empty. The wait is on a background thread, not the UI thread.
+    /// empty, or an error. The wait is on a background thread, not the UI thread.
     ///
     /// An agent that is still starting (spawned, not yet recorded) is
     /// disconnected like the others, but there is nothing to wait on; its
@@ -552,7 +553,7 @@ impl AgentsStore {
         &mut self,
         timeout: Duration,
         cx: &mut Context<Self>,
-    ) -> Task<Vec<String>> {
+    ) -> Task<Result<Vec<String>, String>> {
         let ids: Vec<String> = self
             .configs
             .iter()
@@ -581,7 +582,7 @@ impl AgentsStore {
         // on: their files are in use just the same.
         self.exiting.retain(|(_, exit)| !exit.has_exited());
         let waits = self.exiting.clone();
-        cx.background_executor().spawn(wait_exits(waits, timeout))
+        background(cx.background_executor(), wait_exits(waits, timeout))
     }
 }
 
@@ -630,14 +631,10 @@ async fn download_to(
     progress: Sender<Progress>,
 ) -> Result<(), String> {
     let handle = fetch::spawn_download(feed, source.url, source.fallback, asset, dest, progress);
-    match cx
-        .background_executor()
-        .spawn(async move { handle.join() })
-        .await
-    {
-        Ok(Ok(())) => Ok(()),
-        Ok(Err(err)) => Err(err.to_string()),
-        Err(_) => Err("The download stopped unexpectedly.".into()),
+    match background(cx.background_executor(), async { handle.join() }).await {
+        Ok(Ok(Ok(()))) => Ok(()),
+        Ok(Ok(Err(err))) => Err(err.to_string()),
+        Ok(Err(_)) | Err(_) => Err("The download stopped unexpectedly.".into()),
     }
 }
 
@@ -655,7 +652,9 @@ async fn stop_agents(this: &WeakEntity<AgentsStore>, cx: &mut AsyncApp) -> Resul
             s.stop_local_agents(STOP_TIMEOUT, cx)
         })
         .map_err(|_| "The app is closing.".to_string())?;
-    let still_running = stop.await;
+    let still_running = stop
+        .await
+        .map_err(|why| format!("The agents could not be stopped: {why}."))?;
     if still_running.is_empty() {
         Ok(())
     } else {
@@ -1416,7 +1415,7 @@ mod tests {
                 let stop = s.stop_local_agents(timeout, cx);
                 let slot = slot.clone();
                 cx.spawn(async move |_, _| {
-                    *slot.borrow_mut() = Some(stop.await);
+                    *slot.borrow_mut() = Some(stop.await.expect("no panic"));
                 })
                 .detach();
             })

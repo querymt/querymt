@@ -13,6 +13,7 @@ use std::time::Duration;
 
 use super::updates::{STOP_TIMEOUT, wait_exits};
 use super::{AgentsStore, ConnState, Endpoint};
+use crate::panics::background;
 
 /// What the app knows about the mesh switch: whether a bundled `qmtcode`
 /// exists at all, and the restart a switch is waiting on.
@@ -151,13 +152,16 @@ impl AgentsStore {
             .filter(|(agent, _)| *agent == id)
             .cloned()
             .collect();
-        let wait = cx
-            .background_executor()
-            .spawn(wait_exits(waits, self.mesh_switch.stop_timeout));
+        let wait = background(
+            cx.background_executor(),
+            wait_exits(waits, self.mesh_switch.stop_timeout),
+        );
         cx.spawn(async move |this, cx| {
-            let still_running = wait.await;
+            let stopped = wait
+                .await
+                .is_ok_and(|still_running| still_running.is_empty());
             let _ = this.update(cx, |s, cx| {
-                s.continue_mesh_switch(&id, on, generation, still_running.is_empty(), cx)
+                s.continue_mesh_switch(&id, on, generation, stopped, cx)
             });
         })
         .detach();
@@ -476,7 +480,7 @@ mod tests {
         cx.run_until_parked();
         assert_eq!(
             still_running.borrow().clone().expect("the stop finished"),
-            ["test-agent"]
+            Ok(vec!["test-agent".to_owned()])
         );
         // Once it has exited, the agent starts again (and, with no qmtcode
         // here, fails for that reason instead).

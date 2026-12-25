@@ -21,6 +21,7 @@ use serde_json::{Value, json};
 use tracing::Instrument as _;
 
 use super::{ContentFetch, Detached, Instant, PendingInput, SessionView, UndoFrame};
+use crate::panics::background;
 use crate::rpc::RpcClient;
 use crate::store::mcp_notice::{self, SkippedMcp};
 use crate::store::mcp_secrets::SecretError;
@@ -542,10 +543,15 @@ impl OpenSession {
             // thread. Nothing to read: the request goes out at once.
             let mut request_params = params.clone();
             if mcp.needs_build() {
-                let built = cx
-                    .background_executor()
-                    .spawn(async move { mcp.build() })
-                    .await;
+                let build = background(cx.background_executor(), async move { mcp.build() });
+                let built = match build.await {
+                    Ok(built) => built,
+                    Err(why) => {
+                        let _ =
+                            this.update(cx, |o, cx| o.load_failed(load_seq, &why, &load_span, cx));
+                        return;
+                    }
+                };
                 let names: Vec<_> = built.servers.iter().map(|s| s["name"].clone()).collect();
                 // The copyable report of a failed load names the servers, never
                 // their settings.
@@ -653,11 +659,13 @@ impl OpenSession {
                 .ok()
                 .flatten();
             if let Some((job, skipped, title)) = job {
-                let hydrated = cx
-                    .background_executor()
-                    .spawn(async move { job.hydrate() })
-                    .await;
+                let hydrate = background(cx.background_executor(), async { job.hydrate() });
+                let hydrated = hydrate.await;
                 let _ = this.update(cx, |o, cx| {
+                    let hydrated = match hydrated {
+                        Ok(hydrated) => hydrated,
+                        Err(why) => return o.load_failed(load_seq, &why, &load_span, cx),
+                    };
                     if o.load_seq != load_seq {
                         return;
                     }
@@ -670,6 +678,21 @@ impl OpenSession {
             load_span.record("session.apply_ms", now_ms() - apply_started);
         })
         .detach();
+    }
+
+    /// A background step of load `load_seq` panicked: say so and offer Retry.
+    fn load_failed(
+        &mut self,
+        load_seq: u64,
+        why: &str,
+        span: &tracing::Span,
+        cx: &mut Context<Self>,
+    ) {
+        if self.load_seq == load_seq {
+            self.view
+                .fail_load(format!("Could not load the session: {why}."));
+            self.finish_loaded(span, None, None, cx);
+        }
     }
 
     /// What follows a finished load, inline or hydrated.

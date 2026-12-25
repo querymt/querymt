@@ -15,6 +15,8 @@ pub enum CheckError {
     Fetch(FetchError),
     Verify(VerifyError),
     Version(VersionError),
+    /// The check panicked.
+    Internal(String),
 }
 
 impl std::fmt::Display for CheckError {
@@ -23,6 +25,7 @@ impl std::fmt::Display for CheckError {
             CheckError::Fetch(err) => err.fmt(f),
             CheckError::Verify(err) => err.fmt(f),
             CheckError::Version(err) => err.fmt(f),
+            CheckError::Internal(why) => write!(f, "Could not check for updates: {why}."),
         }
     }
 }
