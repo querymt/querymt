@@ -4382,6 +4382,30 @@ mod column {
         assert_eq!(highlighted(cx, &rig), GEMMA);
     }
 
+    /// So is one in a search narrowed to "Download"; the search stays.
+    #[gpui_kit::test]
+    fn a_finished_download_is_followed_in_a_narrowed_search(cx: &mut TestAppContext) {
+        let rig = dialog(
+            cx,
+            0,
+            with_recipes(vec![
+                recipe_entry("gemma4", "Gemma 4", "missing", "yes", json!({})),
+                recipe_entry("gemma5", "Gemma 5", "missing", "yes", json!({})),
+            ]),
+        );
+        search(cx, &rig, "gemma");
+        click(cx, &rig, Some(Source::Download));
+        highlight(cx, &rig, GEMMA);
+        keys(cx, &rig, "enter");
+        assert!(sent(&rig, "recipes/download").is_some());
+        notify(cx, &rig, json!({"id": "gemma4", "state": "completed"}));
+        set_state(cx, &rig, "gemma4", "ready");
+        assert_eq!(highlighted(cx, &rig), GEMMA);
+        assert_eq!(lines(cx, &rig).1, "This machine");
+        let query = picker(cx, &rig).read_with(cx, |p, cx| p.query.read(cx).value());
+        assert_eq!(query.as_ref(), "gemma");
+    }
+
     /// The list no longer has the row of the open menu: its keys are the list's again.
     #[gpui_kit::test]
     fn an_open_menu_goes_with_its_row(cx: &mut TestAppContext) {

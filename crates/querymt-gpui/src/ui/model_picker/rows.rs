@@ -584,7 +584,8 @@ impl ModelPicker {
             let key = self.cursor.borrow().clone()?;
             let (model, _) = self.recipe_of_key(&key, cx)?;
             let (source, _) = self.store.read(cx).model_source(&self.agent(cx)?, &model);
-            (self.source == Some(Source::Download) && source == Source::Here).then_some(key)
+            (self.wanted_source(cx) == Some(&Source::Download) && source == Source::Here)
+                .then_some(key)
         };
         let wanted = self.recipe_ui.wanted.borrow().clone().or_else(downloaded);
         let Some(((model, _), agent)) = wanted
@@ -593,10 +594,15 @@ impl ModelPicker {
         else {
             return;
         };
+        let (source, apart) = self.store.read(cx).model_source(&agent, &model);
         if self.searching(cx) {
+            // A search narrowed to "Download" is narrowed to the recipe's new place.
+            if self.narrowed == Some(Source::Download) {
+                self.narrowed = Some(source);
+                self.reveal_source.set(true);
+            }
             return;
         }
-        let (source, apart) = self.store.read(cx).model_source(&agent, &model);
         if apart && !self.apart_toggled.contains(&source) {
             self.apart_toggled.push(source.clone());
         }
