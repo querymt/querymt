@@ -757,15 +757,16 @@ The bar and its state live on `SessionPane` (`items.find: Option<FindBar>`, in `
     Recent and in search (`RecipeGroup`): the row stands for one entry (`row_entry`: the first
     of `preferred_entries` it has (one the user marked, the chosen one, the pending pick's), else the first entry its provider supports, the recipe as written before its variants,
     else the first; in search the best match, except that a match of the recipe as written
-    shows the row's usual entry), so highlight and Enter work on an ordinary model key. `variant_buttons` draws a
-    segment per entry, marked for a variant row or the chosen model; more than four variants
-    end in "N more…", which opens the details (the quick panel's sheet shows them all). A click
-    on a segment (`choose_variant`, also a click in the details) picks a recipe that is on the
-    disk; else `mark_variant` only makes the row stand for it (`RecipeUi::marked`, cleared with
-    the picker) and, while the recipe downloads for this target, changes the pending pick's key
-    (`change_pending_pick`): variants share the files, `recipes/download` takes the recipe's id.
-    Left and Right with the caret at the end of the search text move through the variants of the
-    highlighted row (`move_variant`). A cached file whose
+    shows the row's usual entry), so highlight and Enter work on an ordinary model key. `options.rs` has the
+    row's options: `option_button` names the entry the row stands for and opens the menu
+    (`OptionMenu`, drawn in place with `deferred` and `anchored`, not a kit menu: the keyboard
+    stays in the search field, whose captured Right, Up, Down, Enter, Left and Escape drive it).
+    `choose_option`: on the disk it is used (`use_model`, which leaves the picker open for
+    another option of the model in use); else `mark_option` only makes the row stand for it
+    (`RecipeUi::marked`, cleared with the picker) and, while the recipe downloads for this
+    target, changes the pending pick's key (`change_pending_pick`): variants share the files,
+    `recipes/download` takes the recipe's id. The sentences are `OptionSettings::sentence`
+    (`recipe_settings.rs`), read when the menu opens. A cached file whose
     `default_recipe` is listed has no row, in the Recent group either (unless it is the current
     model); one without gets the "No recipe" mark, only when its entry has `takes_recipes`
     (a file under another engine has none).
@@ -795,13 +796,8 @@ The bar and its state live on `SessionPane` (`items.find: Option<FindBar>`, in `
      the search; a successful late add leaves a still-shown preview's Add usable again
      (`adding` cleared), and a failed late add after a target change is shown as the
      preview's failure instead of being dropped) and `details`
-    (`Loading` / `Failed` / `Ready` / `Peer`; `Peer` lists a peer recipe's variants by name from
-    the model list, asking the agent for nothing; Cmd/Ctrl+I or the row's button; main window only,
-    `is_dialog`; the recipe and its variants are rows for Up/Down
-    and Enter; the highlighted row is the variant's id (`Details::variant`, `None`: the recipe as
-    written), not a position, so a list that changes under the details cannot move it, and
-    Up/Down from a variant that is gone go back to the recipe itself (`details_variants` takes
-    the rows from the document once read, else from the model list); `Details::seq` counts the
+    (`Loading` / `Failed` / `Ready`; "About this recipe", Cmd/Ctrl+I or the row's button; main
+    window only, `is_dialog`; not for a peer's recipe; facts only, Up and Down scroll; `Details::seq` counts the
     openings of the details (`RecipeUi::details_seq`), and an answer to a request of another
     opening, `Remove` included, does not change them (`details_opened_as`), though a removal
     still reloads the list; "Copy link", "Copy as TOML", "Remove" with an in-place confirmation for saved
@@ -1122,7 +1118,8 @@ Settings > Appearance (font pickers, size inputs, presets).
 | `../src/store/request_help.rs` | `request_text`: an elicitation as plain text (title, detail, fields with what they take, options; a detail or description repeating already-shown text is left out), what its card's Copy puts on the clipboard. |
 | `../src/ui/model_picker.rs` | Shared model picker: "Recent", the sources, search by match quality, the highlight (kept on its model, revealed when it returns), reasoning effort. |
 | `../src/ui/model_picker/rows.rs` | The picker's groups and rows: `matches`, `recent_rows`, `groups`, `rows`, `model_row` (a listbox option named by the model's label, found by `role:listboxoption label:"..."`; a recipe row in `recipes.rs` the same by its title), the sticky heading, `pinned_list`. A Recent recipe row stands for the group's `row_entry`, as in its source, not for the variant picked when it became recent. |
-| `../src/ui/model_picker/details.rs` | A recipe's details in place of the list: the recipe and its variants as rows (`VariantRow`, the highlight kept by variant id), the document's facts and "Remove"; a peer's recipe lists its variants only. |
+| `../src/ui/model_picker/details.rs` | "About this recipe" in place of the list: the document's facts, copying it and "Remove". |
+| `../src/ui/model_picker/options.rs` | The options of a recipe on its row: the button, the menu and its keys, using or marking an option. |
 | `../src/ui/model_picker/search.rs` | The picker's search line (its input is labelled `Search models`) and the listing errors under it. |
 | `../src/ui/model_picker/card.rs` | The main window's dialog (title, effort line, what Enter does) and the quick panel's sheet. |
 | `../src/ui/model_picker/column.rs` | The dialog's column of sources: its lines and counts, choosing one, narrowing a search. |
