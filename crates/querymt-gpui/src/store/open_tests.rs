@@ -709,10 +709,11 @@ mod attached_servers {
     use gpui_kit::TestAppContext;
     use serde_json::{Value, json};
 
-    use super::{Agent, launch, launch_request, serve_launches};
+    use super::{Agent, launch, launch_request};
     use crate::session::open::SessionKey;
     use crate::store::mcp_secrets::{SecretError, testing};
     use crate::store::mcp_servers::{McpForm, McpKind, McpServers, connector_id};
+    use crate::store::mcp_session::ChipState;
     use crate::store::{Persisted, RemoteOwner, SessionSummary};
 
     pub(super) fn docs() -> McpForm {
@@ -955,6 +956,7 @@ mod attached_servers {
     fn new_session_with_a_server(cx: &mut TestAppContext) {
         testing::install_mock();
         let agent = Agent::new(cx);
+        super::inventory::enable(cx, &agent);
         let docs_id = save(cx, &agent, None, docs());
         let api_id = save(cx, &agent, None, api());
         cx.update(|cx| {
@@ -983,10 +985,16 @@ mod attached_servers {
             "/usr/local/bin/docs-mcp"
         );
         agent.reply(cx, &new, json!({ "sessionId": "s-a" }));
-        serve_launches(cx, &agent);
-        futures::FutureExt::now_or_never(task)
+        // Its servers' state is read while the first turn runs.
+        let reads = super::inventory::tool_requests(&agent, cx);
+        let _session = futures::FutureExt::now_or_never(task)
             .expect("finished")
             .expect("a session");
+        assert_eq!(reads.len(), 1);
+        let rows = json!([super::inventory::docs_row(3)]);
+        agent.reply(cx, &reads[0].1, super::inventory::answer("s-a", rows));
+        let chips = cx.update(|cx| agent.store.read(cx).mcp_chips(&key("s-a")));
+        assert_eq!(chips[0].state, ChipState::Connected { tools: 3 });
 
         cx.update(|cx| {
             let store = agent.store.read(cx);
@@ -1781,6 +1789,79 @@ mod attach_changes {
         cx.run_until_parked();
         futures::executor::block_on(deleting).expect("deleted");
         assert_eq!(again(cx), None);
+    }
+
+    /// Leave session `s` and open it again; the inventory reads it sends.
+    fn open_again(rig: &mut Rig, cx: &mut TestAppContext) -> Vec<Value> {
+        // The old entity goes first, as when the window shows another session.
+        rig.session = rig.agent.open(cx, "other");
+        cx.run_until_parked();
+        rig.session = rig.agent.open(cx, "s");
+        for load in of(&rig.agent.sent(cx), "session/load") {
+            rig.agent.reply(cx, &load, json!({}));
+        }
+        of(&rig.agent.sent(cx), "_querymt/session/tools")
+            .into_iter()
+            .filter(|r| r["params"]["sessionId"] == "s")
+            .collect()
+    }
+
+    /// Opened again while a change waits for the turn, the session shows what
+    /// its servers do now; the change made before the answer came stands.
+    #[gpui_kit::test]
+    fn opened_again_while_a_change_waits(cx: &mut TestAppContext) {
+        let mut rig = rig(cx);
+        attach_applied(&rig, cx, &rig.docs, json!([docs_row(2)]));
+        set_phase(&rig, cx, "model");
+        toggle(&rig, cx, &rig.search);
+
+        let reads = open_again(&mut rig, cx);
+        assert_eq!(reads.len(), 1, "the state is read although a change waits");
+        set_phase(&rig, cx, "model");
+        toggle(&rig, cx, &rig.search);
+        toggle(&rig, cx, &rig.api);
+        rig.agent
+            .reply(cx, &reads[0], answer("s", json!([docs_row(2)])));
+        assert_eq!(
+            chips(&rig, cx),
+            [
+                ("docs".into(), ChipState::Connected { tools: 2 }),
+                ("api".into(), ChipState::Pending),
+            ]
+        );
+        assert!(of(&rig.agent.sent(cx), "session/resume").is_empty());
+
+        set_phase(&rig, cx, "idle");
+        let resumes = of(&rig.agent.sent(cx), "session/resume");
+        assert_eq!(resumes.len(), 1);
+        assert_eq!(names(&resumes[0]), ["docs", "api"]);
+    }
+
+    /// Opened again while a change waits for the user's answer: dropping the
+    /// change shows the servers as they are.
+    #[gpui_kit::test]
+    fn a_held_change_dropped_after_opening_again(cx: &mut TestAppContext) {
+        let rows = json!([docs_row(2), row("search", "connected", 1)]);
+        let mut rig = rig(cx);
+        attach_applied(&rig, cx, &rig.docs, rows.clone());
+        toggle(&rig, cx, &rig.api);
+        assert!(cx.update(|cx| rig.agent.store.read(cx).mcp_held(&key("s")).is_some()));
+
+        for read in open_again(&mut rig, cx) {
+            rig.agent.reply(cx, &read, answer("s", rows.clone()));
+        }
+        cx.update(|cx| {
+            rig.agent
+                .store
+                .update(cx, |s, cx| s.drop_held_mcp(&key("s"), cx))
+        });
+        assert_eq!(
+            chips(&rig, cx),
+            [
+                ("docs".into(), ChipState::Connected { tools: 2 }),
+                ("search".into(), ChipState::Elsewhere),
+            ]
+        );
     }
 
     /// A change waits for the turn; meanwhile another client attaches

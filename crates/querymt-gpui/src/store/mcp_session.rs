@@ -1127,7 +1127,12 @@ impl AgentsStore {
     /// another client attached show as read-only chips.
     pub(super) fn after_load_mcp(&mut self, key: &SessionKey, cx: &mut Context<Self>) {
         if self.mcp_flow_busy(key) {
-            // A change is on its way; it reads the inventory itself.
+            // A change on its way reads the inventory itself. One that waits
+            // does not: read it here, the opening forgot the last answer.
+            let flow = self.mcp_live.flows.get(key);
+            if flow.is_some_and(|f| matches!(f.phase, Phase::Applied)) {
+                self.request_tools(key, cx).detach();
+            }
             self.continue_mcp(key, cx);
             return;
         }
