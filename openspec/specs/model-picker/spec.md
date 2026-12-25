@@ -289,7 +289,7 @@ Enter on a highlighted recipe row SHALL do what the row's state allows: pick the
 - **THEN** nothing changes
 
 ### Requirement: A downloaded recipe becomes the model that was asked for
-When a download started from the picker completes, the recipe SHALL become the model of what the picker was choosing for (the session, new sessions in the mode, or the delegate), as if picked then. It SHALL NOT when the user cancelled the download, or chose another model for that target in the meantime. The download SHALL continue when the picker is closed.
+When a download started from the picker completes, the recipe SHALL become the model of what the picker was choosing for (the session, new sessions in the mode, or the delegate), as if picked then. When its row is highlighted in the main window's picker, the list SHALL show it in its new source, with the highlight on it. It SHALL NOT when the user cancelled the download, or chose another model for that target in the meantime. The download SHALL continue when the picker is closed.
 
 #### Scenario: Download completes with the picker open
 - **GIVEN** the user started a recipe's download from a session's picker

@@ -569,7 +569,15 @@ impl ModelPicker {
     /// A recipe just added gets its source shown as soon as the list has it; the rows then
     /// put the highlight on it.
     fn show_wanted(&mut self, cx: &App) {
-        let wanted = self.recipe_ui.wanted.borrow().clone();
+        // So does the highlighted one when its download ended: the highlight must not land on
+        // the next recipe, where Enter downloads.
+        let downloaded = || {
+            let key = self.cursor.borrow().clone()?;
+            let (model, _) = self.recipe_of_key(&key, cx)?;
+            let (source, _) = self.store.read(cx).model_source(&self.agent(cx)?, &model);
+            (self.source == Some(Source::Download) && source == Source::Here).then_some(key)
+        };
+        let wanted = self.recipe_ui.wanted.borrow().clone().or_else(downloaded);
         let Some(((model, _), agent)) = wanted
             .and_then(|key| self.recipe_of_key(&key, cx))
             .zip(self.agent(cx))

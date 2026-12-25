@@ -4261,4 +4261,23 @@ mod column {
         assert_eq!(lines(cx, &rig).1, "Download");
         assert_eq!(highlighted(cx, &rig), "llama_cpp/recipe:big");
     }
+    /// A highlighted recipe whose download ends is shown in its new place, so that Enter does
+    /// not start the download of the one after it.
+    #[gpui_kit::test]
+    fn a_finished_download_is_followed_to_its_source(cx: &mut TestAppContext) {
+        let recipes = |state| {
+            vec![
+                recipe_entry("gemma4", "Gemma 4", state, "yes", json!({})),
+                recipe_entry("qwen4", "Qwen4", "missing", "yes", json!({})),
+            ]
+        };
+        let rig = dialog(cx, 0, with_recipes(recipes("missing")));
+        click(cx, &rig, Some(Source::Download));
+        keys(cx, &rig, "enter");
+        assert!(sent(&rig, "recipes/download").is_some());
+        notify(cx, &rig, json!({"id": "gemma4", "state": "completed"}));
+        set_state(cx, &rig, "gemma4", "ready");
+        assert_eq!(lines(cx, &rig).1, "This machine");
+        assert_eq!(highlighted(cx, &rig), GEMMA);
+    }
 }
