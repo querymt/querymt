@@ -114,9 +114,6 @@ const COMPOSER_FADE_H: f32 = 28.;
 /// laid out with [`kit::rpx`], so it follows the window's rem size with the
 /// text inside it.
 const DOCK_ROW_H: f32 = 32.;
-/// Share of the window height the pending request cards above the composer
-/// may take before they scroll.
-const REQUEST_CARDS_MAX_FRACTION: f32 = 0.5;
 const COMPOSER_HALO_BLUR: f32 = 10.;
 const COMPOSER_HALO_SPREAD: f32 = 2.;
 /// Stacked copies of the halo: more layers = denser edge.
@@ -224,6 +221,15 @@ impl SessionPane {
         }
         cx.write_to_clipboard(ClipboardItem::new_string(text));
         self.flash_copied(key, cx);
+    }
+
+    /// Show the first pending request from its top.
+    fn scroll_to_request(&mut self, cx: &mut Context<Self>) {
+        self.transcript.list.scroll_to(ListOffset {
+            item_ix: self.transcript.first_request(),
+            offset_in_item: px(0.),
+        });
+        cx.notify();
     }
 
     fn scroll_to_latest(&mut self, cx: &mut Context<Self>) {
