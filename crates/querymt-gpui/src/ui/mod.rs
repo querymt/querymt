@@ -287,7 +287,7 @@ pub struct QmtApp {
     preview: Option<preview::Preview>,
     preview_focus: FocusHandle,
     /// When Escape was last pressed during a running turn (double Esc cancels).
-    last_escape: Option<std::time::Instant>,
+    last_escape: Option<crate::session::Instant>,
     /// The model picker was open at its last notification: its closing
     /// hands the focus back (`restore_focus`).
     model_picker_was_open: bool,
@@ -1376,7 +1376,7 @@ impl Render for QmtApp {
                     this.last_escape = None;
                     return;
                 }
-                let now = std::time::Instant::now();
+                let now = crate::session::Instant::now();
                 if this
                     .last_escape
                     .is_some_and(|t| now.duration_since(t) <= std::time::Duration::from_millis(700))
