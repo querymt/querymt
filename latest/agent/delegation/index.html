@@ -3384,8 +3384,8 @@ the <code>delegation_cancelled</code> event carries a <code>reason</code>, for e
 <code>no delegate activity for 600s (wait_timeout_secs = 600); last event snapshot_start 600s ago</code>.
 The parent's wait message includes it. The last event named is whatever the
 delegate emitted last: for a tool call that hangs it is usually
-<code>snapshot_start</code> or <code>progress_recorded</code>, which follow <code>tool_call_start</code> before
-the tool runs.</p>
+<code>tool_call_start</code>, or <code>snapshot_start</code> when snapshots are enabled and the tool
+can change files; both are sent before the tool runs.</p>
 <ul>
 <li>Each delegation has its own clock. It starts when the prompt is handed to the
   delegate, so time spent queued for a parallel slot does not count.</li>

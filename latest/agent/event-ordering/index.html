@@ -1653,6 +1653,17 @@
 </li>
       
         <li class="md-nav__item">
+  <a href="#what-the-journal-holds" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        What the journal holds
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#accounting-records" class="md-nav__link">
     <span class="md-ellipsis">
       <span class="md-typeset">
@@ -1960,6 +1971,12 @@
 <li>Pages served to other nodes (backfill and gap recovery) are read in raw journal insert order (<code>stream_seq</code>), which the receiving node uses as its cursor.</li>
 <li>File databases now run in WAL mode with <code>synchronous=NORMAL</code>. This keeps streaming latency low while batching durable writes. After a power loss the most recent commits can be lost, but the database cannot be corrupted. In-memory databases are unchanged.</li>
 </ul>
+<h2 id="what-the-journal-holds">What the journal holds</h2>
+<ul>
+<li><strong>Snapshot events are live-only.</strong> <code>snapshot_start</code> and <code>snapshot_end</code> of a tool call are ephemeral: attached connections receive them in production order (<code>snapshot_start</code> before the call's <code>tool_call_end</code>, <code>snapshot_end</code> after it), and they are not stored, so <code>session/load</code> does not replay them. Undo and redo read the snapshot records in message history, which are stored as before. Journals written earlier still hold these events and load, replay and export unchanged.</li>
+<li><strong>No per-call progress records.</strong> The start of a tool call and the receipt of a model response no longer produce a <code>progress_recorded</code> event or a progress entry; <code>tool_call_start</code> and <code>llm_request_end</code> are the records. Progress of other kinds is recorded as before.</li>
+<li><strong>Model selection.</strong> A load stores <code>provider_changed</code> only when the session's provider, model, configuration or provider node differs from its most recent <code>provider_changed</code>. A client that loads a session still learns the current model, and the context limit recorded with the most recent <code>provider_changed</code>, from the replayed history and the load summary. A run announces the context window its provider reports, before its first model request, only when it differs from the one recorded by the session's most recent <code>provider_changed</code> (or the selection differs from it, or there is none); a run with an unchanged window stores no event. Both are stored only while the selection is still the session's: a model switch that commits first is never followed by the selection it replaced. A provider-reported window (for example llama.cpp's fitted size) is not replaced by the catalog value on load. Journals written before this change may repeat the event; replay handles them as before.</li>
+</ul>
 <h2 id="accounting-records">Accounting records</h2>
 <p>LLM attempt accounting reuses this journal. <code>llm_attempt_started</code> is appended through the awaited per-session stream before a provider call is dispatched, and <code>llm_attempt_settled</code> is appended once usage is known, before derived events such as <code>llm_request_end</code>. Both are durable. No accounting tables or migration are involved; the in-memory totals are rebuilt from these events.</p>
 <ul>
@@ -1971,7 +1988,7 @@
 <p>See the module documentation of <code>crates/agent-services/src/accounting.rs</code> for identity, retry, pricing-snapshot and uncertainty semantics.</p>
 <h3 id="retention-forks-and-historical-coverage">Retention, forks and historical coverage</h3>
 <ul>
-<li><strong>Rewind and pruning keep spend.</strong> Removing the tail of a conversation (undo followed by a new prompt) deletes conversation events but never <code>llm_attempt_started</code> / <code>llm_attempt_settled</code> records, so a session keeps the cost of turns that no longer appear in its history. Retained records keep their sequence numbers; the gaps are valid. Deleting the whole session is the only operation that removes its accounting.</li>
+<li><strong>Rewind and pruning keep spend.</strong> Removing the tail of a conversation (undo followed by a new prompt) deletes conversation events but never <code>llm_attempt_started</code> / <code>llm_attempt_settled</code> records, nor <code>provider_changed</code> (undo does not revert the model selection, so the run after a rewind compares its window with the selection still in force), so a session keeps the cost of turns that no longer appear in its history. Retained records keep their sequence numbers; the gaps are valid. Deleting the whole session is the only operation that removes its accounting.</li>
 <li><strong>Forks start their own spend scope.</strong> A fork copies conversation messages only. It does not copy attempt records or <code>llm_request_end</code> events, so inherited assistant messages create no fork charges, the source keeps its own spend, and new generation in the fork records attempts under the fork's session id. A delegated child is likewise separate and is not charged to the parent's budget.</li>
 <li><strong>Older sessions are reported as incomplete, not repriced.</strong> A retained <code>llm_request_end</code> with no <code>accounting</code> field was written before attempt records existed. It is counted as unaccounted local generation: its recorded cost is not trusted, no current rate is applied to it, and the session reports <code>unaccounted_history</code> instead of a complete total. New spend recorded on such a session is still known and additive, but the lifetime total stays unavailable. Empty sessions, and forks that contain only inherited history, report no uncertainty.</li>
 <li>Reported spend can only be increased by new attempt records. There is no supported way to remove or edit an incurred charge, and none of the above requires rewriting an existing database.</li>

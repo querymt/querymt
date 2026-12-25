@@ -1669,6 +1669,17 @@
 </li>
       
         <li class="md-nav__item">
+  <a href="#measuring-write-volume" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Measuring write volume
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#rolling-back" class="md-nav__link">
     <span class="md-ellipsis">
       <span class="md-typeset">
@@ -1917,6 +1928,23 @@
     R--&gt;&gt;C: Ok, or SessionNotFound if no sessions row</code></pre>
 <p>Dismissing a remote session removes this node's copy of it as well (its journal and sync state, unless a local session has the same id). The owner node's data is not touched; attaching again transfers the history from the owner again.</p>
 <p>Deleting a session and creating another with the same id resets its history epoch to 0.</p>
+<h2 id="measuring-write-volume">Measuring write volume</h2>
+<p><code>wal_watch</code> shows how much a running agent writes to the session database. It reads only the <code>-wal</code> file, read-only, and never opens the database, so it is safe to run against a database that is in use:</p>
+<div class="highlight"><table class="highlighttable"><tr><td class="linenos"><div class="linenodiv"><pre><span></span><span class="normal"><a href="#__codelineno-0-1">1</a></span>
+<span class="normal"><a href="#__codelineno-0-2">2</a></span></pre></div></td><td class="code"><div><pre><span></span><code><a id="__codelineno-0-1" name="__codelineno-0-1"></a>cargo<span class="w"> </span>run<span class="w"> </span>-p<span class="w"> </span>querymt-agent-sqlite<span class="w"> </span>--example<span class="w"> </span>wal_watch<span class="w"> </span>--features<span class="w"> </span>test-support<span class="w"> </span><span class="se">\</span>
+<a id="__codelineno-0-2" name="__codelineno-0-2"></a><span class="w">    </span>--<span class="w"> </span>&lt;path/to/sessions.db&gt;<span class="w"> </span>--secs<span class="w"> </span><span class="m">60</span>
+</code></pre></div></td></tr></table></div>
+<p><code>--secs</code> is the length of the window (default 60). It prints one line:</p>
+<div class="highlight"><table class="highlighttable"><tr><td class="linenos"><div class="linenodiv"><pre><span></span><span class="normal"><a href="#__codelineno-1-1">1</a></span></pre></div></td><td class="code"><div><pre><span></span><code><a id="__codelineno-1-1" name="__codelineno-1-1"></a>wal_watch: 3.0 s, 20 commits, 20 pages, 80.5 KiB, 1.0 pages/commit, 0 log restarts
+</code></pre></div></td></tr></table></div>
+<ul>
+<li><strong>commits</strong>: transactions committed to the log in the window. A stored message is one transaction; the per-session event writer puts the journal events that are queued together (up to 64) into one, so this counts transactions, not events.</li>
+<li><strong>pages</strong>: database pages written to the log in the window. A commit rewrites every page it changes, so a small write still costs several pages.</li>
+<li><strong>KiB</strong>: the bytes those frames take in the log file (page size plus the 24-byte frame header). This is log traffic, not a measurement of what reaches the disk.</li>
+<li><strong>pages/commit</strong>: pages divided by commits, or <code>n/a</code> without commits. Lower is better.</li>
+<li><strong>log restarts</strong>: how many times the log was started over in the window (after a checkpoint has moved its content into the database). The log is polled every 100 ms; frames that a restart discards between two polls are not seen, so the figures are a lower bound when this is not 0.</li>
+</ul>
+<p>Only writes made after the command starts are counted.</p>
 <h2 id="rolling-back">Rolling back</h2>
 <p>There is no down migration, and an older build cannot open an upgraded database. To go back, stop every process that uses the database and restore a copy of the database file (and its <code>-wal</code> and <code>-shm</code> files, if present) taken before the upgrade. Take that copy before the first open of the new version: the first open runs the migrations and the <code>VACUUM</code>.</p>
 
