@@ -147,7 +147,7 @@ D4 of `finish-gpui-restructure`):
 | `MeshUi` (`mesh`) | `ui/mesh/state.rs` | Invite and Join dialogs (`invite_*`, `join_input`), connection details, `SharingPage`, the restart confirmation (native) and `MeshAction` |
 | `PaletteUi` (`palette_ui`) | `ui/keys/palette.rs` | the command list state, open flag, mode, row to highlight, the targets last drawn |
 | `StartUi` (`start`) | `ui/start/state.rs` | workspace and prompt fields, options panel flag, attachments, launch progress and task, a pending open, the workspace field |
-| `OptionSelect` (`start.select`) | `ui/profile_select.rs` | the open Profile or Target select, its search, cursor, scroll and menu bounds |
+| `OptionSelect` (`start.select`) | `ui/profile_select.rs` | the open Profile or Target select, its search, cursor, scroll and menu bounds; `disabled` items (a target without sessions) are greyed, last, and skipped by mouse and keyboard |
 
 Rules:
 

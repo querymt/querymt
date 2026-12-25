@@ -44,6 +44,8 @@ struct StartView {
     open_count: usize,
     recent: Vec<SessionSummary>,
     can_start: bool,
+    /// Why no session can start on the chosen target.
+    target_denied: Option<String>,
 }
 
 impl StartView {
@@ -124,7 +126,15 @@ impl StartView {
 
         let launch_busy = app.start.launch.busy;
         let has_input = !prompt_empty || !app.start.attachments.is_empty();
-        let can_start = agent.is_some() && has_input && !launch_busy && !cwd.trim().is_empty();
+        let target_denied = agent
+            .as_deref()
+            .and_then(|a| store.launch_target_denied(a))
+            .map(|err| err.to_string());
+        let can_start = agent.is_some()
+            && has_input
+            && !launch_busy
+            && !cwd.trim().is_empty()
+            && target_denied.is_none();
         Self {
             agent,
             host,
@@ -143,6 +153,7 @@ impl StartView {
             open_count,
             recent,
             can_start,
+            target_denied,
             cwd,
         }
     }
@@ -224,6 +235,23 @@ impl QmtApp {
             .child(self.start_prompt(cx))
             .children(attachments)
             .children(mcp_notice)
+            .children(v.target_denied.clone().map(|why| {
+                h_flex()
+                    .debug_selector(|| "start-target-denied".into())
+                    .items_start()
+                    .gap_1p5()
+                    .text_xs()
+                    .text_color(p.warn)
+                    .child(
+                        // As high as a line, so it stays beside the first.
+                        h_flex().h(kit::rpx(18.)).child(kit::icon(
+                            IconName::CircleAlert,
+                            13.,
+                            p.warn,
+                        )),
+                    )
+                    .child(div().flex_1().min_w_0().child(why))
+            }))
             .when_some(self.start.attach_error.clone(), |el, err| {
                 el.child(
                     h_flex()
@@ -337,12 +365,13 @@ impl QmtApp {
                 if !this.start.options_open {
                     this.restore_focus(window, cx);
                 }
-                // A peer chosen before a reconnect: list its profiles again.
+                // A peer chosen before a reconnect, or one that refused:
+                // list its profiles again.
                 let store = this.store.read(cx);
                 if this.start.options_open
                     && let Some(agent) = store.primary_agent()
                     && let Some(node) = store.launch_state().target.clone()
-                    && store.peer_profiles(&agent, &node).is_none()
+                    && store.peer_profiles(&agent, &node).is_none_or(|p| p.denied)
                 {
                     this.store
                         .update(cx, |s, cx| s.load_peer_profiles(&agent, &node, cx));

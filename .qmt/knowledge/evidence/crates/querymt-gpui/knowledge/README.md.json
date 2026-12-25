@@ -45,7 +45,7 @@
     },
     "row:crates/querymt-gpui/src/rpc.rs": {
       "dependencies": {
-        "crates/querymt-gpui/src/rpc.rs": "sha256-v1:bbdf9a01a41bf2bf3fc696d72849eb0ea74160c5ae116ca5f4cb0a2272d7ffd1"
+        "crates/querymt-gpui/src/rpc.rs": "sha256-v1:013b6eddda85c3612801fea781ebf0c24db69849e59ee4c6d62d657257fb7411"
       },
       "text": "sha256-v1:1b648c0c9e4c4154ef3bad43d1e11dd3a6f1aaf7b431ca9c451ef6b2dd85d3e6"
     },

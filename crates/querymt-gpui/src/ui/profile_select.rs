@@ -22,6 +22,8 @@ pub struct ProfileItem {
     pub description: String,
     /// Leading icon of the row (targets: this machine or a mesh host).
     pub icon: Option<IconName>,
+    /// Greyed out and not selectable; the description says why.
+    pub disabled: bool,
 }
 
 /// A select of the Options popover.
@@ -80,6 +82,7 @@ fn profile_items(profiles: &[Profile]) -> Vec<ProfileItem> {
         name: "Default profile".into(),
         description: "Use the agent default.".into(),
         icon: None,
+        disabled: false,
     };
     std::iter::once(default)
         .chain(
@@ -91,6 +94,7 @@ fn profile_items(profiles: &[Profile]) -> Vec<ProfileItem> {
                     name: p.name.clone(),
                     description: p.description.clone(),
                     icon: None,
+                    disabled: false,
                 }),
         )
         .collect()
@@ -103,6 +107,7 @@ fn peer_profile_items(profiles: &[Profile]) -> Vec<ProfileItem> {
         name: "Owner default".into(),
         description: "Use the peer's active profile.".into(),
         icon: None,
+        disabled: false,
     };
     std::iter::once(default)
         .chain(profiles.iter().map(|p| ProfileItem {
@@ -110,11 +115,13 @@ fn peer_profile_items(profiles: &[Profile]) -> Vec<ProfileItem> {
             name: p.name.clone(),
             description: p.description.clone(),
             icon: None,
+            disabled: false,
         }))
         .collect()
 }
 
 /// Items matching `query`, best first; equal scores keep the list order.
+/// Items that cannot be selected come after all others.
 fn search(items: Vec<ProfileItem>, query: &str) -> Vec<ProfileItem> {
     let ranked = crate::search::rank_tiered(
         query,
@@ -123,10 +130,12 @@ fn search(items: Vec<ProfileItem>, query: &str) -> Vec<ProfileItem> {
         |p| vec![p.id.clone(), p.description.clone()],
     );
     let mut slots: Vec<Option<ProfileItem>> = items.into_iter().map(Some).collect();
-    ranked
+    let mut found: Vec<ProfileItem> = ranked
         .into_iter()
         .filter_map(|(i, _)| slots[i].take())
-        .collect()
+        .collect();
+    found.sort_by_key(|item| item.disabled);
+    found
 }
 
 /// Gap between the menu and the window edge.
@@ -258,7 +267,9 @@ impl QmtApp {
             .map(|t| ProfileItem {
                 id: t.node_id.clone().unwrap_or_else(|| LOCAL_TARGET.into()),
                 name: t.label,
-                description: if t.unavailable {
+                description: if t.denied {
+                    "Does not share sessions with you".into()
+                } else if t.unavailable {
                     "Unavailable · not reachable on the mesh".into()
                 } else {
                     t.detail
@@ -268,6 +279,7 @@ impl QmtApp {
                 } else {
                     IconName::Monitor
                 }),
+                disabled: t.denied,
             })
             .collect();
         Some(Choices {
@@ -282,11 +294,15 @@ impl QmtApp {
         })
     }
 
-    /// Loading or error line of a mesh peer's profiles, under the picker.
+    /// Loading or error line of a mesh peer's profiles, under the picker. That
+    /// the peer does not share its sessions is said in the composer.
     pub(super) fn peer_profiles_note(&self, p: &Palette, cx: &mut Context<Self>) -> Option<Div> {
         let store = self.store.read(cx);
         let agent = store.primary_agent()?;
         let peer = store.launch_state().target.clone()?;
+        if store.launch_target_denied(&agent).is_some() {
+            return None;
+        }
         let state = store.peer_profiles(&agent, &peer)?;
         if state.loading {
             return Some(
@@ -344,7 +360,7 @@ impl QmtApp {
         self.start.select.cursor = self
             .matched_items(cx)
             .iter()
-            .position(|p| Some(&p.id) == selected.as_ref())
+            .position(|p| Some(&p.id) == selected.as_ref() && !p.disabled)
             .unwrap_or(0);
         self.start
             .select
@@ -388,14 +404,18 @@ impl QmtApp {
 
     /// Enter in the search box picks the highlighted row.
     pub(super) fn pick_option_at_cursor(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if let Some(item) = self.matched_items(cx).get(self.start.select.cursor) {
+        if let Some(item) = self.matched_items(cx).get(self.start.select.cursor)
+            && !item.disabled
+        {
             let id = item.id.clone();
             self.pick_item(&id, window, cx);
         }
     }
 
     fn move_option_cursor(&mut self, down: bool, cx: &mut Context<Self>) {
-        let len = self.matched_items(cx).len();
+        // Rows that cannot be selected are at the end.
+        let items = self.matched_items(cx);
+        let len = items.iter().filter(|i| !i.disabled).count();
         if self.start.select.step_cursor(down, len) {
             cx.notify();
         }
@@ -514,74 +534,81 @@ impl QmtApp {
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
         let hover = p.card_hover;
-        let rows: Vec<AnyElement> = self
-            .matched_items(cx)
-            .into_iter()
-            .enumerate()
-            .map(|(ix, item)| {
-                let checked = item.id == selected;
-                let id = item.id.clone();
-                h_flex()
-                    .id(kit::keyed(
-                        match menu {
-                            OptionMenu::Profile => "opt-profile-row",
-                            OptionMenu::Target => "opt-target-row",
-                        },
-                        item.id.clone(),
-                    ))
-                    .flex_none()
-                    .h(px(30.))
-                    .px_2()
-                    .gap_3()
-                    .rounded(px(6.))
-                    .cursor_pointer()
-                    .text_size(kit::rpx(12.))
-                    .hover(move |s| s.bg(hover))
-                    .when(ix == self.start.select.cursor, |el| el.bg(hover))
-                    .children(item.icon.map(|icon| kit::icon(icon, 13., p.dim)))
-                    .child(
-                        div()
-                            .flex_none()
-                            .max_w(px(180.))
-                            .truncate()
-                            .text_color(p.text)
-                            .font_weight(if checked {
-                                FontWeight::SEMIBOLD
+        let rows: Vec<AnyElement> =
+            self.matched_items(cx)
+                .into_iter()
+                .enumerate()
+                .map(|(ix, item)| {
+                    let checked = item.id == selected;
+                    let id = item.id.clone();
+                    let disabled = item.disabled;
+                    let name = div()
+                        .max_w(px(180.))
+                        .truncate()
+                        .text_color(if disabled { p.dim } else { p.text })
+                        .font_weight(if checked {
+                            FontWeight::SEMIBOLD
+                        } else {
+                            FontWeight::MEDIUM
+                        })
+                        .child(item.name);
+                    let description = div()
+                        .text_size(kit::rpx(11.2))
+                        .text_color(p.dim)
+                        .child(item.description);
+                    h_flex()
+                        .id(kit::keyed(
+                            match menu {
+                                OptionMenu::Profile => "opt-profile-row",
+                                OptionMenu::Target => "opt-target-row",
+                            },
+                            item.id.clone(),
+                        ))
+                        .debug_selector(|| format!("opt-row-{}", item.id))
+                        .flex_none()
+                        .px_2()
+                        .gap_3()
+                        .rounded(px(6.))
+                        .text_size(kit::rpx(12.))
+                        .children(item.icon.map(|icon| kit::icon(icon, 13., p.dim)))
+                        .map(|el| {
+                            if disabled {
+                                // The reason below the name, never cut off.
+                                el.min_h(px(30.)).py_1().cursor_default().child(
+                                    v_flex().flex_1().min_w_0().child(name).child(description),
+                                )
                             } else {
-                                FontWeight::MEDIUM
-                            })
-                            .child(item.name),
-                    )
-                    .child(
-                        div()
-                            .flex_1()
-                            .min_w_0()
-                            .truncate()
-                            .text_size(kit::rpx(11.2))
-                            .text_color(p.dim)
-                            .child(item.description),
-                    )
-                    .children(menu.tag(&item.id).map(|tag| {
-                        div()
-                            .flex_none()
-                            .max_w(px(110.))
-                            .truncate()
-                            .font_family(kit::mono_family(cx))
-                            .text_size(kit::rpx(11.))
-                            .text_color(p.dim)
-                            .child(tag)
-                    }))
-                    .child(
-                        kit::icon(IconName::Check, 13., p.accent)
-                            .flex_none()
-                            .when(!checked, |el| el.invisible()),
-                    )
-                    .on_click(
-                        cx.listener(move |this, _, window, cx| this.pick_item(&id, window, cx)),
-                    )
-                    .into_any_element()
-            })
-            .collect();
+                                el.h(px(30.))
+                                    .cursor_pointer()
+                                    .hover(move |s| s.bg(hover))
+                                    .when(ix == self.start.select.cursor, |el| el.bg(hover))
+                                    .child(name.flex_none())
+                                    .child(description.flex_1().min_w_0().truncate())
+                            }
+                        })
+                        .children(menu.tag(&item.id).map(|tag| {
+                            div()
+                                .flex_none()
+                                .max_w(px(110.))
+                                .truncate()
+                                .font_family(kit::mono_family(cx))
+                                .text_size(kit::rpx(11.))
+                                .text_color(p.dim)
+                                .child(tag)
+                        }))
+                        .child(
+                            kit::icon(IconName::Check, 13., p.accent)
+                                .flex_none()
+                                .when(!checked, |el| el.invisible()),
+                        )
+                        .when(!disabled, |el| {
+                            el.on_click(cx.listener(move |this, _, window, cx| {
+                                this.pick_item(&id, window, cx)
+                            }))
+                        })
+                        .into_any_element()
+                })
+                .collect();
         let empty = rows.is_empty();
 
         v_flex()
@@ -701,6 +728,7 @@ mod tests {
             name: name.into(),
             description: "No active sessions".into(),
             icon: None,
+            disabled: false,
         };
         let hosts = || {
             vec![
