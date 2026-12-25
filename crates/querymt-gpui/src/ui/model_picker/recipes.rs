@@ -1159,7 +1159,10 @@ impl ModelPicker {
                             && !same_target(target.as_ref(), this.pick_target(cx).as_ref())) =>
                 {
                     if result.is_ok() {
-                        this.store.update(cx, |s, cx| s.reload_models(&agent, cx));
+                        this.store.update(cx, |s, cx| {
+                            s.forget_recipe_settings(&agent, &id);
+                            s.reload_models(&agent, cx)
+                        });
                     }
                     // The preview is still shown: Enter works on it again.
                     if this.recipe_ui.preview_seq == seq {

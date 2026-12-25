@@ -3214,6 +3214,34 @@ mod recipe_preview {
         }
     }
 
+    /// A recipe replaced by an "Add" the user walked away from is read again when needed.
+    #[gpui_kit::test]
+    fn late_replace_forgets_the_old_settings(cx: &mut TestAppContext) {
+        let entry = recipe_entry("qwen4", "QWEN4", "ready", "yes", json!({}));
+        let rig = rig(cx, 0, Page::Start, with_recipes(vec![entry]));
+        let store = rig.app.read_with(cx, |app, _| app.store.clone());
+        let model = store.read_with(cx, |s, _| {
+            let mut models = s.models("test-agent").iter();
+            models.find(|m| m.key() == QWEN).unwrap().clone()
+        });
+        store.update(cx, |s, cx| s.load_recipe_settings("test-agent", &model, cx));
+        cx.run_until_parked();
+        let get = sent(&rig, "recipes/get").expect("the settings are read");
+        reply(cx, &rig, &get, json!({"recipe": {"sets": {}}}));
+
+        let conflict = json!({"saved_conflict": true});
+        read(cx, &rig, URL, Ok(answer("qwen4", "ready", conflict)));
+        keys(cx, &rig, "enter");
+        let add = sent(&rig, "recipes/add").expect("the recipe is replaced");
+        picker(cx, &rig).update(cx, |p, cx| p.close(cx));
+        let wanted = |cx: &mut TestAppContext| {
+            store.read_with(cx, |s, _| s.wants_recipe_settings("test-agent", &model))
+        };
+        assert!(!wanted(cx));
+        reply(cx, &rig, &add, json!({"id": "qwen4"}));
+        assert!(wanted(cx));
+    }
+
     /// An "Add" that fails after the picker went on to choose for something else says so in the
     /// preview, which is still shown.
     #[gpui_kit::test]
