@@ -31,7 +31,7 @@ use crate::ui::keys::{
     ChooseFolder, CycleReasoning, NewSession, OpenModelPicker, OpenSidebarSession,
     ToggleSessionSwitcher,
 };
-use crate::ui::model_picker::{ModelPicker, ModelPickerEvent, PickerFrame, Target};
+use crate::ui::model_picker::{ModelPicker, ModelPickerEvent, PickerFrame, Target, effort_unused};
 use crate::ui::workspace_select::{WorkspaceEvent, WorkspaceField, home_dir};
 use crate::ui::{
     Density, RunLabels, SessionPane, SessionPaneEvent, SmoothScroll, kit, segment_bar,
@@ -1507,9 +1507,48 @@ impl QuickPanel {
             .unwrap_or_else(|| self.store.read(cx).prefs().reasoning().to_string())
     }
 
+    /// Why the effort has no effect with the model of the session shown, or
+    /// of the next quick chat.
+    fn effort_unused(&self, cx: &mut Context<Self>) -> Option<String> {
+        let store = self.store.read(cx);
+        let (agent, model) = match self.pane.read(cx).view(cx) {
+            Some(view) => (
+                view.agent_id.to_string(),
+                store.session_model(view).cloned(),
+            ),
+            None => {
+                let agent = store.primary_agent()?;
+                let model = store.launch_model(&agent, &self.mode_now(cx)).cloned();
+                (agent, model)
+            }
+        };
+        effort_unused(&self.store, &agent, model.as_ref(), cx)
+    }
+
+    /// The effort of the next quick chat for the bar: its name, the tooltip,
+    /// and whether it has no effect.
+    fn effort_label(&self, cx: &mut Context<Self>) -> (String, String, bool) {
+        let reasoning = self.reasoning_now(cx);
+        let label = LAUNCH_REASONING
+            .iter()
+            .find(|(id, ..)| *id == reasoning)
+            .map_or(reasoning.as_str(), |(_, label, _)| *label)
+            .to_string();
+        match self.effort_unused(cx) {
+            Some(note) => (label, note, true),
+            None => {
+                let tip = format!("Reasoning effort: {label}");
+                (label, tip, false)
+            }
+        }
+    }
+
     /// Cmd/Ctrl+T: the next reasoning effort, for the session shown or for
-    /// the next quick chat.
+    /// the next quick chat. Nothing happens while the model does not use it.
     pub(crate) fn cycle_reasoning(&mut self, cx: &mut Context<Self>) {
+        if self.effort_unused(cx).is_some() {
+            return;
+        }
         if self.pane.read(cx).session().is_some() {
             self.pane.update(cx, |pane, cx| pane.cycle_reasoning(cx));
             return;
@@ -2077,8 +2116,10 @@ impl QuickPanel {
                 }))
             });
         let efforts = run.efforts;
+        let unused = self.effort_unused(cx);
+        let inert = run.effort_pending || unused.is_some();
         let effort = run.effort.map(|effort| {
-            let tip = format!("Reasoning effort: {effort}");
+            let tip = unused.unwrap_or_else(|| format!("Reasoning effort: {effort}"));
             // As wide as the widest effort's name, so moving to the next one
             // moves nothing: the other names are laid out at no height beside
             // the shown one (as the bar's mode label is).
@@ -2093,7 +2134,7 @@ impl QuickPanel {
                         .child(name.clone())
                 })
                 .collect::<Vec<_>>();
-            part("quick-run-effort", run.effort_pending)
+            part("quick-run-effort", inert)
                 .child(
                     v_flex()
                         .child(div().whitespace_nowrap().child(effort))
@@ -2102,7 +2143,7 @@ impl QuickPanel {
                 .tooltip(move |window, cx| {
                     kit::tip_with_key(tip.clone(), &CycleReasoning, window).build(window, cx)
                 })
-                .when(!run.effort_pending, |el| {
+                .when(!inert, |el| {
                     el.on_click(cx.listener(|this, _, _, cx| this.cycle_reasoning(cx)))
                 })
         });
@@ -2712,13 +2753,7 @@ impl QuickPanel {
                     .to_string();
                 let mode_tip = format!("Agent mode for this chat: {mode_label}");
                 let mode_tone = kit::mode_tone(LAUNCH_MODES.iter().map(|(id, ..)| *id), &mode, &p);
-                let reasoning = self.reasoning_now(cx);
-                let reasoning_label = LAUNCH_REASONING
-                    .iter()
-                    .find(|(id, ..)| *id == reasoning)
-                    .map_or(reasoning.as_str(), |(_, label, _)| *label)
-                    .to_string();
-                let reasoning_tip = format!("Reasoning effort: {reasoning_label}");
+                let (reasoning_label, reasoning_tip, effort_off) = self.effort_label(cx);
                 // A value is text in the row's colour, capped and truncated.
                 let text = |max: f32, value: String| div().max_w(px(max)).truncate().child(value);
                 let mut labels = Vec::new();
@@ -2810,6 +2845,7 @@ impl QuickPanel {
                         })
                         .child(kit::icon(IconName::Brain, 12., p.dim))
                         .child(text(90., reasoning_label))
+                        .when(effort_off, |el| el.opacity(0.5).cursor_default())
                         .on_click(cx.listener(|this, _, _, cx| this.cycle_reasoning(cx)))
                         .into_any_element(),
                 );

@@ -1,6 +1,7 @@
 use super::recipes::pickable_entry;
 use super::*;
 use crate::store::recipes::RowState;
+use crate::store::types::model::find_model;
 
 /// The dialog's size, at the design's text size; less in a smaller window.
 const DIALOG_W: f32 = 840.;
@@ -56,6 +57,13 @@ impl ModelPicker {
             choices,
             pending,
         } = self.reasoning(cx)?;
+        let model = self.agent(cx).and_then(|agent| {
+            let key = self.selected_key(&agent, cx)?;
+            let model = find_model(self.store.read(cx).models(&agent), &key)?;
+            Some((agent, model.clone()))
+        });
+        let unused = model
+            .and_then(|(agent, model)| super::effort_unused(&self.store, &agent, Some(&model), cx));
         let segments = choices.into_iter().enumerate().map(|(ix, (value, label))| {
             let config_id = config_id.clone();
             let session = session.clone();
@@ -65,7 +73,7 @@ impl ModelPicker {
                 .flex_1()
                 .label(label)
                 .when_some(describe, |el, (_, _, text)| el.tooltip(*text))
-                .inactive(pending)
+                .inactive(pending || unused.is_some())
                 .on_click(cx.listener(move |this, _, _, cx| {
                     match (&config_id, &session) {
                         (Some(config_id), Some(session)) => this.store.update(cx, |s, cx| {
@@ -102,8 +110,19 @@ impl ModelPicker {
                     kit::segment_bar(p)
                         .flex_1()
                         .max_w(kit::rpx(400.))
+                        // The segments' own text colour hides the disabled one.
+                        .when(unused.is_some(), |el| el.opacity(0.4))
                         .children(segments),
-                ),
+                )
+                .children(unused.map(|note| {
+                    div()
+                        .debug_selector(|| "model-effort-unused".into())
+                        .flex_1()
+                        .min_w_0()
+                        .text_xs()
+                        .text_color(p.dim)
+                        .child(note)
+                })),
         )
     }
 
@@ -149,7 +168,7 @@ impl ModelPicker {
         let store = self.store.read(cx);
         let now = self
             .selected_key(agent, cx)
-            .and_then(|key| crate::store::types::model::find_model(store.models(agent), &key))
+            .and_then(|key| find_model(store.models(agent), &key))
             .map(|m| match m.recipe() {
                 Some(info) => info.row_title(),
                 None => m.label.clone(),

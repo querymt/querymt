@@ -1817,6 +1817,67 @@ mod recipes {
         assert_eq!(text, "qwexn");
     }
 
+    /// The effort is inactive while the chosen variant does not think, and what was chosen
+    /// comes back with a variant that does. The recipe's document is read once.
+    #[gpui_kit::test]
+    fn the_effort_is_inactive_without_thinking(cx: &mut TestAppContext) {
+        let rig = rig(cx, 0, Page::Start, |s| {
+            let mut entries = with_variant();
+            for entry in &mut entries {
+                entry["recipe"]["provider_type"] = json!("llama_cpp");
+            }
+            with_recipes(entries)(s);
+            s.prefs_mut()
+                .launch_models
+                .insert("test-agent".into(), VARIANT.into());
+        });
+        let unused = |cx: &mut TestAppContext| {
+            VisualTestContext::from_window(rig.handle, cx)
+                .debug_bounds("model-effort-unused")
+                .is_some()
+        };
+        let effort = |cx: &mut TestAppContext| {
+            rig.app.read_with(cx, |app, cx| {
+                app.store.read(cx).prefs().reasoning().to_string()
+            })
+        };
+        let next = |cx: &mut TestAppContext| {
+            cx.update_window(rig.handle, |_, window, cx| {
+                window.dispatch_action(Box::new(crate::ui::keys::CycleReasoning), cx)
+            })
+            .unwrap();
+            cx.run_until_parked();
+        };
+        // Not known yet: active, as the key shows.
+        assert!(!unused(cx));
+        next(cx);
+        let chosen = effort(cx);
+        assert_ne!(chosen, "auto");
+
+        let requests = all_sent(&rig);
+        let reads: Vec<_> = requests
+            .iter()
+            .filter(|r| r.contains("recipes/get"))
+            .collect();
+        assert_eq!(reads.len(), 1, "{requests:?}");
+        reply(
+            cx,
+            &rig,
+            reads[0],
+            json!({ "recipe": { "sets": {}, "variants": [
+                { "id": "no-thinking", "name": "x", "sets": { "enable_thinking": false } }] } }),
+        );
+        assert!(unused(cx));
+        next(cx);
+        assert_eq!(effort(cx), chosen, "the key does nothing either");
+
+        picker(cx, &rig).update(cx, |p, cx| p.pick(PLAIN.into(), cx));
+        open_again(cx, &rig);
+        assert!(!unused(cx));
+        assert_eq!(effort(cx), chosen, "kept");
+        assert!(sent(&rig, "recipes/get").is_none());
+    }
+
     /// What was marked is forgotten when the picker closes.
     #[gpui_kit::test]
     fn a_marked_variant_is_not_kept(cx: &mut TestAppContext) {

@@ -1290,7 +1290,7 @@ impl ModelPicker {
         // saved, and the highlight goes to its first row.
         let single = data.single().cloned();
         let first = data.targets[0].model_id.clone();
-        let (digest, replace) = (data.digest.clone(), data.conflict);
+        let (id, digest, replace) = (data.id.clone(), data.digest.clone(), data.conflict);
         let acting = single.map(|target| (target.model_id.clone(), data.info(Some(&target))));
         let Some(agent) = self.agent(cx) else { return };
         let request = self.store.read(cx).recipe_call(
@@ -1327,7 +1327,10 @@ impl ModelPicker {
                     this.recipe_ui.preview = None;
                     this.recipe_ui.preview_seq += 1;
                     this.clear_query(window, cx);
-                    this.store.update(cx, |s, cx| s.reload_models(&agent, cx));
+                    this.store.update(cx, |s, cx| {
+                        s.forget_recipe_settings(&agent, &id);
+                        s.reload_models(&agent, cx)
+                    });
                     // The model list has not heard of it yet: act on what the preview knew.
                     if let Some((model_id, info)) = acting.clone() {
                         this.activate_recipe(model_id, info, cx);

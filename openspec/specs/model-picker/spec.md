@@ -195,6 +195,18 @@ The row of a recipe with variants SHALL show a button for the recipe as written 
 - **WHEN** the user chooses "2 more…"
 - **THEN** the details list the recipe and its six variants
 
+### Requirement: Effort of a recipe that does not think
+When the settings of the chosen recipe or variant turn thinking off (`enable_thinking = false`, a variant's settings over the recipe's), every control of the reasoning effort for it SHALL be inactive and SHALL say why; the effort chosen before SHALL be kept, and SHALL apply again with a model that thinks. The app SHALL read the settings from the recipe's document, once, and SHALL NOT conclude it from a name. While it does not know them (the document is not read yet, a recipe of another machine, any other model) the controls SHALL stay active.
+
+#### Scenario: Variant without thinking
+- **GIVEN** a session with effort "High" on a recipe whose variant "No thinking" sets `enable_thinking = false`
+- **WHEN** the user chooses that variant
+- **THEN** the effort is inactive and says that "No thinking" does not think, and after choosing the recipe as written it is active at "High" again
+
+#### Scenario: Recipe of another machine
+- **WHEN** the user chooses a variant named "No thinking" of a recipe on another machine
+- **THEN** the effort stays active
+
 ### Requirement: Recipe rows name their provider
 When a recipe is listed under more than one provider, each of its rows SHALL show the provider's name, and picking a row SHALL choose the recipe on that provider. A recipe listed under one provider SHALL show no provider name.
 

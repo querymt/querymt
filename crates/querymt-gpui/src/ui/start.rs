@@ -768,7 +768,14 @@ impl QmtApp {
             .when(has_models, |el| {
                 el.on_click(cx.listener(|this, _, window, cx| this.open_model_picker(window, cx)))
             });
-        kit::badged_tone(button, &level, reasoning_color(&level, p), p).into_any_element()
+        let unused = agent.as_deref().and_then(|agent| {
+            crate::ui::model_picker::effort_unused(&self.store, agent, model.as_ref(), cx)
+        });
+        let color = match unused {
+            Some(_) => p.dim,
+            None => reasoning_color(&level, p),
+        };
+        kit::badged_tone(button, &level, color, p).into_any_element()
     }
 
     /// What the model picker applies to: the open session on the Session

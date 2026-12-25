@@ -26,6 +26,7 @@ mod pins;
 mod plans;
 pub(crate) mod plugins;
 mod quotes;
+pub(crate) mod recipe_settings;
 pub(crate) mod recipes;
 pub(crate) mod remote_usage;
 pub(crate) mod request_help;

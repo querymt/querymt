@@ -252,6 +252,8 @@ pub struct RecipeState {
     /// Downloads this app started: recipe id -> title.
     pub(crate) started: HashMap<String, String>,
     pub(crate) notices: Vec<RecipeNotice>,
+    /// What each recipe sets, by id; `None` while it is read, or when it could not be.
+    pub(super) settings: HashMap<String, Option<super::recipe_settings::RecipeSettings>>,
 }
 
 /// A failed request, as the picker shows it.

@@ -69,6 +69,23 @@ const RECENT: &str = "Recent";
 /// Height of the fades at the list's scrolled edges.
 const EDGE_FADE_H: f32 = 14.;
 
+/// Why the reasoning effort has no effect with `model`, when that is known; asks for the
+/// recipe's settings when they are needed for it. Every place where the effort can be changed
+/// is inactive then, and the effort chosen before is kept.
+pub(crate) fn effort_unused(
+    store: &Entity<AgentsStore>,
+    agent: &str,
+    model: Option<&Model>,
+    cx: &mut App,
+) -> Option<String> {
+    let model = model?;
+    if store.read(cx).wants_recipe_settings(agent, model) {
+        let (store, agent, model) = (store.clone(), agent.to_owned(), model.clone());
+        cx.defer(move |cx| store.update(cx, |s, cx| s.load_recipe_settings(&agent, &model, cx)));
+    }
+    store.read(cx).effort_unused(agent, model)
+}
+
 /// What a pick applies to.
 #[derive(Clone)]
 pub(crate) enum Target {
