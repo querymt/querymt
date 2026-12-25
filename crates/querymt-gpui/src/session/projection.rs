@@ -2214,6 +2214,7 @@ mod tests {
 
     fn input_note(id: &str, state: &str) -> SessionInput {
         SessionInput::InputState {
+            at_ms: 0,
             notification: serde_json::from_value(json!({
                 "version": 1, "session_id": "s1", "input_id": id,
                 "delivery": "queue", "state": state

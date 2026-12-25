@@ -6,6 +6,7 @@ use crate::decode::{Decoded, decode_notification};
 use crate::entry::{Entry, Turn};
 use crate::input::SessionInput;
 use crate::store::{Store, TurnRef};
+use crate::times::whole_seconds;
 use crate::view::{ChangeReport, InputError, SessionHeader};
 
 /// The session view and the state needed to keep it current.
@@ -80,6 +81,7 @@ impl SessionCore {
         for (index, input) in batch.iter().enumerate() {
             let index = u32::try_from(index).unwrap_or(u32::MAX);
             self.debug.push(describe(input));
+            self.store.now_ms = arrived_at(input);
             self.apply_one(index, input, &mut report);
         }
         // Entities arrive in any order: place cursors against the final view.
@@ -163,7 +165,7 @@ impl SessionCore {
                 part,
                 content,
             } => self.tool_content(tool_call_id, *part, content),
-            SessionInput::InputState { notification } => self.input_state(notification),
+            SessionInput::InputState { notification, .. } => self.input_state(notification),
             SessionInput::UndoStack { frames } => self.undo_stack(frames),
             SessionInput::ConfigOptions { options } => {
                 self.merge_config_options(options.clone());
@@ -220,6 +222,21 @@ impl SessionCore {
     }
 }
 
+/// The client's clock when a live input arrived. A replayed notification
+/// arrives long after what it tells.
+fn arrived_at(input: &SessionInput) -> Option<i64> {
+    match input {
+        SessionInput::AcpNotification {
+            replayed: false,
+            at_ms,
+            ..
+        }
+        | SessionInput::PromptOptimistic { at_ms, .. }
+        | SessionInput::InputState { at_ms, .. } => whole_seconds(*at_ms),
+        _ => None,
+    }
+}
+
 /// Kind, short summary and message id of an input, for the debug log.
 fn describe(input: &SessionInput) -> DebugEntry {
     let (kind, summary, message_id) = match input {
@@ -257,7 +274,7 @@ fn describe(input: &SessionInput) -> DebugEntry {
             client_prompt_id, ..
         } => ("prompt_failed", client_prompt_id.clone(), None),
         SessionInput::RuntimeObserved { .. } => ("runtime_observed", String::new(), None),
-        SessionInput::InputState { notification } => {
+        SessionInput::InputState { notification, .. } => {
             ("input_state", notification.input_id.clone(), None)
         }
         SessionInput::UndoStack { frames } => {

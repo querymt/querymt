@@ -43,6 +43,7 @@ mod project;
 mod snapshot;
 mod store;
 mod subagents;
+mod times;
 mod updates;
 mod usage;
 
