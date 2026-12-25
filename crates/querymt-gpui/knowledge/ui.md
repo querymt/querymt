@@ -208,12 +208,17 @@ pane only through its methods.
   `Density::composer_radius`, `bubble_radius` and `chip_radius`; Compact takes
   `HUD_SURFACE_RADIUS` (12) and `HUD_CONTROL_RADIUS` (8) so it stays concentric with the
   quick panel.
-- Pending request cards (permission, elicitation) stack above the composer in one column
-  (`request-cards-{session key}`, an own smooth-scroll region that occludes the wheel). The
-  column is capped at `REQUEST_CARDS_MAX_FRACTION` (0.5) of the window height
-  (`window.viewport_size()`: the column holds its content's height, so a relative max height
-  would have nothing to resolve to) and scrolls from its top, so a long elicitation form
-  keeps its question inside the window.
+- Pending request cards (permission, elicitation) are the last rows of the transcript, one
+  each, at their full height: they scroll with the text, and the list follows to a new one
+  only while it follows the tail. `Transcript::sync_requests` keeps the rows after the items'
+  rows (`first_request` is the first) and splices only what came or went, so the reader's
+  place stays. The rows have no `Row` and no signature: the list lays out visible rows every
+  frame, and `request_row` (`session_view/body.rs`) draws the card from the pane's
+  `RequestCards`, which holds the inputs, so a row that is not drawn loses nothing. Each row
+  has a focus handle (`splice_focusable`): the list keeps drawing the row that holds the
+  keyboard, so typing goes on while it is out of view; without it the app takes the focus
+  (`on_focus_lost`). While one is pending the activity bar says "Input needed"; a click
+  (`scroll_to_request`) shows the first one from its top.
 - An elicitation card (not a permission card) has a "Copy question" button (`request-copy`,
   the kit's `Clipboard`) at the end of its header, answered or not. It copies
   `store::request_help::request_text`: `# title`, the detail (left out when it repeats the
@@ -1128,7 +1133,7 @@ Settings > Appearance (font pickers, size inputs, presets).
 | `../src/ui/session_pane.rs` | `SessionPane` and its groups `ComposerState`, `ChromeState` and `ItemsState`: one session in a surface, at a density, with same-pane reference navigation and Back; an automatic reconnect of a detached remote session when its window becomes active. |
 | `../src/ui/session_view.rs` | The session page's module root: the shared constants (`CODE_PX`, `CHAT_MAX`, the dock sizes), the module declarations and the imports the parts share. |
 | `../src/ui/session_view/render_ctx.rs` | `Density` and `RenderCtx`: what a frame's rows are built from, and the row signatures. |
-| `../src/ui/session_view/transcript.rs` | The virtualized transcript list: `Transcript`, row building and the scroll probe. |
+| `../src/ui/session_view/transcript.rs` | The virtualized transcript list: `Transcript`, row building, the rows of the pending requests and the scroll probe. |
 | `../src/ui/session_view/items.rs` | Item rendering: user messages, agent messages, commands, compaction, failures, attachments, front matter, the turn's diff pill (wrapped in the test-only id `turn-diff-pill` so a film scene can click it). |
 | `../src/ui/session_view/tools.rs` | Tool rows and cards (`render_tool`, `tool_card_frame`, `dock_fill`), with the skill and delegation cards in `tools/skill.rs` and `tools/delegation.rs`. |
 | `../src/ui/session_view/work.rs` | Work groups and reasoning: `WorkPlan`, `render_work`, `render_block`, `work_header`. |
