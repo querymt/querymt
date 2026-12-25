@@ -58,7 +58,6 @@ use super::mcp_secrets::SecretError;
 use super::mcp_servers::{build_servers, resume_params};
 use super::mcp_tools::{Inventories, Status, ToolsError, ToolsState};
 use crate::panics::background;
-use crate::rpc::RpcError;
 use crate::session::open::SessionKey;
 
 /// The live state of the MCP flows and inventories of open sessions. Not
@@ -844,19 +843,19 @@ impl AgentsStore {
             if !go {
                 return;
             }
-            let (result, unavailable) = match built {
-                Ok(built) => {
-                    let params = resume_params(key.session.as_str(), &cwd, built.servers);
-                    let result = rpc.request_detailed("session/resume", params).await;
-                    (result, Some(built.unavailable))
+            let built = match built {
+                Ok(built) => built,
+                Err(why) => {
+                    let _ = this.update(cx, |store, cx| {
+                        store.fail_unsent(&key, &selection, why, cx);
+                    });
+                    return;
                 }
-                // Nothing was sent: what was attached stays.
-                Err(why) => (Err(RpcError::not_sent(why)), None),
             };
+            let params = resume_params(key.session.as_str(), &cwd, built.servers);
+            let result = rpc.request_detailed("session/resume", params).await;
             let _ = this.update(cx, |store, cx| {
-                if let Some(unavailable) = unavailable {
-                    store.mcp.set_unavailable(&key, unavailable);
-                }
+                store.mcp.set_unavailable(&key, built.unavailable);
                 store.finish_send(&key, selection, result, cx);
             });
         })
@@ -915,16 +914,32 @@ impl AgentsStore {
         false
     }
 
-    /// The resume was answered, with a result or an error, or the connection
-    /// ended: the agent's inventory says what happened.
-    fn finish_send(
+    /// The resume that carries `selection` could not be built. Nothing was
+    /// sent, so there is nothing to reconcile: what was attached stays.
+    fn fail_unsent(
         &mut self,
         key: &SessionKey,
-        sent: Vec<String>,
-        result: Result<serde_json::Value, crate::rpc::RpcError>,
+        selection: &[String],
+        reason: String,
         cx: &mut Context<Self>,
     ) {
-        let before = self.mcp.attached(key).to_vec();
+        let servers = self.changed_servers(key, selection);
+        if let Some(flow) = self.mcp_live.flows.get_mut(key) {
+            flow.error = Some(McpError {
+                text: format!("Could not change the servers: {reason}"),
+                reason,
+                servers,
+                details: None,
+            });
+            flow.approved.clear();
+            flow.phase = Phase::Applied;
+        }
+        cx.notify();
+    }
+
+    /// What `selection` adds to and removes from the attached servers.
+    fn changed_servers(&self, key: &SessionKey, selection: &[String]) -> Vec<FailedServer> {
+        let attached = self.mcp.attached(key);
         let changed = |ids: &[String], other: &[String], added: bool| -> Vec<FailedServer> {
             ids.iter()
                 .filter(|id| !other.contains(id))
@@ -935,8 +950,22 @@ impl AgentsStore {
                 })
                 .collect()
         };
-        let mut servers = changed(&sent, &before, true);
-        servers.extend(changed(&before, &sent, false));
+        let mut servers = changed(selection, attached, true);
+        servers.extend(changed(attached, selection, false));
+        servers
+    }
+
+    /// The resume was answered, with a result or an error, or the connection
+    /// ended: the agent's inventory says what happened.
+    fn finish_send(
+        &mut self,
+        key: &SessionKey,
+        sent: Vec<String>,
+        result: Result<serde_json::Value, crate::rpc::RpcError>,
+        cx: &mut Context<Self>,
+    ) {
+        let before = self.mcp.attached(key).to_vec();
+        let servers = self.changed_servers(key, &sent);
         let Some(flow) = self.mcp_live.flows.get_mut(key) else {
             return;
         };

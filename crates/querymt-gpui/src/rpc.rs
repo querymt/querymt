@@ -41,12 +41,6 @@ impl RpcError {
         }
     }
 
-    /// A request this app gave up before sending it: settled, like a refusal.
-    pub(crate) fn not_sent(message: String) -> Self {
-        let raw = Some(json!({ "message": message }));
-        Self { message, raw }
-    }
-
     /// The `error` object of the response; `None` for transport failures.
     pub fn raw(&self) -> Option<&Value> {
         self.raw.as_ref()
