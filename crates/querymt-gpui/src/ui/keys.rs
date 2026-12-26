@@ -8,8 +8,8 @@
 //! Shortcuts (Cmd on macOS, Ctrl elsewhere): N new session, P session
 //! switcher (the palette's session scope), Shift+P command palette (its
 //! command scope), B sidebar, Shift+B its width, Z / Shift+Z undo / redo, M model picker, T
-//! reasoning, 1 to 0 sidebar sessions, F find in the open session. O belongs
-//! to the quick panel, which also answers P with its session list.
+//! reasoning, 1 to 0 sidebar sessions, F find in the open session, plus and
+//! minus the interface size (in both windows). O belongs to the quick panel, which also answers P with its session list.
 //!
 //! One palette, three scopes picked by the search's first character: none,
 //! sessions; `>`, commands (Actions, Slash commands, Go to); `/` or `>/`, the
@@ -27,6 +27,7 @@ use serde::Deserialize;
 
 use super::kit;
 use super::session_pane::Blocked;
+use super::text_settings::SIZE_STEP;
 use super::{Page, QmtApp, ToggleSidebar};
 use crate::session::commands::CommandTraits;
 use crate::session::open::SessionKey;
@@ -63,6 +64,8 @@ gpui_kit::actions!(
         BackspaceForward,
         RefreshPage,
         CycleSidebarWidth,
+        EnlargeInterface,
+        ShrinkInterface,
     ]
 );
 
@@ -86,6 +89,18 @@ pub struct AlternateSend {
     pub secondary: bool,
 }
 
+// Plus is `=` with Shift on many layouts and a key of its own on others. Linux
+// names the number pad's keys `add` and `subtract`.
+const LARGER_CTRL: [&str; 5] = [
+    "ctrl-=",
+    "ctrl-+",
+    "ctrl-shift-=",
+    "ctrl-shift-+",
+    "ctrl-add",
+];
+const LARGER_CMD: [&str; 5] = ["cmd-=", "cmd-+", "cmd-shift-=", "cmd-shift-+", "cmd-add"];
+const SMALLER_CTRL: [&str; 2] = ["ctrl--", "ctrl-subtract"];
+const SMALLER_CMD: [&str; 2] = ["cmd--", "cmd-subtract"];
 const DIGITS_CTRL: [&str; 10] = [
     "ctrl-1", "ctrl-2", "ctrl-3", "ctrl-4", "ctrl-5", "ctrl-6", "ctrl-7", "ctrl-8", "ctrl-9",
     "ctrl-0",
@@ -195,7 +210,7 @@ pub fn bind_keys(cx: &mut App) {
             None,
         ),
     ];
-    // The browser has its own back/forward and reload keys: unbound, they
+    // The browser has its own back/forward, reload and zoom keys: unbound, they
     // reach it (the web canvas only keeps keys the app handles).
     if !cfg!(target_family = "wasm") {
         bindings.extend([
@@ -204,6 +219,13 @@ pub fn bind_keys(cx: &mut App) {
             KeyBinding::new("f5", RefreshPage, None),
             KeyBinding::new(k("cmd-r", "ctrl-r"), RefreshPage, None),
         ]);
+        let (larger, smaller) = if mac {
+            (LARGER_CMD, SMALLER_CMD)
+        } else {
+            (LARGER_CTRL, SMALLER_CTRL)
+        };
+        bindings.extend(larger.map(|keys| KeyBinding::new(keys, EnlargeInterface, None)));
+        bindings.extend(smaller.map(|keys| KeyBinding::new(keys, ShrinkInterface, None)));
     }
     let digits = if mac { DIGITS_CMD } else { DIGITS_CTRL };
     bindings.extend(
@@ -302,6 +324,12 @@ impl QmtApp {
             if this.page != Page::Setup {
                 this.cycle_sidebar_width(window, cx)
             }
+        }))
+        .on_action(cx.listener(|this, _: &EnlargeInterface, window, cx| {
+            this.step_interface_size(SIZE_STEP, window, cx)
+        }))
+        .on_action(cx.listener(|this, _: &ShrinkInterface, window, cx| {
+            this.step_interface_size(-SIZE_STEP, window, cx)
         }))
         .on_action(cx.listener(|this, _: &NewSession, window, cx| {
             if this.page != Page::Setup {

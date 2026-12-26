@@ -1246,21 +1246,26 @@ impl QmtApp {
                 (vec![m, "R"], "Refresh the page"),
             ]
         };
+        let mut global: Vec<Binding> = vec![
+            (vec![m, "N"], "New session"),
+            (vec![m, "P"], "Switch session"),
+            (vec![m, "Shift", "P"], "Toggle command palette"),
+            (vec![m, "B"], "Toggle sidebar"),
+            (vec![m, "Shift", "B"], "Widen sidebar, then reset its width"),
+            (vec![m, "1-9"], "Open sidebar session 1-9"),
+            (vec![m, "0"], "Open sidebar session 10"),
+            (vec!["Esc"], "Close dialog or popover"),
+            (vec![m, "Q"], "Quit"),
+        ];
+        // The browser zooms the page with these keys.
+        if !cfg!(target_family = "wasm") {
+            global.extend([
+                (vec![m, "+"], "Larger interface"),
+                (vec![m, "−"], "Smaller interface"),
+            ]);
+        }
         let groups: [(&str, Vec<Binding>); 4] = [
-            (
-                "Global",
-                vec![
-                    (vec![m, "N"], "New session"),
-                    (vec![m, "P"], "Switch session"),
-                    (vec![m, "Shift", "P"], "Toggle command palette"),
-                    (vec![m, "B"], "Toggle sidebar"),
-                    (vec![m, "Shift", "B"], "Widen sidebar, then reset its width"),
-                    (vec![m, "1-9"], "Open sidebar session 1-9"),
-                    (vec![m, "0"], "Open sidebar session 10"),
-                    (vec!["Esc"], "Close dialog or popover"),
-                    (vec![m, "Q"], "Quit"),
-                ],
-            ),
+            ("Global", global),
             ("Navigation", navigation),
             (
                 "Session view",

@@ -1273,6 +1273,100 @@ fn panel_grows_with_its_transcript_and_stops_at_the_cap(cx: &mut TestAppContext)
     assert_eq!(window_height(cx, window), 700.);
 }
 
+/// The size keys change the one interface size, saved, from the main window,
+/// a dialog of it and the panel, whose message keeps its text and keyboard.
+#[gpui_kit::test]
+fn the_size_keys_work_in_both_windows(cx: &mut TestAppContext) {
+    let rig = rig(cx);
+    cx.update(|cx| {
+        crate::ui::bind_keys(cx);
+        crate::ui::on_size_keys(&rig.store, cx);
+    });
+    let press = |cx: &mut TestAppContext, window: AnyWindowHandle, keys: &str| {
+        let mut vcx = gpui_kit::VisualTestContext::from_window(window, cx);
+        vcx.simulate_keystrokes(keys);
+        settle(&mut vcx, window);
+        let size = rig.store.read_with(&vcx, |s, _| s.prefs().ui_font_size);
+        let shown = vcx.update(|window, cx| {
+            window.render_frame(cx);
+            window.rem_size()
+        });
+        assert_eq!(
+            size.map(gpui_kit::px),
+            Some(shown),
+            "{keys}: saved and shown"
+        );
+        size.unwrap()
+    };
+    let main = rig.main;
+    // Plus with and without Shift, and the number pad.
+    let larger = [
+        "secondary-=",
+        "secondary-+",
+        "secondary-shift-=",
+        "secondary-add",
+    ];
+    for (keys, size) in larger.into_iter().zip([16.5, 17., 17.5, 18.]) {
+        assert_eq!(press(cx, main, keys), size);
+    }
+    assert_eq!(press(cx, main, "secondary--"), 17.5);
+    assert_eq!(press(cx, main, "secondary-subtract"), 17.);
+    // In a dialog, whose field has the keyboard.
+    cx.update_window(main, |_, window, cx| {
+        crate::ui::open_mcp_dialog_for_test(rig.store.clone(), window, cx);
+    })
+    .unwrap();
+    settle(cx, main);
+    assert_eq!(press(cx, main, "secondary-="), 17.5);
+
+    let (window, panel) = rig.open_panel(cx);
+    // The share of the display it may take is not what is tested.
+    panel.update(cx, |p, _| p.set_display_height_for_test(4000.));
+    show_view(cx, &rig, &panel, long_view("q", 3, "model"));
+    settle(cx, window);
+    let mut vcx = gpui_kit::VisualTestContext::from_window(window, cx);
+    vcx.simulate_input("Also list the tools");
+    let bounds = |cx: &mut TestAppContext| {
+        cx.update_window(window, |_, window, _| window.bounds().size)
+            .unwrap()
+    };
+    let before = bounds(cx);
+    assert_eq!(press(cx, window, "secondary-="), 18.);
+    let after = bounds(cx);
+    assert!(after.width > before.width && after.height > before.height);
+    // It never shrinks in a conversation, but for the interface size.
+    assert_eq!(press(cx, window, "secondary--"), 17.5);
+    assert_eq!(bounds(cx), before);
+    assert_eq!(press(cx, window, "secondary-="), 18.);
+    let mut vcx = gpui_kit::VisualTestContext::from_window(window, cx);
+    vcx.simulate_input("!");
+    let input = panel.read_with(cx, |p, cx| {
+        p.pane_for_test().read(cx).prompt_input().clone()
+    });
+    let text = input.read_with(cx, |s, _| s.value().to_string());
+    assert_eq!(text, "Also list the tools!");
+    let other = cx.update_window(main, |_, window, cx| {
+        window.render_frame(cx);
+        window.rem_size()
+    });
+    assert_eq!(other.unwrap(), gpui_kit::px(18.), "the main window follows");
+
+    // The setting's own limits.
+    for (from, keys, to) in [
+        (31.5, "secondary-= secondary-=", 32.),
+        (10.5, "secondary-- secondary--", 10.),
+    ] {
+        cx.update(|cx| {
+            rig.store.update(cx, |s, cx| {
+                s.update_prefs(|p| p.ui_font_size = Some(from), cx)
+            });
+            let fonts = rig.store.read(cx).prefs().fonts();
+            crate::theme::apply_with(crate::theme::Appearance::builtin(true), &fonts, cx);
+        });
+        assert_eq!(press(cx, window, keys), to);
+    }
+}
+
 /// The panel, its window and its conversation grow with the interface size.
 #[gpui_kit::test]
 fn the_panel_scales_with_the_interface_size(cx: &mut TestAppContext) {

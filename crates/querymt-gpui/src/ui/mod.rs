@@ -71,6 +71,15 @@ use settings::SettingsTab;
 
 gpui_kit::actions!(querymt, [ToggleSidebar]);
 pub use keys::bind_keys;
+pub(crate) use text_settings::on_size_keys;
+#[cfg(test)]
+pub(crate) fn open_mcp_dialog_for_test(
+    store: Entity<AgentsStore>,
+    window: &mut Window,
+    cx: &mut App,
+) {
+    mcp_servers::open_add_dialog(store, None, window, cx);
+}
 #[cfg(not(target_family = "wasm"))]
 pub(crate) use session_pane::{SessionPane, SessionPaneEvent};
 #[cfg(not(target_family = "wasm"))]
@@ -347,6 +356,8 @@ impl QmtApp {
                     }
                 }
                 this.open_pending_session(cx);
+                // The size keys of the quick panel or a dialog.
+                this.sync_size_inputs(window, cx);
                 if this.page == Page::Automations {
                     this.load_automations(false, cx);
                 }

@@ -302,6 +302,7 @@ fn run(app: Application, #[cfg(not(target_family = "wasm"))] args: CliArgs, pane
         let fonts = store.read(cx).prefs().fonts();
         theme::apply_with(appearance, &fonts, cx);
 
+        ui::on_size_keys(&store, cx);
         cx.on_action(|_: &Quit, cx| cx.quit());
         #[cfg(not(target_family = "wasm"))]
         cx.on_app_quit(|_| async {

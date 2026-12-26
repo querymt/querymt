@@ -16,9 +16,10 @@ use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
 use super::QmtApp;
+use super::keys::{EnlargeInterface, ShrinkInterface};
 use super::kit::{self, flat_btn};
 use super::settings::{settings_card, simple_row};
-use crate::store::Prefs;
+use crate::store::{AgentsStore, Prefs};
 use crate::theme::{
     self, FontCatalog, Installed, MONO_SIZE_RANGE, Palette, Typography, UI_SIZE_RANGE, clamp_size,
 };
@@ -115,6 +116,31 @@ impl FontField {
 /// `size` one step up or down, held to `range`.
 pub(super) fn step_size(size: f32, delta: f32, range: (f32, f32)) -> f32 {
     clamp_size(size + delta, range).unwrap_or(size)
+}
+
+/// The interface-size keys wherever the keyboard is: the quick panel, a
+/// dialog, a page. The main window handles them first where it has the focus,
+/// for its size input ([`QmtApp::step_interface_size`]).
+pub(crate) fn on_size_keys(store: &Entity<AgentsStore>, cx: &mut App) {
+    let larger = store.clone();
+    cx.on_action(move |_: &EnlargeInterface, cx| step_interface_size(&larger, SIZE_STEP, cx));
+    let smaller = store.clone();
+    cx.on_action(move |_: &ShrinkInterface, cx| step_interface_size(&smaller, -SIZE_STEP, cx));
+}
+
+/// Change the interface size by `delta` and save it, as Settings does.
+fn step_interface_size(store: &Entity<AgentsStore>, delta: f32, cx: &mut App) {
+    let size = theme::typography(cx).ui_size;
+    let next = step_size(size, delta, UI_SIZE_RANGE);
+    if next == size {
+        return;
+    }
+    store.update(cx, |s, cx| {
+        s.update_prefs(|p| p.ui_font_size = Some(next), cx)
+    });
+    let prefs = store.read(cx).prefs();
+    let (appearance, fonts) = (prefs.appearance(theme::palette(cx).dark), prefs.fonts());
+    theme::apply_with(appearance, &fonts, cx);
 }
 
 /// A typed size: a finite number inside `range`. Out-of-range text is not
@@ -338,6 +364,17 @@ impl QmtApp {
         if input.read(cx).value().as_ref() != want {
             input.update(cx, |s, cx| s.set_value(want, window, cx));
         }
+    }
+
+    /// One step of the interface size from the keyboard.
+    pub(super) fn step_interface_size(
+        &mut self,
+        delta: f32,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        step_interface_size(&self.store, delta, cx);
+        self.sync_size_input(FontField::Ui, true, window, cx);
     }
 
     /// After the size may have changed: the inputs show the size now in force
