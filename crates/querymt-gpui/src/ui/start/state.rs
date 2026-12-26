@@ -5,7 +5,7 @@
 use gpui_kit::component::input::{InputState, TextareaState};
 use gpui_kit::*;
 
-use crate::store::launch::LaunchProgress;
+use crate::store::launch::{LaunchProgress, RefusedLaunch};
 use crate::store::{AgentsStore, Attachment};
 use crate::ui::PendingOpen;
 use crate::ui::profile_select::OptionSelect;
@@ -24,6 +24,10 @@ pub(in crate::ui) struct StartUi {
     /// The session this window is starting from the start page.
     pub(in crate::ui) launch: LaunchProgress,
     pub(in crate::ui) launch_task: Option<Task<()>>,
+    /// The last start sent nothing, since delegates could not be set.
+    pub(in crate::ui) refused: Option<RefusedLaunch>,
+    /// Where the page is scrolled to.
+    pub(in crate::ui) scroll: ScrollHandle,
     /// A session to open once its agent has listed it.
     pub(in crate::ui) pending_open: Option<PendingOpen>,
     /// The Profile and Target selects of the Options panel.
@@ -62,6 +66,8 @@ impl StartUi {
             attach_error: None,
             launch: LaunchProgress::default(),
             launch_task: None,
+            refused: None,
+            scroll: ScrollHandle::new(),
             pending_open: None,
             select: OptionSelect::new(window, cx),
             workspace,

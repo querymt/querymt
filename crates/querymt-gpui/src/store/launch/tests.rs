@@ -83,6 +83,8 @@ fn request(
         reasoning: None,
         mode: None,
         mcp: Vec::new(),
+        delegates: None,
+        prepared: None,
     }
 }
 

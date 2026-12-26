@@ -1646,6 +1646,8 @@ impl QuickPanel {
             // A quick chat starts with no MCP servers; once open, its
             // compact pane's `+` menu attaches them.
             mcp: Vec::new(),
+            delegates: None,
+            prepared: None,
         };
         let launched = self.store.update(cx, |s, cx| s.launch(request, cx));
         self.launching = Some(cx.spawn_in(window, async move |this, cx| {

@@ -752,8 +752,8 @@ impl QmtApp {
         scrim
             .flex()
             .justify_center()
-            .on_click(cx.listener(|this, _, _, cx| {
-                if !this.close_delegate_dialog(cx) && !this.close_topmost(cx) {
+            .on_click(cx.listener(|this, _, window, cx| {
+                if !this.close_delegate_dialog(window, cx) && !this.close_topmost(cx) {
                     this.close_automation_overlay(cx);
                 }
                 cx.notify();

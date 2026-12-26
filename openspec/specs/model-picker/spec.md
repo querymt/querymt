@@ -65,6 +65,19 @@ Picking a model, by click or Enter, SHALL change the route of the delegate being
 - **WHEN** the user picks a model with Enter on the Start page
 - **THEN** it becomes the model for new sessions
 
+### Requirement: Delegates of the next session
+While the next session runs on the agent's own machine and its profile has delegates, Options on the Start page SHALL say under the profile what they run on and SHALL let the user choose a model and an effort for each with the model picker. Without delegates, on another machine, and with an agent that cannot say who the delegates are, Options SHALL show nothing about them. The choices SHALL belong to the profile they were made for, SHALL be kept until a session starts and SHALL not be saved. They SHALL be set before the first message is sent. When the agent refuses one, nothing SHALL be sent, the text and files SHALL stay, and the app SHALL say why and offer to choose another model or to use the profile's default; neither SHALL send the message.
+
+#### Scenario: Two profiles with the same delegate
+- **GIVEN** the user chose a model for `coder` of one profile
+- **WHEN** the user chooses another profile that has a `coder`, and then the first one again
+- **THEN** the other profile's `coder` uses its default, and the first one's has the chosen model again
+
+#### Scenario: The model of a delegate is refused
+- **WHEN** the user starts a session and the agent refuses the model chosen for `coder`
+- **THEN** no message is sent, and the Start page shows the reason, the text and the files
+- **AND** after "Use profile default" and Start the message is sent once, in the session created before
+
 ### Requirement: Searching models
 The model search SHALL match against each model's name, id, provider and serving node together, following the app's search rules (picker-search), over all sources. While searching, the "Recent" group SHALL be hidden and every match SHALL be listed, in two groups: "Ready to use" (what can be used now, wherever it is) and "To download". Each group SHALL be ordered by match quality alone, and the group with the best match SHALL come first, "Ready to use" when both have it. Recipes listed apart SHALL follow both.
 

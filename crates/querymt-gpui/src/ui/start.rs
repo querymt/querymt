@@ -831,23 +831,27 @@ impl QmtApp {
     /// page, the models of the open delegate's owner while a route is being
     /// chosen, else a new session on the primary agent.
     pub(super) fn picker_target(&self, cx: &App) -> Option<Target> {
-        if self.page == Page::Session {
-            if let Some(delegate) = self.delegates.picking.clone() {
-                // The route is reported, not applied to the session.
-                // The delegate runs where the owning session runs.
-                let key = self.main_key(cx)?;
-                let local = self
+        if matches!(self.page, Page::Session | Page::Start)
+            && let Some(delegate) = self.delegates.picking.clone()
+        {
+            // The route is reported, not applied to the session. The delegate
+            // runs where the owning session runs; those of the next session
+            // are chosen for this machine only.
+            let key = self.delegates_key(cx)?;
+            let local = self.page == Page::Start
+                || self
                     .store
                     .read(cx)
                     .session_summary(key.agent.as_str(), key.session.as_str())
                     .is_some_and(|s| s.remote.is_none());
-                return Some(Target::Launch {
-                    agent: key.agent.to_string(),
-                    local,
-                    mode: None,
-                    delegate: Some((key, delegate)),
-                });
-            }
+            return Some(Target::Launch {
+                agent: key.agent.to_string(),
+                local,
+                mode: None,
+                delegate: Some((key, delegate)),
+            });
+        }
+        if self.page == Page::Session {
             return self.pane.read(cx).session().cloned().map(Target::Session);
         }
         let store = self.store.read(cx);
@@ -906,12 +910,24 @@ impl QmtApp {
         p: &Palette,
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
-        let section = |title: &'static str| {
-            div()
-                .text_xs()
-                .font_semibold()
-                .text_color(p.dim)
-                .child(title)
+        // A label with its control beside it, or above it where both do not
+        // fit side by side.
+        let row = |title: &'static str, control: Div| {
+            h_flex()
+                .flex_wrap()
+                .items_start()
+                .gap_x(kit::rpx(10.))
+                .child(
+                    h_flex()
+                        .flex_none()
+                        .w(kit::rpx(72.))
+                        .min_h(px(kit::SEGMENT_H))
+                        .text_xs()
+                        .font_semibold()
+                        .text_color(p.dim)
+                        .child(title),
+                )
+                .child(control.flex_1().min_w(kit::rpx(280.)))
         };
         let describe = |list: &[(&str, &str, &str)], id: &str| {
             list.iter()
@@ -941,15 +957,15 @@ impl QmtApp {
         let peer_note = self.peer_profiles_note(p, cx);
         let target = self.target_picker(p, cx);
         let worktree = self.worktree_section(agent, p, cx);
+        let delegates = self.launch_delegates_line(p, cx);
 
         v_flex()
             .id("options-panel")
-            .absolute()
-            .top(px(40.))
-            .left_0()
-            .w(px(340.))
+            .debug_selector(|| "options-panel".into())
+            .w(kit::rpx(424.))
+            .max_w_full()
             .p_3()
-            .gap_2()
+            .gap_2p5()
             .rounded(px(12.))
             .bg(p.surface)
             .border_1()
@@ -969,34 +985,29 @@ impl QmtApp {
                 this.restore_focus(window, cx);
                 cx.notify();
             }))
-            .child(section("Mode"))
-            .child(segment(modes))
-            .child(
-                div()
-                    .text_xs()
-                    .text_color(p.muted)
-                    .child(describe(&LAUNCH_MODES, mode)),
-            )
+            .child(row(
+                "Mode",
+                v_flex().gap_1().child(segment(modes)).child(
+                    div()
+                        .text_xs()
+                        .text_color(p.muted)
+                        .child(describe(&LAUNCH_MODES, mode)),
+                ),
+            ))
             .when_some(profile_picker, |el, picker| {
-                el.child(div().pt_1().child(kit::divider(p)))
-                    .child(section("Profile"))
-                    .child(picker)
-                    .children(peer_note)
+                let profile = v_flex().gap_1p5().child(picker).children(peer_note);
+                el.child(row("Profile", profile.children(delegates)))
             })
             .when_some(target, |el, target| {
-                el.child(div().pt_1().child(kit::divider(p)))
-                    .child(section("Target"))
-                    .child(target)
+                el.child(row("Target", div().child(target)))
             })
             .when_some(worktree, |el, worktree| {
-                el.child(div().pt_1().child(kit::divider(p)))
-                    .child(section("Workspace"))
-                    .child(worktree)
+                el.child(row("Workspace", worktree))
             })
             .when(agents.len() > 1, |el| {
-                el.child(div().pt_1().child(kit::divider(p)))
-                    .child(section("Agent"))
-                    .child(v_flex().gap_0p5().children(agents.iter().map(|(id, name)| {
+                el.child(row(
+                    "Agent",
+                    v_flex().gap_0p5().children(agents.iter().map(|(id, name)| {
                         let id = id.clone();
                         kit::button(kit::keyed("opt-agent", id.clone()))
                             .xsmall()
@@ -1009,7 +1020,8 @@ impl QmtApp {
                             .on_click(cx.listener(move |this, _, _, cx| {
                                 this.store.update(cx, |s, cx| s.set_primary_agent(&id, cx))
                             }))
-                    })))
+                    })),
+                ))
             })
     }
 
@@ -1046,12 +1058,15 @@ impl QmtApp {
             .map_or("", |(.., d)| d);
         Some(
             v_flex()
-                .gap_2()
+                .gap_1()
                 .child(kit::segment_bar(p).children(segments))
                 .child(div().text_xs().text_color(p.muted).child(description)),
         )
     }
 }
+
+#[cfg(test)]
+mod delegate_tests;
 
 #[cfg(test)]
 mod tests {

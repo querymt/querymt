@@ -370,7 +370,13 @@ impl QmtApp {
                 // keyboard back to the page's prompt.
                 let open = picker.read(cx).is_open();
                 if std::mem::replace(&mut this.model_picker_was_open, open) && !open {
-                    this.restore_focus(window, cx);
+                    // Chosen for a delegate of the next session: back to the
+                    // list of delegates, if it came from there.
+                    if this.page == Page::Start && this.delegates.picking.take().is_some() {
+                        this.refocus_delegates(window, cx);
+                    } else {
+                        this.restore_focus(window, cx);
+                    }
                 }
                 cx.notify();
             }),
@@ -695,6 +701,9 @@ impl QmtApp {
             ..Default::default()
         };
         let mcp = self.store.read(cx).launch_mcp(&agent);
+        let delegates = self.store.read(cx).launch_routes(&agent);
+        // A choice made from now on is for the session after this one.
+        let choices = self.store.update(cx, |s, _| s.take_launch_choices());
         let request = LaunchRequest {
             agent_id: agent,
             cwd,
@@ -705,6 +714,8 @@ impl QmtApp {
             reasoning: None,
             mode: None,
             mcp,
+            delegates,
+            prepared: self.start.refused.take().and_then(|r| r.prepared),
         };
         // The start page shows the new session in this window: the
         // placeholder takes the place of the one it showed.
@@ -716,8 +727,10 @@ impl QmtApp {
             let _ = this.update_in(cx, |app, window, cx| {
                 if result.is_err() {
                     app.return_to_start(text, files, window, cx);
+                    app.store
+                        .update(cx, |s, _| s.give_back_launch_choices(choices));
                 }
-                app.finish_launch(result, cx)
+                app.finish_launch(result, window, cx)
             });
         }));
         self.page = Page::Session;
@@ -751,17 +764,29 @@ impl QmtApp {
     fn finish_launch(
         &mut self,
         result: Result<Entity<crate::session::open::OpenSession>, LaunchError>,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) {
         self.start.launch.busy = false;
         self.start.launch.creating_on = None;
         match result {
             Ok(session) => {
+                self.store.update(cx, |s, _| s.forget_launch_picks());
                 self.start.launch.last_started = Some(session.read(cx).key.session.to_string());
                 self.pane.update(cx, |pane, cx| {
                     pane.back.clear();
                     pane.show(session, cx)
                 });
+            }
+            // What helps is on the New Session page: its text and choices.
+            Err(LaunchError::Refused(refused)) => {
+                self.start.refused = Some(*refused);
+                // Why is said above the composer.
+                self.start.scroll.set_offset(Point::default());
+                if self.page == Page::Session && self.pane.read(cx).session().is_none() {
+                    self.page = Page::Start;
+                    self.restore_focus(window, cx);
+                }
             }
             Err(err) => self.start.launch.error = Some(err.to_string()),
         }
@@ -1298,7 +1323,7 @@ impl Render for QmtApp {
             .or_else(|| self.render_palette(radii, window, cx))
             .or_else(|| self.render_log_view(radii, window, cx))
             .or_else(|| {
-                (self.page == Page::Session)
+                matches!(self.page, Page::Session | Page::Start)
                     .then(|| self.render_delegate_dialog(radii, cx))
                     .flatten()
             })
@@ -1383,7 +1408,7 @@ impl Render for QmtApp {
                     return;
                 }
                 let popover = this.composer_popover_open(cx);
-                if this.close_delegate_dialog(cx)
+                if this.close_delegate_dialog(window, cx)
                     || this.close_topmost(cx)
                     || this.close_automation_overlay(cx)
                 {
@@ -1438,6 +1463,9 @@ impl Render for QmtApp {
                                 .min_w_0()
                                 .h_full()
                                 .overflow_y_scroll()
+                                .when(self.page == Page::Start, |el| {
+                                    el.track_scroll(&self.start.scroll)
+                                })
                                 .child(body)
                         },
                     )),
