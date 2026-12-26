@@ -1,7 +1,9 @@
 use super::recipes::pickable_entry;
 use super::*;
+use crate::store::delegates::{Assignment, REASONING, RouteChange};
 use crate::store::recipes::RowState;
 use crate::store::types::model::find_model;
+use crate::ui::delegates::{default_model, launch_effort};
 
 /// The dialog's size, at the design's text size; less in a smaller window.
 const DIALOG_W: f32 = 840.;
@@ -18,10 +20,59 @@ pub(super) struct ReasoningControl {
     pending: bool,
 }
 
+/// "Profile default", with the model that is, when the profile says so.
+fn default_label(a: &Assignment, models: &[Model]) -> String {
+    let id = || a.default_model.clone();
+    match default_model(a, models)
+        .map(|m| m.label.clone())
+        .or_else(id)
+    {
+        Some(model) => format!("Profile default · {model}"),
+        None => "Profile default".into(),
+    }
+}
+
+/// The effort a delegate uses when none is chosen for it.
+const INHERIT: &str = "inherit";
+
 impl ModelPicker {
+    /// The delegate the dialog chooses for, with what is chosen for it now.
+    fn delegate(&self, cx: &App) -> Option<(SessionKey, Assignment)> {
+        let Some(Target::Launch {
+            delegate: Some((key, id)),
+            ..
+        }) = &self.target
+        else {
+            return None;
+        };
+        let routes = self.store.read(cx).delegate_state(key)?.routes.as_ref()?;
+        let row = routes.assignments.iter().find(|a| &a.agent_id == id)?;
+        Some((key.clone(), row.clone()))
+    }
+
     /// The reasoning-effort control of the target, if it has one.
     fn reasoning(&self, cx: &App) -> Option<ReasoningControl> {
         match self.target.as_ref()? {
+            Target::Launch {
+                delegate: Some(_), ..
+            } => {
+                let inherit = format!("Inherit · {}", launch_effort(self.store.read(cx)));
+                let levels = REASONING
+                    .iter()
+                    .map(|(v, l)| (v.to_string(), l.to_string()));
+                Some(ReasoningControl {
+                    config_id: None,
+                    current: self
+                        .delegate(cx)?
+                        .1
+                        .reasoning
+                        .unwrap_or_else(|| INHERIT.into()),
+                    choices: std::iter::once((INHERIT.to_string(), inherit))
+                        .chain(levels)
+                        .collect(),
+                    pending: false,
+                })
+            }
             Target::Session(session) => {
                 let v = &session.read(cx).view;
                 let r = v.reasoning_option()?;
@@ -57,16 +108,22 @@ impl ModelPicker {
             choices,
             pending,
         } = self.reasoning(cx)?;
+        let delegate = self.delegate(cx);
         let model = self.agent(cx).and_then(|agent| {
-            let key = self.selected_key(&agent, cx)?;
-            let model = find_model(self.store.read(cx).models(&agent), &key)?;
-            Some((agent, model.clone()))
+            let models = self.store.read(cx).models(&agent);
+            let model = match self.selected_key(&agent, cx) {
+                Some(key) => find_model(models, &key),
+                None => default_model(&delegate.as_ref()?.1, models),
+            };
+            model.cloned().map(|model| (agent, model))
         });
+        let own = delegate.is_some();
         let unused = model
             .and_then(|(agent, model)| super::effort_unused(&self.store, &agent, Some(&model), cx));
         let segments = choices.into_iter().enumerate().map(|(ix, (value, label))| {
             let config_id = config_id.clone();
             let session = session.clone();
+            let delegate = delegate.clone();
             let selected = value == current;
             let describe = LAUNCH_REASONING.iter().find(|(v, _, _)| *v == value);
             kit::segment(("model-reasoning", ix), selected, p)
@@ -75,6 +132,15 @@ impl ModelPicker {
                 .when_some(describe, |el, (_, _, text)| el.tooltip(*text))
                 .inactive(pending || unused.is_some())
                 .on_click(cx.listener(move |this, _, _, cx| {
+                    if let Some((key, now)) = &delegate {
+                        let change = RouteChange {
+                            route: now.route.clone(),
+                            reasoning: Some((value != INHERIT).then(|| value.clone())),
+                        };
+                        return this.store.update(cx, |s, cx| {
+                            s.set_delegate_route(key, &now.agent_id, change, cx)
+                        });
+                    }
                     match (&config_id, &session) {
                         (Some(config_id), Some(session)) => this.store.update(cx, |s, cx| {
                             s.set_session_option(session, config_id, &value, cx)
@@ -109,7 +175,7 @@ impl ModelPicker {
                 .child(
                     kit::segment_bar(p)
                         .flex_1()
-                        .max_w(kit::rpx(400.))
+                        .max_w(kit::rpx(if own { 580. } else { 400. }))
                         // The segments' own text colour hides the disabled one.
                         .when(unused.is_some(), |el| el.opacity(0.4))
                         .children(segments),
@@ -164,18 +230,22 @@ impl ModelPicker {
 
     /// The title row: what is chosen for, the model chosen now, and the close button.
     fn title_row(&self, agent: &str, p: &Palette, cx: &mut Context<Self>) -> Div {
-        let title = match self.target {
-            Some(Target::Session(_)) => "Switch model",
-            _ => "Choose a model",
+        let delegate = self.delegate(cx).map(|(_, a)| a);
+        let title: SharedString = match (&self.target, &delegate) {
+            (Some(Target::Session(_)), _) => "Switch model".into(),
+            (_, Some(a)) => format!("Choose a model for {}", a.name).into(),
+            _ => "Choose a model".into(),
         };
         let store = self.store.read(cx);
-        let now = self
-            .selected_key(agent, cx)
-            .and_then(|key| find_model(store.models(agent), &key))
-            .map(|m| match m.recipe() {
-                Some(info) => info.row_title(),
-                None => m.label.clone(),
-            });
+        let label = |m: &Model| match m.recipe() {
+            Some(info) => info.row_title(),
+            None => m.label.clone(),
+        };
+        let now = match (self.selected_key(agent, cx), &delegate) {
+            (Some(key), _) => find_model(store.models(agent), &key).map(label),
+            (None, Some(a)) => Some(default_label(a, store.models(agent))),
+            _ => None,
+        };
         h_flex()
             .pl_4()
             .pr_2p5()
@@ -200,6 +270,36 @@ impl ModelPicker {
                     },
                 )),
             )
+    }
+
+    /// Back to the profile's default for the delegate chosen for.
+    fn default_button(
+        &self,
+        agent: &str,
+        p: &Palette,
+        cx: &mut Context<Self>,
+    ) -> Option<Stateful<Div>> {
+        let (key, now) = self.delegate(cx)?;
+        let enabled = now.route.is_some();
+        let label = default_label(&now, self.store.read(cx).models(agent));
+        Some(
+            kit::flat_btn("model-default", enabled, true, p)
+                .debug_selector(|| "model-default".into())
+                .child(kit::icon(IconName::RotateCcw, 14., p.text))
+                .child(format!("Use {}{}", label[..1].to_lowercase(), &label[1..]))
+                .when(enabled, |el| {
+                    el.on_click(cx.listener(move |this, _, _, cx| {
+                        let change = RouteChange {
+                            route: None,
+                            reasoning: None,
+                        };
+                        this.store.update(cx, |s, cx| {
+                            s.set_delegate_route(&key, &now.agent_id, change, cx)
+                        });
+                        this.close(cx);
+                    }))
+                }),
+        )
     }
 
     /// The picker's card: the main window's dialog, or the quick panel's
@@ -268,6 +368,7 @@ impl ModelPicker {
                                     .map(|text| div().min_w_0().truncate().child(text)),
                             ),
                     )
+                    .children(self.default_button(&agent, &p, cx))
                     .child(
                         kit::flat_btn("model-done", true, true, &p)
                             .debug_selector(|| "model-done".into())

@@ -657,6 +657,7 @@ impl AgentsStore {
 
     pub fn set_primary_agent(&mut self, id: &str, cx: &mut Context<Self>) {
         self.prefs.set_primary_agent(id);
+        self.refresh_launch_delegates(id, cx);
         self.save();
         cx.notify();
     }

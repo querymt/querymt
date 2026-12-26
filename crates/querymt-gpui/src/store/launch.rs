@@ -11,6 +11,7 @@ use serde_json::{Value, json};
 
 use std::fmt;
 
+use super::delegates::{LaunchRoutes, RouteRefusal, route_new_session};
 use super::mesh_access::{AccessError, sessions_not_shared};
 use super::{AgentsStore, Attachment, DEFAULT_PROFILE, Profile};
 use crate::rpc::RpcError;
@@ -57,6 +58,41 @@ pub struct LaunchRequest {
     /// ([`AgentsStore::launch_mcp`]). Only a session on this machine gets
     /// them.
     pub mcp: Vec<String>,
+    /// The delegates chosen on the New Session page
+    /// ([`AgentsStore::launch_routes`]); `None`: not chosen before the start.
+    pub delegates: Option<LaunchRoutes>,
+    /// The session an earlier try created. The launch goes on with it when it
+    /// was created for the same options.
+    pub prepared: Option<Prepared>,
+}
+
+/// A session that was created but got no message, since its delegates could
+/// not be set.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Prepared {
+    created: Value,
+    options: CreatedWith,
+}
+
+/// What cannot be changed in a session once it is created.
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct CreatedWith {
+    agent_id: String,
+    /// The connection that created it.
+    generation: u64,
+    cwd: String,
+    profile: String,
+    worktree: WorktreeMode,
+    mcp: Vec<String>,
+}
+
+/// The delegates chosen for a session were refused, so nothing was sent.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct RefusedLaunch {
+    /// The profile the choices were made for.
+    pub profile: String,
+    pub refusal: RouteRefusal,
+    pub prepared: Option<Prepared>,
 }
 
 /// Why a launch did not produce a session.
@@ -70,6 +106,8 @@ pub enum LaunchError {
     PeerProfileGone,
     /// The peer (its name) does not let this machine use sessions on it.
     SessionsNotShared(String),
+    /// The session is there, but its delegates are not as chosen.
+    Refused(Box<RefusedLaunch>),
 }
 
 impl LaunchError {
@@ -81,6 +119,15 @@ impl LaunchError {
             }
             _ => Self::Create(err.to_string()),
         }
+    }
+
+    /// The delegates of the `prepared` session are not as `wanted`.
+    fn refused_routes(wanted: &LaunchRoutes, refusal: RouteRefusal, prepared: Prepared) -> Self {
+        Self::Refused(Box::new(RefusedLaunch {
+            profile: wanted.profile.clone(),
+            prepared: refusal.session_fits.then_some(prepared),
+            refusal,
+        }))
     }
 }
 
@@ -95,6 +142,9 @@ impl fmt::Display for LaunchError {
                 "{} Or choose another target in Options.",
                 sessions_not_shared(peer)
             ),
+            Self::Refused(launch) => {
+                write!(f, "Nothing was sent. {}", launch.refusal.reason)
+            }
         }
     }
 }
@@ -335,6 +385,27 @@ impl AgentsStore {
         }
     }
 
+    /// What a session for this launch is created with, when its delegates can
+    /// be chosen before.
+    fn created_with(
+        &self,
+        agent_id: &str,
+        cwd: &str,
+        mcp: &[String],
+        placement: &Placement,
+        delegates: &Option<LaunchRoutes>,
+    ) -> Option<CreatedWith> {
+        let delegates = delegates.as_ref().filter(|_| placement.target.is_none())?;
+        Some(CreatedWith {
+            agent_id: agent_id.to_owned(),
+            generation: self.runtime(agent_id)?.connection.generation,
+            cwd: cwd.to_owned(),
+            profile: delegates.profile.clone(),
+            worktree: self.worktree_for(agent_id, placement),
+            mcp: mcp.to_vec(),
+        })
+    }
+
     /// Peer a launch with `placement` creates its session on, for the
     /// placeholder; `None` when it runs on the agent's machine.
     pub fn creating_on(&self, agent_id: &str, placement: &Placement) -> Option<String> {
@@ -440,6 +511,8 @@ impl AgentsStore {
         self.launch.target = node.clone();
         if let Some(node) = node {
             self.load_peer_profiles(agent_id, &node, cx);
+        } else {
+            self.refresh_launch_delegates(agent_id, cx);
         }
         cx.notify();
     }
@@ -769,6 +842,7 @@ impl AgentsStore {
                 .launch_profiles
                 .insert(agent_id.to_string(), profile_id.to_string());
         }
+        self.refresh_launch_delegates(agent_id, cx);
         self.save();
         cx.notify();
     }
@@ -792,6 +866,8 @@ impl AgentsStore {
             reasoning,
             mode,
             mcp: selection,
+            delegates,
+            prepared,
         } = request;
         let agent_id = agent_id.as_str();
         let Some(rpc) = self
@@ -843,11 +919,14 @@ impl AgentsStore {
         // A chosen peer profile may have been removed on the peer since it
         // was listed: check right before creating (desktop `launchSession`).
         let remote_launch = target.is_some();
-        let profile_check = target.zip(placement.remote_profile).filter(|_| {
+        let profile_check = target.zip(placement.remote_profile.clone()).filter(|_| {
             self.runtime
                 .get(agent_id)
                 .is_some_and(|rt| rt.supports_method("querymt/profiles"))
         });
+        let made_with = self.created_with(agent_id, &cwd, &selection, &placement, &delegates);
+        let prepared = prepared.filter(|p| Some(&p.options) == made_with.as_ref());
+        let again = prepared.is_some();
         let image_mode = self.prefs.sending.image_send_mode;
         let reasoning = reasoning.unwrap_or_else(|| self.prefs.reasoning().to_string());
         self.set_cwd(cwd.clone());
@@ -883,10 +962,13 @@ impl AgentsStore {
                     }
                     (None, params) => params.unwrap_or(Value::Null),
                 };
-                let created = rpc
-                    .request_detailed(method, params)
-                    .await
-                    .map_err(|e| LaunchError::refused(&e, peer.as_deref()))?;
+                let created = match prepared {
+                    Some(prepared) => prepared.created,
+                    None => rpc
+                        .request_detailed(method, params)
+                        .await
+                        .map_err(|e| LaunchError::refused(&e, peer.as_deref()))?,
+                };
                 let session_id = created
                     .get("sessionId")
                     .or_else(|| created.get("session_id"))
@@ -902,7 +984,7 @@ impl AgentsStore {
                     // also the servers the request had to leave out.
                     if !remote_launch && !selection.is_empty() {
                         let key = SessionKey::new(&agent_id, &session_id);
-                        s.attach_launched_mcp(&key, selection, left_out, cx);
+                        s.attach_launched_mcp(&key, selection.clone(), left_out, cx);
                     }
                 });
                 // A worktree session runs in its checkout, not the folder.
@@ -955,7 +1037,8 @@ impl AgentsStore {
                         Err(err) => log(format!("Could not select model {}: {err}", model.id), cx),
                     }
                 }
-                if reasoning != "auto" {
+                // An earlier try may have set another effort.
+                if reasoning != "auto" || again {
                     let aliases = ["thought_level", "reasoning", "reasoning_effort", "thought"];
                     match find_option(&options, &aliases) {
                         Some((id, values)) if values.iter().any(|v| v == &reasoning) => {
@@ -969,6 +1052,17 @@ impl AgentsStore {
                         }
                         _ => log(format!("Reasoning effort {reasoning} is not offered for this model."), cx),
                     }
+                }
+                let routes = delegates.filter(|d| again || !d.chosen.is_empty());
+                if let (Some(routes), Some(options)) = (&routes, made_with)
+                    && let Err(refusal) = route_new_session(&rpc, &session_id, routes).await
+                {
+                    // The servers it has are checked again for the next try.
+                    let _ = this.update(cx, |s, cx| {
+                        selection.iter().for_each(|id| s.select_launch_mcp(id, cx))
+                    });
+                    let prepared = launch::Prepared { created, options };
+                    return Err(LaunchError::refused_routes(routes, refusal, prepared));
                 }
                 let first_prompt = prompt_content(&prompt, &attachments, image_mode);
                 let session = this.update(cx, |s, cx| {
@@ -988,7 +1082,10 @@ impl AgentsStore {
                 })
                 .map_err(|_| LaunchError::Create("The app closed before the session started.".into()))?;
                 let _ = this.update(cx, |s, cx| {
+                    s.remember_launch_routes(&agent_id, routes.as_ref());
                     if let Some(rt) = s.runtime.get_mut(&agent_id) {
+                        // Listed already when an earlier try created it.
+                        rt.catalog.sessions.retain(|x| x.id != session_id);
                         rt.catalog.sessions.insert(
                             0,
                             SessionSummary {

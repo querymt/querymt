@@ -10,6 +10,7 @@ use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
 use super::{START_OPTIONS, add_menu, drop_zone, mode_tone, paste_handler, toolbar_button};
+use crate::store::delegates::Assignment;
 use crate::store::launch::WorktreeMode;
 use crate::store::prefs::LAUNCH_MODES;
 use crate::store::types::provider::DEFAULT_PROFILE;
@@ -108,7 +109,13 @@ impl StartView {
                 .map(|a| store.launch_worktree(a))
                 .filter(|m| *m != WorktreeMode::Local)
                 .map(|m| m.label().to_string());
-            let parts: Vec<String> = [target_label.clone(), worktree, profile]
+            let routes = agent.as_deref().and_then(|a| store.launch_routes(a));
+            let overrides = match routes.map_or(0, |r| r.chosen.len()) {
+                0 => None,
+                1 => Some("1 override".to_string()),
+                n => Some(format!("{n} overrides")),
+            };
+            let parts: Vec<String> = [target_label.clone(), worktree, profile, overrides]
                 .into_iter()
                 .flatten()
                 .collect();
@@ -199,6 +206,7 @@ impl QmtApp {
                             .children(checklist)
                             .children(no_agent)
                             .children(launch_banner(&v, &p, cx))
+                            .children(self.refusal_banner(&v, &p, cx))
                             .children(started_note(&v, &p)),
                     )
                     .child(drop_zone("start-drop", composer, &p, cx).flex_none())
@@ -368,9 +376,14 @@ impl QmtApp {
                 }
                 // A peer chosen before a reconnect, or one that refused:
                 // list its profiles again.
+                let agent = this.store.read(cx).primary_agent();
+                let agent = agent.filter(|_| this.start.options_open);
+                if let Some(agent) = &agent {
+                    this.store
+                        .update(cx, |s, cx| s.refresh_launch_delegates(agent, cx));
+                }
                 let store = this.store.read(cx);
-                if this.start.options_open
-                    && let Some(agent) = store.primary_agent()
+                if let Some(agent) = agent
                     && let Some(node) = store.launch_state().target.clone()
                     && store.peer_profiles(&agent, &node).is_none_or(|p| p.denied)
                 {
@@ -388,17 +401,85 @@ impl QmtApp {
                 p,
             ))
             .when(self.start.options_open, |el| {
+                let panel =
+                    self.render_options_panel(&v.mode, &v.agent_choices, v.agent.as_deref(), p, cx);
+                // Moved when it would end outside the window.
+                let panel = anchored().snap_to_window_with_margin(px(8.)).child(panel);
                 el.child(
-                    deferred(self.render_options_panel(
-                        &v.mode,
-                        &v.agent_choices,
-                        v.agent.as_deref(),
-                        p,
-                        cx,
-                    ))
-                    .with_priority(1),
+                    deferred(div().absolute().top(px(40.)).left_0().child(panel)).with_priority(1),
                 )
             })
+    }
+
+    /// Nothing was sent, since the agent refused what was chosen for
+    /// delegates: why, and what helps. Shown while that is still chosen.
+    fn refusal_banner(
+        &self,
+        v: &StartView,
+        p: &Palette,
+        cx: &mut Context<Self>,
+    ) -> Option<impl IntoElement + use<>> {
+        let refused = self.start.refused.as_ref()?;
+        let now = self.store.read(cx).launch_routes(v.agent.as_deref()?)?;
+        let same = |a: &Assignment, b: &Assignment| {
+            (&a.agent_id, &a.route, &a.reasoning) == (&b.agent_id, &b.route, &b.reasoning)
+        };
+        let delegates = &refused.refusal.delegates;
+        let still = |d: &Assignment| !d.chosen() || now.chosen.iter().any(|c| same(c, d));
+        if now.profile != refused.profile || !(delegates.is_empty() || delegates.iter().any(still))
+        {
+            return None;
+        }
+        let reason = &refused.refusal.reason;
+        Some(
+            h_flex()
+                .debug_selector(|| "launch-refused".into())
+                .w_full()
+                .flex_wrap()
+                .items_center()
+                .gap_2()
+                .px_3()
+                .py_2()
+                .rounded(px(10.))
+                .bg(p.danger.opacity(0.1))
+                .text_sm()
+                .child(
+                    h_flex()
+                        .flex_1()
+                        .min_w(kit::rpx(280.))
+                        .gap_2()
+                        .child(kit::icon(IconName::CircleAlert, 15., p.danger))
+                        .child(
+                            div()
+                                .flex_1()
+                                .min_w_0()
+                                .child(format!("Nothing was sent. {reason} Your text is below.")),
+                        ),
+                )
+                .when(!delegates.is_empty(), |el| {
+                    el.child(
+                        h_flex()
+                            .flex_wrap()
+                            .gap_2()
+                            .child(
+                                kit::flat_btn("refused-pick", true, true, p)
+                                    .debug_selector(|| "refused-pick".into())
+                                    .child("Choose another model")
+                                    .on_click(cx.listener(|this, _, window, cx| {
+                                        this.repick_refused(window, cx)
+                                    })),
+                            )
+                            .child(
+                                kit::flat_btn("refused-default", true, true, p)
+                                    .debug_selector(|| "refused-default".into())
+                                    .child("Use profile default")
+                                    .on_click(cx.listener(|this, _, window, cx| {
+                                        this.reset_refused(window, cx)
+                                    })),
+                            ),
+                    )
+                }),
+        )
     }
 }
 

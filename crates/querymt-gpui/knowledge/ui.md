@@ -355,6 +355,28 @@ The composer's input and `ComposerState::attachments` show it, and write through
   its own card with Retry instead. A failed launch gives the start page its text and files
   back (`QmtApp::return_to_start`).
 
+## Delegates of the next session
+
+Options on the Start page (`render_options_panel`: a label beside its control, above it where
+both do not fit; the panel is `anchored` and moves into the window) has one line under Profile
+for the profile's delegates, `launch_delegates_line` in `delegates.rs`. It is left out where
+there is nothing to choose: a profile without delegates, a mesh target, an agent without the
+methods, and until the delegates were read. Its button opens the delegate dialog a session has,
+on `delegates_key`: the open session, or on the Start page the next one. There, choosing for a
+delegate opens the model picker's own dialog (`DelegateDialog::picking`), which has the
+delegate's effort and "Use profile default" instead of the launch's; Escape goes back from the
+picker to the list to the prompt.
+
+- The choices are the store's (`store/delegates.rs`, see [the agent connection](agent-connection.md)).
+  `start_session` takes them all, so what is chosen while a session starts is for the one after
+  it, and gives them back when the start fails.
+- `LaunchError::Refused`: the session was created, but the agent refused a delegate's model or
+  effort, so nothing was sent. The window goes back to the Start page with the text, the files
+  and the choices, and `refusal_banner` says why while that choice is still made. Its buttons
+  only change the choice. The next start goes on with the created session (`StartUi::refused`,
+  `Prepared`) when folder, profile, workspace mode, servers and connection are the same;
+  otherwise it creates another and the empty one stays with the agent.
+
 ## Quoting messages
 
 OpenSpec change `add-message-quotes`.
