@@ -1273,6 +1273,43 @@ fn panel_grows_with_its_transcript_and_stops_at_the_cap(cx: &mut TestAppContext)
     assert_eq!(window_height(cx, window), 700.);
 }
 
+/// The panel, its window and its conversation grow with the interface size.
+#[gpui_kit::test]
+fn the_panel_scales_with_the_interface_size(cx: &mut TestAppContext) {
+    let mut draw = |ui: f32, chat: bool| {
+        let rig = rig(cx);
+        cx.update(|cx| {
+            let fonts = crate::theme::FontPrefs {
+                ui_size: Some(ui),
+                ..Default::default()
+            };
+            crate::theme::apply_with(crate::theme::Appearance::builtin(true), &fonts, cx);
+        });
+        let (window, panel) = rig.open_panel(cx);
+        // The share of the display it may take is not what is tested.
+        panel.update(cx, |p, _| p.set_display_height_for_test(4000.));
+        if chat {
+            show_view(cx, &rig, &panel, long_view("q", 1, "idle"));
+            type_draft(cx, window, &panel, "Also list the tools");
+        }
+        cx.executor()
+            .advance_clock(std::time::Duration::from_secs(1));
+        settle(cx, window);
+        crate::ui::scale_tests::painted(cx, window)
+    };
+    for chat in [false, true] {
+        let (normal, large) = (draw(16., chat), draw(24., chat));
+        let left = crate::ui::scale_tests::unscaled(&normal, &large);
+        assert!(
+            left.is_empty(),
+            "chat {chat}, {} of {}:\n{}",
+            left.len(),
+            normal.len(),
+            left.join("\n")
+        );
+    }
+}
+
 #[gpui_kit::test]
 fn panel_never_shrinks_mid_conversation(cx: &mut TestAppContext) {
     let rig = rig(cx);

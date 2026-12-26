@@ -14,7 +14,10 @@
 //! * a file has more `too_many_arguments` suppressions than its entry in
 //!   [`ARGUMENT_DEBT`] (the table only shrinks);
 //! * a struct has more than [`MAX_STRUCT_FIELDS`] fields and is not in
-//!   [`FIELD_EXCEPTIONS`], or is over its ceiling there.
+//!   [`FIELD_EXCEPTIONS`], or is over its ceiling there;
+//! * a size is written in plain pixels and not in the interface's unit
+//!   (`kit::rpx`, `kit::ui_px`), so it would not follow the interface size,
+//!   and is not in [`PLAIN_PIXELS`].
 //!
 //! *Production lines* are a file's lines minus test code: whole test files
 //! (`tests.rs`, `*_tests.rs`, `test_support.rs`, anything under a `tests/`
@@ -79,6 +82,44 @@ const FIELD_EXCEPTIONS: &[(&str, &str, usize)] = &[
     ("src/quick/panel.rs", "QuickPanel", 49),
     ("src/session.rs", "SessionView", 41),
     ("src/store/prefs.rs", "Prefs", 41),
+];
+
+/// Fixed sizes in plain pixels that stay the same at every interface size, by
+/// file: how many, and why. Anything else a user sees is written with
+/// `kit::rpx`, or `kit::ui_px` where a `Pixels` is needed. `px(0.)`, `px(1.)`
+/// (a hairline) and values measured at run time need no entry.
+const PLAIN_PIXELS: &[(&str, usize, &str)] = &[
+    ("src/quick/chrome/linux.rs", 1, "the window's frame"),
+    ("src/quick/chrome/mod.rs", 3, "the window's corners"),
+    ("src/theme/fonts.rs", 1, "measures a font, shows nothing"),
+    ("src/theme/mod.rs", 1, "the window's corners"),
+    (
+        "src/ui/chrome.rs",
+        1,
+        "room for the system's window buttons",
+    ),
+    ("src/ui/diff_view.rs", 1, "two hairlines"),
+    ("src/ui/log_view.rs", 1, "rows drawn beyond the view"),
+    ("src/ui/mod.rs", 6, "the window's own size and buttons"),
+    ("src/ui/preview.rs", 1, "a soft shadow, like gpui's own"),
+    ("src/ui/selectable.rs", 2, "tolerance of a text selection"),
+    (
+        "src/ui/session_view/tools.rs",
+        1,
+        "a step of the mouse wheel",
+    ),
+    (
+        "src/ui/session_view/transcript.rs",
+        1,
+        "rows drawn beyond the view",
+    ),
+    ("src/ui/sessions.rs", 1, "rows drawn beyond the view"),
+    (
+        "src/ui/sidebar.rs",
+        2,
+        "rows drawn beyond the view; half a hairline",
+    ),
+    ("src/ui/text_settings.rs", 2, "the system's window buttons"),
 ];
 
 /// Replace the contents of comments, string literals and char literals with
@@ -620,6 +661,97 @@ fn source_budget() {
     );
 }
 
+/// Lines (from 1) of `src` that write a fixed size in plain pixels:
+/// `px(<numbers and constants>)`, or one of gpui's pixel borders over 1 px.
+fn plain_pixels(src: &str) -> Vec<usize> {
+    let blanked: Vec<char> = blank_literals(src).chars().collect();
+    let tests = inline_test_regions(src);
+    let line = |at: usize| blanked[..at].iter().filter(|c| **c == '\n').count();
+    let word = |c: char| c.is_alphanumeric() || c == '_';
+    let mut found = Vec::new();
+    for at in mentions(&blanked, "px") {
+        let open = skip_ws(&blanked, at + 2);
+        // `.px(..)` is horizontal padding.
+        if blanked.get(open) != Some(&'(') || (at > 0 && blanked[at - 1] == '.') {
+            continue;
+        }
+        let Some(close) = matching_paren(&blanked, open) else {
+            continue;
+        };
+        let inner: String = blanked[open + 1..close].iter().collect();
+        let words: Vec<&str> = (inner.split(|c: char| !word(c) && c != '.'))
+            .filter(|w| !w.is_empty())
+            .collect();
+        let constant = |w: &&str| !w.chars().any(char::is_lowercase);
+        let hairline = |w: &&str| w.parse::<f32>().is_ok_and(|n| n == 0. || n == 1.);
+        // A choice of two sizes is as fixed as one.
+        let fixed = words.first() == Some(&"if") && inner.contains('{')
+            || words
+                .iter()
+                .all(|w| constant(w) || ["Self", "kit", "super"].contains(w));
+        if fixed && !words.iter().all(hairline) {
+            found.push(line(at));
+        }
+    }
+    let code: String = blanked.iter().collect();
+    for (n, text) in code.lines().enumerate() {
+        let thick = |w: &&str| {
+            w.strip_prefix("border")
+                .and_then(|w| w.rsplit_once('_'))
+                .is_some_and(|(_, width)| width.parse::<u32>().is_ok_and(|n| n > 1))
+        };
+        let words = text.split(|c: char| !word(c));
+        found.extend(words.filter(thick).map(|_| n));
+    }
+    found.retain(|n| !tests.iter().any(|(s, e)| (s..=e).contains(&n)));
+    found.sort_unstable();
+    found.iter().map(|n| n + 1).collect()
+}
+
+#[test]
+fn sizes_follow_the_interface_size() {
+    let src = Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+    let mut files = Vec::new();
+    source_files(&src, &mut files);
+    let mut failures = Vec::new();
+    let mut seen = Vec::new();
+    for path in &files {
+        let rel = path.strip_prefix(&src).expect("under src");
+        let rel = format!("src/{}", rel.to_string_lossy().replace('\\', "/"));
+        if is_test_file(&rel) || rel.starts_with("src/film/") {
+            continue;
+        }
+        let text = std::fs::read_to_string(path).unwrap_or_else(|e| panic!("{rel}: {e}"));
+        let lines = plain_pixels(&text);
+        let entry = PLAIN_PIXELS.iter().find(|(p, ..)| *p == rel);
+        seen.extend(entry.map(|(p, ..)| *p));
+        let allowed = entry.map_or(0, |(_, n, _)| *n);
+        if lines.len() > allowed {
+            failures.push(format!(
+                "{rel}: {} plain pixel sizes (lines {lines:?}), {allowed} allowed; write a size with `kit::rpx` or `kit::ui_px`, so that it follows the interface size",
+                lines.len()
+            ));
+        } else if lines.len() < allowed {
+            failures.push(format!(
+                "{rel}: {} plain pixel sizes, PLAIN_PIXELS says {allowed}; lower the entry",
+                lines.len()
+            ));
+        }
+    }
+    for (p, ..) in PLAIN_PIXELS {
+        if !seen.contains(p) {
+            failures.push(format!(
+                "{p}: listed in PLAIN_PIXELS but the file does not exist; remove the entry"
+            ));
+        }
+    }
+    assert!(
+        failures.is_empty(),
+        "plain pixels:\n{}",
+        failures.join("\n")
+    );
+}
+
 /// Modules the browser build leaves out.
 const NATIVE_ONLY: &[&str] = &[
     "agent_lifetime.rs",
@@ -701,6 +833,14 @@ mod counter {
         );
         assert_eq!(inline_test_regions(src), vec![(0, 8)]);
         assert_eq!(production_lines("x.rs", src), 1);
+    }
+
+    #[test]
+    fn a_fixed_pixel_size_is_found() {
+        let src = "fn a() {\n    el.w(px(30.))\n        .h(gpui_kit::px(Self::SIZE + 2.))\n        .p(px(if c { 4. } else { 8. }))\n        .border_l_2()\n}\n";
+        assert_eq!(plain_pixels(src), [2, 3, 4, 5]);
+        let fine = "fn a() {\n    // px(30.)\n    el.px(8.).h(px(1.)).w(px(0.)).w(px(measured + 4.)).w(rpx(30.)).border_1()\n}\n#[cfg(test)]\nmod tests {\n    fn t() { px(30.); }\n}\n";
+        assert!(plain_pixels(fine).is_empty());
     }
 
     #[test]

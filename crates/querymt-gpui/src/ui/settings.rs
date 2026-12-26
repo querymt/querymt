@@ -28,7 +28,7 @@ pub enum SettingsTab {
     Profiles,
 }
 
-const TABS: [(SettingsTab, IconName, &str, &str); 6] = [
+pub(super) const TABS: [(SettingsTab, IconName, &str, &str); 6] = [
     (
         SettingsTab::General,
         IconName::SlidersHorizontal,

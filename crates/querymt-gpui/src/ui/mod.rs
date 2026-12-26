@@ -29,6 +29,8 @@ pub(crate) mod model_picker;
 mod nav;
 mod preview;
 mod profile_select;
+#[cfg(test)]
+pub(crate) mod scale_tests;
 pub(crate) mod segment_bar;
 mod selectable;
 mod session_pane;
