@@ -173,6 +173,39 @@ impl SessionPane {
             .into_any_element()
     }
 
+    pub(crate) fn page_transcript(
+        &mut self,
+        motion: crate::ui::keys::ListMotion,
+        root_focus: bool,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) {
+        let prompt = self.composer.prompt.read(cx);
+        if !root_focus
+            && (!prompt.focus_handle(cx).is_focused(window)
+                || prompt.display_map().wrap_row_count() > 1)
+            || self.composer.options_open
+            || self.chrome.menu_open
+            || self.chrome.details_open
+            || self.chrome.waiting_open
+            || self.chrome.quotes_open
+            || self.slash_list(window, cx).is_some()
+        {
+            return;
+        }
+        cx.stop_propagation();
+        if matches!(motion, crate::ui::keys::ListMotion::End) {
+            self.scroll_to_latest(cx);
+        } else {
+            crate::ui::keys::page_list(
+                &self.transcript.list,
+                px(self.transcript.composer_h.get()),
+                motion,
+            );
+            cx.notify();
+        }
+    }
+
     /// The transcript list: the earlier-turns strip, the virtualized rows, the
     /// top fade and the find bar.
     fn transcript_list(

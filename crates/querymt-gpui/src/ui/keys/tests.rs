@@ -1804,6 +1804,205 @@ fn keys(cx: &mut TestAppContext, rig: &Rig, keys: &str) {
     render(cx, rig);
 }
 
+#[gpui_kit::test]
+fn paging_sessions_keeps_search_and_respects_the_palette(cx: &mut TestAppContext) {
+    let sessions = (0..40)
+        .map(|i| summary(&i.to_string(), "Survey", &format!("site{i}"), ""))
+        .collect();
+    let rig = rig_with(cx, Page::Sessions, None, sessions);
+    let (list, query) = rig.app.read_with(cx, |app, _| {
+        (app.sessions.list.state.clone(), app.sessions.query.clone())
+    });
+    cx.update_window(rig.handle, |_, window, cx| {
+        query.update(cx, |input, cx| input.focus(window, cx));
+    })
+    .unwrap();
+    type_text(cx, &rig, "Survey");
+    let top = list.logical_scroll_top();
+    keys(cx, &rig, "shift-pagedown pageup");
+    assert_eq!(list.logical_scroll_top(), top);
+    keys(cx, &rig, "pagedown");
+    let page = list.logical_scroll_top();
+    assert!(page.item_ix > top.item_ix);
+    press_shortcut(cx, &rig, false);
+    keys(cx, &rig, "pagedown");
+    assert!(is_open(cx, &rig));
+    assert_eq!(list.logical_scroll_top(), page);
+    keys(cx, &rig, "escape pageup");
+    assert_eq!(list.logical_scroll_top(), top);
+    assert_eq!(query.read_with(cx, |input, _| input.value()), "Survey");
+}
+
+#[gpui_kit::test]
+fn paging_a_short_list_stays_at_the_top(cx: &mut TestAppContext) {
+    let rig = rig_with(
+        cx,
+        Page::Sessions,
+        None,
+        vec![summary("one", "Survey", "site", "")],
+    );
+    let list = rig
+        .app
+        .read_with(cx, |app, _| app.sessions.list.state.clone());
+    let top = list.logical_scroll_top();
+    keys(cx, &rig, "pagedown");
+    assert_eq!(list.logical_scroll_top(), top);
+    focus_shell(cx, &rig);
+    keys(cx, &rig, "end");
+    assert_eq!(list.logical_scroll_top(), top);
+    keys(cx, &rig, "home");
+    assert_eq!(list.logical_scroll_top(), top);
+    assert!(main_session(cx, &rig).is_none());
+}
+
+fn focus_shell(cx: &mut TestAppContext, rig: &Rig) {
+    let focus = rig.app.read_with(cx, |app, _| app.app_focus.clone());
+    cx.update_window(rig.handle, |_, window, cx| focus.focus(window, cx))
+        .unwrap();
+    render(cx, rig);
+}
+
+#[gpui_kit::test]
+fn home_end_sessions_leave_search_and_palette_alone(cx: &mut TestAppContext) {
+    let sessions = (0..40)
+        .map(|i| summary(&i.to_string(), "Survey", &format!("site{i}"), ""))
+        .collect();
+    let rig = rig_with(cx, Page::Sessions, None, sessions);
+    let (list, query) = rig.app.read_with(cx, |app, _| {
+        (app.sessions.list.state.clone(), app.sessions.query.clone())
+    });
+    cx.update_window(rig.handle, |_, window, cx| {
+        query.update(cx, |input, cx| input.focus(window, cx));
+    })
+    .unwrap();
+    type_text(cx, &rig, "Survey");
+    let top = list.logical_scroll_top();
+    keys(cx, &rig, "home");
+    assert_eq!(query.read_with(cx, |s, _| s.cursor_position().character), 0);
+    keys(cx, &rig, "end");
+    assert_eq!(query.read_with(cx, |s, _| s.cursor_position().character), 6);
+    assert_eq!(list.logical_scroll_top(), top);
+    focus_shell(cx, &rig);
+    keys(cx, &rig, "shift-end ctrl-end alt-end cmd-end");
+    assert_eq!(list.logical_scroll_top(), top);
+    keys(cx, &rig, "end");
+    let bottom = list.logical_scroll_top();
+    assert!(bottom.item_ix > top.item_ix);
+    press_shortcut(cx, &rig, false);
+    keys(cx, &rig, "home");
+    assert!(is_open(cx, &rig));
+    assert_eq!(list.logical_scroll_top(), bottom);
+    keys(cx, &rig, "escape");
+    focus_shell(cx, &rig);
+    keys(cx, &rig, "home");
+    assert_eq!(list.logical_scroll_top(), top);
+    assert_eq!(query.read_with(cx, |s, _| s.value()), "Survey");
+    assert!(main_session(cx, &rig).is_none());
+}
+
+#[gpui_kit::test]
+fn home_end_transcript_leave_editor_and_control_following(cx: &mut TestAppContext) {
+    let mut view = running_session(json!([]));
+    let chunk = |text: &str| {
+        json!({"sessionUpdate":"agent_message_chunk", "messageId":"last",
+        "content":{"type":"text", "text":text}})
+    };
+    view.apply(&chunk(&"A paragraph.\n\n".repeat(100)));
+    let rig = rig_with(cx, Page::Session, Some(view), vec![]);
+    let pane = rig.app.read_with(cx, |app, _| app.pane.clone());
+    cx.update_window(rig.handle, |_, window, cx| {
+        pane.update(cx, |pane, cx| pane.focus_composer(window, cx));
+    })
+    .unwrap();
+    let (list, session, prompt) = pane.read_with(cx, |p, _| {
+        (
+            p.transcript.list.clone(),
+            p.session().cloned().unwrap(),
+            p.composer.prompt.clone(),
+        )
+    });
+    for (text, line, selected) in [
+        ("", 0, ""),
+        ("draft", 0, "draft"),
+        ("\nsecond", 1, "second"),
+    ] {
+        if !text.is_empty() {
+            type_text(cx, &rig, text);
+        }
+        keys(cx, &rig, "home");
+        assert_eq!(prompt_value(cx, &rig).1, (line, 0));
+        assert!(list.is_following_tail());
+        keys(cx, &rig, "shift-end");
+        assert_eq!(prompt.read_with(cx, |p, _| p.selected_value()), selected);
+        keys(cx, &rig, "end");
+        assert_eq!(prompt_value(cx, &rig).1, (line, selected.len() as u32));
+        assert!(prompt_focused(cx, &rig));
+    }
+    let draft = prompt_value(cx, &rig);
+    focus_shell(cx, &rig);
+    keys(cx, &rig, "shift-home ctrl-home alt-home cmd-home");
+    assert!(list.is_following_tail());
+    keys(cx, &rig, "home");
+    assert!(!list.is_following_tail());
+    assert_eq!(list.logical_scroll_top(), gpui_kit::ListOffset::default());
+    session.update(cx, |open, cx| {
+        open.view.apply(&chunk("More text.\n\n"));
+        cx.notify();
+    });
+    render(cx, &rig);
+    assert_eq!(list.logical_scroll_top(), gpui_kit::ListOffset::default());
+    keys(cx, &rig, "end");
+    assert!(list.is_following_tail());
+    assert_eq!(prompt_value(cx, &rig), draft);
+    assert!(!prompt_focused(cx, &rig));
+}
+
+#[gpui_kit::test]
+fn paging_a_streaming_reply_keeps_the_draft_and_resumes_at_the_end(cx: &mut TestAppContext) {
+    let mut view = running_session(json!([]));
+    let chunk = |text: &str| {
+        json!({"sessionUpdate":"agent_message_chunk", "messageId":"last",
+        "content":{"type":"text", "text":text}})
+    };
+    view.apply(&chunk(&"A paragraph.\n\n".repeat(100)));
+    let rig = rig_with(cx, Page::Session, Some(view), vec![]);
+    let pane = rig.app.read_with(cx, |app, _| app.pane.clone());
+    cx.update_window(rig.handle, |_, window, cx| {
+        pane.update(cx, |pane, cx| pane.focus_composer(window, cx));
+    })
+    .unwrap();
+    type_text(cx, &rig, "my draft");
+    keys(cx, &rig, "left");
+    let draft = prompt_value(cx, &rig);
+    let (list, session) = pane.read_with(cx, |pane, _| {
+        (
+            pane.transcript.list.clone(),
+            pane.session().cloned().unwrap(),
+        )
+    });
+    assert!(list.is_following_tail());
+    keys(cx, &rig, "pageup");
+    assert!(!list.is_following_tail());
+    let reading = list.logical_scroll_top();
+    session.update(cx, |open, cx| {
+        open.view.apply(&chunk("More text.\n\n"));
+        cx.notify();
+    });
+    render(cx, &rig);
+    assert_eq!(list.logical_scroll_top(), reading);
+    keys(cx, &rig, "pageup");
+    assert!(list.logical_scroll_top().offset_in_item < reading.offset_in_item);
+    for _ in 0..3 {
+        keys(cx, &rig, "pagedown");
+    }
+    assert!(list.is_following_tail());
+    assert!(prompt_focused(cx, &rig));
+    assert_eq!(prompt_value(cx, &rig), draft);
+    type_text(cx, &rig, "\nsecond line");
+    keys(cx, &rig, "pageup");
+    assert!(list.is_following_tail());
+}
+
 fn query_of(cx: &mut TestAppContext, rig: &Rig) -> String {
     rig.app.read_with(cx, |app, cx| {
         app.palette_ui.state.read(cx).query(cx).to_string()
