@@ -421,6 +421,12 @@ impl AgentsStore {
     pub(crate) fn take_launch_choices(&mut self) -> Vec<(SessionKey, Assignment)> {
         let mut taken = Vec::new();
         for (agent, rt) in &mut self.runtime {
+            if let Some(pick) = &mut rt.models_state.recipes.pending {
+                pick.starting = match &pick.target {
+                    PickTarget::Delegate { owner, .. } => next_profile(owner).is_some(),
+                    _ => false,
+                };
+            }
             for (session, state) in &mut rt.delegates {
                 let key = SessionKey::new(agent, session);
                 if next_profile(&key).is_none() {
@@ -458,13 +464,11 @@ impl AgentsStore {
         }
     }
 
-    /// The session started: a recipe still downloading is not chosen for a
-    /// delegate of the one after it.
+    /// The session started: a recipe that was downloading for one of its
+    /// delegates is not chosen for the session after it.
     pub(crate) fn forget_launch_picks(&mut self) {
         for rt in self.runtime.values_mut() {
-            rt.models_state.recipes.pending.take_if(
-                |p| matches!(&p.target, PickTarget::Delegate { owner, .. } if next_profile(owner).is_some()),
-            );
+            rt.models_state.recipes.pending.take_if(|p| p.starting);
         }
     }
 

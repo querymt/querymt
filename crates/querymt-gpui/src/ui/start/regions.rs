@@ -425,8 +425,9 @@ impl QmtApp {
         p: &Palette,
         cx: &mut Context<Self>,
     ) -> Option<impl IntoElement + use<>> {
-        let refused = self.start.refused.as_ref()?;
-        let now = self.store.read(cx).launch_routes(v.agent.as_deref()?)?;
+        let agent = v.agent.as_deref()?;
+        let refused = self.start.refused.as_ref().filter(|r| r.agent == agent)?;
+        let now = self.store.read(cx).launch_routes(agent)?;
         let same = |a: &Assignment, b: &Assignment| {
             (&a.agent_id, &a.route, &a.reasoning) == (&b.agent_id, &b.route, &b.reasoning)
         };

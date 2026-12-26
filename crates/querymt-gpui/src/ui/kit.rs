@@ -1417,6 +1417,13 @@ impl RenderOnce for Hung {
                 .overflow_scroll()
                 .child(self.panel)
                 .into_any_element()
+        } else if self.inside {
+            // Gives way in a window narrower than it.
+            div()
+                .flex()
+                .max_w(room.width - margin * 2.)
+                .child(self.panel)
+                .into_any_element()
         } else {
             self.panel
         };

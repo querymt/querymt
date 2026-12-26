@@ -127,6 +127,7 @@ impl ModelPicker {
             let selected = value == current;
             let describe = LAUNCH_REASONING.iter().find(|(v, _, _)| *v == value);
             kit::segment(("model-reasoning", ix), selected, p)
+                .debug_selector(move || format!("model-effort:{ix}"))
                 .flex_1()
                 .label(label)
                 .when_some(describe, |el, (_, _, text)| el.tooltip(*text))
@@ -157,6 +158,9 @@ impl ModelPicker {
                 .px_4()
                 .pt_2p5()
                 .gap_3()
+                // A delegate's efforts are more: below the label where they do
+                // not fit beside it.
+                .when(own, |el| el.flex_wrap().gap_y_1())
                 .border_t_1()
                 .border_color(p.border)
                 .child(
@@ -176,6 +180,7 @@ impl ModelPicker {
                     kit::segment_bar(p)
                         .flex_1()
                         .max_w(kit::rpx(if own { 580. } else { 400. }))
+                        .when(own, |el| el.min_w(kit::rpx(340.)))
                         // The segments' own text colour hides the disabled one.
                         .when(unused.is_some(), |el| el.opacity(0.4))
                         .children(segments),

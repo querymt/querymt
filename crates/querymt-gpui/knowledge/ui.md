@@ -358,7 +358,8 @@ The composer's input and `ComposerState::attachments` show it, and write through
 ## Delegates of the next session
 
 Options on the Start page (`render_options_panel`: a label beside its control, above it where
-both do not fit; the panel is `kit::hung(..).inside()` and moves into the window) has one line under Profile
+both do not fit; the panel is `kit::hung(..).inside()` and moves into the window, narrower
+where that is less wide) has one line under Profile
 for the profile's delegates, `launch_delegates_line` in `delegates.rs`. It is left out where
 there is nothing to choose: a profile without delegates, a mesh target, an agent without the
 methods, and until the delegates were read. Its button opens the delegate dialog a session has,
@@ -369,13 +370,17 @@ picker to the list to the prompt.
 
 - The choices are the store's (`store/delegates.rs`, see [the agent connection](agent-connection.md)).
   `start_session` takes them all, so what is chosen while a session starts is for the one after
-  it, and gives them back when the start fails.
+  it, and gives them back when the start fails. A recipe still downloading for a delegate goes
+  the same way: a start that succeeds forgets it, one picked during the start stays
+  (`PendingPick::starting`).
 - `LaunchError::Refused`: the session was created, but the agent refused a delegate's model or
   effort, so nothing was sent. The window goes back to the Start page with the text, the files
-  and the choices, and `refusal_banner` says why while that choice is still made. Its buttons
-  only change the choice. The next start goes on with the created session (`StartUi::refused`,
-  `Prepared`) when folder, profile, workspace mode, servers and connection are the same;
-  otherwise it creates another and the empty one stays with the agent.
+  and the choices, and `refusal_banner` says why while that agent is the one to start on and
+  that choice is still made. Its buttons only change the choice. The next start goes on with the
+  created session (`StartUi::refused`, `Prepared`) when folder, profile, workspace mode, servers
+  and connection are the same and no server was edited (`McpServers::edits`: the session keeps
+  the settings it was created with); otherwise it creates another and the empty one stays with
+  the agent.
 
 ## Quoting messages
 

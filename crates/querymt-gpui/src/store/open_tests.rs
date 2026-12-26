@@ -3108,6 +3108,62 @@ mod launch_delegates {
         ));
     }
 
+    /// A saved server edited after a refusal: the session created with its old
+    /// settings is not the one the next try starts in. Unedited, it is.
+    #[gpui_kit::test]
+    fn an_edited_server_needs_another_session(cx: &mut TestAppContext) {
+        use super::super::mcp_servers::McpForm;
+        super::super::mcp_secrets::testing::install_mock();
+        let agent = agent(cx);
+        let save = |cx: &mut TestAppContext, id: Option<String>, command: &str| {
+            let form = McpForm {
+                name: "docs".into(),
+                command: command.into(),
+                ..McpForm::default()
+            };
+            let task = agent
+                .store
+                .update(cx, |s, cx| s.save_mcp_server(id, form, cx));
+            cx.run_until_parked();
+            futures::executor::block_on(task).expect("saved")
+        };
+        let id = save(cx, None, "/bin/docs-old");
+        let start = |cx: &mut TestAppContext, prepared: Option<Prepared>| {
+            let delegates = agent
+                .store
+                .read_with(cx, |s, _| s.launch_routes("test-agent"));
+            let request = LaunchRequest {
+                delegates,
+                prepared,
+                mcp: vec![id.clone()],
+                ..launch_request("test-agent", "/a", "hi")
+            };
+            launch(cx, &agent, request)
+        };
+        choose(cx, &agent, "coder", Some("gone"));
+        let mut prepared = None;
+        for (edit, command) in [
+            (None, Some("/bin/docs-old")),
+            (None, None),
+            (Some("/bin/docs-new"), Some("/bin/docs-new")),
+        ] {
+            if let Some(edit) = edit {
+                save(cx, Some(id.clone()), edit);
+            }
+            let launched = start(cx, prepared);
+            if let Some(command) = command {
+                let new = only(cx, &agent, "session/new");
+                assert_eq!(new["params"]["mcpServers"][0]["command"], command);
+                agent.reply(cx, &new, json!({ "sessionId": "s-a" }));
+            }
+            let read = only(cx, &agent, READ);
+            agent.reply(cx, &read, routes("alpha", None));
+            let set = only(cx, &agent, SET);
+            refuse(cx, &agent, &set);
+            prepared = refused(launched).prepared;
+        }
+    }
+
     /// A choice never goes to a session of another profile, though it has the
     /// same role, nor to a role the profile lost. Without choices nothing is
     /// read, so the start does not wait for the profile.

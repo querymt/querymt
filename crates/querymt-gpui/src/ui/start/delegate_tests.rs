@@ -8,7 +8,8 @@ use gpui_kit::{
 };
 use serde_json::{Value, json};
 
-use crate::store::Attachment;
+use crate::store::delegates::{Route, RouteChange};
+use crate::store::{Attachment, ConnState, Model};
 use crate::ui::{Page, QmtApp};
 
 struct Rig {
@@ -152,6 +153,13 @@ impl Rig {
         }
     }
 
+    fn start(&self, cx: &mut TestAppContext) {
+        cx.update_window(self.window, |_, window, cx| {
+            self.app.update(cx, |app, cx| app.start_session(window, cx))
+        })
+        .unwrap()
+    }
+
     /// Choose the second model of the picker's list for `coder` by keyboard.
     fn pick_for_coder(&self, cx: &mut TestAppContext) {
         self.click(cx, "open-delegates");
@@ -188,6 +196,42 @@ fn options_show_delegates_only_where_there_are_some(cx: &mut TestAppContext) {
     let without = solo.bounds(cx, "options-panel").expect("the panel");
     assert!(solo.bounds(cx, "delegates-line").is_none());
     assert!(without.size.height < panel.size.height, "no empty space");
+}
+
+/// On a phone, and with the largest text in a small window, Options is inside
+/// the window and every effort of a delegate inside the picker.
+#[gpui_kit::test]
+fn little_room_hides_no_choice(cx: &mut TestAppContext) {
+    for at in [(16., 420., 800.), (16., 480., 800.), (32., 900., 700.)] {
+        let rig = rig(cx, &["primary", "coder", "tester"]);
+        crate::ui::test_window::fit(cx, rig.window, &rig.app, at);
+        let panel = rig.bounds(cx, "options-panel").expect("the panel");
+        assert!(
+            panel.left() >= px(0.) && panel.right() <= px(at.1),
+            "{at:?}: {panel:?}"
+        );
+        if at.1 == 420. {
+            // The efforts fit here too, but not in the wider font of tests.
+            continue;
+        }
+        rig.pick_for_coder(cx);
+        cx.update_window(rig.window, |_, window, cx| {
+            rig.app.update(cx, |app, cx| {
+                app.pick_delegate(Some("coder".into()), window, cx)
+            })
+        })
+        .unwrap();
+        rig.draw(cx);
+        let card = rig.bounds(cx, "model-reasoning").expect("the picker");
+        let max = rig.bounds(cx, "model-effort:5").expect("the last effort");
+        assert!(max.right() <= card.right(), "{at:?}: {max:?} in {card:?}");
+        rig.click(cx, "model-effort:5");
+        let effort = rig.app.read_with(cx, |app, cx| {
+            let routes = app.store.read(cx).launch_routes("test-agent").unwrap();
+            routes.chosen[0].reasoning.clone()
+        });
+        assert_eq!(effort.as_deref(), Some("max"), "{at:?}");
+    }
 }
 
 /// The picker's own dialog chooses for one delegate: by keyboard, with an
@@ -279,12 +323,6 @@ fn a_refused_start_can_be_corrected(cx: &mut TestAppContext) {
                 b"x",
             )]
         });
-        let start = |cx: &mut TestAppContext| {
-            cx.update_window(rig.window, |_, window, cx| {
-                rig.app.update(cx, |app, cx| app.start_session(window, cx))
-            })
-            .unwrap()
-        };
         let draft = |cx: &mut TestAppContext| {
             rig.app.read_with(cx, |app, cx| {
                 let text = app.start.prompt.read(cx).value().to_string();
@@ -292,7 +330,7 @@ fn a_refused_start_can_be_corrected(cx: &mut TestAppContext) {
             })
         };
         rig.sent(cx);
-        start(cx);
+        rig.start(cx);
         assert_eq!(rig.serve(cx, &gone), ["new", "refused"], "{way}");
         assert_eq!(draft(cx), (true, "hi".to_string(), 1), "{way}");
         assert_eq!(rig.chosen(cx)[0].1.as_ref(), Some(&gone));
@@ -313,7 +351,7 @@ fn a_refused_start_can_be_corrected(cx: &mut TestAppContext) {
         );
         assert_eq!(draft(cx), (true, "hi".to_string(), 1), "{way}");
 
-        start(cx);
+        rig.start(cx);
         let sent = rig.serve(cx, &gone);
         let expected: &[&str] = match way {
             "refused-pick" => &["set", "prompt"],
@@ -322,5 +360,130 @@ fn a_refused_start_can_be_corrected(cx: &mut TestAppContext) {
         assert_eq!(sent, expected, "{way}: the same session, one message");
         assert_eq!(draft(cx), (false, String::new(), 0), "{way}");
         assert!(rig.chosen(cx).is_empty(), "used up");
+    }
+}
+
+/// Two agents offer the same profile, with the same model chosen for its
+/// `coder`: what one of them refused is not said of the other, whose choice
+/// the banner's buttons would change.
+#[gpui_kit::test]
+fn a_refusal_is_only_for_its_agent(cx: &mut TestAppContext) {
+    let rig = rig(cx, &["primary", "coder", "tester"]);
+    rig.pick_for_coder(cx);
+    let gone = rig.chosen(cx)[0].1.clone().unwrap();
+    rig.keys(cx, "escape");
+    let show = |cx: &mut TestAppContext, agent: &str| {
+        let store = rig.app.read_with(cx, |app, _| app.store.clone());
+        store.update(cx, |s, cx| s.set_primary_agent(agent, cx));
+        rig.draw(cx);
+    };
+    rig.app.update(cx, |app, cx| {
+        app.store.update(cx, |s, cx| {
+            let mut other = s.configs()[0].clone();
+            other.id = "other".into();
+            s.configs_mut().push(other);
+            s.set_launch_delegates_for_test("other", "dev", &listed(&["coder"]));
+            s.runtime_mut_for_test("other").connection.state = ConnState::Connected;
+            let (_, requests) = s.rpc_for_test("other");
+            std::mem::forget(requests);
+            let key = s.launch_delegates_key("other").unwrap();
+            let route = Some(Route {
+                model_id: gone.clone(),
+                node_id: None,
+            });
+            let change = RouteChange {
+                route,
+                reasoning: None,
+            };
+            s.set_delegate_route(&key, "coder", change, cx)
+        })
+    });
+    show(cx, "test-agent");
+    VisualTestContext::from_window(rig.window, cx).simulate_input("hi");
+    rig.sent(cx);
+    rig.start(cx);
+    assert_eq!(rig.serve(cx, &gone), ["new", "refused"]);
+    assert!(rig.bounds(cx, "launch-refused").is_some());
+    show(cx, "other");
+    assert!(rig.bounds(cx, "launch-refused").is_none());
+    show(cx, "test-agent");
+    assert!(rig.bounds(cx, "launch-refused").is_some());
+}
+
+/// A recipe picked for a delegate while a session starts is for the next
+/// session, and becomes its model when it is downloaded; one picked before
+/// was for the session that started.
+#[gpui_kit::test]
+fn a_recipe_picked_during_a_start_is_for_the_next_session(cx: &mut TestAppContext) {
+    const GEMMA: &str = "llama_cpp/recipe:gemma4";
+    for during in [false, true] {
+        let rig = rig(cx, &["primary", "coder", "tester"]);
+        rig.app.update(cx, |app, cx| {
+            app.store.update(cx, |s, _| {
+                let rt = s.runtime_mut_for_test("test-agent");
+                let methods = rt.connection.capabilities.as_mut().unwrap()["methods"]
+                    .as_array_mut()
+                    .unwrap();
+                methods.push(json!("querymt/recipes/preview"));
+                methods.push(json!("querymt/recipes/download"));
+                let raw = json!({ "id": GEMMA, "label": "Gemma 4", "provider": "llama_cpp",
+                    "model": "recipe:gemma4", "source": "recipe",
+                    "recipe": { "id": "gemma4", "title": "Gemma 4", "status": "production",
+                        "origin": "saved", "fit": "yes", "state": "missing",
+                        "model_file": "g.gguf" } });
+                let recipe = Model {
+                    id: GEMMA.into(),
+                    label: "Gemma 4".into(),
+                    provider: "llama_cpp".into(),
+                    model: "recipe:gemma4".into(),
+                    raw,
+                    ..rt.models_state.models[0].clone()
+                };
+                rt.models_state.models.push(recipe);
+            })
+        });
+        let pick = |cx: &mut TestAppContext| {
+            rig.app.update(cx, |app, cx| {
+                app.go(Page::Start, cx);
+                app.start.options_open = true;
+            });
+            rig.draw(cx);
+            rig.click(cx, "open-delegates");
+            cx.update_window(rig.window, |_, window, cx| {
+                rig.app.update(cx, |app, cx| {
+                    app.pick_delegate(Some("coder".into()), window, cx)
+                })
+            })
+            .unwrap();
+            rig.draw(cx);
+            VisualTestContext::from_window(rig.window, cx).simulate_input("gemma");
+            rig.draw(cx);
+            rig.keys(cx, "enter");
+            rig.keys(cx, "escape escape");
+        };
+        if !during {
+            pick(cx);
+        }
+        cx.update_window(rig.window, |_, window, cx| {
+            let prompt = rig.app.read(cx).start.prompt.clone();
+            prompt.update(cx, |s, cx| s.set_value("hi", window, cx))
+        })
+        .unwrap();
+        rig.start(cx);
+        if during {
+            pick(cx);
+        }
+        assert_eq!(rig.serve(cx, ""), ["new", "prompt"], "{during}");
+        rig.app.update(cx, |app, cx| {
+            app.store.update(cx, |s, cx| {
+                let done = json!({ "id": "gemma4", "state": "completed" });
+                s.notify_for_test("test-agent", "querymt/recipes/downloadProgress", done, cx)
+            })
+        });
+        let wanted: &[_] = match during {
+            true => &[("coder".to_string(), Some(GEMMA.to_string()))],
+            false => &[],
+        };
+        assert_eq!(rig.chosen(cx), wanted, "{during}");
     }
 }

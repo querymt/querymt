@@ -99,7 +99,7 @@
     },
     "row:crates/querymt-gpui/src/ui/kit.rs": {
       "dependencies": {
-        "crates/querymt-gpui/src/ui/kit.rs": "sha256-v1:9066d0e882c6d8e93acd9c03dfbf2e03efeefd82144980d3deb2094f734b2369"
+        "crates/querymt-gpui/src/ui/kit.rs": "sha256-v1:fba4ce41f58356261e5d97e9f11608eb2e8d85e878937b4e3d6e0c770d38af54"
       },
       "text": "sha256-v1:71b8e20f949e4b5ee3918c8c9fc2473c4d4e93f529c292ff6db669fd5b1c8bdc"
     },
@@ -195,7 +195,7 @@
     },
     "row:crates/querymt-gpui/src/ui/model_picker/card.rs": {
       "dependencies": {
-        "crates/querymt-gpui/src/ui/model_picker/card.rs": "sha256-v1:99f449671dcb4ed2ac5b46740942f96a3673fc4b72a1519219f223cb45d5b88f"
+        "crates/querymt-gpui/src/ui/model_picker/card.rs": "sha256-v1:3fdd62623bf87bb4dfae827e87fd9c7d520400d1271ab82d1e3aa45f73b87f70"
       },
       "text": "sha256-v1:8494764a92f5cc877072f6b577225f8a50eeaa0b66c289647b14e779cfbb9f36"
     },

@@ -83,12 +83,16 @@ struct CreatedWith {
     cwd: String,
     profile: String,
     worktree: WorktreeMode,
-    mcp: Vec<String>,
+    /// The servers by id, and how often each was edited: the session keeps
+    /// the settings it was created with.
+    mcp: Vec<(String, u32)>,
 }
 
 /// The delegates chosen for a session were refused, so nothing was sent.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct RefusedLaunch {
+    /// The agent that refused them.
+    pub agent: String,
     /// The profile the choices were made for.
     pub profile: String,
     pub refusal: RouteRefusal,
@@ -124,6 +128,7 @@ impl LaunchError {
     /// The delegates of the `prepared` session are not as `wanted`.
     fn refused_routes(wanted: &LaunchRoutes, refusal: RouteRefusal, prepared: Prepared) -> Self {
         Self::Refused(Box::new(RefusedLaunch {
+            agent: prepared.options.agent_id.clone(),
             profile: wanted.profile.clone(),
             prepared: refusal.session_fits.then_some(prepared),
             refusal,
@@ -402,7 +407,10 @@ impl AgentsStore {
             cwd: cwd.to_owned(),
             profile: delegates.profile.clone(),
             worktree: self.worktree_for(agent_id, placement),
-            mcp: mcp.to_vec(),
+            mcp: mcp
+                .iter()
+                .map(|id| (id.clone(), self.mcp.edits(id)))
+                .collect(),
         })
     }
 

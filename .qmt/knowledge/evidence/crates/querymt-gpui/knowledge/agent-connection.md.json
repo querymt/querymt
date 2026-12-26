@@ -33,7 +33,7 @@
     },
     "row:crates/querymt-gpui/src/store/delegates.rs": {
       "dependencies": {
-        "crates/querymt-gpui/src/store/delegates.rs": "sha256-v1:8f2255619ca571eb7ce8f9a964426ab8ab496366391008d36a04435c2f7c51c1"
+        "crates/querymt-gpui/src/store/delegates.rs": "sha256-v1:e6194695317ff324347a172815e7a57b0e4deb73a00e3ede98a77899dd861ed2"
       },
       "text": "sha256-v1:528cb91f00e3075edeac8556f5ed4d12ecd46b69463f7bc51a0cd52b3575978a"
     },
@@ -69,7 +69,7 @@
     },
     "row:crates/querymt-gpui/src/store/launch.rs": {
       "dependencies": {
-        "crates/querymt-gpui/src/store/launch.rs": "sha256-v1:c72a1bc5548cfaa8819c4eb01407ad59850053a4b6122539780948b58de17320"
+        "crates/querymt-gpui/src/store/launch.rs": "sha256-v1:93a49e6543d10ffb60a7ddd6d8d2a179f31258909c5a705ef5f4d97f545bafe1"
       },
       "text": "sha256-v1:035a87242ba47eb35b89d1b4f9fb876a9d6b94deadf0e736efaebf10ee0728a2"
     },
@@ -87,7 +87,7 @@
     },
     "row:crates/querymt-gpui/src/store/mcp_servers.rs": {
       "dependencies": {
-        "crates/querymt-gpui/src/store/mcp_servers.rs": "sha256-v1:7d392ce17f457d01fbf7f2204c547bb3a1f203d9193660c3d400e9fdcc183c50"
+        "crates/querymt-gpui/src/store/mcp_servers.rs": "sha256-v1:e9bcb4c8b0ae92a8fd4fed493b2b7f669c4761e0f284ce49165e34e6b7a61358"
       },
       "text": "sha256-v1:d73ceb0577c42b4050561ee236b5152cf41bc830c5ff871896a91edb4bacbd2c"
     },
@@ -159,7 +159,7 @@
     },
     "row:crates/querymt-gpui/src/store/recipes.rs": {
       "dependencies": {
-        "crates/querymt-gpui/src/store/recipes.rs": "sha256-v1:0c888cf9dc3d9ef8612347a4298d5fbba23386aaacc7dd51f89be46f0738298f"
+        "crates/querymt-gpui/src/store/recipes.rs": "sha256-v1:7eb57b91ca5c261237e810e672b3c21f31f3da9b870dfc1d35982b275b0ecb2e"
       },
       "text": "sha256-v1:a8036daa3b1d434c3d0bd3a2ad73e8ec6ac24e1b5ed7b94a2c12fdae11361db1"
     },

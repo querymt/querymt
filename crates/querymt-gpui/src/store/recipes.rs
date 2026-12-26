@@ -235,6 +235,9 @@ pub(crate) struct PendingPick {
     /// Selection key of the recipe or variant to choose.
     pub key: String,
     pub target: PickTarget,
+    /// For a delegate of the session that is starting: one picked during the
+    /// start is for the session after it.
+    pub starting: bool,
 }
 
 /// A line for the notification shown when a download ends with the picker closed.
@@ -461,6 +464,7 @@ impl AgentsStore {
             recipe_id: id.clone(),
             key,
             target,
+            starting: false,
         });
         cx.notify();
         let (agent, generation) = (agent.to_string(), rt.connection.generation);
