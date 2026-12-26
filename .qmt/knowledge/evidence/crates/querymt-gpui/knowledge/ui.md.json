@@ -273,7 +273,7 @@
     },
     "row:crates/querymt-gpui/src/ui/session_view/body.rs": {
       "dependencies": {
-        "crates/querymt-gpui/src/ui/session_view/body.rs": "sha256-v1:96af2a890ef05e2d5f65404c195aa17bb5148557d6e18fce11715b3c18529b49"
+        "crates/querymt-gpui/src/ui/session_view/body.rs": "sha256-v1:dc08da37245375bbcd727ead87924533aea44461b02bad384a512af654c69400"
       },
       "text": "sha256-v1:de587ed72677e64e402d6980420a24583c2afcff20b465881fcf4b852cd2f654"
     },
@@ -297,7 +297,7 @@
     },
     "row:crates/querymt-gpui/src/ui/session_view/items.rs": {
       "dependencies": {
-        "crates/querymt-gpui/src/ui/session_view/items.rs": "sha256-v1:9d7ffae19a1f426f21b61cf781bf8623280d2c2912401271d3433b69e06875fe"
+        "crates/querymt-gpui/src/ui/session_view/items.rs": "sha256-v1:c61ede8bbb2fa9a19540044c239af8f77c5c058b118d0124d9646f2a85d5b9b5"
       },
       "text": "sha256-v1:8a5936fab178749c2580ba0cfa13d64a57d4e3e4c1ba62fb1e9db65a149c7bfb"
     },
@@ -460,7 +460,7 @@
         "crates/querymt-gpui/src/ui/session_pane.rs": "sha256-v1:d2f548d1c340db8093a6567ac50e8d8bb38f3cd61853e8d5f05dee2b1ae1c622",
         "crates/querymt-gpui/src/ui/text_settings.rs": "sha256-v1:8efab4eafe0e8b4e315fd4cc83312b203e210712bf876f411a8443eda2918f2a"
       },
-      "text": "sha256-v1:3fa754d6035b534b03d5e512752b28d44431dbcbde9aa3304321173f9e06a4eb"
+      "text": "sha256-v1:94def9103ac4ed029e963c23dbe525065ee3468cba8655b4cbb1b84e029c70e5"
     },
     "section:[\"UI shell, pages and the session pane\",\"Find in session\"]": {
       "dependencies": {
@@ -590,7 +590,7 @@
         "crates/querymt-gpui/src/ui/session_pane.rs": "sha256-v1:d2f548d1c340db8093a6567ac50e8d8bb38f3cd61853e8d5f05dee2b1ae1c622",
         "crates/querymt-gpui/src/ui/text_settings.rs": "sha256-v1:8efab4eafe0e8b4e315fd4cc83312b203e210712bf876f411a8443eda2918f2a"
       },
-      "text": "sha256-v1:6c9c4442626d1d923b6e09bd9aa51c33fb26af0a137fb495adaf0e3cec99c382"
+      "text": "sha256-v1:ce590ee57c574d3dbee3b32aaa138e27d26c9840cce3ba6f39a8cd688b44e975"
     },
     "section:[\"UI shell, pages and the session pane\",\"Typography\"]": {
       "dependencies": {
