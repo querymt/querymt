@@ -156,7 +156,6 @@ pub(crate) fn parse_snapshot(snapshot: &Value, input_index: u32) -> Result<Parse
 use crate::core::SessionCore;
 use crate::project::event_updates;
 use crate::store::Store;
-use crate::times::whole_seconds;
 use crate::view::ChangeReport;
 use querymt_agent_protocol_types::events::AgentEventKind;
 use querymt_agent_protocol_types::protocol::{ContentChunk, MessageId, SessionUpdate};
@@ -206,14 +205,14 @@ impl SessionCore {
         };
         report.unknown += parsed.unknown;
         report.errors.extend(parsed.event_errors.iter().cloned());
-        let old_turns = self.store.all_turns();
         let client_local = self.client_local_prompts();
-        self.store = Store::continuing(self.store.revision(), self.store.anon_counter());
+        let fresh = Store::continuing(self.store.revision(), self.store.anon_counter());
+        let replaced = std::mem::replace(&mut self.store, fresh);
         self.seqs.clear();
         self.pending_links.clear();
         self.replay_events(&parsed.events, &parsed.user_prompts);
         self.restore_client_local_prompts(client_local);
-        self.store.finish_rebuild(&old_turns);
+        self.store.finish_rebuild(&replaced);
         self.hydrate_header(&parsed);
         self.hydrate_summary(&parsed);
         self.hydrate_delegate_stages(&parsed);
@@ -236,10 +235,7 @@ impl SessionCore {
         for event in events {
             self.store.seq_hint = Some(event.seq);
             self.seqs.insert(event.seq);
-            self.store.now_ms = event
-                .timestamp
-                .and_then(|secs| whole_seconds(secs.checked_mul(1000)?));
-            self.observe_event_times(&event.kind);
+            self.store.observe_event(event.timestamp, &event.kind);
             // Events between a run's start and end belong to that run.
             if let AgentEventKind::RunStarted { run_id, .. } = &event.kind {
                 self.store.active_run = Some(run_id.clone());
@@ -284,7 +280,7 @@ impl SessionCore {
             }
         }
         self.store.seq_hint = None;
-        self.store.now_ms = None;
+        self.store.event_ms = None;
         if let Some(title) = observed_title {
             self.title_observed = true;
             self.header.title = title;
@@ -316,7 +312,6 @@ impl SessionCore {
             let Some(prompt_id) = user.client_prompt_id.clone() else {
                 continue;
             };
-            self.store.now_ms = entry.at_ms;
             let key = self.store.push(
                 entry.id,
                 entry.kind,
@@ -324,7 +319,6 @@ impl SessionCore {
             );
             self.store.idx.prompt.insert(prompt_id, key);
         }
-        self.store.now_ms = None;
     }
 }
 
@@ -415,7 +409,8 @@ impl SessionCore {
             self.header.provider = summary.provider.clone();
             self.header.pending_inputs = summary.pending_inputs.clone();
             for input in &summary.pending_inputs {
-                self.input_written(&input.input_id, Some(input.created_at));
+                self.store
+                    .input_accepted(&input.input_id, Some(input.created_at));
             }
             // A measurement taken before the current model was selected does
             // not describe the new model (the agent's `reliable_used` rule).

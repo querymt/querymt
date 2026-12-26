@@ -27,7 +27,7 @@ use super::overlay::{Notice, Overlay};
 use super::worktree_reply::WorktreeReply;
 use super::{
     CommandState, Compaction, CompactionStatus, ContentFetch, Diff, Finished, Item, ItemKind,
-    ItemTimes, PendingInput, PlanEntry, Taken, Thought, ToolCall, ToolImage, UndoFrame,
+    ItemTimes, PendingInput, PlanEntry, Stamp, Taken, Thought, ToolCall, ToolImage, UndoFrame,
     UserCommand, WorkEntry, content_text, diff_stats, prompt_parts, synthesized_diffs,
 };
 use crate::usage::{Accounting, Breakdown, TokenUsage};
@@ -42,15 +42,49 @@ pub struct TurnSlice {
     pub finished: Option<Finished>,
 }
 
-/// The end and length of `turn`, once it ended.
+/// The end and length of `turn`'s run. A fork copies messages without their
+/// runs: there the answer only says when it was written.
 fn finished(turn: TurnRef<'_>) -> Option<Finished> {
-    let at = turn.ended_at_ms()?;
-    // Two clocks can disagree: no length then.
-    let took = turn.started_at_ms().map(|start| at - start);
-    Some(Finished {
-        at,
-        took: took.filter(|took| *took >= 0),
-    })
+    let (what, at, start) = match turn.run_times() {
+        Some(run) if run.cancelled => ("Run cancelled", run.ended_ms, run.started_ms),
+        Some(run) => ("Run ended", run.ended_ms, run.started_ms),
+        None => {
+            let answers = turn
+                .entries()
+                .filter(|e| matches!(e.kind, EntryKind::AssistantMessage(_)));
+            let at = turn.message_times(&answers.last()?.id).at_ms;
+            ("Written", at, None)
+        }
+    };
+    let at = at.filter(crate::clock::valid)?;
+    let took = start.map(|start| at - start).filter(|took| *took >= 0);
+    Some(Finished { what, at, took })
+}
+
+/// When the message `entry` with id `id` was written and taken: what the
+/// agent said, else when this device noticed it.
+fn message_times(
+    turn: TurnRef<'_>,
+    entry: &Entry,
+    id: Option<&str>,
+    overlay: &Overlay,
+) -> ItemTimes {
+    let told = turn.message_times(&entry.id);
+    let stamp = |ms, id: Option<&str>| {
+        let seen = || overlay.seen.get(id?).copied().map(Stamp::seen);
+        Stamp::host(ms).or_else(seen)
+    };
+    ItemTimes {
+        at: stamp(told.at_ms, told.input.map(|input| input.input_id).or(id)),
+        taken: told.input.and_then(|input| {
+            let how = if input.queued {
+                Taken::Started
+            } else {
+                Taken::Read
+            };
+            Some((how, stamp(input.taken_ms, id)?))
+        }),
+    }
 }
 
 /// The header fields the UI reads, mapped from `SessionHeader` (design D2).
@@ -638,7 +672,6 @@ fn project_turn(
 ) -> Vec<Item> {
     let mut rows = Vec::new();
     let mut work = WorkGroup::default();
-    let mut prompted = false;
     for entry in ordered_entries(turn) {
         match &entry.kind {
             EntryKind::UserMessage(message) => {
@@ -666,20 +699,13 @@ fn project_turn(
                     ),
                     None => (text, None),
                 };
-                // The message that opens a turn after waiting was queued,
-                // any later one steered the run.
-                let opens = !std::mem::replace(&mut prompted, true);
-                let taken = entry.read_at_ms.map(|at| match opens {
-                    true => Taken::Started(at),
-                    false => Taken::Read(at),
-                });
+                let mut times = message_times(turn, entry, message.message_id.as_deref(), overlay);
+                // Sent here and not echoed yet.
+                times.at = times.at.or(message.at_ms.map(Stamp::seen));
                 rows.push(Item {
                     key: entry.id.clone(),
                     rev: entry.revision,
-                    times: ItemTimes {
-                        at: entry.at_ms,
-                        taken,
-                    },
+                    times,
                     kind: ItemKind::User {
                         text,
                         attachments,
@@ -723,10 +749,7 @@ fn project_turn(
                 rows.push(Item {
                     key: entry.id.clone(),
                     rev: entry.revision,
-                    times: ItemTimes {
-                        at: entry.at_ms,
-                        taken: None,
-                    },
+                    times: message_times(turn, entry, message.message_id.as_deref(), overlay),
                     kind: ItemKind::Agent {
                         text: message.text.clone(),
                     },
@@ -1177,7 +1200,7 @@ fn map_header(header: &SessionHeader) -> HeaderFields {
                     .filter(|b| b.get("type").and_then(Value::as_str) != Some("text"))
                     .count(),
                 discard_pending: false,
-                at: (i.created_at > 0).then_some(i.created_at),
+                at: Stamp::host(Some(i.created_at)),
             })
             .collect(),
     }
@@ -2287,7 +2310,6 @@ mod tests {
 
     fn input_note(id: &str, state: &str) -> SessionInput {
         SessionInput::InputState {
-            at_ms: 0,
             notification: serde_json::from_value(json!({
                 "version": 1, "session_id": "s1", "input_id": id,
                 "delivery": "queue", "state": state

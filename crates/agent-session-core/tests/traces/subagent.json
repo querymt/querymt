@@ -2332,13 +2332,10 @@
       {
         "id": "run-r0",
         "revision": 50,
-        "startedAtMs": 1000002000,
-        "endedAtMs": 1000018000,
         "entries": [
           {
             "id": "user-u0",
             "revision": 1,
-            "atMs": 1000002000,
             "kind": {
               "type": "user_message",
               "data": {
@@ -2372,7 +2369,6 @@
           {
             "id": "assistant-a0",
             "revision": 3,
-            "atMs": 1000007000,
             "kind": {
               "type": "assistant_message",
               "data": {
@@ -2444,13 +2440,10 @@
       {
         "id": "run-r1",
         "revision": 51,
-        "startedAtMs": 1000019000,
-        "endedAtMs": 1000039000,
         "entries": [
           {
             "id": "user-u1",
             "revision": 8,
-            "atMs": 1000019000,
             "kind": {
               "type": "user_message",
               "data": {
@@ -2472,8 +2465,6 @@
           {
             "id": "user-s1",
             "revision": 9,
-            "atMs": 1000021000,
-            "readAtMs": 1000023000,
             "kind": {
               "type": "user_message",
               "data": {
@@ -2507,7 +2498,6 @@
           {
             "id": "assistant-a1",
             "revision": 11,
-            "atMs": 1000028000,
             "kind": {
               "type": "assistant_message",
               "data": {
@@ -2608,13 +2598,10 @@
       {
         "id": "run-r2",
         "revision": 22,
-        "startedAtMs": 1000040000,
-        "endedAtMs": 1000052000,
         "entries": [
           {
             "id": "user-u2",
             "revision": 18,
-            "atMs": 1000040000,
             "kind": {
               "type": "user_message",
               "data": {
@@ -2648,7 +2635,6 @@
           {
             "id": "assistant-a2",
             "revision": 20,
-            "atMs": 1000045000,
             "kind": {
               "type": "assistant_message",
               "data": {
@@ -2691,13 +2677,10 @@
       {
         "id": "run-r3",
         "revision": 33,
-        "startedAtMs": 1000053000,
-        "endedAtMs": 1000069000,
         "entries": [
           {
             "id": "user-u3",
             "revision": 23,
-            "atMs": 1000053000,
             "kind": {
               "type": "user_message",
               "data": {
@@ -2719,8 +2702,6 @@
           {
             "id": "user-s3",
             "revision": 24,
-            "atMs": 1000055000,
-            "readAtMs": 1000057000,
             "kind": {
               "type": "user_message",
               "data": {
@@ -2754,7 +2735,6 @@
           {
             "id": "assistant-a3",
             "revision": 26,
-            "atMs": 1000062000,
             "kind": {
               "type": "assistant_message",
               "data": {
@@ -2855,13 +2835,10 @@
       {
         "id": "run-r4",
         "revision": 40,
-        "startedAtMs": 1000070000,
-        "endedAtMs": 1000082000,
         "entries": [
           {
             "id": "user-u4",
             "revision": 34,
-            "atMs": 1000070000,
             "kind": {
               "type": "user_message",
               "data": {
@@ -2895,7 +2872,6 @@
           {
             "id": "assistant-a4",
             "revision": 36,
-            "atMs": 1000075000,
             "kind": {
               "type": "assistant_message",
               "data": {
@@ -2967,13 +2943,10 @@
       {
         "id": "run-sched4",
         "revision": 41,
-        "startedAtMs": 1000083000,
-        "endedAtMs": 1000085000,
         "entries": [
           {
             "id": "assistant-sa4",
             "revision": 41,
-            "atMs": 1000084000,
             "kind": {
               "type": "assistant_message",
               "data": {
@@ -2987,13 +2960,10 @@
       {
         "id": "run-r5",
         "revision": 49,
-        "startedAtMs": 1000086000,
-        "endedAtMs": 1000102000,
         "entries": [
           {
             "id": "user-u5",
             "revision": 42,
-            "atMs": 1000086000,
             "kind": {
               "type": "user_message",
               "data": {
@@ -3015,8 +2985,6 @@
           {
             "id": "user-s5",
             "revision": 43,
-            "atMs": 1000088000,
-            "readAtMs": 1000090000,
             "kind": {
               "type": "user_message",
               "data": {
@@ -3050,7 +3018,6 @@
           {
             "id": "assistant-a5",
             "revision": 45,
-            "atMs": 1000095000,
             "kind": {
               "type": "assistant_message",
               "data": {

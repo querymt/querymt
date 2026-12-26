@@ -741,29 +741,51 @@ impl Compaction {
     }
 }
 
-/// When a message was written, in milliseconds since the epoch (whole
-/// seconds); all `None` for other rows and when the agent did not say.
+/// When something happened, in milliseconds since the epoch.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Stamp {
+    pub ms: i64,
+    /// This device noticed it then: the agent has not said when it happened.
+    pub seen: bool,
+}
+
+impl Stamp {
+    pub fn seen(ms: i64) -> Self {
+        Self { ms, seen: true }
+    }
+
+    /// A time the agent gave, if it is one.
+    pub fn host(ms: Option<i64>) -> Option<Self> {
+        let ms = ms.filter(crate::clock::valid)?;
+        Some(Self { ms, seen: false })
+    }
+}
+
+/// When a message was written; all `None` for other rows.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct ItemTimes {
-    /// The user wrote it, or the agent finished it.
-    pub at: Option<i64>,
+    /// The agent got the user's message, or finished its own.
+    pub at: Option<Stamp>,
     /// The agent took a user message that waited for it.
-    pub taken: Option<Taken>,
+    pub taken: Option<(Taken, Stamp)>,
 }
 
 /// How the agent took a message that waited.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Taken {
     /// Steering: the run read it.
-    Read(i64),
+    Read,
     /// Queued: it started a run.
-    Started(i64),
+    Started,
 }
 
-/// When an answer was finished, and how long after its message.
+/// The end of a turn, on the agent's clock.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Finished {
+    /// What happened then, for the tooltip.
+    pub what: &'static str,
     pub at: i64,
+    /// How long the run took.
     pub took: Option<i64>,
 }
 
@@ -1033,8 +1055,7 @@ pub struct PendingInput {
     pub text: String,
     pub attachments: usize,
     pub discard_pending: bool,
-    /// When it was written, in milliseconds since the epoch.
-    pub at: Option<i64>,
+    pub at: Option<Stamp>,
 }
 
 /// The open session as the UI reads it: a projection of the session core

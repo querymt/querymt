@@ -572,70 +572,8 @@ fn render_user_message(
     let expansion_key = expansion_key(&item.key);
     let expansion_open = command.is_some() && rc.expanded.contains(&expansion_key);
     let has_body = command.is_some() || !text.is_empty();
-    let actions = h_flex()
-        .gap_0p5()
-        .invisible()
-        .group_hover(group.clone(), |s| s.visible())
-        .when(copied || fm_open || expansion_open, |el| el.visible())
-        .when(command.is_some(), |el| {
-            let (weak, key) = (rc.weak.clone(), expansion_key.clone());
-            el.child(
-                h_flex()
-                    .id(SharedString::from(format!("uexp-{}", item.key)))
-                    .debug_selector(|| "user-command-toggle".into())
-                    .gap_0p5()
-                    .px_1()
-                    .rounded(px(4.))
-                    .cursor_pointer()
-                    .text_xs()
-                    .text_color(p.dim)
-                    .hover(move |s| s.text_color(hover_fg))
-                    .child(if expansion_open {
-                        "Hide prompt"
-                    } else {
-                        "Show prompt"
-                    })
-                    .on_click(move |_, _, cx| toggle_expanded(&weak, key.clone(), cx)),
-            )
-        })
-        .when(front.is_some(), |el| {
-            let (weak, fm_key) = (rc.weak.clone(), fm_key.clone());
-            let label = if fm_open {
-                "Hide metadata"
-            } else {
-                "Show metadata"
-            };
-            el.child(
-                kit::icon_button(
-                    SharedString::from(format!("ufm-{}", item.key)),
-                    IconName::Braces,
-                    label,
-                )
-                .xsmall()
-                .selected(fm_open)
-                .on_click(move |_, _, cx| toggle_expanded(&weak, fm_key.clone(), cx)),
-            )
-        })
-        .child(
-            kit::icon_button(
-                SharedString::from(format!("ucopy-{}", item.key)),
-                if copied {
-                    IconName::Check
-                } else {
-                    IconName::Copy
-                },
-                if copied { "Copied" } else { "Copy prompt" },
-            )
-            .xsmall()
-            .debug_selector(|| "user-copy".into())
-            .on_click(move |_, _, cx| {
-                cx.write_to_clipboard(ClipboardItem::new_string(text2.clone()));
-                let key = key.clone();
-                let _ = weak.update(cx, |this, cx| this.flash_copied(key, cx));
-            }),
-        );
     v_flex()
-        .group(group)
+        .group(group.clone())
         .w_full()
         .items_end()
         .pt_2()
@@ -750,7 +688,74 @@ fn render_user_message(
                 .h(px(26.))
                 .pr_1()
                 .gap_1()
-                .child(actions)
+                .child(
+                    h_flex()
+                        .gap_0p5()
+                        .invisible()
+                        .group_hover(group, |s| s.visible())
+                        .when(copied || fm_open || expansion_open, |el| el.visible())
+                        .when(command.is_some(), |el| {
+                            let (weak, key) = (rc.weak.clone(), expansion_key.clone());
+                            el.child(
+                                h_flex()
+                                    .id(SharedString::from(format!("uexp-{}", item.key)))
+                                    .debug_selector(|| "user-command-toggle".into())
+                                    .gap_0p5()
+                                    .px_1()
+                                    .rounded(px(4.))
+                                    .cursor_pointer()
+                                    .text_xs()
+                                    .text_color(p.dim)
+                                    .hover(move |s| s.text_color(hover_fg))
+                                    .child(if expansion_open {
+                                        "Hide prompt"
+                                    } else {
+                                        "Show prompt"
+                                    })
+                                    .on_click(move |_, _, cx| {
+                                        toggle_expanded(&weak, key.clone(), cx)
+                                    }),
+                            )
+                        })
+                        .when(front.is_some(), |el| {
+                            let (weak, fm_key) = (rc.weak.clone(), fm_key.clone());
+                            let label = if fm_open {
+                                "Hide metadata"
+                            } else {
+                                "Show metadata"
+                            };
+                            el.child(
+                                kit::icon_button(
+                                    SharedString::from(format!("ufm-{}", item.key)),
+                                    IconName::Braces,
+                                    label,
+                                )
+                                .xsmall()
+                                .selected(fm_open)
+                                .on_click(move |_, _, cx| {
+                                    toggle_expanded(&weak, fm_key.clone(), cx)
+                                }),
+                            )
+                        })
+                        .child(
+                            kit::icon_button(
+                                SharedString::from(format!("ucopy-{}", item.key)),
+                                if copied {
+                                    IconName::Check
+                                } else {
+                                    IconName::Copy
+                                },
+                                if copied { "Copied" } else { "Copy prompt" },
+                            )
+                            .xsmall()
+                            .debug_selector(|| "user-copy".into())
+                            .on_click(move |_, _, cx| {
+                                cx.write_to_clipboard(ClipboardItem::new_string(text2.clone()));
+                                let key = key.clone();
+                                let _ = weak.update(cx, |this, cx| this.flash_copied(key, cx));
+                            }),
+                        ),
+                )
                 .children(times::user_times(item, rc)),
         )
         .into_any_element()

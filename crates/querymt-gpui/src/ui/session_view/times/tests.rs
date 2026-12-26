@@ -1,7 +1,7 @@
 use super::user_words;
 use crate::clock::tests::{ms, zone};
 use crate::clock::{Clock, TestClock};
-use crate::session::{ItemTimes, SessionView, Taken};
+use crate::session::{ItemTimes, SessionView, Stamp, Taken};
 use crate::ui::session_pane::{SessionPane, open_pane_with_density_for_test};
 use crate::ui::session_view::Density;
 use gpui_kit::test::TestWindowExt as _;
@@ -55,6 +55,11 @@ fn session(timed: bool) -> SessionView {
             "2026-12-14T17:20:09Z",
             "tool_call_end",
             json!({ "tool_call_id": "t1", "tool_name": "shell", "is_error": false, "result": "ok" }),
+        ),
+        event(
+            "2026-12-14T17:21:00Z",
+            "steering_accepted",
+            json!({ "run_id": "r", "input_id": "i", "position": 1 }),
         ),
         event(
             "2026-12-14T17:22:00Z",
@@ -123,14 +128,14 @@ const MIDDLE: &str = "time:assistant-a1";
 
 #[test]
 fn a_message_that_waited_says_when_the_agent_took_it() {
-    let at = |utc| Some(ms(utc));
+    let at = |utc| Some(Stamp::seen(ms(utc)));
+    let taken = |how| Some((how, Stamp::seen(ms("2026-12-17T13:28:00Z"))));
     let words = |times| {
         let said = user_words(times, &clock(NOW)).into_iter().flatten();
         said.map(|(_, words, _)| words).collect::<Vec<_>>()
     };
     let wrote = at("2026-12-17T13:26:00Z");
-    let read = Some(Taken::Read(ms("2026-12-17T13:28:00Z")));
-    let started = Some(Taken::Started(ms("2026-12-17T13:28:00Z")));
+    let (read, started) = (taken(Taken::Read), taken(Taken::Started));
     let said = |at, taken| words(ItemTimes { at, taken });
     assert_eq!(said(wrote, None), ["14:26"]);
     assert_eq!(said(wrote, read), ["14:26", "read 14:28"]);

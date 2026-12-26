@@ -283,10 +283,7 @@ fn reload_keeps_turn_and_entry_ids() {
         let new_ids: Vec<_> = new.entries.iter().map(|e| &e.id).collect();
         assert_eq!(old_ids, new_ids);
         // Same content: the client's cached revisions stay valid.
-        assert_eq!(old.revision, new.revision);
-        for (old, new) in old.entries.iter().zip(&new.entries) {
-            assert_eq!((old.revision, &old.kind), (new.revision, &new.kind));
-        }
+        assert_eq!(old, new);
     }
     let report = core.apply(&[load]);
     assert!(

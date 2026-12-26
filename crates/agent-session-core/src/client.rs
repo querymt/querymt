@@ -5,7 +5,6 @@ use crate::core::{PendingLink, SessionCore};
 use crate::entry::{DelegationStageUpdate, EntryKind, PromptStatus, UserMessage};
 use crate::input::UndoFrame;
 use crate::store::TurnHint;
-use crate::times::whole_seconds;
 use crate::view::{ActiveTime, RunState};
 use querymt_agent_protocol_types::protocol::{
     ContentBlock, StopReason, ToolCallContent, ToolCallUpdate,
@@ -172,10 +171,8 @@ impl SessionCore {
         };
         match state {
             "running" | "requires_action" => {
-                if self.header.active_run_id.as_deref() != Some(run_id) {
-                    self.store
-                        .run_started(run_id, host_at.and_then(whole_seconds));
-                }
+                self.store
+                    .run_started(run_id, host_at.filter(|_| state == "running"));
                 // One start per run: a repeated `running` for the active run
                 // (after a permission wait, or the sync that follows a load)
                 // and `requires_action` keep the start, including one
@@ -211,12 +208,11 @@ impl SessionCore {
                     return;
                 }
                 self.end_active_run(host_at, client_at_ms);
-                self.store
-                    .run_ended(run_id, host_at.and_then(whole_seconds));
                 self.header.active_run_id = None;
                 self.store.active_run = None;
                 let stop = text("stopReason").unwrap_or("end_turn").to_owned();
                 let cancelled = stop == "cancelled";
+                self.store.run_ended(run_id, host_at, cancelled);
                 self.header.last_stop_reason = Some(stop);
                 self.set_run(if cancelled {
                     RunState::Cancelled
@@ -236,17 +232,14 @@ impl SessionCore {
     /// the agent's queue order: [`PendingInputSummary::insert_in_order`]);
     /// applied, started and discarded inputs are no longer pending.
     pub(crate) fn input_state(&mut self, note: &SessionInputStateNotification) {
-        match (note.state, &note.run_id) {
-            (SessionInputState::Accepted | SessionInputState::Queued, _) => {
-                self.input_written(&note.input_id, self.store.now_ms);
+        if let Some(run_id) = &note.run_id {
+            match note.state {
+                SessionInputState::Applied => self.store.steering_applied(&note.input_id, run_id),
+                SessionInputState::Started => {
+                    self.store.queued_input_started(&note.input_id, run_id);
+                }
+                _ => {}
             }
-            (SessionInputState::Applied, Some(run)) => {
-                self.steering_applied(&note.input_id, run, note.latency_ms);
-            }
-            (SessionInputState::Started, Some(run)) => {
-                self.queued_input_started(&note.input_id, run);
-            }
-            _ => {}
         }
         let pending = &mut self.header.pending_inputs;
         let position = pending.iter().position(|p| p.input_id == note.input_id);
@@ -283,12 +276,7 @@ impl SessionCore {
                     run_id: note.run_id.clone(),
                     position: note.position,
                     blocks: Vec::new(),
-                    created_at: self
-                        .store
-                        .inputs_written
-                        .get(&note.input_id)
-                        .copied()
-                        .unwrap_or(0),
+                    created_at: 0,
                 },
             ),
         }

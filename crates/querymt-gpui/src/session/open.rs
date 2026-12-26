@@ -1121,7 +1121,7 @@ impl OpenSession {
             text,
             attachments: attachments.len(),
             discard_pending: false,
-            at: Some(crate::util::now_ms() as i64),
+            at: Some(super::Stamp::seen(crate::util::now_ms() as i64)),
         });
         let known_run = self.view.run_id.clone();
         let session_id = self.key.session.to_string();

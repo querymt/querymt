@@ -92,11 +92,6 @@ pub enum SessionInput {
     },
     InputState {
         notification: SessionInputStateNotification,
-        /// The client's clock when the notification arrived, which carries no
-        /// time itself; 0 when unknown.
-        #[serde(default)]
-        #[typeshare(serialized_as = "number")]
-        at_ms: i64,
     },
     /// Replaces the undo stack.
     UndoStack {

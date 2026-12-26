@@ -555,7 +555,7 @@ impl SessionPane {
                     )
                     .children(input.at.map(|at| {
                         let shown = (&clock, self.items.copied.as_deref());
-                        let words = ("Sent", clock.short(at));
+                        let words = (times::sent(at), clock.short(at.ms));
                         h_flex()
                             .flex_none()
                             .h(kit::rpx(20.))
