@@ -265,14 +265,11 @@ impl QmtApp {
             (s.width.0 as f32, s.height.0 as f32)
         });
         let natural = current.layout_size(decoded);
-        let viewport = window.viewport_size();
+        let (viewport, scale) = (window.viewport_size(), kit::rem_scale(cx));
         let stage = (
-            f32::from(viewport.width) - INSET * 2.,
+            f32::from(viewport.width) - INSET * 2. * scale,
             f32::from(viewport.height)
-                - f32::from(HEADER_HEIGHT)
-                - INSET * 2.
-                - TOP_BAR
-                - BOTTOM_BAR,
+                - (HEADER_HEIGHT + INSET * 2. + TOP_BAR + BOTTOM_BAR) * scale,
         );
         let rendered =
             natural.and_then(|n| fit_scale(n, stage).map(|f| (n.0 * f * zoom, n.1 * f * zoom)));
@@ -334,7 +331,7 @@ impl QmtApp {
 
         let lightbox = div()
             .absolute()
-            .top(HEADER_HEIGHT + px(INSET))
+            .top(kit::rpx(HEADER_HEIGHT + INSET))
             .left(kit::rpx(INSET))
             .right(kit::rpx(INSET))
             .bottom(kit::rpx(INSET))

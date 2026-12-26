@@ -443,7 +443,7 @@ impl SessionPane {
                     Some(_) => p.dim,
                     None => start::reasoning_color(&level, p),
                 };
-                badged_tone(button, &text, color, p).into_any_element()
+                badged_tone(button, &text, color, p, cx).into_any_element()
             }
             None => button.into_any_element(),
         }
@@ -1047,9 +1047,6 @@ impl SessionPane {
 
             v_flex()
                 .id("session-details-panel")
-                .absolute()
-                .top(kit::rpx(32.))
-                .right_0()
                 .w(kit::rpx(400.))
                 .p_3()
                 .gap_2p5()
@@ -1119,9 +1116,6 @@ impl SessionPane {
                 .filter(|c| !c.is_empty());
             v_flex()
                 .id("session-menu-panel")
-                .absolute()
-                .top(kit::rpx(32.))
-                .right_0()
                 .w(kit::rpx(220.))
                 .p_1()
                 .rounded(kit::rpx(12.))
@@ -1334,9 +1328,6 @@ impl SessionPane {
             let panel = open.then(|| {
                 v_flex()
                     .id("plan-panel")
-                    .absolute()
-                    .top(kit::rpx(32.))
-                    .right_0()
                     .w(kit::rpx(380.))
                     .max_h(kit::rpx(420.))
                     .overflow_y_scroll()
@@ -1402,7 +1393,7 @@ impl SessionPane {
                 .relative()
                 .flex_none()
                 .child(trigger)
-                .children(panel.map(|p| deferred(p).with_priority(1)))
+                .children(panel.map(under_button))
                 .into_any_element()
         })
     }
@@ -1512,7 +1503,7 @@ impl SessionPane {
                 .relative()
                 .flex_none()
                 .child(details_trigger)
-                .children(details_panel.map(|p| deferred(p).with_priority(1)))
+                .children(details_panel.map(under_button))
                 .into_any_element()
         });
         let right = plan_el
@@ -1523,7 +1514,7 @@ impl SessionPane {
                     .relative()
                     .flex_none()
                     .child(menu_trigger)
-                    .children(menu_panel.map(|p| deferred(p).with_priority(1)))
+                    .children(menu_panel.map(under_button))
                     .into_any_element(),
                 kit::title_icon_button(
                     "session-refresh",
@@ -1552,6 +1543,16 @@ pub(super) fn detached_notice_text(link: &crate::session::RemoteLink) -> Option<
     } else {
         format!("{node} is unreachable \u{2014} showing the last saved copy.")
     })
+}
+
+/// `panel` below the title-bar button it is a child of, their right edges in
+/// line.
+fn under_button(panel: impl IntoElement) -> Div {
+    div()
+        .absolute()
+        .top(kit::rpx(32.))
+        .right_0()
+        .child(kit::hung(panel, Anchor::TopRight))
 }
 
 #[cfg(test)]

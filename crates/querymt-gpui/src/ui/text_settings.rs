@@ -6,10 +6,11 @@
 //! pick is only ever a family the machine has (or a bundled one), because
 //! GPUI panics laying out text in one it has not.
 
-use std::{ops::Range, sync::Arc};
+use std::{cell::Cell, ops::Range, rc::Rc, sync::Arc};
 
 use gpui_kit::assets::IconName;
-use gpui_kit::component::input::{Input, InputEvent, InputState};
+use gpui_kit::base::ElementExt as _;
+use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
@@ -171,7 +172,56 @@ pub(super) struct TextUi {
     size_focus: Option<FontField>,
     /// Whether the menu's search holds focus (its ring), as `size_focus`.
     search_focus: bool,
+    pub(super) page: PagePlace,
     _subs: Vec<Subscription>,
+}
+
+/// Where a page that scrolls as a whole is, to keep it there when the
+/// interface size changes: the row of that setting while it is on screen,
+/// since the user has the pointer on it, else what is at the top.
+#[derive(Default)]
+pub(super) struct PagePlace {
+    pub(super) scroll: ScrollHandle,
+    /// The rem of the last frame.
+    rem: Pixels,
+    /// The middle of the setting's row in the last frame, and where it was
+    /// before the size changed.
+    row: Rc<Cell<Option<Pixels>>>,
+    held: Rc<Cell<Option<Pixels>>>,
+}
+
+impl PagePlace {
+    /// Before a frame is laid out: scroll as far as everything grew.
+    pub(super) fn keep(&mut self, rem: Pixels) {
+        let last = std::mem::replace(&mut self.rem, rem);
+        let row = self.row.take();
+        if last == rem || last <= px(0.) {
+            return;
+        }
+        let (view, offset) = (self.scroll.bounds(), self.scroll.offset());
+        let row = row.filter(|y| (view.top()..view.bottom()).contains(y));
+        let anchor = row.map_or(px(0.), |y| y - view.top());
+        let y = anchor - (anchor - offset.y) * (rem / last);
+        self.scroll.set_offset(point(offset.x, y.min(px(0.))));
+        self.held.set(row);
+    }
+
+    /// Where the setting's row is drawn. Text above it that wraps in another
+    /// way moves it a little: that is made up for in the next frame.
+    fn row_drawn(&self) -> impl Fn(Bounds<Pixels>, &mut Window, &mut App) + 'static + use<> {
+        let (scroll, row, held) = (self.scroll.clone(), self.row.clone(), self.held.clone());
+        move |bounds, window, _| {
+            let y = bounds.center().y;
+            row.set(Some(y));
+            if let Some(off) = held.take().map(|was| y - was)
+                && off.abs() > px(1.)
+            {
+                let offset = scroll.offset();
+                scroll.set_offset(point(offset.x, (offset.y - off).min(px(0.))));
+                window.on_next_frame(|window, _| window.refresh());
+            }
+        }
+    }
 }
 
 impl TextUi {
@@ -216,6 +266,7 @@ impl TextUi {
             show_all: false,
             size_focus: None,
             search_focus: false,
+            page: PagePlace::default(),
             _subs: subs,
         }
     }
@@ -289,9 +340,15 @@ impl QmtApp {
         }
     }
 
-    /// After the theme changed: the inputs follow the size now in force (a
-    /// theme may bring its own).
+    /// After the size may have changed: the inputs show the size now in force
+    /// (a theme may bring its own).
     pub(super) fn sync_size_inputs(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        // The window buttons keep their size, in the middle of the bar.
+        #[cfg(target_os = "macos")]
+        window.set_traffic_light_position(point(
+            px(14.),
+            kit::ui_px(cx, super::chrome::HEADER_HEIGHT) / 2. - px(7.),
+        ));
         for field in FontField::ALL {
             self.sync_size_input(field, false, window, cx);
         }
@@ -460,7 +517,7 @@ impl QmtApp {
             .mb_1()
             .child(kit::icon(IconName::Search, 14., p.dim))
             .child(
-                Input::new(&self.text.search)
+                kit::input(&self.text.search)
                     .appearance(false)
                     .aria_label("Search fonts")
                     .flex_1(),
@@ -602,7 +659,7 @@ impl QmtApp {
                 kit::field_shell(self.text.size_focus == Some(field), p)
                     .h(kit::rpx(32.))
                     .child(
-                        Input::new(self.text.size_input(field))
+                        kit::input(self.text.size_input(field))
                             .appearance(false)
                             .aria_label(title)
                             .px_0()
@@ -641,6 +698,9 @@ impl QmtApp {
             first,
             p,
         )
+        .when(field == FontField::Ui, |el| {
+            el.on_prepaint(self.text.page.row_drawn())
+        })
     }
 }
 
@@ -915,6 +975,34 @@ mod tests {
         assert_eq!(kit_type(cx).mono_family, MONO);
         // The code font leaves the interface font alone.
         assert_eq!(kit_type(cx).ui_family, "IBM Plex Sans");
+    }
+
+    /// The page grows around the setting being changed, which stays where the
+    /// pointer is.
+    #[gpui_kit::test]
+    fn the_size_setting_stays_in_place(cx: &mut TestAppContext) {
+        let (handle, app, _) = page(cx, |_| {});
+        cx.simulate_window_resize(handle, gpui_kit::size(px(1300.), px(700.)));
+        render(cx, handle);
+        click(cx, handle, "font-size-inc-ui");
+        let at = |cx: &mut TestAppContext| {
+            let button = bounds(cx, handle, "font-size-inc-ui").expect("on screen");
+            button.center().y
+        };
+        for size in [20., 28., 16.] {
+            let before = at(cx);
+            cx.update_window(handle, |_, window, cx| {
+                app.update(cx, |app, cx| {
+                    app.set_font_size(FontField::Ui, Some(size), true, window, cx)
+                })
+            })
+            .unwrap();
+            for _ in 0..3 {
+                render(cx, handle);
+            }
+            let off = (at(cx) - before).abs();
+            assert!(off < px(16.), "{size}: {off:?} away");
+        }
     }
 
     #[gpui_kit::test]

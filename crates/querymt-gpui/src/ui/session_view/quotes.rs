@@ -106,7 +106,7 @@ impl SessionPane {
                 "{count} pending {}",
                 if count == 1 { "quote" } else { "quotes" }
             );
-            halo_pill(h_flex().id("quotes-bubble"), &p, glass)
+            halo_pill(h_flex().id("quotes-bubble"), &p, glass, cx)
                 .debug_selector(|| "quotes-bubble".into())
                 .gap(kit::rpx(6.4))
                 .px(kit::rpx(9.6))
@@ -220,7 +220,7 @@ impl SessionPane {
                     .child(
                         div()
                             .pl_2()
-                            .border_l_2()
+                            .border_l(kit::rpx(2.))
                             .border_color(p.border)
                             .text_size(kit::rpx(11.8))
                             .line_height(kit::rpx(20.))
@@ -242,7 +242,7 @@ impl SessionPane {
                                     cx.notify();
                                 }
                             }))
-                            .child(Textarea::new(&input).appearance(false)),
+                            .child(kit::textarea(Textarea::new(&input).appearance(false), cx)),
                     ),
             )
             .child(

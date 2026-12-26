@@ -850,11 +850,11 @@ impl ModelPicker {
                     el.child(kit::icon(IconName::CircleAlert, 13., color))
                 })
                 .when(!limit.reached, |el| {
-                    el.child(
-                        div()
-                            .w(px(bar))
-                            .child(kit::usage_bar(limit.used_percent, color, p)),
-                    )
+                    el.child(div().w(kit::rpx(bar)).child(kit::usage_bar(
+                        limit.used_percent,
+                        color,
+                        p,
+                    )))
                     .child(
                         div()
                             .text_color(if level == UsageLevel::Normal {

@@ -244,7 +244,7 @@ impl ModelPicker {
             div().absolute().top_full().left_0().child(
                 deferred(
                     anchored()
-                        .snap_to_window_with_margin(px(8.))
+                        .snap_to_window_with_margin(kit::ui_px(cx, 8.))
                         .child(self.option_menu(key, entries, p, cx)),
                 )
                 .with_priority(1),

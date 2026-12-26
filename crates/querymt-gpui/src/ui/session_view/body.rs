@@ -367,7 +367,7 @@ impl SessionPane {
             };
             let can_cancel = running && !waiting;
             let (dim, mono) = (p.dim, kit::mono_family(cx));
-            halo_pill(h_flex().id("activity-bar"), &p, glass)
+            halo_pill(h_flex().id("activity-bar"), &p, glass, cx)
                 .debug_selector(|| "activity-bar".into())
                 .min_w_0()
                 .max_w_full()
@@ -447,7 +447,7 @@ impl SessionPane {
                 "{count} waiting {}",
                 if count == 1 { "message" } else { "messages" }
             );
-            halo_pill(h_flex().id("waiting-bubble"), &p, glass)
+            halo_pill(h_flex().id("waiting-bubble"), &p, glass, cx)
                 .gap(kit::rpx(6.4))
                 .px(kit::rpx(9.6))
                 .cursor_pointer()
@@ -710,8 +710,8 @@ impl SessionPane {
             BoxShadow {
                 color: if self.glass { p.bg.opacity(0.) } else { p.bg },
                 offset: point(px(0.), px(0.)),
-                blur_radius: px(COMPOSER_HALO_BLUR),
-                spread_radius: px(COMPOSER_HALO_SPREAD),
+                blur_radius: kit::ui_px(cx, COMPOSER_HALO_BLUR),
+                spread_radius: kit::ui_px(cx, COMPOSER_HALO_SPREAD),
                 inset: false
             };
             COMPOSER_HALO_LAYERS
@@ -937,7 +937,7 @@ impl SessionPane {
         // on the same row (and baseline) as the activity bar and bubbles.
         let scroll_pill = (!at_bottom).then(|| {
             let (hover, text) = (p.card, p.text);
-            halo_pill(div().id("scroll-latest"), &p, glass)
+            halo_pill(div().id("scroll-latest"), &p, glass, cx)
                 .ml_auto()
                 .w(kit::rpx(32.))
                 .flex()
@@ -1051,7 +1051,7 @@ fn request_row(
 
 /// The pill of the dock row: a page-coloured fill with a feathered glow, or, over
 /// a material, the composer's faint pill (`dock_fill`).
-pub(super) fn halo_pill(el: Stateful<Div>, p: &Palette, glass: bool) -> Stateful<Div> {
+pub(super) fn halo_pill(el: Stateful<Div>, p: &Palette, glass: bool, cx: &App) -> Stateful<Div> {
     let el = el
         // It floats over the transcript, see `floating_bottom`.
         .block_mouse_except_scroll()
@@ -1068,22 +1068,22 @@ pub(super) fn halo_pill(el: Stateful<Div>, p: &Palette, glass: bool) -> Stateful
         BoxShadow {
             color: p.bg,
             offset: point(px(0.), px(0.)),
-            blur_radius: px(0.),
-            spread_radius: px(4.),
+            blur_radius: kit::ui_px(cx, 0.),
+            spread_radius: kit::ui_px(cx, 4.),
             inset: false,
         },
         BoxShadow {
             color: p.bg.opacity(0.85),
             offset: point(px(0.), px(0.)),
-            blur_radius: px(12.),
-            spread_radius: px(4.),
+            blur_radius: kit::ui_px(cx, 12.),
+            spread_radius: kit::ui_px(cx, 4.),
             inset: false,
         },
         BoxShadow {
             color: p.bg.opacity(0.5),
             offset: point(px(0.), px(0.)),
-            blur_radius: px(28.),
-            spread_radius: px(9.),
+            blur_radius: kit::ui_px(cx, 28.),
+            spread_radius: kit::ui_px(cx, 9.),
             inset: false,
         },
     ])

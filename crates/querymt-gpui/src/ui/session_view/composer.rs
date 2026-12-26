@@ -379,9 +379,6 @@ impl SessionPane {
         };
         v_flex()
             .id("session-options-panel")
-            .absolute()
-            .bottom(kit::rpx(40.))
-            .left_0()
             .w(kit::rpx(340.))
             .p_3()
             .gap_2()
@@ -552,11 +549,12 @@ impl SessionPane {
             .when(compact, |el| {
                 el.child(kit::input_colours(&self.composer.prompt, p))
             })
-            .child(
+            .child(kit::textarea(
                 Textarea::new(&self.composer.prompt)
                     .appearance(false)
                     .on_paste(start::paste_handler(cx)),
-            );
+                cx,
+            ));
 
         // The HUD's composer floats: a pill of faint white over the glass
         // (the pane's own surface where there is none), lit along its top
@@ -637,8 +635,15 @@ impl SessionPane {
                     )
                     .children(attachments)
                 } else {
+                    let row_left = Rc::new(Cell::new(px(0.)));
+                    let left = row_left.clone();
                     el.child(input).children(attachments).child(
                         h_flex()
+                            // First, so that the room after it is measured
+                            // against this row.
+                            .on_prepaint(move |bounds, _, _| left.set(bounds.left()))
+                            // Little room: the send button goes below.
+                            .flex_wrap()
                             .gap_2()
                             .pt_2()
                             .border_t_1()
@@ -647,23 +652,29 @@ impl SessionPane {
                             .children(model_button)
                             .children(options)
                             .children(mcp_button)
-                            .child(self.toolbar_room(cx))
-                            .child(actions),
+                            .child(
+                                h_flex()
+                                    .flex_1()
+                                    .child(self.toolbar_room(row_left, cx))
+                                    .child(div().flex_none().child(actions)),
+                            ),
                     )
                 }
             })
     }
 
     /// The free room of the toolbar, which decides whether the MCP servers
-    /// button says "Waiting for you" or only shows its dot.
-    fn toolbar_room(&self, cx: &mut Context<Self>) -> impl IntoElement {
+    /// button says "Waiting for you" or only shows its dot. None is left once
+    /// the send button is on a line of its own, which starts at `row_left`.
+    fn toolbar_room(&self, row_left: Rc<Cell<Pixels>>, cx: &mut Context<Self>) -> impl IntoElement {
         let held = self
             .key(cx)
             .is_some_and(|key| self.store.read(cx).mcp_held(&key).is_some());
         let shown = self.composer.waiting_words && held;
         let this = cx.entity().downgrade();
         div().flex_1().on_prepaint(move |bounds, window, cx| {
-            let room = bounds.size.width;
+            let wrapped = bounds.left() <= row_left.get();
+            let room = if wrapped { px(0.) } else { bounds.size.width };
             let fits = if shown {
                 room > px(0.)
             } else {
@@ -704,7 +715,7 @@ impl SessionPane {
             match mode.as_ref().filter(|m| !m.current_label().is_empty()) {
                 Some(m) => {
                     let tone = mode_tone(m.choices.iter().map(|(v, _)| v.as_str()), &m.current, p);
-                    badged_tone(options_button, &m.current_label(), tone, p).into_any_element()
+                    badged_tone(options_button, &m.current_label(), tone, p, cx).into_any_element()
                 }
                 None => options_button.into_any_element(),
             };
@@ -717,8 +728,14 @@ impl SessionPane {
             .relative()
             .child(options_button)
             .when(self.composer.options_open, |el| {
+                let panel = self.session_options_panel(mode, pending, p, cx);
+                // Above the button, moved left where the window ends.
                 el.child(
-                    deferred(self.session_options_panel(mode, pending, p, cx)).with_priority(1),
+                    div()
+                        .absolute()
+                        .bottom(kit::rpx(40.))
+                        .left_0()
+                        .child(kit::hung(panel, Anchor::BottomLeft)),
                 )
             })
             .into_any_element()

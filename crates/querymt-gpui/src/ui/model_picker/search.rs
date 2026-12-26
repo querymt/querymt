@@ -109,7 +109,7 @@ impl ModelPicker {
             })
             // The name lets a film scene or a test find the field: `label:"Search models"`.
             .child(
-                Input::new(&self.query)
+                kit::input(&self.query)
                     .appearance(false)
                     .text_color(p.text)
                     .aria_label("Search models")

@@ -377,7 +377,8 @@ impl Render for ReferenceGlance {
         let title = summary.display_title();
         let mut card = v_flex()
             .debug_selector(|| "session-glance".into())
-            .w(px(340.).min((window.viewport_size().width - px(16.)).max(px(0.))))
+            .w(kit::ui_px(cx, 340.)
+                .min((window.viewport_size().width - kit::ui_px(cx, 16.)).max(px(0.))))
             .gap_1p5()
             .rounded_md()
             .border_1()
@@ -418,7 +419,7 @@ impl Render for ReferenceGlance {
                             .debug_selector(move || selector.into())
                             .min_w_0()
                             .whitespace_normal()
-                            .border_l_2()
+                            .border_l(kit::rpx(2.))
                             .border_color(color.opacity(0.45))
                             .pl_2()
                             .child(

@@ -7,7 +7,6 @@ use std::rc::Rc;
 
 use gpui_kit::assets::IconName;
 use gpui_kit::component::button::ButtonVariants as _;
-use gpui_kit::component::input::Input;
 use gpui_kit::component::menu::{DropdownMenu as _, PopupMenuItem};
 use gpui_kit::component::skeleton::Skeleton;
 use gpui_kit::component::{Icon, Sizable as _, StyledExt as _, h_flex, v_flex};
@@ -244,8 +243,8 @@ fn workspace_copy_key(group: &str) -> String {
 }
 
 /// Indent of the notes under the children of a row at `depth`.
-fn child_indent(depth: usize) -> Pixels {
-    px((depth + 1) as f32 * CHILD_INDENT + 30.)
+fn child_indent(depth: usize) -> Rems {
+    kit::rpx((depth + 1) as f32 * CHILD_INDENT + 30.)
 }
 
 /// Everything about a summary that shows in its row.
@@ -1332,7 +1331,7 @@ impl QmtApp {
             .id(kit::keyed("session-row", row_key.clone()))
             .debug_selector(move || selector)
             .gap_1()
-            .pl(px(depth as f32 * CHILD_INDENT + 2.))
+            .pl(kit::rpx(depth as f32 * CHILD_INDENT + 2.))
             .pr_1()
             .py_1p5()
             .rounded(kit::rpx(10.))
@@ -1732,7 +1731,8 @@ mod tests {
             store.update(cx, |s, _| s.prefs_mut().ui_font_size = Some(rem));
             let mut words = Vec::new();
             for width in [560., 840., 1000., 1160., 1520.] {
-                let size = gpui_kit::size(px(width), px(800.));
+                // As much room at each interface size.
+                let size = gpui_kit::size(px(width * rem / 16.), px(800.));
                 let (handle, app) = crate::ui::test_window::open(cx, Some(size), |window, cx| {
                     cx.new(|cx| super::QmtApp::new(store.clone(), window, cx))
                 });

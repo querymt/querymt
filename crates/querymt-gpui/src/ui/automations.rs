@@ -7,7 +7,7 @@
 use std::collections::HashSet;
 
 use gpui_kit::assets::IconName;
-use gpui_kit::component::input::{Input, InputEvent, InputState, Textarea, TextareaState};
+use gpui_kit::component::input::{InputEvent, InputState, Textarea, TextareaState};
 use gpui_kit::component::menu::{DropdownMenu as _, PopupMenuItem};
 use gpui_kit::component::{Icon, Sizable as _, StyledExt as _, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
@@ -1114,7 +1114,7 @@ fn pill_select<V: PillHost>(
     let scroll = s.scroll.clone();
     let tone = if s.quiet { p.muted } else { p.text };
     let trigger = kit::flat_btn(id, s.enabled, true, p)
-        .h(px(trigger_h))
+        .h(kit::rpx(trigger_h))
         .when(s.quiet, |el| {
             el.px(kit::rpx(8.))
                 .text_size(kit::rpx(11.8))
@@ -1187,7 +1187,7 @@ fn pill_select<V: PillHost>(
             v_flex()
                 .id((id, 1usize))
                 .absolute()
-                .top(px(trigger_h + 4.))
+                .top(kit::rpx(trigger_h + 4.))
                 .map(|el| {
                     if s.align_right {
                         el.right_0()
@@ -1195,7 +1195,7 @@ fn pill_select<V: PillHost>(
                         el.left_0()
                     }
                 })
-                .w(px(s.menu_w))
+                .w(kit::rpx(s.menu_w))
                 .max_h(kit::rpx(280.))
                 .overflow_y_scroll()
                 .when_some(s.scroll.as_ref(), |el, scroll| el.track_scroll(scroll))
@@ -1692,7 +1692,7 @@ impl ScheduleForm {
                 self.shell(&self.search, window, p, cx)
                     .child(kit::icon(IconName::Search, 14., p.dim))
                     .child(
-                        Input::new(&self.search)
+                        kit::input(&self.search)
                             .appearance(false)
                             .aria_label("Search sessions")
                             .disabled(self.submitting)
@@ -1805,7 +1805,7 @@ impl ScheduleForm {
                         .font_semibold()
                         .text_color(p.text)
                         .child(
-                            Input::new(&self.minutes)
+                            kit::input(&self.minutes)
                                 .appearance(false)
                                 .aria_label("Minutes between runs")
                                 .disabled(busy),
@@ -1915,7 +1915,7 @@ impl ScheduleForm {
                                     .w(kit::rpx(152.))
                                     .h(kit::rpx(32.))
                                     .child(
-                                        Input::new(input)
+                                        kit::input(input)
                                             .appearance(false)
                                             .aria_label(label)
                                             .disabled(self.submitting)
@@ -2006,11 +2006,14 @@ impl Render for ScheduleForm {
                 .items_start()
                 .py(kit::rpx(8.))
                 .child(
-                    Textarea::new(&self.prompt)
-                        .appearance(false)
-                        .aria_label("Prompt")
-                        .disabled(busy)
-                        .flex_1(),
+                    kit::textarea(
+                        Textarea::new(&self.prompt)
+                            .appearance(false)
+                            .aria_label("Prompt")
+                            .disabled(busy),
+                        cx,
+                    )
+                    .flex_1(),
                 ),
         );
 
@@ -2113,7 +2116,8 @@ impl Render for ScheduleForm {
         });
 
         // Title and footer stay put; a tall form scrolls between them.
-        let body_max = (window.viewport_size().height - px(240.)).max(px(160.));
+        let body_max =
+            (window.viewport_size().height - kit::ui_px(cx, 240.)).max(kit::ui_px(cx, 160.));
         let runs = self.render_runs(window, &p, cx);
         let limits = self.render_limits(window, &p, cx);
         v_flex()

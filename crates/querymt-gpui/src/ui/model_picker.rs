@@ -21,8 +21,8 @@
 
 use gpui_kit::assets::IconName;
 use gpui_kit::component::input::{
-    DeleteToBeginningOfLine, DeleteToPreviousWordStart, IndentInline, Input, InputEvent,
-    InputState, MoveDown, MoveLeft, MoveRight, MoveUp, OutdentInline,
+    DeleteToBeginningOfLine, DeleteToPreviousWordStart, IndentInline, InputEvent, InputState,
+    MoveDown, MoveLeft, MoveRight, MoveUp, OutdentInline,
 };
 use gpui_kit::component::{StyledExt as _, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
@@ -624,7 +624,7 @@ impl ModelPicker {
         }
         if self.details_shown() {
             // Nothing to choose there: the arrows scroll.
-            let step = px(if down { -48. } else { 48. });
+            let step = kit::ui_px(cx, if down { -48. } else { 48. });
             let y = (self.scroll.offset().y + step).clamp(-self.scroll.max_offset().y, px(0.));
             self.scroll.set_offset(point(px(0.), y));
             cx.notify();
@@ -795,12 +795,13 @@ impl ModelPicker {
         target_family = "wasm",
         allow(dead_code, reason = "used by the desktop-only quick panel")
     )]
-    pub(crate) fn sheet_measure(&self) -> impl Fn(f32) -> f32 + 'static + use<> {
+    pub(crate) fn sheet_measure(&self, cx: &App) -> impl Fn(f32) -> f32 + 'static + use<> {
         let (rows, cap) = (self.scroll.clone(), self.sheet_cap.clone());
-        move |whole| Self::sheet_height(&rows, cap.get(), whole)
+        let pad = LIST_PAD_BOTTOM * kit::rem_scale(cx);
+        move |whole| Self::sheet_height(&rows, cap.get(), whole, pad)
     }
 
-    fn sheet_height(rows: &ScrollHandle, cap: Option<usize>, whole: f32) -> f32 {
+    fn sheet_height(rows: &ScrollHandle, cap: Option<usize>, whole: f32, pad: f32) -> f32 {
         let last = rows.children_count().checked_sub(1);
         let end = match (cap, last) {
             (Some(cap), Some(last)) => Some(cap.min(last)),
@@ -814,7 +815,7 @@ impl ModelPicker {
             (Some(first), Some(end)) => f32::from(end.bottom() - first.top()),
             _ => 0.,
         };
-        whole - f32::from(rows.bounds().size.height) + extent + LIST_PAD_BOTTOM
+        whole - f32::from(rows.bounds().size.height) + extent + pad
     }
 
     /// The picker over the whole window, as a modal with a scrim.

@@ -157,7 +157,7 @@ pub(crate) fn menu_for(view: &str, window: &Window, cx: &App) -> Option<AnyEleme
         deferred(
             anchored()
                 .position(open.at)
-                .snap_to_window_with_margin(px(8.))
+                .snap_to_window_with_margin(super::kit::ui_px(cx, 8.))
                 .child(
                     // A press on it keeps the selection it acts on shown.
                     div()

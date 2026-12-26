@@ -12,7 +12,7 @@ use gpui_kit::component::{StyledExt as _, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
-use super::turn_diff::{MIN_W, ResizeDrag, SEPARATOR_W, separator};
+use super::turn_diff::{LEAST_CHAT_W, MIN_W, ResizeDrag, SEPARATOR_W, separator};
 use super::{MIN_WINDOW_W, Page, QmtApp, SIDEBAR_W, kit};
 use crate::store::SessionSummary;
 use crate::store::sidebar::{SideList, tab_key};
@@ -47,6 +47,10 @@ pub(super) struct DropTarget {
 const GUTTERS: f32 = 17.;
 /// Room the sidebar leaves the chat, at the default interface size.
 const MIN_CHAT_W: f32 = 400.;
+/// The page beside the sidebar is at least this wide, in design pixels: the
+/// composer's toolbar fits. In a window with less room, a small one at a large
+/// interface size, the sidebar is its rail.
+const MIN_PAGE_W: f32 = 560.;
 /// How much one press of the shortcut widens the sidebar, and the width after
 /// which it goes back to the default.
 const WIDTH_STEP: f32 = 100.;
@@ -87,8 +91,14 @@ pub(super) struct SideUi {
     rail: VirtualSide,
     pub(super) drop_target: Option<DropTarget>,
     pub(super) menu: Option<SideMenu>,
-    /// Width of the expanded sidebar in this frame (`sync_sidebar_width`).
+    /// Width of the expanded sidebar in this frame, in design pixels
+    /// ([`kit::rpx`]), as it is dragged and saved (`sync_sidebar_width`).
     pub(super) width: f32,
+    /// The sidebar is its rail in this frame: collapsed by the user, or for
+    /// want of room ([`MIN_PAGE_W`]).
+    pub(super) folded: bool,
+    /// Width of the window in this frame, in design pixels.
+    pub(super) room: f32,
     /// The separator is held.
     pub(super) resize: Option<Resize>,
 }
@@ -112,6 +122,8 @@ impl Default for SideUi {
             drop_target: None,
             menu: None,
             width: SIDEBAR_W,
+            folded: false,
+            room: 0.,
             resize: None,
         }
     }
@@ -160,6 +172,8 @@ struct VirtualSide {
     items: Rc<Vec<SideItem>>,
     sigs: Vec<u64>,
     rows: Option<Rc<SideRows>>,
+    /// The interface size the rows were measured at.
+    scale: f32,
     /// The scroll handler (loading the next page) is installed.
     hooked: bool,
 }
@@ -171,14 +185,19 @@ impl Default for VirtualSide {
             items: Rc::default(),
             sigs: Vec::new(),
             rows: None,
+            scale: 1.,
             hooked: false,
         }
     }
 }
 
 impl VirtualSide {
-    fn sync(&mut self, items: Vec<SideItem>, rows: SideRows) {
-        // Rows have fixed heights: an item's identity is its signature.
+    fn sync(&mut self, items: Vec<SideItem>, rows: SideRows, scale: f32) {
+        if std::mem::replace(&mut self.scale, scale) != scale {
+            self.state.remeasure();
+        }
+        // At one interface size the rows have fixed heights: an item's
+        // identity is its signature.
         let sigs: Vec<u64> = items
             .iter()
             .map(|item| {
@@ -296,7 +315,7 @@ impl Render for DraggedTab {
                 .child(kit::identicon(&self.seed, 30.))
                 .into_any_element(),
             TabLook::Pinned => shell
-                .w(px(self.width))
+                .w(kit::rpx(self.width))
                 .h(kit::rpx(28.))
                 .px_2()
                 .flex()
@@ -312,7 +331,7 @@ impl Render for DraggedTab {
                 machine,
                 time,
             } => shell
-                .w(px(self.width))
+                .w(kit::rpx(self.width))
                 .px_2()
                 .py_1p5()
                 .flex()
@@ -371,15 +390,18 @@ fn take_keeping(
 }
 
 impl QmtApp {
+    fn turn_diff_shown(&self, cx: &App) -> bool {
+        self.page == Page::Session && self.pane.read(cx).turn_diff_range(cx).is_some()
+    }
+
     /// The widest sidebar that leaves the page its room: what the smallest
     /// window has beside the default sidebar, and enough for the chat (its
     /// composer grows with the text) beside an open turn diff.
     fn max_sidebar_width(&self, window: &Window, cx: &App) -> f32 {
-        let chat = f32::from(kit::rpx(MIN_CHAT_W).to_pixels(window.rem_size()));
-        let diff = self.page == Page::Session && self.pane.read(cx).turn_diff_range(cx).is_some();
+        let diff = self.turn_diff_shown(cx);
         let beside = if diff { SEPARATOR_W + MIN_W } else { 0. };
-        let page = (chat + beside).max(MIN_WINDOW_W - SIDEBAR_W - 1.);
-        (f32::from(window.viewport_size().width) - 1. - page).max(SIDEBAR_W)
+        let page = (MIN_CHAT_W + beside).max(MIN_WINDOW_W - SIDEBAR_W - 1.);
+        ((f32::from(window.viewport_size().width) - 1.) / kit::rem_scale(cx) - page).max(SIDEBAR_W)
     }
 
     /// Set the expanded sidebar's width for this frame: dragged, remembered
@@ -390,6 +412,15 @@ impl QmtApp {
             .or(self.store.read(cx).prefs().widths.sidebar_width)
             .unwrap_or(SIDEBAR_W)
             .clamp(SIDEBAR_W, self.max_sidebar_width(window, cx));
+        let room = f32::from(window.viewport_size().width) / kit::rem_scale(cx);
+        let page = if self.turn_diff_shown(cx) {
+            LEAST_CHAT_W + SEPARATOR_W + MIN_W
+        } else {
+            MIN_PAGE_W
+        };
+        self.side.room = room;
+        self.side.folded =
+            self.store.read(cx).prefs().sidebar_collapsed || room < SIDEBAR_W + 1. + page;
     }
 
     fn save_sidebar_width(&mut self, width: Option<f32>, cx: &mut Context<Self>) {
@@ -403,8 +434,7 @@ impl QmtApp {
     pub(super) fn cycle_sidebar_width(&mut self, window: &Window, cx: &mut Context<Self>) {
         let next = self.side.width + WIDTH_STEP;
         let fits = next <= self.max_sidebar_width(window, cx).min(WIDEST_STEP);
-        let collapsed = self.store.read(cx).prefs().sidebar_collapsed;
-        if !collapsed && (fits || self.side.width > SIDEBAR_W) {
+        if !self.side.folded && (fits || self.side.width > SIDEBAR_W) {
             self.save_sidebar_width(fits.then_some(next), cx);
         }
     }
@@ -428,7 +458,7 @@ impl QmtApp {
         let line = separator("sidebar-separator", self.side.resize.is_some(), p)
             .absolute()
             .top_0()
-            .left(px((1. - SEPARATOR_W) / 2.))
+            .left(px(0.5) - kit::ui_px(cx, SEPARATOR_W / 2.))
             .on_mouse_down(
                 MouseButton::Left,
                 cx.listener(|this, ev: &MouseDownEvent, _, cx| {
@@ -448,7 +478,8 @@ impl QmtApp {
                 cx.listener(|this, ev: &DragMoveEvent<ResizeDrag>, window, cx| {
                     let max = this.max_sidebar_width(window, cx);
                     if let Some(resize) = &mut this.side.resize {
-                        let wanted = resize.start + f32::from(ev.event.position.x - resize.x);
+                        let moved = f32::from(ev.event.position.x - resize.x) / kit::rem_scale(cx);
+                        let wanted = resize.start + moved;
                         resize.live = Some(wanted.clamp(SIDEBAR_W, max));
                         cx.notify();
                     }
@@ -486,7 +517,7 @@ impl QmtApp {
         let pinned = store.sidebar_sessions(SideList::Pinned);
         let open = store.sidebar_sessions(SideList::Open);
         let (pinned_total, open_total) = (pinned.len(), open.len());
-        if store.prefs().sidebar_collapsed {
+        if self.side.folded {
             let mut rail: Vec<SessionSummary> = pinned.into_iter().cloned().collect();
             rail.extend(take_keeping(open, self.side.open_limit, current.as_deref()));
             return Shown {
@@ -585,7 +616,7 @@ impl QmtApp {
         } else {
             &mut self.side.full
         };
-        side.sync(items, rows);
+        side.sync(items, rows, kit::rem_scale(cx));
         if !side.hooked {
             side.hooked = true;
             let weak = cx.entity().downgrade();
@@ -1226,7 +1257,7 @@ impl QmtApp {
             deferred(
                 anchored()
                     .position(menu.at)
-                    .snap_to_window_with_margin(px(8.))
+                    .snap_to_window_with_margin(kit::ui_px(cx, 8.))
                     .child(panel),
             )
             .with_priority(3)
@@ -1288,7 +1319,7 @@ impl QmtApp {
 /// row's own edge.
 fn drop_line(after: bool, gap: Option<f32>, p: &Palette) -> Div {
     const H: f32 = 8.;
-    let edge = px(gap.map_or(0., |gap| -(gap / 2.) - H / 2.));
+    let edge = kit::rpx(gap.map_or(0., |gap| -(gap / 2.) - H / 2.));
     let color = p.muted;
     h_flex()
         .debug_selector(|| "tab-drop-line".into())
@@ -1302,11 +1333,11 @@ fn drop_line(after: bool, gap: Option<f32>, p: &Palette) -> Div {
                 .flex_none()
                 .size(kit::rpx(H))
                 .rounded_full()
-                .border(px(1.5))
+                .border(kit::rpx(1.5))
                 .border_color(color)
                 .bg(p.bg),
         )
-        .child(div().flex_1().h(px(1.5)).bg(color))
+        .child(div().flex_1().h(kit::rpx(1.5)).bg(color))
 }
 
 /// One item of the sidebar session menu.
@@ -1642,6 +1673,9 @@ mod ui_tests {
     #[gpui_kit::test]
     fn forks_have_marked_rows(cx: &mut TestAppContext) {
         let (handle, app, _rpc, requests) = app(2, cx);
+        // Room for the sidebar at the larger size.
+        gpui_kit::VisualTestContext::from_window(handle, cx)
+            .simulate_resize(gpui_kit::size(px(1900.), px(1600.)));
         let store = app.read_with(cx, |app, _| app.store.clone());
         let child = |id: &str, origin: &str| SessionSummary {
             root: false,

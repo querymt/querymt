@@ -67,6 +67,8 @@ impl QmtApp {
         let (_, subtle_surface) = kit::subtle(p);
         let name_id = c.id.clone();
         kit::card_row(first, p)
+            // Little room: the counts and the buttons go below the name.
+            .flex_wrap()
             .id(kit::keyed("agent-row", c.id.clone()))
             .cursor_pointer()
             .hover(move |el| el.bg(subtle_surface))
@@ -78,7 +80,7 @@ impl QmtApp {
             .child(
                 v_flex()
                     .flex_1()
-                    .min_w_0()
+                    .min_w(kit::rpx(100.))
                     .child(row_title(c, &v, p))
                     .child(row_meta(c, &v, p, cx))
                     .when_some(row_failure(&v), |el, reason| {

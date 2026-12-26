@@ -31,79 +31,6 @@ use crate::session::result_view::ResultView;
 use crate::store::DiffLayout;
 use crate::theme::Palette;
 
-/// The rem the viewer is laid out with, whatever the interface size is. The
-/// kit sizes its code from the window's rem (`rem * mono_font_size / 16`), so
-/// at the default rem of 16 the code is exactly the Code size, as in every
-/// other tool card; at another interface size the diff would grow or shrink
-/// with it. Code follows the code size only (see Typography in
-/// `knowledge/ui.md`), so the viewer, and the arithmetic that fits a card to
-/// it, use this rem.
-pub(super) const DIFF_REM: f32 = 16.;
-
-/// `child` laid out, prepared and painted with the rem [`DIFF_REM`].
-pub(super) struct PinRem {
-    child: AnyElement,
-}
-
-impl PinRem {
-    pub(super) fn new(child: impl IntoElement) -> Self {
-        Self {
-            child: child.into_any_element(),
-        }
-    }
-}
-
-impl Element for PinRem {
-    type RequestLayoutState = ();
-    type PrepaintState = ();
-
-    fn id(&self) -> Option<ElementId> {
-        None
-    }
-
-    fn source_location(&self) -> Option<&'static std::panic::Location<'static>> {
-        None
-    }
-
-    fn request_layout(
-        &mut self,
-        _: Option<&GlobalElementId>,
-        _: Option<&InspectorElementId>,
-        window: &mut Window,
-        cx: &mut App,
-    ) -> (LayoutId, ()) {
-        let layout = window.with_rem_size(Some(px(DIFF_REM)), |window| {
-            self.child.request_layout(window, cx)
-        });
-        (layout, ())
-    }
-
-    fn prepaint(
-        &mut self,
-        _: Option<&GlobalElementId>,
-        _: Option<&InspectorElementId>,
-        _: Bounds<Pixels>,
-        _: &mut (),
-        window: &mut Window,
-        cx: &mut App,
-    ) {
-        window.with_rem_size(Some(px(DIFF_REM)), |window| self.child.prepaint(window, cx));
-    }
-
-    fn paint(
-        &mut self,
-        _: Option<&GlobalElementId>,
-        _: Option<&InspectorElementId>,
-        _: Bounds<Pixels>,
-        _: &mut (),
-        _: &mut (),
-        window: &mut Window,
-        cx: &mut App,
-    ) {
-        window.with_rem_size(Some(px(DIFF_REM)), |window| self.child.paint(window, cx));
-    }
-}
-
 /// A file with more changed lines than this is shown without syntax colours.
 pub(super) const MAX_HIGHLIGHT_LINES: usize = 5000;
 /// Longest line, in bytes, given syntax colours or word emphasis.
@@ -724,7 +651,7 @@ impl DiffView {
     /// When the lines scroll sideways, the kit's horizontal scrollbar lies
     /// over the bottom of the viewer: the height leaves room for it.
     pub(super) fn card_height(&self, wrap: bool, window: &Window, cx: &App) -> Pixels {
-        let (rem, scale) = (px(DIFF_REM), window.scale_factor());
+        let (rem, scale) = (window.rem_size(), window.scale_factor());
         let device = |h: Pixels| px((f32::from(h) * scale).round() / scale);
         let mono = Theme::global(cx).mono_font_size;
         let row = device(rem * (f32::from(mono) / 16.) * 1.6);
@@ -760,7 +687,7 @@ impl DiffView {
         }
         // Wrapped lines have no sideways scrollbar.
         if !wrap && self.scrolls_sideways(rem, split, window, cx) {
-            height += Scrollbar::width();
+            height += kit::ui_px(cx, f32::from(Scrollbar::width()));
         }
         height
     }
@@ -780,8 +707,8 @@ impl DiffView {
         let texts = self.texts.get(path)?;
         let theme = Theme::global(cx);
         let (rem, font_size) = (
-            px(DIFF_REM),
-            px(DIFF_REM) * (f32::from(theme.mono_font_size) / 16.),
+            window.rem_size(),
+            window.rem_size() * (f32::from(theme.mono_font_size) / 16.),
         );
         // The kit's own widths (`diff/mod.rs` `code_width`): a gutter per
         // side and `2 rem` of padding, in each column for split.

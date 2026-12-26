@@ -167,17 +167,25 @@ const LANDING_TIMEOUT: Duration = Duration::from_millis(250);
 /// A change that waits for the window to have the height asked of it.
 type Landing = Box<dyn FnOnce(&mut QuickPanel, &mut Window, &mut Context<QuickPanel>)>;
 
+/// How the window follows a resize of ours ([`QuickPanel::follow_resize`]).
+#[derive(Default)]
+struct Follow {
+    /// Height of the panel in the last frame drawn.
+    drawn: Option<f32>,
+    /// A resize is under way: the window moves with the first frame of the
+    /// new height.
+    moving: bool,
+}
+
 pub(crate) struct QuickPanel {
     store: Entity<AgentsStore>,
     /// What the window's material is, and so what its surfaces are painted as.
     chrome: Chrome,
-    /// Height asked of the window (design D13).
+    /// Height asked of the window (design D13), and the interface size
+    /// ([`kit::rem_scale`]) it was asked at.
     height: f32,
-    /// Height of the panel in the last frame drawn, and whether a resize of
-    /// ours is under way: the window moves with the first frame of the new
-    /// height ([`Self::follow_resize`]).
-    drawn: Option<f32>,
-    moving: bool,
+    scale: f32,
+    follow: Follow,
     /// What the last frame drawn showed: the overlay, and whether a session.
     shown: (Sheet, bool),
     /// Frames the overlay on screen has been held for the window's height.
@@ -314,7 +322,7 @@ fn window_kinds(_compositor: &str) -> Vec<WindowKind> {
 /// The height the panel opens at.
 fn initial_height(session: bool, scale: f32) -> f32 {
     if session {
-        MIN_HEIGHT
+        MIN_HEIGHT * scale
     } else {
         BAR_HEIGHT * scale
     }
@@ -368,7 +376,7 @@ pub(crate) fn placed(
     display: Bounds<Pixels>,
     visible: Bounds<Pixels>,
     position: QuickPosition,
-    height: f32,
+    (width, height): (f32, f32),
     bottom_anchored: bool,
 ) -> Bounds<Pixels> {
     let (dx, dy) = (f32::from(display.left()), f32::from(display.top()));
@@ -385,10 +393,16 @@ pub(crate) fn placed(
         dx + position.left as f32,
         visible.left(),
         visible.right(),
-        WIDTH,
+        width,
     );
     let top = within(top, visible.top(), visible.bottom(), height);
-    Bounds::new(point(px(left), px(top)), size(px(WIDTH), px(height)))
+    Bounds::new(point(px(left), px(top)), size(px(width), px(height)))
+}
+
+/// The panel's width at the interface size, at most `display`'s.
+fn width_on(display: Option<&dyn PlatformDisplay>, cx: &App) -> Pixels {
+    let width = kit::ui_px(cx, WIDTH);
+    display.map_or(width, |d| width.min(d.visible_bounds().size.width))
 }
 
 fn window_options(
@@ -400,14 +414,15 @@ fn window_options(
 ) -> WindowOptions {
     // Placed where a centred conversation has its bottom edge: the panel
     // grows upward from there (design D13), so the bar leaves it room.
-    let mut bounds = Bounds::centered(display, size(px(WIDTH), px(MIN_HEIGHT)), cx);
-    bounds.origin.y += px(MIN_HEIGHT - height);
-    bounds.size.height = px(height);
-    // Where the user left it on this display, if they moved it (design D18).
-    let movable = movable(&kind);
     let screen = display
         .and_then(|id| cx.find_display(id))
         .or_else(|| cx.primary_display());
+    let (width, least) = (width_on(screen.as_deref(), cx), kit::ui_px(cx, MIN_HEIGHT));
+    let mut bounds = Bounds::centered(display, size(width, least), cx);
+    bounds.origin.y += least - px(height);
+    bounds.size.height = px(height);
+    // Where the user left it on this display, if they moved it (design D18).
+    let movable = movable(&kind);
     if movable
         && let Some(screen) = screen
         && let Some(position) = positions.get(&display_key(&*screen))
@@ -416,7 +431,7 @@ fn window_options(
             screen.bounds(),
             screen.visible_bounds(),
             *position,
-            height,
+            (f32::from(width), height),
             BOTTOM_ANCHORED,
         );
     }
@@ -535,7 +550,8 @@ impl QuickPanel {
         // The window was opened at the panel's size; a frame drawn inside it
         // needs the window larger by the frame.
         if chrome.framed {
-            chrome::resize(window, size(px(WIDTH), px(height)), cx);
+            let width = width_on(window.display(cx).as_deref(), cx);
+            chrome::resize(window, size(width, px(height)), cx);
         }
         let pane = {
             let store = store.clone();
@@ -667,8 +683,8 @@ impl QuickPanel {
             store,
             chrome,
             height,
-            drawn: None,
-            moving: false,
+            scale: kit::rem_scale(cx),
+            follow: Follow::default(),
             shown: (Sheet::None, false),
             held: 0,
             landing: Vec::new(),
@@ -1139,14 +1155,14 @@ impl QuickPanel {
         };
         let models = if self.models.read(cx).is_open() {
             let h = self.model_h.get();
-            placed((h > 0.).then_some(h), MODEL_PICKER_FLOOR)
+            placed((h > 0.).then_some(h), MODEL_PICKER_FLOOR * scale)
         } else {
             self.model_h.set(0.);
             0.
         };
         let folders = if self.sheet == Sheet::Folder {
             let h = self.folder_h.get();
-            placed((h > 0.).then_some(h), FOLDER_FLOOR)
+            placed((h > 0.).then_some(h), FOLDER_FLOOR * scale)
         } else {
             self.folder_h.set(0.);
             0.
@@ -1162,9 +1178,10 @@ impl QuickPanel {
         cx: &mut Context<Self>,
         show: impl FnOnce(&mut Self, &mut Window, &mut Context<Self>) + 'static,
     ) {
-        if self.height < MIN_HEIGHT {
+        let least = MIN_HEIGHT * kit::rem_scale(cx);
+        if self.height < least {
             self.settling = None;
-            self.resize_then(MIN_HEIGHT, window, cx, show);
+            self.resize_then(least, window, cx, show);
         } else {
             show(self, window, cx);
         }
@@ -1227,9 +1244,11 @@ impl QuickPanel {
     /// surface is placed by its anchors instead.
     fn set_height(&mut self, height: f32, window: &mut Window, cx: &App) {
         self.height = height;
-        chrome::resize(window, size(px(WIDTH), px(height)), cx);
+        self.scale = kit::rem_scale(cx);
+        let width = width_on(window.display(cx).as_deref(), cx);
+        chrome::resize(window, size(width, px(height)), cx);
         // The window moves with the first frame of this height.
-        self.moving |= self.movable;
+        self.follow.moving |= self.movable;
     }
 
     /// The frame being drawn is `now` tall. While a resize of ours is under
@@ -1238,15 +1257,15 @@ impl QuickPanel {
     /// the resize instead, the move would be applied to a frame still of the
     /// old height, which would jump by the difference.
     fn follow_resize(&mut self, window: &Window, now: f32) {
-        let last = self.drawn.replace(now);
-        if !self.moving {
+        let last = self.follow.drawn.replace(now);
+        if !self.follow.moving {
             return;
         }
         if let Some(last) = last.filter(|last| (last - now).abs() >= 0.5) {
             chrome::keep_bottom(window, last, now);
         }
         if (now - self.height).abs() < 0.5 {
-            self.moving = false;
+            self.follow.moving = false;
         }
     }
 
@@ -1316,7 +1335,10 @@ impl QuickPanel {
         let (viewport, overflow) = pane.content_metrics();
         // Only a transcript has a layout that can be out of date.
         let shown = pane.session().map(|s| s.entity_id());
+        let scale = kit::rem_scale(cx);
+        let resized = scale != self.scale;
         if shown.is_some()
+            && !resized
             && self
                 .settling
                 .is_some_and(|(id, v)| Some(id) == shown && (v - viewport).abs() < 0.5)
@@ -1324,14 +1346,15 @@ impl QuickPanel {
             return None;
         }
         let wanted = fitted_height(
-            self.height,
+            // At another interface size the panel is as much larger or smaller.
+            self.height * scale / self.scale,
             overflow,
             self.height_floor(cx),
             self.display_height(window, cx),
             pane.session().is_some(),
-            kit::rem_scale(cx),
+            scale,
         );
-        ((wanted - self.height).abs() >= 0.5).then_some(wanted)
+        (resized || (wanted - self.height).abs() >= 0.5).then_some(wanted)
     }
 
     /// Resize the window to what the conversation and the open overlays
@@ -2163,7 +2186,7 @@ impl QuickPanel {
         let p = self.hud(cx);
         // What the sheet needs to show its first five models (the rest
         // scroll), read once it is laid out.
-        let measure = self.models.read(cx).sheet_measure();
+        let measure = self.models.read(cx).sheet_measure(cx);
         let probe = Self::measure_with(&self.model_h, cx, measure).into_any_element();
         let sheet = self.models.update(cx, |models, cx| {
             models.set_palette(Some(p));
@@ -2311,11 +2334,7 @@ impl QuickPanel {
                     .flex_1()
                     .min_w_0()
                     .child(kit::input_colours(&self.query, &p))
-                    .child(
-                        gpui_kit::component::input::Input::new(&self.query)
-                            .appearance(false)
-                            .text_color(p.text),
-                    ),
+                    .child(kit::input(&self.query).appearance(false).text_color(p.text)),
             )
             .child(
                 Self::icon_button("quick-picker-layout", toggle_icon, toggle_tip, None, &p)
@@ -2754,7 +2773,8 @@ impl QuickPanel {
                 let mode_tone = kit::mode_tone(LAUNCH_MODES.iter().map(|(id, ..)| *id), &mode, &p);
                 let (reasoning_label, reasoning_tip, effort_off) = self.effort_label(cx);
                 // A value is text in the row's colour, capped and truncated.
-                let text = |max: f32, value: String| div().max_w(px(max)).truncate().child(value);
+                let text =
+                    |max: f32, value: String| div().max_w(kit::rpx(max)).truncate().child(value);
                 let mut labels = Vec::new();
                 if several {
                     labels.push(
@@ -2790,13 +2810,7 @@ impl QuickPanel {
                         .tooltip(move |window, cx| {
                             kit::tip_with_stroke(mode_tip.clone(), "tab").build(window, cx)
                         })
-                        .child(
-                            div()
-                                .flex_none()
-                                .size(kit::rpx(6.))
-                                .rounded_full()
-                                .bg(mode_tone),
-                        )
+                        .child(kit::dot(mode_tone).size(kit::rpx(6.)))
                         // As wide as the widest mode's name, so cycling the
                         // mode does not move the labels after it: the other
                         // names are laid out at no height beside the shown one.
@@ -3465,7 +3479,7 @@ const ERROR_ROOM: f32 = 44.;
 pub(super) fn bar_max_lines(display: f32, scale: f32, error: bool) -> usize {
     // The root's border, top and bottom.
     const BORDER: f32 = 2.;
-    let cap = (display * DISPLAY_SHARE).clamp(MIN_HEIGHT, MAX_HEIGHT);
+    let cap = (display * DISPLAY_SHARE).clamp(MIN_HEIGHT * scale, MAX_HEIGHT * scale);
     let error = if error { ERROR_ROOM * scale } else { 0. };
     let room = cap - BORDER - BAR_HEIGHT * scale - error;
     1 + (room / (BAR_LINE * scale)).floor().max(0.) as usize
@@ -3488,13 +3502,13 @@ pub(super) fn fitted_height(
     shown: bool,
     scale: f32,
 ) -> f32 {
-    let cap = (display * DISPLAY_SHARE).clamp(MIN_HEIGHT, MAX_HEIGHT);
+    let cap = (display * DISPLAY_SHARE).clamp(MIN_HEIGHT * scale, MAX_HEIGHT * scale);
     // An overlay is never clipped, even on a small display.
     let floor = floor.min(display * OVERLAY_SHARE);
     let limit = cap.max(floor);
     // What this state is at least tall, and what steps count from.
     let least = if shown {
-        MIN_HEIGHT
+        MIN_HEIGHT * scale
     } else {
         BAR_HEIGHT * scale
     };
@@ -3779,7 +3793,7 @@ pub(super) fn picker_height(layout: PickerLayout, rows: usize, scale: f32) -> f3
     match layout {
         PickerLayout::List => (PICKER_CHROME + rows as f32 * PICKER_ROW) * scale,
         PickerLayout::Grid => {
-            PICKER_CHROME * scale + rows.div_ceil(GRID_COLUMNS) as f32 * (GRID_CARD + GRID_GAP)
+            (PICKER_CHROME + rows.div_ceil(GRID_COLUMNS) as f32 * (GRID_CARD + GRID_GAP)) * scale
         }
     }
 }

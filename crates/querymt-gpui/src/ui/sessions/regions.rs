@@ -293,7 +293,7 @@ impl QmtApp {
             .bg(p.card)
             .child(kit::icon(IconName::Search, 15., p.dim))
             .child(
-                Input::new(&self.sessions.query)
+                kit::input(&self.sessions.query)
                     .appearance(false)
                     .cleanable(true)
                     .flex_1(),
@@ -327,7 +327,7 @@ impl QmtApp {
                     .mb(kit::rpx(-1.))
                     .cursor_pointer()
                     .text_sm()
-                    .border_b_2()
+                    .border_b(kit::rpx(2.))
                     .border_color(if active { p.text } else { transparent_black() })
                     .text_color(if active { p.text } else { p.muted })
                     .when(active, |el| el.font_medium())

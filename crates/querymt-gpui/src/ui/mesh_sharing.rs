@@ -11,9 +11,8 @@
 use std::collections::{HashMap, HashSet};
 
 use gpui_kit::assets::IconName;
-use gpui_kit::component::input::{Input, InputEvent, InputState};
-use gpui_kit::component::switch::Switch;
-use gpui_kit::component::{Disableable as _, Icon, Sizable as _, StyledExt as _, h_flex, v_flex};
+use gpui_kit::component::input::{InputEvent, InputState};
+use gpui_kit::component::{Icon, StyledExt as _, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
@@ -255,7 +254,13 @@ fn usage_meter(quota: Option<&PeerQuota>, p: &Palette) -> Div {
                 .h(kit::rpx(3.))
                 .rounded_full()
                 .bg(p.chip)
-                .child(div().h_full().w(px(64. * share)).rounded_full().bg(tone)),
+                .child(
+                    div()
+                        .h_full()
+                        .w(kit::rpx(64. * share))
+                        .rounded_full()
+                        .bg(tone),
+                ),
         )
 }
 

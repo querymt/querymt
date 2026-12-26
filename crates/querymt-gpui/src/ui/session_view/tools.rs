@@ -675,10 +675,10 @@ pub(super) fn render_diff_card(call: &ToolCall, rc: &RenderCtx) -> Div {
             .w_full()
             .h(height)
             .debug_selector(move || selector)
-            .child(diff_view::PinRem::new(
+            .child(
                 view.element(&rc.p, rc.mono.clone(), rc.mono_px(CODE_PX), true, wrapped)
                     .size_full(),
-            ))
+            )
             // Whether the lines scroll sideways follows the card's width.
             .child(view.width_probe(rc.weak.clone()))
             .into_any_element(),

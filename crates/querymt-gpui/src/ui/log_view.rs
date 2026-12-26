@@ -13,7 +13,7 @@ use std::rc::Rc;
 use std::time::Duration;
 
 use gpui_kit::assets::IconName;
-use gpui_kit::component::input::{Input, InputEvent, InputState};
+use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::component::{Disableable as _, Selectable as _, StyledExt as _, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
@@ -139,6 +139,8 @@ pub(super) struct LogView {
     pretty: HashMap<(u64, u8), SharedString>,
     /// Recorder version the rows were last measured at.
     measured: u64,
+    /// The rem the rows were measured with.
+    rem: Pixels,
     /// Re-renders while debug events are open: the recorder changes without
     /// telling the store.
     _poll: Option<Task<()>>,
@@ -165,6 +167,7 @@ impl LogView {
             built: None,
             pretty: HashMap::new(),
             measured: 0,
+            rem: px(0.),
             _poll: None,
         };
         (view, sub)
@@ -529,6 +532,10 @@ impl QmtApp {
         let p = *palette(cx);
         let events = matches!(scope, LogScope::Events { .. });
         let query = self.log_view.query.read(cx).value().trim().to_lowercase();
+        let rem = window.rem_size();
+        if std::mem::replace(&mut self.log_view.rem, rem) != rem {
+            self.log_view.list.remeasure();
+        }
         let (total, title, subtitle) = self.sync_log_view(&scope, &query, cx);
 
         let header = self.log_header(&scope, title, subtitle, total, cx);
@@ -731,7 +738,7 @@ impl QmtApp {
             .h(kit::rpx(32.))
             .child(kit::icon(IconName::Search, 14., p.dim))
             .child(
-                Input::new(&self.log_view.query)
+                kit::input(&self.log_view.query)
                     .appearance(false)
                     .aria_label(if events {
                         "Search events"

@@ -6,6 +6,7 @@ mod accent;
 mod catalogue;
 mod fonts;
 
+use gpui_kit::base::{Edges, ScrollbarThumbStyle};
 use gpui_kit::component::{Theme, ThemeMode, ThemeRegistry};
 use gpui_kit::{App, Global, Hsla, Rgba, px, rgb, rgba};
 
@@ -227,6 +228,16 @@ fn apply_resolved(
         t.mono_font_size = px(typography.mono_size);
         t.radius = px(8. * scale);
         t.radius_lg = px(12. * scale);
+        // Its width and margins are fixed pixels in the kit.
+        let notification = gpui_kit::component::notification::NotificationSettings::default();
+        let margins = notification.margins;
+        t.notification.width = notification.width * scale;
+        t.notification.margins = Edges {
+            top: margins.top * scale,
+            right: margins.right * scale,
+            bottom: margins.bottom * scale,
+            left: margins.left * scale,
+        };
         t.window_radius = if cfg!(target_os = "linux") {
             px(12.)
         } else {
@@ -301,6 +312,27 @@ fn apply_resolved(
         t.highlight_theme = syntax;
     });
     crate::highlight::install(cx);
+    scale_scrollbars(scale, cx);
+}
+
+/// The kit's scrollbars, whose sizes are fixed pixels, at `scale`. They read
+/// the base theme, which every `Theme::update` writes anew.
+fn scale_scrollbars(scale: f32, cx: &mut App) {
+    if gpui_kit::is_mobile() {
+        return;
+    }
+    let bars = gpui_kit::base::Theme::global(cx).scrollbar.clone();
+    let wide = |s: ScrollbarThumbStyle| s.width(px(8. * scale)).inset(px(4. * scale));
+    let styles = (bars.styles().clone())
+        .track(|s| s.width(px(16. * scale)))
+        .thumb(|s| {
+            s.width(px(6. * scale))
+                .inset(px(4. * scale))
+                .min_length(px(48. * scale))
+        })
+        .thumb_hover(wide)
+        .thumb_active(wide);
+    gpui_kit::base::Theme::global_mut(cx).scrollbar = bars.with_styles(styles);
 }
 
 #[cfg(test)]

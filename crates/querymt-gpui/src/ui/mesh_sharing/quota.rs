@@ -435,7 +435,7 @@ impl QmtApp {
                     .flex_wrap()
                     .child(
                         kit::field_shell(focused, p).w(kit::rpx(120.)).h(kit::rpx(32.)).child(
-                            Input::new(&self.mesh.sharing.amount)
+                            kit::input(&self.mesh.sharing.amount)
                                 .appearance(false)
                                 .aria_label("Limit amount")
                                 .disabled(busy)

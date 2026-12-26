@@ -2,8 +2,8 @@
 //! (desktop `WorktreeSessionDialog`).
 
 use gpui_kit::assets::IconName;
-use gpui_kit::component::input::{Input, InputEvent, InputState};
-use gpui_kit::component::{Disableable as _, StyledExt as _, h_flex, v_flex};
+use gpui_kit::component::input::{InputEvent, InputState};
+use gpui_kit::component::{StyledExt as _, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
@@ -208,7 +208,7 @@ impl QmtApp {
                 .child(div().text_sm().font_medium().child(label))
                 .child(
                     kit::field_shell(focused, &p).h(kit::rpx(34.)).child(
-                        Input::new(input)
+                        kit::input(input)
                             .appearance(false)
                             .aria_label(label)
                             .disabled(pending || disabled)

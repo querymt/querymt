@@ -286,8 +286,7 @@ impl QmtApp {
             div()
                 .debug_selector(|| "machine-show-sessions".into())
                 .child(
-                    Switch::new("sheet-include")
-                        .when(show_remote, |s| s.cursor_pointer())
+                    kit::switch("sheet-include")
                         .checked(included)
                         .small()
                         .disabled(!show_remote)
@@ -381,7 +380,7 @@ impl QmtApp {
         // window); past that the body scrolls between the fixed header and
         // save bar.
         let viewport = window.viewport_size().height;
-        let max_h = viewport.min(px(MODAL_H / 0.92)) * 0.92;
+        let max_h = viewport.min(kit::ui_px(cx, MODAL_H / 0.92)) * 0.92;
         // Its top where a dialog of the full height would start, so it grows
         // downward (choosing Custom) without moving.
         let top = (viewport - max_h) / 2.;

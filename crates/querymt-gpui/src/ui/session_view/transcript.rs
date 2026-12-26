@@ -21,6 +21,8 @@ pub struct Transcript {
     /// Measured height of the floating composer area, so the list can pad
     /// its end and the last message can scroll clear of the composer.
     pub(super) composer_h: Rc<Cell<f32>>,
+    /// The rem the rows were measured with.
+    rem: Pixels,
     /// Previous frame's telemetry sample (only used while export is on).
     pub(super) probe: Rc<RefCell<ScrollProbe>>,
     /// Parsed Markdown of the rows, kept while they are off screen.
@@ -213,6 +215,7 @@ impl Transcript {
             scroll_hooked: false,
             block_scrolls: Rc::default(),
             composer_h: Rc::new(Cell::new(0.)),
+            rem: px(0.),
             probe: Rc::default(),
             md,
         }
@@ -252,6 +255,7 @@ impl Transcript {
             *self.items.borrow_mut() = specs.iter().map(&mut row).collect();
             self.list.reset(specs.len());
             self.requests.clear();
+            self.rem = rc.rem;
             self.sigs = sigs;
             self.keys = keys;
             self.list.set_follow_mode(FollowMode::Tail);
@@ -262,6 +266,12 @@ impl Transcript {
         // them are replaced with one splice. Older history prepended above,
         // or a large work group opening into one row per block, is a single
         // splice, so the list's scroll anchor shifts with it.
+        // Another interface size changes every row: the reader stays at the
+        // same part of the row at the top.
+        let resized = std::mem::replace(&mut self.rem, rc.rem) != rc.rem;
+        if resized {
+            self.list.remeasure();
+        }
         let (old_len, new_len) = (self.keys.len(), keys.len());
         let common = old_len.min(new_len);
         let head = (0..common).take_while(|&i| self.keys[i] == keys[i]).count();
@@ -278,6 +288,9 @@ impl Transcript {
             };
             if self.sigs[old_ix] != sigs[new_ix] {
                 items[old_ix] = row(&specs[new_ix]);
+                if resized {
+                    continue;
+                }
                 // Height changed, not identity: keep the reader's offset
                 // inside a potentially tall row.
                 self.list.remeasure_items(old_ix..old_ix + 1);

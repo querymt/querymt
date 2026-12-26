@@ -277,7 +277,7 @@ impl ModelPicker {
                             })),
                     );
                 let list = if p.popover.a >= 1. {
-                    self.pinned_list(list, p.popover, px(8.), cx)
+                    self.pinned_list(list, p.popover, kit::ui_px(cx, 8.), cx)
                         .into_any_element()
                 } else {
                     list.into_any_element()

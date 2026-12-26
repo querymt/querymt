@@ -14,7 +14,7 @@ use std::ops::Range;
 use std::sync::Arc;
 
 use gpui_kit::assets::IconName;
-use gpui_kit::component::input::{Escape, Input, InputEvent, InputState};
+use gpui_kit::component::input::{Escape, InputEvent, InputState};
 use gpui_kit::component::{Disableable as _, h_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
@@ -723,7 +723,7 @@ impl SessionPane {
                     cx.stop_propagation();
                 }))
                 .child(
-                    Input::new(&bar.input)
+                    kit::input(&bar.input)
                         .appearance(false)
                         .text_color(p.text)
                         .aria_label("Find in session")

@@ -381,7 +381,7 @@ impl QmtApp {
                     .child(
                         h_flex()
                             .gap_2()
-                            .when(flow.needs_code, |el| el.child(Input::new(&self.settings.oauth_code).small().flex_1()))
+                            .when(flow.needs_code, |el| el.child(kit::small_input(&self.settings.oauth_code).flex_1()))
                             .when(!flow.needs_code, |el| el.child(div().flex_1()))
                             .child(kit::button(kit::keyed("oauth-cancel", pkey.clone())).small().label("Cancel").on_click(cx.listener(move |this, _, _, cx| {
                                 this.store.update(cx, |s, cx| s.cancel_oauth(&a, cx))
@@ -634,8 +634,7 @@ impl QmtApp {
                 .border_t_1()
                 .border_color(subtle_border)
                 .child(
-                    Input::new(&self.settings.key_input)
-                        .small()
+                    kit::small_input(&self.settings.key_input)
                         .flex_1()
                         .mask_toggle(),
                 )

@@ -2,6 +2,7 @@
 
 use gpui_kit::assets::IconName;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
+use gpui_kit::component::input::{Input, InputState, Textarea};
 use gpui_kit::component::{
     Disableable as _, Icon, Selectable as _, Sizable as _, StyledExt as _, Theme, h_flex, v_flex,
 };
@@ -40,6 +41,34 @@ pub fn rem_scale(cx: &App) -> f32 {
 /// sizes.
 pub fn ui_px(cx: &App, design: f32) -> Pixels {
     px(design * rem_scale(cx))
+}
+
+/// A text field with the kit's side padding and gap, which are fixed pixels in
+/// the kit, in the interface's unit.
+pub fn input(state: &Entity<InputState>) -> Input {
+    Input::new(state).px(rpx(10.)).gap(rpx(6.))
+}
+
+/// [`input`] in the kit's small size.
+pub fn small_input(state: &Entity<InputState>) -> Input {
+    Input::new(state).small().px(rpx(8.)).gap(rpx(4.))
+}
+
+/// A `Textarea` with the room its padding lacks at a larger interface size:
+/// the kit pads its lines by `(10, 8)` fixed pixels, which no style changes.
+pub fn textarea(input: Textarea, cx: &App) -> Div {
+    let missing = |pad: f32| (ui_px(cx, pad) - px(pad)).max(px(0.));
+    div().w_full().px(missing(10.)).py(missing(8.)).child(input)
+}
+
+/// A kit dialog, `width` wide and padded in the interface's unit. The kit
+/// keeps it inside the window.
+pub fn dialog(
+    dialog: gpui_kit::component::dialog::Dialog,
+    width: f32,
+    cx: &App,
+) -> gpui_kit::component::dialog::Dialog {
+    dialog.width(ui_px(cx, width)).p(rpx(16.))
 }
 
 /// The theme's corner radius (`Theme::radius`), for outlined rows that sit
@@ -846,7 +875,7 @@ impl BadgeSize {
 
 /// A badge in `color`: the text in it over a 19% tint of it on the card fill,
 /// cut out of the control with the palette's `surface`.
-pub fn badged_tone(el: impl IntoElement, text: &str, color: Hsla, p: &Palette) -> Div {
+pub fn badged_tone(el: impl IntoElement, text: &str, color: Hsla, p: &Palette, cx: &App) -> Div {
     badged(
         el,
         badge_tag(
@@ -855,6 +884,7 @@ pub fn badged_tone(el: impl IntoElement, text: &str, color: Hsla, p: &Palette) -
             p.card.blend(color.opacity(0.19)),
             Some(p.surface),
             BadgeSize::TOOLBAR,
+            cx,
         )
         .into_any_element(),
         BadgeSize::TOOLBAR,
@@ -865,7 +895,14 @@ pub fn badged_tone(el: impl IntoElement, text: &str, color: Hsla, p: &Palette) -
 /// colour of the ring that cuts the tag out of the control (the colour the
 /// control sits on); none leaves the tag filled over the control's edge. The
 /// caller may give it an id and handlers.
-pub fn badge_tag(text: &str, fg: Hsla, bg: Hsla, cut_out: Option<Hsla>, size: BadgeSize) -> Div {
+pub fn badge_tag(
+    text: &str,
+    fg: Hsla,
+    bg: Hsla,
+    cut_out: Option<Hsla>,
+    size: BadgeSize,
+    cx: &App,
+) -> Div {
     div()
         .h(rpx(size.height))
         .px(rpx(4.))
@@ -876,7 +913,7 @@ pub fn badge_tag(text: &str, fg: Hsla, bg: Hsla, cut_out: Option<Hsla>, size: Ba
                 color: surface,
                 offset: point(px(0.), px(0.)),
                 blur_radius: px(0.),
-                spread_radius: px(2.),
+                spread_radius: ui_px(cx, 2.),
                 inset: false,
             }])
         })
@@ -1073,9 +1110,8 @@ pub fn card_mask(p: &Palette) -> impl IntoElement {
     corner_mask(12., p.bg)
 }
 
-/// Switch with the pointer cursor, like the app's buttons.
-pub fn switch(id: impl Into<ElementId>) -> gpui_kit::component::switch::Switch {
-    gpui_kit::component::switch::Switch::new(id).cursor_pointer()
+pub fn switch(id: impl Into<ElementId>) -> super::switch::Switch {
+    super::switch::Switch::new(id)
 }
 
 /// Copy-to-clipboard icon button that turns into a check once copied.
@@ -1333,6 +1369,60 @@ pub fn icon_button(
 ) -> Button {
     button(id).ghost().small().icon(name).tooltip(tooltip)
 }
+
+/// `panel` hung from the control it is a child of, joined to the wrapper's
+/// place at `anchor`. A larger interface size leaves less room: there the
+/// panel moves where the window ends, and scrolls in a window smaller than it.
+pub fn hung(panel: impl IntoElement, anchor: Anchor) -> Hung {
+    Hung {
+        panel: panel.into_any_element(),
+        anchor,
+    }
+}
+
+/// See [`hung`].
+#[derive(IntoElement)]
+pub struct Hung {
+    panel: AnyElement,
+    anchor: Anchor,
+}
+
+impl RenderOnce for Hung {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let margin = ui_px(cx, 8.);
+        let room = window.viewport_size();
+        if rem_scale(cx) <= 1. {
+            let place = match self.anchor {
+                Anchor::TopRight => div().top_0().right_0(),
+                Anchor::BottomLeft => div().bottom_0().left_0(),
+                _ => div().top_0().left_0(),
+            };
+            return deferred(place.absolute().child(self.panel)).with_priority(1);
+        }
+        let panel = if room.height < ui_px(cx, SHORT_WINDOW) {
+            div()
+                .id("hung-panel")
+                .max_w(room.width - margin * 2.)
+                .max_h(room.height - margin * 2.)
+                .overflow_scroll()
+                .child(self.panel)
+                .into_any_element()
+        } else {
+            self.panel
+        };
+        deferred(
+            anchored()
+                .anchor(self.anchor)
+                .snap_to_window_with_margin(margin)
+                .child(panel),
+        )
+        .with_priority(1)
+    }
+}
+
+/// A window less tall than this, in design pixels, may not hold what usually
+/// fits: menus and the sidebar scroll in it.
+pub const SHORT_WINDOW: f32 = 520.;
 
 /// Size of a collapsed-sidebar tile.
 pub const RAIL_TILE: f32 = 38.;

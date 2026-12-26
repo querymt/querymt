@@ -42,6 +42,7 @@ mod sidebar;
 mod slash;
 mod smooth_scroll;
 mod start;
+mod switch;
 #[cfg(test)]
 pub(crate) mod test_window;
 mod text_menu;
@@ -803,7 +804,7 @@ impl QmtApp {
                 .bg(p.warn)
                 .tooltip(move |window, cx| kit::wrap_tip(t.clone()).build(window, cx))
         };
-        if store.prefs().sidebar_collapsed {
+        if self.side.folded {
             let badge = match page {
                 Page::Inbox => Some((store.pending_request_count(), p.accent)),
                 Page::Agents => Some((store.connected_ids().len(), p.success)),
@@ -822,7 +823,7 @@ impl QmtApp {
                     .items_center()
                     .justify_center()
                     .rounded_full()
-                    .border_2()
+                    .border(kit::rpx(2.))
                     .border_color(p.bg)
                     .bg(color)
                     .text_size(kit::rpx(10.))
@@ -933,7 +934,10 @@ impl QmtApp {
             .pb_2()
             .child(
                 v_flex()
+                    .id("rail")
                     .size_full()
+                    // Its items keep their size: a short window scrolls them.
+                    .overflow_y_scroll()
                     .items_center()
                     .pt_1()
                     .gap_1p5()
@@ -981,7 +985,14 @@ impl QmtApp {
                         cx,
                     ))
                     .child(separator())
-                    .child(div().flex_1().min_h_0().w_full().flex().child(tiles))
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_h(kit::rpx(kit::RAIL_TILE))
+                            .w_full()
+                            .flex()
+                            .child(tiles),
+                    )
                     .child(separator())
                     .children(update_item)
                     .child(self.nav_item(
@@ -992,7 +1003,10 @@ impl QmtApp {
                         &p,
                         cx,
                     ))
-                    .child(self.collapse_button(true, cx)),
+                    // Folded for want of room, it cannot be expanded.
+                    .when(self.store.read(cx).prefs().sidebar_collapsed, |el| {
+                        el.child(self.collapse_button(true, cx))
+                    }),
             )
             .into_any_element()
     }
@@ -1000,10 +1014,10 @@ impl QmtApp {
     /// Width the sidebar (or the collapsed rail) takes from the window's left
     /// edge, including the hairline after the full sidebar.
     pub(super) fn sidebar_width(&self, cx: &App) -> Pixels {
-        if self.store.read(cx).prefs().sidebar_collapsed {
-            px(RAIL_W)
+        if self.side.folded {
+            kit::ui_px(cx, RAIL_W)
         } else {
-            px(self.side.width + 1.)
+            kit::ui_px(cx, self.side.width) + px(1.)
         }
     }
 
@@ -1011,7 +1025,7 @@ impl QmtApp {
         // The right-click menu floats over everything; it lives here so it
         // shows on every page.
         let menu = self.render_side_menu(cx);
-        let bar = if self.store.read(cx).prefs().sidebar_collapsed {
+        let bar = if self.side.folded {
             self.render_sidebar_rail(window, cx)
         } else {
             self.render_sidebar_full(window, cx)
@@ -1073,8 +1087,11 @@ impl QmtApp {
             .items_stretch()
             .child(
                 v_flex()
-                    .w(px(self.side.width))
+                    .id("sidebar")
+                    .w(kit::rpx(self.side.width))
                     .h_full()
+                    // As the rail.
+                    .overflow_y_scroll()
                     .pl(kit::rpx(9.))
                     .pr_2()
                     .pb_2()
@@ -1145,7 +1162,7 @@ impl QmtApp {
                     ))
                     .child(div().pt_3().child(hairline()))
                     .children(open_header)
-                    .child(sessions_list)
+                    .child(v_flex().flex_1().min_h(kit::rpx(60.)).child(sessions_list))
                     .child(div().pt_1().pb_1().child(hairline()))
                     .children(update_item)
                     .child(
@@ -1277,6 +1294,7 @@ impl Render for QmtApp {
             self.side.drop_target = None;
         }
         self.sync_sidebar_width(window, cx);
+        self.text.page.keep(window.rem_size());
         let body = match self.page {
             Page::Start => self.render_start(cx).into_any_element(),
             Page::Sessions => self.render_sessions(cx).into_any_element(),
@@ -1438,6 +1456,7 @@ impl Render for QmtApp {
                                 .min_w_0()
                                 .h_full()
                                 .overflow_y_scroll()
+                                .track_scroll(&self.text.page.scroll)
                                 .child(body)
                         },
                     )),

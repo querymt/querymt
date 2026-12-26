@@ -5,7 +5,7 @@
 
 use gpui_kit::assets::IconName;
 use gpui_kit::component::clipboard::Clipboard;
-use gpui_kit::component::input::{Input, InputEvent, InputState};
+use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::component::{Sizable as _, StyledExt as _, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
@@ -854,7 +854,7 @@ impl RequestCards {
                     v_flex()
                         .gap_2()
                         .child(list)
-                        .child(Input::new(&input).disabled(locked))
+                        .child(kit::input(&input).disabled(locked))
                         .into_any_element()
                 } else {
                     list.into_any_element()
@@ -862,7 +862,7 @@ impl RequestCards {
             }
             _ => {
                 let input = self.draft_input(req, fix, false, window, cx);
-                Input::new(&input).disabled(locked).into_any_element()
+                kit::input(&input).disabled(locked).into_any_element()
             }
         };
 
@@ -921,12 +921,12 @@ impl RequestCards {
             // The fill is as tall as the card's corners and cut to the bar's
             // height, so the two ends follow the card's rounded top corners.
             let fill = div()
-                .h(px(2. * radius))
+                .h(kit::rpx(2. * radius))
                 .w_full()
                 .bg(colour)
                 .group_hover(group.clone(), move |s| s.bg(hover))
-                .when(i == 0, |el| el.rounded_tl(px(radius)))
-                .when(i + 1 == n, |el| el.rounded_tr(px(radius)));
+                .when(i == 0, |el| el.rounded_tl(kit::rpx(radius)))
+                .when(i + 1 == n, |el| el.rounded_tr(kit::rpx(radius)));
             div()
                 .id(kit::keyed("req-step", format!("{}/{i}", req.key)))
                 .debug_selector(move || format!("request-step:{i}:{}", state.as_str()))
@@ -985,8 +985,8 @@ impl RequestCards {
                 .relative()
                 .w_full()
                 .min_w_0()
-                .p(px(pad))
-                .when(bar.is_some(), |el| el.pt(px(pad + STEP_BAR)))
+                .p(kit::rpx(pad))
+                .when(bar.is_some(), |el| el.pt(kit::rpx(pad + STEP_BAR)))
                 .rounded(kit::rpx(CARD_RADIUS))
                 .map(|el| {
                     if v.flat {

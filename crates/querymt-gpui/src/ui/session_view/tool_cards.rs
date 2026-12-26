@@ -152,6 +152,12 @@ fn highlighted(
     (body, more_lines(key, lines.len(), max, rc))
 }
 
+/// A table cell with the kit's padding and least width, which are fixed
+/// pixels there, in the interface's unit.
+fn padded<E: Styled>(cell: E) -> E {
+    cell.px(kit::rpx(8.)).py(kit::rpx(4.)).min_w(kit::rpx(100.))
+}
+
 /// A description list with one row per `(label, value)`.
 fn labelled(rows: Vec<(SharedString, AnyElement)>) -> DescriptionList {
     DescriptionList::horizontal()
@@ -1328,7 +1334,8 @@ pub(super) fn paths_attached(call: &ToolCall, paths: &PathsView, rc: &RenderCtx)
             .unwrap_or(0)
             .clamp(8, 40);
         let char_w = f32::from(rc.mono_px(CODE_PX)) * 0.62;
-        let cell_w = px(char_w * widest as f32 + f32::from(rc.mono_px(13.)) + 18.);
+        let cell_w =
+            px(char_w * widest as f32 + f32::from(rc.mono_px(13.)) + f32::from(rc.rem) * 1.125);
         let mut ix = 0;
         for group in &groups {
             if left == 0 {
@@ -1995,10 +2002,10 @@ fn workspaces_table(all: &[Workspace], rc: &RenderCtx) -> AnyElement {
     let rows = all.iter().map(|w| {
         let owner = w.owner_session_id.clone();
         TableRow::new()
-            .child(TableCell::new().child(mono_text(w.branch.clone(), rc)))
-            .child(TableCell::new().child(selectable::text(w.lifecycle.clone())))
-            .child(TableCell::new().child(selectable::text(w.project.clone())))
-            .child(TableCell::new().child(match owner {
+            .child(padded(TableCell::new()).child(mono_text(w.branch.clone(), rc)))
+            .child(padded(TableCell::new()).child(selectable::text(w.lifecycle.clone())))
+            .child(padded(TableCell::new()).child(selectable::text(w.project.clone())))
+            .child(padded(TableCell::new()).child(match owner {
                 Some(id) => {
                     let tip = id.clone();
                     div()
@@ -2018,10 +2025,10 @@ fn workspaces_table(all: &[Workspace], rc: &RenderCtx) -> AnyElement {
                 .child(
                     TableHeader::new().child(
                         TableRow::new()
-                            .child(TableHead::new().child("Branch"))
-                            .child(TableHead::new().child("Lifecycle"))
-                            .child(TableHead::new().child("Project"))
-                            .child(TableHead::new().child("Owner")),
+                            .child(padded(TableHead::new()).child("Branch"))
+                            .child(padded(TableHead::new()).child("Lifecycle"))
+                            .child(padded(TableHead::new()).child("Project"))
+                            .child(padded(TableHead::new()).child("Owner")),
                     ),
                 )
                 .child(TableBody::new().children(rows)),

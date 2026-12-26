@@ -5,8 +5,8 @@
 
 use gpui_kit::assets::IconName;
 use gpui_kit::base::{Align, ElementExt as _, Placement, Positioner};
-use gpui_kit::component::input::{Input, InputState};
-use gpui_kit::component::{Sizable as _, h_flex, v_flex};
+use gpui_kit::component::input::InputState;
+use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
@@ -484,8 +484,8 @@ impl QmtApp {
             let positioner = Positioner::side(trigger_bounds)
                 .placement(Placement::Bottom)
                 .align(Align::Start)
-                .offset(px(4.))
-                .margin(px(MENU_MARGIN))
+                .offset(kit::ui_px(cx, 4.))
+                .margin(kit::ui_px(cx, MENU_MARGIN))
                 .on_position({
                     let bounds = self.start.select.menu_bounds.clone();
                     move |pos| bounds.set(pos.bounds)
@@ -517,13 +517,13 @@ impl QmtApp {
     }
 
     /// Row-list height that lets the menu fit on the roomier side of the trigger.
-    fn option_list_max_h(&self, menu: OptionMenu) -> Pixels {
+    fn option_list_max_h(&self, menu: OptionMenu, cx: &App) -> Pixels {
         let trigger = self.start.select.triggers[menu as usize];
         let below = self.start.select.viewport_h - trigger.bottom();
         let above = trigger.top();
         // Search box, paddings, gap, offset, window margin and frame inset.
-        let chrome = px(32. + 8. + 4. + 2. + 4. + MENU_MARGIN + 16.);
-        (below.max(above) - chrome).clamp(px(MIN_LIST_H), px(MAX_LIST_H))
+        let chrome = kit::ui_px(cx, 32. + 8. + 4. + 2. + 4. + MENU_MARGIN + 16.);
+        (below.max(above) - chrome).clamp(kit::ui_px(cx, MIN_LIST_H), kit::ui_px(cx, MAX_LIST_H))
     }
 
     fn render_option_menu(
@@ -647,16 +647,15 @@ impl QmtApp {
                     .border_color(p.border)
                     .child(kit::icon(IconName::Search, 14., p.dim))
                     .child(
-                        Input::new(&self.start.select.query)
+                        kit::small_input(&self.start.select.query)
                             .appearance(false)
-                            .small()
                             .flex_1(),
                     ),
             )
             .child(
                 v_flex()
                     .id(("opt-list", menu as usize))
-                    .max_h(self.option_list_max_h(menu))
+                    .max_h(self.option_list_max_h(menu, cx))
                     .overflow_y_scroll()
                     .track_scroll(&self.start.select.scroll)
                     .children(rows)

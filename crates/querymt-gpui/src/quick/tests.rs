@@ -4711,10 +4711,10 @@ mod placement {
             }
         );
         // macOS keeps the bottom edge: a compact bar comes back on it.
-        let bar = placed(display, visible, position, 64., true);
+        let bar = placed(display, visible, position, (WIDTH, 64.), true);
         assert_eq!(bar, rect(1700., 436., WIDTH, 64.));
         // Windows and X11 keep the top edge.
-        let bar = placed(display, visible, position, 64., false);
+        let bar = placed(display, visible, position, (WIDTH, 64.), false);
         assert_eq!(bar, rect(1700., 300., WIDTH, 64.));
     }
 
@@ -4729,7 +4729,7 @@ mod placement {
         let display = rect(0., 0., 1440., 900.);
         let visible = rect(0., 25., 1440., 875.);
         for bottom_anchored in [true, false] {
-            let b = placed(display, visible, position, 100., bottom_anchored);
+            let b = placed(display, visible, position, (WIDTH, 100.), bottom_anchored);
             assert_eq!(b.right(), visible.right(), "inside on the right");
             assert_eq!(b.bottom(), visible.bottom(), "inside at the bottom");
         }
@@ -4739,7 +4739,7 @@ mod placement {
             top: -40,
             bottom: 10,
         };
-        let b = placed(display, visible, high, 200., true);
+        let b = placed(display, visible, high, (WIDTH, 200.), true);
         assert_eq!((b.left(), b.top()), (visible.left(), visible.top()));
     }
 }

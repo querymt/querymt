@@ -2,7 +2,6 @@
 
 use gpui_kit::assets::IconName;
 use gpui_kit::component::button::ButtonVariants as _;
-use gpui_kit::component::input::Input;
 use gpui_kit::component::{Sizable as _, StyledExt as _, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
@@ -267,7 +266,13 @@ fn preview_palette(theme: ThemeId, accent: Accent) -> Palette {
 /// Miniature app window drawn in `pal`: sidebar, header, text lines and a
 /// composer with the accent dot.
 fn theme_mock(pal: &Palette) -> Div {
-    let bar = |w: f32| div().h(kit::rpx(6.)).w(px(w)).rounded_full().bg(pal.border);
+    let bar = |w: f32| {
+        div()
+            .h(kit::rpx(6.))
+            .w(kit::rpx(w))
+            .rounded_full()
+            .bg(pal.border)
+    };
     // One turn, like the transcript: the user bubble sits right on the accent
     // tint (`Palette::accent_dim`), the assistant reply is plain text lines.
     let user_bubble = h_flex().justify_end().child(
@@ -471,12 +476,14 @@ impl QmtApp {
             .into_any_element(),
             h_flex()
                 .items_start()
+                // The tabs are above the page where it has no room beside them.
+                .flex_wrap()
                 .gap_6()
                 .child(nav)
                 .child(
                     v_flex()
                         .flex_1()
-                        .min_w_0()
+                        .min_w(kit::rpx(330.))
                         .gap_3()
                         .child(
                             h_flex()
@@ -868,7 +875,7 @@ impl QmtApp {
                 .size(kit::rpx(26.))
                 .rounded_full()
                 .p(kit::rpx(3.))
-                .border_2()
+                .border(kit::rpx(2.))
                 .border_color(if selected { color } else { transparent_black() })
                 .cursor_pointer()
                 .tooltip(move |window, cx| kit::wrap_tip("Theme").build(window, cx))
@@ -894,7 +901,7 @@ impl QmtApp {
                         .size(kit::rpx(26.))
                         .rounded_full()
                         .p(kit::rpx(3.))
-                        .border_2()
+                        .border(kit::rpx(2.))
                         .border_color(if selected { color } else { transparent_black() })
                         .cursor_pointer()
                         .tooltip(move |window, cx| kit::wrap_tip(preset.label()).build(window, cx))
@@ -926,7 +933,10 @@ impl QmtApp {
             .child(settings_card(p).child(simple_row(
                 "Accent color",
                 "Theme uses the theme's own accent; a color overrides it. Applies instantly.",
-                swatches,
+                // Little room at a larger size: two lines, so the text has some.
+                swatches.when(kit::rem_scale(cx) > 1. && self.side.room < 1080., |el| {
+                    el.flex_wrap().w(kit::rpx(170.))
+                }),
                 true,
                 p,
             )))

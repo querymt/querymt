@@ -4,8 +4,7 @@
 //! here, apart from the providers.
 
 use gpui_kit::assets::IconName;
-use gpui_kit::component::input::Input;
-use gpui_kit::component::{Sizable as _, StyledExt as _, h_flex, v_flex};
+use gpui_kit::component::{StyledExt as _, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
@@ -65,7 +64,7 @@ pub(super) fn oauth_flow_box(
             h_flex()
                 .gap_2()
                 .when(flow.needs_code, |el| {
-                    el.child(Input::new(oauth_code).small().flex_1())
+                    el.child(kit::small_input(oauth_code).flex_1())
                 })
                 .when(!flow.needs_code, |el| el.child(div().flex_1()))
                 .child(

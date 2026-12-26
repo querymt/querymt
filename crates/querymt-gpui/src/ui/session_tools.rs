@@ -548,10 +548,9 @@ pub(crate) fn open_tools_dialog(
     let view = cx.new(|cx| SessionTools::new(store, key, cx));
     window.open_dialog(cx, {
         let view = view.clone();
-        move |dialog, _, _| {
-            dialog
+        move |dialog, _, cx| {
+            kit::dialog(dialog, 520., cx)
                 .title("Tools")
-                .width(px(520.))
                 .entrance(kit::DIALOG_ENTRANCE)
                 .child(view.clone())
         }

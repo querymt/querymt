@@ -3,7 +3,6 @@
 
 use gpui_kit::assets::IconName;
 use gpui_kit::component::button::ButtonVariants as _;
-use gpui_kit::component::input::Input;
 use gpui_kit::component::{StyledExt as _, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
@@ -631,7 +630,7 @@ impl QmtApp {
                             "Run a local ACP process, or connect to an already-running qmtcode WebSocket server.",
                         )),
                 )
-                .child(field("Agent name", "Shown in the sidebar and session controls.", Input::new(&self.agents.name).into_any_element()))
+                .child(field("Agent name", "Shown in the sidebar and session controls.", kit::input(&self.agents.name).into_any_element()))
                 .child(
                     v_flex()
                         .gap_1()
@@ -676,13 +675,13 @@ impl QmtApp {
                     field(
                         "Server address",
                         "host:port of `qmtcode --acp-ws`. Use wss://host:port for TLS.",
-                        Input::new(&self.agents.address).into_any_element(),
+                        kit::input(&self.agents.address).into_any_element(),
                     )
                 } else {
                     field(
                         "Command line",
                         "Executable and arguments that start the ACP agent over stdio.",
-                        Input::new(&self.agents.command).into_any_element(),
+                        kit::input(&self.agents.command).into_any_element(),
                     )
                 })
                 .when_some(error, |el, err| {
@@ -759,7 +758,12 @@ impl QmtApp {
                 cx.notify();
             }))
             .child(
+                // Larger than the window (a small one at a large interface
+                // size): it keeps inside and scrolls.
                 card.id("modal-card")
+                    .max_w(relative(0.96))
+                    .max_h(relative(0.96))
+                    .overflow_y_scroll()
                     .on_click(|_, _, cx| cx.stop_propagation()),
             )
             .into_any_element()

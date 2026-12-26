@@ -194,7 +194,7 @@ impl QmtApp {
             .border_color(p.border)
             .child(kit::icon(IconName::Search, 15., p.dim))
             .child(
-                Input::new(&self.mesh.sharing.models_query)
+                kit::input(&self.mesh.sharing.models_query)
                     .appearance(false)
                     .flex_1(),
             );

@@ -8,7 +8,7 @@
 
 use gpui_kit::assets::IconName;
 use gpui_kit::component::input::{
-    Enter, Escape, IndentInline, Input, InputEvent, InputState, MoveDown, MoveUp,
+    Enter, Escape, IndentInline, InputEvent, InputState, MoveDown, MoveUp,
 };
 use gpui_kit::component::{StyledExt as _, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
@@ -529,7 +529,7 @@ impl Render for WorkspaceField {
                 el.child(kit::input_colours(&self.input, &p))
             })
             .child(
-                Input::new(&self.input)
+                kit::input(&self.input)
                     .appearance(false)
                     // The palette it is drawn in (the quick panel's is dark
                     // whatever the app theme), not the app theme's.

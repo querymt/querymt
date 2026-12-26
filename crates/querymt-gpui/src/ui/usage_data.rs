@@ -7,7 +7,7 @@
 //! can carry file paths and agent commands).
 
 use gpui_kit::assets::IconName;
-use gpui_kit::component::{Disableable as _, StyledExt as _, h_flex, v_flex};
+use gpui_kit::component::{StyledExt as _, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 

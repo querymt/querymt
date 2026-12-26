@@ -288,11 +288,12 @@ impl QmtApp {
                 cx.stop_propagation();
                 this.cycle_launch_mode(true, cx);
             }))
-            .child(
+            .child(kit::textarea(
                 Textarea::new(&self.start.prompt)
                     .appearance(false)
                     .on_paste(paste_handler(cx)),
-            );
+                cx,
+            ));
         // A film scene clicks the prompt by this id (`find` needs an observed
         // element; see the demo-video skill's making-filmable notes).
         #[cfg(test)]
@@ -329,13 +330,14 @@ impl QmtApp {
             div().id("start-launch").test_support().child(start)
         };
         h_flex()
+            .flex_wrap()
             .gap_2()
             .child(plus)
             .child(model_button)
             .child(self.start_options(v, p, cx))
             .children(mcp_button)
             .child(div().flex_1())
-            .child(start)
+            .child(div().flex_none().ml_auto().child(start))
     }
 
     /// The Options button, naming what is not the default, and its panel.
@@ -386,17 +388,17 @@ impl QmtApp {
                 &v.mode,
                 mode_tone(LAUNCH_MODES.iter().map(|m| m.0), &v.mode, p),
                 p,
+                cx,
             ))
             .when(self.start.options_open, |el| {
+                let panel =
+                    self.render_options_panel(&v.mode, &v.agent_choices, v.agent.as_deref(), p, cx);
                 el.child(
-                    deferred(self.render_options_panel(
-                        &v.mode,
-                        &v.agent_choices,
-                        v.agent.as_deref(),
-                        p,
-                        cx,
-                    ))
-                    .with_priority(1),
+                    div()
+                        .absolute()
+                        .top(kit::rpx(40.))
+                        .left_0()
+                        .child(kit::hung(panel, Anchor::TopLeft)),
                 )
             })
     }

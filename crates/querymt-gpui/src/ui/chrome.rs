@@ -10,11 +10,12 @@ use super::{Page, QmtApp, kit};
 use crate::theme::{Palette, palette};
 use crate::util::workspace_name;
 
-pub const HEADER_HEIGHT: Pixels = px(44.);
+/// Design pixels, like the two below ([`kit::rpx`]).
+pub const HEADER_HEIGHT: f32 = 44.;
 /// Gap between the title bar's columns.
-const HEADER_GAP: Pixels = px(12.);
+const HEADER_GAP: f32 = 12.;
 /// Inset of the title bar's right edge.
-const HEADER_PAD_RIGHT: Pixels = px(8.);
+const HEADER_PAD_RIGHT: f32 = 8.;
 const IS_WEB: bool = cfg!(target_family = "wasm");
 const IS_LINUX: bool = cfg!(target_os = "linux");
 const IS_MACOS: bool = cfg!(target_os = "macos");
@@ -31,8 +32,8 @@ const IS_WINDOWS: bool = cfg!(target_os = "windows");
 /// the left padding alone already reaches further (macOS window buttons over
 /// the collapsed rail), the lead is empty and the right column gets the
 /// difference instead.
-fn session_title_insets(sidebar: Pixels, pad_left: Pixels) -> (Pixels, Pixels) {
-    let lead = sidebar + HEADER_PAD_RIGHT - HEADER_GAP - pad_left;
+fn session_title_insets(sidebar: Pixels, pad_left: Pixels, scale: f32) -> (Pixels, Pixels) {
+    let lead = sidebar + px((HEADER_PAD_RIGHT - HEADER_GAP) * scale) - pad_left;
     (lead.max(px(0.)), (-lead).max(px(0.)))
 }
 
@@ -191,11 +192,12 @@ impl QmtApp {
         let is_session = session_title.is_some();
         let page_title_center = session_title;
         let page_title_left = div().text_sm().text_color(p.muted).child(page_title);
-        let narrow = window.viewport_size().width < px(760.);
+        let narrow = window.viewport_size().width < kit::ui_px(cx, 760.);
         let pad_left = if IS_MACOS && !window.is_fullscreen() {
+            // The system's window buttons keep their size.
             px(80.)
         } else {
-            px(14.)
+            kit::ui_px(cx, 14.)
         };
         // Session: the title group centres over the page area (right of the
         // sidebar), where the transcript column is centred, not over the
@@ -207,10 +209,11 @@ impl QmtApp {
         // the page's. The block keeps that width even when the brand is wider
         // (collapsed rail): the brand overflows into the left spacer, which
         // keeps at least that overflow free, so the title never covers it.
-        let (lead_w, right_extra) = session_title_insets(self.sidebar_width(cx), pad_left);
+        let (lead_w, right_extra) =
+            session_title_insets(self.sidebar_width(cx), pad_left, kit::rem_scale(cx));
         let wordmark = !(is_session && narrow);
         let brand_overflow = if is_session {
-            let mut brand_w = px(22.);
+            let mut brand_w = kit::ui_px(cx, 22.);
             if wordmark {
                 let text = SharedString::from("QueryMT");
                 let run = TextRun {
@@ -238,7 +241,7 @@ impl QmtApp {
         };
 
         let mark_size = 22.;
-        let small_mark = (mark_size * window.scale_factor()).round() <= 32.;
+        let small_mark = (mark_size * kit::rem_scale(cx) * window.scale_factor()).round() <= 32.;
         let mark = div()
             .size(kit::rpx(mark_size))
             .flex_none()
@@ -276,10 +279,10 @@ impl QmtApp {
             .id("app-header")
             .debug_selector(|| "app-header".into())
             .flex_none()
-            .h(HEADER_HEIGHT)
+            .h(kit::rpx(HEADER_HEIGHT))
             .w_full()
-            .gap(HEADER_GAP)
-            .pr(HEADER_PAD_RIGHT)
+            .gap(kit::rpx(HEADER_GAP))
+            .pr(kit::rpx(HEADER_PAD_RIGHT))
             .pl(pad_left)
             // No background here: the root paints a rounded `p.bg` underneath,
             // and GPUI's overflow mask is rectangular, so a square quad flush
@@ -423,9 +426,9 @@ mod tests {
     /// `width` wide: halfway between the left spacer's start and the right
     /// column's end once its extra base width is taken off.
     fn title_centre(sidebar: f32, pad_left: f32, width: f32) -> Pixels {
-        let (lead, extra) = session_title_insets(px(sidebar), px(pad_left));
-        let start = px(pad_left) + lead + HEADER_GAP;
-        let end = px(width) - HEADER_PAD_RIGHT - extra;
+        let (lead, extra) = session_title_insets(px(sidebar), px(pad_left), 1.);
+        let start = px(pad_left) + lead + px(HEADER_GAP);
+        let end = px(width) - px(HEADER_PAD_RIGHT) - extra;
         (start + end) / 2.
     }
 

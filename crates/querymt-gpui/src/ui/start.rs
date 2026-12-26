@@ -412,7 +412,7 @@ pub(super) fn drop_zone<T: AttachmentHost>(
                 .absolute()
                 .inset_0()
                 .rounded(kit::rpx(18.))
-                .border_2()
+                .border(kit::rpx(2.))
                 .border_color(transparent_black())
                 .drag_over::<ExternalPaths>(move |style, _, _, _| {
                     style.bg(tint.opacity(0.35)).border_color(ring)
@@ -830,7 +830,7 @@ impl QmtApp {
             Some(_) => p.dim,
             None => reasoning_color(&level, p),
         };
-        kit::badged_tone(button, &level, color, p).into_any_element()
+        kit::badged_tone(button, &level, color, p, cx).into_any_element()
     }
 
     /// What the model picker applies to: the open session on the Session
@@ -950,9 +950,6 @@ impl QmtApp {
 
         v_flex()
             .id("options-panel")
-            .absolute()
-            .top(kit::rpx(40.))
-            .left_0()
             .w(kit::rpx(340.))
             .p_3()
             .gap_2()
