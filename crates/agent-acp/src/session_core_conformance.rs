@@ -321,16 +321,13 @@ fn replay_stream(events: &[AgentEvent]) -> Vec<SessionInput> {
     .collect()
 }
 
-/// Drops the revisions, and the times: these streams carry no arrival times.
-fn without_revisions_and_times(value: &mut Value) {
+fn without_revisions(value: &mut Value) {
     match value {
         Value::Object(map) => {
-            for key in ["revision", "atMs", "readAtMs", "startedAtMs", "endedAtMs"] {
-                map.remove(key);
-            }
-            map.values_mut().for_each(without_revisions_and_times);
+            map.remove("revision");
+            map.values_mut().for_each(without_revisions);
         }
-        Value::Array(items) => items.iter_mut().for_each(without_revisions_and_times),
+        Value::Array(items) => items.iter_mut().for_each(without_revisions),
         _ => {}
     }
 }
@@ -375,7 +372,7 @@ pub(super) fn comparable(core: &SessionCore) -> Value {
         "title": header.title,
         "cursors": header.cursors,
     });
-    without_revisions_and_times(&mut view);
+    without_revisions(&mut view);
     view
 }
 
@@ -636,59 +633,59 @@ async fn active_time_agrees_live_and_after_a_load() {
     }
 }
 
-/// The times of every message and turn agree between the live stream and a
-/// load, to the second the journal stores: the arrival times are the events'
-/// own here, as on a client with the host's clock.
+/// What a desktop connection gets live never contradicts a load: a runtime
+/// change comes before each run's start, the desktop advertises no cursors,
+/// and its own clock is not the host's.
 #[tokio::test]
-async fn message_times_agree_live_and_after_a_load() {
+async fn live_times_are_those_of_a_load_or_missing() {
+    let capabilities = AcpSessionUpdateCapabilities {
+        cursors: false,
+        ..gpui_capabilities()
+    };
     for (name, spec) in specs() {
         let (sid, windowed, _, stored) = agent_snapshots_with_journal(&journal(spec)).await;
-        let from_snapshot = apply_all(&sid, &[SessionInput::SnapshotLoaded { response: windowed }]);
+        let loaded = apply_all(&sid, &[SessionInput::SnapshotLoaded { response: windowed }]);
         let mut translator = AcpLiveEventTranslator::new();
-        translator.set_capabilities(gpui_capabilities());
+        translator.set_capabilities(capabilities);
         let mut blocked = HashSet::new();
         let mut inputs = Vec::new();
         for event in &stored {
-            let arrived = event.timestamp * 1000 + 400;
-            // An input's lifecycle goes to clients beside the updates.
-            let envelope = EventEnvelope::from(event.clone());
-            if let Some(notification) = crate::shared::input_state_from_event(&envelope) {
-                let value = serde_json::to_value(notification).expect("an input state serializes");
-                inputs.push(SessionInput::InputState {
-                    notification: serde_json::from_value(value).expect("an input state decodes"),
-                    at_ms: arrived,
+            if let AgentEventKind::RunStarted { run_id, .. } = &event.kind {
+                let status = json!({ "phase": "starting", "active_run_id": run_id,
+                    "steerable": true, "pending_steering_count": 0, "queued_input_count": 0,
+                    "run_started_at_ms": event.timestamp * 1000 - 10,
+                    "observation": { "availability": "live" } });
+                inputs.push(SessionInput::RuntimeObserved {
+                    status: serde_json::from_value(status).expect("a runtime status"),
                 });
             }
-            for mut input in forwarded(&mut translator, &live_envelopes(event, &mut blocked)) {
-                if let SessionInput::AcpNotification { at_ms, .. } = &mut input {
-                    *at_ms = arrived;
-                }
-                inputs.push(input);
+            let envelope = EventEnvelope::from(event.clone());
+            if let Some(notification) = crate::shared::input_state_from_event(&envelope) {
+                inputs.push(SessionInput::InputState { notification });
+            }
+            let envelopes = live_envelopes(event, &mut blocked);
+            inputs.extend(forwarded(&mut translator, &envelopes));
+        }
+        let live = apply_all(SESSION, &inputs);
+        assert_eq!(live.turn_ids(), loaded.turn_ids(), "{name}");
+        for id in live.turn_order() {
+            let (Some(now), Some(later)) = (live.turn_ref(id), loaded.turn_ref(id)) else {
+                panic!("{name}: no turn {id}");
+            };
+            assert_eq!(now.run_times(), later.run_times(), "{name} {id}");
+            assert!(later.run_times().is_some_and(|run| run.ended_ms.is_some()));
+            for entry in now.entries() {
+                let (now, later) = (now.message_times(&entry.id), later.message_times(&entry.id));
+                let agree = |now: Option<i64>, later| now.is_none() || now == later;
+                assert!(agree(now.at_ms, later.at_ms), "{name} {}", entry.id);
+                assert_eq!(
+                    now.input.map(|input| (input.input_id, input.queued)),
+                    later.input.map(|input| (input.input_id, input.queued)),
+                    "{name} {}",
+                    entry.id
+                );
             }
         }
-        let from_live = apply_all(SESSION, &inputs);
-        let times = |core: &SessionCore| -> Vec<Value> {
-            core.turns(&core.turn_ids())
-                .iter()
-                .map(|turn| {
-                    let entries: Vec<_> = turn
-                        .entries
-                        .iter()
-                        .map(|entry| json!([entry.id, entry.at_ms, entry.read_at_ms]))
-                        .collect();
-                    json!([turn.id, turn.started_at_ms, turn.ended_at_ms, entries])
-                })
-                .collect()
-        };
-        assert_same_view(
-            &name,
-            &json!(times(&from_live)),
-            &json!(times(&from_snapshot)),
-        );
-        assert!(
-            times(&from_snapshot).iter().all(|turn| turn[2].is_i64()),
-            "{name}: every turn has an end"
-        );
     }
 }
 

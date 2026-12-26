@@ -13,7 +13,7 @@ use std::sync::Arc;
 
 use super::failure::PromptFailure;
 
-use super::{ContentFetch, PendingInput};
+use super::{ContentFetch, PendingInput, Stamp};
 
 /// A client-side note in the transcript. It follows the turn that was last
 /// when it was pushed, so it keeps its place when older pages arrive.
@@ -46,6 +46,9 @@ pub struct Overlay {
     /// Lifecycle states that arrived before the submit response re-keyed the
     /// input: input id → (delivery, state).
     pub input_notes: HashMap<String, (String, String)>,
+    /// When this device sent or first heard of an input, and last heard of a
+    /// message, by id. Shown until the agent says when it happened.
+    pub seen: HashMap<String, i64>,
     /// Why a prompt sent here failed, by its client prompt id: its card
     /// under the prompt. Client-only: a reload shows the plain note.
     pub failures: HashMap<String, Arc<PromptFailure>>,
@@ -95,10 +98,8 @@ impl Overlay {
 
     /// Re-key an input when the agent assigns its own input id.
     pub fn rekey_input(&mut self, from: &str, to: &str) {
-        if from == to {
-            return;
-        }
         if let Some(input) = self.inputs.iter_mut().find(|i| i.input_id == from) {
+            self.seen.extend(input.at.map(|at| (to.to_owned(), at.ms)));
             input.input_id = to.into();
         }
     }
@@ -121,6 +122,10 @@ impl Overlay {
     /// A lifecycle notification: applied at once when this input is known,
     /// otherwise kept until the submit response gives it its agent id.
     pub fn note_input_state(&mut self, input_id: &str, delivery: &str, state: &str) {
+        if matches!(state, "accepted" | "queued") {
+            let now = crate::util::now_ms() as i64;
+            self.seen.entry(input_id.to_owned()).or_insert(now);
+        }
         if self.inputs.iter().any(|i| i.input_id == input_id) {
             self.set_input_state(input_id, delivery, state);
         } else {
@@ -160,13 +165,15 @@ impl Overlay {
         let mut merged: Vec<PendingInput> = core
             .into_iter()
             .map(|mut input| {
-                if let Some(local) = self.inputs.iter().find(|i| i.input_id == input.input_id) {
-                    input.at = input.at.or(local.at);
-                    if input.text.is_empty() && input.attachments == 0 {
-                        input.text.clone_from(&local.text);
-                        input.attachments = local.attachments;
-                    }
+                if let Some(local) = self.inputs.iter().find(|i| i.input_id == input.input_id)
+                    && input.text.is_empty()
+                    && input.attachments == 0
+                {
+                    input.text.clone_from(&local.text);
+                    input.attachments = local.attachments;
                 }
+                let seen = self.seen.get(&input.input_id).copied();
+                input.at = input.at.or(seen.map(Stamp::seen));
                 input
             })
             .collect();

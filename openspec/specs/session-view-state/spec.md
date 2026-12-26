@@ -123,7 +123,7 @@ Splitting the same text into different chunk sizes SHALL produce the same view.
 - **THEN** both views are equal
 
 ### Requirement: Change reports
-Every applied batch SHALL return a change report that lists the ids of added, updated and removed turns, whether the session header changed, and any ignored or rejected inputs. Turns not listed SHALL be unchanged. Turn ids SHALL stay stable for the life of the view. After a load rebuilds the view, a turn with the same id and equal content as before SHALL NOT be reported, unless the load changed its times; it then keeps its revisions.
+Every applied batch SHALL return a change report that lists the ids of added, updated and removed turns, whether the session header changed, and any ignored or rejected inputs. Turns not listed SHALL be unchanged. Turn ids SHALL stay stable for the life of the view. After a load rebuilds the view, a turn with the same id and equal content as before SHALL keep its revisions and SHALL NOT be reported, unless its times changed.
 
 #### Scenario: Streaming chunk reports only the last turn
 - **WHEN** an `agent_message_chunk` extends the last turn of a 500-turn view
@@ -134,7 +134,7 @@ Every applied batch SHALL return a change report that lists the ids of added, up
 - **THEN** every other turn has the same id and equal content before and after the update
 
 ### Requirement: Turn entries with stable identity
-Each turn SHALL hold its content as ordered entries (user message, assistant message, reasoning part, tool call, compaction boundary). Each entry SHALL have an id that is stable for the life of the view and a revision that grows whenever that entry's content changes (its times are not content). A turn's revision SHALL grow whenever any of its entries changes.
+Each turn SHALL hold its content as ordered entries (user message, assistant message, reasoning part, tool call, compaction boundary). Each entry SHALL have an id that is stable for the life of the view and a revision that grows whenever that entry changes. A turn's revision SHALL grow whenever any of its entries changes.
 
 #### Scenario: Streaming chunk changes one entry
 - **WHEN** an `agent_message_chunk` extends the assistant message of a turn that also holds 3 tool calls
@@ -302,24 +302,24 @@ Applying an older-history page SHALL NOT change the session's active time.
 - **WHEN** an older-history page is applied
 - **THEN** the view's active time is unchanged
 
-### Requirement: Times of messages and turns
-The view SHALL hold, in whole seconds as the agent stores them, when each user message was written, when the text of each assistant message was complete, and when each turn started and ended. A user message that waited for the agent (steering, or a queued input that started a run) SHALL also hold when the agent took it. After a load these times SHALL come from the events' timestamps; live, a run's start and end SHALL come from the host's `atMs`, and the other times from the client's clock when the input arrived, so with equal clocks both views agree to within one second. The prompt that opens a run SHALL have the run's start as its time. A time no input carries SHALL be absent, never estimated: replayed notifications, events without a timestamp, and the end of an interrupted run have none.
+### Requirement: Times of runs and messages
+The view SHALL offer, in milliseconds on the host's clock, when each run started and ended and whether it was cancelled, when the host accepted, read or started each message that waited as steering or queued input, and when it stored every other message. The prompt that starts a run SHALL have the run's start. These times SHALL come from the timestamps and acceptance times of journal events, from a load summary's pending inputs, and live from the `atMs` of state updates only. A run's start SHALL be the first the view hears of the run, never a later `running` after a wait. Inputs and runs SHALL be joined by id, so the result does not depend on how the history was paged. A time the host did not say SHALL be absent, never taken from the client's clock or estimated; the end of an interrupted run is absent. The times are not part of the serialized view.
 
-#### Scenario: Live and loaded times agree
-- **WHEN** a session with a steered and a queued message is applied once as its live stream, on a client with the host's clock, and once as a load snapshot
-- **THEN** every message and turn has the same times in both views
+#### Scenario: Runtime change before the start
+- **WHEN** a runtime status names a new active run and the run's first `running` update follows with `atMs` 14:30:10
+- **THEN** the run and its prompt have the time 14:30:10
 
-#### Scenario: Steered message
-- **WHEN** steering accepted at 14:26:00 is applied to the run at 14:28:00
-- **THEN** its message was written at 14:26:00 and read at 14:28:00
+#### Scenario: Live stream, then a load
+- **WHEN** a live session with a steered message is loaded again
+- **THEN** the run's times are unchanged, the message has its acceptance and reading time only after the load, and the turn is reported as updated with its revisions kept
+
+#### Scenario: Acceptance on an older page
+- **WHEN** the newest page holds the run a queued message started and an older page holds its acceptance
+- **THEN** after the older page the message has both times and its turn is reported as updated
 
 #### Scenario: Interrupted run
 - **WHEN** the agent closes a run as `interrupted` a day after it stopped
-- **THEN** the turn has a start and no end
-
-#### Scenario: Replayed updates have no time
-- **WHEN** notifications marked as replayed are applied
-- **THEN** their messages have no time
+- **THEN** the run has a start and no end
 
 ### Requirement: Accounting detail
 The view SHALL hold the session's latest accounting snapshot as the agent sends it (billing scope, known subtotal, complete total, completeness reasons, attempt counts and the active cycle's budget), taken from the load snapshot and from `_meta.querymt.accounting` on usage and session info updates, so a client can explain a cost and not only show it. The cost SHALL be derived from that snapshot. Accounting that covers no model call SHALL leave the snapshot empty, as live.

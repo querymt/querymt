@@ -3,7 +3,7 @@
 
 use super::*;
 use crate::clock::{Clock, took};
-use crate::session::{Finished, ItemTimes, Taken};
+use crate::session::{Finished, ItemTimes, Stamp, Taken};
 
 /// Key of the copied flash of a time: apart from every row's own key, whose
 /// copy button must not flash with it.
@@ -28,7 +28,7 @@ fn quiet(words: impl Into<SharedString>, p: &Palette) -> Div {
 pub(super) fn time_label(
     id: &str,
     (what, words): (&'static str, String),
-    ms: i64,
+    Stamp { ms, seen }: Stamp,
     (clock, copied): (&Clock, Option<&str>),
     (weak, p): (&WeakEntity<SessionPane>, &Palette),
 ) -> Stateful<Div> {
@@ -50,7 +50,8 @@ pub(super) fn time_label(
             el.child(h_flex().absolute().inset_0().justify_center().child(badge))
         })
         .tooltip(move |window, cx| {
-            let value = (!copied).then(|| format!("{what} {}", tip.exact(ms)));
+            let how = if seen { ", seen on this device" } else { "" };
+            let value = (!copied).then(|| format!("{what}{how} {}", tip.exact(ms)));
             copy_tooltip(value, "Click to copy", dim, None).build(window, cx)
         })
         .on_mouse_down(MouseButton::Left, kit::claim_press)
@@ -62,24 +63,36 @@ pub(super) fn time_label(
         })
 }
 
+/// What a time tells, the words shown for it, and the time.
+type Said = (&'static str, String, Stamp);
+
 /// [`time_label`] of a transcript row.
-fn row_time(id: &str, what: &'static str, words: String, ms: i64, rc: &RenderCtx) -> Stateful<Div> {
+fn row_time(id: &str, (what, words, at): Said, rc: &RenderCtx) -> Stateful<Div> {
     let shown = (&rc.clock, rc.copied.as_deref());
-    time_label(id, (what, words), ms, shown, (&rc.weak, &rc.p))
+    time_label(id, (what, words), at, shown, (&rc.weak, &rc.p))
 }
 
-/// What is said of a user message: when it was written and, if it had to
-/// wait, when the agent took it. Each as its tooltip's word, the words shown
-/// and the time.
-fn user_words(times: ItemTimes, clock: &Clock) -> [Option<(&'static str, String, i64)>; 2] {
-    let written = times.at.map(|ms| ("Sent", clock.short(ms), ms));
-    let taken = times.taken.map(|taken| {
-        let (what, word, ms) = match taken {
-            Taken::Read(ms) => ("Read by the agent", "read", ms),
-            Taken::Started(ms) => ("Started by the agent", "started", ms),
+/// The tooltip's word for the time `at` of a user message.
+pub(super) fn sent(at: Stamp) -> &'static str {
+    if at.seen {
+        "Sent"
+    } else {
+        "Received by the agent"
+    }
+}
+
+/// What is said of a user message: when the agent got it and, if it had to
+/// wait, when the agent took it.
+fn user_words(times: ItemTimes, clock: &Clock) -> [Option<Said>; 2] {
+    let written = times.at.map(|at| (sent(at), clock.short(at.ms), at));
+    let taken = times.taken.map(|(how, at)| {
+        let (what, word) = match how {
+            Taken::Read => ("Read by the agent", "read"),
+            Taken::Started => ("Started by the agent", "started"),
         };
-        let words = format!("{word} {}", clock.short_after(times.at, ms));
-        (what, words, ms)
+        let after = times.at.map(|at| at.ms);
+        let words = format!("{word} {}", clock.short_after(after, at.ms));
+        (what, words, at)
     });
     [written, taken]
 }
@@ -87,9 +100,8 @@ fn user_words(times: ItemTimes, clock: &Clock) -> [Option<(&'static str, String,
 /// The times under a user message (`14:26 · read 14:28`).
 pub(super) fn user_times(item: &Item, rc: &RenderCtx) -> Vec<AnyElement> {
     let [written, taken] = user_words(item.times, &rc.clock);
-    let written = written.map(|(what, words, ms)| row_time(&item.key, what, words, ms, rc));
-    let taken = taken
-        .map(|(what, words, ms)| row_time(&format!("{}#taken", item.key), what, words, ms, rc));
+    let written = written.map(|said| row_time(&item.key, said, rc));
+    let taken = taken.map(|said| row_time(&format!("{}#taken", item.key), said, rc));
     let both = written.is_some() && taken.is_some();
     written
         .into_iter()
@@ -102,20 +114,30 @@ pub(super) fn user_times(item: &Item, rc: &RenderCtx) -> Vec<AnyElement> {
 /// Beside the icons under an answer: when it was finished and how long it
 /// took (`Mon 18:52 · 47m`).
 pub(super) fn answer_times(item: &Item, finished: Finished, rc: &RenderCtx) -> Div {
-    let Finished { at, took: length } = finished;
+    let Finished {
+        what,
+        at,
+        took: length,
+    } = finished;
     let id = format!("{}#end", item.key);
+    let said = (
+        what,
+        rc.clock.short(at),
+        Stamp {
+            ms: at,
+            seen: false,
+        },
+    );
     h_flex()
         .flex_none()
         .pl_1()
         .gap_1()
-        .child(row_time(&id, "Finished", rc.clock.short(at), at, rc))
+        .child(row_time(&id, said, rc))
         .when_some(length, |el, ms| {
             el.child(
                 quiet(format!("· {}", took(ms)), &rc.p)
                     .id(SharedString::from(format!("took:{}", item.key)))
-                    .tooltip(|window, cx| {
-                        kit::wrap_tip("How long the answer took").build(window, cx)
-                    }),
+                    .tooltip(|window, cx| kit::wrap_tip("How long the run took").build(window, cx)),
             )
         })
 }
@@ -139,7 +161,11 @@ pub(super) fn hover_time(ix: usize, item: &Item, rc: &RenderCtx) -> Option<Div> 
             .invisible()
             .group_hover(turn_group(ix), |s| s.visible())
             .when(copied, |el| el.visible())
-            .child(row_time(&item.key, "Written", rc.clock.short(at), at, rc))
+            .child(row_time(
+                &item.key,
+                ("Written", rc.clock.short(at.ms), at),
+                rc,
+            ))
     })
 }
 

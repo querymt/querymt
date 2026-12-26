@@ -399,20 +399,21 @@ impl SessionView {
         self.queue_input(input);
     }
 
-    fn update_input(&self, params: &Value) -> Option<SessionInput> {
+    fn update_input(&mut self, params: &Value) -> Option<SessionInput> {
         let replayed = params
             .pointer("/_meta/querymtReplay")
             .and_then(Value::as_bool)
             .unwrap_or(false);
-        // Until a load is answered an agent may replay the conversation:
-        // when it arrives says nothing about when it happened.
-        let replaying = self.loading && !self.hydrating;
-        let at_ms = if replaying { 0. } else { crate::util::now_ms() };
-        let data = json!({
-            "notification": params,
-            "replayed": replayed,
-            "at_ms": at_ms as i64,
-        });
+        let now = crate::util::now_ms() as i64;
+        // Until a load is answered an agent may replay the conversation: its
+        // arrival says nothing about when it happened.
+        let replaying = replayed || (self.loading && !self.hydrating);
+        if let Some(id) = params.pointer("/update/messageId").and_then(Value::as_str)
+            && !replaying
+        {
+            self.proj.overlay.seen.insert(id.to_owned(), now);
+        }
+        let data = json!({ "notification": params, "replayed": replayed, "at_ms": now });
         input("acp_notification", data)
     }
 
@@ -447,8 +448,7 @@ impl SessionView {
     /// `querymt/session/inputState` params: the core's pending inputs, held
     /// for the next flush.
     pub fn queue_input_state(&mut self, params: &Value) {
-        let data = json!({ "notification": params, "at_ms": crate::util::now_ms() as i64 });
-        self.queue_input(input("input_state", data));
+        self.queue_input(input("input_state", json!({ "notification": params })));
     }
 
     /// An `_querymt/session/history` page, raw.

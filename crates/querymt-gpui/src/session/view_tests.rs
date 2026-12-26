@@ -4,6 +4,7 @@
 
 use std::sync::Arc;
 
+use crate::session::{ItemTimes, PendingInput, Stamp, Taken};
 use querymt_agent_session_core::input::SessionInput;
 use serde_json::{Value, json};
 
@@ -1001,13 +1002,218 @@ fn reload_of_a_detached_session_keeps_the_controls() {
     );
 }
 
-/// The last row's times, after a live message of the agent's with `id`.
-fn told(v: &mut SessionView, id: &str) -> super::ItemTimes {
-    v.apply(
-        &json!({ "sessionUpdate": "agent_message_chunk", "messageId": id,
-        "content": { "type": "text", "text": "x" } }),
+/// A host time, `secs` into the test's day.
+fn host(secs: i64) -> Option<Stamp> {
+    Stamp::host(Some(1_790_000_000_000 + secs * 1000))
+}
+
+/// What the desktop's connection brings, all in one flush per call.
+fn arrive(v: &mut SessionView, what: &str, params: Value) {
+    match what {
+        "update" => v.queue_session_update(&json!({ "sessionId": "s1", "update": params })),
+        "state" => v.queue_state_update(&params),
+        "runtime" => v.queue_runtime(&params),
+        _ => {
+            v.queue_input_state(&params);
+            let text = |key: &str| params[key].as_str().unwrap_or_default();
+            v.note_input_state(text("input_id"), text("delivery"), text("state"));
+        }
+    }
+    v.flush();
+}
+
+fn chunk(v: &mut SessionView, kind: &str, id: &str) {
+    let text = json!({ "type": "text", "text": id });
+    arrive(
+        v,
+        "update",
+        json!({ "sessionUpdate": kind, "messageId": id, "content": text }),
     );
-    v.items.last().expect("the message").times
+}
+
+/// A new run as every connection hears of it: the runtime change first.
+fn run_opens(v: &mut SessionView, run: &str, secs: i64) {
+    let at = host(secs).map(|at| at.ms);
+    arrive(
+        v,
+        "runtime",
+        json!({ "phase": "starting", "active_run_id": run,
+        "steerable": true, "pending_steering_count": 0, "queued_input_count": 0,
+        "run_started_at_ms": at, "observation": { "availability": "live" } }),
+    );
+    arrive(
+        v,
+        "state",
+        json!({ "sessionId": "s1", "state": "running", "runId": run, "atMs": at }),
+    );
+}
+
+fn run_closes(v: &mut SessionView, run: &str, reason: &str, secs: i64) {
+    let at = host(secs).map(|at| at.ms);
+    arrive(
+        v,
+        "state",
+        json!({ "sessionId": "s1", "state": "idle", "runId": run,
+        "stopReason": reason, "atMs": at }),
+    );
+}
+
+fn input_is(v: &mut SessionView, id: &str, delivery: &str, state: &str, run: &str) {
+    arrive(
+        v,
+        "input",
+        json!({ "version": 1, "session_id": "s1", "input_id": id,
+        "delivery": delivery, "state": state, "run_id": run }),
+    );
+}
+
+fn times_of(v: &SessionView, key: &str) -> ItemTimes {
+    v.items
+        .iter()
+        .find(|i| i.key == key)
+        .expect("the row")
+        .times
+}
+
+/// `(what, seconds it took)` of every turn that says when it ended.
+fn ends(v: &SessionView) -> Vec<(&'static str, Option<i64>)> {
+    let mut ends: Vec<_> = v.turn_ends().into_iter().collect();
+    ends.sort_by_key(|(ix, _)| *ix);
+    let ended = ends.iter().filter_map(|(_, end)| end.finished);
+    ended
+        .map(|f| (f.what, f.took.map(|ms| ms / 1000)))
+        .collect()
+}
+
+fn loaded(events: Value) -> Value {
+    let scope = json!({ "knownSubtotalUsd": 0.0, "completeTotalUsd": 0.0, "complete": true,
+        "billing": "metered", "reasons": [], "pricedAttempts": 0, "excludedAttempts": 0,
+        "unresolvedAttempts": 0, "incompleteAttempts": 0, "unaccountedGenerations": 0 });
+    let mut events = events;
+    for (seq, event) in events
+        .as_array_mut()
+        .expect("events")
+        .iter_mut()
+        .enumerate()
+    {
+        let (secs, kind, data) = (event[0].as_i64(), event[1].clone(), event[2].clone());
+        let at = host(secs.expect("seconds")).map(|at| at.ms / 1000);
+        *event = json!({ "seq": seq + 1, "session_seq": seq + 1, "session_id": "s1",
+            "origin": "local", "timestamp": at, "kind": { "type": kind, "data": data } });
+    }
+    json!({ "_meta": { "querymt/sessionLoadSnapshot.v1": {
+        "runtimeStatus": { "phase": "idle", "active_run_id": null, "steerable": false,
+            "pending_steering_count": 0, "queued_input_count": 0, "run_started_at_ms": null,
+            "observation": { "availability": "live" } },
+        "audit": { "events": events },
+        "accounting": { "version": 1, "session": scope, "cycle": null },
+    } } })
+}
+
+/// A session another client works in: a hook holds the prompt for 4 s, a
+/// text is stored long after its last piece, a steer is read, a queued
+/// message is cancelled. The runs are the agent's times at once; what the
+/// agent does not say is this device's until the load.
+#[test]
+fn live_times_are_the_agents_or_marked_and_a_load_settles_them() {
+    let mut v = view();
+    run_opens(&mut v, "r1", 10);
+    chunk(&mut v, "user_message_chunk", "u1");
+    chunk(&mut v, "agent_message_chunk", "a1");
+    input_is(&mut v, "i1", "steer", "accepted", "r1");
+    input_is(&mut v, "i2", "queue", "queued", "r1");
+    let waiting: Vec<_> = v
+        .pending_inputs
+        .iter()
+        .map(|i| i.at.map(|at| at.seen))
+        .collect();
+    assert_eq!(waiting, [Some(true), Some(true)]);
+    chunk(&mut v, "user_message_chunk", "u2");
+    input_is(&mut v, "i1", "steer", "applied", "r1");
+    chunk(&mut v, "agent_message_chunk", "a2");
+    run_closes(&mut v, "r1", "end_turn", 121);
+    run_opens(&mut v, "r2", 122);
+    input_is(&mut v, "i2", "queue", "started", "r2");
+    chunk(&mut v, "user_message_chunk", "u3");
+    chunk(&mut v, "agent_message_chunk", "a3");
+    run_closes(&mut v, "r2", "cancelled", 131);
+
+    let untaken = |at| ItemTimes { at, taken: None };
+    assert_eq!(times_of(&v, "user-u1"), untaken(host(10)));
+    assert!(times_of(&v, "assistant-a1").at.is_some_and(|at| at.seen));
+    let steer = times_of(&v, "user-u2");
+    assert!(steer.at.is_some_and(|at| at.seen));
+    assert!(matches!(steer.taken, Some((Taken::Read, at)) if at.seen));
+    let queued = times_of(&v, "user-u3");
+    assert!(queued.at.is_some_and(|at| at.seen));
+    let started = host(122).map(|at| (Taken::Started, at));
+    assert_eq!(queued.taken, started);
+    let ended = [("Run ended", Some(111)), ("Run cancelled", Some(9))];
+    assert_eq!(ends(&v), ended);
+
+    let accepted = |secs| host(secs).map(|at| at.ms);
+    v.load(loaded(json!([
+        [10, "run_started", { "run_id": "r1", "origin": "x" }],
+        [14, "prompt_received", { "content": "u1", "message_id": "u1" }],
+        [30, "assistant_message_stored", { "content": "a1", "message_id": "a1" }],
+        [40, "steering_accepted", { "run_id": "r1", "input_id": "i1", "position": 1,
+            "accepted_at_ms": accepted(40) }],
+        [50, "input_queued", { "input_id": "i2", "position": 1, "accepted_at_ms": accepted(50) }],
+        [100, "prompt_received", { "content": "u2", "message_id": "u2" }],
+        [101, "steering_applied", { "run_id": "r1", "input_id": "i1", "boundary": "step",
+            "latency_ms": 61_000 }],
+        [120, "assistant_message_stored", { "content": "a2", "message_id": "a2" }],
+        [121, "run_completed", { "run_id": "r1", "outcome": "completed" }],
+        [122, "run_started", { "run_id": "r2", "origin": "x" }],
+        [122, "queued_input_started", { "input_id": "i2", "run_id": "r2" }],
+        [123, "prompt_received", { "content": "u3", "message_id": "u3" }],
+        [130, "assistant_message_stored", { "content": "a3", "message_id": "a3" }],
+        [131, "run_completed", { "run_id": "r2", "outcome": "cancelled" }],
+    ])));
+    let read = host(101).map(|at| (Taken::Read, at));
+    assert_eq!(times_of(&v, "user-u1"), untaken(host(10)));
+    assert_eq!(times_of(&v, "assistant-a1"), untaken(host(30)));
+    assert_eq!(
+        times_of(&v, "user-u2"),
+        ItemTimes {
+            at: host(40),
+            taken: read
+        }
+    );
+    assert_eq!(
+        times_of(&v, "user-u3"),
+        ItemTimes {
+            at: host(50),
+            taken: started
+        }
+    );
+    assert_eq!(ends(&v), ended);
+}
+
+/// A text the agent stored before midnight reaches this device after it: the
+/// day it shows is marked as this device's, and right after a load.
+#[test]
+fn a_late_message_moves_to_its_own_day_after_a_load() {
+    use crate::clock::tests::{ms, zone};
+    let midnight = ms("2026-12-16T23:00:00Z");
+    let mut v = view();
+    run_opens(&mut v, "r1", 0);
+    chunk(&mut v, "agent_message_chunk", "a1");
+    // It arrived ten seconds into the new day.
+    v.proj.overlay.seen.insert("a1".into(), midnight + 10_000);
+    chunk(&mut v, "user_message_chunk", "u2");
+    let clock = crate::clock::Clock::at(midnight + 60_000, zone());
+    let words = |v: &SessionView| {
+        let at = times_of(v, "assistant-a1").at.expect("a time");
+        (at.seen, clock.short(at.ms))
+    };
+    assert_eq!(words(&v), (true, "00:00".into()));
+    let before = (midnight - 2_000 - 1_790_000_000_000) / 1000;
+    v.load(loaded(json!([
+        [0, "run_started", { "run_id": "r1", "origin": "x" }],
+        [before, "assistant_message_stored", { "content": "a1", "message_id": "a1" }],
+    ])));
+    assert_eq!(words(&v), (false, "yesterday 23:59".into()));
 }
 
 /// An agent without snapshots replays the conversation while the load is
@@ -1016,72 +1222,38 @@ fn told(v: &mut SessionView, id: &str) -> super::ItemTimes {
 fn a_conversation_replayed_by_a_load_has_no_times() {
     let mut v = view();
     v.loading = true;
-    assert_eq!(told(&mut v, "old").at, None);
+    chunk(&mut v, "agent_message_chunk", "old");
     v.load(json!({}));
     v.loading = false;
-    assert!(told(&mut v, "new").at.is_some());
+    chunk(&mut v, "agent_message_chunk", "new");
+    assert_eq!(times_of(&v, "assistant-old").at, None);
+    assert!(times_of(&v, "assistant-new").at.is_some_and(|at| at.seen));
 }
 
-/// Steered and queued messages: written when they were sent, taken when the
-/// agent says so; the live notices carry no time, the view remembers.
+/// A message sent here keeps the moment it was sent under the agent's id.
 #[test]
-fn waiting_messages_keep_when_they_were_written() {
+fn a_waiting_message_keeps_when_it_was_sent() {
     let mut v = view();
-    let state = |v: &mut SessionView, id: &str, delivery: &str, state: &str, run: &str| {
-        v.queue_input_state(&json!({ "version": 1, "session_id": "s1", "input_id": id,
-            "delivery": delivery, "state": state, "run_id": run }));
-        v.flush();
-    };
-    let user = |v: &mut SessionView, id: &str| {
-        v.apply(
-            &json!({ "sessionUpdate": "user_message_chunk", "messageId": id,
-            "content": { "type": "text", "text": id } }),
-        );
-        v.items.last().expect("the message").clone()
-    };
-    let run = |v: &mut SessionView, state: &str, run: &str, at: i64| {
-        v.state_update(
-            &json!({ "sessionId": "s1", "state": state, "runId": run, "atMs": at * 1000 }),
-        );
-    };
-    run(&mut v, "running", "r1", 1_000);
-    assert_eq!(user(&mut v, "u1").times.at, Some(1_000_000));
-    // Shown while it is sent, before the agent answers.
-    v.add_pending_input(super::PendingInput {
+    run_opens(&mut v, "r1", 10);
+    v.add_pending_input(PendingInput {
         input_id: "mine".into(),
         state: "sending".into(),
-        at: Some(7_000),
+        at: Some(Stamp::seen(7_000)),
         ..Default::default()
     });
-    assert_eq!(v.pending_inputs[0].at, Some(7_000));
-    state(&mut v, "steer", "steer", "accepted", "r1");
-    state(&mut v, "queue", "queue", "queued", "r1");
-    let written: Vec<_> = v.pending_inputs.iter().map(|i| i.at.is_some()).collect();
-    assert_eq!(written, [true, true, true]);
-    let steered = user(&mut v, "u2");
-    state(&mut v, "steer", "steer", "applied", "r1");
-    let taken = |v: &SessionView, key: &str| {
-        let item = v.items.iter().find(|i| i.key == key).expect("the row");
-        assert!(item.times.at.is_some(), "{key}");
-        item.times.taken
-    };
-    let read = steered.times.at.map(super::Taken::Read);
-    assert_eq!(taken(&v, &steered.key), read);
-    run(&mut v, "idle", "r1", 1_060);
-    run(&mut v, "running", "r2", 1_061);
-    state(&mut v, "queue", "queue", "started", "r2");
-    let queued = user(&mut v, "u3");
-    assert!(matches!(
-        taken(&v, &queued.key),
-        Some(super::Taken::Started(_))
-    ));
-    // The answer's end and length come from the host.
-    told(&mut v, "a3");
-    run(&mut v, "idle", "r2", 1_100);
-    let ends = v.turn_ends();
-    let end = ends
-        .values()
-        .filter_map(|end| end.finished)
-        .max_by_key(|f| f.at);
-    assert_eq!(end.map(|f| (f.at, f.took)), Some((1_100_000, Some(39_000))));
+    input_is(&mut v, "i1", "queue", "queued", "r1");
+    v.rekey_input("mine", "i1");
+    assert_eq!(v.pending_inputs.len(), 1);
+    assert_eq!(v.pending_inputs[0].at, Some(Stamp::seen(7_000)));
+}
+
+/// A fork has the messages, not the runs: no end and no length.
+#[test]
+fn a_forked_answer_only_says_when_it_was_written() {
+    let mut v = view();
+    v.load(loaded(json!([
+        [14, "prompt_received", { "content": "u1", "message_id": "u1" }],
+        [30, "assistant_message_stored", { "content": "a1", "message_id": "a1" }],
+    ])));
+    assert_eq!(ends(&v), [("Written", None)]);
 }

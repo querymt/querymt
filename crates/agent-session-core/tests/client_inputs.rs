@@ -153,7 +153,6 @@ fn undo_stack_is_replaced() {
 
 fn input_note(id: &str, state: &str) -> SessionInput {
     SessionInput::InputState {
-        at_ms: 0,
         notification: serde_json::from_value(json!({
             "version": 1, "session_id": "s1", "input_id": id,
             "delivery": "queue", "state": state
@@ -175,7 +174,6 @@ fn input_state_notification_updates_a_pending_input() {
 
 fn queued_at(id: &str, position: u32) -> SessionInput {
     SessionInput::InputState {
-        at_ms: 0,
         notification: serde_json::from_value(json!({
             "version": 1, "session_id": "s1", "input_id": id,
             "delivery": "queue", "state": "queued", "position": position
@@ -193,7 +191,6 @@ fn queued_at(id: &str, position: u32) -> SessionInput {
 fn front_queued_inputs_list_in_queue_order() {
     let mut core = SessionCore::new("s1");
     let steer = SessionInput::InputState {
-        at_ms: 0,
         notification: serde_json::from_value(json!({
             "version": 1, "session_id": "s1", "input_id": "x", "run_id": "r1",
             "delivery": "steer", "state": "accepted", "position": 1

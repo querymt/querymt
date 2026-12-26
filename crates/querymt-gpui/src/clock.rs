@@ -88,8 +88,14 @@ impl Clock {
     }
 }
 
+/// Whether `ms` is a time at all: agents send 0 for one they do not know.
+pub(crate) fn valid(ms: &i64) -> bool {
+    *ms > 0 && Timestamp::from_millisecond(*ms).is_ok()
+}
+
+/// `ms` in `zone`; what is shown was checked with [`valid`].
 fn local(ms: i64, zone: &TimeZone) -> Zoned {
-    let at = Timestamp::from_millisecond(ms).unwrap_or(Timestamp::UNIX_EPOCH);
+    let at = Timestamp::from_millisecond(ms).unwrap_or_default();
     at.to_zoned(zone.clone())
 }
 
