@@ -1377,6 +1377,7 @@ pub fn hung(panel: impl IntoElement, anchor: Anchor) -> Hung {
     Hung {
         panel: panel.into_any_element(),
         anchor,
+        inside: false,
     }
 }
 
@@ -1385,13 +1386,22 @@ pub fn hung(panel: impl IntoElement, anchor: Anchor) -> Hung {
 pub struct Hung {
     panel: AnyElement,
     anchor: Anchor,
+    inside: bool,
+}
+
+impl Hung {
+    /// Kept in the window at every interface size, for a tall panel.
+    pub fn inside(mut self) -> Self {
+        self.inside = true;
+        self
+    }
 }
 
 impl RenderOnce for Hung {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let margin = ui_px(cx, 8.);
         let room = window.viewport_size();
-        if rem_scale(cx) <= 1. {
+        if rem_scale(cx) <= 1. && !self.inside {
             let place = match self.anchor {
                 Anchor::TopRight => div().top_0().right_0(),
                 Anchor::BottomLeft => div().bottom_0().left_0(),

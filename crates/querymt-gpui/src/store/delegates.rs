@@ -3,15 +3,28 @@
 //! delegate of the session's profile uses the next time it starts, and its
 //! reasoning effort (`_querymt/session/delegateModels`,
 //! `_querymt/session/setDelegateModel`).
+//!
+//! The New Session page chooses them before there is a session. Its choices
+//! are kept like a session's routes, one [`DelegateState`] per agent and
+//! profile under a key no session has ([`next_session`]), so those of one
+//! profile never show or go out with another. A start takes them all
+//! ([`AgentsStore::take_launch_choices`]) and gives them back when it fails;
+//! [`route_new_session`] applies them before the first message.
 
 use gpui_kit::*;
 use serde_json::{Value, json};
 
-use super::{AgentsStore, Model, model_key};
+use super::recipes::PickTarget;
+use super::{AgentsStore, DEFAULT_PROFILE, Model, model_key};
+use crate::rpc::{RpcClient, RpcError};
 use crate::session::open::SessionKey;
 
 pub const GET: &str = "querymt/session/delegateModels";
 pub const SET: &str = "querymt/session/setDelegateModel";
+/// The delegates of a profile, without a session.
+const PROFILE_AGENTS: &str = "querymt/profile/agents";
+/// Starts the session part of a [`next_session`] key; no session id has it.
+const NEXT: &str = "\u{0}next\u{0}";
 /// Recent models kept per delegate.
 const RECENT_LIMIT: usize = 5;
 
@@ -53,7 +66,7 @@ impl Route {
 }
 
 /// A delegate of the session's profile.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Assignment {
     pub agent_id: String,
     pub name: String,
@@ -62,6 +75,30 @@ pub struct Assignment {
     pub route: Option<Route>,
     pub default_model: Option<String>,
     pub reasoning: Option<String>,
+}
+
+impl Assignment {
+    /// Something other than the profile's default is chosen.
+    pub(crate) fn chosen(&self) -> bool {
+        self.route.is_some() || self.reasoning.is_some()
+    }
+}
+
+/// The delegates chosen for a session about to start, and the profile they
+/// belong to.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct LaunchRoutes {
+    pub profile: String,
+    pub chosen: Vec<Assignment>,
+}
+
+/// Why the delegates of a new session are not as chosen.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct RouteRefusal {
+    pub delegates: Vec<Assignment>,
+    pub reason: String,
+    /// Another choice may go with the same session.
+    pub session_fits: bool,
 }
 
 /// A saved route for a delegate the profile no longer has.
@@ -126,6 +163,38 @@ impl Routes {
                     })
                 })
                 .collect(),
+        })
+    }
+
+    /// The delegates in `answer` ([`PROFILE_AGENTS`]) of `profile`, with what
+    /// was chosen `before` for those it still has.
+    fn of_profile(profile: &str, answer: &Value, before: Option<&Self>) -> Result<Self, String> {
+        let s = |v: &Value, k: &str| v.get(k).and_then(Value::as_str).map(str::to_owned);
+        if s(answer, "profile_id").as_deref() != Some(profile) {
+            return Err("The agent returned the delegates of another profile.".into());
+        }
+        let agents = answer.get("agents").and_then(Value::as_array);
+        let agents = agents.ok_or("The agent returned unreadable delegates.")?;
+        let assignments = agents.iter().filter_map(|a| {
+            // The session's own agent is no delegate.
+            let agent_id = s(a, "id").filter(|id| id != "primary")?;
+            let (route, reasoning) = before.and_then(|b| b.current(&agent_id)).unzip();
+            Some(Assignment {
+                name: s(a, "name").unwrap_or_else(|| agent_id.clone()),
+                description: s(a, "description").unwrap_or_default(),
+                route: route.flatten().cloned(),
+                default_model: s(a, "configured_default_model_id"),
+                reasoning: reasoning.flatten().map(str::to_owned),
+                agent_id,
+            })
+        });
+        Ok(Self {
+            profile_id: profile.to_owned(),
+            editable: true,
+            // Only a session says so; `route_new_session` checks it there.
+            reasoning_supported: true,
+            assignments: assignments.collect(),
+            ..Self::default()
         })
     }
 
@@ -199,6 +268,90 @@ fn is_conflict(error: &crate::rpc::RpcError) -> bool {
         == Some("delegate_assignment_conflict")
 }
 
+/// Where the choices for the next session with `profile` on `agent` are kept.
+fn next_session(agent: &str, profile: &str) -> SessionKey {
+    SessionKey::new(agent, format!("{NEXT}{profile}"))
+}
+
+/// The profile of a [`next_session`] key; `None` for a session's.
+fn next_profile(key: &SessionKey) -> Option<&str> {
+    key.session.as_str().strip_prefix(NEXT)
+}
+
+/// What the agent says is wrong, without the name of the JSON-RPC error.
+fn error_text(error: &RpcError) -> String {
+    let data = error.raw().and_then(|e| e.get("data"));
+    data.and_then(|d| d.get("message").unwrap_or(d).as_str())
+        .map_or_else(|| error.to_string(), str::to_owned)
+}
+
+/// Make the delegates of the new session `session` those of `wanted`, before
+/// its first message. Its routes are read first: a choice for another profile
+/// or for a delegate that is gone is refused, not dropped, and one that was
+/// taken back since an earlier try is cleared.
+pub(super) async fn route_new_session(
+    rpc: &RpcClient,
+    session: &str,
+    wanted: &LaunchRoutes,
+) -> Result<(), RouteRefusal> {
+    let all = |reason: String| RouteRefusal {
+        delegates: wanted.chosen.clone(),
+        reason,
+        session_fits: false,
+    };
+    let read = rpc.request_detailed(&format!("_{GET}"), json!({ "session_id": session }));
+    let now = read
+        .await
+        .map_err(|e| all(format!("The delegates cannot be set: {}.", error_text(&e))))?;
+    let now = Routes::parse(&now).unwrap_or_default();
+    if now.profile_id != wanted.profile {
+        return Err(all("The session uses another profile.".into()));
+    }
+    let mut refused: Vec<(Assignment, String)> = Vec::new();
+    for choice in &wanted.chosen {
+        if now.current(&choice.agent_id).is_none() {
+            let why = format!("{} is no longer in this profile.", choice.name);
+            refused.push((choice.clone(), why));
+        } else if choice.reasoning.is_some() && !now.reasoning_supported {
+            let why = format!("{} cannot have its own effort on this agent.", choice.name);
+            refused.push((choice.clone(), why));
+        }
+    }
+    for has in &now.assignments {
+        let choice = wanted.chosen.iter().find(|c| c.agent_id == has.agent_id);
+        let want = Assignment {
+            route: choice.and_then(|c| c.route.clone()),
+            reasoning: choice.and_then(|c| c.reasoning.clone()),
+            ..has.clone()
+        };
+        if want == *has || refused.iter().any(|(r, _)| r.agent_id == want.agent_id) {
+            continue;
+        }
+        let change = RouteChange {
+            route: want.route.clone(),
+            reasoning: now.reasoning_supported.then(|| want.reasoning.clone()),
+        };
+        let params = set_params(session, &want.agent_id, &change, None);
+        if let Err(e) = rpc.request_detailed(&format!("_{SET}"), params).await {
+            let what = match &want.route {
+                Some(route) => format!("cannot use {}", route.model_id),
+                None => "cannot be changed".into(),
+            };
+            let why = format!("{} {what}: {}.", want.name, error_text(&e));
+            refused.push((want, why));
+        }
+    }
+    if refused.is_empty() {
+        return Ok(());
+    }
+    let (delegates, reasons): (_, Vec<_>) = refused.into_iter().unzip();
+    Err(RouteRefusal {
+        delegates,
+        reason: reasons.join(" "),
+        session_fits: true,
+    })
+}
+
 fn recent_key(owner: &str, profile: &str, delegate: &str) -> String {
     format!("{owner}\u{0}{profile}\u{0}{delegate}")
 }
@@ -232,8 +385,142 @@ impl AgentsStore {
             .or_default()
     }
 
-    /// Read the delegate routes of the open session `key`.
+    /// Where the delegates of the next session on `agent_id` are chosen.
+    /// `None` when they cannot be: it runs on another machine, or the agent
+    /// does not say who they are.
+    pub(crate) fn launch_delegates_key(&self, agent_id: &str) -> Option<SessionKey> {
+        let rt = self.runtime(agent_id)?;
+        if self.launch.target.is_some()
+            || !rt.supports_method(PROFILE_AGENTS)
+            || !self.supports_delegate_routing(agent_id)
+        {
+            return None;
+        }
+        // Two ways to choose a profile are one profile.
+        let profile = match self.launch_profile(agent_id) {
+            DEFAULT_PROFILE => rt.auth_state.active_profile.as_deref()?,
+            chosen => chosen,
+        };
+        Some(next_session(agent_id, profile))
+    }
+
+    /// What is chosen for the next session on `agent_id`: known at once after
+    /// a change of the profile, its delegates need not be read again first.
+    pub(crate) fn launch_routes(&self, agent_id: &str) -> Option<LaunchRoutes> {
+        let key = self.launch_delegates_key(agent_id)?;
+        let routes = self.delegate_state(&key).and_then(|s| s.routes.as_ref());
+        let rows = routes.map_or(&[][..], |r| &r.assignments);
+        Some(LaunchRoutes {
+            profile: next_profile(&key)?.to_owned(),
+            chosen: rows.iter().filter(|a| a.chosen()).cloned().collect(),
+        })
+    }
+
+    /// Take the choices for the next session, those of every profile: they
+    /// were for the draft that starts now.
+    pub(crate) fn take_launch_choices(&mut self) -> Vec<(SessionKey, Assignment)> {
+        let mut taken = Vec::new();
+        for (agent, rt) in &mut self.runtime {
+            for (session, state) in &mut rt.delegates {
+                let key = SessionKey::new(agent, session);
+                if next_profile(&key).is_none() {
+                    continue;
+                }
+                let rows = state.routes.iter_mut().flat_map(|r| &mut r.assignments);
+                for row in rows.filter(|a| a.chosen()) {
+                    taken.push((key.clone(), row.clone()));
+                    (row.route, row.reasoning) = (None, None);
+                }
+            }
+        }
+        taken
+    }
+
+    /// The start failed: the choices it took are there again, except where
+    /// another was made since.
+    pub(crate) fn give_back_launch_choices(&mut self, taken: Vec<(SessionKey, Assignment)>) {
+        for (key, choice) in taken {
+            let state = self.delegate_state_mut(key.agent.as_str(), key.session.as_str());
+            let rows = state.routes.iter_mut().flat_map(|r| &mut r.assignments);
+            for row in rows.filter(|a| a.agent_id == choice.agent_id && !a.chosen()) {
+                (row.route, row.reasoning) = (choice.route.clone(), choice.reasoning.clone());
+            }
+        }
+    }
+
+    /// A session started with `routes`: their models are recent ones now.
+    pub(super) fn remember_launch_routes(&mut self, agent: &str, routes: Option<&LaunchRoutes>) {
+        let Some(routes) = routes else { return };
+        for a in &routes.chosen {
+            if let Some(route) = &a.route {
+                self.remember_delegate_model(agent, &routes.profile, &a.agent_id, &route.key());
+            }
+        }
+    }
+
+    /// The session started: a recipe still downloading is not chosen for a
+    /// delegate of the one after it.
+    pub(crate) fn forget_launch_picks(&mut self) {
+        for rt in self.runtime.values_mut() {
+            rt.models_state.recipes.pending.take_if(
+                |p| matches!(&p.target, PickTarget::Delegate { owner, .. } if next_profile(owner).is_some()),
+            );
+        }
+    }
+
+    /// Read the delegates of the profile the next session on `agent_id` uses.
+    pub(crate) fn refresh_launch_delegates(&mut self, agent_id: &str, cx: &mut Context<Self>) {
+        if let Some(key) = self.launch_delegates_key(agent_id) {
+            self.refresh_delegates(&key, cx);
+        }
+    }
+
+    /// Read the delegates of `profile`; what is chosen for them stays. The
+    /// answer changes this profile's list only, however late it comes.
+    fn read_profile_delegates(
+        &mut self,
+        key: &SessionKey,
+        profile: String,
+        cx: &mut Context<Self>,
+    ) {
+        let (agent, session) = (key.agent.to_string(), key.session.to_string());
+        let rt = self.runtime(&agent);
+        let Some(rpc) = rt.and_then(|rt| rt.connection.rpc.clone()) else {
+            return;
+        };
+        let state = self.delegate_state_mut(&agent, &session);
+        state.generation += 1;
+        state.loading = true;
+        let generation = state.generation;
+        cx.notify();
+        let request = rpc.request(
+            &format!("_{PROFILE_AGENTS}"),
+            json!({ "profile_id": profile }),
+        );
+        cx.spawn(async move |this, cx| {
+            let result = request.await;
+            let _ = this.update(cx, |s, cx| {
+                let state = s.delegate_state_mut(&agent, &session);
+                if state.generation != generation {
+                    return;
+                }
+                state.loading = false;
+                let before = state.routes.as_ref();
+                match result.and_then(|v| Routes::of_profile(&profile, &v, before)) {
+                    Ok(routes) => (state.routes, state.error) = (Some(routes), None),
+                    Err(error) => state.error = Some(error),
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    /// Read the delegate routes of `key`: an open session, or the next one.
     pub fn refresh_delegates(&mut self, key: &SessionKey, cx: &mut Context<Self>) {
+        if let Some(profile) = next_profile(key) {
+            return self.read_profile_delegates(key, profile.to_owned(), cx);
+        }
         if !self
             .with_session(key, cx, |v| !v.loading)
             .is_some_and(|loaded| loaded)
@@ -289,7 +576,8 @@ impl AgentsStore {
         .detach();
     }
 
-    /// Route `delegate` of the session `key`. Unchanged choices are not sent.
+    /// Route `delegate` of the session `key`. Unchanged choices are not sent;
+    /// one for the next session is kept until it starts.
     pub fn set_delegate_route(
         &mut self,
         key: &SessionKey,
@@ -310,6 +598,15 @@ impl AgentsStore {
             return;
         };
         if state.pending.is_some() || (change.reasoning.is_some() && !routes.reasoning_supported) {
+            return;
+        }
+        if next_profile(&key).is_some() {
+            let mut rows = state.routes.iter_mut().flat_map(|r| &mut r.assignments);
+            if let Some(row) = rows.find(|a| a.agent_id == delegate) {
+                row.route = change.route;
+                row.reasoning = change.reasoning.unwrap_or_else(|| row.reasoning.take());
+            }
+            cx.notify();
             return;
         }
         let (route, reasoning) = routes.current(delegate).unwrap_or((None, None));
@@ -376,6 +673,23 @@ impl AgentsStore {
     pub fn set_delegate_routes_for_test(&mut self, key: &SessionKey, v: &Value) {
         self.delegate_state_mut(key.agent.as_str(), key.session.as_str())
             .routes = Routes::parse(v);
+    }
+
+    /// The agent `agent` offers the profile `profile`, the active one, and
+    /// `answer` ([`PROFILE_AGENTS`]) lists its delegates.
+    #[cfg(test)]
+    pub fn set_launch_delegates_for_test(&mut self, agent: &str, profile: &str, answer: &Value) {
+        let rt = self.runtime.entry(agent.to_owned()).or_default();
+        rt.connection.capabilities = Some(json!({ "methods": [GET, SET, PROFILE_AGENTS] }));
+        rt.auth_state.active_profile = Some(profile.to_owned());
+        rt.auth_state.profiles = vec![super::Profile {
+            id: profile.to_owned(),
+            name: profile.to_owned(),
+            description: String::new(),
+        }];
+        let key = next_session(agent, profile);
+        let routes = Routes::of_profile(profile, answer, None).expect("readable");
+        self.delegate_state_mut(agent, key.session.as_str()).routes = Some(routes);
     }
 
     pub fn dismiss_delegate_conflict(&mut self, key: &SessionKey, cx: &mut Context<Self>) {

@@ -483,6 +483,8 @@ fn launch_request(agent: &str, cwd: &str, prompt: &str) -> super::launch::Launch
         reasoning: None,
         mode: None,
         mcp: Vec::new(),
+        delegates: None,
+        prepared: None,
     }
 }
 
@@ -2907,5 +2909,233 @@ mod detached {
             1,
             "30 s later"
         );
+    }
+}
+
+/// Delegates chosen on the New Session page, before there is a session.
+mod launch_delegates {
+    use super::super::delegates::{Route, RouteChange};
+    use super::super::launch::{LaunchError, LaunchRequest, Prepared};
+    use super::*;
+
+    const LIST: &str = "_querymt/profile/agents";
+    const READ: &str = "_querymt/session/delegateModels";
+    const SET: &str = "_querymt/session/setDelegateModel";
+
+    /// What the agent answers to [`LIST`].
+    fn listed(profile: &str, delegates: &[&str]) -> Value {
+        let ids = std::iter::once(&"primary").chain(delegates);
+        let agents: Vec<Value> = ids.map(|id| json!({ "id": id, "name": id })).collect();
+        json!({ "profile_id": profile, "agents": agents })
+    }
+
+    /// What the agent answers to [`READ`]; `coder` runs on `model`.
+    fn routes(profile: &str, model: Option<&str>) -> Value {
+        let model = model.map(|m| json!({ "model_id": m }));
+        json!({ "session_id": "s-a", "profile_id": profile, "reasoning_effort_supported": true,
+            "assignments": [{ "agent_id": "coder", "model": model }, { "agent_id": "tester" }] })
+    }
+
+    /// An agent with the profiles `alpha`, the active one, and `beta`, which
+    /// both have a `coder`.
+    fn agent(cx: &mut TestAppContext) -> Agent {
+        let agent = Agent::new(cx);
+        agent.store.update(cx, |s, _| {
+            let alpha = listed("alpha", &["coder", "tester"]);
+            s.set_launch_delegates_for_test("test-agent", "alpha", &alpha);
+            s.runtime_mut_for_test("test-agent").auth_state.profiles = ["alpha", "beta"]
+                .map(|id| super::super::Profile {
+                    id: id.into(),
+                    name: id.into(),
+                    description: String::new(),
+                })
+                .into();
+        });
+        agent
+    }
+
+    fn choose(cx: &mut TestAppContext, agent: &Agent, delegate: &str, model: Option<&str>) {
+        let route = model.map(|m| Route {
+            model_id: m.into(),
+            node_id: None,
+        });
+        let change = RouteChange {
+            route,
+            reasoning: None,
+        };
+        agent.store.update(cx, |s, cx| {
+            let key = s.launch_delegates_key("test-agent").expect("a profile");
+            s.set_delegate_route(&key, delegate, change, cx)
+        });
+    }
+
+    fn profile(cx: &mut TestAppContext, agent: &Agent, id: &str) -> Vec<Value> {
+        agent
+            .store
+            .update(cx, |s, cx| s.set_launch_profile("test-agent", id, cx));
+        agent.sent(cx)
+    }
+
+    /// The model `coder` goes out with; `None`: nothing goes out.
+    fn coder(cx: &mut TestAppContext, agent: &Agent) -> Option<String> {
+        let routes = agent
+            .store
+            .read_with(cx, |s, _| s.launch_routes("test-agent"))?;
+        let coder = routes.chosen.iter().find(|a| a.agent_id == "coder")?;
+        coder.route.as_ref().map(|r| r.model_id.clone())
+    }
+
+    /// Two profiles share a role: each keeps its own choice, whatever answer
+    /// comes when, and a machine of the mesh gets none.
+    #[gpui_kit::test]
+    fn choices_stay_with_their_profile_and_machine(cx: &mut TestAppContext) {
+        let agent = agent(cx);
+        choose(cx, &agent, "coder", Some("m-alpha"));
+        let beta = profile(cx, &agent, "beta");
+        assert_eq!(beta[0]["method"], LIST);
+        assert_eq!(coder(cx, &agent), None, "beta's coder is another one");
+        // Back before beta answered: alpha's choice is there without waiting.
+        let alpha = profile(cx, &agent, "alpha");
+        assert_eq!(coder(cx, &agent).as_deref(), Some("m-alpha"));
+        agent.reply(cx, &beta[0], listed("beta", &["coder"]));
+        assert_eq!(coder(cx, &agent).as_deref(), Some("m-alpha"));
+
+        // The answer for alpha comes while beta is shown, then for a peer.
+        profile(cx, &agent, "beta");
+        choose(cx, &agent, "coder", Some("m-beta"));
+        agent.reply(cx, &alpha[0], listed("alpha", &["coder"]));
+        assert_eq!(coder(cx, &agent).as_deref(), Some("m-beta"));
+        let target = |cx: &mut TestAppContext, node: Option<&str>| {
+            let node = node.map(str::to_owned);
+            agent
+                .store
+                .update(cx, |s, cx| s.set_launch_target("test-agent", node, cx));
+            agent.sent(cx)
+        };
+        let sent = target(cx, Some("peer"));
+        assert!(sent.iter().all(|r| r["method"] != LIST), "{sent:?}");
+        assert_eq!(coder(cx, &agent), None);
+        let beta = target(cx, None);
+        assert_eq!(coder(cx, &agent).as_deref(), Some("m-beta"));
+
+        // The role is gone from the profile, and the choice with it.
+        agent.reply(cx, beta.last().unwrap(), listed("beta", &["writer"]));
+        assert_eq!(coder(cx, &agent), None);
+        // "Default profile" is alpha.
+        profile(cx, &agent, super::super::DEFAULT_PROFILE);
+        assert_eq!(coder(cx, &agent).as_deref(), Some("m-alpha"));
+    }
+
+    fn start(cx: &mut TestAppContext, agent: &Agent, prepared: Option<Prepared>) -> Launch {
+        let delegates = agent
+            .store
+            .read_with(cx, |s, _| s.launch_routes("test-agent"));
+        let request = LaunchRequest {
+            delegates,
+            prepared,
+            ..launch_request("test-agent", "/a", "hi")
+        };
+        launch(cx, agent, request)
+    }
+
+    /// The one request sent, which has to be `method`.
+    fn only(cx: &mut TestAppContext, agent: &Agent, method: &str) -> Value {
+        let mut sent = agent.sent(cx);
+        let got: Vec<&Value> = sent.iter().map(|r| &r["method"]).collect();
+        assert_eq!(got, [&json!(method)]);
+        sent.remove(0)
+    }
+
+    fn refuse(cx: &mut TestAppContext, agent: &Agent, request: &Value) {
+        let error = json!({ "code": -32602, "message": "Invalid params",
+            "data": { "message": "unknown model" } });
+        agent
+            .rpc
+            .handle(&json!({ "id": request["id"], "error": error }).to_string());
+        cx.run_until_parked();
+    }
+
+    fn refused(launched: Launch) -> super::super::launch::RefusedLaunch {
+        match futures::FutureExt::now_or_never(launched).expect("finished") {
+            Err(LaunchError::Refused(refused)) => *refused,
+            Err(other) => panic!("{other}"),
+            Ok(_) => panic!("started"),
+        }
+    }
+
+    /// The first message waits until the delegates are set. When one is
+    /// refused nothing is sent, and the next try goes on with that session:
+    /// what was set and then taken back is cleared there.
+    #[gpui_kit::test]
+    fn the_first_message_waits_for_the_delegates(cx: &mut TestAppContext) {
+        let agent = agent(cx);
+        choose(cx, &agent, "coder", Some("m-one"));
+        choose(cx, &agent, "tester", Some("gone"));
+        let first = start(cx, &agent, None);
+        let new = only(cx, &agent, "session/new");
+        agent.reply(cx, &new, json!({ "sessionId": "s-a" }));
+        let read = only(cx, &agent, READ);
+        agent.reply(cx, &read, routes("alpha", None));
+        let set = only(cx, &agent, SET);
+        assert_eq!(set["params"]["agent_id"], "coder");
+        assert_eq!(set["params"]["model_id"], "m-one");
+        agent.reply(cx, &set, json!({}));
+        let set = only(cx, &agent, SET);
+        refuse(cx, &agent, &set);
+        assert!(
+            agent.sent(cx).is_empty(),
+            "no message without the delegates"
+        );
+        let refused = refused(first);
+        assert_eq!(refused.refusal.delegates[0].agent_id, "tester");
+        assert!(refused.refusal.reason.contains("unknown model"));
+
+        choose(cx, &agent, "coder", None);
+        choose(cx, &agent, "tester", None);
+        let second = start(cx, &agent, refused.prepared);
+        let read = only(cx, &agent, READ);
+        agent.reply(cx, &read, routes("alpha", Some("m-one")));
+        let set = only(cx, &agent, SET);
+        assert_eq!(set["params"]["agent_id"], "coder");
+        assert_eq!(set["params"]["model_id"], Value::Null);
+        agent.reply(cx, &set, json!({}));
+        let sent = agent.sent(cx);
+        let prompts = sent.iter().filter(|r| r["method"] == "session/prompt");
+        assert_eq!(prompts.count(), 1);
+        assert!(matches!(
+            futures::FutureExt::now_or_never(second),
+            Some(Ok(_))
+        ));
+    }
+
+    /// A choice never goes to a session of another profile, though it has the
+    /// same role, nor to a role the profile lost. Without choices nothing is
+    /// read, so the start does not wait for the profile.
+    #[gpui_kit::test]
+    fn a_choice_that_does_not_fit_is_refused(cx: &mut TestAppContext) {
+        let agent = agent(cx);
+        choose(cx, &agent, "coder", Some("m-one"));
+        // The same session is tried again only where another choice can help.
+        for (answer, again) in [
+            (routes("beta", None), false),
+            (
+                json!({ "session_id": "s-a", "profile_id": "alpha", "assignments": [] }),
+                true,
+            ),
+        ] {
+            let launched = start(cx, &agent, None);
+            let new = only(cx, &agent, "session/new");
+            agent.reply(cx, &new, json!({ "sessionId": "s-a" }));
+            let read = only(cx, &agent, READ);
+            agent.reply(cx, &read, answer);
+            assert!(agent.sent(cx).is_empty());
+            assert_eq!(refused(launched).prepared.is_some(), again);
+        }
+        choose(cx, &agent, "coder", None);
+        let _launched = start(cx, &agent, None);
+        let new = only(cx, &agent, "session/new");
+        agent.reply(cx, &new, json!({ "sessionId": "s-a" }));
+        let sent = agent.sent(cx);
+        assert_eq!(sent[0]["method"], "session/prompt", "{sent:?}");
     }
 }
