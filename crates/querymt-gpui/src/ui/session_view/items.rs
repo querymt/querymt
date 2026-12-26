@@ -256,12 +256,11 @@ pub(super) fn render_expansion(item_key: &str, expansion: &str, rc: &RenderCtx) 
         .into_any_element()
 }
 
-/// Beside the toggle of a reply's agent-message header, open or not.
+/// Beside the toggle of an agent-message header, open or not.
 const HEADER_LABEL: &str = "Front matter attached";
 
 /// The button that shows and hides a message's front matter (developer mode).
-pub(super) fn front_matter_toggle(item_key: &str, open: bool, rc: &RenderCtx) -> Button {
-    let (weak, key) = (rc.weak.clone(), front_matter_key(item_key));
+fn front_matter_toggle(item_key: &str, open: bool) -> Button {
     let label = if open {
         "Hide metadata"
     } else {
@@ -274,7 +273,34 @@ pub(super) fn front_matter_toggle(item_key: &str, open: bool, rc: &RenderCtx) ->
     )
     .xsmall()
     .selected(open)
-    .on_click(move |_, _, cx| toggle_expanded(&weak, key.clone(), cx))
+}
+
+/// [`front_matter_toggle`] of an agent-message header, which says in words
+/// what it opens: `header_block`.
+pub(super) fn header_toggle(item_key: &str, open: bool, p: &Palette) -> Button {
+    front_matter_toggle(item_key, open)
+        .accessibility_label(HEADER_LABEL)
+        .aria_expanded(open)
+        .child(
+            div()
+                .debug_selector(|| "reply-header-label".into())
+                .text_color(p.dim)
+                .child(HEADER_LABEL),
+        )
+}
+
+/// An agent-message header under its toggle. Find does not count it, so it
+/// is not highlighted there either.
+pub(super) fn header_block(
+    item_key: &str,
+    front: &crate::util::FrontMatter,
+    md: &md::Kept,
+    p: &Palette,
+) -> Div {
+    div()
+        .min_w_0()
+        .text_sm()
+        .child(front_matter_yaml(item_key, front, md, p).unsearched())
 }
 
 /// Front matter of a message as highlighted YAML, with its own copy
@@ -295,21 +321,26 @@ pub(super) fn render_front_matter(
                 .text_color(rc.p.dim)
                 .child("Message metadata"),
         )
-        .child(front_matter_block(item_key, front, rc))
+        .child(
+            div()
+                .min_w_0()
+                .text_sm()
+                .child(front_matter_yaml(item_key, front, &rc.md, &rc.p)),
+        )
         .into_any_element()
 }
 
-/// The YAML itself. A reply shows it under its labelled toggle, without a
-/// second heading.
-fn front_matter_block(item_key: &str, front: &crate::util::FrontMatter, rc: &RenderCtx) -> Div {
+fn front_matter_yaml(
+    item_key: &str,
+    front: &crate::util::FrontMatter,
+    md: &md::Kept,
+    p: &Palette,
+) -> md::KeptMarkdown {
     // A fenced YAML block in the transcript's Markdown: the native code
     // block gives selection, highlighting and the header copy button, as
     // in replies. The fence outruns any backtick run in the YAML.
     let source = fenced("yaml", front.yaml.trim_end());
-    div()
-        .min_w_0()
-        .text_sm()
-        .child(rc.md.markdown(format!("ufm-md-{item_key}"), source, &rc.p))
+    md.markdown(format!("ufm-md-{item_key}"), source, p)
 }
 
 /// `code` as a Markdown fenced block whose fence outruns any backtick run
@@ -741,7 +772,11 @@ fn render_user_message(
                     )
                 })
                 .when(front.is_some(), |el| {
-                    el.child(front_matter_toggle(&item.key, fm_open, rc))
+                    let (weak, key) = (rc.weak.clone(), front_matter_key(&item.key));
+                    el.child(
+                        front_matter_toggle(&item.key, fm_open)
+                            .on_click(move |_, _, cx| toggle_expanded(&weak, key.clone(), cx)),
+                    )
                 })
                 .child(
                     kit::icon_button(
@@ -876,23 +911,17 @@ pub(super) fn agent_message(
     prose(v_flex().w_full().px_1(), rc.density)
         .when(rc.density.hover_actions(), |el| el.group(turn_group(ix)))
         .when_some(front, |el, front| {
-            let open = rc.expanded.contains(&front_matter_key(&item.key));
+            let (weak, key) = (rc.weak.clone(), front_matter_key(&item.key));
+            let open = rc.expanded.contains(&key);
             el.gap_1p5()
                 .child(
                     h_flex().child(
-                        front_matter_toggle(&item.key, open, rc)
-                            .accessibility_label(HEADER_LABEL)
-                            .aria_expanded(open)
-                            .child(
-                                div()
-                                    .debug_selector(|| "reply-header-label".into())
-                                    .text_color(rc.p.dim)
-                                    .child(HEADER_LABEL),
-                            ),
+                        header_toggle(&item.key, open, &rc.p)
+                            .on_click(move |_, _, cx| toggle_expanded(&weak, key.clone(), cx)),
                     ),
                 )
                 .when(open, |el| {
-                    el.child(front_matter_block(&item.key, &front, rc))
+                    el.child(header_block(&item.key, &front, &rc.md, &rc.p))
                 })
         })
         .child(

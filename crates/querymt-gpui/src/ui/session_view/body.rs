@@ -448,7 +448,9 @@ impl SessionPane {
 
     /// The panel under the waiting bubble: each message waiting to be sent, and
     /// the way to remove a queued one, and (`can_withdraw`) to withdraw
-    /// steering the run accepted and has not applied yet.
+    /// steering the run accepted and has not applied yet. An agent-message
+    /// header is left out of the text and of Copy; in developer mode a toggle
+    /// over the text shows it.
     fn waiting_panel(
         &self,
         pending_inputs: &[crate::session::PendingInput],
@@ -458,6 +460,7 @@ impl SessionPane {
         cx: &mut Context<Self>,
     ) -> Option<Stateful<Div>> {
         (waiting_open && !pending_inputs.is_empty()).then(|| {
+            let developer = self.store.read(cx).prefs().developer_mode;
             let rows = pending_inputs.iter().map(|input| {
                 let queue =
                     Delivery::from_input_state_name(&input.delivery) == Some(Delivery::Queue);
@@ -477,6 +480,32 @@ impl SessionPane {
                 };
                 let id = input.input_id.clone();
                 let busy = input.discard_pending;
+                let (header, text) = input
+                    .text
+                    .split_at(crate::util::reply_body(&input.text, false));
+                let header = developer
+                    .then(|| crate::util::split_front_matter(header))
+                    .flatten()
+                    .map(|(front, _)| {
+                        let item_key = format!("waiting-{id}");
+                        let key = front_matter_key(&item_key);
+                        let open = self.items.expanded.contains(&key);
+                        let toggle = header_toggle(&item_key, open, &p).on_click(cx.listener(
+                            move |this, _, _, cx| {
+                                if !this.items.expanded.remove(&key) {
+                                    this.items.expanded.insert(key.clone());
+                                }
+                                cx.notify();
+                            },
+                        ));
+                        v_flex()
+                            .gap_1()
+                            .child(h_flex().child(toggle))
+                            .when(open, |el| {
+                                let md = &self.transcript.md;
+                                el.child(header_block(&item_key, &front, md, &p))
+                            })
+                    });
                 // Copy a waiting message's text (queued, or steering the run
                 // accepted): only when its text is known, never the
                 // attachments placeholder.
@@ -507,7 +536,7 @@ impl SessionPane {
                                 .debug_selector(move || button)
                                 .child(kit::copy_button(
                                     kit::keyed("waiting-copy", id.clone()),
-                                    input.text.clone(),
+                                    text.to_owned(),
                                     "Copy message",
                                 ))
                                 .child(
@@ -555,10 +584,11 @@ impl SessionPane {
                             .text_size(kit::rpx(11.8))
                             .line_height(kit::rpx(20.))
                             .text_color(p.text)
-                            .child(if input.text.is_empty() {
+                            .children(header)
+                            .child(if text.is_empty() {
                                 format!("{} attachment(s)", input.attachments)
                             } else {
-                                input.text.clone()
+                                text.to_owned()
                             }),
                     )
                     .children(copy)

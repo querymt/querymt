@@ -405,10 +405,13 @@ turn diffs `src/ui/turn_diff.rs`, diffs themselves `src/ui/diff_view.rs`, slash 
 agent-message header of a reply (which replies have one: "Agent-message header" in
 [sessions.md](sessions.md)) are not drawn. In developer mode `front_matter_toggle` shows them
 as a YAML block with its own copy button (`render_front_matter`): beside Copy under a user
-message, over the text of a reply. The reply's toggle also has the muted words "Front matter
-attached" in the same button, so its panel (`front_matter_block`) has no heading; the user
-message keeps the bare icon and the "Message metadata" heading. A header still held back while
-it streams has no toggle. "Copy response" never includes a header.
+message, over the text of a reply. A waiting message with such a header shows and copies its body too
+(`waiting_panel`), with the toggle over the text. The toggle of a header (`header_toggle`)
+also has the muted words "Front matter attached" in the same button, so its panel
+(`header_block`) has no heading; the user message keeps the bare icon and the "Message
+metadata" heading. A header still held back while it streams has no toggle. "Copy response"
+never includes a header. Find does not count a header, so `header_block` is
+`KeptMarkdown::unsearched`: no match is painted in it.
 
 **Diffs.** The turn changes panel and the expanded edit cards both show the kit's diff
 viewer (`gpui_kit::component::diff`), used only through `src/ui/diff_view.rs`. Patch text is
@@ -1157,7 +1160,7 @@ Settings > Appearance (font pickers, size inputs, presets).
 | `../src/ui/session_view/work.rs` | Work groups and reasoning: `WorkPlan`, `render_work`, `render_block`, `work_header`. |
 | `../src/ui/session_view/chrome.rs` | The title-bar chrome (`session_chrome`: title group with the machine of a remote session, details panel with its peer ID (`remote_machine`), actions menu, plan; the delegates button and the model button are findable by id, `open-delegates` and `s-model`), the MCP and reconnect notices, run labels. |
 | `../src/ui/session_view/composer.rs` | The composer and its options panel, sending, the split send button and its delivery keys, the usage ring; the Options button's wrapper has the test-only id `composer-options-wrap`. |
-| `../src/ui/session_view/body.rs` | `render_session`: the page, its dock (activity bar, waiting messages with Copy for queued and accepted text, Remove for queued ones and, when the agent withdraws steering, for accepted steering, the pending quotes, scroll-to-latest) and the floating bottom area. |
+| `../src/ui/session_view/body.rs` | `render_session`: the page, its dock (activity bar, waiting messages without their agent-message header, with Copy for queued and accepted text, Remove for queued ones and, when the agent withdraws steering, for accepted steering, the pending quotes, scroll-to-latest) and the floating bottom area. |
 | `../src/ui/session_view/drafts.rs` | The composer shows and keeps the draft of its session (`sync_draft`, `keep_draft`, `clear_draft`), and the draft of the chat not started yet. |
 | `../src/store/drafts.rs` | `Draft` (text, attachments) per session in `AgentsStore`. |
 | `../src/ui/session_view/quotes.rs` | Quoting into the pane (`SessionPane::quote`), the dock's quote count and the pending-quotes list with each quote's comment input. |

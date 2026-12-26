@@ -121,9 +121,15 @@ GPUI panics on re-entrant entity updates, so:
   or a compaction in between changes nothing; a user message (steering too) or a command reply
   ends the chance, the next tool call gives a new one. `util::reply_body` then wants the text
   to start with a complete header of at most 4 KiB: `type: agent_message` first, one
-  `key: value` string per line, no key twice, `kind`, `from`, `to` and `message_id` present,
-  and a body after it. Anything else, a header without a body included, is shown whole. The
-  fields are display data: nothing acts on them.
+  `key: value` string per line, no key twice, `kind`, `from`, `to` and `message_id` present
+  and not null (an unquoted `null`; `~` is refused for any key), and a body after it. Anything
+  else, a header without a body included, is shown whole. The fields are display data: nothing
+  acts on them.
+  - "Copy response" and the fork preview trim each reply or their join, but not the
+    indentation of the first line after a header (`Item::reply_start`).
+  - A waiting message (`PendingInput`, sent from here or listed by the agent on a load) is a
+    whole message, so the panel asks `util::reply_body` without the tool rule.
+    `PendingInput.text` stays what was sent.
   - While the run streams and the reply is the last entry, a text that can still become a
     header is held back (`body == text.len()`, an empty row), so its closing `---` never
     flashes as a heading. `Cache::held` names that turn and `feed` rebuilds it with the next

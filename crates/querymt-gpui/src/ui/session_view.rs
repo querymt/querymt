@@ -51,6 +51,8 @@ mod test_support;
 mod tool_cards;
 mod tools;
 mod transcript;
+#[cfg(test)]
+mod waiting_tests;
 mod work;
 #[cfg(any(test, not(target_family = "wasm")))]
 pub(crate) use chrome::RunLabels;
@@ -61,8 +63,8 @@ use composer::usage_ring;
 #[cfg(test)]
 use items::agent_message;
 use items::{
-    copied_badge, copy_tooltip, expansion_key, front_matter_key, render_item, row_frame,
-    toggle_expanded, turn_actions, turn_actions_of, turn_group,
+    copied_badge, copy_tooltip, expansion_key, front_matter_key, header_block, header_toggle,
+    render_item, row_frame, toggle_expanded, turn_actions, turn_actions_of, turn_group,
 };
 pub(crate) use quotes::QuoteComment;
 pub(crate) use render_ctx::Density;

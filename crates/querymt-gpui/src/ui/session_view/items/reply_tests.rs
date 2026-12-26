@@ -323,6 +323,67 @@ fn an_unfinished_or_broken_header_shows_in_full() {
     assert_eq!(shown(&chat.view), [open.as_str()]);
 }
 
+/// A body may start with an indented line (a code block): Copy response and
+/// the fork preview keep it. Other replies are trimmed and joined as before.
+#[test]
+fn copies_keep_the_indentation_of_the_first_line() {
+    const CODE: &str = "    first()\n    second()";
+    let coded = format!("{}\n{CODE}\n\n", header());
+    let read = |script: &dyn Fn(&mut Chat)| {
+        let mut chat = Chat::new();
+        script(&mut chat);
+        let view = chat.done();
+        let end = view.items.len() - 1;
+        (view.turn_text(end), view.fork_target(end).unwrap().response)
+    };
+    let alone = read(&|c| {
+        c.tools("t");
+        c.text("a", &coded);
+    });
+    assert_eq!(alone, (CODE.to_owned(), CODE.to_owned()));
+    let after_text = read(&|c| {
+        c.text("a", "\n  Look:\n");
+        c.tools("t");
+        c.text("b", &coded);
+    });
+    assert_eq!(
+        after_text,
+        (format!("Look:\n\n{CODE}"), format!("Look:\n{CODE}"))
+    );
+    // Blank text before the tools adds nothing.
+    let after_blank = read(&|c| {
+        c.text("a", "\n \n");
+        c.tools("t");
+        c.text("b", &coded);
+    });
+    assert_eq!(after_blank, (CODE.to_owned(), CODE.to_owned()));
+    let plain = read(&|c| {
+        c.tools("t");
+        c.text("a", "\n  one\n");
+        c.tools("t2");
+        c.text("b", "  two \n");
+    });
+    assert_eq!(
+        plain,
+        ("one\n\ntwo".to_owned(), "one\n  two".to_owned()),
+        "no header, no change"
+    );
+}
+
+/// A template nobody filled in is no header, streaming or not.
+#[test]
+fn a_header_with_a_null_field_stays_in_the_answer() {
+    for null in ["null", "Null", "NULL", "~"] {
+        let text = reply().replace("\"33333333-3333-4333-8333-333333333333\"", null);
+        assert_ne!(text, reply());
+        let mut chat = Chat::new();
+        chat.tools("t");
+        chat.text("a", &text);
+        assert_eq!(shown(&chat.view), [text.as_str()]);
+        assert_eq!(shown(&chat.done()), [text.as_str()]);
+    }
+}
+
 fn event(seq: i64, kind: &str, data: Value) -> Value {
     json!({ "seq": seq, "session_seq": seq, "timestamp": 1000 + seq, "session_id": "s",
             "origin": "local", "kind": { "type": kind, "data": data } })
@@ -464,6 +525,18 @@ fn the_row_draws_the_answer_without_its_header(cx: &mut TestAppContext) {
         let copied = cx.read_from_clipboard().and_then(|item| item.text());
         assert_eq!(copied.as_deref(), Some(BODY));
     }
+}
+
+/// The button copies what `turn_text` gives, indentation included.
+#[gpui_kit::test]
+fn copy_response_keeps_an_indented_first_line(cx: &mut TestAppContext) {
+    let mut chat = Chat::new();
+    chat.tools("t");
+    chat.text("a", &format!("{}\n    first()\n    second()\n", header()));
+    let (handle, _pane) = open(cx, chat.done(), Density::Comfortable);
+    click(cx, handle, "copy-assistant-a".into());
+    let copied = cx.read_from_clipboard().and_then(|item| item.text());
+    assert_eq!(copied.as_deref(), Some("    first()\n    second()"));
 }
 
 fn set_developer(

@@ -337,8 +337,11 @@ pub fn split_front_matter(text: &str) -> Option<(FrontMatter, &str)> {
 /// of a streaming reply [`reply_body`] holds back.
 const REPLY_HEADER_MAX: usize = 4096;
 
-/// Where the text to show starts in a reply that may lead with an
-/// agent-message header: front matter whose first key is
+/// What an agent-message header names besides its `type`, each with a value.
+const REPLY_HEADER_FIELDS: [&str; 4] = ["kind", "from", "to", "message_id"];
+
+/// Where the text to show starts in a reply, or a waiting message, that may
+/// lead with an agent-message header: front matter whose first key is
 /// `type: agent_message`. Zero shows all of it.
 ///
 /// A header counts only when it is complete, flat and followed by a body, so
@@ -349,11 +352,9 @@ pub fn reply_body(text: &str, streaming: bool) -> usize {
     let held = if streaming { text.len() } else { 0 };
     match split_front_matter(text) {
         Some((front, body)) if front.source.len() <= REPLY_HEADER_MAX => {
-            if !header_keys(&front.yaml).is_some_and(|keys| {
-                ["kind", "from", "to", "message_id"]
-                    .iter()
-                    .all(|key| keys.contains(key))
-            }) {
+            if !header_keys(&front.yaml)
+                .is_some_and(|keys| REPLY_HEADER_FIELDS.iter().all(|key| keys.contains(key)))
+            {
                 return 0;
             }
             // Blank lines after the header go, indentation stays.
@@ -370,11 +371,16 @@ pub fn reply_body(text: &str, streaming: bool) -> usize {
 }
 
 /// The keys of an agent-message header, `type: agent_message` first: one
-/// `key: value` per line, each key once. `None` for any other YAML.
+/// `key: value` per line, each key once, a needed one not null. `None` for
+/// any other YAML.
 fn header_keys(yaml: &str) -> Option<Vec<&str>> {
     let mut keys = Vec::new();
     for line in yaml.lines() {
         let (key, value) = line.split_once(": ")?;
+        let null = matches!(value.trim(), "null" | "Null" | "NULL");
+        if null && REPLY_HEADER_FIELDS.contains(&key) {
+            return None;
+        }
         let value = header_value(value.trim())?;
         let fits = match keys.as_slice() {
             [] => key == "type" && value == "agent_message",
@@ -396,7 +402,7 @@ fn is_header_key(key: &str) -> bool {
 }
 
 /// A non-empty one-line YAML string, quoted or plain. Anything else a value
-/// can be (a block, a list, a map, an alias, a comment) is `None`.
+/// can be (a block, a list, a map, an alias, a comment, `~`) is `None`.
 fn header_value(value: &str) -> Option<String> {
     let value = if value.starts_with('"') {
         // A double-quoted YAML string of one line reads as a JSON string.
@@ -648,6 +654,12 @@ mod tests {
             // A field that is missing, empty, repeated or not one string.
             with("message_id: \"m-1\"\n", ""),
             with("message_id: \"m-1\"", "message_id: \"\""),
+            with("message_id: \"m-1\"", "message_id:"),
+            with("message_id: \"m-1\"", "message_id: null"),
+            with("message_id: \"m-1\"", "message_id: Null"),
+            with("kind: \"answer\"", "kind: NULL"),
+            with("from: 'a'", "from: ~"),
+            with("to: b", "to: null"),
             with("message_id: \"m-1\"", "message_id: \"m-1"),
             with("to: b", "to: b\nto: c"),
             with("to: b", "to: b\nnote: |\n  Real text."),
@@ -662,6 +674,21 @@ mod tests {
             with("to: b", &format!("to: {}", "b".repeat(5000))),
         ] {
             assert_eq!(reply_body(&text, false), 0, "{text}");
+        }
+    }
+
+    /// Quoted, or only starting like it, null is a string. An optional field
+    /// may be null: a first message answers none.
+    #[test]
+    fn a_null_that_is_text_or_optional_keeps_the_header() {
+        for (from, to) in [
+            ("\"m-1\"", "\"null\""),
+            ("\"m-1\"", "'~'"),
+            ("\"m-1\"", "nullable-1"),
+            ("to: b", "to: b\nin_reply_to: null"),
+        ] {
+            let text = format!("{}\nDone.", REPLY_HEADER.replacen(from, to, 1));
+            assert_eq!(&text[reply_body(&text, false)..], "Done.", "{text}");
         }
     }
 

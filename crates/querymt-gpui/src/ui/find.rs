@@ -1418,6 +1418,51 @@ mod app_tests {
         assert_eq!(painted.len(), 1);
     }
 
+    /// Metadata of a reply is not searched, so it is not highlighted either:
+    /// open or not, what is painted is what the bar counts.
+    #[gpui_kit::test]
+    fn open_reply_metadata_is_not_highlighted(cx: &mut TestAppContext) {
+        const YAML: &str = "type: agent_message\nkind: answer\nfrom: operator-a\n\
+                            to: coordinator\nmessage_id: only-here";
+        let mut view = conversation(1, &[], false);
+        view.apply(
+            &json!({ "sessionUpdate": "tool_call", "toolCallId": "t", "title": "Run shell",
+            "kind": "execute", "status": "completed" }),
+        );
+        let text = format!("---\n{YAML}\n---\n\nPassed, says operator-a.");
+        view.apply(
+            &json!({ "sessionUpdate": "agent_message_chunk", "messageId": "r",
+            "content": { "type": "text", "text": text } }),
+        );
+        view.settle();
+        let rig = rig(cx, view, Page::Session, false);
+        let pane = pane(cx, &rig);
+        let store = pane.read_with(cx, |p, _| p.store.clone());
+        store.update(cx, |s, cx| s.set_developer_mode(true, cx));
+        render(cx, &rig);
+        find_key(cx, &rig);
+        let toggle = "ufm-assistant-r";
+        // Open, closed and open again.
+        for query in ["operator-a", "only-here"] {
+            find_key(cx, &rig);
+            type_text(cx, &rig, query);
+            let found = usize::from(query == "operator-a");
+            let count = if found == 1 { "1 of 1" } else { "No results" };
+            for _ in 0..3 {
+                click(cx, &rig, toggle);
+                assert_eq!(label(cx, &rig).as_deref(), Some(count));
+                let (body, metadata) = pane.read_with(cx, |p, _| {
+                    let md = &p.transcript.md;
+                    let metadata = "ufm-md-assistant-r";
+                    assert!(md.built().iter().any(|(id, _)| id == metadata));
+                    (md.painted("md-assistant-r"), md.painted(metadata))
+                });
+                assert_eq!(body.len(), found, "{query} in the answer");
+                assert!(metadata.is_empty(), "{query} in the metadata: {metadata:?}");
+            }
+        }
+    }
+
     // add-session-find / Close find
     #[gpui_kit::test]
     fn escape_closes_the_bar_and_restores_the_composer(cx: &mut TestAppContext) {

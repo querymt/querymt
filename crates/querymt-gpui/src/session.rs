@@ -760,6 +760,15 @@ impl Item {
             _ => None,
         }
     }
+
+    /// [`Self::reply`] without leading blanks. After a header it starts at a
+    /// line already, whose indentation belongs to the text.
+    pub fn reply_start(&self) -> Option<&str> {
+        match &self.kind {
+            ItemKind::Agent { text, body: 0 } => Some(text.trim_start()),
+            _ => self.reply(),
+        }
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
