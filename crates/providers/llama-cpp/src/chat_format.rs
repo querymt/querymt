@@ -514,10 +514,17 @@ fn muse_tool_grammar(tools: &[Tool]) -> Option<ToolGrammar> {
         {
             for (name, schema) in props {
                 let rule = format!("{prefix}-{}", sanitize_rule_name(name));
+                // The value sits inside the sequence, so alternatives (`"true" | "false"`, an
+                // enum) are grouped; a single item stays as it is.
+                let value = parameter_value_expr(schema, &rule);
+                let value = if value.contains(" | ") {
+                    format!("( {value} )")
+                } else {
+                    value
+                };
                 rules.push(format!(
-                    "{rule} ::= {} {} {} ws",
+                    "{rule} ::= {} {value} {} ws",
                     gbnf_literal(&format!("{PARAM_OPEN}{name}\">")),
-                    parameter_value_expr(schema, &rule),
                     gbnf_literal(PARAM_CLOSE),
                 ));
                 args.push(rule);
@@ -977,13 +984,21 @@ fn is_text_param(schema: &Value) -> bool {
 }
 
 /// Value for a text parameter: the raw text, except a literal `null` when
-/// the schema explicitly allows `"null"`.
+/// the schema explicitly allows `"null"`, and the JSON of an enum value that is
+/// not a string (`0` of `["auto", 0]`), which is that value.
 fn text_param_value(raw: &str, schema: &Value) -> Value {
     if raw == "null" && schema_types(schema).any(|t| t == "null") {
-        Value::Null
-    } else {
-        Value::String(raw.to_string())
+        return Value::Null;
     }
+    if let Some(values) = schema.get("enum").and_then(Value::as_array)
+        && !values.iter().any(|value| value.as_str() == Some(raw))
+        && let Ok(value) = serde_json::from_str::<Value>(raw)
+        && !value.is_string()
+        && values.contains(&value)
+    {
+        return value;
+    }
+    Value::String(raw.to_string())
 }
 
 /// Look up the JSON schema of parameter `param` of tool `tool`, if declared.
@@ -1009,6 +1024,26 @@ fn coerce_param_value(raw: &str, schema: Option<&Value>) -> Value {
 
 /// GBNF expression matching a parameter value of the given schema type.
 fn parameter_value_expr(schema: &Value, _rule_name: &str) -> String {
+    let enum_values = schema.get("enum").and_then(|value| value.as_array());
+    // An enum lists every value the schema allows, whatever its type says (llama.cpp's
+    // `common/json-schema.cpp`): a string as written, any other value as its JSON.
+    if let Some(values) = enum_values.filter(|values| values.iter().any(|v| !v.is_string())) {
+        return values
+            .iter()
+            .map(|value| match value {
+                Value::String(text) => gbnf_literal(text),
+                other => gbnf_literal(&other.to_string()),
+            })
+            .collect::<Vec<_>>()
+            .join(" | ");
+    }
+    let string_enum = enum_values.is_some_and(|values| !values.is_empty());
+    if let Some(types) = schema.get("type").and_then(|value| value.as_array())
+        && !string_enum
+        && let Some(union) = type_union_expr(types)
+    {
+        return union;
+    }
     match schema.get("type").and_then(|value| value.as_str()) {
         Some("string") | None => {
             if let Some(values) = schema.get("enum").and_then(|value| value.as_array()) {
@@ -1032,6 +1067,27 @@ fn parameter_value_expr(schema: &Value, _rule_name: &str) -> String {
         // refers to itself (which llama.cpp rejects for the whole request).
         Some(_) => "value-text".to_string(),
     }
+}
+
+/// A `type` list that allows no string: a value of any of its types, as llama.cpp reads
+/// `{"type": [A, B]}` as `{"anyOf": [{"type": A}, {"type": B}]}`. `None` for a list that allows a
+/// string, is empty or names an unknown type; such a list stays free text (`value-text`).
+fn type_union_expr(types: &[Value]) -> Option<String> {
+    let mut alternatives: Vec<&str> = Vec::new();
+    for ty in types {
+        let expr = match ty.as_str()? {
+            "integer" | "number" => "json-number",
+            "boolean" => "\"true\" | \"false\"",
+            "null" => "\"null\"",
+            "array" => "json-array",
+            "object" => "json-object",
+            _ => return None,
+        };
+        if !alternatives.contains(&expr) {
+            alternatives.push(expr);
+        }
+    }
+    (!alternatives.is_empty()).then(|| alternatives.join(" | "))
 }
 
 fn sanitize_rule_name(value: &str) -> String {
@@ -1842,6 +1898,47 @@ mod tests {
             ToolFormat::detect("", None, Some("gemma-4")),
             Some(ToolFormat::Gemma4)
         );
+    }
+
+    /// The GBNF value of a type union is any of its types, and of an enum with other than
+    /// strings exactly its values; a union that allows a string, or that llama.cpp refuses,
+    /// stays free text as before.
+    #[test]
+    fn gbnf_value_follows_type_unions_and_enums_of_other_values() {
+        use serde_json::json;
+        for (schema, expr) in [
+            (
+                json!({"type": ["integer", "null"]}),
+                r#"json-number | "null""#,
+            ),
+            (json!({"type": ["integer", "number"]}), "json-number"),
+            (
+                json!({"type": ["array", "object", "boolean"]}),
+                r#"json-array | json-object | "true" | "false""#,
+            ),
+            (
+                json!({"type": "integer", "enum": [1, 2, 3]}),
+                r#""1" | "2" | "3""#,
+            ),
+            (
+                json!({"type": ["integer", "null"], "enum": [1, 2]}),
+                r#""1" | "2""#,
+            ),
+            (json!({"enum": [true, false]}), r#""true" | "false""#),
+            (
+                json!({"enum": ["auto", 0, null]}),
+                r#""auto" | "0" | "null""#,
+            ),
+            (json!({"type": ["string", "null"]}), "value-text"),
+            (
+                json!({"type": ["string", "null"], "enum": ["a", "b"]}),
+                r#""a" | "b""#,
+            ),
+            (json!({"type": ["integer", "foo"]}), "value-text"),
+            (json!({"type": []}), "value-text"),
+        ] {
+            assert_eq!(parameter_value_expr(&schema, "v"), expr, "{schema}");
+        }
     }
 
     #[test]
