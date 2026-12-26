@@ -683,8 +683,8 @@ it:
 
 - A provider that can change tools inside the conversation declares
   `tool_updates` in its chat capabilities. Today that is Anthropic, for the
-  models that accept it: Opus 4.8, 5 and 5.5, Sonnet 5.5, Haiku 5.5 and the
-  Fable 5 and Mythos 5 families. Sonnet 5, Haiku 4.5 and older models do not.
+  models that accept it: Opus 4.8, 5, 5.5 and 5.6; Sonnet 5.5 and 5.6; Haiku 5.5;
+  and the Fable 5 and Mythos 5 families. Sonnet 5, Haiku 4.5 and older models do not.
   A provider plugin built before the declaration existed is treated as not
   declaring it.
 - For such a provider the agent stores the offered tools in the session history
