@@ -1150,7 +1150,12 @@ Settings > Appearance (font pickers, size inputs, presets).
   sidebar is then its rail (`SideUi::folded`, `MIN_PAGE_W`) and scrolls, a dialog larger
   than the window scrolls (`QmtApp::placed`), a menu moves inside the window and scrolls
   (`kit::hung`, above the normal size only), the composer's toolbar and an agent's row wrap, the settings tabs go above
-  the page, and the turn changes take the whole page (`LEAST_CHAT_W`).
+  the page, and the turn changes take the whole page (`LEAST_CHAT_W`). The rows of a session's
+  right-click menu scroll inside its frame (`render_side_menu`), the share-models dialog
+  shortens its list only, the workspace suggestions go above the field when they do not fit
+  below it (`WorkspaceField::room`) and the Profile and Target menus narrow to the window
+  (`OptionSelect::room_w`). An event of the log view puts its preview, chips and status on a
+  second line when the preview would get less than `PREVIEW_W`; the list measures its rows.
 - **Tool cards share one code size**, `session_view::CODE_PX` (13 design px, the theme's
   own code size), for every card's text and the edit card's file header. The kit's diff
   viewer sizes its code from the window's rem (`rem * mono_font_size / 16`), which is the
@@ -1174,7 +1179,7 @@ Settings > Appearance (font pickers, size inputs, presets).
 | File | Purpose |
 |------|---------|
 | `../src/ui/mod.rs` | `QmtApp` root view (the shell and its sub-states, composed in `QmtApp::new`), `Page`, `open_main_window` (returns a task); test-only hooks for the film harness (`show_page_for_test`); sidebar entries are findable by label through `.test_support()`. |
-| `../src/ui/test_window.rs` | Test-only synchronous window fixtures (`open`, `ready`) used where `gpui_kit::open_window` would need a turn of the loop. |
+| `../src/ui/test_window.rs` | Test-only synchronous window fixtures (`open`, `ready`) used where `gpui_kit::open_window` would need a turn of the loop. `fit` gives the main window an interface size and a size, `settle` draws until its layout rests, `scroll` scrolls at a point. |
 | `../src/ui/text_settings.rs` | Settings > Appearance > Text: font pickers, size inputs, presets. |
 | `../src/theme/mod.rs` | Design tokens on the kit theme, the `Palette` global, `apply`/`apply_with`. |
 | `../src/theme/catalogue.rs` | `ThemeId`: built-in and bundled themes, each resolved to palette, syntax and fonts. |
