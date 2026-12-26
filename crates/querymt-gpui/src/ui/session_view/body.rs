@@ -971,7 +971,12 @@ fn request_row(
         let card = cards.update(cx, |cards, cx| {
             cards.request_card(key, false, false, rc.p, window, cx)
         })?;
-        Some(div().track_focus(focus).py_1().child(card))
+        // The focus tells the list that the keyboard is in the row, in a field
+        // of the card. A press on the rest of the card must not move it to the
+        // row, which goes when the request is answered.
+        let row = div().track_focus(focus);
+        let row = row.on_any_mouse_down(|_, window, _| window.prevent_default());
+        Some(row.py_1().child(card))
     });
     row_frame(
         rc.last_ix,
