@@ -395,10 +395,20 @@ behind a vertical ⋮ (`IconName::EllipsisVertical`) menu.
 (`render_ctx.rs`; palette, syntax theme, `WeakEntity<SessionPane>`, density, expanded set, turn info). The
 list is virtualized; row signatures are built from `Item.key`, `Item.rev` and the
 `ToolCall::uid` (never reused, unlike an `Arc` address), so a row re-measures only when its item changed. Keep that
-invariant when touching the projection (see [sessions.md](sessions.md)). Markdown is
+invariant when touching the projection (see [sessions.md](sessions.md)); a reply's signature
+also has `body`, the start of its shown text. Markdown is
 `src/ui/md.rs`, highlighted code `src/ui/code.rs` (cached by language, text and theme),
 turn diffs `src/ui/turn_diff.rs`, diffs themselves `src/ui/diff_view.rs`, slash commands
 `src/ui/slash.rs`.
+
+**Message metadata.** Front matter of a user message (`util::split_front_matter`) and an
+agent-message header of a reply (which replies have one: "Agent-message header" in
+[sessions.md](sessions.md)) are not drawn. In developer mode `front_matter_toggle` shows them
+as a YAML block with its own copy button (`render_front_matter`): beside Copy under a user
+message, over the text of a reply. The reply's toggle also has the muted words "Front matter
+attached" in the same button, so its panel (`front_matter_block`) has no heading; the user
+message keeps the bare icon and the "Message metadata" heading. A header still held back while
+it streams has no toggle. "Copy response" never includes a header.
 
 **Diffs.** The turn changes panel and the expanded edit cards both show the kit's diff
 viewer (`gpui_kit::component::diff`), used only through `src/ui/diff_view.rs`. Patch text is
@@ -725,13 +735,13 @@ elements (D1):
 - **Data** (`src/ui/find.rs`): `FindIndex` counts and orders matches from the session's
   `Item`s without building any element. `views_of(item)` lists the Markdown views an item
   shows (`umd-{key}` for a user message with front matter split off and trimmed, `md-{key}`
-  for a reply) and the row renderers take their ids and text from the same helpers
-  (`user_view_id`, `reply_view_id`, `user_body`), so search cannot drift from rendering (D2).
+  for a reply without its agent-message header) and the row renderers take their ids and text
+  from the same helpers (`user_view_id`, `reply_view_id`, `user_body`, `Item::reply`), so search cannot drift from rendering (D2).
   `searchable_text` rebuilds `TextViewState::rendered_text()` from the Markdown tree (soft
   breaks become spaces, inline tags vanish, tables and Mermaid keep their source because they
   are custom blocks); a corpus test in `md.rs` renders fixtures and requires equal match
-  counts. `FindIndex` caches each item's `(rev, counts)`, so a streaming notify re-reads only
-  the item whose `rev` changed (D3). The current match is a `FindMatch { item_key, view_id,
+  counts. `FindIndex` caches each item's counts with its `stamp` (`rev` and the start of a
+  reply's body), so a streaming notify re-reads only the item whose `stamp` changed (D3). The current match is a `FindMatch { item_key, view_id,
   occurrence }`, found again after every recompute; if it is gone the next match in order
   takes over.
 - **Paint** (`src/ui/md.rs`): `Kept::set_find` holds a `FindQuery` (query, current match,
