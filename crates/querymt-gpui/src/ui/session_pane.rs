@@ -1573,6 +1573,8 @@ mod tests {
     struct Asked {
         window: AnyWindowHandle,
         pane: Entity<SessionPane>,
+        /// What the app sends to the agent.
+        sent: async_channel::Receiver<String>,
     }
 
     impl Asked {
@@ -1588,10 +1590,9 @@ mod tests {
                     "content": { "type": "text", "text": format!("Message {i}") } }));
             }
             let mut store = crate::store::automations::schedule_ui_fixture();
-            let (_, requests) = store.rpc_for_test("test-agent");
-            std::mem::forget(requests);
+            let (_, sent) = store.rpc_for_test("test-agent");
             let (window, pane) = open_pane_for_test(cx, store, view);
-            let asked = Self { window, pane };
+            let asked = Self { window, pane, sent };
             asked.draw(cx);
             asked
         }
@@ -1605,6 +1606,33 @@ mod tests {
                 s.request_for_test("test-agent", 7, "elicitation/create", params, cx)
             });
             self.draw(cx);
+        }
+
+        /// Ask for a permission that nothing waits for.
+        fn ask_permission(&self, cx: &mut TestAppContext) {
+            let store = self.pane.read_with(cx, |pane, _| pane.store.clone());
+            store.update(cx, |s, cx| {
+                let params = json!({ "sessionId": "p",
+                    "toolCall": { "toolCallId": "t", "title": "Pretend", "kind": "execute" },
+                    "options": [{ "optionId": "yes", "name": "Allow", "kind": "allow_once" }] });
+                s.request_for_test("test-agent", 7, "session/request_permission", params, cx)
+            });
+            self.draw(cx);
+        }
+
+        /// The answers the agent got since the last call, and how many
+        /// requests still wait.
+        fn answers(&self, cx: &mut TestAppContext) -> (Vec<serde_json::Value>, usize) {
+            let answers = std::iter::from_fn(|| self.sent.try_recv().ok())
+                .map(|line| serde_json::from_str::<serde_json::Value>(&line).unwrap())
+                .filter(|m| m["id"] == 7 && m.get("method").is_none())
+                .map(|m| m["result"]["outcome"]["optionId"].clone())
+                .collect();
+            let store = self.pane.read_with(cx, |pane, _| pane.store.clone());
+            (
+                answers,
+                store.read_with(cx, |s, _| s.pending_request_count()),
+            )
         }
 
         fn draw(&self, cx: &mut TestAppContext) {
@@ -1688,6 +1716,62 @@ mod tests {
         let back = asked.bounds(cx, "request-card").expect("the question");
         assert_eq!(back, card);
         assert_eq!(asked.typed(cx), "Rosalie");
+    }
+
+    /// What floats over the transcript's end keeps a click from a button of
+    /// a card that scrolled under it: the permission is not answered. The
+    /// wheel still scrolls the transcript, the composer takes text, and a
+    /// click on the button itself answers.
+    #[gpui_kit::test]
+    fn a_covered_button_is_not_clicked(cx: &mut TestAppContext) {
+        const ALLOW: &str = "request-action:yes:Allow";
+        for cover in ["activity-bar", "composer-input", "session-detached"] {
+            let asked = Asked::new(cx);
+            if cover == "session-detached" {
+                let session = asked.pane.read_with(cx, |p, _| p.session().cloned());
+                session.expect("a session").update(cx, |o, _| {
+                    o.view
+                        .load(json!({ "_meta": { "querymt": { "remoteAttachment": {
+                        "state": "detached", "reason": "owner_unreachable", "nodeId": "n" } } } }))
+                });
+            }
+            asked.ask_permission(cx);
+            let covered = (0..200).find_map(|_| {
+                let button = asked.bounds(cx, ALLOW)?;
+                let over = asked.bounds(cx, cover)?.intersect(&button);
+                if over.size.height > px(12.) && over.size.width > px(4.) {
+                    return Some(over.center());
+                }
+                asked.scroll(cx, -3.);
+                None
+            });
+            let at = covered.unwrap_or_else(|| panic!("{cover} never covers the button"));
+
+            let top = asked.top(cx);
+            gpui_kit::VisualTestContext::from_window(asked.window, cx).simulate_event(
+                gpui_kit::ScrollWheelEvent {
+                    position: at,
+                    delta: gpui_kit::ScrollDelta::Pixels(gpui_kit::point(px(0.), px(9.))),
+                    ..Default::default()
+                },
+            );
+            asked.draw(cx);
+            assert_ne!(asked.top(cx), top, "the wheel over {cover}");
+            asked.scroll(cx, 9.);
+            assert_eq!(asked.top(cx), top);
+
+            asked.click(cx, at);
+            assert_eq!(asked.answers(cx), (vec![], 1), "a click on {cover}");
+            if cover == "composer-input" {
+                gpui_kit::VisualTestContext::from_window(asked.window, cx).simulate_input("hi");
+                assert_eq!(asked.pane.read_with(cx, |p, cx| p.draft(cx)), "hi");
+            }
+
+            asked.scroll(cx, 2000.);
+            let button = asked.bounds(cx, ALLOW).expect("in view");
+            asked.click(cx, button.center());
+            assert_eq!(asked.answers(cx), (vec![json!("yes")], 0), "{cover}");
+        }
     }
 
     /// The reader's place stays when a question arrives below it and when it

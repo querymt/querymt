@@ -676,6 +676,9 @@ impl SessionPane {
             .absolute()
             .inset_0()
         };
+        // A click on these is not one on what they cover, like a request's
+        // buttons; the wheel over them still scrolls the transcript.
+        let cover = |el: AnyElement| div().block_mouse_except_scroll().child(el);
         // Floats over the transcript's end. The fade runs from transparent at
         // the top to the page background behind the composer; plain divs
         // have no hitbox, so the wheel over the fade still reaches the list.
@@ -705,10 +708,14 @@ impl SessionPane {
                     .w_full()
                     .max_w(px(self.density.column_max()))
                     .gap_2()
-                    .children(mcp_notice)
+                    .children(mcp_notice.map(cover))
                     .child(dock)
-                    .children(reconnect_notice)
-                    .child(self.smooth_scroll.region("composer", composer)),
+                    .children(reconnect_notice.map(cover))
+                    .child(cover(
+                        self.smooth_scroll
+                            .region("composer", composer)
+                            .into_any_element(),
+                    )),
             )
     }
 
@@ -978,6 +985,8 @@ fn request_row(
 /// a material, the composer's faint pill (`dock_fill`).
 pub(super) fn halo_pill(el: Stateful<Div>, p: &Palette, glass: bool) -> Stateful<Div> {
     let el = el
+        // It floats over the transcript, see `floating_bottom`.
+        .block_mouse_except_scroll()
         .flex_none()
         .h(kit::rpx(DOCK_ROW_H))
         .rounded(px(8.))
