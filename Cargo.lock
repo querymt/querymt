@@ -15850,7 +15850,7 @@ dependencies = [
  "socket2 0.6.5",
  "tempfile",
  "windows-native-keyring-store",
- "zbus 5.19.0",
+ "zbus 6.3.0",
 ]
 
 [[package]]
