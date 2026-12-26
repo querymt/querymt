@@ -51,7 +51,7 @@ pub(super) fn time_label(
         })
         .tooltip(move |window, cx| {
             let how = if seen { ", seen on this device" } else { "" };
-            let value = (!copied).then(|| format!("{what}{how} {}", tip.exact(ms)));
+            let value = (!copied).then(|| format!("{what}{how}\n{}", tip.exact(ms)));
             copy_tooltip(value, "Click to copy", dim, None).build(window, cx)
         })
         .on_mouse_down(MouseButton::Left, kit::claim_press)
@@ -97,18 +97,21 @@ fn user_words(times: ItemTimes, clock: &Clock) -> [Option<Said>; 2] {
     [written, taken]
 }
 
-/// The times under a user message (`14:26 · read 14:28`).
-pub(super) fn user_times(item: &Item, rc: &RenderCtx) -> Vec<AnyElement> {
+/// The strip under a user message: its buttons and its times
+/// (`14:26 · read 14:28`).
+pub(super) fn beside_buttons(buttons: Div, item: &Item, rc: &RenderCtx) -> Div {
     let [written, taken] = user_words(item.times, &rc.clock);
     let written = written.map(|said| row_time(&item.key, said, rc));
     let taken = taken.map(|said| row_time(&format!("{}#taken", item.key), said, rc));
     let both = written.is_some() && taken.is_some();
-    written
-        .into_iter()
-        .map(IntoElement::into_any_element)
-        .chain(both.then(|| quiet("·", &rc.p).into_any_element()))
-        .chain(taken.map(IntoElement::into_any_element))
-        .collect()
+    h_flex()
+        .h(px(26.))
+        .pr_1()
+        .gap_1()
+        .child(buttons)
+        .children(written)
+        .when(both, |el| el.child(quiet("·", &rc.p)))
+        .children(taken)
 }
 
 /// Beside the icons under an answer: when it was finished and how long it
