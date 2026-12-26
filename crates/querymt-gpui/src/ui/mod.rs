@@ -1037,7 +1037,7 @@ impl QmtApp {
     fn render_sidebar(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         // The right-click menu floats over everything; it lives here so it
         // shows on every page.
-        let menu = self.render_side_menu(cx);
+        let menu = self.render_side_menu(window, cx);
         let bar = if self.side.folded {
             self.render_sidebar_rail(window, cx)
         } else {

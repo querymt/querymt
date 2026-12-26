@@ -7,10 +7,11 @@
 //! closes the list.
 
 use gpui_kit::assets::IconName;
+use gpui_kit::base::ElementExt as _;
 use gpui_kit::component::input::{
     Enter, Escape, IndentInline, InputEvent, InputState, MoveDown, MoveUp,
 };
-use gpui_kit::component::{StyledExt as _, h_flex, v_flex};
+use gpui_kit::component::{StyledExt as _, h_flex, v_flex, window_paddings};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
@@ -28,6 +29,12 @@ const MAX_SUGGESTIONS: usize = 50;
 #[cfg(not(target_family = "wasm"))]
 const MAX_DIR_ENTRIES: usize = 2000;
 const LIST_MAX_H: f32 = 280.;
+/// Height of a suggestion.
+const ROW_H: f32 = 30.;
+/// Gap between the dropdown and the field.
+const LIST_GAP: f32 = 4.;
+/// Gap between the dropdown and the window's edge.
+const LIST_MARGIN: f32 = 8.;
 
 #[derive(Clone, Debug, PartialEq)]
 pub(super) struct Suggestion {
@@ -221,6 +228,9 @@ pub(crate) struct WorkspaceField {
     /// Suggestions laid out under the field, on the host's surface, instead
     /// of in a dropdown over it (the quick panel, design D17).
     inline: bool,
+    /// Height in the window above and below the field, as last drawn: the
+    /// dropdown goes where it fits.
+    room: (Pixels, Pixels),
     smooth_scroll: SmoothScroll,
     open: bool,
     /// The suggestion an arrow key moved to. `None` until then (and again
@@ -282,6 +292,7 @@ impl WorkspaceField {
             disabled: false,
             palette: None,
             inline: false,
+            room: Default::default(),
             smooth_scroll,
             open: false,
             cursor: None,
@@ -495,6 +506,7 @@ impl Render for WorkspaceField {
             h_flex().px_2().rounded(kit::rpx(8.)).bg(p.card)
         };
         let field = shell
+            .debug_selector(|| "ws-field".into())
             .capture_action(cx.listener(|this, _: &MoveUp, _, cx| {
                 if this.move_cursor(false, cx) {
                     cx.stop_propagation();
@@ -543,6 +555,7 @@ impl Render for WorkspaceField {
             );
 
         let (hover, text, dim) = (p.card_hover, p.text, p.dim);
+        let count = items.len();
         let popover = (!items.is_empty()).then(|| {
             let rows: Vec<AnyElement> = items
                 .into_iter()
@@ -553,7 +566,7 @@ impl Render for WorkspaceField {
                         .id(kit::keyed("ws-suggestion", item.path.clone()))
                         .debug_selector(move || format!("ws-suggestion:{ix}"))
                         .flex_none()
-                        .h(kit::rpx(30.))
+                        .h(kit::rpx(ROW_H))
                         .px_2()
                         .gap_2()
                         .rounded(kit::rpx(6.))
@@ -572,7 +585,9 @@ impl Render for WorkspaceField {
                         ))
                         .child(
                             div()
-                                .flex_none()
+                                .debug_selector(move || format!("ws-name:{ix}"))
+                                // Gives way last, after the folder.
+                                .min_w_0()
                                 .max_w(kit::rpx(260.))
                                 .truncate()
                                 .font_medium()
@@ -591,6 +606,7 @@ impl Render for WorkspaceField {
                         .when(item.workspace, |el| {
                             el.child(
                                 div()
+                                    .debug_selector(move || format!("ws-tag:{ix}"))
                                     .flex_none()
                                     .text_size(kit::rpx(11.))
                                     .text_color(dim)
@@ -618,16 +634,35 @@ impl Render for WorkspaceField {
                     .map(|el| self.smooth_scroll.region("workspace-list", el))
                     .into_any_element();
             }
+            // Below the field while it fits there, else where there is more
+            // room, and no taller than that.
+            let (above, below) = self.room;
+            let full = kit::ui_px(cx, LIST_MAX_H);
+            let wanted = (kit::ui_px(cx, count as f32 * ROW_H + 8.) + px(1.) * 2.).min(full);
+            let fits = wanted <= below;
+            let up = !fits && above > below;
+            let max_h = if fits {
+                full
+            } else {
+                full.min(above.max(below) - kit::ui_px(cx, LIST_MARGIN))
+            };
             deferred(
                 v_flex()
                     .id("ws-suggestions")
+                    .debug_selector(|| "ws-suggestions".into())
                     .absolute()
-                    .top(relative(1.))
+                    .map(|el| {
+                        let gap = kit::rpx(LIST_GAP);
+                        if up {
+                            el.bottom(relative(1.)).mb(gap)
+                        } else {
+                            el.top(relative(1.)).mt(gap)
+                        }
+                    })
                     .left_0()
                     .right_0()
-                    .mt_1()
                     .p_1()
-                    .max_h(kit::rpx(LIST_MAX_H))
+                    .max_h(max_h)
                     .overflow_y_scroll()
                     .track_scroll(&self.scroll)
                     .rounded(kit::rpx(10.))
@@ -645,7 +680,27 @@ impl Render for WorkspaceField {
             .with_priority(3)
             .into_any_element()
         });
-        div().relative().w_full().child(field).children(popover)
+        let this = cx.entity().downgrade();
+        div()
+            .relative()
+            .w_full()
+            .child(field)
+            .children(popover)
+            .on_prepaint(move |bounds, window, cx| {
+                let frame = window_paddings(window);
+                let taken = kit::ui_px(cx, LIST_GAP);
+                let end = window.viewport_size().height - frame.bottom;
+                let room = (
+                    bounds.top() - frame.top - taken,
+                    end - bounds.bottom() - taken,
+                );
+                let _ = this.update(cx, |this, cx| {
+                    if std::mem::replace(&mut this.room, room) != room && this.open && !this.inline
+                    {
+                        cx.notify();
+                    }
+                });
+            })
     }
 }
 
@@ -726,5 +781,185 @@ mod tests {
             is_loopback("127.0.0.1:4000") && is_loopback("localhost:1") && is_loopback("[::1]:9")
         );
         assert!(!is_loopback("lstr:4000"));
+    }
+
+    /// The Workspaces page with eight folders to suggest, the second with a
+    /// long name.
+    fn page(
+        cx: &mut gpui_kit::TestAppContext,
+    ) -> (
+        gpui_kit::AnyWindowHandle,
+        gpui_kit::Entity<crate::ui::QmtApp>,
+    ) {
+        use gpui_kit::AppContext as _;
+        cx.update(|cx| {
+            gpui_kit::init(cx);
+            crate::theme::apply(crate::theme::Appearance::builtin(true), cx);
+        });
+        let mut store = crate::store::automations::schedule_ui_fixture();
+        store.prefs_mut().workspaces = (0..8)
+            .map(|i| match i {
+                1 => format!("/clients/{}", "reconciliation-service-".repeat(4)),
+                _ => format!("/demo/app-{i}"),
+            })
+            .collect();
+        let store = cx.update(|cx| cx.new(|_| store));
+        crate::ui::test_window::open(cx, None, |window, cx| {
+            cx.new(|cx| {
+                let mut app = crate::ui::QmtApp::new(store, window, cx);
+                app.go(crate::ui::Page::Workspaces, cx);
+                app
+            })
+        })
+    }
+
+    /// Press the field, which opens its suggestions.
+    fn press_field(cx: &mut gpui_kit::TestAppContext, window: gpui_kit::AnyWindowHandle) {
+        let mut vcx = gpui_kit::VisualTestContext::from_window(window, cx);
+        let field = vcx.debug_bounds("ws-field").expect("the field");
+        vcx.simulate_click(field.center(), gpui_kit::Modifiers::none());
+        crate::ui::test_window::settle(cx, window);
+    }
+
+    /// The suggestions are inside the window, on the side of the field with
+    /// room, and every one is reached with the keyboard and the mouse.
+    #[gpui_kit::test]
+    fn suggestions_stay_inside_the_window(cx: &mut gpui_kit::TestAppContext) {
+        use crate::ui::test_window::{fit, scroll, settle};
+        use gpui_kit::{AppContext as _, Modifiers, MouseButton, VisualTestContext, px};
+        let (handle, app) = page(cx);
+        let bounds = |cx: &mut gpui_kit::TestAppContext, id: &'static str| {
+            VisualTestContext::from_window(handle, cx).debug_bounds(id)
+        };
+        for (at, below) in [
+            ((16., 1300., 860.), true),
+            ((16., 900., 560.), true),
+            // They just fit below.
+            ((16., 900., 470.), true),
+            ((24., 900., 560.), false),
+            ((28., 900., 560.), false),
+            ((32., 900., 560.), false),
+            ((32., 900., 700.), false),
+            // More room below, though not for all of them.
+            ((32., 1300., 860.), true),
+        ] {
+            fit(cx, handle, &app, at);
+            let (ui, _, height) = at;
+            let rem = ui / 16.;
+            press_field(cx, handle);
+            let field = bounds(cx, "ws-field").unwrap();
+            let list = bounds(cx, "ws-suggestions").expect("suggestions");
+            let gap = px(4. * rem);
+            if below {
+                assert_eq!(list.top(), field.bottom() + gap, "{at:?}: {list:?}");
+            } else {
+                assert_eq!(list.bottom(), field.top() - gap, "{at:?}: {list:?}");
+            }
+            assert_eq!((list.left(), list.right()), (field.left(), field.right()));
+            assert!(
+                list.top() >= px(0.) && list.bottom() <= px(height),
+                "{at:?}: {list:?}"
+            );
+            if ui == 16. {
+                assert_eq!(list.size.height, px(250.), "all of them, as they are");
+            }
+
+            // Up goes to the last one, Enter takes it.
+            VisualTestContext::from_window(handle, cx).simulate_keystrokes("up");
+            settle(cx, handle);
+            let last = bounds(cx, "ws-suggestion:7").expect("the last one");
+            assert!(
+                last.top() >= list.top() && last.bottom() <= list.bottom() + px(1.),
+                "{at:?}: {last:?} in {list:?}"
+            );
+            assert_eq!(last.size.height, px(30. * rem));
+            VisualTestContext::from_window(handle, cx).simulate_keystrokes("enter");
+            settle(cx, handle);
+            let value = |cx: &mut gpui_kit::TestAppContext, set: Option<&'static str>| {
+                cx.update_window(handle, |_, window, cx| {
+                    let input = app.read(cx).workspaces.input_for_test().clone();
+                    if let Some(set) = set {
+                        input.update(cx, |s, cx| s.set_value(set, window, cx));
+                        window.blur(cx);
+                    }
+                    input.read(cx).value().to_string()
+                })
+                .unwrap()
+            };
+            assert_eq!(value(cx, None), "/demo/app-7", "{at:?}");
+            assert!(bounds(cx, "ws-suggestions").is_none(), "closed");
+
+            // And with the mouse: scroll to it, click it.
+            value(cx, Some(""));
+            settle(cx, handle);
+            press_field(cx, handle);
+            scroll(cx, handle, list.center(), 3000.);
+            let last = bounds(cx, "ws-suggestion:7").expect("the last one");
+            assert!(
+                last.top() >= list.top() && last.bottom() <= list.bottom() + px(1.),
+                "{at:?}: {last:?} in {list:?}"
+            );
+            VisualTestContext::from_window(handle, cx)
+                .simulate_click(last.center(), Modifiers::none());
+            assert_eq!(value(cx, None), "/demo/app-7", "{at:?}");
+
+            // A press elsewhere closes them and picks nothing.
+            value(cx, Some(""));
+            settle(cx, handle);
+            press_field(cx, handle);
+            assert!(bounds(cx, "ws-suggestions").is_some());
+            let outside = gpui_kit::point(field.right() + px(8.), list.center().y);
+            VisualTestContext::from_window(handle, cx).simulate_mouse_down(
+                outside,
+                MouseButton::Left,
+                Modifiers::none(),
+            );
+            settle(cx, handle);
+            assert!(bounds(cx, "ws-suggestions").is_none(), "{at:?}");
+            assert_eq!(value(cx, Some("")), "");
+            settle(cx, handle);
+        }
+    }
+
+    /// A long name gives way in a narrow field, so that the row keeps its
+    /// "Workspace" mark; with room it is as wide as ever.
+    #[gpui_kit::test]
+    fn a_long_name_leaves_room_for_the_mark(cx: &mut gpui_kit::TestAppContext) {
+        use gpui_kit::{AppContext as _, VisualTestContext, px};
+        let (handle, app) = page(cx);
+        for (at, full) in [
+            ((16., 1300., 860.), true),
+            ((16., 900., 560.), true),
+            ((24., 900., 700.), false),
+            ((28., 900., 700.), false),
+            ((32., 900., 700.), false),
+            ((32., 1300., 860.), true),
+        ] {
+            crate::ui::test_window::fit(cx, handle, &app, at);
+            press_field(cx, handle);
+            let mut vcx = VisualTestContext::from_window(handle, cx);
+            let mut part = |id: &'static str| vcx.debug_bounds(id).expect(id);
+            let (row, short_row) = (part("ws-suggestion:1"), part("ws-suggestion:0"));
+            let (name, mark) = (part("ws-name:1"), part("ws-tag:1"));
+            let rem = at.0 / 16.;
+            assert_eq!(row.size, short_row.size, "{at:?}: one line, as the others");
+            // The icon in front keeps its place and size.
+            assert_eq!(
+                name.left(),
+                row.left() + px((8. + 14. + 8.) * rem),
+                "{at:?}"
+            );
+            assert!(mark.right() <= row.right(), "{at:?}: {mark:?} in {row:?}");
+            assert_eq!(mark, {
+                let mut other = part("ws-tag:0");
+                other.origin.y = mark.origin.y;
+                other
+            });
+            assert!(name.right() <= mark.left(), "{at:?}: {name:?}, {mark:?}");
+            assert!(name.size.width > px(60. * rem), "{at:?}: {name:?}");
+            assert_eq!(name.size.width == px(260. * rem), full, "{at:?}: {name:?}");
+            cx.update_window(handle, |_, window, cx| window.blur(cx))
+                .unwrap();
+        }
     }
 }

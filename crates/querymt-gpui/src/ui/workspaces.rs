@@ -34,6 +34,12 @@ pub(super) struct WorkspacesPage {
 }
 
 impl WorkspacesPage {
+    /// The path field's text.
+    #[cfg(test)]
+    pub(super) fn input_for_test(&self) -> &Entity<InputState> {
+        &self.input
+    }
+
     pub(super) fn new(
         store: Entity<AgentsStore>,
         smooth_scroll: SmoothScroll,

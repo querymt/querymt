@@ -69,8 +69,16 @@ fn main_window(
     view.phase = "model".into();
     let mut store = crate::store::launch::peer_fixture();
     store.prefs_mut().ui_font_size = Some(ui);
+    // The fixture's agent, one that runs automations too.
+    let connection = &mut store.runtime_mut_for_test("test-agent").connection;
+    connection.capabilities.as_mut().unwrap()["methods"]
+        .as_array_mut()
+        .unwrap()
+        .extend(["querymt/schedules/list", crate::store::automations::CREATE].map(Into::into));
     let store = cx.update(|cx| {
         gpui_kit::init(cx);
+        // A dialog that fades in is not drawn on its first frame.
+        cx.set_reduce_motion(true);
         crate::theme::apply(crate::theme::Appearance::builtin(true), cx);
         cx.new(|cx| {
             store.install_main_for_test(view, cx);
@@ -172,14 +180,22 @@ fn dialogs_scale(cx: &mut TestAppContext) {
             crate::ui::mcp_servers::open_add_dialog(app.store.clone(), None, window, cx);
         }),
     ];
+    let page = main_window(cx, 16., |app, _, cx| app.go(Page::Agents, cx));
     let mut left = Vec::new();
     for (name, show) in dialogs {
-        left.extend(check(cx, name, 16., |app, window, cx| {
-            app.go(Page::Agents, cx);
-            show(app, window, cx);
-            // The ring of a focused field is a line and keeps its width.
-            window.blur(cx);
-        }));
+        let [normal, large] = [16., 16. * FACTOR].map(|ui| {
+            let boxes = main_window(cx, ui, |app, window, cx| {
+                app.go(Page::Agents, cx);
+                show(app, window, cx);
+                // The ring of a focused field is a line and keeps its width.
+                window.blur(cx);
+            });
+            // Without its dialog the page would be compared with itself.
+            assert!(boxes.len() > page.len(), "{name} is not open at {ui}");
+            boxes
+        });
+        let lines = unscaled(&normal, &large);
+        left.extend(lines.iter().map(|line| format!("{name}: {line}")));
     }
     assert!(left.is_empty(), "{}", left.join("\n"));
 }

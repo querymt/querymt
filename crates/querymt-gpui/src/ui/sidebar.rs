@@ -1164,7 +1164,11 @@ impl QmtApp {
 
     /// The right-click menu of a sidebar session (the actions of the
     /// session's own menu, Fork, Move, and Delete).
-    pub(super) fn render_side_menu(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+    pub(super) fn render_side_menu(
+        &self,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
         let menu = self.side.menu.as_ref()?;
         let p = *palette(cx);
         let s = menu.session.clone();
@@ -1195,20 +1199,7 @@ impl QmtApp {
                 rt.is_some_and(|r| r.is_connected() && r.catalog.can_delete_sessions) && local,
             )
         };
-        let panel = v_flex()
-            .id("side-menu")
-            .w(kit::rpx(220.))
-            .p_1()
-            .rounded(kit::rpx(12.))
-            .bg(p.surface)
-            .border_1()
-            .border_color(p.border)
-            .shadow_lg()
-            .occlude()
-            .on_mouse_down_out(cx.listener(|this, _, _, cx| {
-                this.side.menu = None;
-                cx.notify();
-            }))
+        let rows = v_flex()
             .child(
                 div()
                     .px_2()
@@ -1253,11 +1244,39 @@ impl QmtApp {
             .when(can_delete, |el| {
                 el.child(side_rule(&p)).child(side_delete_item(&s, &p, cx))
             });
+        // Longer than the window (a short one at a large interface size): the
+        // rows scroll. The frame does not, as a scrolling element leaves the
+        // mouse on its border, where the menu opens, to what is behind it.
+        let margin = kit::ui_px(cx, 8.);
+        let inset = window.client_inset().unwrap_or(px(0.));
+        let around = (margin + inset) * 2. + kit::ui_px(cx, 8.) + px(1.) * 2.;
+        let rows = div()
+            // Each session's menu starts at its top.
+            .id(kit::keyed("side-menu-rows", key))
+            .max_h(window.viewport_size().height - around)
+            .overflow_y_scroll()
+            .child(rows);
+        let panel = div()
+            .id("side-menu")
+            .debug_selector(|| "side-menu".into())
+            .w(kit::rpx(220.))
+            .p_1()
+            .rounded(kit::rpx(12.))
+            .bg(p.surface)
+            .border_1()
+            .border_color(p.border)
+            .shadow_lg()
+            .occlude()
+            .on_mouse_down_out(cx.listener(|this, _, _, cx| {
+                this.side.menu = None;
+                cx.notify();
+            }))
+            .child(self.smooth_scroll.region("side-menu", rows));
         Some(
             deferred(
                 anchored()
                     .position(menu.at)
-                    .snap_to_window_with_margin(kit::ui_px(cx, 8.))
+                    .snap_to_window_with_margin(margin)
                     .child(panel),
             )
             .with_priority(3)
@@ -2414,6 +2433,104 @@ mod ui_tests {
         assert!(has(handle, "side-move-top", cx) && !has(handle, "side-move-bottom", cx));
         menu_on(handle, "s3", cx);
         assert!(!has(handle, "side-move-top", cx) && has(handle, "side-move-bottom", cx));
+    }
+
+    /// The menu with all its actions, in a window too short for it at a large
+    /// interface size: it keeps inside the window and scrolls, and the wheel
+    /// over it moves no session under it.
+    #[gpui_kit::test]
+    fn a_menu_taller_than_the_window_scrolls(cx: &mut TestAppContext) {
+        use crate::ui::test_window::{fit, scroll};
+        let (handle, app, _rpc, requests) = app(3, cx);
+        title_support(&app, cx);
+        app.update(cx, |app, cx| {
+            app.store.update(cx, |s, _| {
+                let rt = s.runtime_mut_for_test("test-agent");
+                rt.catalog.can_fork_sessions = true;
+                rt.catalog.sessions[0].pinned = false;
+                rt.connection.capabilities = Some(json!({
+                    "methods": ["querymt/session/setPinned", "querymt/session/setLifecycle",
+                        "querymt/session/setTitle"],
+                    "features": { "session_lifecycle": true }
+                }));
+            })
+        });
+        let bounds = |cx: &mut TestAppContext, id: &'static str| {
+            VisualTestContext::from_window(handle, cx)
+                .debug_bounds(id)
+                .expect(id)
+        };
+        for at in [
+            (16., 1300., 860.),
+            (16., 900., 560.),
+            (28., 900., 560.),
+            (32., 900., 560.),
+        ] {
+            fit(cx, handle, &app, at);
+            let (ui, _, height) = at;
+            let folded = app.read_with(cx, |app, _| app.side.folded);
+            if folded {
+                // The rail has no room for a session: scroll to it.
+                scroll(cx, handle, point(px(ui), px(height / 2.)), 3000.);
+            }
+            menu_on(handle, "s1", cx);
+            let menu = bounds(cx, "side-menu");
+            // It opens at the pointer, which is on the menu, not on the row
+            // behind it: another press there does not close it.
+            VisualTestContext::from_window(handle, cx).simulate_mouse_down(
+                point(menu.left(), menu.center().y),
+                MouseButton::Left,
+                Modifiers::none(),
+            );
+            app.read_with(cx, |app, _| assert!(app.side.menu.is_some(), "{at:?}"));
+            let margin = px(ui / 2.);
+            assert!(menu.top() >= margin - px(1.), "{at:?}: {menu:?}");
+            assert!(menu.bottom() <= px(height), "{at:?}: {menu:?}");
+            let row = bounds(cx, "tab-test-agent/s1");
+            assert!(bounds(cx, "edit-title").top() >= menu.top(), "{at:?}");
+            // One size: rows do not shrink to fit.
+            for id in ["edit-title", "side-pin", "side-copy-id", "side-delete"] {
+                assert_eq!(bounds(cx, id).size.height, px(28. * ui / 16.), "{id}");
+            }
+
+            scroll(cx, handle, menu.center(), 3000.);
+            assert_eq!(bounds(cx, "side-menu"), menu, "{at:?}: it stays put");
+            assert_eq!(bounds(cx, "tab-test-agent/s1"), row, "{at:?}");
+            let delete = bounds(cx, "side-delete");
+            assert!(
+                delete.bottom() <= menu.bottom() && delete.top() >= menu.top(),
+                "{at:?}: Delete at {delete:?} in {menu:?}"
+            );
+            // A scroll chose nothing, and a click on the last action does
+            // only what it says: it asks first.
+            app.read_with(cx, |app, _| {
+                assert!(app.side.menu.is_some() && app.sessions.confirm_delete.is_none())
+            });
+            sent(&requests);
+            click(handle, "side-delete", cx);
+            app.update(cx, |app, cx| {
+                assert!(app.side.menu.is_none());
+                assert_eq!(app.sessions.confirm_delete.take().unwrap().id, "s1");
+                cx.notify();
+            });
+            assert!(sent(&requests).is_empty(), "nothing deleted");
+            render(handle, cx);
+
+            // Escape and a press outside close it.
+            menu_on(handle, "s1", cx);
+            VisualTestContext::from_window(handle, cx).simulate_keystrokes("escape");
+            app.read_with(cx, |app, _| assert!(app.side.menu.is_none(), "{at:?}"));
+            render(handle, cx);
+            menu_on(handle, "s1", cx);
+            let outside = point(menu.right() + px(20.), menu.center().y);
+            VisualTestContext::from_window(handle, cx).simulate_mouse_down(
+                outside,
+                MouseButton::Left,
+                Modifiers::none(),
+            );
+            app.read_with(cx, |app, _| assert!(app.side.menu.is_none(), "{at:?}"));
+            render(handle, cx);
+        }
     }
 
     /// `app(3)` on an agent that forks, with the menu's Fork clicked on s2.

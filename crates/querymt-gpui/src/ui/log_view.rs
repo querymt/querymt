@@ -337,6 +337,12 @@ const COPIED_LOG: &str = "log-view-copy";
 const TIME_W: f32 = 96.;
 /// Width of the level column (`ERROR`, `DEBUG`).
 const LEVEL_W: f32 = 44.;
+/// Width of an event's status column (`waiting`, `1234 ms`).
+const STATUS_W: f32 = 64.;
+/// The least width of an event's preview on the line of its label.
+const PREVIEW_W: f32 = 120.;
+/// About the width of a chip after the preview, with its gap.
+const CHIP_W: f32 = 80.;
 
 impl QmtApp {
     /// Open the log of agent `agent` in the full-size viewer.
@@ -1030,6 +1036,17 @@ impl QmtApp {
         // Rows show a line; an opened row shows the merged text below.
         let preview: String = e.preview.chars().take(2000).collect();
         let status = event_status(e);
+        let merged = (e.merged > 1).then(|| kit::chip(format!("×{}", e.merged), &p));
+        let in_session = e
+            .session
+            .as_ref()
+            .filter(|_| session.is_none())
+            .map(|s| kit::chip(s.chars().take(8).collect::<String>(), &p));
+        // The preview and what follows it go on a line of their own when the
+        // preview would get less than `PREVIEW_W` beside the label.
+        let chips = [merged.is_some(), in_session.is_some()];
+        let chips_w = chips.iter().filter(|shown| **shown).count() as f32 * CHIP_W;
+        let outcome_w = PREVIEW_W + chips_w + 12. + STATUS_W;
         let row = row_shell(
             ("event-row", seq),
             open,
@@ -1037,8 +1054,10 @@ impl QmtApp {
             &p,
             cx,
         )
+        .flex_wrap()
+        .gap_y(kit::rpx(2.))
         .on_click(cx.listener(move |this, _, _, cx| this.toggle_log_row(ix, seq, cx)))
-        .child(time_cell(e.at_ms, &p))
+        .child(time_cell(e.at_ms, &p).debug_selector(move || format!("event-time-{ix}")))
         .child(
             div()
                 .id(("event-dir", seq))
@@ -1066,6 +1085,7 @@ impl QmtApp {
         .child(
             div()
                 .flex_none()
+                .debug_selector(move || format!("event-label-{ix}"))
                 .w(kit::rpx(200.))
                 .truncate()
                 .font_medium()
@@ -1073,28 +1093,35 @@ impl QmtApp {
                 .child(label),
         )
         .child(
-            div()
-                .flex_1()
+            h_flex()
+                .items_start()
+                .gap_3()
+                .flex_grow(1.)
+                .flex_shrink(1.)
+                .flex_basis(kit::rpx(outcome_w))
                 .min_w_0()
-                .text_color(p.muted)
-                .when(!wrap, |el| el.truncate())
-                .when(open && e.merged > 1, |el| el.truncate())
-                .child(preview),
-        )
-        .when(e.merged > 1, |el| {
-            el.child(kit::chip(format!("×{}", e.merged), &p))
-        })
-        .when_some(e.session.clone().filter(|_| session.is_none()), |el, s| {
-            el.child(kit::chip(s.chars().take(8).collect::<String>(), &p))
-        })
-        .child(
-            div()
-                .flex_none()
-                .w(kit::rpx(64.))
-                .whitespace_nowrap()
-                .text_right()
-                .text_color(if failed { p.danger } else { p.dim })
-                .children(status),
+                .child(
+                    div()
+                        .debug_selector(move || format!("event-preview-{ix}"))
+                        .flex_1()
+                        .min_w_0()
+                        .text_color(p.muted)
+                        .when(!wrap, |el| el.truncate())
+                        .when(open && e.merged > 1, |el| el.truncate())
+                        .child(preview),
+                )
+                .children(merged)
+                .children(in_session)
+                .child(
+                    div()
+                        .debug_selector(move || format!("event-status-{ix}"))
+                        .flex_none()
+                        .w(kit::rpx(STATUS_W))
+                        .whitespace_nowrap()
+                        .text_right()
+                        .text_color(if failed { p.danger } else { p.dim })
+                        .children(status),
+                ),
         );
 
         let detail = open.then(|| {
@@ -1608,6 +1635,138 @@ mod tests {
             assert!(
                 item.size.width > well.size.width * 0.9,
                 "row {ix} is content-sized"
+            );
+        }
+    }
+
+    /// A row with a long label, a preview, a status and both chips keeps them
+    /// readable in a narrow window at a large interface size; the list still
+    /// scrolls from end to end and opens a row where it is pressed.
+    #[gpui_kit::test]
+    fn event_rows_stay_readable_in_a_narrow_window(cx: &mut gpui_kit::TestAppContext) {
+        use crate::ui::test_window::{fit, scroll, settle};
+        use gpui_kit::px;
+        use serde_json::json;
+        cx.update(|cx| {
+            gpui_kit::init(cx);
+            crate::theme::apply(crate::theme::Appearance::builtin(true), cx);
+        });
+        let mut store = crate::store::automations::schedule_ui_fixture();
+        store.prefs_mut().developer_mode = true;
+        let (rpc, _requests) = store.rpc_for_test("test-agent");
+        let rt = store.runtime_mut_for_test("test-agent");
+        rt.connection.wire.set_enabled(true);
+        rpc.set_wire_log(rt.connection.wire.clone());
+        // Twelve pairs: a failed call with a long name, and a merged reply.
+        for i in 1..=12 {
+            let _call = rpc.request(
+                "_querymt/session/setDelegateModelPreferences",
+                json!({ "sessionId": "session-one", "value": "long enough to be cut off" }),
+            );
+            for text in ["Hel", "lo from the soup kitchen, a long line"] {
+                let chunk = json!({ "jsonrpc": "2.0", "method": "session/update", "params": {
+                    "sessionId": "session-one", "update": {
+                        "sessionUpdate": "agent_message_chunk",
+                        "content": { "type": "text", "text": text } } } });
+                rpc.handle(&chunk.to_string());
+            }
+            let failed = json!({ "jsonrpc": "2.0", "id": i,
+                "error": { "code": -1, "message": "boom" } });
+            rpc.handle(&failed.to_string());
+        }
+        let store = cx.update(|cx| cx.new(|_| store));
+        let (handle, app) = crate::ui::test_window::open(cx, None, |window, cx| {
+            cx.new(|cx| QmtApp::new(store, window, cx))
+        });
+        let bounds = |cx: &mut gpui_kit::TestAppContext, id: &'static str| {
+            VisualTestContext::from_window(handle, cx).debug_bounds(id)
+        };
+        for (at, one_line) in [
+            ((16., 1300., 860.), true),
+            ((16., 900., 560.), true),
+            ((24., 900., 560.), false),
+            ((28., 900., 560.), false),
+            ((32., 900., 560.), false),
+            ((32., 900., 700.), false),
+        ] {
+            fit(cx, handle, &app, at);
+            cx.update_window(handle, |_, window, cx| {
+                app.update(cx, |app, cx| {
+                    app.close_log_view();
+                    app.open_debug_events("test-agent", None, window, cx);
+                })
+            })
+            .unwrap();
+            settle(cx, handle);
+            let rem = at.0 / 16.;
+            let well = bounds(cx, "log-well").expect("the rows");
+            // From the newest, which it follows, to the first.
+            assert!(bounds(cx, "log-item-23").is_some(), "{at:?}");
+            // The list knows the height of the rows it has drawn: in steps.
+            for _ in 0..12 {
+                scroll(cx, handle, well.center(), -400.);
+            }
+            let first = bounds(cx, "log-item-0").expect("scrolled to the first");
+            assert!(first.top() >= well.top(), "{at:?}: {first:?} in {well:?}");
+            for (row, parts) in [
+                (
+                    "log-item-0",
+                    [
+                        "event-time-0",
+                        "event-label-0",
+                        "event-preview-0",
+                        "event-status-0",
+                    ],
+                ),
+                (
+                    "log-item-1",
+                    [
+                        "event-time-1",
+                        "event-label-1",
+                        "event-preview-1",
+                        "event-status-1",
+                    ],
+                ),
+            ] {
+                let row = bounds(cx, row).expect("a row");
+                let parts = parts.map(|id| bounds(cx, id).expect(id));
+                for part in parts {
+                    assert!(
+                        part.left() >= row.left()
+                            && part.right() <= row.right()
+                            && part.top() >= row.top()
+                            && part.bottom() <= row.bottom(),
+                        "{at:?}: {part:?} in {row:?}"
+                    );
+                }
+                let [time, label, preview, status] = parts;
+                assert_eq!(time.size.width, px(96. * rem));
+                assert!(label.size.width >= px(100. * rem), "{at:?}: {label:?}");
+                // About fifteen characters or more.
+                assert!(preview.size.width >= px(110. * rem), "{at:?}: {preview:?}");
+                assert_eq!(status.size.width, px(64. * rem));
+                assert_eq!(preview.top() == time.top(), one_line, "{at:?}: {preview:?}");
+            }
+
+            // A press on the preview opens the row below itself, and closes it.
+            let preview = bounds(cx, "event-preview-0").unwrap();
+            let next = bounds(cx, "log-item-1").unwrap();
+            for open in [true, false] {
+                VisualTestContext::from_window(handle, cx)
+                    .simulate_click(preview.center(), Modifiers::none());
+                settle(cx, handle);
+                let row = bounds(cx, "log-item-0").expect("still in view");
+                assert_eq!(row.top(), first.top(), "{at:?}");
+                assert_eq!(row.size.height > first.size.height, open, "{at:?}: {row:?}");
+            }
+            assert_eq!(bounds(cx, "log-item-1"), Some(next), "{at:?}");
+            for _ in 0..12 {
+                scroll(cx, handle, well.center(), 400.);
+            }
+            let last = bounds(cx, "log-item-23").expect("back at the last");
+            assert!(
+                last.bottom() <= well.bottom(),
+                "{at:?}: {last:?} in {well:?}"
             );
         }
     }

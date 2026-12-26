@@ -1017,3 +1017,95 @@ fn choosing_custom_does_not_move_the_machine_dialog(cx: &mut gpui_kit::TestAppCo
         "grows downward only"
     );
 }
+
+/// Sharing a long list of models: whatever the window and the interface size,
+/// the dialog keeps inside the window with its close button, search and Done,
+/// and only the list scrolls.
+#[gpui_kit::test]
+fn the_models_dialog_fits_a_small_window(cx: &mut gpui_kit::TestAppContext) {
+    use crate::ui::test_window::{fit, scroll};
+    use gpui_kit::{AppContext as _, px};
+    let h = harness(cx);
+    let models: Vec<Value> = (0..40)
+        .map(|i| json!({ "model_id": format!("model-{i:02}"), "finite_quota_supported": true }))
+        .collect();
+    h.app.update(cx, |app, cx| {
+        app.store.update(cx, |s, _| {
+            let access = json!({ "version": 1, "peer_id": "peer-a-id",
+                "outgoing": { "revision": "r1", "grant": codex_shared(), "quotas": [] },
+                "incoming": { "status": "unavailable" },
+                "shareable_catalog": [{ "provider_id": "codex", "models": models }] });
+            s.runtime_mut_for_test("test-agent")
+                .mesh_state
+                .sharing
+                .get_mut("peer-a-id")
+                .unwrap()
+                .access = serde_json::from_value(access).unwrap();
+        });
+    });
+    for at in [
+        (16., 1300., 860.),
+        (16., 900., 560.),
+        (24., 900., 560.),
+        (28., 900., 560.),
+        (32., 900., 700.),
+        (32., 1300., 860.),
+    ] {
+        cx.update_window(h.handle, |_, window, cx| {
+            h.app.update(cx, |app, cx| {
+                app.open_models_modal("peer-a-id", "codex", window, cx)
+            })
+        })
+        .unwrap();
+        fit(cx, h.handle, &h.app, at);
+        let (ui, width, height) = at;
+        let part = |cx: &mut gpui_kit::TestAppContext, id: &'static str| {
+            bounds(&h, cx, id).unwrap_or_else(|| panic!("{at:?}: {id}"))
+        };
+        let card = part(cx, "share-models-card");
+        assert!(
+            card.left() >= px(0.)
+                && card.top() >= px(0.)
+                && card.right() <= px(width)
+                && card.bottom() <= px(height),
+            "{at:?}: {card:?}"
+        );
+        if at == (16., 1300., 860.) {
+            assert_eq!(card.size, gpui_kit::size(px(520.), px(600.)));
+        }
+        let fixed = [
+            "share-models-close",
+            "share-models-search",
+            "share-models-done",
+        ];
+        let before = fixed.map(|id| part(cx, id));
+        for (id, b) in fixed.iter().zip(before) {
+            assert!(b.is_contained_within(&card), "{at:?}: {id} at {b:?}");
+        }
+        let list = part(cx, "share-models-list");
+        assert!(list.top() >= before[1].bottom() && list.bottom() <= before[2].top());
+        assert!(list.size.height >= px(ui * 3.), "{at:?}: {list:?}");
+
+        // The last model is reached, and only the list moved.
+        scroll(cx, h.handle, list.center(), 9000.);
+        let last = part(cx, "share-model-39");
+        assert!(
+            last.is_contained_within(&list),
+            "{at:?}: {last:?} in {list:?}"
+        );
+        assert_eq!(before, fixed.map(|id| part(cx, id)));
+        gpui_kit::VisualTestContext::from_window(h.handle, cx)
+            .simulate_click(last.center(), gpui_kit::Modifiers::none());
+        cx.update(|cx| {
+            h.app.update(cx, |app, _| {
+                let draft = app.mesh.sharing.drafts.remove("peer-a-id").unwrap();
+                let picked = serde_json::to_string(&draft.grant).unwrap();
+                assert!(picked.contains("model-39"), "{at:?}: {picked}");
+            })
+        });
+        h.render(cx);
+        gpui_kit::VisualTestContext::from_window(h.handle, cx)
+            .simulate_click(before[2].center(), gpui_kit::Modifiers::none());
+        cx.update(|cx| assert!(h.app.read(cx).mesh.sharing.models_modal.is_none(), "{at:?}"));
+    }
+}
