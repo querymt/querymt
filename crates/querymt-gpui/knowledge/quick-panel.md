@@ -242,7 +242,9 @@ and can be dragged; its position is remembered per display in `Prefs.quick.posit
   permission request's command summary is one `chip` fill without border over a material
   (`inbox::summary_fill`; otherwise `p.bg` with a `p.border` border). The dock's text over
   `chip` is held to 4.5:1 by the `activity_text_over_a_white_window` test in `hud.rs`.
-- **Keys**: Cmd/Ctrl+P toggles the session list (`toggle_picker`, on the main window's
+- **Keys**: Click blank space in a conversation to focus the panel for Home and End.
+  With a sheet open, background clicks still leave keyboard focus with the picker.
+  Cmd/Ctrl+P toggles the session list (`toggle_picker`, on the main window's
   `ToggleSessionSwitcher`, handled by the panel's root; no other key opens it, and
   Cmd/Ctrl+K is not bound). The list's button tooltips show that key. Cmd/Ctrl+1…8
   (`OpenSidebarSession`, `pick_nth`) show that session from anywhere in the panel: with the
