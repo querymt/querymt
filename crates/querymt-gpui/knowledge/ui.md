@@ -370,7 +370,8 @@ picker to the list to the prompt.
 
 - The choices are the store's (`store/delegates.rs`, see [the agent connection](agent-connection.md)).
   `start_session` takes them all, so what is chosen while a session starts is for the one after
-  it, and gives them back when the start fails. A recipe still downloading for a delegate goes
+  it, and gives them back when the start fails, except where the user changed one since
+  (`DelegateState::changed`), if only back to the default. A recipe still downloading for a delegate goes
   the same way: a start that succeeds forgets it, one picked during the start stays
   (`PendingPick::starting`).
 - `LaunchError::Refused`: the session was created, but the agent refused a delegate's model or

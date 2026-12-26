@@ -223,6 +223,8 @@ pub struct DelegateState {
     pub pending: Option<String>,
     /// The routes changed elsewhere since they were read.
     pub conflict: bool,
+    /// Of the next session: the delegates changed since a start took the choices.
+    changed: Vec<String>,
     /// Requests started; a response older than the latest is dropped.
     generation: u64,
 }
@@ -432,6 +434,7 @@ impl AgentsStore {
                 if next_profile(&key).is_none() {
                     continue;
                 }
+                state.changed.clear();
                 let rows = state.routes.iter_mut().flat_map(|r| &mut r.assignments);
                 for row in rows.filter(|a| a.chosen()) {
                     taken.push((key.clone(), row.clone()));
@@ -443,12 +446,15 @@ impl AgentsStore {
     }
 
     /// The start failed: the choices it took are there again, except where
-    /// another was made since.
+    /// the user changed them since, if only back to the profile's default.
     pub(crate) fn give_back_launch_choices(&mut self, taken: Vec<(SessionKey, Assignment)>) {
         for (key, choice) in taken {
             let state = self.delegate_state_mut(key.agent.as_str(), key.session.as_str());
+            if state.changed.contains(&choice.agent_id) {
+                continue;
+            }
             let rows = state.routes.iter_mut().flat_map(|r| &mut r.assignments);
-            for row in rows.filter(|a| a.agent_id == choice.agent_id && !a.chosen()) {
+            for row in rows.filter(|a| a.agent_id == choice.agent_id) {
                 (row.route, row.reasoning) = (choice.route.clone(), choice.reasoning.clone());
             }
         }
@@ -607,8 +613,12 @@ impl AgentsStore {
         if next_profile(&key).is_some() {
             let mut rows = state.routes.iter_mut().flat_map(|r| &mut r.assignments);
             if let Some(row) = rows.find(|a| a.agent_id == delegate) {
+                let before = row.clone();
                 row.route = change.route;
                 row.reasoning = change.reasoning.unwrap_or_else(|| row.reasoning.take());
+                if *row != before {
+                    state.changed.push(delegate.to_owned());
+                }
             }
             cx.notify();
             return;

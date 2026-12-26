@@ -162,6 +162,11 @@ impl Rig {
 
     /// Choose the second model of the picker's list for `coder` by keyboard.
     fn pick_for_coder(&self, cx: &mut TestAppContext) {
+        self.open_picker_for_coder(cx);
+        self.keys(cx, "down enter");
+    }
+
+    fn open_picker_for_coder(&self, cx: &mut TestAppContext) {
         self.click(cx, "open-delegates");
         cx.update_window(self.window, |_, window, cx| {
             self.app.update(cx, |app, cx| {
@@ -171,7 +176,6 @@ impl Rig {
         .unwrap();
         self.draw(cx);
         assert!(self.bounds(cx, "model-default").is_some(), "the dialog");
-        self.keys(cx, "down enter");
     }
 }
 
@@ -485,5 +489,56 @@ fn a_recipe_picked_during_a_start_is_for_the_next_session(cx: &mut TestAppContex
             false => &[],
         };
         assert_eq!(rig.chosen(cx), wanted, "{during}");
+    }
+}
+
+/// A failed start gives a delegate's choice back, unless the user changed it
+/// since: also when that ended at the profile's default again.
+#[gpui_kit::test]
+fn a_failed_start_keeps_what_was_chosen_since(cx: &mut TestAppContext) {
+    for way in ["untouched", "another", "default"] {
+        let rig = rig(cx, &["primary", "coder", "tester"]);
+        rig.pick_for_coder(cx);
+        let first = rig.chosen(cx)[0].1.clone().unwrap();
+        rig.keys(cx, "escape");
+        VisualTestContext::from_window(rig.window, cx).simulate_input("hi");
+        rig.start(cx);
+        rig.app.update(cx, |app, cx| {
+            app.go(Page::Start, cx);
+            app.start.options_open = true;
+        });
+        rig.draw(cx);
+        assert!(rig.chosen(cx).is_empty(), "taken by the start");
+        if way != "untouched" {
+            rig.open_picker_for_coder(cx);
+            rig.keys(cx, "down down enter");
+            rig.keys(cx, "escape");
+        }
+        let second = rig.chosen(cx).first().and_then(|c| c.1.clone());
+        assert_ne!(second.as_ref(), Some(&first));
+        assert_eq!(second.is_some(), way != "untouched");
+        if way == "default" {
+            rig.app.update(cx, |app, _| app.start.options_open = true);
+            rig.draw(cx);
+            rig.open_picker_for_coder(cx);
+            rig.click(cx, "model-default");
+            rig.keys(cx, "escape");
+            assert!(rig.chosen(cx).is_empty());
+        }
+
+        assert_eq!(rig.serve(cx, &first), ["new", "refused"], "{way}");
+        let text = rig
+            .app
+            .read_with(cx, |app, cx| app.start.prompt.read(cx).value().to_string());
+        assert_eq!(text, "hi", "{way}");
+        let (wanted, sent): (_, &[&str]) = match way {
+            "untouched" => (Some(first), &["set", "prompt"]),
+            "another" => (second, &["set", "prompt"]),
+            _ => (None, &["prompt"]),
+        };
+        let shown = rig.chosen(cx).first().and_then(|c| c.1.clone());
+        assert_eq!(shown, wanted, "{way}");
+        rig.start(cx);
+        assert_eq!(rig.serve(cx, ""), sent, "{way}");
     }
 }
