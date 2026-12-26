@@ -187,6 +187,7 @@ impl SessionPane {
         let composer_h = self.transcript.composer_h.get();
         let rc2 = rc.clone();
         let render_items = items;
+        let (requests, cards) = (self.transcript.requests.clone(), self.cards.clone());
         // Telemetry: time each row built and the transcript's frame.
         let timed = crate::telemetry::enabled();
         let row_probe = self.transcript.probe.clone();
@@ -237,7 +238,7 @@ impl SessionPane {
                             .child(
                                 self.smooth_scroll.region(
                                     "transcript",
-                                    list(self.transcript.list.clone(), move |ix, _, _| {
+                                    list(self.transcript.list.clone(), move |ix, window, cx| {
                                         let row = render_items.borrow().get(ix).cloned();
                                         match row {
                                             Some(row) => {
@@ -250,7 +251,16 @@ impl SessionPane {
                                                 }
                                                 el
                                             }
-                                            None => div().into_any_element(),
+                                            None => {
+                                                let at = ix - render_items.borrow().len();
+                                                request_row(
+                                                    requests.get(at),
+                                                    &cards,
+                                                    &rc2,
+                                                    window,
+                                                    cx,
+                                                )
+                                            }
                                         }
                                     })
                                     .size_full()
@@ -325,6 +335,7 @@ impl SessionPane {
             let can_cancel = running && !waiting;
             let (dim, mono) = (p.dim, kit::mono_family(cx));
             halo_pill(h_flex().id("activity-bar"), &p, glass)
+                .debug_selector(|| "activity-bar".into())
                 .min_w_0()
                 .max_w_full()
                 .gap_2()
@@ -362,8 +373,10 @@ impl SessionPane {
                             .flex_none()
                             .text_size(kit::rpx(11.2))
                             .text_color(p.dim)
-                            .child("Respond below to continue."),
+                            .child("Respond in the chat to continue."),
                     )
+                    .cursor_pointer()
+                    .on_click(cx.listener(|this, _, _, cx| this.scroll_to_request(cx)))
                 })
                 .when(can_cancel || tip_cmd.is_some(), |el| {
                     el.tooltip(move |window, cx| {
@@ -598,11 +611,10 @@ impl SessionPane {
     }
 
     /// What floats over the transcript's end: the MCP and reconnect notices, the
-    /// request cards, the dock and the composer, on a fade.
+    /// dock and the composer, on a fade.
     fn floating_bottom(
         &mut self,
         view: &SessionView,
-        (requests, key): (&[String], &str),
         (dock, control): (Div, bool),
         p: Palette,
         window: &mut Window,
@@ -610,40 +622,6 @@ impl SessionPane {
     ) -> Div {
         let mcp_notice = self.mcp_notice(&p, cx);
         let reconnect_notice = self.reconnect_notice(view, &p, cx);
-        let request_cards: Vec<AnyElement> = requests
-            .iter()
-            .filter_map(|k| {
-                self.cards.update(cx, |cards, cx| {
-                    cards.request_card(k, false, false, p, window, cx)
-                })
-            })
-            .collect();
-        // Requests stack above the composer, growing upward over the
-        // transcript. A long one (a big elicitation form) is capped at half the
-        // window and scrolls from its top; it takes the wheel itself instead of
-        // letting it fall through to the transcript underneath.
-        // The cap follows the window: the column above holds its content's
-        // height, so a relative max height would have nothing to resolve to.
-        // Keyed by the session: another session's cards start at their top.
-        let request_cards_id = SharedString::from(format!("request-cards-{key}"));
-        let request_cards = (!request_cards.is_empty()).then(|| {
-            let list = v_flex()
-                .id(request_cards_id.clone())
-                .debug_selector(|| "request-cards".into())
-                .occlude()
-                .w_full()
-                .max_h(window.viewport_size().height * REQUEST_CARDS_MAX_FRACTION)
-                .overflow_y_scroll()
-                .gap_2()
-                .children(
-                    request_cards
-                        .into_iter()
-                        .map(|card| div().flex_none().w_full().child(card)),
-                );
-            self.smooth_scroll
-                .region(request_cards_id, list)
-                .into_any_element()
-        });
         // A read-only session (worktree handed off or archived) shows why
         // instead of a composer (desktop `describeSessionAccess`).
         let read_only = view.access.as_ref().map(|a| a.describe());
@@ -698,6 +676,9 @@ impl SessionPane {
             .absolute()
             .inset_0()
         };
+        // A click on these is not one on what they cover, like a request's
+        // buttons; the wheel over them still scrolls the transcript.
+        let cover = |el: AnyElement| div().block_mouse_except_scroll().child(el);
         // Floats over the transcript's end. The fade runs from transparent at
         // the top to the page background behind the composer; plain divs
         // have no hitbox, so the wheel over the fade still reaches the list.
@@ -727,11 +708,14 @@ impl SessionPane {
                     .w_full()
                     .max_w(px(self.density.column_max()))
                     .gap_2()
-                    .children(mcp_notice)
-                    .children(request_cards)
+                    .children(mcp_notice.map(cover))
                     .child(dock)
-                    .children(reconnect_notice)
-                    .child(self.smooth_scroll.region("composer", composer)),
+                    .children(reconnect_notice.map(cover))
+                    .child(cover(
+                        self.smooth_scroll
+                            .region("composer", composer)
+                            .into_any_element(),
+                    )),
             )
     }
 
@@ -764,11 +748,11 @@ impl SessionPane {
         let history_more = view.history_more;
         let history_loading = view.history_loading;
         let history_error = view.history_error.clone();
-        let empty = view.items.is_empty();
         let requests: Vec<String> = self.cards.read(cx).keys(
             &inbox::RequestFilter::Session(SessionKey::new(&agent_id, &session_id)),
             cx,
         );
+        let empty = view.items.is_empty() && requests.is_empty();
         let (act_title, act_preview) = activity(view);
         // Untruncated shell command of the running tool, for the bar's tooltip.
         let act_full = match view.items.last().map(|i| &i.kind) {
@@ -810,6 +794,7 @@ impl SessionPane {
 
         // Snapshot what the composer/header need before borrowing self mutably.
         let view_snapshot = view.shallow();
+        self.transcript.sync_requests(&requests, cx);
 
         // Title, status, and actions live in the title bar (`session_chrome`);
         // only the context strip stays on the page.
@@ -936,14 +921,7 @@ impl SessionPane {
                     ),
             );
 
-        let bottom = self.floating_bottom(
-            &view_snapshot,
-            (&requests, &key),
-            (dock, control),
-            p,
-            window,
-            cx,
-        );
+        let bottom = self.floating_bottom(&view_snapshot, (dock, control), p, window, cx);
 
         let chat = v_flex()
             .size_full()
@@ -981,10 +959,39 @@ impl SessionPane {
     }
 }
 
+/// The transcript row of a pending request: its card, in the text's column.
+fn request_row(
+    request: Option<&(String, FocusHandle)>,
+    cards: &Entity<inbox::RequestCards>,
+    rc: &RenderCtx,
+    window: &mut Window,
+    cx: &mut App,
+) -> AnyElement {
+    let card = request.and_then(|(key, focus)| {
+        let card = cards.update(cx, |cards, cx| {
+            cards.request_card(key, false, false, rc.p, window, cx)
+        })?;
+        // The focus tells the list that the keyboard is in the row, in a field
+        // of the card. A press on the rest of the card must not move it to the
+        // row, which goes when the request is answered.
+        let row = div().track_focus(focus);
+        let row = row.on_any_mouse_down(|_, window, _| window.prevent_default());
+        Some(row.py_1().child(card))
+    });
+    row_frame(
+        rc.last_ix,
+        card.unwrap_or_else(div).into_any_element(),
+        (true, true),
+        rc,
+    )
+}
+
 /// The pill of the dock row: a page-coloured fill with a feathered glow, or, over
 /// a material, the composer's faint pill (`dock_fill`).
 pub(super) fn halo_pill(el: Stateful<Div>, p: &Palette, glass: bool) -> Stateful<Div> {
     let el = el
+        // It floats over the transcript, see `floating_bottom`.
+        .block_mouse_except_scroll()
         .flex_none()
         .h(kit::rpx(DOCK_ROW_H))
         .rounded(px(8.))
