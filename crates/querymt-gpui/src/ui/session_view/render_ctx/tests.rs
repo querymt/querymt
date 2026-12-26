@@ -773,10 +773,7 @@ fn agent_reply(
 fn compact_assistant_message_has_no_card(cx: &mut gpui_kit::TestAppContext) {
     use gpui_kit::Styled as _;
     let (item, rc) = agent_reply(cx, Density::Compact);
-    let crate::ui::session_view::ItemKind::Agent { text } = &item.kind else {
-        panic!("an assistant message");
-    };
-    let mut message = crate::ui::session_view::agent_message(0, &item, text, None, &rc);
+    let mut message = crate::ui::session_view::agent_message(0, &item, None, &rc);
     let style = message.style();
     assert!(style.background.is_none(), "no fill");
     assert!(style.border_color.is_none(), "no border");
@@ -788,10 +785,7 @@ fn compact_prose_uses_the_system_font_at_hud_size(cx: &mut gpui_kit::TestAppCont
     use gpui_kit::Styled as _;
     for (density, size) in [(Density::Compact, Some(14.5)), (Density::Comfortable, None)] {
         let (item, rc) = agent_reply(cx, density);
-        let crate::ui::session_view::ItemKind::Agent { text } = &item.kind else {
-            panic!("an assistant message");
-        };
-        let mut message = crate::ui::session_view::agent_message(0, &item, text, None, &rc);
+        let mut message = crate::ui::session_view::agent_message(0, &item, None, &rc);
         let text_style = &message.style().text;
         let font = text_style.font_family.as_ref().map(|f| f.as_ref());
         match size {

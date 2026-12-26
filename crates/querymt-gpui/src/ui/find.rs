@@ -240,8 +240,11 @@ pub fn views_of(item: &Item) -> Vec<(String, String)> {
                 vec![(user_view_id(&item.key), body.to_string())]
             }
         }
-        ItemKind::Agent { text } => vec![(reply_view_id(&item.key), text.clone())],
-        _ => Vec::new(),
+        _ => item
+            .reply()
+            .map(|body| (reply_view_id(&item.key), body.to_string()))
+            .into_iter()
+            .collect(),
     }
 }
 
@@ -274,17 +277,27 @@ struct ViewEntry {
 
 struct ItemEntry {
     key: Arc<str>,
-    rev: u64,
+    stamp: (u64, usize),
     views: Vec<ViewEntry>,
     /// Views were counted for the current query.
     counted: bool,
+}
+
+/// Changes when the text an item shows may: its revision, and the start of a
+/// reply's body, which also depends on the entries before it.
+fn stamp(item: &Item) -> (u64, usize) {
+    let body = match item.kind {
+        ItemKind::Agent { body, .. } => body,
+        _ => 0,
+    };
+    (item.rev, body)
 }
 
 impl ItemEntry {
     fn read(item: &Item) -> Self {
         Self {
             key: item.key.as_str().into(),
-            rev: item.rev,
+            stamp: stamp(item),
             views: views_of(item)
                 .into_iter()
                 .map(|(id, source)| ViewEntry {
@@ -429,7 +442,7 @@ impl FindIndex {
                 .all(|(e, i)| *e.key == *i.key);
         if same_keys {
             for (entry, item) in self.entries.iter_mut().zip(items) {
-                if entry.rev != item.rev {
+                if entry.stamp != stamp(item) {
                     *entry = ItemEntry::read(item);
                     #[cfg(test)]
                     {
@@ -446,7 +459,7 @@ impl FindIndex {
             .collect();
         for item in items {
             let entry = match old.remove(item.key.as_str()) {
-                Some(e) if e.rev == item.rev => e,
+                Some(e) if e.stamp == stamp(item) => e,
                 _ => {
                     #[cfg(test)]
                     {
@@ -827,7 +840,10 @@ mod tests {
         Item {
             key: key.into(),
             rev,
-            kind: ItemKind::Agent { text: text.into() },
+            kind: ItemKind::Agent {
+                text: text.into(),
+                body: 0,
+            },
         }
     }
 

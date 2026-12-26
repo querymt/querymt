@@ -22,7 +22,7 @@ use super::{
     session_titles, smooth_scroll, start,
 };
 use gpui_kit::assets::IconName;
-use gpui_kit::component::button::ButtonVariants as _;
+use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::clipboard::Clipboard;
 use gpui_kit::component::input::{Enter, IndentInline, OutdentInline, Textarea};
 use gpui_kit::component::scroll::{Scrollbar, ScrollbarAxis, ScrollbarMode};

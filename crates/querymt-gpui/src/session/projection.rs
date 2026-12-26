@@ -113,6 +113,12 @@ impl Projection {
             .iter()
             .any(|i| matches!(i, SessionInput::SnapshotLoaded { .. }));
         let mut synced = report.clone();
+        // The end of a run changes no turn, but shows what was held back.
+        if let Some(id) = self.cache.held.take()
+            && !synced.updated.contains(&id)
+        {
+            synced.updated.push(id);
+        }
         if loaded {
             for id in self.mark_interrupted() {
                 if !synced.added.contains(&id) && !synced.updated.contains(&id) {
@@ -262,12 +268,14 @@ impl Projection {
             .into_iter()
             .cloned()
             .collect();
+            let streaming = self.streaming(id);
             let rows = project_turn(
                 &mut self.cache,
                 &self.overlay,
                 &notices,
                 &self.core.header().available_commands,
                 turn,
+                streaming,
             );
             let start: usize = self.lead + self.slices[..at].iter().map(|s| s.len).sum::<usize>();
             let old = self.slices[at].len;
@@ -328,12 +336,14 @@ impl Projection {
                             .into_iter()
                             .cloned()
                             .collect();
+                    let streaming = self.streaming(id);
                     project_turn(
                         &mut self.cache,
                         &self.overlay,
                         &notices,
                         &self.core.header().available_commands,
                         turn,
+                        streaming,
                     )
                 }
             };
@@ -369,6 +379,22 @@ impl Projection {
             self.core.header().run_state,
             RunState::Idle | RunState::Cancelled | RunState::Failed
         )
+    }
+
+    /// The run works on turn `id`: only prompts the agent has not confirmed
+    /// come after it.
+    fn streaming(&self, id: &str) -> bool {
+        self.running()
+            && self
+                .core
+                .turn_order()
+                .skip_while(|turn| *turn != id)
+                .skip(1)
+                .filter_map(|turn| self.core.turn_ref(turn))
+                .flat_map(TurnRef::entries)
+                .all(|entry| {
+                    matches!(&entry.kind, EntryKind::UserMessage(m) if m.status != PromptStatus::Sent)
+                })
     }
 
     /// Settle the overlay's inputs to match `running()`.
@@ -558,6 +584,9 @@ struct Cache {
     /// entry id → the revision that was loaded. They show as failed until the
     /// agent updates them.
     interrupted: HashMap<String, u64>,
+    /// Turn whose streaming reply is held back: its text so far can still
+    /// become an agent-message header.
+    held: Option<String>,
 }
 
 /// The entries of a turn in display order: reasoning that arrives after its
@@ -613,18 +642,26 @@ fn ordered_entries<'a>(turn: TurnRef<'a>) -> Vec<&'a Entry> {
 }
 
 /// Rows of one turn: user and agent messages, work groups, compactions.
+/// `streaming`: the run still works on it, so its last entry can grow.
 fn project_turn(
     cache: &mut Cache,
     overlay: &Overlay,
     notices: &[Notice],
     commands: &[SlashCommandView],
     turn: TurnRef<'_>,
+    streaming: bool,
 ) -> Vec<Item> {
     let mut rows = Vec::new();
     let mut work = WorkGroup::default();
-    for entry in ordered_entries(turn) {
+    // Tools were called and no text followed them yet: only the next reply
+    // can lead with an agent-message header.
+    let mut after_tools = false;
+    let entries = ordered_entries(turn);
+    let last = entries.last().map(|entry| entry.id.as_str());
+    for entry in &entries {
         match &entry.kind {
             EntryKind::UserMessage(message) => {
+                after_tools = false;
                 work.flush(&mut rows);
                 if let Some(row) = pending_command_row(entry, message, commands) {
                     rows.push(row);
@@ -690,12 +727,20 @@ fn project_turn(
             }
             EntryKind::AssistantMessage(message) => {
                 work.flush(&mut rows);
+                let text = message.text.clone();
+                let mut body = 0;
+                if after_tools && !text.trim().is_empty() {
+                    let open = streaming && last == Some(entry.id.as_str());
+                    body = crate::util::reply_body(&text, open);
+                    if body == text.len() {
+                        cache.held = Some(turn.id().to_owned());
+                    }
+                    after_tools = false;
+                }
                 rows.push(Item {
                     key: entry.id.clone(),
                     rev: entry.revision,
-                    kind: ItemKind::Agent {
-                        text: message.text.clone(),
-                    },
+                    kind: ItemKind::Agent { text, body },
                 });
             }
             EntryKind::Reasoning(part) => {
@@ -708,6 +753,7 @@ fn project_turn(
                 );
             }
             EntryKind::ToolCall(call) => {
+                after_tools = true;
                 let interrupted = cache.interrupted.get(&entry.id) == Some(&entry.revision);
                 let call = tool_call(
                     &mut cache.tools,
@@ -731,6 +777,7 @@ fn project_turn(
                 });
             }
             EntryKind::CommandReply(reply) => {
+                after_tools = false;
                 work.flush(&mut rows);
                 // A successful /worktree reply is decoded once, for its card.
                 let card = reply
@@ -1235,7 +1282,7 @@ mod tests {
         assert_eq!(before[..399], after[..399], "older rows are untouched");
         assert_eq!(before[399].0, after[399].0);
         assert!(after[399].1 > before[399].1, "the revision only grows");
-        let ItemKind::Agent { text } = &p.items[399].kind else {
+        let ItemKind::Agent { text, .. } = &p.items[399].kind else {
             panic!("agent row");
         };
         assert_eq!(text, "answer more");
@@ -2095,9 +2142,9 @@ mod tests {
         ]);
         assert_eq!(user_rows(&p), vec![("/worktree list".to_owned(), None)]);
         assert!(
-            p.items
-                .iter()
-                .any(|i| matches!(&i.kind, ItemKind::Agent { text } if text == "No worktrees."))
+            p.items.iter().any(
+                |i| matches!(&i.kind, ItemKind::Agent { text, .. } if text == "No worktrees.")
+            )
         );
     }
 

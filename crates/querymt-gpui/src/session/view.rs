@@ -16,8 +16,8 @@ use crate::util::title_line;
 use super::patch::TurnPatch;
 use super::projection::Projection;
 use super::{
-    Compaction, CompactionStatus, ContentFetch, ForkTarget, ItemKind, PendingInput, RemoteLink,
-    SelectOption, SessionAccess, SessionView, ToolCall, WorkEntry,
+    Compaction, CompactionStatus, ContentFetch, ForkTarget, Item, ItemKind, PendingInput,
+    RemoteLink, SelectOption, SessionAccess, SessionView, ToolCall, WorkEntry,
 };
 
 /// An input of the session core from its adjacently tagged JSON form, so the
@@ -964,10 +964,7 @@ impl SessionView {
             .unwrap_or_default();
         let response = turn
             .iter()
-            .filter_map(|i| match &i.kind {
-                ItemKind::Agent { text } => Some(text.as_str()),
-                _ => None,
-            })
+            .filter_map(Item::reply)
             .collect::<String>()
             .trim()
             .to_string();
@@ -1072,10 +1069,7 @@ impl SessionView {
         };
         self.items[rows]
             .iter()
-            .filter_map(|i| match &i.kind {
-                ItemKind::Agent { text } => Some(text.trim()),
-                _ => None,
-            })
+            .filter_map(|i| i.reply().map(str::trim))
             .filter(|t| !t.is_empty())
             .collect::<Vec<_>>()
             .join("\n\n")

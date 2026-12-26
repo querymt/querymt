@@ -56,7 +56,7 @@ fn texts(view: &SessionView) -> Vec<String> {
     view.items
         .iter()
         .filter_map(|i| match &i.kind {
-            ItemKind::User { text, .. } | ItemKind::Agent { text } => Some(text.clone()),
+            ItemKind::User { text, .. } | ItemKind::Agent { text, .. } => Some(text.clone()),
             ItemKind::Notice { text, .. } => Some(format!("notice: {text}")),
             _ => None,
         })
