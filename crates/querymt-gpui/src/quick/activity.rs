@@ -167,7 +167,7 @@ pub(crate) fn observe(view: &SessionView, key: &SessionKey, request_pending: boo
                 break;
             }
             ItemKind::Notice { error: true, .. } => observation.errors += 1,
-            ItemKind::Agent { text } if !stream_seen => {
+            ItemKind::Agent { text, .. } if !stream_seen => {
                 stream_seen = true;
                 observation.stream = Some(Stream {
                     part: hash_of(&[&item.key]),

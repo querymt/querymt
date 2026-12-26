@@ -254,11 +254,6 @@ mod tests {
     /// The open session `s` with turns u1 → r-u1 and u2 → r-u2, on an agent
     /// that can fork.
     fn harness(cx: &mut gpui_kit::TestAppContext) -> Harness {
-        use gpui_kit::AppContext as _;
-        cx.update(|cx| {
-            gpui_kit::init(cx);
-            crate::theme::apply(crate::theme::Appearance::builtin(true), cx);
-        });
         let mut view = SessionView::new("test-agent", "s", "/w", "Source");
         for id in ["u1", "u2"] {
             view.apply(
@@ -271,6 +266,15 @@ mod tests {
             );
         }
         view.settle();
+        harness_of(cx, view)
+    }
+
+    fn harness_of(cx: &mut gpui_kit::TestAppContext, view: SessionView) -> Harness {
+        use gpui_kit::AppContext as _;
+        cx.update(|cx| {
+            gpui_kit::init(cx);
+            crate::theme::apply(crate::theme::Appearance::builtin(true), cx);
+        });
         let mut store = crate::store::automations::schedule_ui_fixture();
         let (rpc, requests) = store.rpc_for_test("test-agent");
         store
@@ -319,6 +323,42 @@ mod tests {
         .unwrap();
         cx.run_until_parked();
         serde_json::from_str(&h.requests.try_recv().unwrap()).unwrap()
+    }
+
+    /// The dialog previews a reply without its agent-message header, with the
+    /// indentation of the first line.
+    #[gpui_kit::test]
+    fn the_preview_keeps_an_indented_first_line(cx: &mut gpui_kit::TestAppContext) {
+        use gpui_kit::AppContext as _;
+        use gpui_kit::test::TestWindowExt as _;
+        let mut view = SessionView::new("test-agent", "s", "/w", "Source");
+        let text = "---\ntype: agent_message\nkind: answer\nfrom: a\nto: b\nmessage_id: m-1\n\
+                    ---\n\n    first()\n    second()\n";
+        for update in [
+            json!({ "sessionUpdate": "user_message_chunk", "messageId": "u",
+                "content": { "type": "text", "text": "prompt" } }),
+            json!({ "sessionUpdate": "tool_call", "toolCallId": "t", "title": "Run shell",
+                "kind": "execute", "status": "completed" }),
+            json!({ "sessionUpdate": "agent_message_chunk", "messageId": "r",
+                "content": { "type": "text", "text": text } }),
+        ] {
+            view.apply(&update);
+        }
+        view.settle();
+        let row = view.items.len() - 1;
+        let h = harness_of(cx, view);
+        cx.update_window(h.handle, |_, window, cx| {
+            h.app.update(cx, |app, cx| {
+                app.go(Page::Session, cx);
+                ask_fork(app, row, cx);
+            });
+            window.render_frame(cx);
+            let dialog = h.app.read(cx).fork.as_ref().expect("fork dialog");
+            assert!(dialog.target.includes_response);
+            let preview = super::clip_text(&dialog.target.response);
+            assert_eq!(preview, "    first()\n    second()");
+        })
+        .unwrap();
     }
 
     #[gpui_kit::test]

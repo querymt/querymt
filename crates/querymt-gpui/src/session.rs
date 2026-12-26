@@ -604,7 +604,10 @@ pub enum ItemKind {
         command: Option<UserCommand>,
     },
     Agent {
+        /// What the agent sent, unchanged.
         text: String,
+        /// Where the text to show starts (see [`Item::reply`]).
+        body: usize,
     },
     /// Consecutive reasoning steps and tool calls between two replies, shown as
     /// one collapsible work group (like the desktop app).
@@ -746,6 +749,26 @@ pub struct Item {
     pub key: String,
     pub rev: u64,
     pub kind: ItemKind,
+}
+
+impl Item {
+    /// The shown part of an agent reply: all of it, except an agent-message
+    /// header right after tool calls (`projection::project_turn` decides).
+    pub fn reply(&self) -> Option<&str> {
+        match &self.kind {
+            ItemKind::Agent { text, body } => Some(&text[*body..]),
+            _ => None,
+        }
+    }
+
+    /// [`Self::reply`] without leading blanks. After a header it starts at a
+    /// line already, whose indentation belongs to the text.
+    pub fn reply_start(&self) -> Option<&str> {
+        match &self.kind {
+            ItemKind::Agent { text, body: 0 } => Some(text.trim_start()),
+            _ => self.reply(),
+        }
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]

@@ -112,6 +112,32 @@ GPUI panics on re-entrant entity updates, so:
   `tool_call_update` with `_meta.querymt.delegation.stage` (`queued` while the delegation
   waits for a slot, `executing` once it holds one) and clears it on `stage: null` or when the
   child session is linked. Agents that do not send it leave it `None`.
+- **Agent-message header.** Agents that answer each other put flat YAML front matter
+  (`type: agent_message`, IDs) before a reply. `ItemKind::Agent.text` always is what the agent
+  sent; `body` is where the shown part starts and `Item::reply()` returns it (what the row,
+  find, "Copy response" and the fork dialog use). `project_turn` sets `body` from the turn's
+  entries, not from neighbouring rows: only the first non-blank assistant text after a tool
+  call of the same turn can have a header. Reasoning alone does not count as a tool; reasoning
+  or a compaction in between changes nothing; a user message (steering too) or a command reply
+  ends the chance, the next tool call gives a new one. `util::reply_body` then wants the text
+  to start with a complete header of at most 4 KiB: `type: agent_message` first, one
+  `key: value` string per line, no key twice, `kind`, `from`, `to` and `message_id` present
+  and not null (an unquoted `null`; `~` is refused for any key), and a body after it. Anything
+  else, a header without a body included, is shown whole. The fields are display data: nothing
+  acts on them.
+  - "Copy response" and the fork preview trim each reply or their join, but not the
+    indentation of the first line after a header (`Item::reply_start`).
+  - A waiting message (`PendingInput`, sent from here or listed by the agent on a load) is a
+    whole message, so the panel asks `util::reply_body` without the tool rule.
+    `PendingInput.text` stays what was sent.
+  - While the run streams and the reply is the last entry, a text that can still become a
+    header is held back (`body == text.len()`, an empty row), so its closing `---` never
+    flashes as a heading. `Cache::held` names that turn and `feed` rebuilds it with the next
+    input, because the end of a run changes no turn. An unclosed header is then shown.
+  - So `body` can change while `Item.rev` stays: whatever caches a reply by `rev` must
+    compare `body` too (`RenderCtx::sig`, `find::stamp`).
+  - A run too long for one history page can be cut between its tools and its reply. The core
+    keeps the parts as two turns, so that reply keeps its header.
 - Slash-command records (`UserMessage.slash_command`, `CompactionEntry.slash_command`,
   `CommandReply.slash_command`) are what the projection reads to tell a command from a
   prompt; it never inspects the text of a confirmed message. (The one exception is a prompt

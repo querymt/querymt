@@ -395,10 +395,23 @@ behind a vertical ⋮ (`IconName::EllipsisVertical`) menu.
 (`render_ctx.rs`; palette, syntax theme, `WeakEntity<SessionPane>`, density, expanded set, turn info). The
 list is virtualized; row signatures are built from `Item.key`, `Item.rev` and the
 `ToolCall::uid` (never reused, unlike an `Arc` address), so a row re-measures only when its item changed. Keep that
-invariant when touching the projection (see [sessions.md](sessions.md)). Markdown is
+invariant when touching the projection (see [sessions.md](sessions.md)); a reply's signature
+also has `body`, the start of its shown text. Markdown is
 `src/ui/md.rs`, highlighted code `src/ui/code.rs` (cached by language, text and theme),
 turn diffs `src/ui/turn_diff.rs`, diffs themselves `src/ui/diff_view.rs`, slash commands
 `src/ui/slash.rs`.
+
+**Message metadata.** Front matter of a user message (`util::split_front_matter`) and an
+agent-message header of a reply (which replies have one: "Agent-message header" in
+[sessions.md](sessions.md)) are not drawn. In developer mode `front_matter_toggle` shows them
+as a YAML block with its own copy button (`render_front_matter`): beside Copy under a user
+message, over the text of a reply. A waiting message with such a header shows and copies its body too
+(`waiting_panel`), with the toggle over the text. The toggle of a header (`header_toggle`)
+also has the muted words "Front matter attached" in the same button, so its panel
+(`header_block`) has no heading; the user message keeps the bare icon and the "Message
+metadata" heading. A header still held back while it streams has no toggle. "Copy response"
+never includes a header. Find does not count a header, so `header_block` is
+`KeptMarkdown::unsearched`: no match is painted in it.
 
 **Diffs.** The turn changes panel and the expanded edit cards both show the kit's diff
 viewer (`gpui_kit::component::diff`), used only through `src/ui/diff_view.rs`. Patch text is
@@ -725,13 +738,13 @@ elements (D1):
 - **Data** (`src/ui/find.rs`): `FindIndex` counts and orders matches from the session's
   `Item`s without building any element. `views_of(item)` lists the Markdown views an item
   shows (`umd-{key}` for a user message with front matter split off and trimmed, `md-{key}`
-  for a reply) and the row renderers take their ids and text from the same helpers
-  (`user_view_id`, `reply_view_id`, `user_body`), so search cannot drift from rendering (D2).
+  for a reply without its agent-message header) and the row renderers take their ids and text
+  from the same helpers (`user_view_id`, `reply_view_id`, `user_body`, `Item::reply`), so search cannot drift from rendering (D2).
   `searchable_text` rebuilds `TextViewState::rendered_text()` from the Markdown tree (soft
   breaks become spaces, inline tags vanish, tables and Mermaid keep their source because they
   are custom blocks); a corpus test in `md.rs` renders fixtures and requires equal match
-  counts. `FindIndex` caches each item's `(rev, counts)`, so a streaming notify re-reads only
-  the item whose `rev` changed (D3). The current match is a `FindMatch { item_key, view_id,
+  counts. `FindIndex` caches each item's counts with its `stamp` (`rev` and the start of a
+  reply's body), so a streaming notify re-reads only the item whose `stamp` changed (D3). The current match is a `FindMatch { item_key, view_id,
   occurrence }`, found again after every recompute; if it is gone the next match in order
   takes over.
 - **Paint** (`src/ui/md.rs`): `Kept::set_find` holds a `FindQuery` (query, current match,
@@ -1147,7 +1160,7 @@ Settings > Appearance (font pickers, size inputs, presets).
 | `../src/ui/session_view/work.rs` | Work groups and reasoning: `WorkPlan`, `render_work`, `render_block`, `work_header`. |
 | `../src/ui/session_view/chrome.rs` | The title-bar chrome (`session_chrome`: title group with the machine of a remote session, details panel with its peer ID (`remote_machine`), actions menu, plan; the delegates button and the model button are findable by id, `open-delegates` and `s-model`), the MCP and reconnect notices, run labels. |
 | `../src/ui/session_view/composer.rs` | The composer and its options panel, sending, the split send button and its delivery keys, the usage ring; the Options button's wrapper has the test-only id `composer-options-wrap`. |
-| `../src/ui/session_view/body.rs` | `render_session`: the page, its dock (activity bar, waiting messages with Copy for queued and accepted text, Remove for queued ones and, when the agent withdraws steering, for accepted steering, the pending quotes, scroll-to-latest) and the floating bottom area. |
+| `../src/ui/session_view/body.rs` | `render_session`: the page, its dock (activity bar, waiting messages without their agent-message header, with Copy for queued and accepted text, Remove for queued ones and, when the agent withdraws steering, for accepted steering, the pending quotes, scroll-to-latest) and the floating bottom area. |
 | `../src/ui/session_view/drafts.rs` | The composer shows and keeps the draft of its session (`sync_draft`, `keep_draft`, `clear_draft`), and the draft of the chat not started yet. |
 | `../src/store/drafts.rs` | `Draft` (text, attachments) per session in `AgentsStore`. |
 | `../src/ui/session_view/quotes.rs` | Quoting into the pane (`SessionPane::quote`), the dock's quote count and the pending-quotes list with each quote's comment input. |

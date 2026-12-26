@@ -333,6 +333,120 @@ pub fn split_front_matter(text: &str) -> Option<(FrontMatter, &str)> {
     None
 }
 
+/// Longest agent-message header recognized, in bytes. It also bounds how much
+/// of a streaming reply [`reply_body`] holds back.
+const REPLY_HEADER_MAX: usize = 4096;
+
+/// What an agent-message header names besides its `type`, each with a value.
+const REPLY_HEADER_FIELDS: [&str; 4] = ["kind", "from", "to", "message_id"];
+
+/// Where the text to show starts in a reply, or a waiting message, that may
+/// lead with an agent-message header: front matter whose first key is
+/// `type: agent_message`. Zero shows all of it.
+///
+/// A header counts only when it is complete, flat and followed by a body, so
+/// text that merely looks like one stays visible. While `streaming`, a text
+/// that can still become such a reply is held back whole (its length is
+/// returned). The caller decides whether a header may stand here at all.
+pub fn reply_body(text: &str, streaming: bool) -> usize {
+    let held = if streaming { text.len() } else { 0 };
+    match split_front_matter(text) {
+        Some((front, body)) if front.source.len() <= REPLY_HEADER_MAX => {
+            if !header_keys(&front.yaml)
+                .is_some_and(|keys| REPLY_HEADER_FIELDS.iter().all(|key| keys.contains(key)))
+            {
+                return 0;
+            }
+            // Blank lines after the header go, indentation stays.
+            let blank = body.len() - body.trim_start().len();
+            if blank == body.len() {
+                return held;
+            }
+            let lines = body[..blank].rfind('\n').map_or(0, |at| at + 1);
+            text.len() - body.len() + lines
+        }
+        None if opens_header(text) => held,
+        _ => 0,
+    }
+}
+
+/// The keys of an agent-message header, `type: agent_message` first: one
+/// `key: value` per line, each key once, a needed one not null. `None` for
+/// any other YAML.
+fn header_keys(yaml: &str) -> Option<Vec<&str>> {
+    let mut keys = Vec::new();
+    for line in yaml.lines() {
+        let (key, value) = line.split_once(": ")?;
+        let null = matches!(value.trim(), "null" | "Null" | "NULL");
+        if null && REPLY_HEADER_FIELDS.contains(&key) {
+            return None;
+        }
+        let value = header_value(value.trim())?;
+        let fits = match keys.as_slice() {
+            [] => key == "type" && value == "agent_message",
+            seen => is_header_key(key) && !seen.contains(&key),
+        };
+        if !fits {
+            return None;
+        }
+        keys.push(key);
+    }
+    Some(keys)
+}
+
+fn is_header_key(key: &str) -> bool {
+    !key.is_empty()
+        && key
+            .bytes()
+            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_')
+}
+
+/// A non-empty one-line YAML string, quoted or plain. Anything else a value
+/// can be (a block, a list, a map, an alias, a comment, `~`) is `None`.
+fn header_value(value: &str) -> Option<String> {
+    let value = if value.starts_with('"') {
+        // A double-quoted YAML string of one line reads as a JSON string.
+        serde_json::from_str(value).ok()?
+    } else if let Some(rest) = value.strip_prefix('\'') {
+        let inner = rest.strip_suffix('\'')?;
+        (!inner.contains('\'')).then(|| inner.to_owned())?
+    } else {
+        let plain = value.starts_with(|c: char| c.is_alphanumeric())
+            && !value.contains(": ")
+            && !value.contains(" #")
+            && !value.ends_with(':');
+        plain.then(|| value.to_owned())?
+    };
+    (!value.trim().is_empty()).then_some(value)
+}
+
+/// More text can still make `text`, which has no closing line yet, a reply
+/// with an agent-message header.
+fn opens_header(text: &str) -> bool {
+    if text.len() > REPLY_HEADER_MAX {
+        return false;
+    }
+    let text = text.strip_prefix('\u{feff}').unwrap_or(text);
+    let Some((first, rest)) = text.split_once('\n') else {
+        // `trim_end`: blanks may follow the mark, as in `split_front_matter`.
+        return "---".starts_with(text) || text.trim_end() == "---";
+    };
+    let (lines, last) = rest.split_at(rest.rfind('\n').map_or(0, |at| at + 1));
+    let Some(keys) = header_keys(lines).filter(|_| first.trim_end() == "---") else {
+        return false;
+    };
+    if keys.is_empty() {
+        return ["agent_message", "\"agent_message\"", "'agent_message'"]
+            .iter()
+            .any(|name| format!("type: {name}").starts_with(last.trim_end()));
+    }
+    // The line being written: a closing mark or the next key.
+    let (key, value) = last.split_once(':').unwrap_or((last, ""));
+    "---".starts_with(last)
+        || "...".starts_with(last)
+        || is_header_key(key) && (value.is_empty() || value.starts_with(' '))
+}
+
 /// A session title as one line of text. Agents name a session after its first
 /// prompt, so a title can hold several lines, code fences and other Markdown.
 /// They do not say whether the user typed it: only sure markers go, and what
@@ -472,8 +586,8 @@ fn push_title(node: &markdown::mdast::Node, source: &str, out: &mut String) {
 #[cfg(test)]
 mod tests {
     use super::{
-        format_rfc3339, parse_rfc3339_ms, parse_zone_tab, split_front_matter, time_zones,
-        title_line,
+        format_rfc3339, parse_rfc3339_ms, parse_zone_tab, reply_body, split_front_matter,
+        time_zones, title_line,
     };
 
     #[test]
@@ -508,6 +622,97 @@ mod tests {
         assert!(split_front_matter("---- \na\n---\n").is_none());
         assert!(split_front_matter("---").is_none());
         assert!(split_front_matter("").is_none());
+    }
+
+    const REPLY_HEADER: &str = "---\ntype: agent_message\nkind: \"answer\"\nfrom: 'a'\nto: b\nsent_at: 2026-12-20T09:12:34Z\nmessage_id: \"m-1\"\n---\n";
+
+    #[test]
+    fn a_reply_header_ends_where_the_body_starts() {
+        for (gap, body) in [("", "Done."), ("\n \n", "    code\n"), ("", "---\nrule")] {
+            let text = format!("{REPLY_HEADER}{gap}{body}");
+            assert_eq!(&text[reply_body(&text, false)..], body);
+        }
+        let crlf = format!("\u{feff}{REPLY_HEADER}\nDone.").replace('\n', "\r\n");
+        assert_eq!(&crlf[reply_body(&crlf, false)..], "Done.");
+    }
+
+    #[test]
+    fn anything_but_a_complete_flat_header_is_text() {
+        let with = |from: &str, to: &str| {
+            assert!(REPLY_HEADER.contains(from));
+            format!("{}\nDone.", REPLY_HEADER.replacen(from, to, 1))
+        };
+        for text in [
+            // The type: another one, not first, nested, a comment, in a string.
+            with("agent_message", "callback"),
+            with("type: agent_message\n", ""),
+            with("type: agent_message\n", "note: x\ntype: agent_message\n"),
+            with("type: agent_message\n", "data:\n  type: agent_message\n"),
+            with("type: agent_message\n", "# type: agent_message\n"),
+            with("type: agent_message", "note: \"type: agent_message\""),
+            with("agent_message", "agent_message # really"),
+            // A field that is missing, empty, repeated or not one string.
+            with("message_id: \"m-1\"\n", ""),
+            with("message_id: \"m-1\"", "message_id: \"\""),
+            with("message_id: \"m-1\"", "message_id:"),
+            with("message_id: \"m-1\"", "message_id: null"),
+            with("message_id: \"m-1\"", "message_id: Null"),
+            with("kind: \"answer\"", "kind: NULL"),
+            with("from: 'a'", "from: ~"),
+            with("to: b", "to: null"),
+            with("message_id: \"m-1\"", "message_id: \"m-1"),
+            with("to: b", "to: b\nto: c"),
+            with("to: b", "to: b\nnote: |\n  Real text."),
+            with("to: b", "to: [b, c]"),
+            with("to: b", "to: b\n\nReal text."),
+            with("to: b", "to: b\nReal text: it failed"),
+            // Not at the start, not closed, nothing after it, too long.
+            format!("\n{REPLY_HEADER}\nDone."),
+            format!("Done.\n{REPLY_HEADER}\nDone."),
+            with("\"m-1\"\n---", "\"m-1\"\n----"),
+            format!("{REPLY_HEADER}\n \n"),
+            with("to: b", &format!("to: {}", "b".repeat(5000))),
+        ] {
+            assert_eq!(reply_body(&text, false), 0, "{text}");
+        }
+    }
+
+    /// Quoted, or only starting like it, null is a string. An optional field
+    /// may be null: a first message answers none.
+    #[test]
+    fn a_null_that_is_text_or_optional_keeps_the_header() {
+        for (from, to) in [
+            ("\"m-1\"", "\"null\""),
+            ("\"m-1\"", "'~'"),
+            ("\"m-1\"", "nullable-1"),
+            ("to: b", "to: b\nin_reply_to: null"),
+        ] {
+            let text = format!("{}\nDone.", REPLY_HEADER.replacen(from, to, 1));
+            assert_eq!(&text[reply_body(&text, false)..], "Done.", "{text}");
+        }
+    }
+
+    #[test]
+    fn a_streaming_text_is_held_only_while_it_can_become_a_header() {
+        for end in 1..=REPLY_HEADER.len() {
+            let text = &REPLY_HEADER[..end];
+            assert_eq!(reply_body(text, true), end, "{text}");
+            assert_eq!(reply_body(text, false), 0, "{text}");
+        }
+        let long = format!("---\ntype: agent_message\nkind: {}", "x".repeat(5000));
+        for text in [
+            "A",
+            "- item",
+            "----",
+            "---\n\n",
+            "---\ntitle",
+            "---\ntype: callback",
+            "---\ntype: agent_message\nJust text",
+            "---\ntype: agent_message\nkind: a\n\n",
+            &long,
+        ] {
+            assert_eq!(reply_body(text, true), 0, "{text}");
+        }
     }
 
     #[test]

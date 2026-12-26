@@ -1028,6 +1028,7 @@ impl Kept {
             sources: self.0.borrow().sources.clone(),
             references: None,
             quote: None,
+            searched: true,
         }
     }
 
@@ -1256,6 +1257,8 @@ pub struct KeptMarkdown {
     /// The pane that quotes a selection of this view (an agent reply or a
     /// user message, in a session that takes prompts).
     quote: Option<WeakEntity<super::session_pane::SessionPane>>,
+    /// Find paints its matches here.
+    searched: bool,
 }
 
 impl KeptMarkdown {
@@ -1267,6 +1270,12 @@ impl KeptMarkdown {
 
     pub fn motion(mut self, motion: TextViewMotion) -> Self {
         self.motion = Some(motion);
+        self
+    }
+
+    /// Text the find index does not have: no match is painted in it.
+    pub(super) fn unsearched(mut self) -> Self {
+        self.searched = false;
         self
     }
 
@@ -1310,7 +1319,11 @@ impl RenderOnce for KeptMarkdown {
         let text = prepared
             .as_ref()
             .map_or(&self.text, |prepared| &prepared.markdown);
-        let state = self.kept.state(&self.id, text, cx);
+        let state = if self.searched {
+            self.kept.state(&self.id, text, cx)
+        } else {
+            self.kept.resolve(&self.id, text, cx)
+        };
         let menu = super::text_menu::menu_for(&self.id, window, cx);
         let quote = self.quote.clone();
         let (kept, end_id) = (self.kept.clone(), self.id.clone());

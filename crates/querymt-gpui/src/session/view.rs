@@ -962,15 +962,16 @@ impl SessionView {
                 _ => None,
             })
             .unwrap_or_default();
-        let response = turn
-            .iter()
-            .filter_map(|i| match &i.kind {
-                ItemKind::Agent { text } => Some(text.as_str()),
-                _ => None,
-            })
-            .collect::<String>()
-            .trim()
-            .to_string();
+        let mut response = String::new();
+        for item in turn {
+            let text = if response.is_empty() {
+                item.reply_start()
+            } else {
+                item.reply()
+            };
+            response.push_str(text.unwrap_or_default());
+        }
+        response.truncate(response.trim_end().len());
         let includes_response = self.proj.core.turn_ref(id).is_some_and(|t| {
             t.entries().any(|e| {
                 matches!(&e.kind, EntryKind::AssistantMessage(m)
@@ -1072,10 +1073,7 @@ impl SessionView {
         };
         self.items[rows]
             .iter()
-            .filter_map(|i| match &i.kind {
-                ItemKind::Agent { text } => Some(text.trim()),
-                _ => None,
-            })
+            .filter_map(|i| i.reply_start().map(str::trim_end))
             .filter(|t| !t.is_empty())
             .collect::<Vec<_>>()
             .join("\n\n")

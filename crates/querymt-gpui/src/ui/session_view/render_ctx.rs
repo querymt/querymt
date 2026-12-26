@@ -281,6 +281,13 @@ impl RenderCtx {
                     .contains(&expansion_key(&item.key))
                     .hash(&mut h);
             }
+            // Its header can change with the entries before the reply.
+            ItemKind::Agent { body, .. } => {
+                body.hash(&mut h);
+                self.expanded
+                    .contains(&front_matter_key(&item.key))
+                    .hash(&mut h);
+            }
             // Its details, its copy checks, and Retry (off while a turn runs).
             ItemKind::Failure { .. } => {
                 self.expanded.contains(&item.key).hash(&mut h);

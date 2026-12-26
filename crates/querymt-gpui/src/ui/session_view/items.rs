@@ -225,7 +225,7 @@ pub(super) fn render_failure(
         .into_any_element()
 }
 
-/// `expanded` key of a user message's front-matter panel.
+/// `expanded` key of a message's front-matter panel.
 pub(super) fn front_matter_key(item_key: &str) -> String {
     format!("front-matter:{item_key}")
 }
@@ -256,30 +256,91 @@ pub(super) fn render_expansion(item_key: &str, expansion: &str, rc: &RenderCtx) 
         .into_any_element()
 }
 
-/// Front matter of a user message as highlighted YAML, with its own copy
+/// Beside the toggle of an agent-message header, open or not.
+const HEADER_LABEL: &str = "Front matter attached";
+
+/// The button that shows and hides a message's front matter (developer mode).
+fn front_matter_toggle(item_key: &str, open: bool) -> Button {
+    let label = if open {
+        "Hide metadata"
+    } else {
+        "Show metadata"
+    };
+    kit::icon_button(
+        SharedString::from(format!("ufm-{item_key}")),
+        IconName::Braces,
+        label,
+    )
+    .xsmall()
+    .selected(open)
+}
+
+/// [`front_matter_toggle`] of an agent-message header, which says in words
+/// what it opens: `header_block`.
+pub(super) fn header_toggle(item_key: &str, open: bool, p: &Palette) -> Button {
+    front_matter_toggle(item_key, open)
+        .accessibility_label(HEADER_LABEL)
+        .aria_expanded(open)
+        .child(
+            div()
+                .debug_selector(|| "reply-header-label".into())
+                .text_color(p.dim)
+                .child(HEADER_LABEL),
+        )
+}
+
+/// An agent-message header under its toggle. Find does not count it, so it
+/// is not highlighted there either.
+pub(super) fn header_block(
+    item_key: &str,
+    front: &crate::util::FrontMatter,
+    md: &md::Kept,
+    p: &Palette,
+) -> Div {
+    div()
+        .min_w_0()
+        .text_sm()
+        .child(front_matter_yaml(item_key, front, md, p).unsearched())
+}
+
+/// Front matter of a message as highlighted YAML, with its own copy
 /// button (desktop `SessionMessageMetadata`).
 pub(super) fn render_front_matter(
     item_key: &str,
     front: &crate::util::FrontMatter,
     rc: &RenderCtx,
 ) -> AnyElement {
-    let p = &rc.p;
-    // A fenced YAML block in the transcript's Markdown: the native code
-    // block gives selection, highlighting and the header copy button, as
-    // in replies. The fence outruns any backtick run in the YAML.
-    let source = fenced("yaml", front.yaml.trim_end());
     // Width comes from the column shared with the message bubble.
     v_flex()
         .w_full()
         .min_w_0()
         .gap_1()
-        .child(div().text_xs().text_color(p.dim).child("Message metadata"))
-        .child(div().min_w_0().text_sm().child(rc.md.markdown(
-            format!("ufm-md-{item_key}"),
-            source,
-            p,
-        )))
+        .child(
+            div()
+                .text_xs()
+                .text_color(rc.p.dim)
+                .child("Message metadata"),
+        )
+        .child(
+            div()
+                .min_w_0()
+                .text_sm()
+                .child(front_matter_yaml(item_key, front, &rc.md, &rc.p)),
+        )
         .into_any_element()
+}
+
+fn front_matter_yaml(
+    item_key: &str,
+    front: &crate::util::FrontMatter,
+    md: &md::Kept,
+    p: &Palette,
+) -> md::KeptMarkdown {
+    // A fenced YAML block in the transcript's Markdown: the native code
+    // block gives selection, highlighting and the header copy button, as
+    // in replies. The fence outruns any backtick run in the YAML.
+    let source = fenced("yaml", front.yaml.trim_end());
+    md.markdown(format!("ufm-md-{item_key}"), source, p)
 }
 
 /// `code` as a Markdown fenced block whose fence outruns any backtick run
@@ -561,8 +622,7 @@ fn render_user_message(
     let front =
         crate::util::split_front_matter(text).and_then(|(front, _)| rc.developer.then_some(front));
     let hover_fg = p.text;
-    let fm_key = front_matter_key(&item.key);
-    let fm_open = front.is_some() && rc.expanded.contains(&fm_key);
+    let fm_open = front.is_some() && rc.expanded.contains(&front_matter_key(&item.key));
     // The same text find searches (`find::views_of`): for a command,
     // the arguments; `/name` is drawn apart.
     let text = match command {
@@ -712,21 +772,10 @@ fn render_user_message(
                     )
                 })
                 .when(front.is_some(), |el| {
-                    let (weak, fm_key) = (rc.weak.clone(), fm_key.clone());
-                    let label = if fm_open {
-                        "Hide metadata"
-                    } else {
-                        "Show metadata"
-                    };
+                    let (weak, key) = (rc.weak.clone(), front_matter_key(&item.key));
                     el.child(
-                        kit::icon_button(
-                            SharedString::from(format!("ufm-{}", item.key)),
-                            IconName::Braces,
-                            label,
-                        )
-                        .xsmall()
-                        .selected(fm_open)
-                        .on_click(move |_, _, cx| toggle_expanded(&weak, fm_key.clone(), cx)),
+                        front_matter_toggle(&item.key, fm_open)
+                            .on_click(move |_, _, cx| toggle_expanded(&weak, key.clone(), cx)),
                     )
                 })
                 .child(
@@ -762,7 +811,7 @@ pub(super) fn render_item(ix: usize, item: &Item, rc: &RenderCtx) -> AnyElement 
             local,
             command,
         } => render_user_message(item, (text, attachments, local, command), rc),
-        ItemKind::Agent { text } => agent_message(ix, item, text, actions, rc).into_any_element(),
+        ItemKind::Agent { .. } => agent_message(ix, item, actions, rc).into_any_element(),
         ItemKind::Work(entries) => v_flex()
             .w_full()
             .when(rc.density.hover_actions(), |el| el.group(turn_group(ix)))
@@ -843,16 +892,38 @@ pub(super) fn prose<E: Styled>(el: E, density: Density) -> E {
 
 /// An assistant reply: text straight on the surface behind the transcript, in
 /// both densities, with no card, border or fill of its own. The turn's actions
-/// (copy, undo, fork) follow it.
+/// (copy, undo, fork) follow it. An agent-message header is left out; in
+/// developer mode a toggle over the text shows it.
 pub(super) fn agent_message(
     ix: usize,
     item: &Item,
-    text: &str,
     actions: Option<(usize, usize, usize)>,
     rc: &RenderCtx,
 ) -> Div {
+    let front = match &item.kind {
+        // A header held back while it streams is not one yet.
+        ItemKind::Agent { text, body } if rc.developer && *body < text.len() => {
+            crate::util::split_front_matter(&text[..*body]).map(|(front, _)| front)
+        }
+        _ => None,
+    };
+    let text = item.reply().unwrap_or_default();
     prose(v_flex().w_full().px_1(), rc.density)
         .when(rc.density.hover_actions(), |el| el.group(turn_group(ix)))
+        .when_some(front, |el, front| {
+            let (weak, key) = (rc.weak.clone(), front_matter_key(&item.key));
+            let open = rc.expanded.contains(&key);
+            el.gap_1p5()
+                .child(
+                    h_flex().child(
+                        header_toggle(&item.key, open, &rc.p)
+                            .on_click(move |_, _, cx| toggle_expanded(&weak, key.clone(), cx)),
+                    ),
+                )
+                .when(open, |el| {
+                    el.child(header_block(&item.key, &front, &rc.md, &rc.p))
+                })
+        })
         .child(
             rc.md
                 .markdown(find::reply_view_id(&item.key), text.to_owned(), &rc.p)
@@ -1225,5 +1296,7 @@ pub(super) fn render_compaction(item: &Item, c: &Compaction, rc: &RenderCtx) -> 
         .into_any_element()
 }
 
+#[cfg(test)]
+mod reply_tests;
 #[cfg(test)]
 mod tests;

@@ -81,7 +81,7 @@ fn rows(items: &[Item]) -> Vec<Row> {
                 name: command.name.clone(),
                 expansion: command.expansion.clone(),
             }),
-            ItemKind::Agent { text } => out.push(Row::Agent(text.clone())),
+            ItemKind::Agent { text, .. } => out.push(Row::Agent(text.clone())),
             ItemKind::Work(entries) => {
                 for entry in entries {
                     out.push(match entry {

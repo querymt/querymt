@@ -240,8 +240,11 @@ pub fn views_of(item: &Item) -> Vec<(String, String)> {
                 vec![(user_view_id(&item.key), body.to_string())]
             }
         }
-        ItemKind::Agent { text } => vec![(reply_view_id(&item.key), text.clone())],
-        _ => Vec::new(),
+        _ => item
+            .reply()
+            .map(|body| (reply_view_id(&item.key), body.to_string()))
+            .into_iter()
+            .collect(),
     }
 }
 
@@ -274,17 +277,27 @@ struct ViewEntry {
 
 struct ItemEntry {
     key: Arc<str>,
-    rev: u64,
+    stamp: (u64, usize),
     views: Vec<ViewEntry>,
     /// Views were counted for the current query.
     counted: bool,
+}
+
+/// Changes when the text an item shows may: its revision, and the start of a
+/// reply's body, which also depends on the entries before it.
+fn stamp(item: &Item) -> (u64, usize) {
+    let body = match item.kind {
+        ItemKind::Agent { body, .. } => body,
+        _ => 0,
+    };
+    (item.rev, body)
 }
 
 impl ItemEntry {
     fn read(item: &Item) -> Self {
         Self {
             key: item.key.as_str().into(),
-            rev: item.rev,
+            stamp: stamp(item),
             views: views_of(item)
                 .into_iter()
                 .map(|(id, source)| ViewEntry {
@@ -429,7 +442,7 @@ impl FindIndex {
                 .all(|(e, i)| *e.key == *i.key);
         if same_keys {
             for (entry, item) in self.entries.iter_mut().zip(items) {
-                if entry.rev != item.rev {
+                if entry.stamp != stamp(item) {
                     *entry = ItemEntry::read(item);
                     #[cfg(test)]
                     {
@@ -446,7 +459,7 @@ impl FindIndex {
             .collect();
         for item in items {
             let entry = match old.remove(item.key.as_str()) {
-                Some(e) if e.rev == item.rev => e,
+                Some(e) if e.stamp == stamp(item) => e,
                 _ => {
                     #[cfg(test)]
                     {
@@ -827,7 +840,10 @@ mod tests {
         Item {
             key: key.into(),
             rev,
-            kind: ItemKind::Agent { text: text.into() },
+            kind: ItemKind::Agent {
+                text: text.into(),
+                body: 0,
+            },
         }
     }
 
@@ -1400,6 +1416,51 @@ mod app_tests {
         // And the text is painted: all three matches are highlighted.
         let painted = pane.read_with(cx, |p, _| p.transcript.md.painted("md-assistant-a0"));
         assert_eq!(painted.len(), 1);
+    }
+
+    /// Metadata of a reply is not searched, so it is not highlighted either:
+    /// open or not, what is painted is what the bar counts.
+    #[gpui_kit::test]
+    fn open_reply_metadata_is_not_highlighted(cx: &mut TestAppContext) {
+        const YAML: &str = "type: agent_message\nkind: answer\nfrom: operator-a\n\
+                            to: coordinator\nmessage_id: only-here";
+        let mut view = conversation(1, &[], false);
+        view.apply(
+            &json!({ "sessionUpdate": "tool_call", "toolCallId": "t", "title": "Run shell",
+            "kind": "execute", "status": "completed" }),
+        );
+        let text = format!("---\n{YAML}\n---\n\nPassed, says operator-a.");
+        view.apply(
+            &json!({ "sessionUpdate": "agent_message_chunk", "messageId": "r",
+            "content": { "type": "text", "text": text } }),
+        );
+        view.settle();
+        let rig = rig(cx, view, Page::Session, false);
+        let pane = pane(cx, &rig);
+        let store = pane.read_with(cx, |p, _| p.store.clone());
+        store.update(cx, |s, cx| s.set_developer_mode(true, cx));
+        render(cx, &rig);
+        find_key(cx, &rig);
+        let toggle = "ufm-assistant-r";
+        // Open, closed and open again.
+        for query in ["operator-a", "only-here"] {
+            find_key(cx, &rig);
+            type_text(cx, &rig, query);
+            let found = usize::from(query == "operator-a");
+            let count = if found == 1 { "1 of 1" } else { "No results" };
+            for _ in 0..3 {
+                click(cx, &rig, toggle);
+                assert_eq!(label(cx, &rig).as_deref(), Some(count));
+                let (body, metadata) = pane.read_with(cx, |p, _| {
+                    let md = &p.transcript.md;
+                    let metadata = "ufm-md-assistant-r";
+                    assert!(md.built().iter().any(|(id, _)| id == metadata));
+                    (md.painted("md-assistant-r"), md.painted(metadata))
+                });
+                assert_eq!(body.len(), found, "{query} in the answer");
+                assert!(metadata.is_empty(), "{query} in the metadata: {metadata:?}");
+            }
+        }
     }
 
     // add-session-find / Close find
