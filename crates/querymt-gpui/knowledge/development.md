@@ -649,7 +649,11 @@ fails when:
   allows. Those are parameter lists waiting for a view struct; the table only shrinks, and a
   fixed function drops its attribute (clippy fails the unfulfilled `expect`) and lowers the entry;
 - a struct has more than 35 fields, or more than its ceiling in `FIELD_EXCEPTIONS`
-  (`QuickPanel`, `SessionView`, `Prefs`). Regroup the fields as `QmtApp` was.
+  (`QuickPanel`, `SessionView`, `Prefs`). Regroup the fields as `QmtApp` was;
+- a size is written in plain pixels (`px(24.)`, `.border_2()`) instead of `kit::rpx` or
+  `kit::ui_px`, and the file has no entry for it in `PLAIN_PIXELS`: it would not follow the
+  interface size (the test `sizes_follow_the_interface_size`; see Typography in
+  [ui.md](ui.md)).
 
 Never raise a ceiling: split the file or the struct.
 
